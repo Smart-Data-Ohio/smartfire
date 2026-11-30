@@ -399,6 +399,8 @@ export const SlackCatalogChannel = Schema.Struct({
   lastMessageAt: Timestamp,
   defaultAction: Schema.String,
   defaultMergeRoomId: Schema.NullOr(RoomId),
+  lockedRoomId: Schema.NullOr(RoomId),
+  lockedRoomName: Schema.NullOr(Schema.String),
   coverage: Schema.NullOr(SlackConversationCoverage),
 });
 
@@ -474,6 +476,7 @@ export const SlackCatalogPeer = Schema.Struct({
   name: Schema.String,
   email: Schema.NullOr(Schema.String),
   suggestedUserId: Schema.NullOr(UserId),
+  matchSource: Schema.NullOr(Schema.String),
   verified: Schema.Boolean,
 });
 

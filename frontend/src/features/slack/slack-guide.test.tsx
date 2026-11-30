@@ -75,6 +75,7 @@ function catalog(): SlackPersonalCatalog {
             name: "Grace Hopper",
             email: "grace@example.com",
             suggestedUserId: 7,
+            matchSource: "verified",
             verified: true,
           },
         ],

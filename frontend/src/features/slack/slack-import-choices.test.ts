@@ -47,6 +47,8 @@ const channel = (overrides: Partial<SlackCatalogChannel>): SlackCatalogChannel =
   lastMessageAt: "2026-11-29T12:00:00Z",
   defaultAction: "create",
   defaultMergeRoomId: null,
+  lockedRoomId: null,
+  lockedRoomName: null,
   coverage: null,
   ...overrides,
 });
@@ -77,6 +79,7 @@ const peer = (slackUserId: string, suggestedUserId: number | null) => ({
   name: `Person ${slackUserId}`,
   email: `${slackUserId.toLowerCase()}@example.com`,
   suggestedUserId,
+  matchSource: suggestedUserId === null ? null : "verified",
   verified: suggestedUserId !== null,
 });
 

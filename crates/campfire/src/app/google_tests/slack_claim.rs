@@ -23,18 +23,29 @@ mod review;
 fn grant() -> String {
     ["fixture", "claim", "grant"].join("-")
 }
+const MODAL_OLDEST: &str = "1756828800.000000";
+const MODAL_LATEST: &str = "1772467200.000000";
+const PARENT_TS: &str = "1772380802.000001";
+const REPLY_TS: &str = "1772380803.000001";
+
 fn routes() -> Vec<Route> {
     let input: Value = serde_json::from_str(INPUT).unwrap();
     let route = |path: &str, value: Value| {
         Route::new("GET", "slack.com", path, 200).body(value.to_string())
     };
+    let mut history = input["history"].clone();
+    history[0]["ts"] = json!(PARENT_TS);
+    let mut replies = input["replies"].clone();
+    replies[0]["ts"] = json!(PARENT_TS);
+    replies[1]["ts"] = json!(REPLY_TS);
+    replies[1]["thread_ts"] = json!(PARENT_TS);
     vec![
         Route::new("POST", "slack.com", "/api/oauth.v2.access", 200).body(json!({"ok":true,"team":{"id":"TCLAIM","name":"Claim fixture"},"authed_user":{"id":"UCLAIM","access_token":grant(),"scope":slack::oauth::USER_SCOPES.join(",")}}).to_string()),
-        route("/api/users.list?limit=200", json!({"ok":true,"members":input["members"]})),
-        route("/api/conversations.list?types=im%2Cmpim%2Cprivate_channel&exclude_archived=false&limit=200", json!({"ok":true,"channels":[input["conversation"]]})),
-        route("/api/conversations.members?channel=DCLAIM&limit=1000", json!({"ok":true,"members":["UCLAIM","UPEER"]})),
-        route("/api/conversations.history?channel=DCLAIM&limit=200", json!({"ok":true,"messages":input["history"],"has_more":false})),
-        route("/api/conversations.replies?channel=DCLAIM&ts=1700000002.000001&limit=200", json!({"ok":true,"messages":input["replies"],"has_more":false})),
+        route("/api/users.list?limit=1000", json!({"ok":true,"members":input["members"]})),
+        route("/api/conversations.list?types=im%2Cmpim&exclude_archived=true&limit=1000", json!({"ok":true,"channels":[input["conversation"]]})),
+        route(&format!("/api/conversations.history?channel=DCLAIM&oldest={MODAL_OLDEST}&limit=10"), json!({"ok":true,"messages":history})),
+        route(&format!("/api/conversations.history?channel=DCLAIM&oldest={MODAL_OLDEST}&latest={MODAL_LATEST}&limit=1000"), json!({"ok":true,"messages":history})),
+        route(&format!("/api/conversations.replies?channel=DCLAIM&ts={PARENT_TS}&oldest={MODAL_OLDEST}&latest={MODAL_LATEST}&limit=1000"), json!({"ok":true,"messages":replies})),
     ]
 }
 async fn app() -> (TestApp, Arc<Recorded>, FakeServer) {
@@ -399,6 +410,58 @@ fn cookie_session(a: &TestApp, b: &Browser<'_>) -> Value {
         )
         .unwrap()
 }
+const CATALOG_SCAN: &str = "/api/v1/slack/catalog/scan";
+const CATALOG: &str = "/api/v1/slack/catalog";
+const IMPORT_START: &str = "/api/v1/slack/imports/start";
+const PEER_ID: i64 = 712064548;
+
+fn modal_claim_state(mut expected: Value, claimant: i64, import: i64) -> Value {
+    // Preserve the recorded ownership comparisons after substituting the modal run for the two
+    // legacy runs and moving the fetched Slack history inside the supported window.
+    expected["slack_imports"].as_array_mut().unwrap().remove(1);
+    expected["audit_logs"].as_array_mut().unwrap().remove(5);
+    expected["slack_imports"][1]["id"] = json!(import);
+    expected["slack_imports"][1]["options"] = json!({
+        "conversation_ids":["DCLAIM"],"oldest":"2025-09-02T16:00:00.000000Z",
+        "latest":"2026-03-02T16:00:00.000000Z","include_private":false,"room_targets":{},
+        "window_preset":"6m","channel_names":{},"user_mappings":{"DCLAIM":{"UPEER":PEER_ID}},
+        "catalog_conversations":[{
+            "id":"DCLAIM","name":"Direct message","is_im":true,"is_mpim":false,"is_private":true,
+            "num_members":null,"user":"UPEER","member_ids":["UCLAIM","UPEER"],"self_dm":false,
+            "last_message_at":PARENT_TS
+        }],
+        "modal_workflow":true,"slack_owner_id":"UCLAIM"
+    });
+    let audit = &mut expected["audit_logs"][5];
+    assert_eq!(audit["actor_id"], claimant);
+    audit["target_id"] = json!(import);
+    audit["target_label"] = json!(format!("SlackImport #{import}"));
+    audit["details"]["window_preset"] = json!("6m");
+    if expected["slack_imports"][1]["status"] == "completed" {
+        let memberships = expected["memberships"].as_array_mut().unwrap();
+        memberships.swap(5, 6);
+        memberships[5]["id"] = json!(9000000006_i64);
+        memberships[6]["id"] = json!(9000000007_i64);
+    }
+    for record in expected["slack_import_records"].as_array_mut().unwrap() {
+        if record["slack_import_id"] == 9000000003_i64 {
+            record["slack_import_id"] = json!(import);
+            match record["slack_key"].as_str().unwrap() {
+                "DCLAIM:1700000002.000001" => {
+                    record["slack_key"] = json!(format!("DCLAIM:{PARENT_TS}"))
+                }
+                "DCLAIM:1700000003.000001" => {
+                    record["slack_key"] = json!(format!("DCLAIM:{REPLY_TS}"))
+                }
+                "DCLAIM:user-712064548" => record["record_id"] = json!(9000000006_i64),
+                "DCLAIM:user-9000000001" => record["record_id"] = json!(9000000007_i64),
+                _ => {}
+            }
+        }
+    }
+    expected
+}
+
 #[tokio::test]
 async fn google_callback_slack_opt_in_claim_matches_rails_over_real_http() {
     let expected: Value = serde_json::from_str(ORACLE).unwrap();
@@ -436,8 +499,7 @@ async fn google_callback_slack_opt_in_claim_matches_rails_over_real_http() {
     let mut b = a.anonymous();
     let mut google = std::collections::BTreeMap::<String, String>::new();
     let mut slack_state = String::new();
-    let mut preview = String::new();
-    let mut personal = String::new();
+    let mut personal = None;
     let code = rails_compat::totp::at(
         "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
         a.booted.app.clock.now().as_second(),
@@ -446,11 +508,98 @@ async fn google_callback_slack_opt_in_claim_matches_rails_over_real_http() {
     let mut differences = Vec::new();
     for row in expected["rows"].as_array().unwrap() {
         let name = row["name"].as_str().unwrap();
-        if name == "preview-complete" {
-            drive(&a, preview.parse().unwrap()).await;
-        }
-        if name == "import-complete" {
-            drive(&a, personal.parse().unwrap()).await;
+        match name {
+            "preview-needs-opt-in" | "preview-csrf" | "preview-start" => {
+                let reply = send_json(
+                    &mut b,
+                    address,
+                    Method::POST,
+                    CATALOG_SCAN,
+                    json!({}),
+                    name == "preview-csrf",
+                )
+                .await;
+                if name == "preview-start" {
+                    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+                    assert!(reply.json()["scanId"].is_number());
+                } else {
+                    assert_eq!(
+                        reply.status,
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        "{}",
+                        reply.text()
+                    );
+                    if name == "preview-needs-opt-in" {
+                        assert_eq!(
+                            reply.json()["error"]["message"],
+                            "Connect your Slack account first."
+                        );
+                    }
+                    assert_eq!(
+                        snapshot(&a, claimant, expected["columns"].clone()).await,
+                        row["state"]
+                    );
+                }
+                continue;
+            }
+            "preview-complete" => {
+                let catalog = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                    loop {
+                        let reply =
+                            send_json(&mut b, address, Method::GET, CATALOG, json!({}), false)
+                                .await;
+                        assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+                        let catalog = reply.json();
+                        if catalog["status"] != "running" {
+                            break catalog;
+                        }
+                        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                    }
+                })
+                .await
+                .unwrap();
+                assert_eq!(catalog["status"], "completed", "{catalog}");
+                assert_eq!(catalog["conversations"][0]["id"], "DCLAIM");
+                assert_eq!(
+                    catalog["conversations"][0]["peers"][0]["suggestedUserId"],
+                    PEER_ID
+                );
+                continue;
+            }
+            "import-start" => {
+                let reply = send_json(&mut b, address, Method::POST, IMPORT_START, json!({
+                    "window":"6m","conversations":[{"conversationId":"DCLAIM","userMappings":{"UPEER": PEER_ID}}]
+                }), false).await;
+                assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+                let body = reply.json();
+                assert_eq!(body["notice"], "Import started.");
+                let id = body["run"]["id"].as_i64().unwrap();
+                assert_eq!(id, 9000000002, "only the modal import creates a run");
+                assert_eq!(body["run"]["status"], "queued");
+                assert_eq!(
+                    snapshot(&a, claimant, expected["columns"].clone()).await,
+                    modal_claim_state(row["state"].clone(), claimant, id)
+                );
+                personal = Some(id);
+                continue;
+            }
+            "import-complete" => {
+                let id = personal.unwrap();
+                drive(&a, id).await;
+                let reply = send_json(
+                    &mut b,
+                    address,
+                    Method::GET,
+                    &format!("/api/v1/slack/imports/{id}/status"),
+                    json!({}),
+                    false,
+                )
+                .await;
+                assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+                assert_eq!(reply.json()["status"], "completed");
+                assert_eq!(reply.json()["importedRooms"][0]["conversationId"], "DCLAIM");
+            }
+            _ => {}
         }
         let (method, path, params) = match name {
             "login" => (Method::GET, "/session/new".into(), vec![]),
@@ -474,9 +623,6 @@ async fn google_callback_slack_opt_in_claim_matches_rails_over_real_http() {
                 "/two_factor_setup".into(),
                 vec![("code", code.as_str())],
             ),
-            "preview-needs-opt-in" | "preview-csrf" | "preview-start" => {
-                (Method::POST, "/slack/imports".into(), vec![])
-            }
             "slack-needs-sudo" | "slack-start" | "slack-retry" => (
                 Method::GET,
                 "/slack/oauth/start?return_to=/slack/imports".into(),
@@ -498,17 +644,11 @@ async fn google_callback_slack_opt_in_claim_matches_rails_over_real_http() {
                 ),
                 vec![],
             ),
-            "preview-complete" => (Method::GET, format!("/slack/imports/{preview}"), vec![]),
-            "import-start" => (
-                Method::POST,
-                "/slack/imports".into(),
-                vec![
-                    ("mode", "import"),
-                    ("dry_run_id", preview.as_str()),
-                    ("conversation_ids[]", "DCLAIM"),
-                ],
+            "import-complete" => (
+                Method::GET,
+                format!("/slack/imports/{}", personal.unwrap()),
+                vec![],
             ),
-            "import-complete" => (Method::GET, format!("/slack/imports/{personal}"), vec![]),
             "enrollment-required"
             | "personal-unconnected"
             | "opt-in-alert"
@@ -715,7 +855,10 @@ async fn google_callback_slack_opt_in_claim_matches_rails_over_real_http() {
         assert_eq!(flash, row["flash"], "{name}: flash");
         assert_eq!(
             snapshot(&a, claimant, expected["columns"].clone()).await,
-            row["state"],
+            personal.map_or_else(
+                || row["state"].clone(),
+                |id| modal_claim_state(row["state"].clone(), claimant, id)
+            ),
             "{name}: ownership"
         );
         if name == "google-sudo-confirm" {
@@ -762,12 +905,6 @@ async fn google_callback_slack_opt_in_claim_matches_rails_over_real_http() {
                 .1
                 .into_owned();
         }
-        if name == "preview-start" {
-            preview = reply.location().unwrap().rsplit('/').next().unwrap().into();
-        }
-        if name == "import-start" {
-            personal = reply.location().unwrap().rsplit('/').next().unwrap().into();
-        }
     }
     server.abort();
     let _ = server.await;
@@ -802,12 +939,23 @@ async fn google_callback_slack_opt_in_claim_matches_rails_over_real_http() {
         }
     }
     assert_eq!(
-        json!(calls),
-        expected["calls"],
-        "recorded transport and exact PKCE exchange inputs"
+        &calls[..4],
+        &expected["calls"].as_array().unwrap()[..4],
+        "recorded Google and Slack OAuth inputs"
+    );
+    assert_eq!(
+        &calls[4..],
+        [
+            json!({"provider":"slack","path":"/api/users.list","query":{"limit":"1000"}}),
+            json!({"provider":"slack","path":"/api/conversations.list","query":{"types":"im,mpim","exclude_archived":"true","limit":"1000"}}),
+            json!({"provider":"slack","path":"/api/conversations.history","query":{"channel":"DCLAIM","oldest":MODAL_OLDEST,"limit":"10"}}),
+            json!({"provider":"slack","path":"/api/conversations.history","query":{"channel":"DCLAIM","oldest":MODAL_OLDEST,"latest":MODAL_LATEST,"limit":"1000"}}),
+            json!({"provider":"slack","path":"/api/conversations.replies","query":{"channel":"DCLAIM","ts":PARENT_TS,"oldest":MODAL_OLDEST,"latest":MODAL_LATEST,"limit":"1000"}})
+        ],
+        "exact modal scan and import requests"
     );
     println!(
-        "Google → Slack claim HTTP parity: {} responses; 2 Google verifications; 2 personal jobs; {} ownership tables; {} byte mismatches",
+        "Google → Slack claim HTTP parity: {} responses; 2 Google verifications; modal scan and import; {} ownership tables; {} byte mismatches",
         expected["rows"].as_array().unwrap().len(),
         expected["columns"].as_object().unwrap().len(),
         differences.len()

@@ -8,10 +8,12 @@ use campfire_db::models::slack_import::SlackImport;
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
-use super::client::{Bounds, Client};
+use super::client::{Bounds, Client, ErrorKind};
 
 pub const STEP_BUDGET: Duration = Duration::from_secs(180);
 pub const CATCHUP_LOOKBACK: i64 = 30 * 24 * 60 * 60;
+const CHANNEL_CHANGED: &str =
+    "Channel visibility or archive state changed in Slack since the scan; rescan and re-select it";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
@@ -85,6 +87,7 @@ pub enum Operation {
     Save,
     Users(Value),
     Resolve,
+    SkipConversation(&'static str),
     Bounds,
     History(Value),
     Replies(Value),
@@ -288,7 +291,8 @@ impl<S: Store> Runner<S> {
         self.transition("messages").await
     }
     async fn messages(&mut self) -> anyhow::Result<Outcome> {
-        loop {
+        let workspace_modal = self.progress.modal() && self.progress.run.kind == "workspace";
+        'conversations: loop {
             let index = integer(&self.progress.state["convo_index"]) as usize;
             let ids = array(&self.progress.state["conversation_ids"]);
             let Some(id) = ids.get(index).cloned() else {
@@ -312,9 +316,12 @@ impl<S: Store> Runner<S> {
             let name = self.progress.entry_mut()["name"].clone();
             self.progress.stats["current"] = name;
             let id = string(&id);
-            if self.progress.run.options["room_targets"][&id] == "skip" {
-                self.progress.entry_mut()["target"] = json!({"action":"skip","room_id":null,
-                    "room_name":self.progress.entry_mut()["name"]});
+            let skip_target = self.progress.run.options["room_targets"][&id] == "skip";
+            if skip_target || truthy(&self.progress.state["convo"]["skipped"]) {
+                if skip_target {
+                    self.progress.entry_mut()["target"] = json!({"action":"skip","room_id":null,
+                        "room_name":self.progress.entry_mut()["name"]});
+                }
                 if !self.advance().await? {
                     return Ok(Outcome::Stopped);
                 }
@@ -324,10 +331,23 @@ impl<S: Store> Runner<S> {
                         return Ok(Outcome::Stopped);
                     }
                     let cursor = present(&self.progress.state["convo"]["members_cursor"]);
-                    let page = self
+                    let page = match self
                         .client
                         .conversations_members(&id, cursor.as_deref(), 1000)
-                        .await?;
+                        .await
+                    {
+                        Ok(page) => page,
+                        Err(error) if workspace_modal && error.kind == ErrorKind::Request => {
+                            if !self.skip_changed_channel().await? {
+                                return Ok(Outcome::Stopped);
+                            }
+                            if self.over_budget() {
+                                break 'conversations;
+                            }
+                            continue 'conversations;
+                        }
+                        Err(error) => return Err(error.into()),
+                    };
                     let members = self.progress.state["convo"]["member_ids"]
                         .as_array_mut()
                         .expect("members");
@@ -351,6 +371,15 @@ impl<S: Store> Runner<S> {
                     }
                 }
                 if truthy(&self.progress.state["convo"]["members_done"]) {
+                    if workspace_modal && !self.channel_unchanged(&id).await? {
+                        if !self.skip_changed_channel().await? {
+                            return Ok(Outcome::Stopped);
+                        }
+                        if self.over_budget() {
+                            break;
+                        }
+                        continue;
+                    }
                     if !self.commit(Operation::Resolve).await? {
                         return Ok(Outcome::Stopped);
                     }
@@ -412,6 +441,26 @@ impl<S: Store> Runner<S> {
             Outcome::Stopped
         })
     }
+    async fn skip_changed_channel(&mut self) -> anyhow::Result<bool> {
+        Ok(self
+            .commit(Operation::SkipConversation(CHANNEL_CHANGED))
+            .await?
+            && self.advance().await?)
+    }
+
+    async fn channel_unchanged(&self, id: &str) -> anyhow::Result<bool> {
+        match self.client.conversations_info(id).await {
+            Ok(info) => {
+                let channel = &info["channel"];
+                Ok(channel["id"] == id
+                    && channel["is_archived"] == false
+                    && channel["is_private"] == self.progress.conversation()["is_private"])
+            }
+            Err(error) if error.kind == ErrorKind::Request => Ok(false),
+            Err(error) => Err(error.into()),
+        }
+    }
+
     async fn advance(&mut self) -> anyhow::Result<bool> {
         self.progress.entry_mut()["done"] = json!(true);
         if self.progress.modal() {

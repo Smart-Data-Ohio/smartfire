@@ -1,16 +1,17 @@
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use campfire_db::models::slack::{SlackConnection, SlackWorkspace};
 use campfire_db::models::slack_catalog::{
     CatalogConversation, CatalogKind, ScanProgress, SlackCatalogScan, SlackTimeWindow,
-    SlackWorkspaceUser,
+    SlackWorkspaceProfile, SlackWorkspaceUser,
 };
-use campfire_db::{Connection, Result, Timestamp, User};
+use campfire_db::{CachedStatements, Connection, Result, Timestamp, User};
 use futures_util::future::{AbortHandle, Abortable};
 use futures_util::stream::{self, StreamExt};
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 use serde_json::Value;
 
 use super::client::{Bounds, Client, Error, ErrorKind};
@@ -149,9 +150,17 @@ impl Scan<'_> {
             .buffer_unordered(6);
         while let Some(result) = probes.next().await {
             progress.checked_count += 1;
-            match result? {
-                Some(item) => progress.items.push(item),
-                None => progress.skipped_stale += 1,
+            match result {
+                Ok(Some(item)) => progress.items.push(item),
+                Ok(None) => progress.skipped_stale += 1,
+                Err(error)
+                    if error
+                        .downcast_ref::<Error>()
+                        .is_some_and(|error| error.kind == ErrorKind::Request) =>
+                {
+                    progress.skipped_empty += 1;
+                }
+                Err(error) => return Err(error),
             }
             if progress.checked_count % 5 == 0 && !self.persist(&progress, false).await? {
                 return Ok(());
@@ -186,7 +195,10 @@ impl Scan<'_> {
         let mut cursor = None;
         let mut users = Vec::new();
         loop {
-            let page = retry(|| self.client.users_list(cursor.as_deref(), PAGE_LIMIT)).await?;
+            self.touch_heartbeat().await?;
+            let page = self
+                .retry(|| self.client.users_list(cursor.as_deref(), PAGE_LIMIT))
+                .await?;
             users.extend(array(&page["members"]).iter().filter_map(workspace_user));
             cursor = next_cursor(&page);
             if cursor.is_none() {
@@ -195,12 +207,18 @@ impl Scan<'_> {
         }
         let grant = self.grant.clone();
         let id = self.id;
+        let kind = self.kind;
         Ok(self
             .app
             .db
             .write(move |tx| {
                 if SlackCatalogScan::running(tx, id, &grant)? {
-                    SlackWorkspaceUser::replace(tx, workspace, &users)?;
+                    match kind {
+                        CatalogKind::Workspace => {
+                            SlackWorkspaceUser::replace(tx, workspace, &users)?
+                        }
+                        CatalogKind::Personal => SlackWorkspaceUser::upsert(tx, workspace, &users)?,
+                    }
                 }
                 Ok(users)
             })
@@ -221,11 +239,13 @@ impl Scan<'_> {
         let mut seen = HashSet::new();
         let mut items = Vec::new();
         loop {
-            let page = retry(|| {
-                self.client
-                    .conversations_list(types, true, cursor.as_deref(), PAGE_LIMIT)
-            })
-            .await?;
+            self.touch_heartbeat().await?;
+            let page = self
+                .retry(|| {
+                    self.client
+                        .conversations_list(types, true, cursor.as_deref(), PAGE_LIMIT)
+                })
+                .await?;
             for channel in array(&page["channels"]) {
                 if let Some(item) = candidate(
                     channel,
@@ -252,42 +272,54 @@ impl Scan<'_> {
         oldest_ts: &str,
         oldest: Timestamp,
     ) -> anyhow::Result<Option<CatalogConversation>> {
-        let history = retry(|| {
-            self.client.conversations_history(
-                &item.id,
-                Bounds {
-                    oldest: Some(oldest_ts),
-                    latest: None,
-                },
-                None,
-                10,
-            )
-        })
-        .await?;
-        let latest = array(&history["messages"])
-            .iter()
-            .filter(|message| super::markdown::has_importable_content(message))
-            .filter_map(|message| {
-                let raw = super::markdown::edited_message(message)
-                    .and_then(|edited| edited["ts"].as_str())
-                    .or_else(|| message["ts"].as_str())?;
-                let time = slack_timestamp(raw)?;
-                (time >= oldest).then_some((time, raw))
-            })
-            .max_by_key(|(time, _)| *time);
-        let Some((_, latest)) = latest else {
+        let mut cursor = None;
+        for page in 0..=5 {
+            let history = self
+                .retry(|| {
+                    self.client.conversations_history(
+                        &item.id,
+                        Bounds {
+                            oldest: Some(oldest_ts),
+                            latest: None,
+                        },
+                        cursor.as_deref(),
+                        if page == 0 { 10 } else { 100 },
+                    )
+                })
+                .await?;
+            let latest = array(&history["messages"])
+                .iter()
+                .filter(|message| super::markdown::has_importable_content(message))
+                .filter_map(|message| {
+                    let raw = super::markdown::edited_message(message)
+                        .and_then(|edited| edited["ts"].as_str())
+                        .or_else(|| message["ts"].as_str())?;
+                    let time = slack_timestamp(raw)?;
+                    (time >= oldest).then_some((time, raw))
+                })
+                .max_by_key(|(time, _)| *time);
+            if let Some((_, latest)) = latest {
+                item.last_message_at = latest.into();
+                break;
+            }
+            cursor = next_cursor(&history);
+            if cursor.is_none() {
+                return Ok(None);
+            }
+        }
+        if item.last_message_at.is_empty() {
             return Ok(None);
-        };
-        item.last_message_at = latest.into();
+        }
         if item.is_mpim {
             let mut cursor = None;
             let mut members = indexmap::IndexSet::new();
             loop {
-                let page = retry(|| {
-                    self.client
-                        .conversations_members(&item.id, cursor.as_deref(), PAGE_LIMIT)
-                })
-                .await?;
+                let page = self
+                    .retry(|| {
+                        self.client
+                            .conversations_members(&item.id, cursor.as_deref(), PAGE_LIMIT)
+                    })
+                    .await?;
                 members.extend(array(&page["members"]).iter().filter_map(present));
                 cursor = next_cursor(&page);
                 if cursor.is_none() {
@@ -297,6 +329,39 @@ impl Scan<'_> {
             item.member_ids = members.into_iter().collect();
         }
         Ok(Some(item))
+    }
+
+    async fn touch_heartbeat(&self) -> Result<()> {
+        let id = self.id;
+        self.app
+            .db
+            .write(move |tx| SlackCatalogScan::touch_heartbeat(tx, id))
+            .await
+    }
+
+    async fn retry<F>(&self, mut request: impl FnMut() -> F) -> anyhow::Result<Value>
+    where
+        F: Future<Output = std::result::Result<Value, Error>>,
+    {
+        for _ in 0..2 {
+            match request().await {
+                Err(error) if error.kind == ErrorKind::RateLimited => {
+                    let delay = error.retry_after.unwrap_or(60);
+                    if delay > 60 {
+                        return Err(error.into());
+                    }
+                    for interval in [delay.min(30), delay.saturating_sub(30)] {
+                        if interval > 0 {
+                            self.touch_heartbeat().await?;
+                            tokio::time::sleep(Duration::from_secs(interval)).await;
+                        }
+                    }
+                    self.touch_heartbeat().await?;
+                }
+                result => return Ok(result?),
+            }
+        }
+        Ok(request().await?)
     }
 
     async fn persist(&self, progress: &ScanProgress, complete: bool) -> Result<bool> {
@@ -343,21 +408,6 @@ impl Scan<'_> {
             Ok(())
         }).await
     }
-}
-
-async fn retry<F>(mut request: impl FnMut() -> F) -> std::result::Result<Value, Error>
-where
-    F: Future<Output = std::result::Result<Value, Error>>,
-{
-    for _ in 0..2 {
-        match request().await {
-            Err(error)
-                if error.kind == ErrorKind::RateLimited
-                    && error.retry_after.is_some_and(|delay| delay <= 15) => {}
-            result => return result,
-        }
-    }
-    request().await
 }
 
 fn next_cursor(page: &Value) -> Option<String> {
@@ -449,24 +499,44 @@ fn candidate(
 
 pub fn human_users(conn: &Connection) -> Result<Vec<User>> {
     let mut statement = conn.prepare(
-        "SELECT u.* FROM users u WHERE u.status=0 AND u.role!=2
+        "SELECT u.* FROM users u WHERE u.status=0 AND u.role IN (0, 1)
          AND NOT EXISTS(SELECT 1 FROM agents a WHERE a.user_id=u.id AND a.kind='personal')
          ORDER BY LOWER(u.name),u.id",
     )?;
-    Ok(statement
-        .query_map([], User::from_row)?
-        .collect::<rusqlite::Result<_>>()?)
+    let mut humans = Vec::new();
+    for user in statement.query_map([], User::from_row)? {
+        let user = user?;
+        if !campfire_db::user::slack_placeholder::is_unclaimed_slack_placeholder(conn, user.id)? {
+            humans.push(user);
+        }
+    }
+    Ok(humans)
+}
+
+/// A verified Slack identity is reserved in both directions within its workspace.
+pub fn identity_conflicts(
+    conn: &Connection,
+    workspace: i64,
+    slack_id: &str,
+    user_id: i64,
+) -> Result<bool> {
+    Ok(conn.query_row_cached(
+        "SELECT EXISTS(SELECT 1 FROM slack_connections
+         WHERE slack_workspace_id=?1 AND access_token IS NOT NULL AND disconnected_reason IS NULL
+           AND ((slack_user_id=?2 AND user_id!=?3) OR (user_id=?3 AND slack_user_id!=?2)))",
+        params![workspace, slack_id, user_id],
+        |row| row.get(0),
+    )?)
 }
 
 pub fn peers(
     conn: &Connection,
     grant: &SlackConnection,
     participants: &HashSet<&str>,
-    directory: &[SlackWorkspaceUser],
+    directory: &[SlackWorkspaceProfile],
     eligible: &[User],
 ) -> Result<HashMap<String, campfire_api_types::SlackCatalogPeer>> {
     use campfire_db::user::email_addresses::{ExternalEmailMatch, match_external_addresses};
-    use campfire_db::user::slack_placeholder::is_unclaimed_slack_placeholder;
 
     let users_by_id: HashMap<_, _> = eligible.iter().map(|user| (user.id, user)).collect();
     let directory: HashMap<_, _> = directory
@@ -496,15 +566,28 @@ pub fn peers(
             let cached = directory.get(id);
             let name = cached.map_or_else(|| "Slack user".into(), |user| user.display_name.clone());
             let email = cached.and_then(|user| user.email.clone());
+            if cached.is_some_and(|user| user.is_bot || user.is_deleted) {
+                return Ok((
+                    id.into(),
+                    campfire_api_types::SlackCatalogPeer {
+                        slack_user_id: id.into(),
+                        name,
+                        email,
+                        suggested_user_id: None,
+                        match_source: None,
+                        verified: false,
+                    },
+                ));
+            }
             let verified = verified_query
-                .query_map(params![grant.slack_workspace_id, id], |row| row.get(0))?
-                .collect::<rusqlite::Result<Vec<i64>>>()?
-                .into_iter()
-                .find(|uid| users_by_id.contains_key(uid));
+                .query_row(params![grant.slack_workspace_id, id], |row| {
+                    row.get::<_, i64>(0)
+                })
+                .optional()?
+                .filter(|uid| users_by_id.contains_key(uid));
             let mapped = if verified.is_none()
                 && let Some(uid) = users::mapped_id(conn, grant.slack_workspace_id, "user", id)?
                 && users_by_id.contains_key(&uid)
-                && !is_unclaimed_slack_placeholder(conn, uid)?
             {
                 Some(uid)
             } else {
@@ -521,19 +604,31 @@ pub fn peers(
                 }
                 ExternalEmailMatch::Taken => None,
             };
-            let suggested_user_id = verified.or(mapped).or_else(matched_email).or_else(|| {
-                names
-                    .get(&super::payload::downcase(&cached?.display_name))
-                    .copied()
-                    .flatten()
-            });
+            let suggestion = verified
+                .or(mapped)
+                .map(|id| (id, "verified"))
+                .or_else(|| matched_email().map(|id| (id, "email")))
+                .or_else(|| {
+                    names
+                        .get(&super::payload::downcase(&cached?.display_name))
+                        .copied()
+                        .flatten()
+                        .map(|id| (id, "name"))
+                });
+            let suggestion = match suggestion {
+                Some((uid, _)) if identity_conflicts(conn, grant.slack_workspace_id, id, uid)? => {
+                    None
+                }
+                other => other,
+            };
             Ok((
                 id.into(),
                 campfire_api_types::SlackCatalogPeer {
                     slack_user_id: id.into(),
                     name,
                     email,
-                    suggested_user_id,
+                    suggested_user_id: suggestion.map(|(id, _)| id),
+                    match_source: suggestion.map(|(_, source)| source.into()),
                     verified: verified.is_some(),
                 },
             ))

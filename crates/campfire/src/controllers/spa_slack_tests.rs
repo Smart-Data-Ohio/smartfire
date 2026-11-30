@@ -117,11 +117,6 @@ async fn a_finished_full_import(a: &TestApp, _: &mut Browser<'_>) -> Value {
     json!(run(a, "workspace", "import", "completed", options).await)
 }
 
-async fn a_finished_preview(a: &TestApp, _: &mut Browser<'_>) -> Value {
-    set_up(a, true).await;
-    json!(run(a, "personal", "dry_run", "completed", json!({})).await)
-}
-
 async fn a_finished_personal_import(a: &TestApp, _: &mut Browser<'_>) -> Value {
     set_up(a, true).await;
     json!(
@@ -308,7 +303,8 @@ async fn a_run_reads_as_its_classic_page() {
     assert_eq!(run.kind, api::SlackRunKind::Workspace);
     assert_eq!(run.mode, api::SlackRunMode::DryRun);
     assert_eq!(run.status, api::SlackRunStatus::Completed);
-    assert!(run.plan_ready);
+    assert!(!run.plan_ready);
+    assert!(!run.catch_up);
     assert!(!run.active);
     assert!(!run.cancellable);
     assert_eq!(run.started_by, "David");
@@ -434,6 +430,80 @@ async fn a_run_reads_as_its_classic_page() {
 /// A second dry run, still running, beside whatever the test set up.
 pub(super) async fn running_dry_run(a: &TestApp) -> i64 {
     run(a, "workspace", "dry_run", "running", json!({})).await
+}
+
+#[tokio::test]
+async fn slack_admin_run_management_hides_personal_details() {
+    let Some(a) = app().await else { return };
+    set_up(&a, true).await;
+    let workspace = run(&a, "workspace", "import", "running", json!({})).await;
+    let personal = run(&a, "personal", "import", "running", json!({})).await;
+    a.db()
+        .write(move |tx| {
+            let stats = json!({"phase":"messages","current":"Coworker DM", "counts":{"messages":1},
+            "conversations":[{"id":"DSECRET","done":true,"target":{
+                "room_id":1234,"room_name":"Coworker DM","action":"merge","direct":true
+            }}]});
+            tx.conn().execute(
+                "UPDATE slack_imports SET user_id=?,stats=?,error='Secret Slack name' WHERE id=?",
+                params![KEVIN, stats.to_string(), personal],
+            )?;
+            campfire_db::models::slack_import::SlackImport::record_issue(
+                tx,
+                personal,
+                campfire_db::models::slack_import::IssueLevel::Warning,
+                Some("channel:DSECRET"),
+                "A personal conversation warning",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let mut admin = a.sign_in(DAVID).await;
+    let mut member = a.sign_in(KEVIN).await;
+    let setup: api::SlackSetup = parse(&admin.send(get("/api/v1/admin/slack")).await);
+    assert_eq!(setup.active_run.unwrap().id, workspace);
+    let page: api::SlackRunPage = parse(
+        &admin
+            .send(get(&format!("/api/v1/admin/slack/runs/{personal}")))
+            .await,
+    );
+    assert!(page.issues.is_empty());
+    for actual in [
+        page.run,
+        parse(
+            &admin
+                .send(get(&format!("/api/v1/admin/slack/runs/{personal}/status")))
+                .await,
+        ),
+    ] {
+        assert!(actual.imported_rooms.is_empty());
+        assert!(actual.current.is_none());
+        assert!(actual.error.is_none());
+        assert_eq!(actual.phase.as_deref(), Some("messages"));
+        assert_eq!(actual.counts.unwrap().messages, 1);
+        assert_eq!(actual.issues_count, 1);
+        assert!(actual.cancellable);
+    }
+    let own: api::SlackRun = parse(
+        &member
+            .send(get(&format!("/api/v1/slack/imports/{personal}/status")))
+            .await,
+    );
+    assert_eq!(own.current.as_deref(), Some("Coworker DM"));
+    assert_eq!(own.imported_rooms[0].room_name, "Coworker DM");
+    a.db()
+        .write(move |tx| {
+            tx.conn().execute(
+                "UPDATE slack_imports SET status='completed' WHERE id=?",
+                [workspace],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let setup: api::SlackSetup = parse(&admin.send(get("/api/v1/admin/slack")).await);
+    assert!(setup.active_run.is_none());
 }
 
 #[tokio::test]
@@ -704,335 +774,54 @@ async fn disconnecting_waits_for_a_running_import_as_the_classic_button_does() {
 // --- Workspace runs ----------------------------------------------------------------------------
 
 #[tokio::test]
-async fn a_dry_run_starts_as_the_classic_form_does() {
-    let Some(spa_side) = assert_parity(
-        connected,
-        async |b, _| {
-            classic(
-                b,
-                Method::POST,
-                "/account/slack_import/runs",
-                &[
-                    ("include_private", "0"),
-                    ("oldest", "2026-01-02"),
-                    ("latest", "2026-01-03"),
-                ],
-            )
-            .await
-        },
-        async |b, _| {
-            let change: api::SlackRunChange = spa(
-                b,
-                Method::POST,
-                "/api/v1/admin/slack/runs",
-                json!({"includePrivate": false, "oldest": "2026-01-02", "latest": "2026-01-03"}),
-            )
-            .await;
-            assert_eq!(change.notice, "Dry run started.");
-            assert_eq!(change.run.mode, api::SlackRunMode::DryRun);
-            // The job runner may already have picked the run up, so its status isn't pinned.
-            assert_eq!(change.run.kind, api::SlackRunKind::Workspace);
-        },
-    )
-    .await
-    else {
-        return;
-    };
-    assert!(
-        audits(&spa_side).contains("slack.import.start"),
-        "{}",
-        audits(&spa_side)
-    );
-    assert_ne!(spa_side.rows["slack_imports"], json!([]), "the new run");
-}
-
-#[tokio::test]
-async fn a_dry_run_with_no_dates_starts_as_the_classic_form_does() {
-    assert_parity(
-        connected,
-        async |b, _| classic(b, Method::POST, "/account/slack_import/runs", &[]).await,
-        async |b, _| {
-            let _: api::SlackRunChange = spa(
-                b,
-                Method::POST,
-                "/api/v1/admin/slack/runs",
-                json!({"includePrivate": true, "oldest": null, "latest": null}),
-            )
-            .await;
-        },
-    )
-    .await;
-}
-
-#[tokio::test]
-async fn a_dry_run_waits_for_another_run_as_the_classic_form_does() {
-    assert_parity(
-        a_running_dry_run,
-        async |b, _| {
-            let text = flash(b, Method::POST, "/account/slack_import/runs", &[]).await;
-            assert!(text.contains("Another import is already running. Wait for it to finish."));
-        },
-        async |b, _| {
-            refused(
-                b,
-                Method::POST,
-                "/api/v1/admin/slack/runs",
-                json!({"includePrivate": true, "oldest": null, "latest": null}),
-                "Another import is already running. Wait for it to finish.",
-            )
-            .await
-        },
-    )
-    .await;
-}
-
-#[tokio::test]
-async fn a_dry_run_needs_a_connection_as_the_classic_form_does() {
-    async fn unconnected(a: &TestApp, _: &mut Browser<'_>) -> Value {
-        set_up(a, false).await;
-        Value::Null
+async fn slack_legacy_starts_refuse_without_creating_runs() {
+    let Some(a) = app().await else { return };
+    set_up(&a, true).await;
+    let preview = run(&a, "workspace", "dry_run", "completed", json!({})).await;
+    let import = run(&a, "workspace", "import", "completed", json!({})).await;
+    let mut admin = a.sign_in(DAVID).await;
+    let mut member = a.sign_in(KEVIN).await;
+    let before = dump(&a).await;
+    let alert = "Start Slack imports from the Slack import modal.";
+    for (api, classic, payload, form) in [
+        (
+            "/api/v1/admin/slack/runs".into(),
+            "/account/slack_import/runs".into(),
+            json!({"includePrivate":true}),
+            vec![("include_private", "1")],
+        ),
+        (
+            format!("/api/v1/admin/slack/runs/{preview}/import"),
+            format!("/account/slack_import/runs/{preview}/import"),
+            json!({"conversationIds":["C1"],"preset":"full"}),
+            vec![("conversation_ids[]", "C1"), ("preset", "full")],
+        ),
+        (
+            format!("/api/v1/admin/slack/runs/{import}/catch_up"),
+            format!("/account/slack_import/runs/{import}/catch_up"),
+            json!({}),
+            vec![],
+        ),
+        (
+            "/api/v1/slack/imports".into(),
+            "/slack/imports".into(),
+            json!({"conversationIds":["G2"],"mode":"import"}),
+            vec![("conversation_ids[]", "G2"), ("mode", "import")],
+        ),
+    ] {
+        let browser = if api.starts_with("/api/v1/admin/") {
+            &mut admin
+        } else {
+            &mut member
+        };
+        refused(browser, Method::POST, &api, payload, alert).await;
+        assert!(
+            flash(browser, Method::POST, &classic, &form)
+                .await
+                .contains(alert)
+        );
     }
-    assert_parity(
-        unconnected,
-        async |b, _| {
-            let text = flash(b, Method::POST, "/account/slack_import/runs", &[]).await;
-            assert!(text.contains("Connect your Slack account first."));
-        },
-        async |b, _| {
-            refused(
-                b,
-                Method::POST,
-                "/api/v1/admin/slack/runs",
-                json!({"includePrivate": true, "oldest": null, "latest": null}),
-                "Connect your Slack account first.",
-            )
-            .await
-        },
-    )
-    .await;
-}
-
-/// A room the plan offers, from the plan (reading it writes nothing).
-async fn a_plan_room(b: &mut Browser<'_>, run: &Value) -> String {
-    let plan: api::SlackPlan = parse(
-        &b.send(get(&format!("/api/v1/admin/slack/runs/{run}/plan")))
-            .await,
-    );
-    plan.rooms.first().expect("a room").id.to_string()
-}
-
-#[tokio::test]
-async fn a_test_import_starts_as_the_classic_form_does() {
-    let Some(spa_side) = assert_parity(
-        a_finished_dry_run,
-        async |b, run| {
-            let room = a_plan_room(b, &run).await;
-            classic(
-                b,
-                Method::POST,
-                &format!("/account/slack_import/runs/{run}/import"),
-                &[
-                    ("preset", "test"),
-                    ("conversation_ids[]", "C1"),
-                    ("conversation_ids[]", "G2"),
-                    ("room_targets[C1]", &room),
-                    ("room_targets[G2]", "new"),
-                    ("room_targets[D3]", "skip"),
-                    ("oldest", "2026-01-05"),
-                    ("latest", "2026-01-06"),
-                ],
-            )
-            .await
-        },
-        async |b, run| {
-            let room = a_plan_room(b, &run).await;
-            let change: api::SlackRunChange = spa(
-                b,
-                Method::POST,
-                &format!("/api/v1/admin/slack/runs/{run}/import"),
-                json!({
-                    "conversationIds": ["C1", "G2"],
-                    "roomTargets": {"C1": room, "G2": "new", "D3": "skip"},
-                    "preset": "test",
-                    "oldest": "2026-01-05",
-                    "latest": "2026-01-06"
-                }),
-            )
-            .await;
-            assert_eq!(change.notice, "Test import started.");
-            assert_eq!(change.run.mode, api::SlackRunMode::Import);
-        },
-    )
-    .await
-    else {
-        return;
-    };
-    assert!(
-        audits(&spa_side)
-            .replace('\\', "")
-            .contains("\"preset\":\"test\""),
-        "{}",
-        audits(&spa_side)
-    );
-}
-
-#[tokio::test]
-async fn a_full_import_starts_as_the_classic_form_does() {
-    assert_parity(
-        a_finished_dry_run,
-        async |b, run| {
-            classic(
-                b,
-                Method::POST,
-                &format!("/account/slack_import/runs/{run}/import"),
-                &[
-                    ("preset", "full"),
-                    ("conversation_ids[]", "C1"),
-                    ("conversation_ids[]", "D3"),
-                    ("room_targets[C1]", "new"),
-                    ("room_targets[D3]", "new"),
-                    ("oldest", "2026-01-05"),
-                ],
-            )
-            .await
-        },
-        async |b, run| {
-            let change: api::SlackRunChange = spa(
-                b,
-                Method::POST,
-                &format!("/api/v1/admin/slack/runs/{run}/import"),
-                json!({
-                    "conversationIds": ["C1", "D3"],
-                    "roomTargets": {"C1": "new", "D3": "new"},
-                    "preset": "full",
-                    "oldest": "2026-01-05",
-                    "latest": null
-                }),
-            )
-            .await;
-            assert_eq!(change.notice, "Full import started.");
-        },
-    )
-    .await;
-}
-
-#[tokio::test]
-async fn an_import_needs_a_checked_conversation_as_the_classic_form_does() {
-    assert_parity(
-        a_finished_dry_run,
-        async |b, run| {
-            let text = flash(
-                b,
-                Method::POST,
-                &format!("/account/slack_import/runs/{run}/import"),
-                &[("preset", "full")],
-            )
-            .await;
-            assert!(text.contains("Check at least one conversation to import."));
-        },
-        async |b, run| {
-            refused(
-                b,
-                Method::POST,
-                &format!("/api/v1/admin/slack/runs/{run}/import"),
-                json!({"conversationIds": [], "roomTargets": {}, "preset": "full", "oldest": null, "latest": null}),
-                "Check at least one conversation to import.",
-            )
-            .await
-        },
-    )
-    .await;
-}
-
-#[tokio::test]
-async fn an_import_takes_only_the_dry_runs_conversations_as_the_classic_form_does() {
-    assert_parity(
-        a_finished_dry_run,
-        async |b, run| {
-            let text = flash(
-                b,
-                Method::POST,
-                &format!("/account/slack_import/runs/{run}/import"),
-                &[("conversation_ids[]", "NOPE")],
-            )
-            .await;
-            assert!(text.contains("Those conversations are not in the dry run."));
-        },
-        async |b, run| {
-            refused(
-                b,
-                Method::POST,
-                &format!("/api/v1/admin/slack/runs/{run}/import"),
-                json!({"conversationIds": ["NOPE"], "roomTargets": {}, "preset": "test", "oldest": null, "latest": null}),
-                "Those conversations are not in the dry run.",
-            )
-            .await
-        },
-    )
-    .await;
-}
-
-#[tokio::test]
-async fn a_catch_up_starts_as_the_classic_button_does() {
-    let Some(spa_side) = assert_parity(
-        a_finished_full_import,
-        async |b, run| {
-            classic(
-                b,
-                Method::POST,
-                &format!("/account/slack_import/runs/{run}/catch_up"),
-                &[],
-            )
-            .await
-        },
-        async |b, run| {
-            let change: api::SlackRunChange = spa(
-                b,
-                Method::POST,
-                &format!("/api/v1/admin/slack/runs/{run}/catch_up"),
-                Value::Null,
-            )
-            .await;
-            assert_eq!(change.notice, "Catch-up import started.");
-        },
-    )
-    .await
-    else {
-        return;
-    };
-    assert!(
-        audits(&spa_side).contains("catch_up"),
-        "{}",
-        audits(&spa_side)
-    );
-}
-
-#[tokio::test]
-async fn a_catch_up_needs_a_full_import_as_the_classic_button_does() {
-    assert_parity(
-        a_finished_dry_run,
-        async |b, run| {
-            let text = flash(
-                b,
-                Method::POST,
-                &format!("/account/slack_import/runs/{run}/catch_up"),
-                &[],
-            )
-            .await;
-            assert!(text.contains("Catch-up starts from a completed full import."));
-        },
-        async |b, run| {
-            refused(
-                b,
-                Method::POST,
-                &format!("/api/v1/admin/slack/runs/{run}/catch_up"),
-                Value::Null,
-                "Catch-up starts from a completed full import.",
-            )
-            .await
-        },
-    )
-    .await;
+    assert_eq!(dump(&a).await, before);
 }
 
 #[tokio::test]
@@ -1183,114 +972,6 @@ fn askama_escape(text: &str) -> String {
 // --- Personal runs -----------------------------------------------------------------------------
 
 #[tokio::test]
-async fn a_preview_starts_as_the_classic_form_does() {
-    let Some(spa_side) = assert_parity(
-        connected,
-        async |b, _| classic(b, Method::POST, "/slack/imports", &[]).await,
-        async |b, _| {
-            let change: api::SlackRunChange = spa(
-                b,
-                Method::POST,
-                "/api/v1/slack/imports",
-                json!({"mode": "dry_run", "dryRunId": null, "conversationIds": []}),
-            )
-            .await;
-            assert_eq!(change.notice, "Preview started.");
-            assert_eq!(change.run.kind, api::SlackRunKind::Personal);
-        },
-    )
-    .await
-    else {
-        return;
-    };
-    assert_ne!(spa_side.rows["slack_imports"], json!([]), "the new run");
-}
-
-#[tokio::test]
-async fn a_personal_import_starts_from_the_preview_as_the_classic_form_does() {
-    assert_parity(
-        a_finished_preview,
-        async |b, run| {
-            let run = run.to_string();
-            classic(
-                b,
-                Method::POST,
-                "/slack/imports",
-                &[
-                    ("mode", "import"),
-                    ("dry_run_id", &run),
-                    ("conversation_ids[]", "D3"),
-                    ("conversation_ids[]", "C1"),
-                ],
-            )
-            .await
-        },
-        async |b, run| {
-            let change: api::SlackRunChange = spa(
-                b,
-                Method::POST,
-                "/api/v1/slack/imports",
-                json!({"mode": "import", "dryRunId": run, "conversationIds": ["D3", "C1"]}),
-            )
-            .await;
-            assert_eq!(change.notice, "Import started.");
-            assert_eq!(change.run.mode, api::SlackRunMode::Import);
-        },
-    )
-    .await;
-}
-
-#[tokio::test]
-async fn a_personal_import_needs_a_preview_as_the_classic_form_does() {
-    assert_parity(
-        connected,
-        async |b, _| {
-            let text = flash(
-                b,
-                Method::POST,
-                "/slack/imports",
-                &[("mode", "import"), ("conversation_ids[]", "D3")],
-            )
-            .await;
-            assert!(text.contains("Run a preview first."));
-        },
-        async |b, _| {
-            refused(
-                b,
-                Method::POST,
-                "/api/v1/slack/imports",
-                json!({"mode": "import", "dryRunId": null, "conversationIds": ["D3"]}),
-                "Run a preview first.",
-            )
-            .await
-        },
-    )
-    .await;
-}
-
-#[tokio::test]
-async fn a_personal_import_waits_for_your_own_as_the_classic_form_does() {
-    assert_parity(
-        a_running_personal_import,
-        async |b, _| {
-            let text = flash(b, Method::POST, "/slack/imports", &[]).await;
-            assert!(text.contains("You already have an import running. Wait for it to finish."));
-        },
-        async |b, _| {
-            refused(
-                b,
-                Method::POST,
-                "/api/v1/slack/imports",
-                json!({"mode": "dry_run", "dryRunId": null, "conversationIds": []}),
-                "You already have an import running. Wait for it to finish.",
-            )
-            .await
-        },
-    )
-    .await;
-}
-
-#[tokio::test]
 async fn a_personal_import_cancels_as_the_classic_button_cancels_it() {
     assert_parity(
         a_running_personal_import,
@@ -1341,7 +1022,7 @@ async fn a_personal_import_undoes_as_the_classic_button_undoes_it() {
 /// as before. A notice a classic write left goes with the redirect to the SPA shell, which shows
 /// it once.
 #[tokio::test]
-async fn the_slack_pages_redirect_but_their_forms_stay_classic() {
+async fn the_slack_pages_redirect_and_legacy_starts_flash_once() {
     use campfire_db::models::user::ui_preference::{self, UiPreference};
 
     let Some(a) = app().await else { return };
@@ -1398,7 +1079,7 @@ async fn the_slack_pages_redirect_but_their_forms_stay_classic() {
         kept.location()
     );
 
-    // The classic form's start runs as before and answers with the classic redirect.
+    // The retired form redirects with an alert that the SPA shows once.
     let save = david
         .write(
             Req::new(Method::POST, "/account/slack_import/runs")
@@ -1415,16 +1096,24 @@ async fn the_slack_pages_redirect_but_their_forms_stay_classic() {
     assert_eq!(redirected.status, StatusCode::FOUND);
     let spa = redirected
         .location()
-        .filter(|spa| spa.starts_with("http://campfire.test/app/admin/slack/runs/"))
+        .filter(|spa| spa.starts_with("http://campfire.test/app/admin/slack"))
         .unwrap_or_else(|| panic!("{:?}", redirected.location()))
         .trim_start_matches("http://campfire.test")
         .to_owned();
     let shown = david.get(&spa).await;
     assert_eq!(shown.status, StatusCode::OK, "{:?}", shown.location());
-    assert!(shown.text().contains("Dry run started."));
+    assert!(
+        shown
+            .text()
+            .contains("Start Slack imports from the Slack import modal.")
+    );
     let again = david.get(&spa).await;
     assert_eq!(again.status, StatusCode::OK);
-    assert!(!again.text().contains("Dry run started."));
+    assert!(
+        !again
+            .text()
+            .contains("Start Slack imports from the Slack import modal.")
+    );
 
     // A HEAD navigation redirects as a GET does.
     let head = david
@@ -1624,58 +1313,9 @@ async fn bot_keys_and_agent_tokens_are_refused() {
     assert_eq!(dump(&a).await, before, "nothing changed");
 }
 
-#[tokio::test]
-async fn two_racing_starts_begin_one_run() {
-    let Some(a) = app().await else { return };
-    set_up(&a, true).await;
-    let mut first = a.sign_in(DAVID).await;
-    let mut second = a.sign_in(DAVID).await;
-    let body = json!({"includePrivate": true, "oldest": null, "latest": null});
-    let (one, two) = tokio::join!(
-        write(
-            &mut first,
-            Method::POST,
-            "/api/v1/admin/slack/runs",
-            body.clone()
-        ),
-        write(
-            &mut second,
-            Method::POST,
-            "/api/v1/admin/slack/runs",
-            body.clone()
-        ),
-    );
-    let mut statuses = [one.status, two.status];
-    statuses.sort();
-    assert_eq!(
-        statuses,
-        [StatusCode::OK, StatusCode::UNPROCESSABLE_ENTITY],
-        "{} / {}",
-        one.text(),
-        two.text()
-    );
-    let refusal = if one.status == StatusCode::OK {
-        &two
-    } else {
-        &one
-    };
-    assert_eq!(
-        error(refusal)["message"],
-        "Another import is already running. Wait for it to finish."
-    );
-    let runs: i64 = a
-        .db()
-        .read(
-            |conn| Ok(conn.query_row("SELECT COUNT(*) FROM slack_imports", [], |row| row.get(0))?),
-        )
-        .await
-        .unwrap();
-    assert_eq!(runs, 1);
-}
-
 mod modal {
     use super::*;
-    use crate::controllers::presenters::test_support::SEED_NOW;
+    use crate::controllers::presenters::test_support::{JASON, SEED_NOW};
     use crate::integrations::slack::client::tests::fake;
     use crate::integrations::test_support::{ResponseGate, Route};
     use campfire_app::integrations::slack::{
@@ -1820,6 +1460,7 @@ mod modal {
     }
 
     const SIX: &str = "2025-09-02T16:00:00Z";
+    const WEEK: &str = "2026-02-23T16:00:00Z";
     const ONE: &str = "2026-02-02T16:00:00Z";
     const RECENT: &str = "2026-02-28T11:00:00Z";
     const OLDER: &str = "2025-10-31T12:00:00Z";
@@ -1847,6 +1488,18 @@ mod modal {
                 "/api/conversations.list?types=public_channel%2Cprivate_channel&exclude_archived=true&limit=1000",
                 json!({"ok":true,"channels":channels}),
             ),
+            slack(
+                "/api/conversations.info?channel=CGEN",
+                json!({
+                    "ok":true,"channel":{"id":"CGEN","is_private":false,"is_archived":false}
+                }),
+            ),
+            slack(
+                "/api/conversations.info?channel=CSECRET",
+                json!({
+                    "ok":true,"channel":{"id":"CSECRET","is_private":true,"is_archived":false}
+                }),
+            ),
             active,
             history("CSECRET", SIX, true, vec![older.clone()]),
             history("CSTALE", SIX, true, vec![stale.clone()]),
@@ -1865,6 +1518,48 @@ mod modal {
         ]
     }
 
+    #[tokio::test]
+    async fn slack_two_racing_modal_starts_begin_one_run() {
+        let Some((a, _server, _clock)) = fixture(workspace_routes(None)).await else {
+            return;
+        };
+        let mut first = a.sign_in(DAVID).await;
+        let mut second = a.sign_in(DAVID).await;
+        scan(&mut first, ADMIN, json!({"includePrivate":true})).await;
+        let catalog = catalog_finished(&mut first, ADMIN).await;
+        let body = json!({"scanId":catalog["scanId"], "includePrivate":true,
+        "channels":[{"conversationId":"CGEN","action":"create","name":"Slack archive"}]});
+        let (one, two) = tokio::join!(
+            write(&mut first, Method::POST, START_ADMIN, body.clone()),
+            write(&mut second, Method::POST, START_ADMIN, body.clone()),
+        );
+        let mut statuses = [one.status, two.status];
+        statuses.sort();
+        assert_eq!(
+            statuses,
+            [StatusCode::OK, StatusCode::UNPROCESSABLE_ENTITY],
+            "{} / {}",
+            one.text(),
+            two.text()
+        );
+        let refusal = if one.status == StatusCode::OK {
+            &two
+        } else {
+            &one
+        };
+        assert_eq!(
+            error(refusal)["message"],
+            "Another import is already running. Wait for it to finish."
+        );
+        let runs: i64 = a
+            .db()
+            .read(|conn| {
+                Ok(conn.query_row("SELECT COUNT(*) FROM slack_imports", [], |row| row.get(0))?)
+            })
+            .await
+            .unwrap();
+        assert_eq!(runs, 1);
+    }
     #[tokio::test]
     async fn workspace_scan_filters_cancels_and_reuses_directory_during_an_import() {
         let gate = Arc::new(ResponseGate::default());
@@ -2004,6 +1699,163 @@ mod modal {
         }));
     }
 
+    #[tokio::test]
+    async fn slack_channel_revalidation_and_dead_mapping_replacement() {
+        let mut routes = workspace_routes(None);
+        routes.retain(|route| route.path != "/api/conversations.info?channel=CSECRET");
+        routes.push(slack(
+            "/api/conversations.info?channel=CSECRET",
+            json!({
+                "ok":true,"channel":{"id":"CSECRET","is_private":true,"is_archived":true}
+            }),
+        ));
+        routes.push(slack(
+            "/api/conversations.members?channel=CGEN&limit=1000",
+            json!({"ok":true,"members":["UFIXTURE"]}),
+        ));
+        let Some((a, server, _clock)) = fixture(routes).await else {
+            return;
+        };
+        let partial = run(&a, "workspace", "import", "cancelled", json!({})).await;
+        let room = a
+            .db()
+            .write(move |tx| {
+                let room = Room::create_for(
+                    tx,
+                    campfire_db::RoomType::Open,
+                    Some("Prior target"),
+                    DAVID,
+                    &[DAVID],
+                )?;
+                let run = SlackImport::find(tx.conn(), partial)?.unwrap();
+                use campfire_app::integrations::slack::users::record;
+                record(tx, &run, "conversation", "CGEN", "Room", room.id, true)?;
+                let old = campfire_db::Message::create_imported(
+                    tx,
+                    campfire_db::NewMessage {
+                        room_id: room.id,
+                        creator_id: DAVID,
+                        markdown_source: Some("Prior import".into()),
+                        ..Default::default()
+                    },
+                    tx.now(),
+                    None,
+                )?;
+                record(
+                    tx,
+                    &run,
+                    "message",
+                    &format!("CGEN:{}", ts(RECENT)),
+                    "Message",
+                    old.id,
+                    true,
+                )?;
+                Ok(room.id)
+            })
+            .await
+            .unwrap();
+        let mut admin = a.sign_in(DAVID).await;
+        scan(&mut admin, ADMIN, json!({"includePrivate":true})).await;
+        let catalog = catalog_finished(&mut admin, ADMIN).await;
+        let item = &catalog["channels"][0];
+        assert_eq!(item["id"], "CGEN");
+        assert_eq!(item["coverage"], Value::Null);
+        assert_eq!(item["lockedRoomId"], room);
+        assert_eq!(item["lockedRoomName"], "Prior target");
+        assert_eq!(item["defaultMergeRoomId"], room);
+        let form = json!({"scanId":catalog["scanId"],"includePrivate":true,"channels":[
+            {"conversationId":"CGEN","action":"create","name":"Replacement"},
+            {"conversationId":"CSECRET","action":"create","name":"Archived Slack channel"}
+        ]});
+        refused(
+            &mut admin,
+            Method::POST,
+            START_ADMIN,
+            form.clone(),
+            "#hq: already mapped to an existing room. Select that room to catch up.",
+        )
+        .await;
+        a.db()
+            .write(move |tx| {
+                tx.conn().execute(
+                    "UPDATE rooms SET deleted_at=? WHERE id=?",
+                    params![tx.now(), room],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let listing = read_catalog(&mut admin, ADMIN).await;
+        assert_eq!(listing["channels"][0]["lockedRoomId"], Value::Null);
+        let started: api::SlackRunChange = spa(&mut admin, Method::POST, START_ADMIN, form).await;
+        let id = started.run.id;
+        let result = drive_import(&a, id).await;
+        assert_eq!(result.stats["counts"]["messages"], 2);
+        assert_eq!(result.stats["conversations"][1]["target"]["action"], "skip");
+        let page: api::SlackRunPage = parse(
+            &admin
+                .send(get(&format!("/api/v1/admin/slack/runs/{id}")))
+                .await,
+        );
+        assert!(page.issues.iter().any(|issue| {
+            issue.slack_ref.as_deref() == Some("channel:CSECRET")
+                && issue
+                    .message
+                    .contains("Channel visibility or archive state changed")
+        }));
+        assert_ne!(page.run.imported_rooms[0].room_id, room);
+        assert!(
+            server.received.lock().unwrap().iter().all(|request| {
+                !request
+                    .target
+                    .contains("conversations.history?channel=CSECRET")
+                    || request.target.ends_with("limit=10")
+            }),
+            "the archived channel is probed only during catalog discovery"
+        );
+    }
+
+    #[tokio::test]
+    async fn slack_catalog_follows_probe_cursors_and_skips_inaccessible_channels() {
+        let mut routes = workspace_routes(None);
+        let probe_path = |id: &str| {
+            format!(
+                "/api/conversations.history?channel={id}&oldest={}&limit=10",
+                ts(SIX)
+            )
+        };
+        routes
+            .retain(|route| route.path != probe_path("CGEN") && route.path != probe_path("CFILE"));
+        routes.extend([
+            slack(&probe_path("CGEN"), json!({
+                "ok":true,
+                "messages":[text_at(RECENT,"UFIXTURE","<https://team.slack.com/files/U/F/spec.pdf|File>")],
+                "response_metadata":{"next_cursor":"next"}
+            })),
+            slack(&format!("/api/conversations.history?channel=CGEN&oldest={}&cursor=next&limit=100", ts(SIX)),
+                json!({"ok":true,"messages":[text_at(OLDER,"UFIXTURE","Older discussion")]})),
+            slack(&probe_path("CFILE"), json!({"ok":false,"error":"channel_not_found"})),
+        ]);
+        let Some((a, _server, _clock)) = fixture(routes).await else {
+            return;
+        };
+        let mut admin = a.sign_in(DAVID).await;
+        let started = scan(&mut admin, ADMIN, json!({"includePrivate":true})).await;
+        let result = catalog_finished(&mut admin, ADMIN).await;
+        assert_eq!(result["status"], "completed", "{result}");
+        assert_eq!(result["checkedCount"], 4);
+        assert_eq!(result["skippedEmpty"], 3);
+        assert_eq!(result["skippedStale"], 1);
+        let general = result["channels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["id"] == "CGEN")
+            .unwrap();
+        assert_eq!(general["lastMessageAt"], "2025-10-31T12:00:00.000Z");
+        assert_eq!(started["scanId"], result["scanId"]);
+    }
+
     fn dm_list(owner: &str, peer: &str) -> Route {
         slack(
             "/api/conversations.list?types=im%2Cmpim&exclude_archived=true&limit=1000",
@@ -2013,6 +1865,7 @@ mod modal {
                     {"id":"DSTAY","is_im":true,"user":"UUNMAPPED"},
                     {"id":"DSELF","is_im":true,"user":owner},
                     {"id":"GTEAM","is_mpim":true,"is_private":true},
+                    {"id":"GOTHER","is_mpim":true,"is_private":true},
                     {"id":"GSKIP","is_mpim":true},
                     {"id":"DSYSTEM","is_im":true,"user":"USLACKBOT"},
                     {"id":"DAPP","is_im":true,"user":"UAPP"},
@@ -2026,7 +1879,7 @@ mod modal {
     fn dm_routes(owner: &str, peer: &str) -> Vec<Route> {
         let recent = text_at(RECENT, "UPEER", "Recent pair");
         let old = text_at(OLDER, "UFIXTURE", "Old pair");
-        let historical = text_at(RECENT, "UHISTORY", "Historical author");
+        let historical = text_at(RECENT, "UHISTORY", "Historical author mentions <@UTALK>");
         let note = text_at(RECENT, owner, "Personal note");
         let mut routes = vec![
             slack(
@@ -2035,6 +1888,7 @@ mod modal {
                     {"id":"UFIXTURE","real_name":"David"},
                     {"id":"UPEER","real_name":"Kevin"},
                     {"id":"UHISTORY","real_name":"Former colleague"},
+                    {"id":"UTALK","real_name":"Third person"},
                     {"id":"UAPP","is_app_user":true}
                 ]}),
             ),
@@ -2043,22 +1897,104 @@ mod modal {
             history("DSTAY", SIX, true, vec![recent.clone()]),
             history("DSELF", SIX, true, vec![note.clone()]),
             history("GTEAM", SIX, true, vec![historical.clone()]),
+            history("GOTHER", SIX, true, vec![historical.clone()]),
             history("GSKIP", SIX, true, vec![historical.clone()]),
             history("DQUIET", SIX, true, vec![]),
+            history("DPAIR", WEEK, false, vec![recent.clone()]),
             history("DPAIR", ONE, false, vec![recent.clone(), old.clone()]),
             history("DPAIR", SIX, false, vec![recent, old]),
             history("DSELF", ONE, false, vec![note]),
-            history("GTEAM", ONE, false, vec![historical]),
+            history("GTEAM", ONE, false, vec![historical.clone()]),
+            history("GOTHER", ONE, false, vec![historical]),
         ];
-        for id in ["GTEAM", "GSKIP"] {
+        for id in ["GTEAM", "GOTHER", "GSKIP"] {
             routes.push(slack(
                 &format!("/api/conversations.members?channel={id}&limit=1000"),
                 json!({
-                    "ok":true,"members":[owner, peer, "UHISTORY"]
+                    "ok":true,"members":[owner, peer, "UHISTORY", "UTALK"]
                 }),
             ));
         }
         routes
+    }
+
+    #[tokio::test]
+    async fn slack_personal_discovery_heartbeats_and_preserves_unseen_directory_entries() {
+        use campfire_db::models::slack_catalog::SlackWorkspaceUser;
+        let first = Arc::new(ResponseGate::default());
+        let second = Arc::new(ResponseGate::default());
+        let mut routes = dm_routes("UFIXTURE", "UPEER");
+        routes.retain(|route| route.path != "/api/users.list?limit=1000");
+        let mut page_one = slack(
+            "/api/users.list?limit=1000",
+            json!({
+                "ok":true, "members":[{"id":"UFIXTURE","real_name":"David"}],
+                "response_metadata":{"next_cursor":"next"}
+            }),
+        );
+        page_one.response_gate = Some(first.clone());
+        let mut page_two = slack(
+            "/api/users.list?cursor=next&limit=1000",
+            json!({
+                "ok":true,"members":[{"id":"UPEER","real_name":"Kevin"},{"id":"UAPP","is_app_user":true}]
+            }),
+        );
+        page_two.response_gate = Some(second.clone());
+        routes.extend([page_one, page_two]);
+        let Some((a, _server, clock)) = fixture(routes).await else {
+            return;
+        };
+        let workspace = a
+            .db()
+            .write(|tx| {
+                let workspace = SlackWorkspace::current(tx.conn())?.unwrap().id;
+                SlackWorkspaceUser::upsert(
+                    tx,
+                    workspace,
+                    &[SlackWorkspaceUser {
+                        slack_user_id: "UOTHER".into(),
+                        display_name: "Unseen guest".into(),
+                        email: None,
+                        is_bot: false,
+                        is_deleted: false,
+                        is_restricted: false,
+                        raw_json: "{}".into(),
+                    }],
+                )?;
+                Ok(workspace)
+            })
+            .await
+            .unwrap();
+        let mut david = a.sign_in(DAVID).await;
+        scan(&mut david, PERSONAL, json!({"refresh":true})).await;
+        let tick = jiff::SignedDuration::from_secs(240);
+        tokio::time::timeout(Duration::from_secs(5), first.entered.notified())
+            .await
+            .unwrap();
+        clock.advance(tick);
+        first.released.notify_one();
+        tokio::time::timeout(Duration::from_secs(5), second.entered.notified())
+            .await
+            .unwrap();
+        clock.advance(tick);
+        let running = read_catalog(&mut david, PERSONAL).await;
+        assert_eq!(running["status"], "running");
+        assert_eq!(running["users"], json!([]));
+        assert_eq!(running["conversations"], json!([]));
+        second.released.notify_one();
+        assert_eq!(
+            catalog_finished(&mut david, PERSONAL).await["status"],
+            "completed"
+        );
+        a.db()
+            .read(move |conn| {
+                let users =
+                    SlackWorkspaceUser::list_for_ids(conn, workspace, &["UOTHER", "UPEER"])?;
+                assert_eq!(users.len(), 2);
+                Ok(())
+            })
+            .await
+            .unwrap();
     }
 
     fn by_id<'a>(catalog: &'a Value, id: &str) -> &'a Value {
@@ -2106,6 +2042,10 @@ mod modal {
             KEVIN
         );
         assert_eq!(by_id(&catalog, "DPAIR")["peers"][0]["verified"], true);
+        assert_eq!(
+            by_id(&catalog, "DPAIR")["peers"][0]["matchSource"],
+            "verified"
+        );
         assert_eq!(by_id(&catalog, "DSELF")["selfDm"], true);
         assert!(
             by_id(&catalog, "DSELF")["peers"]
@@ -2120,7 +2060,10 @@ mod modal {
             json!({}),
         )
         .await;
-        assert_eq!(read_catalog(&mut kevin, PERSONAL).await["status"], "idle");
+        let idle = read_catalog(&mut kevin, PERSONAL).await;
+        assert_eq!(idle["status"], "idle");
+        assert_eq!(idle["users"], json!([]));
+        assert_eq!(idle["conversations"], json!([]));
         for (selection, alert) in [
             (
                 json!({"conversationId":"CNO","userMappings":{}}),
@@ -2140,6 +2083,29 @@ mod modal {
             )
             .await;
         }
+        for (selection, alert) in [
+            (
+                json!({"conversationId":"DPAIR","userMappings":{"UPEER":JASON}}),
+                "Direct message: this mapping conflicts with a verified Slack identity.",
+            ),
+            (
+                json!({"conversationId":"GTEAM","userMappings":{"UHISTORY":KEVIN}}),
+                "Group DM: this mapping conflicts with a verified Slack identity.",
+            ),
+            (
+                json!({"conversationId":"GTEAM","userMappings":{"UHISTORY":JASON,"UTALK":JASON}}),
+                "Group DM: map each Slack participant to a different Smartfire member.",
+            ),
+        ] {
+            refused(
+                &mut david,
+                Method::POST,
+                START_DM,
+                json!({"window":"1m","conversations":[selection]}),
+                alert,
+            )
+            .await;
+        }
         let first: api::SlackRunChange = spa(
             &mut david,
             Method::POST,
@@ -2148,6 +2114,7 @@ mod modal {
                 {"conversationId":"DPAIR","userMappings":{"UPEER":KEVIN}},
                 {"conversationId":"DSTAY","userMappings":{}},
                 {"conversationId":"GTEAM","userMappings":{"UPEER":KEVIN}},
+                {"conversationId":"GOTHER","userMappings":{"UPEER":KEVIN}},
                 {"conversationId":"GSKIP","userMappings":{}},
                 {"conversationId":"DSELF","userMappings":{}}
             ]}),
@@ -2158,7 +2125,7 @@ mod modal {
             Some(api::SlackTimeWindow::OneMonth)
         );
         let first = drive_import(&a, first.run.id).await;
-        assert_eq!(first.stats["counts"]["messages"], 3);
+        assert_eq!(first.stats["counts"]["messages"], 4);
         let first_id = first.id;
         let group_id = a.db().read(move |conn| {
             let summary = first.stats["conversations"].as_array().unwrap();
@@ -2167,7 +2134,14 @@ mod modal {
             assert_eq!(item("GSKIP")["target"]["action"], "skip");
             let group = item("GTEAM")["target"]["room_id"].as_i64().unwrap();
             let pair = item("DPAIR")["target"]["room_id"].as_i64().unwrap();
+            assert_ne!(group, pair);
+            assert!(Room::find(conn, group)?.direct_group_capable(conn)?);
             assert_eq!(Room::find_direct_for(conn, &[DAVID, KEVIN])?.unwrap().id, pair);
+            assert_eq!(conn.query_row(
+                "SELECT COUNT(*) FROM slack_import_records r JOIN memberships m ON m.id=r.record_id
+                 WHERE r.slack_kind='membership' AND m.room_id=? AND m.last_read_message_id IS NOT NULL",
+                [group], |row| row.get::<_, i64>(0)
+            )?, 2);
             assert_eq!(Room::note_to_self_for(conn, DAVID)?.unwrap().id, item("DSELF")["target"]["room_id"].as_i64().unwrap());
             let historical: (i64, String, i64) = conn.query_row(
                 "SELECT u.id,u.name,u.status FROM users u JOIN messages m ON m.creator_id=u.id
@@ -2177,6 +2151,12 @@ mod modal {
             )?;
             assert_eq!(historical.1, "Former colleague");
             assert_eq!(historical.2, 1);
+            let other = item("GOTHER")["target"]["room_id"].as_i64().unwrap();
+            assert_ne!(other, group);
+            assert_eq!(historical.0, conn.query_row("SELECT creator_id FROM messages WHERE room_id=?", [other], |row| row.get::<_, i64>(0))?);
+            let text: String = conn.query_row("SELECT markdown_source FROM messages WHERE room_id=?", [group], |row| row.get(0))?;
+            assert_eq!(text, "Historical author mentions @Third person");
+            assert_eq!(conn.query_row("SELECT COUNT(*) FROM users WHERE name='Third person'", [], |row| row.get::<_, i64>(0))?, 0);
             let mut actual = Room::find(conn, group)?.user_ids(conn)?;
             actual.sort_unstable();
             let mut expected = vec![DAVID, KEVIN];
@@ -2193,6 +2173,20 @@ mod modal {
         scan(&mut kevin, PERSONAL, json!({})).await;
         let coworker = catalog_finished(&mut kevin, PERSONAL).await;
         assert_eq!(coworker["status"], "completed", "{coworker}");
+        assert!(
+            coworker["users"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|user| user["email"].is_null())
+        );
+        assert!(
+            catalog["users"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|user| user["email"].is_string())
+        );
         let covered = &by_id(&coworker, "DPAIR")["coverage"];
         assert_eq!(covered["runId"], first_id);
         assert_eq!(covered["importedBySelf"], false);
@@ -2214,6 +2208,14 @@ mod modal {
             "2025-09-02T16:00:00.000Z"
         );
         assert_eq!(by_id(&widened, "DPAIR")["coverage"]["runId"], second.id);
+        let narrow: api::SlackRunChange = spa(&mut david, Method::POST, START_DM, json!({
+            "window":"1w","conversations":[{"conversationId":"DPAIR","userMappings":{"UPEER":KEVIN}}]
+        })).await;
+        drive_import(&a, narrow.run.id).await;
+        let summary = read_catalog(&mut david, PERSONAL).await;
+        assert_eq!(by_id(&summary, "DPAIR")["coverage"]["runId"], narrow.run.id);
+        assert_eq!(by_id(&summary, "DPAIR")["coverage"]["windowPreset"], "6m");
+        undo(&a, &mut david, narrow.run.id).await;
         undo(&a, &mut david, second.id).await;
         let surviving = read_catalog(&mut kevin, PERSONAL).await;
         assert_eq!(by_id(&surviving, "DPAIR")["coverage"]["runId"], first_id);
@@ -2227,6 +2229,87 @@ mod modal {
         assert!(server.received.lock().unwrap().iter().all(|call| {
             !call.target.contains("DSTAY&oldest=") || call.target.ends_with("limit=10")
         }));
+    }
+
+    #[tokio::test]
+    async fn slack_personal_contact_and_room_conflicts_skip_only_the_affected_dm() {
+        let Some((a, _server, _clock)) = fixture(dm_routes("UFIXTURE", "UPEER")).await else {
+            return;
+        };
+        let mut david = a.sign_in(DAVID).await;
+        scan(&mut david, PERSONAL, json!({})).await;
+        assert_eq!(
+            catalog_finished(&mut david, PERSONAL).await["status"],
+            "completed"
+        );
+        let set_block = async |blocked: bool| {
+            a.db()
+                .write(move |tx| {
+                    campfire_db::models::user_block::UserBlock::set(tx, KEVIN, DAVID, blocked)
+                })
+                .await
+                .unwrap();
+        };
+        let pair = json!({"conversationId":"DPAIR","userMappings":{"UPEER":KEVIN}});
+        let notes = json!({"conversationId":"DSELF","userMappings":{}});
+        let form = json!({"window":"1m", "conversations":[pair,notes]});
+        set_block(true).await;
+        refused(
+            &mut david,
+            Method::POST,
+            START_DM,
+            form.clone(),
+            "One of these people has blocked direct messages from you.",
+        )
+        .await;
+        set_block(false).await;
+        let prior = run(&a, "personal", "import", "completed", json!({})).await;
+        a.db()
+            .write(move |tx| {
+                let room = Room::find_or_create_direct_for(tx, &[DAVID, KEVIN], DAVID)?;
+                let run = SlackImport::find(tx.conn(), prior)?.unwrap();
+                campfire_app::integrations::slack::users::record(
+                    tx,
+                    &run,
+                    "conversation",
+                    "DPAIR",
+                    "Room",
+                    room.id,
+                    false,
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let first: api::SlackRunChange =
+            spa(&mut david, Method::POST, START_DM, form.clone()).await;
+        set_block(true).await;
+        let run = drive_import(&a, first.run.id).await;
+        assert_eq!(run.stats["issues_count"], 1);
+        assert_eq!(run.stats["counts"]["messages"], 1);
+        assert_eq!(run.stats["conversations"][0]["target"]["action"], "skip");
+
+        set_block(false).await;
+        a.db()
+            .write(move |tx| {
+                let run = SlackImport::find(tx.conn(), prior)?.unwrap();
+                let id = campfire_app::integrations::slack::users::mapped_id(
+                    tx.conn(),
+                    run.slack_workspace_id,
+                    "conversation",
+                    "DPAIR",
+                )?
+                .unwrap();
+                Room::find(tx.conn(), id)?.revoke_from(tx, &[KEVIN])?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let second: api::SlackRunChange = spa(&mut david, Method::POST, START_DM, form).await;
+        let run = drive_import(&a, second.run.id).await;
+        assert_eq!(run.stats["issues_count"], 1);
+        assert_eq!(run.stats["conversations"][0]["target"]["action"], "skip");
+        assert_eq!(run.stats["conversations"][1]["target"]["action"], "merge");
     }
 
     #[tokio::test]
@@ -2283,7 +2366,7 @@ mod modal {
         }
         routes.push(history(
             "CGEN",
-            "2026-01-30T15:00:00Z",
+            "2026-01-31T16:00:00Z",
             false,
             vec![first_parent, second_parent],
         ));
@@ -2341,7 +2424,7 @@ mod modal {
         assert!(calls.iter().any(|request| {
             request
                 .target
-                .contains(&format!("oldest={}", ts("2026-01-30T15:00:00Z")))
+                .contains(&format!("oldest={}", ts("2026-01-31T16:00:00Z")))
         }));
     }
 

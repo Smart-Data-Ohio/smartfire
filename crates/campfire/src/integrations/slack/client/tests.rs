@@ -444,6 +444,37 @@ async fn slack_limiter_rebooks_sleepers_after_429_and_recovers_after_success() {
     assert_eq!(recovered.elapsed(), Duration::from_secs(3));
 }
 
+#[tokio::test(start_paused = true)]
+async fn slack_limiter_refunds_aborted_waiters_and_bounds_a_long_retry() {
+    use campfire_app::integrations::slack::rate_limit::{
+        MethodBucket::UsersList, SlackRateLimiter,
+    };
+    let limiter = SlackRateLimiter::default();
+    let start = Instant::now();
+    for _ in 0..3 {
+        limiter.acquire(1, UsersList).await;
+    }
+    let mut abandoned = Box::pin(limiter.acquire(1, UsersList));
+    assert!(futures_util::FutureExt::now_or_never(&mut abandoned).is_none());
+    let mut live = Box::pin(limiter.acquire(1, UsersList));
+    assert!(futures_util::FutureExt::now_or_never(&mut live).is_none());
+    drop(abandoned);
+    live.await;
+    assert_eq!(start.elapsed(), Duration::from_secs(3));
+
+    limiter.note_rate_limited(1, UsersList, Duration::from_secs(u64::MAX));
+    let retry = Instant::now();
+    assert_eq!(
+        limiter
+            .acquire_with_max_wait(1, UsersList, Duration::from_secs(30))
+            .await,
+        Err(Duration::from_secs(900))
+    );
+    assert_eq!(retry.elapsed(), Duration::ZERO);
+    limiter.acquire(1, UsersList).await;
+    assert_eq!(retry.elapsed(), Duration::from_secs(900));
+}
+
 #[tokio::test]
 async fn slack_client_shares_retry_after_with_clones() {
     let (_server, network) = fake(vec![
@@ -562,7 +593,7 @@ fn slack_client_vendored_fixtures_match_our_rails_files() {
 }
 
 #[tokio::test]
-async fn slack_client_network_failure_retries_four_times_then_maps_to_request_error() {
+async fn slack_client_network_failure_stays_distinct_after_four_attempts() {
     let (server, mut network) = fake(vec![]).await;
     let dialer = Arc::new(MappingDialer {
         public: Default::default(),
@@ -571,7 +602,7 @@ async fn slack_client_network_failure_retries_four_times_then_maps_to_request_er
     });
     network.dialer = dialer.clone();
     let error = client(network).users_list(None, 200).await.unwrap_err();
-    assert_eq!(error.kind, ErrorKind::Request);
+    assert_eq!(error.kind, ErrorKind::Network);
     assert_eq!(dialer.dialed.lock().unwrap().len(), 4);
     assert!(server.received().is_empty());
 }

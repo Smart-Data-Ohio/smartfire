@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use super::rate_limit::{MethodBucket, SlackRateLimiter};
+use super::rate_limit::{MAX_RETRY_AFTER, MethodBucket, SlackRateLimiter};
 use hyper::Method;
 use serde_json::Value;
 
@@ -166,6 +166,15 @@ impl Client {
         )
         .await
     }
+    pub async fn conversations_info(&self, channel: &str) -> Result<Value, Error> {
+        self.request(
+            "conversations.info",
+            &[("channel", Some(channel.to_owned()))],
+            MethodBucket::ConversationsInfo,
+        )
+        .await
+    }
+
     pub async fn conversations_members(
         &self,
         channel: &str,
@@ -232,8 +241,19 @@ impl Client {
         bucket: MethodBucket,
     ) -> Result<Value, Error> {
         for attempt in 0..MAX_ATTEMPTS {
-            if self.pacing {
-                self.limiter.acquire(self.workspace_id, bucket).await;
+            if self.pacing
+                && let Err(wait) = self
+                    .limiter
+                    .acquire_with_max_wait(self.workspace_id, bucket, Duration::from_secs(30))
+                    .await
+            {
+                let mut error = Error::new(
+                    ErrorKind::RateLimited,
+                    format!("Slack rate limited {method}"),
+                );
+                error.retry_after =
+                    Some(wait.as_secs_f64().ceil().clamp(1.0, MAX_RETRY_AFTER as f64) as u64);
+                return Err(error);
             }
             self.requests.fetch_add(1, Ordering::Relaxed);
             let result = self.get(method, params).await;
@@ -248,10 +268,6 @@ impl Client {
                         ))
                         .await;
                     }
-                }
-                Err(mut error) if error.kind == ErrorKind::Network => {
-                    error.kind = ErrorKind::Request;
-                    return Err(error);
                 }
                 Err(error) if error.kind == ErrorKind::RateLimited => {
                     self.limiter.note_rate_limited(
@@ -349,12 +365,17 @@ pub struct Bounds<'a> {
 fn retry_after(header: Option<&str>) -> u64 {
     let h = header.unwrap_or("").trim_start();
     let h = h.strip_prefix('+').unwrap_or(h);
-    let digits: String = h.chars().take_while(char::is_ascii_digit).collect();
-    digits
-        .parse::<u64>()
-        .ok()
-        .filter(|s| *s > 0)
-        .unwrap_or(DEFAULT_RETRY_AFTER)
+    let delay = h
+        .bytes()
+        .take_while(u8::is_ascii_digit)
+        .fold(0u64, |delay, digit| {
+            (delay * 10 + u64::from(digit - b'0')).min(MAX_RETRY_AFTER)
+        });
+    if delay == 0 {
+        DEFAULT_RETRY_AFTER
+    } else {
+        delay
+    }
 }
 pub fn network_error(method: &str, error: http::HttpError) -> Error {
     use http::HttpError;

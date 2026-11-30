@@ -513,6 +513,10 @@ fn merge_direct_rooms(
          WHERE slack_kind = 'conversation' AND record_type = 'Room' AND record_id = ?1",
         params![room.id, existing.id, tx.now()],
     )?;
+    conn.execute(
+        "UPDATE slack_import_coverages SET room_id = ?2 WHERE room_id = ?1",
+        params![room.id, existing.id],
+    )?;
     room.destroy_imported(tx)?;
     broadcast_room_memberships(tx, existing)
 }

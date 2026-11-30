@@ -900,6 +900,8 @@ export function createSlack(ctx: S2Context, requireSudo: () => void): SlackModul
       ...channel,
       defaultAction: mergeInto === null ? "create" : "merge",
       defaultMergeRoomId: mergeInto,
+      lockedRoomId: covered?.roomId ?? null,
+      lockedRoomName: covered?.roomName ?? null,
       coverage: covered,
     };
   };
@@ -974,6 +976,7 @@ export function createSlack(ctx: S2Context, requireSudo: () => void): SlackModul
       name: peer.name,
       email: peer.email,
       suggestedUserId: peer.userId,
+      matchSource: peer.userId === null ? null : "verified",
       verified: peer.userId !== null,
     })),
     coverage: coverage(dm.id),

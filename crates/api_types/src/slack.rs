@@ -451,6 +451,8 @@ pub struct SlackCatalogChannel {
     pub last_message_at: Timestamp,
     pub default_action: String,
     pub default_merge_room_id: Option<i64>,
+    pub locked_room_id: Option<i64>,
+    pub locked_room_name: Option<String>,
     pub coverage: Option<SlackConversationCoverage>,
 }
 
@@ -519,6 +521,7 @@ pub struct SlackCatalogPeer {
     pub name: String,
     pub email: Option<String>,
     pub suggested_user_id: Option<i64>,
+    pub match_source: Option<String>,
     pub verified: bool,
 }
 

@@ -90,6 +90,15 @@ pub fn enrich(
     messages: &[Value],
     users: &mut IndexMap<String, User>,
 ) -> Result<()> {
+    let ids: Vec<Value> = mention_ids(messages, users)
+        .into_iter()
+        .map(Value::String)
+        .collect();
+    users.extend(users::users_for(tx.conn(), run, &ids)?);
+    Ok(())
+}
+
+fn mention_ids(messages: &[Value], users: &IndexMap<String, User>) -> IndexSet<String> {
     static MENTIONS: std::sync::LazyLock<regex::Regex> =
         std::sync::LazyLock::new(|| regex::Regex::new(r"<@([A-Z0-9]+)(?:\|[^>]+)?>").unwrap());
     let mut ids = IndexSet::new();
@@ -107,9 +116,7 @@ pub fn enrich(
             }
         }
     }
-    let ids: Vec<Value> = ids.into_iter().map(Value::String).collect();
-    users.extend(users::users_for(tx.conn(), run, &ids)?);
-    Ok(())
+    ids
 }
 struct Planned {
     source: Value,
@@ -124,7 +131,7 @@ struct PageScope<'a> {
     conversation: &'a str,
     bounds: Bounds,
     known: &'a HashMap<String, i64>,
-    names: &'a mut HashMap<String, String>,
+    names: &'a mut PageNames,
     history: bool,
 }
 fn prepare(
@@ -162,24 +169,24 @@ fn prepare(
     }
     let author = if let Some(key) = author_key {
         if !users.contains_key(&key) {
-            let user = users::import_author(tx, run, conversation, &key)?;
-            names.insert(key.clone(), user.name.clone());
+            let user = users::import_author(tx, run, &key)?;
+            if !personal_modal {
+                names.mapped.insert(key.clone(), user.name.clone());
+            }
             users.insert(key.clone(), user);
         }
         users[&key].id
     } else if personal_modal {
         let key = users::bot_key(&source);
         if !users.contains_key(&key) {
-            users.insert(
-                key.clone(),
-                users::import_author(tx, run, conversation, &key)?,
-            );
+            users.insert(key.clone(), users::import_author(tx, run, &key)?);
         }
         users[&key].id
     } else {
         users::bot_user(tx, run, &source)?.id
     };
-    let converted = markdown::try_convert(&source, names)?;
+    let converted =
+        markdown::try_convert_with_display_names(&source, &names.mapped, &names.display)?;
     if converted.markdown.trim().is_empty() {
         add(&mut counts["skipped"], 1);
         return Ok(None);
@@ -246,11 +253,37 @@ fn known(
     record_ids(tx, run.slack_workspace_id, "message", &keys)
 }
 
-fn page_names(users: &IndexMap<String, User>) -> HashMap<String, String> {
-    users
+struct PageNames {
+    mapped: HashMap<String, String>,
+    display: HashMap<String, String>,
+}
+
+fn page_names(
+    tx: &Tx<'_>,
+    run: &SlackImport,
+    messages: &[Value],
+    users: &IndexMap<String, User>,
+) -> Result<PageNames> {
+    let mapped = users
         .iter()
         .map(|(id, user)| (id.clone(), user.name.clone()))
-        .collect()
+        .collect();
+    let mut display = HashMap::new();
+    if run.kind == "personal" && run.options["modal_workflow"] == true {
+        let ids = mention_ids(messages, users);
+        let ids: Vec<_> = ids.iter().map(String::as_str).collect();
+        let directory = campfire_db::models::slack_catalog::SlackWorkspaceUser::list_for_ids(
+            tx.conn(),
+            run.slack_workspace_id,
+            &ids,
+        )?;
+        display.extend(
+            directory
+                .into_iter()
+                .map(|user| (user.slack_user_id, user.display_name)),
+        );
+    }
+    Ok(PageNames { mapped, display })
 }
 
 fn reaction_name(name: &str) -> &str {
@@ -459,14 +492,7 @@ fn leaves(
                 continue;
             }
             if !users.contains_key(&reactor) {
-                let scope = planned
-                    .key
-                    .rsplit_once(':')
-                    .map_or(conversation, |(scope, _)| scope);
-                users.insert(
-                    reactor.clone(),
-                    users::import_author(tx, run, scope, &reactor)?,
-                );
+                users.insert(reactor.clone(), users::import_author(tx, run, &reactor)?);
             }
             let id=tx.conn().query_row("INSERT INTO boosts (message_id,booster_id,content,created_at,updated_at) VALUES (?,?,?,?,?) RETURNING id",params![message.id,users[&reactor].id,content,message.created_at,tx.now()],|r|r.get(0))?;
             users::record(tx, run, "reaction", &key, "Boost", id, true)?;
@@ -566,7 +592,7 @@ pub fn history(
     for parent in &mut parents {
         *parent = json!({"ts":parent["ts"],"message_id":parent["message_id"]});
     }
-    let mut names = page_names(users);
+    let mut names = page_names(tx, run, messages, users)?;
     let mut planned = Vec::new();
     for message in messages {
         if let Some(p) = prepare(
@@ -726,7 +752,7 @@ pub fn replies(
         enrich(tx, run, page.messages, users)?;
     }
     let known = known(tx, run, &mapping_key, page.messages)?;
-    let mut names = page_names(users);
+    let mut names = page_names(tx, run, page.messages, users)?;
     let mut planned = Vec::new();
     for message in page.messages {
         if message["ts"] == page.parent_ts {

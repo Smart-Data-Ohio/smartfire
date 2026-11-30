@@ -2,12 +2,8 @@
 //! classic `accounts/slack_imports`, `accounts/slack_import_runs` and `slack/imports` pages and
 //! `slack/connections#destroy`.
 //!
-//! Every write runs the classic controller's own path (`campfire_controllers`'
-//! `controllers::slack` functions the classic actions call too), after the classic gates in the
-//! classic order: the same runs start with the same options, audits and jobs, and a refusal is
-//! the classic page's alert. Only the password confirmation differs, as in [`crate::admin`]: a
-//! lapsed one answers `SudoRequired`. Connecting a Slack account stays an OAuth round trip on
-//! the classic routes.
+//! The modal starts new imports. Historical runs remain available through list, status, cancel,
+//! and Undo. Connecting a Slack account stays an OAuth round trip on the classic routes.
 
 use axum::Router;
 use axum::routing::{get, post};
@@ -16,7 +12,7 @@ use campfire_app::app::AppCtx;
 use campfire_app::integrations::slack::writer::slack_time;
 use campfire_controllers::controllers::slack::{
     self as classic,
-    runs::{self, DryRunForm, ImportForm, PersonalForm, Started},
+    runs::{self, LEGACY_START_ALERT, Started},
     setup,
 };
 use campfire_db::{Timestamp, User, models::slack_import::SlackImport};
@@ -67,7 +63,7 @@ pub fn routes() -> Router<Kit> {
         )
         .route(
             "/api/v1/admin/slack/runs",
-            get(action(admin_runs)).post(unparsed_action(start_dry_run)),
+            get(action(admin_runs)).post(action(retired_admin_start)),
         )
         .route("/api/v1/admin/slack/runs/{id}", get(action(admin_run)))
         .route(
@@ -77,11 +73,11 @@ pub fn routes() -> Router<Kit> {
         .route("/api/v1/admin/slack/runs/{id}/plan", get(action(plan)))
         .route(
             "/api/v1/admin/slack/runs/{id}/import",
-            post(unparsed_action(start_import)),
+            post(action(retired_admin_start)),
         )
         .route(
             "/api/v1/admin/slack/runs/{id}/catch_up",
-            post(action(catch_up)),
+            post(action(retired_admin_start)),
         )
         .route(
             "/api/v1/admin/slack/runs/{id}/cancel",
@@ -93,7 +89,7 @@ pub fn routes() -> Router<Kit> {
         )
         .route(
             "/api/v1/slack/imports",
-            get(action(personal)).post(unparsed_action(start_personal)),
+            get(action(personal)).post(action(retired_personal_start)),
         )
         .route("/api/v1/slack/imports/{id}", get(action(personal_run)))
         .route(
@@ -114,6 +110,8 @@ pub fn routes() -> Router<Kit> {
         )
 }
 
+endpoint!(retired_admin_start => refuse_admin_start);
+endpoint!(retired_personal_start => refuse_personal_start);
 endpoint!(admin_catalog => show_admin_catalog);
 endpoint!(admin_catalog_scan => scan_admin);
 endpoint!(admin_catalog_cancel => cancel_admin);
@@ -144,10 +142,6 @@ endpoint!(
     admin_runs => index_runs
 );
 endpoint!(
-    /// `POST /api/v1/admin/slack/runs`
-    start_dry_run => dry_run
-);
-endpoint!(
     /// `GET /api/v1/admin/slack/runs/:id`
     admin_run => show_admin_run
 );
@@ -160,14 +154,6 @@ endpoint!(
     plan => show_plan
 );
 endpoint!(
-    /// `POST /api/v1/admin/slack/runs/:id/import`
-    start_import => import
-);
-endpoint!(
-    /// `POST /api/v1/admin/slack/runs/:id/catch_up`
-    catch_up => start_catch_up
-);
-endpoint!(
     /// `POST /api/v1/admin/slack/runs/:id/cancel`
     admin_cancel => cancel_admin_run
 );
@@ -178,10 +164,6 @@ endpoint!(
 endpoint!(
     /// `GET /api/v1/slack/imports`
     personal => show_personal
-);
-endpoint!(
-    /// `POST /api/v1/slack/imports`
-    start_personal => personal_start
 );
 endpoint!(
     /// `GET /api/v1/slack/imports/:id`
@@ -396,6 +378,7 @@ fn run_wire(data: &RunData, admin: bool) -> Result<api::SlackRun> {
     } else {
         count(&stats["issues_count"])
     };
+    let hide_personal = admin && data.kind == "personal";
     let personal_preview = !admin && data.kind == "personal" && data.preview();
     let entries = data.conversations();
     Ok(api::SlackRun {
@@ -412,7 +395,7 @@ fn run_wire(data: &RunData, admin: bool) -> Result<api::SlackRun> {
         },
         completed_conversations: entries.iter().filter(|entry| entry["done"] == true).count()
             as i64,
-        imported_rooms: if data.mode == "import" && data.status != "undone" {
+        imported_rooms: if !hide_personal && data.mode == "import" && data.status != "undone" {
             entries
                 .iter()
                 .filter(|entry| entry["done"] == true)
@@ -440,7 +423,9 @@ fn run_wire(data: &RunData, admin: bool) -> Result<api::SlackRun> {
         started_at: data.started_at.as_deref().map(stamp).transpose()?,
         finished_at: data.finished_at.as_deref().map(stamp).transpose()?,
         phase: presence(&stats["phase"]),
-        current: presence(&stats["current"]),
+        current: (!hide_personal)
+            .then(|| presence(&stats["current"]))
+            .flatten(),
         queued_behind: data.queued_behind,
         people,
         counts,
@@ -450,13 +435,14 @@ fn run_wire(data: &RunData, admin: bool) -> Result<api::SlackRun> {
         error: data
             .error
             .clone()
+            .filter(|_| !hide_personal)
             .filter(|error| !campfire_richtext::ruby::is_blank(error)),
         active: data.active(),
         cancellable: data.cancellable(),
         undoable: data.undoable(),
         undo_blocked_reason: data.undo_reason.clone(),
-        plan_ready: data.kind == "workspace" && data.preview(),
-        catch_up: data.catch_up(),
+        plan_ready: false,
+        catch_up: false,
         conversations: if personal_preview {
             data.conversations().iter().map(conversation).collect()
         } else {
@@ -497,18 +483,8 @@ async fn reply_run(c: &mut Ctx, id: i64, admin: bool, notice: &str) -> Result {
 async fn reply_started(c: &mut Ctx, admin: bool, started: Started) -> Result {
     match started {
         Started::Run { run, notice } => reply_run(c, run.id, admin, notice).await,
-        Started::Refused { alert, .. } => Err(refusal(c, alert)),
+        Started::Refused { alert } => Err(refusal(c, &alert)),
     }
-}
-
-/// Optional day text as the classic form posts it: absent is blank.
-fn day(value: Option<String>) -> String {
-    value.unwrap_or_default()
-}
-
-/// Conversation ids as the classic `conversation_ids[]` gives them.
-fn conversation_ids(ids: Vec<String>) -> Vec<Value> {
-    runs::selected(Value::Array(ids.into_iter().map(Value::String).collect()))
 }
 
 async fn reply_setup(c: &mut Ctx, user: &User, notice: Option<&str>) -> Result {
@@ -591,17 +567,9 @@ async fn index_runs(c: &mut Ctx) -> Result {
     c.json(StatusCode::OK, &api::SlackRunList { runs })
 }
 
-/// `accounts/slack_import_runs#create`.
-async fn dry_run(c: &mut Ctx) -> Result {
-    let user = administrator(c).await?;
-    let form: api::StartSlackDryRun = body(c).await?;
-    let form = DryRunForm {
-        include_private: form.include_private,
-        oldest: day(form.oldest),
-        latest: day(form.latest),
-    };
-    let started = runs::start_dry_run(c, &user, form).await?;
-    reply_started(c, true, started).await
+async fn refuse_admin_start(c: &mut Ctx) -> Result {
+    administrator(c).await?;
+    Err(refusal(c, LEGACY_START_ALERT))
 }
 
 /// `accounts/slack_import_runs#show`: the run and a page of its issues.
@@ -609,14 +577,17 @@ async fn show_admin_run(c: &mut Ctx) -> Result {
     let user = administrator(c).await?;
     let run = runs::find(c, &user, true).await?;
     let data = run_data(c, run.id).await?;
-    let page = c.param_str("page").map(str::to_owned);
-    let (id, count) = (data.id, data.issues_count);
-    let (issues, next_page) = c
-        .app()
-        .db
-        .read(move |conn| reads::issues_page(conn, id, count, page.as_deref()))
-        .await
-        .map_err(Error::internal)?;
+    let (issues, next_page) = if run.kind == "personal" {
+        (vec![], None)
+    } else {
+        let page = c.param_str("page").map(str::to_owned);
+        let (id, count) = (data.id, data.issues_count);
+        c.app()
+            .db
+            .read(move |conn| reads::issues_page(conn, id, count, page.as_deref()))
+            .await
+            .map_err(Error::internal)?
+    };
     let page = api::SlackRunPage {
         run: run_wire(&data, true)?,
         issues: issues
@@ -686,36 +657,6 @@ async fn show_plan(c: &mut Ctx) -> Result {
     c.json(StatusCode::OK, &plan)
 }
 
-/// `accounts/slack_import_runs#start_import`.
-async fn import(c: &mut Ctx) -> Result {
-    let user = administrator(c).await?;
-    let run = runs::find(c, &user, true).await?;
-    let form: api::StartSlackImport = body(c).await?;
-    let form = ImportForm {
-        conversation_ids: conversation_ids(form.conversation_ids),
-        room_targets: Value::Object(
-            form.room_targets
-                .into_iter()
-                .map(|(id, target)| (id, Value::String(target)))
-                .collect(),
-        ),
-        full: form.preset == api::SlackPreset::Full,
-        oldest: day(form.oldest),
-        latest: day(form.latest),
-    };
-    let started = runs::start_workspace_import(c, &user, run, form).await?;
-    reply_started(c, true, started).await
-}
-
-/// `accounts/slack_import_runs#catch_up`.
-async fn start_catch_up(c: &mut Ctx) -> Result {
-    let user = administrator(c).await?;
-    let run = runs::find(c, &user, true).await?;
-    let started = runs::start_catch_up(c, &user, run).await?;
-    reply_started(c, true, started).await
-}
-
-/// `cancel` and `undo` on either page.
 async fn change(c: &mut Ctx, user: User, admin: bool, undo: bool) -> Result {
     let run = runs::find(c, &user, admin).await?;
     match runs::change(c, &user, run.id, undo).await? {
@@ -771,20 +712,11 @@ async fn show_personal(c: &mut Ctx) -> Result {
     c.json(StatusCode::OK, &page)
 }
 
-/// `slack/imports#create`.
-async fn personal_start(c: &mut Ctx) -> Result {
-    let user = viewer(c).await?;
-    let form: api::StartPersonalSlackImport = body(c).await?;
-    let form = PersonalForm {
-        import: form.mode == api::SlackRunMode::Import,
-        dry_run_id: form.dry_run_id.unwrap_or(0),
-        conversation_ids: conversation_ids(form.conversation_ids),
-    };
-    let started = runs::start_personal(c, &user, form).await?;
-    reply_started(c, false, started).await
+async fn refuse_personal_start(c: &mut Ctx) -> Result {
+    viewer(c).await?;
+    Err(refusal(c, LEGACY_START_ALERT))
 }
 
-/// `slack/imports#show` and `#status`: one of the person's own runs.
 async fn show_personal_run(c: &mut Ctx) -> Result {
     let user = viewer(c).await?;
     let run = runs::find(c, &user, false).await?;

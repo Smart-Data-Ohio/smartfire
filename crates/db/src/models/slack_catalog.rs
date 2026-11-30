@@ -221,6 +221,14 @@ impl SlackCatalogScan {
         )?)
     }
 
+    pub fn touch_heartbeat(tx: &Tx<'_>, id: i64) -> Result<()> {
+        tx.conn().execute(
+            "UPDATE slack_catalog_scans SET updated_at=? WHERE id=? AND status='running'",
+            params![tx.now(), id],
+        )?;
+        Ok(())
+    }
+
     pub fn persist(tx: &Tx<'_>, id: i64, progress: &ScanProgress, complete: bool) -> Result<()> {
         let items =
             serde_json::to_string(&progress.items).map_err(|e| Error::Other(e.to_string()))?;
@@ -245,6 +253,14 @@ pub struct SlackWorkspaceUser {
     pub raw_json: String,
 }
 
+pub struct SlackWorkspaceProfile {
+    pub slack_user_id: String,
+    pub display_name: String,
+    pub email: Option<String>,
+    pub is_bot: bool,
+    pub is_deleted: bool,
+}
+
 impl SlackWorkspaceUser {
     pub fn list(conn: &Connection, workspace: i64, since: Option<Timestamp>) -> Result<Vec<Self>> {
         let mut stmt = conn.prepare(
@@ -266,11 +282,43 @@ impl SlackWorkspaceUser {
             .collect::<rusqlite::Result<_>>()?)
     }
 
+    pub fn list_for_ids(
+        conn: &Connection,
+        workspace: i64,
+        ids: &[&str],
+    ) -> Result<Vec<SlackWorkspaceProfile>> {
+        if ids.is_empty() {
+            return Ok(vec![]);
+        }
+        let ids = serde_json::to_string(ids).expect("string keys serialize");
+        let mut stmt = conn.prepare_cached(
+            "SELECT slack_user_id,display_name,email,is_bot,is_deleted
+             FROM slack_workspace_users WHERE slack_workspace_id=?
+               AND slack_user_id IN (SELECT value FROM json_each(?))",
+        )?;
+        Ok(stmt
+            .query_map(params![workspace, ids], |row| {
+                Ok(SlackWorkspaceProfile {
+                    slack_user_id: row.get(0)?,
+                    display_name: row.get(1)?,
+                    email: row.get(2)?,
+                    is_bot: row.get(3)?,
+                    is_deleted: row.get(4)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn replace(tx: &Tx<'_>, workspace: i64, users: &[Self]) -> Result<()> {
         tx.conn().execute(
             "DELETE FROM slack_workspace_users WHERE slack_workspace_id=?",
             [workspace],
         )?;
+        Self::upsert(tx, workspace, users)
+    }
+
+    pub fn upsert(tx: &Tx<'_>, workspace: i64, users: &[Self]) -> Result<()> {
+        let now = tx.now();
         let mut stmt = tx.conn().prepare(
             "INSERT INTO slack_workspace_users (slack_workspace_id,slack_user_id,display_name,email,is_bot,is_deleted,is_restricted,raw_json,synced_at)
              VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(slack_workspace_id,slack_user_id) DO UPDATE SET
@@ -287,7 +335,7 @@ impl SlackWorkspaceUser {
                 user.is_deleted,
                 user.is_restricted,
                 user.raw_json,
-                tx.now()
+                now
             ])?;
         }
         Ok(())
@@ -343,16 +391,20 @@ impl SlackImportCoverage {
                 JOIN slack_imports i ON i.id=c.slack_import_id
                 JOIN rooms r ON r.id=c.room_id JOIN users u ON u.id=c.imported_by_user_id
                 WHERE c.slack_workspace_id=? AND c.conversation_key IN (SELECT value FROM json_each(?))
-                  AND i.status!='undone' AND r.deleted_at IS NULL
+                  AND i.status='completed' AND r.deleted_at IS NULL
                   AND (c.conversation_key NOT LIKE 'notes:%' OR c.imported_by_user_id=?)
                   AND (NOT ? OR EXISTS (SELECT 1 FROM memberships m WHERE m.room_id=r.id AND m.user_id=?))
             ), ranked AS (
                 SELECT *, ROW_NUMBER() OVER (PARTITION BY conversation_key ORDER BY created_at DESC, id DESC) AS latest,
+                    FIRST_VALUE(window_preset) OVER (
+                        PARTITION BY conversation_key ORDER BY CASE window_preset
+                            WHEN '6m' THEN 5 WHEN '3m' THEN 4 WHEN '2m' THEN 3 WHEN '1m' THEN 2 ELSE 1 END DESC
+                    ) AS widest_preset,
                     MIN(oldest_ts) OVER (PARTITION BY conversation_key) AS covered_oldest,
                     MAX(newest_ts) OVER (PARTITION BY conversation_key) AS covered_newest
                 FROM visible
             )
-            SELECT conversation_key,room_id,room_name,action,window_preset,covered_oldest,covered_newest,
+            SELECT conversation_key,room_id,room_name,action,widest_preset,covered_oldest,covered_newest,
                 importer,imported_by_user_id,created_at,slack_import_id FROM ranked WHERE latest=1",
         )?;
         Ok(stmt

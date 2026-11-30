@@ -16,6 +16,8 @@ pub struct Converted {
 }
 struct Patterns {
     code: Regex,
+    url: Regex,
+    file_permalink: Regex,
     mail_label: Regex,
     mail: Regex,
     link_label: Regex,
@@ -36,6 +38,8 @@ static PATTERNS: LazyLock<Patterns> = LazyLock::new(|| {
     let re = |pattern| Regex::new(pattern).expect("constant Slack regexp");
     Patterns {
         code: re(r"(?s)```.*?```|`[^`\n]*`"),
+        url: re(r"(?i)<https?://[^\s<>|]+(?:\|[^<>]*)?>|https?://[^\s<>`]+"),
+        file_permalink: re(r"(?i)^<?https://(?:[a-z0-9-]+\.)+slack\.com/files/"),
         mail_label: re(r"<mailto:([^>|]+)\|([^>]+)>"),
         mail: re(r"<mailto:([^>]+)>"),
         link_label: re(r"<(https?://[^|>]+)\|([^>]+)>"),
@@ -132,14 +136,40 @@ pub(super) fn has_renderable_content(message: &Value) -> bool {
         .is_ok_and(|converted| !converted.markdown.trim().is_empty())
 }
 
+fn strip_file_permalinks(text: &str) -> std::borrow::Cow<'_, str> {
+    PATTERNS.url.replace_all(text, |capture: &Captures<'_>| {
+        let link = capture.get(0).expect("matched URL").as_str();
+        if PATTERNS.file_permalink.is_match(link) {
+            if link.starts_with('<') {
+                return String::new();
+            }
+            let end = link
+                .trim_end_matches(['.', ',', ';', '!', '?', ')', ']', '}'])
+                .len();
+            return link[end..].to_owned();
+        }
+        link.to_owned()
+    })
+}
+
 pub fn convert(message: &Value, users: &HashMap<String, String>) -> Converted {
-    let mut source = unescape(&text(&message["text"]));
+    convert_with_display_names(message, users, &HashMap::new())
+}
+
+fn convert_with_display_names(
+    message: &Value,
+    users: &HashMap<String, String>,
+    display_names: &HashMap<String, String>,
+) -> Converted {
+    let mut source = strip_file_permalinks(&unescape(&text(&message["text"]))).into_owned();
     let attachments: Vec<_> = array(&message["attachments"])
         .into_iter()
         .filter_map(|attachment| {
             let mut parts = Vec::new();
             for key in ["pretext", "text", "fallback"] {
-                let part = strip(&unescape(&text(&attachment[key]))).to_owned();
+                let unescaped = unescape(&text(&attachment[key]));
+                let stripped = strip_file_permalinks(&unescaped);
+                let part = strip(&stripped).to_owned();
                 if !blank(&part) && !parts.contains(&part) {
                     parts.push(part);
                 }
@@ -177,7 +207,7 @@ pub fn convert(message: &Value, users: &HashMap<String, String>) -> Converted {
     let mut markdown = String::new();
     let mut end = 0;
     for segment in PATTERNS.code.find_iter(&source) {
-        markdown.push_str(&prose(&source[end..segment.start()], users));
+        markdown.push_str(&prose(&source[end..segment.start()], users, display_names));
         let code = segment.as_str();
         if let Some(body) = code.strip_prefix("```") {
             let body = body.strip_suffix("```").expect("matched closing fence");
@@ -195,7 +225,7 @@ pub fn convert(message: &Value, users: &HashMap<String, String>) -> Converted {
         }
         end = segment.end();
     }
-    markdown.push_str(&prose(&source[end..], users));
+    markdown.push_str(&prose(&source[end..], users, display_names));
     if message["subtype"] == "me_message" && !blank(strip(&markdown)) {
         markdown = markdown
             .split_inclusive('\n')
@@ -228,6 +258,14 @@ pub fn try_convert(
     message: &Value,
     users: &HashMap<String, String>,
 ) -> Result<Converted, super::payload::Error> {
+    try_convert_with_display_names(message, users, &HashMap::new())
+}
+
+pub(super) fn try_convert_with_display_names(
+    message: &Value,
+    users: &HashMap<String, String>,
+    display_names: &HashMap<String, String>,
+) -> Result<Converted, super::payload::Error> {
     let mut normalized = super::payload::fields(
         message,
         &["text", "attachments", "files", "subtype", "bot_id"],
@@ -252,9 +290,17 @@ pub fn try_convert(
                 .collect::<Result<Vec<_>, _>>()?,
         );
     }
-    Ok(convert(&normalized, users))
+    Ok(convert_with_display_names(
+        &normalized,
+        users,
+        display_names,
+    ))
 }
-fn prose(s: &str, users: &HashMap<String, String>) -> String {
+fn prose(
+    s: &str,
+    users: &HashMap<String, String>,
+    display_names: &HashMap<String, String>,
+) -> String {
     let p = &*PATTERNS;
     let s = p.mail_label.replace_all(s, "[$2](mailto:$1)");
     let s = p.mail.replace_all(&s, "$1");
@@ -267,7 +313,11 @@ fn prose(s: &str, users: &HashMap<String, String>) -> String {
         {
             format!("@[{name}]")
         } else {
-            format!("@{}", c.get(2).map_or(&c[1], |m| m.as_str()))
+            let label = display_names
+                .get(&c[1])
+                .filter(|name| !blank(name) && !name.contains(['[', ']', '\r', '\n']))
+                .map_or_else(|| c.get(2).map_or(&c[1], |m| m.as_str()), String::as_str);
+            format!("@{label}")
         }
     });
     let s = p.channel_label.replace_all(&s, "#$1");
@@ -390,6 +440,31 @@ mod tests {
         assert!(has_importable_content(
             &serde_json::json!({"attachments":[{"text":"quoted content"}]})
         ));
+    }
+
+    #[test]
+    fn slack_markdown_strips_text_and_attachment_file_permalinks() {
+        use serde_json::json;
+        for file in [
+            "<https://team.slack.com/files/U/F/spec.pdf|the spec>",
+            "<https://team.slack.com/files/U/F/spec.pdf>",
+            "https://team.slack.com/files/U/F/spec.pdf",
+        ] {
+            for message in [
+                json!({"text":file}),
+                json!({"attachments":[{"fallback":file}]}),
+            ] {
+                assert!(!has_importable_content(&message), "{message}");
+            }
+            let message = json!({"text": format!("Read {file} and <https://team.slack.com/archives/C|the thread>.")});
+            assert_eq!(
+                convert(&message, &HashMap::new()).markdown,
+                "Read  and [the thread](https://team.slack.com/archives/C)."
+            );
+        }
+        let message =
+            json!({"text": "https://example.test/info?file=https://team.slack.com/files/U/F"});
+        assert_eq!(convert(&message, &HashMap::new()).markdown, message["text"]);
     }
 
     #[test]

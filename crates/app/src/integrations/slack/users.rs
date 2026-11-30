@@ -495,16 +495,11 @@ fn email_in_use(key: &str) -> Error {
     ))
 }
 
-pub fn import_author(
-    tx: &mut Tx<'_>,
-    run: &SlackImport,
-    conversation: &str,
-    key: &str,
-) -> Result<User> {
+pub fn import_author(tx: &mut Tx<'_>, run: &SlackImport, key: &str) -> Result<User> {
     if run.kind != "personal" || run.options["modal_workflow"] != true {
         return ensure_author(tx, run, key);
     }
-    let history_key = format!("historical:{conversation}:{key}");
+    let history_key = format!("historical:{key}");
     if let Some(id) = mapped_id(tx.conn(), run.slack_workspace_id, "user", &history_key)?
         && let Some(user) = User::find_by_id(tx.conn(), id)?
     {

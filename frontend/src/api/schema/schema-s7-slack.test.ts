@@ -187,6 +187,8 @@ describe("S7 Slack schemas", () => {
       lastMessageAt: "2026-09-30T14:00:00.000Z",
       defaultAction: "merge",
       defaultMergeRoomId: 4,
+      lockedRoomId: 4,
+      lockedRoomName: "general",
       coverage,
     };
 
@@ -195,6 +197,7 @@ describe("S7 Slack schemas", () => {
       name: "Alan",
       email: "alan@example.com",
       suggestedUserId: 14,
+      matchSource: "verified",
       verified: true,
     };
 
@@ -225,7 +228,13 @@ describe("S7 Slack schemas", () => {
     roundTrips(SlackTimeWindow, "3m");
     roundTrips(SlackCatalogStatus, "running");
     roundTrips(SlackConversationCoverage, coverage);
-    roundTrips(SlackCatalogChannel, { ...channel, numMembers: null, coverage: null });
+    roundTrips(SlackCatalogChannel, {
+      ...channel,
+      numMembers: null,
+      lockedRoomId: null,
+      lockedRoomName: null,
+      coverage: null,
+    });
     roundTrips(SlackAdminCatalog, {
       ...progress,
       includePrivate: true,
@@ -253,7 +262,13 @@ describe("S7 Slack schemas", () => {
         { conversationId: "C2", action: "merge", roomId: 14 },
       ],
     });
-    roundTrips(SlackCatalogPeer, { ...peer, email: null, suggestedUserId: null, verified: false });
+    roundTrips(SlackCatalogPeer, {
+      ...peer,
+      email: null,
+      suggestedUserId: null,
+      matchSource: null,
+      verified: false,
+    });
     roundTrips(SlackCatalogDm, { ...dm, coverage });
     roundTrips(SlackSmartfireUser, user);
     roundTrips(SlackPersonalCatalog, { ...progress, conversations: [dm], users: [user] });

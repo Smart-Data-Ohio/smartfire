@@ -79,6 +79,14 @@ async fn confirmed_slack_placeholder_moves_history_and_undo_preserves_the_accoun
         users::record(tx, &run, "membership", &format!("CCLOSED:user-{placeholder}"), "Membership", member.id, true)?;
         users::record(tx, &run, "conversation", "DPEER", "Room", dm.id, true)?;
 
+        tx.conn().execute(
+            "INSERT INTO slack_import_coverages
+             (slack_workspace_id,conversation_key,slack_conversation_id,slack_import_id,imported_by_user_id,
+              room_id,action,window_preset,oldest_ts,newest_ts,created_at,updated_at)
+             VALUES (?,'DPEER','DPEER',?, ?, ?, 'create','6m', 1, 2, ?, ?)",
+            params![run.slack_workspace_id,run.id,KEVIN,dm.id,tx.now(),tx.now()],
+        )?;
+
         let message = Message::create_imported(
             tx,
             NewMessage {
@@ -177,6 +185,10 @@ async fn confirmed_slack_placeholder_moves_history_and_undo_preserves_the_accoun
         let body = Message::find(conn, message)?.body(conn)?.unwrap();
         assert_eq!(adapter.try_mentioned_user_ids(conn, body.body.as_deref().unwrap()).unwrap(), [DAVID]);
         assert_eq!(users::mapped_id(conn, workspace, "conversation", "DPEER")?, Some(existing));
+        let coverage = campfire_db::models::slack_catalog::SlackImportCoverage::summary_for_member_keys(
+            conn, workspace, DAVID, &["DPEER".into()],
+        )?;
+        assert_eq!((coverage["DPEER"].room_id, coverage["DPEER"].run_id), (existing, run_id));
         assert_eq!(conn.query_row("SELECT COUNT(*) FROM slack_import_records WHERE slack_import_id=? AND slack_kind IN ('user','conversation') AND created_record=0",[run_id],|r|r.get::<_,i64>(0))?,2);
         assert_eq!(conn.query_row("SELECT count(*) FROM audit_logs WHERE action='user.slack_placeholder.claim' AND target_id=?", [DAVID], |r|r.get::<_,i64>(0))?, 1);
         assert!(conn.prepare("PRAGMA foreign_key_check")?.query([])?.next()?.is_none());

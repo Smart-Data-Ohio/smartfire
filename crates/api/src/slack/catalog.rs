@@ -5,7 +5,7 @@ use campfire_db::models::slack_catalog::{
     CatalogKind, ScanStatus, SlackCatalogScan, SlackImportCoverage, SlackTimeWindow,
     SlackWorkspaceUser,
 };
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 pub(super) fn window_wire(window: SlackTimeWindow) -> api::SlackTimeWindow {
     match window {
@@ -114,6 +114,20 @@ async fn admin_catalog_for(c: &mut Ctx, user: i64) -> Result {
                 answer.error = scan.error;
                 answer.started_at = Some(time(scan.started_at));
                 answer.finished_at = scan.finished_at.map(time);
+                let keys_json = serde_json::to_string(&keys).expect("string keys serialize");
+                let mut mapped = conn.prepare_cached(
+                    "SELECT slack_key, record_id FROM slack_import_records
+                     WHERE slack_workspace_id=? AND slack_kind='conversation' AND record_type='Room'
+                       AND slack_key IN (SELECT value FROM json_each(?))",
+                )?;
+                let mappings = mapped
+                    .query_map(
+                        rusqlite::params![grant.slack_workspace_id, keys_json],
+                        |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+                    )?
+                    .collect::<rusqlite::Result<HashMap<_, _>>>()?;
+                let rooms_by_id: HashMap<_, _> =
+                    answer.rooms.iter().map(|room| (room.id, room)).collect();
                 answer.channels = scan
                     .progress
                     .items
@@ -122,10 +136,15 @@ async fn admin_catalog_for(c: &mut Ctx, user: i64) -> Result {
                         let coverage = coverage
                             .remove(&item.id)
                             .map(|row| coverage_wire(row, &item.name));
-                        let default_merge_room_id = coverage
-                            .as_ref()
-                            .map(|row| row.room_id)
-                            .filter(|id| answer.rooms.iter().any(|room| room.id == *id))
+                        let locked = mappings.get(&item.id).and_then(|id| rooms_by_id.get(id));
+                        let default_merge_room_id = locked
+                            .map(|room| room.id)
+                            .or_else(|| {
+                                coverage
+                                    .as_ref()
+                                    .map(|row| row.room_id)
+                                    .filter(|id| rooms_by_id.contains_key(id))
+                            })
                             .or_else(|| {
                                 if item.is_private {
                                     return None;
@@ -152,6 +171,8 @@ async fn admin_catalog_for(c: &mut Ctx, user: i64) -> Result {
                             }
                             .into(),
                             default_merge_room_id,
+                            locked_room_id: locked.map(|room| room.id),
+                            locked_room_name: locked.map(|room| room.name.clone()),
                             coverage,
                         })
                     })
@@ -164,7 +185,8 @@ async fn admin_catalog_for(c: &mut Ctx, user: i64) -> Result {
     c.json(StatusCode::OK, &dto)
 }
 
-async fn personal_catalog_for(c: &mut Ctx, user: i64) -> Result {
+async fn personal_catalog_for(c: &mut Ctx, viewer: User) -> Result {
+    let user = viewer.id;
     let secrets = c.app().secrets.clone();
     catalog::sweep(c.app()).await.map_err(Error::internal)?;
     let dto = c
@@ -173,10 +195,6 @@ async fn personal_catalog_for(c: &mut Ctx, user: i64) -> Result {
         .read(move |conn| {
             let (grant, scan) = scan_data(conn, user, CatalogKind::Personal)?;
             let status = scan_status(scan.as_ref());
-            let eligible: Vec<_> = catalog::human_users(conn)?
-                .into_iter()
-                .filter(|u| u.id != user)
-                .collect();
             let mut answer = api::SlackPersonalCatalog {
                 scan_id: None,
                 status,
@@ -188,17 +206,36 @@ async fn personal_catalog_for(c: &mut Ctx, user: i64) -> Result {
                 started_at: None,
                 finished_at: None,
                 conversations: vec![],
-                users: eligible
+                users: vec![],
+            };
+            if let (Some(grant), Some(scan)) = (grant, scan) {
+                answer.scan_id = Some(scan.id);
+                answer.checked_count = scan.progress.checked_count;
+                answer.total_count = scan.progress.total_count;
+                answer.skipped_empty = scan.progress.skipped_empty;
+                answer.skipped_stale = scan.progress.skipped_stale;
+                answer.error = scan.error;
+                answer.started_at = Some(time(scan.started_at));
+                answer.finished_at = scan.finished_at.map(time);
+                if scan.status != ScanStatus::Completed {
+                    return Ok(answer);
+                }
+                let eligible: Vec<_> = catalog::human_users(conn)?
+                    .into_iter()
+                    .filter(|u| u.id != user)
+                    .collect();
+                answer.users = eligible
                     .iter()
                     .map(|user| api::SlackSmartfireUser {
                         id: user.id,
                         name: user.name.clone(),
-                        email: user.email_address.clone(),
+                        email: user
+                            .email_address
+                            .clone()
+                            .filter(|_| viewer.can_administer(None, false)),
                         avatar_url: campfire_runtime::presenters::avatar_path(&secrets, user),
                     })
-                    .collect(),
-            };
-            if let (Some(grant), Some(scan)) = (grant, scan) {
+                    .collect();
                 let keys = scan
                     .progress
                     .items
@@ -219,16 +256,10 @@ async fn personal_catalog_for(c: &mut Ctx, user: i64) -> Result {
                     .map(String::as_str)
                     .filter(|id| *id != grant.slack_user_id)
                     .collect();
-                let directory = SlackWorkspaceUser::list(conn, grant.slack_workspace_id, None)?;
+                let ids: Vec<_> = participants.iter().copied().collect();
+                let directory =
+                    SlackWorkspaceUser::list_for_ids(conn, grant.slack_workspace_id, &ids)?;
                 let peers = catalog::peers(conn, &grant, &participants, &directory, &eligible)?;
-                answer.scan_id = Some(scan.id);
-                answer.checked_count = scan.progress.checked_count;
-                answer.total_count = scan.progress.total_count;
-                answer.skipped_empty = scan.progress.skipped_empty;
-                answer.skipped_stale = scan.progress.skipped_stale;
-                answer.error = scan.error;
-                answer.started_at = Some(time(scan.started_at));
-                answer.finished_at = scan.finished_at.map(time);
                 answer.conversations = scan
                     .progress
                     .items
@@ -312,7 +343,7 @@ pub(super) async fn import_admin(c: &mut Ctx) -> Result {
 
 pub(super) async fn show_personal(c: &mut Ctx) -> Result {
     let user = viewer(c).await?;
-    personal_catalog_for(c, user.id).await
+    personal_catalog_for(c, user).await
 }
 
 pub(super) async fn scan_personal(c: &mut Ctx) -> Result {
@@ -325,7 +356,7 @@ pub(super) async fn scan_personal(c: &mut Ctx) -> Result {
     {
         return Err(refusal(c, "Connect your Slack account first."));
     }
-    personal_catalog_for(c, user.id).await
+    personal_catalog_for(c, user).await
 }
 
 pub(super) async fn cancel_personal(c: &mut Ctx) -> Result {
@@ -333,7 +364,7 @@ pub(super) async fn cancel_personal(c: &mut Ctx) -> Result {
     catalog::cancel(c.app(), user.id, CatalogKind::Personal)
         .await
         .map_err(Error::internal)?;
-    personal_catalog_for(c, user.id).await
+    personal_catalog_for(c, user).await
 }
 
 pub(super) async fn import_personal(c: &mut Ctx) -> Result {

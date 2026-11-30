@@ -2,7 +2,7 @@
 use super::runner::{
     CATCHUP_LOOKBACK, Operation, Progress, Store, add, array, integer, present, string, truthy,
 };
-use super::{conversations, users, writer};
+use super::{catalog, conversations, users, writer};
 use campfire_db::models::slack_catalog::SlackTimeWindow;
 use campfire_db::models::slack_import::{IssueLevel, SlackImport};
 use campfire_db::{Database, Error, Result, Room, Timestamp, Tx};
@@ -91,6 +91,7 @@ fn apply(
             }
         }
         Operation::Resolve => resolve(tx, p)?,
+        Operation::SkipConversation(reason) => skip_conversation(tx, p, Some(reason))?,
         Operation::Bounds => {
             let mut oldest = time_bound(&p.run.options["oldest"])?;
             if p.modal() {
@@ -246,8 +247,13 @@ pub fn convo_users(tx: &mut Tx<'_>, p: &Progress) -> Result<IndexMap<String, cam
             .filter_map(Value::as_i64)
             .collect();
         let room = alive_room(tx, integer(&p.state["convo"]["room_id"]))?;
-        check_modal_dm_room(tx, &room, &members)?;
-        let mapped = modal_dm_users(tx, p)?;
+        if !modal_dm_room_matches(tx, &room, &members)? {
+            return Err(Error::Other(
+                "The target room's members differ from your Slack mapping".into(),
+            ));
+        }
+        let mapped = modal_dm_users(tx, p)?
+            .ok_or_else(|| Error::Other("A Smartfire mapping is no longer valid".into()))?;
         let mut current: Vec<_> = mapped.values().map(|user| user.id).collect();
         current.sort_unstable();
         current.dedup();
@@ -305,7 +311,11 @@ pub fn convo_users(tx: &mut Tx<'_>, p: &Progress) -> Result<IndexMap<String, cam
     }
     Ok(users)
 }
-fn modal_dm_users(tx: &Tx<'_>, p: &Progress) -> Result<IndexMap<String, campfire_db::User>> {
+fn modal_dm_users(
+    tx: &Tx<'_>,
+    p: &Progress,
+) -> Result<Option<IndexMap<String, campfire_db::User>>> {
+    use campfire_db::user::{Role, slack_placeholder::is_unclaimed_slack_placeholder};
     let Some(connection) = users::run_connection(tx.conn(), &p.run)? else {
         return Err(Error::Other("Slack connection is missing".into()));
     };
@@ -315,6 +325,7 @@ fn modal_dm_users(tx: &Tx<'_>, p: &Progress) -> Result<IndexMap<String, campfire
         ));
     }
     let mut mapped = IndexMap::new();
+    let mut targets = HashSet::from([p.run.user_id]);
     mapped.insert(
         connection.slack_user_id,
         campfire_db::User::find(tx.conn(), p.run.user_id)?,
@@ -322,17 +333,29 @@ fn modal_dm_users(tx: &Tx<'_>, p: &Progress) -> Result<IndexMap<String, campfire
     let id = string(&p.state["convo"]["id"]);
     if let Some(selections) = p.run.options["user_mappings"][id].as_object() {
         for (slack_id, selection) in selections {
-            if let Some(id) = selection.as_i64()
-                && let Some(user) = campfire_db::User::find_by_id(tx.conn(), id)?
-                && user.status == campfire_db::user::Status::Active
-                && user.role != campfire_db::user::Role::Bot
-                && !campfire_db::models::agent_access::is_personal_user(tx.conn(), id)?
+            let Some(id) = selection.as_i64() else {
+                return Ok(None);
+            };
+            let Some(user) = campfire_db::User::find_by_id(tx.conn(), id)? else {
+                return Ok(None);
+            };
+            if !targets.insert(id)
+                || mapped.contains_key(slack_id)
+                || !array(&p.state["convo"]["member_ids"])
+                    .iter()
+                    .any(|member| member == slack_id)
+                || !user.is_active()
+                || !matches!(user.role, Role::Administrator | Role::Member)
+                || is_unclaimed_slack_placeholder(tx.conn(), id)?
+                || campfire_db::models::agent_access::is_personal_user(tx.conn(), id)?
+                || catalog::identity_conflicts(tx.conn(), p.run.slack_workspace_id, slack_id, id)?
             {
-                mapped.insert(slack_id.clone(), user);
+                return Ok(None);
             }
+            mapped.insert(slack_id.clone(), user);
         }
     }
-    Ok(mapped)
+    Ok(Some(mapped))
 }
 
 fn resolve_modal_dm(tx: &mut Tx<'_>, p: &mut Progress) -> Result<()> {
@@ -343,7 +366,9 @@ fn resolve_modal_dm(tx: &mut Tx<'_>, p: &mut Progress) -> Result<()> {
     let id = string(&conversation["id"]);
     let connection = users::run_connection(tx.conn(), &p.run)?
         .ok_or(Error::RecordNotFound("SlackConnection"))?;
-    let mapped = modal_dm_users(tx, p)?;
+    let Some(mapped) = modal_dm_users(tx, p)? else {
+        return skip_conversation(tx, p, Some("A Smartfire mapping is no longer valid"));
+    };
     let self_dm = conversations::connected_self_dm(
         &conversation,
         array(&p.state["convo"]["member_ids"]),
@@ -351,7 +376,6 @@ fn resolve_modal_dm(tx: &mut Tx<'_>, p: &mut Progress) -> Result<()> {
     );
     let mut members: Vec<_> = mapped.values().map(|user| user.id).collect();
     members.sort_unstable();
-    members.dedup();
     let peer_is_mapped =
         present(&conversation["user"]).is_some_and(|peer| mapped.contains_key(&peer));
     let eligible =
@@ -361,7 +385,7 @@ fn resolve_modal_dm(tx: &mut Tx<'_>, p: &mut Progress) -> Result<()> {
     } else {
         id.clone()
     };
-    let mut room_name = if self_dm {
+    let mut room_name: String = if self_dm {
         conversations::NOTES_NAME.into()
     } else {
         mapped
@@ -372,36 +396,63 @@ fn resolve_modal_dm(tx: &mut Tx<'_>, p: &mut Progress) -> Result<()> {
             .join(", ")
     };
     if !eligible {
-        p.entry_mut()["target"] =
-            json!({"action":"skip","room_id":null,"room_name":room_name,"direct":true});
-        p.state["convo"]["resolved"] = json!(true);
-        p.state["convo"]["skipped"] = json!(true);
-        return Ok(());
+        return skip_conversation(tx, p, None);
     }
+    match campfire_db::models::ignore_policy::require_contact(tx.conn(), p.run.user_id, &members) {
+        Ok(()) => {}
+        Err(Error::RecordNotFound("User")) => {
+            return skip_conversation(
+                tx,
+                p,
+                Some("One of these people has blocked direct messages from you."),
+            );
+        }
+        Err(error) => return Err(error),
+    }
+    room_name = room_name.chars().take(100).collect();
     if let Some(placeholder) = users::mapped_placeholder(tx.conn(), &connection)? {
         let owner = campfire_db::User::find(tx.conn(), p.run.user_id)?;
         users::claim_for_import(tx, &p.run, &owner, &placeholder)?;
     }
     campfire_db::models::agent_access::check_direct_members(tx.conn(), &members)?;
-    let existing = users::mapped_id(tx.conn(), p.run.slack_workspace_id, "conversation", &key)?;
-    let (room, created) = if let Some(room_id) = existing {
-        let room = alive_room(tx, room_id)?;
-        check_modal_dm_room(tx, &room, &members)?;
+    let existing = mapped_room(tx, p, &key)?;
+    let needs_mapping = existing.is_none();
+    let (room, created) = if let Some(room) = existing {
         (room, false)
+    } else if conversation["is_mpim"] == true && members.len() == 2 {
+        (
+            Room::create_named_direct_for(tx, &room_name, p.run.user_id, &members)?,
+            true,
+        )
     } else if members.len() <= 10 {
-        let existing = if self_dm {
-            Room::note_to_self_for(tx.conn(), p.run.user_id)?
+        if let Some(room) = Room::find_direct_for(tx.conn(), &members)? {
+            (room, false)
         } else {
-            Room::find_direct_for(tx.conn(), &members)?
-        };
-        let (room, created) = match existing {
-            Some(room) => (room, false),
-            None => (
+            (
                 Room::find_or_create_direct_for(tx, &members, p.run.user_id)?,
                 true,
-            ),
-        };
-        check_modal_dm_room(tx, &room, &members)?;
+            )
+        }
+    } else {
+        (
+            Room::create_for(
+                tx,
+                campfire_db::RoomType::Closed,
+                Some(&room_name),
+                p.run.user_id,
+                &members,
+            )?,
+            true,
+        )
+    };
+    if !created && !modal_dm_room_matches(tx, &room, &members)? {
+        return skip_conversation(
+            tx,
+            p,
+            Some("The target room's members differ from your Slack mapping"),
+        );
+    }
+    if needs_mapping {
         users::record(
             tx,
             &p.run,
@@ -411,18 +462,20 @@ fn resolve_modal_dm(tx: &mut Tx<'_>, p: &mut Progress) -> Result<()> {
             room.id,
             created && !self_dm,
         )?;
-        (room, created)
-    } else {
-        let room = Room::create(
-            tx,
-            campfire_db::RoomType::Closed,
-            Some(&room_name),
-            p.run.user_id,
-        )?;
-        room.grant_to(tx, &members)?;
-        users::record(tx, &p.run, "conversation", &key, "Room", room.id, true)?;
-        (room, true)
-    };
+        if created && !self_dm {
+            for membership in room.memberships(tx.conn())? {
+                users::record(
+                    tx,
+                    &p.run,
+                    "membership",
+                    &format!("{key}:user-{}", membership.user_id),
+                    "Membership",
+                    membership.id,
+                    true,
+                )?;
+            }
+        }
+    }
     if let Some(name) = room.name.as_deref().filter(|name| !name.trim().is_empty()) {
         room_name = name.into();
     }
@@ -442,15 +495,49 @@ fn resolve_modal_dm(tx: &mut Tx<'_>, p: &mut Progress) -> Result<()> {
     Ok(())
 }
 
-fn check_modal_dm_room(tx: &Tx<'_>, room: &Room, members: &[i64]) -> Result<()> {
+fn modal_dm_room_matches(tx: &Tx<'_>, room: &Room, members: &[i64]) -> Result<bool> {
     let mut actual = room.user_ids(tx.conn())?;
     actual.sort_unstable();
-    if actual != members || !(room.direct() || room.closed()) {
-        return Err(Error::Other(
-            "The target room's members differ from your Slack mapping".into(),
-        ));
+    Ok(actual == members && (room.direct() || room.closed()))
+}
+
+fn skip_conversation(tx: &mut Tx<'_>, p: &mut Progress, warning: Option<&str>) -> Result<()> {
+    let name = p.entry_mut()["name"].clone();
+    if let Some(warning) = warning {
+        let id = string(&p.state["convo"]["id"]);
+        SlackImport::record_issue(
+            tx,
+            p.run.id,
+            IssueLevel::Warning,
+            Some(&format!("channel:{id}")),
+            &format!("{}: {warning}", string(&name)),
+        )?;
     }
+    p.entry_mut()["target"] = json!({"action":"skip","room_id":null,"room_name":name});
+    p.state["convo"]["resolved"] = json!(true);
+    p.state["convo"]["skipped"] = json!(true);
     Ok(())
+}
+
+fn mapped_room(tx: &Tx<'_>, p: &Progress, key: &str) -> Result<Option<Room>> {
+    let workspace = p.run.slack_workspace_id;
+    let Some(id) = users::mapped_id(tx.conn(), workspace, "conversation", key)? else {
+        return Ok(None);
+    };
+    let room = Room::find_by_id(tx.conn(), id)?.filter(|room| !room.deleted());
+    if room.is_none() && p.modal() {
+        // Keep Undo ownership of the old records while freeing their keys for the new room.
+        tx.conn().execute(
+            "UPDATE slack_import_records SET slack_key='retired:' || id || ':' || slack_key
+             WHERE slack_workspace_id=?1 AND (
+                 (slack_kind='conversation' AND slack_key=?2) OR
+                 (slack_kind IN ('membership','message','thread','thread_membership','reaction','pin')
+                  AND slack_key>=?2 || ':' AND slack_key<?2 || ';')
+             )",
+            params![workspace, key],
+        )?;
+    }
+    Ok(room)
 }
 
 fn finish_conversation(tx: &Tx<'_>, p: &mut Progress) -> Result<()> {
@@ -504,25 +591,42 @@ fn modal_catchup(tx: &Tx<'_>, p: &Progress, oldest: f64) -> Result<f64> {
     } else {
         mapping.clone()
     };
-    let covered: Option<f64> = tx.conn().query_row(
-        "SELECT MIN(c.oldest_ts) FROM slack_import_coverages c JOIN slack_imports i ON i.id=c.slack_import_id
-         WHERE c.slack_workspace_id=? AND c.conversation_key=? AND c.room_id=? AND i.status!='undone'",
-        params![p.run.slack_workspace_id, key, room_id], |r| r.get(0),
+    completed_coverage_oldest(tx.conn(), p.run.slack_workspace_id, &key, room_id, oldest)
+}
+
+fn completed_coverage_oldest(
+    conn: &campfire_db::Connection,
+    workspace: i64,
+    key: &str,
+    room_id: i64,
+    oldest: f64,
+) -> Result<f64> {
+    let mut query = conn.prepare_cached(
+        "SELECT c.oldest_ts, c.newest_ts FROM slack_import_coverages c
+         JOIN slack_imports i ON i.id=c.slack_import_id
+         WHERE c.slack_workspace_id=? AND c.conversation_key=? AND c.room_id=? AND i.status='completed'
+         ORDER BY c.oldest_ts ASC",
     )?;
-    if covered.is_none_or(|covered| oldest < covered) {
-        return Ok(oldest);
+    let intervals = query.query_map(params![workspace, key, room_id], |row| {
+        Ok((row.get::<_, f64>(0)?, row.get::<_, f64>(1)?))
+    })?;
+    let mut end: Option<f64> = None;
+    for interval in intervals {
+        let (start, newest) = interval?;
+        if let Some(current) = end
+            && start > current + 1.0
+        {
+            if current >= oldest {
+                break;
+            }
+            end = None;
+        }
+        if end.is_none() && start > oldest {
+            break;
+        }
+        end = Some(end.map_or(newest, |current| current.max(newest)));
     }
-    let latest: Option<f64> = tx.conn().query_row(
-        "SELECT MAX(CAST(substr(r.slack_key,?) AS REAL)) FROM slack_import_records r
-         JOIN messages m ON m.id=r.record_id
-         WHERE r.slack_workspace_id=? AND r.slack_kind='message' AND r.slack_key>=? AND r.slack_key<?
-         AND m.room_id=? AND r.slack_import_id!=?",
-        params![mapping.len() + 2, p.run.slack_workspace_id, format!("{mapping}:"), format!("{mapping};"),
-            room_id, p.run.id], |r| r.get(0),
-    )?;
-    Ok(latest.map_or(oldest, |latest| {
-        oldest.max(latest - CATCHUP_LOOKBACK as f64)
-    }))
+    Ok(end.map_or(oldest, |end| oldest.max(end - CATCHUP_LOOKBACK as f64)))
 }
 
 fn resolve(tx: &mut Tx<'_>, p: &mut Progress) -> Result<()> {
@@ -544,10 +648,22 @@ fn resolve(tx: &mut Tx<'_>, p: &mut Progress) -> Result<()> {
         id.clone()
     };
     if !p.dry_run()
-        && let Some(mapped) =
-            users::mapped_id(tx.conn(), p.run.slack_workspace_id, "conversation", &key)?
+        && users::mapped_id(tx.conn(), p.run.slack_workspace_id, "conversation", &key)?.is_some()
     {
-        if let Some(room) = Room::find_by_id(tx.conn(), mapped)?.filter(|r| !r.deleted()) {
+        if let Some(room) = mapped_room(tx, p, &key)? {
+            if p.modal()
+                && (p.run.options["room_targets"][&id].as_i64() != Some(room.id)
+                    || !(room.open() || room.closed()))
+                && !truthy(&p.state["convo"]["resolved"])
+            {
+                return skip_conversation(
+                    tx,
+                    p,
+                    Some(
+                        "The channel's target room changed. Rescan and select that room to catch up.",
+                    ),
+                );
+            }
             let own_notes = Room::is_note_to_self_of(tx.conn(), room.id, p.run.user_id)?;
             if (preview.notes && !own_notes)
                 || users::notes_owner(tx.conn(), &room)?.is_some_and(|owner| owner != p.run.user_id)
@@ -596,18 +712,16 @@ fn resolve(tx: &mut Tx<'_>, p: &mut Progress) -> Result<()> {
             }
             return Ok(());
         }
-        p.state["convo"]["resolved"] = json!(true);
-        p.state["convo"]["skipped"] = json!(true);
-        let name = p.entry_mut()["name"].clone();
-        p.entry_mut()["target"] = json!({"action":"skip","room_id":null,"room_name":name});
-        SlackImport::record_issue(
-            tx,
-            p.run.id,
-            IssueLevel::Warning,
-            Some(&format!("channel:{id}")),
-            "mapped room was deleted; undo the earlier run or remove the mapping to re-import",
-        )?;
-        return Ok(());
+        if !p.modal() {
+            SlackImport::record_issue(
+                tx,
+                p.run.id,
+                IssueLevel::Warning,
+                Some(&format!("channel:{id}")),
+                "mapped room was deleted; undo the earlier run or remove the mapping to re-import",
+            )?;
+            return skip_conversation(tx, p, None);
+        }
     }
     let target = if p.dry_run() {
         preview
@@ -880,4 +994,77 @@ pub fn allowed_domains() -> HashSet<String> {
         })
         .filter(|s| DOMAIN.is_match(s))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slack_catchup_uses_only_contiguous_completed_coverage() {
+        let conn = campfire_db::Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE slack_imports (id INTEGER PRIMARY KEY, status TEXT);
+             CREATE TABLE slack_import_coverages (
+                 slack_workspace_id INTEGER, conversation_key TEXT, room_id INTEGER,
+                 slack_import_id INTEGER, oldest_ts REAL, newest_ts REAL
+             );
+             CREATE TABLE messages (id INTEGER PRIMARY KEY, room_id INTEGER);
+             CREATE TABLE slack_import_records (
+                 slack_workspace_id INTEGER, slack_kind TEXT, slack_key TEXT, slack_import_id INTEGER, record_id INTEGER
+             );"
+        ).unwrap();
+        let day = |day: i64| (day * 86_400) as f64;
+        let insert = |id, status, key, first, last| {
+            conn.execute(
+                "INSERT INTO slack_imports VALUES (?,?)",
+                params![id, status],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO slack_import_coverages VALUES (1,?,7,?,?,?)",
+                params![key, id, day(first), day(last)],
+            )
+            .unwrap();
+        };
+        insert(1, "completed", "cancelled-gap", 0, 30);
+        insert(2, "cancelled", "cancelled-gap", 68, 100);
+        conn.execute("INSERT INTO messages VALUES (1,7)", [])
+            .unwrap();
+        conn.execute(
+            "INSERT INTO slack_import_records VALUES (1,'message',?,2,1)",
+            [format!("cancelled-gap:{}", day(99))],
+        )
+        .unwrap();
+        assert_eq!(
+            completed_coverage_oldest(&conn, 1, "cancelled-gap", 7, day(0)).unwrap(),
+            day(0)
+        );
+
+        insert(3, "completed", "later-gap", 10, 100);
+        insert(4, "completed", "later-gap", 293, 300);
+        assert_eq!(
+            completed_coverage_oldest(&conn, 1, "later-gap", 7, day(121)).unwrap(),
+            day(121)
+        );
+        assert_eq!(
+            completed_coverage_oldest(&conn, 1, "later-gap", 7, day(10)).unwrap(),
+            day(70)
+        );
+        assert_eq!(
+            completed_coverage_oldest(&conn, 1, "later-gap", 8, day(10)).unwrap(),
+            day(10)
+        );
+
+        insert(5, "completed", "later-gap", 100, 293);
+        insert(6, "undone", "later-gap", 300, 400);
+        assert_eq!(
+            completed_coverage_oldest(&conn, 1, "later-gap", 7, day(10)).unwrap(),
+            day(270)
+        );
+        assert_eq!(
+            completed_coverage_oldest(&conn, 1, "later-gap", 7, day(0)).unwrap(),
+            day(0)
+        );
+    }
 }
