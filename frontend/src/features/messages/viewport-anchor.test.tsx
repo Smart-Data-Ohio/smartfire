@@ -1275,6 +1275,38 @@ describe("useViewportAnchor reader control", () => {
     expect(viewport().scrollTop).toBe(450);
   });
 
+  it.each(["scrollbar", "middle button"])(
+    "a held %s keeps a prepend from holding the reader's row",
+    async (press) => {
+      const apiRef = createRef<AnchorApi>();
+      const geometry: Geometry = { ids: [3, 4, 5], heights: new Map() };
+      const view = render(<Harness apiRef={apiRef} geometry={geometry} drawn={[4, 5]} />);
+
+      follow(apiRef, geometry);
+
+      // The press scrolls the list; neither a thumb drag nor autoscroll sends more input.
+      if (press === "scrollbar")
+        fireEvent.pointerDown(viewport(), { button: 0, pointerId: 1, clientX: 595, clientY: 250 });
+      else fireEvent.mouseDown(viewport(), { button: 1 });
+
+      viewport().scrollTop = 100;
+      fireEvent.scroll(viewport());
+      viewport().dataset.scrollSettled = "true";
+
+      geometry.ids = [1, 2, 3, 4, 5];
+      viewport().scrollTop = 500;
+      view.rerender(<Harness apiRef={apiRef} geometry={geometry} shifted />);
+      view.rerender(<Harness apiRef={apiRef} geometry={geometry} />);
+      await act(async () => undefined);
+      act(() => measureRows(geometry));
+
+      // The press keeps scrolling: the row follows it instead of being pulled back.
+      viewport().scrollTop = 300;
+      fireEvent.scroll(viewport());
+      expect(viewport().scrollTop).toBe(300);
+    },
+  );
+
   it("relinquishes follow when an older row takes focus and retains its identity through prepend", () => {
     const apiRef = createRef<AnchorApi>();
     const geometry: Geometry = { ids: [1, 2, 3], heights: new Map() };

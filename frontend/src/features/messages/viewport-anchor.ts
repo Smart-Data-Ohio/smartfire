@@ -113,6 +113,8 @@ export function useViewportAnchor({
 
   // Older rows landed above the reader's row and the list hasn't come to rest yet.
   const prependHoldRef = useRef(false);
+  // A scrollbar or middle-button press scrolls without further DOM input until release.
+  const scrollerPressedRef = useRef(false);
   const awaitPrependRestRef = useRef<(() => void) | null>(null);
 
   const committedItemsRef = useRef<{
@@ -1014,6 +1016,7 @@ export function useViewportAnchor({
       } else if (event instanceof MouseEvent && event.button === 1) {
         if (event.type === "auxclick" && middlePressed) {
           middlePressed = false;
+          scrollerPressedRef.current = false;
 
           return;
         }
@@ -1021,6 +1024,7 @@ export function useViewportAnchor({
         if (event.type === "mousedown" && middlePressed) return;
 
         middlePressed = event.type !== "auxclick";
+        scrollerPressedRef.current = middlePressed;
         away = true;
       } else if (typeof PointerEvent !== "undefined" && event instanceof PointerEvent) {
         const onScroller =
@@ -1048,6 +1052,8 @@ export function useViewportAnchor({
 
           return;
         }
+
+        scrollerPressedRef.current = true;
 
         const thumb = Math.max(20, element.clientHeight ** 2 / element.scrollHeight);
 
@@ -1132,6 +1138,8 @@ export function useViewportAnchor({
 
         return;
       }
+
+      scrollerPressedRef.current = false;
 
       if (
         typeof PointerEvent === "undefined" ||
@@ -1480,13 +1488,15 @@ export function useViewportAnchor({
     const anchor = anchorRef.current;
 
     // A later prepend restarts the hold from its own landing. One that lands while the list
-    // is still scrolling leaves the reader's motion alone.
+    // is still scrolling, or while a held scrollbar or middle button can scroll it without
+    // further input, leaves the reader's motion alone.
     if (
       shifted &&
       placed &&
       anchor?.kind === "message" &&
       anchor.placement === placement &&
-      viewport()?.dataset.scrollSettled === "true"
+      viewport()?.dataset.scrollSettled === "true" &&
+      !scrollerPressedRef.current
     ) {
       prependHoldRef.current = true;
       awaitPrependRestRef.current?.();
