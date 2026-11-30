@@ -609,9 +609,13 @@ impl<S: Store> Runner<S> {
                     latest: latest.as_deref(),
                 };
                 loop {
-                    let page = client
+                    let page = match client
                         .conversations_replies(&id, &ts, bounds, cursor.as_deref(), 1000)
-                        .await;
+                        .await
+                    {
+                        Err(error) if error.is_reply_target_missing() => Ok(json!({"messages": []})),
+                        other => other,
+                    };
                     cursor = page
                         .as_ref()
                         .ok()
@@ -689,7 +693,7 @@ impl<S: Store> Runner<S> {
         let oldest = slack_ts(&convo["bounds"]["oldest"]);
         let latest = slack_ts(&convo["bounds"]["latest"]);
         let cursor = present(&convo["thread_cursor"]);
-        let page = self
+        let page = match self
             .client
             .conversations_replies(
                 id,
@@ -701,7 +705,11 @@ impl<S: Store> Runner<S> {
                 cursor.as_deref(),
                 200,
             )
-            .await?;
+            .await
+        {
+            Err(error) if error.is_reply_target_missing() => json!({"messages": []}),
+            other => other?,
+        };
         self.progress.state["convo"]["thread_cursor"] = next_cursor(&page);
         if !self
             .commit(Operation::Replies(page["messages"].clone()))

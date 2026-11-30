@@ -3454,4 +3454,270 @@ mod modal {
         assert_eq!(stored.as_deref(), failed["error"].as_str());
         assert_eq!(server.received.lock().unwrap().len(), 1);
     }
+
+    #[tokio::test]
+    async fn slack_undo_removes_later_placeholder_when_earlier_undone_run_kept_open_room() {
+        use campfire_app::integrations::slack::users::mapped_id;
+
+        let build_routes = |members: Value| {
+            let open_text = text_at(RECENT, "UOPEN", "Public channel post");
+            let second_text = text_at(RECENT, "ULATER", "Second channel post");
+            vec![
+                slack("/api/users.list?limit=1000", json!({"ok":true,"members":members})),
+                slack(
+                    "/api/conversations.list?types=public_channel%2Cprivate_channel&exclude_archived=true&limit=1000",
+                    json!({"ok":true,"channels":[
+                        {"id":"COPEN","name":"kept-public","num_members":2,"is_private":false},
+                        {"id":"CSECOND","name":"later-public","num_members":2,"is_private":false}
+                    ]}),
+                ),
+                slack(
+                    "/api/conversations.info?channel=COPEN",
+                    json!({"ok":true,"channel":{"id":"COPEN","is_private":false,"is_archived":false}}),
+                ),
+                slack(
+                    "/api/conversations.members?channel=COPEN&limit=1000",
+                    json!({"ok":true,"members":["UFIXTURE","UOPEN"]}),
+                ),
+                slack(
+                    "/api/conversations.info?channel=CSECOND",
+                    json!({"ok":true,"channel":{"id":"CSECOND","is_private":false,"is_archived":false}}),
+                ),
+                slack(
+                    "/api/conversations.members?channel=CSECOND&limit=1000",
+                    json!({"ok":true,"members":["UFIXTURE","ULATER"]}),
+                ),
+                history("COPEN", SIX, true, vec![open_text.clone()]),
+                history("COPEN", SIX, false, vec![open_text]),
+                history("CSECOND", SIX, true, vec![second_text.clone()]),
+                history("CSECOND", SIX, false, vec![second_text]),
+            ]
+        };
+        let Some((a, server, _clock)) = fixture(build_routes(json!([
+            {"id":"UFIXTURE","real_name":"David"},
+            {"id":"UOPEN","real_name":"First Placeholder","profile":{"email":"first-placeholder@example.test"}}
+        ])))
+        .await
+        else {
+            return;
+        };
+        let mut admin = a.sign_in(DAVID).await;
+        scan(&mut admin, ADMIN, json!({"includePrivate":true})).await;
+        let catalog = catalog_finished(&mut admin, ADMIN).await;
+        let first = import_closed_channel(&a, &mut admin, &catalog, "COPEN").await;
+        let kept_room = first.stats["conversations"][0]["target"]["room_id"]
+            .as_i64()
+            .unwrap();
+        let workspace = first.slack_workspace_id;
+        let first_placeholder = a
+            .db()
+            .write(move |tx| {
+                campfire_db::Message::create_imported(
+                    tx,
+                    campfire_db::NewMessage {
+                        room_id: kept_room,
+                        creator_id: DAVID,
+                        markdown_source: Some("Keep this public channel".into()),
+                        ..Default::default()
+                    },
+                    tx.now(),
+                    None,
+                )?;
+                Ok(mapped_id(tx.conn(), workspace, "user", "UOPEN")?.unwrap())
+            })
+            .await
+            .unwrap();
+        let _: api::SlackRunChange = spa(
+            &mut admin,
+            Method::POST,
+            &format!("/api/v1/admin/slack/runs/{}/undo", first.id),
+            json!({}),
+        )
+        .await;
+        drive_undo(&a, first.id).await;
+
+        // A later refresh introduces a brand-new Slack member who gets auto-granted into kept_room.
+        server.replace_routes(build_routes(json!([
+            {"id":"UFIXTURE","real_name":"David"},
+            {"id":"UOPEN","real_name":"First Placeholder","profile":{"email":"first-placeholder@example.test"}},
+            {"id":"ULATER","real_name":"Later Placeholder","profile":{"email":"later-placeholder@example.test"}}
+        ])));
+        scan(&mut admin, ADMIN, json!({"includePrivate":true,"refresh":true})).await;
+        let second_catalog = catalog_finished(&mut admin, ADMIN).await;
+        let second = import_closed_channel(&a, &mut admin, &second_catalog, "CSECOND").await;
+        let later_placeholder = a
+            .db()
+            .read(move |conn| {
+                let id = mapped_id(conn, workspace, "user", "ULATER")?.unwrap();
+                assert!(Room::find(conn, kept_room)?.user_ids(conn)?.contains(&id));
+                Ok(id)
+            })
+            .await
+            .unwrap();
+        let _: api::SlackRunChange = spa(
+            &mut admin,
+            Method::POST,
+            &format!("/api/v1/admin/slack/runs/{}/undo", second.id),
+            json!({}),
+        )
+        .await;
+        drive_undo(&a, second.id).await;
+
+        a.db()
+            .read(move |conn| {
+                assert!(campfire_db::User::find_by_id(conn, later_placeholder)?.is_none());
+                assert_eq!(mapped_id(conn, workspace, "user", "ULATER")?, None);
+                assert!(campfire_db::User::find_by_id(conn, first_placeholder)?.is_some());
+                assert_eq!(
+                    mapped_id(conn, workspace, "user", "UOPEN")?,
+                    Some(first_placeholder)
+                );
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn slack_undo_preserves_placeholder_starred_by_coworker() {
+        use campfire_app::integrations::slack::users::mapped_id;
+
+        let Some((a, _server, _clock)) = fixture(closed_channel_member_routes()).await else {
+            return;
+        };
+        let mut admin = a.sign_in(DAVID).await;
+        scan(&mut admin, ADMIN, json!({"includePrivate":true})).await;
+        let catalog = catalog_finished(&mut admin, ADMIN).await;
+        let first = import_closed_channel(&a, &mut admin, &catalog, "CPRIVATE").await;
+        let second = import_closed_channel(&a, &mut admin, &catalog, "COTHER").await;
+        let workspace = first.slack_workspace_id;
+        let placeholder = a
+            .db()
+            .write(move |tx| {
+                let id = mapped_id(tx.conn(), workspace, "user", "UGUEST")?.unwrap();
+                tx.conn().execute(
+                    "INSERT INTO user_stars (user_id, starred_user_id, created_at, updated_at) VALUES (?, ?, ?, ?)",
+                    params![DAVID, id, tx.now(), tx.now()],
+                )?;
+                Ok(id)
+            })
+            .await
+            .unwrap();
+        for run_id in [first.id, second.id] {
+            let _: api::SlackRunChange = spa(
+                &mut admin,
+                Method::POST,
+                &format!("/api/v1/admin/slack/runs/{run_id}/undo"),
+                json!({}),
+            )
+            .await;
+            drive_undo(&a, run_id).await;
+        }
+        a.db()
+            .read(move |conn| {
+                assert!(campfire_db::User::find_by_id(conn, placeholder)?.is_some());
+                assert_eq!(mapped_id(conn, workspace, "user", "UGUEST")?, Some(placeholder));
+                let stars: i64 = conn.query_row(
+                    "SELECT count(*) FROM user_stars WHERE user_id=? AND starred_user_id=?",
+                    params![DAVID, placeholder],
+                    |row| row.get(0),
+                )?;
+                assert_eq!(stars, 1);
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn slack_undo_preserves_promoted_placeholder_on_creating_run() {
+        use campfire_app::integrations::slack::users::mapped_id;
+
+        let Some((a, _server, _clock)) = fixture(closed_channel_member_routes()).await else {
+            return;
+        };
+        let mut admin = a.sign_in(DAVID).await;
+        scan(&mut admin, ADMIN, json!({"includePrivate":true})).await;
+        let catalog = catalog_finished(&mut admin, ADMIN).await;
+        let run = import_closed_channel(&a, &mut admin, &catalog, "CPRIVATE").await;
+        let workspace = run.slack_workspace_id;
+        let placeholder = a
+            .db()
+            .write(move |tx| {
+                let id = mapped_id(tx.conn(), workspace, "user", "UGUEST")?.unwrap();
+                tx.conn().execute(
+                    "UPDATE users SET role=? WHERE id=?",
+                    params![campfire_db::Role::Administrator, id],
+                )?;
+                Ok(id)
+            })
+            .await
+            .unwrap();
+        let _: api::SlackRunChange = spa(
+            &mut admin,
+            Method::POST,
+            &format!("/api/v1/admin/slack/runs/{}/undo", run.id),
+            json!({}),
+        )
+        .await;
+        drive_undo(&a, run.id).await;
+        a.db()
+            .read(move |conn| {
+                let user = campfire_db::User::find_by_id(conn, placeholder)?
+                    .expect("promoted placeholder survives creating-run undo");
+                assert_eq!(user.role, campfire_db::Role::Administrator);
+                assert_eq!(mapped_id(conn, workspace, "user", "UGUEST")?, Some(placeholder));
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn slack_modal_import_finishes_when_thread_vanishes_during_replies() {
+        let mut parent = text_at(RECENT, "UFIXTURE", "Parent whose replies vanished");
+        parent["reply_count"] = json!(1);
+        parent["latest_reply"] = json!(ts("2026-03-01T15:00:00Z"));
+        let parent_ts = parent["ts"].as_str().unwrap().to_owned();
+        let routes = vec![
+            slack(
+                "/api/users.list?limit=1000",
+                json!({"ok":true,"members":[{"id":"UFIXTURE","real_name":"David"}]}),
+            ),
+            slack(
+                "/api/conversations.list?types=public_channel%2Cprivate_channel&exclude_archived=true&limit=1000",
+                json!({"ok":true,"channels":[
+                    {"id":"CVANISH","name":"vanished-thread","num_members":1,"is_private":false}
+                ]}),
+            ),
+            slack(
+                "/api/conversations.info?channel=CVANISH",
+                json!({"ok":true,"channel":{"id":"CVANISH","is_private":false,"is_archived":false}}),
+            ),
+            slack(
+                "/api/conversations.members?channel=CVANISH&limit=1000",
+                json!({"ok":true,"members":["UFIXTURE"]}),
+            ),
+            history("CVANISH", SIX, true, vec![parent.clone()]),
+            history("CVANISH", SIX, false, vec![parent]),
+            slack(
+                &format!(
+                    "/api/conversations.replies?channel=CVANISH&ts={parent_ts}&oldest={}&latest={}&limit=1000",
+                    ts(SIX),
+                    ts(SEED_NOW)
+                ),
+                json!({"ok":false,"error":"thread_not_found"}),
+            ),
+        ];
+        let Some((a, _server, _clock)) = fixture(routes).await else {
+            return;
+        };
+        let mut admin = a.sign_in(DAVID).await;
+        scan(&mut admin, ADMIN, json!({"includePrivate":true})).await;
+        let catalog = catalog_finished(&mut admin, ADMIN).await;
+        let done = import_closed_channel(&a, &mut admin, &catalog, "CVANISH").await;
+        assert_eq!(done.status, "completed");
+        assert_eq!(done.stats["counts"]["messages"], 1);
+        assert_eq!(done.stats["counts"]["threads"], 0);
+    }
 }

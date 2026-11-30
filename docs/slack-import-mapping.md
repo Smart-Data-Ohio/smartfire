@@ -86,7 +86,7 @@ Each completed conversation in an import run also writes a row to `slack_import_
 
 ## Undo
 
-Undo deletes in batches in reverse dependency order and removes only records created by that run: reactions, pins, thread follows, messages (including rich text and search rows), threads, memberships, rooms, unused placeholder users, mapping rows, and `slack_import_coverages` rows. Matched users, notes rooms, and pre-existing rooms or messages are never deleted.
+Undo deletes in batches in reverse dependency order and removes records created by that run: reactions, pins, thread follows, messages (including rich text and search rows), threads, memberships, rooms, unused placeholder users, mapping rows, and `slack_import_coverages` rows. When undoing a later run drops the last remaining reference to an unclaimed placeholder created by an already-undone earlier run, Undo also removes that orphaned placeholder and its Slack mapping. Matched users, notes rooms, and pre-existing rooms or messages are never deleted.
 
 A thread is deleted only if every message in it was created by the run and none is preserved. A room that gained newer foreign activity, pins, polls, saved items, pending scheduled messages, repository subscriptions, board rows, or agent slash commands stays intact with all its memberships and mappings, and records an issue.
 

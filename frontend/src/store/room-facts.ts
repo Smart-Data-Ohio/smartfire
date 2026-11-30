@@ -2,9 +2,10 @@ import type { RoomDetail } from "../gen/RoomDetail.ts";
 import type { SidebarRow } from "../gen/SidebarRow.ts";
 
 /**
- * A room's sidebar row and its loaded detail repeat the same header facts; whichever is fresher
- * overwrites the other's. `groupCapable` is optional, so a fresher side that omits it clears it
- * (a group shrunk back to a pair) rather than leaving the older `true` behind.
+ * A room's sidebar row and its loaded detail repeat the same header facts. Sync-driven sidebar
+ * rows are authoritative for those fields (`row-touches.ts`: preferring sync converges), while
+ * direct-room write replies project their returned detail onto the row before sync echoes it.
+ * `groupCapable` is optional, so omitting it clears a previous `true` (a group shrunk to a pair).
  */
 export function detailWithRowFacts(detail: RoomDetail, row: SidebarRow): RoomDetail {
   const { groupCapable: _older, ...rest } = detail;

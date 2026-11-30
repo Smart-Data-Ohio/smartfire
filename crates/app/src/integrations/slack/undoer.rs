@@ -182,13 +182,13 @@ impl Undo<'_> {
                         }
                     }
                     "users" if record.created => {
-                        self.remove_unreferenced_placeholder(tx, record.record_id, false)?;
+                        self.remove_unreferenced_placeholder(tx, record.record_id)?;
                     }
                     _ => (),
                 }
             }
             for id in earlier_users {
-                self.remove_unreferenced_placeholder(tx, id, true)?;
+                self.remove_unreferenced_placeholder(tx, id)?;
             }
             self.state["undo_cursor"] = json!(batch.last().expect("batch").id);
         }
@@ -227,17 +227,12 @@ impl Undo<'_> {
             .collect::<rusqlite::Result<_>>()?)
     }
 
-    fn remove_unreferenced_placeholder(
-        &self,
-        tx: &mut Tx<'_>,
-        id: i64,
-        from_earlier_undo: bool,
-    ) -> Result<()> {
+    fn remove_unreferenced_placeholder(&self, tx: &mut Tx<'_>, id: i64) -> Result<()> {
         let Some(user) = User::find_by_id(tx.conn(), id)? else {
             return Ok(());
         };
         // Open rooms grant membership to new active users automatically. Those grants
-        // retain a placeholder only when the room or membership was kept from an import.
+        // retain a placeholder only when the room or membership was kept from its import.
         let referenced: bool = tx.conn().query_row(
             "SELECT EXISTS(SELECT 1 FROM sessions WHERE user_id=?1)
                  OR EXISTS(SELECT 1 FROM google_identities WHERE user_id=?1)
@@ -246,27 +241,27 @@ impl Undo<'_> {
                  OR EXISTS(SELECT 1 FROM channel_threads WHERE creator_id=?1)
                  OR EXISTS(SELECT 1 FROM message_pins WHERE pinner_id=?1)
                  OR EXISTS(SELECT 1 FROM thread_memberships WHERE user_id=?1)
+                 OR EXISTS(SELECT 1 FROM user_stars WHERE starred_user_id=?1)
+                 OR EXISTS(SELECT 1 FROM user_blocks WHERE blocked_id=?1)
+                 OR EXISTS(SELECT 1 FROM dnd_allowed_users WHERE allowed_user_id=?1)
                  OR EXISTS(
                      SELECT 1 FROM memberships m JOIN rooms ON rooms.id=m.room_id
                      WHERE m.user_id=?1 AND rooms.deleted_at IS NULL AND (
                          rooms.type!='Rooms::Open' OR m.room_id IN (SELECT value FROM json_each(?2))
                          OR EXISTS (SELECT 1 FROM slack_import_records r
                              WHERE r.record_type='Membership' AND r.slack_kind='membership' AND r.record_id=m.id)
-                         OR EXISTS (SELECT 1 FROM slack_import_records r JOIN slack_imports i ON i.id=r.slack_import_id
-                             WHERE r.record_type='Room' AND r.slack_kind='conversation' AND r.record_id=m.room_id
-                               AND (i.status='undone' OR (i.id=?3 AND r.created_record=1)))
+                         OR EXISTS (SELECT 1 FROM slack_import_records r
+                             JOIN slack_import_records u ON u.slack_import_id=r.slack_import_id
+                             WHERE r.record_type='Room' AND r.slack_kind='conversation'
+                               AND r.record_id=m.room_id AND r.created_record=1
+                               AND u.record_type='User' AND u.slack_kind='user'
+                               AND u.record_id=?1 AND u.created_record=1)
                      )
                  )",
-            params![id, self.state["undo_kept_room_ids"].to_string(), self.run.id],
+            params![id, self.state["undo_kept_room_ids"].to_string()],
             |r| r.get(0),
         )?;
-        if !referenced
-            && user
-                .password_digest
-                .as_deref()
-                .is_none_or(|s| s.trim().is_empty())
-            && (!from_earlier_undo || is_unclaimed_slack_import_user(tx.conn(), &user)?)
-        {
+        if !referenced && is_unclaimed_slack_import_user(tx.conn(), &user)? {
             self.destroy(tx, "user", id, || format!("Could not remove placeholder user {id}"), |tx| {
                 user.destroy_for_slack_undo(tx)?;
                 tx.conn().execute(
