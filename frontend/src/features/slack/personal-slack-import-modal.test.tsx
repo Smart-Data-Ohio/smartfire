@@ -173,6 +173,11 @@ describe("PersonalSlackImportModal's time window", () => {
     pickWindow(modal, "6 months");
 
     expect(within(modal).getByText("No DMs active in the last 6 months")).toBeTruthy();
+    expect(
+      within(modal).getByText(
+        "All conversations in the last scan are now outside this window. Refresh from Slack to check for newer activity.",
+      ),
+    ).toBeTruthy();
     expect(within(modal).getByRole("button", { name: "Refresh from Slack" })).toBeTruthy();
   });
 });

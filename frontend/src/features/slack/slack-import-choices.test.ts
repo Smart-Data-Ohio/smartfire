@@ -534,6 +534,26 @@ describe("The DM time window", () => {
     expect(dmInWindow(dm({ lastMessageAt: "" }), "1w", NOW)).toBe(true);
   });
 
+  it("keep a DM in the 1-week window when its newest activity is a recent reply", () => {
+    const replied = dm({
+      id: "DMIXED",
+      peers: [peer("U6", 9)],
+      lastMessageAt: "2026-11-30T10:00:00.000Z",
+    });
+
+    const catalog = { ...personalCatalog, conversations: [replied] };
+    const start = initialDmChoices([replied]);
+
+    expect(dmShown(replied, DEFAULT_DM_FILTER, "1w", NOW)).toBe(true);
+    expect(selectedDms([replied], start, false, "1w", NOW).map((each) => each.id)).toEqual([
+      "DMIXED",
+    ]);
+    expect(personalImportBody(catalog, start, false, "1w", NOW)).toEqual({
+      window: "1w",
+      conversations: [{ conversationId: "DMIXED", userMappings: { U6: 9 } }],
+    });
+  });
+
   it("leave out DMs quiet since the window's start, and bring them back with their choices", () => {
     // Four months quiet: inside the scan's 6 months, outside the default 3.
     const older = dm({ id: "D5", peers: [peer("U6", 9)], lastMessageAt: "2026-07-30T12:00:00Z" });

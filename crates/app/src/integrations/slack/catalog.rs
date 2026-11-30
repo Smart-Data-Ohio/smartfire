@@ -304,13 +304,10 @@ impl Scan<'_> {
                 })
                 .await?;
             let messages = array(&history["messages"]);
-            let latest = match latest_importable(messages.iter(), oldest, true) {
-                Some(ts) => Some(ts.to_owned()),
-                None => {
-                    self.probe_replies(&item.id, messages, bounds, oldest)
-                        .await?
-                }
-            };
+            let floor = latest_importable(messages.iter(), oldest, true).map(str::to_owned);
+            let latest = self
+                .probe_replies(&item.id, messages, bounds, oldest, floor)
+                .await?;
             if let Some(latest) = latest {
                 item.last_message_at = latest;
                 break;
@@ -347,16 +344,20 @@ impl Scan<'_> {
         parents: &[Value],
         bounds: Bounds<'_>,
         oldest: Timestamp,
+        mut latest: Option<String>,
     ) -> anyhow::Result<Option<String>> {
-        let mut latest: Option<String> = None;
+        let floor = latest.as_deref().and_then(slack_timestamp);
         for parent in parents {
             let source = markdown::edited_message(parent).unwrap_or(parent);
             if !writer::reply_anchor_eligible(source) {
                 continue;
             }
-            let Some((_, parent_ts)) = in_window(parent, oldest) else {
+            let Some((parent_time, parent_ts)) = in_window(parent, oldest) else {
                 continue;
             };
+            if floor.is_some_and(|floor| parent_time <= floor) {
+                continue;
+            }
             let latest_reply = source["latest_reply"]
                 .as_str()
                 .or_else(|| parent["latest_reply"].as_str())

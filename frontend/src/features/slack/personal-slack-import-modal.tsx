@@ -656,7 +656,7 @@ function SelectStep({
         >
           <p>
             {window === "6m"
-              ? "The last scan is older than its newest message. Refresh from Slack to check for newer activity."
+              ? "All conversations in the last scan are now outside this window. Refresh from Slack to check for newer activity."
               : `${plural(outsideWindow, "older conversation")} had messages in the last 6 months. Choose a longer time range above to include ${outsideWindow === 1 ? "it" : "them"}.`}
           </p>
         </StepNotice>

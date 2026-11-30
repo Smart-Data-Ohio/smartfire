@@ -2557,6 +2557,87 @@ mod modal {
     }
 
     #[tokio::test]
+    async fn slack_personal_catalog_probes_newer_file_only_parent_over_older_text() {
+        let newer_parent = json!({
+            "type":"message","subtype":"file_share","ts":ts("2026-03-01T10:00:00Z"),
+            "user":"UHISTORY","files":[{"name":"spec.pdf"}],
+            "reply_count":1,"latest_reply":ts("2026-03-02T12:00:00Z")
+        });
+        let mut reply = text_at("2026-03-02T12:00:00Z", "UHISTORY", "Reply on the file");
+        reply["thread_ts"] = newer_parent["ts"].clone();
+        let older_text = text_at("2026-02-15T12:00:00Z", "UFIXTURE", "Two weeks ago");
+        let older_parent = json!({
+            "type":"message","subtype":"file_share","ts":ts("2026-02-01T10:00:00Z"),
+            "user":"UHISTORY","files":[{"name":"old.pdf"}],
+            "reply_count":1,"latest_reply":ts("2026-03-02T14:00:00Z")
+        });
+        let parent_ts = newer_parent["ts"].as_str().unwrap().to_owned();
+        let mut routes = dm_routes("UFIXTURE", "UPEER");
+        routes.retain(|route| {
+            !route
+                .path
+                .starts_with("/api/conversations.history?channel=GTEAM&")
+        });
+        routes.extend([
+            history(
+                "GTEAM",
+                SIX,
+                true,
+                vec![newer_parent.clone(), older_text, older_parent],
+            ),
+            slack(
+                &format!(
+                    "/api/conversations.replies?channel=GTEAM&ts={parent_ts}&oldest={}&limit=10",
+                    ts(SIX),
+                ),
+                json!({"ok":true,"messages":[newer_parent.clone(), reply.clone()]}),
+            ),
+            history("GTEAM", WEEK, false, vec![newer_parent.clone()]),
+            slack(
+                &format!(
+                    "/api/conversations.replies?channel=GTEAM&ts={parent_ts}&oldest={}&latest={}&limit=1000",
+                    ts(WEEK),
+                    ts(SEED_NOW),
+                ),
+                json!({"ok":true,"messages":[newer_parent, reply]}),
+            ),
+        ]);
+        let Some((a, server, _clock)) = fixture(routes).await else {
+            return;
+        };
+        let mut browser = a.sign_in(DAVID).await;
+        scan(&mut browser, PERSONAL, json!({})).await;
+        let catalog = catalog_finished(&mut browser, PERSONAL).await;
+        assert_eq!(catalog["status"], "completed", "{catalog}");
+        assert_eq!(
+            by_id(&catalog, "GTEAM")["lastMessageAt"],
+            "2026-03-02T12:00:00.000Z"
+        );
+        assert_eq!(
+            server
+                .received()
+                .iter()
+                .filter(|req| req.target.starts_with("/api/conversations.replies?channel=GTEAM&"))
+                .count(),
+            1,
+            "probe only the file-only parent newer than the standalone text message",
+        );
+        let started: api::SlackRunChange = spa(
+            &mut browser,
+            Method::POST,
+            START_DM,
+            json!({"window":"1w","conversations":[
+                {"conversationId":"GTEAM","userMappings":{"UPEER":KEVIN}}
+            ]}),
+        )
+        .await;
+        let run = drive_import(&a, started.run.id).await;
+        assert_eq!(run.stats["counts"]["rooms_created"], 1);
+        assert_eq!(run.stats["counts"]["messages"], 1);
+        assert_eq!(run.stats["counts"]["replies"], 1);
+    }
+
+    #[tokio::test]
     async fn mapped_dms_backfill_and_undo_with_shared_coverage_and_private_notes() {
         let Some((a, server, _clock)) = fixture(dm_routes("UFIXTURE", "UPEER")).await else {
             return;
