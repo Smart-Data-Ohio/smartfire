@@ -11,6 +11,11 @@ interface OpenRoom {
   readonly isCurrent: () => boolean;
 }
 
+interface PendingEnter {
+  readonly gen: number;
+  cancelled: boolean;
+}
+
 /**
  * This person's presence: `hb{active}` every `HEARTBEAT_MS` (active when there was input since
  * the last one), `present`/`absent` as rooms open and close and as the tab is shown or hidden.
@@ -19,8 +24,9 @@ export class Presence extends Context.Service<
   Presence,
   {
     /**
-     * A room view opened. Generation is reserved synchronously before queueing so a later `leave`
-     * or `cancelNow` invalidates pending enters even without a custom `isCurrent` predicate.
+     * A room view opened. Queued enters register a cancellable ticket before waiting on the
+     * serializer so `leave`/`cancelNow` invalidates them without disturbing an already-installed
+     * entry if a repeat `enter` is interrupted.
      */
     readonly enter: (roomId: number, isCurrent?: () => boolean) => Effect.Effect<void>;
     /**
@@ -48,23 +54,48 @@ export class Presence extends Context.Service<
       const openRooms = new Map<number, OpenRoom>();
       /** Rooms the server may currently treat as present on this connection. */
       const announced = new Set<number>();
-      /** Latest generation per room across `enter` and `cancelNow`/`leave`. */
-      const roomGen = new Map<number, number>();
+      /** Queued/in-flight `enter` tickets per room; removed on settle or cancel. */
+      const pendingEnters = new Map<number, Set<PendingEnter>>();
       const active = yield* Ref.make(false);
       /** Strict FIFO serializer for enter, leave and visibility transitions. */
       const transitions = keyedSerial<0>();
       let nextGen = 0;
 
+      const dropPending = (roomId: number, ticket: PendingEnter) => {
+        const set = pendingEnters.get(roomId);
+
+        if (set === undefined) {
+          return;
+        }
+
+        set.delete(ticket);
+
+        if (set.size === 0) {
+          pendingEnters.delete(roomId);
+        }
+      };
+
       const cancelNow = (roomId: number) => {
-        roomGen.set(roomId, ++nextGen);
         openRooms.delete(roomId);
+
+        const set = pendingEnters.get(roomId);
+
+        if (set === undefined) {
+          return;
+        }
+
+        for (const ticket of set) {
+          ticket.cancelled = true;
+        }
+
+        pendingEnters.delete(roomId);
       };
 
       const sendPresent = (roomId: number, gen: number) =>
         Effect.asVoid(
           link.sendIf(
             () => {
-              if (!lifecycle.isVisibleNow() || roomGen.get(roomId) !== gen) {
+              if (!lifecycle.isVisibleNow()) {
                 return null;
               }
 
@@ -94,26 +125,40 @@ export class Presence extends Context.Service<
 
       const enter = (roomId: number, isCurrent: () => boolean = () => true) =>
         Effect.suspend(() => {
-          let gen = 0;
+          let ticket: PendingEnter | undefined;
 
-          return transitions.run(
-            0,
-            Effect.gen(function* () {
-              if (roomGen.get(roomId) !== gen || !isCurrent()) {
-                return;
-              }
+          return transitions
+            .run(
+              0,
+              Effect.gen(function* () {
+                if (ticket === undefined || ticket.cancelled || !isCurrent()) {
+                  return;
+                }
 
-              openRooms.set(roomId, { gen, isCurrent });
+                openRooms.set(roomId, { gen: ticket.gen, isCurrent });
 
-              if (lifecycle.isVisibleNow()) {
-                yield* sendPresent(roomId, gen);
-              }
-            }),
-            () => {
-              gen = ++nextGen;
-              roomGen.set(roomId, gen);
-            },
-          );
+                if (lifecycle.isVisibleNow()) {
+                  yield* sendPresent(roomId, ticket.gen);
+                }
+              }),
+              () => {
+                ticket = { gen: ++nextGen, cancelled: false };
+
+                const set = pendingEnters.get(roomId) ?? new Set<PendingEnter>();
+
+                set.add(ticket);
+                pendingEnters.set(roomId, set);
+              },
+            )
+            .pipe(
+              Effect.ensuring(
+                Effect.sync(() => {
+                  if (ticket !== undefined) {
+                    dropPending(roomId, ticket);
+                  }
+                }),
+              ),
+            );
         });
 
       const leave = (roomId: number) =>
@@ -135,7 +180,7 @@ export class Presence extends Context.Service<
 
             yield* sender.sendIf(
               () => {
-                if (!lifecycle.isVisibleNow() || roomGen.get(roomId) !== entry.gen) {
+                if (!lifecycle.isVisibleNow()) {
                   return null;
                 }
 

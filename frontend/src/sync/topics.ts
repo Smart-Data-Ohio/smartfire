@@ -86,7 +86,7 @@ export class Topics extends Context.Service<
       const change =
         (step: (interest: Interest, topic: string) => readonly [ClientFrame | null, Interest]) =>
         (topic: string, onCommit?: () => void) =>
-          Effect.uninterruptibleMask((restore) =>
+          Effect.uninterruptible(
             Effect.flatMap(
               Ref.modify(interest, (current) => {
                 const result = step(current, topic);
@@ -95,24 +95,26 @@ export class Topics extends Context.Service<
 
                 return result;
               }),
-              (frame) => (frame === null ? Effect.void : restore(link.send(frame))),
+              (frame) => (frame === null ? Effect.void : link.send(frame)),
             ),
           );
 
       const forgetRejected = (topic: string) =>
-        Effect.flatMap(
-          Ref.modify(interest, (current) => {
-            const held = (current.holders.get(topic) ?? 0) > 0;
-            const frame: ClientFrame | null = held ? { t: "sub", topics: [topic] } : null;
+        Effect.uninterruptible(
+          Effect.flatMap(
+            Ref.modify(interest, (current) => {
+              const held = (current.holders.get(topic) ?? 0) > 0;
+              const frame: ClientFrame | null = held ? { t: "sub", topics: [topic] } : null;
 
-            const next: Interest = {
-              holders: current.holders,
-              hot: current.hot.filter((hot) => hot !== topic),
-            };
+              const next: Interest = {
+                holders: current.holders,
+                hot: current.hot.filter((hot) => hot !== topic),
+              };
 
-            return [frame, next] as const;
-          }),
-          (frame) => (frame === null ? Effect.void : link.send(frame)),
+              return [frame, next] as const;
+            }),
+            (frame) => (frame === null ? Effect.void : link.send(frame)),
+          ),
         );
 
       return Topics.of({

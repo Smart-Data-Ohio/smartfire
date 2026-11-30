@@ -12,32 +12,6 @@ export interface SyncSender {
   ) => Effect.Effect<boolean>;
 }
 
-const writeIf = (
-  connection: SyncConnection,
-  produce: () => ClientFrame | null,
-  onSent?: (frame: ClientFrame) => void,
-): Effect.Effect<boolean> => {
-  if (connection.sendIf !== undefined) {
-    return connection.sendIf(produce, onSent);
-  }
-
-  return Effect.suspend(() => {
-    const frame = produce();
-
-    if (frame === null) {
-      return Effect.succeed(false);
-    }
-
-    return connection.send(frame).pipe(
-      Effect.map(() => {
-        onSent?.(frame);
-
-        return true;
-      }),
-    );
-  });
-};
-
 /**
  * The current connection, if any, as the rest of the engine sees it. Frames sent while there is
  * none are dropped: the next `hello` carries the topics, and typing or presence would be stale.
@@ -88,7 +62,7 @@ export class SyncLink extends Context.Service<
         lock.run(
           0,
           Effect.suspend(() =>
-            current === null ? Effect.succeed(false) : writeIf(current, produce, onSent),
+            current === null ? Effect.succeed(false) : current.sendIf(produce, onSent),
           ),
         );
 
@@ -101,7 +75,7 @@ export class SyncLink extends Context.Service<
           Effect.gen(function* () {
             const sender: SyncSender = {
               send: connection.send,
-              sendIf: (produce, onSent) => writeIf(connection, produce, onSent),
+              sendIf: connection.sendIf,
             };
 
             yield* greet(sender);

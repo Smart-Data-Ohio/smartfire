@@ -62,40 +62,63 @@ interface ControllableLink {
 
 const makeControllableLink = Effect.gen(function* () {
   const link = yield* SyncLink;
-  const sent = yield* Ref.make<readonly ClientFrame[]>([]);
+  const sent: ClientFrame[] = [];
 
-  const hold = yield* Ref.make<{
+  let hold: {
     readonly match: (frame: ClientFrame) => boolean;
     readonly reached: Deferred.Deferred<ClientFrame>;
     readonly release: Deferred.Deferred<void>;
-  } | null>(null);
+  } | null = null;
+
+  const sendIf = (
+    produce: () => ClientFrame | null,
+    onSent?: (frame: ClientFrame) => void,
+  ): Effect.Effect<boolean> =>
+    Effect.suspend(() => {
+      const frame = produce();
+
+      if (frame === null) {
+        return Effect.succeed(false);
+      }
+
+      if (hold?.match(frame)) {
+        const pending = hold;
+
+        hold = null;
+
+        return Effect.gen(function* () {
+          yield* Deferred.succeed(pending.reached, frame);
+          yield* Deferred.await(pending.release);
+          sent.push(frame);
+          onSent?.(frame);
+
+          return true;
+        });
+      }
+
+      sent.push(frame);
+      onSent?.(frame);
+
+      return Effect.succeed(true);
+    });
 
   const connection: SyncConnection = {
     incoming: Stream.never,
-    send: (frame) =>
-      Effect.gen(function* () {
-        const pending = yield* Ref.modify(hold, (current) =>
-          current?.match(frame) ? [current, null] : [null, current],
-        );
-
-        if (pending !== null) {
-          yield* Deferred.succeed(pending.reached, frame);
-          yield* Deferred.await(pending.release);
-        }
-
-        yield* Ref.update(sent, (frames) => [...frames, frame]);
-      }),
+    send: (frame) => Effect.asVoid(sendIf(() => frame)),
+    sendIf,
   };
 
   return {
-    sent: Ref.get(sent),
-    clearSent: Ref.set(sent, []),
+    sent: Effect.sync(() => [...sent]),
+    clearSent: Effect.sync(() => {
+      sent.length = 0;
+    }),
     holdNext: (match) =>
       Effect.gen(function* () {
         const reached = yield* Deferred.make<ClientFrame>();
         const release = yield* Deferred.make<void>();
 
-        yield* Ref.set(hold, { match, reached, release });
+        hold = { match, reached, release };
 
         return { reached, release };
       }),
@@ -155,6 +178,18 @@ const DummySocket = Layer.succeed(
       return {
         incoming: Stream.fromQueue(queue).pipe(Stream.flatMap(() => Stream.empty)),
         send: () => Effect.void,
+        sendIf: (produce, onSent) =>
+          Effect.sync(() => {
+            const frame = produce();
+
+            if (frame === null) {
+              return false;
+            }
+
+            onSent?.(frame);
+
+            return true;
+          }),
       } satisfies SyncConnection;
     }),
   }),
@@ -211,13 +246,45 @@ class ControllableSocket extends Context.Service<
   static readonly layer = Layer.effectContext(
     Effect.gen(function* () {
       const open = yield* Ref.make<Queue.Queue<string, SyncSocketError> | null>(null);
-      const sent = yield* Ref.make<readonly ClientFrame[]>([]);
+      const sent: ClientFrame[] = [];
 
-      const hold = yield* Ref.make<{
+      let hold: {
         readonly match: (frame: ClientFrame) => boolean;
         readonly reached: Deferred.Deferred<ClientFrame>;
         readonly release: Deferred.Deferred<void>;
-      } | null>(null);
+      } | null = null;
+
+      const sendIf = (
+        produce: () => ClientFrame | null,
+        onSent?: (frame: ClientFrame) => void,
+      ): Effect.Effect<boolean> =>
+        Effect.suspend(() => {
+          const frame = produce();
+
+          if (frame === null) {
+            return Effect.succeed(false);
+          }
+
+          if (hold?.match(frame)) {
+            const pending = hold;
+
+            hold = null;
+
+            return Effect.gen(function* () {
+              yield* Deferred.succeed(pending.reached, frame);
+              yield* Deferred.await(pending.release);
+              sent.push(frame);
+              onSent?.(frame);
+
+              return true;
+            });
+          }
+
+          sent.push(frame);
+          onSent?.(frame);
+
+          return Effect.succeed(true);
+        });
 
       const connect = Effect.gen(function* () {
         const queue = yield* Queue.unbounded<string, SyncSocketError>();
@@ -229,19 +296,8 @@ class ControllableSocket extends Context.Service<
 
         const connection: SyncConnection = {
           incoming: decodeFrames(Stream.fromQueue(queue)),
-          send: (frame) =>
-            Effect.gen(function* () {
-              const pending = yield* Ref.modify(hold, (current) =>
-                current?.match(frame) ? [current, null] : [null, current],
-              );
-
-              if (pending !== null) {
-                yield* Deferred.succeed(pending.reached, frame);
-                yield* Deferred.await(pending.release);
-              }
-
-              yield* Ref.update(sent, (frames) => [...frames, frame]);
-            }),
+          send: (frame) => Effect.asVoid(sendIf(() => frame)),
+          sendIf,
         };
 
         return connection;
@@ -257,14 +313,16 @@ class ControllableSocket extends Context.Service<
             ? Effect.void
             : Effect.asVoid(Queue.fail(queue, new SyncSocketError({ reason: "dropped" }))),
         ),
-        sent: Ref.get(sent),
-        clearSent: Ref.set(sent, []),
+        sent: Effect.sync(() => [...sent]),
+        clearSent: Effect.sync(() => {
+          sent.length = 0;
+        }),
         holdNext: (match) =>
           Effect.gen(function* () {
             const reached = yield* Deferred.make<ClientFrame>();
             const release = yield* Deferred.make<void>();
 
-            yield* Ref.set(hold, { match, reached, release });
+            hold = { match, reached, release };
 
             return { reached, release };
           }),
@@ -1130,6 +1188,112 @@ describe("room presence lifecycle", () => {
         expect(frames.filter((frame) => frame.t === "present" && frame.room === 12)).toEqual([]);
         expect(serverPresentRooms(frames)).toEqual([11]);
         expect(yield* collectGreeting).toEqual([{ t: "present", room: 11 }]);
+      }),
+    ),
+  );
+
+  it.effect(
+    "keeps an already-open room in reconnect greeting when a repeat enter (joinOpenRoom) is interrupted",
+    () =>
+      withServices(
+        Effect.gen(function* () {
+          const api = yield* FakeApi;
+          const wire = yield* makeControllableLink;
+          const presence = yield* Presence;
+          let member = false;
+
+          yield* api.reply("GET /sidebar", sidebarFixture([]));
+          yield* api.reply("GET /rooms/90/preview", { id: 90, name: "campfire" });
+          yield* api.route("GET /rooms/90", () =>
+            member
+              ? Effect.succeed(roomDetailFixture(90))
+              : Effect.fail(new NotFound({ message: "Room not found" })),
+          );
+          yield* api.route("POST /rooms/90/join", () => {
+            member = true;
+
+            return Effect.succeed({
+              detail: roomDetailFixture(90),
+              row: sidebarRowFixture(90, "campfire"),
+            });
+          });
+          yield* api.reply("GET /rooms/90/messages", pageFixture([]));
+          yield* wire.connect;
+
+          yield* session.openRoom(90, null);
+          expect(yield* collectGreeting).toEqual([{ t: "present", room: 90 }]);
+
+          // Pause `joinOpenRoom`'s `forgetRejected` (`sub room:90`) so `presence.enter(11)` grabs
+          // `Presence`'s serializer before `installJoined` calls repeat `presence.enter(90)`.
+          const sub90 = yield* wire.holdNext(
+            (frame) => frame.t === "sub" && frame.topics.includes("room:90"),
+          );
+
+          const joining = yield* Effect.forkChild(session.joinOpenRoom(90));
+
+          yield* Deferred.await(sub90.reached);
+
+          const present11 = yield* wire.holdNext(
+            (frame) => frame.t === "present" && frame.room === 11,
+          );
+
+          const entering11 = yield* Effect.forkChild(presence.enter(11));
+
+          yield* Effect.yieldNow;
+          yield* Deferred.succeed(sub90.release, undefined);
+          yield* Deferred.await(present11.reached);
+          yield* Effect.yieldNow;
+          yield* Effect.yieldNow;
+
+          // Interrupt the queued repeat `enter(90)` while room 90 stays mounted.
+          yield* Fiber.interrupt(joining);
+          yield* Deferred.succeed(present11.release, undefined);
+          yield* Fiber.join(entering11);
+
+          expect(session.roomVisitToken(90)).not.toBeNull();
+          expect(yield* collectGreeting).toContainEqual({ t: "present", room: 90 });
+        }),
+      ),
+  );
+
+  it.effect("always delivers sub on the wire across openRoom interruption offsets", () =>
+    withServices(
+      Effect.gen(function* () {
+        const wire = yield* makeControllableLink;
+        const topics = yield* Topics;
+
+        yield* wire.connect;
+
+        for (let yields = 0; yields < 30; yields += 1) {
+          const roomId = 100 + yields;
+          const topic = `room:${roomId}`;
+
+          yield* serveRoom(roomId);
+          yield* wire.clearSent;
+
+          const opening = yield* Effect.forkChild(
+            session
+              .openRoom(roomId, null)
+              .pipe(Effect.provideService(References.MaxOpsBeforeYield, 4)),
+          );
+
+          for (let step = 0; step < yields; step += 1) {
+            yield* Effect.yieldNow;
+          }
+
+          yield* Fiber.interrupt(opening);
+          yield* session.closeRoom(roomId);
+          yield* session.openRoom(roomId, null);
+
+          const frames = yield* wire.sent;
+
+          expect(yield* topics.subscribed).toContain(topic);
+          expect(frames.some((frame) => frame.t === "sub" && frame.topics.includes(topic))).toBe(
+            true,
+          );
+
+          yield* session.closeRoom(roomId);
+        }
       }),
     ),
   );

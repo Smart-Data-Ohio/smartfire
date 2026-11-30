@@ -17,7 +17,7 @@ export interface SyncConnection {
    * Evaluates `produce` and writes the frame in one synchronous operation (no Effect yield
    * boundary between the guard and `ws.send`). `onSent` runs only after the write completes.
    */
-  readonly sendIf?: (
+  readonly sendIf: (
     produce: () => ClientFrame | null,
     onSent?: (frame: ClientFrame) => void,
   ) => Effect.Effect<boolean>;
