@@ -242,7 +242,12 @@ test("someone else's agent shows only its overview", async ({ page }) => {
 test("an approval request in the inbox opens the agent's approvals", async ({ page }) => {
   await control(page.request, "pause");
   await openApp(page, "activity?tab=agents");
-  await page.getByText("Merge PR #318 into main").first().click();
+  // The row's cover opens it; its text sits above the cover without taking the click.
+  await page
+    .locator(".list-row", { hasText: "Merge PR #318 into main" })
+    .first()
+    .locator(".list-row-open")
+    .click();
   await expect(page).toHaveURL(new RegExp(`/app/agents/${EMBER}/approvals$`));
   await expect(card(page, "Merge PR #318")).toBeVisible();
 });

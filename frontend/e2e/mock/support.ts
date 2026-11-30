@@ -10,6 +10,8 @@ import {
   type WebSocket,
 } from "@playwright/test";
 
+import { VIEWER_ID } from "../../mock/seed.ts";
+
 /** The seeded ids (mock/seed.ts). */
 export { ROOM_IDS, USER_IDS } from "../../mock/seed.ts";
 
@@ -68,8 +70,30 @@ export async function scrollByWheel(page: Page, list: Locator, delta: number): P
   await expect(list).toHaveAttribute("data-wheel-settled", "true");
 }
 
+/** The Slack import bar's dismissal (src/features/slack/slack-import-prompt.tsx), per viewer. */
+const SLACK_PROMPT_DISMISSED = `smartfire.slack-import-prompt.dismissed.${VIEWER_ID}`;
+
 /** Each test starts on a fresh seed: `/__mock/reset` (it also drops sync connections). */
-export const test = base.extend<{ resetMock: undefined }>({
+export const test = base.extend<{ resetMock: undefined; slackPrompt: boolean }>({
+  /**
+   * The seeded viewer hasn't imported their own Slack history, so the shell offers the import bar
+   * above every screen. It starts dismissed, so it stays out of every spec's way the way the mock's
+   * tour starts done; `test.use({ slackPrompt: true })` brings it back for the bar's own specs.
+   */
+  slackPrompt: [false, { option: true }],
+  context: async ({ context, slackPrompt }, use) => {
+    if (!slackPrompt) {
+      await context.addInitScript((key) => {
+        try {
+          localStorage.setItem(key, "1");
+        } catch {
+          // An opaque origin (about:blank) has no storage, and no shell to keep clear either.
+        }
+      }, SLACK_PROMPT_DISMISSED);
+    }
+
+    await use(context);
+  },
   resetMock: [
     async ({ request }, use) => {
       const state = await (await request.get("/__mock/state")).json();

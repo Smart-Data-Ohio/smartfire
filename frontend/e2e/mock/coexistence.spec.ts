@@ -133,7 +133,7 @@ test("an activity item with an unknown old path reaches the SPA not-found page i
   });
   await openApp(page, "activity");
   await page.evaluate(() => Object.assign(window, { activityDocument: true }));
-  await page.getByText("Retired activity destination").click();
+  await page.getByRole("button", { name: /Retired activity destination/ }).click();
   await expect(page).toHaveURL(/\/app\/retired-page\?source=mail#top$/);
   await expect(page.getByRole("region", { name: "Page not found" })).toBeVisible();
   expect(await page.evaluate(() => "activityDocument" in window)).toBe(true);

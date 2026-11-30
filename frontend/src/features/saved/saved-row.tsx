@@ -20,7 +20,7 @@ import { StickerMessage } from "../messages/sticker-message.tsx";
 import { useMessageBodyRef } from "../people/mention-cards.ts";
 import { UNKNOWN_NAME, useUser } from "../people/people.ts";
 import { UserAvatar } from "../people/user-avatar.tsx";
-import { AuthorCardTrigger } from "../people/user-card-trigger.tsx";
+import { RowAuthorAvatar, RowAuthorName } from "../people/user-card-trigger.tsx";
 import { timeAgo } from "../threads/thread-format.ts";
 import { ReminderItems } from "./reminder-items.tsx";
 
@@ -212,19 +212,17 @@ export function SavedRow({
         {message === null ? (
           <UserAvatar userId={0} size={36} decorative />
         ) : (
-          // The row's cover opens the message; the avatar is for the pointer, the name a stop too.
-          <AuthorCardTrigger userId={message.creatorId} placement="right-start" duplicate>
-            <UserAvatar userId={message.creatorId} size={36} decorative />
-          </AuthorCardTrigger>
+          // The row's cover opens the message; its author's avatar and name open their card.
+          <RowAuthorAvatar userId={message.creatorId} />
         )}
         <div className="saved-main">
           <div className="saved-line">
             {message === null ? (
               <span className="saved-author">{authorName}</span>
             ) : (
-              <AuthorCardTrigger userId={message.creatorId}>
+              <RowAuthorName userId={message.creatorId}>
                 <span className="saved-author">{authorName}</span>
-              </AuthorCardTrigger>
+              </RowAuthorName>
             )}
             <ConversationLabel conversation={conversation} />
             <Tooltip content={`Saved ${formatFull(item.createdAt)}`} describe={false}>
