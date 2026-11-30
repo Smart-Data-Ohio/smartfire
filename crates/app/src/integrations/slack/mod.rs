@@ -1,4 +1,5 @@
 //! Slack importer domain, matching `app/models/slack/*`. No HTML dependencies.
+pub mod catalog;
 pub mod client;
 pub mod connections;
 pub mod markdown;

@@ -157,6 +157,7 @@ pub struct SlackRunList {
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct SlackPersonal {
+    pub active_run: Option<SlackRunSummary>,
     /// An administrator has set up the import (a connection named the Slack workspace).
     pub team_known: bool,
     pub connection: SlackConnectionState,
@@ -223,6 +224,10 @@ pub struct SlackConversation {
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct SlackRun {
+    pub window_preset: Option<SlackTimeWindow>,
+    pub total_conversations: i64,
+    pub completed_conversations: i64,
+    pub imported_rooms: Vec<SlackImportedRoom>,
     pub id: i64,
     pub kind: SlackRunKind,
     pub mode: SlackRunMode,
@@ -310,6 +315,7 @@ pub struct SlackPlanConversation {
 pub struct SlackRoomTarget {
     pub id: i64,
     pub name: String,
+    pub kind: String,
 }
 
 /// A message converted from Slack's markup, to check the conversion before importing.
@@ -390,4 +396,203 @@ pub struct StartPersonalSlackImport {
     /// The preview an import comes from.
     pub dry_run_id: Option<i64>,
     pub conversation_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub enum SlackTimeWindow {
+    #[serde(rename = "1w")]
+    OneWeek,
+    #[serde(rename = "1m")]
+    OneMonth,
+    #[serde(rename = "2m")]
+    TwoMonths,
+    #[serde(rename = "3m")]
+    ThreeMonths,
+    #[serde(rename = "6m")]
+    SixMonths,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum SlackCatalogStatus {
+    Idle,
+    Running,
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SlackConversationCoverage {
+    pub room_id: i64,
+    pub room_name: String,
+    pub action: String,
+    pub window_preset: SlackTimeWindow,
+    pub oldest_at: Timestamp,
+    pub newest_at: Timestamp,
+    pub imported_by: String,
+    pub imported_by_self: bool,
+    pub imported_at: Timestamp,
+    pub run_id: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SlackCatalogChannel {
+    pub id: String,
+    pub name: String,
+    pub is_private: bool,
+    pub num_members: Option<i64>,
+    pub last_message_at: Timestamp,
+    pub default_action: String,
+    pub default_merge_room_id: Option<i64>,
+    pub coverage: Option<SlackConversationCoverage>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SlackAdminCatalog {
+    pub scan_id: Option<i64>,
+    pub status: SlackCatalogStatus,
+    pub include_private: bool,
+    pub checked_count: i64,
+    pub total_count: i64,
+    pub skipped_empty: i64,
+    pub skipped_stale: i64,
+    pub error: Option<String>,
+    pub started_at: Option<Timestamp>,
+    pub finished_at: Option<Timestamp>,
+    pub channels: Vec<SlackCatalogChannel>,
+    pub rooms: Vec<SlackRoomTarget>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct StartSlackCatalogScan {
+    pub include_private: bool,
+    #[serde(default)]
+    pub refresh: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(
+    tag = "action",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
+#[ts(export)]
+pub enum AdminSlackChannelAction {
+    Create { name: String },
+    Merge { room_id: i64 },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct AdminSlackChannelSelection {
+    pub conversation_id: String,
+    #[serde(flatten)]
+    pub target: AdminSlackChannelAction,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct StartAdminSlackImport {
+    pub scan_id: i64,
+    pub include_private: bool,
+    pub channels: Vec<AdminSlackChannelSelection>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SlackCatalogPeer {
+    pub slack_user_id: String,
+    pub name: String,
+    pub email: Option<String>,
+    pub suggested_user_id: Option<i64>,
+    pub verified: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SlackCatalogDm {
+    pub id: String,
+    pub name: String,
+    pub kind: String,
+    pub self_dm: bool,
+    pub last_message_at: Timestamp,
+    pub peers: Vec<SlackCatalogPeer>,
+    pub coverage: Option<SlackConversationCoverage>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SlackSmartfireUser {
+    pub id: i64,
+    pub name: String,
+    pub email: Option<String>,
+    pub avatar_url: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SlackPersonalCatalog {
+    pub scan_id: Option<i64>,
+    pub status: SlackCatalogStatus,
+    pub checked_count: i64,
+    pub total_count: i64,
+    pub skipped_empty: i64,
+    pub skipped_stale: i64,
+    pub error: Option<String>,
+    pub started_at: Option<Timestamp>,
+    pub finished_at: Option<Timestamp>,
+    pub conversations: Vec<SlackCatalogDm>,
+    pub users: Vec<SlackSmartfireUser>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct StartPersonalCatalogScan {
+    #[serde(default)]
+    pub refresh: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PersonalDmSelection {
+    pub conversation_id: String,
+    pub user_mappings: BTreeMap<String, i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct StartPersonalDmImport {
+    pub window: SlackTimeWindow,
+    pub conversations: Vec<PersonalDmSelection>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SlackImportedRoom {
+    pub conversation_id: String,
+    pub room_id: i64,
+    pub room_name: String,
+    pub action: String,
+    pub direct: bool,
 }

@@ -31,6 +31,8 @@ pub struct Issue {
 pub struct RoomTarget {
     pub id: i64,
     pub name: String,
+    #[serde(default)]
+    pub kind: String,
 }
 #[derive(Clone, Debug, Default, serde::Deserialize)]
 #[serde(default)]

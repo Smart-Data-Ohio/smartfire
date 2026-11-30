@@ -28,6 +28,10 @@ const run = {
   phase: "conversations",
   current: "#general",
   queuedBehind: false,
+  windowPreset: null,
+  totalConversations: 0,
+  completedConversations: 0,
+  importedRooms: [],
   people: { total: 9, matched: 6, placeholders: 2, deactivated: 1, bots: 0 },
   counts: null,
   apiCalls: 41,
@@ -91,6 +95,7 @@ describe("S7 Slack schemas", () => {
       connection: { state: "connected" },
       connectPath: "/slack/oauth/start?return_to=%2Fslack%2Fimports",
       runs: [row],
+      activeRun: null,
     });
   });
 
@@ -121,7 +126,7 @@ describe("S7 Slack schemas", () => {
     roundTrips(SlackPlan, {
       runId: 12,
       conversations: [{ conversation, target: "4" }],
-      rooms: [{ id: 4, name: "General" }],
+      rooms: [{ id: 4, name: "General", kind: "open" }],
       samples: [{ conversation: "general", slackText: "*hi*", html: "<p><strong>hi</strong></p>" }],
       defaultOldest: "2026-09-22",
       scannedFrom: "2025-01-01T00:00:00.000Z",

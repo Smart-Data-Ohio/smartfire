@@ -42,6 +42,7 @@ pub struct AppState {
     pub subscription_network: crate::net::Network,
     pub slack_http_pool: std::sync::OnceLock<Arc<crate::net::http::HttpPool>>,
     pub slack_rate_limiter: Arc<crate::integrations::slack::rate_limit::SlackRateLimiter>,
+    pub slack_scan_cancels: crate::integrations::slack::catalog::ScanCancels,
     pub slack_network: crate::net::Network,
     /// Bounded cache for legacy JSON serializers.
     pub json_cache: Arc<JsonCache>,
@@ -87,6 +88,7 @@ impl AppState {
             subscription_network: self.subscription_network.clone(),
             slack_rate_limiter: self.slack_rate_limiter.clone(),
             slack_http_pool: self.slack_http_pool.clone(),
+            slack_scan_cancels: self.slack_scan_cancels.clone(),
             slack_network: self.slack_network.clone(),
             json_cache: self.json_cache.clone(),
         })

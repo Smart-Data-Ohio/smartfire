@@ -45,7 +45,7 @@ const PLAN: SlackPlan = {
     { conversation: conversation("C2"), target: "4" },
     { conversation: conversation("C3"), target: "skip" },
   ],
-  rooms: [{ id: 4, name: "General" }],
+  rooms: [{ id: 4, name: "General", kind: "open" }],
   samples: [],
   defaultOldest: "2026-09-22",
   scannedFrom: null,

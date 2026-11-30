@@ -126,6 +126,14 @@ impl SlackWorkspace {
     pub fn remove_credentials(&self, tx: &mut Tx<'_>) -> Result<()> {
         require_transaction(tx)?;
         tx.conn().execute(
+            "DELETE FROM slack_workspace_users WHERE slack_workspace_id=?",
+            [self.id],
+        )?;
+        tx.conn().execute(
+            "DELETE FROM slack_catalog_scans WHERE slack_workspace_id=?",
+            [self.id],
+        )?;
+        tx.conn().execute(
             "DELETE FROM slack_connections WHERE slack_workspace_id=?",
             [self.id],
         )?;
@@ -155,7 +163,7 @@ impl SlackWorkspace {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct SlackConnection {
     pub id: i64,
     pub slack_workspace_id: i64,
@@ -266,6 +274,10 @@ impl SlackConnection {
             || existing.scopes.as_deref() != new.scopes
             || existing.disconnected_reason.is_some()
         {
+            tx.conn().execute(
+                "DELETE FROM slack_catalog_scans WHERE slack_connection_id=?",
+                [existing.id],
+            )?;
             tx.conn().execute("UPDATE slack_connections SET slack_workspace_id=?,slack_user_id=?,access_token=?,scopes=?,disconnected_reason=NULL,updated_at=? WHERE id=?",params![new.workspace_id,new.slack_user_id,token,new.scopes,tx.now(),existing.id])?;
         }
         Self::find(tx.conn(), existing.id)?.ok_or(Error::RecordNotFound("SlackConnection"))

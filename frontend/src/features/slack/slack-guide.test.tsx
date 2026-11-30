@@ -41,6 +41,7 @@ function personalPage(overrides: Partial<SlackPersonal> = {}): SlackPersonal {
     connection: { state: "none" },
     connectPath: "/slack/oauth/start?return_to=%2Fslack%2Fimports",
     runs: [],
+    activeRun: null,
     ...overrides,
   };
 }

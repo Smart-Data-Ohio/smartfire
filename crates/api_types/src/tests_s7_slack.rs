@@ -9,6 +9,10 @@ use crate::*;
 
 fn run() -> SlackRun {
     SlackRun {
+        window_preset: None,
+        total_conversations: 0,
+        completed_conversations: 0,
+        imported_rooms: vec![],
         id: 12,
         kind: SlackRunKind::Workspace,
         mode: SlackRunMode::DryRun,
@@ -132,6 +136,7 @@ fn the_run_lists() {
     );
     assert_wire(
         &SlackPersonal {
+            active_run: None,
             team_known: true,
             connection: SlackConnectionState::Connected,
             connect_path: "/slack/oauth/start?return_to=%2Fslack%2Fimports".into(),
@@ -141,7 +146,8 @@ fn the_run_lists() {
             "teamKnown": true,
             "connection": {"state": "connected"},
             "connectPath": "/slack/oauth/start?return_to=%2Fslack%2Fimports",
-            "runs": [wire]
+            "runs": [wire],
+            "activeRun": null
         }),
     );
 }
@@ -199,6 +205,10 @@ fn a_run_and_its_issues() {
                 "undoBlockedReason": null,
                 "planReady": false,
                 "catchUp": false,
+                "windowPreset": null,
+                "totalConversations": 0,
+                "completedConversations": 0,
+                "importedRooms": [],
                 "conversations": [{
                     "id": "C111", "name": "general", "kind": "Public channel", "archived": false,
                     "members": 9, "messages": 120, "threads": 7,
@@ -224,6 +234,7 @@ fn the_plan_and_the_starts() {
             rooms: vec![SlackRoomTarget {
                 id: 4,
                 name: "General".into(),
+                kind: "open".into(),
             }],
             samples: vec![SlackSample {
                 conversation: "general".into(),
@@ -246,7 +257,7 @@ fn the_plan_and_the_starts() {
                 },
                 "target": "4"
             }],
-            "rooms": [{"id": 4, "name": "General"}],
+            "rooms": [{"id": 4, "name": "General", "kind": "open"}],
             "samples": [{
                 "conversation": "general",
                 "slackText": "*hi*",
@@ -296,5 +307,41 @@ fn the_plan_and_the_starts() {
             notice: "Dry run started.".into(),
         },
         json!({"run": serde_json::to_value(run()).unwrap(), "notice": "Dry run started."}),
+    );
+}
+
+#[test]
+fn modal_selections_use_camel_case_and_tagged_targets() {
+    assert_wire(
+        &StartAdminSlackImport {
+            scan_id: 5,
+            include_private: false,
+            channels: vec![
+                AdminSlackChannelSelection {
+                    conversation_id: "C1".into(),
+                    target: AdminSlackChannelAction::Create {
+                        name: "Archive".into(),
+                    },
+                },
+                AdminSlackChannelSelection {
+                    conversation_id: "C2".into(),
+                    target: AdminSlackChannelAction::Merge { room_id: 14 },
+                },
+            ],
+        },
+        json!({"scanId":5,"includePrivate":false,"channels":[
+            {"conversationId":"C1","action":"create","name":"Archive"},
+            {"conversationId":"C2","action":"merge","roomId":14}
+        ]}),
+    );
+    assert_wire(
+        &StartPersonalDmImport {
+            window: SlackTimeWindow::ThreeMonths,
+            conversations: vec![PersonalDmSelection {
+                conversation_id: "D1".into(),
+                user_mappings: BTreeMap::from([("U2".into(), 14)]),
+            }],
+        },
+        json!({"window":"3m","conversations":[{"conversationId":"D1","userMappings":{"U2":14}}]}),
     );
 }

@@ -27,6 +27,18 @@ pub fn normalize(input: &Value) -> Result<Value, String> {
             campfire_richtext::ruby::json_value_inspect(value)
         ))?);
     }
+    for key in [
+        "window_preset",
+        "channel_names",
+        "user_mappings",
+        "catalog_conversations",
+        "modal_workflow",
+        "slack_owner_id",
+    ] {
+        if let Some(value) = input.get(key) {
+            normalized[key] = value.clone();
+        }
+    }
     Ok(normalized)
 }
 fn time_bound(text: &str) -> Option<String> {

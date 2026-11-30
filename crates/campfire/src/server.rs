@@ -282,6 +282,7 @@ pub(crate) async fn boot_with_integrations(
         github_accounts,
         slack_rate_limiter: Default::default(),
         slack_http_pool: Default::default(),
+        slack_scan_cancels: Default::default(),
         slack_network: subscription_network.clone(),
         subscription_network,
         json_cache,

@@ -324,6 +324,10 @@ export function createSlack(ctx: S2Context, requireSudo: () => void): SlackModul
       current:
         record.status === "running" ? `#${record.conversations[0]?.name ?? "general"}` : null,
       queuedBehind: false,
+      windowPreset: null,
+      totalConversations: record.conversations.length,
+      completedConversations: done ? record.conversations.length : 0,
+      importedRooms: [],
       people:
         record.status === "queued"
           ? null
@@ -560,7 +564,9 @@ export function createSlack(ctx: S2Context, requireSudo: () => void): SlackModul
             target: conversation.name === "general" ? "1" : "new",
           })),
           rooms: [...ctx.world().rooms.values()].flatMap((each) =>
-            each.room.kind === "direct" ? [] : [{ id: each.room.id, name: each.room.name ?? "" }],
+            each.room.kind === "open" || each.room.kind === "closed"
+              ? [{ id: each.room.id, name: each.room.name ?? "", kind: each.room.kind }]
+              : [],
           ),
           samples: SAMPLES,
           defaultOldest: timestamp(ctx.now() - 14 * 86_400_000).slice(0, 10),
@@ -611,8 +617,12 @@ export function createSlack(ctx: S2Context, requireSudo: () => void): SlackModul
       ),
       route("GET", /^\/slack\/imports$/, () => {
         const s = current();
+        const active = [...s.runs.values()].find((run) => run.kind === "personal" && isActive(run));
 
         return ok({
+          activeRun: active
+            ? { id: active.id, kind: active.kind, mode: active.mode, status: active.status }
+            : null,
           teamKnown: s.teamName !== null,
           connection: s.connection,
           connectPath: PERSONAL_CONNECT,

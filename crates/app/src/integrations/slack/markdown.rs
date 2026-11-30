@@ -124,9 +124,12 @@ pub(super) fn edited_message(message: &Value) -> Option<&Value> {
 /// Whether a history entry has message content the import writer would keep.
 pub fn has_importable_content(original: &Value) -> bool {
     let message = edited_message(original).unwrap_or(original);
-    !skipped(message, true)
-        && try_convert(message, &HashMap::new())
-            .is_ok_and(|converted| !converted.markdown.trim().is_empty())
+    !skipped(message, true) && has_renderable_content(message)
+}
+
+pub(super) fn has_renderable_content(message: &Value) -> bool {
+    try_convert(message, &HashMap::new())
+        .is_ok_and(|converted| !converted.markdown.trim().is_empty())
 }
 
 pub fn convert(message: &Value, users: &HashMap<String, String>) -> Converted {

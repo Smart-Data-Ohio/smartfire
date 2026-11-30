@@ -458,6 +458,10 @@ impl Undo<'_> {
         Ok(())
     }
     fn finish(&self, tx: &mut Tx<'_>) -> Result<Outcome> {
+        tx.conn().execute(
+            "DELETE FROM slack_import_coverages WHERE slack_import_id=?",
+            [self.run.id],
+        )?;
         tx.conn().execute("DELETE FROM slack_import_records WHERE slack_import_id=?1 AND NOT (
             (slack_kind='conversation' AND record_id IN (SELECT value FROM json_each(?2))) OR
             (slack_kind='membership' AND record_id IN (SELECT id FROM memberships WHERE room_id IN (SELECT value FROM json_each(?2)))) OR

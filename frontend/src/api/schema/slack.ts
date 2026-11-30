@@ -4,6 +4,7 @@ import type { SlackConnectionState as GeneratedSlackConnectionState } from "../.
 import type { SlackConversation as GeneratedSlackConversation } from "../../gen/SlackConversation.ts";
 import type { SlackCounts as GeneratedSlackCounts } from "../../gen/SlackCounts.ts";
 import type { SlackDisconnected as GeneratedSlackDisconnected } from "../../gen/SlackDisconnected.ts";
+import type { SlackImportedRoom as GeneratedSlackImportedRoom } from "../../gen/SlackImportedRoom.ts";
 import type { SlackIssue as GeneratedSlackIssue } from "../../gen/SlackIssue.ts";
 import type { SlackPeople as GeneratedSlackPeople } from "../../gen/SlackPeople.ts";
 import type { SlackPersonal as GeneratedSlackPersonal } from "../../gen/SlackPersonal.ts";
@@ -23,6 +24,7 @@ import type { SlackRunSummary as GeneratedSlackRunSummary } from "../../gen/Slac
 import type { SlackSample as GeneratedSlackSample } from "../../gen/SlackSample.ts";
 import type { SlackSetup as GeneratedSlackSetup } from "../../gen/SlackSetup.ts";
 import type { SlackSetupChange as GeneratedSlackSetupChange } from "../../gen/SlackSetupChange.ts";
+import type { SlackTimeWindow as GeneratedSlackTimeWindow } from "../../gen/SlackTimeWindow.ts";
 import type { StartPersonalSlackImport as GeneratedStartPersonalSlackImport } from "../../gen/StartPersonalSlackImport.ts";
 import type { StartSlackDryRun as GeneratedStartSlackDryRun } from "../../gen/StartSlackDryRun.ts";
 import type { StartSlackImport as GeneratedStartSlackImport } from "../../gen/StartSlackImport.ts";
@@ -141,6 +143,7 @@ export const SlackPersonal = Schema.Struct({
   connection: SlackConnectionState,
   connectPath: Schema.String,
   runs: Schema.Array(SlackRunRow),
+  activeRun: Schema.NullOr(SlackRunSummary),
 });
 
 export type SlackPersonalPin = Assert<Pinned<typeof SlackPersonal, GeneratedSlackPersonal>>;
@@ -189,6 +192,22 @@ export type SlackConversationPin = Assert<
   Pinned<typeof SlackConversation, GeneratedSlackConversation>
 >;
 
+export const SlackTimeWindow = Schema.Literals(["1w", "1m", "2m", "3m", "6m"]);
+
+export type SlackTimeWindowPin = Assert<Pinned<typeof SlackTimeWindow, GeneratedSlackTimeWindow>>;
+
+export const SlackImportedRoom = Schema.Struct({
+  conversationId: Schema.String,
+  roomId: RoomId,
+  roomName: Schema.String,
+  action: Schema.String,
+  direct: Schema.Boolean,
+});
+
+export type SlackImportedRoomPin = Assert<
+  Pinned<typeof SlackImportedRoom, GeneratedSlackImportedRoom>
+>;
+
 /** `GET .../runs/:id/status`: one run's progress, polled while it is active. */
 export const SlackRun = Schema.Struct({
   id: SlackRunId,
@@ -215,6 +234,10 @@ export const SlackRun = Schema.Struct({
   planReady: Schema.Boolean,
   catchUp: Schema.Boolean,
   conversations: Schema.Array(SlackConversation),
+  windowPreset: Schema.NullOr(SlackTimeWindow),
+  totalConversations: Schema.Int,
+  completedConversations: Schema.Int,
+  importedRooms: Schema.Array(SlackImportedRoom),
 });
 
 export type SlackRunPin = Assert<Pinned<typeof SlackRun, GeneratedSlackRun>>;
@@ -253,7 +276,11 @@ export type SlackPlanConversationPin = Assert<
 >;
 
 /** A room a conversation can merge into. */
-export const SlackRoomTarget = Schema.Struct({ id: RoomId, name: Schema.String });
+export const SlackRoomTarget = Schema.Struct({
+  id: RoomId,
+  name: Schema.String,
+  kind: Schema.String,
+});
 
 export type SlackRoomTargetPin = Assert<Pinned<typeof SlackRoomTarget, GeneratedSlackRoomTarget>>;
 

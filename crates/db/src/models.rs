@@ -8,6 +8,7 @@ pub mod agent_budget_notice;
 pub mod announcement;
 pub mod ignore_policy;
 pub mod slack;
+pub mod slack_catalog;
 pub mod slack_import;
 pub mod user_block;
 pub mod workspace_invite;

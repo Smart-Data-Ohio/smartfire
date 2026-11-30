@@ -494,3 +494,30 @@ fn email_in_use(key: &str) -> Error {
         "Slack user {key}'s email address is already in use"
     ))
 }
+
+pub fn import_author(
+    tx: &mut Tx<'_>,
+    run: &SlackImport,
+    conversation: &str,
+    key: &str,
+) -> Result<User> {
+    if run.kind != "personal" || run.options["modal_workflow"] != true {
+        return ensure_author(tx, run, key);
+    }
+    let history_key = format!("historical:{conversation}:{key}");
+    if let Some(id) = mapped_id(tx.conn(), run.slack_workspace_id, "user", &history_key)?
+        && let Some(user) = User::find_by_id(tx.conn(), id)?
+    {
+        return Ok(user);
+    }
+    let name: Option<String> = tx.conn().query_row(
+        "SELECT display_name FROM slack_workspace_users WHERE slack_workspace_id=? AND slack_user_id=?",
+        params![run.slack_workspace_id, key], |row| row.get(0),
+    ).optional()?;
+    placeholder(
+        tx,
+        run,
+        &history_key,
+        name.as_deref().unwrap_or("Slack user"),
+    )
+}

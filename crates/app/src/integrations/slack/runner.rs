@@ -10,7 +10,7 @@ use tokio::time::Instant;
 
 use super::client::{Bounds, Client};
 
-pub const STEP_BUDGET: Duration = Duration::from_secs(25);
+pub const STEP_BUDGET: Duration = Duration::from_secs(180);
 pub const CATCHUP_LOOKBACK: i64 = 30 * 24 * 60 * 60;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,6 +39,15 @@ impl Progress {
             "current":null,"samples":[],"issues_count":0,"api_calls":0});
         merge(&mut stats, &run.stats);
         Self { run, state, stats }
+    }
+    pub fn modal(&self) -> bool {
+        self.run.options["modal_workflow"] == true
+    }
+    pub fn personal_modal(&self) -> bool {
+        self.modal() && self.run.kind == "personal"
+    }
+    fn page_limit(&self) -> usize {
+        if self.modal() { 1000 } else { 200 }
     }
     pub fn dry_run(&self) -> bool {
         self.run.mode == "dry_run"
@@ -80,6 +89,7 @@ pub enum Operation {
     History(Value),
     Replies(Value),
     FinishThread,
+    FinishConversation,
     FinishRooms,
 }
 pub trait Store: Send + Sync {
@@ -183,11 +193,14 @@ impl<S: Store> Runner<S> {
         })
     }
     async fn users(&mut self) -> anyhow::Result<Outcome> {
-        if truthy(&self.progress.state["users_done"]) {
+        if self.progress.personal_modal() || truthy(&self.progress.state["users_done"]) {
             return self.transition("conversations").await;
         }
         let cursor = present(&self.progress.state["users_cursor"]);
-        let page = self.client.users_list(cursor.as_deref(), 200).await?;
+        let page = self
+            .client
+            .users_list(cursor.as_deref(), self.progress.page_limit())
+            .await?;
         self.progress.state["users_cursor"] = next_cursor(&page);
         self.progress.state["users_done"] = json!(self.progress.state["users_cursor"].is_null());
         Ok(
@@ -202,6 +215,22 @@ impl<S: Store> Runner<S> {
         )
     }
     async fn conversations(&mut self) -> anyhow::Result<Outcome> {
+        if self.progress.modal() {
+            let personal = self.progress.personal_modal();
+            let entries: Vec<_> = array(&self.progress.run.options["catalog_conversations"])
+                .iter()
+                .filter(|entry| {
+                    let dm = matches!(conversation_type(entry), "im" | "mpim");
+                    dm == personal
+                        && !truthy(&entry["is_archived"])
+                        && (dm || entry["num_members"].as_i64().is_none_or(|n| n > 0))
+                })
+                .cloned()
+                .collect();
+            self.progress.state["conversations"] = json!(entries);
+            return self.finish_discovery().await;
+        }
+
         let types = if self.progress.run.kind == "personal" {
             "im,mpim,private_channel"
         } else if self.progress.run.options["include_private"] == false {
@@ -239,6 +268,10 @@ impl<S: Store> Runner<S> {
                 Outcome::Stopped
             });
         }
+        self.finish_discovery().await
+    }
+
+    async fn finish_discovery(&mut self) -> anyhow::Result<Outcome> {
         let conversations = self.progress.state["conversations"]
             .as_array_mut()
             .expect("conversations");
@@ -246,7 +279,7 @@ impl<S: Store> Runner<S> {
         let ids: Vec<_> = conversations.iter().map(|v| v["id"].clone()).collect();
         self.progress.stats["conversations"] =
             json!(conversations.iter().map(|v| json!({
-            "id":v["id"],"name":v["name"],"type":v["type"],"archived":v["archived"],
+            "id":v["id"],"name":v["name"],"type":conversation_type(v),"archived":truthy(&v["is_archived"]),
             "members":v["num_members"].as_i64().unwrap_or(0),"messages":0,"threads":0,
             "target":{"action":"pending","room_id":null,"room_name":v["name"]},"done":false
         })).collect::<Vec<_>>());
@@ -266,6 +299,15 @@ impl<S: Store> Runner<S> {
                     "members_done":false,"resolved":false,"room_id":null,"skipped":false,
                     "direct":false,"history_cursor":null,"history_done":false,"thread_queue":[],
                     "thread_ts":null,"thread_message_id":null,"thread_cursor":null,"thread_state":{}});
+                if self.progress.modal() {
+                    let item = self.progress.conversation();
+                    let kind = conversation_type(&item);
+                    let merge = self.progress.run.options["room_targets"][string(&id)].is_i64();
+                    if merge || kind == "im" || (kind == "mpim" && item["member_ids"].is_array()) {
+                        self.progress.state["convo"]["member_ids"] = item["member_ids"].clone();
+                        self.progress.state["convo"]["members_done"] = json!(true);
+                    }
+                }
             }
             let name = self.progress.entry_mut()["name"].clone();
             self.progress.stats["current"] = name;
@@ -324,11 +366,21 @@ impl<S: Store> Runner<S> {
                         }
                         loop {
                             if thread_pending(&self.progress.state["convo"]) {
-                                if !self.replies(&id).await? {
+                                let alive = if self.progress.modal() && !self.progress.dry_run() {
+                                    self.thread_batch(&id).await?
+                                } else {
+                                    self.replies(&id).await?
+                                };
+                                if !alive {
                                     return Ok(Outcome::Stopped);
                                 }
                             } else if !truthy(&self.progress.state["convo"]["history_done"]) {
-                                if !self.history(&id).await? {
+                                let alive = if self.progress.modal() {
+                                    self.history_pipeline(&id).await?
+                                } else {
+                                    self.history(&id).await?
+                                };
+                                if !alive {
                                     return Ok(Outcome::Stopped);
                                 }
                             } else {
@@ -362,6 +414,9 @@ impl<S: Store> Runner<S> {
     }
     async fn advance(&mut self) -> anyhow::Result<bool> {
         self.progress.entry_mut()["done"] = json!(true);
+        if self.progress.modal() {
+            return self.commit(Operation::FinishConversation).await;
+        }
         self.progress.state["convo_index"] =
             json!(integer(&self.progress.state["convo_index"]) + 1);
         self.progress.state["convo"] = Value::Null;
@@ -391,16 +446,164 @@ impl<S: Store> Runner<S> {
         self.commit(Operation::History(page["messages"].clone()))
             .await
     }
+    async fn history_pipeline(&mut self, id: &str) -> anyhow::Result<bool> {
+        let client = self.client.clone();
+        let convo = &self.progress.state["convo"];
+        let oldest = slack_ts(&convo["bounds"]["oldest"]);
+        let latest = slack_ts(&convo["bounds"]["latest"]);
+        let bounds = Bounds {
+            oldest: oldest.as_deref(),
+            latest: latest.as_deref(),
+        };
+        let cursor = present(&convo["history_cursor"]);
+        let mut page = client
+            .conversations_history(id, bounds, cursor.as_deref(), 1000)
+            .await?;
+        loop {
+            let cursor = next_cursor(&page);
+            self.progress.state["convo"]["history_cursor"] = cursor.clone();
+            self.progress.state["convo"]["history_done"] = json!(cursor.is_null());
+            let messages = std::mem::take(&mut page["messages"]);
+            let Some(cursor) = present(&cursor).filter(|_| !self.over_budget()) else {
+                return self.commit(Operation::History(messages)).await;
+            };
+            let prefetch = client.conversations_history(id, bounds, Some(&cursor), 1000);
+            let deadline = self.deadline;
+            let publish = async {
+                if !self.commit(Operation::History(messages)).await? {
+                    return Ok::<_, anyhow::Error>(false);
+                }
+                while thread_pending(&self.progress.state["convo"]) && !self.over_budget() {
+                    if !self.thread_batch(id).await? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            };
+            let prefetched = {
+                tokio::pin!(prefetch, publish);
+                tokio::select! {
+                    committed = &mut publish => {
+                        if !committed? { return Ok(false) }
+                        if Instant::now() >= deadline { return Ok(true) }
+                        prefetch.await
+                    }
+                    next = &mut prefetch => {
+                        if !publish.await? { return Ok(false) }
+                        next
+                    }
+                }
+            };
+            if self.over_budget() {
+                return Ok(true);
+            }
+            page = prefetched?;
+        }
+    }
+
+    async fn thread_batch(&mut self, id: &str) -> anyhow::Result<bool> {
+        if self.progress.state["convo"]["thread_pages_done"] == true
+            && !self.commit(Operation::FinishThread).await?
+        {
+            return Ok(false);
+        }
+        let convo = &self.progress.state["convo"];
+        let oldest = slack_ts(&convo["bounds"]["oldest"]);
+        let latest = slack_ts(&convo["bounds"]["latest"]);
+        let mut threads = Vec::new();
+        if let Some(ts) = present(&convo["thread_ts"]) {
+            threads.push((ts, present(&convo["thread_cursor"])));
+        }
+        threads.extend(
+            array(&convo["thread_queue"])
+                .iter()
+                .take(4 - threads.len())
+                .filter_map(|thread| Some((present(&thread["ts"])?, None))),
+        );
+        let mut workers = tokio::task::JoinSet::new();
+        let mut streams = Vec::new();
+        for (ts, mut cursor) in threads {
+            let (sender, receiver) = tokio::sync::mpsc::channel(1);
+            streams.push((ts.clone(), receiver));
+            let (client, id, oldest, latest) = (
+                self.client.clone(),
+                id.to_owned(),
+                oldest.clone(),
+                latest.clone(),
+            );
+            workers.spawn(async move {
+                let bounds = Bounds {
+                    oldest: oldest.as_deref(),
+                    latest: latest.as_deref(),
+                };
+                loop {
+                    let page = client
+                        .conversations_replies(&id, &ts, bounds, cursor.as_deref(), 1000)
+                        .await;
+                    cursor = page
+                        .as_ref()
+                        .ok()
+                        .and_then(|page| present(&next_cursor(page)));
+                    if sender.send(page).await.is_err() || cursor.is_none() {
+                        break;
+                    }
+                }
+            });
+        }
+        for (ts, mut pages) in streams {
+            if self.progress.state["convo"]["thread_ts"].is_null() {
+                self.begin_thread();
+            }
+            anyhow::ensure!(
+                self.progress.state["convo"]["thread_ts"] == ts,
+                "Slack thread queue changed"
+            );
+            loop {
+                let page = pages
+                    .recv()
+                    .await
+                    .ok_or_else(|| anyhow::anyhow!("Slack thread fetch stopped"))??;
+                self.progress.state["convo"]["thread_cursor"] = next_cursor(&page);
+                let done = self.progress.state["convo"]["thread_cursor"].is_null();
+                self.progress.state["convo"]["thread_pages_done"] = json!(done);
+                if !self
+                    .commit(Operation::Replies(page["messages"].clone()))
+                    .await?
+                {
+                    return Ok(false);
+                }
+                if done {
+                    if !self.commit(Operation::FinishThread).await? {
+                        return Ok(false);
+                    }
+                    break;
+                }
+                if self.over_budget() {
+                    return Ok(true);
+                }
+            }
+            if self.over_budget() {
+                break;
+            }
+        }
+        Ok(true)
+    }
+
+    fn begin_thread(&mut self) {
+        let convo = &mut self.progress.state["convo"];
+        let parent = convo["thread_queue"]
+            .as_array_mut()
+            .expect("thread queue")
+            .remove(0);
+        convo["thread_ts"] = parent["ts"].clone();
+        convo["thread_message_id"] = parent["message_id"].clone();
+        convo["thread_cursor"] = Value::Null;
+        convo["thread_state"] = json!({});
+    }
+
     async fn replies(&mut self, id: &str) -> anyhow::Result<bool> {
         if self.progress.state["convo"]["thread_ts"].is_null() {
-            let parent = self.progress.state["convo"]["thread_queue"]
-                .as_array_mut()
-                .expect("thread queue")
-                .remove(0);
-            self.progress.state["convo"]["thread_ts"] = parent["ts"].clone();
-            self.progress.state["convo"]["thread_message_id"] = parent["message_id"].clone();
-            self.progress.state["convo"]["thread_cursor"] = Value::Null;
-            self.progress.state["convo"]["thread_state"] = json!({});
+            self.begin_thread();
         }
         let convo = &self.progress.state["convo"];
         let ts = string(&convo["thread_ts"]);

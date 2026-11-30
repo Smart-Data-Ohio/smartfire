@@ -6,11 +6,11 @@ use campfire_db::{
     ChannelThread, Membership, Message, NewChannelThread, NewMessage, Result, Room,
     ThreadMembership, Timestamp, Tx, User,
 };
-use campfire_richtext::markdown::{Icon, IconResolver};
+use campfire_richtext::markdown::{Icon, IconCatalog, IconResolver};
 use indexmap::{IndexMap, IndexSet};
-use rusqlite::params;
+use rusqlite::{ToSql, params, params_from_iter};
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, Default)]
 pub struct Bounds {
@@ -123,7 +123,8 @@ struct Planned {
 struct PageScope<'a> {
     conversation: &'a str,
     bounds: Bounds,
-    known: &'a HashSet<String>,
+    known: &'a HashMap<String, i64>,
+    names: &'a mut HashMap<String, String>,
     history: bool,
 }
 fn prepare(
@@ -138,32 +139,47 @@ fn prepare(
         conversation,
         bounds,
         known,
+        names,
         history,
     } = scope;
     let source = unwrap(original);
     let ts = string(&source["ts"]);
     let key = format!("{conversation}:{ts}");
+    let author_key = present(&source["user"]);
+    let personal_modal = run.kind == "personal" && run.options["modal_workflow"] == true;
     if ts.trim().is_empty()
-        || known.contains(&key)
+        || known.contains_key(&key)
         || markdown::skipped(&source, history)
         || !bounds.contains(&ts)?
+        || (personal_modal
+            && author_key
+                .as_ref()
+                .is_none_or(|key| !users.contains_key(key))
+            && !markdown::has_renderable_content(&source))
     {
         add(&mut counts["skipped"], 1);
         return Ok(None);
     }
-    let author = if let Some(key) = present(&source["user"]) {
+    let author = if let Some(key) = author_key {
         if !users.contains_key(&key) {
-            users.insert(key.clone(), users::ensure_author(tx, run, &key)?);
+            let user = users::import_author(tx, run, conversation, &key)?;
+            names.insert(key.clone(), user.name.clone());
+            users.insert(key.clone(), user);
+        }
+        users[&key].id
+    } else if personal_modal {
+        let key = users::bot_key(&source);
+        if !users.contains_key(&key) {
+            users.insert(
+                key.clone(),
+                users::import_author(tx, run, conversation, &key)?,
+            );
         }
         users[&key].id
     } else {
         users::bot_user(tx, run, &source)?.id
     };
-    let names = users
-        .iter()
-        .map(|(id, user)| (id.clone(), user.name.clone()))
-        .collect();
-    let converted = markdown::try_convert(&source, &names)?;
+    let converted = markdown::try_convert(&source, names)?;
     if converted.markdown.trim().is_empty() {
         add(&mut counts["skipped"], 1);
         return Ok(None);
@@ -183,21 +199,173 @@ fn prepare(
         edited,
     }))
 }
+fn record_ids(
+    tx: &Tx<'_>,
+    workspace: i64,
+    kind: &str,
+    keys: &[String],
+) -> Result<HashMap<String, i64>> {
+    let mut found = HashMap::new();
+    for chunk in keys.chunks(900) {
+        let placeholders = vec!["?"; chunk.len()].join(",");
+        let sql = format!(
+            "SELECT slack_key,record_id FROM slack_import_records
+             WHERE slack_workspace_id=? AND slack_kind=? AND slack_key IN ({placeholders})"
+        );
+        let args = [&workspace as &dyn ToSql, &kind]
+            .into_iter()
+            .chain(chunk.iter().map(|key| key as &dyn ToSql));
+        let mut statement = tx.conn().prepare_cached(&sql)?;
+        let rows =
+            statement.query_map(params_from_iter(args), |row| Ok((row.get(0)?, row.get(1)?)))?;
+        for row in rows {
+            let (key, id) = row?;
+            found.insert(key, id);
+        }
+    }
+    Ok(found)
+}
+
 fn known(
     tx: &Tx<'_>,
     run: &SlackImport,
     conversation: &str,
     messages: &[Value],
-) -> Result<HashSet<String>> {
-    let mut keys = HashSet::new();
-    for message in messages {
-        let key = format!("{conversation}:{}", string(&message["ts"]));
-        if users::mapped_id(tx.conn(), run.slack_workspace_id, "message", &key)?.is_some() {
-            keys.insert(key);
-        }
-    }
-    Ok(keys)
+) -> Result<HashMap<String, i64>> {
+    let keys: Vec<_> = messages
+        .iter()
+        .map(|message| {
+            let ts = markdown::edited_message(message)
+                .and_then(|edited| edited["ts"].as_str())
+                .filter(|ts| !ts.trim().is_empty())
+                .or_else(|| message["ts"].as_str())
+                .unwrap_or_default();
+            format!("{conversation}:{ts}")
+        })
+        .collect();
+    record_ids(tx, run.slack_workspace_id, "message", &keys)
 }
+
+fn page_names(users: &IndexMap<String, User>) -> HashMap<String, String> {
+    users
+        .iter()
+        .map(|(id, user)| (id.clone(), user.name.clone()))
+        .collect()
+}
+
+fn reaction_name(name: &str) -> &str {
+    if let Some((base, tone)) = name.rsplit_once("::skin-tone-")
+        && !tone.is_empty()
+        && tone.bytes().all(|c| c.is_ascii_digit())
+    {
+        base
+    } else {
+        name
+    }
+}
+
+struct PageLeaves<'a> {
+    room: &'a Room,
+    conversation: &'a str,
+    icons: Option<IconCatalog>,
+    reactions: HashMap<String, i64>,
+    pins: HashMap<String, i64>,
+    pin_count: i64,
+}
+
+impl<'a> PageLeaves<'a> {
+    fn load(
+        tx: &Tx<'_>,
+        run: &SlackImport,
+        room: &'a Room,
+        conversation: &'a str,
+        planned: &[Planned],
+    ) -> Result<Self> {
+        let mut reaction_keys = Vec::new();
+        let mut pin_keys = Vec::new();
+        let mut any_reactions = false;
+        for message in planned {
+            if array(&message.source["pinned_to"])
+                .iter()
+                .any(|value| value == conversation)
+            {
+                pin_keys.push(message.key.clone());
+            }
+            for reaction in array(&message.source["reactions"]) {
+                any_reactions = true;
+                let name = reaction_name(reaction["name"].as_str().unwrap_or_default());
+                for user in array(&reaction["users"]) {
+                    let user = user.as_str().unwrap_or_default();
+                    reaction_keys.push(format!("{}:{name}:{user}", message.key));
+                }
+            }
+        }
+        Ok(Self {
+            room,
+            conversation,
+            icons: any_reactions
+                .then(|| crate::icons::icons(tx.conn()).map_err(campfire_db::Error::Other))
+                .transpose()?,
+            reactions: record_ids(tx, run.slack_workspace_id, "reaction", &reaction_keys)?,
+            pins: record_ids(tx, run.slack_workspace_id, "pin", &pin_keys)?,
+            pin_count: if pin_keys.is_empty() {
+                0
+            } else {
+                tx.conn().query_row(
+                    "SELECT COUNT(*) FROM message_pins WHERE room_id=?",
+                    [room.id],
+                    |r| r.get(0),
+                )?
+            },
+        })
+    }
+}
+
+fn covered_threads(
+    tx: &Tx<'_>,
+    run: &SlackImport,
+    room: &Room,
+    mapping: &str,
+    parents: &[Value],
+) -> Result<HashSet<i64>> {
+    if parents.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let mut stmt = tx.conn().prepare_cached(
+        "WITH wanted AS (
+            SELECT value->>'message_id' AS message_id, value->>'ts' AS ts,
+                   value->>'reply_count' AS reply_count, value->>'latest_reply' AS latest
+            FROM json_each(?1)
+         )
+         SELECT w.message_id FROM wanted w
+         JOIN slack_import_records t ON t.slack_workspace_id=?2 AND t.slack_kind='thread'
+              AND t.slack_key=?3 || ':' || w.ts
+         JOIN channel_threads thread ON thread.id=t.record_id
+              AND thread.room_id=?4 AND thread.parent_message_id=w.message_id
+         WHERE (SELECT COUNT(*) FROM messages m
+                JOIN slack_import_records r ON r.record_type='Message' AND r.record_id=m.id
+                     AND r.slack_workspace_id=?2 AND r.slack_kind='message'
+                     AND r.slack_key>=?3 || ':' AND r.slack_key<?3 || ';'
+                WHERE m.thread_id=thread.id) >= w.reply_count
+            AND (w.latest IS NULL OR EXISTS (
+                SELECT 1 FROM slack_import_records r JOIN messages m ON m.id=r.record_id
+                WHERE r.slack_workspace_id=?2 AND r.slack_kind='message'
+                    AND r.slack_key=?3 || ':' || w.latest AND m.thread_id=thread.id
+            ))",
+    )?;
+    Ok(stmt
+        .query_map(
+            params![
+                json!(parents).to_string(),
+                run.slack_workspace_id,
+                mapping,
+                room.id
+            ],
+            |row| row.get(0),
+        )?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
 fn create(
     tx: &mut Tx<'_>,
     run: &SlackImport,
@@ -241,28 +409,19 @@ fn create(
 fn leaves(
     tx: &mut Tx<'_>,
     run: &SlackImport,
-    room: &Room,
-    conversation: &str,
     written: (&Message, &Planned),
+    page: &mut PageLeaves<'_>,
     users: &mut IndexMap<String, User>,
     counts: &mut Value,
 ) -> Result<()> {
     let (message, planned) = written;
+    let (room, conversation) = (page.room, page.conversation);
     let mut truncated = Vec::new();
     for reaction in array(&planned.source["reactions"]) {
         let name = string(&reaction["name"]);
-        let base = if let Some((base, tone)) = name.rsplit_once("::skin-tone-")
-            && !tone.is_empty()
-            && tone.bytes().all(|c| c.is_ascii_digit())
-        {
-            base
-        } else {
-            &name
-        };
+        let base = reaction_name(&name);
         let candidate = format!(":{base}:");
-        let icon = crate::icons::icons(tx.conn())
-            .map_err(campfire_db::Error::Other)?
-            .find(base);
+        let icon = page.icons.as_ref().and_then(|icons| icons.find(base));
         let (content, valid) = match icon {
             Some(Icon::Emoji(character)) => (character, true),
             Some(Icon::Brand { name, .. } | Icon::Custom { name, .. }) => {
@@ -296,14 +455,22 @@ fn leaves(
                 )?;
                 continue;
             }
-            if users::mapped_id(tx.conn(), run.slack_workspace_id, "reaction", &key)?.is_some() {
+            if page.reactions.contains_key(&key) {
                 continue;
             }
             if !users.contains_key(&reactor) {
-                users.insert(reactor.clone(), users::ensure_author(tx, run, &reactor)?);
+                let scope = planned
+                    .key
+                    .rsplit_once(':')
+                    .map_or(conversation, |(scope, _)| scope);
+                users.insert(
+                    reactor.clone(),
+                    users::import_author(tx, run, scope, &reactor)?,
+                );
             }
             let id=tx.conn().query_row("INSERT INTO boosts (message_id,booster_id,content,created_at,updated_at) VALUES (?,?,?,?,?) RETURNING id",params![message.id,users[&reactor].id,content,message.created_at,tx.now()],|r|r.get(0))?;
             users::record(tx, run, "reaction", &key, "Boost", id, true)?;
+            page.reactions.insert(key, id);
             add(&mut counts["reactions"], 1);
         }
     }
@@ -320,14 +487,9 @@ fn leaves(
         )?;
     }
     if array(&planned.source["pinned_to"]).contains(&json!(conversation))
-        && users::mapped_id(tx.conn(), run.slack_workspace_id, "pin", &planned.key)?.is_none()
+        && !page.pins.contains_key(&planned.key)
     {
-        let count: i64 = tx.conn().query_row(
-            "SELECT COUNT(*) FROM message_pins WHERE room_id=?",
-            [room.id],
-            |r| r.get(0),
-        )?;
-        if count >= 50 {
+        if page.pin_count >= 50 {
             issue(
                 tx,
                 run,
@@ -340,6 +502,7 @@ fn leaves(
         } else {
             let id=tx.conn().query_row("INSERT INTO message_pins (message_id,room_id,pinner_id,created_at,updated_at) VALUES (?,?,?,?,?) RETURNING id",params![message.id,room.id,run.user_id,message.created_at,tx.now()],|r|r.get(0))?;
             users::record(tx, run, "pin", &planned.key, "MessagePin", id, true)?;
+            page.pin_count += 1;
             add(&mut counts["pins"], 1);
         }
     }
@@ -376,7 +539,9 @@ pub fn history(
 ) -> Result<History> {
     let mut counts = counts();
     let mut parents = Vec::new();
-    enrich(tx, run, messages, users)?;
+    if run.kind != "personal" || run.options["modal_workflow"] != true {
+        enrich(tx, run, messages, users)?;
+    }
     let mapping_key = users::conversation_key(tx.conn(), run, room, conversation)?;
     let known = known(tx, run, &mapping_key, messages)?;
     for original in messages {
@@ -387,13 +552,21 @@ pub fn history(
             && integer(&message["reply_count"]) > 0
             && bounds.contains(&ts)?
             && !markdown::skipped(&message, true)
-            && known.contains(&key)
-            && let Some(id) = users::mapped_id(tx.conn(), run.slack_workspace_id, "message", &key)?
+            && let Some(&id) = known.get(&key)
             && Message::find_by_id(tx.conn(), id)?.is_some_and(|parent| parent.room_id == room.id)
         {
-            parents.push(json!({"ts":ts,"message_id":id}));
+            parents.push(json!({"ts":ts,"message_id":id,
+                "reply_count":integer(&message["reply_count"]),"latest_reply":present(&message["latest_reply"])}));
         }
     }
+    if run.options["modal_workflow"] == true {
+        let covered = covered_threads(tx, run, room, &mapping_key, &parents)?;
+        parents.retain(|parent| !covered.contains(&integer(&parent["message_id"])));
+    }
+    for parent in &mut parents {
+        *parent = json!({"ts":parent["ts"],"message_id":parent["message_id"]});
+    }
+    let mut names = page_names(users);
     let mut planned = Vec::new();
     for message in messages {
         if let Some(p) = prepare(
@@ -406,12 +579,14 @@ pub fn history(
                 conversation: &mapping_key,
                 bounds,
                 known: &known,
+                names: &mut names,
                 history: true,
             },
         )? {
             planned.push(p);
         }
     }
+    let mut page_leaves = PageLeaves::load(tx, run, room, conversation, &planned)?;
     for p in planned {
         let message = create(tx, run, room, &p, None, None)?;
         add(&mut counts["messages"], 1);
@@ -419,9 +594,8 @@ pub fn history(
         leaves(
             tx,
             run,
-            room,
-            conversation,
             (&message, &p),
+            &mut page_leaves,
             users,
             &mut counts,
         )?;
@@ -548,8 +722,11 @@ pub fn replies(
         );
         return Ok(counts);
     }
-    enrich(tx, run, page.messages, users)?;
+    if run.kind != "personal" || run.options["modal_workflow"] != true {
+        enrich(tx, run, page.messages, users)?;
+    }
     let known = known(tx, run, &mapping_key, page.messages)?;
+    let mut names = page_names(users);
     let mut planned = Vec::new();
     for message in page.messages {
         if message["ts"] == page.parent_ts {
@@ -565,6 +742,7 @@ pub fn replies(
                 conversation: &mapping_key,
                 bounds: page.bounds,
                 known: &known,
+                names: &mut names,
                 history: false,
             },
         )? {
@@ -589,6 +767,8 @@ pub fn replies(
     } else {
         None
     };
+    let mut page_leaves = PageLeaves::load(tx, run, room, page.conversation, &planned)?;
+    let mut checked_followers = HashSet::new();
     for p in planned {
         let message = create(
             tx,
@@ -604,8 +784,9 @@ pub fn replies(
                 page.state["created_now"] = json!(false);
             }
             let key = format!("{}:{}:follow:{}", mapping_key, page.parent_ts, p.author);
-            if users::mapped_id(tx.conn(), run.slack_workspace_id, "thread_membership", &key)?
-                .is_none()
+            if checked_followers.insert(p.author)
+                && users::mapped_id(tx.conn(), run.slack_workspace_id, "thread_membership", &key)?
+                    .is_none()
                 && ThreadMembership::find_by_thread_and_user(tx.conn(), thread, p.author)?.is_none()
                 && Membership::find_by_room_and_user(tx.conn(), room.id, p.author)?.is_some()
             {
@@ -626,9 +807,8 @@ pub fn replies(
         leaves(
             tx,
             run,
-            room,
-            page.conversation,
             (&message, &p),
+            &mut page_leaves,
             users,
             &mut counts,
         )?;

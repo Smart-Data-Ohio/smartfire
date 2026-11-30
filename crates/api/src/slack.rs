@@ -28,9 +28,37 @@ use serde_json::Value;
 use crate::admin::{administrator, body, refusal, require_sudo, viewer};
 use crate::dto::time;
 
+mod catalog;
+
 /// The importer's routes, merged into [`crate::routes`].
 pub fn routes() -> Router<Kit> {
     Router::new()
+        .route("/api/v1/admin/slack/catalog", get(action(admin_catalog)))
+        .route(
+            "/api/v1/admin/slack/catalog/scan",
+            post(unparsed_action(admin_catalog_scan)),
+        )
+        .route(
+            "/api/v1/admin/slack/catalog/cancel",
+            post(action(admin_catalog_cancel)),
+        )
+        .route(
+            "/api/v1/admin/slack/imports",
+            post(unparsed_action(admin_modal_import)),
+        )
+        .route("/api/v1/slack/catalog", get(action(personal_catalog)))
+        .route(
+            "/api/v1/slack/catalog/scan",
+            post(unparsed_action(personal_catalog_scan)),
+        )
+        .route(
+            "/api/v1/slack/catalog/cancel",
+            post(action(personal_catalog_cancel)),
+        )
+        .route(
+            "/api/v1/slack/imports/start",
+            post(unparsed_action(personal_modal_import)),
+        )
         .route(
             "/api/v1/admin/slack",
             get(action(setup_page))
@@ -85,6 +113,19 @@ pub fn routes() -> Router<Kit> {
             axum::routing::delete(action(disconnect)),
         )
 }
+
+endpoint!(admin_catalog => show_admin_catalog);
+endpoint!(admin_catalog_scan => scan_admin);
+endpoint!(admin_catalog_cancel => cancel_admin);
+endpoint!(admin_modal_import => import_admin);
+endpoint!(personal_catalog => show_personal_catalog);
+endpoint!(personal_catalog_scan => scan_personal);
+endpoint!(personal_catalog_cancel => cancel_personal);
+endpoint!(personal_modal_import => import_personal);
+use catalog::{
+    cancel_admin, cancel_personal, import_admin, import_personal, scan_admin, scan_personal,
+    show_admin as show_admin_catalog, show_personal as show_personal_catalog,
+};
 
 endpoint!(
     /// `GET /api/v1/admin/slack`
@@ -356,7 +397,39 @@ fn run_wire(data: &RunData, admin: bool) -> Result<api::SlackRun> {
         count(&stats["issues_count"])
     };
     let personal_preview = !admin && data.kind == "personal" && data.preview();
+    let entries = data.conversations();
     Ok(api::SlackRun {
+        window_preset: data.options["window_preset"]
+            .as_str()
+            .and_then(campfire_db::models::slack_catalog::SlackTimeWindow::parse)
+            .map(catalog::window_wire),
+        total_conversations: if entries.is_empty() && data.options["modal_workflow"] == true {
+            data.options["conversation_ids"]
+                .as_array()
+                .map_or(0, |ids| ids.len() as i64)
+        } else {
+            entries.len() as i64
+        },
+        completed_conversations: entries.iter().filter(|entry| entry["done"] == true).count()
+            as i64,
+        imported_rooms: if data.mode == "import" && data.status != "undone" {
+            entries
+                .iter()
+                .filter(|entry| entry["done"] == true)
+                .filter_map(|entry| {
+                    let target = &entry["target"];
+                    Some(api::SlackImportedRoom {
+                        conversation_id: entry["id"].as_str()?.into(),
+                        room_id: target["room_id"].as_i64()?,
+                        room_name: target["room_name"].as_str()?.into(),
+                        action: target["action"].as_str()?.into(),
+                        direct: target["direct"] == true,
+                    })
+                })
+                .collect()
+        } else {
+            vec![]
+        },
         id: data.id,
         kind: kind(&data.kind)?,
         mode: mode(&data.mode)?,
@@ -602,6 +675,7 @@ async fn show_plan(c: &mut Ctx) -> Result {
             .map(|room| api::SlackRoomTarget {
                 id: room.id,
                 name: room.name,
+                kind: room.kind,
             })
             .collect(),
         default_oldest: oldest,
@@ -666,12 +740,29 @@ async fn undo_admin_run(c: &mut Ctx) -> Result {
 async fn show_personal(c: &mut Ctx) -> Result {
     let user = viewer(c).await?;
     let data = reads::personal_data(c, user.id).await?;
-    let runs = reads::list(c, Some(user.id))
+    let runs: Vec<api::SlackRunRow> = reads::list(c, Some(user.id))
         .await?
         .iter()
         .map(row)
         .collect::<Result<_>>()?;
+    let active_run = runs
+        .iter()
+        .find(|run| {
+            matches!(
+                run.status,
+                api::SlackRunStatus::Queued
+                    | api::SlackRunStatus::Running
+                    | api::SlackRunStatus::Undoing
+            )
+        })
+        .map(|run| api::SlackRunSummary {
+            id: run.id,
+            kind: run.kind,
+            mode: run.mode,
+            status: run.status,
+        });
     let page = api::SlackPersonal {
+        active_run,
         team_known: data.team_known,
         connection: connection(&data),
         connect_path: reads::connect_path(false).into(),

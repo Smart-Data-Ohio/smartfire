@@ -3,6 +3,7 @@ use super::runner::{
     CATCHUP_LOOKBACK, Operation, Progress, Store, add, array, integer, present, string, truthy,
 };
 use super::{conversations, users, writer};
+use campfire_db::models::slack_catalog::SlackTimeWindow;
 use campfire_db::models::slack_import::{IssueLevel, SlackImport};
 use campfire_db::{Database, Error, Result, Room, Timestamp, Tx};
 use indexmap::{IndexMap, IndexSet};
@@ -31,6 +32,14 @@ impl Store for SqlStore {
             let Some(fresh)=SlackImport::find(tx.conn(),progress.run.id)?else{return Ok(None);};
             if fresh.status!="running"||lease.as_ref().is_some_and(|token|fresh.state["step_lease_token"]!=*token){return Ok(None);}
             progress.run=fresh.clone();
+            if progress.modal()
+                && users::run_connection(tx.conn(), &fresh)?.is_none_or(|grant| {
+                    grant.disconnected_reason.is_some()
+                        || fresh.options["slack_owner_id"] != grant.slack_user_id
+                })
+            {
+                return Err(Error::Other("Slack connection changed after the import was queued".into()));
+            }
             // Lease fields are changed by separate JSON mutations, never by a stale progress
             // snapshot. A heartbeat refresh cannot erase a page committed by another step.
             for key in ["step_lease_token","step_started_at"]{progress.state[key]=fresh.state[key].clone();}
@@ -84,7 +93,11 @@ fn apply(
         Operation::Resolve => resolve(tx, p)?,
         Operation::Bounds => {
             let mut oldest = time_bound(&p.run.options["oldest"])?;
-            if let Some(catchup) = catchup_oldest(tx, &p.run, &mapping_key(p))? {
+            if p.modal() {
+                oldest = oldest
+                    .map(|oldest| modal_catchup(tx, p, oldest))
+                    .transpose()?;
+            } else if let Some(catchup) = catchup_oldest(tx, &p.run, &mapping_key(p))? {
                 oldest = Some(oldest.map_or(catchup, |old| old.max(catchup)));
             }
             p.state["convo"]["bounds"] =
@@ -180,13 +193,30 @@ fn apply(
                 &mut users,
             )?;
             p.add_counts(&counts);
+            if p.modal() {
+                add(&mut p.entry_mut()["replies"], integer(&counts["replies"]));
+            }
         }
-        Operation::FinishThread => writer::finish_thread(
-            tx,
-            &p.run,
-            &mapping_key(p),
-            &string(&p.state["convo"]["thread_ts"]),
-        )?,
+        Operation::FinishThread => {
+            writer::finish_thread(
+                tx,
+                &p.run,
+                &mapping_key(p),
+                &string(&p.state["convo"]["thread_ts"]),
+            )?;
+            if p.modal() {
+                for key in [
+                    "thread_ts",
+                    "thread_message_id",
+                    "thread_cursor",
+                    "thread_pages_done",
+                ] {
+                    p.state["convo"][key] = Value::Null;
+                }
+                p.state["convo"]["thread_state"] = json!({});
+            }
+        }
+        Operation::FinishConversation => finish_conversation(tx, p)?,
         Operation::FinishRooms => {
             if !p.dry_run() {
                 finish_rooms(tx, p)?;
@@ -210,6 +240,24 @@ fn alive_room(tx: &Tx<'_>, id: i64) -> Result<Room> {
         .ok_or(Error::RecordNotFound("Room"))
 }
 pub fn convo_users(tx: &mut Tx<'_>, p: &Progress) -> Result<IndexMap<String, campfire_db::User>> {
+    if p.personal_modal() {
+        let members: Vec<i64> = array(&p.state["convo"]["mapped_members"])
+            .iter()
+            .filter_map(Value::as_i64)
+            .collect();
+        let room = alive_room(tx, integer(&p.state["convo"]["room_id"]))?;
+        check_modal_dm_room(tx, &room, &members)?;
+        let mapped = modal_dm_users(tx, p)?;
+        let mut current: Vec<_> = mapped.values().map(|user| user.id).collect();
+        current.sort_unstable();
+        current.dedup();
+        if current != members {
+            return Err(Error::Other(
+                "A mapped Smartfire member is no longer active".into(),
+            ));
+        }
+        return Ok(mapped);
+    }
     let ids = array(&p.state["convo"]["member_ids"]);
     let mut users = users::users_for(tx.conn(), &p.run, ids)?;
     let notes = p.state["convo"]["room_id"]
@@ -257,7 +305,230 @@ pub fn convo_users(tx: &mut Tx<'_>, p: &Progress) -> Result<IndexMap<String, cam
     }
     Ok(users)
 }
+fn modal_dm_users(tx: &Tx<'_>, p: &Progress) -> Result<IndexMap<String, campfire_db::User>> {
+    let Some(connection) = users::run_connection(tx.conn(), &p.run)? else {
+        return Err(Error::Other("Slack connection is missing".into()));
+    };
+    if p.run.options["slack_owner_id"] != connection.slack_user_id {
+        return Err(Error::Other(
+            "Slack identity changed after the import was queued".into(),
+        ));
+    }
+    let mut mapped = IndexMap::new();
+    mapped.insert(
+        connection.slack_user_id,
+        campfire_db::User::find(tx.conn(), p.run.user_id)?,
+    );
+    let id = string(&p.state["convo"]["id"]);
+    if let Some(selections) = p.run.options["user_mappings"][id].as_object() {
+        for (slack_id, selection) in selections {
+            if let Some(id) = selection.as_i64()
+                && let Some(user) = campfire_db::User::find_by_id(tx.conn(), id)?
+                && user.status == campfire_db::user::Status::Active
+                && user.role != campfire_db::user::Role::Bot
+                && !campfire_db::models::agent_access::is_personal_user(tx.conn(), id)?
+            {
+                mapped.insert(slack_id.clone(), user);
+            }
+        }
+    }
+    Ok(mapped)
+}
+
+fn resolve_modal_dm(tx: &mut Tx<'_>, p: &mut Progress) -> Result<()> {
+    if truthy(&p.state["convo"]["resolved"]) {
+        return Ok(());
+    }
+    let conversation = p.conversation();
+    let id = string(&conversation["id"]);
+    let connection = users::run_connection(tx.conn(), &p.run)?
+        .ok_or(Error::RecordNotFound("SlackConnection"))?;
+    let mapped = modal_dm_users(tx, p)?;
+    let self_dm = conversations::connected_self_dm(
+        &conversation,
+        array(&p.state["convo"]["member_ids"]),
+        &connection.slack_user_id,
+    );
+    let mut members: Vec<_> = mapped.values().map(|user| user.id).collect();
+    members.sort_unstable();
+    members.dedup();
+    let peer_is_mapped =
+        present(&conversation["user"]).is_some_and(|peer| mapped.contains_key(&peer));
+    let eligible =
+        self_dm || (members.len() >= 2 && (conversation["is_mpim"] == true || peer_is_mapped));
+    let key = if self_dm {
+        users::notes_key(tx.conn(), &p.run, &id)?
+    } else {
+        id.clone()
+    };
+    let mut room_name = if self_dm {
+        conversations::NOTES_NAME.into()
+    } else {
+        mapped
+            .values()
+            .filter(|user| user.id != p.run.user_id)
+            .map(campfire_db::User::display_name)
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    if !eligible {
+        p.entry_mut()["target"] =
+            json!({"action":"skip","room_id":null,"room_name":room_name,"direct":true});
+        p.state["convo"]["resolved"] = json!(true);
+        p.state["convo"]["skipped"] = json!(true);
+        return Ok(());
+    }
+    if let Some(placeholder) = users::mapped_placeholder(tx.conn(), &connection)? {
+        let owner = campfire_db::User::find(tx.conn(), p.run.user_id)?;
+        users::claim_for_import(tx, &p.run, &owner, &placeholder)?;
+    }
+    campfire_db::models::agent_access::check_direct_members(tx.conn(), &members)?;
+    let existing = users::mapped_id(tx.conn(), p.run.slack_workspace_id, "conversation", &key)?;
+    let (room, created) = if let Some(room_id) = existing {
+        let room = alive_room(tx, room_id)?;
+        check_modal_dm_room(tx, &room, &members)?;
+        (room, false)
+    } else if members.len() <= 10 {
+        let existing = if self_dm {
+            Room::note_to_self_for(tx.conn(), p.run.user_id)?
+        } else {
+            Room::find_direct_for(tx.conn(), &members)?
+        };
+        let (room, created) = match existing {
+            Some(room) => (room, false),
+            None => (
+                Room::find_or_create_direct_for(tx, &members, p.run.user_id)?,
+                true,
+            ),
+        };
+        check_modal_dm_room(tx, &room, &members)?;
+        users::record(
+            tx,
+            &p.run,
+            "conversation",
+            &key,
+            "Room",
+            room.id,
+            created && !self_dm,
+        )?;
+        (room, created)
+    } else {
+        let room = Room::create(
+            tx,
+            campfire_db::RoomType::Closed,
+            Some(&room_name),
+            p.run.user_id,
+        )?;
+        room.grant_to(tx, &members)?;
+        users::record(tx, &p.run, "conversation", &key, "Room", room.id, true)?;
+        (room, true)
+    };
+    if let Some(name) = room.name.as_deref().filter(|name| !name.trim().is_empty()) {
+        room_name = name.into();
+    }
+    let action = if created { "create" } else { "merge" };
+    let count = if created {
+        "rooms_created"
+    } else {
+        "rooms_merged"
+    };
+    add(&mut p.stats["counts"][count], 1);
+    set_mapping(p, &id, &key, room.id, self_dm);
+    p.state["convo"]["direct"] = json!(room.direct());
+    p.state["convo"]["resolved"] = json!(true);
+    p.state["convo"]["mapped_members"] = json!(members);
+    p.entry_mut()["target"] =
+        json!({"action":action,"room_id":room.id,"room_name":room_name,"direct":room.direct()});
+    Ok(())
+}
+
+fn check_modal_dm_room(tx: &Tx<'_>, room: &Room, members: &[i64]) -> Result<()> {
+    let mut actual = room.user_ids(tx.conn())?;
+    actual.sort_unstable();
+    if actual != members || !(room.direct() || room.closed()) {
+        return Err(Error::Other(
+            "The target room's members differ from your Slack mapping".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn finish_conversation(tx: &Tx<'_>, p: &mut Progress) -> Result<()> {
+    let convo = &p.state["convo"];
+    if !p.dry_run()
+        && !truthy(&convo["skipped"])
+        && let Some(room_id) = convo["room_id"].as_i64()
+        && let Some(oldest) = convo["bounds"]["oldest"].as_f64()
+        && let Some(newest) = convo["bounds"]["latest"].as_f64()
+        && let Some(window) = p.run.options["window_preset"]
+            .as_str()
+            .and_then(SlackTimeWindow::parse)
+    {
+        let id = string(&convo["id"]);
+        let key = if p.conversation()["self_dm"] == true {
+            format!("notes:{}:{id}", p.run.user_id)
+        } else {
+            mapping_key(p)
+        };
+        let run = p.run.clone();
+        let entry = p.entry_mut();
+        tx.conn().execute(
+            "INSERT INTO slack_import_coverages
+             (slack_workspace_id,conversation_key,slack_conversation_id,slack_import_id,
+              imported_by_user_id,room_id,action,window_preset,oldest_ts,newest_ts,messages_imported,created_at,updated_at)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+             ON CONFLICT(slack_import_id,conversation_key) DO UPDATE SET
+                room_id=excluded.room_id,action=excluded.action,window_preset=excluded.window_preset,
+                oldest_ts=excluded.oldest_ts,newest_ts=excluded.newest_ts,
+                messages_imported=excluded.messages_imported,updated_at=excluded.updated_at",
+            params![run.slack_workspace_id, key, id, run.id, run.user_id, room_id,
+                string(&entry["target"]["action"]), window.as_str(), oldest, newest,
+                integer(&entry["messages"])+integer(&entry["replies"]), tx.now(), tx.now()],
+        )?;
+    }
+    p.state["convo_index"] = json!(integer(&p.state["convo_index"]) + 1);
+    p.state["convo"] = Value::Null;
+    p.stats["current"] = Value::Null;
+    Ok(())
+}
+
+fn modal_catchup(tx: &Tx<'_>, p: &Progress, oldest: f64) -> Result<f64> {
+    let room_id = integer(&p.state["convo"]["room_id"]);
+    let mapping = mapping_key(p);
+    let key = if p.conversation()["self_dm"] == true {
+        format!(
+            "notes:{}:{}",
+            p.run.user_id,
+            string(&p.state["convo"]["id"])
+        )
+    } else {
+        mapping.clone()
+    };
+    let covered: Option<f64> = tx.conn().query_row(
+        "SELECT MIN(c.oldest_ts) FROM slack_import_coverages c JOIN slack_imports i ON i.id=c.slack_import_id
+         WHERE c.slack_workspace_id=? AND c.conversation_key=? AND c.room_id=? AND i.status!='undone'",
+        params![p.run.slack_workspace_id, key, room_id], |r| r.get(0),
+    )?;
+    if covered.is_none_or(|covered| oldest < covered) {
+        return Ok(oldest);
+    }
+    let latest: Option<f64> = tx.conn().query_row(
+        "SELECT MAX(CAST(substr(r.slack_key,?) AS REAL)) FROM slack_import_records r
+         JOIN messages m ON m.id=r.record_id
+         WHERE r.slack_workspace_id=? AND r.slack_kind='message' AND r.slack_key>=? AND r.slack_key<?
+         AND m.room_id=? AND r.slack_import_id!=?",
+        params![mapping.len() + 2, p.run.slack_workspace_id, format!("{mapping}:"), format!("{mapping};"),
+            room_id, p.run.id], |r| r.get(0),
+    )?;
+    Ok(latest.map_or(oldest, |latest| {
+        oldest.max(latest - CATCHUP_LOOKBACK as f64)
+    }))
+}
+
 fn resolve(tx: &mut Tx<'_>, p: &mut Progress) -> Result<()> {
+    if p.personal_modal() {
+        return resolve_modal_dm(tx, p);
+    }
     let id = string(&p.state["convo"]["id"]);
     let conversation = p.conversation();
     let members = array(&p.state["convo"]["member_ids"]).to_vec();
@@ -317,6 +588,12 @@ fn resolve(tx: &mut Tx<'_>, p: &mut Progress) -> Result<()> {
                     .map_or_else(|| p.entry_mut()["name"].clone(), |n| json!(n))
             };
             p.entry_mut()["target"] = json!({"action":action,"room_id":room.id,"room_name":name});
+            if p.modal() {
+                p.entry_mut()["target"]["direct"] = json!(room.direct());
+                if !unchanged {
+                    add(&mut p.stats["counts"]["rooms_merged"], 1);
+                }
+            }
             return Ok(());
         }
         p.state["convo"]["resolved"] = json!(true);
@@ -396,7 +673,11 @@ fn resolve(tx: &mut Tx<'_>, p: &mut Progress) -> Result<()> {
     };
     p.entry_mut()["target"] = json!({"action":target.action,"room_id":room_id,"room_name":name});
     p.state["convo"]["room_id"] = json!(room_id);
-    p.state["convo"]["direct"] = json!(target.room.is_some_and(|r| r.direct()));
+    let direct = target.room.is_some_and(|r| r.direct());
+    p.state["convo"]["direct"] = json!(direct);
+    if p.modal() {
+        p.entry_mut()["target"]["direct"] = json!(direct);
+    }
     p.state["convo"]["resolved"] = json!(true);
     p.state["convo"]["skipped"] = json!(target.action == "skip");
     Ok(())
@@ -549,6 +830,9 @@ pub fn finish_rooms(tx: &mut Tx<'_>, p: &Progress) -> Result<()> {
                 room.id
             ],
         )?;
+        if p.modal() && !created_here {
+            continue;
+        }
         let mut statement=tx.conn().prepare("SELECT r.record_id,r.slack_import_id,m.last_read_message_id,m.unread_at FROM slack_import_records r JOIN memberships m ON m.id=r.record_id WHERE r.slack_workspace_id=? AND r.slack_kind='membership' AND r.slack_key>=? AND r.slack_key<?")?;
         let memberships = statement
             .query_map(

@@ -110,7 +110,12 @@ where
                 .transpose()?
                 .flatten();
             let token = if let Some(connection) = connection {
-                if connection.connected(&encryption)? {
+                if connection.connected(&encryption)?
+                    && connection.user_id == run.user_id
+                    && connection.slack_workspace_id == run.slack_workspace_id
+                    && (run.options["modal_workflow"] != true
+                        || run.options["slack_owner_id"] == connection.slack_user_id)
+                {
                     connection.access_token(&encryption)?
                 } else {
                     None

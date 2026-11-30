@@ -27,6 +27,7 @@ fn with_pool(original: &App, pool: Pool) -> App {
         two_factor: Default::default(),
         slack_rate_limiter: Default::default(),
         slack_http_pool: Default::default(),
+        slack_scan_cancels: Default::default(),
         slack_network: crate::net::Network::system(),
         subscription_network: original.subscription_network.clone(),
         config: original.config.clone(),

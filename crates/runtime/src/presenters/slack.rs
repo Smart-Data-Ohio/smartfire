@@ -149,13 +149,18 @@ pub async fn plan_data(
     let now = campfire_db::Timestamp::from_jiff(c.now());
     let secrets = c.app().secrets.clone();
     let host = crate::presenters::page::renderer_base_url(c);
-    let (data,rooms)=c.app().db.read(move |conn|{
-        let mut data=data(conn,run,now)?;
-        data.sample_htmls=sample_htmls(conn,&secrets,now.jiff(),data.samples(),Some(host))?;
-        let mut stmt=conn.prepare("SELECT id,name FROM rooms WHERE deleted_at IS NULL AND type IN ('Rooms::Open','Rooms::Closed') ORDER BY LOWER(name)")?;
-        let rooms=stmt.query_map([],|r|Ok(RoomTarget{id:r.get(0)?,name:r.get(1)?}))?.collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok((data,rooms))
-    }).await.map_err(Error::internal)?;
+    let (data, rooms) = c
+        .app()
+        .db
+        .read(move |conn| {
+            let mut data = data(conn, run, now)?;
+            data.sample_htmls =
+                sample_htmls(conn, &secrets, now.jiff(), data.samples(), Some(host))?;
+            let rooms = channel_targets(conn)?;
+            Ok((data, rooms))
+        })
+        .await
+        .map_err(Error::internal)?;
     let zone = zone(c, user.id).await?;
     let oldest = c
         .now()
@@ -165,6 +170,23 @@ pub async fn plan_data(
         .map_err(Error::internal)?
         .to_string();
     Ok((data, rooms, oldest))
+}
+
+pub fn channel_targets(conn: &rusqlite::Connection) -> campfire_db::Result<Vec<RoomTarget>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, COALESCE(name,''), CASE type WHEN 'Rooms::Open' THEN 'open' ELSE 'closed' END
+         FROM rooms WHERE deleted_at IS NULL AND type IN ('Rooms::Open','Rooms::Closed')
+         ORDER BY LOWER(name), id",
+    )?;
+    Ok(stmt
+        .query_map([], |r| {
+            Ok(RoomTarget {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                kind: r.get(2)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?)
 }
 
 pub fn sample_htmls(

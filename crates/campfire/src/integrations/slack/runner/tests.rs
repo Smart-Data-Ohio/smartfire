@@ -36,6 +36,7 @@ impl Store for Recorder {
                     Operation::History(_) => "history",
                     Operation::Replies(_) => "replies",
                     Operation::FinishThread => "finish_thread",
+                    Operation::FinishConversation => "finish_conversation",
                     Operation::FinishRooms => "finish_rooms",
                     Operation::Save => "save",
                 };

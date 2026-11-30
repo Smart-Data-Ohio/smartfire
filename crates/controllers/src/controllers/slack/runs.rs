@@ -702,3 +702,228 @@ pub async fn personal_cancel(c: &mut Ctx) -> Result {
 pub async fn personal_undo(c: &mut Ctx) -> Result {
     mutate(c, false, true).await
 }
+
+pub enum ModalImport {
+    Workspace(campfire_api_types::StartAdminSlackImport),
+    Personal(campfire_api_types::StartPersonalDmImport),
+}
+
+pub async fn start_modal(c: &Ctx, user: &User, form: ModalImport) -> Result<Started> {
+    use crate::integrations::slack::{catalog, options};
+    use campfire_db::models::slack_catalog::{CatalogKind, ScanStatus, SlackCatalogScan};
+
+    let admin = matches!(form, ModalImport::Workspace(_));
+    let (catalog_kind, kind) = if admin {
+        (CatalogKind::Workspace, Kind::Workspace)
+    } else {
+        (CatalogKind::Personal, Kind::Personal)
+    };
+    let crypto = c.app().ar_encryption.clone();
+    let user_id = user.id;
+    let now = campfire_db::Timestamp::from_jiff(c.now());
+    let stamp = now.jiff().strftime("%Y-%m-%dT%H:%M:%S.%6fZ").to_string();
+    let result = c
+        .app()
+        .db
+        .write(move |tx| {
+            let scope = (!admin).then_some(user_id);
+            let conn = tx.conn();
+            let Some(grant) = catalog::grant(conn, user_id)? else {
+                return Ok(Err("Connect your Slack account first."));
+            };
+            if !grant.connected(&crypto)? {
+                return Ok(Err("Connect your Slack account first."));
+            }
+            if any_active(conn, scope)? {
+                return Ok(Err(if admin {
+                    "Another import is already running. Wait for it to finish."
+                } else {
+                    "You already have an import running. Wait for it to finish."
+                }));
+            }
+            let Some(scan) = SlackCatalogScan::latest(conn, &grant, catalog_kind)?
+                .filter(|scan| scan.status == ScanStatus::Completed)
+            else {
+                return Ok(Err("Complete a Slack catalog scan first."));
+            };
+            let options = match modal_options(conn, &grant, scan, form, now)? {
+                Ok(value) => options::normalize(&value).map_err(campfire_db::Error::Other)?,
+                Err(alert) => return Ok(Err(alert)),
+            };
+            let run = SlackImport::create_with_enqueued_at(
+                tx,
+                NewImport {
+                    workspace_id: grant.slack_workspace_id,
+                    connection_id: Some(grant.id),
+                    user_id,
+                    kind,
+                    mode: Mode::Import,
+                    options,
+                },
+                Some(&stamp),
+            )?;
+            Ok(Ok(run))
+        })
+        .await
+        .map_err(Error::internal)?;
+    let run = match result {
+        Ok(run) => run,
+        Err(alert) => return Ok(refused(base(admin), alert)),
+    };
+    log(
+        c,
+        user,
+        run.id,
+        "slack.import.start",
+        Some(json!({
+            "kind": run.kind,
+            "mode": "import",
+            "window_preset": run.options["window_preset"],
+        })),
+    )
+    .await?;
+    Ok(Started::Run {
+        run: Box::new(run),
+        notice: "Import started.",
+    })
+}
+
+fn modal_options(
+    conn: &rusqlite::Connection,
+    grant: &SlackConnection,
+    scan: campfire_db::models::slack_catalog::SlackCatalogScan,
+    form: ModalImport,
+    now: campfire_db::Timestamp,
+) -> campfire_db::Result<std::result::Result<Value, &'static str>> {
+    use campfire_api_types::{AdminSlackChannelAction, SlackTimeWindow as WireWindow};
+    use campfire_db::models::slack_catalog::SlackTimeWindow;
+    use std::collections::{HashMap, HashSet};
+
+    let mut by_id: HashMap<_, _> = scan
+        .progress
+        .items
+        .into_iter()
+        .map(|item| (item.id.clone(), item))
+        .collect();
+    let mut catalog = Vec::new();
+    let mut targets = serde_json::Map::new();
+    let mut names = serde_json::Map::new();
+    let mut mappings = serde_json::Map::new();
+
+    let (window, include_private) = match form {
+        ModalImport::Workspace(form) => {
+            if form.scan_id != scan.id || form.include_private != scan.include_private {
+                return Ok(Err(
+                    "The catalog scan has changed. Refresh your channel selection.",
+                ));
+            }
+            for channel in form.channels {
+                let id = channel.conversation_id;
+                let Some(item) = by_id.remove(&id).filter(|item| {
+                    !item.is_im && !item.is_mpim && (form.include_private || !item.is_private)
+                }) else {
+                    return Ok(Err("Select each channel once from the completed scan."));
+                };
+                let mapped = crate::integrations::slack::users::mapped_id(
+                    conn,
+                    grant.slack_workspace_id,
+                    "conversation",
+                    &id,
+                )?;
+                match channel.target {
+                    AdminSlackChannelAction::Create { name } => {
+                        if mapped.is_some() {
+                            return Ok(Err(
+                                "This channel already has a target room. Select that room to catch up.",
+                            ));
+                        }
+                        let name = name.trim();
+                        names.insert(
+                            id.clone(),
+                            json!(if name.is_empty() { &item.name } else { name }),
+                        );
+                        targets.insert(id, json!("new"));
+                    }
+                    AdminSlackChannelAction::Merge { room_id } => {
+                        if !campfire_db::Room::find_by_id(conn, room_id)?
+                            .is_some_and(|room| !room.deleted() && (room.open() || room.closed()))
+                        {
+                            return Ok(Err("Select an active Open or Closed room to merge into."));
+                        }
+                        if mapped.is_some_and(|mapped| mapped != room_id) {
+                            return Ok(Err(
+                                "This channel already has a target room. Select that room to catch up.",
+                            ));
+                        }
+                        targets.insert(id, json!(room_id));
+                    }
+                }
+                catalog.push(item);
+            }
+            (SlackTimeWindow::SixMonths, form.include_private)
+        }
+        ModalImport::Personal(form) => {
+            let humans: HashSet<_> = crate::integrations::slack::catalog::human_users(conn)?
+                .into_iter()
+                .map(|user| user.id)
+                .collect();
+            for selection in form.conversations {
+                let id = selection.conversation_id;
+                let Some(item) = by_id.remove(&id).filter(|item| item.is_im || item.is_mpim) else {
+                    return Ok(Err(
+                        "Select each direct message once from the completed scan.",
+                    ));
+                };
+                let mut selected_ids = vec![grant.user_id];
+                for (slack_id, &user_id) in &selection.user_mappings {
+                    if slack_id == &grant.slack_user_id
+                        || !item.member_ids.contains(slack_id)
+                        || !humans.contains(&user_id)
+                        || user_id == grant.user_id
+                    {
+                        return Ok(Err(
+                            "Map each Slack participant to an active Smartfire member.",
+                        ));
+                    }
+                    selected_ids.push(user_id);
+                }
+                if campfire_db::models::agent_access::check_direct_members(conn, &selected_ids)
+                    .is_err()
+                {
+                    return Ok(Err("These people cannot share a direct message."));
+                }
+                mappings.insert(id, json!(selection.user_mappings));
+                catalog.push(item);
+            }
+            let window = match form.window {
+                WireWindow::OneWeek => SlackTimeWindow::OneWeek,
+                WireWindow::OneMonth => SlackTimeWindow::OneMonth,
+                WireWindow::TwoMonths => SlackTimeWindow::TwoMonths,
+                WireWindow::ThreeMonths => SlackTimeWindow::ThreeMonths,
+                WireWindow::SixMonths => SlackTimeWindow::SixMonths,
+            };
+            (window, false)
+        }
+    };
+    if catalog.is_empty() {
+        return Ok(Err("Check at least one conversation to import."));
+    }
+    let oldest = window
+        .oldest_timestamp(now)
+        .jiff()
+        .strftime("%Y-%m-%dT%H:%M:%S.%6fZ")
+        .to_string();
+    Ok(Ok(json!({
+        "oldest": oldest,
+        "latest": now.jiff().strftime("%Y-%m-%dT%H:%M:%S.%6fZ").to_string(),
+        "window_preset": window.as_str(),
+        "include_private": include_private,
+        "conversation_ids": catalog.iter().map(|item| &item.id).collect::<Vec<_>>(),
+        "catalog_conversations": catalog,
+        "room_targets": targets,
+        "channel_names": names,
+        "user_mappings": mappings,
+        "modal_workflow": true,
+        "slack_owner_id": grant.slack_user_id,
+    })))
+}
