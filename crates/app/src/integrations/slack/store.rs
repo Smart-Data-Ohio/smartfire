@@ -132,20 +132,21 @@ fn apply(
                     20usize.saturating_sub(array(&p.stats["samples"]).len()),
                 )?
             } else {
-                let key = mapping_key(p);
-                let Some(PageDestination { room, mut users }) = page_destination(tx, p)? else {
+                let Some(result) = write_page(tx, p, |tx, run, destination, users, _| {
+                    writer::history(
+                        tx,
+                        run,
+                        destination,
+                        &conversation,
+                        array(&messages),
+                        bounds,
+                        users,
+                    )
+                })?
+                else {
                     return Ok(());
                 };
-                note_written(p, &key);
-                writer::history(
-                    tx,
-                    &p.run,
-                    &room,
-                    &conversation,
-                    array(&messages),
-                    bounds,
-                    &mut users,
-                )?
+                result
             };
             p.add_counts(&result.counts);
             // A run that counted messages before last-message dates were recorded can't know its
@@ -185,28 +186,29 @@ fn apply(
             }
         }
         Operation::Replies(messages) => {
-            let Some(PageDestination { room, mut users }) = page_destination(tx, p)? else {
-                return Ok(());
-            };
-            let key = mapping_key(p);
-            note_written(p, &key);
             let conversation = string(&p.state["convo"]["id"]);
             let parent = string(&p.state["convo"]["thread_ts"]);
+            let parent_id = integer(&p.state["convo"]["thread_message_id"]);
             let bounds = writer::Bounds::from_value(&p.state["convo"]["bounds"]);
-            let counts = writer::replies(
-                tx,
-                &p.run,
-                &room,
-                writer::Replies {
-                    conversation: &conversation,
-                    parent_ts: &parent,
-                    parent_id: integer(&p.state["convo"]["thread_message_id"]),
-                    messages: array(&messages),
-                    bounds,
-                    state: &mut p.state["convo"]["thread_state"],
-                },
-                &mut users,
-            )?;
+            let Some(counts) = write_page(tx, p, |tx, run, destination, users, state| {
+                writer::replies(
+                    tx,
+                    run,
+                    destination,
+                    writer::Replies {
+                        conversation: &conversation,
+                        parent_ts: &parent,
+                        parent_id,
+                        messages: array(&messages),
+                        bounds,
+                        state,
+                    },
+                    users,
+                )
+            })?
+            else {
+                return Ok(());
+            };
             p.add_counts(&counts);
             let anchors = integer(&counts["messages"]);
             if anchors > 0 {
@@ -218,12 +220,14 @@ fn apply(
             }
         }
         Operation::FinishThread => {
-            writer::finish_thread(
-                tx,
-                &p.run,
-                &mapping_key(p),
-                &string(&p.state["convo"]["thread_ts"]),
-            )?;
+            if !p.personal_modal() || p.state["convo"]["room_id"].is_i64() {
+                writer::finish_thread(
+                    tx,
+                    &p.run,
+                    &mapping_key(p),
+                    &string(&p.state["convo"]["thread_ts"]),
+                )?;
+            }
             if p.modal() {
                 for key in [
                     "thread_ts",
@@ -255,21 +259,72 @@ const OPEN_UNCONFIRMED: &str =
     "destination room is now Open and was not confirmed for private channel history";
 
 struct PageDestination {
-    room: Room,
+    room: Option<Room>,
     users: IndexMap<String, campfire_db::User>,
 }
 
+fn write_page<T>(
+    tx: &mut Tx<'_>,
+    p: &mut Progress,
+    write: impl FnOnce(
+        &mut Tx<'_>,
+        &SlackImport,
+        writer::Destination<'_>,
+        &mut IndexMap<String, campfire_db::User>,
+        &mut Value,
+    ) -> Result<T>,
+) -> Result<Option<T>> {
+    let Some(PageDestination { room, mut users }) = page_destination(tx, p)? else {
+        return Ok(None);
+    };
+    let key = mapping_key(p);
+    if let Some(room) = room {
+        note_written(p, &key);
+        return write(
+            tx,
+            &p.run,
+            writer::Destination::Existing(&room),
+            &mut users,
+            &mut p.state["convo"]["thread_state"],
+        )
+        .map(Some);
+    }
+    let members = mapped_members(&users);
+    let run = p.run.clone();
+    let mut thread_state = p.state["convo"]["thread_state"].take();
+    let result = write(
+        tx,
+        &run,
+        writer::Destination::Deferred {
+            mapping_key: &key,
+            materialize: &mut |tx| materialize_modal_dm(tx, p, &key, &members),
+        },
+        &mut users,
+        &mut thread_state,
+    )?;
+    p.state["convo"]["thread_state"] = thread_state;
+    Ok((!truthy(&p.state["convo"]["skipped"])).then_some(result))
+}
+
 fn page_destination(tx: &mut Tx<'_>, p: &mut Progress) -> Result<Option<PageDestination>> {
-    let room = Room::find_by_id(tx.conn(), integer(&p.state["convo"]["room_id"]))?
-        .filter(|room| !room.deleted());
-    let Some(room) = room else {
+    let pending = p.personal_modal() && p.state["convo"]["room_id"].is_null();
+    let room = if pending {
+        mapped_room(tx, p, &mapping_key(p))?
+    } else {
+        Room::find_by_id(tx.conn(), integer(&p.state["convo"]["room_id"]))?
+            .filter(|room| !room.deleted())
+    };
+    if room.is_none() && !pending {
         if p.modal() {
             skip_conversation(tx, p, Some("The destination room was removed"))?;
             return Ok(None);
         }
         return Err(Error::RecordNotFound("Room"));
-    };
-    if unconfirmed_open_room(p, &room) {
+    }
+    if room
+        .as_ref()
+        .is_some_and(|room| unconfirmed_open_room(p, room))
+    {
         skip_conversation(tx, p, Some(OPEN_UNCONFIRMED))?;
         return Ok(None);
     }
@@ -281,7 +336,9 @@ fn page_destination(tx: &mut Tx<'_>, p: &mut Progress) -> Result<Option<PageDest
         let members = mapped_members(&mapped);
         let warning = if p.state["convo"]["mapped_members"] != json!(members) {
             Some(MAPPING_INVALID)
-        } else if !modal_dm_room_matches(tx, &room, &members)? {
+        } else if let Some(room) = &room
+            && !modal_dm_room_matches(tx, room, &members)?
+        {
             Some(MEMBERS_CHANGED)
         } else if contact_blocked(tx, p.run.user_id, &members)? {
             Some(CONTACT_BLOCKED)
@@ -291,6 +348,12 @@ fn page_destination(tx: &mut Tx<'_>, p: &mut Progress) -> Result<Option<PageDest
         if let Some(warning) = warning {
             skip_conversation(tx, p, Some(warning))?;
             return Ok(None);
+        }
+        // A mapping that appeared after resolution can already own messages on this page.
+        if pending && let Some(room) = &room {
+            let key = mapping_key(p);
+            let name = string(&p.entry_mut()["target"]["room_name"]);
+            set_modal_dm_room(tx, p, room, &key, name, false, false)?;
         }
         mapped
     } else {
@@ -509,45 +572,102 @@ fn resolve_modal_dm(tx: &mut Tx<'_>, p: &mut Progress) -> Result<()> {
         users::claim_for_import(tx, &p.run, &owner, &placeholder)?;
     }
     campfire_db::models::agent_access::check_direct_members(tx.conn(), &members)?;
-    let existing = mapped_room(tx, p, &key)?;
-    let needs_mapping = existing.is_none();
-    let (room, created) = if let Some(room) = existing {
-        (room, false)
-    } else if conversation["is_mpim"] == true && members.len() == 2 {
-        (
-            Room::create_named_direct_for(tx, &room_name, p.run.user_id, &members)?,
-            true,
-        )
-    } else if members.len() <= 10 {
-        if let Some(room) = Room::find_direct_for(tx.conn(), &members)? {
-            (room, false)
-        } else {
-            (
-                Room::find_or_create_direct_for(tx, &members, p.run.user_id)?,
-                true,
-            )
-        }
+    let (existing, needs_mapping) = existing_modal_dm_room(tx, p, &key, &members)?;
+    if let Some(room) = &existing
+        && !modal_dm_room_matches(tx, room, &members)?
+    {
+        return skip_conversation(tx, p, Some(MEMBERS_CHANGED));
+    }
+    p.state["convo"]["resolved"] = json!(true);
+    p.state["convo"]["mapped_members"] = json!(members);
+    set_mapping_key(p, &id, &key, self_dm);
+    if let Some(room) = existing {
+        set_modal_dm_room(tx, p, &room, &key, room_name, false, needs_mapping)?;
     } else {
-        (
+        let direct = members.len() <= 10;
+        p.state["convo"]["room_id"] = Value::Null;
+        p.state["convo"]["direct"] = json!(direct);
+        p.entry_mut()["target"] =
+            json!({"action":"pending","room_id":null,"room_name":room_name,"direct":direct});
+    }
+    Ok(())
+}
+
+fn named_modal_group(p: &Progress, members: &[i64]) -> bool {
+    members.len() == 2 && p.conversation()["is_mpim"] == true
+}
+
+fn existing_modal_dm_room(
+    tx: &Tx<'_>,
+    p: &Progress,
+    key: &str,
+    members: &[i64],
+) -> Result<(Option<Room>, bool)> {
+    if let Some(room) = mapped_room(tx, p, key)? {
+        return Ok((Some(room), false));
+    }
+    let room = if members == [p.run.user_id] {
+        Room::note_to_self_for(tx.conn(), p.run.user_id)?
+    } else if members.len() <= 10 && !named_modal_group(p, members) {
+        Room::find_direct_for(tx.conn(), members)?
+    } else {
+        None
+    };
+    Ok((room, true))
+}
+
+fn materialize_modal_dm(
+    tx: &mut Tx<'_>,
+    p: &mut Progress,
+    key: &str,
+    members: &[i64],
+) -> Result<Option<Room>> {
+    // A member may have opened the same DM while the history page was in flight.
+    let (existing, needs_mapping) = existing_modal_dm_room(tx, p, key, members)?;
+    let room_name = string(&p.entry_mut()["target"]["room_name"]);
+    let (room, created) = if let Some(room) = existing {
+        if !modal_dm_room_matches(tx, &room, members)? {
+            skip_conversation(tx, p, Some(MEMBERS_CHANGED))?;
+            return Ok(None);
+        }
+        (room, false)
+    } else {
+        let room = if named_modal_group(p, members) {
+            Room::create_named_direct_for(tx, &room_name, p.run.user_id, members)?
+        } else if members.len() <= 10 {
+            Room::find_or_create_direct_for(tx, members, p.run.user_id)?
+        } else {
             Room::create_for(
                 tx,
                 campfire_db::RoomType::Closed,
                 Some(&room_name),
                 p.run.user_id,
-                &members,
-            )?,
-            true,
-        )
+                members,
+            )?
+        };
+        (room, true)
     };
-    if !created && !modal_dm_room_matches(tx, &room, &members)? {
-        return skip_conversation(tx, p, Some(MEMBERS_CHANGED));
-    }
+    set_modal_dm_room(tx, p, &room, key, room_name, created, needs_mapping)?;
+    note_written(p, key);
+    Ok(Some(room))
+}
+
+fn set_modal_dm_room(
+    tx: &Tx<'_>,
+    p: &mut Progress,
+    room: &Room,
+    key: &str,
+    mut room_name: String,
+    created: bool,
+    needs_mapping: bool,
+) -> Result<()> {
+    let self_dm = array(&p.state["convo"]["mapped_members"]).len() == 1;
     if needs_mapping {
         users::record(
             tx,
             &p.run,
             "conversation",
-            &key,
+            key,
             "Room",
             room.id,
             created && !self_dm,
@@ -576,10 +696,8 @@ fn resolve_modal_dm(tx: &mut Tx<'_>, p: &mut Progress) -> Result<()> {
         "rooms_merged"
     };
     add(&mut p.stats["counts"][count], 1);
-    set_mapping(p, &id, &key, room.id, self_dm);
+    p.state["convo"]["room_id"] = json!(room.id);
     p.state["convo"]["direct"] = json!(room.direct());
-    p.state["convo"]["resolved"] = json!(true);
-    p.state["convo"]["mapped_members"] = json!(members);
     p.entry_mut()["target"] =
         json!({"action":action,"room_id":room.id,"room_name":room_name,"direct":room.direct()});
     Ok(())
@@ -593,7 +711,8 @@ fn modal_dm_room_matches(tx: &Tx<'_>, room: &Room, members: &[i64]) -> Result<bo
 
 fn skip_conversation(tx: &mut Tx<'_>, p: &mut Progress, warning: Option<&str>) -> Result<()> {
     let name = p.entry_mut()["name"].clone();
-    let resolved = truthy(&p.state["convo"]["resolved"]);
+    let resolved = truthy(&p.state["convo"]["resolved"])
+        && !(p.personal_modal() && p.state["convo"]["room_id"].is_null());
     if let Some(warning) = warning {
         let id = string(&p.state["convo"]["id"]);
         let label = if p.personal_modal() {
@@ -645,7 +764,10 @@ fn mapped_room(tx: &Tx<'_>, p: &Progress, key: &str) -> Result<Option<Room>> {
 
 fn finish_conversation(tx: &Tx<'_>, p: &mut Progress) -> Result<()> {
     let convo = &p.state["convo"];
-    if !p.dry_run()
+    if p.personal_modal() && !truthy(&convo["skipped"]) && convo["room_id"].is_null() {
+        let entry = p.entry_mut();
+        entry["target"] = json!({"action":"skip","room_id":null,"room_name":entry["name"]});
+    } else if !p.dry_run()
         && !truthy(&convo["skipped"])
         && let Some(room_id) = convo["room_id"].as_i64()
         && let Some(oldest) = convo["bounds"]["oldest"].as_f64()
@@ -683,7 +805,9 @@ fn finish_conversation(tx: &Tx<'_>, p: &mut Progress) -> Result<()> {
 }
 
 fn modal_catchup(tx: &Tx<'_>, p: &Progress, oldest: f64) -> Result<f64> {
-    let room_id = integer(&p.state["convo"]["room_id"]);
+    let Some(room_id) = p.state["convo"]["room_id"].as_i64() else {
+        return Ok(oldest);
+    };
     let mapping = mapping_key(p);
     let key = if p.conversation()["self_dm"] == true {
         format!(
@@ -938,6 +1062,10 @@ fn set_mapping(p: &mut Progress, id: &str, key: &str, room: i64, notes: bool) {
             .remove("bounds");
     }
     p.state["convo"]["room_id"] = json!(room);
+    set_mapping_key(p, id, key, notes);
+}
+
+fn set_mapping_key(p: &mut Progress, id: &str, key: &str, notes: bool) {
     if notes || key != id {
         p.state["convo"]["mapping_key"] = json!(key);
         p.entry_mut()["mapping_key"] = json!(key);
