@@ -68,6 +68,7 @@ const adminCatalog: SlackAdminCatalog = {
   scanId: 7,
   status: "completed",
   includePrivate: true,
+  activeCount: 1,
   checkedCount: 3,
   totalCount: 3,
   skippedEmpty: 0,
@@ -110,6 +111,7 @@ const DMS = [
 const personalCatalog: SlackPersonalCatalog = {
   scanId: 3,
   status: "completed",
+  activeCount: 1,
   checkedCount: 5,
   totalCount: 5,
   skippedEmpty: 0,

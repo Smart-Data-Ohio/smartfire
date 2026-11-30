@@ -137,6 +137,22 @@ pub(super) fn has_renderable_content(message: &Value) -> bool {
 }
 
 fn strip_file_permalinks(text: &str) -> std::borrow::Cow<'_, str> {
+    let mut code_spans = PATTERNS.code.find_iter(text).peekable();
+    if code_spans.peek().is_some() {
+        let mut stripped = String::new();
+        let mut end = 0;
+        for code in code_spans {
+            stripped.push_str(&strip_prose_file_permalinks(&text[end..code.start()]));
+            stripped.push_str(code.as_str());
+            end = code.end();
+        }
+        stripped.push_str(&strip_prose_file_permalinks(&text[end..]));
+        return stripped.into();
+    }
+    strip_prose_file_permalinks(text)
+}
+
+fn strip_prose_file_permalinks(text: &str) -> std::borrow::Cow<'_, str> {
     PATTERNS.url.replace_all(text, |capture: &Captures<'_>| {
         let link = capture.get(0).expect("matched URL").as_str();
         if PATTERNS.file_permalink.is_match(link) {
@@ -465,6 +481,18 @@ mod tests {
         let message =
             json!({"text": "https://example.test/info?file=https://team.slack.com/files/U/F"});
         assert_eq!(convert(&message, &HashMap::new()).markdown, message["text"]);
+    }
+
+    #[test]
+    fn slack_markdown_preserves_file_permalinks_inside_code() {
+        let url = "https://team.slack.com/files/U/F/spec.pdf";
+        let message = serde_json::json!({
+            "text": format!("<{url}|File> Keep `{url}` and ```{url}```.")
+        });
+        assert_eq!(
+            convert(&message, &HashMap::new()).markdown,
+            format!(" Keep `{url}` and ```\n{url}\n```.")
+        );
     }
 
     #[test]

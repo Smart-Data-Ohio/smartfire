@@ -98,6 +98,7 @@ describe("S7 Slack schemas", () => {
       teamKnown: true,
       connection: { state: "rejected", reason: "token_revoked" },
       activeRun: { id: 12, kind: "workspace", mode: "dry_run", status: "queued" },
+      otherImportActive: true,
       manifest: "display_information: …",
       connectPath: "/slack/oauth/start?return_to=%2Faccount%2Fslack_import",
     });
@@ -216,6 +217,7 @@ describe("S7 Slack schemas", () => {
     const progress = {
       scanId: 5,
       status: "completed",
+      activeCount: 31,
       checkedCount: 40,
       totalCount: 40,
       skippedEmpty: 6,
@@ -259,7 +261,7 @@ describe("S7 Slack schemas", () => {
       includePrivate: false,
       channels: [
         { conversationId: "C1", action: "create", name: "Archive" },
-        { conversationId: "C2", action: "merge", roomId: 14 },
+        { conversationId: "C2", action: "merge", roomId: 14, allowOpenRoom: true },
       ],
     });
     roundTrips(SlackCatalogPeer, {

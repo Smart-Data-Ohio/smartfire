@@ -70,11 +70,11 @@ async fn admin_catalog_for(c: &mut Ctx, user: i64) -> Result {
         .read(move |conn| {
             let (grant, scan) = scan_data(conn, user, CatalogKind::Workspace)?;
             let status = scan_status(scan.as_ref());
-            let rooms = reads::channel_targets(conn)?;
             let mut answer = api::SlackAdminCatalog {
                 scan_id: None,
                 status,
                 include_private: true,
+                active_count: 0,
                 checked_count: 0,
                 total_count: 0,
                 skipped_empty: 0,
@@ -83,16 +83,30 @@ async fn admin_catalog_for(c: &mut Ctx, user: i64) -> Result {
                 started_at: None,
                 finished_at: None,
                 channels: vec![],
-                rooms: rooms
+                rooms: vec![],
+            };
+            if let (Some(grant), Some(scan)) = (grant, scan) {
+                answer.scan_id = Some(scan.id);
+                answer.include_private = scan.include_private;
+                answer.active_count = scan.active_count;
+                answer.checked_count = scan.progress.checked_count;
+                answer.total_count = scan.progress.total_count;
+                answer.skipped_empty = scan.progress.skipped_empty;
+                answer.skipped_stale = scan.progress.skipped_stale;
+                answer.error = scan.error;
+                answer.started_at = Some(time(scan.started_at));
+                answer.finished_at = scan.finished_at.map(time);
+                if scan.status != ScanStatus::Completed {
+                    return Ok(answer);
+                }
+                answer.rooms = reads::channel_targets(conn)?
                     .into_iter()
                     .map(|room| api::SlackRoomTarget {
                         id: room.id,
                         name: room.name,
                         kind: room.kind,
                     })
-                    .collect(),
-            };
-            if let (Some(grant), Some(scan)) = (grant, scan) {
+                    .collect();
                 let keys = scan
                     .progress
                     .items
@@ -105,15 +119,6 @@ async fn admin_catalog_for(c: &mut Ctx, user: i64) -> Result {
                     user,
                     &keys,
                 )?;
-                answer.scan_id = Some(scan.id);
-                answer.include_private = scan.include_private;
-                answer.checked_count = scan.progress.checked_count;
-                answer.total_count = scan.progress.total_count;
-                answer.skipped_empty = scan.progress.skipped_empty;
-                answer.skipped_stale = scan.progress.skipped_stale;
-                answer.error = scan.error;
-                answer.started_at = Some(time(scan.started_at));
-                answer.finished_at = scan.finished_at.map(time);
                 let keys_json = serde_json::to_string(&keys).expect("string keys serialize");
                 let mut mapped = conn.prepare_cached(
                     "SELECT slack_key, record_id FROM slack_import_records
@@ -198,6 +203,7 @@ async fn personal_catalog_for(c: &mut Ctx, viewer: User) -> Result {
             let mut answer = api::SlackPersonalCatalog {
                 scan_id: None,
                 status,
+                active_count: 0,
                 checked_count: 0,
                 total_count: 0,
                 skipped_empty: 0,
@@ -210,6 +216,7 @@ async fn personal_catalog_for(c: &mut Ctx, viewer: User) -> Result {
             };
             if let (Some(grant), Some(scan)) = (grant, scan) {
                 answer.scan_id = Some(scan.id);
+                answer.active_count = scan.active_count;
                 answer.checked_count = scan.progress.checked_count;
                 answer.total_count = scan.progress.total_count;
                 answer.skipped_empty = scan.progress.skipped_empty;

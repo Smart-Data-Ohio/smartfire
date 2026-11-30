@@ -105,6 +105,7 @@ export const SlackSetup = Schema.Struct({
   teamKnown: Schema.Boolean,
   connection: SlackConnectionState,
   activeRun: Schema.NullOr(SlackRunSummary),
+  otherImportActive: Schema.Boolean,
   manifest: Schema.String,
   connectPath: Schema.String,
 });
@@ -413,6 +414,7 @@ export const SlackAdminCatalog = Schema.Struct({
   scanId: Schema.NullOr(Schema.Int),
   status: SlackCatalogStatus,
   includePrivate: Schema.Boolean,
+  activeCount: Schema.Int,
   checkedCount: Schema.Int,
   totalCount: Schema.Int,
   skippedEmpty: Schema.Int,
@@ -440,7 +442,11 @@ export type StartSlackCatalogScanPin = Assert<
 
 const CreateRoom = Schema.Struct({ action: Schema.Literal("create"), name: Schema.String });
 
-const MergeIntoRoom = Schema.Struct({ action: Schema.Literal("merge"), roomId: RoomId });
+const MergeIntoRoom = Schema.Struct({
+  action: Schema.Literal("merge"),
+  roomId: RoomId,
+  allowOpenRoom: Schema.optionalKey(Schema.Boolean),
+});
 
 /** A channel's target: a new room with this name, or an existing room. */
 export const AdminSlackChannelAction = Schema.Union([CreateRoom, MergeIntoRoom]);
@@ -513,6 +519,7 @@ export type SlackSmartfireUserPin = Assert<
 export const SlackPersonalCatalog = Schema.Struct({
   scanId: Schema.NullOr(Schema.Int),
   status: SlackCatalogStatus,
+  activeCount: Schema.Int,
   checkedCount: Schema.Int,
   totalCount: Schema.Int,
   skippedEmpty: Schema.Int,

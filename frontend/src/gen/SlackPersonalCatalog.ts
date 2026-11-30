@@ -3,4 +3,4 @@ import type { SlackCatalogDm } from "./SlackCatalogDm";
 import type { SlackCatalogStatus } from "./SlackCatalogStatus";
 import type { SlackSmartfireUser } from "./SlackSmartfireUser";
 
-export type SlackPersonalCatalog = { scanId: number | null, status: SlackCatalogStatus, checkedCount: number, totalCount: number, skippedEmpty: number, skippedStale: number, error: string | null, startedAt: string | null, finishedAt: string | null, conversations: Array<SlackCatalogDm>, users: Array<SlackSmartfireUser>, };
+export type SlackPersonalCatalog = { scanId: number | null, status: SlackCatalogStatus, activeCount: number, checkedCount: number, totalCount: number, skippedEmpty: number, skippedStale: number, error: string | null, startedAt: string | null, finishedAt: string | null, conversations: Array<SlackCatalogDm>, users: Array<SlackSmartfireUser>, };

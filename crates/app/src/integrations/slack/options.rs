@@ -30,6 +30,7 @@ pub fn normalize(input: &Value) -> Result<Value, String> {
     for key in [
         "window_preset",
         "channel_names",
+        "allow_open_rooms",
         "user_mappings",
         "catalog_conversations",
         "modal_workflow",

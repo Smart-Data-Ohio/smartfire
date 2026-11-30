@@ -183,7 +183,7 @@ impl Undo<'_> {
                         if record.created
                             && let Some(user) = User::find_by_id(tx.conn(), record.record_id)?
                         {
-                            let claimed: bool = tx.conn().query_row("SELECT EXISTS(SELECT 1 FROM sessions WHERE user_id=?1) OR EXISTS(SELECT 1 FROM google_identities WHERE user_id=?1) OR EXISTS(SELECT 1 FROM messages WHERE creator_id=?1)", [user.id], |r| r.get(0))?;
+                            let claimed: bool = tx.conn().query_row("SELECT EXISTS(SELECT 1 FROM sessions WHERE user_id=?1) OR EXISTS(SELECT 1 FROM google_identities WHERE user_id=?1) OR EXISTS(SELECT 1 FROM messages WHERE creator_id=?1) OR EXISTS(SELECT 1 FROM boosts WHERE booster_id=?1)", [user.id], |r| r.get(0))?;
                             if !claimed
                                 && user
                                     .password_digest

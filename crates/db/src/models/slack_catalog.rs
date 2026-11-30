@@ -117,6 +117,7 @@ pub struct SlackCatalogScan {
     pub status: ScanStatus,
     pub include_private: bool,
     pub progress: ScanProgress,
+    pub active_count: i64,
     pub error: Option<String>,
     pub started_at: Timestamp,
     pub finished_at: Option<Timestamp>,
@@ -138,12 +139,18 @@ impl SlackCatalogScan {
         kind: CatalogKind,
     ) -> Result<Option<Self>> {
         Ok(conn.query_row(
-            "SELECT id,status,include_private,checked_count,total_count,skipped_empty,skipped_stale,items,error,started_at,finished_at
+            "SELECT id,status,include_private,checked_count,total_count,skipped_empty,skipped_stale,
+                    CASE WHEN status='completed' THEN items END,error,started_at,finished_at,json_array_length(items)
              FROM slack_catalog_scans WHERE slack_workspace_id=? AND user_id=? AND kind=?
                 AND slack_connection_id=? ORDER BY id DESC LIMIT 1",
             params![grant.slack_workspace_id, grant.user_id, kind.as_str(), grant.id],
             |row| {
-                let items: String = row.get(7)?;
+                let items = match row.get::<_, Option<String>>(7)? {
+                    Some(items) => serde_json::from_str(&items).map_err(|error| {
+                        rusqlite::Error::FromSqlConversionFailure(7, rusqlite::types::Type::Text, Box::new(error))
+                    })?,
+                    None => vec![],
+                };
                 Ok(Self {
                     id: row.get(0)?,
                     status: ScanStatus::parse(row.get(1)?)?,
@@ -153,13 +160,12 @@ impl SlackCatalogScan {
                         total_count: row.get(4)?,
                         skipped_empty: row.get(5)?,
                         skipped_stale: row.get(6)?,
-                        items: serde_json::from_str(&items).map_err(|error| {
-                            rusqlite::Error::FromSqlConversionFailure(7, rusqlite::types::Type::Text, Box::new(error))
-                        })?,
+                        items,
                     },
                     error: row.get(8)?,
                     started_at: row.get(9)?,
                     finished_at: row.get(10)?,
+                    active_count: row.get(11)?,
                 })
             },
         ).optional()?)

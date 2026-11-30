@@ -295,6 +295,7 @@ fn modal_options(
     let mut targets = serde_json::Map::new();
     let mut names = serde_json::Map::new();
     let mut mappings = serde_json::Map::new();
+    let mut allow_open_rooms = Vec::new();
 
     let (window, include_private) = match form {
         ModalImport::Workspace(form) => {
@@ -337,13 +338,27 @@ fn modal_options(
                         );
                         targets.insert(id, json!("new"));
                     }
-                    AdminSlackChannelAction::Merge { room_id } => {
-                        if !campfire_db::Room::find_by_id(conn, room_id)?
-                            .is_some_and(|room| !room.deleted() && (room.open() || room.closed()))
-                        {
+                    AdminSlackChannelAction::Merge {
+                        room_id,
+                        allow_open_room,
+                    } => {
+                        let Some(room) = campfire_db::Room::find_by_id(conn, room_id)?
+                            .filter(|room| !room.deleted() && (room.open() || room.closed()))
+                        else {
                             return Ok(Err(
                                 "Select an active Open or Closed room to merge into.".into()
                             ));
+                        };
+                        if item.is_private {
+                            if room.open() && !allow_open_room {
+                                return Ok(Err(format!(
+                                    "#{}: confirm merging a private channel into an Open room.",
+                                    item.name
+                                )));
+                            }
+                            if allow_open_room {
+                                allow_open_rooms.push(id.clone());
+                            }
                         }
                         if mapped.is_some_and(|mapped| mapped != room_id) {
                             return Ok(Err(mapping_conflict()));
@@ -436,7 +451,7 @@ fn modal_options(
         .jiff()
         .strftime("%Y-%m-%dT%H:%M:%S.%6fZ")
         .to_string();
-    Ok(Ok(json!({
+    let mut options = json!({
         "oldest": oldest,
         "latest": now.jiff().strftime("%Y-%m-%dT%H:%M:%S.%6fZ").to_string(),
         "window_preset": window.as_str(),
@@ -448,5 +463,9 @@ fn modal_options(
         "user_mappings": mappings,
         "modal_workflow": true,
         "slack_owner_id": grant.slack_user_id,
-    })))
+    });
+    if !allow_open_rooms.is_empty() {
+        options["allow_open_rooms"] = json!(allow_open_rooms);
+    }
+    Ok(Ok(options))
 }

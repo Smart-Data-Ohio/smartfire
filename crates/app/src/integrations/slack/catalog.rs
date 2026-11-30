@@ -79,7 +79,7 @@ pub async fn start(
             kind,
             include_private,
         };
-        if let Ok(Err(error)) = Abortable::new(scan.run(refresh), registration).await
+        if let Ok(Err(error)) = Abortable::new(scan.run_with_heartbeat(refresh), registration).await
             && let Err(error) = scan.fail(error).await
         {
             tracing::error!(scan_id = id, %error, "Could not mark Slack catalog scan failed");
@@ -126,6 +126,19 @@ struct Scan<'a> {
 }
 
 impl Scan<'_> {
+    async fn run_with_heartbeat(&self, refresh: bool) -> anyhow::Result<()> {
+        let heartbeat = async {
+            loop {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+                self.touch_heartbeat().await?;
+            }
+        };
+        tokio::select! {
+            result = self.run(refresh) => result,
+            result = heartbeat => result,
+        }
+    }
+
     async fn run(&self, refresh: bool) -> anyhow::Result<()> {
         let mut progress = ScanProgress::default();
         if !self.persist(&progress, false).await? {
@@ -156,7 +169,7 @@ impl Scan<'_> {
                 Err(error)
                     if error
                         .downcast_ref::<Error>()
-                        .is_some_and(|error| error.kind == ErrorKind::Request) =>
+                        .is_some_and(Error::is_conversation_inaccessible) =>
                 {
                     progress.skipped_empty += 1;
                 }
@@ -273,7 +286,8 @@ impl Scan<'_> {
         oldest: Timestamp,
     ) -> anyhow::Result<Option<CatalogConversation>> {
         let mut cursor = None;
-        for page in 0..=5 {
+        loop {
+            self.touch_heartbeat().await?;
             let history = self
                 .retry(|| {
                     self.client.conversations_history(
@@ -283,7 +297,7 @@ impl Scan<'_> {
                             latest: None,
                         },
                         cursor.as_deref(),
-                        if page == 0 { 10 } else { 100 },
+                        if cursor.is_none() { 10 } else { 100 },
                     )
                 })
                 .await?;
@@ -306,9 +320,6 @@ impl Scan<'_> {
             if cursor.is_none() {
                 return Ok(None);
             }
-        }
-        if item.last_message_at.is_empty() {
-            return Ok(None);
         }
         if item.is_mpim {
             let mut cursor = None;
@@ -350,13 +361,7 @@ impl Scan<'_> {
                     if delay > 60 {
                         return Err(error.into());
                     }
-                    for interval in [delay.min(30), delay.saturating_sub(30)] {
-                        if interval > 0 {
-                            self.touch_heartbeat().await?;
-                            tokio::time::sleep(Duration::from_secs(interval)).await;
-                        }
-                    }
-                    self.touch_heartbeat().await?;
+                    tokio::time::sleep(Duration::from_secs(delay)).await;
                 }
                 result => return Ok(result?),
             }

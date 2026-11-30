@@ -510,6 +510,7 @@ export function createSlack(ctx: S2Context, requireSudo: () => void): SlackModul
   const setup = (): SlackSetup => {
     const s = current();
     const active = activeRun();
+    const workspaceActive = active?.kind === "workspace" ? active : null;
 
     return {
       clientId: s.clientId,
@@ -519,9 +520,15 @@ export function createSlack(ctx: S2Context, requireSudo: () => void): SlackModul
       teamKnown: s.teamName !== null,
       connection: s.connection,
       activeRun:
-        active === null
+        workspaceActive === null
           ? null
-          : { id: active.id, kind: active.kind, mode: active.mode, status: active.status },
+          : {
+              id: workspaceActive.id,
+              kind: workspaceActive.kind,
+              mode: workspaceActive.mode,
+              status: workspaceActive.status,
+            },
+      otherImportActive: active !== null && active.kind !== "workspace",
       manifest: MANIFEST,
       connectPath: ADMIN_CONNECT,
     };
@@ -929,6 +936,7 @@ export function createSlack(ctx: S2Context, requireSudo: () => void): SlackModul
 
   const adminCatalog = (): SlackAdminCatalog => {
     const scan = current().adminScan;
+    const channels = found(scan, scannedChannels(scan.includePrivate));
 
     const skippedShare = (counts: readonly [number, number]) =>
       scan.scanId === null ? 0 : counts[0] + (scan.includePrivate ? counts[1] : 0);
@@ -937,6 +945,7 @@ export function createSlack(ctx: S2Context, requireSudo: () => void): SlackModul
       scanId: scan.scanId,
       status: scan.status,
       includePrivate: scan.includePrivate,
+      activeCount: channels.length,
       checkedCount: scan.checked,
       totalCount: scan.total,
       skippedEmpty: skippedShare(CATALOG_SKIPPED.empty),
@@ -944,8 +953,8 @@ export function createSlack(ctx: S2Context, requireSudo: () => void): SlackModul
       error: null,
       startedAt: scan.startedAt,
       finishedAt: scan.finishedAt,
-      channels: found(scan, scannedChannels(scan.includePrivate)).map(catalogChannel),
-      rooms: roomTargets(),
+      channels: scan.status === "completed" ? channels.map(catalogChannel) : [],
+      rooms: scan.status === "completed" ? roomTargets() : [],
     };
   };
 
@@ -992,10 +1001,12 @@ export function createSlack(ctx: S2Context, requireSudo: () => void): SlackModul
   const personalCatalog = (): SlackPersonalCatalog => {
     const scan = current().personalScan;
     const scanned = scan.scanId !== null;
+    const conversations = found(scan, CATALOG_DMS);
 
     return {
       scanId: scan.scanId,
       status: scan.status,
+      activeCount: conversations.length,
       checkedCount: scan.checked,
       totalCount: scan.total,
       skippedEmpty: scanned ? DM_SKIPPED.empty : 0,
@@ -1003,8 +1014,8 @@ export function createSlack(ctx: S2Context, requireSudo: () => void): SlackModul
       error: null,
       startedAt: scan.startedAt,
       finishedAt: scan.finishedAt,
-      conversations: found(scan, CATALOG_DMS).map(catalogDm),
-      users: smartfireUsers(),
+      conversations: scan.status === "completed" ? conversations.map(catalogDm) : [],
+      users: scan.status === "completed" ? smartfireUsers() : [],
     };
   };
 

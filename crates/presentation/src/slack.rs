@@ -17,6 +17,7 @@ pub struct SetupData {
     pub connected: bool,
     pub disconnected_reason: Option<String>,
     pub active_run: Option<RunSummary>,
+    pub other_import_active: bool,
     pub errors: Vec<String>,
     pub manifest: String,
 }

@@ -79,6 +79,7 @@ fn the_setup_page_and_its_writes() {
                 mode: SlackRunMode::DryRun,
                 status: SlackRunStatus::Queued,
             }),
+            other_import_active: false,
             manifest: "display_information: …".into(),
             connect_path: "/slack/oauth/start?return_to=%2Faccount%2Fslack_import".into(),
         },
@@ -90,6 +91,7 @@ fn the_setup_page_and_its_writes() {
             "teamKnown": true,
             "connection": {"state": "rejected", "reason": "token_revoked"},
             "activeRun": {"id": 12, "kind": "workspace", "mode": "dry_run", "status": "queued"},
+            "otherImportActive": false,
             "manifest": "display_information: …",
             "connectPath": "/slack/oauth/start?return_to=%2Faccount%2Fslack_import"
         }),
@@ -325,13 +327,16 @@ fn modal_selections_use_camel_case_and_tagged_targets() {
                 },
                 AdminSlackChannelSelection {
                     conversation_id: "C2".into(),
-                    target: AdminSlackChannelAction::Merge { room_id: 14 },
+                    target: AdminSlackChannelAction::Merge {
+                        room_id: 14,
+                        allow_open_room: false,
+                    },
                 },
             ],
         },
         json!({"scanId":5,"includePrivate":false,"channels":[
             {"conversationId":"C1","action":"create","name":"Archive"},
-            {"conversationId":"C2","action":"merge","roomId":14}
+            {"conversationId":"C2","action":"merge","roomId":14,"allowOpenRoom":false}
         ]}),
     );
     assert_wire(

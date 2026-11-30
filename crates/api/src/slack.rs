@@ -306,6 +306,7 @@ fn setup_wire(data: SetupData) -> Result<api::SlackSetup> {
         team_name: data.team_name,
         team_known: data.team_known,
         active_run,
+        other_import_active: data.other_import_active,
         manifest: data.manifest,
         connect_path: reads::connect_path(true).into(),
     })

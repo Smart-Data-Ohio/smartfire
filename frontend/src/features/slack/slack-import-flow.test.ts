@@ -22,6 +22,7 @@ const adminCatalog = (overrides: Partial<SlackAdminCatalog> = {}): SlackAdminCat
   scanId: 7,
   status: "completed",
   includePrivate: true,
+  activeCount: 1,
   checkedCount: 1,
   totalCount: 1,
   skippedEmpty: 0,
@@ -50,6 +51,7 @@ const adminCatalog = (overrides: Partial<SlackAdminCatalog> = {}): SlackAdminCat
 const personalCatalog = (overrides: Partial<SlackPersonalCatalog> = {}): SlackPersonalCatalog => ({
   scanId: 3,
   status: "completed",
+  activeCount: 1,
   checkedCount: 1,
   totalCount: 1,
   skippedEmpty: 0,

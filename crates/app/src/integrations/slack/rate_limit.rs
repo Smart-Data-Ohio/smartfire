@@ -121,6 +121,8 @@ impl SlackRateLimiter {
         };
         loop {
             let notified = changed.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
             let wake_at = {
                 let mut buckets = self.buckets.lock().unwrap();
                 let bucket = buckets.get_mut(&key).expect("registered bucket");
@@ -150,11 +152,11 @@ impl SlackRateLimiter {
             };
             if let Some(slot) = wake_at {
                 tokio::select! {
-                    () = notified => {}
+                    () = &mut notified => {}
                     () = sleep_until(slot) => {}
                 }
             } else {
-                notified.await;
+                (&mut notified).await;
             }
         }
     }
@@ -178,5 +180,41 @@ impl SlackRateLimiter {
             let base = Duration::from_secs(60) / method.quota().0;
             bucket.interval = bucket.interval.saturating_sub(base / 20).max(base);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn slack_queue_wakes_all_waiters_after_the_head_is_cancelled() {
+        let limiter = SlackRateLimiter::default();
+        let bucket = MethodBucket::ConversationsHistory;
+        for _ in 0..5 {
+            limiter.acquire(1, bucket).await;
+        }
+
+        let mut waiters: Vec<_> = (0..7)
+            .map(|_| Box::pin(limiter.acquire(1, bucket)))
+            .collect();
+        for waiter in &mut waiters {
+            assert!(futures_util::FutureExt::now_or_never(waiter).is_none());
+        }
+        drop(waiters.remove(0));
+        let started = Instant::now();
+        let first = tokio::time::timeout(Duration::from_millis(1201), &mut waiters[0]);
+        first
+            .await
+            .expect("cancelling the head wakes the next reservation");
+        assert_eq!(started.elapsed(), Duration::from_millis(1200));
+        drop(waiters.remove(0));
+        tokio::time::timeout(
+            Duration::from_secs(7),
+            futures_util::future::join_all(waiters),
+        )
+        .await
+        .expect("each consumed token wakes the next reservation");
+        assert_eq!(started.elapsed(), Duration::from_millis(7200));
     }
 }

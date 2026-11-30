@@ -98,6 +98,7 @@ pub struct SlackSetup {
     /// The administrator's own Slack account.
     pub connection: SlackConnectionState,
     pub active_run: Option<SlackRunSummary>,
+    pub other_import_active: bool,
     /// The Slack app manifest to create the app from.
     pub manifest: String,
     /// Where "Connect Slack" starts the OAuth round trip (a classic route, a full page load).
@@ -463,6 +464,7 @@ pub struct SlackAdminCatalog {
     pub scan_id: Option<i64>,
     pub status: SlackCatalogStatus,
     pub include_private: bool,
+    pub active_count: i64,
     pub checked_count: i64,
     pub total_count: i64,
     pub skipped_empty: i64,
@@ -491,8 +493,15 @@ pub struct StartSlackCatalogScan {
 )]
 #[ts(export)]
 pub enum AdminSlackChannelAction {
-    Create { name: String },
-    Merge { room_id: i64 },
+    Create {
+        name: String,
+    },
+    Merge {
+        room_id: i64,
+        #[serde(default)]
+        #[ts(optional = nullable)]
+        allow_open_room: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -554,6 +563,7 @@ pub struct SlackSmartfireUser {
 pub struct SlackPersonalCatalog {
     pub scan_id: Option<i64>,
     pub status: SlackCatalogStatus,
+    pub active_count: i64,
     pub checked_count: i64,
     pub total_count: i64,
     pub skipped_empty: i64,

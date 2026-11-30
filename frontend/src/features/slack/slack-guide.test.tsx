@@ -55,6 +55,7 @@ function catalog(): SlackPersonalCatalog {
   return {
     scanId: 3,
     status: "completed",
+    activeCount: 1,
     checkedCount: 2,
     totalCount: 2,
     skippedEmpty: 1,

@@ -3,4 +3,4 @@ import type { SlackCatalogChannel } from "./SlackCatalogChannel";
 import type { SlackCatalogStatus } from "./SlackCatalogStatus";
 import type { SlackRoomTarget } from "./SlackRoomTarget";
 
-export type SlackAdminCatalog = { scanId: number | null, status: SlackCatalogStatus, includePrivate: boolean, checkedCount: number, totalCount: number, skippedEmpty: number, skippedStale: number, error: string | null, startedAt: string | null, finishedAt: string | null, channels: Array<SlackCatalogChannel>, rooms: Array<SlackRoomTarget>, };
+export type SlackAdminCatalog = { scanId: number | null, status: SlackCatalogStatus, includePrivate: boolean, activeCount: number, checkedCount: number, totalCount: number, skippedEmpty: number, skippedStale: number, error: string | null, startedAt: string | null, finishedAt: string | null, channels: Array<SlackCatalogChannel>, rooms: Array<SlackRoomTarget>, };

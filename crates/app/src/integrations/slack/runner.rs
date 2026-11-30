@@ -8,7 +8,7 @@ use campfire_db::models::slack_import::SlackImport;
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
-use super::client::{Bounds, Client, ErrorKind};
+use super::client::{Bounds, Client, Error};
 
 pub const STEP_BUDGET: Duration = Duration::from_secs(180);
 pub const CATCHUP_LOOKBACK: i64 = 30 * 24 * 60 * 60;
@@ -118,7 +118,7 @@ impl<S: Store> Runner<S> {
         let base_api_calls = integer(&progress.stats["api_calls"]);
         Self {
             store,
-            client,
+            client: client.with_runner_queue_limit(),
             progress,
             budget: STEP_BUDGET,
             deadline: Instant::now(),
@@ -318,7 +318,7 @@ impl<S: Store> Runner<S> {
             let id = string(&id);
             let skip_target = self.progress.run.options["room_targets"][&id] == "skip";
             if skip_target || truthy(&self.progress.state["convo"]["skipped"]) {
-                if skip_target {
+                if skip_target && !truthy(&self.progress.state["convo"]["resolved"]) {
                     self.progress.entry_mut()["target"] = json!({"action":"skip","room_id":null,
                         "room_name":self.progress.entry_mut()["name"]});
                 }
@@ -337,7 +337,7 @@ impl<S: Store> Runner<S> {
                         .await
                     {
                         Ok(page) => page,
-                        Err(error) if workspace_modal && error.kind == ErrorKind::Request => {
+                        Err(error) if workspace_modal && error.is_conversation_inaccessible() => {
                             if !self.skip_changed_channel().await? {
                                 return Ok(Outcome::Stopped);
                             }
@@ -380,7 +380,10 @@ impl<S: Store> Runner<S> {
                         }
                         continue;
                     }
-                    if !self.commit(Operation::Resolve).await? {
+                    if (!self.progress.modal()
+                        || !truthy(&self.progress.state["convo"]["resolved"]))
+                        && !self.commit(Operation::Resolve).await?
+                    {
                         return Ok(Outcome::Stopped);
                     }
                     if truthy(&self.progress.state["convo"]["skipped"]) {
@@ -394,33 +397,47 @@ impl<S: Store> Runner<S> {
                             return Ok(Outcome::Stopped);
                         }
                         loop {
-                            if thread_pending(&self.progress.state["convo"]) {
-                                let alive = if self.progress.modal() && !self.progress.dry_run() {
-                                    self.thread_batch(&id).await?
+                            let result = if thread_pending(&self.progress.state["convo"]) {
+                                if self.progress.modal() && !self.progress.dry_run() {
+                                    self.thread_batch(&id).await
                                 } else {
-                                    self.replies(&id).await?
-                                };
-                                if !alive {
-                                    return Ok(Outcome::Stopped);
+                                    self.replies(&id).await
                                 }
                             } else if !truthy(&self.progress.state["convo"]["history_done"]) {
-                                let alive = if self.progress.modal() {
-                                    self.history_pipeline(&id).await?
+                                if self.progress.modal() {
+                                    self.history_pipeline(&id).await
                                 } else {
-                                    self.history(&id).await?
-                                };
-                                if !alive {
-                                    return Ok(Outcome::Stopped);
+                                    self.history(&id).await
                                 }
                             } else {
                                 break;
+                            };
+                            let alive = match result {
+                                Err(error)
+                                    if self.progress.modal()
+                                        && error
+                                            .downcast_ref::<Error>()
+                                            .is_some_and(Error::is_conversation_inaccessible) =>
+                                {
+                                    self.commit(Operation::SkipConversation(
+                                        "This conversation is no longer accessible in Slack",
+                                    ))
+                                    .await?
+                                }
+                                result => result?,
+                            };
+                            if !alive {
+                                return Ok(Outcome::Stopped);
                             }
-                            if self.over_budget() {
+                            if self.over_budget()
+                                || truthy(&self.progress.state["convo"]["skipped"])
+                            {
                                 break;
                             }
                         }
-                        if truthy(&self.progress.state["convo"]["history_done"])
-                            && !thread_pending(&self.progress.state["convo"])
+                        if (truthy(&self.progress.state["convo"]["skipped"])
+                            || (truthy(&self.progress.state["convo"]["history_done"])
+                                && !thread_pending(&self.progress.state["convo"])))
                             && !self.advance().await?
                         {
                             return Ok(Outcome::Stopped);
@@ -456,7 +473,7 @@ impl<S: Store> Runner<S> {
                     && channel["is_archived"] == false
                     && channel["is_private"] == self.progress.conversation()["is_private"])
             }
-            Err(error) if error.kind == ErrorKind::Request => Ok(false),
+            Err(error) if error.is_conversation_inaccessible() => Ok(false),
             Err(error) => Err(error.into()),
         }
     }
@@ -520,30 +537,36 @@ impl<S: Store> Runner<S> {
             let deadline = self.deadline;
             let publish = async {
                 if !self.commit(Operation::History(messages)).await? {
-                    return Ok::<_, anyhow::Error>(false);
+                    return Ok::<_, anyhow::Error>((false, false));
                 }
-                while thread_pending(&self.progress.state["convo"]) && !self.over_budget() {
+                while !truthy(&self.progress.state["convo"]["skipped"])
+                    && thread_pending(&self.progress.state["convo"])
+                    && !self.over_budget()
+                {
                     if !self.thread_batch(id).await? {
-                        return Ok(false);
+                        return Ok((false, false));
                     }
                 }
-                Ok(true)
+                Ok((true, truthy(&self.progress.state["convo"]["skipped"])))
             };
             let prefetched = {
                 tokio::pin!(prefetch, publish);
                 tokio::select! {
                     committed = &mut publish => {
-                        if !committed? { return Ok(false) }
-                        if Instant::now() >= deadline { return Ok(true) }
+                        let (alive, skipped) = committed?;
+                        if !alive { return Ok(false) }
+                        if Instant::now() >= deadline || skipped {
+                            return Ok(true)
+                        }
                         prefetch.await
                     }
                     next = &mut prefetch => {
-                        if !publish.await? { return Ok(false) }
+                        if !publish.await?.0 { return Ok(false) }
                         next
                     }
                 }
             };
-            if self.over_budget() {
+            if self.over_budget() || truthy(&self.progress.state["convo"]["skipped"]) {
                 return Ok(true);
             }
             page = prefetched?;
@@ -621,6 +644,9 @@ impl<S: Store> Runner<S> {
                 {
                     return Ok(false);
                 }
+                if truthy(&self.progress.state["convo"]["skipped"]) {
+                    return Ok(true);
+                }
                 if done {
                     if !self.commit(Operation::FinishThread).await? {
                         return Ok(false);
@@ -647,7 +673,11 @@ impl<S: Store> Runner<S> {
         convo["thread_ts"] = parent["ts"].clone();
         convo["thread_message_id"] = parent["message_id"].clone();
         convo["thread_cursor"] = Value::Null;
-        convo["thread_state"] = json!({});
+        convo["thread_state"] = if parent["anchor"].is_null() {
+            json!({})
+        } else {
+            json!({"anchor": parent["anchor"]})
+        };
     }
 
     async fn replies(&mut self, id: &str) -> anyhow::Result<bool> {

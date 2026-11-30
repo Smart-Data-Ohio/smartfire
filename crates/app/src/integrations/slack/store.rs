@@ -3,7 +3,7 @@ use super::runner::{
     CATCHUP_LOOKBACK, Operation, Progress, Store, add, array, integer, present, string, truthy,
 };
 use super::{catalog, conversations, users, writer};
-use campfire_db::models::slack_catalog::SlackTimeWindow;
+use campfire_db::models::slack_catalog::{SlackTimeWindow, SlackWorkspaceUser};
 use campfire_db::models::slack_import::{IssueLevel, SlackImport};
 use campfire_db::{Database, Error, Result, Room, Timestamp, Tx};
 use indexmap::{IndexMap, IndexSet};
@@ -44,6 +44,12 @@ impl Store for SqlStore {
             // snapshot. A heartbeat refresh cannot erase a page committed by another step.
             for key in ["step_lease_token","step_started_at"]{progress.state[key]=fresh.state[key].clone();}
             apply(tx,&mut progress,operation,&domains)?;
+            let issues_count: i64 = tx.conn().query_row(
+                "SELECT count(*) FROM slack_import_issues WHERE slack_import_id=?",
+                [progress.run.id],
+                |row| row.get(0),
+            )?;
+            progress.stats["issues_count"] = json!(issues_count);
             if progress.state["phase"]=="done"{
                 progress.state.as_object_mut().expect("state").remove("step_lease_token");
                 progress.state.as_object_mut().expect("state").remove("step_started_at");
@@ -127,9 +133,10 @@ fn apply(
                 )?
             } else {
                 let key = mapping_key(p);
+                let Some(PageDestination { room, mut users }) = page_destination(tx, p)? else {
+                    return Ok(());
+                };
                 note_written(p, &key);
-                let room = alive_room(tx, integer(&p.state["convo"]["room_id"]))?;
-                let mut users = convo_users(tx, p)?;
                 writer::history(
                     tx,
                     &p.run,
@@ -152,7 +159,11 @@ fn apply(
             let thread_count = if p.dry_run() {
                 integer(&result.counts["threads"])
             } else {
-                result.parents.len() as i64
+                result
+                    .parents
+                    .iter()
+                    .filter(|parent| parent["anchor"].is_null())
+                    .count() as i64
             };
             add(&mut p.entry_mut()["threads"], thread_count);
             if let Some(ts) = result.latest.filter(|_| tracks_latest) {
@@ -174,10 +185,13 @@ fn apply(
             }
         }
         Operation::Replies(messages) => {
-            let room = alive_room(tx, integer(&p.state["convo"]["room_id"]))?;
+            let Some(PageDestination { room, mut users }) = page_destination(tx, p)? else {
+                return Ok(());
+            };
+            let key = mapping_key(p);
+            note_written(p, &key);
             let conversation = string(&p.state["convo"]["id"]);
             let parent = string(&p.state["convo"]["thread_ts"]);
-            let mut users = convo_users(tx, p)?;
             let bounds = writer::Bounds::from_value(&p.state["convo"]["bounds"]);
             let counts = writer::replies(
                 tx,
@@ -194,6 +208,11 @@ fn apply(
                 &mut users,
             )?;
             p.add_counts(&counts);
+            let anchors = integer(&counts["messages"]);
+            if anchors > 0 {
+                add(&mut p.entry_mut()["messages"], anchors);
+                add(&mut p.entry_mut()["threads"], anchors);
+            }
             if p.modal() {
                 add(&mut p.entry_mut()["replies"], integer(&counts["replies"]));
             }
@@ -227,43 +246,81 @@ fn apply(
             p.stats["current"] = Value::Null;
         }
     }
-    let count: i64 = tx.conn().query_row(
-        "SELECT count(*) FROM slack_import_issues WHERE slack_import_id=?",
-        [p.run.id],
-        |r| r.get(0),
-    )?;
-    p.stats["issues_count"] = json!(count);
     Ok(())
 }
-fn alive_room(tx: &Tx<'_>, id: i64) -> Result<Room> {
-    Room::find_by_id(tx.conn(), id)?
-        .filter(|r| !r.deleted())
-        .ok_or(Error::RecordNotFound("Room"))
+const MAPPING_INVALID: &str = "A Smartfire mapping is no longer valid";
+const MEMBERS_CHANGED: &str = "The target room's members differ from your Slack mapping";
+const CONTACT_BLOCKED: &str = "One of these people has blocked direct messages from you.";
+const OPEN_UNCONFIRMED: &str =
+    "destination room is now Open and was not confirmed for private channel history";
+
+struct PageDestination {
+    room: Room,
+    users: IndexMap<String, campfire_db::User>,
 }
-pub fn convo_users(tx: &mut Tx<'_>, p: &Progress) -> Result<IndexMap<String, campfire_db::User>> {
-    if p.personal_modal() {
-        let members: Vec<i64> = array(&p.state["convo"]["mapped_members"])
-            .iter()
-            .filter_map(Value::as_i64)
-            .collect();
-        let room = alive_room(tx, integer(&p.state["convo"]["room_id"]))?;
-        if !modal_dm_room_matches(tx, &room, &members)? {
-            return Err(Error::Other(
-                "The target room's members differ from your Slack mapping".into(),
-            ));
+
+fn page_destination(tx: &mut Tx<'_>, p: &mut Progress) -> Result<Option<PageDestination>> {
+    let room = Room::find_by_id(tx.conn(), integer(&p.state["convo"]["room_id"]))?
+        .filter(|room| !room.deleted());
+    let Some(room) = room else {
+        if p.modal() {
+            skip_conversation(tx, p, Some("The destination room was removed"))?;
+            return Ok(None);
         }
-        let mapped = modal_dm_users(tx, p)?
-            .ok_or_else(|| Error::Other("A Smartfire mapping is no longer valid".into()))?;
-        let mut current: Vec<_> = mapped.values().map(|user| user.id).collect();
-        current.sort_unstable();
-        current.dedup();
-        if current != members {
-            return Err(Error::Other(
-                "A mapped Smartfire member is no longer active".into(),
-            ));
-        }
-        return Ok(mapped);
+        return Err(Error::RecordNotFound("Room"));
+    };
+    if unconfirmed_open_room(p, &room) {
+        skip_conversation(tx, p, Some(OPEN_UNCONFIRMED))?;
+        return Ok(None);
     }
+    let users = if p.personal_modal() {
+        let Some(mapped) = modal_dm_users(tx, p)? else {
+            skip_conversation(tx, p, Some(MAPPING_INVALID))?;
+            return Ok(None);
+        };
+        let members = mapped_members(&mapped);
+        let warning = if p.state["convo"]["mapped_members"] != json!(members) {
+            Some(MAPPING_INVALID)
+        } else if !modal_dm_room_matches(tx, &room, &members)? {
+            Some(MEMBERS_CHANGED)
+        } else if contact_blocked(tx, p.run.user_id, &members)? {
+            Some(CONTACT_BLOCKED)
+        } else {
+            None
+        };
+        if let Some(warning) = warning {
+            skip_conversation(tx, p, Some(warning))?;
+            return Ok(None);
+        }
+        mapped
+    } else {
+        convo_users(tx, p)?
+    };
+    Ok(Some(PageDestination { room, users }))
+}
+
+fn unconfirmed_open_room(p: &Progress, room: &Room) -> bool {
+    p.modal()
+        && p.run.kind == "workspace"
+        && room.open()
+        && p.conversation()["is_private"] == true
+        && !array(&p.run.options["allow_open_rooms"]).contains(&p.state["convo"]["id"])
+}
+
+fn contact_blocked(tx: &Tx<'_>, importer: i64, members: &[i64]) -> Result<bool> {
+    let others: Vec<i64> = members
+        .iter()
+        .copied()
+        .filter(|&id| id != importer)
+        .collect();
+    match campfire_db::models::ignore_policy::require_contact(tx.conn(), importer, &others) {
+        Ok(()) => Ok(false),
+        Err(Error::RecordNotFound("User")) => Ok(true),
+        Err(error) => Err(error),
+    }
+}
+
+pub fn convo_users(tx: &mut Tx<'_>, p: &Progress) -> Result<IndexMap<String, campfire_db::User>> {
     let ids = array(&p.state["convo"]["member_ids"]);
     let mut users = users::users_for(tx.conn(), &p.run, ids)?;
     let notes = p.state["convo"]["room_id"]
@@ -326,10 +383,17 @@ fn modal_dm_users(
     }
     let mut mapped = IndexMap::new();
     let mut targets = HashSet::from([p.run.user_id]);
-    mapped.insert(
-        connection.slack_user_id,
-        campfire_db::User::find(tx.conn(), p.run.user_id)?,
-    );
+    let Some(owner) = campfire_db::User::find_by_id(tx.conn(), p.run.user_id)? else {
+        return Ok(None);
+    };
+    if !owner.is_active()
+        || !matches!(owner.role, Role::Administrator | Role::Member)
+        || is_unclaimed_slack_placeholder(tx.conn(), owner.id)?
+        || campfire_db::models::agent_access::is_personal_user(tx.conn(), owner.id)?
+    {
+        return Ok(None);
+    }
+    mapped.insert(connection.slack_user_id, owner);
     let id = string(&p.state["convo"]["id"]);
     if let Some(selections) = p.run.options["user_mappings"][id].as_object() {
         for (slack_id, selection) in selections {
@@ -358,6 +422,43 @@ fn modal_dm_users(
     Ok(Some(mapped))
 }
 
+fn mapped_members(mapped: &IndexMap<String, campfire_db::User>) -> Vec<i64> {
+    let mut members: Vec<_> = mapped.values().map(|user| user.id).collect();
+    members.sort_unstable();
+    members
+}
+
+fn group_dm_name(
+    tx: &Tx<'_>,
+    p: &Progress,
+    mapped: &IndexMap<String, campfire_db::User>,
+) -> Result<String> {
+    let ids: Vec<_> = array(&p.state["convo"]["member_ids"])
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    let directory: IndexMap<_, _> =
+        SlackWorkspaceUser::list_for_ids(tx.conn(), p.run.slack_workspace_id, &ids)?
+            .into_iter()
+            .map(|user| (user.slack_user_id, user.display_name))
+            .collect();
+    Ok(mapped
+        .values()
+        .map(campfire_db::User::display_name)
+        .chain(
+            ids.into_iter()
+                .filter(|id| !mapped.contains_key(*id))
+                .map(|id| {
+                    directory
+                        .get(id)
+                        .filter(|name| !name.trim().is_empty())
+                        .map_or(id, String::as_str)
+                }),
+        )
+        .collect::<Vec<_>>()
+        .join(", "))
+}
+
 fn resolve_modal_dm(tx: &mut Tx<'_>, p: &mut Progress) -> Result<()> {
     if truthy(&p.state["convo"]["resolved"]) {
         return Ok(());
@@ -367,15 +468,14 @@ fn resolve_modal_dm(tx: &mut Tx<'_>, p: &mut Progress) -> Result<()> {
     let connection = users::run_connection(tx.conn(), &p.run)?
         .ok_or(Error::RecordNotFound("SlackConnection"))?;
     let Some(mapped) = modal_dm_users(tx, p)? else {
-        return skip_conversation(tx, p, Some("A Smartfire mapping is no longer valid"));
+        return skip_conversation(tx, p, Some(MAPPING_INVALID));
     };
     let self_dm = conversations::connected_self_dm(
         &conversation,
         array(&p.state["convo"]["member_ids"]),
         &connection.slack_user_id,
     );
-    let mut members: Vec<_> = mapped.values().map(|user| user.id).collect();
-    members.sort_unstable();
+    let members = mapped_members(&mapped);
     let peer_is_mapped =
         present(&conversation["user"]).is_some_and(|peer| mapped.contains_key(&peer));
     let eligible =
@@ -387,6 +487,8 @@ fn resolve_modal_dm(tx: &mut Tx<'_>, p: &mut Progress) -> Result<()> {
     };
     let mut room_name: String = if self_dm {
         conversations::NOTES_NAME.into()
+    } else if conversation["is_mpim"] == true && members.len() == 2 {
+        group_dm_name(tx, p, &mapped)?
     } else {
         mapped
             .values()
@@ -398,16 +500,8 @@ fn resolve_modal_dm(tx: &mut Tx<'_>, p: &mut Progress) -> Result<()> {
     if !eligible {
         return skip_conversation(tx, p, None);
     }
-    match campfire_db::models::ignore_policy::require_contact(tx.conn(), p.run.user_id, &members) {
-        Ok(()) => {}
-        Err(Error::RecordNotFound("User")) => {
-            return skip_conversation(
-                tx,
-                p,
-                Some("One of these people has blocked direct messages from you."),
-            );
-        }
-        Err(error) => return Err(error),
+    if contact_blocked(tx, p.run.user_id, &members)? {
+        return skip_conversation(tx, p, Some(CONTACT_BLOCKED));
     }
     room_name = room_name.chars().take(100).collect();
     if let Some(placeholder) = users::mapped_placeholder(tx.conn(), &connection)? {
@@ -446,11 +540,7 @@ fn resolve_modal_dm(tx: &mut Tx<'_>, p: &mut Progress) -> Result<()> {
         )
     };
     if !created && !modal_dm_room_matches(tx, &room, &members)? {
-        return skip_conversation(
-            tx,
-            p,
-            Some("The target room's members differ from your Slack mapping"),
-        );
+        return skip_conversation(tx, p, Some(MEMBERS_CHANGED));
     }
     if needs_mapping {
         users::record(
@@ -503,17 +593,30 @@ fn modal_dm_room_matches(tx: &Tx<'_>, room: &Room, members: &[i64]) -> Result<bo
 
 fn skip_conversation(tx: &mut Tx<'_>, p: &mut Progress, warning: Option<&str>) -> Result<()> {
     let name = p.entry_mut()["name"].clone();
+    let resolved = truthy(&p.state["convo"]["resolved"]);
     if let Some(warning) = warning {
         let id = string(&p.state["convo"]["id"]);
+        let label = if p.personal_modal() {
+            string(&name)
+        } else {
+            format!("#{}", string(&name))
+        };
+        let action = if resolved {
+            "Stopped partial import of"
+        } else {
+            "Skipped"
+        };
         SlackImport::record_issue(
             tx,
             p.run.id,
             IssueLevel::Warning,
             Some(&format!("channel:{id}")),
-            &format!("{}: {warning}", string(&name)),
+            &format!("{action} {label}: {warning}"),
         )?;
     }
-    p.entry_mut()["target"] = json!({"action":"skip","room_id":null,"room_name":name});
+    if !resolved {
+        p.entry_mut()["target"] = json!({"action":"skip","room_id":null,"room_name":name});
+    }
     p.state["convo"]["resolved"] = json!(true);
     p.state["convo"]["skipped"] = json!(true);
     Ok(())
@@ -610,23 +713,29 @@ fn completed_coverage_oldest(
     let intervals = query.query_map(params![workspace, key, room_id], |row| {
         Ok((row.get::<_, f64>(0)?, row.get::<_, f64>(1)?))
     })?;
-    let mut end: Option<f64> = None;
+    let micros = |seconds: f64| (seconds * 1e6).round() as i64;
+    let oldest_us = micros(oldest);
+    let mut end: Option<i64> = None;
     for interval in intervals {
         let (start, newest) = interval?;
+        let start = micros(start);
+        let newest = micros(newest);
         if let Some(current) = end
-            && start > current + 1.0
+            && start > current
         {
-            if current >= oldest {
+            if current >= oldest_us {
                 break;
             }
             end = None;
         }
-        if end.is_none() && start > oldest {
+        if end.is_none() && start > oldest_us {
             break;
         }
         end = Some(end.map_or(newest, |current| current.max(newest)));
     }
-    Ok(end.map_or(oldest, |end| oldest.max(end - CATCHUP_LOOKBACK as f64)))
+    Ok(end.map_or(oldest, |end| {
+        oldest.max(end as f64 / 1e6 - CATCHUP_LOOKBACK as f64)
+    }))
 }
 
 fn resolve(tx: &mut Tx<'_>, p: &mut Progress) -> Result<()> {
@@ -636,6 +745,12 @@ fn resolve(tx: &mut Tx<'_>, p: &mut Progress) -> Result<()> {
     let id = string(&p.state["convo"]["id"]);
     let conversation = p.conversation();
     let members = array(&p.state["convo"]["member_ids"]).to_vec();
+    if let Some(room_id) = p.run.options["room_targets"][&id].as_i64()
+        && let Some(room) = Room::find_by_id(tx.conn(), room_id)?.filter(|room| !room.deleted())
+        && unconfirmed_open_room(p, &room)
+    {
+        return skip_conversation(tx, p, Some(OPEN_UNCONFIRMED));
+    }
     let users = if p.dry_run() {
         conversations::dry_users(tx, &p.run, &members)?
     } else {
@@ -947,34 +1062,25 @@ pub fn finish_rooms(tx: &mut Tx<'_>, p: &Progress) -> Result<()> {
         if p.modal() && !created_here {
             continue;
         }
-        let mut statement=tx.conn().prepare("SELECT r.record_id,r.slack_import_id,m.last_read_message_id,m.unread_at FROM slack_import_records r JOIN memberships m ON m.id=r.record_id WHERE r.slack_workspace_id=? AND r.slack_kind='membership' AND r.slack_key>=? AND r.slack_key<?")?;
+        let mut statement=tx.conn().prepare("SELECT m.id,m.last_read_message_id FROM slack_import_records r JOIN memberships m ON m.id=r.record_id WHERE r.slack_workspace_id=? AND r.slack_kind='membership' AND r.slack_key>=? AND r.slack_key<? AND m.unread_at IS NULL")?;
         let memberships = statement
             .query_map(
                 params![p.run.slack_workspace_id, format!("{id}:"), format!("{id};")],
-                |r| {
-                    Ok((
-                        r.get::<_, i64>(0)?,
-                        r.get::<_, i64>(1)?,
-                        r.get::<_, Option<i64>>(2)?,
-                        r.get::<_, Option<Timestamp>>(3)?,
-                    ))
-                },
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?)),
             )?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         drop(statement);
-        for (membership, owner, last_read, unread) in memberships {
-            if owner != p.run.id {
-                if unread.is_some() {
-                    continue;
-                }
-                if let Some(last_read) = last_read
-                    && let Some(current) = campfire_db::Message::find_by_id(tx.conn(), last_read)?
-                    && (current.created_at, current.id) >= (created, last_id)
-                {
-                    continue;
-                }
+        for (membership, last_read) in memberships {
+            if let Some(last_read) = last_read
+                && let Some(current) = campfire_db::Message::find_by_id(tx.conn(), last_read)?
+                && (current.created_at, current.id) >= (created, last_id)
+            {
+                continue;
             }
-            tx.conn().execute("UPDATE memberships SET last_read_message_id=?,unread_at=NULL,updated_at=? WHERE id=?",params![last_id,tx.now(),membership])?;
+            tx.conn().execute(
+                "UPDATE memberships SET last_read_message_id=?,updated_at=? WHERE id=?",
+                params![last_id, tx.now(), membership],
+            )?;
         }
     }
     Ok(())
@@ -1065,6 +1171,24 @@ mod tests {
         assert_eq!(
             completed_coverage_oldest(&conn, 1, "later-gap", 7, day(0)).unwrap(),
             day(0)
+        );
+
+        insert(7, "completed", "fractional-gap", 0, 100);
+        insert(8, "completed", "fractional-gap", 100, 300);
+        conn.execute(
+            "UPDATE slack_import_coverages SET oldest_ts=oldest_ts+0.5 WHERE slack_import_id=8",
+            [],
+        )
+        .unwrap();
+        let oldest = completed_coverage_oldest(&conn, 1, "fractional-gap", 7, day(0)).unwrap();
+        assert_eq!(oldest, day(70));
+        assert!(
+            writer::Bounds {
+                oldest: Some(oldest),
+                latest: None
+            }
+            .contains(&format!("{:.6}", day(100) + 0.25))
+            .unwrap()
         );
     }
 }

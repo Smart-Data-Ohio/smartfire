@@ -594,6 +594,7 @@ pub fn history(
     }
     let mut names = page_names(tx, run, messages, users)?;
     let mut planned = Vec::new();
+    let mut deferred = HashSet::new();
     for message in messages {
         if let Some(p) = prepare(
             tx,
@@ -610,6 +611,24 @@ pub fn history(
             },
         )? {
             planned.push(p);
+        } else {
+            let source = unwrap(message);
+            let ts = string(&source["ts"]);
+            if integer(&source["reply_count"]) > 0
+                && !ts.trim().is_empty()
+                && !known.contains_key(&format!("{mapping_key}:{ts}"))
+                && !markdown::skipped(&source, true)
+                && bounds.contains(&ts)?
+                && !markdown::has_renderable_content(&source)
+                && deferred.insert(ts.clone())
+            {
+                let anchor = json!({
+                    "ts": ts, "text": "[File omitted]", "user": source["user"],
+                    "bot_id": source["bot_id"], "username": source["username"],
+                    "edited": source["edited"], "edited_ts": source["edited_ts"],
+                });
+                parents.push(json!({"ts":ts, "anchor":anchor}));
+            }
         }
     }
     let mut page_leaves = PageLeaves::load(tx, run, room, conversation, &planned)?;
@@ -726,16 +745,26 @@ pub fn replies(
 ) -> Result<Value> {
     let mut counts = counts();
     let mapping_key = users::conversation_key(tx.conn(), run, room, page.conversation)?;
-    let parent = Message::find_by_id(tx.conn(), page.parent_id)?;
+    let parent_key = format!("{mapping_key}:{}", page.parent_ts);
+    let anchor = page.state["anchor"].clone();
+    let mut parent_id = if anchor.is_null() {
+        Some(page.parent_id)
+    } else {
+        users::mapped_id(tx.conn(), run.slack_workspace_id, "message", &parent_key)?
+    };
+    let parent = parent_id
+        .map(|id| Message::find_by_id(tx.conn(), id))
+        .transpose()?
+        .flatten();
     if parent
         .as_ref()
         .is_some_and(|parent| parent.room_id != room.id)
-        || (room.direct() && parent.is_none())
+        || (parent.is_none() && parent_id.is_some() && (room.direct() || !anchor.is_null()))
     {
         deleted_thread(
             tx,
             run,
-            &format!("{mapping_key}:{}", page.parent_ts),
+            &parent_key,
             page.state,
             "Reply parent is missing from the destination room; skipped its new replies",
         )?;
@@ -755,7 +784,10 @@ pub fn replies(
     let mut names = page_names(tx, run, page.messages, users)?;
     let mut planned = Vec::new();
     for message in page.messages {
-        if message["ts"] == page.parent_ts {
+        if message["ts"] == page.parent_ts
+            || markdown::edited_message(message)
+                .is_some_and(|edited| edited["ts"] == page.parent_ts)
+        {
             continue;
         }
         if let Some(p) = prepare(
@@ -775,14 +807,38 @@ pub fn replies(
             planned.push(p);
         }
     }
-    let thread = if !room.direct() && !planned.is_empty() {
+    if planned.is_empty() {
+        return Ok(counts);
+    }
+    if parent_id.is_none() {
+        let anchor = prepare(
+            tx,
+            run,
+            &anchor,
+            users,
+            &mut counts,
+            PageScope {
+                conversation: &mapping_key,
+                bounds: page.bounds,
+                known: &known,
+                names: &mut names,
+                history: true,
+            },
+        )?
+        .ok_or_else(|| campfire_db::Error::Other("Could not prepare Slack thread parent".into()))?;
+        parent_id = Some(create(tx, run, room, &anchor, None, None)?.id);
+        add(&mut counts["messages"], 1);
+        add(&mut counts["skipped"], -1);
+    }
+    let parent_id = parent_id.expect("thread parent ID");
+    let thread = if !room.direct() {
         let id = ensure_thread(
             tx,
             run,
             room,
             page.conversation,
             page.parent_ts,
-            page.parent_id,
+            parent_id,
             page.state,
         )?;
         if id.is_none() {
@@ -802,7 +858,7 @@ pub fn replies(
             room,
             &p,
             thread,
-            room.direct().then_some(page.parent_id),
+            room.direct().then_some(parent_id),
         )?;
         if let Some(thread) = thread {
             if page.state["created_now"] == true {

@@ -22,6 +22,7 @@ pub enum ErrorKind {
     Scope,
     RateLimited,
     Request,
+    Transient,
     Http,
     Network,
     Exception(&'static str),
@@ -32,10 +33,17 @@ pub struct Error {
     pub kind: ErrorKind,
     pub message: String,
     pub retry_after: Option<u64>,
+    pub slack_error: Option<String>,
     pub needed: Box<Value>,
     pub provided: Box<Value>,
 }
 impl Error {
+    pub fn is_conversation_inaccessible(&self) -> bool {
+        self.slack_error
+            .as_deref()
+            .is_some_and(conversation_inaccessible)
+    }
+
     pub fn ruby_class(&self) -> &'static str {
         match self.kind {
             ErrorKind::Auth => "Slack::Client::AuthError",
@@ -52,6 +60,7 @@ impl Error {
             kind,
             message: message.into(),
             retry_after,
+            slack_error: None,
             needed: Box::new(Value::Null),
             provided: Box::new(Value::Null),
         }
@@ -65,6 +74,7 @@ pub struct Client {
     workspace_id: i64,
     limiter: Arc<SlackRateLimiter>,
     pub pacing: bool,
+    max_wait: Option<Duration>,
     on_request: Option<OnRequest>,
     requests: Arc<AtomicU64>,
 }
@@ -84,6 +94,7 @@ impl Client {
             workspace_id: 0,
             limiter: Default::default(),
             pacing,
+            max_wait: None,
             on_request,
             requests: Default::default(),
         }
@@ -104,9 +115,15 @@ impl Client {
             workspace_id,
             limiter: app.slack_rate_limiter.clone(),
             pacing: app.config.environment != "test",
+            max_wait: None,
             on_request,
             requests: Default::default(),
         }
+    }
+
+    pub(super) fn with_runner_queue_limit(mut self) -> Self {
+        self.max_wait = Some(Duration::from_secs(30));
+        self
     }
 
     fn pool(network: Network) -> HttpPool {
@@ -241,26 +258,34 @@ impl Client {
         bucket: MethodBucket,
     ) -> Result<Value, Error> {
         for attempt in 0..MAX_ATTEMPTS {
-            if self.pacing
-                && let Err(wait) = self
-                    .limiter
-                    .acquire_with_max_wait(self.workspace_id, bucket, Duration::from_secs(30))
-                    .await
-            {
-                let mut error = Error::new(
-                    ErrorKind::RateLimited,
-                    format!("Slack rate limited {method}"),
-                );
-                error.retry_after =
-                    Some(wait.as_secs_f64().ceil().clamp(1.0, MAX_RETRY_AFTER as f64) as u64);
-                return Err(error);
+            if self.pacing {
+                if let Some(max_wait) = self.max_wait {
+                    if let Err(wait) = self
+                        .limiter
+                        .acquire_with_max_wait(self.workspace_id, bucket, max_wait)
+                        .await
+                    {
+                        let mut error = Error::new(
+                            ErrorKind::RateLimited,
+                            format!("Slack rate limited {method}"),
+                        );
+                        error.retry_after = Some(
+                            wait.as_secs_f64().ceil().clamp(1.0, MAX_RETRY_AFTER as f64) as u64,
+                        );
+                        return Err(error);
+                    }
+                } else {
+                    self.limiter.acquire(self.workspace_id, bucket).await;
+                }
             }
             self.requests.fetch_add(1, Ordering::Relaxed);
             let result = self.get(method, params).await;
             match result {
                 Err(error)
-                    if matches!(error.kind, ErrorKind::Http | ErrorKind::Network)
-                        && attempt + 1 < MAX_ATTEMPTS =>
+                    if matches!(
+                        error.kind,
+                        ErrorKind::Http | ErrorKind::Network | ErrorKind::Transient
+                    ) && attempt + 1 < MAX_ATTEMPTS =>
                 {
                     if self.pacing {
                         tokio::time::sleep(Duration::from_secs(
@@ -421,6 +446,18 @@ pub fn network_error(method: &str, error: http::HttpError) -> Error {
         Error::new(ErrorKind::Exception(class), message)
     }
 }
+fn conversation_inaccessible(code: &str) -> bool {
+    matches!(
+        code,
+        "channel_not_found"
+            | "not_in_channel"
+            | "is_archived"
+            | "ekm_access_denied"
+            | "access_denied"
+            | "channel_not_accessible"
+    )
+}
+
 pub fn check_ok(payload: Value, method: &str) -> Result<Value, Error> {
     let at = |key| {
         super::payload::at(&payload, key)
@@ -430,13 +467,14 @@ pub fn check_ok(payload: Value, method: &str) -> Result<Value, Error> {
     if !ok.is_null() && ok != false {
         return Ok(payload);
     }
-    let code = campfire_richtext::ruby::json_value_to_s(&at("error")?);
+    let raw_code = at("error")?;
+    let code = campfire_richtext::ruby::json_value_to_s(&raw_code);
     let mut error = match code.as_str() {
         "invalid_auth" | "token_revoked" | "account_inactive" | "not_authed" => Error::new(
             ErrorKind::Auth,
             format!("Slack authentication failed for {method} ({code})"),
         ),
-        "missing_scope" => {
+        "missing_scope" | "not_allowed_token_type" => {
             // Array(hash) yields pairs; Array#join recursively flattens nested arrays.
             let needed = match &payload["needed"] {
                 Value::Null => String::new(),
@@ -465,7 +503,11 @@ pub fn check_ok(payload: Value, method: &str) -> Result<Value, Error> {
             format!("Slack rate limited {method}"),
         ),
         _ => Error::new(
-            ErrorKind::Request,
+            if conversation_inaccessible(&code) || raw_code.as_str().is_none_or(str::is_empty) {
+                ErrorKind::Request
+            } else {
+                ErrorKind::Transient
+            },
             format!(
                 "Slack error for {method}: {}",
                 if campfire_richtext::ruby::is_blank(&code) {
@@ -476,6 +518,7 @@ pub fn check_ok(payload: Value, method: &str) -> Result<Value, Error> {
             ),
         ),
     };
+    error.slack_error = raw_code.as_str().map(str::to_owned);
     if error.kind == ErrorKind::Scope {
         error.needed = Box::new(payload["needed"].clone());
         error.provided = Box::new(payload["provided"].clone());

@@ -463,6 +463,7 @@ async fn slack_admin_run_management_hides_personal_details() {
     let mut member = a.sign_in(KEVIN).await;
     let setup: api::SlackSetup = parse(&admin.send(get("/api/v1/admin/slack")).await);
     assert_eq!(setup.active_run.unwrap().id, workspace);
+    assert!(setup.other_import_active);
     let page: api::SlackRunPage = parse(
         &admin
             .send(get(&format!("/api/v1/admin/slack/runs/{personal}")))
@@ -504,6 +505,7 @@ async fn slack_admin_run_management_hides_personal_details() {
         .unwrap();
     let setup: api::SlackSetup = parse(&admin.send(get("/api/v1/admin/slack")).await);
     assert!(setup.active_run.is_none());
+    assert!(setup.other_import_active);
 }
 
 #[tokio::test]
@@ -1400,30 +1402,37 @@ mod modal {
         .expect("catalog scan timed out")
     }
 
+    async fn import_step(a: &TestApp, id: i64, budget: Option<Duration>) -> SlackImport {
+        let app = a.booted.app.clone();
+        jobs::perform_import(
+            a.db().clone(),
+            app.ar_encryption.clone(),
+            id,
+            move |run, lease, token| async move {
+                let client = Client::for_workspace(&app, run.slack_workspace_id, token, None);
+                let store = SqlStore {
+                    db: app.db.clone(),
+                    lease: Some(lease),
+                    allowed_domains: Default::default(),
+                };
+                let runner = Runner::new(store, client, run);
+                match budget {
+                    Some(budget) => runner.with_budget(budget).step().await,
+                    None => runner.step().await,
+                }
+            },
+        )
+        .await
+        .unwrap();
+        a.db()
+            .read(move |conn| Ok(SlackImport::find(conn, id)?.unwrap()))
+            .await
+            .unwrap()
+    }
+
     async fn drive_import(a: &TestApp, id: i64) -> SlackImport {
         for _ in 0..20 {
-            let app = a.booted.app.clone();
-            jobs::perform_import(
-                a.db().clone(),
-                app.ar_encryption.clone(),
-                id,
-                move |run, lease, token| async move {
-                    let client = Client::for_workspace(&app, run.slack_workspace_id, token, None);
-                    let store = SqlStore {
-                        db: app.db.clone(),
-                        lease: Some(lease),
-                        allowed_domains: Default::default(),
-                    };
-                    Runner::new(store, client, run).step().await
-                },
-            )
-            .await
-            .unwrap();
-            let run = a
-                .db()
-                .read(move |conn| Ok(SlackImport::find(conn, id)?.unwrap()))
-                .await
-                .unwrap();
+            let run = import_step(a, id, None).await;
             if !run.active() {
                 assert_eq!(run.status, "completed", "{:?}", run.error);
                 return run;
@@ -1826,16 +1835,35 @@ mod modal {
         };
         routes
             .retain(|route| route.path != probe_path("CGEN") && route.path != probe_path("CFILE"));
+        let file = text_at(
+            RECENT,
+            "UFIXTURE",
+            "<https://team.slack.com/files/U/F/spec.pdf|File>",
+        );
         routes.extend([
-            slack(&probe_path("CGEN"), json!({
-                "ok":true,
-                "messages":[text_at(RECENT,"UFIXTURE","<https://team.slack.com/files/U/F/spec.pdf|File>")],
-                "response_metadata":{"next_cursor":"next"}
-            })),
-            slack(&format!("/api/conversations.history?channel=CGEN&oldest={}&cursor=next&limit=100", ts(SIX)),
-                json!({"ok":true,"messages":[text_at(OLDER,"UFIXTURE","Older discussion")]})),
-            slack(&probe_path("CFILE"), json!({"ok":false,"error":"channel_not_found"})),
+            slack(
+                &probe_path("CGEN"),
+                json!({
+                    "ok":true,"messages":[file],"response_metadata":{"next_cursor":"1"}
+                }),
+            ),
+            slack(
+                &probe_path("CFILE"),
+                json!({"ok":false,"error":"channel_not_found"}),
+            ),
         ]);
+        for page in 1..=7 {
+            let path = format!(
+                "/api/conversations.history?channel=CGEN&oldest={}&cursor={page}&limit=100",
+                ts(SIX)
+            );
+            let payload = if page == 7 {
+                json!({"ok":true,"messages":[text_at(OLDER,"UFIXTURE","Older discussion")]})
+            } else {
+                json!({"ok":true,"messages":[file],"response_metadata":{"next_cursor":(page + 1).to_string()}})
+            };
+            routes.push(slack(&path, payload));
+        }
         let Some((a, _server, _clock)) = fixture(routes).await else {
             return;
         };
@@ -2310,6 +2338,587 @@ mod modal {
         assert_eq!(run.stats["issues_count"], 1);
         assert_eq!(run.stats["conversations"][0]["target"]["action"], "skip");
         assert_eq!(run.stats["conversations"][1]["target"]["action"], "merge");
+    }
+
+    #[tokio::test]
+    async fn slack_catalog_poll_returns_live_counts_without_decoding_incomplete_items() {
+        use campfire_db::models::slack_catalog::{CatalogKind, SlackCatalogScan};
+
+        let Some((a, _server, _clock)) = fixture(vec![]).await else {
+            return;
+        };
+        let mut browser = a.sign_in(DAVID).await;
+        let idle = read_catalog(&mut browser, ADMIN).await;
+        assert_eq!(idle["activeCount"], 0);
+        assert_eq!(idle["rooms"], json!([]));
+        a.db()
+            .write(|tx| {
+                let grant =
+                    campfire_app::integrations::slack::catalog::grant(tx.conn(), DAVID)?.unwrap();
+                for kind in [CatalogKind::Workspace, CatalogKind::Personal] {
+                    let id = SlackCatalogScan::create(tx, &grant, kind, true)?;
+                    tx.conn().execute(
+                        "UPDATE slack_catalog_scans
+                         SET checked_count=4,total_count=9,items='[{},{}]' WHERE id=?",
+                        [id],
+                    )?;
+                }
+                Ok(())
+            })
+            .await
+            .unwrap();
+        for (path, items, targets) in [
+            (ADMIN, "channels", "rooms"),
+            (PERSONAL, "conversations", "users"),
+        ] {
+            let result = read_catalog(&mut browser, path).await;
+            assert_eq!(result["status"], "running");
+            assert_eq!(result["checkedCount"], 4);
+            assert_eq!(result["totalCount"], 9);
+            assert_eq!(result["activeCount"], 2);
+            assert_eq!(result[items], json!([]));
+            assert_eq!(result[targets], json!([]));
+        }
+    }
+
+    #[tokio::test]
+    async fn slack_catalog_retries_service_errors_and_fails_on_persistent_unknown_codes() {
+        use campfire_app::integrations::slack::catalog;
+        use campfire_db::models::slack_catalog::CatalogKind;
+
+        let path = format!(
+            "/api/conversations.history?channel=CGEN&oldest={}&limit=10",
+            ts(SIX)
+        );
+        let mut routes = workspace_routes(None);
+        routes.retain(|route| route.path != path);
+        let gate = Arc::new(ResponseGate::default());
+        let mut transient = slack(&path, json!({"ok":false,"error":"internal_error"}));
+        transient.response_gate = Some(gate.clone());
+        routes.push(transient);
+        let Some((a, server, _clock)) = fixture(routes).await else {
+            return;
+        };
+        let mut app = a.booted.app.fixture_huddle_config(|_| None);
+        Arc::get_mut(&mut app).unwrap().config.environment = "test".into();
+        let mut admin = a.sign_in(DAVID).await;
+        catalog::start(&app, DAVID, CatalogKind::Workspace, true, false)
+            .await
+            .unwrap()
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), gate.entered.notified())
+            .await
+            .unwrap();
+        server.replace_routes(workspace_routes(None));
+        gate.released.notify_one();
+        let result = catalog_finished(&mut admin, ADMIN).await;
+        assert_eq!(result["status"], "completed", "{result}");
+        assert_eq!(result["activeCount"], 2);
+
+        let mut routes = workspace_routes(None);
+        routes.retain(|route| route.path != path);
+        routes.push(slack(
+            &path,
+            json!({"ok":false,"error":"a_new_service_code"}),
+        ));
+        server.replace_routes(routes);
+        catalog::start(&app, DAVID, CatalogKind::Workspace, true, false)
+            .await
+            .unwrap()
+            .unwrap();
+        let result = catalog_finished(&mut admin, ADMIN).await;
+        assert_eq!(result["status"], "failed", "{result}");
+        assert!(
+            result["error"]
+                .as_str()
+                .unwrap()
+                .contains("a_new_service_code")
+        );
+        assert_eq!(result["rooms"], json!([]));
+        let calls = server.received.lock().unwrap();
+        assert_eq!(calls.iter().filter(|call| call.target == path).count(), 6);
+    }
+
+    #[tokio::test]
+    async fn slack_concurrent_catalog_scans_wait_through_the_runner_queue_limit() {
+        use campfire_app::integrations::slack::{catalog, rate_limit::MethodBucket};
+        use campfire_db::models::slack_catalog::{CatalogKind, ScanStatus, SlackCatalogScan};
+
+        let mut routes = workspace_routes(None);
+        routes
+            .iter_mut()
+            .find(|route| route.path.starts_with("/api/conversations.list"))
+            .unwrap()
+            .body = json!({"ok":true,"channels":[{"id":"CGEN","name":"hq"}]})
+            .to_string()
+            .into_bytes();
+        routes.extend([
+            slack(
+                "/api/conversations.list?types=im%2Cmpim&exclude_archived=true&limit=1000",
+                json!({"ok":true,"channels":[{"id":"DPAIR","is_im":true,"user":"UPEER"}]}),
+            ),
+            history(
+                "DPAIR",
+                SIX,
+                true,
+                vec![text_at(RECENT, "UPEER", "Recent DM")],
+            ),
+        ]);
+        let Some((a, _server, clock)) = fixture(routes).await else {
+            return;
+        };
+        let mut app = a.booted.app.fixture_huddle_config(|_| None);
+        Arc::get_mut(&mut app).unwrap().config.environment = "development".into();
+        let grant = a
+            .db()
+            .read(|conn| catalog::grant(conn, DAVID))
+            .await
+            .unwrap()
+            .unwrap();
+        let workspace = grant.slack_workspace_id;
+        let kinds = [CatalogKind::Workspace, CatalogKind::Personal];
+        app.slack_rate_limiter.note_rate_limited(
+            workspace,
+            MethodBucket::ConversationsHistory,
+            Duration::from_secs(90),
+        );
+        for kind in kinds {
+            catalog::start(&app, DAVID, kind, true, false)
+                .await
+                .unwrap()
+                .unwrap();
+        }
+        let read = async |kind| {
+            let grant = grant.clone();
+            a.db()
+                .read(move |conn| SlackCatalogScan::latest(conn, &grant, kind))
+                .await
+                .unwrap()
+                .unwrap()
+        };
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        for kind in kinds {
+            loop {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "scan did not reach its first probe"
+                );
+                let scan = read(kind).await;
+                assert_eq!(scan.status, ScanStatus::Running, "{scan:?}");
+                if scan.progress.total_count == 1 {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        }
+
+        tokio::time::pause();
+        // Keep Tokio from advancing past the queue while SQLite is working on its own thread.
+        let keep_clock_paused = tokio::spawn(async {
+            loop {
+                tokio::task::yield_now().await;
+            }
+        });
+        clock.advance(jiff::SignedDuration::from_secs(35));
+        tokio::time::advance(Duration::from_secs(35)).await;
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        for kind in kinds {
+            let id = read(kind).await.id;
+            loop {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "scan heartbeat did not refresh"
+                );
+                let touched: campfire_db::Timestamp = a
+                    .db()
+                    .read(move |conn| {
+                        Ok(conn.query_row(
+                            "SELECT updated_at FROM slack_catalog_scans WHERE id=?",
+                            [id],
+                            |row| row.get(0),
+                        )?)
+                    })
+                    .await
+                    .unwrap();
+                if touched.jiff() > SEED_NOW.parse::<jiff::Timestamp>().unwrap() {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+            assert_eq!(read(kind).await.status, ScanStatus::Running);
+        }
+        tokio::time::advance(Duration::from_secs(60)).await;
+        keep_clock_paused.abort();
+        tokio::time::resume();
+        let mut browser = a.sign_in(DAVID).await;
+        for path in [ADMIN, PERSONAL] {
+            let catalog = catalog_finished(&mut browser, path).await;
+            assert_eq!(catalog["status"], "completed", "{catalog}");
+            assert_eq!(catalog["activeCount"], 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn slack_dm_block_between_pages_stops_only_that_conversation() {
+        let mut routes = dm_routes("UFIXTURE", "UPEER");
+        let path = format!(
+            "/api/conversations.history?channel=DPAIR&oldest={}&latest={}",
+            ts(ONE),
+            ts(SEED_NOW)
+        );
+        routes.retain(|route| route.path != format!("{path}&limit=1000"));
+        routes.push(slack(
+            &format!("{path}&limit=1000"),
+            json!({
+                "ok":true,"messages":[text_at(RECENT,"UPEER","First page")],
+                "response_metadata":{"next_cursor":"next"}
+            }),
+        ));
+        let gate = Arc::new(ResponseGate::default());
+        let mut second = slack(
+            &format!("{path}&cursor=next&limit=1000"),
+            json!({
+                "ok":true,"messages":[text_at("2026-02-27T11:00:00Z","UPEER","Blocked page")]
+            }),
+        );
+        second.response_gate = Some(gate.clone());
+        routes.push(second);
+        let Some((a, _server, _clock)) = fixture(routes).await else {
+            return;
+        };
+        let mut browser = a.sign_in(DAVID).await;
+        scan(&mut browser, PERSONAL, json!({})).await;
+        assert_eq!(
+            catalog_finished(&mut browser, PERSONAL).await["status"],
+            "completed"
+        );
+        let run: api::SlackRunChange = spa(
+            &mut browser,
+            Method::POST,
+            START_DM,
+            json!({
+                "window":"1m","conversations":[
+                    {"conversationId":"DPAIR","userMappings":{"UPEER":KEVIN}},
+                    {"conversationId":"DSELF","userMappings":{}}
+                ]
+            }),
+        )
+        .await;
+        let id = run.run.id;
+        let block = async {
+            tokio::time::timeout(Duration::from_secs(5), gate.entered.notified())
+                .await
+                .unwrap();
+            tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    let current = a
+                        .db()
+                        .read(move |conn| SlackImport::find(conn, id))
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    if current.stats["conversations"][0]["messages"] == 1 {
+                        break;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+            a.db()
+                .write(move |tx| {
+                    let first_page = SlackImport::find(tx.conn(), id)?.unwrap();
+                    assert_eq!(first_page.stats["conversations"][0]["messages"], 1);
+                    campfire_db::models::user_block::UserBlock::set(tx, KEVIN, DAVID, true)
+                })
+                .await
+                .unwrap();
+            gate.released.notify_one();
+        };
+        let (run, ()) = tokio::join!(drive_import(&a, id), block);
+        assert_eq!(run.stats["counts"]["messages"], 2);
+        assert_eq!(run.stats["conversations"][0]["target"]["action"], "merge");
+        assert!(run.stats["conversations"][0]["target"]["room_id"].is_i64());
+        assert!(run.touched_mapping_keys().contains("DPAIR"));
+        a.db().read(move |conn| {
+            let coverage: Vec<String> = conn.prepare(
+                "SELECT slack_conversation_id FROM slack_import_coverages WHERE slack_import_id=?"
+            )?.query_map([id], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
+            assert_eq!(coverage, ["DSELF"]);
+            let warning: String = conn.query_row(
+                "SELECT message FROM slack_import_issues WHERE slack_import_id=? AND level='warning'",
+                [id], |row| row.get(0),
+            )?;
+            assert!(warning.contains("Stopped partial import"));
+            assert!(warning.contains("blocked direct messages"));
+            Ok(())
+        }).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn slack_archived_catchup_retains_undo_order_after_committing_a_page() {
+        let Some((a, server, _clock)) = fixture(workspace_routes(None)).await else {
+            return;
+        };
+        let mut admin = a.sign_in(DAVID).await;
+        scan(&mut admin, ADMIN, json!({"includePrivate":true})).await;
+        let catalog = catalog_finished(&mut admin, ADMIN).await;
+        let room = catalog["channels"][0]["defaultMergeRoomId"]
+            .as_i64()
+            .unwrap();
+        let form = json!({"scanId":catalog["scanId"],"includePrivate":true,"channels":[
+            {"conversationId":"CGEN","action":"merge","roomId":room}
+        ]});
+        let prior: api::SlackRunChange =
+            spa(&mut admin, Method::POST, START_ADMIN, form.clone()).await;
+        drive_import(&a, prior.run.id).await;
+
+        let mut routes = workspace_routes(None);
+        let path = format!(
+            "/api/conversations.history?channel=CGEN&oldest={}&latest={}&limit=1000",
+            ts("2026-01-31T16:00:00Z"),
+            ts(SEED_NOW)
+        );
+        routes.push(slack(&path, json!({
+            "ok":true,"messages":[text_at("2026-03-01T15:00:00Z","UFIXTURE","Catchup page one")],
+            "response_metadata":{"next_cursor":"next"}
+        })));
+        server.replace_routes(routes.clone());
+        let next: api::SlackRunChange = spa(&mut admin, Method::POST, START_ADMIN, form).await;
+        let id = next.run.id;
+        for _ in 0..3 {
+            import_step(&a, id, None).await;
+        }
+        let partial = import_step(&a, id, Some(Duration::ZERO)).await;
+        assert_eq!(partial.state["convo"]["history_cursor"], "next");
+        assert_eq!(partial.stats["counts"]["messages"], 1);
+
+        routes.retain(|route| route.path != "/api/conversations.info?channel=CGEN");
+        routes.push(slack(
+            "/api/conversations.info?channel=CGEN",
+            json!({
+                "ok":true,"channel":{"id":"CGEN","is_private":false,"is_archived":true}
+            }),
+        ));
+        server.replace_routes(routes);
+        let result = drive_import(&a, id).await;
+        assert_eq!(
+            result.stats["conversations"][0]["target"]["action"],
+            "merge"
+        );
+        assert_eq!(result.stats["conversations"][0]["target"]["room_id"], room);
+        assert_eq!(result.stats["issues_count"], 1);
+        let prior_id = prior.run.id;
+        a.db()
+            .read(move |conn| {
+                let prior = SlackImport::find(conn, prior_id)?.unwrap();
+                assert_eq!(prior.later_overlapping_import(conn)?.unwrap().id, id);
+                let coverage: i64 = conn.query_row(
+                    "SELECT count(*) FROM slack_import_coverages WHERE slack_import_id=?",
+                    [id],
+                    |row| row.get(0),
+                )?;
+                assert_eq!(coverage, 0);
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn slack_private_channel_merge_requires_confirmation_and_rechecks_live_visibility() {
+        let gate = Arc::new(ResponseGate::default());
+        let mut routes = workspace_routes(None);
+        routes
+            .iter_mut()
+            .find(|route| {
+                route
+                    .path
+                    .starts_with("/api/conversations.history?channel=CSECRET")
+                    && route.path.ends_with("limit=1000")
+            })
+            .unwrap()
+            .response_gate = Some(gate.clone());
+        let Some((a, _server, _clock)) = fixture(routes).await else {
+            return;
+        };
+        let room = a
+            .db()
+            .write(|tx| {
+                Ok(Room::create_for(
+                    tx,
+                    campfire_db::RoomType::Open,
+                    Some("Visibility changes"),
+                    DAVID,
+                    &[DAVID],
+                )?
+                .id)
+            })
+            .await
+            .unwrap();
+        let mut admin = a.sign_in(DAVID).await;
+        scan(&mut admin, ADMIN, json!({"includePrivate":true})).await;
+        let catalog = catalog_finished(&mut admin, ADMIN).await;
+        let form = json!({"scanId":catalog["scanId"],"includePrivate":true,"channels":[
+            {"conversationId":"CSECRET","action":"merge","roomId":room}
+        ]});
+        refused(
+            &mut admin,
+            Method::POST,
+            START_ADMIN,
+            form.clone(),
+            "#hq: confirm merging a private channel into an Open room.",
+        )
+        .await;
+
+        let set_visibility = async |kind: campfire_db::RoomType| {
+            a.db()
+                .write(move |tx| {
+                    tx.conn()
+                        .execute("UPDATE rooms SET type=? WHERE id=?", params![kind, room])?;
+                    Ok(())
+                })
+                .await
+                .unwrap();
+        };
+        set_visibility(campfire_db::RoomType::Closed).await;
+        let pending: api::SlackRunChange =
+            spa(&mut admin, Method::POST, START_ADMIN, form.clone()).await;
+        let open_during_fetch = async {
+            tokio::time::timeout(Duration::from_secs(5), gate.entered.notified())
+                .await
+                .unwrap();
+            set_visibility(campfire_db::RoomType::Open).await;
+            gate.released.notify_one();
+        };
+        let (stopped, ()) = tokio::join!(drive_import(&a, pending.run.id), open_during_fetch);
+        assert_eq!(stopped.stats["counts"]["messages"], 0);
+        let page: api::SlackRunPage = parse(
+            &admin
+                .send(get(&format!("/api/v1/admin/slack/runs/{}", stopped.id)))
+                .await,
+        );
+        assert!(page.issues.iter().any(|issue| issue.message.contains(
+            "destination room is now Open and was not confirmed for private channel history"
+        )));
+
+        let mut confirmed = form;
+        confirmed["channels"][0]["allowOpenRoom"] = json!(true);
+        let pending: api::SlackRunChange =
+            spa(&mut admin, Method::POST, START_ADMIN, confirmed).await;
+        gate.released.notify_one();
+        let complete = drive_import(&a, pending.run.id).await;
+        assert_eq!(complete.options["allow_open_rooms"], json!(["CSECRET"]));
+        assert_eq!(complete.stats["counts"]["messages"], 1);
+    }
+
+    #[tokio::test]
+    async fn slack_partial_group_dm_has_all_names_and_survives_clearing_its_name() {
+        let Some((a, _server, _clock)) = fixture(dm_routes("UFIXTURE", "UPEER")).await else {
+            return;
+        };
+        let mut browser = a.sign_in(DAVID).await;
+        scan(&mut browser, PERSONAL, json!({})).await;
+        assert_eq!(
+            catalog_finished(&mut browser, PERSONAL).await["status"],
+            "completed"
+        );
+        let started: api::SlackRunChange = spa(&mut browser, Method::POST, START_DM, json!({
+            "window":"1m","conversations":[{"conversationId":"GTEAM","userMappings":{"UPEER":KEVIN}}]
+        })).await;
+        let result = drive_import(&a, started.run.id).await;
+        let id = result.stats["conversations"][0]["target"]["room_id"]
+            .as_i64()
+            .unwrap();
+        a.db()
+            .write(move |tx| {
+                let mut group = Room::find(tx.conn(), id)?;
+                let name = group.name.as_deref().unwrap();
+                for member in [DAVID, KEVIN] {
+                    let user = campfire_db::User::find(tx.conn(), member)?;
+                    assert!(name.contains(user.display_name()), "{name}");
+                }
+                assert!(name.contains("Former colleague") && name.contains("Third person"));
+                assert_eq!(
+                    group.direct_member_key.as_deref(),
+                    Some(format!("group:{id}").as_str())
+                );
+                let seeded_pair = Room::find_direct_for(tx.conn(), &[DAVID, KEVIN])?.unwrap();
+                tx.conn().execute(
+                    "UPDATE rooms SET deleted_at=? WHERE id=?",
+                    params![tx.now(), seeded_pair.id],
+                )?;
+                group.rename_direct(tx, "", DAVID)?;
+                group.grant_to(tx, &[JASON])?;
+                group.revoke_from(tx, &[JASON])?;
+                assert!(group.direct_group_capable(tx.conn())?);
+                assert!(Room::find_direct_for(tx.conn(), &[DAVID, KEVIN])?.is_none());
+                let pair = Room::find_or_create_direct_for(tx, &[DAVID, KEVIN], DAVID)?;
+                assert_ne!(pair.id, group.id);
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn slack_undo_keeps_a_placeholder_used_only_by_a_later_dm_boost() {
+        let mut routes = dm_routes("UFIXTURE", "UPEER");
+        let pair_path = history("DPAIR", ONE, false, vec![]).path;
+        routes.retain(|route| route.path != pair_path);
+        let mut boosted = text_at(RECENT, "UPEER", "A message in a separate DM");
+        boosted["reactions"] = json!([{"name":"thumbsup","users":["UHISTORY"]}]);
+        routes.push(history("DPAIR", ONE, false, vec![boosted]));
+        let Some((a, _server, _clock)) = fixture(routes).await else {
+            return;
+        };
+        let mut browser = a.sign_in(DAVID).await;
+        scan(&mut browser, PERSONAL, json!({})).await;
+        assert_eq!(
+            catalog_finished(&mut browser, PERSONAL).await["status"],
+            "completed"
+        );
+        let start = async |browser: &mut Browser<'_>, conversation: &str| -> api::SlackRunChange {
+            spa(browser, Method::POST, START_DM, json!({
+                "window":"1m","conversations":[{"conversationId":conversation,"userMappings":{"UPEER":KEVIN}}]
+            })).await
+        };
+        let first = start(&mut browser, "GTEAM").await.run.id;
+        drive_import(&a, first).await;
+        let second = start(&mut browser, "DPAIR").await.run.id;
+        assert_eq!(
+            drive_import(&a, second).await.stats["counts"]["reactions"],
+            1
+        );
+        undo(&a, &mut browser, first).await;
+        a.db()
+            .read(move |conn| {
+                use campfire_app::integrations::slack::users::mapped_id;
+                let run = SlackImport::find(conn, second)?.unwrap();
+                let placeholder =
+                    mapped_id(conn, run.slack_workspace_id, "user", "historical:UHISTORY")?
+                        .unwrap();
+                assert_eq!(
+                    campfire_db::User::find(conn, placeholder)?.display_name(),
+                    "Former colleague"
+                );
+                assert_eq!(conn.query_row(
+                "SELECT count(*) FROM boosts b JOIN slack_import_records r ON r.record_id=b.id
+                 WHERE r.slack_import_id=? AND r.slack_kind='reaction' AND b.booster_id=?",
+                params![second, placeholder], |row| row.get::<_, i64>(0),
+            )?, 1);
+                assert_eq!(
+                    conn.query_row(
+                        "SELECT count(*) FROM messages WHERE creator_id=?",
+                        [placeholder],
+                        |row| row.get::<_, i64>(0)
+                    )?,
+                    0
+                );
+                Ok(())
+            })
+            .await
+            .unwrap();
     }
 
     #[tokio::test]
