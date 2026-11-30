@@ -1,15 +1,32 @@
 import { describe, expect, it } from "@effect/vitest";
 import { Schema } from "effect";
 import {
+  AdminSlackChannelAction,
+  AdminSlackChannelSelection,
+  PersonalDmSelection,
   SaveSlackCredentials,
+  SlackAdminCatalog,
+  SlackCatalogChannel,
+  SlackCatalogDm,
+  SlackCatalogPeer,
+  SlackCatalogStatus,
   SlackConnectionState,
+  SlackConversationCoverage,
+  SlackImportedRoom,
   SlackPersonal,
+  SlackPersonalCatalog,
   SlackPlan,
   SlackRunChange,
   SlackRunList,
   SlackRunPage,
   SlackSetup,
+  SlackSmartfireUser,
+  SlackTimeWindow,
+  StartAdminSlackImport,
+  StartPersonalCatalogScan,
+  StartPersonalDmImport,
   StartPersonalSlackImport,
+  StartSlackCatalogScan,
   StartSlackDryRun,
   StartSlackImport,
 } from "./slack.ts";
@@ -146,6 +163,120 @@ describe("S7 Slack schemas", () => {
       dryRunId: 12,
       conversationIds: ["D111"],
     });
+  });
+
+  it("round-trip the catalogs and the modal starts", () => {
+    const coverage = {
+      roomId: 4,
+      roomName: "general",
+      action: "merge",
+      windowPreset: "6m",
+      oldestAt: "2026-04-01T00:00:00.000Z",
+      newestAt: "2026-09-30T14:00:00.000Z",
+      importedBy: "Grace",
+      importedBySelf: false,
+      importedAt: "2026-10-01T09:00:00.000Z",
+      runId: 12,
+    } as const;
+
+    const channel = {
+      id: "C111",
+      name: "general",
+      isPrivate: false,
+      numMembers: 9,
+      lastMessageAt: "2026-09-30T14:00:00.000Z",
+      defaultAction: "merge",
+      defaultMergeRoomId: 4,
+      coverage,
+    };
+
+    const peer = {
+      slackUserId: "U2",
+      name: "Alan",
+      email: "alan@example.com",
+      suggestedUserId: 14,
+      verified: true,
+    };
+
+    const dm = {
+      id: "D1",
+      name: "Alan",
+      kind: "im",
+      selfDm: false,
+      lastMessageAt: "2026-09-29T10:00:00.000Z",
+      peers: [peer],
+      coverage: null,
+    };
+
+    const user = { id: 14, name: "Alan", email: null, avatarUrl: "/users/14/avatar" };
+
+    const progress = {
+      scanId: 5,
+      status: "completed",
+      checkedCount: 40,
+      totalCount: 40,
+      skippedEmpty: 6,
+      skippedStale: 3,
+      error: null,
+      startedAt: "2026-10-01T09:00:00.000Z",
+      finishedAt: "2026-10-01T09:01:00.000Z",
+    } as const;
+
+    roundTrips(SlackTimeWindow, "3m");
+    roundTrips(SlackCatalogStatus, "running");
+    roundTrips(SlackConversationCoverage, coverage);
+    roundTrips(SlackCatalogChannel, { ...channel, numMembers: null, coverage: null });
+    roundTrips(SlackAdminCatalog, {
+      ...progress,
+      includePrivate: true,
+      channels: [channel],
+      rooms: [{ id: 4, name: "general", kind: "open" }],
+    });
+    roundTrips(SlackAdminCatalog, {
+      ...progress,
+      scanId: null,
+      status: "idle",
+      includePrivate: true,
+      startedAt: null,
+      finishedAt: null,
+      channels: [],
+      rooms: [],
+    });
+    roundTrips(StartSlackCatalogScan, { includePrivate: false, refresh: true });
+    roundTrips(AdminSlackChannelAction, { action: "create", name: "Archive" });
+    roundTrips(AdminSlackChannelSelection, { conversationId: "C2", action: "merge", roomId: 14 });
+    roundTrips(StartAdminSlackImport, {
+      scanId: 5,
+      includePrivate: false,
+      channels: [
+        { conversationId: "C1", action: "create", name: "Archive" },
+        { conversationId: "C2", action: "merge", roomId: 14 },
+      ],
+    });
+    roundTrips(SlackCatalogPeer, { ...peer, email: null, suggestedUserId: null, verified: false });
+    roundTrips(SlackCatalogDm, { ...dm, coverage });
+    roundTrips(SlackSmartfireUser, user);
+    roundTrips(SlackPersonalCatalog, { ...progress, conversations: [dm], users: [user] });
+    roundTrips(StartPersonalCatalogScan, { refresh: false });
+    roundTrips(PersonalDmSelection, { conversationId: "D1", userMappings: { U2: 14 } });
+    roundTrips(StartPersonalDmImport, {
+      window: "3m",
+      conversations: [{ conversationId: "D1", userMappings: { U2: 14 } }],
+    });
+    roundTrips(SlackImportedRoom, {
+      conversationId: "D1",
+      roomId: 30,
+      roomName: "Alan",
+      action: "merge",
+      direct: true,
+    });
+  });
+
+  it("refuse a target with neither a name nor a room", () => {
+    expect(() =>
+      Schema.decodeUnknownSync(AdminSlackChannelAction)({ action: "merge", name: "x" }),
+    ).toThrow();
+    expect(() => Schema.decodeUnknownSync(SlackTimeWindow)("1y")).toThrow();
   });
 
   it("refuse an unknown run status", () => {

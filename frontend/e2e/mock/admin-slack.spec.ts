@@ -1,7 +1,7 @@
-import type { Page } from "@playwright/test";
-import { expect, matrix, shot, test } from "./support.ts";
+import type { Locator, Page } from "@playwright/test";
+import { expect, matrix, ROOM_IDS, shot, test, USER_IDS } from "./support.ts";
 
-/** A run page reads its status every five seconds; two reads settle a mock run. */
+/** A scan's catalog is read every 1.2s and an import's status every 1.5s; mock ones settle in two or three reads. */
 const SETTLED = { timeout: 20_000 };
 
 /** Opens a page under `/app` with motion reduced. */
@@ -29,24 +29,86 @@ async function confirm(page: Page, name: string) {
   await page.getByRole("alertdialog", { name }).getByRole("button", { name }).click();
 }
 
-const facts = (page: Page) => page.locator(".slack-facts");
+/** The mock serves no avatar images, so the sidebar's avatar reads 404 on every page. */
+const MOCK_AVATAR = /\/users\/\d+\/avatar$/;
 
-matrix("the Slack import pages", async ({ page, theme }) => {
+/** Collects the page's uncaught errors and console errors (bar the mock's missing avatars). */
+function consoleErrors(page: Page): string[] {
+  const errors: string[] = [];
+
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("console", (message) => {
+    if (message.type() === "error" && !MOCK_AVATAR.test(message.location().url)) {
+      errors.push(`${message.text()} (${message.location().url})`);
+    }
+  });
+
+  return errors;
+}
+
+const channelModal = (page: Page) => page.getByRole("dialog", { name: "Import Slack channels" });
+
+const dmModal = (page: Page) => page.getByRole("dialog", { name: "Import your Slack DMs" });
+
+/** The import step's headline, once the run it shows has settled there. */
+async function expectRunStatus(modal: Locator, headline: string) {
+  await expect(modal.getByRole("region", { name: "Import status" })).toContainText(
+    headline,
+    SETTLED,
+  );
+}
+
+/** Opens the admin modal and scans every channel type, ending on step 3. */
+async function scanChannels(page: Page) {
+  await open(page, "admin/slack");
+  await page.getByRole("button", { name: "Import channels" }).click();
+
+  const modal = channelModal(page);
+
+  await expect(
+    modal.getByRole("switch", { name: /^Include private channels I'm in/ }),
+  ).toBeChecked();
+  await modal.getByRole("button", { name: "Scan channels" }).click();
+  await expect(modal.getByRole("list", { name: "Channels" })).toBeVisible(SETTLED);
+
+  return modal;
+}
+
+/** Waits for the personal modal's scan to land on the list of conversations. */
+async function scannedDms(page: Page) {
+  const modal = dmModal(page);
+
+  await expect(modal.getByRole("list", { name: "Conversations" })).toBeVisible(SETTLED);
+
+  return modal;
+}
+
+matrix("the Slack import pages and modals", async ({ page, theme }) => {
+  const errors = consoleErrors(page);
+
   await open(page, "admin/slack", theme);
   await expect(page.getByRole("heading", { level: 1, name: "Slack import" })).toBeVisible();
+  await expect(page.getByRole("list", { name: "Recent imports" })).toContainText("Import #2");
   await settle(page);
   await shot(page, "admin-slack", theme);
 
-  await open(page, "admin/slack/runs/1/plan", theme);
-  // In view, not scrolled off the table's end.
-  await expect(page.getByRole("combobox", { name: "Target for general" })).toBeInViewport();
+  const channels = await scanChannels(page);
+
   await settle(page);
-  await shot(page, "admin-slack-plan", theme);
+  await expect(channels.getByRole("checkbox", { name: "#general" })).toBeChecked();
+  await shot(page, "admin-slack-modal", theme);
 
   await open(page, "settings/slack", theme);
   await expect(page.getByRole("heading", { level: 1, name: "Import from Slack" })).toBeVisible();
   await settle(page);
   await shot(page, "settings-slack", theme);
+
+  await page.getByRole("button", { name: "Import DMs from Slack" }).click();
+  await scannedDms(page);
+  await settle(page);
+  await shot(page, "settings-slack-modal", theme);
+
+  expect(errors).toEqual([]);
 });
 
 test("the workspace nav and the integrations card open the Slack pages", async ({ page }) => {
@@ -56,175 +118,186 @@ test("the workspace nav and the integrations card open the Slack pages", async (
     .getByRole("link", { name: "Slack import" })
     .click();
   await expect(page).toHaveURL(/\/app\/admin\/slack$/);
-  await expect(page.getByText("Credentials saved.", { exact: false })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Slack import" })).toBeVisible();
 
   await open(page, "settings/integrations");
   await page.getByRole("link", { name: "Import from Slack" }).click();
   await expect(page).toHaveURL(/\/app\/settings\/slack$/);
 });
 
-/** The run page's list of issues. */
-const issueList = (page: Page) =>
-  page.getByRole("list").filter({ hasText: "wasn't imported" }).getByRole("listitem");
+test("the retired plan page sends the administrator to the Slack page", async ({ page }) => {
+  await page.goto("/app/admin/slack/runs/1/plan");
 
-/** Expects the issues on the page to be files 1 to `last`, in the order they were recorded. */
-async function expectFiles(page: Page, last: number) {
-  const rows = issueList(page);
-
-  await expect(rows).toHaveCount(last);
-  await expect(rows.first()).toContainText("File 1 wasn't imported");
-  await expect(rows.last()).toContainText(`File ${last} wasn't imported`);
-}
-
-/** The run's own read (no `?page=`), which a settled run's refresh starts with. */
-const RUN_READ = /\/api\/v1\/admin\/slack\/runs\/2$/;
-
-/** Starts a workspace dry run (run 2) from the Slack page and waits for its first issues. */
-async function startDryRun(page: Page) {
-  await open(page, "admin/slack");
-  await page.getByRole("button", { name: "Start dry run" }).click();
-  await expect(page).toHaveURL(/\/app\/admin\/slack\/runs\/2$/);
-  await expect(page.getByRole("button", { name: "Older issues" })).toBeVisible();
-}
-
-test("a classic link to a later page of issues shows the issues through it", async ({ page }) => {
-  await page.goto("/app/admin/slack/runs/1?page=2");
-
-  await expect(page.getByRole("heading", { name: "Issues (60)" })).toBeVisible();
-  await expectFiles(page, 60);
-  await expect(page.getByRole("button", { name: "Older issues" })).toHaveCount(0);
+  await expect(page).toHaveURL(/\/app\/admin\/slack$/);
+  await expect(page.getByRole("heading", { level: 1, name: "Slack import" })).toBeVisible();
 });
 
-test("older issues stay on the page when the run settles, as the refresh reads them", async ({
+test("an administrator imports channels from the modal, then undoes it", async ({ page }) => {
+  const modal = await scanChannels(page);
+
+  // An exact-name public channel merges into its room; a private one makes a new room.
+  await expect(modal.getByRole("checkbox", { name: "#general" })).toBeChecked();
+  await expect(
+    modal
+      .getByRole("radiogroup", { name: "Target for #general" })
+      .getByRole("radio", { name: "Merge" }),
+  ).toBeChecked();
+  await expect(modal.getByRole("combobox", { name: "Room to merge #general into" })).toHaveValue(
+    `${ROOM_IDS.general}`,
+  );
+  await expect(modal.getByRole("checkbox", { name: "#leadership" })).toBeChecked();
+  await expect(modal.getByRole("textbox", { name: "New room name for #leadership" })).toHaveValue(
+    "leadership",
+  );
+
+  // The channel an earlier import brought in stays hidden until asked for.
+  const imported = modal.getByRole("checkbox", { name: "Show 1 already imported" });
+
+  await expect(modal.getByRole("checkbox", { name: "#announcements" })).toHaveCount(0);
+  await imported.check();
+  await expect(modal.getByRole("checkbox", { name: "#announcements" })).not.toBeChecked();
+  await expect(modal.getByText("Imported into #announcements")).toBeVisible();
+  await imported.uncheck();
+  await expect(modal.getByRole("checkbox", { name: "#announcements" })).toHaveCount(0);
+
+  await modal
+    .getByRole("textbox", { name: "New room name for #design-crit" })
+    .fill("design-review");
+  await expect(modal.getByText("3 channels selected (2 new, 1 merged)")).toBeVisible();
+  await modal.getByRole("button", { name: "Start import" }).click();
+
+  await expect(page.getByText("Importing 3 channels.")).toBeVisible();
+  await expectRunStatus(modal, "Import complete");
+
+  const rooms = modal.getByRole("region", { name: "Imported rooms" });
+
+  await expect(rooms.getByRole("link")).toHaveCount(3);
+  await expect(rooms.getByRole("link", { name: /design-review/ })).toBeVisible();
+  await expect(rooms.getByRole("link", { name: /general/ })).toHaveAttribute(
+    "href",
+    `/app/r/${ROOM_IDS.general}`,
+  );
+
+  await modal.getByRole("button", { name: "Undo import" }).click();
+  await confirm(page, "Undo import");
+  await expectRunStatus(modal, "Import undone");
+
+  await modal.getByRole("button", { name: "Done" }).click();
+
+  const recent = page.getByRole("list", { name: "Recent imports" });
+
+  await expect(recent.getByRole("listitem").first()).toContainText("Import #3");
+  await expect(recent.getByRole("listitem").first()).toContainText("Undone");
+});
+
+test("a person imports DMs from the banner's modal", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/app/");
+
+  const banner = page.getByRole("region", { name: "Import your Slack history" });
+
+  await expect(banner.getByRole("button", { name: "How it works" })).toBeVisible();
+  await expect(banner.getByRole("button", { name: "Dismiss Slack import prompt" })).toBeVisible();
+
+  const home = page.url();
+
+  await banner.getByRole("button", { name: "Import from Slack" }).click();
+
+  const modal = await scannedDms(page);
+  const window = modal.getByRole("radiogroup", { name: "How far back" });
+  const summary = modal.locator(".slack-footer-summary");
+
+  // Three months by default; each preset says so in the footer.
+  await expect(window.getByRole("radio", { name: "3 months" })).toBeChecked();
+  await expect(summary).toContainText("Last 3 months");
+
+  for (const preset of ["1 week", "1 month", "2 months", "6 months", "3 months"]) {
+    await window.getByRole("radio", { name: preset }).check();
+    await expect(summary).toContainText(`Last ${preset}`);
+  }
+
+  // A matched DM starts checked, and its match is the verified one.
+  await expect(modal.getByRole("checkbox", { name: "Notes to self" })).toBeChecked();
+  await expect(modal.getByRole("checkbox", { name: "Grace Adeyemi" })).toBeChecked();
+  await expect(
+    modal.getByRole("combobox", { name: "Smartfire match for Grace Adeyemi" }),
+  ).toHaveValue(`${USER_IDS.grace}`);
+
+  // An unmatched DM waits until its person is picked.
+  const morgan = modal.getByRole("checkbox", { name: "Morgan Lee" });
+
+  await expect(morgan).not.toBeChecked();
+  await expect(morgan).toBeDisabled();
+  await modal
+    .getByRole("combobox", { name: "Smartfire match for Morgan Lee" })
+    .selectOption(`${USER_IDS.sam}`);
+  await expect(morgan).toBeChecked();
+
+  // A group DM with one person matched imports with the people matched.
+  await expect(modal.getByRole("checkbox", { name: "Jonah Lindqvist, Alex Kim" })).toBeChecked();
+  await expect(modal.getByText("Importing with 1 mapped member.", { exact: false })).toBeVisible();
+
+  // Maya already imported her DM with the viewer: hidden until asked for.
+  const shared = modal.getByRole("checkbox", { name: "Maya Okafor" });
+
+  await expect(shared).toHaveCount(0);
+  await modal.getByRole("checkbox", { name: "Show 1 already imported" }).check();
+  await expect(shared).not.toBeChecked();
+  await expect(modal.getByText("Imported · 3 months · by Maya Okafor")).toBeVisible();
+  await modal.getByRole("checkbox", { name: "Show 1 already imported" }).uncheck();
+
+  await expect(summary).toContainText("4 conversations selected");
+  await modal.getByRole("button", { name: "Start import" }).click();
+  await expect(page.getByText("Importing 4 conversations.")).toBeVisible();
+  await expectRunStatus(modal, "Import complete");
+
+  const rooms = modal.getByRole("region", { name: "Imported rooms" });
+
+  await expect(rooms.getByRole("link")).toHaveCount(4);
+  await expect(rooms.getByRole("link", { name: /Grace Adeyemi/ })).toHaveAttribute(
+    "href",
+    /\/app\/r\/\d+$/,
+  );
+
+  await modal.getByRole("button", { name: "Undo import" }).click();
+  await confirm(page, "Undo import");
+  await expectRunStatus(modal, "Import undone");
+  // The modal opened in place: the page behind it never moved.
+  expect(page.url()).toBe(home);
+});
+
+test("a person imports DMs from their Slack settings and opens a room it made", async ({
   page,
 }) => {
-  await startDryRun(page);
+  await open(page, "settings/slack");
+  await expect(page.getByText("No imports yet.")).toBeVisible();
+  await page.getByRole("button", { name: "Import DMs from Slack" }).click();
 
-  const refreshed = page.waitForResponse(
-    async (response) =>
-      RUN_READ.test(response.url()) && (await response.json()).run.status === "completed",
-    SETTLED,
-  );
+  const modal = await scannedDms(page);
 
-  await page.getByRole("button", { name: "Older issues" }).click();
-  await expect(issueList(page)).not.toHaveCount(50);
-  await refreshed;
+  await expect(
+    modal
+      .getByRole("radiogroup", { name: "How far back" })
+      .getByRole("radio", { name: "3 months" }),
+  ).toBeChecked();
+  await modal.getByRole("button", { name: "Select none" }).click();
+  await expect(modal.getByRole("button", { name: "Start import" })).toBeDisabled();
+  await modal.getByRole("checkbox", { name: "Grace Adeyemi" }).check();
+  await modal.getByRole("button", { name: "Start import" }).click();
+  await expectRunStatus(modal, "Import complete");
 
-  // The run grew to 160 issues as it went: the refresh reads both pages on show again.
-  await expect(page.getByRole("heading", { name: "Issues (160)" })).toBeVisible();
-  await expectFiles(page, 100);
-  await expect(page.getByRole("button", { name: "Older issues" })).toBeVisible();
-});
+  await modal
+    .getByRole("region", { name: "Imported rooms" })
+    .getByRole("link", { name: /Grace Adeyemi/ })
+    .click();
+  await expect(page).toHaveURL(/\/app\/r\/\d+$/);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
 
-test("a full import from the plan, then undoing it", async ({ page }) => {
-  await open(page, "admin/slack/runs/1/plan");
-
-  await page.getByRole("checkbox", { name: "Import design" }).uncheck();
-  await page.getByRole("button", { name: "Full import" }).click();
-  await confirm(page, "Full import");
-
-  await expect(page).toHaveURL(/\/app\/admin\/slack\/runs\/2$/);
-  await expect(page.getByText("Full import started.")).toBeVisible();
-  await expect(facts(page)).toContainText("completed", SETTLED);
-  await expect(facts(page)).toContainText("428");
-
-  await page.getByRole("button", { name: "Undo import" }).click();
-  await confirm(page, "Undo import");
-
-  await expect(page.getByText("Undo started.")).toBeVisible();
-  // The button went away, so focus goes to the run's status.
-  await expect(page.getByRole("region", { name: "Run status" })).toBeFocused();
-  await expect(facts(page)).toContainText("undone", SETTLED);
-  await expect(page.getByRole("button", { name: "Undo import" })).toHaveCount(0);
-});
-
-test("the plan leaves channels nobody uses unchecked", async ({ page }) => {
-  await open(page, "admin/slack/runs/1/plan");
-
-  const leads = page.getByRole("checkbox", { name: "Import leads" });
-
-  await expect(page.getByRole("checkbox", { name: "Import general" })).toBeChecked();
-  // design last posted 380 days ago: over a year before today, but not before the dry run started.
-  await expect(page.getByRole("checkbox", { name: "Import design" })).toBeChecked();
-  await expect(leads).not.toBeChecked();
-  await expect(page.getByText("1 channel starts unchecked")).toBeVisible();
-  await expect(page.getByRole("row", { name: /leads/ })).toContainText(
-    "No messages in the past year",
-  );
-
-  await page.getByRole("button", { name: "Select all" }).click();
-  await expect(leads).toBeChecked();
-
-  await page.getByRole("button", { name: "Select active" }).click();
-  await expect(leads).not.toBeChecked();
-
-  // Coming back to the plan (for the full import after a test one) keeps what was checked.
-  const target = page.getByRole("combobox", { name: "Target for leads" });
-
-  await leads.check();
-  await target.selectOption("skip");
-  await page.reload();
-  await expect(leads).toBeChecked();
-  await expect(target).toHaveValue("skip");
-});
-
-test("an import needs a checked conversation", async ({ page }) => {
-  await open(page, "admin/slack/runs/1/plan");
-
-  await page.getByRole("button", { name: "Select none" }).click();
-
-  await expect(page.getByRole("button", { name: "Full import" })).toBeDisabled();
-  await expect(page.getByRole("button", { name: "Test import" })).toBeDisabled();
-
-  await page.getByRole("checkbox", { name: "Import design" }).check();
-  await expect(page.getByRole("button", { name: "Full import" })).toBeEnabled();
-});
-
-test("an undo waits for a later import of the same conversations", async ({ page }) => {
-  await open(page, "admin/slack/runs/1/plan");
-  await page.getByRole("button", { name: "Full import" }).click();
-  await confirm(page, "Full import");
-  await expect(page).toHaveURL(/\/app\/admin\/slack\/runs\/2$/);
-  await expect(facts(page)).toContainText("completed", SETTLED);
-
-  await page.getByRole("button", { name: "Run catch-up import" }).click();
-  await confirm(page, "Run catch-up import");
-  await expect(page).toHaveURL(/\/app\/admin\/slack\/runs\/3$/);
-  await expect(facts(page)).toContainText("completed", SETTLED);
-
-  await open(page, "admin/slack/runs/2");
-
-  const undo = page.getByRole("button", { name: "Undo import" });
-
-  await expect(undo).toBeDisabled();
-  await expect(undo).toHaveAccessibleDescription(
-    "A later import (#3) also imported some of these conversations; undo that one first.",
-  );
-});
-
-test("a person previews their conversations and imports the checked ones", async ({ page }) => {
   await open(page, "settings/slack");
 
-  await page.getByRole("button", { name: "Start preview" }).click();
+  const imports = page.getByRole("list", { name: "Your imports" });
 
-  await expect(page).toHaveURL(/\/app\/settings\/slack\/2$/);
-  await expect(page.getByRole("heading", { name: "Your plan" })).toBeVisible(SETTLED);
-  await expect(
-    page.getByRole("checkbox", { name: "Import your notes", exact: true }),
-  ).toBeChecked();
-  await expect(page.getByRole("row").filter({ hasText: "your notes" })).toContainText(
-    "Direct message",
-  );
-
-  await page.getByRole("checkbox", { name: "Import grace, alan, you" }).uncheck();
-  await page.getByRole("button", { name: "Import checked" }).click();
-  await confirm(page, "Import checked");
-
-  await expect(page).toHaveURL(/\/app\/settings\/slack\/3$/);
-  await expect(page.getByText("Import started.")).toBeVisible();
-  await expect(facts(page)).toContainText("completed", SETTLED);
-
-  await page.getByRole("link", { name: "Your imports" }).click();
-  await expect(page.getByRole("link", { name: "#3" })).toBeVisible();
-  await expect(page.getByRole("link", { name: "#2" })).toBeVisible();
+  await expect(imports.getByRole("link", { name: "Import #3" })).toBeVisible();
+  await expect(imports.getByRole("listitem").first()).toContainText("Imported");
+  await expect(imports.getByRole("button", { name: "Undo" })).toBeVisible();
 });

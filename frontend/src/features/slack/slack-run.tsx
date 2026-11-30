@@ -180,16 +180,6 @@ function RunActions({
             Undo import
           </Button>
         ) : null}
-        {admin && run.planReady ? (
-          <Link
-            to="/admin/slack/runs/$runId/plan"
-            params={{ runId: `${run.id}` }}
-            className="button"
-            data-variant="primary"
-          >
-            Review the plan
-          </Link>
-        ) : null}
         {admin && run.catchUp ? (
           <Button loading={busy("catch-up")} disabled={busy()} onClick={catchUp}>
             Run catch-up import

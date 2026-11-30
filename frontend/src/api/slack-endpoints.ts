@@ -7,8 +7,10 @@
  */
 import { Effect } from "effect";
 import type { SaveSlackCredentials } from "../gen/SaveSlackCredentials.ts";
+import type { SlackAdminCatalog } from "../gen/SlackAdminCatalog.ts";
 import type { SlackDisconnected } from "../gen/SlackDisconnected.ts";
 import type { SlackPersonal } from "../gen/SlackPersonal.ts";
+import type { SlackPersonalCatalog } from "../gen/SlackPersonalCatalog.ts";
 import type { SlackPlan } from "../gen/SlackPlan.ts";
 import type { SlackRun } from "../gen/SlackRun.ts";
 import type { SlackRunChange } from "../gen/SlackRunChange.ts";
@@ -16,12 +18,18 @@ import type { SlackRunList } from "../gen/SlackRunList.ts";
 import type { SlackRunPage } from "../gen/SlackRunPage.ts";
 import type { SlackSetup } from "../gen/SlackSetup.ts";
 import type { SlackSetupChange } from "../gen/SlackSetupChange.ts";
+import type { StartAdminSlackImport } from "../gen/StartAdminSlackImport.ts";
+import type { StartPersonalCatalogScan } from "../gen/StartPersonalCatalogScan.ts";
+import type { StartPersonalDmImport } from "../gen/StartPersonalDmImport.ts";
 import type { StartPersonalSlackImport } from "../gen/StartPersonalSlackImport.ts";
+import type { StartSlackCatalogScan } from "../gen/StartSlackCatalogScan.ts";
 import type { StartSlackDryRun } from "../gen/StartSlackDryRun.ts";
 import type { StartSlackImport } from "../gen/StartSlackImport.ts";
 import { call, get } from "./call.ts";
 import {
+  SlackAdminCatalog as SlackAdminCatalogSchema,
   SlackDisconnected as SlackDisconnectedSchema,
+  SlackPersonalCatalog as SlackPersonalCatalogSchema,
   SlackPersonal as SlackPersonalSchema,
   SlackPlan as SlackPlanSchema,
   SlackRunChange as SlackRunChangeSchema,
@@ -38,6 +46,10 @@ const runReply = wire<SlackRun>(SlackRunSchema);
 const changeReply = wire<SlackRunChange>(SlackRunChangeSchema);
 
 const setupChangeReply = wire<SlackSetupChange>(SlackSetupChangeSchema);
+
+const adminCatalogReply = wire<SlackAdminCatalog>(SlackAdminCatalogSchema);
+
+const personalCatalogReply = wire<SlackPersonalCatalog>(SlackPersonalCatalogSchema);
 
 /** Where a run's pages are: an administrator's workspace pages, or the person's own. */
 const runPath = (admin: boolean, runId: number) =>
@@ -146,4 +158,55 @@ export const disconnectSlack = Effect.fn("api.disconnectSlack")(function* () {
     { method: "DELETE", path: "/slack/connection" },
     wire<SlackDisconnected>(SlackDisconnectedSchema),
   );
+});
+
+/** `GET /admin/slack/catalog`: the administrator's latest channel scan, polled while it runs. */
+export const adminSlackCatalog = Effect.fn("api.adminSlackCatalog")(function* () {
+  return yield* call(get("/admin/slack/catalog"), adminCatalogReply);
+});
+
+/** `POST /admin/slack/catalog/scan`: starts a new channel scan. */
+export const scanAdminSlackCatalog = Effect.fn("api.scanAdminSlackCatalog")(function* (
+  body: StartSlackCatalogScan,
+) {
+  return yield* call(
+    { method: "POST", path: "/admin/slack/catalog/scan", body },
+    adminCatalogReply,
+  );
+});
+
+/** `POST /admin/slack/catalog/cancel`: stops the running channel scan. */
+export const cancelAdminSlackCatalog = Effect.fn("api.cancelAdminSlackCatalog")(function* () {
+  return yield* call({ method: "POST", path: "/admin/slack/catalog/cancel" }, adminCatalogReply);
+});
+
+/** `POST /admin/slack/imports`: imports the checked channels of a completed scan. */
+export const startAdminSlackImport = Effect.fn("api.startAdminSlackImport")(function* (
+  body: StartAdminSlackImport,
+) {
+  return yield* call({ method: "POST", path: "/admin/slack/imports", body }, changeReply);
+});
+
+/** `GET /slack/catalog`: the person's latest DM scan, polled while it runs. */
+export const personalSlackCatalog = Effect.fn("api.personalSlackCatalog")(function* () {
+  return yield* call(get("/slack/catalog"), personalCatalogReply);
+});
+
+/** `POST /slack/catalog/scan`: starts a new DM scan. */
+export const scanPersonalSlackCatalog = Effect.fn("api.scanPersonalSlackCatalog")(function* (
+  body: StartPersonalCatalogScan,
+) {
+  return yield* call({ method: "POST", path: "/slack/catalog/scan", body }, personalCatalogReply);
+});
+
+/** `POST /slack/catalog/cancel`: stops the running DM scan. */
+export const cancelPersonalSlackCatalog = Effect.fn("api.cancelPersonalSlackCatalog")(function* () {
+  return yield* call({ method: "POST", path: "/slack/catalog/cancel" }, personalCatalogReply);
+});
+
+/** `POST /slack/imports/start`: imports the checked DMs of a completed scan. */
+export const startPersonalDmImport = Effect.fn("api.startPersonalDmImport")(function* (
+  body: StartPersonalDmImport,
+) {
+  return yield* call({ method: "POST", path: "/slack/imports/start", body }, changeReply);
 });

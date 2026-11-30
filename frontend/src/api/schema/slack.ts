@@ -1,13 +1,23 @@
 import { Schema } from "effect";
+import type { AdminSlackChannelAction as GeneratedAdminSlackChannelAction } from "../../gen/AdminSlackChannelAction.ts";
+import type { AdminSlackChannelSelection as GeneratedAdminSlackChannelSelection } from "../../gen/AdminSlackChannelSelection.ts";
+import type { PersonalDmSelection as GeneratedPersonalDmSelection } from "../../gen/PersonalDmSelection.ts";
 import type { SaveSlackCredentials as GeneratedSaveSlackCredentials } from "../../gen/SaveSlackCredentials.ts";
+import type { SlackAdminCatalog as GeneratedSlackAdminCatalog } from "../../gen/SlackAdminCatalog.ts";
+import type { SlackCatalogChannel as GeneratedSlackCatalogChannel } from "../../gen/SlackCatalogChannel.ts";
+import type { SlackCatalogDm as GeneratedSlackCatalogDm } from "../../gen/SlackCatalogDm.ts";
+import type { SlackCatalogPeer as GeneratedSlackCatalogPeer } from "../../gen/SlackCatalogPeer.ts";
+import type { SlackCatalogStatus as GeneratedSlackCatalogStatus } from "../../gen/SlackCatalogStatus.ts";
 import type { SlackConnectionState as GeneratedSlackConnectionState } from "../../gen/SlackConnectionState.ts";
 import type { SlackConversation as GeneratedSlackConversation } from "../../gen/SlackConversation.ts";
+import type { SlackConversationCoverage as GeneratedSlackConversationCoverage } from "../../gen/SlackConversationCoverage.ts";
 import type { SlackCounts as GeneratedSlackCounts } from "../../gen/SlackCounts.ts";
 import type { SlackDisconnected as GeneratedSlackDisconnected } from "../../gen/SlackDisconnected.ts";
 import type { SlackImportedRoom as GeneratedSlackImportedRoom } from "../../gen/SlackImportedRoom.ts";
 import type { SlackIssue as GeneratedSlackIssue } from "../../gen/SlackIssue.ts";
 import type { SlackPeople as GeneratedSlackPeople } from "../../gen/SlackPeople.ts";
 import type { SlackPersonal as GeneratedSlackPersonal } from "../../gen/SlackPersonal.ts";
+import type { SlackPersonalCatalog as GeneratedSlackPersonalCatalog } from "../../gen/SlackPersonalCatalog.ts";
 import type { SlackPlan as GeneratedSlackPlan } from "../../gen/SlackPlan.ts";
 import type { SlackPlanConversation as GeneratedSlackPlanConversation } from "../../gen/SlackPlanConversation.ts";
 import type { SlackPreset as GeneratedSlackPreset } from "../../gen/SlackPreset.ts";
@@ -24,11 +34,16 @@ import type { SlackRunSummary as GeneratedSlackRunSummary } from "../../gen/Slac
 import type { SlackSample as GeneratedSlackSample } from "../../gen/SlackSample.ts";
 import type { SlackSetup as GeneratedSlackSetup } from "../../gen/SlackSetup.ts";
 import type { SlackSetupChange as GeneratedSlackSetupChange } from "../../gen/SlackSetupChange.ts";
+import type { SlackSmartfireUser as GeneratedSlackSmartfireUser } from "../../gen/SlackSmartfireUser.ts";
 import type { SlackTimeWindow as GeneratedSlackTimeWindow } from "../../gen/SlackTimeWindow.ts";
+import type { StartAdminSlackImport as GeneratedStartAdminSlackImport } from "../../gen/StartAdminSlackImport.ts";
+import type { StartPersonalCatalogScan as GeneratedStartPersonalCatalogScan } from "../../gen/StartPersonalCatalogScan.ts";
+import type { StartPersonalDmImport as GeneratedStartPersonalDmImport } from "../../gen/StartPersonalDmImport.ts";
 import type { StartPersonalSlackImport as GeneratedStartPersonalSlackImport } from "../../gen/StartPersonalSlackImport.ts";
+import type { StartSlackCatalogScan as GeneratedStartSlackCatalogScan } from "../../gen/StartSlackCatalogScan.ts";
 import type { StartSlackDryRun as GeneratedStartSlackDryRun } from "../../gen/StartSlackDryRun.ts";
 import type { StartSlackImport as GeneratedStartSlackImport } from "../../gen/StartSlackImport.ts";
-import { RoomId, SlackRunId } from "./ids.ts";
+import { RoomId, SlackRunId, UserId } from "./ids.ts";
 import type { Assert, Pinned } from "./pin.ts";
 import { Timestamp } from "./time.ts";
 
@@ -192,10 +207,12 @@ export type SlackConversationPin = Assert<
   Pinned<typeof SlackConversation, GeneratedSlackConversation>
 >;
 
+/** How far back a modal import reads: a week to six months. */
 export const SlackTimeWindow = Schema.Literals(["1w", "1m", "2m", "3m", "6m"]);
 
 export type SlackTimeWindowPin = Assert<Pinned<typeof SlackTimeWindow, GeneratedSlackTimeWindow>>;
 
+/** A Smartfire room a modal import wrote into, for the summary's links. */
 export const SlackImportedRoom = Schema.Struct({
   conversationId: Schema.String,
   roomId: RoomId,
@@ -340,4 +357,197 @@ export const StartPersonalSlackImport = Schema.Struct({
 
 export type StartPersonalSlackImportPin = Assert<
   Pinned<typeof StartPersonalSlackImport, GeneratedStartPersonalSlackImport>
+>;
+
+/** Where a catalog scan stands; `idle` before the first one. */
+export const SlackCatalogStatus = Schema.Literals([
+  "idle",
+  "running",
+  "completed",
+  "failed",
+  "cancelled",
+]);
+
+export type SlackCatalogStatusPin = Assert<
+  Pinned<typeof SlackCatalogStatus, GeneratedSlackCatalogStatus>
+>;
+
+/** What an earlier import already brought over for a conversation, and where it went. */
+export const SlackConversationCoverage = Schema.Struct({
+  roomId: RoomId,
+  roomName: Schema.String,
+  action: Schema.String,
+  windowPreset: SlackTimeWindow,
+  oldestAt: Timestamp,
+  newestAt: Timestamp,
+  importedBy: Schema.String,
+  importedBySelf: Schema.Boolean,
+  importedAt: Timestamp,
+  runId: SlackRunId,
+});
+
+export type SlackConversationCoveragePin = Assert<
+  Pinned<typeof SlackConversationCoverage, GeneratedSlackConversationCoverage>
+>;
+
+/** An active channel a workspace scan found, with the target it suggests. */
+export const SlackCatalogChannel = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  isPrivate: Schema.Boolean,
+  numMembers: Schema.NullOr(Schema.Int),
+  lastMessageAt: Timestamp,
+  defaultAction: Schema.String,
+  defaultMergeRoomId: Schema.NullOr(RoomId),
+  coverage: Schema.NullOr(SlackConversationCoverage),
+});
+
+export type SlackCatalogChannelPin = Assert<
+  Pinned<typeof SlackCatalogChannel, GeneratedSlackCatalogChannel>
+>;
+
+/** `GET /admin/slack/catalog`: the administrator's latest channel scan and the rooms to merge into. */
+export const SlackAdminCatalog = Schema.Struct({
+  scanId: Schema.NullOr(Schema.Int),
+  status: SlackCatalogStatus,
+  includePrivate: Schema.Boolean,
+  checkedCount: Schema.Int,
+  totalCount: Schema.Int,
+  skippedEmpty: Schema.Int,
+  skippedStale: Schema.Int,
+  error: Schema.NullOr(Schema.String),
+  startedAt: Schema.NullOr(Timestamp),
+  finishedAt: Schema.NullOr(Timestamp),
+  channels: Schema.Array(SlackCatalogChannel),
+  rooms: Schema.Array(SlackRoomTarget),
+});
+
+export type SlackAdminCatalogPin = Assert<
+  Pinned<typeof SlackAdminCatalog, GeneratedSlackAdminCatalog>
+>;
+
+/** `POST /admin/slack/catalog/scan`. */
+export const StartSlackCatalogScan = Schema.Struct({
+  includePrivate: Schema.Boolean,
+  refresh: Schema.Boolean,
+});
+
+export type StartSlackCatalogScanPin = Assert<
+  Pinned<typeof StartSlackCatalogScan, GeneratedStartSlackCatalogScan>
+>;
+
+const CreateRoom = Schema.Struct({ action: Schema.Literal("create"), name: Schema.String });
+
+const MergeIntoRoom = Schema.Struct({ action: Schema.Literal("merge"), roomId: RoomId });
+
+/** A channel's target: a new room with this name, or an existing room. */
+export const AdminSlackChannelAction = Schema.Union([CreateRoom, MergeIntoRoom]);
+
+export type AdminSlackChannelActionPin = Assert<
+  Pinned<typeof AdminSlackChannelAction, GeneratedAdminSlackChannelAction>
+>;
+
+/** One checked channel and its target. */
+export const AdminSlackChannelSelection = Schema.Union([
+  Schema.Struct({ conversationId: Schema.String, ...CreateRoom.fields }),
+  Schema.Struct({ conversationId: Schema.String, ...MergeIntoRoom.fields }),
+]);
+
+export type AdminSlackChannelSelectionPin = Assert<
+  Pinned<typeof AdminSlackChannelSelection, GeneratedAdminSlackChannelSelection>
+>;
+
+/** `POST /admin/slack/imports`: the checked channels of a completed scan. */
+export const StartAdminSlackImport = Schema.Struct({
+  scanId: Schema.Int,
+  includePrivate: Schema.Boolean,
+  channels: Schema.Array(AdminSlackChannelSelection),
+});
+
+export type StartAdminSlackImportPin = Assert<
+  Pinned<typeof StartAdminSlackImport, GeneratedStartAdminSlackImport>
+>;
+
+/** Someone else in a DM, and the Smartfire member they most likely are. */
+export const SlackCatalogPeer = Schema.Struct({
+  slackUserId: Schema.String,
+  name: Schema.String,
+  email: Schema.NullOr(Schema.String),
+  suggestedUserId: Schema.NullOr(UserId),
+  verified: Schema.Boolean,
+});
+
+export type SlackCatalogPeerPin = Assert<
+  Pinned<typeof SlackCatalogPeer, GeneratedSlackCatalogPeer>
+>;
+
+/** An active DM, group DM or notes-to-self a personal scan found. */
+export const SlackCatalogDm = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  kind: Schema.String,
+  selfDm: Schema.Boolean,
+  lastMessageAt: Timestamp,
+  peers: Schema.Array(SlackCatalogPeer),
+  coverage: Schema.NullOr(SlackConversationCoverage),
+});
+
+export type SlackCatalogDmPin = Assert<Pinned<typeof SlackCatalogDm, GeneratedSlackCatalogDm>>;
+
+/** A Smartfire member a Slack person can be matched to. */
+export const SlackSmartfireUser = Schema.Struct({
+  id: UserId,
+  name: Schema.String,
+  email: Schema.NullOr(Schema.String),
+  avatarUrl: Schema.String,
+});
+
+export type SlackSmartfireUserPin = Assert<
+  Pinned<typeof SlackSmartfireUser, GeneratedSlackSmartfireUser>
+>;
+
+/** `GET /slack/catalog`: the person's latest DM scan and the members to match people to. */
+export const SlackPersonalCatalog = Schema.Struct({
+  scanId: Schema.NullOr(Schema.Int),
+  status: SlackCatalogStatus,
+  checkedCount: Schema.Int,
+  totalCount: Schema.Int,
+  skippedEmpty: Schema.Int,
+  skippedStale: Schema.Int,
+  error: Schema.NullOr(Schema.String),
+  startedAt: Schema.NullOr(Timestamp),
+  finishedAt: Schema.NullOr(Timestamp),
+  conversations: Schema.Array(SlackCatalogDm),
+  users: Schema.Array(SlackSmartfireUser),
+});
+
+export type SlackPersonalCatalogPin = Assert<
+  Pinned<typeof SlackPersonalCatalog, GeneratedSlackPersonalCatalog>
+>;
+
+/** `POST /slack/catalog/scan`. */
+export const StartPersonalCatalogScan = Schema.Struct({ refresh: Schema.Boolean });
+
+export type StartPersonalCatalogScanPin = Assert<
+  Pinned<typeof StartPersonalCatalogScan, GeneratedStartPersonalCatalogScan>
+>;
+
+/** One checked DM, with each Slack participant's Smartfire member (keyed by Slack user id). */
+export const PersonalDmSelection = Schema.Struct({
+  conversationId: Schema.String,
+  userMappings: Schema.Record(Schema.String, UserId),
+});
+
+export type PersonalDmSelectionPin = Assert<
+  Pinned<typeof PersonalDmSelection, GeneratedPersonalDmSelection>
+>;
+
+/** `POST /slack/imports/start`: the checked DMs of a completed scan, over one time window. */
+export const StartPersonalDmImport = Schema.Struct({
+  window: SlackTimeWindow,
+  conversations: Schema.Array(PersonalDmSelection),
+});
+
+export type StartPersonalDmImportPin = Assert<
+  Pinned<typeof StartPersonalDmImport, GeneratedStartPersonalDmImport>
 >;

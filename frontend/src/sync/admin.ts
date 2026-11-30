@@ -59,16 +59,24 @@ import {
 } from "../api/people-endpoints.ts";
 import { setDndAllowance } from "../api/settings-endpoints.ts";
 import {
+  adminSlackCatalog,
+  cancelAdminSlackCatalog,
+  cancelPersonalSlackCatalog,
   cancelSlackRun,
   disconnectSlack,
   personalSlack,
+  personalSlackCatalog,
   removeSlackCredentials,
   saveSlackCredentials,
+  scanAdminSlackCatalog,
+  scanPersonalSlackCatalog,
   slackPlan,
   slackRunPage,
   slackRunStatus,
   slackRuns,
   slackSetup,
+  startAdminSlackImport,
+  startPersonalDmImport,
   startPersonalSlack,
   startSlackCatchUp,
   startSlackDryRun,
@@ -105,8 +113,10 @@ import type { PersonChange } from "../gen/PersonChange.ts";
 import type { PersonRemoved } from "../gen/PersonRemoved.ts";
 import type { PersonRole } from "../gen/PersonRole.ts";
 import type { SaveSlackCredentials } from "../gen/SaveSlackCredentials.ts";
+import type { SlackAdminCatalog } from "../gen/SlackAdminCatalog.ts";
 import type { SlackDisconnected } from "../gen/SlackDisconnected.ts";
 import type { SlackPersonal } from "../gen/SlackPersonal.ts";
+import type { SlackPersonalCatalog } from "../gen/SlackPersonalCatalog.ts";
 import type { SlackPlan } from "../gen/SlackPlan.ts";
 import type { SlackRun } from "../gen/SlackRun.ts";
 import type { SlackRunChange } from "../gen/SlackRunChange.ts";
@@ -114,7 +124,11 @@ import type { SlackRunList } from "../gen/SlackRunList.ts";
 import type { SlackRunPage } from "../gen/SlackRunPage.ts";
 import type { SlackSetup } from "../gen/SlackSetup.ts";
 import type { SlackSetupChange } from "../gen/SlackSetupChange.ts";
+import type { StartAdminSlackImport } from "../gen/StartAdminSlackImport.ts";
+import type { StartPersonalCatalogScan } from "../gen/StartPersonalCatalogScan.ts";
+import type { StartPersonalDmImport } from "../gen/StartPersonalDmImport.ts";
 import type { StartPersonalSlackImport } from "../gen/StartPersonalSlackImport.ts";
+import type { StartSlackCatalogScan } from "../gen/StartSlackCatalogScan.ts";
 import type { StartSlackDryRun } from "../gen/StartSlackDryRun.ts";
 import type { StartSlackImport } from "../gen/StartSlackImport.ts";
 import type { StickerCatalog } from "../gen/StickerCatalog.ts";
@@ -343,6 +357,27 @@ export const slack = {
     runAction(startPersonalSlack(body)),
 
   disconnect: (): Promise<SlackDisconnected> => runAction(disconnectSlack()),
+
+  adminCatalog: (): Promise<SlackAdminCatalog> => runAction(adminSlackCatalog()),
+
+  scanAdminCatalog: (body: StartSlackCatalogScan): Promise<SlackAdminCatalog> =>
+    runAction(scanAdminSlackCatalog(body)),
+
+  cancelAdminCatalog: (): Promise<SlackAdminCatalog> => runAction(cancelAdminSlackCatalog()),
+
+  startAdminImport: (body: StartAdminSlackImport): Promise<SlackRunChange> =>
+    runAction(startAdminSlackImport(body)),
+
+  personalCatalog: (): Promise<SlackPersonalCatalog> => runAction(personalSlackCatalog()),
+
+  scanPersonalCatalog: (body: StartPersonalCatalogScan): Promise<SlackPersonalCatalog> =>
+    runAction(scanPersonalSlackCatalog(body)),
+
+  cancelPersonalCatalog: (): Promise<SlackPersonalCatalog> =>
+    runAction(cancelPersonalSlackCatalog()),
+
+  startPersonalDmImport: (body: StartPersonalDmImport): Promise<SlackRunChange> =>
+    runAction(startPersonalDmImport(body)),
 };
 
 /** The people pages over the S7 people endpoints; see `peoplePagesOver`. */

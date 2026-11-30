@@ -1,0 +1,452 @@
+/**
+ * The import modals' selection rules, kept apart from React: which rows start checked, what each
+ * row's target is, which rows show under the filters, whether the selection can start, and the
+ * request body it becomes.
+ */
+import type { AdminSlackChannelSelection } from "../../gen/AdminSlackChannelSelection.ts";
+import type { SlackAdminCatalog } from "../../gen/SlackAdminCatalog.ts";
+import type { SlackCatalogChannel } from "../../gen/SlackCatalogChannel.ts";
+import type { SlackCatalogDm } from "../../gen/SlackCatalogDm.ts";
+import type { SlackConversationCoverage } from "../../gen/SlackConversationCoverage.ts";
+import type { SlackPersonalCatalog } from "../../gen/SlackPersonalCatalog.ts";
+import type { SlackTimeWindow } from "../../gen/SlackTimeWindow.ts";
+import type { StartAdminSlackImport } from "../../gen/StartAdminSlackImport.ts";
+import type { StartPersonalDmImport } from "../../gen/StartPersonalDmImport.ts";
+
+const MINUTE_MS = 60_000;
+
+const HOUR_MS = 60 * MINUTE_MS;
+
+const DAY_MS = 24 * HOUR_MS;
+
+/** How old a completed scan may be and still be offered instead of a new one. */
+export const FRESH_SCAN_MS = DAY_MS;
+
+/** "just now", "5m ago", "3h ago", "2d ago", "3w ago", "4mo ago". */
+export function shortAgo(timestamp: string, now: number): string {
+  const elapsed = Math.max(0, now - Date.parse(timestamp));
+
+  if (elapsed < MINUTE_MS) return "just now";
+
+  if (elapsed < HOUR_MS) return `${Math.floor(elapsed / MINUTE_MS)}m ago`;
+
+  if (elapsed < DAY_MS) return `${Math.floor(elapsed / HOUR_MS)}h ago`;
+
+  if (elapsed < 14 * DAY_MS) return `${Math.floor(elapsed / DAY_MS)}d ago`;
+
+  if (elapsed < 60 * DAY_MS) return `${Math.floor(elapsed / (7 * DAY_MS))}w ago`;
+
+  return `${Math.floor(elapsed / (30 * DAY_MS))}mo ago`;
+}
+
+/** The time windows a person can pick, shortest first, with the default. */
+export const TIME_WINDOWS: readonly { readonly value: SlackTimeWindow; readonly label: string }[] =
+  [
+    { value: "1w", label: "1 week" },
+    { value: "1m", label: "1 month" },
+    { value: "2m", label: "2 months" },
+    { value: "3m", label: "3 months" },
+    { value: "6m", label: "6 months" },
+  ];
+
+export const DEFAULT_WINDOW: SlackTimeWindow = "3m";
+
+/** "Last 3 months". */
+export function windowPhrase(window: SlackTimeWindow): string {
+  const label = TIME_WINDOWS.find((each) => each.value === window)?.label ?? window;
+
+  return `Last ${label}`;
+}
+
+/** A completed scan finished within FRESH_SCAN_MS of `now`. */
+export function freshScan(
+  catalog: { readonly status: string; readonly finishedAt: string | null },
+  now: number,
+): boolean {
+  return (
+    catalog.status === "completed" &&
+    catalog.finishedAt !== null &&
+    now - Date.parse(catalog.finishedAt) < FRESH_SCAN_MS
+  );
+}
+
+/** How far a scan got, 0 to 1 (0 before Slack says how many there are). */
+export function scanFraction(catalog: {
+  readonly checkedCount: number;
+  readonly totalCount: number;
+}): number {
+  return catalog.totalCount === 0 ? 0 : Math.min(1, catalog.checkedCount / catalog.totalCount);
+}
+
+/** "Imported · 3 months · by Alice" (or without the name when it was the viewer). */
+export function coverageLabel(coverage: SlackConversationCoverage): string {
+  const window = TIME_WINDOWS.find((each) => each.value === coverage.windowPreset)?.label;
+  const parts = ["Imported", window, coverage.importedBySelf ? null : `by ${coverage.importedBy}`];
+
+  return parts.filter((part) => part != null).join(" · ");
+}
+
+/** "1 channel" / "3 channels". */
+export function plural(count: number, one: string, many = `${one}s`): string {
+  return `${count} ${count === 1 ? one : many}`;
+}
+
+// ── Admin: channels ─────────────────────────────────────────────────────────────────────────
+
+/**
+ * A channel row's choice. Both drafts stay while the toggle flips, so going back to "Create new"
+ * keeps the edited name. A channel an earlier import brought in catches up into that room only
+ * (`locked`): the server refuses any other target for it.
+ */
+export interface ChannelChoice {
+  readonly checked: boolean;
+  readonly action: "create" | "merge";
+  readonly name: string;
+  readonly roomId: number | null;
+  readonly locked: boolean;
+}
+
+export type ChannelChoices = Readonly<Record<string, ChannelChoice>>;
+
+/** Starts every channel from the scan's suggestion: unimported ones checked. */
+export function initialChannelChoices(channels: readonly SlackCatalogChannel[]): ChannelChoices {
+  return Object.fromEntries(
+    channels.map((channel) => {
+      const coveredRoom = channel.coverage?.roomId ?? null;
+      const roomId = coveredRoom ?? channel.defaultMergeRoomId;
+      const merge = coveredRoom !== null || (channel.defaultAction === "merge" && roomId !== null);
+
+      return [
+        channel.id,
+        {
+          checked: channel.coverage === null,
+          action: merge ? "merge" : "create",
+          name: channel.name,
+          roomId,
+          locked: coveredRoom !== null,
+        } satisfies ChannelChoice,
+      ];
+    }),
+  );
+}
+
+export type ChannelType = "all" | "public" | "private";
+
+export interface ChannelFilter {
+  readonly query: string;
+  readonly type: ChannelType;
+  readonly showImported: boolean;
+}
+
+export const DEFAULT_CHANNEL_FILTER: ChannelFilter = {
+  query: "",
+  type: "all",
+  showImported: false,
+};
+
+/** Channels already imported (a catch-up would bring their new messages). */
+export function importedChannels(channels: readonly SlackCatalogChannel[]): number {
+  return channels.filter((channel) => channel.coverage !== null).length;
+}
+
+/** Whether a channel shows under the filter. */
+export function channelShown(channel: SlackCatalogChannel, filter: ChannelFilter): boolean {
+  if (channel.coverage !== null && !filter.showImported) return false;
+
+  if (filter.type === "public" && channel.isPrivate) return false;
+
+  if (filter.type === "private" && !channel.isPrivate) return false;
+
+  const query = filter.query.trim().toLowerCase().replace(/^#/, "");
+
+  return query === "" || channel.name.toLowerCase().includes(query);
+}
+
+/** Why a checked channel can't be imported as it stands, or null when it can. */
+export function channelProblem(choice: ChannelChoice): string | null {
+  if (choice.action === "create" && choice.name.trim() === "") return "Name the new room";
+
+  if (choice.action === "merge" && choice.roomId === null) return "Pick a room to merge into";
+
+  return null;
+}
+
+/** The channels that would be imported: checked, and not hidden as already imported. */
+export function selectedChannels(
+  channels: readonly SlackCatalogChannel[],
+  choices: ChannelChoices,
+  showImported: boolean,
+): readonly SlackCatalogChannel[] {
+  return channels.filter(
+    (channel) =>
+      choices[channel.id]?.checked === true && (showImported || channel.coverage === null),
+  );
+}
+
+export interface ChannelSummary {
+  readonly selected: number;
+  readonly created: number;
+  readonly merged: number;
+  readonly invalid: number;
+}
+
+export function channelSummary(
+  channels: readonly SlackCatalogChannel[],
+  choices: ChannelChoices,
+  showImported: boolean,
+): ChannelSummary {
+  const picked = selectedChannels(channels, choices, showImported).flatMap((channel) => {
+    const choice = choices[channel.id];
+
+    return choice === undefined ? [] : [choice];
+  });
+
+  return {
+    selected: picked.length,
+    created: picked.filter((choice) => choice.action === "create").length,
+    merged: picked.filter((choice) => choice.action === "merge").length,
+    invalid: picked.filter((choice) => channelProblem(choice) !== null).length,
+  };
+}
+
+/** "8 channels selected (5 new, 3 merged)". */
+export function channelSummaryLine(summary: ChannelSummary): string {
+  if (summary.selected === 0) return "No channels selected";
+
+  const split = [
+    summary.created > 0 ? `${summary.created} new` : null,
+    summary.merged > 0 ? `${summary.merged} merged` : null,
+  ].filter((part) => part !== null);
+
+  return `${plural(summary.selected, "channel")} selected (${split.join(", ")})`;
+}
+
+/** Checks or unchecks every listed channel, leaving the others as they are. */
+export function checkChannels(
+  choices: ChannelChoices,
+  ids: readonly string[],
+  checked: boolean,
+): ChannelChoices {
+  const listed = new Set(ids);
+
+  return Object.fromEntries(
+    Object.entries(choices).map(([id, choice]) => [
+      id,
+      listed.has(id) ? { ...choice, checked } : choice,
+    ]),
+  );
+}
+
+/** The import request, or null while nothing valid is selected. */
+export function adminImportBody(
+  catalog: SlackAdminCatalog,
+  choices: ChannelChoices,
+  showImported: boolean,
+): StartAdminSlackImport | null {
+  if (catalog.scanId === null) return null;
+
+  const picked = selectedChannels(catalog.channels, choices, showImported);
+  const summary = channelSummary(catalog.channels, choices, showImported);
+
+  if (picked.length === 0 || summary.invalid > 0) return null;
+
+  return {
+    scanId: catalog.scanId,
+    includePrivate: catalog.includePrivate,
+    channels: picked.flatMap((channel): AdminSlackChannelSelection[] => {
+      const choice = choices[channel.id];
+
+      if (choice === undefined) return [];
+
+      if (choice.action === "merge") {
+        return choice.roomId === null
+          ? []
+          : [{ conversationId: channel.id, action: "merge", roomId: choice.roomId }];
+      }
+
+      return [{ conversationId: channel.id, action: "create", name: choice.name.trim() }];
+    }),
+  };
+}
+
+// ── Personal: DMs ───────────────────────────────────────────────────────────────────────────
+
+/** A DM row's choice: checked, and each Slack participant's Smartfire member (or none). */
+export interface DmChoice {
+  readonly checked: boolean;
+  readonly mappings: Readonly<Record<string, number | null>>;
+}
+
+export type DmChoices = Readonly<Record<string, DmChoice>>;
+
+/** What kind of conversation a DM row is, from the scan's fields. */
+export type DmAudience = "self" | "direct" | "group";
+
+export function dmAudience(dm: SlackCatalogDm): DmAudience {
+  if (dm.selfDm) return "self";
+
+  return dm.kind === "mpim" ? "group" : "direct";
+}
+
+/** How many of a DM's Slack participants have a Smartfire member picked. */
+export function mappedPeers(choice: DmChoice): number {
+  return Object.values(choice.mappings).filter((id) => id !== null).length;
+}
+
+/**
+ * Why a DM can't be imported with these matches, or null when it can. A DM needs its other
+ * person matched; a group DM at least one other person, so the room has two members or more.
+ */
+export function dmProblem(dm: SlackCatalogDm, choice: DmChoice): string | null {
+  switch (dmAudience(dm)) {
+    case "self":
+      return null;
+    case "direct":
+      return mappedPeers(choice) > 0 ? null : "Pick who this is in Smartfire to import it";
+    case "group":
+      return mappedPeers(choice) > 0 ? null : "Match at least one person in Smartfire to import";
+  }
+}
+
+/** Starts every DM from the scan's matches: unimported, importable ones checked. */
+export function initialDmChoices(conversations: readonly SlackCatalogDm[]): DmChoices {
+  return Object.fromEntries(
+    conversations.map((dm) => {
+      const mappings = Object.fromEntries(
+        dm.peers.map((peer) => [peer.slackUserId, peer.suggestedUserId]),
+      );
+
+      const choice: DmChoice = { checked: false, mappings };
+
+      return [
+        dm.id,
+        { ...choice, checked: dm.coverage === null && dmProblem(dm, choice) === null },
+      ];
+    }),
+  );
+}
+
+/** Picks (or clears) one participant's match; a DM that becomes importable gets checked. */
+export function mapPeer(
+  dm: SlackCatalogDm,
+  choice: DmChoice,
+  slackUserId: string,
+  userId: number | null,
+): DmChoice {
+  const next = { ...choice, mappings: { ...choice.mappings, [slackUserId]: userId } };
+  const importable = dmProblem(dm, next) === null;
+  const becameImportable = importable && dmProblem(dm, choice) !== null;
+
+  return { ...next, checked: importable && (choice.checked || becameImportable) };
+}
+
+export interface DmFilter {
+  readonly query: string;
+  readonly showImported: boolean;
+}
+
+export const DEFAULT_DM_FILTER: DmFilter = { query: "", showImported: false };
+
+/** A DM's name as the list shows it: "Notes to self" for the person's own. */
+export function dmTitle(dm: SlackCatalogDm): string {
+  if (dm.selfDm) return "Notes to self";
+
+  if (dm.kind === "mpim" && dm.peers.length > 0) {
+    return dm.peers.map((peer) => peer.name).join(", ");
+  }
+
+  return dm.peers[0]?.name ?? dm.name;
+}
+
+export function dmShown(dm: SlackCatalogDm, filter: DmFilter): boolean {
+  if (dm.coverage !== null && !filter.showImported) return false;
+
+  const query = filter.query.trim().toLowerCase();
+
+  if (query === "") return true;
+
+  const haystack = [dmTitle(dm), dm.name, ...dm.peers.map((peer) => peer.email ?? "")]
+    .join(" ")
+    .toLowerCase();
+
+  return haystack.includes(query);
+}
+
+/** DMs already imported, by the person or by someone they share it with. */
+export function importedDms(conversations: readonly SlackCatalogDm[]): number {
+  return conversations.filter((dm) => dm.coverage !== null).length;
+}
+
+/** The DMs that would be imported: checked, importable, and not hidden as already imported. */
+export function selectedDms(
+  conversations: readonly SlackCatalogDm[],
+  choices: DmChoices,
+  showImported: boolean,
+): readonly SlackCatalogDm[] {
+  return conversations.filter((dm) => {
+    const choice = choices[dm.id];
+
+    return (
+      choice?.checked === true &&
+      dmProblem(dm, choice) === null &&
+      (showImported || dm.coverage === null)
+    );
+  });
+}
+
+/** Checks every listed DM that can be imported, or unchecks every listed DM. */
+export function checkDms(
+  conversations: readonly SlackCatalogDm[],
+  choices: DmChoices,
+  ids: readonly string[],
+  checked: boolean,
+): DmChoices {
+  const listed = new Set(ids);
+  const byId = new Map(conversations.map((dm) => [dm.id, dm]));
+
+  return Object.fromEntries(
+    Object.entries(choices).map(([id, choice]) => {
+      const dm = byId.get(id);
+
+      return [
+        id,
+        dm === undefined || !listed.has(id)
+          ? choice
+          : { ...choice, checked: checked && dmProblem(dm, choice) === null },
+      ];
+    }),
+  );
+}
+
+/** "5 DMs selected". */
+export function dmSummaryLine(count: number): string {
+  return count === 0 ? "No conversations selected" : `${plural(count, "conversation")} selected`;
+}
+
+/** The import request, or null while nothing is selected. */
+export function personalImportBody(
+  catalog: SlackPersonalCatalog,
+  choices: DmChoices,
+  showImported: boolean,
+  window: SlackTimeWindow,
+): StartPersonalDmImport | null {
+  const picked = selectedDms(catalog.conversations, choices, showImported);
+
+  if (picked.length === 0) return null;
+
+  return {
+    window,
+    conversations: picked.map((dm) => {
+      const mappings = choices[dm.id]?.mappings ?? {};
+
+      return {
+        conversationId: dm.id,
+        userMappings: Object.fromEntries(
+          Object.entries(mappings).flatMap(([slackUserId, userId]) =>
+            userId === null ? [] : [[slackUserId, userId]],
+          ),
+        ),
+      };
+    }),
+  };
+}
