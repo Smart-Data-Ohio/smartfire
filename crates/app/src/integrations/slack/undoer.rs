@@ -1,5 +1,6 @@
 //! `app/models/slack_import/undoer.rb`: resumable deletion in reverse dependency order.
 use campfire_db::models::slack_import::{IssueLevel, SlackImport};
+use campfire_db::user::slack_placeholder::is_unclaimed_slack_import_user;
 use campfire_db::{ChannelThread, Database, Message, Result, Room, Tx, User};
 use rusqlite::{OptionalExtension, params};
 use serde_json::{Value, json};
@@ -92,6 +93,7 @@ impl Undo<'_> {
             if step == "messages" {
                 self.keep_parents(tx, &batch)?;
             }
+            let earlier_users = Self::earlier_placeholder_users(tx, &step, &batch)?;
             // Rails find_each destroys model rows in primary-key order, independently of
             // the mapping cursor order used to select this batch.
             let mut ordered = batch.clone();
@@ -179,48 +181,104 @@ impl Undo<'_> {
                             }
                         }
                     }
-                    "users" => {
-                        if record.created
-                            && let Some(user) = User::find_by_id(tx.conn(), record.record_id)?
-                        {
-                            let claimed: bool = tx.conn().query_row(
-                                "SELECT EXISTS(SELECT 1 FROM sessions WHERE user_id=?1)
-                                     OR EXISTS(SELECT 1 FROM google_identities WHERE user_id=?1)
-                                     OR EXISTS(SELECT 1 FROM messages WHERE creator_id=?1)
-                                     OR EXISTS(SELECT 1 FROM boosts WHERE booster_id=?1)
-                                     OR EXISTS(
-                                         SELECT 1 FROM memberships m
-                                         JOIN slack_import_records r ON r.record_id=m.id
-                                              AND r.record_type='Membership' AND r.slack_kind='membership'
-                                         WHERE m.user_id=?1 AND r.slack_import_id!=?2
-                                     )",
-                                params![user.id, self.run.id],
-                                |r| r.get(0),
-                            )?;
-                            if !claimed
-                                && user
-                                    .password_digest
-                                    .as_deref()
-                                    .is_none_or(|s| s.trim().is_empty())
-                            {
-                                self.destroy(
-                                    tx,
-                                    "user",
-                                    user.id,
-                                    || format!("Could not remove placeholder user {}", user.id),
-                                    |tx| user.destroy_for_slack_undo(tx),
-                                )?;
-                            }
-                        }
+                    "users" if record.created => {
+                        self.remove_unreferenced_placeholder(tx, record.record_id, false)?;
                     }
                     _ => (),
                 }
+            }
+            for id in earlier_users {
+                self.remove_unreferenced_placeholder(tx, id, true)?;
             }
             self.state["undo_cursor"] = json!(batch.last().expect("batch").id);
         }
         self.save(tx)?;
         Ok(Outcome::Continue)
     }
+
+    fn earlier_placeholder_users(tx: &Tx<'_>, step: &str, batch: &[Record]) -> Result<Vec<i64>> {
+        let references = match step {
+            "leaves" => "SELECT booster_id AS user_id FROM boosts WHERE id IN (SELECT id FROM targets WHERE kind='reaction')
+                         UNION ALL SELECT pinner_id FROM message_pins WHERE id IN (SELECT id FROM targets WHERE kind='pin')
+                         UNION ALL SELECT user_id FROM thread_memberships WHERE id IN (SELECT id FROM targets WHERE kind='thread_membership')",
+            "messages" => "SELECT creator_id AS user_id FROM messages WHERE id IN (SELECT id FROM targets)
+                           UNION ALL SELECT booster_id FROM boosts WHERE message_id IN (SELECT id FROM targets)",
+            "threads" => "SELECT creator_id AS user_id FROM channel_threads WHERE id IN (SELECT id FROM targets)
+                          UNION ALL SELECT user_id FROM thread_memberships WHERE thread_id IN (SELECT id FROM targets)",
+            "memberships" => "SELECT user_id FROM memberships WHERE id IN (SELECT id FROM targets)",
+            "rooms" => "SELECT user_id FROM memberships WHERE room_id IN (SELECT id FROM targets)",
+            _ => return Ok(Vec::new()),
+        };
+        let targets = batch
+            .iter()
+            .filter(|record| step != "rooms" || record.created)
+            .map(|record| (&record.kind, record.record_id))
+            .collect::<Vec<_>>();
+        let mut query = tx.conn().prepare_cached(&format!(
+            "WITH targets AS (SELECT value->>0 AS kind, value->>1 AS id FROM json_each(?))
+             SELECT DISTINCT refs.user_id FROM ({references}) refs
+             JOIN slack_import_records r ON r.record_type='User' AND r.record_id=refs.user_id
+             JOIN slack_imports i ON i.id=r.slack_import_id
+             WHERE r.slack_kind='user' AND r.created_record=1 AND i.status='undone'
+             ORDER BY refs.user_id"
+        ))?;
+        Ok(query
+            .query_map([json!(targets).to_string()], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
+    fn remove_unreferenced_placeholder(
+        &self,
+        tx: &mut Tx<'_>,
+        id: i64,
+        from_earlier_undo: bool,
+    ) -> Result<()> {
+        let Some(user) = User::find_by_id(tx.conn(), id)? else {
+            return Ok(());
+        };
+        // Open rooms grant membership to new active users automatically. Those grants
+        // retain a placeholder only when the room or membership was kept from an import.
+        let referenced: bool = tx.conn().query_row(
+            "SELECT EXISTS(SELECT 1 FROM sessions WHERE user_id=?1)
+                 OR EXISTS(SELECT 1 FROM google_identities WHERE user_id=?1)
+                 OR EXISTS(SELECT 1 FROM messages WHERE creator_id=?1)
+                 OR EXISTS(SELECT 1 FROM boosts WHERE booster_id=?1)
+                 OR EXISTS(SELECT 1 FROM channel_threads WHERE creator_id=?1)
+                 OR EXISTS(SELECT 1 FROM message_pins WHERE pinner_id=?1)
+                 OR EXISTS(SELECT 1 FROM thread_memberships WHERE user_id=?1)
+                 OR EXISTS(
+                     SELECT 1 FROM memberships m JOIN rooms ON rooms.id=m.room_id
+                     WHERE m.user_id=?1 AND rooms.deleted_at IS NULL AND (
+                         rooms.type!='Rooms::Open' OR m.room_id IN (SELECT value FROM json_each(?2))
+                         OR EXISTS (SELECT 1 FROM slack_import_records r
+                             WHERE r.record_type='Membership' AND r.slack_kind='membership' AND r.record_id=m.id)
+                         OR EXISTS (SELECT 1 FROM slack_import_records r JOIN slack_imports i ON i.id=r.slack_import_id
+                             WHERE r.record_type='Room' AND r.slack_kind='conversation' AND r.record_id=m.room_id
+                               AND (i.status='undone' OR (i.id=?3 AND r.created_record=1)))
+                     )
+                 )",
+            params![id, self.state["undo_kept_room_ids"].to_string(), self.run.id],
+            |r| r.get(0),
+        )?;
+        if !referenced
+            && user
+                .password_digest
+                .as_deref()
+                .is_none_or(|s| s.trim().is_empty())
+            && (!from_earlier_undo || is_unclaimed_slack_import_user(tx.conn(), &user)?)
+        {
+            self.destroy(tx, "user", id, || format!("Could not remove placeholder user {id}"), |tx| {
+                user.destroy_for_slack_undo(tx)?;
+                tx.conn().execute(
+                    "DELETE FROM slack_import_records WHERE record_type='User' AND slack_kind='user' AND record_id=?",
+                    [id],
+                )?;
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }
+
     fn batch(&self, tx: &Tx<'_>, kinds: &[&str]) -> Result<Vec<Record>> {
         let sql = format!(
             "SELECT id,slack_kind,record_id,created_record FROM slack_import_records WHERE slack_import_id=? AND id>? AND slack_kind IN ({}) ORDER BY id LIMIT {BATCH_SIZE}",

@@ -107,9 +107,18 @@ pub fn load(
     let users = statement
         .query_map([user.id], User::from_row)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut statement=conn.prepare("SELECT memberships.room_id, memberships.user_id FROM memberships WHERE memberships.user_id!=? AND memberships.room_id IN (SELECT peer.room_id FROM memberships peer INNER JOIN rooms ON rooms.id=peer.room_id WHERE peer.user_id=? AND rooms.type='Rooms::Direct') AND memberships.room_id IN (SELECT room_id FROM memberships GROUP BY room_id HAVING COUNT(*)=2)")?;
+    let mut statement = conn.prepare(
+        "SELECT memberships.room_id, memberships.user_id FROM memberships
+         WHERE memberships.user_id!=?1 AND memberships.room_id IN (
+             SELECT peer.room_id FROM memberships peer JOIN rooms ON rooms.id=peer.room_id
+             WHERE peer.user_id=?1 AND rooms.type='Rooms::Direct' AND rooms.deleted_at IS NULL
+               AND COALESCE(rooms.direct_member_key, '') NOT LIKE 'group:%'
+               AND COALESCE(rooms.direct_member_key, '') NOT LIKE '%#%'
+               AND TRIM(COALESCE(rooms.name, '')) = ''
+         ) AND memberships.room_id IN (SELECT room_id FROM memberships GROUP BY room_id HAVING COUNT(*)=2)",
+    )?;
     let rooms_by_user: HashMap<i64, i64> = statement
-        .query_map([user.id, user.id], |row| {
+        .query_map([user.id], |row| {
             Ok((row.get::<_, i64>(1)?, row.get::<_, i64>(0)?))
         })?
         .collect::<rusqlite::Result<_>>()?;

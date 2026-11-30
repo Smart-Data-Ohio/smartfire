@@ -127,8 +127,13 @@ pub(super) fn edited_message(message: &Value) -> Option<&Value> {
 
 /// Whether a history entry has message content the import writer would keep.
 pub fn has_importable_content(original: &Value) -> bool {
+    has_importable_content_for(original, true)
+}
+
+/// Whether an entry has message content the writer would keep in history or replies.
+pub fn has_importable_content_for(original: &Value, history: bool) -> bool {
     let message = edited_message(original).unwrap_or(original);
-    !skipped(message, true) && has_renderable_content(message)
+    !skipped(message, history) && has_renderable_content(message)
 }
 
 pub(super) fn has_renderable_content(message: &Value) -> bool {

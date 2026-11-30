@@ -482,6 +482,68 @@ async fn members_files_and_the_switcher() {
 }
 
 #[tokio::test]
+async fn switcher_keeps_two_member_groups_separate_from_the_people_shortcut() {
+    let Some(a) = app(true).await else { return };
+    let group = a
+        .db()
+        .write(|tx| {
+            Ok(campfire_db::Room::create_named_direct_for(
+                tx,
+                "Slack group",
+                DAVID,
+                &[DAVID, LONELY_LOU],
+            )?
+            .id)
+        })
+        .await
+        .unwrap();
+    let mut david = a.sign_in(DAVID).await;
+    let direct_room = |switcher: &api::Switcher| {
+        switcher
+            .people
+            .iter()
+            .find(|person| person.user_id == LONELY_LOU)
+            .unwrap()
+            .direct_room_id
+    };
+
+    for (name, key) in [
+        (Some("Slack group"), Some(format!("group:{group}"))),
+        (None, Some(format!("group:{group}"))),
+        (None, Some(format!("dm:legacy#{group}"))),
+        (Some("Legacy group"), None),
+    ] {
+        a.db()
+            .write(move |tx| {
+                tx.conn().execute(
+                    "UPDATE rooms SET name=?, direct_member_key=? WHERE id=?",
+                    rusqlite::params![name, key, group],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let switcher: api::Switcher = parse(&david.send(get("/api/v1/switcher")).await);
+        assert_eq!(direct_room(&switcher), None, "name: {name:?}");
+        assert!(switcher.rooms.iter().any(|row| row.room_id == group));
+    }
+
+    let reply = david
+        .write(json_body(
+            Method::POST,
+            "/api/v1/directs",
+            &json!({"userIds":[LONELY_LOU]}),
+        ))
+        .await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.text());
+    let pair = parse::<api::SidebarRow>(&reply).room.id;
+    assert_ne!(pair, group);
+    let switcher: api::Switcher = parse(&david.send(get("/api/v1/switcher")).await);
+    assert_eq!(direct_room(&switcher), Some(pair));
+    assert!(switcher.rooms.iter().any(|row| row.room_id == group));
+}
+
+#[tokio::test]
 async fn a_new_message_upserts_each_unread_members_row() {
     let Some(a) = app(true).await else { return };
     let (addr, server) = serve(&a).await;

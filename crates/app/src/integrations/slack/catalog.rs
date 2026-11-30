@@ -304,7 +304,7 @@ impl Scan<'_> {
                 })
                 .await?;
             let messages = array(&history["messages"]);
-            let latest = match latest_importable(messages.iter(), oldest) {
+            let latest = match latest_importable(messages.iter(), oldest, true) {
                 Some(ts) => Some(ts.to_owned()),
                 None => {
                     self.probe_replies(&item.id, messages, bounds, oldest)
@@ -348,7 +348,7 @@ impl Scan<'_> {
         bounds: Bounds<'_>,
         oldest: Timestamp,
     ) -> anyhow::Result<Option<String>> {
-        let mut latest = None;
+        let mut latest: Option<String> = None;
         for parent in parents {
             let source = markdown::edited_message(parent).unwrap_or(parent);
             if !writer::reply_anchor_eligible(source) {
@@ -357,24 +357,49 @@ impl Scan<'_> {
             let Some((_, parent_ts)) = in_window(parent, oldest) else {
                 continue;
             };
+            let latest_reply = source["latest_reply"]
+                .as_str()
+                .or_else(|| parent["latest_reply"].as_str())
+                .and_then(slack_timestamp);
+            if latest_reply.is_some_and(|reply| {
+                reply < oldest
+                    || latest
+                        .as_deref()
+                        .and_then(slack_timestamp)
+                        .is_some_and(|best| reply <= best)
+            }) {
+                continue;
+            }
             let mut cursor = None;
             loop {
                 self.touch_heartbeat().await?;
-                let replies = self
+                let limit = if cursor.is_none() { 10 } else { 100 };
+                let replies = match self
                     .retry(|| {
                         self.client.conversations_replies(
                             channel,
                             parent_ts,
                             bounds,
                             cursor.as_deref(),
-                            10,
+                            limit,
                         )
                     })
-                    .await?;
+                    .await
+                {
+                    Ok(replies) => replies,
+                    Err(error)
+                        if error
+                            .downcast_ref::<Error>()
+                            .is_some_and(Error::is_reply_target_missing) =>
+                    {
+                        break;
+                    }
+                    Err(error) => return Err(error),
+                };
                 let messages = array(&replies["messages"])
                     .iter()
                     .filter(|message| message_ts(message) != Some(parent_ts));
-                if let Some(ts) = latest_importable(messages, oldest) {
+                if let Some(ts) = latest_importable(messages, oldest, false) {
                     writer::keep_newer(&mut latest, ts);
                 }
                 cursor = next_cursor(&replies);
@@ -485,9 +510,10 @@ fn in_window(message: &Value, oldest: Timestamp) -> Option<(Timestamp, &str)> {
 fn latest_importable<'a>(
     messages: impl Iterator<Item = &'a Value>,
     oldest: Timestamp,
+    history: bool,
 ) -> Option<&'a str> {
     messages
-        .filter(|message| markdown::has_importable_content(message))
+        .filter(|message| markdown::has_importable_content_for(message, history))
         .filter_map(|message| in_window(message, oldest))
         .max_by_key(|(time, _)| *time)
         .map(|(_, ts)| ts)

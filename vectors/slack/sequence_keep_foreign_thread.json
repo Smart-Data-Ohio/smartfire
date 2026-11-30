@@ -3198,6 +3198,42 @@
         "user_id": 3
       },
       {
+        "id": 11,
+        "connected_at": null,
+        "connections": 0,
+        "created_at": "2026-03-02 16:00:00.000",
+        "favorite_position": null,
+        "hand_raised_at": null,
+        "involvement": "mentions",
+        "last_huddle_join_push_at": null,
+        "last_read_message_id": 12,
+        "room_category_id": null,
+        "room_id": 2,
+        "server_muted_at": null,
+        "stage_role": null,
+        "unread_at": null,
+        "updated_at": "2026-03-02 16:00:00",
+        "user_id": 4
+      },
+      {
+        "id": 12,
+        "connected_at": null,
+        "connections": 0,
+        "created_at": "2026-03-02 16:00:00.000",
+        "favorite_position": null,
+        "hand_raised_at": null,
+        "involvement": "invisible",
+        "last_huddle_join_push_at": null,
+        "last_read_message_id": 12,
+        "room_category_id": null,
+        "room_id": 2,
+        "server_muted_at": null,
+        "stage_role": null,
+        "unread_at": null,
+        "updated_at": "2026-03-02 16:00:00",
+        "user_id": 5
+      },
+      {
         "id": 13,
         "connected_at": null,
         "connections": 0,
@@ -3348,6 +3384,30 @@
         "updated_at": "2026-03-02 16:00:00"
       },
       {
+        "id": 4,
+        "created_at": "2026-03-02 16:00:00",
+        "created_record": 1,
+        "record_id": 4,
+        "record_type": "User",
+        "slack_import_id": 1,
+        "slack_key": "U003",
+        "slack_kind": "user",
+        "slack_workspace_id": 1,
+        "updated_at": "2026-03-02 16:00:00"
+      },
+      {
+        "id": 5,
+        "created_at": "2026-03-02 16:00:00",
+        "created_record": 1,
+        "record_id": 5,
+        "record_type": "User",
+        "slack_import_id": 1,
+        "slack_key": "URET",
+        "slack_kind": "user",
+        "slack_workspace_id": 1,
+        "updated_at": "2026-03-02 16:00:00"
+      },
+      {
         "id": 16,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
@@ -3391,6 +3451,30 @@
         "record_type": "Membership",
         "slack_import_id": 1,
         "slack_key": "CCHAN:U001",
+        "slack_kind": "membership",
+        "slack_workspace_id": 1,
+        "updated_at": "2026-03-02 16:00:00"
+      },
+      {
+        "id": 20,
+        "created_at": "2026-03-02 16:00:00",
+        "created_record": 1,
+        "record_id": 11,
+        "record_type": "Membership",
+        "slack_import_id": 1,
+        "slack_key": "CCHAN:U003",
+        "slack_kind": "membership",
+        "slack_workspace_id": 1,
+        "updated_at": "2026-03-02 16:00:00"
+      },
+      {
+        "id": 21,
+        "created_at": "2026-03-02 16:00:00",
+        "created_record": 1,
+        "record_id": 12,
+        "record_type": "Membership",
+        "slack_import_id": 1,
+        "slack_key": "CCHAN:user-5",
         "slack_kind": "membership",
         "slack_workspace_id": 1,
         "updated_at": "2026-03-02 16:00:00"
@@ -3650,6 +3734,88 @@
         "text_size": "default",
         "theme": "system",
         "time_zone": null,
+        "time_zone_explicit": 0,
+        "tour_completed_at": null,
+        "updated_at": "2026-03-02 16:00:00",
+        "voice_mode": null
+      },
+      {
+        "id": 4,
+        "bio": null,
+        "bot_token": null,
+        "bot_token_digest": null,
+        "created_at": "2026-03-02 16:00:00",
+        "custom_status_emoji": null,
+        "custom_status_expires_at": null,
+        "custom_status_text": null,
+        "dnd_enabled": 0,
+        "dnd_until": null,
+        "email_address": "jane@other.org",
+        "email_self_changed_at": null,
+        "github_login": null,
+        "google_email_link_allowed": 0,
+        "icon_name": null,
+        "inbox_preferences": {},
+        "meeting_dnd_enabled": 0,
+        "meeting_status_enabled": 0,
+        "name": "Jane Doe",
+        "ooo_broadcast": null,
+        "ooo_calendar_enabled": 0,
+        "ooo_note": null,
+        "ooo_notify_enabled": 0,
+        "ooo_until": null,
+        "password_digest": null,
+        "presence_setting": "auto",
+        "push_to_talk_key": null,
+        "quiet_hours_enabled": 0,
+        "quiet_hours_end_minute": null,
+        "quiet_hours_start_minute": null,
+        "role": 0,
+        "status": 0,
+        "text_size": "default",
+        "theme": "system",
+        "time_zone": "UTC",
+        "time_zone_explicit": 0,
+        "tour_completed_at": null,
+        "updated_at": "2026-03-02 16:00:00",
+        "voice_mode": null
+      },
+      {
+        "id": 5,
+        "bio": null,
+        "bot_token": null,
+        "bot_token_digest": null,
+        "created_at": "2026-03-02 16:00:00",
+        "custom_status_emoji": null,
+        "custom_status_expires_at": null,
+        "custom_status_text": null,
+        "dnd_enabled": 0,
+        "dnd_until": null,
+        "email_address": "returning@example.com",
+        "email_self_changed_at": null,
+        "github_login": null,
+        "google_email_link_allowed": 1,
+        "icon_name": null,
+        "inbox_preferences": {},
+        "meeting_dnd_enabled": 0,
+        "meeting_status_enabled": 0,
+        "name": "Robin Returner",
+        "ooo_broadcast": null,
+        "ooo_calendar_enabled": 0,
+        "ooo_note": null,
+        "ooo_notify_enabled": 0,
+        "ooo_until": null,
+        "password_digest": null,
+        "presence_setting": "auto",
+        "push_to_talk_key": null,
+        "quiet_hours_enabled": 0,
+        "quiet_hours_end_minute": null,
+        "quiet_hours_start_minute": null,
+        "role": 0,
+        "status": 0,
+        "text_size": "default",
+        "theme": "system",
+        "time_zone": "UTC",
         "time_zone_explicit": 0,
         "tour_completed_at": null,
         "updated_at": "2026-03-02 16:00:00",
@@ -4250,6 +4416,42 @@
         "user_id": 3
       },
       {
+        "id": 11,
+        "connected_at": null,
+        "connections": 0,
+        "created_at": "2026-03-02 16:00:00.000",
+        "favorite_position": null,
+        "hand_raised_at": null,
+        "involvement": "mentions",
+        "last_huddle_join_push_at": null,
+        "last_read_message_id": 4011,
+        "room_category_id": null,
+        "room_id": 2,
+        "server_muted_at": null,
+        "stage_role": null,
+        "unread_at": null,
+        "updated_at": "2026-03-02 16:00:00",
+        "user_id": 4
+      },
+      {
+        "id": 12,
+        "connected_at": null,
+        "connections": 0,
+        "created_at": "2026-03-02 16:00:00.000",
+        "favorite_position": null,
+        "hand_raised_at": null,
+        "involvement": "invisible",
+        "last_huddle_join_push_at": null,
+        "last_read_message_id": 4011,
+        "room_category_id": null,
+        "room_id": 2,
+        "server_muted_at": null,
+        "stage_role": null,
+        "unread_at": null,
+        "updated_at": "2026-03-02 16:00:00",
+        "user_id": 5
+      },
+      {
         "id": 13,
         "connected_at": null,
         "connections": 0,
@@ -4274,42 +4476,6 @@
         "created_at": "2026-03-02 16:00:00.000",
         "favorite_position": null,
         "hand_raised_at": null,
-        "involvement": "mentions",
-        "last_huddle_join_push_at": null,
-        "last_read_message_id": null,
-        "room_category_id": null,
-        "room_id": 2,
-        "server_muted_at": null,
-        "stage_role": null,
-        "unread_at": null,
-        "updated_at": "2026-03-02 16:00:00.000",
-        "user_id": 11
-      },
-      {
-        "id": 21,
-        "connected_at": null,
-        "connections": 0,
-        "created_at": "2026-03-02 16:00:00.000",
-        "favorite_position": null,
-        "hand_raised_at": null,
-        "involvement": "mentions",
-        "last_huddle_join_push_at": null,
-        "last_read_message_id": null,
-        "room_category_id": null,
-        "room_id": 2,
-        "server_muted_at": null,
-        "stage_role": null,
-        "unread_at": null,
-        "updated_at": "2026-03-02 16:00:00.000",
-        "user_id": 12
-      },
-      {
-        "id": 22,
-        "connected_at": null,
-        "connections": 0,
-        "created_at": "2026-03-02 16:00:00.000",
-        "favorite_position": null,
-        "hand_raised_at": null,
         "involvement": "invisible",
         "last_huddle_join_push_at": null,
         "last_read_message_id": 4001,
@@ -4322,7 +4488,7 @@
         "user_id": 1
       },
       {
-        "id": 23,
+        "id": 21,
         "connected_at": null,
         "connections": 0,
         "created_at": "2026-03-02 16:00:00.000",
@@ -4340,7 +4506,7 @@
         "user_id": 3
       },
       {
-        "id": 24,
+        "id": 22,
         "connected_at": null,
         "connections": 0,
         "created_at": "2026-03-02 16:00:00.000",
@@ -4355,10 +4521,10 @@
         "stage_role": null,
         "unread_at": null,
         "updated_at": "2026-03-02 16:00:00",
-        "user_id": 11
+        "user_id": 4
       },
       {
-        "id": 25,
+        "id": 23,
         "connected_at": null,
         "connections": 0,
         "created_at": "2026-03-02 16:00:00.000",
@@ -4373,10 +4539,10 @@
         "stage_role": null,
         "unread_at": null,
         "updated_at": "2026-03-02 16:00:00",
-        "user_id": 12
+        "user_id": 5
       },
       {
-        "id": 30,
+        "id": 28,
         "connected_at": null,
         "connections": 0,
         "created_at": "2026-03-02 16:00:00.000",
@@ -4394,7 +4560,7 @@
         "user_id": 1
       },
       {
-        "id": 31,
+        "id": 29,
         "connected_at": null,
         "connections": 0,
         "created_at": "2026-03-02 16:00:00.000",
@@ -4505,7 +4671,7 @@
         "board_post_opener": 0,
         "client_message_id": "00000000-0000-4000-8000-000000000015",
         "created_at": "2023-11-14 22:13:31.000011",
-        "creator_id": 11,
+        "creator_id": 4,
         "edited_at": null,
         "embeds_suppressed": 0,
         "forward_note": null,
@@ -4655,7 +4821,7 @@
         "board_post_opener": 0,
         "client_message_id": "00000000-0000-4000-8000-000000000021",
         "created_at": "2023-11-14 22:13:24.000004",
-        "creator_id": 17,
+        "creator_id": 15,
         "edited_at": null,
         "embeds_suppressed": 0,
         "forward_note": null,
@@ -4889,6 +5055,30 @@
         "updated_at": "2026-03-02 16:00:00"
       },
       {
+        "id": 4,
+        "created_at": "2026-03-02 16:00:00",
+        "created_record": 1,
+        "record_id": 4,
+        "record_type": "User",
+        "slack_import_id": 1,
+        "slack_key": "U003",
+        "slack_kind": "user",
+        "slack_workspace_id": 1,
+        "updated_at": "2026-03-02 16:00:00"
+      },
+      {
+        "id": 5,
+        "created_at": "2026-03-02 16:00:00",
+        "created_record": 1,
+        "record_id": 5,
+        "record_type": "User",
+        "slack_import_id": 1,
+        "slack_key": "URET",
+        "slack_kind": "user",
+        "slack_workspace_id": 1,
+        "updated_at": "2026-03-02 16:00:00"
+      },
+      {
         "id": 16,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
@@ -4937,6 +5127,30 @@
         "updated_at": "2026-03-02 16:00:00"
       },
       {
+        "id": 20,
+        "created_at": "2026-03-02 16:00:00",
+        "created_record": 1,
+        "record_id": 11,
+        "record_type": "Membership",
+        "slack_import_id": 1,
+        "slack_key": "CCHAN:U003",
+        "slack_kind": "membership",
+        "slack_workspace_id": 1,
+        "updated_at": "2026-03-02 16:00:00"
+      },
+      {
+        "id": 21,
+        "created_at": "2026-03-02 16:00:00",
+        "created_record": 1,
+        "record_id": 12,
+        "record_type": "Membership",
+        "slack_import_id": 1,
+        "slack_key": "CCHAN:user-5",
+        "slack_kind": "membership",
+        "slack_workspace_id": 1,
+        "updated_at": "2026-03-02 16:00:00"
+      },
+      {
         "id": 35,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
@@ -4979,7 +5193,7 @@
         "record_id": 11,
         "record_type": "User",
         "slack_import_id": 2,
-        "slack_key": "U003",
+        "slack_key": "UGUEST1",
         "slack_kind": "user",
         "slack_workspace_id": 1,
         "updated_at": "2026-03-02 16:00:00"
@@ -4991,7 +5205,7 @@
         "record_id": 12,
         "record_type": "User",
         "slack_import_id": 2,
-        "slack_key": "URET",
+        "slack_key": "UDEL1",
         "slack_kind": "user",
         "slack_workspace_id": 1,
         "updated_at": "2026-03-02 16:00:00"
@@ -5003,7 +5217,7 @@
         "record_id": 13,
         "record_type": "User",
         "slack_import_id": 2,
-        "slack_key": "UGUEST1",
+        "slack_key": "UBOT1",
         "slack_kind": "user",
         "slack_workspace_id": 1,
         "updated_at": "2026-03-02 16:00:00"
@@ -5015,37 +5229,13 @@
         "record_id": 14,
         "record_type": "User",
         "slack_import_id": 2,
-        "slack_key": "UDEL1",
-        "slack_kind": "user",
-        "slack_workspace_id": 1,
-        "updated_at": "2026-03-02 16:00:00"
-      },
-      {
-        "id": 51,
-        "created_at": "2026-03-02 16:00:00",
-        "created_record": 1,
-        "record_id": 15,
-        "record_type": "User",
-        "slack_import_id": 2,
-        "slack_key": "UBOT1",
-        "slack_kind": "user",
-        "slack_workspace_id": 1,
-        "updated_at": "2026-03-02 16:00:00"
-      },
-      {
-        "id": 52,
-        "created_at": "2026-03-02 16:00:00",
-        "created_record": 1,
-        "record_id": 16,
-        "record_type": "User",
-        "slack_import_id": 2,
         "slack_key": "USLACKBOT",
         "slack_kind": "user",
         "slack_workspace_id": 1,
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 53,
+        "id": 51,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
         "record_id": 4,
@@ -5057,13 +5247,37 @@
         "updated_at": "2026-03-02 16:00:00"
       },
       {
+        "id": 52,
+        "created_at": "2026-03-02 16:00:00",
+        "created_record": 1,
+        "record_id": 20,
+        "record_type": "Membership",
+        "slack_import_id": 2,
+        "slack_key": "CARCH:UADMIN",
+        "slack_kind": "membership",
+        "slack_workspace_id": 1,
+        "updated_at": "2026-03-02 16:00:00"
+      },
+      {
+        "id": 53,
+        "created_at": "2026-03-02 16:00:00",
+        "created_record": 1,
+        "record_id": 21,
+        "record_type": "Membership",
+        "slack_import_id": 2,
+        "slack_key": "CARCH:U001",
+        "slack_kind": "membership",
+        "slack_workspace_id": 1,
+        "updated_at": "2026-03-02 16:00:00"
+      },
+      {
         "id": 54,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
         "record_id": 22,
         "record_type": "Membership",
         "slack_import_id": 2,
-        "slack_key": "CARCH:UADMIN",
+        "slack_key": "CARCH:user-4",
         "slack_kind": "membership",
         "slack_workspace_id": 1,
         "updated_at": "2026-03-02 16:00:00"
@@ -5075,37 +5289,13 @@
         "record_id": 23,
         "record_type": "Membership",
         "slack_import_id": 2,
-        "slack_key": "CARCH:U001",
+        "slack_key": "CARCH:user-5",
         "slack_kind": "membership",
         "slack_workspace_id": 1,
         "updated_at": "2026-03-02 16:00:00"
       },
       {
         "id": 56,
-        "created_at": "2026-03-02 16:00:00",
-        "created_record": 1,
-        "record_id": 24,
-        "record_type": "Membership",
-        "slack_import_id": 2,
-        "slack_key": "CARCH:user-11",
-        "slack_kind": "membership",
-        "slack_workspace_id": 1,
-        "updated_at": "2026-03-02 16:00:00"
-      },
-      {
-        "id": 57,
-        "created_at": "2026-03-02 16:00:00",
-        "created_record": 1,
-        "record_id": 25,
-        "record_type": "Membership",
-        "slack_import_id": 2,
-        "slack_key": "CARCH:user-12",
-        "slack_kind": "membership",
-        "slack_workspace_id": 1,
-        "updated_at": "2026-03-02 16:00:00"
-      },
-      {
-        "id": 58,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
         "record_id": 4001,
@@ -5117,7 +5307,7 @@
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 59,
+        "id": 57,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
         "record_id": 4002,
@@ -5129,7 +5319,7 @@
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 60,
+        "id": 58,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
         "record_id": 4003,
@@ -5141,7 +5331,7 @@
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 61,
+        "id": 59,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
         "record_id": 4004,
@@ -5153,7 +5343,7 @@
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 62,
+        "id": 60,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
         "record_id": 2,
@@ -5165,7 +5355,7 @@
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 63,
+        "id": 61,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
         "record_id": 4005,
@@ -5177,7 +5367,7 @@
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 64,
+        "id": 62,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
         "record_id": 4006,
@@ -5189,10 +5379,10 @@
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 65,
+        "id": 63,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
-        "record_id": 17,
+        "record_id": 15,
         "record_type": "User",
         "slack_import_id": 2,
         "slack_key": "bot:B99",
@@ -5201,7 +5391,7 @@
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 66,
+        "id": 64,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
         "record_id": 4007,
@@ -5213,7 +5403,7 @@
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 67,
+        "id": 65,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
         "record_id": 4,
@@ -5225,7 +5415,7 @@
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 68,
+        "id": 66,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
         "record_id": 5,
@@ -5237,7 +5427,7 @@
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 69,
+        "id": 67,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
         "record_id": 6,
@@ -5249,7 +5439,7 @@
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 70,
+        "id": 68,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
         "record_id": 4008,
@@ -5261,7 +5451,7 @@
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 71,
+        "id": 69,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
         "record_id": 4009,
@@ -5273,7 +5463,7 @@
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 72,
+        "id": 70,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
         "record_id": 3001,
@@ -5285,7 +5475,7 @@
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 73,
+        "id": 71,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
         "record_id": 4010,
@@ -5297,7 +5487,7 @@
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 74,
+        "id": 72,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
         "record_id": 3,
@@ -5309,7 +5499,7 @@
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 75,
+        "id": 73,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
         "record_id": 4011,
@@ -5321,7 +5511,7 @@
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 76,
+        "id": 74,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
         "record_id": 4,
@@ -5333,7 +5523,7 @@
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 77,
+        "id": 75,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
         "record_id": 5,
@@ -5345,10 +5535,10 @@
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 78,
+        "id": 76,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
-        "record_id": 30,
+        "record_id": 28,
         "record_type": "Membership",
         "slack_import_id": 2,
         "slack_key": "CPRIV:UADMIN",
@@ -5357,10 +5547,10 @@
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 79,
+        "id": 77,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
-        "record_id": 31,
+        "record_id": 29,
         "record_type": "Membership",
         "slack_import_id": 2,
         "slack_key": "CPRIV:U002",
@@ -5369,7 +5559,7 @@
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 80,
+        "id": 78,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
         "record_id": 4012,
@@ -5561,10 +5751,10 @@
           "phase": "done",
           "users": {
             "matched": 2,
-            "placeholders": 2,
+            "placeholders": 0,
             "deactivated": 2,
             "bots": 2,
-            "total": 8
+            "total": 6
           },
           "conversations": [
             {
@@ -5804,7 +5994,7 @@
         "voice_mode": null
       },
       {
-        "id": 11,
+        "id": 4,
         "bio": null,
         "bot_token": null,
         "bot_token_digest": null,
@@ -5845,7 +6035,7 @@
         "voice_mode": null
       },
       {
-        "id": 12,
+        "id": 5,
         "bio": null,
         "bot_token": null,
         "bot_token_digest": null,
@@ -5886,7 +6076,7 @@
         "voice_mode": null
       },
       {
-        "id": 13,
+        "id": 11,
         "bio": null,
         "bot_token": null,
         "bot_token_digest": null,
@@ -5927,7 +6117,7 @@
         "voice_mode": null
       },
       {
-        "id": 14,
+        "id": 12,
         "bio": null,
         "bot_token": null,
         "bot_token_digest": null,
@@ -5968,7 +6158,7 @@
         "voice_mode": null
       },
       {
-        "id": 15,
+        "id": 13,
         "bio": null,
         "bot_token": null,
         "bot_token_digest": null,
@@ -6009,7 +6199,7 @@
         "voice_mode": null
       },
       {
-        "id": 16,
+        "id": 14,
         "bio": null,
         "bot_token": null,
         "bot_token_digest": null,
@@ -6050,7 +6240,7 @@
         "voice_mode": null
       },
       {
-        "id": 17,
+        "id": 15,
         "bio": null,
         "bot_token": null,
         "bot_token_digest": null,
@@ -6278,7 +6468,7 @@
       },
       {
         "name": "memberships",
-        "seq": 31
+        "seq": 29
       },
       {
         "name": "message_pins",
@@ -6338,7 +6528,7 @@
       },
       {
         "name": "slack_import_records",
-        "seq": 80
+        "seq": 78
       },
       {
         "name": "slack_imports",
@@ -6382,7 +6572,7 @@
       },
       {
         "name": "users",
-        "seq": 17
+        "seq": 15
       },
       {
         "name": "webhooks",

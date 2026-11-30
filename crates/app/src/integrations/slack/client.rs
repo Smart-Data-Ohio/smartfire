@@ -44,6 +44,12 @@ impl Error {
             .is_some_and(conversation_inaccessible)
     }
 
+    pub(super) fn is_reply_target_missing(&self) -> bool {
+        self.slack_error
+            .as_deref()
+            .is_some_and(reply_target_missing)
+    }
+
     pub fn ruby_class(&self) -> &'static str {
         match self.kind {
             ErrorKind::Auth => "Slack::Client::AuthError",
@@ -458,6 +464,10 @@ fn conversation_inaccessible(code: &str) -> bool {
     )
 }
 
+fn reply_target_missing(code: &str) -> bool {
+    matches!(code, "thread_not_found" | "message_not_found")
+}
+
 pub fn check_ok(payload: Value, method: &str) -> Result<Value, Error> {
     let at = |key| {
         super::payload::at(&payload, key)
@@ -503,7 +513,10 @@ pub fn check_ok(payload: Value, method: &str) -> Result<Value, Error> {
             format!("Slack rate limited {method}"),
         ),
         _ => Error::new(
-            if conversation_inaccessible(&code) || raw_code.as_str().is_none_or(str::is_empty) {
+            if conversation_inaccessible(&code)
+                || (method == "conversations.replies" && reply_target_missing(&code))
+                || raw_code.as_str().is_none_or(str::is_empty)
+            {
                 ErrorKind::Request
             } else {
                 ErrorKind::Transient
