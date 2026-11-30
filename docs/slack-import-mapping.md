@@ -27,19 +27,19 @@ Reference for how the Slack importer maps Slack Pro objects into Smartfire recor
 
 Catalog scans run asynchronously without holding the workspace write lock. State is stored in `slack_catalog_scans`, and the workspace user directory is cached in `slack_workspace_users` for 15 minutes (bypassed when `refresh` is true).
 
-1. Load workspace users via `users.list` (`limit=1000`) or the fresh `slack_workspace_users` cache.
-2. List conversations via `conversations.list` with `exclude_archived=true` and `limit=1000`.
+1. Load workspace users via `users.list` (`limit=1000`) or the fresh `slack_workspace_users` cache. Workspace admin scans replace the directory cache; personal scans upsert without deleting entries unseen by restricted tokens.
+2. List conversations via `conversations.list` with `exclude_archived=true` and `limit=1000`, refreshing the scan heartbeat between pages.
    - Workspace scans request `public_channel` (plus `private_channel` when `include_private` is true).
    - Personal scans request `im,mpim`.
 3. Drop candidates with `num_members == 0`, Slackbot (`USLACKBOT`), and bot or app DMs. Record dropped counts in `skipped_empty`.
-4. Probe each remaining candidate concurrently (up to 6 probes in flight) with `conversations.history(oldest=<6 months ago>, limit=10)` and check for at least one importable message using the same conversion and subtype rules as the writer. Conversations with no importable message in the last 6 months are excluded and counted in `skipped_stale`.
+4. Probe each remaining candidate concurrently (up to 6 probes in flight) starting with `conversations.history(oldest=<6 months ago>, limit=10)` and following pagination cursors when recent pages contain only skipped subtypes or file-only messages, checking for at least one importable message using the same conversion and subtype rules as the writer. Conversation-scoped access errors skip only that conversation; conversations with no importable message in the last 6 months are excluded and counted in `skipped_stale`.
 5. Sort active items newest-first by last importable message timestamp and persist them in `slack_catalog_scans`.
 
 ## Time windows and filtering
 
-- **Workspace channel imports.** Always bounded to at most the last 6 months (`6m`).
+- **Workspace channel imports.** Always bounded to at most the last 6 months (`6m`). Before writing a channel, the runner rechecks `conversations.info` and skips the channel with a warning if it was archived or changed visibility since the scan.
 - **Personal DM imports.** Bounded to the selected preset: `1w` (7 days), `1m`, `2m`, `3m` (default), or `6m`.
-- **Files and file-only messages.** `markdown.rs` omits file attachments and links (`files_linked` is `0`). Messages that contain only files and no remaining text or blocks are skipped during both catalog probing and import writing.
+- **Files and file-only messages.** `markdown.rs` omits file attachments and strips Slack file permalinks (`files_linked` is `0`). Messages that contain only files or file links with no remaining text or blocks are skipped during both catalog probing and import writing.
 
 ## Users and claiming
 
@@ -47,15 +47,15 @@ Fresh mappings match primary and confirmed secondary email addresses and include
 
 Placeholders created by workspace channel imports for active humans carry the Slack name (`real_name`, then `display_name`, then `name`), email, valid time zone, and title as bio, with no password or avatar. `google_email_link_allowed` is set only when the email's domain is allowlisted for Google sign-in. Guests, deleted members, and bots are always deactivated placeholders with no email, created with `skip_open_room_grant`, so they never join Open rooms automatically.
 
-Personal DM imports never create claimable placeholders. Peer matching in the personal catalog suggests Smartfire users in priority order: verified Slack connection, primary or confirmed secondary email match, and unique full-name match. Unmatched 1:1 DMs cannot be imported until mapped. In group DMs, unmatched participants are omitted from room membership and authored as deactivated historical users so their messages remain readable in context.
+Personal DM imports never create claimable placeholders and never suggest bots, webhook authors, deleted Slack users, or unclaimed placeholders. Peer matching in the personal catalog suggests Smartfire users in priority order: verified Slack connection, primary or confirmed secondary email match, and unique full-name match. Verified Slack connections are locked to their linked Smartfire user, duplicate Smartfire targets within the same conversation are rejected, and name-only matches start unchecked for user confirmation. Unmatched 1:1 DMs cannot be imported until mapped. In group DMs, unmatched participants are omitted from room membership and authored as workspace-scoped deactivated historical users so their messages remain readable in context. Non-admin viewers do not receive coworker Smartfire email addresses in the personal catalog response.
 
 Bot authors on messages without a `user` field are keyed by `bot_id` (or username) so each bot maps once. `USLACKBOT` maps to a deactivated "Slackbot" author.
 
 ## Rooms and memberships
 
-- **Public channels.** Default to **Merge** into an alive Open room with the same case-insensitive name, or **Create new** when no Open room matches. Administrators can switch any channel between **Merge** (picking any alive Open or Closed room) and **Create new** (with an editable custom room name).
-- **Private channels.** Never auto-merge by name. Default to **Create new** with an editable custom room name; administrators can explicitly select an alive Open or Closed room to merge into.
-- **Direct messages.** Resolve through `find_or_create_for` using the mapped Smartfire users (including the person running the import). Group DMs include only the mapped Smartfire users and require at least two total Smartfire members (the runner plus at least one matched peer).
+- **Public channels.** Default to **Merge** into an alive Open room with the same case-insensitive name, or **Create new** when no Open room matches. Administrators can switch any unmapped channel between **Merge** (picking any alive Open or Closed room) and **Create new** (with an editable custom room name). Channels with an alive existing mapping stay locked to that room.
+- **Private channels.** Never auto-merge by name. Default to **Create new** with an editable custom room name; administrators can explicitly select an alive Open or Closed room to merge into (merging into an Open room shows a public-visibility warning).
+- **Direct messages.** 1:1 DMs and full group DMs (3 to 10 mapped members) resolve through `find_or_create_for` using the mapped Smartfire users (including the person running the import). A partial group DM with only 2 mapped Smartfire members creates a separate named group Direct room (`direct_member_key = NULL`) so it never mixes into the two members' 1:1 DM and remains group-capable for adding unmapped teammates later. Group DMs require at least two total Smartfire members (the runner plus at least one matched peer). Ignore/block contact rules are enforced for both new and existing Direct rooms.
 - **Notes to self.** Import into the runner's canonical notes room. The notes room and its membership never belong to the import run, even when the import creates them. Reconnecting the same Slack identity under another Smartfire account targets that account's own notes room.
 
 Memberships are written only for rooms the import creates; merged rooms keep their existing memberships untouched. In a created Open room, Slack channel members receive default involvement and all other active Smartfire users receive invisible memberships (`memberships.visible = 0`), keeping the room searchable and reachable by URL without crowding the sidebar.
@@ -81,8 +81,8 @@ Slack objects map once per workspace in `slack_import_records`, so re-imports an
 Each completed conversation in an import run also writes a row to `slack_import_coverages` recording the room, action (`create` or `merge`), window preset, covered timestamp span (`oldest_ts` to `newest_ts`), runner, and `run_id`:
 
 - **Remainder hiding.** Both modals hide conversations with existing coverage by default and display a **Show N already imported** toggle. For 1:1 and group DMs, coverage is shared across Smartfire members of the target room, so a DM already imported by a coworker is marked as imported for you too.
-- **Smart re-import bounds.** Re-importing an already-covered channel or DM uses existing coverage to avoid re-reading already-covered history when catching up forward, while still reading older history when a user selects a wider DM time window. Already-mapped channels stay locked to their mapped room on catch-up.
-- **Undo clears coverage.** Undoing a run deletes its `slack_import_coverages` rows so undone channels and DMs return to the unimported remainder list.
+- **Smart re-import bounds.** Catch-up merges contiguous completed coverage intervals in `slack_import_coverages` (ignoring incomplete or cancelled runs). When completed coverage spans contiguously from the requested window start, the runner fetches from 30 days before the covered end to pick up recent activity and late replies on recent threads without re-reading earlier history. If any gap exists or the user requests an earlier window, the runner reads from the requested start and deduplicates through `slack_import_records`. Already-mapped alive channels stay locked to their mapped room on catch-up.
+- **Undo clears coverage.** Undoing a run deletes its `slack_import_coverages` rows so undone channels and DMs return to the unimported remainder list. When a placeholder claim merges a Direct room into an existing Direct room, coverage rows transfer to the surviving room.
 
 ## Undo
 
@@ -104,4 +104,4 @@ Undo is last-in, first-out per conversation. A run cannot be undone while a late
 
 ## Known limitations
 
-Files, custom emoji images, user avatars, canvases, huddles, channel topics, and scheduled or draft messages are not imported. Bot attachment payloads survive only as quoted text. Threads re-read in full on catch-up. Undo preserves rooms, threads, and placeholder users that gained newer activity after the import.
+Files, custom emoji images, user avatars, canvases, huddles, channel topics, and scheduled or draft messages are not imported. Bot attachment payloads survive only as quoted text. Forward catch-up re-reads the last 30 days of top-level history (and replies on parents inside that lookback window); new replies on threads whose parent is older than 30 days are not refetched during a forward catch-up. Undo preserves rooms, threads, and placeholder users that gained newer activity after the import.
