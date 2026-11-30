@@ -183,7 +183,20 @@ impl Undo<'_> {
                         if record.created
                             && let Some(user) = User::find_by_id(tx.conn(), record.record_id)?
                         {
-                            let claimed: bool = tx.conn().query_row("SELECT EXISTS(SELECT 1 FROM sessions WHERE user_id=?1) OR EXISTS(SELECT 1 FROM google_identities WHERE user_id=?1) OR EXISTS(SELECT 1 FROM messages WHERE creator_id=?1) OR EXISTS(SELECT 1 FROM boosts WHERE booster_id=?1)", [user.id], |r| r.get(0))?;
+                            let claimed: bool = tx.conn().query_row(
+                                "SELECT EXISTS(SELECT 1 FROM sessions WHERE user_id=?1)
+                                     OR EXISTS(SELECT 1 FROM google_identities WHERE user_id=?1)
+                                     OR EXISTS(SELECT 1 FROM messages WHERE creator_id=?1)
+                                     OR EXISTS(SELECT 1 FROM boosts WHERE booster_id=?1)
+                                     OR EXISTS(
+                                         SELECT 1 FROM memberships m
+                                         JOIN slack_import_records r ON r.record_id=m.id
+                                              AND r.record_type='Membership' AND r.slack_kind='membership'
+                                         WHERE m.user_id=?1 AND r.slack_import_id!=?2
+                                     )",
+                                params![user.id, self.run.id],
+                                |r| r.get(0),
+                            )?;
                             if !claimed
                                 && user
                                     .password_digest

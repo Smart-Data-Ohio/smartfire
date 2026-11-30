@@ -98,6 +98,10 @@ pub struct SidebarRow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub note_to_self: Option<bool>,
+    /// `true` for a Direct room with group controls. Absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub group_capable: Option<bool>,
 }
 
 /// A direct room's newest root message (system notes aside), as its sidebar row previews it.

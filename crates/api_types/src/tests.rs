@@ -615,6 +615,7 @@ pub(crate) fn row() -> SidebarRow {
         last_message: None,
         refresh_room: None,
         note_to_self: None,
+        group_capable: None,
     }
 }
 
@@ -635,6 +636,7 @@ fn room_detail_round_trips() {
             count: 4,
         }),
         note_to_self: None,
+        group_capable: None,
     };
     let wire = serde_json::to_value(&detail).unwrap();
     assert_eq!(wire["room"], serde_json::to_value(room()).unwrap());

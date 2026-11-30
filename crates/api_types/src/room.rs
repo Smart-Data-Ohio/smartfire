@@ -112,6 +112,10 @@ pub struct RoomDetail {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub note_to_self: Option<bool>,
+    /// `true` for a Direct room with group controls. Absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub group_capable: Option<bool>,
 }
 
 /// The first unread root message and how many root messages follow it, as the classic room page

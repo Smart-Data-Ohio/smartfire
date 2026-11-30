@@ -1449,6 +1449,10 @@ mod modal {
             json!({}),
         )
         .await;
+        drive_undo(a, id).await;
+    }
+
+    async fn drive_undo(a: &TestApp, id: i64) {
         for _ in 0..12 {
             let db = a.db().clone();
             jobs::perform_undo(db.clone(), id, move |_, lease| async move {
@@ -1882,6 +1886,106 @@ mod modal {
             .unwrap();
         assert_eq!(general["lastMessageAt"], "2025-10-31T12:00:00.000Z");
         assert_eq!(started["scanId"], result["scanId"]);
+    }
+
+    #[tokio::test]
+    async fn slack_catalog_and_modal_import_keep_replies_to_file_only_parents() {
+        let parent = json!({
+            "type":"message","subtype":"file_share","ts":ts(RECENT),"user":"UFIXTURE",
+            "files":[{"name":"spec.pdf"}],"reply_count":2,"pinned_to":["CGEN"],
+            "reactions":[{"name":"thumbsup","count":1,"users":["UFIXTURE"]}]
+        });
+        let file_reply = json!({"ts":ts("2026-03-01T12:00:00Z"),"user":"UFIXTURE",
+            "thread_ts":parent["ts"],"files":[{"name":"notes.pdf"}]});
+        let mut reply = text_at("2026-03-01T15:00:00Z", "UFIXTURE", "Discussion of the file");
+        reply["thread_ts"] = parent["ts"].clone();
+        let mut routes = workspace_routes(None);
+        routes.retain(|route| {
+            !route
+                .path
+                .starts_with("/api/conversations.history?channel=CGEN&")
+        });
+        routes.extend([
+            history("CGEN", SIX, true, vec![parent.clone()]),
+            history("CGEN", SIX, false, vec![parent.clone()]),
+            slack(
+                "/api/conversations.members?channel=CGEN&limit=1000",
+                json!({"ok":true,"members":["UFIXTURE"]}),
+            ),
+        ]);
+        let parent_ts = parent["ts"].as_str().unwrap();
+        let replies = format!(
+            "/api/conversations.replies?channel=CGEN&ts={parent_ts}&oldest={}",
+            ts(SIX)
+        );
+        routes.extend([
+            slack(&format!("{replies}&limit=10"), json!({
+                "ok":true,"messages":[parent, file_reply],"response_metadata":{"next_cursor":"next"}
+            })),
+            slack(&format!("{replies}&cursor=next&limit=10"), json!({
+                "ok":true,"messages":[reply]
+            })),
+            slack(&format!("{replies}&latest={}&limit=1000", ts(SEED_NOW)), json!({
+                "ok":true,"messages":[parent, file_reply, reply]
+            })),
+        ]);
+        let Some((a, _server, _clock)) = fixture(routes).await else {
+            return;
+        };
+        let mut admin = a.sign_in(DAVID).await;
+        scan(&mut admin, ADMIN, json!({"includePrivate":true})).await;
+        let catalog = catalog_finished(&mut admin, ADMIN).await;
+        assert_eq!(catalog["status"], "completed", "{catalog}");
+        let channel = catalog["channels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["id"] == "CGEN")
+            .expect("the text reply makes the channel active");
+        assert_eq!(channel["lastMessageAt"], "2026-03-01T15:00:00.000Z");
+        let started: api::SlackRunChange = spa(
+            &mut admin,
+            Method::POST,
+            START_ADMIN,
+            json!({
+                "scanId":catalog["scanId"],"includePrivate":true,
+                "channels":[{"conversationId":"CGEN","action":"create","name":"File discussion"}]
+            }),
+        )
+        .await;
+        let run = drive_import(&a, started.run.id).await;
+        let room = run.stats["conversations"][0]["target"]["room_id"]
+            .as_i64()
+            .unwrap();
+        assert_eq!(run.stats["counts"]["messages"], 1);
+        assert_eq!(run.stats["counts"]["replies"], 1);
+        a.db()
+            .read(move |conn| {
+                let (anchor, thread_parent): (i64, i64) = conn.query_row(
+                    "SELECT parent.id, thread.parent_message_id FROM messages parent
+                 JOIN channel_threads thread ON thread.room_id=parent.room_id
+                 JOIN messages reply ON reply.thread_id=thread.id
+                 WHERE parent.room_id=? AND parent.markdown_source='[File omitted]'
+                   AND reply.markdown_source='Discussion of the file'",
+                    [room],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )?;
+                assert_eq!(thread_parent, anchor);
+                let (boosts, pins): (i64, i64) = conn.query_row(
+                    "SELECT (SELECT count(*) FROM boosts WHERE message_id=?1 AND booster_id=?2),
+                        (SELECT count(*) FROM message_pins WHERE message_id=?1 AND room_id=?3)",
+                    params![anchor, DAVID, room],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )?;
+                assert_eq!(
+                    (boosts, pins),
+                    (1, 1),
+                    "the anchor keeps its reaction and pin"
+                );
+                Ok(())
+            })
+            .await
+            .unwrap();
     }
 
     fn dm_list(owner: &str, peer: &str) -> Route {
@@ -2852,6 +2956,7 @@ mod modal {
                 group.grant_to(tx, &[JASON])?;
                 group.revoke_from(tx, &[JASON])?;
                 assert!(group.direct_group_capable(tx.conn())?);
+                assert!(Room::find(tx.conn(), id)?.name.is_none());
                 assert!(Room::find_direct_for(tx.conn(), &[DAVID, KEVIN])?.is_none());
                 let pair = Room::find_or_create_direct_for(tx, &[DAVID, KEVIN], DAVID)?;
                 assert_ne!(pair.id, group.id);
@@ -2859,6 +2964,114 @@ mod modal {
             })
             .await
             .unwrap();
+        let detail: Value = parse(&browser.send(get(&format!("/api/v1/rooms/{id}"))).await);
+        assert_eq!(detail["memberCount"], 2);
+        assert_eq!(detail["groupCapable"], true);
+        let sidebar: Value = parse(&browser.send(get("/api/v1/sidebar")).await);
+        let row = sidebar["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["room"]["id"] == id)
+            .expect("the imported group is on the sidebar");
+        assert_eq!(row["groupCapable"], true);
+    }
+
+    #[tokio::test]
+    async fn slack_undo_keeps_a_placeholder_with_a_membership_in_a_later_closed_room() {
+        let mut routes = vec![
+            slack(
+                "/api/users.list?limit=1000",
+                json!({"ok":true,"members":[
+                    {"id":"UFIXTURE","real_name":"David"},
+                    {"id":"UGUEST","real_name":"Guest","profile":{"email":"slack-guest@example.test"}}
+                ]}),
+            ),
+            slack(
+                "/api/conversations.list?types=public_channel%2Cprivate_channel&exclude_archived=true&limit=1000",
+                json!({"ok":true,"channels":[
+                    {"id":"CPRIVATE","name":"first-private","num_members":2,"is_private":true},
+                    {"id":"COTHER","name":"second-private","num_members":2,"is_private":true}
+                ]}),
+            ),
+        ];
+        for channel in ["CPRIVATE", "COTHER"] {
+            let text = text_at(RECENT, "UFIXTURE", "Private channel history");
+            routes.extend([
+                slack(
+                    &format!("/api/conversations.info?channel={channel}"),
+                    json!({"ok":true,"channel":{"id":channel,"is_private":true,"is_archived":false}}),
+                ),
+                slack(
+                    &format!("/api/conversations.members?channel={channel}&limit=1000"),
+                    json!({"ok":true,"members":["UFIXTURE","UGUEST"]}),
+                ),
+                history(channel, SIX, true, vec![text.clone()]),
+                history(channel, SIX, false, vec![text]),
+            ]);
+        }
+        let Some((a, _server, _clock)) = fixture(routes).await else {
+            return;
+        };
+        let mut admin = a.sign_in(DAVID).await;
+        scan(&mut admin, ADMIN, json!({"includePrivate":true})).await;
+        let catalog = catalog_finished(&mut admin, ADMIN).await;
+        assert_eq!(catalog["status"], "completed", "{catalog}");
+        let mut runs = Vec::new();
+        for channel in ["CPRIVATE", "COTHER"] {
+            let started: api::SlackRunChange = spa(
+                &mut admin,
+                Method::POST,
+                START_ADMIN,
+                json!({
+                    "scanId":catalog["scanId"],"includePrivate":true,
+                    "channels":[{"conversationId":channel,"action":"create","name":channel}]
+                }),
+            )
+            .await;
+            runs.push(drive_import(&a, started.run.id).await);
+        }
+        let first = runs[0].id;
+        let second = runs[1].id;
+        let workspace = runs[0].slack_workspace_id;
+        let room = |run: &SlackImport| {
+            run.stats["conversations"][0]["target"]["room_id"]
+                .as_i64()
+                .unwrap()
+        };
+        let (first_room, second_room) = (room(&runs[0]), room(&runs[1]));
+        assert_ne!(first_room, second_room);
+        let _: api::SlackRunChange = spa(
+            &mut admin,
+            Method::POST,
+            &format!("/api/v1/admin/slack/runs/{first}/undo"),
+            json!({}),
+        )
+        .await;
+        drive_undo(&a, first).await;
+        a.db().read(move |conn| {
+            assert!(Room::find_by_id(conn, first_room)?.is_none_or(|room| room.deleted()));
+            assert!(Room::find(conn, second_room)?.closed());
+            let (placeholder, room_id): (i64, i64) = conn.query_row(
+                "SELECT u.id, m.room_id FROM slack_import_records u_record
+                 JOIN users u ON u.id=u_record.record_id
+                 JOIN memberships m ON m.user_id=u.id
+                 JOIN slack_import_records m_record ON m_record.record_id=m.id
+                 WHERE u_record.slack_workspace_id=? AND u_record.slack_import_id=?
+                   AND u_record.slack_kind='user' AND u_record.slack_key='UGUEST' AND u_record.created_record=1
+                   AND m_record.slack_import_id=? AND m_record.slack_kind='membership'",
+                params![workspace, first, second], |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            assert_eq!(room_id, second_room);
+            let (posts, boosts): (i64, i64) = conn.query_row(
+                "SELECT (SELECT count(*) FROM messages WHERE creator_id=?1),
+                        (SELECT count(*) FROM boosts WHERE booster_id=?1)",
+                [placeholder], |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            assert_eq!((posts, boosts), (0, 0));
+            assert_eq!(SlackImport::find(conn, first)?.unwrap().stats["issues_count"], 0);
+            Ok(())
+        }).await.unwrap();
     }
 
     #[tokio::test]

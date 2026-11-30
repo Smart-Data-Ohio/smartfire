@@ -38,6 +38,7 @@ export const SidebarRow = Schema.Struct({
   lastMessage: Schema.optionalKey(SidebarLastMessage),
   refreshRoom: Schema.optionalKey(Schema.Boolean),
   noteToSelf: Schema.optionalKey(Schema.Boolean),
+  groupCapable: Schema.optionalKey(Schema.Boolean),
 });
 
 export type SidebarRow = typeof SidebarRow.Type;

@@ -554,6 +554,11 @@ pub fn keep_newer(latest: &mut Option<String>, ts: &str) {
         *latest = Some(ts.to_owned());
     }
 }
+
+pub(super) fn reply_anchor_eligible(message: &Value) -> bool {
+    integer(&message["reply_count"]) > 0 && !markdown::skipped(message, true)
+}
+
 pub fn history(
     tx: &mut Tx<'_>,
     run: &SlackImport,
@@ -575,9 +580,8 @@ pub fn history(
         let ts = string(&message["ts"]);
         let key = format!("{mapping_key}:{ts}");
         if !ts.is_empty()
-            && integer(&message["reply_count"]) > 0
+            && reply_anchor_eligible(&message)
             && bounds.contains(&ts)?
-            && !markdown::skipped(&message, true)
             && let Some(&id) = known.get(&key)
             && Message::find_by_id(tx.conn(), id)?.is_some_and(|parent| parent.room_id == room.id)
         {
@@ -614,10 +618,9 @@ pub fn history(
         } else {
             let source = unwrap(message);
             let ts = string(&source["ts"]);
-            if integer(&source["reply_count"]) > 0
+            if reply_anchor_eligible(&source)
                 && !ts.trim().is_empty()
                 && !known.contains_key(&format!("{mapping_key}:{ts}"))
-                && !markdown::skipped(&source, true)
                 && bounds.contains(&ts)?
                 && !markdown::has_renderable_content(&source)
                 && deferred.insert(ts.clone())
@@ -626,6 +629,7 @@ pub fn history(
                     "ts": ts, "text": "[File omitted]", "user": source["user"],
                     "bot_id": source["bot_id"], "username": source["username"],
                     "edited": source["edited"], "edited_ts": source["edited_ts"],
+                    "reactions": source["reactions"], "pinned_to": source["pinned_to"],
                 });
                 parents.push(json!({"ts":ts, "anchor":anchor}));
             }
@@ -826,7 +830,23 @@ pub fn replies(
             },
         )?
         .ok_or_else(|| campfire_db::Error::Other("Could not prepare Slack thread parent".into()))?;
-        parent_id = Some(create(tx, run, room, &anchor, None, None)?.id);
+        let mut page_leaves = PageLeaves::load(
+            tx,
+            run,
+            room,
+            page.conversation,
+            std::slice::from_ref(&anchor),
+        )?;
+        let parent = create(tx, run, room, &anchor, None, None)?;
+        leaves(
+            tx,
+            run,
+            (&parent, &anchor),
+            &mut page_leaves,
+            users,
+            &mut counts,
+        )?;
+        parent_id = Some(parent.id);
         add(&mut counts["messages"], 1);
         add(&mut counts["skipped"], -1);
     }

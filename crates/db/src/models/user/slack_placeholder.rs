@@ -362,6 +362,14 @@ fn move_direct_membership(
     source: &Membership,
     to: i64,
 ) -> Result<()> {
+    if room
+        .direct_member_key
+        .as_deref()
+        .is_some_and(|key| key.starts_with("group:"))
+    {
+        move_membership(tx, source, to)?;
+        return broadcast_room_memberships(tx, room);
+    }
     let mut members = room.user_ids(tx.conn())?;
     members.retain(|id| *id != source.user_id);
     members.push(to);

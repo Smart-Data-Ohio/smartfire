@@ -1201,6 +1201,20 @@ fn visible(room: &Room, membership: &Membership) -> bool {
             .is_some_and(|involvement| involvement != Involvement::Invisible)
 }
 
+fn group_capable(room: &Room, direct_member_ids: &[i64]) -> Option<bool> {
+    (room.direct()
+        && (direct_member_ids.len() > 1
+            || room
+                .name
+                .as_deref()
+                .is_some_and(|name| !campfire_richtext::ruby::is_blank(name))
+            || room
+                .direct_member_key
+                .as_deref()
+                .is_some_and(|key| key.starts_with("group:"))))
+    .then_some(true)
+}
+
 fn sidebar_row_with(
     room: &Room,
     membership: &Membership,
@@ -1217,7 +1231,7 @@ fn sidebar_row_with(
             (
                 accounts::sidebar_direct_label_for_names(room.name.as_deref(), &names),
                 accounts::direct_room_label_for_names(room.name.as_deref(), &names),
-                direct.iter().map(|(id, _)| *id).collect(),
+                direct.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
             )
         }
         None => {
@@ -1232,6 +1246,7 @@ fn sidebar_row_with(
         membership: self::membership(membership),
         display_name,
         sidebar_display_name,
+        group_capable: group_capable(room, &direct_member_ids),
         direct_member_ids,
         unread_count: counts.unread,
         mention_count: counts.mentions,
@@ -1427,6 +1442,7 @@ pub fn room_detail(
             direct_member_ids.iter().chain(&member_preview_ids).copied(),
             now,
         )?,
+        group_capable: group_capable(room, &direct_member_ids),
         direct_member_ids,
         member_preview_ids,
         unread,

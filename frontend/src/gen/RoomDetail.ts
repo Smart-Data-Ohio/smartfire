@@ -51,4 +51,8 @@ unread: UnreadDivider | null,
 /**
  * `true` for the viewer's note-to-self, as on its sidebar row; absent otherwise.
  */
-noteToSelf?: boolean, };
+noteToSelf?: boolean,
+/**
+ * `true` for a Direct room with group controls. Absent otherwise.
+ */
+groupCapable?: boolean, };

@@ -75,4 +75,8 @@ refreshRoom?: boolean,
  * `true` for the viewer's note-to-self, the direct room opened for just them (its canonical
  * member key); absent otherwise, a group everyone else left included.
  */
-noteToSelf?: boolean, };
+noteToSelf?: boolean,
+/**
+ * `true` for a Direct room with group controls. Absent otherwise.
+ */
+groupCapable?: boolean, };

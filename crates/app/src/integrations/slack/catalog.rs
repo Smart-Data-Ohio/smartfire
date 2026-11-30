@@ -17,6 +17,7 @@ use serde_json::Value;
 use super::client::{Bounds, Client, Error, ErrorKind};
 use super::runner::{array, present, string, truthy};
 use super::users::{self, SLACKBOT_ID};
+use super::{markdown, writer};
 use crate::app::App;
 
 const PAGE_LIMIT: usize = 1000;
@@ -286,34 +287,32 @@ impl Scan<'_> {
         oldest: Timestamp,
     ) -> anyhow::Result<Option<CatalogConversation>> {
         let mut cursor = None;
+        let bounds = Bounds {
+            oldest: Some(oldest_ts),
+            latest: None,
+        };
         loop {
             self.touch_heartbeat().await?;
             let history = self
                 .retry(|| {
                     self.client.conversations_history(
                         &item.id,
-                        Bounds {
-                            oldest: Some(oldest_ts),
-                            latest: None,
-                        },
+                        bounds,
                         cursor.as_deref(),
                         if cursor.is_none() { 10 } else { 100 },
                     )
                 })
                 .await?;
-            let latest = array(&history["messages"])
-                .iter()
-                .filter(|message| super::markdown::has_importable_content(message))
-                .filter_map(|message| {
-                    let raw = super::markdown::edited_message(message)
-                        .and_then(|edited| edited["ts"].as_str())
-                        .or_else(|| message["ts"].as_str())?;
-                    let time = slack_timestamp(raw)?;
-                    (time >= oldest).then_some((time, raw))
-                })
-                .max_by_key(|(time, _)| *time);
-            if let Some((_, latest)) = latest {
-                item.last_message_at = latest.into();
+            let messages = array(&history["messages"]);
+            let latest = match latest_importable(messages.iter(), oldest) {
+                Some(ts) => Some(ts.to_owned()),
+                None => {
+                    self.probe_replies(&item.id, messages, bounds, oldest)
+                        .await?
+                }
+            };
+            if let Some(latest) = latest {
+                item.last_message_at = latest;
                 break;
             }
             cursor = next_cursor(&history);
@@ -340,6 +339,51 @@ impl Scan<'_> {
             item.member_ids = members.into_iter().collect();
         }
         Ok(Some(item))
+    }
+
+    async fn probe_replies(
+        &self,
+        channel: &str,
+        parents: &[Value],
+        bounds: Bounds<'_>,
+        oldest: Timestamp,
+    ) -> anyhow::Result<Option<String>> {
+        let mut latest = None;
+        for parent in parents {
+            let source = markdown::edited_message(parent).unwrap_or(parent);
+            if !writer::reply_anchor_eligible(source) {
+                continue;
+            }
+            let Some((_, parent_ts)) = in_window(parent, oldest) else {
+                continue;
+            };
+            let mut cursor = None;
+            loop {
+                self.touch_heartbeat().await?;
+                let replies = self
+                    .retry(|| {
+                        self.client.conversations_replies(
+                            channel,
+                            parent_ts,
+                            bounds,
+                            cursor.as_deref(),
+                            10,
+                        )
+                    })
+                    .await?;
+                let messages = array(&replies["messages"])
+                    .iter()
+                    .filter(|message| message_ts(message) != Some(parent_ts));
+                if let Some(ts) = latest_importable(messages, oldest) {
+                    writer::keep_newer(&mut latest, ts);
+                }
+                cursor = next_cursor(&replies);
+                if cursor.is_none() {
+                    break;
+                }
+            }
+        }
+        Ok(latest)
     }
 
     async fn touch_heartbeat(&self) -> Result<()> {
@@ -423,7 +467,30 @@ fn slack_timestamp(text: &str) -> Option<Timestamp> {
     if text.is_empty() {
         return None;
     }
-    super::writer::slack_time(text).ok()
+    writer::slack_time(text).ok()
+}
+
+fn message_ts(message: &Value) -> Option<&str> {
+    markdown::edited_message(message)
+        .and_then(|edited| edited["ts"].as_str())
+        .or_else(|| message["ts"].as_str())
+}
+
+fn in_window(message: &Value, oldest: Timestamp) -> Option<(Timestamp, &str)> {
+    let raw = message_ts(message)?;
+    let time = slack_timestamp(raw)?;
+    (time >= oldest).then_some((time, raw))
+}
+
+fn latest_importable<'a>(
+    messages: impl Iterator<Item = &'a Value>,
+    oldest: Timestamp,
+) -> Option<&'a str> {
+    messages
+        .filter(|message| markdown::has_importable_content(message))
+        .filter_map(|message| in_window(message, oldest))
+        .max_by_key(|(time, _)| *time)
+        .map(|(_, ts)| ts)
 }
 
 fn workspace_user(member: &Value) -> Option<SlackWorkspaceUser> {
