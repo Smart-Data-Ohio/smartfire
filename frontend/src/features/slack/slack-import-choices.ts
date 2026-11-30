@@ -264,18 +264,28 @@ export function channelSummaryLine(summary: ChannelSummary): string {
   return `${plural(summary.selected, "channel")} selected (${split.join(", ")})`;
 }
 
-/** Checks or unchecks every listed channel, leaving the others as they are. */
+/**
+ * "Select all" checks every listed channel except an unchecked private one headed into an Open
+ * room, which the administrator checks by hand after its warning; "Select none" unchecks every
+ * listed channel. Unlisted channels stay as they are.
+ */
 export function checkChannels(
+  channels: readonly SlackCatalogChannel[],
+  rooms: readonly SlackRoomTarget[],
   choices: ChannelChoices,
   ids: readonly string[],
   checked: boolean,
 ): ChannelChoices {
   const listed = new Set(ids);
+  const byId = new Map(channels.map((channel) => [channel.id, channel]));
+
+  const next = (channel: SlackCatalogChannel | undefined, choice: ChannelChoice) =>
+    checked && (choice.checked || channel === undefined || !exposesPrivate(channel, choice, rooms));
 
   return Object.fromEntries(
     Object.entries(choices).map(([id, choice]) => [
       id,
-      listed.has(id) ? { ...choice, checked } : choice,
+      listed.has(id) ? { ...choice, checked: next(byId.get(id), choice) } : choice,
     ]),
   );
 }
@@ -461,7 +471,12 @@ export function mapPeer(
   const importable = dmProblem(dm, next) === null;
   const becameImportable = importable && dmProblem(dm, choice) !== null;
 
-  return { ...next, checked: importable && (choice.checked || becameImportable) };
+  // Fixing one person in a group DM doesn't vouch for another's display-name guess.
+  return {
+    ...next,
+    checked:
+      importable && (choice.checked || (becameImportable && !unconfirmedNameMatch(dm, next))),
+  };
 }
 
 export interface DmFilter {
@@ -501,7 +516,10 @@ export function importedDms(conversations: readonly SlackCatalogDm[]): number {
   return conversations.filter((dm) => dm.coverage !== null).length;
 }
 
-/** The DMs that would be imported: checked, importable, and not hidden as already imported. */
+/**
+ * The DMs that would be imported: checked, importable, resting on no unconfirmed display-name
+ * guess, and not hidden as already imported.
+ */
 export function selectedDms(
   conversations: readonly SlackCatalogDm[],
   choices: DmChoices,
@@ -513,6 +531,7 @@ export function selectedDms(
     return (
       choice?.checked === true &&
       dmProblem(dm, choice) === null &&
+      !unconfirmedNameMatch(dm, choice) &&
       (showImported || dm.coverage === null)
     );
   });

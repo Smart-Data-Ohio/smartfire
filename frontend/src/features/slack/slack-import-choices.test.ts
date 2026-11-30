@@ -9,6 +9,7 @@ import {
   channelShown,
   channelSummary,
   channelSummaryLine,
+  checkChannels,
   checkDm,
   checkDms,
   coverageLabel,
@@ -247,6 +248,32 @@ describe("the admin modal's channel choices", () => {
     expect(exposesPrivate(publicIntoOpen, at(choices, "C7"), ROOMS)).toBe(false);
   });
 
+  it("leave an unchecked private channel headed into an Open room out of Select all", () => {
+    const left = channel({ id: "G5", name: "secret", isPrivate: true, lockedRoomId: 1 });
+    const ticked = channel({ id: "G6", name: "board", isPrivate: true, lockedRoomId: 1 });
+    const open = channel({ id: "C7", name: "news" });
+    const channels = [left, ticked, open];
+    const catalog = { ...adminCatalog, channels, rooms: ROOMS };
+    const ids = channels.map((each) => each.id);
+    const start = initialChannelChoices(channels, ROOMS);
+
+    // The administrator ticks G6 by hand after its warning, then clears and selects everything.
+    const touched = { ...start, G6: { ...at(start, "G6"), checked: true } };
+    const all = checkChannels(channels, ROOMS, touched, ids, true);
+    const none = checkChannels(channels, ROOMS, all, ids, false);
+
+    expect(all.G5?.checked).toBe(false);
+    expect(all.G6?.checked).toBe(true);
+    expect(all.C7?.checked).toBe(true);
+    expect(adminImportBody(catalog, all, false)?.channels).toEqual([
+      { conversationId: "G6", action: "merge", roomId: 1, allowOpenRoom: true },
+      { conversationId: "C7", action: "create", name: "news" },
+    ]);
+    expect(Object.values(none).some((choice) => choice.checked)).toBe(false);
+    // Select all after Select none leaves both warned channels for the administrator.
+    expect(checkChannels(channels, ROOMS, none, ids, true).G6?.checked).toBe(false);
+  });
+
   it("confirm the Open room only for a private channel merged into one", () => {
     const secret = channel({ id: "G2", name: "leadership", isPrivate: true });
     const catalog = { ...adminCatalog, channels: [secret], rooms: ROOMS };
@@ -338,6 +365,41 @@ describe("the personal modal's DM choices", () => {
     expect(dmProblem(group, fixed)).toBeNull();
     expect(fixed.checked).toBe(true);
     expect(takenUserIds(fixed, "U4")).toEqual(new Set([3]));
+  });
+
+  it("leave a group DM unchecked when fixing one person leaves another's name match unconfirmed", () => {
+    const guessed = { ...peer("U1", 7), matchSource: "name", verified: false };
+    const group = dm({ id: "M9", kind: "mpim", peers: [guessed, peer("U2", 7)] });
+    const catalog = { ...personalCatalog, conversations: [group] };
+    const start = at(initialDmChoices([group]), "M9");
+
+    expect(dmProblem(group, start)).toBe("Each person must map to a different Smartfire account");
+
+    // Moving Peer 2 to someone else clears the problem but vouches for nobody else.
+    const fixed = mapPeer(group, start, "U2", 8);
+
+    expect(fixed).toEqual({ checked: false, mappings: { U1: 7, U2: 8 }, confirmed: ["U2"] });
+    expect(personalImportBody(catalog, { M9: fixed }, false, "1m")).toBeNull();
+    // Even a checked row can't submit a guess nobody confirmed.
+    expect(
+      personalImportBody(catalog, { M9: { ...fixed, checked: true } }, false, "1m"),
+    ).toBeNull();
+
+    // Confirming Peer 1 by picking it, then checking the row, submits both.
+    const confirmed = mapPeer(group, fixed, "U1", 7);
+
+    expect(confirmed.confirmed).toEqual(["U2", "U1"]);
+    expect(
+      personalImportBody(catalog, { M9: checkDm(group, confirmed, true) }, false, "1m"),
+    ).toEqual({
+      window: "1m",
+      conversations: [{ conversationId: "M9", userMappings: { U1: 7, U2: 8 } }],
+    });
+    // Checking the row by hand confirms everyone it shows.
+    expect(personalImportBody(catalog, { M9: checkDm(group, fixed, true) }, false, "1m")).toEqual({
+      window: "1m",
+      conversations: [{ conversationId: "M9", userMappings: { U1: 7, U2: 8 } }],
+    });
   });
 
   it("check a DM once its person is matched, and uncheck it when cleared", () => {

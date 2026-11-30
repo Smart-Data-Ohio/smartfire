@@ -112,9 +112,9 @@ export function otherIds(selected: readonly number[], viewerId: number | null): 
 }
 
 /**
- * Adding people to a DM: a group-capable one (more than one other member, or a name) grows in
- * place; a one-to-one can't, so it starts a new group DM with everyone instead (the contract's
- * `DirectRoom#group_capable?`).
+ * Adding people to a DM: a group-capable one (the server's `groupCapable`: more than one other
+ * member, a name, or an imported group DM) grows in place, keeping its room; a one-to-one can't,
+ * so it starts a new group DM with everyone instead (the contract's `DirectRoom#group_capable?`).
  */
 export type AddPlan =
   | { readonly kind: "add"; readonly userIds: readonly number[] }
@@ -122,10 +122,10 @@ export type AddPlan =
 
 export function addPlan(
   memberIds: readonly number[],
-  named: boolean,
+  groupCapable: boolean,
   picked: readonly number[],
 ): AddPlan {
-  return memberIds.length > 1 || named
+  return memberIds.length > 1 || groupCapable
     ? { kind: "add", userIds: picked }
     : { kind: "new-group", userIds: [...memberIds, ...picked] };
 }

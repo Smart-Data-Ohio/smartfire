@@ -98,6 +98,11 @@ describe("addPlan", () => {
     expect(addPlan([3], true, [2])).toEqual({ kind: "add", userIds: [2] });
   });
 
+  it("grows an unnamed two-person DM the server calls group-capable in place", () => {
+    // An imported Slack group DM down to one other member keeps its room.
+    expect(addPlan([3], true, [2, 4])).toEqual({ kind: "add", userIds: [2, 4] });
+  });
+
   it("starts a new group from a one-to-one, with its member", () => {
     expect(addPlan([3], false, [2, 4])).toEqual({ kind: "new-group", userIds: [3, 2, 4] });
   });

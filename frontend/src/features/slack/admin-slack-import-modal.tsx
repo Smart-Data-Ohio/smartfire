@@ -567,14 +567,18 @@ function SelectStep({
           <Button
             size="sm"
             variant="ghost"
-            onClick={() => onChoices(checkChannels(choices, shownIds, true))}
+            onClick={() =>
+              onChoices(checkChannels(catalog.channels, catalog.rooms, choices, shownIds, true))
+            }
           >
             Select all
           </Button>
           <Button
             size="sm"
             variant="ghost"
-            onClick={() => onChoices(checkChannels(choices, shownIds, false))}
+            onClick={() =>
+              onChoices(checkChannels(catalog.channels, catalog.rooms, choices, shownIds, false))
+            }
           >
             Select none
           </Button>
