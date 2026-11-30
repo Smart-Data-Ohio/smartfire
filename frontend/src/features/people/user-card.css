@@ -63,6 +63,20 @@
     display: contents;
   }
 
+  /*
+   * A list row's author avatar on a touch phone: its target grows to a thumb's size around the
+   * avatar, and the negative margin keeps the row's layout where it was. A row with a smaller
+   * avatar sets --row-avatar-size.
+   */
+  .user-card-touch-avatar {
+    display: inline-grid;
+    flex-shrink: 0;
+    place-items: center;
+    min-width: var(--touch-target);
+    min-height: var(--touch-target);
+    margin: calc((var(--row-avatar-size, 36px) - var(--touch-target)) / 2);
+  }
+
   /* ── The card ─────────────────────────────────────────────────────────── */
 
   .popover.user-card-surface {

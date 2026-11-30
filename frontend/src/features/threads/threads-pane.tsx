@@ -9,8 +9,7 @@ import { Tabs } from "../../ui/tabs.tsx";
 import { PaneFrame, RoomName } from "../panes/pane-frame.tsx";
 import { PaneEmpty, PaneError, PaneListSkeleton } from "../panes/pane-states.tsx";
 import { usePaneNavigation } from "../panes/use-right-pane.ts";
-import { UserAvatar } from "../people/user-avatar.tsx";
-import { AuthorCardTrigger } from "../people/user-card-trigger.tsx";
+import { RowAuthorAvatar, RowAuthorName } from "../people/user-card-trigger.tsx";
 import { WorkLinks, WorkSummary } from "../work/work-facts.tsx";
 import { PrivateGlyph } from "./private-thread.tsx";
 import {
@@ -84,9 +83,7 @@ export function ThreadRow({
     <li>
       <div className="thread-row" data-unread={unread || undefined}>
         <button type="button" className="thread-row-cover" aria-label={label} onClick={onOpen} />
-        <AuthorCardTrigger userId={thread.creatorId} placement="right-start" duplicate>
-          <UserAvatar userId={thread.creatorId} size={32} decorative />
-        </AuthorCardTrigger>
+        <RowAuthorAvatar userId={thread.creatorId} size={32} />
         <span className="thread-row-main">
           <span className="thread-row-name">
             {thread.visibility === "private" ? <PrivateGlyph /> : null}
@@ -94,9 +91,9 @@ export function ThreadRow({
             {unread ? <span className="thread-row-dot" aria-label="Unread" role="img" /> : null}
           </span>
           <span className="thread-row-meta">
-            <AuthorCardTrigger userId={thread.creatorId}>
+            <RowAuthorName userId={thread.creatorId}>
               <span className="thread-row-author">{creatorName}</span>
-            </AuthorCardTrigger>
+            </RowAuthorName>
             <span aria-hidden="true">·</span>
             <span className="tabular">{replyCountLabel(thread.replyCount)}</span>
             <span aria-hidden="true">·</span>

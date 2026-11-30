@@ -307,6 +307,8 @@
   }
 
   .thread-row {
+    --row-avatar-size: 32px;
+
     position: relative;
     display: flex;
     align-items: flex-start;
