@@ -60,7 +60,7 @@ async fn join_room(c: &mut Ctx) -> Result {
     let Some((room, membership)) = join_open_room(c, id).await? else {
         return Err(Error::NotFound);
     };
-    // Hiding is the only way to leave an open room, so joining one brings it back to the sidebar.
+    // Joining also brings an existing invisible membership back to the sidebar.
     if !membership
         .involvement
         .is_some_and(|involvement| involvement != Involvement::Invisible)

@@ -114,7 +114,7 @@ async fn form(c: &Ctx, kind: api::RoomKind, room: Option<Room>) -> Result<api::R
                 } else {
                     can_administer
                 };
-            let can_leave = room.is_some() && kind == api::RoomKind::Direct;
+            let can_leave = room.is_some();
             let conversion_types = if room.is_some()
                 && can_administer
                 && matches!(kind, api::RoomKind::Open | api::RoomKind::Closed)
@@ -691,9 +691,6 @@ async fn destroy_room(c: &mut Ctx) -> Result {
 async fn leave_room(c: &mut Ctx) -> Result {
     before_actions(c).await?;
     let (_, room) = set_room(c).await?;
-    if !room.direct() {
-        return Err(Error::NotFound);
-    }
     let deleted = rooms::leave_operation(c, &room).await?;
     c.json(
         StatusCode::OK,

@@ -1,5 +1,6 @@
 //! Quick-switcher read model. Five scoped queries regardless of collection size; no HTML.
 use campfire_db::{Connection, Membership, RoomType, User};
+use campfire_richtext::ruby::is_blank;
 use rails_compat::Secrets;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -40,11 +41,17 @@ pub struct SwitcherThread {
     pub url: String,
 }
 
+pub enum DirectLabels {
+    RoomName,
+    PeerNames,
+}
+
 pub fn load(
     conn: &Connection,
     secrets: &Secrets,
     user: &User,
     base_url: &str,
+    direct_labels: DirectLabels,
 ) -> campfire_db::Result<Switcher> {
     let memberships = Membership::switcher_with_ordered_room(conn, user.id)?;
     let mut members_by_room: HashMap<i64, Vec<User>> = HashMap::new();
@@ -62,7 +69,10 @@ pub fn load(
                 .get(&room.id)
                 .map(Vec::as_slice)
                 .unwrap_or_default();
-            let name = if room.direct() {
+            let name = if room.direct()
+                && (matches!(direct_labels, DirectLabels::PeerNames)
+                    || room.name.as_deref().is_none_or(is_blank))
+            {
                 let names: Vec<String> = members
                     .iter()
                     .filter(|u| u.id != user.id)

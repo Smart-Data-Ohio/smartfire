@@ -12,7 +12,7 @@ use serde_json::json;
 
 use super::api_tests::{ALL_PETS, Sync, app, get, json_body, parse, serve, tag};
 use crate::controllers::presenters::test_support::{
-    BENDER, Browser, DAVID, DIRECT_DAVID_JASON, DIRECT_KEVIN_BENDER, JASON, KEVIN, Reply, Req,
+    BENDER, Browser, DAVID, DIRECT_DAVID_JASON, DIRECT_KEVIN_BENDER, HQ, JASON, KEVIN, Reply, Req,
     TestApp,
 };
 
@@ -174,6 +174,93 @@ async fn close_direct_clears_unread_and_keeps_the_room_in_switcher() {
 }
 
 #[tokio::test]
+async fn me_last_room_skips_closed_directs_in_the_cookie_and_fallback() {
+    let a = app(true).await.expect("restored default seed");
+    let mut david = a.sign_in(DAVID).await;
+    a.db()
+        .write(|tx| {
+            for (id, created_at) in [
+                (DIRECT_DAVID_JASON, "2000-01-01 00:00:00"),
+                (HQ, "2000-01-02 00:00:00"),
+            ] {
+                tx.conn()
+                    .execute("UPDATE rooms SET created_at=? WHERE id=?", (created_at, id))?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let me: api::Me = parse(&david.send(get("/api/v1/me")).await);
+    assert_eq!(me.last_room_id, Some(DIRECT_DAVID_JASON));
+
+    let reply = david
+        .write(json_body(
+            Method::PUT,
+            &format!("/api/v1/rooms/{HQ}/involvement"),
+            &json!({"involvement": "invisible"}),
+        ))
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+    close_direct(&mut david, DIRECT_DAVID_JASON).await;
+    let me: api::Me = parse(&david.send(get("/api/v1/me")).await);
+    assert_eq!(me.last_room_id, Some(HQ));
+
+    david.absorb_cookie_header(&format!("last_room={GROUP}"));
+    let me: api::Me = parse(&david.send(get("/api/v1/me")).await);
+    assert_eq!(me.last_room_id, Some(GROUP));
+    close_direct(&mut david, GROUP).await;
+    let me: api::Me = parse(&david.send(get("/api/v1/me")).await);
+    assert_eq!(me.last_room_id, Some(HQ));
+
+    a.db()
+        .write(|tx| {
+            tx.conn().execute(
+                "DELETE FROM memberships WHERE user_id=? AND closed_at IS NULL",
+                [DAVID],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let me: api::Me = parse(&david.send(get("/api/v1/me")).await);
+    assert_eq!(me.last_room_id, None);
+}
+
+#[tokio::test]
+async fn switcher_keeps_the_name_of_a_closed_two_person_group_direct() {
+    let a = app(true).await.expect("restored default seed");
+    let mut david = a.sign_in(DAVID).await;
+    let name = "Design handoff";
+    let reply = david
+        .write(json_body(
+            Method::PATCH,
+            &format!("/api/v1/directs/{GROUP}"),
+            &json!({"name": name}),
+        ))
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+    for user in [JZ, KEVIN] {
+        let reply = a
+            .sign_in(user)
+            .await
+            .write(Req::new(
+                Method::DELETE,
+                &format!("/api/v1/rooms/{GROUP}/membership"),
+            ))
+            .await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+    }
+    close_direct(&mut david, GROUP).await;
+    let switcher: api::Switcher = parse(&david.send(get("/api/v1/switcher")).await);
+    let item = switcher
+        .rooms
+        .iter()
+        .find(|room| room.room_id == GROUP)
+        .unwrap();
+    assert_eq!(item.name, name);
+}
+
+#[tokio::test]
 async fn close_direct_rejects_channels_outsiders_and_note_to_self() {
     let a = app(true).await.expect("restored default seed");
     let mut david = a.sign_in(DAVID).await;
@@ -296,6 +383,65 @@ async fn close_direct_reopens_through_both_routes_and_preserves_preferences() {
         assert_eq!(after.notifications, settings.notifications);
     }
     server.abort();
+}
+
+#[tokio::test]
+async fn close_direct_legacy_invisible_reopen_preserves_explicit_notification_overrides() {
+    let a = app(true).await.expect("restored default seed");
+    let mut david = a.sign_in(DAVID).await;
+    let room_id = DIRECT_DAVID_JASON;
+    let override_path = format!("$.room_notification_levels.\"{room_id}\"");
+    for via_create in [false, true] {
+        for (level, expected_type) in [("\"nothing\"", "text"), ("null", "null")] {
+            let path = override_path.clone();
+            a.db()
+                .write(move |tx| {
+                    let mut membership =
+                        Membership::find_by_room_and_user(tx.conn(), room_id, DAVID)?.unwrap();
+                    membership.update_involvement(tx, campfire_db::Involvement::Invisible)?;
+                    tx.conn().execute(
+                        "UPDATE users SET inbox_preferences=json_set(COALESCE(inbox_preferences, '{}'), ?, json(?)) WHERE id=?",
+                        (path, level, DAVID),
+                    )?;
+                    Ok(())
+                })
+                .await
+                .unwrap();
+            close_direct(&mut david, room_id).await;
+            let request = if via_create {
+                json_body(
+                    Method::POST,
+                    "/api/v1/directs",
+                    &json!({"userIds": [JASON]}),
+                )
+            } else {
+                Req::new(Method::DELETE, &format!("/api/v1/directs/{room_id}/close"))
+            };
+            let reply = david.write(request).await;
+            assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+            let row: api::SidebarRow = parse(&reply);
+            assert_eq!(row.room.id, room_id);
+            assert_eq!(row.membership.involvement, api::Involvement::Everything);
+            assert!(!direct_membership(&a, room_id, DAVID).await.closed());
+            let path = override_path.clone();
+            let stored: (Option<String>, Option<String>) = a
+                .db()
+                .read(move |conn| {
+                    Ok(conn.query_row(
+                        "SELECT json_type(inbox_preferences, ?1), json_extract(inbox_preferences, ?1) FROM users WHERE id=?2",
+                        (path, DAVID),
+                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    )?)
+                })
+                .await
+                .unwrap();
+            assert_eq!(stored.0.as_deref(), Some(expected_type), "{}", reply.text());
+            assert_eq!(
+                stored.1.as_deref(),
+                (expected_type == "text").then_some("nothing")
+            );
+        }
+    }
 }
 
 #[tokio::test]

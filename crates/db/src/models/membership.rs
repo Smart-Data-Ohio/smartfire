@@ -622,6 +622,15 @@ impl Membership {
                 &super::workspace_category::WorkspaceOrganized,
             ));
         }
+        self.store_involvement(tx, involvement)
+    }
+
+    /// Restore the involvement of a legacy invisible DM while retaining its notification override.
+    pub fn restore_legacy_invisible_direct(&mut self, tx: &Tx<'_>) -> Result<()> {
+        self.store_involvement(tx, Some(Involvement::Everything))
+    }
+
+    fn store_involvement(&mut self, tx: &Tx<'_>, involvement: Option<Involvement>) -> Result<()> {
         let now = tx.now();
         tx.conn().execute_cached(
             r#"UPDATE "memberships" SET "involvement" = ?, "updated_at" = ? WHERE "memberships"."id" = ?"#,
@@ -664,6 +673,7 @@ impl Membership {
         tx: &Tx<'_>,
         room_id: i64,
         creator_id: i64,
+        thread_id: Option<i64>,
     ) -> Result<Vec<(i64, i64)>> {
         if !sql::exists(
             tx.conn(),
@@ -673,15 +683,17 @@ impl Membership {
             return Ok(Vec::new());
         }
         let visible = super::ignore_policy::visible_sql("memberships.user_id", "?3");
+        let readable = super::channel_thread::readable_by_sql("?4", "memberships.user_id");
         query_all(
             tx.conn(),
             &format!(
                 "UPDATE memberships SET closed_at = NULL, updated_at = ?1
                  WHERE room_id = ?2 AND closed_at IS NOT NULL
                    AND (user_id = ?3 OR {visible})
+                   AND (?4 IS NULL OR ({readable}))
                  RETURNING id, user_id"
             ),
-            params![tx.now(), room_id, creator_id],
+            params![tx.now(), room_id, creator_id, thread_id],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
     }

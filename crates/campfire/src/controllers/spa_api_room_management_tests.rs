@@ -2,7 +2,7 @@
 //! audit records, jobs and publications. Missing seeds fail rather than silently skip.
 use axum::http::{Method, StatusCode};
 use campfire_api_types as api;
-use campfire_db::{CachedStatements, Room, RoomType};
+use campfire_db::{CachedStatements, Membership, Room, RoomType, StageRole};
 use serde_json::{Value, json};
 
 use super::admin_tests::{
@@ -814,6 +814,135 @@ async fn spa_api_rooms_direct_leave_matches_classic() {
 }
 
 #[tokio::test]
+async fn spa_api_room_management_leave_preserves_channels_and_allows_open_rejoin() {
+    use super::api_tests::{Sync, serve};
+
+    let a = app().await.expect("frozen seeds required");
+    let (addr, server) = serve(&a).await;
+    let mut david = a.sign_in(DAVID).await;
+    let mut kevin = a.sign_in(KEVIN).await;
+    for name in ["open", "closed", "board", "voice", "stage"] {
+        let room_type = kind(name);
+        let id = a
+            .db()
+            .write(move |tx| {
+                let room = Room::create_for_atomically(
+                    tx,
+                    room_type,
+                    Some(&format!("Leave {name} room")),
+                    DAVID,
+                    &[DAVID, KEVIN],
+                )?;
+                if room_type == RoomType::Open {
+                    // Open rooms grant access to active users on creation. Set up two members.
+                    tx.conn().execute_cached(
+                        "DELETE FROM memberships WHERE room_id=? AND user_id NOT IN (?, ?)",
+                        (room.id, DAVID, KEVIN),
+                    )?;
+                }
+                Ok(room.id)
+            })
+            .await
+            .unwrap();
+        david.absorb_cookie_header(&format!("last_room={id}"));
+        let cookie = david.cookie_header();
+        let mut kevin_sync = Sync::connect(addr, &kevin.cookie_header(), &[]).await;
+        kevin_sync.welcome().await;
+        let mut sync = Sync::connect(addr, &cookie, &[]).await;
+        let Some(api::ServerFrame::Welcome { epoch, seq, .. }) = sync.next().await else {
+            panic!("expected welcome for {name}");
+        };
+        let me: api::Me = parse(&david.send(get("/api/v1/me")).await);
+        assert_eq!(me.last_room_id, Some(id), "{name}");
+        let sidebar: api::Sidebar = parse(&david.send(get("/api/v1/sidebar")).await);
+        assert!(sidebar.rows.iter().any(|row| row.room.id == id), "{name}");
+
+        let path = format!("/api/v1/rooms/{id}/membership");
+        let reply = write(&mut david, Method::DELETE, &path, json!({})).await;
+        assert_eq!(reply.status, StatusCode::OK, "{name}: {}", reply.text());
+        assert_eq!(reply.json(), json!({"roomId": id, "deleted": false}));
+        // Leaving resets David's connections. Resume from his cursor before the leave.
+        let mut sync = Sync::open(addr, &cookie, &[], json!({"epoch": epoch, "seq": seq})).await;
+        assert!(matches!(
+            sync.next().await,
+            Some(api::ServerFrame::Welcome { resumed: true, .. })
+        ));
+        let removed = sync
+            .until(
+                |event| {
+                    matches!(&event.payload, api::SyncPayload::SidebarRowRemoved(row)
+                    if row.room_id == id && row.refresh_room == Some(true))
+                },
+                |_| false,
+            )
+            .await;
+        assert_eq!(removed.topic, "user");
+        let sidebar: api::Sidebar = parse(&david.send(get("/api/v1/sidebar")).await);
+        assert!(!sidebar.rows.iter().any(|row| row.room.id == id), "{name}");
+        let me: api::Me = parse(&david.send(get("/api/v1/me")).await);
+        assert_ne!(me.last_room_id, Some(id), "{name}");
+        a.db()
+            .read(move |conn| {
+                let room = Room::find(conn, id)?;
+                assert!(room.deleted_at.is_none());
+                assert_eq!(room.user_ids(conn)?, [KEVIN]);
+                if room.stage() {
+                    let kevin = Membership::find_by_room_and_user(conn, id, KEVIN)?.unwrap();
+                    assert_eq!(kevin.stage_role, Some(StageRole::Host));
+                }
+                Ok(())
+            })
+            .await
+            .unwrap();
+
+        let reply = write(&mut david, Method::DELETE, &path, json!({})).await;
+        assert_eq!(
+            reply.status,
+            StatusCode::NOT_FOUND,
+            "{name}: {}",
+            reply.text()
+        );
+        let reply = write(&mut kevin, Method::DELETE, &path, json!({})).await;
+        assert_eq!(reply.status, StatusCode::OK, "{name}: {}", reply.text());
+        assert_eq!(reply.json(), json!({"roomId": id, "deleted": false}));
+        a.db()
+            .read(move |conn| {
+                let room = Room::find(conn, id)?;
+                assert!(room.deleted_at.is_none());
+                assert!(room.user_ids(conn)?.is_empty());
+                Ok(())
+            })
+            .await
+            .unwrap();
+
+        if room_type == RoomType::Open {
+            let reply = david.send(get("/api/v1/rooms/browse?joinable=1")).await;
+            let directory: api::ChannelDirectory = parse(&reply);
+            assert!(
+                directory
+                    .channels
+                    .iter()
+                    .any(|channel| channel.room_id == id && !channel.joined)
+            );
+            let reply = write(
+                &mut david,
+                Method::POST,
+                &format!("/api/v1/rooms/{id}/join"),
+                json!({}),
+            )
+            .await;
+            assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+            let joined: api::RoomJoin = parse(&reply);
+            assert_eq!(joined.detail.membership.user_id, DAVID);
+            assert_eq!(joined.row.unwrap().room.id, id);
+            let sidebar: api::Sidebar = parse(&david.send(get("/api/v1/sidebar")).await);
+            assert!(sidebar.rows.iter().any(|row| row.room.id == id));
+        }
+    }
+    server.abort();
+}
+
+#[tokio::test]
 async fn spa_api_rooms_form_defaults_and_member_permissions_match_classic() {
     let a = app().await.expect("frozen seeds required");
     let mut david = a.sign_in(DAVID).await;
@@ -848,7 +977,7 @@ async fn spa_api_rooms_form_defaults_and_member_permissions_match_classic() {
         let form: api::RoomForm = parse(&kevin.send(get(&path)).await);
         assert_eq!(form.can_submit, name == "direct");
         assert!(!form.can_delete);
-        assert_eq!(form.can_leave, name == "direct");
+        assert!(form.can_leave);
         assert!(form.candidate_ids.contains(&LOU));
         if name != "direct" {
             let body = if name == "open" {

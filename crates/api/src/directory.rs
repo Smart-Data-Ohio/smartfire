@@ -11,7 +11,7 @@ use campfire_db::models::room_members;
 use campfire_db::models::workspace_presence_lease::Presence as LeasePresence;
 use campfire_db::{Involvement, Membership, Room, User, UserStar};
 use campfire_kit::{Ctx, Error, Result, StatusCode};
-use campfire_rooms::controllers::rooms::{audit_room, directs, involvements};
+use campfire_rooms::controllers::rooms::{audit_room, directs};
 use campfire_runtime::concerns;
 use campfire_runtime::context::db_error;
 
@@ -226,7 +226,7 @@ async fn reveal(c: &Ctx, room: &Room, viewer: i64) -> Result<()> {
                 membership.reopen_direct(tx)?;
             }
             if was_hidden {
-                involvements::change_in(tx, &mut membership, Some(Involvement::Everything))?;
+                membership.restore_legacy_invisible_direct(tx)?;
             }
             Ok((was_closed || was_hidden).then_some(membership))
         })
@@ -564,7 +564,13 @@ async fn show_switcher(c: &mut Ctx) -> Result {
         .app()
         .db
         .read(move |conn| {
-            let loaded = switcher::load(conn, &secrets, &viewer, &base_url)?;
+            let loaded = switcher::load(
+                conn,
+                &secrets,
+                &viewer,
+                &base_url,
+                switcher::DirectLabels::RoomName,
+            )?;
             let people: Vec<api::SwitcherPerson> = loaded
                 .people
                 .iter()
