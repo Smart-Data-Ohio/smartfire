@@ -100,6 +100,10 @@ fn dump(conn: &Connection, table: &str) -> Vec<String> {
                     assert_eq!(row.get::<_, Option<String>>(*i).unwrap(), None);
                     return false;
                 }
+                if table == "memberships" && name.as_str() == "closed_at" {
+                    assert_eq!(row.get::<_, Option<crate::Timestamp>>(*i).unwrap(), None);
+                    return false;
+                }
                 if (table == "rooms" && name.as_str() == "client_room_id")
                     || (table == "channel_threads" && name.as_str() == "client_post_id")
                 {

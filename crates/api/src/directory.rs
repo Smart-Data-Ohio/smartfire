@@ -36,6 +36,14 @@ endpoint!(
     rename_direct => patch_direct
 );
 endpoint!(
+    /// `POST /api/v1/directs/:room_id/close`
+    close_direct => post_close_direct
+);
+endpoint!(
+    /// `DELETE /api/v1/directs/:room_id/close`
+    reopen_direct => delete_close_direct
+);
+endpoint!(
     /// `GET /api/v1/rooms/:room_id/members`
     members => index_members
 );
@@ -179,20 +187,7 @@ async fn post_direct(c: &mut Ctx) -> Result {
     } else {
         reveal(c, &room, viewer).await?;
     }
-    let now = crate::endpoints::now(c);
-    let row = c
-        .app()
-        .db
-        .read_snapshot(move |conn| {
-            // Both read again in the snapshot that renders the row.
-            let room = Room::find(conn, room.id)?;
-            let membership = Membership::find_by_room_and_user(conn, room.id, viewer)?
-                .ok_or(campfire_db::Error::RecordNotFound("Membership"))?;
-            dto::sidebar_row(conn, &room, &membership, now)
-        })
-        .await
-        .map_err(db_error)?
-        .ok_or(Error::NotFound)?;
+    let row = direct_sidebar_row(c, room.id, viewer).await?;
     let status = if created {
         StatusCode::CREATED
     } else {
@@ -201,18 +196,44 @@ async fn post_direct(c: &mut Ctx) -> Result {
     c.json(status, &row)
 }
 
-/// Opening a direct room the viewer hid shows it again (at the direct default, `everything`), so
-/// the conversation they asked for, a note-to-self included, has a row to answer.
+async fn direct_sidebar_row(c: &Ctx, room_id: i64, viewer: i64) -> Result<api::SidebarRow> {
+    let now = now(c);
+    c.app()
+        .db
+        .read_snapshot(move |conn| {
+            let room = Room::find(conn, room_id)?;
+            let membership = Membership::find_by_room_and_user(conn, room.id, viewer)?
+                .ok_or(campfire_db::Error::RecordNotFound("Membership"))?;
+            dto::sidebar_row(conn, &room, &membership, now)
+        })
+        .await
+        .map_err(db_error)?
+        .ok_or(Error::NotFound)
+}
+
+/// Opening a direct restores its row. Only a legacy invisible membership needs a new involvement.
 async fn reveal(c: &Ctx, room: &Room, viewer: i64) -> Result<()> {
     let room_id = room.id;
-    let membership = c
+    let changed = c
         .app()
         .db
-        .read(move |conn| Membership::find_by_room_and_user(conn, room_id, viewer))
+        .write(move |tx| {
+            let mut membership = Membership::find_by_room_and_user(tx.conn(), room_id, viewer)?
+                .ok_or(campfire_db::Error::RecordNotFound("Membership"))?;
+            let was_closed = membership.closed();
+            let was_hidden = membership.involved_in(Involvement::Invisible);
+            if was_closed {
+                membership.reopen_direct(tx)?;
+            }
+            if was_hidden {
+                involvements::change_in(tx, &mut membership, Some(Involvement::Everything))?;
+            }
+            Ok((was_closed || was_hidden).then_some(membership))
+        })
         .await
         .map_err(db_error)?;
-    if let Some(membership) = membership.filter(|m| m.involvement == Some(Involvement::Invisible)) {
-        involvements::change(c, room, membership.id, Some(Involvement::Everything)).await?;
+    if let Some(membership) = changed {
+        c.app().broadcasts.involvement_change(room, &membership);
     }
     Ok(())
 }
@@ -224,6 +245,45 @@ async fn direct_room(c: &mut Ctx) -> Result<Room> {
         return Err(Error::NotFound);
     }
     Ok(room)
+}
+
+async fn post_close_direct(c: &mut Ctx) -> Result {
+    before_actions(c).await?;
+    let room = direct_room(c).await?;
+    let viewer = concerns::require_current_user(c)?.id;
+    let room_id = room.id;
+    let closed = c
+        .app()
+        .db
+        .write(move |tx| {
+            let mut membership = Membership::find_by_room_and_user(tx.conn(), room_id, viewer)?
+                .ok_or(campfire_db::Error::RecordNotFound("Membership"))?;
+            if Room::is_note_to_self_of(tx.conn(), room_id, viewer)? {
+                return Ok(None);
+            }
+            membership.close_direct(tx)?;
+            Ok(Some(membership))
+        })
+        .await
+        .map_err(db_error)?;
+    let Some(membership) = closed else {
+        return Err(fail(
+            c,
+            validation("roomId", "can't close your note to self"),
+        ));
+    };
+    campfire_app::cable::sync::room_read(&c.app().cable, membership.user_id, room.id);
+    c.app().broadcasts.involvement_change(&room, &membership);
+    Ok(c.head(StatusCode::NO_CONTENT))
+}
+
+async fn delete_close_direct(c: &mut Ctx) -> Result {
+    before_actions(c).await?;
+    let room = direct_room(c).await?;
+    let viewer = concerns::require_current_user(c)?.id;
+    reveal(c, &room, viewer).await?;
+    let row = direct_sidebar_row(c, room.id, viewer).await?;
+    c.json(StatusCode::OK, &row)
 }
 
 /// A refused direct room change, as `rooms/directs`' alerts word it.

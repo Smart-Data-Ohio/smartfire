@@ -534,6 +534,11 @@ pub fn routes(app: &AppState) -> Router<Kit> {
             post(unparsed_action(directory::add_direct_members)),
         )
         .route(
+            "/api/v1/directs/{room_id}/close",
+            post(unparsed_action(directory::close_direct))
+                .delete(unparsed_action(directory::reopen_direct)),
+        )
+        .route(
             "/api/v1/rooms/{room_id}/members",
             get(action(directory::members)),
         )

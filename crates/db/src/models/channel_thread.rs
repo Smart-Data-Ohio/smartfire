@@ -954,6 +954,9 @@ impl ChannelThread {
         let Some(thread) = Self::find_by_id(tx.conn(), thread_id)? else {
             return Ok(());
         };
+        let reopened =
+            Membership::reopen_closed_direct_for_message(tx, thread.room_id, message.creator_id)?;
+        super::room_category::SidebarOrganized::emit_memberships(tx, reopened);
         let now = tx.now();
         let mut unread_user_ids = Vec::new();
         let blockers = super::ignore_policy::blockers_of(tx.conn(), message.creator_id)?

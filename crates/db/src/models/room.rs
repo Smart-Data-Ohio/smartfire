@@ -886,6 +886,10 @@ impl Room {
         if message.system_note {
             return Ok(());
         }
+        let reopened =
+            Membership::reopen_closed_direct_for_message(tx, room_id, message.creator_id)?;
+        // A newer root can suppress the preview refresh. Reopening still changes the sidebar.
+        super::room_category::SidebarOrganized::emit_memberships(tx, reopened);
         Self::unread_memberships(tx, room_id, message)
     }
 

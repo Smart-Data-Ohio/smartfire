@@ -7,11 +7,13 @@ use std::time::Duration;
 
 use axum::http::{Method, StatusCode};
 use campfire_api_types as api;
+use campfire_db::Membership;
 use serde_json::json;
 
 use super::api_tests::{ALL_PETS, Sync, app, get, json_body, parse, serve, tag};
 use crate::controllers::presenters::test_support::{
-    BENDER, DAVID, DIRECT_DAVID_JASON, JASON, KEVIN, Reply,
+    BENDER, Browser, DAVID, DIRECT_DAVID_JASON, DIRECT_KEVIN_BENDER, JASON, KEVIN, Reply, Req,
+    TestApp,
 };
 
 /// A closed room of David, Jason, Kevin, JZ, Mallory (banned) and Deploy Bot, with five files.
@@ -41,6 +43,423 @@ fn row_of(event: &api::SyncEvent) -> &api::SidebarRow {
         unreachable!()
     };
     row
+}
+
+async fn close_direct(browser: &mut Browser<'_>, room_id: i64) {
+    let reply = browser
+        .write(Req::new(
+            Method::POST,
+            &format!("/api/v1/directs/{room_id}/close"),
+        ))
+        .await;
+    assert_eq!(reply.status, StatusCode::NO_CONTENT, "{}", reply.text());
+}
+
+fn removed_direct(room_id: i64) -> impl Fn(&api::SyncEvent) -> bool {
+    move |event| {
+        matches!(&event.payload, api::SyncPayload::SidebarRowRemoved(row)
+            if row.room_id == room_id && row.refresh_room.is_none())
+    }
+}
+
+async fn direct_membership(a: &TestApp, room_id: i64, user_id: i64) -> Membership {
+    a.db()
+        .read(move |conn| {
+            let membership = Membership::find_by_room_and_user(conn, room_id, user_id)?.unwrap();
+            Membership::find_stored(conn, membership.id)
+        })
+        .await
+        .unwrap()
+}
+
+async fn post_direct_message(
+    browser: &mut Browser<'_>,
+    room_id: i64,
+    text: &str,
+) -> api::MessageDTO {
+    let reply = browser
+        .write(json_body(
+            Method::POST,
+            &format!("/api/v1/rooms/{room_id}/messages"),
+            &json!({"clientMessageId": text, "markdownSource": text}),
+        ))
+        .await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.text());
+    parse(&reply)
+}
+
+#[tokio::test]
+async fn close_direct_clears_unread_and_keeps_the_room_in_switcher() {
+    let a = app(true).await.expect("restored default seed");
+    let mut david = a.sign_in(DAVID).await;
+    let mut jason = a.sign_in(JASON).await;
+    let pair_message = post_direct_message(&mut jason, DIRECT_DAVID_JASON, "Unread pair").await;
+    let group_message = post_direct_message(&mut jason, GROUP, "Unread group").await;
+    let hide_channel = david
+        .write(json_body(
+            Method::PUT,
+            &format!("/api/v1/rooms/{DESIGNERS}/involvement"),
+            &json!({"involvement": "invisible"}),
+        ))
+        .await;
+    assert_eq!(hide_channel.status, StatusCode::OK);
+    let (addr, server) = serve(&a).await;
+    let mut sync = Sync::connect(addr, &david.cookie_header(), &[]).await;
+    sync.welcome().await;
+    let now = a.db().env().now();
+    let unread_count = || {
+        a.db()
+            .read(move |conn| Membership::unread_count(conn, DAVID, now))
+    };
+    let before = unread_count().await.unwrap();
+    for (room_id, message_id) in [
+        (DIRECT_DAVID_JASON, pair_message.id),
+        (GROUP, group_message.id),
+    ] {
+        let original = direct_membership(&a, room_id, DAVID).await;
+        assert!(original.unread());
+        close_direct(&mut david, room_id).await;
+        sync.until(
+            |event| matches!(&event.payload, api::SyncPayload::RoomRead(read) if read.room_id == room_id),
+            |_| false,
+        )
+        .await;
+        let event = sync.until(removed_direct(room_id), |_| false).await;
+        assert_eq!(event.topic, "user");
+        let closed = direct_membership(&a, room_id, DAVID).await;
+        assert_eq!(closed.id, original.id);
+        assert!(closed.closed());
+        assert_eq!(closed.unread_at, None);
+        assert_eq!(closed.last_read_message_id, Some(message_id));
+        close_direct(&mut david, room_id).await;
+        assert_eq!(direct_membership(&a, room_id, DAVID).await, closed);
+        assert_eq!(
+            david
+                .send(get(&format!("/api/v1/rooms/{room_id}")))
+                .await
+                .status,
+            StatusCode::OK
+        );
+    }
+    assert_eq!(unread_count().await.unwrap(), before - 2);
+    a.db()
+        .write(move |tx| {
+            let mut closed = Membership::find_by_room_and_user(tx.conn(), GROUP, DAVID)?.unwrap();
+            closed.mark_unread_before(
+                tx,
+                &campfire_db::Message::find(tx.conn(), group_message.id)?,
+            )?;
+            assert!(closed.unread());
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert_eq!(unread_count().await.unwrap(), before - 2);
+    let sidebar: api::Sidebar = parse(&david.send(get("/api/v1/sidebar")).await);
+    let switcher: api::Switcher = parse(&david.send(get("/api/v1/switcher")).await);
+    for (room_id, kind) in [
+        (DIRECT_DAVID_JASON, api::SwitcherRoomKind::Dm),
+        (GROUP, api::SwitcherRoomKind::Group),
+    ] {
+        assert!(!sidebar.rows.iter().any(|row| row.room.id == room_id));
+        assert!(
+            switcher
+                .rooms
+                .iter()
+                .any(|room| room.room_id == room_id && room.kind == kind)
+        );
+    }
+    assert!(!switcher.rooms.iter().any(|room| room.room_id == DESIGNERS));
+    server.abort();
+}
+
+#[tokio::test]
+async fn close_direct_rejects_channels_outsiders_and_note_to_self() {
+    let a = app(true).await.expect("restored default seed");
+    let mut david = a.sign_in(DAVID).await;
+    for room_id in [DESIGNERS, DIRECT_KEVIN_BENDER] {
+        for method in [Method::POST, Method::DELETE] {
+            let reply = david
+                .write(Req::new(
+                    method,
+                    &format!("/api/v1/directs/{room_id}/close"),
+                ))
+                .await;
+            assert_eq!(
+                status_and_tag(&reply),
+                (StatusCode::NOT_FOUND, "NotFound".into())
+            );
+        }
+    }
+    let reply = david
+        .write(json_body(
+            Method::POST,
+            "/api/v1/directs",
+            &json!({"userIds": []}),
+        ))
+        .await;
+    let note = parse::<api::SidebarRow>(&reply);
+    assert_eq!(note.note_to_self, Some(true));
+    let reply = david
+        .write(Req::new(
+            Method::POST,
+            &format!("/api/v1/directs/{}/close", note.room.id),
+        ))
+        .await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let api::ApiError::Validation { fields, .. } = parse::<api::ApiErrorResponse>(&reply).error
+    else {
+        panic!("{}", reply.text());
+    };
+    assert!(fields.contains_key("roomId"));
+    assert!(!direct_membership(&a, note.room.id, DAVID).await.closed());
+}
+
+#[tokio::test]
+async fn close_direct_reopens_through_both_routes_and_preserves_preferences() {
+    let a = app(true).await.expect("restored default seed");
+    let mut david = a.sign_in(DAVID).await;
+    let room_id = DIRECT_DAVID_JASON;
+    let close_path = format!("/api/v1/directs/{room_id}/close");
+    let involvement_path = format!("/api/v1/rooms/{room_id}/involvement");
+    let (addr, server) = serve(&a).await;
+    let mut sync = Sync::connect(addr, &david.cookie_header(), &[]).await;
+    sync.welcome().await;
+    for (stored, level, via_create) in [
+        (api::Involvement::Muted, None, false),
+        (
+            api::Involvement::Nothing,
+            Some(api::NotificationLevel::Nothing),
+            true,
+        ),
+        (api::Involvement::Everything, None, false),
+        (api::Involvement::Invisible, None, false),
+    ] {
+        let reply = david
+            .write(json_body(
+                Method::PUT,
+                &involvement_path,
+                &json!({"involvement": stored}),
+            ))
+            .await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+        let hidden = stored == api::Involvement::Invisible;
+        if hidden {
+            sync.until(removed_direct(room_id), |_| false).await;
+        } else {
+            sync.until(upserted(true, room_id), |_| false).await;
+        }
+        let settings_update = if stored == api::Involvement::Muted || hidden {
+            json!({"defaultNotificationLevel": "mentions", "roomMute": {"roomId": room_id, "duration": "forever"}})
+        } else {
+            json!({"defaultNotificationLevel": "mentions", "roomNotification": {"roomId": room_id, "level": level}})
+        };
+        let reply = david
+            .write(json_body(
+                Method::PATCH,
+                "/api/v1/settings/notifications",
+                &settings_update,
+            ))
+            .await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+        let settings: api::Settings = parse(&reply);
+        let original = direct_membership(&a, room_id, DAVID).await;
+        close_direct(&mut david, room_id).await;
+        sync.until(removed_direct(room_id), |_| false).await;
+        assert_eq!(
+            direct_membership(&a, room_id, DAVID).await.involvement,
+            original.involvement
+        );
+        let reopen = if via_create {
+            json_body(
+                Method::POST,
+                "/api/v1/directs",
+                &json!({"userIds": [JASON]}),
+            )
+        } else {
+            Req::new(Method::DELETE, &close_path)
+        };
+        let reply = david.write(reopen).await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+        let row: api::SidebarRow = parse(&reply);
+        let expected = if hidden {
+            api::Involvement::Everything
+        } else {
+            stored
+        };
+        assert_eq!(row.room.id, room_id);
+        assert_eq!(row.membership.involvement, expected);
+        assert!(!direct_membership(&a, room_id, DAVID).await.closed());
+        let event = sync.until(upserted(true, room_id), |_| false).await;
+        assert_eq!(row_of(&event).membership.involvement, expected);
+        let after: api::Settings = parse(&david.send(get("/api/v1/settings")).await);
+        assert_eq!(after.notifications, settings.notifications);
+    }
+    server.abort();
+}
+
+#[tokio::test]
+async fn close_direct_favorite_keeps_its_position_and_does_not_count_when_moving_rows() {
+    let a = app(true).await.expect("restored default seed");
+    a.db()
+        .write(|tx| {
+            for mut member in Membership::favorites_for_user(tx.conn(), DAVID)? {
+                member.unfavorite(tx)?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let mut david = a.sign_in(DAVID).await;
+    for room_id in [DIRECT_DAVID_JASON, DESIGNERS, ALL_PETS] {
+        let reply = david
+            .write(Req::new(
+                Method::POST,
+                &format!("/api/v1/rooms/{room_id}/favorite"),
+            ))
+            .await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+    }
+    close_direct(&mut david, DIRECT_DAVID_JASON).await;
+    assert_eq!(
+        direct_membership(&a, DIRECT_DAVID_JASON, DAVID)
+            .await
+            .favorite_position,
+        Some(0)
+    );
+    let reply = david
+        .write(json_body(
+            Method::PATCH,
+            &format!("/api/v1/rooms/{DESIGNERS}/favorite"),
+            &json!({"position": 1}),
+        ))
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+    let favorites: api::FavoriteList = parse(&reply);
+    assert_eq!(
+        favorites
+            .rows
+            .iter()
+            .map(|row| row.room.id)
+            .collect::<Vec<_>>(),
+        [ALL_PETS, DESIGNERS]
+    );
+    let reply = david
+        .write(Req::new(
+            Method::DELETE,
+            &format!("/api/v1/directs/{DIRECT_DAVID_JASON}/close"),
+        ))
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+    assert_eq!(
+        parse::<api::SidebarRow>(&reply)
+            .membership
+            .favorite_position,
+        Some(0)
+    );
+}
+
+#[tokio::test]
+async fn close_direct_new_roots_reopen_pair_and_muted_group_even_with_a_newer_preview() {
+    let a = app(true).await.expect("restored default seed");
+    let mut david = a.sign_in(DAVID).await;
+    let mut jason = a.sign_in(JASON).await;
+    let mute = david
+        .write(json_body(
+            Method::PUT,
+            &format!("/api/v1/rooms/{GROUP}/involvement"),
+            &json!({"involvement": "muted"}),
+        ))
+        .await;
+    assert_eq!(mute.status, StatusCode::OK);
+    let future = post_direct_message(&mut jason, GROUP, "Newer preview").await;
+    // The normal preview publisher skips older roots. They still reopen the room.
+    a.db()
+        .write(move |tx| {
+            let later = tx.now().since(jiff::SignedDuration::from_hours(1));
+            tx.conn().execute(
+                "UPDATE messages SET created_at=? WHERE id=?",
+                rusqlite::params![later, future.id],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let (addr, server) = serve(&a).await;
+    let mut sync = Sync::connect(addr, &david.cookie_header(), &[]).await;
+    sync.welcome().await;
+    for (room_id, muted) in [(DIRECT_DAVID_JASON, false), (GROUP, true)] {
+        close_direct(&mut david, room_id).await;
+        sync.until(removed_direct(room_id), |_| false).await;
+        close_direct(&mut jason, room_id).await;
+        post_direct_message(&mut jason, room_id, "Activity after close").await;
+        let event = sync.until(upserted(true, room_id), |_| false).await;
+        let row = row_of(&event);
+        let member = direct_membership(&a, room_id, DAVID).await;
+        assert!(!member.closed());
+        assert!(!direct_membership(&a, room_id, JASON).await.closed());
+        assert_eq!(member.unread(), !muted);
+        assert_eq!(row.membership.unread_at.is_some(), !muted);
+        if muted {
+            assert_eq!(member.involvement, Some(campfire_db::Involvement::Muted));
+            assert_eq!(row.membership.involvement, api::Involvement::Muted);
+            assert_eq!(row.last_message.as_ref().unwrap().excerpt, "Newer preview");
+        }
+    }
+    server.abort();
+}
+
+#[tokio::test]
+async fn close_direct_ignores_group_departure_notes_and_messages_from_ignored_senders() {
+    let a = app(true).await.expect("restored default seed");
+    let mut david = a.sign_in(DAVID).await;
+    let mut jason = a.sign_in(JASON).await;
+    let mut kevin = a.sign_in(KEVIN).await;
+    a.db()
+        .write(|tx| {
+            campfire_db::models::user_block::UserBlock::set(tx, DAVID, JASON, true)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let (addr, server) = serve(&a).await;
+    let mut sync = Sync::connect(addr, &david.cookie_header(), &[format!("room:{GROUP}")]).await;
+    sync.welcome().await;
+    close_direct(&mut david, GROUP).await;
+    close_direct(&mut kevin, GROUP).await;
+    sync.until(removed_direct(GROUP), |_| false).await;
+    let reply = a
+        .sign_in(JZ)
+        .await
+        .write(Req::new(
+            Method::DELETE,
+            &format!("/api/v1/rooms/{GROUP}/membership"),
+        ))
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+    sync.until(
+        |event| matches!(&event.payload, api::SyncPayload::MessageCreated(message) if message.system_note && message.room_id == GROUP),
+        upserted(true, GROUP),
+    ).await;
+    let closed = direct_membership(&a, GROUP, DAVID).await.closed_at;
+    assert!(closed.is_some());
+    assert!(direct_membership(&a, GROUP, KEVIN).await.closed());
+    let ignored = post_direct_message(&mut jason, GROUP, "Ignored root").await;
+    sync.until(
+        |event| matches!(&event.payload, api::SyncPayload::MessageCreated(message) if message.id == ignored.id && message.ignored == Some(true)),
+        upserted(true, GROUP),
+    ).await;
+    assert_eq!(direct_membership(&a, GROUP, DAVID).await.closed_at, closed);
+    assert!(!direct_membership(&a, GROUP, DAVID).await.unread());
+    assert!(!direct_membership(&a, GROUP, KEVIN).await.closed());
+    post_direct_message(&mut kevin, GROUP, "Eligible root").await;
+    let event = sync.until(upserted(true, GROUP), |_| false).await;
+    assert_eq!(
+        row_of(&event).last_message.as_ref().unwrap().excerpt,
+        "Eligible root"
+    );
+    assert!(!direct_membership(&a, GROUP, DAVID).await.closed());
+    server.abort();
 }
 
 #[tokio::test]

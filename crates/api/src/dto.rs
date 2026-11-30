@@ -1196,6 +1196,7 @@ fn last_direct_messages(
 /// Whether the membership has a sidebar row (`memberships.visible`, of an alive room).
 fn visible(room: &Room, membership: &Membership) -> bool {
     !room.deleted()
+        && !membership.closed()
         && membership
             .involvement
             .is_some_and(|involvement| involvement != Involvement::Invisible)

@@ -31,6 +31,10 @@ pub(crate) fn snapshot(conn: &Connection, table: &str) -> crate::Result<Value> {
                 if column == "identity" {
                     continue;
                 }
+                if table == "memberships" && column == "closed_at" {
+                    assert_eq!(row.get::<_, Option<Timestamp>>(index)?, None);
+                    continue;
+                }
                 let value = match row.get_ref(index)? {
                     rusqlite::types::ValueRef::Null => Value::Null,
                     rusqlite::types::ValueRef::Integer(n) if column == "server_muted" => {

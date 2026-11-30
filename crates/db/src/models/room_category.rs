@@ -26,6 +26,17 @@ impl crate::events::Broadcast for SidebarOrganized {
 }
 
 impl SidebarOrganized {
+    pub(crate) fn emit_memberships(tx: &mut Tx<'_>, memberships: Vec<(i64, i64)>) {
+        for (membership_id, user_id) in memberships {
+            Self {
+                user_id,
+                membership_ids: vec![membership_id],
+                ..Self::default()
+            }
+            .emit(tx);
+        }
+    }
+
     pub(crate) fn emit(self, tx: &mut Tx<'_>) {
         if !self.membership_ids.is_empty()
             || !self.category_ids.is_empty()

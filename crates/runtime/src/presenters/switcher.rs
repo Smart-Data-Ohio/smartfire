@@ -46,7 +46,7 @@ pub fn load(
     user: &User,
     base_url: &str,
 ) -> campfire_db::Result<Switcher> {
-    let memberships = Membership::visible_with_ordered_room(conn, user.id)?;
+    let memberships = Membership::switcher_with_ordered_room(conn, user.id)?;
     let mut members_by_room: HashMap<i64, Vec<User>> = HashMap::new();
     let mut statement = conn.prepare("SELECT memberships.room_id, users.* FROM memberships INNER JOIN users ON users.id=memberships.user_id WHERE memberships.room_id IN (SELECT memberships.room_id FROM memberships INNER JOIN rooms ON rooms.id=memberships.room_id WHERE memberships.user_id=? AND rooms.type='Rooms::Direct') ORDER BY memberships.id")?;
     for row in statement.query_map([user.id], |row| {

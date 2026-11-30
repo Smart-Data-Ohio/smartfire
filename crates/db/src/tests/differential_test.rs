@@ -193,6 +193,10 @@ fn normalized_dump(conn: &Connection, table: &str, order: &str) -> Vec<String> {
             if table == "thread_memberships" && name == "last_read_message_id" {
                 continue;
             }
+            if table == "memberships" && name == "closed_at" {
+                assert_eq!(row.get::<_, Option<crate::Timestamp>>(i).unwrap(), None);
+                continue;
+            }
             let value: rusqlite::types::Value = row.get(i).unwrap();
             if (table == "rooms" && name == "client_room_id")
                 || (table == "channel_threads" && name == "client_post_id")
