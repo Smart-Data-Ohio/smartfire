@@ -104,7 +104,7 @@ export function PersonalSlackSection() {
       description={
         page === null || !page.teamKnown
           ? undefined
-          : "Bring your Slack DMs, group DMs and notes to self into Smartfire. Each DM stays visible only to the people in it."
+          : "Bring your Slack DMs, group DMs, and notes to self into Smartfire. Each DM stays visible only to its Smartfire members."
       }
     >
       <IntegrationsBack />

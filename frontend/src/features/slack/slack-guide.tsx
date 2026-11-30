@@ -40,7 +40,7 @@ export const PERSONAL_IMPORT_STEPS: readonly GuideStep[] = [
   {
     number: 2,
     title: "Scan your DMs",
-    body: "Smartfire finds your DMs, group DMs and notes to self with messages in the last 6 months. Nothing is copied yet.",
+    body: "Smartfire finds your DMs, group DMs, and notes to self with messages in the last 6 months. Nothing is copied yet.",
   },
   {
     number: 3,
@@ -50,7 +50,7 @@ export const PERSONAL_IMPORT_STEPS: readonly GuideStep[] = [
   {
     number: 4,
     title: "Finish up in the background",
-    body: "Your history copies over quietly. Once it's done, you can disconnect Slack anytime — your messages stay.",
+    body: "Your history copies over quietly. Once it finishes, you can disconnect Slack anytime. Your messages stay.",
   },
 ];
 
@@ -70,7 +70,7 @@ export const PERSONAL_IMPORT_FACTS: readonly GuideFact[] = [
   },
   {
     title: "Messages, replies, reactions & pins",
-    body: "Files stay in Slack. Channels come over separately, through an administrator.",
+    body: "Files stay in Slack. Workspace channels come over separately through an administrator.",
   },
 ];
 

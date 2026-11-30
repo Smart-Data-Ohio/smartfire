@@ -167,8 +167,8 @@ export function SlackImportPrompt() {
             <div className="slack-prompt-inner">
               <Icon name="download" size={16} className="slack-prompt-icon" />
               <p className="slack-prompt-copy">
-                <strong>Moving from Slack?</strong> Bring your DMs, group DMs and notes to self into
-                Smartfire.
+                <strong>Moving from Slack?</strong> Bring your DMs, group DMs, and notes to self
+                into Smartfire.
               </p>
               <div className="slack-prompt-actions">
                 <Button size="sm" variant="ghost" onClick={() => setGuideOpen(true)}>
@@ -191,7 +191,7 @@ export function SlackImportPrompt() {
             onOpenChange={setGuideOpen}
             size="md"
             title="Import your personal Slack history"
-            description="Bring your DMs, group DMs and notes to self from Slack into Smartfire in a few clicks — no file exports needed."
+            description="Bring your DMs, group DMs, and notes to self from Slack into Smartfire in a few clicks. No file exports needed."
             footer={
               <>
                 <Button variant="secondary" onClick={() => setGuideOpen(false)}>

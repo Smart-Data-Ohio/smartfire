@@ -59,8 +59,8 @@ async function expectRunStatus(modal: Locator, headline: string) {
 }
 
 /** Opens the admin modal and scans every channel type, ending on step 3. */
-async function scanChannels(page: Page) {
-  await open(page, "admin/slack");
+async function scanChannels(page: Page, theme: "light" | "dark" = "light") {
+  await open(page, "admin/slack", theme);
   await page.getByRole("button", { name: "Import channels" }).click();
 
   const modal = channelModal(page);
@@ -92,7 +92,7 @@ matrix("the Slack import pages and modals", async ({ page, theme }) => {
   await settle(page);
   await shot(page, "admin-slack", theme);
 
-  const channels = await scanChannels(page);
+  const channels = await scanChannels(page, theme);
 
   await settle(page);
   await expect(channels.getByRole("checkbox", { name: "#general" })).toBeChecked();
@@ -235,7 +235,9 @@ test("a person imports DMs from the banner's modal", async ({ page }) => {
 
   // A group DM with one person matched imports with the people matched.
   await expect(modal.getByRole("checkbox", { name: "Jonah Lindqvist, Alex Kim" })).toBeChecked();
-  await expect(modal.getByText("Importing with 1 mapped member.", { exact: false })).toBeVisible();
+  await expect(
+    modal.getByText("Imports with you and 1 matched person.", { exact: false }),
+  ).toBeVisible();
 
   // Maya already imported her DM with the viewer: hidden until asked for.
   const shared = modal.getByRole("checkbox", { name: "Maya Okafor" });

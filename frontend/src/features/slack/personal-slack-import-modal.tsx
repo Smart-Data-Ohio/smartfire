@@ -231,7 +231,7 @@ export function PersonalSlackImportModal({
       case "stopped":
         return (
           <StepNotice
-            title={flow.catalog.status === "failed" ? "The scan failed" : "The scan stopped"}
+            title={flow.catalog.status === "failed" ? "Scan failed" : "Scan cancelled"}
             tone={flow.catalog.status === "failed" ? "danger" : "neutral"}
             actions={
               <Button variant="primary" loading={busy("scan")} onClick={() => scan(false)}>
@@ -393,7 +393,7 @@ function ConnectStep({
       <ul className="slack-checklist">
         <li>
           <Icon name="check" size={14} />
-          Brings over your 1:1 DMs, group DMs and notes to self
+          Brings over your 1:1 DMs, group DMs, and notes to self
         </li>
         <li>
           <Icon name="check" size={14} />
@@ -401,7 +401,7 @@ function ConnectStep({
         </li>
         <li>
           <Icon name="check" size={14} />
-          You pick how far back to go, up to 6 months. Files stay in Slack.
+          Choose how far back to go, up to 6 months. Files stay in Slack.
         </li>
       </ul>
       {page.connection.state === "rejected" ? (
@@ -457,8 +457,11 @@ function ScanningStep({
           <dd>{catalog.skippedStale}</dd>
         </div>
       </dl>
+      <p className="text-muted">You can close this while the scan runs in the background.</p>
       {failing ? (
-        <p className="slack-error">Lost touch with the scan. Close and reopen to check on it.</p>
+        <p className="slack-error">
+          Connection lost while checking scan progress. Close and reopen to check on it.
+        </p>
       ) : null}
     </div>
   );
@@ -564,7 +567,7 @@ function SelectStep({
             </Button>
           }
         >
-          <p>Show them to bring over a longer stretch of history.</p>
+          <p>Show them to catch up on new messages or import a longer time range.</p>
         </StepNotice>
       ) : shown.length === 0 ? (
         <p className="slack-empty text-muted">No conversations match.</p>
@@ -664,10 +667,9 @@ function DmRow({
           </ul>
           {mapped > 0 ? (
             <p className="slack-row-hint text-muted">
-              Importing with {plural(mapped, "mapped member")}
               {mapped < dm.peers.length
-                ? ". Unmapped members won't be added to the room; their messages stay visible as historical authors."
-                : "."}
+                ? `Imports with you and ${plural(mapped, "matched person", "matched people")}. Unmatched people aren't added to the room; their messages stay visible as historical authors.`
+                : `Imports with you and all ${plural(mapped, "other member")}.`}
             </p>
           ) : null}
         </div>

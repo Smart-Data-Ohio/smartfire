@@ -316,7 +316,7 @@ export function useImportRun(admin: boolean, runId: number | null, onChanged: ()
 
   return {
     run,
-    error: error ?? (failing ? "Lost touch with the import." : null),
+    error: error ?? (failing ? "Connection lost while checking import progress." : null),
     busy,
     cancel: () => write("cancel", "Couldn't cancel the import"),
     undo: () => write("undo", "Couldn't undo the import"),
@@ -475,11 +475,11 @@ function runHeadline(run: SlackRun): string {
     case "running":
       return "Importing…";
     case "undoing":
-      return "Undoing the import…";
+      return "Undoing import…";
     case "completed":
       return "Import complete";
     case "failed":
-      return "The import stopped with an error";
+      return "Import failed";
     case "cancelled":
       return "Import cancelled";
     case "undone":
@@ -550,7 +550,7 @@ export function ImportRunFooter({
             onAsk({
               title: "Undo import",
               message:
-                "Undo this import? The messages, reactions and rooms it brought over are removed. Rooms and messages that were already in Smartfire stay.",
+                "Undo this import? Messages, reactions, and rooms created by this import are removed. Existing rooms and messages in Smartfire stay.",
               label: "Undo import",
               run: undo,
             })

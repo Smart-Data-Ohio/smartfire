@@ -44,7 +44,7 @@ export function personalConnectionSentence(connection: SlackConnectionState): st
     case "rejected":
       return rejected(connection.reason);
     case "none":
-      return "Connect with your Slack account to preview and import your history.";
+      return "Connect with your Slack account to scan and import your DMs.";
   }
 }
 
@@ -124,10 +124,6 @@ export const CONFIRM = {
   undo: "Undo this import? Imported messages, reactions, pins, and rooms are removed. Your notes room and your own messages stay, as do records matched to existing accounts or rooms.",
   catchUp:
     "Run a catch-up import with the same conversations and targets? Already-imported objects are skipped, so it is safe to repeat.",
-  testImport:
-    "Start a test import of the checked conversations (recent messages only)? It can be undone.",
-  fullImport:
-    "Start the full import of the checked conversations (all messages)? It can be undone.",
   importChecked: "Import the checked conversations? It can be undone.",
   disconnectAdmin: "Disconnect Slack? Imports need a connected account.",
   disconnectPersonal: "Disconnect Slack? Your imported history stays.",

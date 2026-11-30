@@ -75,8 +75,13 @@ function stepKey(flow: AdminFlow): string {
 }
 
 /** One line on what a workspace import brings over. */
-const SCOPE_LINE =
-  "Active public and private channels only · skips empty channels, channels quiet for 6 months, and files · imports the last 6 months at most";
+function scopeLine(includePrivate: boolean): string {
+  const scope = includePrivate
+    ? "Scans active public channels and private channels you're in."
+    : "Scans active public channels only.";
+
+  return `${scope} Skips empty channels, channels quiet for 6+ months, and files. Imports up to 6 months of history.`;
+}
 
 /**
  * The administrator's channel import in four steps: connect and choose the channel types, scan
@@ -206,7 +211,7 @@ export function AdminSlackImportModal({
             filter={filter}
             onFilter={setFilter}
             onChoices={(choices) => dispatch({ type: "choices", choices })}
-            onRescan={() => scan(false)}
+            onRescan={() => scan(true)}
           />
         );
       case "importing":
@@ -255,7 +260,7 @@ export function AdminSlackImportModal({
             disabled={busy()}
             onClick={() => scan(false)}
           >
-            {flow.catalog.status === "failed" ? "Try the scan again" : "Scan channels"}
+            {flow.catalog.status === "failed" ? "Retry scan" : "Scan channels"}
           </Button>
         );
       }
@@ -385,7 +390,7 @@ function ScopeStep({
           description="Slack only shows private channels to their members, so the scan finds the ones you belong to."
         />
       </div>
-      <p className="slack-scope-line text-muted">{SCOPE_LINE}</p>
+      <p className="slack-scope-line text-muted">{scopeLine(includePrivate)}</p>
       {catalog.status === "failed" ? (
         <p className="slack-error" role="alert">
           The last scan failed{catalog.error === null ? "." : `: ${catalog.error}`}
@@ -432,13 +437,15 @@ function ScanningStep({
           <dd>{catalog.skippedEmpty}</dd>
         </div>
         <div>
-          <dt>Inactive, skipped</dt>
+          <dt>Quiet 6+ months, skipped</dt>
           <dd>{catalog.skippedStale}</dd>
         </div>
       </dl>
-      <p className="text-muted">You can close this; the scan keeps going.</p>
+      <p className="text-muted">You can close this while the scan runs in the background.</p>
       {failing ? (
-        <p className="slack-error">Lost touch with the scan. Close and reopen to check on it.</p>
+        <p className="slack-error">
+          Connection lost while checking scan progress. Close and reopen to check on it.
+        </p>
       ) : null}
     </div>
   );

@@ -69,7 +69,7 @@ function Manifest({ manifest }: { readonly manifest: string }) {
         </li>
       </ol>
       <p className="settings-label">
-        App manifest <span className="text-faint">(user scopes only — no bot user, no events)</span>
+        App manifest <span className="text-faint">(user scopes only, no bot user or events)</span>
       </p>
       <section aria-label="App manifest">
         <pre
@@ -171,7 +171,11 @@ function Credentials({
           type="password"
           value={secret}
           autoComplete="new-password"
-          placeholder={setup.configured ? "Saved — paste a new secret to replace it" : "xoxp-…"}
+          placeholder={
+            setup.configured
+              ? "Saved. Paste a new secret to replace it"
+              : "Client secret from Basic Information"
+          }
           onChange={(event) => setSecret(event.target.value)}
         />
         <div className="settings-actions">
@@ -295,7 +299,7 @@ export function SlackSetupSection() {
   return (
     <SettingsPage
       title="Slack import"
-      description="Bring your Slack workspace's channels into Smartfire. Pick the channels, merge each into a room or create a new one, and undo any import."
+      description="Bring active channels from your Slack workspace into Smartfire. Choose which channels to merge or create as new rooms, and undo any import."
     >
       {load.status === "loading" ? <PaneListSkeleton rows={4} /> : null}
       {load.status === "error" ? <PaneError message={load.message} onRetry={reload} /> : null}
@@ -364,7 +368,7 @@ export function SlackSetupSection() {
           {setup.configured ? (
             <SettingsGroup
               title="Remove Slack credentials"
-              description="Deletes the app credentials and every member's Slack connection. Run history stays. Blocked while a run is active."
+              description="Deletes the app credentials and disconnects every member. Run history stays. Unavailable while an import is running."
             >
               <div className="settings-actions">
                 <Button
