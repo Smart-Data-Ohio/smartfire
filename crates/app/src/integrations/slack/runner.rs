@@ -212,7 +212,7 @@ impl<S: Store> Runner<S> {
         let cursor = present(&self.progress.state["conversations_cursor"]);
         let page = self
             .client
-            .conversations_list(types, cursor.as_deref(), 200)
+            .conversations_list(types, false, cursor.as_deref(), 200)
             .await?;
         for channel in array(&page["channels"]) {
             let only = array(&self.progress.run.options["conversation_ids"]);

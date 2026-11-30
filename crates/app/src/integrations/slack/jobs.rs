@@ -43,8 +43,6 @@ async fn import_step(
     _: campfire_jobs::Execution,
 ) -> campfire_jobs::JobResult {
     let db = app.db.clone();
-    let network = app.slack_network.clone();
-    let pacing = app.config.environment != "test";
     perform_import(
         app.db.clone(),
         app.ar_encryption.clone(),
@@ -56,7 +54,7 @@ async fn import_step(
                     lease: Some(lease),
                     allowed_domains: super::store::allowed_domains(),
                 },
-                super::client::Client::with_network(token, None, pacing, network),
+                super::client::Client::for_workspace(&app, run.slack_workspace_id, token, None),
                 run,
             )
             .step()

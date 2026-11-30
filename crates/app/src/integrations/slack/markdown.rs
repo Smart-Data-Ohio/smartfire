@@ -89,6 +89,46 @@ fn blank(s: &str) -> bool {
     s.chars().all(char::is_whitespace)
 }
 
+const SKIPPED: &[&str] = &[
+    "channel_join",
+    "channel_leave",
+    "channel_topic",
+    "channel_purpose",
+    "channel_name",
+    "channel_archive",
+    "channel_unarchive",
+    "group_join",
+    "group_leave",
+    "group_topic",
+    "group_purpose",
+    "group_name",
+    "group_archive",
+    "group_unarchive",
+    "pinned_item",
+    "bot_add",
+    "bot_remove",
+    "tombstone",
+    "message_deleted",
+    "huddle_thread",
+];
+pub(super) fn skipped(message: &Value, history: bool) -> bool {
+    let subtype = message["subtype"].as_str().unwrap_or_default();
+    SKIPPED.contains(&subtype) || (history && subtype == "thread_broadcast")
+}
+
+pub(super) fn edited_message(message: &Value) -> Option<&Value> {
+    (message["subtype"] == "message_changed" && message["message"].is_object())
+        .then(|| &message["message"])
+}
+
+/// Whether a history entry has message content the import writer would keep.
+pub fn has_importable_content(original: &Value) -> bool {
+    let message = edited_message(original).unwrap_or(original);
+    !skipped(message, true)
+        && try_convert(message, &HashMap::new())
+            .is_ok_and(|converted| !converted.markdown.trim().is_empty())
+}
+
 pub fn convert(message: &Value, users: &HashMap<String, String>) -> Converted {
     let mut source = unescape(&text(&message["text"]));
     let attachments: Vec<_> = array(&message["attachments"])
@@ -165,28 +205,6 @@ pub fn convert(message: &Value, users: &HashMap<String, String>) -> Converted {
             })
             .collect();
     }
-    let files: Vec<_> = array(&message["files"])
-        .into_iter()
-        .filter_map(|file| {
-            let name = ["name", "title"]
-                .into_iter()
-                .find_map(|key| present(&file[key]).then(|| text(&file[key])))
-                .unwrap_or_else(|| "file".into());
-            let url = ["permalink", "permalink_public", "url_private"]
-                .into_iter()
-                .find_map(|key| present(&file[key]).then(|| text(&file[key])));
-            url.map(|url| format!("📎 [{name}]({url})"))
-        })
-        .collect();
-    let files_linked = files.len();
-    if files_linked > 0 {
-        let mut parts = Vec::new();
-        if !blank(strip(&markdown)) {
-            parts.push(strip(&markdown).to_owned());
-        }
-        parts.extend(files);
-        markdown = parts.join("\n\n");
-    }
     let truncated = markdown.chars().count() > SOURCE_LIMIT;
     if truncated {
         markdown = markdown
@@ -198,7 +216,7 @@ pub fn convert(message: &Value, users: &HashMap<String, String>) -> Converted {
     Converted {
         markdown,
         truncated,
-        files_linked,
+        files_linked: 0,
     }
 }
 
@@ -352,6 +370,25 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn slack_markdown_omits_file_links_and_filters_history_content() {
+        let mut message = serde_json::json!({"subtype":"file_share", "files":[{"name":"spec.pdf","permalink":"https://example.slack.com/files/U/F/spec.pdf"}]});
+        for text in ["", "see the plan"] {
+            message["text"] = text.into();
+            let converted = convert(&message, &HashMap::new());
+            assert_eq!(converted.markdown, text);
+            assert_eq!(converted.files_linked, 0);
+            assert_eq!(has_importable_content(&message), !text.is_empty());
+        }
+        let edit = serde_json::json!({"subtype":"message_changed", "message":message});
+        assert!(has_importable_content(&edit));
+        message["subtype"] = "channel_join".into();
+        assert!(!has_importable_content(&message));
+        assert!(has_importable_content(
+            &serde_json::json!({"attachments":[{"text":"quoted content"}]})
+        ));
+    }
+
     #[test]
     fn slack_markdown_crafted_date_has_linear_runtime() {
         let start = std::time::Instant::now();

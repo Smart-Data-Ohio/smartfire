@@ -5,6 +5,7 @@ pub mod markdown;
 pub mod oauth;
 pub mod options;
 pub mod payload;
+pub mod rate_limit;
 
 pub mod conversations;
 pub mod jobs;

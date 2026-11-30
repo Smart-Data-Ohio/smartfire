@@ -12,28 +12,6 @@ use rusqlite::params;
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
-const SKIPPED: &[&str] = &[
-    "channel_join",
-    "channel_leave",
-    "channel_topic",
-    "channel_purpose",
-    "channel_name",
-    "channel_archive",
-    "channel_unarchive",
-    "group_join",
-    "group_leave",
-    "group_topic",
-    "group_purpose",
-    "group_name",
-    "group_archive",
-    "group_unarchive",
-    "pinned_item",
-    "bot_add",
-    "bot_remove",
-    "tombstone",
-    "message_deleted",
-    "huddle_thread",
-];
 #[derive(Clone, Copy, Default)]
 pub struct Bounds {
     pub oldest: Option<f64>,
@@ -89,8 +67,8 @@ pub fn slack_time(ts: &str) -> Result<Timestamp> {
     Ok(Timestamp::from_microsecond(micro))
 }
 fn unwrap(original: &Value) -> Value {
-    if original["subtype"] == "message_changed" && original["message"].is_object() {
-        let mut message = original["message"].clone();
+    if let Some(edited) = markdown::edited_message(original) {
+        let mut message = edited.clone();
         if present(&message["ts"]).is_none() {
             message["ts"] = original["ts"].clone();
         }
@@ -165,11 +143,9 @@ fn prepare(
     let source = unwrap(original);
     let ts = string(&source["ts"]);
     let key = format!("{conversation}:{ts}");
-    let subtype = string(&source["subtype"]);
     if ts.trim().is_empty()
         || known.contains(&key)
-        || SKIPPED.contains(&subtype.as_str())
-        || (history && subtype == "thread_broadcast")
+        || markdown::skipped(&source, history)
         || !bounds.contains(&ts)?
     {
         add(&mut counts["skipped"], 1);
@@ -410,8 +386,7 @@ pub fn history(
         if !ts.is_empty()
             && integer(&message["reply_count"]) > 0
             && bounds.contains(&ts)?
-            && !SKIPPED.contains(&string(&message["subtype"]).as_str())
-            && message["subtype"] != "thread_broadcast"
+            && !markdown::skipped(&message, true)
             && known.contains(&key)
             && let Some(id) = users::mapped_id(tx.conn(), run.slack_workspace_id, "message", &key)?
             && Message::find_by_id(tx.conn(), id)?.is_some_and(|parent| parent.room_id == room.id)
@@ -695,12 +670,7 @@ pub fn dry_history(
     for original in messages {
         let message = unwrap(original);
         let ts = string(&message["ts"]);
-        let subtype = string(&message["subtype"]);
-        if ts.trim().is_empty()
-            || SKIPPED.contains(&subtype.as_str())
-            || subtype == "thread_broadcast"
-            || !bounds.contains(&ts)?
-        {
+        if ts.trim().is_empty() || markdown::skipped(&message, true) || !bounds.contains(&ts)? {
             add(&mut counts["skipped"], 1);
             continue;
         }

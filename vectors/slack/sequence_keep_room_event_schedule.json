@@ -759,7 +759,7 @@
       },
       {
         "id": 6,
-        "body": "<p>Here is the plan (edited)</p>\n<p>📎 <a href=\"https://smartdata.slack.com/files/U002/F123/spec.pdf\" target=\"_blank\" rel=\"nofollow noopener noreferrer\">spec.pdf</a></p>",
+        "body": "<p>Here is the plan (edited)</p>",
         "created_at": "2026-03-02 16:00:00",
         "name": "body",
         "record_id": 6,
@@ -927,24 +927,15 @@
         "id": 1,
         "created_at": "2026-03-02 16:00:00",
         "link_embed_id": 1,
-        "message_id": 6,
-        "position": 0,
-        "updated_at": "2026-03-02 16:00:00",
-        "url": "https://smartdata.slack.com/files/U002/F123/spec.pdf"
-      },
-      {
-        "id": 2,
-        "created_at": "2026-03-02 16:00:00",
-        "link_embed_id": 2,
         "message_id": 9,
         "position": 0,
         "updated_at": "2026-03-02 16:00:00",
         "url": "https://example.org/plain"
       },
       {
-        "id": 3,
+        "id": 2,
         "created_at": "2026-03-02 16:00:00",
-        "link_embed_id": 3,
+        "link_embed_id": 2,
         "message_id": 9,
         "position": 1,
         "updated_at": "2026-03-02 16:00:00",
@@ -961,27 +952,13 @@
         "fetch_requested_at": null,
         "fetched_at": null,
         "image_url": null,
-        "normalized_url": "https://smartdata.slack.com/files/U002/F123/spec.pdf",
-        "site_name": null,
-        "title": null,
-        "updated_at": "2026-03-02 16:00:00"
-      },
-      {
-        "id": 2,
-        "created_at": "2026-03-02 16:00:00",
-        "description": null,
-        "expires_at": null,
-        "fetch_error": null,
-        "fetch_requested_at": null,
-        "fetched_at": null,
-        "image_url": null,
         "normalized_url": "https://example.org/plain",
         "site_name": null,
         "title": null,
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 3,
+        "id": 2,
         "created_at": "2026-03-02 16:00:00",
         "description": null,
         "expires_at": null,
@@ -1345,7 +1322,7 @@
         "forwarded_at": null,
         "forwarded_from_message_id": null,
         "forwarded_markdown": 0,
-        "markdown_source": "Here is the plan (edited)\n\n📎 [spec.pdf](https://smartdata.slack.com/files/U002/F123/spec.pdf)",
+        "markdown_source": "Here is the plan (edited)",
         "reply_notify_author": 1,
         "reply_target_deleted_at": null,
         "reply_to_message_id": null,
@@ -2282,7 +2259,7 @@
             "threads": 1,
             "reactions": 3,
             "pins": 1,
-            "files_linked": 1,
+            "files_linked": 0,
             "skipped": 6
           },
           "current": null,
@@ -2781,7 +2758,7 @@
       },
       {
         "id": 6,
-        "body": "Here is the plan (edited)\n\n📎 spec.pdf"
+        "body": "Here is the plan (edited)"
       },
       {
         "id": 7,
@@ -2931,11 +2908,11 @@
       },
       {
         "name": "link_embed_references",
-        "seq": 3
+        "seq": 2
       },
       {
         "name": "link_embeds",
-        "seq": 3
+        "seq": 2
       },
       {
         "name": "memberships",
@@ -3152,27 +3129,13 @@
         "fetch_requested_at": null,
         "fetched_at": null,
         "image_url": null,
-        "normalized_url": "https://smartdata.slack.com/files/U002/F123/spec.pdf",
-        "site_name": null,
-        "title": null,
-        "updated_at": "2026-03-02 16:00:00"
-      },
-      {
-        "id": 2,
-        "created_at": "2026-03-02 16:00:00",
-        "description": null,
-        "expires_at": null,
-        "fetch_error": null,
-        "fetch_requested_at": null,
-        "fetched_at": null,
-        "image_url": null,
         "normalized_url": "https://example.org/plain",
         "site_name": null,
         "title": null,
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 3,
+        "id": 2,
         "created_at": "2026-03-02 16:00:00",
         "description": null,
         "expires_at": null,
@@ -3424,7 +3387,7 @@
             "threads": 1,
             "reactions": 3,
             "pins": 1,
-            "files_linked": 1,
+            "files_linked": 0,
             "skipped": 6
           },
           "current": null,
@@ -3675,11 +3638,11 @@
       },
       {
         "name": "link_embed_references",
-        "seq": 3
+        "seq": 2
       },
       {
         "name": "link_embeds",
-        "seq": 3
+        "seq": 2
       },
       {
         "name": "memberships",
@@ -3866,7 +3829,7 @@
       },
       {
         "id": 19,
-        "body": "<p>Here is the plan (edited)</p>\n<p>📎 <a href=\"https://smartdata.slack.com/files/U002/F123/spec.pdf\" target=\"_blank\" rel=\"nofollow noopener noreferrer\">spec.pdf</a></p>",
+        "body": "<p>Here is the plan (edited)</p>",
         "created_at": "2026-03-02 16:00:00",
         "name": "body",
         "record_id": 19,
@@ -4052,27 +4015,18 @@
     "keyword_alerts": [],
     "link_embed_references": [
       {
-        "id": 4,
+        "id": 3,
         "created_at": "2026-03-02 16:00:00",
         "link_embed_id": 1,
-        "message_id": 19,
-        "position": 0,
-        "updated_at": "2026-03-02 16:00:00",
-        "url": "https://smartdata.slack.com/files/U002/F123/spec.pdf"
-      },
-      {
-        "id": 5,
-        "created_at": "2026-03-02 16:00:00",
-        "link_embed_id": 2,
         "message_id": 22,
         "position": 0,
         "updated_at": "2026-03-02 16:00:00",
         "url": "https://example.org/plain"
       },
       {
-        "id": 6,
+        "id": 4,
         "created_at": "2026-03-02 16:00:00",
-        "link_embed_id": 3,
+        "link_embed_id": 2,
         "message_id": 22,
         "position": 1,
         "updated_at": "2026-03-02 16:00:00",
@@ -4089,27 +4043,13 @@
         "fetch_requested_at": null,
         "fetched_at": null,
         "image_url": null,
-        "normalized_url": "https://smartdata.slack.com/files/U002/F123/spec.pdf",
-        "site_name": null,
-        "title": null,
-        "updated_at": "2026-03-02 16:00:00"
-      },
-      {
-        "id": 2,
-        "created_at": "2026-03-02 16:00:00",
-        "description": null,
-        "expires_at": null,
-        "fetch_error": null,
-        "fetch_requested_at": null,
-        "fetched_at": null,
-        "image_url": null,
         "normalized_url": "https://example.org/plain",
         "site_name": null,
         "title": null,
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 3,
+        "id": 2,
         "created_at": "2026-03-02 16:00:00",
         "description": null,
         "expires_at": null,
@@ -4473,7 +4413,7 @@
         "forwarded_at": null,
         "forwarded_from_message_id": null,
         "forwarded_markdown": 0,
-        "markdown_source": "Here is the plan (edited)\n\n📎 [spec.pdf](https://smartdata.slack.com/files/U002/F123/spec.pdf)",
+        "markdown_source": "Here is the plan (edited)",
         "reply_notify_author": 1,
         "reply_target_deleted_at": null,
         "reply_to_message_id": null,
@@ -5350,7 +5290,7 @@
             "threads": 1,
             "reactions": 3,
             "pins": 1,
-            "files_linked": 1,
+            "files_linked": 0,
             "skipped": 6
           },
           "current": null,
@@ -5504,7 +5444,7 @@
             "threads": 1,
             "reactions": 3,
             "pins": 1,
-            "files_linked": 1,
+            "files_linked": 0,
             "skipped": 6
           },
           "current": null,
@@ -6003,7 +5943,7 @@
       },
       {
         "id": 19,
-        "body": "Here is the plan (edited)\n\n📎 spec.pdf"
+        "body": "Here is the plan (edited)"
       },
       {
         "id": 20,
@@ -6157,11 +6097,11 @@
       },
       {
         "name": "link_embed_references",
-        "seq": 6
+        "seq": 4
       },
       {
         "name": "link_embeds",
-        "seq": 3
+        "seq": 2
       },
       {
         "name": "memberships",
@@ -6520,7 +6460,7 @@
       },
       {
         "id": 6,
-        "body": "<p>Here is the plan (edited)</p>\n<p>📎 <a href=\"https://smartdata.slack.com/files/U002/F123/spec.pdf\" target=\"_blank\" rel=\"nofollow noopener noreferrer\">spec.pdf</a></p>",
+        "body": "<p>Here is the plan (edited)</p>",
         "created_at": "2026-03-02 16:00:00",
         "name": "body",
         "record_id": 6,
@@ -6709,24 +6649,15 @@
         "id": 1,
         "created_at": "2026-03-02 16:00:00",
         "link_embed_id": 1,
-        "message_id": 6,
-        "position": 0,
-        "updated_at": "2026-03-02 16:00:00",
-        "url": "https://smartdata.slack.com/files/U002/F123/spec.pdf"
-      },
-      {
-        "id": 2,
-        "created_at": "2026-03-02 16:00:00",
-        "link_embed_id": 2,
         "message_id": 9,
         "position": 0,
         "updated_at": "2026-03-02 16:00:00",
         "url": "https://example.org/plain"
       },
       {
-        "id": 3,
+        "id": 2,
         "created_at": "2026-03-02 16:00:00",
-        "link_embed_id": 3,
+        "link_embed_id": 2,
         "message_id": 9,
         "position": 1,
         "updated_at": "2026-03-02 16:00:00",
@@ -6743,27 +6674,13 @@
         "fetch_requested_at": null,
         "fetched_at": null,
         "image_url": null,
-        "normalized_url": "https://smartdata.slack.com/files/U002/F123/spec.pdf",
-        "site_name": null,
-        "title": null,
-        "updated_at": "2026-03-02 16:00:00"
-      },
-      {
-        "id": 2,
-        "created_at": "2026-03-02 16:00:00",
-        "description": null,
-        "expires_at": null,
-        "fetch_error": null,
-        "fetch_requested_at": null,
-        "fetched_at": null,
-        "image_url": null,
         "normalized_url": "https://example.org/plain",
         "site_name": null,
         "title": null,
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 3,
+        "id": 2,
         "created_at": "2026-03-02 16:00:00",
         "description": null,
         "expires_at": null,
@@ -7127,7 +7044,7 @@
         "forwarded_at": null,
         "forwarded_from_message_id": null,
         "forwarded_markdown": 0,
-        "markdown_source": "Here is the plan (edited)\n\n📎 [spec.pdf](https://smartdata.slack.com/files/U002/F123/spec.pdf)",
+        "markdown_source": "Here is the plan (edited)",
         "reply_notify_author": 1,
         "reply_target_deleted_at": null,
         "reply_to_message_id": null,
@@ -8081,7 +7998,7 @@
             "threads": 1,
             "reactions": 3,
             "pins": 1,
-            "files_linked": 1,
+            "files_linked": 0,
             "skipped": 6
           },
           "current": null,
@@ -8580,7 +8497,7 @@
       },
       {
         "id": 6,
-        "body": "Here is the plan (edited)\n\n📎 spec.pdf"
+        "body": "Here is the plan (edited)"
       },
       {
         "id": 7,
@@ -8734,11 +8651,11 @@
       },
       {
         "name": "link_embed_references",
-        "seq": 3
+        "seq": 2
       },
       {
         "name": "link_embeds",
-        "seq": 3
+        "seq": 2
       },
       {
         "name": "memberships",
