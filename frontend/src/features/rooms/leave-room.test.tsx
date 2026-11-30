@@ -215,10 +215,10 @@ const CHANNELS = [
     roomId: VOICE,
     displayName: "Lounge",
     kind: "voice",
-    item: "Leave voice room",
+    item: "Leave voice channel",
     settings: "Settings",
     title: "Leave Lounge?",
-    copy: "You'll lose access to this voice room until someone adds you back.",
+    copy: "You'll lose access to this voice channel until someone adds you back.",
     toast: "Left Lounge",
   },
   {
@@ -546,7 +546,7 @@ describe("room settings", () => {
 
   it.each([
     ["closed", "Leave this channel", "Leave #quiet?"],
-    ["voice", "Leave this voice room", "Leave quiet?"],
+    ["voice", "Leave this voice channel", "Leave quiet?"],
     ["board", "Leave this board", "Leave quiet?"],
   ] as const)("says what leaving a %s room loses", async (kind, title, confirmTitle) => {
     vi.spyOn(actions.rooms, "editForm").mockResolvedValue(form(kind, { canSubmit: false }));

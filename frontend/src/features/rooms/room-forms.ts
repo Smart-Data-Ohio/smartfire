@@ -310,12 +310,12 @@ const LEAVE_NOUNS = {
   open: "channel",
   closed: "channel",
   board: "board",
-  voice: "voice room",
+  voice: "voice channel",
   stage: "stage",
 } as const satisfies Record<ManagedKind, string>;
 
 /**
- * What leaving calls a room that isn't a DM ("Leave channel", "Leave this voice room"); a DM is
+ * What leaving calls a room that isn't a DM ("Leave channel", "Leave this voice channel"); a DM is
  * left as a group.
  */
 export function leaveNoun(kind: ManagedKind): string {
