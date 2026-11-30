@@ -21,7 +21,7 @@ Reference for how the Slack importer maps Slack Pro objects into Smartfire recor
 | Thread in a DM | Flattened replies with `reply_to_message_id` pointing to the parent |
 | Reaction | Boost (one per user per reaction) |
 | Pin (`pinned_to`) | `message_pins` row, up to 50 per room |
-| File | Stripped from message text; file-only messages with no text are skipped |
+| File | Stripped from message text; file-only messages are skipped unless they anchor importable thread replies (`[File omitted]`) |
 
 ## Fast catalog scan
 
@@ -32,14 +32,14 @@ Catalog scans run asynchronously without holding the workspace write lock. State
    - Workspace scans request `public_channel` (plus `private_channel` when `include_private` is true).
    - Personal scans request `im,mpim`.
 3. Drop candidates with `num_members == 0`, Slackbot (`USLACKBOT`), and bot or app DMs. Record dropped counts in `skipped_empty`.
-4. Probe each remaining candidate concurrently (up to 6 probes in flight) starting with `conversations.history(oldest=<6 months ago>, limit=10)` and following pagination cursors when recent pages contain only skipped subtypes or file-only messages, checking for at least one importable message using the same conversion and subtype rules as the writer. Conversation-scoped access errors skip only that conversation; conversations with no importable message in the last 6 months are excluded and counted in `skipped_stale`.
+4. Probe each remaining candidate concurrently (up to 6 probes in flight) starting with `conversations.history(oldest=<6 months ago>, limit=10)` and following pagination cursors until finding an importable message or reply (including replies under file-only parents) or exhausting the 6-month window. Conversation-scoped access errors skip only that conversation; conversations with no importable message or reply in the last 6 months are excluded and counted in `skipped_stale`.
 5. Sort active items newest-first by last importable message timestamp and persist them in `slack_catalog_scans`.
 
 ## Time windows and filtering
 
 - **Workspace channel imports.** Always bounded to at most the last 6 months (`6m`). Before writing a channel, the runner rechecks `conversations.info` and skips the channel with a warning if it was archived or changed visibility since the scan.
 - **Personal DM imports.** Bounded to the selected preset: `1w` (7 days), `1m`, `2m`, `3m` (default), or `6m`.
-- **Files and file-only messages.** `markdown.rs` omits file attachments and strips Slack file permalinks (`files_linked` is `0`). Messages that contain only files or file links with no remaining text or blocks are skipped during both catalog probing and import writing.
+- **Files and file-only messages.** `markdown.rs` omits file attachments and strips Slack file permalinks outside inline and fenced code spans (`files_linked` is `0`). Standalone messages containing only files or file links are skipped during both catalog probing and import writing. If an in-window file-only parent has importable text replies, Smartfire creates a minimal `[File omitted]` anchor message (preserving the parent's reactions and pin) so the thread replies survive.
 
 ## Users and claiming
 
@@ -55,7 +55,7 @@ Bot authors on messages without a `user` field are keyed by `bot_id` (or usernam
 
 - **Public channels.** Default to **Merge** into an alive Open room with the same case-insensitive name, or **Create new** when no Open room matches. Administrators can switch any unmapped channel between **Merge** (picking any alive Open or Closed room) and **Create new** (with an editable custom room name). Channels with an alive existing mapping stay locked to that room.
 - **Private channels.** Never auto-merge by name. Default to **Create new** with an editable custom room name; administrators can explicitly select an alive Open or Closed room to merge into (merging into an Open room shows a public-visibility warning).
-- **Direct messages.** 1:1 DMs and full group DMs (3 to 10 mapped members) resolve through `find_or_create_for` using the mapped Smartfire users (including the person running the import). A partial group DM with only 2 mapped Smartfire members creates a separate named group Direct room (`direct_member_key = NULL`) so it never mixes into the two members' 1:1 DM and remains group-capable for adding unmapped teammates later. Group DMs require at least two total Smartfire members (the runner plus at least one matched peer). Ignore/block contact rules are enforced for both new and existing Direct rooms.
+- **Direct messages.** 1:1 DMs and full group DMs (3 to 10 mapped members) resolve through `find_or_create_for` using the mapped Smartfire users (including the person running the import). A partial group DM with only 2 mapped Smartfire members creates a separate named group Direct room with a durable `direct_member_key = "group:<room_id>"` so it never mixes into the two members' 1:1 DM and remains group-capable even if renamed or cleared. Group DMs require at least two total Smartfire members (the runner plus at least one matched peer). Ignore/block contact rules are enforced on resolution and on every page commit for both new and existing Direct rooms.
 - **Notes to self.** Import into the runner's canonical notes room. The notes room and its membership never belong to the import run, even when the import creates them. Reconnecting the same Slack identity under another Smartfire account targets that account's own notes room.
 
 Memberships are written only for rooms the import creates; merged rooms keep their existing memberships untouched. In a created Open room, Slack channel members receive default involvement and all other active Smartfire users receive invisible memberships (`memberships.visible = 0`), keeping the room searchable and reachable by URL without crowding the sidebar.
