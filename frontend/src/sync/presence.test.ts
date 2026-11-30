@@ -75,29 +75,38 @@ const makeControllableLink = Effect.gen(function* () {
     onSent?: (frame: ClientFrame) => void,
   ): Effect.Effect<boolean> =>
     Effect.suspend(() => {
-      const frame = produce();
+      const candidate = produce();
 
-      if (frame === null) {
+      if (candidate === null) {
         return Effect.succeed(false);
       }
 
-      if (hold?.match(frame)) {
+      if (hold?.match(candidate)) {
         const pending = hold;
 
         hold = null;
 
         return Effect.gen(function* () {
-          yield* Deferred.succeed(pending.reached, frame);
+          yield* Deferred.succeed(pending.reached, candidate);
           yield* Deferred.await(pending.release);
-          sent.push(frame);
-          onSent?.(frame);
 
-          return true;
+          return yield* Effect.sync(() => {
+            const frame = produce();
+
+            if (frame === null) {
+              return false;
+            }
+
+            sent.push(frame);
+            onSent?.(frame);
+
+            return true;
+          });
         });
       }
 
-      sent.push(frame);
-      onSent?.(frame);
+      sent.push(candidate);
+      onSent?.(candidate);
 
       return Effect.succeed(true);
     });
@@ -167,6 +176,25 @@ function serverPresentRooms(frames: readonly ClientFrame[]): readonly number[] {
   }
 
   return [...present];
+}
+
+/** Replays `sub`/`unsub` frames to compute the topics the server currently considers subscribed. */
+function serverSubscribedTopics(frames: readonly ClientFrame[]): readonly string[] {
+  const subscribed = new Set<string>();
+
+  for (const frame of frames) {
+    if (frame.t === "sub") {
+      for (const topic of frame.topics) {
+        subscribed.add(topic);
+      }
+    } else if (frame.t === "unsub") {
+      for (const topic of frame.topics) {
+        subscribed.delete(topic);
+      }
+    }
+  }
+
+  return [...subscribed];
 }
 
 const DummySocket = Layer.succeed(
@@ -259,29 +287,38 @@ class ControllableSocket extends Context.Service<
         onSent?: (frame: ClientFrame) => void,
       ): Effect.Effect<boolean> =>
         Effect.suspend(() => {
-          const frame = produce();
+          const candidate = produce();
 
-          if (frame === null) {
+          if (candidate === null) {
             return Effect.succeed(false);
           }
 
-          if (hold?.match(frame)) {
+          if (hold?.match(candidate)) {
             const pending = hold;
 
             hold = null;
 
             return Effect.gen(function* () {
-              yield* Deferred.succeed(pending.reached, frame);
+              yield* Deferred.succeed(pending.reached, candidate);
               yield* Deferred.await(pending.release);
-              sent.push(frame);
-              onSent?.(frame);
 
-              return true;
+              return yield* Effect.sync(() => {
+                const frame = produce();
+
+                if (frame === null) {
+                  return false;
+                }
+
+                sent.push(frame);
+                onSent?.(frame);
+
+                return true;
+              });
             });
           }
 
-          sent.push(frame);
-          onSent?.(frame);
+          sent.push(candidate);
+          onSent?.(candidate);
 
           return Effect.succeed(true);
         });
@@ -761,12 +798,15 @@ describe("room presence lifecycle", () => {
           yield* Deferred.await(sub.reached);
 
           // A huddle also holds `room:12` while the room view closes.
-          yield* topics.acquire("room:12");
+          const huddle = yield* Effect.forkChild(topics.acquire("room:12"));
+
+          yield* Effect.yieldNow;
 
           const closing = yield* Effect.forkChild(session.closeRoom(12));
 
           yield* Effect.yieldNow;
           yield* Deferred.succeed(sub.release, undefined);
+          yield* Fiber.join(huddle);
           yield* Fiber.join(opening);
           yield* Fiber.join(closing);
 
@@ -1125,6 +1165,8 @@ describe("room presence lifecycle", () => {
 
           yield* serveRoom(12);
           yield* wire.connect;
+          // Announce room 12 first so `opening`'s unwind must send `absent` when superseded.
+          yield* session.openRoom(12, null);
 
           const present = yield* wire.holdNext(
             (frame) => frame.t === "present" && frame.room === 12,
@@ -1296,5 +1338,53 @@ describe("room presence lifecycle", () => {
         }
       }),
     ),
+  );
+
+  it.effect(
+    "serializes hot-room eviction against concurrent reopen so sub never precedes unsub",
+    () =>
+      withServices(
+        Effect.gen(function* () {
+          const wire = yield* makeControllableLink;
+          const topics = yield* Topics;
+
+          yield* wire.connect;
+
+          for (let roomId = 171; roomId <= 179; roomId += 1) {
+            yield* serveRoom(roomId);
+          }
+
+          for (let step = 0; step < 20; step += 1) {
+            // Fill all 8 hot-room slots (`room:171`..`room:178`) with `room:171` oldest, and hold `room:179`.
+            for (let roomId = 171; roomId <= 178; roomId += 1) {
+              yield* topics.acquire(`room:${roomId}`);
+              yield* topics.release(`room:${roomId}`);
+            }
+
+            yield* session.openRoom(179, null);
+
+            // Race `closeRoom(179)` (which evicts `room:171`) against `openRoom(171)` under preemption.
+            const closing179 = yield* Effect.forkChild(
+              session.closeRoom(179).pipe(Effect.provideService(References.MaxOpsBeforeYield, 4)),
+            );
+
+            for (let i = 0; i < step; i += 1) {
+              yield* Effect.yieldNow;
+            }
+
+            const opening171 = yield* Effect.forkChild(session.openRoom(171, null));
+
+            yield* Fiber.join(closing179);
+            yield* Fiber.join(opening171);
+
+            const serverTopics = serverSubscribedTopics(yield* wire.sent);
+
+            expect(yield* topics.subscribed).toContain("room:171");
+            expect(serverTopics).toContain("room:171");
+
+            yield* session.closeRoom(171);
+          }
+        }),
+      ),
   );
 });
