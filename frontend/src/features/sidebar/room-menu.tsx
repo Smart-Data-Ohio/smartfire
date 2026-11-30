@@ -25,6 +25,8 @@ import {
   type MenuTriggerProps,
   SubMenu,
 } from "../../ui/menu.tsx";
+import { useCloseDirect } from "../directs/direct-commands.ts";
+import { directFacts } from "../directs/direct-facts.ts";
 import { isNoteToSelf } from "../directs/note-to-self.ts";
 import { ROOM_KIND_ICON } from "../room/room-icon.ts";
 import { settingsOverState } from "../rooms/room-settings-host.tsx";
@@ -262,6 +264,8 @@ interface RoomMenuItemsProps {
   readonly shared?: SharedMenu;
   /** "Move to → New category…": opens the name field, the room to move in once it exists. */
   readonly onNewCategory: (row: SidebarRow) => void;
+  /** "Leave group": opens the confirmation, which the sidebar keeps open after the menu goes. */
+  readonly onLeaveGroup?: (row: SidebarRow) => void;
 }
 
 /**
@@ -269,15 +273,17 @@ interface RoomMenuItemsProps {
  * category (channels only; leaving yours puts it back in its shared category, if it has one), for
  * an administrator its place in the shared layout, notification level, mute, mark as read when
  * there is something unread, and the room's settings (not a direct message's: its header has
- * rename and add people).
+ * rename and add people; a DM closes instead, and a group DM can be left).
  */
 export function RoomMenuItems({
   row,
   categories,
   shared = NO_SHARED,
   onNewCategory,
+  onLeaveGroup,
 }: RoomMenuItemsProps) {
   const navigate = useNavigate();
+  const closeDirect = useCloseDirect();
   const preferences = useStore((state) => state.sidebar.notificationPreferences);
   const now = useStore((state) => state.sidebar.notificationClock ?? 0);
   const timedMute = roomMuted(preferences, row.room.id, now);
@@ -392,6 +398,19 @@ export function RoomMenuItems({
           </MenuItem>
         </>
       )}
+      {kind === "direct" && !self ? (
+        <>
+          <MenuSeparator />
+          <MenuItem icon="x" onSelect={() => closeDirect(row.room.id, row.sidebarDisplayName)}>
+            Close conversation
+          </MenuItem>
+          {directFacts(row)?.groupCapable === true && onLeaveGroup !== undefined ? (
+            <MenuItem icon="log-out" tone="danger" onSelect={() => onLeaveGroup(row)}>
+              Leave group
+            </MenuItem>
+          ) : null}
+        </>
+      ) : null}
       {kind === "direct" ? null : (
         <>
           <MenuSeparator />
@@ -512,6 +531,7 @@ export function RoomContextMenu({
   categories,
   shared,
   onNewCategory,
+  onLeaveGroup,
   onClosed,
 }: RoomContextMenuProps) {
   return (
@@ -527,6 +547,7 @@ export function RoomContextMenu({
         categories={categories}
         {...(shared === undefined ? {} : { shared })}
         onNewCategory={onNewCategory}
+        {...(onLeaveGroup === undefined ? {} : { onLeaveGroup })}
       />
     </Menu>
   );

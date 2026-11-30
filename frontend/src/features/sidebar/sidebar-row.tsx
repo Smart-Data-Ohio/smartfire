@@ -16,6 +16,7 @@ import { Badge } from "../../ui/badge.tsx";
 import { IconButton } from "../../ui/icon-button.tsx";
 import { Icon } from "../../ui/icons/icon.tsx";
 import { toast } from "../../ui/toast-store.ts";
+import { useCloseDirect } from "../directs/direct-commands.ts";
 import {
   isNoteToSelf,
   NOTE_TO_SELF_PLACEHOLDER,
@@ -270,8 +271,8 @@ interface SidebarRowProps {
  * One conversation in the sidebar. Unread rows are bold with a nub, muted rows faint, and what
  * would have notified you under classic's rules carries a red count that pops in
  * (`rowPillCount`); the selected row is tinted. A right
- * click, a long press, the "⋯" button or Shift+F10 opens its menu; it can be dragged, by pointer
- * or with Space and the arrows.
+ * click, a long press, the "⋯" button or Shift+F10 opens its menu; a DM's hover "×" closes it. It
+ * can be dragged, by pointer or with Space and the arrows.
  */
 export function SidebarRow({
   row,
@@ -290,10 +291,14 @@ export function SidebarRow({
   const state = rowState(row, selected);
   const last = preview && room.kind === "direct" ? row.lastMessage : undefined;
   const label = useRowLabel(row);
+  const closeDirect = useCloseDirect();
+  // A DM closes from its row; your note-to-self is always there.
+  const closable = room.kind === "direct" && !isNoteToSelf(row);
 
   return (
     <li
       className="sidebar-row-item"
+      data-closable={closable || undefined}
       data-room-id={room.id}
       data-flip={main ? `room-${room.id}` : undefined}
       data-drop-edge={dropEdge}
@@ -364,16 +369,29 @@ export function SidebarRow({
         <CallMark roomId={room.id} />
         <Badge count={pill} tone="danger" label={`, ${notificationLabel(pill)}`} />
       </Link>
-      <IconButton
-        icon="more"
-        label={`${label} options`}
-        size="sm"
-        tabIndex={-1}
-        aria-haspopup="menu"
-        tooltipPlacement="right"
-        className="sidebar-row-more"
-        onClick={(event) => actions.openMenuFrom(row, event.currentTarget, event.detail === 0)}
-      />
+      <span className="sidebar-row-actions">
+        {closable ? (
+          <IconButton
+            icon="x"
+            label={`Close ${label}`}
+            size="sm"
+            tabIndex={-1}
+            tooltipPlacement="right"
+            className="sidebar-row-close"
+            onClick={() => closeDirect(room.id, label)}
+          />
+        ) : null}
+        <IconButton
+          icon="more"
+          label={`${label} options`}
+          size="sm"
+          tabIndex={-1}
+          aria-haspopup="menu"
+          tooltipPlacement="right"
+          className="sidebar-row-more"
+          onClick={(event) => actions.openMenuFrom(row, event.currentTarget, event.detail === 0)}
+        />
+      </span>
       {room.kind === "voice" || room.kind === "stage" ? (
         <VoiceParticipants roomId={room.id} />
       ) : null}

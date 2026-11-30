@@ -57,16 +57,23 @@ function PaneRow({
   icon,
   label,
   value,
+  danger = false,
   onClick,
 }: {
   readonly icon: IconName;
   readonly label: string;
   readonly value?: ReactNode;
+  readonly danger?: boolean;
   readonly onClick: () => void;
 }) {
   return (
     <li>
-      <button type="button" className="details-row" onClick={onClick}>
+      <button
+        type="button"
+        className="details-row"
+        data-tone={danger ? "danger" : undefined}
+        onClick={onClick}
+      >
         <RowContent icon={icon} label={label} value={value} />
       </button>
     </li>
@@ -269,6 +276,7 @@ export function DetailsPane({ roomId }: { readonly roomId: number }) {
                 key={action.key}
                 icon={action.icon}
                 label={action.label}
+                danger={action.danger === true}
                 onClick={action.onSelect}
               />
             ))}

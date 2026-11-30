@@ -1,12 +1,13 @@
 /**
  * Direct messages: the people the viewer can message, opening (or reusing) the room with a
- * set of people, growing a group and renaming it. Every change reaches the viewer's sidebar as
- * `sidebar.row.upserted`; growing and renaming also leave a system note on the room.
+ * set of people, growing a group, renaming it, and closing it (out of the sidebar) and back.
+ * Every change reaches the viewer's sidebar as `sidebar.row.upserted` (`removed` for a close);
+ * growing and renaming also leave a system note on the room.
  */
 import type { DirectCandidateList } from "../../src/gen/DirectCandidateList.ts";
 import type { RoomDetail } from "../../src/gen/RoomDetail.ts";
 import type { User } from "../../src/gen/User.ts";
-import { type MockResponse, ok, validation } from "../http.ts";
+import { type MockResponse, noContent, notFound, ok, validation } from "../http.ts";
 import { field, type Json, stringField } from "../json.ts";
 import { type RoomRecord, VIEWER_ID } from "../seed.ts";
 import { firstId, type Route, route, type S2Context } from "./context.ts";
@@ -195,6 +196,47 @@ export function createDirects(ctx: S2Context): Directs {
     return ctx.roomDetail(roomId);
   };
 
+  // A closed DM hides as an invisible membership; reopening restores the level it had.
+  const levelsBeforeClose = new WeakMap<RoomRecord, RoomRecord["membership"]["involvement"]>();
+
+  const directOr404 = (roomId: number): RoomRecord => {
+    const record = ctx.roomOr404(roomId);
+
+    if (record.room.kind !== "direct" || !record.memberIds.includes(VIEWER_ID)) throw notFound();
+
+    return record;
+  };
+
+  const close = (roomId: number): MockResponse => {
+    const record = directOr404(roomId);
+
+    if (record.memberIds.length === 1) {
+      throw validation("base", "Your notes can't be closed");
+    }
+
+    if (record.membership.involvement !== "invisible") {
+      levelsBeforeClose.set(record, record.membership.involvement);
+    }
+
+    record.membership = { ...record.membership, involvement: "invisible", unreadAt: null };
+    ctx.publish([{ topic: "user", type: "sidebar.row.removed", data: { roomId } }]);
+
+    return noContent();
+  };
+
+  const reopen = (roomId: number): MockResponse => {
+    const record = directOr404(roomId);
+
+    if (record.membership.involvement === "invisible") {
+      const involvement = levelsBeforeClose.get(record) ?? "everything";
+
+      record.membership = { ...record.membership, involvement };
+      upserted(record);
+    }
+
+    return ok(ctx.sidebarRow(record));
+  };
+
   return {
     routes: [
       route("GET", /^\/directs\/candidates$/, () => ok(candidates())),
@@ -203,6 +245,8 @@ export function createDirects(ctx: S2Context): Directs {
         ok(addMembers(firstId(request), request.body)),
       ),
       route("PATCH", /^\/directs\/(\d+)$/, (request) => ok(rename(firstId(request), request.body))),
+      route("POST", /^\/directs\/(\d+)\/close$/, (request) => close(firstId(request))),
+      route("DELETE", /^\/directs\/(\d+)\/close$/, (request) => reopen(firstId(request))),
     ],
   };
 }

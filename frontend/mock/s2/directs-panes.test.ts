@@ -49,6 +49,53 @@ describe("directs", () => {
     );
   });
 
+  it("closes a DM out of the sidebar, keeps it in the switcher, and reopens it", async () => {
+    const { server } = harness();
+    const events = collect(server);
+
+    await expectStatus(server, "POST", `/api/v1/directs/${rooms.dmMaya}/close`, null, 204);
+
+    expect(events.at(-1)).toMatchObject({
+      type: "sidebar.row.removed",
+      data: { roomId: rooms.dmMaya },
+    });
+
+    const sidebar = await get<Sidebar>(server, "/api/v1/sidebar");
+
+    expect(sidebar.rows.some((row) => row.room.id === rooms.dmMaya)).toBe(false);
+    // Closing isn't leaving: the room still opens, and the switcher still finds it.
+    await get<RoomDetail>(server, `/api/v1/rooms/${rooms.dmMaya}`);
+
+    const switcher = await get<Switcher>(server, "/api/v1/switcher");
+
+    expect(switcher.rooms.some((room) => room.roomId === rooms.dmMaya)).toBe(true);
+
+    const row = await expectStatus<SidebarRow>(
+      server,
+      "DELETE",
+      `/api/v1/directs/${rooms.dmMaya}/close`,
+      null,
+      200,
+    );
+
+    expect(row.membership.involvement).toBe("everything");
+    expect(events.at(-1)).toMatchObject({ type: "sidebar.row.upserted" });
+  });
+
+  it("refuses to close your notes", async () => {
+    const { server } = harness();
+
+    const notes = await expectStatus<SidebarRow>(
+      server,
+      "POST",
+      "/api/v1/directs",
+      { userIds: [] },
+      201,
+    );
+
+    await expectStatus(server, "POST", `/api/v1/directs/${notes.room.id}/close`, null, 422);
+  });
+
   it("lists candidates, you then starred first", async () => {
     const { server } = harness();
     const list = await get<DirectCandidateList>(server, "/api/v1/directs/candidates");

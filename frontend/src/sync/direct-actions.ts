@@ -17,15 +17,31 @@ import { withRowTicket } from "./row-ticket.ts";
  * path changed the room's row after `since` (the request's row ticket).
  */
 const upsertRow = Effect.fn("directs.upsertRow")(function* (row: SidebarRow, since: number) {
-  const viewerId = store.getState().me?.user.id ?? store.getState().boot?.user.id ?? 0;
-
   // A local event: `seq` only matters to the sync cursor, which never sees this one.
   mutations.landReplyRows(
-    [{ seq: 0, topic: `user:${viewerId}`, type: "sidebar.row.upserted", data: row }],
+    [{ seq: 0, topic: viewerTopic(), type: "sidebar.row.upserted", data: row }],
     yield* Clock.currentTimeMillis,
     since,
   );
 });
+
+/**
+ * Takes the room's row out of the sidebar through the `sidebar.row.removed` reducer, unless the
+ * sync path changed it after `since`. The room itself stays readable: closing isn't leaving.
+ */
+const removeRow = Effect.fn("directs.removeRow")(function* (roomId: number, since: number) {
+  mutations.landReplyRows(
+    [{ seq: 0, topic: viewerTopic(), type: "sidebar.row.removed", data: { roomId } }],
+    yield* Clock.currentTimeMillis,
+    since,
+  );
+});
+
+function viewerTopic(): string {
+  const viewerId = store.getState().me?.user.id ?? store.getState().boot?.user.id ?? 0;
+
+  return `user:${viewerId}`;
+}
 
 /** A renamed or grown DM's header data, mirrored onto its sidebar row (label and avatars). */
 const landDetail = Effect.fn("directs.landDetail")(function* (detail: RoomDetail, since: number) {
@@ -88,6 +104,26 @@ export const rename = Effect.fn("directs.rename")(function* (roomId: number, nam
     api
       .renameDirect(roomId, trimmed === "" ? null : trimmed)
       .pipe(Effect.flatMap((detail) => landDetail(detail, since))),
+  );
+});
+
+/** Closes a DM: its row leaves the sidebar at once, and the next message brings it back. */
+export const close = Effect.fn("directs.close")(function* (roomId: number) {
+  yield* withRowTicket((since) =>
+    api.closeDirect(roomId).pipe(Effect.flatMap(() => removeRow(roomId, since))),
+  );
+});
+
+/** Puts a closed DM back in the sidebar; its row lands at once. */
+export const reopen = Effect.fn("directs.reopen")(function* (roomId: number) {
+  return yield* withRowTicket((since) =>
+    Effect.gen(function* () {
+      const row = yield* api.reopenDirect(roomId);
+
+      yield* upsertRow(row, since);
+
+      return row;
+    }),
   );
 });
 
