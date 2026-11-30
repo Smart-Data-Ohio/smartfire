@@ -2611,7 +2611,7 @@ mod modal {
         assert_eq!(catalog["status"], "completed", "{catalog}");
         assert_eq!(
             by_id(&catalog, "GTEAM")["lastMessageAt"],
-            "2026-03-02T12:00:00.000Z"
+            "2026-03-01T10:00:00.000Z"
         );
         assert_eq!(
             server
@@ -2635,6 +2635,119 @@ mod modal {
         assert_eq!(run.stats["counts"]["rooms_created"], 1);
         assert_eq!(run.stats["counts"]["messages"], 1);
         assert_eq!(run.stats["counts"]["replies"], 1);
+    }
+
+    #[tokio::test]
+    async fn slack_personal_catalog_uses_parent_timestamp_when_cutoff_splits_parent_and_reply() {
+        let parent = json!({
+            "type":"message","subtype":"file_share","ts":ts("2026-02-18T10:00:00Z"),
+            "user":"UHISTORY","files":[{"name":"spec.pdf"}],
+            "reply_count":1,"latest_reply":ts("2026-03-01T12:00:00Z")
+        });
+        let mut reply = text_at("2026-03-01T12:00:00Z", "UHISTORY", "Reply inside one week");
+        reply["thread_ts"] = parent["ts"].clone();
+        let parent_ts = parent["ts"].as_str().unwrap().to_owned();
+        let mut routes = dm_routes("UFIXTURE", "UPEER");
+        routes.retain(|route| {
+            !route
+                .path
+                .starts_with("/api/conversations.history?channel=GTEAM&")
+        });
+        routes.extend([
+            history("GTEAM", SIX, true, vec![parent.clone()]),
+            slack(
+                &format!(
+                    "/api/conversations.replies?channel=GTEAM&ts={parent_ts}&oldest={}&limit=10",
+                    ts(SIX),
+                ),
+                json!({"ok":true,"messages":[parent.clone(), reply.clone()]}),
+            ),
+            history("GTEAM", WEEK, false, vec![]),
+            history("GTEAM", ONE, false, vec![parent.clone()]),
+            slack(
+                &format!(
+                    "/api/conversations.replies?channel=GTEAM&ts={parent_ts}&oldest={}&latest={}&limit=1000",
+                    ts(ONE),
+                    ts(SEED_NOW),
+                ),
+                json!({"ok":true,"messages":[parent, reply]}),
+            ),
+        ]);
+        let Some((a, _server, _clock)) = fixture(routes).await else {
+            return;
+        };
+        let mut browser = a.sign_in(DAVID).await;
+        scan(&mut browser, PERSONAL, json!({})).await;
+        let catalog = catalog_finished(&mut browser, PERSONAL).await;
+        assert_eq!(catalog["status"], "completed", "{catalog}");
+        assert_eq!(
+            by_id(&catalog, "GTEAM")["lastMessageAt"],
+            "2026-02-18T10:00:00.000Z"
+        );
+        let one_week: api::SlackRunChange = spa(
+            &mut browser,
+            Method::POST,
+            START_DM,
+            json!({"window":"1w","conversations":[
+                {"conversationId":"GTEAM","userMappings":{"UPEER":KEVIN}}
+            ]}),
+        )
+        .await;
+        let week_run = drive_import(&a, one_week.run.id).await;
+        assert_eq!(week_run.stats["counts"]["rooms_created"], 0);
+        assert_eq!(week_run.stats["counts"]["messages"], 0);
+        let one_month: api::SlackRunChange = spa(
+            &mut browser,
+            Method::POST,
+            START_DM,
+            json!({"window":"1m","conversations":[
+                {"conversationId":"GTEAM","userMappings":{"UPEER":KEVIN}}
+            ]}),
+        )
+        .await;
+        let month_run = drive_import(&a, one_month.run.id).await;
+        assert_eq!(month_run.stats["counts"]["rooms_created"], 1);
+        assert_eq!(month_run.stats["counts"]["messages"], 1);
+        assert_eq!(month_run.stats["counts"]["replies"], 1);
+    }
+
+    #[tokio::test]
+    async fn slack_workspace_catalog_keeps_standalone_text_fast_path() {
+        let newer_parent = json!({
+            "type":"message","subtype":"file_share","ts":ts("2026-03-01T10:00:00Z"),
+            "user":"UFIXTURE","files":[{"name":"spec.pdf"}],
+            "reply_count":1,"latest_reply":ts("2026-03-02T12:00:00Z")
+        });
+        let older_text = text_at("2026-02-15T12:00:00Z", "UFIXTURE", "Standalone update");
+        let mut routes = workspace_routes(None);
+        routes.retain(|route| {
+            !route
+                .path
+                .starts_with("/api/conversations.history?channel=CGEN&")
+        });
+        routes.push(history("CGEN", SIX, true, vec![newer_parent, older_text]));
+        let Some((a, server, _clock)) = fixture(routes).await else {
+            return;
+        };
+        let mut admin = a.sign_in(DAVID).await;
+        scan(&mut admin, ADMIN, json!({"includePrivate":true})).await;
+        let catalog = catalog_finished(&mut admin, ADMIN).await;
+        assert_eq!(catalog["status"], "completed", "{catalog}");
+        let general = catalog["channels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["id"] == "CGEN")
+            .unwrap();
+        assert_eq!(general["lastMessageAt"], "2026-02-15T12:00:00.000Z");
+        assert_eq!(
+            server
+                .received()
+                .iter()
+                .filter(|req| req.target.starts_with("/api/conversations.replies?"))
+                .count(),
+            0
+        );
     }
 
     #[tokio::test]

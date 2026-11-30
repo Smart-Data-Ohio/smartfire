@@ -304,10 +304,13 @@ impl Scan<'_> {
                 })
                 .await?;
             let messages = array(&history["messages"]);
-            let floor = latest_importable(messages.iter(), oldest, true).map(str::to_owned);
-            let latest = self
-                .probe_replies(&item.id, messages, bounds, oldest, floor)
-                .await?;
+            let latest = match latest_importable(messages.iter(), oldest, true) {
+                Some(ts) if self.kind != CatalogKind::Personal => Some(ts.to_owned()),
+                floor => {
+                    self.probe_replies(&item.id, messages, bounds, oldest, floor.map(str::to_owned))
+                        .await?
+                }
+            };
             if let Some(latest) = latest {
                 item.last_message_at = latest;
                 break;
@@ -346,7 +349,6 @@ impl Scan<'_> {
         oldest: Timestamp,
         mut latest: Option<String>,
     ) -> anyhow::Result<Option<String>> {
-        let floor = latest.as_deref().and_then(slack_timestamp);
         for parent in parents {
             let source = markdown::edited_message(parent).unwrap_or(parent);
             if !writer::reply_anchor_eligible(source) {
@@ -355,7 +357,12 @@ impl Scan<'_> {
             let Some((parent_time, parent_ts)) = in_window(parent, oldest) else {
                 continue;
             };
-            if floor.is_some_and(|floor| parent_time <= floor) {
+            if self.kind == CatalogKind::Personal
+                && latest
+                    .as_deref()
+                    .and_then(slack_timestamp)
+                    .is_some_and(|best| parent_time <= best)
+            {
                 continue;
             }
             let latest_reply = source["latest_reply"]
@@ -401,6 +408,10 @@ impl Scan<'_> {
                     .iter()
                     .filter(|message| message_ts(message) != Some(parent_ts));
                 if let Some(ts) = latest_importable(messages, oldest, false) {
+                    if self.kind == CatalogKind::Personal {
+                        writer::keep_newer(&mut latest, parent_ts);
+                        break;
+                    }
                     writer::keep_newer(&mut latest, ts);
                 }
                 cursor = next_cursor(&replies);

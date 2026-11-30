@@ -534,24 +534,40 @@ describe("The DM time window", () => {
     expect(dmInWindow(dm({ lastMessageAt: "" }), "1w", NOW)).toBe(true);
   });
 
-  it("keep a DM in the 1-week window when its newest activity is a recent reply", () => {
-    const replied = dm({
+  it("keep a DM in the 1-week window when its qualifying parent is inside 1 week, and hide it when outside", () => {
+    const marchNow = Date.parse("2026-03-02T16:00:00.000Z");
+
+    const inside = dm({
       id: "DMIXED",
       peers: [peer("U6", 9)],
-      lastMessageAt: "2026-11-30T10:00:00.000Z",
+      lastMessageAt: "2026-03-01T10:00:00.000Z",
     });
 
-    const catalog = { ...personalCatalog, conversations: [replied] };
-    const start = initialDmChoices([replied]);
+    const split = dm({
+      id: "DSPLIT",
+      peers: [peer("U7", 10)],
+      lastMessageAt: "2026-02-18T10:00:00.000Z",
+    });
 
-    expect(dmShown(replied, DEFAULT_DM_FILTER, "1w", NOW)).toBe(true);
-    expect(selectedDms([replied], start, false, "1w", NOW).map((each) => each.id)).toEqual([
-      "DMIXED",
-    ]);
-    expect(personalImportBody(catalog, start, false, "1w", NOW)).toEqual({
+    const conversations = [inside, split];
+    const catalog = { ...personalCatalog, conversations };
+    const start = initialDmChoices(conversations);
+
+    expect(dmShown(inside, DEFAULT_DM_FILTER, "1w", marchNow)).toBe(true);
+    expect(dmShown(split, DEFAULT_DM_FILTER, "1w", marchNow)).toBe(false);
+    expect(selectedDms(conversations, start, false, "1w", marchNow).map((each) => each.id)).toEqual(
+      ["DMIXED"],
+    );
+    expect(personalImportBody(catalog, start, false, "1w", marchNow)).toEqual({
       window: "1w",
       conversations: [{ conversationId: "DMIXED", userMappings: { U6: 9 } }],
     });
+    expect(dmShown(split, DEFAULT_DM_FILTER, "1m", marchNow)).toBe(true);
+    expect(
+      personalImportBody(catalog, start, false, "1m", marchNow)?.conversations.map(
+        (each) => each.conversationId,
+      ),
+    ).toEqual(["DMIXED", "DSPLIT"]);
   });
 
   it("leave out DMs quiet since the window's start, and bring them back with their choices", () => {

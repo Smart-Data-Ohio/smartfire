@@ -553,6 +553,7 @@ function SelectStep({
   readonly onRescan: () => void;
 }) {
   const inWindow = catalog.conversations.filter((dm) => dmInWindow(dm, window, now));
+  const inMaxWindow = catalog.conversations.filter((dm) => dmInWindow(dm, "6m", now)).length;
   const outsideWindow = catalog.conversations.length - inWindow.length;
   const imported = importedDms(inWindow);
   const shown = inWindow.filter((dm) => dmShown(dm, filter, window, now));
@@ -645,7 +646,7 @@ function SelectStep({
         <StepNotice
           title={`No DMs active in the last ${windowLabel(window)}`}
           actions={
-            window === "6m" ? (
+            inMaxWindow === 0 ? (
               <Button loading={rescanning} disabled={disabled} onClick={onRescan}>
                 Refresh from Slack
               </Button>
@@ -655,9 +656,9 @@ function SelectStep({
           }
         >
           <p>
-            {window === "6m"
-              ? "All conversations in the last scan are now outside this window. Refresh from Slack to check for newer activity."
-              : `${plural(outsideWindow, "older conversation")} had messages in the last 6 months. Choose a longer time range above to include ${outsideWindow === 1 ? "it" : "them"}.`}
+            {inMaxWindow === 0
+              ? "All conversations in the last scan are now outside the 6-month window. Refresh from Slack to check for newer activity."
+              : `${plural(inMaxWindow, "older conversation")} had messages in the last 6 months. Choose a longer time range above to include ${inMaxWindow === 1 ? "it" : "them"}.`}
           </p>
         </StepNotice>
       ) : remaining === 0 && !filter.showImported ? (

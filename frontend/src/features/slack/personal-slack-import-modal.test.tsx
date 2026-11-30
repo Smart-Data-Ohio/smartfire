@@ -148,7 +148,7 @@ describe("PersonalSlackImportModal's time window", () => {
     expect(within(modal).getByRole("checkbox", { name: "Alan Turing" })).toBeTruthy();
   });
 
-  it("offers Refresh from Slack when a cached scan has aged past 6 months", async () => {
+  it("offers Refresh from Slack right away when a cached scan has aged past 6 months", async () => {
     vi.spyOn(slack, "personal").mockResolvedValue({
       teamKnown: true,
       connection: { state: "connected" },
@@ -170,14 +170,14 @@ describe("PersonalSlackImportModal's time window", () => {
     const modal = await screen.findByRole("dialog", { name: "Import your Slack DMs" });
 
     await within(modal).findByRole("radiogroup", { name: "How far back" });
-    pickWindow(modal, "6 months");
 
-    expect(within(modal).getByText("No DMs active in the last 6 months")).toBeTruthy();
+    expect(within(modal).getByText("No DMs active in the last 3 months")).toBeTruthy();
     expect(
       within(modal).getByText(
-        "All conversations in the last scan are now outside this window. Refresh from Slack to check for newer activity.",
+        "All conversations in the last scan are now outside the 6-month window. Refresh from Slack to check for newer activity.",
       ),
     ).toBeTruthy();
     expect(within(modal).getByRole("button", { name: "Refresh from Slack" })).toBeTruthy();
+    expect(within(modal).queryByRole("button", { name: "Show last 6 months" })).toBeNull();
   });
 });
