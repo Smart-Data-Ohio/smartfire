@@ -92,7 +92,7 @@ test("the user menu opens settings in place", async ({ page }) => {
 test("an email change asks for the current password", async ({ page }) => {
   await openSettings(page, "");
 
-  await page.getByRole("textbox", { name: "Email address" }).fill("riel@new.example");
+  await page.getByRole("textbox", { name: "Email address", exact: true }).fill("riel@new.example");
 
   const current = page.getByLabel("Current password");
 
