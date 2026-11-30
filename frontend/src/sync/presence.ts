@@ -1,10 +1,16 @@
-import { Context, Effect, Layer, Ref, Semaphore, Stream } from "effect";
+import { Context, Effect, Layer, Ref, Stream } from "effect";
 import type { ClientFrame } from "../gen/ClientFrame.ts";
 import { Lifecycle } from "./lifecycle.ts";
 import { SyncLink } from "./link.ts";
+import { keyedSerial } from "./serial.ts";
 
 /** Workspace presence heartbeat, matching `WorkspacePresenceChannel`. */
 export const HEARTBEAT_MS = 25_000;
+
+interface OpenRoom {
+  readonly gen: number;
+  readonly isCurrent: () => boolean;
+}
 
 /**
  * This person's presence: `hb{active}` every `HEARTBEAT_MS` (active when there was input since
@@ -13,14 +19,25 @@ export const HEARTBEAT_MS = 25_000;
 export class Presence extends Context.Service<
   Presence,
   {
-    /** A room view opened. */
-    readonly enter: (roomId: number) => Effect.Effect<void>;
+    /**
+     * A room view opened. When `isCurrent` is given, every queued or greeting `present` rechecks
+     * it under the link permit right before writing so a closed room is never marked read.
+     */
+    readonly enter: (roomId: number, isCurrent?: () => boolean) => Effect.Effect<void>;
+    /**
+     * Invalidates any pending `present` for `roomId` immediately without waiting on presence or
+     * link locks, so a closed room never writes a stale `present` onto the wire.
+     */
+    readonly cancel: (roomId: number) => Effect.Effect<void>;
     /** A room view closed. */
     readonly leave: (roomId: number) => Effect.Effect<void>;
     /** The person typed, clicked or scrolled. */
     readonly noteActivity: Effect.Effect<void>;
-    /** What a new connection needs after `hello`: `present` for each open room, when shown. */
-    readonly greeting: Effect.Effect<readonly ClientFrame[]>;
+    /**
+     * Writes `present` for each still-open room on a newly attached connection, when shown.
+     * Runs inside `SyncLink.attach`'s permit, so it never waits on the presence serializer.
+     */
+    readonly greet: (send: (frame: ClientFrame) => Effect.Effect<void>) => Effect.Effect<void>;
     readonly run: Effect.Effect<void>;
   }
 >()("smartfire/sync/Presence") {
@@ -29,82 +46,114 @@ export class Presence extends Context.Service<
     Effect.gen(function* () {
       const link = yield* SyncLink;
       const lifecycle = yield* Lifecycle;
-      const openRooms = yield* Ref.make<ReadonlySet<number>>(new Set());
+      const openRooms = yield* Ref.make<ReadonlyMap<number, OpenRoom>>(new Map());
       /** Rooms the server may currently treat as present on this connection. */
       const announced = yield* Ref.make<ReadonlySet<number>>(new Set());
       const active = yield* Ref.make(false);
-      /** Serializes enter, leave and visibility transitions so `present` never overtakes `absent`. */
-      const lock = yield* Semaphore.make(1);
-
-      const framesFor = (rooms: ReadonlySet<number>, t: "present" | "absent"): ClientFrame[] =>
-        Array.from(rooms, (room) => ({ t, room }));
+      /** Strict FIFO serializer for enter, leave and visibility transitions. */
+      const transitions = keyedSerial<0>();
+      let nextGen = 0;
 
       const markAnnounced = (roomId: number) =>
         Ref.update(announced, (rooms) => new Set(rooms).add(roomId));
 
-      const sendPresent = (roomId: number) =>
-        Effect.gen(function* () {
-          yield* markAnnounced(roomId);
-          yield* link
-            .send({ t: "present", room: roomId })
-            .pipe(Effect.ensuring(markAnnounced(roomId)));
-        });
+      const sendPresent = (roomId: number, gen: number) =>
+        link.sendIf(
+          Effect.gen(function* () {
+            if (!(yield* lifecycle.isVisible)) {
+              return null;
+            }
+
+            const entry = (yield* Ref.get(openRooms)).get(roomId);
+
+            if (entry === undefined || entry.gen !== gen || !entry.isCurrent()) {
+              return null;
+            }
+
+            yield* markAnnounced(roomId);
+
+            return { t: "present", room: roomId } satisfies ClientFrame;
+          }),
+        );
 
       const sendAbsent = (roomId: number) =>
-        Effect.gen(function* () {
-          yield* link.send({ t: "absent", room: roomId });
-          yield* Ref.update(announced, (rooms) => {
-            const next = new Set(rooms);
+        link.sendIf(
+          Effect.gen(function* () {
+            const removed = yield* Ref.modify(announced, (rooms) => {
+              if (!rooms.has(roomId)) {
+                return [false, rooms] as const;
+              }
 
-            next.delete(roomId);
+              const next = new Set(rooms);
 
-            return next;
-          });
+              next.delete(roomId);
+
+              return [true, next] as const;
+            });
+
+            return removed ? ({ t: "absent", room: roomId } satisfies ClientFrame) : null;
+          }),
+        );
+
+      const cancel = (roomId: number) =>
+        Ref.update(openRooms, (rooms) => {
+          if (!rooms.has(roomId)) {
+            return rooms;
+          }
+
+          const next = new Map(rooms);
+
+          next.delete(roomId);
+
+          return next;
         });
 
-      const enter = (roomId: number) =>
-        lock.withPermit(
+      const enter = (roomId: number, isCurrent: () => boolean = () => true) =>
+        transitions.run(
+          0,
           Effect.gen(function* () {
-            yield* Ref.update(openRooms, (rooms) => new Set(rooms).add(roomId));
+            if (!isCurrent()) {
+              return;
+            }
+
+            const gen = ++nextGen;
+
+            yield* Ref.update(openRooms, (rooms) => new Map(rooms).set(roomId, { gen, isCurrent }));
 
             if (yield* lifecycle.isVisible) {
-              yield* sendPresent(roomId);
+              yield* sendPresent(roomId, gen);
             }
           }),
         );
 
       const leave = (roomId: number) =>
-        lock.withPermit(
-          Effect.gen(function* () {
-            const wasOpen = yield* Ref.modify(openRooms, (rooms) => {
-              const next = new Set(rooms);
+        Effect.gen(function* () {
+          yield* cancel(roomId);
+          yield* transitions.run(0, sendAbsent(roomId));
+        });
 
-              return [next.delete(roomId), next] as const;
-            });
-
-            const wasAnnounced = (yield* Ref.get(announced)).has(roomId);
-
-            if (wasAnnounced || (wasOpen && (yield* lifecycle.isVisible))) {
-              yield* sendAbsent(roomId);
-            }
-          }),
-        );
-
-      // Runs inside `SyncLink.attach`'s semaphore, so it must never wait on `lock`.
-      const greeting = Effect.gen(function* () {
-        const visible = yield* lifecycle.isVisible;
-        const rooms = yield* Ref.get(openRooms);
-
-        if (!visible) {
+      // Runs inside `SyncLink.attach`'s permit, so it must never wait on `transitions`.
+      const greet = (send: (frame: ClientFrame) => Effect.Effect<void>) =>
+        Effect.gen(function* () {
           yield* Ref.set(announced, new Set());
 
-          return [];
-        }
+          const candidates = Array.from((yield* Ref.get(openRooms)).entries());
 
-        yield* Ref.set(announced, new Set(rooms));
+          for (const [roomId, entry] of candidates) {
+            if (!(yield* lifecycle.isVisible)) {
+              return;
+            }
 
-        return framesFor(rooms, "present");
-      });
+            const current = (yield* Ref.get(openRooms)).get(roomId);
+
+            if (current !== entry || !entry.isCurrent()) {
+              continue;
+            }
+
+            yield* markAnnounced(roomId);
+            yield* send({ t: "present", room: roomId });
+          }
+        });
 
       const heartbeat = Ref.getAndSet(active, false).pipe(
         Effect.flatMap((wasActive) => link.send({ t: "hb", active: wasActive })),
@@ -114,15 +163,16 @@ export class Presence extends Context.Service<
 
       const visibility = lifecycle.visibility.pipe(
         Stream.runForEach(() =>
-          lock.withPermit(
+          transitions.run(
+            0,
             Effect.gen(function* () {
               if (yield* lifecycle.isVisible) {
                 const rooms = yield* Ref.get(openRooms);
                 const already = yield* Ref.get(announced);
 
-                for (const room of rooms) {
-                  if (!already.has(room)) {
-                    yield* sendPresent(room);
+                for (const [room, entry] of rooms) {
+                  if (!already.has(room) && entry.isCurrent()) {
+                    yield* sendPresent(room, entry.gen);
                   }
                 }
 
@@ -143,9 +193,10 @@ export class Presence extends Context.Service<
 
       return Presence.of({
         enter,
+        cancel,
         leave,
         noteActivity,
-        greeting,
+        greet,
         run: Effect.all([heartbeat, visibility, input], {
           concurrency: "unbounded",
           discard: true,

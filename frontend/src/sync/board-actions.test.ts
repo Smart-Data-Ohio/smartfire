@@ -227,10 +227,11 @@ describe("work sync and board room sessions", () => {
             Presence,
             Presence.of({
               enter: () => Effect.void,
+              cancel: () => Effect.void,
               leave: () => Effect.void,
               run: Effect.void,
               noteActivity: Effect.void,
-              greeting: Effect.succeed([]),
+              greet: () => Effect.void,
             }),
           ),
         );

@@ -1149,17 +1149,19 @@ export class Engine extends Context.Service<
         }
       });
 
-      const greeting = Effect.gen(function* () {
-        const hello: ClientFrame = {
-          t: "hello",
-          v: 1,
-          resume: yield* cursor.get,
-          topics: [...(yield* topics.subscribed)],
-          deviceClass: browserDeviceClass(),
-        };
+      const greet = (send: (frame: ClientFrame) => Effect.Effect<void>) =>
+        Effect.gen(function* () {
+          const hello: ClientFrame = {
+            t: "hello",
+            v: 1,
+            resume: yield* cursor.get,
+            topics: [...(yield* topics.subscribed)],
+            deviceClass: browserDeviceClass(),
+          };
 
-        return [hello, ...(yield* presence.greeting)];
-      });
+          yield* send(hello);
+          yield* presence.greet(send);
+        });
 
       /**
        * One connection, start to end. Records when it opened in `openedAt`; returns whether to
@@ -1172,7 +1174,7 @@ export class Engine extends Context.Service<
 
             // Detach before the socket's own finalizers run.
             yield* Effect.addFinalizer(() => link.detach);
-            yield* link.attach(connection, greeting);
+            yield* link.attach(connection, greet);
             yield* Ref.set(openedAt, yield* Clock.currentTimeMillis);
             const connectionId = yield* Ref.updateAndGet(connections, (count) => count + 1);
 

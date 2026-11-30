@@ -58,6 +58,8 @@ const roomTopic = (roomId: number) => `room:${roomId}`;
  */
 interface RoomVisit {
   readonly token: number;
+  /** Identifies one mounted room view (`openRoom`..`closeRoom`); `reloadRoom` preserves it. */
+  readonly mount: number;
   readonly focusMessageId: number | null;
   readonly load: number;
   readonly sendRevision: number;
@@ -66,16 +68,25 @@ interface RoomVisit {
 }
 
 let nextVisitToken = 0,
+  nextMountToken = 0,
   nextLoad = 0;
 
 const visits = new Map<number, RoomVisit>();
 
-/** Serializes topic and presence transitions per room so close and open cannot interleave. */
+/** Rooms whose `room:<id>` topic this room-view lifecycle currently holds (at most once each). */
+const heldTopics = new Set<number>();
+
+/** Serializes topic and presence transitions per room in strict FIFO order. */
 let roomLifecycle = keyedSerial<number>();
 
-function beginVisit(roomId: number, focusMessageId: number | null): RoomVisit {
+function beginVisit(
+  roomId: number,
+  focusMessageId: number | null,
+  mount = ++nextMountToken,
+): RoomVisit {
   const visit: RoomVisit = {
     token: ++nextVisitToken,
+    mount,
     focusMessageId,
     load: 0,
     sendRevision: roomSendRevision(roomId),
@@ -91,6 +102,36 @@ function sameVisit(roomId: number, token: number): boolean {
   return visits.get(roomId)?.token === token;
 }
 
+function sameMount(roomId: number, mount: number): boolean {
+  return visits.get(roomId)?.mount === mount;
+}
+
+const acquireRoomTopic = (roomId: number) =>
+  Effect.uninterruptibleMask((restore) =>
+    Effect.gen(function* () {
+      if (heldTopics.has(roomId)) {
+        return;
+      }
+
+      const topics = yield* Topics;
+
+      yield* restore(Effect.void);
+      heldTopics.add(roomId);
+      yield* restore(topics.acquire(roomTopic(roomId)));
+    }),
+  );
+
+const releaseRoomTopic = (roomId: number) =>
+  Effect.gen(function* () {
+    if (!heldTopics.delete(roomId)) {
+      return;
+    }
+
+    const topics = yield* Topics;
+
+    yield* topics.release(roomTopic(roomId));
+  });
+
 /** The visit on screen, or `null` when the room is closed. Recovery loops stop when it changes. */
 export function roomVisitToken(roomId: number): number | null {
   return visits.get(roomId)?.token ?? null;
@@ -99,11 +140,13 @@ export function roomVisitToken(roomId: number): number | null {
 /** Test isolation. Visit tokens and join epochs outlive the store. */
 export function resetRoomVisits(): void {
   visits.clear();
+  heldTopics.clear();
   roomLifecycle = keyedSerial<number>();
   resetJoinState();
   resetRoomRereads();
   resetRoomHandoffs();
   nextVisitToken = 0;
+  nextMountToken = 0;
   nextLoad = 0;
 }
 
@@ -508,7 +551,7 @@ const installJoined = Effect.fnUntraced(function* (
   invalidateRoom(roomId);
   noteJoined(roomId, managementEpoch());
 
-  // The preview's `present` was refused. Say it again only while this visit is still open.
+  // The preview's `present` was refused. Say it again only while this mount is still open.
   const visit = yield* roomLifecycle.run(
     roomId,
     Effect.gen(function* () {
@@ -518,19 +561,18 @@ const installJoined = Effect.fnUntraced(function* (
         return undefined;
       }
 
+      const currentMount = () => sameMount(roomId, visitBefore.mount);
       const presenceService = yield* Presence;
 
-      yield* presenceService.enter(roomId);
+      yield* presenceService.enter(roomId, currentMount);
 
-      if (!sameVisit(roomId, visitBefore.token)) {
-        if (visits.get(roomId) === undefined) {
-          yield* presenceService.leave(roomId);
-        }
+      if (!currentMount()) {
+        yield* presenceService.leave(roomId);
 
         return undefined;
       }
 
-      return visitBefore;
+      return sameVisit(roomId, visitBefore.token) ? visitBefore : undefined;
     }),
   );
 
@@ -638,35 +680,37 @@ export const openRoom = Effect.fn("session.openRoom")(function* (
   focusMessageId: number | null,
 ) {
   const visit = beginVisit(roomId, focusMessageId);
+  const currentMount = () => sameMount(roomId, visit.mount);
 
   const opened = yield* roomLifecycle.run(
     roomId,
     Effect.gen(function* () {
-      if (!sameVisit(roomId, visit.token)) {
+      if (!currentMount()) {
         return false;
       }
 
-      yield* interruptRoomRecovery(roomId);
+      if (sameVisit(roomId, visit.token)) {
+        yield* interruptRoomRecovery(roomId);
+      }
 
-      if (!sameVisit(roomId, visit.token)) {
+      if (!currentMount()) {
         return false;
       }
 
-      const topics = yield* Topics;
       const presenceService = yield* Presence;
 
-      yield* topics.acquire(roomTopic(roomId));
+      yield* acquireRoomTopic(roomId);
 
-      if (!sameVisit(roomId, visit.token)) {
-        yield* topics.release(roomTopic(roomId));
+      if (!currentMount()) {
+        yield* releaseRoomTopic(roomId);
 
         return false;
       }
 
-      yield* presenceService.enter(roomId);
+      yield* presenceService.enter(roomId, currentMount);
 
-      if (!sameVisit(roomId, visit.token)) {
-        yield* topics.release(roomTopic(roomId));
+      if (!currentMount()) {
+        yield* releaseRoomTopic(roomId);
         yield* presenceService.leave(roomId);
 
         return false;
@@ -688,7 +732,7 @@ export const reloadRoom = Effect.fn("session.reloadRoom")(function* (
   roomId: number,
   focusMessageId: number | null,
 ) {
-  const visit = beginVisit(roomId, focusMessageId);
+  const visit = beginVisit(roomId, focusMessageId, visits.get(roomId)?.mount ?? ++nextMountToken);
 
   yield* interruptRoomRecovery(roomId);
   yield* loadRoom(roomId, visit.token);
@@ -696,21 +740,29 @@ export const reloadRoom = Effect.fn("session.reloadRoom")(function* (
 
 /** Closes a room view: releases its topic, says absent, stops typing, forgets the divider. */
 export const closeRoom = Effect.fn("session.closeRoom")(function* (roomId: number) {
-  visits.delete(roomId);
-
-  yield* roomLifecycle.run(
-    roomId,
+  yield* Effect.uninterruptible(
     Effect.gen(function* () {
-      yield* interruptRoomRecovery(roomId);
-
-      const topics = yield* Topics;
-      const presenceService = yield* Presence;
-      const typing = yield* Typing;
-
-      yield* typing.set(roomTopic(roomId), false);
-      yield* topics.release(roomTopic(roomId));
-      yield* presenceService.leave(roomId);
+      visits.delete(roomId);
       mutations.clearUnreadDivider(roomId);
+
+      const presenceService = yield* Presence;
+
+      yield* presenceService.cancel(roomId);
+
+      yield* roomLifecycle.run(
+        roomId,
+        Effect.gen(function* () {
+          if (visits.get(roomId) === undefined) {
+            yield* interruptRoomRecovery(roomId);
+          }
+
+          const typing = yield* Typing;
+
+          yield* typing.set(roomTopic(roomId), false);
+          yield* releaseRoomTopic(roomId);
+          yield* presenceService.leave(roomId);
+        }),
+      );
     }),
   );
 });
