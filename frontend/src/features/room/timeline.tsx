@@ -262,6 +262,7 @@ export function Timeline({ roomId, focusMessageId }: TimelineProps) {
     placement,
     placed: ready && placed === placement,
     cardsLoaded,
+    shifted: shift,
     onTakeControl: () => {
       cancelAnimationFrame(jumpFrameRef.current);
       claimReaderRef.current();
