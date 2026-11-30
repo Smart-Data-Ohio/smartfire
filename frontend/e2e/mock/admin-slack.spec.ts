@@ -404,82 +404,86 @@ test("the import modals keep their warnings and matches legible in the dark them
   expect(errors).toEqual([]);
 });
 
-test("a person imports DMs from the banner's modal", async ({ page }) => {
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.goto("/app/");
+test.describe("with the Slack import bar offered", () => {
+  test.use({ slackPrompt: true });
 
-  const banner = page.getByRole("region", { name: "Import your Slack history" });
+  test("a person imports DMs from the banner's modal", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/app/");
 
-  await expect(banner.getByRole("button", { name: "How it works" })).toBeVisible();
-  await expect(banner.getByRole("button", { name: "Dismiss Slack import prompt" })).toBeVisible();
+    const banner = page.getByRole("region", { name: "Import your Slack history" });
 
-  const home = page.url();
+    await expect(banner.getByRole("button", { name: "How it works" })).toBeVisible();
+    await expect(banner.getByRole("button", { name: "Dismiss Slack import prompt" })).toBeVisible();
 
-  await banner.getByRole("button", { name: "Import from Slack" }).click();
+    const home = page.url();
 
-  const modal = await scannedDms(page);
-  const window = modal.getByRole("radiogroup", { name: "How far back" });
-  const summary = modal.locator(".slack-footer-summary");
+    await banner.getByRole("button", { name: "Import from Slack" }).click();
 
-  // Three months by default; each preset says so in the footer.
-  await expect(window.getByRole("radio", { name: "3 months" })).toBeChecked();
-  await expect(summary).toContainText("Last 3 months");
+    const modal = await scannedDms(page);
+    const window = modal.getByRole("radiogroup", { name: "How far back" });
+    const summary = modal.locator(".slack-footer-summary");
 
-  for (const preset of ["1 week", "1 month", "2 months", "6 months", "3 months"]) {
-    await window.getByRole("radio", { name: preset }).check();
-    await expect(summary).toContainText(`Last ${preset}`);
-  }
+    // Three months by default; each preset says so in the footer.
+    await expect(window.getByRole("radio", { name: "3 months" })).toBeChecked();
+    await expect(summary).toContainText("Last 3 months");
 
-  // A matched DM starts checked, and its match is the verified one.
-  await expect(modal.getByRole("checkbox", { name: "Notes to self" })).toBeChecked();
-  await expect(modal.getByRole("checkbox", { name: "Grace Adeyemi" })).toBeChecked();
-  await expect(
-    modal.getByRole("combobox", { name: "Smartfire match for Grace Adeyemi" }),
-  ).toHaveValue(`${USER_IDS.grace}`);
+    for (const preset of ["1 week", "1 month", "2 months", "6 months", "3 months"]) {
+      await window.getByRole("radio", { name: preset }).check();
+      await expect(summary).toContainText(`Last ${preset}`);
+    }
 
-  // An unmatched DM waits until its person is picked.
-  const morgan = modal.getByRole("checkbox", { name: "Morgan Lee" });
+    // A matched DM starts checked, and its match is the verified one.
+    await expect(modal.getByRole("checkbox", { name: "Notes to self" })).toBeChecked();
+    await expect(modal.getByRole("checkbox", { name: "Grace Adeyemi" })).toBeChecked();
+    await expect(
+      modal.getByRole("combobox", { name: "Smartfire match for Grace Adeyemi" }),
+    ).toHaveValue(`${USER_IDS.grace}`);
 
-  await expect(morgan).not.toBeChecked();
-  await expect(morgan).toBeDisabled();
-  await modal
-    .getByRole("combobox", { name: "Smartfire match for Morgan Lee" })
-    .selectOption(`${USER_IDS.sam}`);
-  await expect(morgan).toBeChecked();
+    // An unmatched DM waits until its person is picked.
+    const morgan = modal.getByRole("checkbox", { name: "Morgan Lee" });
 
-  // A group DM with one person matched imports with the people matched.
-  await expect(modal.getByRole("checkbox", { name: "Jonah Lindqvist, Alex Kim" })).toBeChecked();
-  await expect(
-    modal.getByText("Imports with you and 1 matched person.", { exact: false }),
-  ).toBeVisible();
+    await expect(morgan).not.toBeChecked();
+    await expect(morgan).toBeDisabled();
+    await modal
+      .getByRole("combobox", { name: "Smartfire match for Morgan Lee" })
+      .selectOption(`${USER_IDS.sam}`);
+    await expect(morgan).toBeChecked();
 
-  // Maya already imported her DM with the viewer: hidden until asked for.
-  const shared = modal.getByRole("checkbox", { name: "Maya Okafor" });
+    // A group DM with one person matched imports with the people matched.
+    await expect(modal.getByRole("checkbox", { name: "Jonah Lindqvist, Alex Kim" })).toBeChecked();
+    await expect(
+      modal.getByText("Imports with you and 1 matched person.", { exact: false }),
+    ).toBeVisible();
 
-  await expect(shared).toHaveCount(0);
-  await modal.getByRole("checkbox", { name: "Show 1 already imported" }).check();
-  await expect(shared).not.toBeChecked();
-  await expect(modal.getByText("Imported · 3 months · by Maya Okafor")).toBeVisible();
-  await modal.getByRole("checkbox", { name: "Show 1 already imported" }).uncheck();
+    // Maya already imported her DM with the viewer: hidden until asked for.
+    const shared = modal.getByRole("checkbox", { name: "Maya Okafor" });
 
-  await expect(summary).toContainText("4 conversations selected");
-  await modal.getByRole("button", { name: "Start import" }).click();
-  await expect(page.getByText("Importing 4 conversations.")).toBeVisible();
-  await expectRunStatus(modal, "Import complete");
+    await expect(shared).toHaveCount(0);
+    await modal.getByRole("checkbox", { name: "Show 1 already imported" }).check();
+    await expect(shared).not.toBeChecked();
+    await expect(modal.getByText("Imported · 3 months · by Maya Okafor")).toBeVisible();
+    await modal.getByRole("checkbox", { name: "Show 1 already imported" }).uncheck();
 
-  const rooms = modal.getByRole("region", { name: "Imported rooms" });
+    await expect(summary).toContainText("4 conversations selected");
+    await modal.getByRole("button", { name: "Start import" }).click();
+    await expect(page.getByText("Importing 4 conversations.")).toBeVisible();
+    await expectRunStatus(modal, "Import complete");
 
-  await expect(rooms.getByRole("link")).toHaveCount(4);
-  await expect(rooms.getByRole("link", { name: /Grace Adeyemi/ })).toHaveAttribute(
-    "href",
-    /\/app\/r\/\d+$/,
-  );
+    const rooms = modal.getByRole("region", { name: "Imported rooms" });
 
-  await modal.getByRole("button", { name: "Undo import" }).click();
-  await confirm(page, "Undo import");
-  await expectRunStatus(modal, "Import undone");
-  // The modal opened in place: the page behind it never moved.
-  expect(page.url()).toBe(home);
+    await expect(rooms.getByRole("link")).toHaveCount(4);
+    await expect(rooms.getByRole("link", { name: /Grace Adeyemi/ })).toHaveAttribute(
+      "href",
+      /\/app\/r\/\d+$/,
+    );
+
+    await modal.getByRole("button", { name: "Undo import" }).click();
+    await confirm(page, "Undo import");
+    await expectRunStatus(modal, "Import undone");
+    // The modal opened in place: the page behind it never moved.
+    expect(page.url()).toBe(home);
+  });
 });
 
 test("a person imports DMs from their Slack settings and opens a room it made", async ({
