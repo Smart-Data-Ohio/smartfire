@@ -21,12 +21,13 @@ import {
   presetPaints,
   resetField,
   resolveAccountCustomTokens,
-  resolvedRootTokens,
+  resolvedThemeTokens,
   sameThemeTokens,
   sameTokens,
   setFieldColour,
   type ThemeCustomTokens,
   themeColours,
+  themePaints,
   tokensPayload,
 } from "./custom-palette.ts";
 import { PALETTES, type PalettePreset } from "./palette.ts";
@@ -96,8 +97,24 @@ describe("colour parsing and OKLCH conversion", () => {
   });
 });
 
-/** Both themes' effective colours for `tokens` over `preset` (or what `read` finds). */
+/** Both themes' effective paints (preserving foreground alpha) for `tokens` over `preset`. */
 function both(tokens: ThemeCustomTokens, preset: PalettePreset = "smartfire", read?: ColourReader) {
+  return themePaints(
+    tokens,
+    {
+      light: presetPaints(preset, "light", read),
+      dark: presetPaints(preset, "dark", read),
+    },
+    preset,
+  );
+}
+
+/** Both themes' opaque swatch colours for `tokens` over `preset`. */
+function bothSwatches(
+  tokens: ThemeCustomTokens,
+  preset: PalettePreset = "smartfire",
+  read?: ColourReader,
+) {
   return themeColours(
     tokens,
     {
@@ -149,6 +166,28 @@ describe("legacy flat tokens polarity scoping", () => {
       dark: { "--accent-solid": "#ff6a33", "--bg-pane": "#12151e" },
     });
   });
+
+  it("ignores transparent surfaces when scoping legacy tokens and keeps cards legible", () => {
+    expect(legacyTokenScope({ "--bg-pane": "#0000", "--text": "#111111" })).toBe("light");
+    expect(legacyTokenScope({ "--bg-pane": "rgba(0, 0, 0, 0.08)", "--text": "#111111" })).toBe(
+      "light",
+    );
+    expect(legacyTokenScope({ "--bg-pane": "#0000", "--text": "#f0f0f5" })).toBe("dark");
+
+    const account = resolveAccountCustomTokens({
+      tokens: { "--bg-pane": "#0000", "--text": "#111111" },
+    });
+
+    expect(account).toEqual({
+      light: { "--bg-pane": "#0000", "--text": "#111111" },
+      dark: {},
+    });
+
+    const colours = both(account, "smartfire");
+    const cards = pairOf(contrastReport(colours.light), "--text", "--bg-sunken");
+
+    expect(cards?.ratio).toBeGreaterThanOrEqual(4.5);
+  });
 });
 
 describe("companion derivation and root light-dark pairs", () => {
@@ -169,16 +208,18 @@ describe("companion derivation and root light-dark pairs", () => {
     ]);
     expect(darkDerived).toEqual({});
 
-    const root = resolvedRootTokens(account, "ocean");
+    const lightRoot = resolvedThemeTokens(account, "ocean", "light");
+    const darkRoot = resolvedThemeTokens(account, "ocean", "dark");
 
-    // Mobile Settings cards (--bg-sunken) and hovered rows (--bg-hover) carry light-dark pairs
-    // whose dark halves stay Ocean dark while light halves harmonize with ChronarPay.
-    expect(root.get("--bg-pane")).toMatch(/^light-dark\(#ffffff, oklch\(/);
-    expect(root.get("--text")).toMatch(/^light-dark\(#0d0d12, oklch\(/);
-    expect(root.get("--bg-sunken")).toMatch(/^light-dark\(oklch\(95\.\d% .*\), oklch\(17\.0% /);
-    expect(root.get("--bg-hover")).toMatch(/^light-dark\(oklch\(94\.\d% .*\), oklch\(27\.0% /);
-    expect(root.get("--text-strong")).toMatch(/^light-dark\(oklch\(.*\), oklch\(100% 0 0\)\)$/);
-    expect(root.get("--accent-soft")).toMatch(/^light-dark\(oklch\(9\d\.\d% .*\), oklch\(30\.0% /);
+    // Light mode gets ChronarPay overrides + light companions; dark mode gets ZERO custom inline
+    // overrides so Ocean dark and any workspace custom CSS cascade untouched.
+    expect(lightRoot.get("--bg-pane")).toBe("#ffffff");
+    expect(lightRoot.get("--text")).toBe("#0d0d12");
+    expect(lightRoot.get("--bg-sunken")).toMatch(/^oklch\(95\.\d% /);
+    expect(lightRoot.get("--bg-hover")).toMatch(/^oklch\(94\.\d% /);
+    expect(lightRoot.get("--text-strong")).toMatch(/^oklch\(/);
+    expect(lightRoot.get("--accent-soft")).toMatch(/^oklch\(9\d\.\d% /);
+    expect([...darkRoot.entries()]).toEqual([]);
 
     // Every contrast pair holds WCAG AA in BOTH light (ChronarPay) and dark (Ocean dark).
     const colours = both(account, "ocean");
@@ -235,6 +276,45 @@ describe("companion derivation and root light-dark pairs", () => {
       light: "#f1f4f6",
       dark: "#141619",
     });
+    expect(
+      effectiveSidebarHex({ light: { "--bg-sidebar": "#0000" }, dark: {} }, "smartfire").light,
+    ).not.toBe("#000000");
+    expect(
+      effectiveSidebarHex(
+        { light: { "--bg-sidebar": "#0000", "--bg-app": "#eef1f5" }, dark: {} },
+        "smartfire",
+      ).light,
+    ).toBe("#eef1f5");
+    expect(
+      effectiveSidebarHex(
+        { light: { "--bg-sidebar": "#0000ff80", "--bg-app": "#ffffff" }, dark: {} },
+        "smartfire",
+      ).light,
+    ).toBe("#7f7fff");
+  });
+
+  it("derives legible dark companions when only dark --bg-pane is set to #666666", () => {
+    for (const preset of ["smartfire", "ocean"] as const) {
+      const colours = both({ light: {}, dark: { "--bg-pane": "#666666" } }, preset);
+      const report = contrastReport(colours.dark);
+
+      expect(
+        pairOf(report, "--text", "--bg-sunken")?.ratio,
+        `${preset} cards`,
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        pairOf(report, "--text", "--bg-hover")?.ratio,
+        `${preset} hover`,
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        pairOf(report, "--text-strong", "--bg-sidebar")?.ratio,
+        `${preset} unread sidebar`,
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        pairOf(report, "--accent", "--accent-soft")?.ratio,
+        `${preset} soft accent`,
+      ).toBeGreaterThanOrEqual(4.5);
+    }
   });
 });
 
@@ -324,12 +404,24 @@ describe("contrast", () => {
   });
 
   it("paints a translucent custom colour over the messages pane", () => {
-    const colours = both({
+    const colours = bothSwatches({
       light: { "--bg-pane": "#000000", "--mention-bg": "#ffffff80" },
       dark: {},
     });
 
     expect(colours.light.get("--mention-bg")).toEqual({ r: 128, g: 128, b: 128 });
+  });
+
+  it("composites transparent foreground text over each pair's actual background", () => {
+    const colours = both({
+      light: { "--bg-sidebar": "#111111", "--bg-pane": "#ffffff", "--text": "#00000000" },
+      dark: {},
+    });
+
+    const report = contrastReport(colours.light);
+
+    expect(pairOf(report, "--text", "--bg-sidebar")?.ratio).toBeCloseTo(1, 5);
+    expect(pairOf(report, "--text", "--bg-pane")?.ratio).toBeCloseTo(1, 5);
   });
 });
 
@@ -376,26 +468,26 @@ describe("editing tokens and patches", () => {
     expect(tokensPayload({})).toBeNull();
   });
 
-  it("builds minimal per-theme patches and clears legacy tokens when migrating", () => {
-    const saved: ThemeCustomTokens = { light: { "--accent": "#111111" }, dark: {} };
+  it("builds minimal per-theme patches sending only edited themes", () => {
+    const saved: ThemeCustomTokens = {
+      light: { "--accent": "#111111" },
+      dark: { "--bg-pane": "#10141c" },
+    };
 
-    expect(customTokensPatch({ light: { "--accent": "#222222" }, dark: {} }, saved, false)).toEqual(
-      { lightTokens: { "--accent": "#222222" } },
-    );
-
-    expect(
-      customTokensPatch(
-        { light: { "--accent": "#111111" }, dark: { "--accent": "#333333" } },
-        saved,
-        false,
-      ),
-    ).toEqual({ darkTokens: { "--accent": "#333333" } });
-
-    expect(customTokensPatch({ light: { "--accent": "#222222" }, dark: {} }, saved, true)).toEqual({
-      tokens: null,
+    expect(customTokensPatch({ light: { "--accent": "#222222" } }, saved)).toEqual({
       lightTokens: { "--accent": "#222222" },
-      darkTokens: null,
     });
+
+    expect(customTokensPatch({ dark: { "--accent": "#333333" } }, saved)).toEqual({
+      darkTokens: { "--accent": "#333333" },
+    });
+
+    // Editing light never emits darkTokens even when dark has saved overrides or is empty.
+    expect(customTokensPatch({ light: {} }, saved)).toEqual({
+      lightTokens: null,
+    });
+
+    expect(customTokensPatch({ light: { "--accent": "#111111" } }, saved)).toEqual({});
   });
 
   it("offers only tokens the server allows", () => {

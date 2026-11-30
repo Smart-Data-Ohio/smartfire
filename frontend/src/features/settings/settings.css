@@ -618,8 +618,9 @@
     font-size: var(--text-sidebar);
   }
 
-  /* The preview paints with the tokens on <html> in its own colour scheme so editing light or dark
-     always previews that theme, even when the rest of the app is in the other. */
+  /* PaletteEditor binds the edited scheme's resolved colour tokens inline on `.palette-preview` so
+     editing light or dark always previews that theme, even in production builds where LightningCSS
+     evaluates `light-dark()` on `:root`. */
   .palette-preview {
     display: grid;
     grid-template-columns: minmax(0, 2fr) minmax(0, 5fr);

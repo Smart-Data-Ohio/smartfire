@@ -10,8 +10,9 @@ import { prefersReducedMotion } from "../motion/reduced-motion.ts";
 import {
   EMPTY_THEME_TOKENS,
   effectiveSidebarHex,
+  type PartialThemeCustomTokens,
   resolveAccountCustomTokens,
-  resolvedRootTokens,
+  resolvedThemeTokens,
   type ThemeCustomTokens,
 } from "./custom-palette.ts";
 import { PALETTE_TOKEN_NAMES, PALETTES, type PalettePreset, paletteTokens } from "./palette.ts";
@@ -67,8 +68,6 @@ export interface Appearance {
   readonly personalOverride: boolean;
   /** The account's per-theme custom palette colours (resolved from light/dark/legacy tokens). */
   readonly customTokens: ThemeCustomTokens;
-  /** True while the account still stores the legacy flat `tokens` field (cleared on next save). */
-  readonly hasLegacyCustomTokens: boolean;
   /** The workspace's welcome card was put away from Home (`appearancePreferences.welcome`). */
   readonly welcomeDismissed: boolean;
 }
@@ -100,7 +99,6 @@ const DEFAULTS: Appearance = {
   font: "inter",
   personalOverride: false,
   customTokens: EMPTY_THEME_TOKENS,
-  hasLegacyCustomTokens: false,
   welcomeDismissed: false,
 };
 
@@ -116,14 +114,16 @@ export type { PersonalAppearance };
 
 let appliedTokens: readonly string[] = [];
 
-/** Colours the palette editor is trying out, shown over the account's until saved or dropped. */
-let previewTokens: ThemeCustomTokens | null = null;
+/** Per-theme colours the palette editor is trying out; omitted themes follow the account's. */
+let previewTokens: PartialThemeCustomTokens | null = null;
 
 /** The editor instance whose preview is on screen: only it may end the preview. */
 let previewOwner: symbol | null = null;
 
 /** Set while `baseTokenColours` reads the page without any custom colour. */
 let customTokensLifted = false;
+
+let colorSchemeMedia: MediaQueryList | null = null;
 
 const listeners = new Set<() => void>();
 
@@ -170,9 +170,10 @@ function writeAttributes(appearance: Appearance): void {
 }
 
 /**
- * Sets the custom palette's colours (and derived companion tokens) on <html> as `light-dark()`
- * pairs over the preset's: the editor's preview while it has one, else the account's. A palette
- * chosen on this device leaves both out.
+ * Sets the active resolved theme's custom colours (and derived companion tokens) on <html>: the
+ * editor's per-theme preview over the account's, leaving untouched themes completely clean so
+ * workspace custom CSS and all 61 server-accepted tokens cascade normally. A palette chosen on
+ * this device leaves both out.
  */
 function writeCustomTokens(): void {
   const root = document.documentElement;
@@ -185,12 +186,17 @@ function writeCustomTokens(): void {
     else root.style.removeProperty(name);
   }
 
-  const custom =
+  const accountCustom = resolveAccountCustomTokens(personalAppearance(accountPreferences));
+
+  const custom: ThemeCustomTokens =
     overrides.palette === undefined && !customTokensLifted
-      ? (previewTokens ?? resolveAccountCustomTokens(personalAppearance(accountPreferences)))
+      ? {
+          light: previewTokens?.light ?? accountCustom.light,
+          dark: previewTokens?.dark ?? accountCustom.dark,
+        }
       : EMPTY_THEME_TOKENS;
 
-  const resolved = resolvedRootTokens(custom, current.palette);
+  const resolved = resolvedThemeTokens(custom, current.palette, resolvedTheme());
 
   appliedTokens = [...resolved.keys()];
 
@@ -200,10 +206,11 @@ function writeCustomTokens(): void {
 }
 
 /**
- * Shows `tokens` as the custom palette on this device while the editor `owner` tries them out,
- * without saving them.
+ * Shows `tokens` (for whichever theme(s) are present) as the custom palette on this device while
+ * the editor `owner` tries them out, without saving them. Omitted themes continue to follow the
+ * account's latest snapshot.
  */
-export function previewCustomTokens(tokens: ThemeCustomTokens, owner: symbol): void {
+export function previewCustomTokens(tokens: PartialThemeCustomTokens, owner: symbol): void {
   previewTokens = tokens;
   previewOwner = owner;
   writeCustomTokens();
@@ -227,16 +234,21 @@ function computedColour(probe: HTMLElement): string {
 
 /**
  * Each of `names` as the page paints it in the light and the dark theme without any custom
- * colour: the palette's tokens over the stylesheet's, under the workspace's custom CSS. A hidden
- * probe takes each token as its `color` (so `light-dark()` resolves against the probe's own
- * `color-scheme`) while the custom colours are lifted off <html>, all before the next paint.
+ * colour: the palette's tokens over the stylesheet's, under the workspace's custom CSS. In
+ * production builds LightningCSS lowers tokens.css's `light-dark()` to `:root`-scoped
+ * `--lightningcss-*` toggles, so `:root`'s own `data-theme` and `color-scheme` are toggled
+ * synchronously inside `try/finally` before the next paint while custom colours are lifted.
  */
 export function baseTokenColours(
   names: readonly string[],
   read: (probe: HTMLElement) => string = computedColour,
 ): Readonly<Record<ResolvedTheme, ReadonlyMap<string, string>>> {
+  const root = document.documentElement;
   const probe = document.createElement("span");
   const colours = { light: new Map<string, string>(), dark: new Map<string, string>() };
+  const previousTheme = root.dataset.theme;
+  const previousScheme = root.style.getPropertyValue("color-scheme");
+  const previousSchemePriority = root.style.getPropertyPriority("color-scheme");
 
   probe.hidden = true;
   document.body.append(probe);
@@ -245,6 +257,8 @@ export function baseTokenColours(
 
   try {
     for (const theme of ["light", "dark"] as const) {
+      root.dataset.theme = theme;
+      root.style.setProperty("color-scheme", theme);
       probe.style.colorScheme = theme;
 
       for (const name of names) {
@@ -253,6 +267,18 @@ export function baseTokenColours(
       }
     }
   } finally {
+    if (previousTheme === undefined) {
+      delete root.dataset.theme;
+    } else {
+      root.dataset.theme = previousTheme;
+    }
+
+    if (previousScheme === "") {
+      root.style.removeProperty("color-scheme");
+    } else {
+      root.style.setProperty("color-scheme", previousScheme, previousSchemePriority);
+    }
+
     customTokensLifted = false;
     writeCustomTokens();
     probe.remove();
@@ -329,9 +355,9 @@ function commit(next: Omit<Appearance, "theme">): void {
     motion: overrides.motion ?? account?.motion ?? DEFAULTS.motion,
     personalOverride: Object.keys(overrides).length > 0,
     customTokens: resolveAccountCustomTokens(account),
-    hasLegacyCustomTokens: account?.tokens !== undefined,
     welcomeDismissed: account?.welcome === "dismissed",
   };
+  ensureColorSchemeListener();
   writeAttributes(current);
 
   for (const listener of listeners) {
@@ -540,8 +566,31 @@ export function setFont(font: FontPreset): void {
 
 const DARK_QUERY = "(prefers-color-scheme: dark)";
 
+function matchDarkQuery(): MediaQueryList | null {
+  return window.matchMedia?.(DARK_QUERY) ?? null;
+}
+
+function onColorSchemeChange(): void {
+  if (!customTokensLifted && current.theme === "system") {
+    writeCustomTokens();
+  }
+}
+
+/** Keeps active-theme custom tokens in sync whenever the OS flips light/dark under "system". */
+function ensureColorSchemeListener(): void {
+  const media = matchDarkQuery();
+
+  if (media === null || media === colorSchemeMedia) return;
+
+  colorSchemeMedia?.removeEventListener("change", onColorSchemeChange);
+  colorSchemeMedia = media;
+  colorSchemeMedia.addEventListener("change", onColorSchemeChange);
+}
+
+ensureColorSchemeListener();
+
 function subscribe(onChange: () => void): () => void {
-  const media = "matchMedia" in window ? window.matchMedia(DARK_QUERY) : null;
+  const media = matchDarkQuery();
 
   listeners.add(onChange);
   media?.addEventListener("change", onChange);
@@ -576,7 +625,7 @@ export function resolvedTheme(): ResolvedTheme {
     return pinned;
   }
 
-  return "matchMedia" in window && window.matchMedia(DARK_QUERY).matches ? "dark" : "light";
+  return matchDarkQuery()?.matches ? "dark" : "light";
 }
 
 export function useResolvedTheme(): ResolvedTheme {

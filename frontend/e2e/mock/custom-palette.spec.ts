@@ -1,5 +1,11 @@
 import type { Page } from "@playwright/test";
-import { contrastRatio, oklchToRgb, parseOklch, type Rgb } from "../../src/lib/color.ts";
+import {
+  contrastRatio,
+  oklchToRgb,
+  parseOklch,
+  type Rgb,
+  relativeLuminance,
+} from "../../src/lib/color.ts";
 import { parseColour } from "../../src/lib/custom-palette.ts";
 import { expect, openApp, PHONE_SMALL, test } from "./support.ts";
 
@@ -52,10 +58,8 @@ test("an edited accent colour shows at once, saves per theme and survives reload
   const sample = editor.locator(".palette-preview-button");
 
   await hex.fill("#c2410c");
-  // Live: on <html> as a light-dark pair before any save, so light repaints while dark stays untouched.
-  await expect
-    .poll(() => rootToken(page, "--accent-solid"))
-    .toMatch(/^light-dark\(#c2410c, oklch\(/);
+  // Live: on <html> for the active light theme before any save, leaving dark completely clean.
+  await expect.poll(() => rootToken(page, "--accent-solid")).toBe("#c2410c");
   await expect(sample).toHaveCSS("background-color", "rgb(194, 65, 12)");
   await expect(editor.getByText("Unsaved changes")).toBeVisible();
   await expect(editor.getByText(/pairs? (is|are) below WCAG AA/)).toHaveCount(0);
@@ -74,9 +78,7 @@ test("an edited accent colour shows at once, saves per theme and survives reload
   await expect(editor.getByText("Unsaved changes")).toHaveCount(0);
 
   await page.reload();
-  await expect
-    .poll(() => rootToken(page, "--accent-solid"))
-    .toMatch(/^light-dark\(#c2410c, oklch\(/);
+  await expect.poll(() => rootToken(page, "--accent-solid")).toBe("#c2410c");
   await expect(
     page
       .getByRole("region", { name: "Custom palette" })
@@ -211,4 +213,59 @@ test("mobile Settings cards stay legible in both light and dark mode with a ligh
     lightCard.ratio,
     `light mobile card ${lightCard.fg} on ${lightCard.bg}`,
   ).toBeGreaterThanOrEqual(4.5);
+});
+
+test("palette preview and base colours switch to true dark/light in both dev and production builds", async ({
+  page,
+}) => {
+  await openApp(page, "settings/appearance", "light");
+  const editor = page.getByRole("region", { name: "Custom palette" });
+
+  await editor.getByRole("tab", { name: "Dark" }).click();
+
+  const darkPreview = await computedContrast(
+    page,
+    ".palette-preview-message",
+    ".palette-preview-pane",
+  );
+
+  const darkPaneLum = relativeLuminance(computedRgb(darkPreview.bg));
+
+  expect(darkPaneLum, `dark preview pane ${darkPreview.bg}`).toBeLessThan(0.1);
+  expect(
+    darkPreview.ratio,
+    `dark preview text ${darkPreview.fg} on ${darkPreview.bg}`,
+  ).toBeGreaterThanOrEqual(4.5);
+
+  const darkPaneHex = await editor.getByLabel("Messages hex value", { exact: true }).inputValue();
+  const darkHexRgb = parseColour(darkPaneHex)?.rgb;
+
+  expect(darkHexRgb).toBeDefined();
+
+  if (darkHexRgb !== undefined) {
+    expect(relativeLuminance(darkHexRgb), `dark Messages base ${darkPaneHex}`).toBeLessThan(0.1);
+  }
+
+  // And the reverse: editing Light while the page is in Dark mode renders a real light preview.
+  await openApp(page, "settings/appearance", "dark");
+  const darkPageEditor = page.getByRole("region", { name: "Custom palette" });
+
+  await darkPageEditor.getByRole("tab", { name: "Light" }).click();
+
+  const lightPreview = await computedContrast(
+    page,
+    ".palette-preview-message",
+    ".palette-preview-pane",
+  );
+
+  const lightPaneLum = relativeLuminance(computedRgb(lightPreview.bg));
+
+  expect(lightPaneLum, `light preview pane ${lightPreview.bg}`).toBeGreaterThan(0.8);
+  expect(
+    lightPreview.ratio,
+    `light preview text ${lightPreview.fg} on ${lightPreview.bg}`,
+  ).toBeGreaterThanOrEqual(4.5);
+  await expect(darkPageEditor.getByLabel("Messages hex value", { exact: true })).toHaveValue(
+    "#ffffff",
+  );
 });

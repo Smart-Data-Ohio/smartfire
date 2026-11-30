@@ -19,12 +19,15 @@ import {
   PALETTE_FIELD_GROUPS,
   type PaletteField,
   type PaletteTheme,
+  type PartialThemeCustomTokens,
   presetPaints,
+  previewStyleTokens,
+  pruneSavedDrafts,
   resetField,
-  sameThemeTokens,
   setFieldColour,
   type ThemeCustomTokens,
   themeColours,
+  themePaints,
   toHex,
 } from "../../lib/custom-palette.ts";
 import { PALETTES } from "../../lib/palette.ts";
@@ -42,8 +45,9 @@ const THEME_TABS: readonly TabItem[] = [
 /**
  * Settings → Appearance → Custom palette: the chosen preset's main colours, editable independently
  * for light and dark themes, shown across the app and in the preview card as they change (through
- * `previewCustomTokens`) and saved to the account as `lightTokens` / `darkTokens`. Contrast below
- * WCAG AA is called out for the theme being edited, never refused.
+ * `previewCustomTokens`) and saved to the account as `lightTokens` / `darkTokens`. Only themes
+ * edited in this session are included in the save patch so untouched themes follow the latest
+ * account snapshot. Contrast below WCAG AA is called out for the theme being edited, never refused.
  */
 export function PaletteEditor({
   disabled,
@@ -52,16 +56,24 @@ export function PaletteEditor({
   readonly disabled: boolean;
   readonly onSave: (patch: CustomTokensPatch) => Promise<void>;
 }) {
-  const { palette, customTokens, hasLegacyCustomTokens } = useAppearance();
+  const { palette, customTokens } = useAppearance();
   const activeTheme = useResolvedTheme();
   const [selectedTheme, setSelectedTheme] = useState<PaletteTheme | null>(null);
   const editingTheme: PaletteTheme = selectedTheme ?? activeTheme;
   // This editor's claim on the preview, so a save finishing after it closed leaves the next alone.
   const [owner] = useState(() => Symbol("palette editor"));
-  // Colours being tried out across both themes; null while the editor shows the account's own.
-  const [draft, setDraft] = useState<ThemeCustomTokens | null>(null);
-  const latest = useRef<ThemeCustomTokens | null>(null);
-  const tokens = draft ?? customTokens;
+  // Per-theme drafts edited in this session; omitted themes follow the latest account snapshot.
+  const [drafts, setDrafts] = useState<PartialThemeCustomTokens>({});
+  const latest = useRef<PartialThemeCustomTokens>({});
+
+  const tokens: ThemeCustomTokens = useMemo(
+    () => ({
+      light: drafts.light ?? customTokens.light,
+      dark: drafts.dark ?? customTokens.dark,
+    }),
+    [drafts, customTokens],
+  );
+
   const themeTokens = tokens[editingTheme];
 
   // What each token starts from in both themes, as the page computes it (workspace CSS included).
@@ -75,41 +87,67 @@ export function PaletteEditor({
     };
   }, [palette]);
 
+  const paints = useMemo(() => themePaints(tokens, bases, palette), [tokens, bases, palette]);
   const colours = useMemo(() => themeColours(tokens, bases, palette), [tokens, bases, palette]);
+
+  const previewStyle = useMemo(
+    () => previewStyleTokens(themeTokens, bases[editingTheme], palette, editingTheme),
+    [themeTokens, bases, palette, editingTheme],
+  );
+
   const presetLabel = PALETTES.find((choice) => choice.value === palette)?.label ?? "the preset";
-  const dirty = draft !== null && !sameThemeTokens(draft, customTokens);
+  const pendingPatch = customTokensPatch(drafts, customTokens);
+  const dirty = Object.keys(pendingPatch).length > 0;
   const themeCustomised = Object.keys(themeTokens).length > 0;
 
   // Leaving the page drops whatever wasn't saved.
   useEffect(() => () => endCustomTokenPreview(owner), [owner]);
 
   const editTheme = (nextThemeTokens: CustomTokens) => {
-    const next: ThemeCustomTokens =
+    const next: PartialThemeCustomTokens =
       editingTheme === "light"
-        ? { light: nextThemeTokens, dark: tokens.dark }
-        : { light: tokens.light, dark: nextThemeTokens };
+        ? { ...drafts, light: nextThemeTokens }
+        : { ...drafts, dark: nextThemeTokens };
 
     latest.current = next;
-    setDraft(next);
+    setDrafts(next);
     previewCustomTokens(next, owner);
   };
 
   const discard = () => {
-    latest.current = null;
-    setDraft(null);
+    latest.current = {};
+    setDrafts({});
     endCustomTokenPreview(owner);
   };
 
   const save = () => {
-    if (draft === null) return;
+    if (!dirty) return;
 
-    const sent = draft;
-    const patch = customTokensPatch(sent, customTokens, hasLegacyCustomTokens);
+    const patch = pendingPatch;
+    const sentLight = patch.lightTokens !== undefined ? drafts.light : undefined;
+    const sentDark = patch.darkTokens !== undefined ? drafts.dark : undefined;
+
+    const sent: PartialThemeCustomTokens =
+      sentLight !== undefined && sentDark !== undefined
+        ? { light: sentLight, dark: sentDark }
+        : sentLight !== undefined
+          ? { light: sentLight }
+          : sentDark !== undefined
+            ? { dark: sentDark }
+            : {};
 
     // Edits made while the save was in flight stay on screen, unsaved.
     void onSave(patch).then(
       () => {
-        if (latest.current === sent) discard();
+        const remaining = pruneSavedDrafts(latest.current, sent);
+
+        if (remaining.light === undefined && remaining.dark === undefined) {
+          discard();
+        } else {
+          latest.current = remaining;
+          setDrafts(remaining);
+          previewCustomTokens(remaining, owner);
+        }
       },
       () => undefined,
     );
@@ -137,7 +175,7 @@ export function PaletteEditor({
           </p>
         )}
       </div>
-      <PalettePreview scheme={editingTheme} />
+      <PalettePreview scheme={editingTheme} style={previewStyle} />
       {PALETTE_FIELD_GROUPS.map((group) => (
         <fieldset key={group.title} className="palette-editor-group">
           <legend className="palette-editor-group-title">{group.title}</legend>
@@ -154,7 +192,7 @@ export function PaletteEditor({
           ))}
         </fieldset>
       ))}
-      <ContrastList theme={editingTheme} results={contrastReport(colours[editingTheme])} />
+      <ContrastList theme={editingTheme} results={contrastReport(paints[editingTheme])} />
       <div className="palette-editor-actions">
         <Button
           variant="primary"
@@ -360,11 +398,18 @@ function ContrastList({
 }
 
 /** A sidebar and a few messages in the colours of `scheme`: selection, a mention and buttons. */
-function PalettePreview({ scheme }: { readonly scheme: PaletteTheme }) {
+function PalettePreview({
+  scheme,
+  style,
+}: {
+  readonly scheme: PaletteTheme;
+  readonly style: Readonly<Record<`--${string}`, string>>;
+}) {
   return (
     <figure
       className="palette-preview"
       data-scheme={scheme}
+      style={style}
       aria-label={`Preview (${scheme} theme): a selected conversation, a mention and buttons in these colours`}
     >
       <span className="palette-preview-sidebar" aria-hidden>

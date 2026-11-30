@@ -507,7 +507,6 @@ describe("custom palette colours", () => {
       light: { "--accent-solid": "#123abc", "--mention-bg": "#fff0c0" },
       dark: { "--accent-solid": "#123abc", "--mention-bg": "#fff0c0" },
     });
-    expect(appearanceSnapshot().hasLegacyCustomTokens).toBe(true);
   });
 
   it("scopes legacy light palettes to light only, derives companions and updates theme-color", async () => {
@@ -525,7 +524,8 @@ describe("custom palette colours", () => {
     document.head.append(lightMeta, darkMeta);
 
     try {
-      const { applyAccountAppearance, appearanceSnapshot } = await load();
+      const { applyAccountAppearance, appearanceSnapshot, setThemeOverride } = await load();
+      const { paletteTokens } = await import("./palette.ts");
 
       applyAccountAppearance(
         account({
@@ -538,25 +538,29 @@ describe("custom palette colours", () => {
         }),
       );
 
-      expect(html().style.getPropertyValue("--bg-pane")).toMatch(/^light-dark\(#ffffff, oklch\(/);
-      expect(html().style.getPropertyValue("--text")).toMatch(/^light-dark\(#0d0d12, oklch\(/);
-      expect(html().style.getPropertyValue("--bg-sunken")).toMatch(
-        /^light-dark\(oklch\(95\.\d% .*\), oklch\(17\.0% /,
-      );
-      expect(html().style.getPropertyValue("--text-strong")).toMatch(
-        /^light-dark\(oklch\(.*\), oklch\(100% 0 0\)\)$/,
-      );
+      // In light mode: ChronarPay light values + derived companions apply directly.
+      expect(html().style.getPropertyValue("--bg-pane")).toBe("#ffffff");
+      expect(html().style.getPropertyValue("--text")).toBe("#0d0d12");
+      expect(html().style.getPropertyValue("--bg-sunken")).toMatch(/^oklch\(95\.\d% /);
+      expect(html().style.getPropertyValue("--text-strong")).toMatch(/^oklch\(/);
       expect(appearanceSnapshot().customTokens.dark).toEqual({});
       expect(lightMeta.content).toBe("#eef1f5");
       expect(darkMeta.content).toBe("#0e181c");
+
+      // Switching to dark mode removes light overrides so Ocean dark cascades cleanly.
+      setThemeOverride("dark");
+      expect(html().style.getPropertyValue("--bg-pane")).toBe(
+        paletteTokens("ocean").get("--bg-pane"),
+      );
+      expect(html().style.getPropertyValue("--text-strong")).toBe("");
     } finally {
       lightMeta.remove();
       darkMeta.remove();
     }
   });
 
-  it("applies independent lightTokens and darkTokens as matched light-dark pairs", async () => {
-    const { applyAccountAppearance, appearanceSnapshot } = await load();
+  it("applies independent lightTokens and darkTokens per active theme", async () => {
+    const { applyAccountAppearance, setThemeOverride } = await load();
 
     applyAccountAppearance(
       account({
@@ -565,9 +569,12 @@ describe("custom palette colours", () => {
       }),
     );
 
-    expect(html().style.getPropertyValue("--bg-pane")).toBe("light-dark(#ffffff, #10141c)");
-    expect(html().style.getPropertyValue("--accent-solid")).toBe("light-dark(#4353ff, #7c8aff)");
-    expect(appearanceSnapshot().hasLegacyCustomTokens).toBe(false);
+    expect(html().style.getPropertyValue("--bg-pane")).toBe("#ffffff");
+    expect(html().style.getPropertyValue("--accent-solid")).toBe("#4353ff");
+
+    setThemeOverride("dark");
+    expect(html().style.getPropertyValue("--bg-pane")).toBe("#10141c");
+    expect(html().style.getPropertyValue("--accent-solid")).toBe("#7c8aff");
   });
 
   it("previews edits over the account's colours, and drops them back to the preset or account", async () => {
@@ -587,8 +594,8 @@ describe("custom palette colours", () => {
       EDITOR,
     );
 
-    expect(style.getPropertyValue("--accent-solid")).toMatch(/^light-dark\(#ff0000, oklch\(/);
-    expect(style.getPropertyValue("--danger")).toMatch(/^light-dark\(#aa0000, oklch\(/);
+    expect(style.getPropertyValue("--accent-solid")).toBe("#ff0000");
+    expect(style.getPropertyValue("--danger")).toBe("#aa0000");
     // A preview is not saved: the account's own colours are unchanged.
     expect(appearanceSnapshot().customTokens).toEqual({
       light: { "--accent-solid": "#123abc" },
@@ -603,7 +610,7 @@ describe("custom palette colours", () => {
     expect(style.getPropertyValue("--danger")).toBe("");
 
     endCustomTokenPreview(EDITOR);
-    expect(style.getPropertyValue("--accent-solid")).toMatch(/^light-dark\(#123abc, oklch\(/);
+    expect(style.getPropertyValue("--accent-solid")).toBe("#123abc");
   });
 
   it("lets only the editor that owns the preview end it", async () => {
@@ -616,13 +623,9 @@ describe("custom palette colours", () => {
     previewCustomTokens({ light: { "--accent-solid": "#222222" }, dark: {} }, later);
     endCustomTokenPreview(earlier);
 
-    expect(html().style.getPropertyValue("--accent-solid")).toMatch(
-      /^light-dark\(#222222, oklch\(/,
-    );
+    expect(html().style.getPropertyValue("--accent-solid")).toBe("#222222");
     endCustomTokenPreview(later);
-    expect(html().style.getPropertyValue("--accent-solid")).toMatch(
-      /^light-dark\(#123abc, oklch\(/,
-    );
+    expect(html().style.getPropertyValue("--accent-solid")).toBe("#123abc");
   });
 
   it("reads the colours the page paints without the custom ones, in both themes", async () => {
@@ -633,16 +636,21 @@ describe("custom palette colours", () => {
     const seen: string[] = [];
 
     const colours = baseTokenColours(["--mention-bg"], (probe) => {
-      seen.push(html().style.getPropertyValue("--mention-bg"), probe.style.colorScheme);
+      seen.push(
+        html().style.getPropertyValue("--mention-bg"),
+        html().dataset.theme ?? "",
+        probe.style.colorScheme,
+      );
 
       return "rgb(1, 2, 3)";
     });
 
-    // The custom colours are lifted while the probe reads, then put back.
-    expect(seen).toEqual(["", "light", "", "dark"]);
+    // The custom colours are lifted and :root's data-theme flips while the probe reads, then put back.
+    expect(seen).toEqual(["", "light", "light", "", "dark", "dark"]);
+    expect(html().dataset.theme).toBeUndefined();
     expect(colours.light.get("--mention-bg")).toBe("rgb(1, 2, 3)");
     expect(colours.dark.get("--mention-bg")).toBe("rgb(1, 2, 3)");
-    expect(html().style.getPropertyValue("--mention-bg")).toMatch(/^light-dark\(#ff0000, oklch\(/);
+    expect(html().style.getPropertyValue("--mention-bg")).toBe("#ff0000");
   });
 
   it("keeps a palette chosen on this device over the account's colours and any preview", async () => {
@@ -656,5 +664,50 @@ describe("custom palette colours", () => {
     expect(html().style.getPropertyValue("--accent-solid")).toBe(
       paletteTokens("ember").get("--accent-solid"),
     );
+  });
+
+  it("writes zero custom inline tokens onto html in an untouched theme and reacts to OS flips", async () => {
+    const media = Object.assign(new EventTarget(), {
+      media: "(prefers-color-scheme: dark)",
+      matches: true,
+      onchange: null,
+    });
+
+    vi.stubGlobal("matchMedia", () => media);
+
+    try {
+      const { applyAccountAppearance } = await load();
+
+      applyAccountAppearance({
+        theme: "system",
+        textSize: "default",
+        appearancePreferences: {
+          version: 1,
+          palette: "smartfire",
+          lightTokens: { "--bg-sidebar": "#eef1f5", "--tooltip-bg": "#112233" },
+        },
+      });
+
+      // OS is dark: light-only custom tokens must NOT touch <html>, preserving workspace CSS and
+      // all 61 server-accepted tokens (such as --tooltip-bg) in dark mode.
+      expect(html().style.getPropertyValue("--bg-sidebar")).toBe("");
+      expect(html().style.getPropertyValue("--tooltip-bg")).toBe("");
+      expect(html().style.getPropertyValue("--bg-sunken")).toBe("");
+
+      // Flipping the OS to light immediately applies light's tokens without any React mount.
+      media.matches = false;
+      media.dispatchEvent(new Event("change"));
+      expect(html().style.getPropertyValue("--bg-sidebar")).toBe("#eef1f5");
+      expect(html().style.getPropertyValue("--tooltip-bg")).toBe("#112233");
+
+      // Flipping back to dark removes them again.
+      media.matches = true;
+      media.dispatchEvent(new Event("change"));
+      expect(html().style.getPropertyValue("--bg-sidebar")).toBe("");
+      expect(html().style.getPropertyValue("--tooltip-bg")).toBe("");
+      expect(html().style.getPropertyValue("--bg-sunken")).toBe("");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

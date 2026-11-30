@@ -7,7 +7,7 @@ import {
   BASE_COLOURS_MARKER,
   inlinePaletteTable,
   PALETTE_TABLE_MARKER,
-  SIDEBAR_HEX_MARKER,
+  RESOLVER_MARKER,
 } from "./palette-table.ts";
 
 describe("inlinePaletteTable", () => {
@@ -37,6 +37,6 @@ describe("inlinePaletteTable", () => {
 
     expect(page.split(PALETTE_TABLE_MARKER)).toHaveLength(2);
     expect(page.split(BASE_COLOURS_MARKER)).toHaveLength(2);
-    expect(page.split(SIDEBAR_HEX_MARKER)).toHaveLength(2);
+    expect(page.split(RESOLVER_MARKER)).toHaveLength(2);
   });
 });

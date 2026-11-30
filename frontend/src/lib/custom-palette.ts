@@ -1,27 +1,37 @@
+import { composite, contrastRatio, oklchToRgb, parseOklch, type Rgb } from "./color.ts";
 import {
-  composite,
-  contrastRatio,
-  fitGamut,
-  type Oklch,
-  oklchToRgb,
-  parseOklch,
-  type Rgb,
-  relativeLuminance,
-  rgbToOklch,
-} from "./color.ts";
-import { clampLightness, type PalettePreset, paletteTokens } from "./palette.ts";
+  type BaseColourTable,
+  type CustomTokens,
+  createCustomPaletteResolver,
+  type LegacyTokenScope,
+  type Paint,
+  type PaletteTheme,
+  type PartialThemeCustomTokens,
+  type PresetTokenTable,
+  type StoredCustomTokens,
+  type ThemeCustomTokens,
+} from "./custom-palette-resolver.ts";
+import { PALETTES, type PalettePreset, paletteTokens } from "./palette.ts";
+
+export type {
+  CustomTokens,
+  LegacyTokenScope,
+  Paint,
+  PaletteTheme,
+  PartialThemeCustomTokens,
+  StoredCustomTokens,
+  ThemeCustomTokens,
+};
 
 /**
  * A personal palette (Settings → Appearance → Custom palette): the chosen preset with some of its
  * semantic tokens replaced by colours of the person's own, saved per theme on the account as
  * `appearancePreferences.lightTokens` and `appearancePreferences.darkTokens` (with legacy flat
- * `tokens` still read and scoped by polarity). Each customised token is written onto <html> as a
- * `light-dark()` pair over the preset's other theme, alongside derived companion tokens
- * (`--bg-sunken`, `--bg-hover`, `--bg-active`, `--bg-skeleton`, `--text-strong`, `--text-faint`,
- * `--border-strong`, `--accent-soft`) so mobile cards, inputs, unread labels and active pills stay
- * legible and matched in every theme.
+ * `tokens` still read and scoped by polarity). Only the active resolved theme's customised tokens
+ * and derived companion tokens (`--bg-sunken`, `--bg-hover`, `--bg-active`, `--bg-skeleton`,
+ * `--text-strong`, `--text-faint`, `--border-strong`, `--accent-soft`) are written onto <html>,
+ * leaving untouched themes and workspace custom CSS to cascade normally.
  */
-export type PaletteTheme = "light" | "dark";
 
 /** One colour the editor offers; `also` are tokens written with the same colour. */
 export interface PaletteField {
@@ -101,10 +111,32 @@ export const COMPANION_TOKENS = [
   "--accent-soft",
 ] as const;
 
-/** Every token the palette editor reads from the page (editable fields plus derived companions). */
+/** Extra tokens painted by `<PalettePreview>` that are not editable fields or derived companions. */
+export const PREVIEW_EXTRA_TOKENS = ["--mention-text"] as const;
+
+/** Tokens painted directly by `<PalettePreview>`. */
+export const PREVIEW_TOKENS = [
+  "--bg-app",
+  "--bg-sidebar",
+  "--bg-pane",
+  "--bg-selected",
+  "--border",
+  "--text",
+  "--text-muted",
+  "--accent",
+  "--accent-solid",
+  "--on-accent",
+  "--mention",
+  "--mention-bg",
+  "--mention-text",
+  "--danger-text",
+] as const;
+
+/** Every token the palette editor reads from the page (fields, derived companions and preview ink). */
 export const EDITOR_TOKENS: readonly string[] = [
   ...PALETTE_FIELDS.map((field) => field.token),
   ...COMPANION_TOKENS,
+  ...PREVIEW_EXTRA_TOKENS,
 ];
 
 /**
@@ -156,40 +188,79 @@ export const STYLESHEET_COLOURS: ReadonlyMap<string, readonly [string, string]> 
   }),
 );
 
-const LIGHT_DARK = /^light-dark\((oklch\([^)]*\)), (oklch\([^)]*\))\)$/;
+const PRESET_TABLE: PresetTokenTable = Object.fromEntries(
+  PALETTES.flatMap((palette): [string, CustomTokens][] =>
+    palette.seed === null
+      ? []
+      : [[palette.value, Object.fromEntries(paletteTokens(palette.value))]],
+  ),
+);
 
-const BLACK: Oklch = { l: 0, c: 0, h: 0, alpha: 1 };
+const BASE_COLOUR_TABLE: BaseColourTable = Object.fromEntries(STYLESHEET_BASE_COLOURS);
+
+const RESOLVER = createCustomPaletteResolver(PRESET_TABLE, BASE_COLOUR_TABLE);
+
+export const EMPTY_THEME_TOKENS: ThemeCustomTokens = { light: {}, dark: {} };
 
 const WHITE_RGB: Rgb = { r: 255, g: 255, b: 255 };
+
+const VIEWPORT_DARK_RGB: Rgb = { r: 18, g: 18, b: 18 };
+
+/** `#rrggbb` for an sRGB colour. */
+export const toHex = RESOLVER.toHex;
+
+/** Parses the hex and `rgb()` forms the server accepts (profile_settings.rs `valid_colour`). */
+export const parseColour = RESOLVER.parseColour;
 
 /** The preset's own (light, dark) CSS colour pair for `token`, before any custom colour. */
 export function baseTokenPair(
   preset: PalettePreset,
   token: string,
 ): readonly [string, string] | null {
-  const pair = paletteTokens(preset).get(token);
-  const match = pair === undefined ? null : LIGHT_DARK.exec(pair);
-
-  if (match !== null) {
-    const [, light = "", dark = ""] = match;
-
-    return [light, dark];
-  }
-
-  return STYLESHEET_BASE_COLOURS.get(token) ?? null;
+  return RESOLVER.baseTokenPair(preset, token);
 }
 
-/** The preset's own colour for `token` in `theme`, before any custom colour. */
-function presetOklch(token: string, preset: PalettePreset, theme: PaletteTheme): Oklch {
-  const pair = baseTokenPair(preset, token);
-  const raw = pair === null ? "" : pair[theme === "light" ? 0 : 1];
+/**
+ * Infers which theme a legacy flat `tokens` map was authored for, ignoring fully transparent and
+ * backdrop-dependent translucent polarity signals so `#0000` surfaces never override opaque ink.
+ */
+export const legacyTokenScope = RESOLVER.legacyTokenScope;
 
-  return parseOklch(raw) ?? BLACK;
+/** Splits stored account preferences into independent light and dark custom token maps. */
+export const resolveAccountCustomTokens = RESOLVER.resolveAccountCustomTokens;
+
+/**
+ * Derives unexposed companion tokens (`--bg-sunken`, `--bg-hover`, `--bg-active`, `--bg-skeleton`,
+ * `--text-strong`, `--text-faint`, `--border-strong`, `--accent-soft`) for `theme` against the
+ * effective ink and surfaces where they paint. Explicitly customised companions are never overwritten.
+ */
+export function deriveCompanionTokens(
+  custom: CustomTokens,
+  preset: PalettePreset,
+  theme: PaletteTheme,
+): CustomTokens {
+  return RESOLVER.deriveCompanionTokens(custom, preset, theme);
 }
 
-/** `#rrggbb` for an sRGB colour. */
-export function toHex({ r, g, b }: Rgb): string {
-  return `#${[r, g, b].map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
+/**
+ * Every CSS custom property to write on <html> for the active resolved theme (`activeTheme`).
+ * Returns an empty map when `activeTheme` has no custom overrides so the untouched theme's full
+ * CSS cascade (including workspace custom CSS and all 61 server-accepted tokens) stays clean.
+ */
+export function resolvedThemeTokens(
+  custom: ThemeCustomTokens,
+  preset: PalettePreset,
+  activeTheme: PaletteTheme,
+): ReadonlyMap<string, string> {
+  return RESOLVER.resolvedThemeTokens(custom, preset, activeTheme);
+}
+
+/** Effective opaque `#rrggbb` for `--bg-sidebar` in each theme (for `<meta name="theme-color">`). */
+export function effectiveSidebarHex(
+  custom: ThemeCustomTokens,
+  preset: PalettePreset,
+): Readonly<Record<PaletteTheme, string>> {
+  return RESOLVER.effectiveSidebarHex(custom, preset);
 }
 
 /**
@@ -197,121 +268,6 @@ export function toHex({ r, g, b }: Rgb): string {
  * the stylesheet, under workspace CSS), as `getComputedStyle` gives it; null when it can't tell.
  */
 export type ColourReader = (token: string, theme: PaletteTheme) => string | null;
-
-/** A colour with its alpha (1 when opaque). */
-export interface Paint {
-  readonly rgb: Rgb;
-  readonly alpha: number;
-}
-
-/**
- * Each editor and companion token's starting paint in `theme`, preserving alpha so translucent
- * tokens (such as dark mode's mention wash) composite over the effective messages pane later.
- */
-export function presetPaints(
-  preset: PalettePreset,
-  theme: PaletteTheme,
-  read?: ColourReader,
-): ReadonlyMap<string, Paint> {
-  const paint = (token: string): Paint => {
-    const computed = read?.(token, theme) ?? null;
-    const found = computed === null ? null : parseComputed(computed);
-
-    if (found !== null) return found;
-
-    const color = presetOklch(token, preset, theme);
-
-    return { rgb: oklchToRgb({ ...color, alpha: 1 }), alpha: color.alpha };
-  };
-
-  return new Map(EDITOR_TOKENS.map((token) => [token, paint(token)]));
-}
-
-/**
- * The colour every token the editor shows starts from, as `#rrggbb` in `theme`: what `read`
- * finds on the page, else the preset's own. A translucent one (the dark theme's mention wash) is
- * shown as painted over the messages pane.
- */
-export function presetColours(
-  preset: PalettePreset,
-  theme: PaletteTheme,
-  read?: ColourReader,
-): ReadonlyMap<string, string> {
-  const paints = presetPaints(preset, theme, read);
-  const pane = paints.get("--bg-pane")?.rgb ?? WHITE_RGB;
-
-  return new Map(
-    PALETTE_FIELDS.map((field) => {
-      const { rgb, alpha } = paints.get(field.token) ?? { rgb: WHITE_RGB, alpha: 1 };
-
-      return [field.token, toHex(alpha < 1 ? composite(rgb, alpha, pane) : rgb)];
-    }),
-  );
-}
-
-const CHANNEL = /^(\d+(?:\.\d+)?|\.\d+)(%?)$/;
-
-function channel(value: string, max: number): number | null {
-  const match = CHANNEL.exec(value.trim());
-
-  if (match === null) {
-    return null;
-  }
-
-  const number = Number(match[1]);
-  const scaled = match[2] === "%" ? (number / 100) * max : number;
-
-  return scaled <= max ? scaled : null;
-}
-
-/** Parses the hex and `rgb()` forms the server accepts (profile_settings.rs `valid_colour`). */
-export function parseColour(value: string): Paint | null {
-  const trimmed = value.trim().toLowerCase();
-  const hex = /^#([\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/.exec(trimmed)?.[1];
-
-  if (hex !== undefined) {
-    const long = hex.length <= 4 ? [...hex].map((digit) => digit + digit).join("") : hex;
-    const byte = (index: number) => Number.parseInt(long.slice(index * 2, index * 2 + 2), 16);
-
-    return {
-      rgb: { r: byte(0), g: byte(1), b: byte(2) },
-      alpha: long.length === 8 ? byte(3) / 255 : 1,
-    };
-  }
-
-  const body = /^rgba?\((.*)\)$/.exec(trimmed)?.[1];
-
-  if (body === undefined) {
-    return null;
-  }
-
-  const comma = body.includes(",");
-  const [rgb = "", alphaPart] = comma ? [body] : body.split("/");
-  const alpha = alphaPart === undefined ? [] : [alphaPart];
-  const parts = comma ? rgb.split(",") : [...rgb.trim().split(/\s+/), ...alpha];
-  const [r, g, b, a] = parts.map((part, index) => channel(part, index < 3 ? 255 : 1));
-  const counted = parts.length >= 3 && parts.length <= 4;
-
-  if (!counted || [r, g, b, a].slice(0, parts.length).includes(null)) {
-    return null;
-  }
-
-  return {
-    rgb: { r: Math.round(r ?? 0), g: Math.round(g ?? 0), b: Math.round(b ?? 0) },
-    alpha: a ?? 1,
-  };
-}
-
-/** `#rgb`, `rrggbb` and the like, as typed, to `#rrggbb`; null for anything else. */
-export function normalizeHex(input: string): string | null {
-  const digits = input.trim().replace(/^#/, "").toLowerCase();
-
-  if (!/^([\da-f]{3}|[\da-f]{6})$/.test(digits)) {
-    return null;
-  }
-
-  return `#${digits.length === 3 ? [...digits].map((digit) => digit + digit).join("") : digits}`;
-}
 
 const SRGB = /^color\(srgb ([\d.]+) ([\d.]+) ([\d.]+)(?: \/ ([\d.]+))?\)$/;
 
@@ -334,396 +290,191 @@ function parseComputed(value: string): Paint | null {
   return { rgb: { r: byte(r), g: byte(g), b: byte(b) }, alpha: Number(alpha) };
 }
 
-/** Custom colours by token name, as `lightTokens`, `darkTokens` or legacy `tokens` hold them. */
-export interface CustomTokens {
-  readonly [token: string]: string;
+/** `#rgb`, `rrggbb` and the like, as typed, to `#rrggbb`; null for anything else. */
+export function normalizeHex(input: string): string | null {
+  const digits = input.trim().replace(/^#/, "").toLowerCase();
+
+  if (!/^([\da-f]{3}|[\da-f]{6})$/.test(digits)) {
+    return null;
+  }
+
+  return `#${digits.length === 3 ? [...digits].map((digit) => digit + digit).join("") : digits}`;
 }
 
-/** Per-theme custom tokens, independent for light and dark. */
-export interface ThemeCustomTokens {
-  readonly light: CustomTokens;
-  readonly dark: CustomTokens;
+/**
+ * Each editor, companion and preview token's starting paint in `theme`, preserving alpha so
+ * translucent surfaces and inks composite over their real painted backdrop later.
+ */
+export function presetPaints(
+  preset: PalettePreset,
+  theme: PaletteTheme,
+  read?: ColourReader,
+): ReadonlyMap<string, Paint> {
+  const paint = (token: string): Paint => {
+    const computed = read?.(token, theme) ?? null;
+    const found = computed === null ? null : parseComputed(computed);
+
+    if (found !== null) return found;
+
+    const pair = baseTokenPair(preset, token);
+    const raw = pair === null ? "" : pair[theme === "light" ? 0 : 1];
+    const color = parseOklch(raw) ?? { l: 0, c: 0, h: 0, alpha: 1 };
+
+    return { rgb: oklchToRgb({ ...color, alpha: 1 }), alpha: color.alpha };
+  };
+
+  return new Map(EDITOR_TOKENS.map((token) => [token, paint(token)]));
 }
 
-export const EMPTY_THEME_TOKENS: ThemeCustomTokens = { light: {}, dark: {} };
+/**
+ * The colour every token the editor shows starts from, as `#rrggbb` in `theme`: what `read`
+ * finds on the page, else the preset's own. Translucent colours are shown composited over their
+ * painted backdrop.
+ */
+export function presetColours(
+  preset: PalettePreset,
+  theme: PaletteTheme,
+  read?: ColourReader,
+): ReadonlyMap<string, string> {
+  const paints = effectivePaints({}, presetPaints(preset, theme, read), {}, theme);
+  const pane = paints.get("--bg-pane")?.rgb ?? WHITE_RGB;
 
-/** Which theme(s) a legacy flat `tokens` map was built for. */
-export type LegacyTokenScope = PaletteTheme | "both";
+  return new Map(
+    PALETTE_FIELDS.map((field) => {
+      const paint = paints.get(field.token) ?? { rgb: WHITE_RGB, alpha: 1 };
 
-const LEGACY_SURFACE_TOKENS = [
-  "--bg-sidebar",
-  "--bg-app",
+      const backdrop =
+        field.token === "--on-accent" ? (paints.get("--accent-solid")?.rgb ?? pane) : pane;
+
+      return [
+        field.token,
+        toHex(paint.alpha < 1 ? composite(paint.rgb, paint.alpha, backdrop) : paint.rgb),
+      ];
+    }),
+  );
+}
+
+const SURFACE_OVER_PANE = new Set([
   "--bg-raised",
-  "--bg-selected",
   "--bg-sunken",
   "--bg-hover",
   "--bg-active",
-] as const;
-
-const LEGACY_TEXT_TOKENS = ["--text", "--text-strong", "--text-muted"] as const;
-
-/**
- * Infers which theme a legacy flat `tokens` map was authored for:
- * - Light surfaces (luminance >= 0.25) or dark primary ink (luminance < 0.18) scope to `light`.
- * - Dark surfaces (luminance < 0.25) or light primary ink (luminance >= 0.35) scope to `dark`.
- * - Pure accent / border / mention overrides with no surface or ink polarity signal apply to both.
- */
-export function legacyTokenScope(tokens: CustomTokens): LegacyTokenScope {
-  const pane = tokens["--bg-pane"];
-  const panePaint = pane === undefined ? null : parseColour(pane);
-
-  if (panePaint !== null) {
-    return relativeLuminance(panePaint.rgb) >= 0.25 ? "light" : "dark";
-  }
-
-  const surfaces: number[] = [];
-
-  for (const name of LEGACY_SURFACE_TOKENS) {
-    const raw = tokens[name];
-    const parsed = raw === undefined ? null : parseColour(raw);
-
-    if (parsed !== null) surfaces.push(relativeLuminance(parsed.rgb));
-  }
-
-  if (surfaces.length > 0) {
-    const average = surfaces.reduce((sum, value) => sum + value, 0) / surfaces.length;
-
-    return average >= 0.25 ? "light" : "dark";
-  }
-
-  for (const name of LEGACY_TEXT_TOKENS) {
-    const raw = tokens[name];
-    const parsed = raw === undefined ? null : parseColour(raw);
-
-    if (parsed === null) continue;
-
-    const lum = relativeLuminance(parsed.rgb);
-
-    if (lum < 0.18) return "light";
-
-    if (lum >= 0.35) return "dark";
-  }
-
-  return "both";
-}
-
-export interface StoredCustomTokens {
-  readonly tokens?: CustomTokens;
-  readonly lightTokens?: CustomTokens;
-  readonly darkTokens?: CustomTokens;
-}
-
-/** Splits stored account preferences into independent light and dark custom token maps. */
-export function resolveAccountCustomTokens(
-  account: StoredCustomTokens | null | undefined,
-): ThemeCustomTokens {
-  if (account === null || account === undefined) return EMPTY_THEME_TOKENS;
-
-  const legacy = account.tokens;
-  let legacyLight: CustomTokens = {};
-  let legacyDark: CustomTokens = {};
-
-  if (legacy !== undefined && Object.keys(legacy).length > 0) {
-    const scope = legacyTokenScope(legacy);
-
-    if (scope === "light" || scope === "both") legacyLight = legacy;
-
-    if (scope === "dark" || scope === "both") legacyDark = legacy;
-  }
-
-  return {
-    light: { ...legacyLight, ...account.lightTokens },
-    dark: { ...legacyDark, ...account.darkTokens },
-  };
-}
-
-function settle(color: Oklch): Oklch {
-  const l = Math.min(1, Math.max(0, Math.round(color.l * 1000) / 1000));
-  const h = Math.round(color.h) % 360;
-  const fitted = fitGamut({ l, c: Math.max(0, color.c), h, alpha: 1 });
-
-  return { l, c: Math.floor(fitted.c * 1000) / 1000, h, alpha: 1 };
-}
-
-function formatOklch(color: Oklch): string {
-  return `oklch(${(color.l * 100).toFixed(1)}% ${color.c.toFixed(3)} ${color.h})`;
-}
-
-function weakest(color: Oklch, backgrounds: readonly Oklch[]): number {
-  const ink = oklchToRgb(color);
-
-  return Math.min(...backgrounds.map((background) => contrastRatio(ink, oklchToRgb(background))));
-}
-
-function hasAny(tokens: CustomTokens, names: readonly string[]): boolean {
-  return names.some((name) => tokens[name] !== undefined);
-}
-
-const TARGET_CONTRAST = 4.55;
-
-const CORE_SURFACES = ["--bg-pane", "--bg-sidebar", "--bg-app"] as const;
-
-const ALL_EDITABLE_SURFACES = [
-  "--bg-app",
-  "--bg-sidebar",
-  "--bg-pane",
-  "--bg-raised",
-  "--bg-selected",
-] as const;
+  "--bg-skeleton",
+  "--mention-bg",
+  "--accent-soft",
+  "--accent-solid",
+]);
 
 /**
- * Derives unexposed companion tokens (`--bg-sunken`, `--bg-hover`, `--bg-active`, `--bg-skeleton`,
- * `--text-strong`, `--text-faint`, `--border-strong`, `--accent-soft`) for `theme` whenever their
- * driving tokens are customised, keeping mobile cards, inputs, hover states, unread labels and
- * active pills harmonized and legible. Explicitly customised companions are never overwritten.
+ * Effective paint of every editor, companion and preview token in `theme`:
+ * - Surfaces are composited to their actual painted opaque RGB over the surface behind them
+ *   (`--bg-app` over viewport canvas, `--bg-sidebar` and `--bg-pane` over `--bg-app`,
+ *   `--bg-selected` over `--bg-sidebar`, pane-hosted surfaces over `--bg-pane`).
+ * - Foreground tokens keep their own alpha so `contrastReport` composites each foreground over
+ *   the exact background it pairs with.
  */
-export function deriveCompanionTokens(
-  custom: CustomTokens,
-  preset: PalettePreset,
-  theme: PaletteTheme,
-): CustomTokens {
-  if (Object.keys(custom).length === 0) return {};
+export function effectivePaints(
+  tokens: CustomTokens,
+  presets: ReadonlyMap<string, Paint>,
+  derived: CustomTokens = {},
+  theme: PaletteTheme = "light",
+): ReadonlyMap<string, Paint> {
+  const merged: CustomTokens = { ...derived, ...tokens };
+  const canvas = theme === "light" ? WHITE_RGB : VIEWPORT_DARK_RGB;
 
-  const effectiveOklch = (token: string): Oklch => {
-    const raw = custom[token];
-    const parsed = raw === undefined ? null : parseColour(raw);
+  const rawPaint = (token: string): Paint => {
+    const value = Object.hasOwn(merged, token) ? merged[token] : undefined;
 
-    return parsed !== null
-      ? rgbToOklch(parsed.rgb, parsed.alpha)
-      : presetOklch(token, preset, theme);
-  };
-
-  const pane = effectiveOklch("--bg-pane");
-  const lightSurface = pane.l >= 0.5;
-  const surfaceCustom = hasAny(custom, CORE_SURFACES);
-  const anySurfaceCustom = hasAny(custom, ALL_EDITABLE_SURFACES);
-  const derived: Record<string, string> = {};
-
-  let sunken = presetOklch("--bg-sunken", preset, theme);
-  let hover = presetOklch("--bg-hover", preset, theme);
-  let active = presetOklch("--bg-active", preset, theme);
-
-  if (surfaceCustom) {
-    const sidebar = effectiveOklch("--bg-sidebar");
-    const app = effectiveOklch("--bg-app");
-    const tintSource = pane.c >= 0.002 ? pane : sidebar.c >= 0.002 ? sidebar : app;
-    const tintC = Math.min(tintSource.c, 0.025);
-    const tintH = tintSource.h;
-
-    const sunkenL = lightSurface
-      ? Math.max(0.84, Math.min(0.96, pane.l - 0.045))
-      : pane.l < 0.16
-        ? Math.max(0.16, pane.l + 0.06)
-        : Math.max(0.12, pane.l - 0.06);
-
-    const hoverL = lightSurface
-      ? Math.max(0.82, pane.l - 0.06)
-      : Math.min(0.45, Math.max(0.2, pane.l + 0.04));
-
-    const activeL = lightSurface
-      ? Math.max(0.79, pane.l - 0.085)
-      : Math.min(0.48, Math.max(0.24, pane.l + 0.07));
-
-    sunken = settle({ l: sunkenL, c: tintC, h: tintH, alpha: 1 });
-    hover = settle({ l: hoverL, c: tintC, h: tintH, alpha: 1 });
-    active = settle({ l: activeL, c: tintC, h: tintH, alpha: 1 });
-
-    const setIfUncustomised = (name: string, value: Oklch) => {
-      if (custom[name] === undefined) derived[name] = formatOklch(value);
-    };
-
-    setIfUncustomised("--bg-sunken", sunken);
-    setIfUncustomised("--bg-hover", hover);
-    setIfUncustomised("--bg-active", active);
-    setIfUncustomised("--bg-skeleton", active);
-  } else {
-    sunken = effectiveOklch("--bg-sunken");
-    hover = effectiveOklch("--bg-hover");
-    active = effectiveOklch("--bg-active");
-  }
-
-  const surfaces: readonly Oklch[] = [
-    ...ALL_EDITABLE_SURFACES.map((token) => effectiveOklch(token)),
-    sunken,
-    hover,
-    active,
-  ];
-
-  const direction = lightSurface ? "darker" : "lighter";
-
-  if (
-    (custom["--text"] !== undefined || anySurfaceCustom) &&
-    custom["--text-strong"] === undefined
-  ) {
-    const text = effectiveOklch("--text");
-
-    const candidate: Oklch = lightSurface
-      ? { l: Math.max(0, text.l - 0.04), c: text.c, h: text.h, alpha: 1 }
-      : { l: Math.min(1, text.l + 0.06), c: text.c * 0.5, h: text.h, alpha: 1 };
-
-    derived["--text-strong"] = formatOklch(clampLightness(candidate, surfaces, direction));
-  }
-
-  if (
-    (custom["--text-muted"] !== undefined || anySurfaceCustom) &&
-    custom["--text-faint"] === undefined
-  ) {
-    const muted = effectiveOklch("--text-muted");
-
-    const candidate: Oklch = lightSurface
-      ? { l: Math.min(0.65, muted.l + 0.05), c: muted.c, h: muted.h, alpha: 1 }
-      : { l: Math.max(0.45, muted.l - 0.05), c: muted.c, h: muted.h, alpha: 1 };
-
-    const faint =
-      weakest(muted, surfaces) >= TARGET_CONTRAST
-        ? clampLightness(candidate, surfaces, direction)
-        : settle(muted);
-
-    derived["--text-faint"] = formatOklch(faint);
-  }
-
-  if (
-    (custom["--border"] !== undefined || surfaceCustom) &&
-    custom["--border-strong"] === undefined
-  ) {
-    const border = effectiveOklch("--border");
-
-    const strongL = lightSurface
-      ? Math.max(0.15, border.l - 0.05)
-      : Math.min(0.85, border.l + 0.04);
-
-    derived["--border-strong"] = formatOklch(
-      settle({ l: strongL, c: border.c, h: border.h, alpha: 1 }),
+    return (
+      (value === undefined ? null : parseComputed(value)) ??
+      presets.get(token) ?? { rgb: canvas, alpha: 1 }
     );
-  }
-
-  if (
-    hasAny(custom, ["--accent", "--accent-solid", "--bg-pane"]) &&
-    custom["--accent-soft"] === undefined
-  ) {
-    const accent =
-      custom["--accent"] !== undefined
-        ? effectiveOklch("--accent")
-        : custom["--accent-solid"] !== undefined
-          ? effectiveOklch("--accent-solid")
-          : effectiveOklch("--accent");
-
-    const link = effectiveOklch("--accent");
-    const linkRgb = oklchToRgb(link);
-
-    let soft = settle({
-      l: lightSurface
-        ? Math.min(0.96, Math.max(0.88, pane.l - 0.045))
-        : Math.min(0.36, Math.max(0.24, pane.l + 0.07)),
-      c: lightSurface ? Math.min(0.04, accent.c * 0.25) : Math.min(0.07, accent.c * 0.45),
-      h: accent.h,
-      alpha: 1,
-    });
-
-    const step = lightSurface ? 0.005 : -0.005;
-
-    while (contrastRatio(linkRgb, oklchToRgb(soft)) < TARGET_CONTRAST) {
-      const nextL = soft.l + step;
-
-      if (lightSurface ? nextL > 0.985 : nextL < 0.16) break;
-      soft = settle({ ...soft, l: nextL });
-    }
-
-    derived["--accent-soft"] = formatOklch(soft);
-  }
-
-  return derived;
-}
-
-/**
- * Every CSS custom property to write on <html> for `custom` over `preset`, as `light-dark()` pairs
- * whenever light and dark differ, so customising one theme never bleeds into the other.
- */
-export function resolvedRootTokens(
-  custom: ThemeCustomTokens,
-  preset: PalettePreset,
-): ReadonlyMap<string, string> {
-  const lightTokens: CustomTokens = {
-    ...deriveCompanionTokens(custom.light, preset, "light"),
-    ...custom.light,
   };
 
-  const darkTokens: CustomTokens = {
-    ...deriveCompanionTokens(custom.dark, preset, "dark"),
-    ...custom.dark,
+  const paintOver = (token: string, backdrop: Rgb): Rgb => {
+    const paint = rawPaint(token);
+
+    return paint.alpha < 1 ? composite(paint.rgb, paint.alpha, backdrop) : paint.rgb;
   };
 
-  const names = new Set([...Object.keys(lightTokens), ...Object.keys(darkTokens)]);
-  const entries = new Map<string, string>();
+  const app = paintOver("--bg-app", canvas);
+  const sidebar = paintOver("--bg-sidebar", app);
+  const pane = paintOver("--bg-pane", app);
+  const selected = paintOver("--bg-selected", sidebar);
 
-  for (const name of names) {
-    const base = baseTokenPair(preset, name);
-    const light = lightTokens[name] ?? base?.[0];
-    const dark = darkTokens[name] ?? base?.[1];
+  const out = new Map<string, Paint>();
 
-    if (light !== undefined && dark !== undefined) {
-      entries.set(name, light === dark ? light : `light-dark(${light}, ${dark})`);
-    } else if (light !== undefined) {
-      entries.set(name, light);
-    } else if (dark !== undefined) {
-      entries.set(name, dark);
+  for (const token of EDITOR_TOKENS) {
+    if (token === "--bg-app") {
+      out.set(token, { rgb: app, alpha: 1 });
+    } else if (token === "--bg-sidebar") {
+      out.set(token, { rgb: sidebar, alpha: 1 });
+    } else if (token === "--bg-pane") {
+      out.set(token, { rgb: pane, alpha: 1 });
+    } else if (token === "--bg-selected") {
+      out.set(token, { rgb: selected, alpha: 1 });
+    } else if (SURFACE_OVER_PANE.has(token)) {
+      out.set(token, { rgb: paintOver(token, pane), alpha: 1 });
+    } else {
+      out.set(token, rawPaint(token));
     }
   }
 
-  return entries;
-}
-
-/** Effective `#rrggbb` for `--bg-sidebar` in each theme (for `<meta name="theme-color">`). */
-export function effectiveSidebarHex(
-  custom: ThemeCustomTokens,
-  preset: PalettePreset,
-): Readonly<Record<PaletteTheme, string>> {
-  const resolveTheme = (theme: PaletteTheme): string => {
-    const override = custom[theme]["--bg-sidebar"];
-    const parsed = override === undefined ? null : parseColour(override);
-
-    if (parsed !== null) return toHex(parsed.rgb);
-
-    return toHex(oklchToRgb(presetOklch("--bg-sidebar", preset, theme)));
-  };
-
-  return { light: resolveTheme("light"), dark: resolveTheme("dark") };
+  return out;
 }
 
 /**
- * The colour each editor and companion token paints with in one theme: explicit custom overrides,
- * then derived companions, else the preset's paint, with translucent values composited over the
- * effective messages pane.
+ * Opaque swatch RGB for each editor and companion token in one theme (for `<input type="color">`
+ * pickers and hex inputs).
  */
 export function effectiveColours(
   tokens: CustomTokens,
   presets: ReadonlyMap<string, Paint>,
   derived: CustomTokens = {},
+  theme: PaletteTheme = "light",
 ): ReadonlyMap<string, Rgb> {
-  const merged: CustomTokens = { ...derived, ...tokens };
-  const fallback = presets.get("--bg-pane")?.rgb ?? WHITE_RGB;
-
-  const paint = (token: string): Paint | null => {
-    const value = merged[token];
-
-    return (value === undefined ? null : parseComputed(value)) ?? presets.get(token) ?? null;
-  };
-
-  const pane = paint("--bg-pane")?.rgb ?? fallback;
+  const paints = effectivePaints(tokens, presets, derived, theme);
+  const pane = paints.get("--bg-pane")?.rgb ?? WHITE_RGB;
 
   return new Map(
     EDITOR_TOKENS.map((token) => {
-      const color = paint(token) ?? { rgb: fallback, alpha: 1 };
+      const paint = paints.get(token) ?? { rgb: pane, alpha: 1 };
+      const backdrop = token === "--on-accent" ? (paints.get("--accent-solid")?.rgb ?? pane) : pane;
 
-      return [token, color.alpha < 1 ? composite(color.rgb, color.alpha, pane) : color.rgb];
+      return [token, paint.alpha < 1 ? composite(paint.rgb, paint.alpha, backdrop) : paint.rgb];
     }),
   );
 }
 
-/** The editor and companion colours in each theme. */
+/** The editor, companion and preview paints in each theme (preserving foreground alpha). */
+export type ThemePaints = Readonly<Record<PaletteTheme, ReadonlyMap<string, Paint>>>;
+
+/** The opaque swatch colours in each theme. */
 export type ThemeColours = Readonly<Record<PaletteTheme, ReadonlyMap<string, Rgb>>>;
 
 /** `tokens` (plus derived companions) over each theme's starting paints. */
+export function themePaints(
+  tokens: ThemeCustomTokens,
+  presets: Readonly<Record<PaletteTheme, ReadonlyMap<string, Paint>>>,
+  preset: PalettePreset = "smartfire",
+): ThemePaints {
+  return {
+    light: effectivePaints(
+      tokens.light,
+      presets.light,
+      deriveCompanionTokens(tokens.light, preset, "light"),
+      "light",
+    ),
+    dark: effectivePaints(
+      tokens.dark,
+      presets.dark,
+      deriveCompanionTokens(tokens.dark, preset, "dark"),
+      "dark",
+    ),
+  };
+}
+
+/** `tokens` (plus derived companions) as opaque swatch RGBs in each theme. */
 export function themeColours(
   tokens: ThemeCustomTokens,
   presets: Readonly<Record<PaletteTheme, ReadonlyMap<string, Paint>>>,
@@ -734,13 +485,52 @@ export function themeColours(
       tokens.light,
       presets.light,
       deriveCompanionTokens(tokens.light, preset, "light"),
+      "light",
     ),
     dark: effectiveColours(
       tokens.dark,
       presets.dark,
       deriveCompanionTokens(tokens.dark, preset, "dark"),
+      "dark",
     ),
   };
+}
+
+function paintToCss({ rgb, alpha }: Paint): string {
+  return alpha < 1
+    ? `rgb(${rgb.r} ${rgb.g} ${rgb.b} / ${Math.round(alpha * 1000) / 1000})`
+    : `rgb(${rgb.r} ${rgb.g} ${rgb.b})`;
+}
+
+/**
+ * Inline CSS custom properties for `<PalettePreview>` in `theme`, resolved directly from `bases`
+ * (including workspace custom CSS), derived companions and `tokens`, so the preview renders the
+ * true light or dark theme even in production builds where LightningCSS binds `light-dark()` to
+ * `:root`.
+ */
+export function previewStyleTokens(
+  tokens: CustomTokens,
+  bases: ReadonlyMap<string, Paint>,
+  preset: PalettePreset,
+  theme: PaletteTheme,
+): Readonly<Record<`--${string}`, string>> {
+  const derived = deriveCompanionTokens(tokens, preset, theme);
+  const overrides: CustomTokens = { ...derived, ...tokens };
+  const style: Record<`--${string}`, string> = {};
+
+  for (const token of PREVIEW_TOKENS) {
+    const custom = Object.hasOwn(overrides, token) ? overrides[token] : undefined;
+
+    if (custom !== undefined) {
+      style[token] = custom;
+    } else {
+      const base = bases.get(token);
+
+      if (base !== undefined) style[token] = paintToCss(base);
+    }
+  }
+
+  return style;
 }
 
 /** A foreground the UI puts on a background, and the WCAG 2 AA ratio it should hold. */
@@ -819,13 +609,16 @@ const LABELS: ReadonlyMap<string, string> = new Map(
   PALETTE_FIELDS.map((field) => [field.token, field.label]),
 );
 
-/** Every pair's WCAG 2 ratio in one theme under `colours` (from `effectiveColours` / `themeColours`). */
-export function contrastReport(colours: ReadonlyMap<string, Rgb>): readonly ContrastResult[] {
+/**
+ * Every pair's WCAG 2 ratio in one theme under `paints` (from `effectivePaints` / `themePaints`),
+ * compositing translucent foregrounds over each pair's actual painted background.
+ */
+export function contrastReport(paints: ReadonlyMap<string, Paint>): readonly ContrastResult[] {
   return CONTRAST_PAIRS.map((pair) => {
-    const ratio = contrastRatio(
-      colours.get(pair.foreground) ?? WHITE_RGB,
-      colours.get(pair.background) ?? WHITE_RGB,
-    );
+    const bg = paints.get(pair.background)?.rgb ?? WHITE_RGB;
+    const fg = paints.get(pair.foreground) ?? { rgb: WHITE_RGB, alpha: 1 };
+    const paintedFg = fg.alpha < 1 ? composite(fg.rgb, fg.alpha, bg) : fg.rgb;
+    const ratio = contrastRatio(paintedFg, bg);
 
     const foreground = LABELS.get(pair.foreground) ?? pair.foreground;
     const background = (LABELS.get(pair.background) ?? pair.background).toLowerCase();
@@ -888,35 +681,44 @@ export interface CustomTokensPatch {
 }
 
 /**
- * Partial appearance patch for saving `next` over `saved`: sends only the theme(s) that changed,
- * and clears legacy flat `tokens` when migrating an account off it.
+ * Partial appearance patch for saving `drafts` over `saved`: sends ONLY the theme(s) actually
+ * edited in this session, so an untouched theme (or a concurrent update from another device) is
+ * never overwritten or cleared. Legacy flat `tokens` are migrated atomically on the server.
  */
 export function customTokensPatch(
-  next: ThemeCustomTokens,
+  drafts: PartialThemeCustomTokens,
   saved: ThemeCustomTokens,
-  hasLegacyTokens: boolean,
 ): CustomTokensPatch {
-  if (hasLegacyTokens) {
+  const lightDirty = drafts.light !== undefined && !sameTokens(drafts.light, saved.light);
+  const darkDirty = drafts.dark !== undefined && !sameTokens(drafts.dark, saved.dark);
+
+  if (lightDirty && darkDirty) {
     return {
-      tokens: null,
-      lightTokens: tokensPayload(next.light),
-      darkTokens: tokensPayload(next.dark),
+      lightTokens: tokensPayload(drafts.light),
+      darkTokens: tokensPayload(drafts.dark),
     };
   }
 
-  const lightChanged = !sameTokens(next.light, saved.light);
-  const darkChanged = !sameTokens(next.dark, saved.dark);
+  if (lightDirty) return { lightTokens: tokensPayload(drafts.light) };
 
-  if (lightChanged && darkChanged) {
-    return {
-      lightTokens: tokensPayload(next.light),
-      darkTokens: tokensPayload(next.dark),
-    };
-  }
+  if (darkDirty) return { darkTokens: tokensPayload(drafts.dark) };
 
-  if (lightChanged) return { lightTokens: tokensPayload(next.light) };
+  return {};
+}
 
-  if (darkChanged) return { darkTokens: tokensPayload(next.dark) };
+/** Drops any theme draft from `current` that matches what a completed save sent. */
+export function pruneSavedDrafts(
+  current: PartialThemeCustomTokens,
+  sent: PartialThemeCustomTokens,
+): PartialThemeCustomTokens {
+  const keepLight = current.light !== undefined && current.light !== sent.light;
+  const keepDark = current.dark !== undefined && current.dark !== sent.dark;
+
+  if (keepLight && keepDark) return { light: current.light, dark: current.dark };
+
+  if (keepLight) return { light: current.light };
+
+  if (keepDark) return { dark: current.dark };
 
   return {};
 }

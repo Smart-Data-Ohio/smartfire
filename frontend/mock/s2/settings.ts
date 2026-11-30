@@ -15,6 +15,7 @@ import type { Settings } from "../../src/gen/Settings.ts";
 import type { StatusExpiry } from "../../src/gen/StatusExpiry.ts";
 import type { TextSize } from "../../src/gen/TextSize.ts";
 import type { Theme } from "../../src/gen/Theme.ts";
+import { legacyTokenScope } from "../../src/lib/custom-palette.ts";
 import { noContent, notFound, ok, plainError, refused, validation } from "../http.ts";
 import {
   booleanField,
@@ -40,9 +41,46 @@ const HOUR_MS = 60 * MINUTE_MS;
 
 const DAY_MS = 24 * HOUR_MS;
 
+function tokenRecord(value: Json | undefined): Record<string, string> | null {
+  if (!isRecord(value)) return null;
+
+  const tokens: Record<string, string> = {};
+
+  for (const [key, entry] of Object.entries(value)) {
+    if (String(entry) === entry) tokens[key] = entry;
+  }
+
+  return tokens;
+}
+
 function mergeAppearance(previous: Json, patch: Json | undefined): Json {
   if (!isRecord(patch)) return previous;
+
   const next = { ...(isRecord(previous) ? previous : { version: 1 }) };
+  const effectiveVersion = Object.hasOwn(patch, "version") ? patch.version : next.version;
+
+  const migratingLegacy =
+    effectiveVersion === 1 &&
+    !Object.hasOwn(patch, "tokens") &&
+    (Object.hasOwn(patch, "lightTokens") || Object.hasOwn(patch, "darkTokens"));
+
+  if (migratingLegacy && isRecord(next.tokens)) {
+    const legacy = tokenRecord(next.tokens);
+
+    delete next.tokens;
+
+    if (legacy !== null && Object.keys(legacy).length > 0) {
+      const scope = legacyTokenScope(legacy);
+
+      if ((scope === "light" || scope === "both") && !Object.hasOwn(patch, "lightTokens")) {
+        next.lightTokens = { ...legacy, ...(tokenRecord(next.lightTokens) ?? {}) };
+      }
+
+      if ((scope === "dark" || scope === "both") && !Object.hasOwn(patch, "darkTokens")) {
+        next.darkTokens = { ...legacy, ...(tokenRecord(next.darkTokens) ?? {}) };
+      }
+    }
+  }
 
   for (const [key, value] of Object.entries(patch)) {
     if (value === null && key !== "version") delete next[key];

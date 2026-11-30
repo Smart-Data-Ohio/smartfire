@@ -41,7 +41,7 @@ it("keeps a hex as typed and saves the whole colour under lightTokens without af
   expect(hex).toHaveProperty("value", "#123");
   await user.type(hex, "456");
   expect(hex).toHaveProperty("value", "#123456");
-  expect(accent()).toMatch(/^light-dark\(#123456, oklch\(/);
+  expect(accent()).toBe("#123456");
 
   await user.click(screen.getByRole("button", { name: "Save colours" }));
   expect(saved).toEqual([{ lightTokens: { "--accent-solid": "#123456" } }]);
@@ -60,7 +60,7 @@ it("edits light and dark themes independently and switches the preview scheme", 
     />,
   );
 
-  const preview = () => document.querySelector(".palette-preview");
+  const preview = () => document.querySelector<HTMLElement>(".palette-preview");
 
   expect(preview()?.getAttribute("data-scheme")).toBe("light");
 
@@ -77,11 +77,13 @@ it("edits light and dark themes independently and switches the preview scheme", 
 
   await user.clear(darkAccent);
   await user.type(darkAccent, "#7c8aff");
-  expect(accent()).toBe("light-dark(#4353ff, #7c8aff)");
+  // Light page stays on light's accent while the dark preview shows dark's accent directly.
+  expect(accent()).toBe("#4353ff");
+  expect(preview()?.style.getPropertyValue("--accent-solid")).toBe("#7c8aff");
 
   // Resetting dark leaves light edits intact.
   await user.click(screen.getByRole("button", { name: "Reset dark to Smartfire" }));
-  expect(accent()).toMatch(/^light-dark\(#4353ff, oklch\(/);
+  expect(accent()).toBe("#4353ff");
 
   await user.click(screen.getByRole("button", { name: "Save colours" }));
   expect(saved).toEqual([{ lightTokens: { "--accent-solid": "#4353ff" } }]);
@@ -115,7 +117,7 @@ it("lets a person explicitly pin a hex equal to the preset default without dirty
   expect(saved).toEqual([{ lightTokens: { "--bg-raised": "#ffffff" } }]);
 });
 
-it("migrates legacy flat tokens to lightTokens and clears tokens on save", async () => {
+it("sends only the edited theme when migrating off legacy flat tokens so the server migrates atomically", async () => {
   const user = userEvent.setup();
   const saved: CustomTokensPatch[] = [];
 
@@ -145,13 +147,11 @@ it("migrates legacy flat tokens to lightTokens and clears tokens on save", async
   await user.click(screen.getByRole("button", { name: "Save colours" }));
   expect(saved).toEqual([
     {
-      tokens: null,
       lightTokens: {
         "--accent-solid": "#4353ff",
         "--bg-pane": "#ffffff",
         "--text": "#0d0d12",
       },
-      darkTokens: null,
     },
   ]);
 });
@@ -174,7 +174,7 @@ it("marks an incomplete hex invalid on blur and keeps the last good colour", asy
   await user.clear(hex);
   await user.type(hex, "#abc{Enter}");
   expect(hex).toHaveProperty("value", "#aabbcc");
-  expect(accent()).toMatch(/^light-dark\(#aabbcc, oklch\(/);
+  expect(accent()).toBe("#aabbcc");
 });
 
 it("ignores a save from an earlier editor that finishes after the page was reopened", async () => {
@@ -202,8 +202,49 @@ it("ignores a save from an earlier editor that finishes after the page was reope
   render(<PaletteEditor disabled={false} onSave={async () => undefined} />);
   await user.clear(hex());
   await user.type(hex(), "#222222");
-  expect(accent()).toMatch(/^light-dark\(#222222, oklch\(/);
+  expect(accent()).toBe("#222222");
 
   await act(async () => finish());
-  expect(accent()).toMatch(/^light-dark\(#222222, oklch\(/);
+  expect(accent()).toBe("#222222");
+});
+
+it("preserves dark colours saved from another device while saving a light-only edit", async () => {
+  const user = userEvent.setup();
+  const saved: CustomTokensPatch[] = [];
+
+  render(
+    <PaletteEditor
+      disabled={false}
+      onSave={async (patch) => {
+        saved.push(patch);
+      }}
+    />,
+  );
+
+  const hex = screen.getByRole("textbox", { name: "Accent hex value" });
+
+  await user.clear(hex);
+  await user.type(hex, "#4353ff");
+
+  // Another device saves dark colours while this editor has unsaved light edits.
+  act(() => {
+    applyAccountAppearance({
+      theme: "system",
+      textSize: "default",
+      appearancePreferences: {
+        version: 1,
+        darkTokens: { "--bg-pane": "#10141c" },
+      },
+    });
+  });
+
+  await user.click(screen.getByRole("button", { name: "Save colours" }));
+  expect(saved).toEqual([{ lightTokens: { "--accent-solid": "#4353ff" } }]);
+
+  // Untouched dark tab reflects the incoming account update.
+  await user.click(screen.getByRole("tab", { name: "Dark" }));
+  expect(screen.getByRole("textbox", { name: "Messages hex value" })).toHaveProperty(
+    "value",
+    "#10141c",
+  );
 });
