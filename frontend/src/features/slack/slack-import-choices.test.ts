@@ -13,14 +13,19 @@ import {
   coverageLabel,
   DEFAULT_CHANNEL_FILTER,
   DEFAULT_DM_FILTER,
+  dmProblem,
   dmShown,
   dmTitle,
   freshScan,
   initialChannelChoices,
   initialDmChoices,
+  lockedRoom,
   mapPeer,
+  nameMatch,
   personalImportBody,
   shortAgo,
+  takenUserIds,
+  verifiedMatch,
   windowPhrase,
 } from "./slack-import-choices.ts";
 
@@ -164,6 +169,29 @@ describe("the admin modal's channel choices", () => {
     expect(choices.C3).toMatchObject({ checked: false, action: "merge", roomId: 5, locked: true });
   });
 
+  it("lock a channel tied to a room without coverage, and keep it checked to catch up", () => {
+    // Imported before the catalog, partly imported, or undone with its room kept.
+    const tied = channel({
+      id: "C9",
+      name: "ops",
+      defaultAction: "create",
+      lockedRoomId: 11,
+      lockedRoomName: "ops-room",
+    });
+
+    expect(initialChannelChoices([tied]).C9).toEqual({
+      checked: true,
+      action: "merge",
+      name: "ops",
+      roomId: 11,
+      locked: true,
+    });
+    expect(lockedRoom(tied)).toEqual({ id: 11, name: "ops-room" });
+    expect(channelShown(tied, DEFAULT_CHANNEL_FILTER)).toBe(true);
+    expect(lockedRoom(at(CHANNELS, 2))).toEqual({ id: 5, name: "announcements" });
+    expect(lockedRoom(at(CHANNELS, 0))).toBeNull();
+  });
+
   it("hide imported channels until asked, and filter by type and name", () => {
     const shown = (filter = DEFAULT_CHANNEL_FILTER) =>
       idsWhere(CHANNELS, (each) => channelShown(each, filter));
@@ -212,6 +240,54 @@ describe("the personal modal's DM choices", () => {
     // A group DM with one match is importable with the people matched so far.
     expect(choices.M3).toEqual({ checked: true, mappings: { U3: 3, U4: null } });
     expect(choices.D4?.checked).toBe(false);
+  });
+
+  it("start a DM matched only by display name unchecked, its suggestion picked", () => {
+    const byName = { ...peer("U7", 4), matchSource: "name", verified: false };
+    const byEmail = { ...peer("U8", 5), matchSource: "email", verified: false };
+    const named = dm({ id: "D7", peers: [byName] });
+    const group = dm({ id: "M8", kind: "mpim", peers: [byEmail, byName] });
+    const emailed = dm({ id: "D8", peers: [byEmail] });
+    const choices = initialDmChoices([named, group, emailed]);
+
+    expect(nameMatch(byName)).toBe(true);
+    expect(nameMatch(byEmail)).toBe(false);
+    expect(choices.D7).toEqual({ checked: false, mappings: { U7: 4 } });
+    expect(choices.M8).toEqual({ checked: false, mappings: { U8: 5, U7: 4 } });
+    expect(choices.D8).toEqual({ checked: true, mappings: { U8: 5 } });
+    // Confirming is one click: the row is importable as it stands.
+    expect(dmProblem(named, at(choices, "D7"))).toBeNull();
+  });
+
+  it("lock a match their Slack sign-in verified", () => {
+    expect(verifiedMatch(peer("U1", 8))).toBe(true);
+    expect(verifiedMatch({ ...peer("U1", 8), verified: false })).toBe(false);
+    expect(verifiedMatch({ ...peer("U1", null), verified: true })).toBe(false);
+  });
+
+  it("refuse a group DM that maps two people to one member", () => {
+    const group = at(DMS, 3);
+    const choices = initialDmChoices(DMS);
+    const twice = mapPeer(group, at(choices, "M3"), "U4", 3);
+
+    expect(dmProblem(group, twice)).toBe("Each person must map to a different Smartfire account");
+    expect(twice.checked).toBe(false);
+    expect(takenUserIds(twice, "U4")).toEqual(new Set([3]));
+    expect(takenUserIds(twice, "U3")).toEqual(new Set([3]));
+    expect(personalImportBody(personalCatalog, { ...choices, M3: twice }, false, "1m")).toEqual({
+      window: "1m",
+      conversations: [
+        { conversationId: "DSELF", userMappings: {} },
+        { conversationId: "D1", userMappings: { U1: 8 } },
+      ],
+    });
+
+    // Picking someone else clears the problem and checks the row again.
+    const fixed = mapPeer(group, twice, "U4", 6);
+
+    expect(dmProblem(group, fixed)).toBeNull();
+    expect(fixed.checked).toBe(true);
+    expect(takenUserIds(fixed, "U4")).toEqual(new Set([3]));
   });
 
   it("check a DM once its person is matched, and uncheck it when cleared", () => {

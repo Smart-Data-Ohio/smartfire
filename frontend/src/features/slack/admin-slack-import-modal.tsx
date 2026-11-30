@@ -7,6 +7,7 @@ import { slack } from "../../sync/admin.ts";
 import { Button } from "../../ui/button.tsx";
 import { Checkbox } from "../../ui/checkbox.tsx";
 import { Dialog } from "../../ui/dialog.tsx";
+import { Icon } from "../../ui/icons/icon.tsx";
 import { toast } from "../../ui/toast-store.ts";
 import { Toggle } from "../../ui/toggle.tsx";
 import { adminFailure, Confirm } from "../admin/admin-parts.tsx";
@@ -26,6 +27,7 @@ import {
   checkChannels,
   DEFAULT_CHANNEL_FILTER,
   importedChannels,
+  lockedRoom,
   plural,
   scanFraction,
   shortAgo,
@@ -50,6 +52,7 @@ import {
   useImportRun,
   usePolling,
 } from "./slack-import-parts.tsx";
+import { newestOnly } from "./slack-poll.ts";
 import "./slack.css";
 
 const STEPS = [
@@ -104,7 +107,11 @@ export function AdminSlackImportModal({
   const [includePrivate, setIncludePrivate] = useState(true);
   const [filter, setFilter] = useState<ChannelFilter>(DEFAULT_CHANNEL_FILTER);
   const [loadError, setLoadError] = useState<string | null>(null);
+  // Bumped by "Try again" to load the catalog once more.
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [ask, setAsk] = useState<ModalAsk | null>(null);
+  // Scans and cancels take a ticket; reads peek, so an answer from before them is dropped.
+  const [tickets] = useState(newestOnly);
   const { busy, track } = useBusy();
   const { confirmLink } = useConfirmFirst();
 
@@ -112,61 +119,89 @@ export function AdminSlackImportModal({
     setWasOpen(open);
 
     // Each opening starts over from the page as it is now.
-    if (open) dispatch({ type: "reset", flow: adminOpening(setup.activeRun) });
+    if (open) {
+      setFilter(DEFAULT_CHANNEL_FILTER);
+      dispatch({ type: "reset", flow: adminOpening(setup.activeRun) });
+    }
   }
+
+  // Closing (or leaving) drops every catalog answer still on its way.
+  useEffect(() => (open ? () => void tickets.take() : undefined), [open, tickets]);
 
   const connected = setup.connection.state === "connected";
   const loading = flow.step === "loading";
-  const runState = useImportRun(true, flow.step === "importing" ? flow.runId : null, onChanged);
 
+  // Only an open modal reads the run: one continued in the background stops polling.
+  const runState = useImportRun(
+    true,
+    open && flow.step === "importing" ? flow.runId : null,
+    onChanged,
+  );
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: "Try again" bumps loadAttempt to load again
   useEffect(() => {
     if (!open || !loading) return;
 
     let live = true;
+    const latest = tickets.take();
 
     setLoadError(null);
     slack.adminCatalog().then(
       (catalog) => {
-        if (!live) return;
+        if (!live || !latest()) return;
 
         if (catalog.scanId !== null) setIncludePrivate(catalog.includePrivate);
 
         dispatch({ type: "catalog", catalog });
       },
       (error: Error) => {
-        if (live) setLoadError(error.message);
+        if (live && latest()) setLoadError(error.message);
       },
     );
 
     return () => {
       live = false;
     };
-  }, [open, loading]);
+  }, [open, loading, loadAttempt, tickets]);
 
-  const scanFailing = usePolling(open && flow.step === "scanning", SCAN_POLL_MS, () =>
-    slack.adminCatalog().then((catalog) => dispatch({ type: "catalog", catalog })),
-  );
+  const scanFailing = usePolling(open && flow.step === "scanning", SCAN_POLL_MS, (live) => {
+    const latest = tickets.peek();
 
-  const scan = (refresh: boolean) =>
+    return slack.adminCatalog().then((catalog) => {
+      if (live() && latest()) dispatch({ type: "catalog", catalog });
+    });
+  });
+
+  const scan = (refresh: boolean) => {
+    const latest = tickets.take();
+
     void track(
       "scan",
       slack.scanAdminCatalog({ includePrivate, refresh }).then(
         (catalog) => {
+          if (!latest()) return;
+
           setFilter(DEFAULT_CHANNEL_FILTER);
           dispatch({ type: "catalog", catalog });
         },
         (error: Error) => adminFailure("Couldn't start the scan", error),
       ),
     );
+  };
 
-  const cancelScan = () =>
+  const cancelScan = () => {
+    const latest = tickets.take();
+
     void track(
       "cancel-scan",
       slack.cancelAdminCatalog().then(
-        (catalog) => dispatch({ type: "catalog", catalog }),
+        (catalog) => {
+          if (latest()) dispatch({ type: "catalog", catalog });
+        },
         (error: Error) => adminFailure("Couldn't cancel the scan", error),
       ),
     );
+  };
 
   const close = () => onOpenChange(false);
 
@@ -186,7 +221,9 @@ export function AdminSlackImportModal({
           <StepNotice
             title="Couldn't load your channels"
             tone="danger"
-            actions={<Button onClick={() => dispatch({ type: "more" })}>Try again</Button>}
+            actions={
+              <Button onClick={() => setLoadAttempt((attempt) => attempt + 1)}>Try again</Button>
+            }
           >
             <p>{loadError}</p>
           </StepNotice>
@@ -211,6 +248,8 @@ export function AdminSlackImportModal({
             filter={filter}
             onFilter={setFilter}
             onChoices={(choices) => dispatch({ type: "choices", choices })}
+            rescanning={busy("scan")}
+            disabled={busy()}
             onRescan={() => scan(true)}
           />
         );
@@ -457,6 +496,8 @@ function SelectStep({
   filter,
   onFilter,
   onChoices,
+  rescanning,
+  disabled,
   onRescan,
 }: {
   readonly catalog: SlackAdminCatalog;
@@ -464,6 +505,10 @@ function SelectStep({
   readonly filter: ChannelFilter;
   readonly onFilter: (filter: ChannelFilter) => void;
   readonly onChoices: (choices: ChannelChoices) => void;
+  /** A new scan is starting. */
+  readonly rescanning: boolean;
+  /** Something else is under way: the rescan buttons wait. */
+  readonly disabled: boolean;
   readonly onRescan: () => void;
 }) {
   const now = Date.now();
@@ -482,7 +527,11 @@ function SelectStep({
     return (
       <StepNotice
         title="No active channels found"
-        actions={<Button onClick={onRescan}>Scan again</Button>}
+        actions={
+          <Button loading={rescanning} disabled={disabled} onClick={onRescan}>
+            Scan again
+          </Button>
+        }
       >
         <p>
           The scan skipped {plural(catalog.skippedEmpty, "empty channel")} and{" "}
@@ -527,7 +576,14 @@ function SelectStep({
           >
             Select none
           </Button>
-          <Button size="sm" variant="ghost" icon="refresh-cw" onClick={onRescan}>
+          <Button
+            size="sm"
+            variant="ghost"
+            icon="refresh-cw"
+            loading={rescanning}
+            disabled={disabled}
+            onClick={onRescan}
+          >
             Refresh from Slack
           </Button>
         </div>
@@ -591,6 +647,12 @@ function ChannelRow({
   const title = `#${channel.name}`;
   const problem = choice.checked ? channelProblem(choice) : null;
 
+  const mergeRoom =
+    choice.action === "merge" ? rooms.find((room) => room.id === choice.roomId) : undefined;
+
+  // Informational only: the administrator may mean it, so the import isn't blocked.
+  const exposes = channel.isPrivate && !choice.locked && mergeRoom?.kind === "open";
+
   return (
     <li className="slack-row" data-checked={choice.checked || undefined}>
       <div className="slack-row-main">
@@ -621,7 +683,7 @@ function ChannelRow({
       <div className="slack-row-target">
         {choice.locked ? (
           <p className="slack-row-locked text-muted">
-            Catches up in <strong>#{channel.coverage?.roomName ?? ""}</strong>
+            Catches up in <strong>#{lockedRoom(channel)?.name ?? ""}</strong>
           </p>
         ) : (
           <>
@@ -664,6 +726,13 @@ function ChannelRow({
         )}
       </div>
       {problem === null ? null : <p className="slack-row-problem">{problem}</p>}
+      {exposes ? (
+        <p className="slack-row-warning" role="note">
+          <Icon name="circle-alert" size={14} />
+          Merging a private channel into an Open room makes its messages visible to everyone in the
+          workspace.
+        </p>
+      ) : null}
     </li>
   );
 }

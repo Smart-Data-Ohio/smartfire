@@ -3,6 +3,7 @@ import type { SlackAdminCatalog } from "../../gen/SlackAdminCatalog.ts";
 import type { SlackPersonal } from "../../gen/SlackPersonal.ts";
 import type { SlackPersonalCatalog } from "../../gen/SlackPersonalCatalog.ts";
 import {
+  activeImport,
   adminFlow,
   adminOpening,
   cachedScan,
@@ -11,6 +12,7 @@ import {
   personalStepKey,
   RESUME_KEY,
   rememberResume,
+  staleScan,
   takeResume,
 } from "./slack-import-flow.ts";
 
@@ -83,6 +85,58 @@ describe("the admin import flow", () => {
     });
   });
 
+  it("ignores a person's own active DM import", () => {
+    const personal = { id: 5, kind: "personal", mode: "import", status: "running" } as const;
+
+    expect(activeImport(personal, "workspace")).toBeNull();
+    expect(activeImport(personal, "personal")).toBe(5);
+    expect(adminOpening(personal)).toEqual({ step: "loading", next: "scope" });
+  });
+
+  it("keeps a cancelled scan cancelled when a delayed running answer arrives", () => {
+    const scanning = adminFlow(adminOpening(null), {
+      type: "catalog",
+      catalog: adminCatalog({ status: "running", scanId: 8 }),
+    });
+
+    const cancelled = adminFlow(scanning, {
+      type: "catalog",
+      catalog: adminCatalog({ status: "cancelled", scanId: 8 }),
+    });
+
+    expect(cancelled.step).toBe("scope");
+    expect(
+      adminFlow(cancelled, {
+        type: "catalog",
+        catalog: adminCatalog({ status: "running", scanId: 8 }),
+      }),
+    ).toBe(cancelled);
+  });
+
+  it("ignores answers from an earlier scan", () => {
+    const select = adminFlow(
+      { step: "loading", next: "select" },
+      { type: "catalog", catalog: adminCatalog({ scanId: 9 }) },
+    );
+
+    expect(
+      adminFlow(select, {
+        type: "catalog",
+        catalog: adminCatalog({ status: "running", scanId: 8 }),
+      }),
+    ).toBe(select);
+    expect(adminFlow(select, { type: "catalog", catalog: adminCatalog({ scanId: 8 }) })).toBe(
+      select,
+    );
+    // A newer scan still moves the flow on.
+    expect(
+      adminFlow(select, {
+        type: "catalog",
+        catalog: adminCatalog({ status: "running", scanId: 10 }),
+      }).step,
+    ).toBe("scanning");
+  });
+
   it("goes from scope through scanning to select, and back", () => {
     const opening = adminOpening(null);
     const scope = adminFlow(opening, { type: "catalog", catalog: adminCatalog() });
@@ -151,6 +205,42 @@ describe("the personal import flow", () => {
     ).toBe("importing");
   });
 
+  it("ignores an active workspace import", () => {
+    const workspace = { id: 6, kind: "workspace", mode: "import", status: "running" } as const;
+
+    expect(activeImport(workspace, "personal")).toBeNull();
+    expect(personalOpening(page({ activeRun: workspace }), personalCatalog(), NOW)).toBe("catalog");
+  });
+
+  it("rejects a delayed running answer after a stop, and answers from earlier scans", () => {
+    const scanning = personalFlow(
+      { step: "loading", next: "scope" },
+      { type: "catalog", catalog: personalCatalog({ status: "running", scanId: 5 }) },
+    );
+
+    const stopped = personalFlow(scanning, {
+      type: "catalog",
+      catalog: personalCatalog({ status: "cancelled", scanId: 5 }),
+    });
+
+    expect(stopped.step).toBe("stopped");
+    expect(
+      personalFlow(stopped, {
+        type: "catalog",
+        catalog: personalCatalog({ status: "running", scanId: 5 }),
+      }),
+    ).toBe(stopped);
+    expect(
+      personalFlow(stopped, { type: "catalog", catalog: personalCatalog({ scanId: 4 }) }),
+    ).toBe(stopped);
+    expect(
+      personalFlow(stopped, {
+        type: "catalog",
+        catalog: personalCatalog({ status: "running", scanId: 6 }),
+      }).step,
+    ).toBe("scanning");
+  });
+
   it("defaults to three months, keeps a picked window across reads, and stops on a cancel", () => {
     const select = personalFlow(
       { step: "loading", next: "scope" },
@@ -170,12 +260,31 @@ describe("the personal import flow", () => {
 
     const stopped = personalFlow(rescanned, {
       type: "catalog",
-      catalog: personalCatalog({ status: "cancelled" }),
+      catalog: personalCatalog({ status: "cancelled", scanId: 5 }),
     });
 
     expect(stopped.step).toBe("stopped");
     expect(personalStepKey(stopped)).toBe("scanning");
     expect(personalStepKey({ step: "loading", next: "select" })).toBe("select");
+  });
+});
+
+describe("stale scan answers", () => {
+  it("are earlier scans, or running after the same scan settled", () => {
+    const seen = { scanId: 4, status: "completed" };
+
+    expect(staleScan(null, { scanId: 1, status: "running" })).toBe(false);
+    expect(staleScan(seen, { scanId: 3, status: "completed" })).toBe(true);
+    expect(staleScan(seen, { scanId: 4, status: "running" })).toBe(true);
+    expect(staleScan({ scanId: 4, status: "failed" }, { scanId: 4, status: "running" })).toBe(true);
+    expect(staleScan(seen, { scanId: 4, status: "completed" })).toBe(false);
+    expect(staleScan({ scanId: 4, status: "running" }, { scanId: 4, status: "running" })).toBe(
+      false,
+    );
+    expect(staleScan(seen, { scanId: 5, status: "running" })).toBe(false);
+    expect(staleScan({ scanId: null, status: "idle" }, { scanId: 1, status: "running" })).toBe(
+      false,
+    );
   });
 });
 

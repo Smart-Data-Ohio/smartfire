@@ -12,6 +12,7 @@ import { toast } from "../../ui/toast-store.ts";
 import { adminFailure } from "../admin/admin-parts.tsx";
 import { useBusy } from "../settings/settings-parts.tsx";
 import { plural, windowPhrase } from "./slack-import-choices.ts";
+import { newestOnly } from "./slack-poll.ts";
 import "./slack.css";
 
 /** How often a running scan is read again. */
@@ -24,13 +25,16 @@ export const RUN_POLL_MS = 1500;
 const MAX_FAILURES = 5;
 
 /**
- * Runs `tick` every `intervalMs` while `active`, waiting for each answer before the next. Answers
- * whether reads keep failing (polling then stops until `active` changes).
+ * Runs `tick` every `intervalMs` while `active`, waiting for each answer before the next. `tick`
+ * gets `live`, false once polling stopped or the component went away, so an answer that lands
+ * late changes nothing. Answers whether reads keep failing: polling then stops until `active` or
+ * `attempt` changes (a "Try again" bumps `attempt` to poll again).
  */
 export function usePolling(
   active: boolean,
   intervalMs: number,
-  tick: () => Promise<void>,
+  tick: (live: () => boolean) => Promise<void>,
+  attempt = 0,
 ): boolean {
   const [failing, setFailing] = useState(false);
   const tickRef = useRef(tick);
@@ -39,6 +43,7 @@ export function usePolling(
     tickRef.current = tick;
   });
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new attempt starts polling over
   useEffect(() => {
     if (!active) return;
 
@@ -46,29 +51,33 @@ export function usePolling(
     let failures = 0;
     let timer = 0;
 
+    setFailing(false);
+
     const poll = () => {
-      tickRef.current().then(
-        () => {
-          if (!live) return;
+      tickRef
+        .current(() => live)
+        .then(
+          () => {
+            if (!live) return;
 
-          failures = 0;
-          setFailing(false);
-          timer = window.setTimeout(poll, intervalMs);
-        },
-        () => {
-          if (!live) return;
+            failures = 0;
+            setFailing(false);
+            timer = window.setTimeout(poll, intervalMs);
+          },
+          () => {
+            if (!live) return;
 
-          failures += 1;
+            failures += 1;
 
-          if (failures >= MAX_FAILURES) {
-            setFailing(true);
+            if (failures >= MAX_FAILURES) {
+              setFailing(true);
 
-            return;
-          }
+              return;
+            }
 
-          timer = window.setTimeout(poll, intervalMs * 2 ** failures);
-        },
-      );
+            timer = window.setTimeout(poll, intervalMs * 2 ** failures);
+          },
+        );
     };
 
     timer = window.setTimeout(poll, intervalMs);
@@ -77,7 +86,7 @@ export function usePolling(
       live = false;
       window.clearTimeout(timer);
     };
-  }, [active, intervalMs]);
+  }, [active, intervalMs, attempt]);
 
   return active && failing;
 }
@@ -249,17 +258,30 @@ export interface ModalAsk {
   readonly run: () => void;
 }
 
+/** The run reads and writes the import step makes (the Slack endpoints; tests pass their own). */
+export type RunApi = Pick<typeof slack, "status" | "cancel" | "undo">;
+
 /**
  * An import's live state: read now, then again every RUN_POLL_MS while active. Cancelling and
- * undoing answer the run afterwards, so the step updates at once.
+ * undoing answer the run afterwards, so the step updates at once; a read that started before
+ * them, or before `runId` changed, is dropped. `runId` null (the modal closed) stops reading.
  */
-export function useImportRun(admin: boolean, runId: number | null, onChanged: () => void) {
+export function useImportRun(
+  admin: boolean,
+  runId: number | null,
+  onChanged: () => void,
+  api: RunApi = slack,
+) {
   // The run is kept with its id, so a switch to another run never shows the last one.
   const [stored, setStored] = useState<{ readonly id: number; readonly run: SlackRun } | null>(
     null,
   );
 
   const [error, setError] = useState<string | null>(null);
+  // Bumped by "Try again" so polling that gave up starts over.
+  const [pollAttempt, setPollAttempt] = useState(0);
+  // Writes take a ticket; reads peek, so a write's answer always outranks a read started before it.
+  const [tickets] = useState(newestOnly);
   const { busy, track } = useBusy();
   const changedRef = useRef(onChanged);
   // Whether the last answer was active, so settling is heard once.
@@ -276,31 +298,59 @@ export function useImportRun(admin: boolean, runId: number | null, onChanged: ()
     setStored({ id: fresh.id, run: fresh });
   }, []);
 
-  const read = useCallback(async () => {
-    if (runId === null) return;
+  /** Reads the run; a stale answer, or a failure nobody waits on any more, is dropped. */
+  const read = useCallback(
+    async (live: () => boolean) => {
+      if (runId === null) return;
 
-    show(await slack.status(admin, runId));
-    setError(null);
-  }, [admin, runId, show]);
+      const latest = tickets.peek();
+      const current = () => live() && latest();
+
+      try {
+        const fresh = await api.status(admin, runId);
+
+        if (!current()) return;
+
+        show(fresh);
+        setError(null);
+      } catch (failure) {
+        if (current()) throw failure;
+      }
+    },
+    [admin, runId, show, tickets, api],
+  );
 
   useEffect(() => {
+    let live = true;
+
     wasActive.current = false;
     setError(null);
-    read().catch((failure: Error) => setError(failure.message));
-  }, [read]);
+    read(() => live).catch((failure: Error) => {
+      if (live) setError(failure.message);
+    });
+
+    return () => {
+      live = false;
+      // Writes still under way for the run this was can't land on the next one.
+      tickets.take();
+    };
+  }, [read, tickets]);
 
   const run = stored !== null && stored.id === runId ? stored.run : null;
   const active = runId !== null && (run === null || ACTIVE_STATUSES.has(run.status));
-  const failing = usePolling(active && error === null, RUN_POLL_MS, read);
+  const failing = usePolling(active && error === null, RUN_POLL_MS, read, pollAttempt);
 
   const write = (key: "cancel" | "undo", title: string) => {
     if (runId === null) return;
 
+    const latest = tickets.take();
+
     void track(
       key,
-      (key === "cancel" ? slack.cancel(admin, runId) : slack.undo(admin, runId)).then(
+      (key === "cancel" ? api.cancel(admin, runId) : api.undo(admin, runId)).then(
         (change) => {
-          show(change.run);
+          if (latest()) show(change.run);
+
           toast({ title: change.notice, tone: "success" });
           changedRef.current();
         },
@@ -311,7 +361,8 @@ export function useImportRun(admin: boolean, runId: number | null, onChanged: ()
 
   const retry = () => {
     setError(null);
-    read().catch((failure: Error) => setError(failure.message));
+    setPollAttempt((attempt) => attempt + 1);
+    read(() => true).catch((failure: Error) => setError(failure.message));
   };
 
   return {
@@ -461,7 +512,7 @@ export function ImportRunBody({
           </ul>
         </section>
       ) : null}
-      {run.undoBlockedReason === null || run.status !== "completed" ? null : (
+      {run.undoBlockedReason === null || running || run.status === "undone" ? null : (
         <p className="settings-hint text-faint">{run.undoBlockedReason}</p>
       )}
     </div>
@@ -521,7 +572,7 @@ export function ImportRunFooter({
               onAsk({
                 title: "Cancel import",
                 message:
-                  "Stop this import? It stops after the current conversation. What it already brought over stays until you undo it.",
+                  "Stop this import? It stops at the next step. Messages already imported stay until you undo the import.",
                 label: "Cancel import",
                 run: cancel,
               })

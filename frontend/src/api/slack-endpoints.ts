@@ -11,7 +11,6 @@ import type { SlackAdminCatalog } from "../gen/SlackAdminCatalog.ts";
 import type { SlackDisconnected } from "../gen/SlackDisconnected.ts";
 import type { SlackPersonal } from "../gen/SlackPersonal.ts";
 import type { SlackPersonalCatalog } from "../gen/SlackPersonalCatalog.ts";
-import type { SlackPlan } from "../gen/SlackPlan.ts";
 import type { SlackRun } from "../gen/SlackRun.ts";
 import type { SlackRunChange } from "../gen/SlackRunChange.ts";
 import type { SlackRunList } from "../gen/SlackRunList.ts";
@@ -21,17 +20,13 @@ import type { SlackSetupChange } from "../gen/SlackSetupChange.ts";
 import type { StartAdminSlackImport } from "../gen/StartAdminSlackImport.ts";
 import type { StartPersonalCatalogScan } from "../gen/StartPersonalCatalogScan.ts";
 import type { StartPersonalDmImport } from "../gen/StartPersonalDmImport.ts";
-import type { StartPersonalSlackImport } from "../gen/StartPersonalSlackImport.ts";
 import type { StartSlackCatalogScan } from "../gen/StartSlackCatalogScan.ts";
-import type { StartSlackDryRun } from "../gen/StartSlackDryRun.ts";
-import type { StartSlackImport } from "../gen/StartSlackImport.ts";
 import { call, get } from "./call.ts";
 import {
   SlackAdminCatalog as SlackAdminCatalogSchema,
   SlackDisconnected as SlackDisconnectedSchema,
   SlackPersonalCatalog as SlackPersonalCatalogSchema,
   SlackPersonal as SlackPersonalSchema,
-  SlackPlan as SlackPlanSchema,
   SlackRunChange as SlackRunChangeSchema,
   SlackRunList as SlackRunListSchema,
   SlackRunPage as SlackRunPageSchema,
@@ -77,13 +72,6 @@ export const slackRuns = Effect.fn("api.slackRuns")(function* () {
   return yield* call(get("/admin/slack/runs"), wire<SlackRunList>(SlackRunListSchema));
 });
 
-/** `POST /admin/slack/runs`: a workspace dry run. */
-export const startSlackDryRun = Effect.fn("api.startSlackDryRun")(function* (
-  body: StartSlackDryRun,
-) {
-  return yield* call({ method: "POST", path: "/admin/slack/runs", body }, changeReply);
-});
-
 /** `GET /admin/slack/runs/:id?page=`: the run and a page of its issues. */
 export const slackRunPage = Effect.fn("api.slackRunPage")(function* (
   runId: number,
@@ -106,24 +94,6 @@ export const slackRunStatus = Effect.fn("api.slackRunStatus")(function* (
   );
 });
 
-/** `GET /admin/slack/runs/:id/plan`: a completed dry run's plan. */
-export const slackPlan = Effect.fn("api.slackPlan")(function* (runId: number) {
-  return yield* call(get(`${runPath(true, runId)}/plan`), wire<SlackPlan>(SlackPlanSchema));
-});
-
-/** `POST /admin/slack/runs/:id/import`: a test or full import of the plan's checked conversations. */
-export const startSlackImport = Effect.fn("api.startSlackImport")(function* (
-  runId: number,
-  body: StartSlackImport,
-) {
-  return yield* call({ method: "POST", path: `${runPath(true, runId)}/import`, body }, changeReply);
-});
-
-/** `POST /admin/slack/runs/:id/catch_up`: the same conversations again, from a full import. */
-export const startSlackCatchUp = Effect.fn("api.startSlackCatchUp")(function* (runId: number) {
-  return yield* call({ method: "POST", path: `${runPath(true, runId)}/catch_up` }, changeReply);
-});
-
 /** `POST .../:id/cancel`. */
 export const cancelSlackRun = Effect.fn("api.cancelSlackRun")(function* (
   admin: boolean,
@@ -143,13 +113,6 @@ export const undoSlackRun = Effect.fn("api.undoSlackRun")(function* (
 /** `GET /slack/imports`: the person's connection and their own runs. */
 export const personalSlack = Effect.fn("api.personalSlack")(function* () {
   return yield* call(get("/slack/imports"), wire<SlackPersonal>(SlackPersonalSchema));
-});
-
-/** `POST /slack/imports`: a preview, or an import from a completed one. */
-export const startPersonalSlack = Effect.fn("api.startPersonalSlack")(function* (
-  body: StartPersonalSlackImport,
-) {
-  return yield* call({ method: "POST", path: "/slack/imports", body }, changeReply);
 });
 
 /** `DELETE /slack/connection`: drops the person's own Slack connection. */

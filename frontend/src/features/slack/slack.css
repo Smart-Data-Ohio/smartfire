@@ -741,7 +741,8 @@
 
   .slack-row-group,
   .slack-row-hint,
-  .slack-row-problem {
+  .slack-row-problem,
+  .slack-row-warning {
     grid-column: 1 / -1;
     padding-left: calc(16px + var(--space-2));
   }
@@ -753,6 +754,20 @@
   .slack-row-problem {
     color: var(--danger-text);
     font-size: var(--text-meta);
+  }
+
+  .slack-row-warning {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-1-5);
+    margin: 0;
+    color: var(--warning-text);
+    font-size: var(--text-meta);
+  }
+
+  .slack-row-warning > svg {
+    flex: none;
+    margin-top: 0.15em;
   }
 
   .slack-peers {
@@ -788,6 +803,18 @@
   .slack-verified {
     display: inline-flex;
     color: var(--success);
+  }
+
+  .slack-peer-picker .slack-row-input:disabled {
+    opacity: 1;
+    cursor: default;
+  }
+
+  .slack-name-match {
+    flex: none;
+    color: var(--warning-text);
+    font-size: var(--text-meta);
+    white-space: nowrap;
   }
 
   .slack-empty {
@@ -898,12 +925,14 @@
   }
 
   @media (width < 720px) {
-    .slack-stepbar-label {
-      display: none;
-    }
-
-    .slack-stepbar-step[data-state="current"] .slack-stepbar-label {
-      display: inline;
+    /* Only the current step shows its name; screen readers still hear all four. */
+    .slack-stepbar-step:not([data-state="current"]) .slack-stepbar-label {
+      position: absolute;
+      inline-size: 1px;
+      block-size: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
     }
 
     .slack-stepbar {

@@ -7,6 +7,7 @@ import type { AdminSlackChannelSelection } from "../../gen/AdminSlackChannelSele
 import type { SlackAdminCatalog } from "../../gen/SlackAdminCatalog.ts";
 import type { SlackCatalogChannel } from "../../gen/SlackCatalogChannel.ts";
 import type { SlackCatalogDm } from "../../gen/SlackCatalogDm.ts";
+import type { SlackCatalogPeer } from "../../gen/SlackCatalogPeer.ts";
 import type { SlackConversationCoverage } from "../../gen/SlackConversationCoverage.ts";
 import type { SlackPersonalCatalog } from "../../gen/SlackPersonalCatalog.ts";
 import type { SlackTimeWindow } from "../../gen/SlackTimeWindow.ts";
@@ -96,7 +97,9 @@ export function plural(count: number, one: string, many = `${one}s`): string {
 /**
  * A channel row's choice. Both drafts stay while the toggle flips, so going back to "Create new"
  * keeps the edited name. A channel an earlier import brought in catches up into that room only
- * (`locked`): the server refuses any other target for it.
+ * (`locked`): the server refuses any other target for it. That includes channels imported before
+ * the catalog existed, partly imported ones, and ones whose import was undone but whose room
+ * stays tied to the channel (`lockedRoomId` without coverage): those stay listed and checked.
  */
 export interface ChannelChoice {
   readonly checked: boolean;
@@ -108,13 +111,30 @@ export interface ChannelChoice {
 
 export type ChannelChoices = Readonly<Record<string, ChannelChoice>>;
 
-/** Starts every channel from the scan's suggestion: unimported ones checked. */
+/** The room a channel is tied to by an earlier import, if any. */
+export function lockedRoom(channel: SlackCatalogChannel): {
+  readonly id: number;
+  readonly name: string;
+} | null {
+  if (channel.lockedRoomId !== null) {
+    return {
+      id: channel.lockedRoomId,
+      name: channel.lockedRoomName ?? channel.coverage?.roomName ?? "",
+    };
+  }
+
+  return channel.coverage === null
+    ? null
+    : { id: channel.coverage.roomId, name: channel.coverage.roomName };
+}
+
+/** Starts every channel from the scan's suggestion: uncovered ones checked. */
 export function initialChannelChoices(channels: readonly SlackCatalogChannel[]): ChannelChoices {
   return Object.fromEntries(
     channels.map((channel) => {
-      const coveredRoom = channel.coverage?.roomId ?? null;
-      const roomId = coveredRoom ?? channel.defaultMergeRoomId;
-      const merge = coveredRoom !== null || (channel.defaultAction === "merge" && roomId !== null);
+      const lockedRoomId = lockedRoom(channel)?.id ?? null;
+      const roomId = lockedRoomId ?? channel.defaultMergeRoomId;
+      const merge = lockedRoomId !== null || (channel.defaultAction === "merge" && roomId !== null);
 
       return [
         channel.id,
@@ -123,7 +143,7 @@ export function initialChannelChoices(channels: readonly SlackCatalogChannel[]):
           action: merge ? "merge" : "create",
           name: channel.name,
           roomId,
-          locked: coveredRoom !== null,
+          locked: lockedRoomId !== null,
         } satisfies ChannelChoice,
       ];
     }),
@@ -293,9 +313,32 @@ export function mappedPeers(choice: DmChoice): number {
   return Object.values(choice.mappings).filter((id) => id !== null).length;
 }
 
+/** Whether two Slack participants are matched to the same Smartfire member. */
+function sharedTarget(choice: DmChoice): boolean {
+  const picked = Object.values(choice.mappings).filter((id) => id !== null);
+
+  return new Set(picked).size < picked.length;
+}
+
+/**
+ * The Smartfire members matched to a DM's other participants, for `slackUserId`'s picker to
+ * offer as taken.
+ */
+export function takenUserIds(choice: DmChoice, slackUserId: string): ReadonlySet<number> {
+  return new Set(
+    Object.entries(choice.mappings).flatMap(([other, userId]) =>
+      other === slackUserId || userId === null ? [] : [userId],
+    ),
+  );
+}
+
+/** `dmProblem`'s answer for one Smartfire member picked for two people in a group DM. */
+export const SHARED_TARGET = "Each person must map to a different Smartfire account";
+
 /**
  * Why a DM can't be imported with these matches, or null when it can. A DM needs its other
- * person matched; a group DM at least one other person, so the room has two members or more.
+ * person matched; a group DM at least one other person, so the room has two members or more,
+ * and never one member for two people.
  */
 export function dmProblem(dm: SlackCatalogDm, choice: DmChoice): string | null {
   switch (dmAudience(dm)) {
@@ -304,11 +347,26 @@ export function dmProblem(dm: SlackCatalogDm, choice: DmChoice): string | null {
     case "direct":
       return mappedPeers(choice) > 0 ? null : "Pick who this is in Smartfire to import it";
     case "group":
+      if (sharedTarget(choice)) return SHARED_TARGET;
+
       return mappedPeers(choice) > 0 ? null : "Match at least one person in Smartfire to import";
   }
 }
 
-/** Starts every DM from the scan's matches: unimported, importable ones checked. */
+/** A scan's suggestion made only from a display name, which the person should confirm. */
+export function nameMatch(peer: SlackCatalogPeer): boolean {
+  return peer.suggestedUserId !== null && peer.matchSource === "name";
+}
+
+/** A participant whose Slack sign-in proved who they are; the server keeps that match. */
+export function verifiedMatch(peer: SlackCatalogPeer): boolean {
+  return peer.verified && peer.suggestedUserId !== null;
+}
+
+/**
+ * Starts every DM from the scan's matches: unimported, importable ones checked. A DM with a match
+ * made only from a display name starts unchecked, its suggestion picked, for the person to confirm.
+ */
 export function initialDmChoices(conversations: readonly SlackCatalogDm[]): DmChoices {
   return Object.fromEntries(
     conversations.map((dm) => {
@@ -318,10 +376,10 @@ export function initialDmChoices(conversations: readonly SlackCatalogDm[]): DmCh
 
       const choice: DmChoice = { checked: false, mappings };
 
-      return [
-        dm.id,
-        { ...choice, checked: dm.coverage === null && dmProblem(dm, choice) === null },
-      ];
+      const checked =
+        dm.coverage === null && dmProblem(dm, choice) === null && !dm.peers.some(nameMatch);
+
+      return [dm.id, { ...choice, checked }];
     }),
   );
 }

@@ -155,4 +155,18 @@ describe("tickets", () => {
     tickets.take();
     expect(read()).toBe(false);
   });
+
+  it("let a background read peek without making a write under way stale", () => {
+    const tickets = newestOnly();
+    const write = tickets.take();
+    const poll = tickets.peek();
+
+    expect(write()).toBe(true);
+    expect(poll()).toBe(true);
+
+    // A newer write makes both stale.
+    tickets.take();
+    expect(write()).toBe(false);
+    expect(poll()).toBe(false);
+  });
 });

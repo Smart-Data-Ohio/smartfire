@@ -5,7 +5,6 @@ import type { SlackRun } from "../../gen/SlackRun.ts";
 import type { SlackRunChange } from "../../gen/SlackRunChange.ts";
 import { slack } from "../../sync/admin.ts";
 import { Button } from "../../ui/button.tsx";
-import { Checkbox } from "../../ui/checkbox.tsx";
 import { Icon } from "../../ui/icons/icon.tsx";
 import { toast } from "../../ui/toast-store.ts";
 import { auditTime } from "../admin/admin-format.ts";
@@ -150,15 +149,6 @@ function RunActions({
       run: () => act("undo", () => slack.undo(admin, run.id), "Couldn't undo the import"),
     });
 
-  const catchUp = () =>
-    setAsk({
-      title: "Run catch-up import",
-      message: CONFIRM.catchUp,
-      label: "Run catch-up import",
-      danger: false,
-      run: () => act("catch-up", () => slack.catchUp(run.id), "Couldn't start the catch-up"),
-    });
-
   const blocked = run.undoBlockedReason;
 
   return (
@@ -180,136 +170,14 @@ function RunActions({
             Undo import
           </Button>
         ) : null}
-        {admin && run.catchUp ? (
-          <Button loading={busy("catch-up")} disabled={busy()} onClick={catchUp}>
-            Run catch-up import
-          </Button>
-        ) : null}
       </div>
       {blocked === null ? null : (
         <p id="slack-undo-blocked" className="settings-hint text-faint">
           {blocked}
         </p>
       )}
-      {admin && run.catchUp ? (
-        <p className="settings-hint text-faint">
-          Catch-up repeats this import's conversations and targets to pick up what changed in Slack
-          since. Already-imported objects are skipped, never duplicated.
-        </p>
-      ) : null}
       <Confirm ask={ask} onCancel={() => setAsk(null)} />
     </>
-  );
-}
-
-/** A completed preview's conversations, to check and import (the personal page's plan). */
-function PreviewPlan({ run }: { readonly run: SlackRun }) {
-  const navigate = useNavigate();
-
-  const [checked, setChecked] = useState<ReadonlySet<string>>(
-    () => new Set(run.conversations.map((each) => each.id)),
-  );
-
-  const [ask, setAsk] = useState<Ask | null>(null);
-  const { busy, track } = useBusy();
-
-  const toggle = (id: string, on: boolean) =>
-    setChecked((current) => {
-      const next = new Set(current);
-
-      if (on) next.add(id);
-      else next.delete(id);
-
-      return next;
-    });
-
-  const start = () =>
-    void track(
-      "import",
-      slack
-        .startPersonal({
-          mode: "import",
-          dryRunId: run.id,
-          conversationIds: run.conversations.flatMap((each) =>
-            checked.has(each.id) ? [each.id] : [],
-          ),
-        })
-        .then(
-          (change) => {
-            toast({ title: change.notice, tone: "success" });
-            void navigate({ to: "/settings/slack/$runId", params: { runId: `${change.run.id}` } });
-          },
-          (error: Error) => adminFailure("Couldn't start the import", error),
-        ),
-    );
-
-  return (
-    <SettingsGroup title="Your plan">
-      <div className="settings-actions">
-        <Button
-          size="sm"
-          onClick={() => setChecked(new Set(run.conversations.map((each) => each.id)))}
-        >
-          Select all
-        </Button>
-        <Button size="sm" onClick={() => setChecked(new Set())}>
-          Select none
-        </Button>
-      </div>
-      <section className="admin-audit-wrap" aria-label="Conversations in the preview">
-        <table className="admin-audit-table">
-          <thead>
-            <tr>
-              <th scope="col">
-                <span className="visually-hidden">Import?</span>
-              </th>
-              <th scope="col">Conversation</th>
-              <th scope="col">Type</th>
-              <th scope="col">Members</th>
-              <th scope="col">Messages</th>
-              <th scope="col">Threads</th>
-            </tr>
-          </thead>
-          <tbody>
-            {run.conversations.map((each) => (
-              <tr key={each.id}>
-                <td>
-                  <Checkbox
-                    checked={checked.has(each.id)}
-                    onCheckedChange={(on) => toggle(each.id, on)}
-                    label={<span className="visually-hidden">Import {each.name}</span>}
-                  />
-                </td>
-                <td>{each.name}</td>
-                <td>{each.kind}</td>
-                <td>{each.members}</td>
-                <td>{each.messages}</td>
-                <td>{each.threads}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </section>
-      <div className="settings-actions">
-        <Button
-          variant="primary"
-          loading={busy("import")}
-          disabled={busy() || checked.size === 0}
-          onClick={() =>
-            setAsk({
-              title: "Import checked",
-              message: CONFIRM.importChecked,
-              label: "Import checked",
-              danger: false,
-              run: start,
-            })
-          }
-        >
-          Import checked
-        </Button>
-      </div>
-      <Confirm ask={ask} onCancel={() => setAsk(null)} />
-    </SettingsGroup>
   );
 }
 
@@ -394,8 +262,8 @@ type Load =
 
 /**
  * One run, as its classic page shows it: the status (read again every few seconds while the run
- * is active), the cancel, undo, plan and catch-up buttons, and for an administrator the issues;
- * a person's completed preview lists its conversations to import.
+ * is active), the cancel and undo buttons, and for an administrator the issues. New imports and
+ * catch-ups start from the import modals.
  */
 export function SlackRunView({
   admin,
@@ -605,7 +473,6 @@ export function SlackRunView({
             )}
             <RunActions admin={admin} run={load.run} onChange={changed} />
           </SettingsGroup>
-          {!admin && load.run.conversations.length > 0 ? <PreviewPlan run={load.run} /> : null}
           {admin ? (
             <Issues
               count={load.run.issuesCount}

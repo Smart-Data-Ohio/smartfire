@@ -11,6 +11,11 @@ import { POLL_MS } from "./slack-format.ts";
 export interface Tickets {
   /** Takes the next ticket, making every earlier one stale; answers whether it's still newest. */
   readonly take: () => () => boolean;
+  /**
+   * Holds the current ticket without taking a new one, so a background read never makes a write
+   * already under way stale; answers whether no newer ticket has been taken since.
+   */
+  readonly peek: () => () => boolean;
 }
 
 /** A fresh ticket counter (one per page). */
@@ -21,6 +26,11 @@ export function newestOnly(): Tickets {
     take: () => {
       newest += 1;
 
+      const mine = newest;
+
+      return () => mine === newest;
+    },
+    peek: () => {
       const mine = newest;
 
       return () => mine === newest;

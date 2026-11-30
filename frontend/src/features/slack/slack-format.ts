@@ -122,9 +122,6 @@ export const CONFIRM = {
     "Cancel this run? It stops at the next step; already-imported records stay until undone.",
   cancelPersonal: "Cancel this run? It stops at the next step.",
   undo: "Undo this import? Imported messages, reactions, pins, and rooms are removed. Your notes room and your own messages stay, as do records matched to existing accounts or rooms.",
-  catchUp:
-    "Run a catch-up import with the same conversations and targets? Already-imported objects are skipped, so it is safe to repeat.",
-  importChecked: "Import the checked conversations? It can be undone.",
   disconnectAdmin: "Disconnect Slack? Imports need a connected account.",
   disconnectPersonal: "Disconnect Slack? Your imported history stays.",
   removeCredentials:

@@ -1,4 +1,4 @@
-import { type MouseEvent, useEffect, useReducer, useState } from "react";
+import { type MouseEvent, useEffect, useId, useReducer, useState } from "react";
 import type { SlackCatalogDm } from "../../gen/SlackCatalogDm.ts";
 import type { SlackCatalogPeer } from "../../gen/SlackCatalogPeer.ts";
 import type { SlackPersonal } from "../../gen/SlackPersonal.ts";
@@ -29,12 +29,16 @@ import {
   importedDms,
   mapPeer,
   mappedPeers,
+  nameMatch,
   personalImportBody,
   plural,
+  SHARED_TARGET,
   scanFraction,
   selectedDms,
   shortAgo,
   TIME_WINDOWS,
+  takenUserIds,
+  verifiedMatch,
   windowPhrase,
 } from "./slack-import-choices.ts";
 import {
@@ -58,6 +62,7 @@ import {
   useImportRun,
   usePolling,
 } from "./slack-import-parts.tsx";
+import { newestOnly } from "./slack-poll.ts";
 import "./slack.css";
 
 const STEPS = [
@@ -87,7 +92,11 @@ export function PersonalSlackImportModal({
   const [wasOpen, setWasOpen] = useState(false);
   const [filter, setFilter] = useState<DmFilter>(DEFAULT_DM_FILTER);
   const [loadError, setLoadError] = useState<string | null>(null);
+  // Bumped by "Try again" to load the page and catalog once more.
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [ask, setAsk] = useState<ModalAsk | null>(null);
+  // Scans and cancels take a ticket; reads peek, so an answer from before them is dropped.
+  const [tickets] = useState(newestOnly);
   const { busy, track } = useBusy();
   const { confirmLink } = useConfirmFirst();
   const changed = () => onChanged?.();
@@ -101,22 +110,34 @@ export function PersonalSlackImportModal({
     }
   }
 
-  const runState = useImportRun(false, flow.step === "importing" ? flow.runId : null, changed);
+  // Closing (or leaving) drops every catalog answer still on its way.
+  useEffect(() => (open ? () => void tickets.take() : undefined), [open, tickets]);
+
+  // Only an open modal reads the run: one continued in the background stops polling.
+  const runState = useImportRun(
+    false,
+    open && flow.step === "importing" ? flow.runId : null,
+    changed,
+  );
+
   const loadingNext = flow.step === "loading" ? flow.next : null;
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: "Try again" bumps loadAttempt to load again
   useEffect(() => {
     if (!open || loadingNext === null) return;
 
     let live = true;
+    const latest = tickets.take();
+    const current = () => live && latest();
 
     const show = (catalog: SlackPersonalCatalog) => {
-      if (live) dispatch({ type: "catalog", catalog });
+      if (current()) dispatch({ type: "catalog", catalog });
     };
 
-    const opened = ([page, catalog]: readonly [SlackPersonal, SlackPersonalCatalog | null]) => {
-      if (!live) return;
+    const opened = ([page, catalog]: readonly [SlackPersonal, SlackPersonalCatalog]) => {
+      if (!current()) return;
 
-      if (loadingNext === "select" && catalog !== null) {
+      if (loadingNext === "select") {
         show(catalog);
 
         return;
@@ -124,7 +145,7 @@ export function PersonalSlackImportModal({
 
       switch (personalOpening(page, catalog, Date.now())) {
         case "importing":
-          dispatch({ type: "started", runId: activeImport(page.activeRun) ?? 0 });
+          dispatch({ type: "started", runId: activeImport(page.activeRun, "personal") ?? 0 });
 
           return;
         case "connect":
@@ -132,7 +153,7 @@ export function PersonalSlackImportModal({
 
           return;
         case "catalog":
-          if (catalog !== null) show(catalog);
+          show(catalog);
 
           return;
         case "scan":
@@ -141,41 +162,56 @@ export function PersonalSlackImportModal({
     };
 
     setLoadError(null);
-    Promise.all([slack.personal(), slack.personalCatalog().catch(() => null)] as const)
+    // A catalog that won't load is an error to retry, never a reason to ask to connect again.
+    Promise.all([slack.personal(), slack.personalCatalog()] as const)
       .then(opened)
       .catch((error: Error) => {
-        if (live) setLoadError(error.message);
+        if (current()) setLoadError(error.message);
       });
 
     return () => {
       live = false;
     };
-  }, [open, loadingNext]);
+  }, [open, loadingNext, loadAttempt, tickets]);
 
-  const scanFailing = usePolling(open && flow.step === "scanning", SCAN_POLL_MS, () =>
-    slack.personalCatalog().then((catalog) => dispatch({ type: "catalog", catalog })),
-  );
+  const scanFailing = usePolling(open && flow.step === "scanning", SCAN_POLL_MS, (live) => {
+    const latest = tickets.peek();
 
-  const scan = (refresh: boolean) =>
+    return slack.personalCatalog().then((catalog) => {
+      if (live() && latest()) dispatch({ type: "catalog", catalog });
+    });
+  });
+
+  const scan = (refresh: boolean) => {
+    const latest = tickets.take();
+
     void track(
       "scan",
       slack.scanPersonalCatalog({ refresh }).then(
         (catalog) => {
+          if (!latest()) return;
+
           setFilter(DEFAULT_DM_FILTER);
           dispatch({ type: "catalog", catalog });
         },
         (error: Error) => adminFailure("Couldn't start the scan", error),
       ),
     );
+  };
 
-  const cancelScan = () =>
+  const cancelScan = () => {
+    const latest = tickets.take();
+
     void track(
       "cancel-scan",
       slack.cancelPersonalCatalog().then(
-        (catalog) => dispatch({ type: "catalog", catalog }),
+        (catalog) => {
+          if (latest()) dispatch({ type: "catalog", catalog });
+        },
         (error: Error) => adminFailure("Couldn't cancel the scan", error),
       ),
     );
+  };
 
   const close = () => onOpenChange(false);
 
@@ -219,7 +255,9 @@ export function PersonalSlackImportModal({
           <StepNotice
             title="Couldn't load your Slack import"
             tone="danger"
-            actions={<Button onClick={more}>Try again</Button>}
+            actions={
+              <Button onClick={() => setLoadAttempt((attempt) => attempt + 1)}>Try again</Button>
+            }
           >
             <p>{loadError}</p>
           </StepNotice>
@@ -234,7 +272,12 @@ export function PersonalSlackImportModal({
             title={flow.catalog.status === "failed" ? "Scan failed" : "Scan cancelled"}
             tone={flow.catalog.status === "failed" ? "danger" : "neutral"}
             actions={
-              <Button variant="primary" loading={busy("scan")} onClick={() => scan(false)}>
+              <Button
+                variant="primary"
+                loading={busy("scan")}
+                disabled={busy()}
+                onClick={() => scan(false)}
+              >
                 Scan again
               </Button>
             }
@@ -252,6 +295,8 @@ export function PersonalSlackImportModal({
             onFilter={setFilter}
             onChoices={(choices) => dispatch({ type: "choices", choices })}
             onWindow={(window) => dispatch({ type: "window", window })}
+            rescanning={busy("scan")}
+            disabled={busy()}
             onRescan={() => scan(true)}
           />
         );
@@ -475,6 +520,8 @@ function SelectStep({
   onFilter,
   onChoices,
   onWindow,
+  rescanning,
+  disabled,
   onRescan,
 }: {
   readonly catalog: SlackPersonalCatalog;
@@ -484,6 +531,10 @@ function SelectStep({
   readonly onFilter: (filter: DmFilter) => void;
   readonly onChoices: (choices: DmChoices) => void;
   readonly onWindow: (window: (typeof TIME_WINDOWS)[number]["value"]) => void;
+  /** A new scan is starting. */
+  readonly rescanning: boolean;
+  /** Something else is under way: the rescan buttons wait. */
+  readonly disabled: boolean;
   readonly onRescan: () => void;
 }) {
   const now = Date.now();
@@ -533,7 +584,14 @@ function SelectStep({
               >
                 Select none
               </Button>
-              <Button size="sm" variant="ghost" icon="refresh-cw" onClick={onRescan}>
+              <Button
+                size="sm"
+                variant="ghost"
+                icon="refresh-cw"
+                loading={rescanning}
+                disabled={disabled}
+                onClick={onRescan}
+              >
                 Refresh from Slack
               </Button>
             </div>
@@ -550,7 +608,11 @@ function SelectStep({
       {catalog.conversations.length === 0 ? (
         <StepNotice
           title="No active DMs found"
-          actions={<Button onClick={onRescan}>Scan again</Button>}
+          actions={
+            <Button loading={rescanning} disabled={disabled} onClick={onRescan}>
+              Scan again
+            </Button>
+          }
         >
           <p>
             The scan skipped {plural(catalog.skippedEmpty, "empty conversation")} and{" "}
@@ -643,6 +705,7 @@ function DmRow({
           <PeerPicker
             peer={peer}
             users={users}
+            takenUserIds={NONE_TAKEN}
             value={choice.mappings[peer.slackUserId] ?? null}
             label={`Smartfire match for ${peer.name}`}
             onPick={(userId) => pick(peer, userId)}
@@ -658,6 +721,7 @@ function DmRow({
                 <PeerPicker
                   peer={each}
                   users={users}
+                  takenUserIds={takenUserIds(choice, each.slackUserId)}
                   value={choice.mappings[each.slackUserId] ?? null}
                   label={`Smartfire match for ${each.name}`}
                   onPick={(userId) => pick(each, userId)}
@@ -674,45 +738,79 @@ function DmRow({
           ) : null}
         </div>
       ) : null}
-      {problem === null ? null : <p className="slack-row-hint text-muted">{problem}</p>}
+      {problem === null ? null : (
+        <p
+          className={problem === SHARED_TARGET ? "slack-row-problem" : "slack-row-hint text-muted"}
+        >
+          {problem}
+        </p>
+      )}
     </li>
   );
 }
 
+const NONE_TAKEN: ReadonlySet<number> = new Set();
+
+const VERIFIED_HINT = "Verified via their Slack sign-in";
+
+/**
+ * Who a Slack participant is in Smartfire. A match their Slack sign-in verified is fixed (the
+ * server keeps it whatever is sent); members already picked for others in the DM can't be picked
+ * again; a match made only from a display name says so.
+ */
 function PeerPicker({
   peer,
   users,
+  takenUserIds: taken,
   value,
   label,
   onPick,
 }: {
   readonly peer: SlackCatalogPeer;
   readonly users: readonly SlackSmartfireUser[];
+  /** Members picked for the DM's other participants. */
+  readonly takenUserIds: ReadonlySet<number>;
   readonly value: number | null;
   readonly label: string;
   readonly onPick: (userId: number | null) => void;
 }) {
-  const verified = peer.verified && value !== null && value === peer.suggestedUserId;
+  const hintId = useId();
+  const locked = verifiedMatch(peer);
+  const byName = nameMatch(peer) && value === peer.suggestedUserId;
 
   return (
     <span className="slack-peer-picker">
       <select
         className="input slack-row-input"
         aria-label={label}
+        aria-describedby={locked || byName ? hintId : undefined}
+        title={locked ? VERIFIED_HINT : undefined}
+        disabled={locked}
         value={value === null ? "" : `${value}`}
         onChange={(event) => onPick(event.target.value === "" ? null : Number(event.target.value))}
       >
         <option value="">Not in Smartfire (skip)</option>
         {users.map((user) => (
-          <option key={user.id} value={`${user.id}`}>
+          <option
+            key={user.id}
+            value={`${user.id}`}
+            disabled={user.id !== value && taken.has(user.id)}
+          >
             {user.email === null ? user.name : `${user.name} (${user.email})`}
           </option>
         ))}
       </select>
-      {verified ? (
-        <span className="slack-verified" title="Matched by their Slack sign-in">
+      {locked ? (
+        <span className="slack-verified" title={VERIFIED_HINT}>
           <Icon name="circle-check" size={14} />
-          <span className="visually-hidden">Verified match</span>
+          <span id={hintId} className="visually-hidden">
+            {VERIFIED_HINT}
+          </span>
+        </span>
+      ) : null}
+      {byName ? (
+        <span id={hintId} className="slack-name-match" title="Suggested from their Slack name">
+          Name match
         </span>
       ) : null}
     </span>

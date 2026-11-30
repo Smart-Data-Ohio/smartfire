@@ -619,7 +619,8 @@ export function createSlack(ctx: S2Context, requireSudo: () => void): SlackModul
               threads: 26,
               reactions: 90,
               pins: 3,
-              filesLinked: 7,
+              // Imports leave files in Slack.
+              filesLinked: 0,
               skipped: 0,
             }
           : null,
@@ -948,19 +949,25 @@ export function createSlack(ctx: S2Context, requireSudo: () => void): SlackModul
     };
   };
 
-  const smartfireUsers = (): SlackSmartfireUser[] =>
-    [...ctx.world().users.values()].flatMap((user) =>
+  /** The members a DM's people can be matched to; as the server does, only an administrator sees their addresses. */
+  const smartfireUsers = (): SlackSmartfireUser[] => {
+    const admin = ctx.world().users.get(VIEWER_ID)?.role === "administrator";
+
+    return [...ctx.world().users.values()].flatMap((user) =>
       user.id !== VIEWER_ID && user.role !== "bot" && user.status === "active"
         ? [
             {
               id: user.id,
               name: user.name,
-              email: `${(user.name.split(" ")[0] ?? "").toLowerCase()}@smartdata.example`,
+              email: admin
+                ? `${(user.name.split(" ")[0] ?? "").toLowerCase()}@smartdata.example`
+                : null,
               avatarUrl: user.avatarUrl,
             },
           ]
         : [],
     );
+  };
 
   const dmName = (dm: ScannedDm) =>
     dm.selfDm ? "Notes to self" : dm.peers.map((peer) => peer.name).join(", ");

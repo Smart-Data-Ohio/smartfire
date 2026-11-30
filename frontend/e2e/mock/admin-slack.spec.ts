@@ -83,6 +83,79 @@ async function scannedDms(page: Page) {
   return modal;
 }
 
+/**
+ * The relative luminance of `element`'s text colour and of the first opaque background behind it,
+ * as the page paints them (read back through a canvas, so any CSS colour syntax works).
+ */
+function luminances(
+  element: Locator,
+): Promise<{ readonly text: number; readonly background: number }> {
+  return element.evaluate((target) => {
+    const canvas = document.createElement("canvas");
+    const paint = canvas.getContext("2d", { willReadFrequently: true });
+
+    if (paint === null) throw new Error("No 2D canvas");
+
+    const rgba = (color: string) => {
+      paint.clearRect(0, 0, 1, 1);
+      paint.fillStyle = color;
+      paint.fillRect(0, 0, 1, 1);
+
+      return [...paint.getImageData(0, 0, 1, 1).data];
+    };
+
+    const luminance = ([r = 0, g = 0, b = 0]: readonly number[]) => {
+      const linear = (channel: number) => {
+        const value = channel / 255;
+
+        return value <= 0.039_28 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+      };
+
+      return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+    };
+
+    let behind: Element | null = target;
+    let background = [255, 255, 255, 255];
+
+    while (behind !== null) {
+      const color = rgba(getComputedStyle(behind).backgroundColor);
+
+      if ((color[3] ?? 0) === 255) {
+        background = color;
+
+        break;
+      }
+
+      behind = behind.parentElement;
+    }
+
+    return {
+      text: luminance(rgba(getComputedStyle(target).color)),
+      background: luminance(background),
+    };
+  });
+}
+
+/** WCAG contrast of `element`'s text against what is behind it. */
+async function contrast(element: Locator): Promise<number> {
+  const { text, background } = await luminances(element);
+
+  return (Math.max(text, background) + 0.05) / (Math.min(text, background) + 0.05);
+}
+
+/** Points #leadership (private) at the open #general room. */
+async function mergeLeadershipIntoGeneral(modal: Locator) {
+  await modal
+    .getByRole("radiogroup", { name: "Target for #leadership" })
+    .getByRole("radio", { name: "Merge" })
+    .check();
+  await modal
+    .getByRole("combobox", { name: "Room to merge #leadership into" })
+    .selectOption(`${ROOM_IDS.general}`);
+}
+
+const EXPOSED = "Merging a private channel into an Open room makes its messages visible";
+
 matrix("the Slack import pages and modals", async ({ page, theme }) => {
   const errors = consoleErrors(page);
 
@@ -188,6 +261,88 @@ test("an administrator imports channels from the modal, then undoes it", async (
 
   await expect(recent.getByRole("listitem").first()).toContainText("Import #3");
   await expect(recent.getByRole("listitem").first()).toContainText("Undone");
+});
+
+test("merging a private channel into an Open room warns, without blocking the import", async ({
+  page,
+}) => {
+  const modal = await scanChannels(page);
+  const leadership = modal.getByRole("listitem").filter({ hasText: "#leadership" });
+
+  await expect(leadership.getByText(EXPOSED)).toHaveCount(0);
+  await mergeLeadershipIntoGeneral(modal);
+  await expect(leadership.getByRole("note")).toContainText(EXPOSED);
+  // A public channel merged into the same room says nothing.
+  await expect(
+    modal.getByRole("listitem").filter({ hasText: "#general" }).getByText(EXPOSED),
+  ).toHaveCount(0);
+  await expect(modal.getByRole("button", { name: "Start import" })).toBeEnabled();
+
+  // Back to a new room: the warning goes.
+  await leadership.getByRole("radio", { name: "Create new" }).check();
+  await expect(leadership.getByText(EXPOSED)).toHaveCount(0);
+});
+
+test("a group DM's pickers never offer one member for two people", async ({ page }) => {
+  await open(page, "settings/slack");
+  await page.getByRole("button", { name: "Import DMs from Slack" }).click();
+
+  const modal = await scannedDms(page);
+  const jonah = modal.getByRole("combobox", { name: "Smartfire match for Jonah Lindqvist" });
+  const alex = modal.getByRole("combobox", { name: "Smartfire match for Alex Kim" });
+
+  // Jonah's Slack sign-in verified his match: it is fixed, and says why.
+  await expect(jonah).toHaveValue(`${USER_IDS.jonah}`);
+  await expect(jonah).toBeDisabled();
+  await expect(jonah).toHaveAccessibleDescription("Verified via their Slack sign-in");
+
+  // Alex can be anyone but Jonah's member.
+  await expect(alex).toBeEnabled();
+  await expect(alex.locator(`option[value="${USER_IDS.jonah}"]`)).toBeDisabled();
+  await expect(alex.locator(`option[value="${USER_IDS.sam}"]`)).toBeEnabled();
+  await alex.selectOption(`${USER_IDS.sam}`);
+  await expect(modal.getByRole("checkbox", { name: "Jonah Lindqvist, Alex Kim" })).toBeChecked();
+  await expect(modal.getByText("Imports with you and all 2 other members.")).toBeVisible();
+  await expect(
+    modal.getByText("Each person must map to a different Smartfire account"),
+  ).toHaveCount(0);
+});
+
+test("the import modals keep their warnings and matches legible in the dark theme", async ({
+  page,
+}) => {
+  const errors = consoleErrors(page);
+  const channels = await scanChannels(page, "dark");
+
+  // The dialog itself is dark.
+  expect(
+    (await luminances(channels.getByRole("heading", { name: "Import Slack channels" }))).background,
+  ).toBeLessThan(0.2);
+  await mergeLeadershipIntoGeneral(channels);
+
+  const warning = channels.locator(".slack-row-warning");
+
+  await expect(warning).toContainText(EXPOSED);
+  expect(await contrast(warning)).toBeGreaterThanOrEqual(4.5);
+  expect(await contrast(channels.getByText("#leadership", { exact: true }))).toBeGreaterThanOrEqual(
+    4.5,
+  );
+  await settle(page);
+  await shot(page, "admin-slack-modal-warning", "dark");
+
+  await open(page, "settings/slack", "dark");
+  await page.getByRole("button", { name: "Import DMs from Slack" }).click();
+
+  const dms = await scannedDms(page);
+  const locked = dms.getByRole("combobox", { name: "Smartfire match for Grace Adeyemi" });
+
+  await expect(locked).toBeDisabled();
+  // A fixed match still reads as text, not as a greyed-out control.
+  expect(await contrast(locked)).toBeGreaterThanOrEqual(4.5);
+  expect(await contrast(dms.getByText("Notes to self", { exact: true }))).toBeGreaterThanOrEqual(
+    4.5,
+  );
+  expect(errors).toEqual([]);
 });
 
 test("a person imports DMs from the banner's modal", async ({ page }) => {

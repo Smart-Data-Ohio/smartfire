@@ -96,7 +96,7 @@ export function PersonalSlackSection() {
     });
 
   const imports = page === null ? [] : recentImports(page.runs, "personal", RECENT_LIMIT);
-  const active = page === null ? null : activeImport(page.activeRun);
+  const active = page === null ? null : activeImport(page.activeRun, "personal");
 
   return (
     <SettingsPage

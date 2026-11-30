@@ -405,7 +405,7 @@ function ImportEntry({
   readonly connected: boolean;
   readonly onOpen: () => void;
 }) {
-  if (activeImport(setup.activeRun) !== null) {
+  if (activeImport(setup.activeRun, "workspace") !== null) {
     return (
       <div className="settings-actions">
         <Button variant="primary" icon="loader-circle" onClick={onOpen}>

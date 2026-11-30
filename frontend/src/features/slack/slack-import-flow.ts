@@ -5,6 +5,7 @@
 import type { SlackAdminCatalog } from "../../gen/SlackAdminCatalog.ts";
 import type { SlackPersonal } from "../../gen/SlackPersonal.ts";
 import type { SlackPersonalCatalog } from "../../gen/SlackPersonalCatalog.ts";
+import type { SlackRunKind } from "../../gen/SlackRunKind.ts";
 import type { SlackRunSummary } from "../../gen/SlackRunSummary.ts";
 import type { SlackTimeWindow } from "../../gen/SlackTimeWindow.ts";
 import {
@@ -45,16 +46,44 @@ export type AdminEvent =
 
 const ACTIVE = new Set(["queued", "running", "undoing"]);
 
-/** Whether a setup page's or personal page's active run is one the modal should show. */
-export function activeImport(run: SlackRunSummary | null): number | null {
-  return run !== null && run.mode === "import" && ACTIVE.has(run.status) ? run.id : null;
+/**
+ * The active run's id when it is an import of `kind` the modal should show: the workspace modal
+ * never shows a person's own DM import, and the personal modal never shows a workspace import.
+ */
+export function activeImport(run: SlackRunSummary | null, kind: SlackRunKind): number | null {
+  return run !== null && run.kind === kind && run.mode === "import" && ACTIVE.has(run.status)
+    ? run.id
+    : null;
 }
 
-/** Where the admin modal opens: the active import, or loading the catalog for step 1. */
+/** Where the admin modal opens: the active workspace import, or loading the catalog for step 1. */
 export function adminOpening(activeRun: SlackRunSummary | null): AdminFlow {
-  const runId = activeImport(activeRun);
+  const runId = activeImport(activeRun, "workspace");
 
   return runId === null ? { step: "loading", next: "scope" } : { step: "importing", runId };
+}
+
+/** A scan's identity and where it stood, as a flow last saw it. */
+interface ScanSeen {
+  readonly scanId: number | null;
+  readonly status: string;
+}
+
+/**
+ * Whether a catalog answer is older than what the flow already shows: from an earlier scan, or
+ * a delayed "running" for a scan the flow already saw finish, fail or stop.
+ */
+export function staleScan(seen: ScanSeen | null, fresh: ScanSeen): boolean {
+  if (seen === null || seen.scanId === null || fresh.scanId === null) return false;
+
+  if (fresh.scanId < seen.scanId) return true;
+
+  return fresh.scanId === seen.scanId && seen.status !== "running" && fresh.status === "running";
+}
+
+/** The catalog a flow step shows, if any. */
+function seenCatalog(flow: AdminFlow | PersonalFlow): ScanSeen | null {
+  return "catalog" in flow ? flow.catalog : null;
 }
 
 function selecting(catalog: SlackAdminCatalog): AdminFlow {
@@ -66,7 +95,7 @@ export function adminFlow(flow: AdminFlow, event: AdminEvent): AdminFlow {
     case "catalog": {
       const { catalog } = event;
 
-      if (flow.step === "importing") return flow;
+      if (flow.step === "importing" || staleScan(seenCatalog(flow), catalog)) return flow;
 
       if (catalog.status === "running") return { step: "scanning", catalog };
 
@@ -147,7 +176,7 @@ export function personalOpening(
   catalog: SlackPersonalCatalog | null,
   now: number,
 ): "importing" | "connect" | "catalog" | "scan" {
-  if (activeImport(page.activeRun) !== null) return "importing";
+  if (activeImport(page.activeRun, "personal") !== null) return "importing";
 
   if (page.connection.state !== "connected" || catalog === null) return "connect";
 
@@ -163,7 +192,7 @@ export function personalFlow(flow: PersonalFlow, event: PersonalEvent): Personal
     case "catalog": {
       const { catalog } = event;
 
-      if (flow.step === "importing") return flow;
+      if (flow.step === "importing" || staleScan(seenCatalog(flow), catalog)) return flow;
 
       if (catalog.status === "running") return { step: "scanning", catalog };
 
