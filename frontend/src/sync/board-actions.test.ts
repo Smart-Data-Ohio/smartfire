@@ -214,11 +214,15 @@ describe("work sync and board room sessions", () => {
           Effect.provideService(
             Topics,
             Topics.of({
-              acquire: (topic) =>
+              acquire: (topic, onCommit) =>
                 Effect.sync(() => {
                   acquired.push(topic);
+                  onCommit?.();
                 }),
-              release: () => Effect.void,
+              release: (_topic, onCommit) =>
+                Effect.sync(() => {
+                  onCommit?.();
+                }),
               forgetRejected: () => Effect.void,
               subscribed: Effect.succeed([]),
             }),
@@ -227,7 +231,7 @@ describe("work sync and board room sessions", () => {
             Presence,
             Presence.of({
               enter: () => Effect.void,
-              cancel: () => Effect.void,
+              cancelNow: () => {},
               leave: () => Effect.void,
               run: Effect.void,
               noteActivity: Effect.void,

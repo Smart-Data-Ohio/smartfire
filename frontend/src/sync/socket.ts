@@ -13,6 +13,14 @@ export interface SyncConnection {
   readonly incoming: Stream.Stream<ServerFrame, SyncSocketError>;
   /** Sends one frame. A frame written to a dying connection is lost, never an error. */
   readonly send: (frame: ClientFrame) => Effect.Effect<void>;
+  /**
+   * Evaluates `produce` and writes the frame in one synchronous operation (no Effect yield
+   * boundary between the guard and `ws.send`). `onSent` runs only after the write completes.
+   */
+  readonly sendIf?: (
+    produce: () => ClientFrame | null,
+    onSent?: (frame: ClientFrame) => void,
+  ) => Effect.Effect<boolean>;
 }
 
 /**
@@ -30,14 +38,30 @@ export class SyncSocket extends Context.Service<
       const webSocket = yield* Socket.WebSocketConstructor;
 
       const connect = Effect.gen(function* () {
-        const socket = yield* Socket.makeWebSocket(Effect.sync(syncUrl)).pipe(
-          Effect.provideService(Socket.WebSocketConstructor, webSocket),
+        let liveWs: Socket.WebSocketLike | null = null;
+
+        const socket = yield* Socket.fromWebSocket(
+          Effect.acquireRelease(
+            Effect.sync(() => {
+              const ws = webSocket(syncUrl());
+
+              liveWs = ws;
+
+              return ws;
+            }),
+            (ws) =>
+              Effect.sync(() => {
+                if (liveWs === ws) {
+                  liveWs = null;
+                }
+
+                ws.close(1000);
+              }),
+          ),
         );
 
         const pull = yield* Socket.readerString(socket);
-        const writer = yield* socket.writer;
-        // Effect's writer waits for the next open once its socket closes; ours never reopens, so a
-        // late frame is dropped instead (this finalizer runs before the socket's own).
+        // Drop late frames once our scope starts closing (this finalizer runs before the socket's).
         let open = true;
 
         yield* Effect.addFinalizer(() =>
@@ -50,20 +74,35 @@ export class SyncSocket extends Context.Service<
           Stream.mapError((error) => new SyncSocketError({ reason: error.message })),
         );
 
+        const sendIf = (
+          produce: () => ClientFrame | null,
+          onSent?: (frame: ClientFrame) => void,
+        ): Effect.Effect<boolean> =>
+          Effect.sync(() => {
+            if (!open || liveWs === null || liveWs.readyState !== 1) {
+              return false;
+            }
+
+            const frame = produce();
+
+            if (frame === null) {
+              return false;
+            }
+
+            try {
+              liveWs.send(encodeClientFrame(frame));
+              onSent?.(frame);
+
+              return true;
+            } catch {
+              return false;
+            }
+          });
+
         return {
           incoming: decodeFrames(texts),
-          send: (frame: ClientFrame) =>
-            Effect.suspend(() =>
-              open
-                ? writer
-                    .write(encodeClientFrame(frame))
-                    .pipe(
-                      Effect.catchTag("SocketError", (error) =>
-                        Effect.logDebug("sync: a frame was lost", error.message),
-                      ),
-                    )
-                : Effect.void,
-            ),
+          send: (frame: ClientFrame) => Effect.asVoid(sendIf(() => frame)),
+          sendIf,
         } satisfies SyncConnection;
       }).pipe(
         Effect.catchTag("SocketError", (error) =>

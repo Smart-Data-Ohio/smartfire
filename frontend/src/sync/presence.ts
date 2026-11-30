@@ -1,7 +1,6 @@
 import { Context, Effect, Layer, Ref, Stream } from "effect";
-import type { ClientFrame } from "../gen/ClientFrame.ts";
 import { Lifecycle } from "./lifecycle.ts";
-import { SyncLink } from "./link.ts";
+import { SyncLink, type SyncSender } from "./link.ts";
 import { keyedSerial } from "./serial.ts";
 
 /** Workspace presence heartbeat, matching `WorkspacePresenceChannel`. */
@@ -20,15 +19,15 @@ export class Presence extends Context.Service<
   Presence,
   {
     /**
-     * A room view opened. When `isCurrent` is given, every queued or greeting `present` rechecks
-     * it under the link permit right before writing so a closed room is never marked read.
+     * A room view opened. Generation is reserved synchronously before queueing so a later `leave`
+     * or `cancelNow` invalidates pending enters even without a custom `isCurrent` predicate.
      */
     readonly enter: (roomId: number, isCurrent?: () => boolean) => Effect.Effect<void>;
     /**
-     * Invalidates any pending `present` for `roomId` immediately without waiting on presence or
-     * link locks, so a closed room never writes a stale `present` onto the wire.
+     * Synchronously invalidates any pending or open `present` for `roomId` without waiting on
+     * presence or link locks, so a closed room never writes a stale `present` onto the wire.
      */
-    readonly cancel: (roomId: number) => Effect.Effect<void>;
+    readonly cancelNow: (roomId: number) => void;
     /** A room view closed. */
     readonly leave: (roomId: number) => Effect.Effect<void>;
     /** The person typed, clicked or scrolled. */
@@ -37,7 +36,7 @@ export class Presence extends Context.Service<
      * Writes `present` for each still-open room on a newly attached connection, when shown.
      * Runs inside `SyncLink.attach`'s permit, so it never waits on the presence serializer.
      */
-    readonly greet: (send: (frame: ClientFrame) => Effect.Effect<void>) => Effect.Effect<void>;
+    readonly greet: (sender: SyncSender) => Effect.Effect<void>;
     readonly run: Effect.Effect<void>;
   }
 >()("smartfire/sync/Presence") {
@@ -46,112 +45,110 @@ export class Presence extends Context.Service<
     Effect.gen(function* () {
       const link = yield* SyncLink;
       const lifecycle = yield* Lifecycle;
-      const openRooms = yield* Ref.make<ReadonlyMap<number, OpenRoom>>(new Map());
+      const openRooms = new Map<number, OpenRoom>();
       /** Rooms the server may currently treat as present on this connection. */
-      const announced = yield* Ref.make<ReadonlySet<number>>(new Set());
+      const announced = new Set<number>();
+      /** Latest generation per room across `enter` and `cancelNow`/`leave`. */
+      const roomGen = new Map<number, number>();
       const active = yield* Ref.make(false);
       /** Strict FIFO serializer for enter, leave and visibility transitions. */
       const transitions = keyedSerial<0>();
       let nextGen = 0;
 
-      const markAnnounced = (roomId: number) =>
-        Ref.update(announced, (rooms) => new Set(rooms).add(roomId));
+      const cancelNow = (roomId: number) => {
+        roomGen.set(roomId, ++nextGen);
+        openRooms.delete(roomId);
+      };
 
       const sendPresent = (roomId: number, gen: number) =>
-        link.sendIf(
-          Effect.gen(function* () {
-            if (!(yield* lifecycle.isVisible)) {
-              return null;
-            }
+        Effect.asVoid(
+          link.sendIf(
+            () => {
+              if (!lifecycle.isVisibleNow() || roomGen.get(roomId) !== gen) {
+                return null;
+              }
 
-            const entry = (yield* Ref.get(openRooms)).get(roomId);
+              const entry = openRooms.get(roomId);
 
-            if (entry === undefined || entry.gen !== gen || !entry.isCurrent()) {
-              return null;
-            }
+              if (entry === undefined || entry.gen !== gen || !entry.isCurrent()) {
+                return null;
+              }
 
-            yield* markAnnounced(roomId);
-
-            return { t: "present", room: roomId } satisfies ClientFrame;
-          }),
+              return { t: "present", room: roomId };
+            },
+            () => {
+              announced.add(roomId);
+            },
+          ),
         );
 
       const sendAbsent = (roomId: number) =>
-        link.sendIf(
-          Effect.gen(function* () {
-            const removed = yield* Ref.modify(announced, (rooms) => {
-              if (!rooms.has(roomId)) {
-                return [false, rooms] as const;
-              }
-
-              const next = new Set(rooms);
-
-              next.delete(roomId);
-
-              return [true, next] as const;
-            });
-
-            return removed ? ({ t: "absent", room: roomId } satisfies ClientFrame) : null;
-          }),
+        Effect.asVoid(
+          link.sendIf(
+            () => (announced.has(roomId) ? { t: "absent", room: roomId } : null),
+            () => {
+              announced.delete(roomId);
+            },
+          ),
         );
-
-      const cancel = (roomId: number) =>
-        Ref.update(openRooms, (rooms) => {
-          if (!rooms.has(roomId)) {
-            return rooms;
-          }
-
-          const next = new Map(rooms);
-
-          next.delete(roomId);
-
-          return next;
-        });
 
       const enter = (roomId: number, isCurrent: () => boolean = () => true) =>
-        transitions.run(
-          0,
-          Effect.gen(function* () {
-            if (!isCurrent()) {
-              return;
-            }
+        Effect.suspend(() => {
+          let gen = 0;
 
-            const gen = ++nextGen;
+          return transitions.run(
+            0,
+            Effect.gen(function* () {
+              if (roomGen.get(roomId) !== gen || !isCurrent()) {
+                return;
+              }
 
-            yield* Ref.update(openRooms, (rooms) => new Map(rooms).set(roomId, { gen, isCurrent }));
+              openRooms.set(roomId, { gen, isCurrent });
 
-            if (yield* lifecycle.isVisible) {
-              yield* sendPresent(roomId, gen);
-            }
-          }),
-        );
+              if (lifecycle.isVisibleNow()) {
+                yield* sendPresent(roomId, gen);
+              }
+            }),
+            () => {
+              gen = ++nextGen;
+              roomGen.set(roomId, gen);
+            },
+          );
+        });
 
       const leave = (roomId: number) =>
-        Effect.gen(function* () {
-          yield* cancel(roomId);
-          yield* transitions.run(0, sendAbsent(roomId));
+        transitions.run(0, sendAbsent(roomId), () => {
+          cancelNow(roomId);
         });
 
       // Runs inside `SyncLink.attach`'s permit, so it must never wait on `transitions`.
-      const greet = (send: (frame: ClientFrame) => Effect.Effect<void>) =>
+      const greet = (sender: SyncSender) =>
         Effect.gen(function* () {
-          yield* Ref.set(announced, new Set());
+          announced.clear();
 
-          const candidates = Array.from((yield* Ref.get(openRooms)).entries());
+          const candidates = Array.from(openRooms.entries());
 
           for (const [roomId, entry] of candidates) {
-            if (!(yield* lifecycle.isVisible)) {
+            if (!lifecycle.isVisibleNow()) {
               return;
             }
 
-            const current = (yield* Ref.get(openRooms)).get(roomId);
+            yield* sender.sendIf(
+              () => {
+                if (!lifecycle.isVisibleNow() || roomGen.get(roomId) !== entry.gen) {
+                  return null;
+                }
 
-            if (current !== entry || !entry.isCurrent()) {
-              continue;
-            }
+                if (openRooms.get(roomId) !== entry || !entry.isCurrent()) {
+                  return null;
+                }
 
-            yield* markAnnounced(roomId);
-            yield* send({ t: "present", room: roomId });
+                return { t: "present", room: roomId };
+              },
+              () => {
+                announced.add(roomId);
+              },
+            );
           }
         });
 
@@ -166,12 +163,9 @@ export class Presence extends Context.Service<
           transitions.run(
             0,
             Effect.gen(function* () {
-              if (yield* lifecycle.isVisible) {
-                const rooms = yield* Ref.get(openRooms);
-                const already = yield* Ref.get(announced);
-
-                for (const [room, entry] of rooms) {
-                  if (!already.has(room) && entry.isCurrent()) {
+              if (lifecycle.isVisibleNow()) {
+                for (const [room, entry] of Array.from(openRooms.entries())) {
+                  if (!announced.has(room) && entry.isCurrent()) {
                     yield* sendPresent(room, entry.gen);
                   }
                 }
@@ -179,7 +173,7 @@ export class Presence extends Context.Service<
                 return;
               }
 
-              for (const room of yield* Ref.get(announced)) {
+              for (const room of Array.from(announced)) {
                 yield* sendAbsent(room);
               }
             }),
@@ -193,7 +187,7 @@ export class Presence extends Context.Service<
 
       return Presence.of({
         enter,
-        cancel,
+        cancelNow,
         leave,
         noteActivity,
         greet,

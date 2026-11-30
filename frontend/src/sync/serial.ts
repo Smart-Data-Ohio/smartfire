@@ -7,8 +7,17 @@
 import { Deferred, Effect, Exit } from "effect";
 
 export interface KeyedSerial<K> {
-  /** Runs `effect` once every earlier `run` with the same key has finished. */
-  readonly run: <A, E, R>(key: K, effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
+  /**
+   * Runs `effect` once every earlier `run` with the same key has finished.
+   * When `onReserved` is given, it runs synchronously right after this call reserves its FIFO
+   * slot (before awaiting earlier turns), so state updates or store notifications inside it cannot
+   * let a re-entrant caller reserve an earlier slot.
+   */
+  readonly run: <A, E, R>(
+    key: K,
+    effect: Effect.Effect<A, E, R>,
+    onReserved?: () => void,
+  ) => Effect.Effect<A, E, R>;
 }
 
 interface KeyQueue {
@@ -20,7 +29,7 @@ export function keyedSerial<K>(): KeyedSerial<K> {
   const queues = new Map<K, KeyQueue>();
 
   return {
-    run: (key, effect) =>
+    run: (key, effect, onReserved) =>
       Effect.uninterruptibleMask((restore) =>
         Effect.suspend(() => {
           let queue = queues.get(key);
@@ -59,7 +68,7 @@ export function keyedSerial<K>(): KeyedSerial<K> {
             }
           };
 
-          const cleanup = Effect.sync(() => {
+          const releaseSlot = () => {
             if (acquired) {
               handOff();
 
@@ -80,7 +89,18 @@ export function keyedSerial<K>(): KeyedSerial<K> {
 
             // `handOff` already transferred ownership to us before interruption settled.
             handOff();
-          });
+          };
+
+          if (onReserved !== undefined) {
+            try {
+              onReserved();
+            } catch (error) {
+              releaseSlot();
+              throw error;
+            }
+          }
+
+          const cleanup = Effect.sync(releaseSlot);
 
           const wait =
             waiter === undefined

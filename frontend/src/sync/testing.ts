@@ -117,12 +117,12 @@ export class TestLifecycle extends Context.Service<
   static readonly layer = Layer.effectContext(
     Effect.gen(function* () {
       const events = yield* PubSub.unbounded<LifecycleEvent>();
-      const visible = yield* Ref.make(true);
+      let visible = true;
       const stream = Stream.fromPubSub(events);
 
       const fire = Effect.fnUntraced(function* (event: LifecycleEvent) {
         if (event !== "online") {
-          yield* Ref.set(visible, event === "visible");
+          visible = event === "visible";
         }
 
         yield* PubSub.publish(events, event);
@@ -137,7 +137,8 @@ export class TestLifecycle extends Context.Service<
           Stream.filter((event) => event !== "online"),
           Stream.map((event) => event === "visible"),
         ),
-        isVisible: Ref.get(visible),
+        isVisible: Effect.sync(() => visible),
+        isVisibleNow: () => visible,
         input: Stream.never,
       });
 

@@ -65,8 +65,8 @@ function releaseIn(interest: Interest, topic: string): readonly [ClientFrame | n
 export class Topics extends Context.Service<
   Topics,
   {
-    readonly acquire: (topic: string) => Effect.Effect<void>;
-    readonly release: (topic: string) => Effect.Effect<void>;
+    readonly acquire: (topic: string, onCommit?: () => void) => Effect.Effect<void>;
+    readonly release: (topic: string, onCommit?: () => void) => Effect.Effect<void>;
     /**
      * Forgets a room topic the server refused before the membership existed. A hot entry would
      * otherwise count as subscribed, so coming back would not send `sub` again. A view that
@@ -85,10 +85,18 @@ export class Topics extends Context.Service<
 
       const change =
         (step: (interest: Interest, topic: string) => readonly [ClientFrame | null, Interest]) =>
-        (topic: string) =>
-          Effect.flatMap(
-            Ref.modify(interest, (current) => step(current, topic)),
-            (frame) => (frame === null ? Effect.void : link.send(frame)),
+        (topic: string, onCommit?: () => void) =>
+          Effect.uninterruptibleMask((restore) =>
+            Effect.flatMap(
+              Ref.modify(interest, (current) => {
+                const result = step(current, topic);
+
+                onCommit?.();
+
+                return result;
+              }),
+              (frame) => (frame === null ? Effect.void : restore(link.send(frame))),
+            ),
           );
 
       const forgetRejected = (topic: string) =>

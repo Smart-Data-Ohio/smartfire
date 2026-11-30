@@ -34,7 +34,7 @@ import { captureWorkRead, workDetailStale } from "../store/work.ts";
 import { ACTIVITY_REQUEST_TIMEOUT, loadUnreadCount } from "./activity-actions.ts";
 import { Cursor } from "./cursor.ts";
 import { Lifecycle } from "./lifecycle.ts";
-import { SyncLink } from "./link.ts";
+import { SyncLink, type SyncSender } from "./link.ts";
 import { Presence } from "./presence.ts";
 import {
   invalidateRoom,
@@ -1149,7 +1149,7 @@ export class Engine extends Context.Service<
         }
       });
 
-      const greet = (send: (frame: ClientFrame) => Effect.Effect<void>) =>
+      const greet = (sender: SyncSender) =>
         Effect.gen(function* () {
           const hello: ClientFrame = {
             t: "hello",
@@ -1159,8 +1159,8 @@ export class Engine extends Context.Service<
             deviceClass: browserDeviceClass(),
           };
 
-          yield* send(hello);
-          yield* presence.greet(send);
+          yield* sender.send(hello);
+          yield* presence.greet(sender);
         });
 
       /**

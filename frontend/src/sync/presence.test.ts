@@ -9,11 +9,18 @@ import {
   Queue,
   Random,
   Ref,
+  References,
+  Schema,
   Stream,
 } from "effect";
+import type * as Socket from "effect/socket/Socket";
 import { TestClock } from "effect/testing";
+import { vi } from "vitest";
 import { NotFound } from "../api/errors.ts";
-import type { ServerFrameWire as ServerFrame } from "../api/schema/sync.ts";
+import {
+  ClientFrame as ClientFrameSchema,
+  type ServerFrameWire as ServerFrame,
+} from "../api/schema/sync.ts";
 import {
   FakeApi,
   meFixture,
@@ -101,11 +108,25 @@ const collectGreeting = Effect.gen(function* () {
   const presence = yield* Presence;
   const frames: ClientFrame[] = [];
 
-  yield* presence.greet((frame) =>
-    Effect.sync(() => {
-      frames.push(frame);
-    }),
-  );
+  yield* presence.greet({
+    send: (frame) =>
+      Effect.sync(() => {
+        frames.push(frame);
+      }),
+    sendIf: (produce, onSent) =>
+      Effect.sync(() => {
+        const frame = produce();
+
+        if (frame === null) {
+          return false;
+        }
+
+        frames.push(frame);
+        onSent?.(frame);
+
+        return true;
+      }),
+  });
 
   return frames;
 });
@@ -393,7 +414,7 @@ describe("room presence lifecycle", () => {
     "sends absent when leave runs after visibility flips hidden before the visibility stream catches up",
     () =>
       Effect.gen(function* () {
-        const visible = yield* Ref.make(true);
+        let visible = true;
         const visibilityQueue = yield* Queue.unbounded<boolean>();
 
         const CustomLifecycle = Layer.succeed(
@@ -401,7 +422,8 @@ describe("room presence lifecycle", () => {
           Lifecycle.of({
             wakeups: Stream.empty,
             visibility: Stream.fromQueue(visibilityQueue),
-            isVisible: Ref.get(visible),
+            isVisible: Effect.sync(() => visible),
+            isVisibleNow: () => visible,
             input: Stream.never,
           }),
         );
@@ -423,7 +445,7 @@ describe("room presence lifecycle", () => {
 
           // Browser flips `document.visibilityState = "hidden"` synchronously; `leave(12)` runs
           // before the async `visibilitychange` stream handler executes.
-          yield* Ref.set(visible, false);
+          visible = false;
           yield* presence.leave(12);
           yield* Queue.offer(visibilityQueue, false);
           yield* Effect.yieldNow;
@@ -433,7 +455,7 @@ describe("room presence lifecycle", () => {
           expect(yield* collectGreeting).toEqual([]);
 
           // Switching back to the tab must not re-announce the closed room.
-          yield* Ref.set(visible, true);
+          visible = true;
           yield* Queue.offer(visibilityQueue, true);
           yield* Effect.yieldNow;
           yield* Effect.yieldNow;
@@ -808,5 +830,307 @@ describe("room presence lifecycle", () => {
           expect(yield* topics.subscribed).not.toContain("room:90");
         }),
       ),
+  );
+
+  it("never writes present after close on the real WebSocket adapter under fiber preemption", async () => {
+    interface RecordedSend {
+      readonly frame: Schema.Schema.Type<typeof ClientFrameSchema>;
+      readonly visitToken: number | null;
+    }
+
+    const sends: RecordedSend[] = [];
+
+    class RecordingWebSocket {
+      readyState = 1;
+      private readonly listeners = new Map<string, Set<(event: Socket.WebSocketEvent) => void>>();
+
+      addEventListener(type: string, listener: (event: Socket.WebSocketEvent) => void): void {
+        const set = this.listeners.get(type) ?? new Set();
+
+        set.add(listener);
+        this.listeners.set(type, set);
+      }
+
+      removeEventListener(type: string, listener: (event: Socket.WebSocketEvent) => void): void {
+        this.listeners.get(type)?.delete(listener);
+      }
+
+      send(data: string): void {
+        sends.push({
+          frame: Schema.decodeUnknownSync(ClientFrameSchema)(JSON.parse(data)),
+          visitToken: session.roomVisitToken(12),
+        });
+      }
+
+      close(): void {
+        this.readyState = 3;
+
+        for (const listener of this.listeners.get("close") ?? []) {
+          listener({ code: 1006, reason: "" });
+        }
+      }
+    }
+
+    vi.stubGlobal("WebSocket", RecordingWebSocket);
+
+    const LiveLayer = SyncServices.pipe(
+      Layer.provideMerge(
+        Layer.mergeAll(FakeApi.layerClient, SyncSocket.layerWebSocket, TestLifecycle.layer),
+      ),
+    );
+
+    const testRuntime = ManagedRuntime.make(LiveLayer);
+
+    try {
+      await testRuntime.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const socket = yield* SyncSocket;
+            const link = yield* SyncLink;
+            const presence = yield* Presence;
+            const topics = yield* Topics;
+
+            yield* serveRoom(12);
+
+            const connection = yield* socket.connect;
+
+            yield* link.attach(connection, () => Effect.void);
+
+            // Warm room 12 so `openRoom` goes straight to `presence.enter`.
+            yield* topics.acquire("room:12");
+            yield* topics.release("room:12");
+
+            // Live entry + close racing under 1-op fiber preemption.
+            for (let step = 0; step < 30; step += 1) {
+              const opening = yield* Effect.forkChild(
+                session
+                  .openRoom(12, null)
+                  .pipe(Effect.provideService(References.MaxOpsBeforeYield, 4)),
+              );
+
+              for (let i = 0; i < step; i += 1) {
+                yield* Effect.yieldNow;
+              }
+
+              const closing = yield* Effect.forkChild(session.closeRoom(12));
+
+              yield* Fiber.join(opening);
+              yield* Fiber.join(closing);
+            }
+
+            // Reconnect greeting + close racing under 1-op fiber preemption.
+            for (let step = 0; step < 20; step += 1) {
+              yield* session.openRoom(12, null);
+
+              const nextConnection = yield* socket.connect;
+
+              const attaching = yield* Effect.forkChild(
+                link
+                  .attach(nextConnection, (sender) =>
+                    Effect.gen(function* () {
+                      yield* sender.send({ t: "hello", v: 1, resume: null, topics: ["room:12"] });
+                      yield* presence.greet(sender);
+                    }),
+                  )
+                  .pipe(Effect.provideService(References.MaxOpsBeforeYield, 4)),
+              );
+
+              for (let i = 0; i < step; i += 1) {
+                yield* Effect.yieldNow;
+              }
+
+              const closing = yield* Effect.forkChild(session.closeRoom(12));
+
+              yield* Fiber.join(attaching);
+              yield* Fiber.join(closing);
+            }
+          }),
+        ),
+      );
+
+      const stalePresents = sends.filter(
+        ({ frame, visitToken }) =>
+          frame.t === "present" && frame.room === 12 && visitToken === null,
+      );
+
+      expect(sends.some(({ frame }) => frame.t === "present" && frame.room === 12)).toBe(true);
+      expect(stalePresents).toEqual([]);
+    } finally {
+      await testRuntime.dispose();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("keeps FIFO order when a store subscriber reopens a room during closeRoom's clearUnreadDivider", async () => {
+    const testRuntime = ManagedRuntime.make(TestLayer);
+    let reopened: Promise<void> | null = null;
+    let unsubscribe: (() => void) | null = null;
+
+    try {
+      const wire = await testRuntime.runPromise(makeControllableLink);
+
+      await testRuntime.runPromise(serveRoom(12));
+      await testRuntime.runPromise(wire.connect);
+      await testRuntime.runPromise(session.openRoom(12, null));
+
+      store.setState((state) => {
+        const timeline = state.timelines[12];
+
+        if (timeline === undefined) {
+          return state;
+        }
+
+        return {
+          ...state,
+          timelines: {
+            ...state.timelines,
+            12: { ...timeline, unreadFromId: 5, unreadCount: 1 },
+          },
+        };
+      });
+
+      await testRuntime.runPromise(wire.clearSent);
+
+      unsubscribe = store.subscribe((next, prev) => {
+        if (
+          reopened === null &&
+          prev.timelines[12]?.unreadFromId === 5 &&
+          next.timelines[12]?.unreadFromId === null
+        ) {
+          reopened = testRuntime.runPromise(session.openRoom(12, null));
+        }
+      });
+
+      await testRuntime.runPromise(session.closeRoom(12));
+      expect(reopened).not.toBeNull();
+      await reopened;
+
+      const frames = await testRuntime.runPromise(wire.sent);
+      const greeting = await testRuntime.runPromise(collectGreeting);
+
+      expect(session.roomVisitToken(12)).not.toBeNull();
+      expect(serverPresentRooms(frames)).toEqual([12]);
+      expect(greeting).toEqual([{ t: "present", room: 12 }]);
+    } finally {
+      unsubscribe?.();
+      await testRuntime.dispose();
+    }
+  });
+
+  it.effect(
+    "keeps topic holder count balanced when openRoom is interrupted during topic acquire",
+    () =>
+      withServices(
+        Effect.gen(function* () {
+          const wire = yield* makeControllableLink;
+          const topics = yield* Topics;
+
+          yield* serveRoom(12);
+          yield* wire.connect;
+
+          // Another owner (e.g. a huddle) holds `room:12`.
+          yield* topics.acquire("room:12");
+
+          // Interrupt `openRoom` at every op boundary up to 30 yields, closing after each attempt.
+          for (let yields = 0; yields < 30; yields += 1) {
+            const opening = yield* Effect.forkChild(
+              session
+                .openRoom(12, null)
+                .pipe(Effect.provideService(References.MaxOpsBeforeYield, 4)),
+            );
+
+            for (let step = 0; step < yields; step += 1) {
+              yield* Effect.yieldNow;
+            }
+
+            yield* Fiber.interrupt(opening);
+            yield* session.closeRoom(12);
+          }
+
+          // Cycling 8 other rooms must not evict `room:12` because the huddle still holds it.
+          for (let roomId = 20; roomId < 28; roomId += 1) {
+            yield* topics.acquire(`room:${roomId}`);
+            yield* topics.release(`room:${roomId}`);
+          }
+
+          expect(yield* topics.subscribed).toContain("room:12");
+        }),
+      ),
+  );
+
+  it.effect(
+    "retries absent in closeRoom when a superseded openRoom is interrupted during absent cleanup",
+    () =>
+      withServices(
+        Effect.gen(function* () {
+          const wire = yield* makeControllableLink;
+
+          yield* serveRoom(12);
+          yield* wire.connect;
+
+          const present = yield* wire.holdNext(
+            (frame) => frame.t === "present" && frame.room === 12,
+          );
+
+          const opening = yield* Effect.forkChild(session.openRoom(12, null));
+
+          yield* Deferred.await(present.reached);
+
+          const closing = yield* Effect.forkChild(session.closeRoom(12));
+
+          yield* Effect.yieldNow;
+
+          // Hold `opening`'s unwind `absent` frame before it hits the wire, then interrupt `opening`.
+          const absent = yield* wire.holdNext((frame) => frame.t === "absent" && frame.room === 12);
+
+          yield* Deferred.succeed(present.release, undefined);
+          yield* Deferred.await(absent.reached);
+
+          yield* Fiber.interrupt(opening);
+          yield* Deferred.succeed(absent.release, undefined);
+          yield* Fiber.join(closing);
+
+          expect(serverPresentRooms(yield* wire.sent)).toEqual([]);
+          expect(yield* collectGreeting).toEqual([]);
+        }),
+      ),
+  );
+
+  it.effect("does not install a queued default-predicate enter after leave cancels it", () =>
+    withServices(
+      Effect.gen(function* () {
+        const wire = yield* makeControllableLink;
+        const presence = yield* Presence;
+
+        yield* wire.connect;
+
+        // Hold `Presence`'s serializer on room 11 so `enter(12)` queues behind it.
+        const present11 = yield* wire.holdNext(
+          (frame) => frame.t === "present" && frame.room === 11,
+        );
+
+        const entering11 = yield* Effect.forkChild(presence.enter(11));
+
+        yield* Deferred.await(present11.reached);
+
+        const entering12 = yield* Effect.forkChild(presence.enter(12));
+
+        yield* Effect.yieldNow;
+
+        const leaving12 = yield* Effect.forkChild(presence.leave(12));
+
+        yield* Effect.yieldNow;
+        yield* Deferred.succeed(present11.release, undefined);
+        yield* Fiber.join(entering11);
+        yield* Fiber.join(entering12);
+        yield* Fiber.join(leaving12);
+
+        const frames = yield* wire.sent;
+
+        expect(frames.filter((frame) => frame.t === "present" && frame.room === 12)).toEqual([]);
+        expect(serverPresentRooms(frames)).toEqual([11]);
+        expect(yield* collectGreeting).toEqual([{ t: "present", room: 11 }]);
+      }),
+    ),
   );
 });

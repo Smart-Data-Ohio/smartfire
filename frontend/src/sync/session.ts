@@ -107,29 +107,29 @@ function sameMount(roomId: number, mount: number): boolean {
 }
 
 const acquireRoomTopic = (roomId: number) =>
-  Effect.uninterruptibleMask((restore) =>
-    Effect.gen(function* () {
-      if (heldTopics.has(roomId)) {
-        return;
-      }
-
-      const topics = yield* Topics;
-
-      yield* restore(Effect.void);
-      heldTopics.add(roomId);
-      yield* restore(topics.acquire(roomTopic(roomId)));
-    }),
-  );
-
-const releaseRoomTopic = (roomId: number) =>
   Effect.gen(function* () {
-    if (!heldTopics.delete(roomId)) {
+    if (heldTopics.has(roomId)) {
       return;
     }
 
     const topics = yield* Topics;
 
-    yield* topics.release(roomTopic(roomId));
+    yield* topics.acquire(roomTopic(roomId), () => {
+      heldTopics.add(roomId);
+    });
+  });
+
+const releaseRoomTopic = (roomId: number) =>
+  Effect.gen(function* () {
+    if (!heldTopics.has(roomId)) {
+      return;
+    }
+
+    const topics = yield* Topics;
+
+    yield* topics.release(roomTopic(roomId), () => {
+      heldTopics.delete(roomId);
+    });
   });
 
 /** The visit on screen, or `null` when the room is closed. Recovery loops stop when it changes. */
@@ -679,8 +679,8 @@ export const openRoom = Effect.fn("session.openRoom")(function* (
   roomId: number,
   focusMessageId: number | null,
 ) {
-  const visit = beginVisit(roomId, focusMessageId);
-  const currentMount = () => sameMount(roomId, visit.mount);
+  let visit!: RoomVisit;
+  let currentMount!: () => boolean;
 
   const opened = yield* roomLifecycle.run(
     roomId,
@@ -718,6 +718,10 @@ export const openRoom = Effect.fn("session.openRoom")(function* (
 
       return true;
     }),
+    () => {
+      visit = beginVisit(roomId, focusMessageId);
+      currentMount = () => sameMount(roomId, visit.mount);
+    },
   );
 
   if (!opened || !sameVisit(roomId, visit.token)) {
@@ -742,12 +746,7 @@ export const reloadRoom = Effect.fn("session.reloadRoom")(function* (
 export const closeRoom = Effect.fn("session.closeRoom")(function* (roomId: number) {
   yield* Effect.uninterruptible(
     Effect.gen(function* () {
-      visits.delete(roomId);
-      mutations.clearUnreadDivider(roomId);
-
       const presenceService = yield* Presence;
-
-      yield* presenceService.cancel(roomId);
 
       yield* roomLifecycle.run(
         roomId,
@@ -762,6 +761,11 @@ export const closeRoom = Effect.fn("session.closeRoom")(function* (roomId: numbe
           yield* releaseRoomTopic(roomId);
           yield* presenceService.leave(roomId);
         }),
+        () => {
+          visits.delete(roomId);
+          presenceService.cancelNow(roomId);
+          mutations.clearUnreadDivider(roomId);
+        },
       );
     }),
   );

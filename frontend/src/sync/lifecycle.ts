@@ -8,6 +8,8 @@ export class Lifecycle extends Context.Service<
     /** `true` when the tab is shown, `false` when hidden, on every change. */
     readonly visibility: Stream.Stream<boolean>;
     readonly isVisible: Effect.Effect<boolean>;
+    /** Synchronous visibility check for atomic wire guards with no Effect yield boundary. */
+    readonly isVisibleNow: () => boolean;
     readonly input: Stream.Stream<void>;
   }
 >()("smartfire/sync/Lifecycle") {
@@ -34,6 +36,7 @@ export class Lifecycle extends Context.Service<
       wakeups: Stream.merge(online, Stream.filter(visibility, Boolean)).pipe(Stream.as(undefined)),
       visibility,
       isVisible: Effect.sync(isVisible),
+      isVisibleNow: isVisible,
       input,
     };
   });

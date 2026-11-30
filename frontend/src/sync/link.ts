@@ -1,7 +1,42 @@
-import { Context, Effect, Layer, PubSub, Ref, Stream } from "effect";
+import { Context, Effect, Layer, PubSub, Stream } from "effect";
 import type { ClientFrame } from "../gen/ClientFrame.ts";
 import { keyedSerial } from "./serial.ts";
 import type { SyncConnection } from "./socket.ts";
+
+/** Frame writer passed into `SyncLink.attach`'s greeting under the link permit. */
+export interface SyncSender {
+  readonly send: (frame: ClientFrame) => Effect.Effect<void>;
+  readonly sendIf: (
+    produce: () => ClientFrame | null,
+    onSent?: (frame: ClientFrame) => void,
+  ) => Effect.Effect<boolean>;
+}
+
+const writeIf = (
+  connection: SyncConnection,
+  produce: () => ClientFrame | null,
+  onSent?: (frame: ClientFrame) => void,
+): Effect.Effect<boolean> => {
+  if (connection.sendIf !== undefined) {
+    return connection.sendIf(produce, onSent);
+  }
+
+  return Effect.suspend(() => {
+    const frame = produce();
+
+    if (frame === null) {
+      return Effect.succeed(false);
+    }
+
+    return connection.send(frame).pipe(
+      Effect.map(() => {
+        onSent?.(frame);
+
+        return true;
+      }),
+    );
+  });
+};
 
 /**
  * The current connection, if any, as the rest of the engine sees it. Frames sent while there is
@@ -13,17 +48,22 @@ export class SyncLink extends Context.Service<
   {
     readonly send: (frame: ClientFrame) => Effect.Effect<void>;
     /**
-     * Computes a frame under the link permit right before writing it to the current connection, or
-     * skips writing when `produce` returns `null` (or when no connection is attached).
+     * Evaluates `produce` and writes the frame in the same synchronous operation under the link
+     * permit (no Effect yield boundary between check and `ws.send`). `onSent` runs only after the
+     * write completes.
      */
-    readonly sendIf: (produce: Effect.Effect<ClientFrame | null>) => Effect.Effect<void>;
+    readonly sendIf: (
+      produce: () => ClientFrame | null,
+      onSent?: (frame: ClientFrame) => void,
+    ) => Effect.Effect<boolean>;
     /**
      * Makes `connection` current, after `greet` writes the initial frames under the link permit.
-     * Passing `send` lets later greeting frames (like `present`) recheck live state after `hello`.
+     * Passing `sender` lets later greeting frames (like `present`) recheck live state atomically
+     * with the socket write after `hello`.
      */
     readonly attach: (
       connection: SyncConnection,
-      greet: (send: (frame: ClientFrame) => Effect.Effect<void>) => Effect.Effect<void>,
+      greet: (sender: SyncSender) => Effect.Effect<void>,
     ) => Effect.Effect<void>;
     readonly detach: Effect.Effect<void>;
     readonly isConnected: Effect.Effect<boolean>;
@@ -34,47 +74,38 @@ export class SyncLink extends Context.Service<
   static readonly layer = Layer.effect(
     SyncLink,
     Effect.gen(function* () {
-      const current = yield* Ref.make<SyncConnection | null>(null);
+      let current: SyncConnection | null = null;
       const lock = keyedSerial<0>();
       const attachments = yield* PubSub.unbounded<void>();
 
       const send = (frame: ClientFrame) =>
         lock.run(
           0,
-          Effect.flatMap(Ref.get(current), (connection) =>
-            connection === null ? Effect.void : connection.send(frame),
-          ),
+          Effect.suspend(() => (current === null ? Effect.void : current.send(frame))),
         );
 
-      const sendIf = (produce: Effect.Effect<ClientFrame | null>) =>
+      const sendIf = (produce: () => ClientFrame | null, onSent?: (frame: ClientFrame) => void) =>
         lock.run(
           0,
-          Effect.gen(function* () {
-            const connection = yield* Ref.get(current);
-
-            if (connection === null) {
-              return;
-            }
-
-            const frame = yield* produce;
-
-            if (frame === null) {
-              return;
-            }
-
-            yield* connection.send(frame);
-          }),
+          Effect.suspend(() =>
+            current === null ? Effect.succeed(false) : writeIf(current, produce, onSent),
+          ),
         );
 
       const attach = (
         connection: SyncConnection,
-        greet: (send: (frame: ClientFrame) => Effect.Effect<void>) => Effect.Effect<void>,
+        greet: (sender: SyncSender) => Effect.Effect<void>,
       ) =>
         lock.run(
           0,
           Effect.gen(function* () {
-            yield* greet(connection.send);
-            yield* Ref.set(current, connection);
+            const sender: SyncSender = {
+              send: connection.send,
+              sendIf: (produce, onSent) => writeIf(connection, produce, onSent),
+            };
+
+            yield* greet(sender);
+            current = connection;
             yield* PubSub.publish(attachments, undefined);
           }),
         );
@@ -83,8 +114,13 @@ export class SyncLink extends Context.Service<
         send,
         sendIf,
         attach,
-        detach: lock.run(0, Ref.set(current, null)),
-        isConnected: Effect.map(Ref.get(current), (connection) => connection !== null),
+        detach: lock.run(
+          0,
+          Effect.sync(() => {
+            current = null;
+          }),
+        ),
+        isConnected: Effect.sync(() => current !== null),
         attached: Stream.fromPubSub(attachments),
       });
     }),
