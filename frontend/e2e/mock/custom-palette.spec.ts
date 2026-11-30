@@ -1,11 +1,49 @@
 import type { Page } from "@playwright/test";
+import { contrastRatio, oklchToRgb, parseOklch, type Rgb } from "../../src/lib/color.ts";
+import { parseColour } from "../../src/lib/custom-palette.ts";
 import { expect, openApp, PHONE_SMALL, test } from "./support.ts";
 
 /** A custom property as set on <html>. */
 const rootToken = (page: Page, name: string) =>
   page.evaluate((token) => document.documentElement.style.getPropertyValue(token), name);
 
-test("an edited accent colour shows at once, saves to the account and survives reload", async ({
+function computedRgb(value: string): Rgb {
+  const oklch = parseOklch(value);
+
+  if (oklch !== null) return oklchToRgb(oklch);
+
+  const parsed = parseColour(value);
+
+  if (parsed !== null) return parsed.rgb;
+
+  throw new Error(`unreadable computed colour: ${value}`);
+}
+
+/** WCAG 2 contrast ratio between two elements' computed foreground and background colours. */
+async function computedContrast(
+  page: Page,
+  foregroundSelector: string,
+  backgroundSelector: string,
+): Promise<{ readonly fg: string; readonly bg: string; readonly ratio: number }> {
+  const { fg, bg } = await page.evaluate(
+    ([fgSel, bgSel]) => {
+      const fgEl = document.querySelector(fgSel);
+      const bgEl = document.querySelector(bgSel);
+
+      if (fgEl === null || bgEl === null) throw new Error(`missing ${fgSel} or ${bgSel}`);
+
+      return {
+        fg: getComputedStyle(fgEl).color,
+        bg: getComputedStyle(bgEl).backgroundColor,
+      };
+    },
+    [foregroundSelector, backgroundSelector] as const,
+  );
+
+  return { fg, bg, ratio: contrastRatio(computedRgb(fg), computedRgb(bg)) };
+}
+
+test("an edited accent colour shows at once, saves per theme and survives reload", async ({
   page,
 }) => {
   await openApp(page, "settings/appearance");
@@ -14,8 +52,10 @@ test("an edited accent colour shows at once, saves to the account and survives r
   const sample = editor.locator(".palette-preview-button");
 
   await hex.fill("#c2410c");
-  // Live: on <html> before any save, so the whole app (and the preview card) repaints.
-  await expect.poll(() => rootToken(page, "--accent-solid")).toBe("#c2410c");
+  // Live: on <html> as a light-dark pair before any save, so light repaints while dark stays untouched.
+  await expect
+    .poll(() => rootToken(page, "--accent-solid"))
+    .toMatch(/^light-dark\(#c2410c, oklch\(/);
   await expect(sample).toHaveCSS("background-color", "rgb(194, 65, 12)");
   await expect(editor.getByText("Unsaved changes")).toBeVisible();
   await expect(editor.getByText(/pairs? (is|are) below WCAG AA/)).toHaveCount(0);
@@ -29,12 +69,14 @@ test("an edited accent colour shows at once, saves to the account and survives r
   const response = await saved;
   expect(response.ok()).toBe(true);
   expect(response.request().postDataJSON()).toMatchObject({
-    appearancePreferences: { tokens: { "--accent-solid": "#c2410c" } },
+    appearancePreferences: { lightTokens: { "--accent-solid": "#c2410c" } },
   });
   await expect(editor.getByText("Unsaved changes")).toHaveCount(0);
 
   await page.reload();
-  await expect.poll(() => rootToken(page, "--accent-solid")).toBe("#c2410c");
+  await expect
+    .poll(() => rootToken(page, "--accent-solid"))
+    .toMatch(/^light-dark\(#c2410c, oklch\(/);
   await expect(
     page
       .getByRole("region", { name: "Custom palette" })
@@ -46,13 +88,13 @@ test("an edited accent colour shows at once, saves to the account and survives r
     .getByRole("region", { name: "Custom palette" })
     .getByLabel("Accent hex value", { exact: true })
     .fill("#fde68a");
-  await expect(page.getByText(/2 of 13 pairs are below WCAG AA/)).toBeVisible();
+  await expect(page.getByText(/2 of 18 pairs are below WCAG AA/)).toBeVisible();
   await expect(
     page.getByRole("listitem").filter({ hasText: "Text on accent buttons" }),
   ).toContainText("Below 4.5:1");
 
-  // Reset to the preset clears every custom colour.
-  await page.getByRole("button", { name: "Reset to Smartfire" }).click();
+  // Reset light clears only the light theme's custom colours.
+  await page.getByRole("button", { name: "Reset light to Smartfire" }).click();
   await expect.poll(() => rootToken(page, "--accent-solid")).toBe("");
 
   const cleared = page.waitForResponse(
@@ -62,7 +104,7 @@ test("an edited accent colour shows at once, saves to the account and survives r
 
   await page.getByRole("button", { name: "Save colours" }).click();
   expect((await cleared).request().postDataJSON()).toMatchObject({
-    appearancePreferences: { tokens: null },
+    appearancePreferences: { lightTokens: null },
   });
   await page.reload();
   await expect(page.getByRole("region", { name: "Custom palette" })).toBeVisible();
@@ -90,7 +132,7 @@ test("the palette editor stacks with finger-sized controls on a phone", async ({
   expect(width).toBeLessThanOrEqual(PHONE_SMALL.width);
 });
 
-test("contrast reads the colours the page computes, workspace CSS included, in both themes", async ({
+test("contrast reads the colours the page computes, workspace CSS included, for the edited theme", async ({
   page,
 }) => {
   await openApp(page, "settings/profile");
@@ -106,8 +148,67 @@ test("contrast reads the colours the page computes, workspace CSS included, in b
   await expect(
     editor.getByRole("listitem").filter({ hasText: "Primary text on messages" }),
   ).toContainText("1.0:1");
-  // Near-black text holds on the light sidebar but not on the dark one.
+  // Light edits do not fail dark sidebar contrast; switching to Dark shows dark's own contrast.
   await expect(
     editor.getByRole("listitem").filter({ hasText: "Primary text on sidebar" }),
-  ).toContainText("Below 4.5:1 in dark");
+  ).toContainText("Meets 4.5:1");
+});
+
+test("mobile Settings cards stay legible in both light and dark mode with a light custom palette", async ({
+  page,
+}) => {
+  await page.setViewportSize(PHONE_SMALL);
+  await openApp(page, "settings/appearance", "light");
+
+  // Save the exact ChronarPay light custom palette on Ocean (in legacy flat `tokens` format too).
+  const saved = await page.evaluate(async () => {
+    const csrf = document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]')?.content ?? "";
+
+    const response = await fetch("/api/v1/settings/appearance", {
+      method: "PATCH",
+      headers: { "content-type": "application/json", "x-csrf-token": csrf },
+      body: JSON.stringify({
+        theme: "system",
+        textSize: null,
+        timeZone: null,
+        appearancePreferences: {
+          version: 1,
+          palette: "ocean",
+          tokens: {
+            "--bg-app": "#eef1f5",
+            "--bg-sidebar": "#eef1f5",
+            "--bg-pane": "#ffffff",
+            "--bg-selected": "#e8eaff",
+            "--text": "#0d0d12",
+            "--text-muted": "#596273",
+            "--accent-solid": "#4353ff",
+            "--accent": "#3442d9",
+            "--border": "#d5dae2",
+          },
+        },
+      }),
+    });
+
+    return response.ok;
+  });
+
+  expect(saved).toBe(true);
+
+  // Dark-mode phone: Ocean dark renders cleanly with no dark-on-dark Settings cards.
+  await openApp(page, "settings", "dark");
+  await expect(page.locator(".settings-nav ul").first()).toBeVisible();
+  const darkCard = await computedContrast(page, ".settings-nav-link", ".settings-nav ul");
+  expect(
+    darkCard.ratio,
+    `dark mobile card ${darkCard.fg} on ${darkCard.bg}`,
+  ).toBeGreaterThanOrEqual(4.5);
+
+  // Light-mode phone: ChronarPay light + derived sunken card stays legible too.
+  await openApp(page, "settings", "light");
+  await expect(page.locator(".settings-nav ul").first()).toBeVisible();
+  const lightCard = await computedContrast(page, ".settings-nav-link", ".settings-nav ul");
+  expect(
+    lightCard.ratio,
+    `light mobile card ${lightCard.fg} on ${lightCard.bg}`,
+  ).toBeGreaterThanOrEqual(4.5);
 });

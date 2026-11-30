@@ -2,20 +2,30 @@
 
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { oklchToRgb, rgbToOklch } from "./color.ts";
 import {
   CONTRAST_PAIRS,
   type ColourReader,
   type ContrastResult,
   type CustomTokens,
   contrastReport,
+  customTokensPatch,
+  deriveCompanionTokens,
+  effectiveSidebarHex,
   formatRatio,
+  legacyTokenScope,
   normalizeHex,
   PALETTE_FIELDS,
   parseColour,
   presetColours,
+  presetPaints,
   resetField,
+  resolveAccountCustomTokens,
+  resolvedRootTokens,
+  sameThemeTokens,
   sameTokens,
   setFieldColour,
+  type ThemeCustomTokens,
   themeColours,
   tokensPayload,
 } from "./custom-palette.ts";
@@ -29,7 +39,20 @@ const field = (token: string) => {
   return found;
 };
 
-describe("colour parsing", () => {
+/** Exact ChronarPay light custom palette from the mobile bug report (on the Ocean base preset). */
+const CHRONARPAY_LIGHT: CustomTokens = {
+  "--bg-app": "#eef1f5",
+  "--bg-sidebar": "#eef1f5",
+  "--bg-pane": "#ffffff",
+  "--bg-selected": "#e8eaff",
+  "--text": "#0d0d12",
+  "--text-muted": "#596273",
+  "--accent-solid": "#4353ff",
+  "--accent": "#3442d9",
+  "--border": "#d5dae2",
+};
+
+describe("colour parsing and OKLCH conversion", () => {
   it("reads the hex and rgb forms the server accepts", () => {
     expect(parseColour("#abc")).toEqual({ rgb: { r: 170, g: 187, b: 204 }, alpha: 1 });
     expect(parseColour("#4F46E5")).toEqual({ rgb: { r: 79, g: 70, b: 229 }, alpha: 1 });
@@ -54,26 +77,171 @@ describe("colour parsing", () => {
     expect(normalizeHex("#4f46e")).toBeNull();
     expect(normalizeHex("blue")).toBeNull();
   });
+
+  it("round-trips sRGB colours through OKLCH", () => {
+    for (const hex of [
+      "#000000",
+      "#ffffff",
+      "#eef1f5",
+      "#0d0d12",
+      "#4353ff",
+      "#c51e21",
+      "#137738",
+    ]) {
+      const rgb = parseColour(hex)?.rgb;
+
+      if (rgb === undefined) throw new Error(hex);
+      expect(oklchToRgb(rgbToOklch(rgb)), hex).toEqual(rgb);
+    }
+  });
 });
 
-/** The editor's colours in both themes: `tokens` over the preset (or what `read` finds). */
-function both(tokens: CustomTokens, preset: PalettePreset = "smartfire", read?: ColourReader) {
-  return themeColours(tokens, {
-    light: presetColours(preset, "light", read),
-    dark: presetColours(preset, "dark", read),
-  });
+/** Both themes' effective colours for `tokens` over `preset` (or what `read` finds). */
+function both(tokens: ThemeCustomTokens, preset: PalettePreset = "smartfire", read?: ColourReader) {
+  return themeColours(
+    tokens,
+    {
+      light: presetPaints(preset, "light", read),
+      dark: presetPaints(preset, "dark", read),
+    },
+    preset,
+  );
 }
 
 const pairOf = (report: readonly ContrastResult[], foreground: string, background: string) =>
   report.find((result) => result.foreground === foreground && result.background === background);
 
+describe("legacy flat tokens polarity scoping", () => {
+  it("scopes ChronarPay light surfaces to light only so dark mobile stays dark and readable", () => {
+    expect(legacyTokenScope(CHRONARPAY_LIGHT)).toBe("light");
+    expect(resolveAccountCustomTokens({ tokens: CHRONARPAY_LIGHT })).toEqual({
+      light: CHRONARPAY_LIGHT,
+      dark: {},
+    });
+  });
+
+  it("scopes dark surfaces and light text to dark only", () => {
+    expect(legacyTokenScope({ "--bg-pane": "#121218", "--text": "#eef1f5" })).toBe("dark");
+    expect(legacyTokenScope({ "--bg-sidebar": "#10141c" })).toBe("dark");
+    expect(legacyTokenScope({ "--text": "#f0f0f5" })).toBe("dark");
+  });
+
+  it("scopes dark-text-only overrides to light and accent-only overrides to both", () => {
+    expect(legacyTokenScope({ "--text": "#111111" })).toBe("light");
+    expect(legacyTokenScope({ "--accent-solid": "#c2410c", "--mention-bg": "#fff0c0" })).toBe(
+      "both",
+    );
+    expect(resolveAccountCustomTokens({ tokens: { "--accent-solid": "#c2410c" } })).toEqual({
+      light: { "--accent-solid": "#c2410c" },
+      dark: { "--accent-solid": "#c2410c" },
+    });
+  });
+
+  it("layers explicit lightTokens and darkTokens over legacy tokens independently", () => {
+    const resolved = resolveAccountCustomTokens({
+      tokens: { "--accent-solid": "#c2410c" },
+      lightTokens: { "--bg-pane": "#ffffff" },
+      darkTokens: { "--bg-pane": "#12151e", "--accent-solid": "#ff6a33" },
+    });
+
+    expect(resolved).toEqual({
+      light: { "--accent-solid": "#c2410c", "--bg-pane": "#ffffff" },
+      dark: { "--accent-solid": "#ff6a33", "--bg-pane": "#12151e" },
+    });
+  });
+});
+
+describe("companion derivation and root light-dark pairs", () => {
+  it("derives legible light companions for ChronarPay on Ocean and leaves dark untouched", () => {
+    const account = resolveAccountCustomTokens({ tokens: CHRONARPAY_LIGHT });
+    const lightDerived = deriveCompanionTokens(account.light, "ocean", "light");
+    const darkDerived = deriveCompanionTokens(account.dark, "ocean", "dark");
+
+    expect(Object.keys(lightDerived).sort()).toEqual([
+      "--accent-soft",
+      "--bg-active",
+      "--bg-hover",
+      "--bg-skeleton",
+      "--bg-sunken",
+      "--border-strong",
+      "--text-faint",
+      "--text-strong",
+    ]);
+    expect(darkDerived).toEqual({});
+
+    const root = resolvedRootTokens(account, "ocean");
+
+    // Mobile Settings cards (--bg-sunken) and hovered rows (--bg-hover) carry light-dark pairs
+    // whose dark halves stay Ocean dark while light halves harmonize with ChronarPay.
+    expect(root.get("--bg-pane")).toMatch(/^light-dark\(#ffffff, oklch\(/);
+    expect(root.get("--text")).toMatch(/^light-dark\(#0d0d12, oklch\(/);
+    expect(root.get("--bg-sunken")).toMatch(/^light-dark\(oklch\(95\.\d% .*\), oklch\(17\.0% /);
+    expect(root.get("--bg-hover")).toMatch(/^light-dark\(oklch\(94\.\d% .*\), oklch\(27\.0% /);
+    expect(root.get("--text-strong")).toMatch(/^light-dark\(oklch\(.*\), oklch\(100% 0 0\)\)$/);
+    expect(root.get("--accent-soft")).toMatch(/^light-dark\(oklch\(9\d\.\d% .*\), oklch\(30\.0% /);
+
+    // Every contrast pair holds WCAG AA in BOTH light (ChronarPay) and dark (Ocean dark).
+    const colours = both(account, "ocean");
+    const lowLight = contrastReport(colours.light).filter((result) => !result.passes);
+    const lowDark = contrastReport(colours.dark).filter((result) => !result.passes);
+
+    expect(lowLight.map((result) => `${result.label} ${formatRatio(result.ratio)}`)).toEqual([]);
+    expect(lowDark.map((result) => `${result.label} ${formatRatio(result.ratio)}`)).toEqual([]);
+  });
+
+  it("derives legible dark companions for custom dark themes including OLED pure black", () => {
+    const oledDark: CustomTokens = {
+      "--bg-app": "#000000",
+      "--bg-sidebar": "#070709",
+      "--bg-pane": "#000000",
+      "--bg-raised": "#14141a",
+      "--bg-selected": "#1c2340",
+      "--text": "#f2f4f8",
+      "--text-muted": "#a1a8b8",
+      "--accent-solid": "#4353ff",
+      "--accent": "#8c98ff",
+      "--border": "#262833",
+    };
+
+    const derived = deriveCompanionTokens(oledDark, "smartfire", "dark");
+
+    expect(derived["--bg-sunken"]).toMatch(/^oklch\(16\.0% /);
+    expect(derived["--bg-hover"]).toMatch(/^oklch\(20\.0% /);
+    expect(derived["--bg-active"]).toMatch(/^oklch\(24\.0% /);
+
+    const colours = both({ light: {}, dark: oledDark }, "smartfire");
+    const lowDark = contrastReport(colours.dark).filter((result) => !result.passes);
+
+    expect(lowDark.map((result) => `${result.label} ${formatRatio(result.ratio)}`)).toEqual([]);
+  });
+
+  it("never overwrites an explicitly customised companion token", () => {
+    const derived = deriveCompanionTokens(
+      { "--bg-pane": "#ffffff", "--bg-sunken": "#fafafa" },
+      "smartfire",
+      "light",
+    );
+
+    expect(derived["--bg-sunken"]).toBeUndefined();
+    expect(derived["--bg-hover"]).toBeDefined();
+  });
+
+  it("computes effective sidebar hex per theme for meta theme-color", () => {
+    expect(effectiveSidebarHex({ light: CHRONARPAY_LIGHT, dark: {} }, "ocean")).toEqual({
+      light: "#eef1f5",
+      dark: "#0e181c",
+    });
+    expect(effectiveSidebarHex({ light: {}, dark: {} }, "smartfire")).toEqual({
+      light: "#f1f4f6",
+      dark: "#141619",
+    });
+  });
+});
+
 describe("contrast", () => {
   it("measures WCAG 2 ratios and shows them rounded down", () => {
-    const text = pairOf(
-      contrastReport(both({ "--text": "#000000", "--bg-pane": "#ffffff" })),
-      "--text",
-      "--bg-pane",
-    );
+    const colours = both({ light: { "--text": "#000000", "--bg-pane": "#ffffff" }, dark: {} });
+    const text = pairOf(contrastReport(colours.light), "--text", "--bg-pane");
 
     expect(text?.ratio).toBeCloseTo(21, 5);
     expect(text?.label).toBe("Primary text on messages");
@@ -84,44 +252,52 @@ describe("contrast", () => {
   it.each(PALETTES.map((palette) => ({ palette: palette.value })))(
     "raises no warning for the $palette preset in either theme",
     ({ palette }) => {
-      const low = contrastReport(both({}, palette)).filter((result) => !result.passes);
+      const colours = both({ light: {}, dark: {} }, palette);
 
-      expect(low.map((result) => `${result.label} ${formatRatio(result.ratio)}`)).toEqual([]);
+      for (const theme of ["light", "dark"] as const) {
+        const low = contrastReport(colours[theme]).filter((result) => !result.passes);
+
+        expect(
+          low.map((result) => `${theme} ${result.label} ${formatRatio(result.ratio)}`),
+        ).toEqual([]);
+      }
     },
   );
 
   it("warns below 4.5:1 for text and below 3:1 for the accent against the pane", () => {
-    const report = contrastReport(both({ "--text-muted": "#999999", "--accent-solid": "#d0d0ff" }));
+    const colours = both({
+      light: { "--text-muted": "#999999", "--accent-solid": "#d0d0ff" },
+      dark: {},
+    });
 
-    const low = report.filter((result) => !result.passes);
+    const low = contrastReport(colours.light).filter((result) => !result.passes);
 
-    expect(
-      low.map((result) => [result.foreground, result.background, result.minimum, result.failing]),
-    ).toEqual([
-      ["--text-muted", "--bg-pane", 4.5, ["light"]],
-      ["--text-muted", "--bg-sidebar", 4.5, ["light"]],
-      ["--on-accent", "--accent-solid", 4.5, ["light", "dark"]],
-      ["--accent-solid", "--bg-pane", 3, ["light"]],
+    expect(low.map((result) => [result.foreground, result.background, result.minimum])).toEqual([
+      ["--text-muted", "--bg-pane", 4.5],
+      ["--text-muted", "--bg-sidebar", 4.5],
+      ["--text-faint", "--bg-pane", 4.5],
+      ["--on-accent", "--accent-solid", 4.5],
+      ["--accent-solid", "--bg-pane", 3],
     ]);
     expect(CONTRAST_PAIRS.filter((pair) => pair.minimum === 3)).toHaveLength(1);
+    // Dark theme stays untouched and passes every check.
+    expect(contrastReport(colours.dark).filter((result) => !result.passes)).toEqual([]);
   });
 
-  it("checks a custom colour against the other theme's background too, and names the theme", () => {
-    const report = contrastReport(both({ "--text": "#111111" }));
-    const pane = pairOf(report, "--text", "--bg-pane");
+  it("composites translucent preset mention wash over a customised dark messages pane", () => {
+    const colours = both({ light: {}, dark: { "--bg-pane": "#ffffff", "--text": "#0d0d12" } });
+    // Dark's --mention-bg is oklch(82% 0.12 85 / 8%); over a white pane it stays near-white,
+    // not pre-baked over the dark preset pane.
+    const mention = pairOf(contrastReport(colours.dark), "--text", "--mention-bg");
 
-    expect(pane?.ratios.light).toBeGreaterThan(15);
-    expect(pane?.ratios.dark).toBeLessThan(1.5);
-    expect(pane?.failing).toEqual(["dark"]);
-    expect(pane?.passes).toBe(false);
-    expect(pane?.ratio).toBe(pane?.ratios.dark);
-    expect(pairOf(report, "--on-accent", "--accent-solid")?.failing).toEqual([]);
+    expect(mention?.ratio).toBeGreaterThan(15);
   });
 
   it("measures against the colours the page computes, workspace CSS included", () => {
     // Workspace CSS `:root { --bg-pane: #000000; }`: the computed pane is black in both themes.
     const read: ColourReader = (token) => (token === "--bg-pane" ? "rgb(0, 0, 0)" : null);
-    const report = contrastReport(both({ "--text": "#000000" }, "smartfire", read));
+    const colours = both({ light: { "--text": "#000000" }, dark: {} }, "smartfire", read);
+    const report = contrastReport(colours.light);
 
     expect(pairOf(report, "--text", "--bg-pane")?.ratio).toBeCloseTo(1, 5);
     expect(presetColours("smartfire", "light", read).get("--bg-pane")).toBe("#000000");
@@ -148,7 +324,10 @@ describe("contrast", () => {
   });
 
   it("paints a translucent custom colour over the messages pane", () => {
-    const colours = both({ "--bg-pane": "#000000", "--mention-bg": "#ffffff80" });
+    const colours = both({
+      light: { "--bg-pane": "#000000", "--mention-bg": "#ffffff80" },
+      dark: {},
+    });
 
     expect(colours.light.get("--mention-bg")).toEqual({ r: 128, g: 128, b: 128 });
   });
@@ -169,7 +348,7 @@ describe("preset colours", () => {
   });
 });
 
-describe("editing tokens", () => {
+describe("editing tokens and patches", () => {
   it("sets and resets a colour with its companion tokens", () => {
     const danger = field("--danger-text");
     const edited = setFieldColour({ "--accent": "#123456" }, danger, "#ff0000");
@@ -182,6 +361,7 @@ describe("editing tokens", () => {
     expect(resetField(edited, danger)).toEqual({ "--accent": "#123456" });
     expect(sameTokens(resetField(edited, danger), { "--accent": "#123456" })).toBe(true);
     expect(sameTokens(edited, { "--accent": "#123456" })).toBe(false);
+    expect(sameThemeTokens({ light: edited, dark: {} }, { light: edited, dark: {} })).toBe(true);
   });
 
   it("saves the colours in key order, and no colours as a clear", () => {
@@ -194,6 +374,28 @@ describe("editing tokens", () => {
       "--text",
     ]);
     expect(tokensPayload({})).toBeNull();
+  });
+
+  it("builds minimal per-theme patches and clears legacy tokens when migrating", () => {
+    const saved: ThemeCustomTokens = { light: { "--accent": "#111111" }, dark: {} };
+
+    expect(customTokensPatch({ light: { "--accent": "#222222" }, dark: {} }, saved, false)).toEqual(
+      { lightTokens: { "--accent": "#222222" } },
+    );
+
+    expect(
+      customTokensPatch(
+        { light: { "--accent": "#111111" }, dark: { "--accent": "#333333" } },
+        saved,
+        false,
+      ),
+    ).toEqual({ darkTokens: { "--accent": "#333333" } });
+
+    expect(customTokensPatch({ light: { "--accent": "#222222" }, dark: {} }, saved, true)).toEqual({
+      tokens: null,
+      lightTokens: { "--accent": "#222222" },
+      darkTokens: null,
+    });
   });
 
   it("offers only tokens the server allows", () => {

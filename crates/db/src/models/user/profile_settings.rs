@@ -294,10 +294,10 @@ fn validate_appearance_preserving(value: &Value, preserved: &Map<String, Value>)
             "motion" => &["system", "reduce", "full"],
             // The Home welcome card, once its person closes it (the guide reopens it).
             "welcome" => &["dismissed"],
-            "tokens" => {
+            "tokens" | "lightTokens" | "darkTokens" => {
                 let tokens = value
                     .as_object()
-                    .ok_or_else(|| reject("tokens must be a colour map".into()))?;
+                    .ok_or_else(|| reject(format!("{key} must be a colour map")))?;
                 for (name, colour) in tokens {
                     if !APPEARANCE_TOKENS.contains(&name.as_str()) {
                         return Err(reject(format!("token {name} is not allowed")));
@@ -415,6 +415,57 @@ mod tests {
             t.read(move |conn| appearance(conn, user))
                 .appearance_preferences,
             Some(json!({"version":1,"font":"mono"}))
+        );
+    }
+
+    #[test]
+    fn appearance_per_theme_tokens_merge_independently_and_migrate_legacy_tokens() {
+        let t = TestDb::new();
+        let user = id("david");
+        for preferences in [
+            json!({"version":1,"palette":"ocean","tokens":{"--bg-pane":"#ffffff","--text":"#0d0d12"}}),
+            json!({"tokens":null,"lightTokens":{"--bg-pane":"#ffffff","--text":"#0d0d12"}}),
+            json!({"darkTokens":{"--bg-pane":"#141820","--text":"#eef1f5"}}),
+        ] {
+            t.write(move |tx| {
+                update(
+                    tx,
+                    user,
+                    Changes {
+                        appearance_preferences: Some(preferences),
+                        ..Default::default()
+                    },
+                )
+            });
+        }
+        assert_eq!(
+            t.read(move |conn| appearance(conn, user))
+                .appearance_preferences,
+            Some(json!({
+                "version": 1,
+                "palette": "ocean",
+                "lightTokens": {"--bg-pane": "#ffffff", "--text": "#0d0d12"},
+                "darkTokens": {"--bg-pane": "#141820", "--text": "#eef1f5"},
+            }))
+        );
+        t.write(move |tx| {
+            update(
+                tx,
+                user,
+                Changes {
+                    appearance_preferences: Some(json!({"darkTokens":null})),
+                    ..Default::default()
+                },
+            )
+        });
+        assert_eq!(
+            t.read(move |conn| appearance(conn, user))
+                .appearance_preferences,
+            Some(json!({
+                "version": 1,
+                "palette": "ocean",
+                "lightTokens": {"--bg-pane": "#ffffff", "--text": "#0d0d12"},
+            }))
         );
     }
 
@@ -539,6 +590,11 @@ mod tests {
             json!({"version":1,"density":"small"}),
             json!({"version":1,"motion":"off"}),
             json!({"version":1,"tokens":{"--space-1":"#123456"}}),
+            json!({"version":1,"lightTokens":"not-a-map"}),
+            json!({"version":1,"lightTokens":{"--space-1":"#123456"}}),
+            json!({"version":1,"lightTokens":{"--accent":"red"}}),
+            json!({"version":1,"darkTokens":[]}),
+            json!({"version":1,"darkTokens":{"--accent":"rgb(256, 0, 0)"}}),
             json!({"version":1,"tokens":{"--accent":"red"}}),
             json!({"version":1,"tokens":{"--accent":"rgb(1 / 2 3)"}}),
             json!({"version":1,"tokens":{"--accent":"rgb(1 2 3 /)"}}),
@@ -564,6 +620,7 @@ mod tests {
             "rgba(10, 20, 30, .5)",
         ] {
             validate_appearance(&json!({"version":1,"tokens":{"--accent":colour}})).unwrap();
+            validate_appearance(&json!({"version":1,"lightTokens":{"--accent":colour},"darkTokens":{"--bg-pane":colour}})).unwrap();
         }
         let css = include_str!("../../../../../frontend/src/styles/tokens.css");
         let colours = css

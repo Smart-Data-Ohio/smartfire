@@ -478,17 +478,25 @@ describe("palette and font", () => {
 describe("custom palette colours", () => {
   const EDITOR = Symbol("editor");
 
-  const account = (tokens?: Readonly<Record<string, string>>) => ({
+  const account = (
+    prefs: {
+      readonly tokens?: Readonly<Record<string, string>>;
+      readonly lightTokens?: Readonly<Record<string, string>>;
+      readonly darkTokens?: Readonly<Record<string, string>>;
+    } = {},
+  ) => ({
     theme: "system" as const,
     textSize: "default" as const,
-    appearancePreferences: { version: 1, palette: "ocean", ...(tokens && { tokens }) },
+    appearancePreferences: { version: 1, palette: "ocean", ...prefs },
   });
 
-  it("shows the account's colours over its palette and reports them", async () => {
+  it("shows legacy accent-only tokens in both themes and reports them", async () => {
     const { applyAccountAppearance, appearanceSnapshot } = await load();
     const { paletteTokens } = await import("./palette.ts");
 
-    applyAccountAppearance(account({ "--accent-solid": "#123abc", "--mention-bg": "#fff0c0" }));
+    applyAccountAppearance(
+      account({ tokens: { "--accent-solid": "#123abc", "--mention-bg": "#fff0c0" } }),
+    );
 
     expect(html().style.getPropertyValue("--accent-solid")).toBe("#123abc");
     expect(html().style.getPropertyValue("--mention-bg")).toBe("#fff0c0");
@@ -496,9 +504,70 @@ describe("custom palette colours", () => {
       paletteTokens("ocean").get("--bg-pane"),
     );
     expect(appearanceSnapshot().customTokens).toEqual({
-      "--accent-solid": "#123abc",
-      "--mention-bg": "#fff0c0",
+      light: { "--accent-solid": "#123abc", "--mention-bg": "#fff0c0" },
+      dark: { "--accent-solid": "#123abc", "--mention-bg": "#fff0c0" },
     });
+    expect(appearanceSnapshot().hasLegacyCustomTokens).toBe(true);
+  });
+
+  it("scopes legacy light palettes to light only, derives companions and updates theme-color", async () => {
+    const lightMeta = document.createElement("meta");
+
+    lightMeta.name = "theme-color";
+    lightMeta.content = "#f1f4f6";
+    lightMeta.dataset.scheme = "light";
+
+    const darkMeta = document.createElement("meta");
+
+    darkMeta.name = "theme-color";
+    darkMeta.content = "#141619";
+    darkMeta.dataset.scheme = "dark";
+    document.head.append(lightMeta, darkMeta);
+
+    try {
+      const { applyAccountAppearance, appearanceSnapshot } = await load();
+
+      applyAccountAppearance(
+        account({
+          tokens: {
+            "--bg-app": "#eef1f5",
+            "--bg-sidebar": "#eef1f5",
+            "--bg-pane": "#ffffff",
+            "--text": "#0d0d12",
+          },
+        }),
+      );
+
+      expect(html().style.getPropertyValue("--bg-pane")).toMatch(/^light-dark\(#ffffff, oklch\(/);
+      expect(html().style.getPropertyValue("--text")).toMatch(/^light-dark\(#0d0d12, oklch\(/);
+      expect(html().style.getPropertyValue("--bg-sunken")).toMatch(
+        /^light-dark\(oklch\(95\.\d% .*\), oklch\(17\.0% /,
+      );
+      expect(html().style.getPropertyValue("--text-strong")).toMatch(
+        /^light-dark\(oklch\(.*\), oklch\(100% 0 0\)\)$/,
+      );
+      expect(appearanceSnapshot().customTokens.dark).toEqual({});
+      expect(lightMeta.content).toBe("#eef1f5");
+      expect(darkMeta.content).toBe("#0e181c");
+    } finally {
+      lightMeta.remove();
+      darkMeta.remove();
+    }
+  });
+
+  it("applies independent lightTokens and darkTokens as matched light-dark pairs", async () => {
+    const { applyAccountAppearance, appearanceSnapshot } = await load();
+
+    applyAccountAppearance(
+      account({
+        lightTokens: { "--bg-pane": "#ffffff", "--accent-solid": "#4353ff" },
+        darkTokens: { "--bg-pane": "#10141c", "--accent-solid": "#7c8aff" },
+      }),
+    );
+
+    expect(html().style.getPropertyValue("--bg-pane")).toBe("light-dark(#ffffff, #10141c)");
+    expect(html().style.getPropertyValue("--accent-solid")).toBe("light-dark(#4353ff, #7c8aff)");
+    expect(appearanceSnapshot().hasLegacyCustomTokens).toBe(false);
   });
 
   it("previews edits over the account's colours, and drops them back to the preset or account", async () => {
@@ -512,23 +581,29 @@ describe("custom palette colours", () => {
     const { paletteTokens } = await import("./palette.ts");
     const style = html().style;
 
-    applyAccountAppearance(account({ "--accent-solid": "#123abc" }));
-    previewCustomTokens({ "--accent-solid": "#ff0000", "--danger": "#aa0000" }, EDITOR);
+    applyAccountAppearance(account({ lightTokens: { "--accent-solid": "#123abc" } }));
+    previewCustomTokens(
+      { light: { "--accent-solid": "#ff0000", "--danger": "#aa0000" }, dark: {} },
+      EDITOR,
+    );
 
-    expect(style.getPropertyValue("--accent-solid")).toBe("#ff0000");
-    expect(style.getPropertyValue("--danger")).toBe("#aa0000");
+    expect(style.getPropertyValue("--accent-solid")).toMatch(/^light-dark\(#ff0000, oklch\(/);
+    expect(style.getPropertyValue("--danger")).toMatch(/^light-dark\(#aa0000, oklch\(/);
     // A preview is not saved: the account's own colours are unchanged.
-    expect(appearanceSnapshot().customTokens).toEqual({ "--accent-solid": "#123abc" });
+    expect(appearanceSnapshot().customTokens).toEqual({
+      light: { "--accent-solid": "#123abc" },
+      dark: {},
+    });
 
     // Reset to the preset: palette tokens go back to the palette's, others to the stylesheet's.
-    previewCustomTokens({}, EDITOR);
+    previewCustomTokens({ light: {}, dark: {} }, EDITOR);
     expect(style.getPropertyValue("--accent-solid")).toBe(
       paletteTokens("ocean").get("--accent-solid"),
     );
     expect(style.getPropertyValue("--danger")).toBe("");
 
     endCustomTokenPreview(EDITOR);
-    expect(style.getPropertyValue("--accent-solid")).toBe("#123abc");
+    expect(style.getPropertyValue("--accent-solid")).toMatch(/^light-dark\(#123abc, oklch\(/);
   });
 
   it("lets only the editor that owns the preview end it", async () => {
@@ -536,21 +611,25 @@ describe("custom palette colours", () => {
     const earlier = Symbol("earlier editor");
     const later = Symbol("later editor");
 
-    applyAccountAppearance(account({ "--accent-solid": "#123abc" }));
-    previewCustomTokens({ "--accent-solid": "#111111" }, earlier);
-    previewCustomTokens({ "--accent-solid": "#222222" }, later);
+    applyAccountAppearance(account({ lightTokens: { "--accent-solid": "#123abc" } }));
+    previewCustomTokens({ light: { "--accent-solid": "#111111" }, dark: {} }, earlier);
+    previewCustomTokens({ light: { "--accent-solid": "#222222" }, dark: {} }, later);
     endCustomTokenPreview(earlier);
 
-    expect(html().style.getPropertyValue("--accent-solid")).toBe("#222222");
+    expect(html().style.getPropertyValue("--accent-solid")).toMatch(
+      /^light-dark\(#222222, oklch\(/,
+    );
     endCustomTokenPreview(later);
-    expect(html().style.getPropertyValue("--accent-solid")).toBe("#123abc");
+    expect(html().style.getPropertyValue("--accent-solid")).toMatch(
+      /^light-dark\(#123abc, oklch\(/,
+    );
   });
 
   it("reads the colours the page paints without the custom ones, in both themes", async () => {
     const { applyAccountAppearance, baseTokenColours, previewCustomTokens } = await load();
 
-    applyAccountAppearance(account({ "--mention-bg": "#123abc" }));
-    previewCustomTokens({ "--mention-bg": "#ff0000" }, EDITOR);
+    applyAccountAppearance(account({ lightTokens: { "--mention-bg": "#123abc" } }));
+    previewCustomTokens({ light: { "--mention-bg": "#ff0000" }, dark: {} }, EDITOR);
     const seen: string[] = [];
 
     const colours = baseTokenColours(["--mention-bg"], (probe) => {
@@ -563,16 +642,16 @@ describe("custom palette colours", () => {
     expect(seen).toEqual(["", "light", "", "dark"]);
     expect(colours.light.get("--mention-bg")).toBe("rgb(1, 2, 3)");
     expect(colours.dark.get("--mention-bg")).toBe("rgb(1, 2, 3)");
-    expect(html().style.getPropertyValue("--mention-bg")).toBe("#ff0000");
+    expect(html().style.getPropertyValue("--mention-bg")).toMatch(/^light-dark\(#ff0000, oklch\(/);
   });
 
   it("keeps a palette chosen on this device over the account's colours and any preview", async () => {
     const { applyAccountAppearance, previewCustomTokens, setPalette } = await load();
     const { paletteTokens } = await import("./palette.ts");
 
-    applyAccountAppearance(account({ "--accent-solid": "#123abc" }));
+    applyAccountAppearance(account({ lightTokens: { "--accent-solid": "#123abc" } }));
     setPalette("ember");
-    previewCustomTokens({ "--accent-solid": "#ff0000" }, EDITOR);
+    previewCustomTokens({ light: { "--accent-solid": "#ff0000" }, dark: {} }, EDITOR);
 
     expect(html().style.getPropertyValue("--accent-solid")).toBe(
       paletteTokens("ember").get("--accent-solid"),

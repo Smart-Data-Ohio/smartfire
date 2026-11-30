@@ -10,51 +10,59 @@ import {
   type ColourReader,
   type ContrastResult,
   type CustomTokens,
+  type CustomTokensPatch,
   contrastReport,
+  customTokensPatch,
+  EDITOR_TOKENS,
   formatRatio,
   normalizeHex,
   PALETTE_FIELD_GROUPS,
-  PALETTE_FIELDS,
   type PaletteField,
-  presetColours,
+  type PaletteTheme,
+  presetPaints,
   resetField,
-  sameTokens,
+  sameThemeTokens,
   setFieldColour,
+  type ThemeCustomTokens,
   themeColours,
   toHex,
-  tokensPayload,
 } from "../../lib/custom-palette.ts";
 import { PALETTES } from "../../lib/palette.ts";
 import { Button } from "../../ui/button.tsx";
 import { Icon } from "../../ui/icons/icon.tsx";
-
-/** Every token the editor reads from the page. */
-const EDITOR_TOKENS = PALETTE_FIELDS.map((field) => field.token);
+import { type TabItem, Tabs } from "../../ui/tabs.tsx";
 
 const FULL_HEX = /^#?[\da-f]{6}$/i;
 
-const THEME_NAMES = { light: "light", dark: "dark" } as const;
+const THEME_TABS: readonly TabItem[] = [
+  { value: "light", label: "Light", icon: "sun" },
+  { value: "dark", label: "Dark", icon: "moon" },
+];
 
 /**
- * Settings → Appearance → Custom palette: the chosen preset's main colours, each changeable, shown
- * across the app as they change (through `previewCustomTokens`) and saved to the account in one
- * `tokens` write. Contrast below the recommended ratios is pointed out, never refused.
+ * Settings → Appearance → Custom palette: the chosen preset's main colours, editable independently
+ * for light and dark themes, shown across the app and in the preview card as they change (through
+ * `previewCustomTokens`) and saved to the account as `lightTokens` / `darkTokens`. Contrast below
+ * WCAG AA is called out for the theme being edited, never refused.
  */
 export function PaletteEditor({
   disabled,
   onSave,
 }: {
   readonly disabled: boolean;
-  readonly onSave: (tokens: CustomTokens | null) => Promise<void>;
+  readonly onSave: (patch: CustomTokensPatch) => Promise<void>;
 }) {
-  const { palette, customTokens } = useAppearance();
-  const theme = useResolvedTheme();
+  const { palette, customTokens, hasLegacyCustomTokens } = useAppearance();
+  const activeTheme = useResolvedTheme();
+  const [selectedTheme, setSelectedTheme] = useState<PaletteTheme | null>(null);
+  const editingTheme: PaletteTheme = selectedTheme ?? activeTheme;
   // This editor's claim on the preview, so a save finishing after it closed leaves the next alone.
   const [owner] = useState(() => Symbol("palette editor"));
-  // Colours being tried out; null while the editor shows the account's own.
-  const [draft, setDraft] = useState<CustomTokens | null>(null);
-  const latest = useRef<CustomTokens | null>(null);
+  // Colours being tried out across both themes; null while the editor shows the account's own.
+  const [draft, setDraft] = useState<ThemeCustomTokens | null>(null);
+  const latest = useRef<ThemeCustomTokens | null>(null);
   const tokens = draft ?? customTokens;
+  const themeTokens = tokens[editingTheme];
 
   // What each token starts from in both themes, as the page computes it (workspace CSS included).
   const bases = useMemo(() => {
@@ -62,20 +70,25 @@ export function PaletteEditor({
     const read: ColourReader = (token, scheme) => computed[scheme].get(token) ?? null;
 
     return {
-      light: presetColours(palette, "light", read),
-      dark: presetColours(palette, "dark", read),
+      light: presetPaints(palette, "light", read),
+      dark: presetPaints(palette, "dark", read),
     };
   }, [palette]);
 
-  const colours = useMemo(() => themeColours(tokens, bases), [tokens, bases]);
+  const colours = useMemo(() => themeColours(tokens, bases, palette), [tokens, bases, palette]);
   const presetLabel = PALETTES.find((choice) => choice.value === palette)?.label ?? "the preset";
-  const dirty = draft !== null && !sameTokens(draft, customTokens);
-  const customised = Object.keys(tokens).length > 0;
+  const dirty = draft !== null && !sameThemeTokens(draft, customTokens);
+  const themeCustomised = Object.keys(themeTokens).length > 0;
 
   // Leaving the page drops whatever wasn't saved.
   useEffect(() => () => endCustomTokenPreview(owner), [owner]);
 
-  const edit = (next: CustomTokens) => {
+  const editTheme = (nextThemeTokens: CustomTokens) => {
+    const next: ThemeCustomTokens =
+      editingTheme === "light"
+        ? { light: nextThemeTokens, dark: tokens.dark }
+        : { light: tokens.light, dark: nextThemeTokens };
+
     latest.current = next;
     setDraft(next);
     previewCustomTokens(next, owner);
@@ -91,9 +104,10 @@ export function PaletteEditor({
     if (draft === null) return;
 
     const sent = draft;
+    const patch = customTokensPatch(sent, customTokens, hasLegacyCustomTokens);
 
     // Edits made while the save was in flight stay on screen, unsaved.
-    void onSave(tokensPayload(sent)).then(
+    void onSave(patch).then(
       () => {
         if (latest.current === sent) discard();
       },
@@ -104,27 +118,43 @@ export function PaletteEditor({
   return (
     <div className="palette-editor">
       <p className="settings-hint text-faint">
-        Starts from {presetLabel}. Changes show across Smartfire as you edit, and apply in light and
-        dark alike once saved.
+        Starts from {presetLabel}. Light and dark custom colours save separately so customising one
+        theme never affects the other.
       </p>
-      <PalettePreview />
+      <div className="palette-editor-tabs">
+        <Tabs
+          items={THEME_TABS}
+          value={editingTheme}
+          label="Theme to customise"
+          onValueChange={(value) => {
+            if (value === "light" || value === "dark") setSelectedTheme(value);
+          }}
+        />
+        {editingTheme === activeTheme ? null : (
+          <p className="settings-hint text-muted">
+            Editing {editingTheme} colours while Smartfire is in {activeTheme} mode. The preview
+            below shows {editingTheme} mode.
+          </p>
+        )}
+      </div>
+      <PalettePreview scheme={editingTheme} />
       {PALETTE_FIELD_GROUPS.map((group) => (
         <fieldset key={group.title} className="palette-editor-group">
           <legend className="palette-editor-group-title">{group.title}</legend>
           {group.fields.map((field) => (
             <ColourField
-              key={field.token}
+              key={`${editingTheme}-${field.token}`}
               field={field}
-              colour={toHex(colours[theme].get(field.token) ?? { r: 0, g: 0, b: 0 })}
-              custom={tokens[field.token] !== undefined}
+              colour={toHex(colours[editingTheme].get(field.token) ?? { r: 0, g: 0, b: 0 })}
+              custom={themeTokens[field.token] !== undefined}
               disabled={disabled}
-              onChange={(colour) => edit(setFieldColour(tokens, field, colour))}
-              onReset={() => edit(resetField(tokens, field))}
+              onChange={(colour) => editTheme(setFieldColour(themeTokens, field, colour))}
+              onReset={() => editTheme(resetField(themeTokens, field))}
             />
           ))}
         </fieldset>
       ))}
-      <ContrastList results={contrastReport(colours)} />
+      <ContrastList theme={editingTheme} results={contrastReport(colours[editingTheme])} />
       <div className="palette-editor-actions">
         <Button
           variant="primary"
@@ -141,10 +171,10 @@ export function PaletteEditor({
         <Button
           variant="secondary"
           icon="rotate-ccw"
-          disabled={!customised || disabled}
-          onClick={() => edit({})}
+          disabled={!themeCustomised || disabled}
+          onClick={() => editTheme({})}
         >
-          Reset to {presetLabel}
+          Reset {editingTheme} to {presetLabel}
         </Button>
         {dirty ? (
           <span className="palette-editor-status text-muted" role="status">
@@ -175,20 +205,22 @@ function ColourField({
   const id = useId();
   const [text, setText] = useState(colour);
   const [shown, setShown] = useState(colour);
+  const [edited, setEdited] = useState(false);
   const [invalid, setInvalid] = useState(false);
 
   // A colour from elsewhere (the picker, a reset, another device) replaces what was typed.
   if (shown !== colour) {
     setShown(colour);
     setText(colour);
+    setEdited(false);
     setInvalid(false);
   }
 
-  const take = (hex: string) => {
+  const take = (hex: string, explicit: boolean) => {
     // Already shown as typed: the colour coming back mustn't rewrite the field.
     setShown(hex);
 
-    if (hex !== colour) onChange(hex);
+    if (hex !== colour || (explicit && !custom)) onChange(hex);
   };
 
   /** On leaving the field or Enter: a short hex is expanded, anything incomplete is pointed out. */
@@ -201,8 +233,11 @@ function ColourField({
       return;
     }
 
+    const wasEdited = edited;
+
+    setEdited(false);
     setText(hex);
-    take(hex);
+    take(hex, wasEdited);
   };
 
   return (
@@ -240,10 +275,15 @@ function ColourField({
             const typed = event.target.value;
 
             setText(typed);
+            setEdited(true);
             setInvalid(false);
 
             // Only a whole six-digit colour shows while typing: "#123" may be the start of more.
-            if (FULL_HEX.test(typed.trim())) take(normalizeHex(typed) ?? colour);
+            if (FULL_HEX.test(typed.trim())) {
+              const normalized = normalizeHex(typed);
+
+              if (normalized !== null) take(normalized, true);
+            }
           }}
           onBlur={settle}
           onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => {
@@ -273,24 +313,26 @@ function ColourField({
   );
 }
 
-/** "Meets 4.5:1", or where it falls short: "Below 4.5:1 in dark", "… in both themes". */
+/** "Meets 4.5:1", or "Below 4.5:1". */
 function verdict(result: ContrastResult): string {
-  const [only, other] = result.failing;
-
-  if (only === undefined) return `Meets ${result.minimum}:1`;
-
-  return `Below ${result.minimum}:1 ${other === undefined ? `in ${THEME_NAMES[only]}` : "in both themes"}`;
+  return result.passes ? `Meets ${result.minimum}:1` : `Below ${result.minimum}:1`;
 }
 
-/** Each text and UI pair's WCAG 2 ratio, with the ones under AA called out in words. */
-function ContrastList({ results }: { readonly results: readonly ContrastResult[] }) {
+/** Each text and UI pair's WCAG 2 ratio for the edited theme, with pairs under AA called out. */
+function ContrastList({
+  theme,
+  results,
+}: {
+  readonly theme: PaletteTheme;
+  readonly results: readonly ContrastResult[];
+}) {
   const titleId = useId();
   const low = results.filter((result) => !result.passes).length;
 
   return (
     <section className="palette-contrast" aria-labelledby={titleId}>
       <h3 id={titleId} className="palette-editor-group-title">
-        Contrast
+        Contrast ({theme})
       </h3>
       <p className="settings-hint" aria-live="polite" data-low={low > 0 || undefined}>
         {low === 0
@@ -317,12 +359,13 @@ function ContrastList({ results }: { readonly results: readonly ContrastResult[]
   );
 }
 
-/** A sidebar and a few messages in the colours on screen: selection, a mention and a button. */
-function PalettePreview() {
+/** A sidebar and a few messages in the colours of `scheme`: selection, a mention and buttons. */
+function PalettePreview({ scheme }: { readonly scheme: PaletteTheme }) {
   return (
     <figure
       className="palette-preview"
-      aria-label="Preview: a selected conversation, a mention and buttons in these colours"
+      data-scheme={scheme}
+      aria-label={`Preview (${scheme} theme): a selected conversation, a mention and buttons in these colours`}
     >
       <span className="palette-preview-sidebar" aria-hidden>
         <span className="palette-preview-row"># general</span>

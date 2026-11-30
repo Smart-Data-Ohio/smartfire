@@ -69,6 +69,8 @@ async function personalAccount(
       density: null,
       motion: null,
       tokens: null,
+      lightTokens: null,
+      darkTokens: null,
       ...preferences,
     },
   });
@@ -169,6 +171,31 @@ it("saves custom palette colours as one tokens field and clears them with null",
     palette: "ocean",
   });
   expect(document.documentElement.style.getPropertyValue("--danger-text")).toBe("");
+});
+
+it("saves lightTokens and darkTokens independently as matched light-dark pairs", async () => {
+  await personalAccount({ version: 1, palette: "ocean" });
+
+  await saveAccountPersonalAppearance({ lightTokens: { "--bg-pane": "#ffffff" } });
+  expect(document.documentElement.style.getPropertyValue("--bg-pane")).toMatch(
+    /^light-dark\(#ffffff, oklch\(/,
+  );
+
+  await saveAccountPersonalAppearance({ darkTokens: { "--bg-pane": "#10141c" } });
+  expect(document.documentElement.style.getPropertyValue("--bg-pane")).toBe(
+    "light-dark(#ffffff, #10141c)",
+  );
+  expect((await settings.load()).appearance.appearancePreferences).toEqual({
+    version: 1,
+    palette: "ocean",
+    lightTokens: { "--bg-pane": "#ffffff" },
+    darkTokens: { "--bg-pane": "#10141c" },
+  });
+
+  await saveAccountPersonalAppearance({ darkTokens: null });
+  expect(document.documentElement.style.getPropertyValue("--bg-pane")).toMatch(
+    /^light-dark\(#ffffff, oklch\(/,
+  );
 });
 
 it("keeps Forest when an Ocean save's held me response arrives after a settings.updated event", async () => {

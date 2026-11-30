@@ -3,7 +3,12 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { PALETTES, paletteTokens } from "./palette.ts";
-import { inlinePaletteTable, PALETTE_TABLE_MARKER } from "./palette-table.ts";
+import {
+  BASE_COLOURS_MARKER,
+  inlinePaletteTable,
+  PALETTE_TABLE_MARKER,
+  SIDEBAR_HEX_MARKER,
+} from "./palette-table.ts";
 
 describe("inlinePaletteTable", () => {
   it("puts every palette's own tokens where index.html's blocking script reads them", () => {
@@ -27,9 +32,11 @@ describe("inlinePaletteTable", () => {
     expect(() => inlinePaletteTable("<script></script>")).toThrow(/marker|palette/i);
   });
 
-  it("finds the marker once in index.html", () => {
+  it("finds every inline marker once in index.html", () => {
     const page = readFileSync(new URL("../../index.html", import.meta.url), "utf8");
 
     expect(page.split(PALETTE_TABLE_MARKER)).toHaveLength(2);
+    expect(page.split(BASE_COLOURS_MARKER)).toHaveLength(2);
+    expect(page.split(SIDEBAR_HEX_MARKER)).toHaveLength(2);
   });
 });

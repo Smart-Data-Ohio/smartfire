@@ -66,9 +66,6 @@
 
         if (theme === "light" || theme === "dark") {
           root.dataset.theme = theme;
-          for (const meta of document.querySelectorAll('meta[name="theme-color"][data-scheme]')) {
-            meta.media = meta.dataset.scheme === theme ? "all" : "not all";
-          }
         }
         root.dataset.textSize = ["smaller", "small", "large", "larger", "extra_large", "largest"].includes(boot.textSize)
           ? boot.textSize
@@ -87,16 +84,141 @@
 
         // A colour palette, by name: its tokens are built in here from src/lib/palette.ts
         // (vite.config.ts), the values the SPA sets when it starts. Nothing stored is applied.
+        const palettes = ["smartfire", "graphite", "ocean", "forest", "ember", "rose"];
         const presets = {/*palettes*/};
-        const palette = choice("palette", ["smartfire", "graphite", "ocean", "forest", "ember", "rose"], "smartfire");
+        const baseColours = {/*baseColours*/};
+        const sidebarHex = {/*sidebarHex*/};
+        const palette = choice("palette", palettes, "smartfire");
 
         if (typeof palette === "string" && Object.hasOwn(presets, palette)) {
           root.dataset.palette = palette;
           for (const [name, value] of Object.entries(presets[palette])) root.style.setProperty(name, value);
         }
-        if (!Object.hasOwn(device, "palette") && personal.tokens && typeof personal.tokens === "object") {
-          for (const [name, value] of Object.entries(personal.tokens)) {
-            if (name.startsWith("--") && typeof value === "string") root.style.setProperty(name, value);
+
+        const parseRgb = (raw) => {
+          if (typeof raw !== "string") return null;
+          const s = raw.trim().toLowerCase();
+          const h = /^#([\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/.exec(s)?.[1];
+          if (h) {
+            const f = h.length <= 4 ? [...h].map((d) => d + d).join("") : h;
+            return [parseInt(f.slice(0, 2), 16), parseInt(f.slice(2, 4), 16), parseInt(f.slice(4, 6), 16)];
+          }
+          const m = /^rgba?\((.*)\)$/.exec(s)?.[1];
+          if (!m) return null;
+          const comma = m.includes(",");
+          const rgbPart = comma ? m : m.split("/")[0];
+          const parts = comma ? rgbPart.split(",") : rgbPart.trim().split(/\s+/);
+          if (parts.length < 3) return null;
+          const out = parts.slice(0, 3).map((p) => {
+            const c = /^(\d+(?:\.\d+)?|\.\d+)(%?)$/.exec(p.trim());
+            if (!c) return NaN;
+            const n = Number(c[1]);
+            return Math.round(c[2] === "%" ? (n / 100) * 255 : n);
+          });
+          return out.every((n) => n >= 0 && n <= 255) ? out : null;
+        };
+        const lum = ([r, g, b]) => {
+          const lin = (c) => { const v = c / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+          return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+        };
+        const legacyScope = (toks) => {
+          const pane = parseRgb(toks["--bg-pane"]);
+          if (pane) return lum(pane) >= 0.25 ? "light" : "dark";
+          const surfs = ["--bg-sidebar", "--bg-app", "--bg-raised", "--bg-selected", "--bg-sunken", "--bg-hover", "--bg-active"]
+            .map((k) => parseRgb(toks[k])).filter(Boolean).map(lum);
+          if (surfs.length) return surfs.reduce((a, b) => a + b, 0) / surfs.length >= 0.25 ? "light" : "dark";
+          for (const k of ["--text", "--text-strong", "--text-muted"]) {
+            const c = parseRgb(toks[k]);
+            if (!c) continue;
+            const l = lum(c);
+            if (l < 0.18) return "light";
+            if (l >= 0.35) return "dark";
+          }
+          return "both";
+        };
+        const copyTokens = (src, dst) => {
+          if (!src || typeof src !== "object") return;
+          for (const [k, v] of Object.entries(src)) {
+            if (k.startsWith("--") && typeof v === "string") dst[k] = v;
+          }
+        };
+        const basePair = (name) => {
+          const p = presets[palette]?.[name];
+          const m = typeof p === "string" ? /^light-dark\((oklch\([^)]*\)), (oklch\([^)]*\))\)$/.exec(p) : null;
+          return m ? [m[1], m[2]] : baseColours[name] ?? null;
+        };
+        const derive = (toks, idx) => {
+          const keys = Object.keys(toks);
+          if (!keys.length) return {};
+          const eff = (n) => toks[n] ?? basePair(n)?.[idx];
+          const paneRgb = parseRgb(toks["--bg-pane"]);
+          const isLight = paneRgb ? lum(paneRgb) >= 0.25 : idx === 0;
+          const out = {};
+          const coreSurf = ["--bg-pane", "--bg-sidebar", "--bg-app"].some((k) => Object.hasOwn(toks, k));
+          const anySurf = coreSurf || ["--bg-raised", "--bg-selected"].some((k) => Object.hasOwn(toks, k));
+          const pane = eff("--bg-pane");
+          if (coreSurf && pane) {
+            const tint = eff("--bg-sidebar") ?? eff("--bg-app") ?? pane;
+            if (!Object.hasOwn(toks, "--bg-sunken")) out["--bg-sunken"] = isLight ? `color-mix(in oklch, ${tint} 65%, color-mix(in oklch, ${pane} 95%, black))` : `color-mix(in oklch, ${pane} 74%, black)`;
+            if (!Object.hasOwn(toks, "--bg-hover")) out["--bg-hover"] = isLight ? `color-mix(in oklch, ${pane} 94%, black)` : `color-mix(in oklch, ${pane} 92%, white)`;
+            const act = isLight ? `color-mix(in oklch, ${pane} 90%, black)` : `color-mix(in oklch, ${pane} 86%, white)`;
+            if (!Object.hasOwn(toks, "--bg-active")) out["--bg-active"] = act;
+            if (!Object.hasOwn(toks, "--bg-skeleton")) out["--bg-skeleton"] = act;
+          }
+          if ((Object.hasOwn(toks, "--text") || anySurf) && !Object.hasOwn(toks, "--text-strong")) {
+            const txt = eff("--text");
+            if (txt) out["--text-strong"] = isLight ? `color-mix(in oklch, ${txt} 92%, black)` : `color-mix(in oklch, ${txt} 60%, white)`;
+          }
+          if ((Object.hasOwn(toks, "--text-muted") || anySurf) && !Object.hasOwn(toks, "--text-faint")) {
+            const muted = eff("--text-muted");
+            if (muted && pane) out["--text-faint"] = `color-mix(in oklch, ${muted} 88%, ${pane})`;
+          }
+          if ((Object.hasOwn(toks, "--border") || coreSurf) && !Object.hasOwn(toks, "--border-strong")) {
+            const border = eff("--border");
+            if (border) out["--border-strong"] = isLight ? `color-mix(in oklch, ${border} 90%, black)` : `color-mix(in oklch, ${border} 88%, white)`;
+          }
+          if (["--accent", "--accent-solid", "--bg-pane"].some((k) => Object.hasOwn(toks, k)) && !Object.hasOwn(toks, "--accent-soft")) {
+            const acc = toks["--accent"] ?? toks["--accent-solid"] ?? eff("--accent");
+            if (acc && pane) out["--accent-soft"] = isLight ? `color-mix(in oklch, ${acc} 10%, ${pane})` : `color-mix(in oklch, ${acc} 22%, ${pane})`;
+          }
+          return out;
+        };
+
+        const custom = { light: {}, dark: {} };
+        const hasDevicePalette = palettes.includes(device.palette);
+        if (!hasDevicePalette) {
+          const legacy = {};
+          copyTokens(personal.tokens, legacy);
+          if (Object.keys(legacy).length) {
+            const scope = legacyScope(legacy);
+            if (scope === "light" || scope === "both") Object.assign(custom.light, legacy);
+            if (scope === "dark" || scope === "both") Object.assign(custom.dark, legacy);
+          }
+          copyTokens(personal.lightTokens, custom.light);
+          copyTokens(personal.darkTokens, custom.dark);
+
+          const lightAll = { ...derive(custom.light, 0), ...custom.light };
+          const darkAll = { ...derive(custom.dark, 1), ...custom.dark };
+          const names = new Set([...Object.keys(lightAll), ...Object.keys(darkAll)]);
+          for (const name of names) {
+            const base = basePair(name);
+            const l = lightAll[name] ?? base?.[0];
+            const d = darkAll[name] ?? base?.[1];
+            const val = l && d ? (l === d ? l : `light-dark(${l}, ${d})`) : (l ?? d);
+            if (val) root.style.setProperty(name, val);
+          }
+        }
+
+        const toHex = (rgb) => `#${rgb.map((c) => c.toString(16).padStart(2, "0")).join("")}`;
+        const presetBar = sidebarHex[palette] ?? sidebarHex.smartfire ?? ["#f1f4f6", "#141619"];
+        for (const meta of document.querySelectorAll('meta[name="theme-color"][data-scheme]')) {
+          const scheme = meta.dataset.scheme;
+          if (scheme === "light" || scheme === "dark") {
+            const sb = hasDevicePalette ? null : parseRgb(custom[scheme]["--bg-sidebar"]);
+            meta.content = sb ? toHex(sb) : presetBar[scheme === "light" ? 0 : 1];
+          }
+          if (theme === "light" || theme === "dark") {
+            meta.media = scheme === theme ? "all" : "not all";
           }
         }
       })();

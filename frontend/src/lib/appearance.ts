@@ -7,6 +7,13 @@ import {
 import type { AppearancePreferences } from "../gen/AppearancePreferences.ts";
 import type { TextSize } from "../gen/TextSize.ts";
 import { prefersReducedMotion } from "../motion/reduced-motion.ts";
+import {
+  EMPTY_THEME_TOKENS,
+  effectiveSidebarHex,
+  resolveAccountCustomTokens,
+  resolvedRootTokens,
+  type ThemeCustomTokens,
+} from "./custom-palette.ts";
 import { PALETTE_TOKEN_NAMES, PALETTES, type PalettePreset, paletteTokens } from "./palette.ts";
 
 /**
@@ -58,8 +65,10 @@ export interface Appearance {
   readonly palette: PalettePreset;
   readonly font: FontPreset;
   readonly personalOverride: boolean;
-  /** The account's custom palette colours (`appearancePreferences.tokens`), saved or not shown. */
-  readonly customTokens: Readonly<Record<string, string>>;
+  /** The account's per-theme custom palette colours (resolved from light/dark/legacy tokens). */
+  readonly customTokens: ThemeCustomTokens;
+  /** True while the account still stores the legacy flat `tokens` field (cleared on next save). */
+  readonly hasLegacyCustomTokens: boolean;
   /** The workspace's welcome card was put away from Home (`appearancePreferences.welcome`). */
   readonly welcomeDismissed: boolean;
 }
@@ -90,7 +99,8 @@ const DEFAULTS: Appearance = {
   palette: "smartfire",
   font: "inter",
   personalOverride: false,
-  customTokens: {},
+  customTokens: EMPTY_THEME_TOKENS,
+  hasLegacyCustomTokens: false,
   welcomeDismissed: false,
 };
 
@@ -107,7 +117,7 @@ export type { PersonalAppearance };
 let appliedTokens: readonly string[] = [];
 
 /** Colours the palette editor is trying out, shown over the account's until saved or dropped. */
-let previewTokens: Readonly<Record<string, string>> | null = null;
+let previewTokens: ThemeCustomTokens | null = null;
 
 /** The editor instance whose preview is on screen: only it may end the preview. */
 let previewOwner: symbol | null = null;
@@ -130,8 +140,6 @@ function writeAttributes(appearance: Appearance): void {
   } else {
     dataset.theme = appearance.theme;
   }
-
-  writeThemeColor(appearance.theme);
 
   dataset.textSize = appearance.textSize;
 
@@ -162,8 +170,9 @@ function writeAttributes(appearance: Appearance): void {
 }
 
 /**
- * Sets the custom palette's colours on <html> over the palette's: the editor's preview while it
- * has one, else the account's. A palette chosen on this device leaves both out.
+ * Sets the custom palette's colours (and derived companion tokens) on <html> as `light-dark()`
+ * pairs over the preset's: the editor's preview while it has one, else the account's. A palette
+ * chosen on this device leaves both out.
  */
 function writeCustomTokens(): void {
   const root = document.documentElement;
@@ -176,21 +185,25 @@ function writeCustomTokens(): void {
     else root.style.removeProperty(name);
   }
 
-  const tokens =
+  const custom =
     overrides.palette === undefined && !customTokensLifted
-      ? (previewTokens ?? personalAppearance(accountPreferences)?.tokens ?? {})
-      : {};
+      ? (previewTokens ?? resolveAccountCustomTokens(personalAppearance(accountPreferences)))
+      : EMPTY_THEME_TOKENS;
 
-  appliedTokens = Object.keys(tokens);
+  const resolved = resolvedRootTokens(custom, current.palette);
 
-  for (const [name, value] of Object.entries(tokens)) root.style.setProperty(name, value);
+  appliedTokens = [...resolved.keys()];
+
+  for (const [name, value] of resolved) root.style.setProperty(name, value);
+
+  if (!customTokensLifted) writeThemeColor(current.theme, custom);
 }
 
 /**
  * Shows `tokens` as the custom palette on this device while the editor `owner` tries them out,
  * without saving them.
  */
-export function previewCustomTokens(tokens: Readonly<Record<string, string>>, owner: symbol): void {
+export function previewCustomTokens(tokens: ThemeCustomTokens, owner: symbol): void {
   previewTokens = tokens;
   previewOwner = owner;
   writeCustomTokens();
@@ -249,14 +262,26 @@ export function baseTokenColours(
 }
 
 /**
- * Points index.html's two `theme-color` metas at the theme on screen: each follows the OS under
- * "system", and a pinned theme switches its own on and the other off.
+ * Points index.html's two `theme-color` metas at the theme on screen and keeps each scheme's
+ * colour aligned with the effective sidebar background (`--bg-sidebar`).
  */
-function writeThemeColor(theme: ThemePreference): void {
+function writeThemeColor(
+  theme: ThemePreference,
+  custom: ThemeCustomTokens = current.customTokens,
+): void {
+  const sidebar = effectiveSidebarHex(
+    overrides.palette === undefined ? custom : EMPTY_THEME_TOKENS,
+    current.palette,
+  );
+
   for (const meta of document.querySelectorAll<HTMLMetaElement>(
     'meta[name="theme-color"][data-scheme]',
   )) {
     const scheme = meta.dataset.scheme;
+
+    if (scheme === "light" || scheme === "dark") {
+      meta.content = sidebar[scheme];
+    }
 
     meta.media =
       theme === "system"
@@ -303,7 +328,8 @@ function commit(next: Omit<Appearance, "theme">): void {
     density: overrides.density ?? account?.density ?? DEFAULTS.density,
     motion: overrides.motion ?? account?.motion ?? DEFAULTS.motion,
     personalOverride: Object.keys(overrides).length > 0,
-    customTokens: account?.tokens ?? DEFAULTS.customTokens,
+    customTokens: resolveAccountCustomTokens(account),
+    hasLegacyCustomTokens: account?.tokens !== undefined,
     welcomeDismissed: account?.welcome === "dismissed",
   };
   writeAttributes(current);
