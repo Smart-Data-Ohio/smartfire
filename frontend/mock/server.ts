@@ -1019,8 +1019,12 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
       }
     }
 
-    if (record.memberIds.includes(VIEWER_ID)) {
-      // A new message brings back a DM the viewer closed.
+    // `Room::receive`: a message brings back a DM the viewer closed, unless it's a system note
+    // (say a rename) or from someone they ignore.
+    const reopens =
+      !message.systemNote && (creatorId === VIEWER_ID || !world.ignored.has(creatorId));
+
+    if (record.memberIds.includes(VIEWER_ID) && (record.closed !== true || reopens)) {
       if (record.closed === true) record.closed = false;
       events.push({ topic: "user", type: "sidebar.row.upserted", data: sidebarRow(record) });
     }

@@ -44,6 +44,8 @@ export interface RowActions {
   readonly openMenuAt: (row: Row, x: number, y: number) => void;
   /** Opens it from an element (the "⋯" button, or the row itself for Shift+F10). */
   readonly openMenuFrom: (row: Row, element: HTMLElement, keyboard: boolean) => void;
+  /** The room whose menu is open, if any: its "⋯" button reports itself expanded. */
+  readonly menuRoomId: number | null;
 }
 
 const noop = () => {};
@@ -55,6 +57,7 @@ export const RowActionsContext = createContext<RowActions>({
   onBlur: noop,
   openMenuAt: noop,
   openMenuFrom: noop,
+  menuRoomId: null,
 });
 
 /** Whether someone (other than the viewer) is typing in the room right now. */
@@ -387,6 +390,7 @@ export function SidebarRow({
           size="sm"
           tabIndex={-1}
           aria-haspopup="menu"
+          aria-expanded={actions.menuRoomId === room.id}
           tooltipPlacement="right"
           className="sidebar-row-more"
           onClick={(event) => actions.openMenuFrom(row, event.currentTarget, event.detail === 0)}

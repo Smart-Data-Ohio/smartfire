@@ -160,6 +160,9 @@ export default function RoomSettingsDialog({
     membershipEpoch.current += 1;
 
     if (memberSync !== "idle") setMemberSync("idle");
+
+    // Settings closed under it (say Back): the leave confirmation goes with them.
+    if (confirmingLeave) setConfirmingLeave(false);
   }
 
   useEffect(() => {
@@ -242,6 +245,8 @@ export default function RoomSettingsDialog({
   const noun = NOUN[kind];
   // What the room is now: the privacy toggle changes `kind` before anything is saved.
   const savedKind = form === null ? kind : (managed(form) ?? kind);
+  // Leaving the last seat of a room only its members can add people to strands it.
+  const lastMember = form !== null && savedKind !== "open" && form.userIds.length <= 1;
   const members = hasMemberList(kind);
   const emailable = kind !== "board";
   const taggable = kind === "board" && form !== null && form.canSubmit;
@@ -645,7 +650,9 @@ export default function RoomSettingsDialog({
               <span className="room-danger-hint">
                 {savedKind === "open"
                   ? "You can rejoin anytime from Browse channels."
-                  : "You won't see it until someone adds you back."}
+                  : lastMember
+                    ? "You're the last member. If you leave, nobody can add anyone back."
+                    : "You won't see it until someone adds you back."}
               </span>
             </div>
             <Button
@@ -790,12 +797,12 @@ export default function RoomSettingsDialog({
           roomId={roomId}
           kind={savedKind}
           displayName={form.displayName}
-          open={confirmingLeave}
+          memberCount={form.userIds.length}
+          stageRoles={form.stageRoles}
+          // Leaving takes them home from the room, which closes settings; anywhere else (say Back
+          // left it meanwhile), settings are already closed.
+          open={open && confirmingLeave}
           onOpenChange={setConfirmingLeave}
-          // On the room, leaving takes them home, which closes settings; anywhere else, close it.
-          onLeft={() => {
-            if (!stillOnRoom()) close();
-          }}
         />
       )}
     </>

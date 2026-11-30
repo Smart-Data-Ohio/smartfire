@@ -183,8 +183,10 @@ export function createRoomManagement(
 
     const raw = field(body, "userIds");
     const ids: number[] = [];
+    // An update may leave the members out to keep them; creating names them.
+    const membersSent = raw !== undefined;
 
-    if (type !== "open") {
+    if (type !== "open" && (creating || membersSent)) {
       if (!Array.isArray(raw)) throw validation("userIds", "must be an array of numeric ids");
 
       for (const value of raw) {
@@ -198,6 +200,7 @@ export function createRoomManagement(
     return {
       type,
       ids,
+      membersSent,
       hasRemainingIds: Array.isArray(raw) && raw.length > 0,
       name: nullableString(body, "name", creating),
       iconName: nullableString(body, "iconName", creating),
@@ -361,6 +364,10 @@ export function createRoomManagement(
         "Type cannot convert this room to that type",
       );
 
+    // Rust's `RoomTypeUpdate::KeepClosed`: only a room that's already private keeps its members.
+    if (input.type !== "open" && !input.membersSent && oldType !== input.type)
+      throw roomInvalid("userIds", "is required", "User ids is required");
+
     // Numeric [] follows the classic empty-array path, not its [""] sentinel.
     if (input.type === "stage" && input.hasRemainingIds) {
       const hosts = [...huddles.roomRoles(record)].flatMap(([id, role]) =>
@@ -397,7 +404,9 @@ export function createRoomManagement(
         ? oldType === "open"
           ? record.memberIds
           : [...new Set([...record.memberIds, ...activeUsers().map((user) => user.id)])]
-        : input.ids;
+        : input.membersSent
+          ? input.ids
+          : record.memberIds;
 
     for (const id of previousMembers) {
       if (!record.memberIds.includes(id)) revokeForMembership(roomId, id);

@@ -979,6 +979,7 @@ export function Sidebar() {
         keyboard,
       });
     },
+    menuRoomId: menu?.roomId ?? null,
   };
 
   const menuRow = menu === null ? undefined : view.rows[menu.roomId];

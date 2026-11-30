@@ -336,6 +336,50 @@ describe("directs", () => {
 
     expect(cleared.room.name).toBeNull();
     expect((await send(server, "PATCH", path, { name: "x".repeat(101) })).status).toBe(422);
+  });
+
+  it("keeps a closed group closed when it's renamed", async () => {
+    const { server } = harness();
+    const events = collect(server);
+
+    await expectStatus(server, "POST", `/api/v1/directs/${rooms.groupDm}/close`, null, 204);
+
+    const closedAt = events.length;
+
+    await expectStatus(server, "PATCH", `/api/v1/directs/${rooms.groupDm}`, { name: "Crew" }, 200);
+
+    // The rename's system note doesn't bring it back, nor does any row event.
+    const sidebar = await get<Sidebar>(server, "/api/v1/sidebar");
+
+    expect(sidebar.rows.some((row) => row.room.id === rooms.groupDm)).toBe(false);
+    expect(
+      events
+        .slice(closedAt)
+        .some(
+          (event) =>
+            event.type === "sidebar.row.upserted" &&
+            "room" in event.data &&
+            event.data.room.id === rooms.groupDm,
+        ),
+    ).toBe(false);
+
+    // A real message from the viewer does.
+    await expectStatus(
+      server,
+      "POST",
+      `/api/v1/rooms/${rooms.groupDm}/messages`,
+      messageBody("reopen", "hi"),
+      201,
+    );
+
+    const reopened = await get<Sidebar>(server, "/api/v1/sidebar");
+
+    expect(reopened.rows.some((row) => row.room.id === rooms.groupDm)).toBe(true);
+  });
+
+  it("refuses to rename a one-to-one room", async () => {
+    const { server } = harness();
+
     expect(
       (await send(server, "PATCH", `/api/v1/directs/${rooms.dmMaya}`, { name: "Us" })).status,
     ).toBe(422);

@@ -74,7 +74,10 @@ export function createDirects(ctx: S2Context): Directs {
   const sameMembers = (record: RoomRecord, members: ReadonlySet<number>) =>
     record.memberIds.length === members.size && record.memberIds.every((id) => members.has(id));
 
+  /** The row as it changed, unless the viewer closed it: their sidebar doesn't list it. */
   const upserted = (record: RoomRecord) => {
+    if (record.closed === true) return;
+
     ctx.publish([
       {
         topic: "user",

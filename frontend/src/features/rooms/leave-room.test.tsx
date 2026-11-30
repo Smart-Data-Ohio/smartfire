@@ -36,6 +36,7 @@ import SwitcherDialog from "../switcher/switcher-dialog.tsx";
 import { welcomeStore } from "../welcome/welcome-store.ts";
 import LeaveRoomDialog from "./leave-room-dialog.tsx";
 import RoomSettingsDialog from "./room-settings-dialog.tsx";
+import { RoomSettingsHost, settingsOverState } from "./room-settings-host.tsx";
 
 const { rooms } = SEED_IDS;
 
@@ -233,6 +234,15 @@ const CHANNELS = [
   },
 ] as const;
 
+/** What the leave confirmation adds when it can't tell how many members a room has. */
+const UNKNOWN = "If you're the last member, nobody will be able to add anyone back.";
+
+/** What it says to the last member of a room only its members can add people to. */
+const LAST = "You're the last member of this";
+
+/** What it says of a stage when it can't tell whether the viewer is its only host. */
+const MAYBE_HOST = "If you're its only host, leaving ends any live stage";
+
 const BOARD_COPY = {
   kind: "board",
   displayName: "Roadmap",
@@ -296,6 +306,19 @@ describe("a channel's row menu", () => {
 });
 
 describe("the sidebar", () => {
+  it("marks a row's options button expanded while its menu is open", async () => {
+    const { user } = await mount(`/r/${OPEN}`, () => <Sidebar />);
+    const options = screen.getByRole("button", { name: "quiet options" });
+
+    expect(options.getAttribute("aria-expanded")).toBe("false");
+    await user.click(options);
+    await screen.findByRole("menuitem", { name: "Leave channel" });
+    expect(options.getAttribute("aria-expanded")).toBe("true");
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(options.getAttribute("aria-expanded")).toBe("false"));
+  });
+
   it("leaves a channel from its row's menu, takes the viewer home, and drops the dialog", async () => {
     const { router, user } = await mount(`/r/${OPEN}`, () => <Sidebar />);
 
@@ -330,7 +353,6 @@ describe("LeaveRoomDialog", () => {
       });
 
       const onOpenChange = vi.fn();
-      const onLeft = vi.fn();
 
       const { user } = await mount("/", () => null, {
         home: () => (
@@ -340,7 +362,6 @@ describe("LeaveRoomDialog", () => {
             displayName={room.displayName}
             open
             onOpenChange={onOpenChange}
-            onLeft={onLeft}
           />
         ),
       });
@@ -353,9 +374,67 @@ describe("LeaveRoomDialog", () => {
       await waitFor(() => expect(toastTitled(room.toast)).toBeDefined());
       expect(leave).toHaveBeenCalledWith(room.roomId);
       expect(onOpenChange).toHaveBeenCalledWith(false);
-      expect(onLeft).toHaveBeenCalled();
     },
   );
+
+  /** The confirmation's copy for `roomId`, as the sidebar opens it (no props beyond the row's). */
+  async function sidebarCopy(roomId: number, kind: RoomKind, displayName: string) {
+    await mount("/", () => null, {
+      home: () => (
+        <LeaveRoomDialog
+          roomId={roomId}
+          kind={kind}
+          displayName={displayName}
+          open
+          onOpenChange={() => undefined}
+        />
+      ),
+    });
+
+    return alertText();
+  }
+
+  it("hedges when it doesn't know a private room's size (a row lists no members)", async () => {
+    const copy = await sidebarCopy(PRIVATE, "closed", "launch-planning");
+
+    expect(copy).toContain(
+      "You'll lose access to this private channel until someone adds you back.",
+    );
+    expect(copy).toContain(UNKNOWN);
+    expect(copy).not.toContain(LAST);
+  });
+
+  it("doesn't hedge once the room's header has its member count", async () => {
+    expect((await openRoom(PRIVATE)).memberCount).toBeGreaterThan(1);
+
+    const copy = await sidebarCopy(PRIVATE, "closed", "launch-planning");
+
+    expect(copy).toContain(
+      "You'll lose access to this private channel until someone adds you back.",
+    );
+    expect(copy).not.toContain(UNKNOWN);
+    expect(copy).not.toContain(LAST);
+  });
+
+  it("warns the last member that nobody can add anyone back", async () => {
+    mutations.setRoomDetail({ ...(await openRoom(PRIVATE)), memberCount: 1 }, beginRoomRequest());
+
+    const copy = await sidebarCopy(PRIVATE, "closed", "launch-planning");
+
+    expect(copy).toContain(
+      "You're the last member of this private channel. If you leave, it stays empty and nobody can open its settings to add anyone back.",
+    );
+    expect(copy).not.toContain("until someone adds you back");
+  });
+
+  it("says a stage may lose its host when it can't tell who hosts", async () => {
+    const copy = await sidebarCopy(STAGE, "stage", "Town Hall");
+
+    expect(copy).toContain("You'll lose access to this stage until someone adds you back.");
+    expect(copy).toContain(
+      "If you're its only host, leaving ends any live stage and makes another member the host.",
+    );
+  });
 
   it("can't be dismissed while leaving", async () => {
     let finish: () => void = () => undefined;
@@ -510,6 +589,105 @@ describe("room settings", () => {
 
   const settings = () => <RoomSettingsDialog roomId={OPEN} open onOpenChange={() => undefined} />;
 
+  /** Opens settings on `form`, then its leave confirmation; the Leave section and the dialog's text. */
+  async function confirmLeaving(loaded: RoomForm) {
+    vi.spyOn(actions.rooms, "editForm").mockResolvedValue(loaded);
+
+    const { user } = await mount(`/r/${OPEN}/settings`, settings);
+    const section = await screen.findByRole("region", { name: "Leave" });
+
+    await user.click(within(section).getByRole("button", { name: "Leave…" }));
+    await screen.findByRole("alertdialog");
+
+    return { hint: section.textContent ?? "", copy: alertText() };
+  }
+
+  it("tells the last member of a private room nobody can add anyone back", async () => {
+    const { hint, copy } = await confirmLeaving(
+      form("closed", { canSubmit: false, userIds: [viewer().user.id] }),
+    );
+
+    expect(hint).toContain("You're the last member. If you leave, nobody can add anyone back.");
+    expect(hint).not.toContain("until someone adds you back");
+    expect(copy).toContain("You're the last member of this private channel.");
+    expect(copy).not.toContain("until someone adds you back");
+  });
+
+  it("knows a private room's size from its members, without hedging", async () => {
+    const { hint, copy } = await confirmLeaving(form("closed", { canSubmit: false }));
+
+    expect(hint).toContain("You won't see it until someone adds you back.");
+    expect(copy).toContain(
+      "You'll lose access to this private channel until someone adds you back.",
+    );
+    expect(copy).not.toContain(UNKNOWN);
+  });
+
+  it("warns a stage's only host that leaving ends the stage and hands it on", async () => {
+    const me = viewer().user.id;
+
+    const { copy } = await confirmLeaving(
+      form("stage", {
+        canSubmit: false,
+        userIds: [me, 5],
+        stageRoles: [
+          { userId: me, role: "host" },
+          { userId: 5, role: "listener" },
+        ],
+      }),
+    );
+
+    expect(copy).toContain(
+      "You're its only host, so leaving ends any live stage and makes another member the host.",
+    );
+    expect(copy).not.toContain(MAYBE_HOST);
+  });
+
+  it("says nothing of hosting when another host stays", async () => {
+    const me = viewer().user.id;
+
+    const { copy } = await confirmLeaving(
+      form("stage", {
+        canSubmit: false,
+        userIds: [me, 5],
+        stageRoles: [
+          { userId: me, role: "host" },
+          { userId: 5, role: "host" },
+        ],
+      }),
+    );
+
+    expect(copy).toContain("You'll lose access to this stage until someone adds you back.");
+    expect(copy).not.toContain("only host");
+  });
+
+  it("doesn't put back someone removed while settings were open, on a topic-only save", async () => {
+    const { user } = await mount(`/r/${PRIVATE}/settings`, (roomId) => (
+      <RoomSettingsDialog roomId={roomId} open onOpenChange={() => undefined} />
+    ));
+
+    const topic = await screen.findByRole("textbox", { name: "Topic" });
+    const before = await actions.rooms.editForm(PRIVATE);
+    const departed = before.userIds.find((id) => id !== viewer().user.id);
+
+    expect(departed).toBeDefined();
+
+    // Someone else takes them out (or they leave) while this form still lists them.
+    await actions.rooms.update(PRIVATE, {
+      type: "closed",
+      userIds: before.userIds.filter((id) => id !== departed),
+    });
+
+    await user.type(topic, "Launch week");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(toastTitled("Changes saved")).toBeDefined());
+
+    const after = await actions.rooms.editForm(PRIVATE);
+
+    expect(after.topic).toBe("Launch week");
+    expect(after.memberIds).not.toContain(departed);
+  });
+
   it.each([
     ["an administrator", { canSubmit: true, canDelete: true }],
     ["a member who can't change it", { canSubmit: false, canDelete: false }],
@@ -567,6 +745,78 @@ describe("room settings", () => {
     await mount(`/r/${OPEN}/settings`, settings);
     await screen.findByRole("region", { name: "Delete" });
     expect(screen.queryByRole("region", { name: "Leave" })).toBeNull();
+  });
+});
+
+describe("room settings over the room", () => {
+  const LEAVE_TITLE = "Leave #launch-planning?";
+
+  /** Settings for the private channel: over the room, as its header opens them, or on their own. */
+  async function openSettings(over: boolean) {
+    const mounted = await mount(over ? `/r/${PRIVATE}` : `/r/${PRIVATE}/settings`, (roomId) => (
+      <RoomSettingsHost roomId={roomId} />
+    ));
+
+    if (over) {
+      await act(() =>
+        mounted.router.navigate({
+          to: "/r/$roomId/settings",
+          params: { roomId: PRIVATE },
+          state: settingsOverState(PRIVATE),
+        }),
+      );
+    }
+
+    const section = await screen.findByRole("region", { name: "Leave" });
+
+    await mounted.user.click(within(section).getByRole("button", { name: "Leave…" }));
+    await screen.findByRole("alertdialog", { name: LEAVE_TITLE });
+
+    return mounted;
+  }
+
+  /** Lets anything the leave set off (a step back, a redirect) land. */
+  async function settle(router: Awaited<ReturnType<typeof mount>>["router"]) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      await router.load();
+    });
+  }
+
+  it.each([
+    ["opened from the room", true],
+    ["opened directly", false],
+  ])("lands home after leaving from settings %s, not back in the room", async (_how, over) => {
+    const { router, user } = await openSettings(over);
+    const confirm = screen.getByRole("alertdialog", { name: LEAVE_TITLE });
+
+    await user.click(within(confirm).getByRole("button", { name: "Leave channel" }));
+
+    await waitFor(() => expect(toastTitled("Left #launch-planning")).toBeDefined());
+    await waitFor(() => expect(router.state.location.pathname).toBe("/"));
+    await settle(router);
+    expect(router.state.location.pathname).toBe("/");
+  });
+
+  it("drops the leave confirmation when Back closes settings", async () => {
+    const { router } = await openSettings(true);
+
+    await act(() => router.history.back());
+    await settle(router);
+
+    expect(router.state.location.pathname).toBe(`/r/${PRIVATE}`);
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+
+    // Settings opened again start without it.
+    await act(() =>
+      router.navigate({
+        to: "/r/$roomId/settings",
+        params: { roomId: PRIVATE },
+        state: settingsOverState(PRIVATE),
+      }),
+    );
+    await screen.findByRole("region", { name: "Leave" });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 });
 

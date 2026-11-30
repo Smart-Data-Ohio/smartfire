@@ -72,13 +72,18 @@ const updateFields = {
   voiceUserLimit: Schema.optionalKey(Schema.NullOr(Schema.Int)),
 };
 
-/** Omitted name/icon retain their values; null clears them. Members replace the full list. */
+const memberUpdateFields = { userIds: Schema.optionalKey(Schema.Array(UserId)) };
+
+/**
+ * Omitted attributes retain their values; null clears them. Members, when sent, replace the full
+ * list (required when making an open room private).
+ */
 export const UpdateRoom = Schema.Union([
   Schema.Struct({ type: Schema.Literal("open"), ...updateFields }),
-  Schema.Struct({ type: Schema.Literal("closed"), ...updateFields, ...memberFields }),
-  Schema.Struct({ type: Schema.Literal("voice"), ...updateFields, ...memberFields }),
-  Schema.Struct({ type: Schema.Literal("stage"), ...updateFields, ...memberFields }),
-  Schema.Struct({ type: Schema.Literal("board"), ...updateFields, ...memberFields }),
+  Schema.Struct({ type: Schema.Literal("closed"), ...updateFields, ...memberUpdateFields }),
+  Schema.Struct({ type: Schema.Literal("voice"), ...updateFields, ...memberUpdateFields }),
+  Schema.Struct({ type: Schema.Literal("stage"), ...updateFields, ...memberUpdateFields }),
+  Schema.Struct({ type: Schema.Literal("board"), ...updateFields, ...memberUpdateFields }),
 ]);
 
 export type UpdateRoomPin = Assert<Pinned<typeof UpdateRoom, GeneratedUpdateRoom>>;

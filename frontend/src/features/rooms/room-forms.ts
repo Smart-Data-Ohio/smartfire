@@ -150,9 +150,19 @@ export function createBody(
   }
 }
 
+/** Whether `draft` holds a different set of people from `saved` (order and repeats aside). */
+function membersChanged(saved: readonly number[], draft: readonly number[]): boolean {
+  const before = new Set(saved);
+  const after = new Set(draft);
+
+  return before.size !== after.size || [...after].some((id) => !before.has(id));
+}
+
 /**
  * The PATCH for `draft` against the loaded `form`: unchanged attributes are left out (so a legacy
- * icon the server no longer knows stays writable), and the member list is always the full set.
+ * icon the server no longer knows stays writable). The member list, the full set, goes only when
+ * it changed or the room changes type: someone who left while the form was open isn't put back
+ * by a rename.
  */
 export function updateBody(form: RoomForm, kind: ManagedKind, draft: RoomDraft): UpdateRoom {
   const name = draft.name.trim();
@@ -183,19 +193,22 @@ export function updateBody(form: RoomForm, kind: ManagedKind, draft: RoomDraft):
     ...limitChange,
   };
 
-  const userIds = [...new Set(draft.userIds)];
+  const members =
+    kind !== form.type || membersChanged(form.userIds, draft.userIds)
+      ? { ...changes, userIds: [...new Set(draft.userIds)] }
+      : changes;
 
   switch (kind) {
     case "open":
       return { type: "open", ...changes };
     case "closed":
-      return { type: "closed", ...changes, userIds };
+      return { type: "closed", ...members };
     case "voice":
-      return { type: "voice", ...changes, userIds };
+      return { type: "voice", ...members };
     case "stage":
-      return { type: "stage", ...changes, userIds };
+      return { type: "stage", ...members };
     case "board":
-      return { type: "board", ...changes, userIds };
+      return { type: "board", ...members };
   }
 }
 
@@ -245,12 +258,7 @@ export function isDirty(form: RoomForm, kind: RoomKind, draft: RoomDraft): boole
   if (draft.voiceUserLimit !== undefined && draft.voiceUserLimit !== form.voiceUserLimit)
     return true;
 
-  if (!hasMemberList(kind)) return false;
-
-  const before = new Set(form.userIds);
-  const after = new Set(draft.userIds);
-
-  return before.size !== after.size || [...after].some((id) => !before.has(id));
+  return hasMemberList(kind) && membersChanged(form.userIds, draft.userIds);
 }
 
 /**

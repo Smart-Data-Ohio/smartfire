@@ -196,7 +196,6 @@ describe("board settings", () => {
       expect(update).toHaveBeenCalledWith(BOARD, {
         type: "board",
         name: "Shipped",
-        userIds: [1, 2],
       }),
     );
   });
@@ -290,11 +289,11 @@ describe("room integration membership", () => {
     await user.type(screen.getByLabelText("Name"), "renamed");
     await user.click(screen.getByRole("button", { name: "Save changes" }));
 
+    // The members match the refreshed form, bot included, so no list goes: the server keeps it.
     await waitFor(() =>
       expect(update).toHaveBeenCalledWith(CLOSED, {
         type: "closed",
         name: "renamed",
-        userIds: [1, 2, BOT],
       }),
     );
   });
@@ -347,7 +346,6 @@ describe("room integration membership", () => {
       expect(update).toHaveBeenCalledWith(CLOSED, {
         type: "closed",
         name: "renamed",
-        userIds: [1, 2],
       }),
     );
   });
@@ -475,7 +473,6 @@ describe("room integration membership", () => {
       expect(update).toHaveBeenCalledWith(CLOSED, {
         type: "closed",
         name: "renamed",
-        userIds: [1, 2, BOT],
       }),
     );
   });
@@ -530,7 +527,6 @@ describe("room integration membership", () => {
       expect(update).toHaveBeenCalledWith(CLOSED, {
         type: "closed",
         name: "renamed",
-        userIds: [1, 2, BOT],
       }),
     );
   });
@@ -593,7 +589,6 @@ describe("room integration membership", () => {
       expect(update).toHaveBeenCalledWith(CLOSED, {
         type: "closed",
         name: "renamed",
-        userIds: [1, 2, BOT],
       }),
     );
   });
@@ -668,7 +663,6 @@ describe("channel topic settings", () => {
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     expect(update).toHaveBeenCalledWith(CLOSED, {
       type: "closed",
-      userIds: [1, 2],
       topic: "🦀 Planning",
     });
   });
@@ -737,7 +731,6 @@ describe("voice bitrate settings", () => {
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     expect(update).toHaveBeenCalledWith(CLOSED, {
       type: "closed",
-      userIds: [1, 2],
       voiceBitrate: 384_000,
     });
   });
@@ -757,7 +750,6 @@ describe("voice bitrate settings", () => {
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     expect(update).toHaveBeenCalledWith(CLOSED, {
       type: "closed",
-      userIds: [1, 2],
       voiceBitrate: null,
     });
   });
@@ -874,7 +866,6 @@ describe("voice user limit settings", () => {
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     expect(update).toHaveBeenCalledWith(CLOSED, {
       type: "voice",
-      userIds: [1, 2],
       voiceUserLimit: limit,
     });
   });
@@ -895,7 +886,6 @@ describe("voice user limit settings", () => {
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     expect(update).toHaveBeenCalledWith(CLOSED, {
       type: "closed",
-      userIds: [1, 2],
       voiceUserLimit: null,
     });
   });

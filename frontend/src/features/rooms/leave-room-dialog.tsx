@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import type { RoomFormStageRole } from "../../gen/RoomFormStageRole.ts";
 import type { RoomKind } from "../../gen/RoomKind.ts";
 import type { State } from "../../store/state.ts";
 import { store, useStore } from "../../store/store.ts";
@@ -15,15 +16,16 @@ interface LeaveRoomDialogProps {
   readonly kind: RoomKind;
   readonly displayName: string;
   /**
-   * How many people are in a group DM, the viewer included; read from the store when left out.
-   * Only a group DM's copy uses it.
+   * How many people are in the room, the viewer included; read from the store when left out.
+   * A public channel's copy doesn't use it.
    */
   readonly memberCount?: number | null;
+  /** A stage's roles as its settings loaded them; read from the store's roster when left out. */
+  readonly stageRoles?: readonly RoomFormStageRole[];
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   /** The dialog has finished closing: the host can stop rendering it. */
   readonly onExited?: () => void;
-  readonly onLeft?: () => void;
 }
 
 /** What the confirmation says and does, by kind of room. */
@@ -36,10 +38,21 @@ interface LeaveCopy {
 }
 
 /**
- * The group's size as the client knows it: the header's member count, else the sidebar row's
- * other members plus the viewer (a group everyone else left lists only the viewer).
+ * Whether the viewer is a stage's only host, whose leaving ends any live stage and makes someone
+ * else the host (`stage::host_departed`). `null` when the client can't tell.
  */
-function knownMemberCount(state: State, roomId: number): number | null {
+type Hosting = "sole" | "not-sole" | null;
+
+function viewerIdOf(state: State): number | null {
+  return state.me?.user.id ?? state.boot?.user.id ?? null;
+}
+
+/**
+ * The room's size as the client knows it: the header's member count, else, for a DM, the sidebar
+ * row's other members plus the viewer (a group everyone else left lists only the viewer). Other
+ * rows don't list their members.
+ */
+function knownMemberCount(state: State, roomId: number, kind: RoomKind): number | null {
   const detail = state.rooms[roomId]?.detail;
 
   if (detail !== undefined && detail !== null) {
@@ -47,9 +60,33 @@ function knownMemberCount(state: State, roomId: number): number | null {
   }
 
   const row = state.sidebar.rows[roomId];
-  const viewerId = state.me?.user.id ?? state.boot?.user.id ?? null;
 
-  return row === undefined ? null : row.directMemberIds.filter((id) => id !== viewerId).length + 1;
+  if (kind !== "direct" || row === undefined) {
+    return null;
+  }
+
+  const viewerId = viewerIdOf(state);
+
+  return row.directMemberIds.filter((id) => id !== viewerId).length + 1;
+}
+
+function hostingOf(roles: readonly RoomFormStageRole[], viewerId: number | null): Hosting {
+  const hosts = roles.filter((entry) => entry.role === "host");
+
+  return hosts.length === 1 && hosts[0]?.userId === viewerId ? "sole" : "not-sole";
+}
+
+/** The stage's roster when it's loaded, else the viewer's own role (only a host can be the last). */
+function knownHosting(state: State, roomId: number): Hosting {
+  const roster = state.stages[roomId]?.members;
+
+  if (roster !== undefined) {
+    return hostingOf(roster, viewerIdOf(state));
+  }
+
+  const role = state.rooms[roomId]?.detail?.membership.stageRole;
+
+  return role === undefined || role === "host" ? null : "not-sole";
 }
 
 /**
@@ -68,20 +105,58 @@ function groupConsequence(memberCount: number | null): string {
     : "You'll stop receiving messages here, and the group will see that you left. Someone in the group can add you back later; if everyone leaves, the conversation is permanently deleted.";
 }
 
-/** What leaving a room that isn't a DM does: only a public channel can be joined again unasked. */
-function roomConsequence(kind: Exclude<RoomKind, "direct">, noun: string): string {
+interface RoomFacts {
+  readonly kind: Exclude<RoomKind, "direct">;
+  readonly memberCount: number | null;
+  readonly hosting: Hosting;
+}
+
+function stageNote(hosting: Hosting): string | null {
+  if (hosting === "sole") {
+    return "You're its only host, so leaving ends any live stage and makes another member the host.";
+  }
+
+  return hosting === null
+    ? "If you're its only host, leaving ends any live stage and makes another member the host."
+    : null;
+}
+
+/**
+ * What leaving a room that isn't a DM does: only a public channel can be joined again unasked,
+ * and only another member can add someone back to the others.
+ */
+function roomConsequence({ kind, memberCount, hosting }: RoomFacts): string {
   if (kind === "open") {
     return "You'll stop receiving messages here. Because this is a public channel, you can rejoin anytime from Browse channels.";
   }
 
-  if (kind === "closed") {
-    return "You'll lose access to this private channel until someone adds you back.";
+  const noun = kind === "closed" ? "private channel" : leaveNoun(kind);
+
+  if (memberCount !== null && memberCount <= 1) {
+    return `You're the last member of this ${noun}. If you leave, it stays empty and nobody can open its settings to add anyone back.`;
   }
 
-  return `You'll lose access to this ${noun} until someone adds you back.`;
+  const lines = [`You'll lose access to this ${noun} until someone adds you back.`];
+
+  if (memberCount === null) {
+    lines.push("If you're the last member, nobody will be able to add anyone back.");
+  }
+
+  const note = kind === "stage" ? stageNote(hosting) : null;
+
+  if (note !== null) {
+    lines.push(note);
+  }
+
+  return lines.join(" ");
 }
 
-function leaveCopy(kind: RoomKind, displayName: string, memberCount: number | null): LeaveCopy {
+function leaveCopy(
+  kind: RoomKind,
+  displayName: string,
+  memberCount: number | null,
+  hosting: Hosting,
+): LeaveCopy {
   if (kind === "direct") {
     return {
       title: `Leave ${displayName}?`,
@@ -96,7 +171,7 @@ function leaveCopy(kind: RoomKind, displayName: string, memberCount: number | nu
 
   return {
     title: `Leave ${label}?`,
-    description: roomConsequence(kind, noun),
+    description: roomConsequence({ kind, memberCount, hosting }),
     confirm: `Leave ${noun}`,
     label,
   };
@@ -112,22 +187,29 @@ export default function LeaveRoomDialog({
   kind,
   displayName,
   memberCount,
+  stageRoles,
   open,
   onOpenChange,
   onExited,
-  onLeft,
 }: LeaveRoomDialogProps) {
-  const known = useStore((state) => knownMemberCount(state, roomId));
+  const known = useStore((state) => knownMemberCount(state, roomId, kind));
+  const viewerId = useStore(viewerIdOf);
+
+  const knownHost = useStore((state) =>
+    kind === "stage" && stageRoles === undefined ? knownHosting(state, roomId) : null,
+  );
+
   const stillGroup = useStore((state) => (kind === "direct" ? groupCapable(state, roomId) : null));
   const leaveRoom = useLeaveRoom();
   const [busy, setBusy] = useState(false);
   const count = memberCount === undefined ? known : memberCount;
+  const hosting = stageRoles === undefined ? knownHost : hostingOf(stageRoles, viewerId);
   // Leaving clears the room from the store before the reply lands and as the dialog fades: keep
   // the copy it showed.
-  const [latchedCount, setLatchedCount] = useState(count);
+  const [latched, setLatched] = useState({ count, hosting });
 
-  if (open && !busy && latchedCount !== count) {
-    setLatchedCount(count);
+  if (open && !busy && (latched.count !== count || latched.hosting !== hosting)) {
+    setLatched({ count, hosting });
   }
 
   const lostGroup = stillGroup === false;
@@ -138,7 +220,7 @@ export default function LeaveRoomDialog({
     }
   }, [open, lostGroup, busy, onOpenChange]);
 
-  const copy = leaveCopy(kind, displayName, latchedCount);
+  const copy = leaveCopy(kind, displayName, latched.count, latched.hosting);
 
   const changeOpen = (next: boolean) => {
     if (!next && busy) {
@@ -165,7 +247,6 @@ export default function LeaveRoomDialog({
         setBusy(false);
         onOpenChange(false);
         leaveRoom(roomId);
-        onLeft?.();
         toast({
           title: result.deleted ? `Left and deleted ${copy.label}` : `Left ${copy.label}`,
         });

@@ -285,6 +285,28 @@ describe("room management mock", () => {
     expect((await server.handle({ method: "GET", path })).status).toBe(404);
   });
 
+  it("keeps the members of a metadata-only patch, and needs them to make a channel private", async () => {
+    const { server } = harness();
+    const path = `/api/v1/rooms/${rooms.launchPlanning}`;
+    const before = await get<RoomForm>(server, `${path}/edit`);
+
+    const retitled = await expectStatus<RoomMutation>(
+      server,
+      "PATCH",
+      path,
+      { type: "closed", topic: "Launch week" },
+      200,
+    );
+
+    expect(retitled.room.topic).toBe("Launch week");
+    expect((await get<RoomForm>(server, `${path}/edit`)).memberIds).toEqual(before.memberIds);
+
+    const unnamed = await send(server, "PATCH", `/api/v1/rooms/${rooms.quiet}`, { type: "closed" });
+
+    expect(unnamed.status).toBe(422);
+    expect(field(field(unnamed.json, "error"), "fields")).toEqual({ userIds: ["is required"] });
+  });
+
   it("initializes new stage members as listeners and preserves mentions defaults", async () => {
     const { server } = harness();
 
