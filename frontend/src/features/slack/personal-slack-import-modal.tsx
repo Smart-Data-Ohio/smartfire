@@ -15,6 +15,7 @@ import { useConfirmFirst } from "../auth/confirm-first.ts";
 import { useBusy } from "../settings/settings-parts.tsx";
 import { CONFIRM, personalConnectionSentence } from "./slack-format.ts";
 import {
+  checkDm,
   checkDms,
   coverageLabel,
   DEFAULT_DM_FILTER,
@@ -491,7 +492,7 @@ function ScanningStep({
       <dl className="slack-scan-stats">
         <div>
           <dt>Active</dt>
-          <dd>{catalog.conversations.length}</dd>
+          <dd>{catalog.activeCount}</dd>
         </div>
         <div>
           <dt>Empty, skipped</dt>
@@ -683,7 +684,7 @@ function DmRow({
         <Checkbox
           checked={choice.checked}
           disabled={problem !== null}
-          onCheckedChange={(checked) => onChange({ ...choice, checked })}
+          onCheckedChange={(checked) => onChange(checkDm(dm, choice, checked))}
           label={<span className="slack-row-title">{title}</span>}
         />
         <div className="slack-row-meta">

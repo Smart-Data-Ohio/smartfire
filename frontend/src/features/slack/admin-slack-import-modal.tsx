@@ -26,6 +26,7 @@ import {
   channelSummaryLine,
   checkChannels,
   DEFAULT_CHANNEL_FILTER,
+  exposesPrivate,
   importedChannels,
   lockedRoom,
   plural,
@@ -321,7 +322,8 @@ export function AdminSlackImportModal({
             catalog={flow.catalog}
             choices={flow.choices}
             showImported={filter.showImported}
-            busy={busy("start")}
+            loading={busy("start")}
+            disabled={busy()}
             onBack={() => dispatch({ type: "back" })}
             onStart={(start) =>
               void track(
@@ -469,7 +471,7 @@ function ScanningStep({
       <dl className="slack-scan-stats">
         <div>
           <dt>Active</dt>
-          <dd>{catalog.channels.length}</dd>
+          <dd>{catalog.activeCount}</dd>
         </div>
         <div>
           <dt>Empty, skipped</dt>
@@ -647,11 +649,9 @@ function ChannelRow({
   const title = `#${channel.name}`;
   const problem = choice.checked ? channelProblem(choice) : null;
 
-  const mergeRoom =
-    choice.action === "merge" ? rooms.find((room) => room.id === choice.roomId) : undefined;
-
-  // Informational only: the administrator may mean it, so the import isn't blocked.
-  const exposes = channel.isPrivate && !choice.locked && mergeRoom?.kind === "open";
+  // Shown for a locked destination too. The administrator may mean it, so the import isn't
+  // blocked, but such a row starts unchecked and its request confirms the Open room.
+  const exposes = exposesPrivate(channel, choice, rooms);
 
   return (
     <li className="slack-row" data-checked={choice.checked || undefined}>
@@ -741,14 +741,18 @@ function SelectFooter({
   catalog,
   choices,
   showImported,
-  busy,
+  loading,
+  disabled,
   onBack,
   onStart,
 }: {
   readonly catalog: SlackAdminCatalog;
   readonly choices: ChannelChoices;
   readonly showImported: boolean;
-  readonly busy: boolean;
+  /** The import is starting. */
+  readonly loading: boolean;
+  /** Something is under way (starting, or a rescan): Back and Start import wait. */
+  readonly disabled: boolean;
   readonly onBack: () => void;
   readonly onStart: (body: NonNullable<ReturnType<typeof adminImportBody>>) => void;
 }) {
@@ -760,13 +764,13 @@ function SelectFooter({
       <p className="slack-footer-summary" aria-live="polite">
         {channelSummaryLine(summary)} · Last 6 months · No files
       </p>
-      <Button variant="secondary" onClick={onBack}>
+      <Button variant="secondary" disabled={disabled} onClick={onBack}>
         Back
       </Button>
       <Button
         variant="primary"
-        loading={busy}
-        disabled={start === null || busy}
+        loading={loading}
+        disabled={start === null || disabled}
         onClick={() => {
           if (start !== null) onStart(start);
         }}

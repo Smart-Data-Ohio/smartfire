@@ -87,7 +87,11 @@ function seenCatalog(flow: AdminFlow | PersonalFlow): ScanSeen | null {
 }
 
 function selecting(catalog: SlackAdminCatalog): AdminFlow {
-  return { step: "select", catalog, choices: initialChannelChoices(catalog.channels) };
+  return {
+    step: "select",
+    catalog,
+    choices: initialChannelChoices(catalog.channels, catalog.rooms),
+  };
 }
 
 export function adminFlow(flow: AdminFlow, event: AdminEvent): AdminFlow {

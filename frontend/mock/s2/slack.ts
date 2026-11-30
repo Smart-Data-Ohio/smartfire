@@ -1047,7 +1047,10 @@ export function createSlack(ctx: S2Context, requireSudo: () => void): SlackModul
     }
   };
 
-  /** `{ conversationId, action: "create", name }` or `{ ..., action: "merge", roomId }`. */
+  /**
+   * `{ conversationId, action: "create", name }` or `{ ..., action: "merge", roomId }`; a private
+   * channel merges into an Open room only with `allowOpenRoom: true`, as the server requires.
+   */
   const channelTarget = (entry: Json, channels: readonly SlackCatalogChannel[]): ImportTarget => {
     const conversationId = stringField(entry, "conversationId") ?? "";
     const channel = channels.find((each) => each.id === conversationId);
@@ -1061,6 +1064,10 @@ export function createSlack(ctx: S2Context, requireSudo: () => void): SlackModul
       const room = roomTargets().find((each) => each.id === roomId);
 
       if (room === undefined) throw refusal(`Pick a room to merge #${channel.name} into.`);
+
+      if (channel.isPrivate && room.kind === "open" && field(entry, "allowOpenRoom") !== true) {
+        throw refusal(`#${channel.name}: confirm merging a private channel into an Open room.`);
+      }
 
       if (channel.coverage !== null && channel.coverage.roomId !== room.id) {
         throw refusal(

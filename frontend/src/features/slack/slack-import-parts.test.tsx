@@ -46,6 +46,14 @@ const RUNNING: SlackRun = {
 
 const CANCELLED: SlackRun = { ...RUNNING, status: "cancelled", active: false, cancellable: false };
 
+const COMPLETED: SlackRun = {
+  ...RUNNING,
+  status: "completed",
+  active: false,
+  cancellable: false,
+  completedConversations: 3,
+};
+
 /** The run an import modal shows: null once it closes. */
 interface ShownRun {
   readonly runId: number | null;
@@ -185,11 +193,64 @@ describe("an import's live state", () => {
     expect(result.current.run?.status).toBe("cancelled");
   });
 
+  it("never moves back to running when a slow first read lands after a newer answer", async () => {
+    const slow = deferred<SlackRun>();
+    const seen: (string | undefined)[] = [];
+
+    status.mockReturnValueOnce(slow.promise).mockResolvedValue(COMPLETED);
+
+    const { result } = renderHook(() => {
+      const state = useImportRun(true, 12, () => undefined, api);
+
+      seen.push(state.run?.status);
+
+      return state;
+    });
+
+    // Polling waits for the first read, so nothing overlaps it.
+    await advance(RUN_POLL_MS * 3);
+    expect(status).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      slow.resolve(RUNNING);
+      await slow.promise;
+    });
+    await advance(RUN_POLL_MS);
+    expect(result.current.run?.status).toBe("completed");
+
+    const finished = seen.indexOf("completed");
+
+    expect(finished).toBeGreaterThan(-1);
+    expect(seen.slice(finished)).not.toContain("running");
+  });
+
+  it("drops a slow read once a newer read for the same run has shown", async () => {
+    const slow = deferred<SlackRun>();
+
+    status.mockReturnValueOnce(slow.promise).mockResolvedValue(COMPLETED);
+
+    const { result } = renderHook(() => useImportRun(true, 12, () => undefined, api));
+
+    await act(async () => {
+      result.current.retry();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(result.current.run?.status).toBe("completed");
+
+    await act(async () => {
+      slow.resolve(RUNNING);
+      await slow.promise;
+    });
+    expect(result.current.run?.status).toBe("completed");
+  });
+
   it("polls again after Try again, once reads had given up", async () => {
     status.mockResolvedValueOnce(RUNNING).mockRejectedValue(new Error("offline"));
 
     const { result } = renderHook(() => useImportRun(true, 12, () => undefined, api));
 
+    // The first read settles, then polling starts.
+    await advance(0);
     await advance(RUN_POLL_MS * 40);
     expect(result.current.error).toBe("Connection lost while checking import progress.");
 

@@ -9,6 +9,7 @@ import {
   channelShown,
   channelSummary,
   channelSummaryLine,
+  checkDm,
   checkDms,
   coverageLabel,
   DEFAULT_CHANNEL_FILTER,
@@ -16,6 +17,7 @@ import {
   dmProblem,
   dmShown,
   dmTitle,
+  exposesPrivate,
   freshScan,
   initialChannelChoices,
   initialDmChoices,
@@ -79,6 +81,12 @@ const adminCatalog: SlackAdminCatalog = {
   channels: CHANNELS,
   rooms: [{ id: 1, name: "general", kind: "open" }],
 };
+
+/** An Open and a Closed room to merge into. */
+const ROOMS = [
+  { id: 1, name: "general", kind: "open" },
+  { id: 2, name: "leads", kind: "closed" },
+];
 
 const peer = (slackUserId: string, suggestedUserId: number | null) => ({
   slackUserId,
@@ -158,7 +166,7 @@ describe("the import modals' wording", () => {
 
 describe("the admin modal's channel choices", () => {
   it("start from the scan: merge where suggested, imported ones unchecked and locked", () => {
-    const choices = initialChannelChoices(CHANNELS);
+    const choices = initialChannelChoices(CHANNELS, adminCatalog.rooms);
 
     expect(choices.C1).toEqual({
       checked: true,
@@ -181,7 +189,7 @@ describe("the admin modal's channel choices", () => {
       lockedRoomName: "ops-room",
     });
 
-    expect(initialChannelChoices([tied]).C9).toEqual({
+    expect(initialChannelChoices([tied], []).C9).toEqual({
       checked: true,
       action: "merge",
       name: "ops",
@@ -205,7 +213,7 @@ describe("the admin modal's channel choices", () => {
   });
 
   it("summarize the selection and refuse a nameless new room", () => {
-    const choices = initialChannelChoices(CHANNELS);
+    const choices = initialChannelChoices(CHANNELS, adminCatalog.rooms);
 
     expect(channelSummaryLine(channelSummary(CHANNELS, choices, false))).toBe(
       "2 channels selected (1 new, 1 merged)",
@@ -217,8 +225,48 @@ describe("the admin modal's channel choices", () => {
     expect(adminImportBody(adminCatalog, nameless, false)).toBeNull();
   });
 
+  it("start a private channel headed into an Open room unchecked, and warn about it", () => {
+    // Tied to an Open room by an earlier import whose coverage was undone.
+    const intoOpen = channel({
+      id: "G5",
+      name: "secret",
+      isPrivate: true,
+      lockedRoomId: 1,
+      lockedRoomName: "general",
+    });
+
+    const intoClosed = channel({ id: "G6", name: "quiet", isPrivate: true, lockedRoomId: 2 });
+    const publicIntoOpen = channel({ id: "C7", name: "news", lockedRoomId: 1 });
+    const choices = initialChannelChoices([intoOpen, intoClosed, publicIntoOpen], ROOMS);
+
+    expect(choices.G5).toMatchObject({ checked: false, action: "merge", roomId: 1, locked: true });
+    expect(exposesPrivate(intoOpen, at(choices, "G5"), ROOMS)).toBe(true);
+    expect(choices.G6).toMatchObject({ checked: true, locked: true });
+    expect(exposesPrivate(intoClosed, at(choices, "G6"), ROOMS)).toBe(false);
+    expect(choices.C7?.checked).toBe(true);
+    expect(exposesPrivate(publicIntoOpen, at(choices, "C7"), ROOMS)).toBe(false);
+  });
+
+  it("confirm the Open room only for a private channel merged into one", () => {
+    const secret = channel({ id: "G2", name: "leadership", isPrivate: true });
+    const catalog = { ...adminCatalog, channels: [secret], rooms: ROOMS };
+    const choices = initialChannelChoices([secret], ROOMS);
+
+    const merge = (roomId: number) => ({
+      ...choices,
+      G2: { ...at(choices, "G2"), action: "merge" as const, roomId },
+    });
+
+    expect(adminImportBody(catalog, merge(2), false)?.channels).toEqual([
+      { conversationId: "G2", action: "merge", roomId: 2, allowOpenRoom: false },
+    ]);
+    expect(adminImportBody(catalog, merge(1), false)?.channels).toEqual([
+      { conversationId: "G2", action: "merge", roomId: 1, allowOpenRoom: true },
+    ]);
+  });
+
   it("become the import request", () => {
-    const choices = initialChannelChoices(CHANNELS);
+    const choices = initialChannelChoices(CHANNELS, adminCatalog.rooms);
     const renamed = { ...choices, G2: { ...at(choices, "G2"), name: " leaders " } };
 
     expect(adminImportBody(adminCatalog, renamed, false)).toEqual({
@@ -237,10 +285,10 @@ describe("the personal modal's DM choices", () => {
     const choices = initialDmChoices(DMS);
 
     expect(choices.DSELF?.checked).toBe(true);
-    expect(choices.D1).toEqual({ checked: true, mappings: { U1: 8 } });
-    expect(choices.D2).toEqual({ checked: false, mappings: { U2: null } });
+    expect(choices.D1).toEqual({ checked: true, mappings: { U1: 8 }, confirmed: [] });
+    expect(choices.D2).toEqual({ checked: false, mappings: { U2: null }, confirmed: [] });
     // A group DM with one match is importable with the people matched so far.
-    expect(choices.M3).toEqual({ checked: true, mappings: { U3: 3, U4: null } });
+    expect(choices.M3).toEqual({ checked: true, mappings: { U3: 3, U4: null }, confirmed: [] });
     expect(choices.D4?.checked).toBe(false);
   });
 
@@ -254,9 +302,9 @@ describe("the personal modal's DM choices", () => {
 
     expect(nameMatch(byName)).toBe(true);
     expect(nameMatch(byEmail)).toBe(false);
-    expect(choices.D7).toEqual({ checked: false, mappings: { U7: 4 } });
-    expect(choices.M8).toEqual({ checked: false, mappings: { U8: 5, U7: 4 } });
-    expect(choices.D8).toEqual({ checked: true, mappings: { U8: 5 } });
+    expect(choices.D7).toEqual({ checked: false, mappings: { U7: 4 }, confirmed: [] });
+    expect(choices.M8).toEqual({ checked: false, mappings: { U8: 5, U7: 4 }, confirmed: [] });
+    expect(choices.D8).toEqual({ checked: true, mappings: { U8: 5 }, confirmed: [] });
     // Confirming is one click: the row is importable as it stands.
     expect(dmProblem(named, at(choices, "D7"))).toBeNull();
   });
@@ -297,7 +345,7 @@ describe("the personal modal's DM choices", () => {
     const unmatched = at(DMS, 2);
     const matched = mapPeer(unmatched, at(choices, "D2"), "U2", 6);
 
-    expect(matched).toEqual({ checked: true, mappings: { U2: 6 } });
+    expect(matched).toEqual({ checked: true, mappings: { U2: 6 }, confirmed: ["U2"] });
     expect(mapPeer(unmatched, matched, "U2", null).checked).toBe(false);
   });
 
@@ -311,6 +359,44 @@ describe("the personal modal's DM choices", () => {
       "D1",
       "M3",
     ]);
+  });
+
+  it("leave a DM resting on an unconfirmed name match unchecked when selecting all matched", () => {
+    const byName = (id: string, userId: number) => ({
+      ...peer(id, userId),
+      matchSource: "name",
+      verified: false,
+    });
+
+    const byEmail = { ...peer("U8", 5), matchSource: "email", verified: false };
+    const self = dm({ id: "DSELF", selfDm: true });
+    const verified = dm({ id: "D1", peers: [peer("U1", 8)] });
+    const emailed = dm({ id: "D8", peers: [byEmail] });
+    const guessed = dm({ id: "D7", peers: [byName("U7", 4)] });
+    const picked = dm({ id: "D9", peers: [byName("U9", 6)] });
+    const ticked = dm({ id: "D10", peers: [byName("U10", 7)] });
+    const conversations = [self, verified, emailed, guessed, picked, ticked];
+    const ids = conversations.map((each) => each.id);
+    const start = initialDmChoices(conversations);
+
+    // The person picks D9's match themselves, and ticks D10 after reading its name match.
+    const touched = {
+      ...start,
+      D9: mapPeer(picked, mapPeer(picked, at(start, "D9"), "U9", null), "U9", 6),
+      D10: checkDm(ticked, at(start, "D10"), true),
+    };
+
+    const none = checkDms(conversations, touched, ids, false);
+    const all = checkDms(conversations, none, ids, true);
+
+    expect(Object.entries(all).flatMap(([id, choice]) => (choice.checked ? [id] : []))).toEqual([
+      "DSELF",
+      "D1",
+      "D8",
+      "D9",
+      "D10",
+    ]);
+    expect(all.D7).toEqual({ checked: false, mappings: { U7: 4 }, confirmed: [] });
   });
 
   it("name and search DMs, hiding ones already imported", () => {

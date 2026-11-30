@@ -10,6 +10,7 @@ import type { SlackCatalogDm } from "../../gen/SlackCatalogDm.ts";
 import type { SlackCatalogPeer } from "../../gen/SlackCatalogPeer.ts";
 import type { SlackConversationCoverage } from "../../gen/SlackConversationCoverage.ts";
 import type { SlackPersonalCatalog } from "../../gen/SlackPersonalCatalog.ts";
+import type { SlackRoomTarget } from "../../gen/SlackRoomTarget.ts";
 import type { SlackTimeWindow } from "../../gen/SlackTimeWindow.ts";
 import type { StartAdminSlackImport } from "../../gen/StartAdminSlackImport.ts";
 import type { StartPersonalDmImport } from "../../gen/StartPersonalDmImport.ts";
@@ -128,18 +129,40 @@ export function lockedRoom(channel: SlackCatalogChannel): {
     : { id: channel.coverage.roomId, name: channel.coverage.roomName };
 }
 
-/** Starts every channel from the scan's suggestion: uncovered ones checked. */
-export function initialChannelChoices(channels: readonly SlackCatalogChannel[]): ChannelChoices {
+/** Whether a channel's choice merges a private channel into an Open room, exposing its messages. */
+export function exposesPrivate(
+  channel: SlackCatalogChannel,
+  choice: ChannelChoice,
+  rooms: readonly SlackRoomTarget[],
+): boolean {
+  return (
+    channel.isPrivate && choice.action === "merge" && roomKind(rooms, choice.roomId) === "open"
+  );
+}
+
+function roomKind(rooms: readonly SlackRoomTarget[], roomId: number | null): string | null {
+  return rooms.find((room) => room.id === roomId)?.kind ?? null;
+}
+
+/**
+ * Starts every channel from the scan's suggestion: uncovered ones checked. A private channel
+ * headed into an Open room starts unchecked, so the administrator checks it after its warning.
+ */
+export function initialChannelChoices(
+  channels: readonly SlackCatalogChannel[],
+  rooms: readonly SlackRoomTarget[],
+): ChannelChoices {
   return Object.fromEntries(
     channels.map((channel) => {
       const lockedRoomId = lockedRoom(channel)?.id ?? null;
       const roomId = lockedRoomId ?? channel.defaultMergeRoomId;
       const merge = lockedRoomId !== null || (channel.defaultAction === "merge" && roomId !== null);
+      const exposes = channel.isPrivate && merge && roomKind(rooms, roomId) === "open";
 
       return [
         channel.id,
         {
-          checked: channel.coverage === null,
+          checked: channel.coverage === null && !exposes,
           action: merge ? "merge" : "create",
           name: channel.name,
           roomId,
@@ -279,9 +302,20 @@ export function adminImportBody(
       if (choice === undefined) return [];
 
       if (choice.action === "merge") {
-        return choice.roomId === null
-          ? []
-          : [{ conversationId: channel.id, action: "merge", roomId: choice.roomId }];
+        if (choice.roomId === null) return [];
+
+        // The administrator saw the room's kind: an Open one was confirmed past its warning, and
+        // a Closed one that turns Open before the import runs is refused rather than exposed.
+        return [
+          channel.isPrivate
+            ? {
+                conversationId: channel.id,
+                action: "merge",
+                roomId: choice.roomId,
+                allowOpenRoom: roomKind(catalog.rooms, choice.roomId) === "open",
+              }
+            : { conversationId: channel.id, action: "merge", roomId: choice.roomId },
+        ];
       }
 
       return [{ conversationId: channel.id, action: "create", name: choice.name.trim() }];
@@ -291,10 +325,14 @@ export function adminImportBody(
 
 // ── Personal: DMs ───────────────────────────────────────────────────────────────────────────
 
-/** A DM row's choice: checked, and each Slack participant's Smartfire member (or none). */
+/**
+ * A DM row's choice: checked, each Slack participant's Smartfire member (or none), and the
+ * participants whose match the person confirmed by picking it or by checking the row.
+ */
 export interface DmChoice {
   readonly checked: boolean;
   readonly mappings: Readonly<Record<string, number | null>>;
+  readonly confirmed: readonly string[];
 }
 
 export type DmChoices = Readonly<Record<string, DmChoice>>;
@@ -363,6 +401,16 @@ export function verifiedMatch(peer: SlackCatalogPeer): boolean {
   return peer.verified && peer.suggestedUserId !== null;
 }
 
+/** Whether a DM still rests on a display-name suggestion the person hasn't confirmed. */
+export function unconfirmedNameMatch(dm: SlackCatalogDm, choice: DmChoice): boolean {
+  return dm.peers.some(
+    (peer) =>
+      nameMatch(peer) &&
+      choice.mappings[peer.slackUserId] === peer.suggestedUserId &&
+      !choice.confirmed.includes(peer.slackUserId),
+  );
+}
+
 /**
  * Starts every DM from the scan's matches: unimported, importable ones checked. A DM with a match
  * made only from a display name starts unchecked, its suggestion picked, for the person to confirm.
@@ -374,14 +422,25 @@ export function initialDmChoices(conversations: readonly SlackCatalogDm[]): DmCh
         dm.peers.map((peer) => [peer.slackUserId, peer.suggestedUserId]),
       );
 
-      const choice: DmChoice = { checked: false, mappings };
+      const choice: DmChoice = { checked: false, mappings, confirmed: [] };
 
       const checked =
-        dm.coverage === null && dmProblem(dm, choice) === null && !dm.peers.some(nameMatch);
+        dm.coverage === null && dmProblem(dm, choice) === null && !unconfirmedNameMatch(dm, choice);
 
       return [dm.id, { ...choice, checked }];
     }),
   );
+}
+
+/** Checks or unchecks one DM by hand; checking it confirms the matches it shows. */
+export function checkDm(dm: SlackCatalogDm, choice: DmChoice, checked: boolean): DmChoice {
+  if (!checked) return { ...choice, checked };
+
+  return {
+    ...choice,
+    checked: dmProblem(dm, choice) === null,
+    confirmed: dm.peers.map((peer) => peer.slackUserId),
+  };
 }
 
 /** Picks (or clears) one participant's match; a DM that becomes importable gets checked. */
@@ -391,7 +450,14 @@ export function mapPeer(
   slackUserId: string,
   userId: number | null,
 ): DmChoice {
-  const next = { ...choice, mappings: { ...choice.mappings, [slackUserId]: userId } };
+  const next = {
+    ...choice,
+    mappings: { ...choice.mappings, [slackUserId]: userId },
+    confirmed: choice.confirmed.includes(slackUserId)
+      ? choice.confirmed
+      : [...choice.confirmed, slackUserId],
+  };
+
   const importable = dmProblem(dm, next) === null;
   const becameImportable = importable && dmProblem(dm, choice) !== null;
 
@@ -452,7 +518,11 @@ export function selectedDms(
   });
 }
 
-/** Checks every listed DM that can be imported, or unchecks every listed DM. */
+/**
+ * "Select all matched" checks every listed DM that can be imported on matches the person can rely
+ * on (verified, by email, or picked or confirmed by them), leaving one that rests on an
+ * unconfirmed display-name guess as it is; "Select none" unchecks every listed DM.
+ */
 export function checkDms(
   conversations: readonly SlackCatalogDm[],
   choices: DmChoices,
@@ -462,6 +532,9 @@ export function checkDms(
   const listed = new Set(ids);
   const byId = new Map(conversations.map((dm) => [dm.id, dm]));
 
+  const matched = (dm: SlackCatalogDm, choice: DmChoice) =>
+    dmProblem(dm, choice) === null && (choice.checked || !unconfirmedNameMatch(dm, choice));
+
   return Object.fromEntries(
     Object.entries(choices).map(([id, choice]) => {
       const dm = byId.get(id);
@@ -470,7 +543,7 @@ export function checkDms(
         id,
         dm === undefined || !listed.has(id)
           ? choice
-          : { ...choice, checked: checked && dmProblem(dm, choice) === null },
+          : { ...choice, checked: checked && matched(dm, choice) },
       ];
     }),
   );

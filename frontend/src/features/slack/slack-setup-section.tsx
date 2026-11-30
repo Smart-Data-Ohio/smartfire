@@ -438,10 +438,19 @@ function ImportEntry({
   }
 
   return (
-    <div className="settings-actions">
-      <Button variant="primary" icon="download" onClick={onOpen}>
-        Import channels
-      </Button>
-    </div>
+    <>
+      <div className="settings-actions">
+        <Button variant="primary" icon="download" onClick={onOpen}>
+          Import channels
+        </Button>
+      </div>
+      {setup.otherImportActive ? (
+        // Says nothing about whose import it is or what it brings over.
+        <p className="settings-hint text-muted">
+          Another Slack import is currently running. You can scan channels now, and start importing
+          once it finishes.
+        </p>
+      ) : null}
+    </>
   );
 }

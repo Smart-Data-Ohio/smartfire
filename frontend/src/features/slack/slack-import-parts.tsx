@@ -262,9 +262,10 @@ export interface ModalAsk {
 export type RunApi = Pick<typeof slack, "status" | "cancel" | "undo">;
 
 /**
- * An import's live state: read now, then again every RUN_POLL_MS while active. Cancelling and
- * undoing answer the run afterwards, so the step updates at once; a read that started before
- * them, or before `runId` changed, is dropped. `runId` null (the modal closed) stops reading.
+ * An import's live state: read now, then again every RUN_POLL_MS while active, polling only once
+ * that first read settled. Cancelling and undoing answer the run afterwards, so the step updates
+ * at once; a read that started before them, or before `runId` changed, is dropped, and so is a
+ * read answered after a newer one already showed. `runId` null (the modal closed) stops reading.
  */
 export function useImportRun(
   admin: boolean,
@@ -286,6 +287,13 @@ export function useImportRun(
   const changedRef = useRef(onChanged);
   // Whether the last answer was active, so settling is heard once.
   const wasActive = useRef(false);
+  // Each read takes the next number and a write's answer jumps past them all; an answer shows
+  // only if nothing numbered after it has shown.
+  const sequence = useRef(0);
+  const shownSequence = useRef(0);
+  // Which run and attempt the first read has settled for: polling waits for it.
+  const [settled, setSettled] = useState<string | null>(null);
+  const attemptKey = `${runId}:${pollAttempt}`;
 
   useEffect(() => {
     changedRef.current = onChanged;
@@ -298,19 +306,29 @@ export function useImportRun(
     setStored({ id: fresh.id, run: fresh });
   }, []);
 
+  /** Skips every answer still on its way: only what starts after this can show. */
+  const supersede = useCallback(() => {
+    sequence.current += 1;
+    shownSequence.current = sequence.current;
+  }, []);
+
   /** Reads the run; a stale answer, or a failure nobody waits on any more, is dropped. */
   const read = useCallback(
     async (live: () => boolean) => {
       if (runId === null) return;
 
+      sequence.current += 1;
+
+      const mine = sequence.current;
       const latest = tickets.peek();
-      const current = () => live() && latest();
+      const current = () => live() && latest() && mine > shownSequence.current;
 
       try {
         const fresh = await api.status(admin, runId);
 
         if (!current()) return;
 
+        shownSequence.current = mine;
         show(fresh);
         setError(null);
       } catch (failure) {
@@ -320,25 +338,45 @@ export function useImportRun(
     [admin, runId, show, tickets, api],
   );
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each new runId starts over
+  useEffect(() => {
+    wasActive.current = false;
+
+    return () => {
+      // Reads and writes still under way for the run this was can't land on the next one.
+      tickets.take();
+      supersede();
+    };
+  }, [runId, tickets, supersede]);
+
+  // The first read for this run, and again for each "Try again" (a new attemptKey).
   useEffect(() => {
     let live = true;
 
-    wasActive.current = false;
     setError(null);
-    read(() => live).catch((failure: Error) => {
-      if (live) setError(failure.message);
-    });
+    read(() => live).then(
+      () => {
+        if (live) setSettled(attemptKey);
+      },
+      (failure: Error) => {
+        if (live) setError(failure.message);
+      },
+    );
 
     return () => {
       live = false;
-      // Writes still under way for the run this was can't land on the next one.
-      tickets.take();
     };
-  }, [read, tickets]);
+  }, [read, attemptKey]);
 
   const run = stored !== null && stored.id === runId ? stored.run : null;
   const active = runId !== null && (run === null || ACTIVE_STATUSES.has(run.status));
-  const failing = usePolling(active && error === null, RUN_POLL_MS, read, pollAttempt);
+
+  const failing = usePolling(
+    active && error === null && settled === attemptKey,
+    RUN_POLL_MS,
+    read,
+    pollAttempt,
+  );
 
   const write = (key: "cancel" | "undo", title: string) => {
     if (runId === null) return;
@@ -349,7 +387,11 @@ export function useImportRun(
       key,
       (key === "cancel" ? api.cancel(admin, runId) : api.undo(admin, runId)).then(
         (change) => {
-          if (latest()) show(change.run);
+          if (latest()) {
+            // The write's answer outranks every read still on its way.
+            supersede();
+            show(change.run);
+          }
 
           toast({ title: change.notice, tone: "success" });
           changedRef.current();
@@ -362,7 +404,6 @@ export function useImportRun(
   const retry = () => {
     setError(null);
     setPollAttempt((attempt) => attempt + 1);
-    read(() => true).catch((failure: Error) => setError(failure.message));
   };
 
   return {

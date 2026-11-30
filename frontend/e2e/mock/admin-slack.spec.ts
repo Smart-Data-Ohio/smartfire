@@ -283,6 +283,65 @@ test("merging a private channel into an Open room warns, without blocking the im
   await expect(leadership.getByText(EXPOSED)).toHaveCount(0);
 });
 
+test("a running scan counts the active channels found so far", async ({ page }) => {
+  await open(page, "admin/slack");
+  await page.getByRole("button", { name: "Import channels" }).click();
+
+  const modal = channelModal(page);
+
+  await modal.getByRole("button", { name: "Scan channels" }).click();
+
+  // Each read checks half of the 14 channels; the first half holds 2 of the 4 active ones.
+  await expect(modal.getByText("Checked 7 of 14 channels")).toBeVisible(SETTLED);
+  await expect(modal.locator(".slack-scan-stats > div").first()).toHaveText(/^Active\s*2$/);
+  await expect(modal.getByRole("list", { name: "Channels" })).toBeVisible(SETTLED);
+});
+
+test("a private channel tied to an Open room still warns, and starts unchecked", async ({
+  page,
+}) => {
+  const modal = await scanChannels(page);
+
+  for (const name of ["#general", "#design-crit"]) {
+    await modal.getByRole("checkbox", { name }).uncheck();
+  }
+
+  await mergeLeadershipIntoGeneral(modal);
+  await modal.getByRole("button", { name: "Start import" }).click();
+  await expectRunStatus(modal, "Import complete");
+  await modal.getByRole("button", { name: "Import more channels" }).click();
+  // #announcements from before, and #leadership now.
+  await modal.getByRole("checkbox", { name: "Show 2 already imported" }).check();
+
+  // The next import catches #leadership up in #general: the warning stays, the row waits.
+  const leadership = modal.getByRole("listitem").filter({ hasText: "#leadership" });
+
+  await expect(leadership.getByText("Catches up in")).toContainText("#general");
+  await expect(leadership.getByRole("note")).toContainText(EXPOSED);
+  await expect(modal.getByRole("checkbox", { name: "#leadership" })).not.toBeChecked();
+});
+
+test("the Slack page says another import is running, without saying whose", async ({ page }) => {
+  await open(page, "settings/slack");
+  await page.getByRole("button", { name: "Import DMs from Slack" }).click();
+
+  const modal = await scannedDms(page);
+
+  await modal.getByRole("button", { name: "Select none" }).click();
+  await modal.getByRole("checkbox", { name: "Grace Adeyemi" }).check();
+  await modal.getByRole("button", { name: "Start import" }).click();
+  await expect(page.getByText("Importing 1 conversation.")).toBeVisible();
+
+  await open(page, "admin/slack");
+  await expect(
+    page.getByText(
+      "Another Slack import is currently running. You can scan channels now, and start importing once it finishes.",
+    ),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Import channels" })).toBeEnabled();
+  await expect(page.getByText("Grace Adeyemi")).toHaveCount(0);
+});
+
 test("a group DM's pickers never offer one member for two people", async ({ page }) => {
   await open(page, "settings/slack");
   await page.getByRole("button", { name: "Import DMs from Slack" }).click();
