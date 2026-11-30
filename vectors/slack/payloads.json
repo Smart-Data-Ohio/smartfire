@@ -311,9 +311,9 @@
       },
       "expected": {
         "result": {
-          "markdown": "📎 [file](permalink)",
+          "markdown": "",
           "truncated": false,
-          "files_linked": 1
+          "files_linked": 0
         }
       }
     },

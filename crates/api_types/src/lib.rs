@@ -233,11 +233,15 @@ pub use settings::{
 };
 pub use sidebar::{RoomCategory, Sidebar, SidebarLastMessage, SidebarRow, SidebarRowRemoved};
 pub use slack::{
-    SaveSlackCredentials, SlackConnectionState, SlackConversation, SlackCounts, SlackDisconnected,
-    SlackIssue, SlackPeople, SlackPersonal, SlackPlan, SlackPlanConversation, SlackPreset,
-    SlackRoomTarget, SlackRun, SlackRunChange, SlackRunKind, SlackRunList, SlackRunMode,
-    SlackRunPage, SlackRunRow, SlackRunStatus, SlackRunSummary, SlackSample, SlackSetup,
-    SlackSetupChange, StartPersonalSlackImport, StartSlackDryRun, StartSlackImport,
+    AdminSlackChannelAction, AdminSlackChannelSelection, PersonalDmSelection, SaveSlackCredentials,
+    SlackAdminCatalog, SlackCatalogChannel, SlackCatalogDm, SlackCatalogPeer, SlackCatalogStatus,
+    SlackConnectionState, SlackConversation, SlackConversationCoverage, SlackCounts,
+    SlackDisconnected, SlackImportedRoom, SlackIssue, SlackPeople, SlackPersonal,
+    SlackPersonalCatalog, SlackPlan, SlackPlanConversation, SlackPreset, SlackRoomTarget, SlackRun,
+    SlackRunChange, SlackRunKind, SlackRunList, SlackRunMode, SlackRunPage, SlackRunRow,
+    SlackRunStatus, SlackRunSummary, SlackSample, SlackSetup, SlackSetupChange, SlackSmartfireUser,
+    SlackTimeWindow, StartAdminSlackImport, StartPersonalCatalogScan, StartPersonalDmImport,
+    StartPersonalSlackImport, StartSlackCatalogScan, StartSlackDryRun, StartSlackImport,
 };
 pub use stage::{
     ChangeStageRole, LowerHand, StageAudienceAvailability, StageDetail, StageMember, StageState,

@@ -1,9 +1,9 @@
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link } from "@tanstack/react-router";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import type { SlackRunRow } from "../../gen/SlackRunRow.ts";
 import type { SlackSetup } from "../../gen/SlackSetup.ts";
 import { slack } from "../../sync/admin.ts";
 import { Button } from "../../ui/button.tsx";
-import { Checkbox } from "../../ui/checkbox.tsx";
 import { TextField } from "../../ui/text-field.tsx";
 import { toast } from "../../ui/toast-store.ts";
 import {
@@ -16,12 +16,18 @@ import {
   useAdmin,
 } from "../admin/admin-parts.tsx";
 import { useConfirmFirst } from "../auth/confirm-first.ts";
+import { leftToConfirm, stoppedAtConfirmation } from "../auth/confirmation.ts";
 import { PaneError, PaneListSkeleton } from "../panes/pane-states.tsx";
 import { FieldError, SettingsGroup, SettingsPage, useBusy } from "../settings/settings-parts.tsx";
+import { AdminSlackImportModal } from "./admin-slack-import-modal.tsx";
 import { activeRunSentence, adminConnectionSentence, CONFIRM, optional } from "./slack-format.ts";
+import { activeImport, rememberResume, takeResume } from "./slack-import-flow.ts";
+import { RecentImports, recentImports } from "./slack-recent-imports.tsx";
 import "../admin/admin.css";
 import "./slack.css";
-import { leftToConfirm, stoppedAtConfirmation } from "../auth/confirmation.ts";
+
+/** How many imports the setup page lists before "All import runs". */
+const RECENT_LIMIT = 5;
 
 /** Where the Client ID waits while the classic page confirms the password (never the secret). */
 const DRAFT_KEY = "smartfire.draft.admin-slack-client-id";
@@ -63,7 +69,7 @@ function Manifest({ manifest }: { readonly manifest: string }) {
         </li>
       </ol>
       <p className="settings-label">
-        App manifest <span className="text-faint">(user scopes only — no bot user, no events)</span>
+        App manifest <span className="text-faint">(user scopes only, no bot user or events)</span>
       </p>
       <section aria-label="App manifest">
         <pre
@@ -165,7 +171,11 @@ function Credentials({
           type="password"
           value={secret}
           autoComplete="new-password"
-          placeholder={setup.configured ? "Saved — paste a new secret to replace it" : "xoxp-…"}
+          placeholder={
+            setup.configured
+              ? "Saved. Paste a new secret to replace it"
+              : "Client secret from Basic Information"
+          }
           onChange={(event) => setSecret(event.target.value)}
         />
         <div className="settings-actions">
@@ -178,70 +188,17 @@ function Credentials({
   );
 }
 
-/** Step 4's form: a workspace dry run. */
-function DryRun() {
-  const navigate = useNavigate();
-  const [includePrivate, setIncludePrivate] = useState(true);
-  const [oldest, setOldest] = useState("");
-  const [latest, setLatest] = useState("");
-  const { busy, track } = useBusy();
-
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    void track(
-      "dry-run",
-      slack.dryRun({ includePrivate, oldest: optional(oldest), latest: optional(latest) }).then(
-        (change) => {
-          toast({ title: change.notice, tone: "success" });
-          void navigate({
-            to: "/admin/slack/runs/$runId",
-            params: { runId: `${change.run.id}` },
-          });
-        },
-        (error: Error) => adminFailure("Couldn't start the dry run", error),
-      ),
-    );
-  };
-
-  return (
-    <form className="settings-form" onSubmit={submit}>
-      <Checkbox
-        checked={includePrivate}
-        onCheckedChange={setIncludePrivate}
-        label="Include private channels I'm in"
-      />
-      <div className="settings-inline admin-icon-names">
-        <TextField
-          label="Oldest message (optional)"
-          type="date"
-          value={oldest}
-          onChange={(event) => setOldest(event.target.value)}
-        />
-        <TextField
-          label="Latest message (optional)"
-          type="date"
-          value={latest}
-          onChange={(event) => setLatest(event.target.value)}
-        />
-      </div>
-      <div className="settings-actions">
-        <Button type="submit" variant="primary" loading={busy("dry-run")} disabled={busy()}>
-          Start dry run
-        </Button>
-      </div>
-    </form>
-  );
-}
-
 /**
- * Slack import: the classic setup page's four steps (the app manifest, the credentials, the
- * administrator's Slack connection, the dry run) and removing the credentials. Connecting goes
- * through Slack's OAuth on the classic routes and comes back to the classic page.
+ * Slack import: the Slack app's setup (its manifest and credentials, folded away once saved), the
+ * administrator's Slack connection, the channel import modal, and the recent imports. Connecting
+ * goes through Slack's OAuth on the classic routes and reopens the modal on the way back.
  */
 export function SlackSetupSection() {
   const { workspace } = useAdmin();
   const { confirmLink } = useConfirmFirst();
   const [load, setLoad] = useState<Load>({ status: "loading" });
+  const [runs, setRuns] = useState<readonly SlackRunRow[]>([]);
+  const [modalOpen, setModalOpen] = useState(false);
   const [ask, setAsk] = useState<Ask | null>(null);
   const { busy, track } = useBusy();
 
@@ -252,9 +209,27 @@ export function SlackSetupSection() {
     );
   }, []);
 
+  const fetchRuns = useCallback(() => {
+    slack.runs().then(
+      (list) => setRuns(list.runs),
+      // The list is a convenience here: "All import runs" shows the failure.
+      () => undefined,
+    );
+  }, []);
+
   useEffect(() => {
-    if (workspace.canAdminister) fetchSetup();
-  }, [fetchSetup, workspace.canAdminister]);
+    if (!workspace.canAdminister) return;
+
+    fetchSetup();
+    fetchRuns();
+  }, [fetchRuns, fetchSetup, workspace.canAdminister]);
+
+  const ready = load.status === "ready";
+  const connected = ready && load.setup.connection.state === "connected";
+
+  useEffect(() => {
+    if (connected && takeResume("admin")) setModalOpen(true);
+  }, [connected]);
 
   if (!workspace.canAdminister) {
     return <AdministratorsOnly />;
@@ -263,6 +238,11 @@ export function SlackSetupSection() {
   const reload = () => {
     setLoad({ status: "loading" });
     fetchSetup();
+  };
+
+  const changed = () => {
+    fetchSetup();
+    fetchRuns();
   };
 
   const replace = (setup: SlackSetup) => setLoad({ status: "ready", setup });
@@ -305,31 +285,51 @@ export function SlackSetupSection() {
         ),
     });
 
-  const setup = load.status === "ready" ? load.setup : null;
+  const setup = ready ? load.setup : null;
+  const imports = recentImports(runs, "workspace", RECENT_LIMIT);
+
+  const appSetup =
+    setup === null ? null : (
+      <>
+        <Manifest manifest={setup.manifest} />
+        <Credentials setup={setup} onSaved={replace} />
+      </>
+    );
 
   return (
     <SettingsPage
       title="Slack import"
-      description="Move your Slack workspace and all its messages into Smartfire. The process requires creating an internal Slack app, connecting it, running a dry run migration, and then running the final import."
+      description="Bring active channels from your Slack workspace into Smartfire. Choose which channels to merge or create as new rooms, and undo any import."
     >
       {load.status === "loading" ? <PaneListSkeleton rows={4} /> : null}
       {load.status === "error" ? <PaneError message={load.message} onRetry={reload} /> : null}
       {setup === null ? null : (
         <>
-          <Manifest manifest={setup.manifest} />
-          <Credentials setup={setup} onSaved={replace} />
-          <SettingsGroup title="3. Connect your Slack account">
+          {setup.configured ? (
+            <details className="slack-setup-details">
+              <summary>App setup &amp; credentials</summary>
+              {appSetup}
+            </details>
+          ) : (
+            appSetup
+          )}
+          <SettingsGroup
+            title={setup.configured ? "Your Slack connection" : "3. Connect your Slack account"}
+          >
             <p>{adminConnectionSentence(setup.connection, setup.teamName)}</p>
             <div className="settings-actions">
               <a
                 className="button"
-                data-variant={setup.connection.state === "connected" ? "secondary" : "primary"}
+                data-variant={connected ? "secondary" : "primary"}
                 href={setup.connectPath}
-                onClick={confirmLink}
+                onClick={(event) => {
+                  rememberResume("admin");
+                  confirmLink(event);
+                }}
               >
-                {setup.connection.state === "connected" ? "Reconnect Slack" : "Connect Slack"}
+                {connected ? "Reconnect Slack" : "Connect Slack"}
               </a>
-              {setup.connection.state === "connected" ? (
+              {connected ? (
                 <Button
                   variant="danger"
                   loading={busy("disconnect")}
@@ -341,30 +341,23 @@ export function SlackSetupSection() {
               ) : null}
             </div>
           </SettingsGroup>
-          <SettingsGroup title="4. Dry run and import">
-            {setup.activeRun !== null ? (
-              <p>
-                {activeRunSentence(setup.activeRun)}{" "}
-                <Link to="/admin/slack/runs/$runId" params={{ runId: `${setup.activeRun.id}` }}>
-                  View the run
-                </Link>
-                .
-              </p>
-            ) : setup.teamKnown && setup.connection.state === "connected" ? (
-              <>
-                <p>
-                  Dry runs don't change anything in Smartfire. After the dry run finishes, you'll
-                  review the import plan: Slack channels that don't exist in Smartfire yet will
-                  create new rooms automatically, or you can merge them into existing rooms or skip
-                  them. You can then run an undoable test import before the full import.
-                </p>
-                <DryRun />
-              </>
+          <SettingsGroup
+            title="Import channels"
+            description="Public channels, and the private channels you're in, active in the last 6 months. Files stay in Slack."
+          >
+            <ImportEntry setup={setup} connected={connected} onOpen={() => setModalOpen(true)} />
+          </SettingsGroup>
+          <SettingsGroup title="Recent imports">
+            {imports.length === 0 ? (
+              <p className="text-muted">No channel imports yet.</p>
             ) : (
-              <p>
-                Finish steps 2 and 3 first: the dry run needs saved credentials and your connected
-                Slack account.
-              </p>
+              <RecentImports
+                admin
+                runs={imports}
+                label="Recent imports"
+                onAsk={(next) => setAsk({ ...next, danger: true })}
+                onChanged={changed}
+              />
             )}
             <div className="settings-actions">
               <Link to="/admin/slack/runs" className="button" data-variant="secondary">
@@ -375,7 +368,7 @@ export function SlackSetupSection() {
           {setup.configured ? (
             <SettingsGroup
               title="Remove Slack credentials"
-              description="Deletes the app credentials and every member's Slack connection. Run history stays. Blocked while a run is active."
+              description="Deletes the app credentials and disconnects every member. Run history stays. Unavailable while an import is running."
             >
               <div className="settings-actions">
                 <Button
@@ -389,9 +382,75 @@ export function SlackSetupSection() {
               </div>
             </SettingsGroup>
           ) : null}
+          <AdminSlackImportModal
+            open={modalOpen}
+            onOpenChange={setModalOpen}
+            setup={setup}
+            onChanged={changed}
+          />
         </>
       )}
       <Confirm ask={ask} onCancel={() => setAsk(null)} />
     </SettingsPage>
+  );
+}
+
+/** The import group's action: open the modal, follow the active import, or what's missing. */
+function ImportEntry({
+  setup,
+  connected,
+  onOpen,
+}: {
+  readonly setup: SlackSetup;
+  readonly connected: boolean;
+  readonly onOpen: () => void;
+}) {
+  if (activeImport(setup.activeRun, "workspace") !== null) {
+    return (
+      <div className="settings-actions">
+        <Button variant="primary" icon="loader-circle" onClick={onOpen}>
+          View active import
+        </Button>
+      </div>
+    );
+  }
+
+  if (setup.activeRun !== null) {
+    return (
+      <p>
+        {activeRunSentence(setup.activeRun)}{" "}
+        <Link to="/admin/slack/runs/$runId" params={{ runId: `${setup.activeRun.id}` }}>
+          View the run
+        </Link>
+        .
+      </p>
+    );
+  }
+
+  if (!setup.teamKnown || !connected) {
+    return (
+      <p className="text-muted">
+        {setup.configured
+          ? "Connect your Slack account first."
+          : "Save the app's credentials and connect your Slack account first."}
+      </p>
+    );
+  }
+
+  return (
+    <>
+      <div className="settings-actions">
+        <Button variant="primary" icon="download" onClick={onOpen}>
+          Import channels
+        </Button>
+      </div>
+      {setup.otherImportActive ? (
+        // Says nothing about whose import it is or what it brings over.
+        <p className="settings-hint text-muted">
+          Another Slack import is currently running. You can scan channels now, and start importing
+          once it finishes.
+        </p>
+      ) : null}
+    </>
   );
 }

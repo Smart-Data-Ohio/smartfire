@@ -54,6 +54,53 @@ async fn slack_run_http_actions_sessions_csrf_rows_audits_and_jobs_match_rails()
             .unwrap_or(json!({}));
         let (status, headers, actual) =
             wire_request(&f, method, path, body, case["bad_csrf"] == true).await;
+        let retired = path == "/slack/imports"
+            || path == "/account/slack_import/runs"
+            || path.ends_with("/import")
+            || path.ends_with("/catch_up");
+        if retired
+            && case["bad_csrf"] != true
+            && (path == "/slack/imports" || case["role"].as_i64().unwrap_or(1) == 1)
+        {
+            let destination = if path == "/slack/imports" {
+                "/slack/imports"
+            } else {
+                "/account/slack_import"
+            };
+            assert_eq!(status, 302, "{}", case["name"]);
+            assert_eq!(
+                headers["location"],
+                format!("http://example.org{destination}")
+            );
+            assert_eq!(
+                response_session(&f, &headers)["flash"]["flashes"]["alert"],
+                "Start Slack imports from the Slack import modal."
+            );
+            f.app
+                .db
+                .read(move |conn| {
+                    assert_eq!(
+                        conn.query_row(
+                            "SELECT COUNT(*) FROM slack_imports WHERE id NOT IN (853,854)",
+                            [],
+                            |r| r.get::<_, i64>(0)
+                        )?,
+                        0
+                    );
+                    for table in ["audit_logs", "background_jobs"] {
+                        assert_eq!(
+                            conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r
+                                .get::<_, i64>(0))?,
+                            0
+                        );
+                    }
+                    Ok(())
+                })
+                .await
+                .unwrap();
+            assert!(f.server.received().is_empty());
+            continue;
+        }
         assert_eq!(
             actual,
             case["response_body"].as_str().unwrap(),
@@ -114,7 +161,7 @@ async fn slack_run_http_actions_sessions_csrf_rows_audits_and_jobs_match_rails()
         );
     }
     println!(
-        "Slack run HTTP parity: {} Rails action cases matched complete response bodies, sessions, CSRF, redirects, flashes, rows, audits and durable jobs",
+        "Slack run HTTP: {} retained Rails action and retired start cases exercised",
         checked
     );
     assert!(checked > 0, "no selected Rails HTTP cases");
@@ -228,8 +275,8 @@ async fn wire_request_with_session(
 }
 
 #[tokio::test]
-async fn slack_personal_opt_in_oauth_preview_import_and_undo_over_real_http() {
-    let mut routes = crate::integrations::slack::store::tests::routes(true);
+async fn slack_personal_opt_in_oauth_cannot_start_a_legacy_private_channel_import() {
+    let mut routes = Vec::new();
     let scopes = crate::integrations::slack::oauth::USER_SCOPES.join(",");
     routes.push(crate::integrations::test_support::Route::new("POST","slack.com","/api/oauth.v2.access",200)
         .body(json!({"ok":true,"team":{"id":"TFIXTURE","name":"Fixture"},"authed_user":{"id":"UADMIN","access_token":"fixture-user-grant","scope":scopes}}).to_string()));
@@ -314,136 +361,34 @@ async fn slack_personal_opt_in_oauth_preview_import_and_undo_over_real_http() {
         &f,
         "POST",
         "/slack/imports",
-        json!({"mode":"dry_run"}),
+        json!({"mode":"import","conversation_ids":["CPRIV"],"preset":"full"}),
         false,
     )
     .await;
     assert_eq!(code, 302);
-    let preview = headers["location"]
-        .to_str()
-        .unwrap()
-        .rsplit('/')
-        .next()
-        .unwrap()
-        .parse::<i64>()
-        .unwrap();
-    let crypto = std::sync::Arc::new(rails_compat::ar_encryption::ArEncryption::new(
-        &f.app.secrets,
-    ));
-    crate::integrations::slack::store::tests::import(
-        &f.app.db,
-        crypto.clone(),
-        preview,
-        f.app.slack_network.clone(),
-    )
-    .await;
-    let (_, _, _) = wire_request(
-        &f,
-        "GET",
-        &format!("/slack/imports/{preview}"),
-        Value::Null,
-        false,
-    )
-    .await;
-    let (code,headers,_)=wire_request(&f,"POST","/slack/imports",json!({"mode":"import","dry_run_id":preview,"conversation_ids":["CPRIV","GMPIM","DIM"],"preset":"full"}),false).await;
-    assert_eq!(code, 302);
-    let id = headers["location"]
-        .to_str()
-        .unwrap()
-        .rsplit('/')
-        .next()
-        .unwrap()
-        .parse::<i64>()
-        .unwrap();
-    let row = crate::integrations::slack::store::tests::import(
-        &f.app.db,
-        crypto,
-        id,
-        f.app.slack_network.clone(),
-    )
-    .await;
-    assert_eq!(row.kind, "personal");
-    assert!(row.stats["counts"]["messages"].as_i64().unwrap() > 0);
-    let (code, _, _) = wire_request(
-        &f,
-        "GET",
-        &format!("/slack/imports/{id}/status"),
-        Value::Null,
-        false,
-    )
-    .await;
-    assert_eq!(code, 302);
-    let (code, _, _) = wire_request(
-        &f,
-        "POST",
-        &format!("/slack/imports/{id}/undo"),
-        json!({}),
-        true,
-    )
-    .await;
-    assert_eq!(code, 422);
-    let (code, _, _) = wire_request(
-        &f,
-        "POST",
-        &format!("/slack/imports/{id}/undo"),
-        json!({}),
-        false,
-    )
-    .await;
-    assert_eq!(code, 302);
-    for _ in 0..30 {
-        let db = f.app.db.clone();
-        crate::integrations::slack::jobs::perform_undo(
-            f.app.db.clone(),
-            id,
-            move |_, lease| async move {
-                crate::integrations::slack::undoer::Undoer { db, id, lease }
-                    .step()
-                    .await
-            },
-        )
-        .await
-        .unwrap();
-        if crate::integrations::slack::jobs::tests::run(&f.app.db, id)
-            .await
-            .status
-            == "undone"
-        {
-            break;
-        }
-    }
-    let (_, _, _) = wire_request(
-        &f,
-        "GET",
-        &format!("/slack/imports/{id}"),
-        Value::Null,
-        false,
-    )
-    .await;
+    assert_eq!(headers["location"], "http://example.org/slack/imports");
+    assert_eq!(
+        response_session(&f, &headers)["flash"]["flashes"]["alert"],
+        "Start Slack imports from the Slack import modal."
+    );
     f.app
         .db
-        .read(move |c| {
+        .read(|conn| {
             assert_eq!(
-                c.query_row(
-                    "SELECT COUNT(*) FROM slack_import_records WHERE slack_import_id=?",
-                    [id],
-                    |r| r.get::<_, i64>(0)
-                )?,
+                conn.query_row("SELECT COUNT(*) FROM slack_imports", [], |r| r
+                    .get::<_, i64>(0))?,
                 0
             );
-            assert!(campfire_db::User::find(c, 811)?.password_digest.is_some());
             Ok(())
         })
         .await
         .unwrap();
-    println!(
-        "Slack personal HTTP interaction: opt-in -> sudo -> OAuth -> preview -> import -> CSRF-protected undo matched"
-    );
+    assert_eq!(f.server.received().len(), 1, "only the OAuth exchange");
 }
 
 #[tokio::test]
-async fn slack_admin_credentials_preview_plan_import_progress_and_undo_over_http() {
-    use campfire_db::models::slack::{NewConnection, SlackConnection, SlackWorkspace};
+async fn slack_admin_credentials_and_historical_run_progress_and_undo_over_http() {
+    use campfire_db::models::slack::SlackWorkspace;
     let f = Fresh::new(1, vec![]).await;
     f.app
         .db
@@ -483,7 +428,7 @@ async fn slack_admin_credentials_preview_plan_import_progress_and_undo_over_http
     );
     let values = response_session(&f, &headers);
     assert!(values["sudo_verified_at"].is_number());
-    let (code, headers, _) = wire_request_with_session(
+    let (code, _, _) = wire_request_with_session(
         &f,
         "PATCH",
         "/account/slack_import",
@@ -493,91 +438,19 @@ async fn slack_admin_credentials_preview_plan_import_progress_and_undo_over_http
     )
     .await;
     assert_eq!(code, 302);
-    let values = response_session(&f, &headers);
-    let crypto = rails_compat::ar_encryption::ArEncryption::new(&f.app.secrets);
-    f.app
-        .db
-        .write(move |tx| {
-            let workspace = SlackWorkspace::current(tx.conn())?.unwrap();
-            tx.conn().execute(
-                "UPDATE slack_workspaces SET team_id='TFIXTURE' WHERE id=?",
-                [workspace.id],
-            )?;
-            SlackConnection::create(
-                tx,
-                &crypto,
-                NewConnection {
-                    workspace_id: workspace.id,
-                    user_id: 811,
-                    slack_user_id: "UADMIN",
-                    access_token: Some("fixture-user-grant"),
-                    scopes: None,
-                },
-            )?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-    let (code, headers, _) = wire_request_with_session(
-        &f,
-        "POST",
-        "/account/slack_import/runs",
-        json!({}),
-        false,
-        values,
-    )
-    .await;
-    assert_eq!(code, 302);
-    let values = response_session(&f, &headers);
-    let preview_path = headers["location"]
-        .to_str()
-        .unwrap()
-        .strip_prefix("http://example.org")
-        .unwrap()
-        .to_owned();
-    let preview = preview_path
-        .rsplit('/')
-        .next()
-        .unwrap()
-        .parse::<i64>()
-        .unwrap();
-    let (_, _, _) =
-        wire_request_with_session(&f, "GET", &preview_path, Value::Null, false, values.clone())
-            .await;
-    f.app.db.write(move |tx|{
-        let stats=json!({"conversations":[{"id":"C111","name":"general","type":"public_channel","target":{"action":"create"}},{"id":"C222","name":"random","type":"private_channel","target":{"action":"create"}}],"samples":[{"conversation":"general","slack_text":"<&>","markdown":"**HTTP preview** <script>alert(1)</script>"}]});
-        tx.conn().execute("UPDATE slack_imports SET status='completed',stats=? WHERE id=?",rusqlite::params![stats.to_string(),preview])?;Ok(())
+    let id = f.app.db.write(|tx| {
+        let workspace = SlackWorkspace::current(tx.conn())?.unwrap();
+        tx.conn().execute("UPDATE slack_workspaces SET team_id='TFIXTURE' WHERE id=?", [workspace.id])?;
+        let id = tx.conn().query_row(
+            r#"INSERT INTO slack_imports
+             (slack_workspace_id,user_id,kind,mode,status,stats,created_at,updated_at)
+             VALUES (?,811,'workspace','import','running','{"phase":"messages","current":"random"}',?,?)
+             RETURNING id"#,
+            rusqlite::params![workspace.id, tx.now(), tx.now()], |row| row.get::<_, i64>(0),
+        )?;
+        Ok(id)
     }).await.unwrap();
-    let (_, _, _) = wire_request(
-        &f,
-        "GET",
-        &format!("{preview_path}/plan"),
-        Value::Null,
-        false,
-    )
-    .await;
-    let (code, headers, _) = wire_request(
-        &f,
-        "POST",
-        &format!("{preview_path}/import"),
-        json!({"conversation_ids":["C111","C222"],"preset":"test"}),
-        false,
-    )
-    .await;
-    assert_eq!(code, 302);
-    let import_path = headers["location"]
-        .to_str()
-        .unwrap()
-        .strip_prefix("http://example.org")
-        .unwrap()
-        .to_owned();
-    let id = import_path
-        .rsplit('/')
-        .next()
-        .unwrap()
-        .parse::<i64>()
-        .unwrap();
-    f.app.db.write(move |tx|{tx.conn().execute("UPDATE slack_imports SET status='running',stats='{\"phase\":\"messages\",\"current\":\"random\"}' WHERE id=?",[id])?;Ok(())}).await.unwrap();
+    let import_path = format!("/account/slack_import/runs/{id}");
     let (code, _, _) = wire_request(
         &f,
         "GET",

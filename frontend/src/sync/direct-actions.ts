@@ -7,6 +7,7 @@ import { Clock, Effect } from "effect";
 import * as api from "../api/direct-endpoints.ts";
 import { beginRoomRequest } from "../store/join-state.ts";
 import type { RoomDetail, SidebarRow } from "../store/model.ts";
+import { rowWithDetailFacts } from "../store/room-facts.ts";
 import { mutations, store } from "../store/store.ts";
 import { invalidateRoom } from "./room-refresh.ts";
 import { withRowTicket } from "./row-ticket.ts";
@@ -37,16 +38,7 @@ const landDetail = Effect.fn("directs.landDetail")(function* (detail: RoomDetail
   const row = store.getState().sidebar.rows[detail.room.id];
 
   if (row !== undefined) {
-    yield* upsertRow(
-      {
-        ...row,
-        room: detail.room,
-        displayName: detail.displayName,
-        sidebarDisplayName: detail.sidebarDisplayName,
-        directMemberIds: detail.directMemberIds,
-      },
-      since,
-    );
+    yield* upsertRow(rowWithDetailFacts(row, detail), since);
   }
 
   invalidateRoom(detail.room.id);

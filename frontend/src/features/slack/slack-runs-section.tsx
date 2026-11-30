@@ -1,4 +1,4 @@
-import { Link, useSearch } from "@tanstack/react-router";
+import { Link, Navigate, useSearch } from "@tanstack/react-router";
 import { useCallback, useEffect, useState } from "react";
 import type { SlackRunList } from "../../gen/SlackRunList.ts";
 import { slack } from "../../sync/admin.ts";
@@ -58,7 +58,7 @@ export function SlackRunsSection() {
       {load.status === "error" ? <PaneError message={load.message} onRetry={reload} /> : null}
       {load.status === "ready" && load.list.runs.length === 0 ? (
         <p className="text-muted">
-          No runs yet. <Link to="/admin/slack">Start a dry run</Link>.
+          No runs yet. <Link to="/admin/slack">Import channels</Link>.
         </p>
       ) : null}
       {load.status === "ready" && load.list.runs.length > 0 ? (
@@ -96,4 +96,9 @@ export function SlackRunSection() {
   }
 
   return <SlackRunView key={runId} admin runId={runId} throughPage={page ?? 1} />;
+}
+
+/** The retired import plan page: the setup page, where the import modal picks channels. */
+export function SlackPlanRedirect() {
+  return <Navigate to="/admin/slack" replace />;
 }

@@ -104,7 +104,11 @@ impl Room {
     pub fn direct_group_capable(&self, conn: &Connection) -> Result<bool> {
         let current = Room::find(conn, self.id)?;
         Ok(current.direct()
-            && (current.user_ids(conn)?.len() > 2
+            && (current
+                .direct_member_key
+                .as_deref()
+                .is_some_and(|key| key.starts_with("group:"))
+                || current.user_ids(conn)?.len() > 2
                 || current.name.as_deref().is_some_and(|s| !is_blank(s))))
     }
     pub fn direct_display_name(
@@ -141,6 +145,15 @@ impl Room {
             return Err(crate::Error::Other("NotAGroup".into()));
         }
         let clean = strip(name);
+        if is_blank(clean)
+            && self.direct_member_key.is_none()
+            && self.name.as_deref().is_some_and(|name| !is_blank(name))
+            && self.user_ids(tx.conn())?.len() <= 2
+        {
+            let key = format!("group:{}", self.id);
+            super::room::set_direct_member_key(tx, self.id, &key)?;
+            self.direct_member_key = Some(key);
+        }
         self.update(tx, Some(Some(clean).filter(|s| !is_blank(s))), None)?;
         if !exists(
             tx.conn(),

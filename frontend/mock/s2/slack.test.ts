@@ -1,7 +1,9 @@
 import { Schema } from "effect";
 import { describe, expect, it } from "vitest";
 import {
+  SlackAdminCatalog as SlackAdminCatalogSchema,
   SlackDisconnected as SlackDisconnectedSchema,
+  SlackPersonalCatalog as SlackPersonalCatalogSchema,
   SlackPersonal as SlackPersonalSchema,
   SlackPlan as SlackPlanSchema,
   SlackRunChange as SlackRunChangeSchema,
@@ -11,7 +13,9 @@ import {
   SlackSetupChange as SlackSetupChangeSchema,
   SlackSetup as SlackSetupSchema,
 } from "../../src/api/schema/slack.ts";
+import type { SlackAdminCatalog } from "../../src/gen/SlackAdminCatalog.ts";
 import type { SlackPersonal } from "../../src/gen/SlackPersonal.ts";
+import type { SlackPersonalCatalog } from "../../src/gen/SlackPersonalCatalog.ts";
 import type { SlackPlan } from "../../src/gen/SlackPlan.ts";
 import type { SlackRun } from "../../src/gen/SlackRun.ts";
 import type { SlackRunChange } from "../../src/gen/SlackRunChange.ts";
@@ -75,7 +79,7 @@ describe("the mock's Slack import pages", () => {
     const runs = await get<SlackRunList>(server, `${API}/admin/slack/runs`);
 
     Schema.decodeUnknownSync(SlackRunListSchema)(runs);
-    expect(runs.runs.map((run) => run.id)).toEqual([1]);
+    expect(runs.runs.map((run) => run.id)).toEqual([2, 1]);
 
     Schema.decodeUnknownSync(SlackRunPageSchema)(
       await get<SlackRunPage>(server, `${API}/admin/slack/runs/1`),
@@ -257,6 +261,274 @@ describe("the mock's Slack import pages", () => {
     Schema.decodeUnknownSync(SlackDisconnectedSchema)(
       await expectStatus<Json>(server, "DELETE", `${API}/slack/connection`, null, 200),
     );
+  });
+});
+
+/** Reads a catalog until its scan settles, checking each read against the schema. */
+async function scanned<T extends { readonly status: string }>(
+  server: MockServer,
+  path: string,
+  decode: (input: T) => void,
+): Promise<{ readonly catalog: T; readonly statuses: string[] }> {
+  const statuses: string[] = [];
+
+  for (let read = 0; read < 5; read += 1) {
+    const catalog = await get<T>(server, `${API}${path}`);
+
+    decode(catalog);
+    statuses.push(catalog.status);
+
+    if (catalog.status !== "running") return { catalog, statuses };
+  }
+
+  throw new Error(`${path} never settled: ${statuses.join(", ")}`);
+}
+
+const adminScan = async (server: MockServer, includePrivate = true) => {
+  await expectStatus<SlackAdminCatalog>(
+    server,
+    "POST",
+    `${API}/admin/slack/catalog/scan`,
+    { includePrivate, refresh: true },
+    200,
+  );
+
+  return scanned<SlackAdminCatalog>(
+    server,
+    "/admin/slack/catalog",
+    Schema.decodeUnknownSync(SlackAdminCatalogSchema),
+  );
+};
+
+const personalScan = async (server: MockServer) => {
+  await expectStatus<SlackPersonalCatalog>(
+    server,
+    "POST",
+    `${API}/slack/catalog/scan`,
+    { refresh: false },
+    200,
+  );
+
+  return scanned<SlackPersonalCatalog>(
+    server,
+    "/slack/catalog",
+    Schema.decodeUnknownSync(SlackPersonalCatalogSchema),
+  );
+};
+
+describe("the mock's Slack import modals", () => {
+  it("scan channels, defaulting an exact public name to merge and a private one to create", async () => {
+    const { server } = harness();
+    const before = await get<SlackAdminCatalog>(server, `${API}/admin/slack/catalog`);
+
+    Schema.decodeUnknownSync(SlackAdminCatalogSchema)(before);
+    expect(before.status).toBe("idle");
+
+    const { catalog, statuses } = await adminScan(server);
+
+    expect(statuses).toEqual(["running", "completed"]);
+
+    const byId = new Map(catalog.channels.map((channel) => [channel.id, channel]));
+
+    expect([...byId.keys()]).toEqual(["C100", "C210", "G300", "C400"]);
+    expect(byId.get("C100")).toMatchObject({ defaultAction: "merge", defaultMergeRoomId: 1 });
+    expect(byId.get("C210")).toMatchObject({ defaultAction: "create", defaultMergeRoomId: null });
+    expect(byId.get("G300")).toMatchObject({ isPrivate: true, defaultAction: "create" });
+    expect(byId.get("C400")?.coverage).toMatchObject({ roomId: 5, runId: 2 });
+    expect(catalog.skippedEmpty).toBe(3);
+
+    const publicOnly = await adminScan(server, false);
+
+    expect(publicOnly.catalog.channels.map((channel) => channel.id)).toEqual([
+      "C100",
+      "C210",
+      "C400",
+    ]);
+  });
+
+  it("import channels, cover them once finished, and drop the coverage on undo", async () => {
+    const { server } = harness();
+    const { catalog } = await adminScan(server);
+
+    expect(
+      (
+        await refused(server, "POST", "/admin/slack/imports", {
+          scanId: catalog.scanId,
+          includePrivate: true,
+          channels: [{ conversationId: "G300", action: "create", name: " " }],
+        })
+      ).message,
+    ).toBe("Name the new room for #leadership.");
+    expect(
+      (
+        await refused(server, "POST", "/admin/slack/imports", {
+          scanId: catalog.scanId,
+          includePrivate: true,
+          channels: [{ conversationId: "C400", action: "merge", roomId: 1 }],
+        })
+      ).message,
+    ).toBe("#announcements was imported into #announcements; it catches up there.");
+
+    const run = await started(
+      server,
+      "/admin/slack/imports",
+      {
+        scanId: catalog.scanId,
+        includePrivate: true,
+        channels: [
+          { conversationId: "C100", action: "merge", roomId: 1 },
+          { conversationId: "G300", action: "create", name: "leadership" },
+        ],
+      },
+      "Importing 2 channels.",
+    );
+
+    expect(run).toMatchObject({ kind: "workspace", mode: "import", windowPreset: "6m" });
+    expect(await settle(server, `/admin/slack/runs/${run.id}/status`)).toEqual([
+      "running",
+      "completed",
+    ]);
+
+    const done = await get<SlackRun>(server, `${API}/admin/slack/runs/${run.id}/status`);
+    const made = done.importedRooms.find((room) => room.conversationId === "G300");
+
+    expect(done.importedRooms.map((room) => [room.conversationId, room.action])).toEqual([
+      ["C100", "merge"],
+      ["G300", "create"],
+    ]);
+    expect(made?.roomId).toBeGreaterThan(11);
+
+    const covered = await get<SlackAdminCatalog>(server, `${API}/admin/slack/catalog`);
+
+    expect(covered.channels.find((channel) => channel.id === "G300")).toMatchObject({
+      defaultAction: "merge",
+      defaultMergeRoomId: made?.roomId,
+      coverage: { runId: run.id, importedBySelf: true },
+    });
+    expect(covered.rooms.some((room) => room.id === made?.roomId)).toBe(true);
+
+    await started(server, `/admin/slack/runs/${run.id}/undo`, null, "Undo started.");
+    expect(await settle(server, `/admin/slack/runs/${run.id}/status`)).toEqual(["undone"]);
+
+    const undone = await get<SlackAdminCatalog>(server, `${API}/admin/slack/catalog`);
+
+    expect(undone.channels.find((channel) => channel.id === "G300")?.coverage).toBeNull();
+    expect(undone.rooms.some((room) => room.id === made?.roomId)).toBe(false);
+  });
+
+  it("stop a running scan", async () => {
+    const { server } = harness();
+
+    await expectStatus<Json>(server, "POST", `${API}/slack/catalog/scan`, { refresh: true }, 200);
+
+    const stopped = await expectStatus<SlackPersonalCatalog>(
+      server,
+      "POST",
+      `${API}/slack/catalog/cancel`,
+      null,
+      200,
+    );
+
+    expect(stopped.status).toBe("cancelled");
+    expect(
+      (
+        await refused(server, "POST", "/slack/imports/start", {
+          window: "3m",
+          conversations: [{ conversationId: "DSELF", userMappings: {} }],
+        })
+      ).message,
+    ).toBe("Scan Slack again: that scan is out of date.");
+  });
+
+  it("scan a person's DMs: matched, unmatched, partly matched and a coworker's import", async () => {
+    const { server } = harness();
+    const { catalog } = await personalScan(server);
+    const byId = new Map(catalog.conversations.map((dm) => [dm.id, dm]));
+
+    expect([...byId.keys()]).toEqual(["DSELF", "D100", "D200", "M300", "D400"]);
+    expect(byId.get("DSELF")).toMatchObject({ selfDm: true, name: "Notes to self", peers: [] });
+    expect(byId.get("D100")?.peers).toMatchObject([{ suggestedUserId: 8, verified: true }]);
+    expect(byId.get("D200")?.peers).toMatchObject([{ suggestedUserId: null, verified: false }]);
+    expect(byId.get("M300")?.peers.map((peer) => peer.suggestedUserId)).toEqual([3, null]);
+    expect(byId.get("D400")?.coverage).toMatchObject({
+      importedBy: "Maya Okafor",
+      importedBySelf: false,
+    });
+    // People to match against: active humans other than the viewer.
+    expect(catalog.users.map((user) => user.id)).not.toContain(1);
+    expect(catalog.users.map((user) => user.id)).not.toContain(9);
+    expect(catalog.users.map((user) => user.id)).not.toContain(10);
+  });
+
+  it("import a person's DMs into direct rooms, then undo them", async () => {
+    const { server } = harness();
+
+    await personalScan(server);
+    expect(
+      (
+        await refused(server, "POST", "/slack/imports/start", {
+          window: "2y",
+          conversations: [{ conversationId: "DSELF", userMappings: {} }],
+        })
+      ).message,
+    ).toBe("Pick how far back to import.");
+    expect(
+      (
+        await refused(server, "POST", "/slack/imports/start", {
+          window: "3m",
+          conversations: [{ conversationId: "D200", userMappings: {} }],
+        })
+      ).message,
+    ).toBe("Match at least one person in Morgan Lee to import it.");
+    expect(
+      (
+        await refused(server, "POST", "/slack/imports/start", {
+          window: "3m",
+          conversations: [{ conversationId: "D200", userMappings: { U50: 9 } }],
+        })
+      ).message,
+    ).toBe("Pick someone in Smartfire for Morgan Lee.");
+
+    const run = await started(
+      server,
+      "/slack/imports/start",
+      {
+        window: "1m",
+        conversations: [
+          { conversationId: "DSELF", userMappings: {} },
+          { conversationId: "D100", userMappings: { U08: 8 } },
+          { conversationId: "M300", userMappings: { U03: 3 } },
+        ],
+      },
+      "Importing 3 conversations.",
+    );
+
+    expect(run).toMatchObject({ kind: "personal", windowPreset: "1m" });
+    await settle(server, `/slack/imports/${run.id}`);
+
+    const done = await get<SlackRun>(server, `${API}/slack/imports/${run.id}`);
+
+    expect(done.importedRooms.every((room) => room.direct)).toBe(true);
+    expect(done.importedRooms.map((room) => room.conversationId)).toEqual([
+      "DSELF",
+      "D100",
+      "M300",
+    ]);
+
+    const covered = await get<SlackPersonalCatalog>(server, `${API}/slack/catalog`);
+
+    expect(covered.conversations.find((dm) => dm.id === "D100")?.coverage).toMatchObject({
+      runId: run.id,
+      windowPreset: "1m",
+      importedBySelf: true,
+    });
+
+    await started(server, `/slack/imports/${run.id}/undo`, null, "Undo started.");
+    expect(await settle(server, `/slack/imports/${run.id}`)).toEqual(["undone"]);
+
+    const undone = await get<SlackPersonalCatalog>(server, `${API}/slack/catalog`);
+
+    expect(undone.conversations.find((dm) => dm.id === "D100")?.coverage).toBeNull();
   });
 });
 

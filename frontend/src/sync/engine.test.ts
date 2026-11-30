@@ -4437,6 +4437,43 @@ describe("room management refresh", () => {
       ),
   );
 
+  it.effect(
+    "clears groupCapable when a group shrinks to a pair even if the refresh detail lags",
+    () =>
+      withSync(
+        Effect.gen(function* () {
+          yield* loaded;
+          const api = yield* FakeApi;
+
+          const pairRow = {
+            ...sidebarRowFixture(12, "pair"),
+            room: { ...sidebarRowFixture(12, "pair").room, kind: "direct" as const },
+            directMemberIds: [7, 8],
+          };
+
+          yield* api.reply("GET /rooms/12", {
+            ...roomDetailFixture(12),
+            room: pairRow.room,
+            directMemberIds: [7, 8, 9],
+            groupCapable: true,
+            memberCount: 2,
+          });
+          yield* pushEvents({
+            seq: 1,
+            topic: "user",
+            type: "sidebar.row.upserted",
+            data: { ...pairRow, refreshRoom: true },
+          });
+
+          const detail = store.getState().rooms[12]?.detail;
+
+          expect(detail?.memberCount).toBe(2);
+          expect(detail?.directMemberIds).toEqual([7, 8]);
+          expect(detail?.groupCapable).toBeUndefined();
+        }),
+      ),
+  );
+
   it.effect("doesn't let a save that was on its way during a resync bring back a lost room", () =>
     withSync(
       Effect.gen(function* () {

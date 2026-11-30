@@ -213,6 +213,14 @@ impl SlackImport {
                     .or_else(|| entry["id"].as_str())
                     .map(str::to_owned)
             })
+            .chain(
+                self.state["written_conversation_ids"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned),
+            )
             .collect()
     }
     pub fn step_lease_fresh(&self, now: Timestamp) -> bool {
@@ -361,10 +369,19 @@ impl SlackImport {
             params![self.slack_workspace_id, self.id, started, started, self.id],
             Self::from_row,
         )?;
+        let keys = serde_json::to_string(&mine).expect("conversation keys serialize");
+        let record_owners: HashSet<_> = query_all(
+            conn,
+            "SELECT slack_import_id FROM slack_import_records
+             WHERE slack_workspace_id=? AND slack_kind='conversation'
+               AND slack_key IN (SELECT value FROM json_each(?))",
+            params![self.slack_workspace_id, keys],
+            |row| row.get::<_, i64>(0),
+        )?
+        .into_iter()
+        .collect();
         Ok(later.into_iter().find(|run| {
-            run.touched_mapping_keys()
-                .iter()
-                .any(|id| mine.contains(id))
+            record_owners.contains(&run.id) || !run.touched_mapping_keys().is_disjoint(&mine)
         }))
     }
 

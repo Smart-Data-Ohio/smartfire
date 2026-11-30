@@ -42,6 +42,7 @@ import type {
 import { isNoteToSelf } from "./note-to-self.ts";
 import { compareMessages, insertOrdered, mergeUserList } from "./ordering.ts";
 import { removeCategory, replyCategories, upsertCategory } from "./organize.ts";
+import { detailWithRowFacts } from "./room-facts.ts";
 import {
   changedRowIds,
   claimDivider,
@@ -1056,14 +1057,7 @@ function setDetailRow(state: State, row: SidebarRow): State {
         ...loaded,
         // The patch retired the read that had set loading; that read must not land later.
         status: loaded.status === "loading" ? "ready" : loaded.status,
-        detail: {
-          ...loaded.detail,
-          room: row.room,
-          membership: row.membership,
-          displayName: row.displayName,
-          sidebarDisplayName: row.sidebarDisplayName,
-          directMemberIds: row.directMemberIds,
-        },
+        detail: detailWithRowFacts(loaded.detail, row),
       },
     },
   };

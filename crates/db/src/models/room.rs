@@ -493,6 +493,22 @@ impl Room {
         }
     }
 
+    pub fn create_named_direct_for(
+        tx: &mut Tx<'_>,
+        name: &str,
+        creator_id: i64,
+        user_ids: &[i64],
+    ) -> Result<Self> {
+        super::agent_access::check_direct_members(tx.conn(), user_ids)?;
+        super::ignore_policy::require_contact(tx.conn(), creator_id, user_ids)?;
+        let mut room = Self::create(tx, RoomType::Direct, Some(name), creator_id)?;
+        let key = format!("group:{}", room.id);
+        set_direct_member_key(tx, room.id, &key)?;
+        room.direct_member_key = Some(key);
+        insert_memberships(tx, room.id, room.room_type.default_involvement(), user_ids)?;
+        Ok(room)
+    }
+
     /// The person's note-to-self: the direct room `find_or_create_direct_for(&[user_id])` opens,
     /// found by the canonical key for just them. A group whose other members all left keeps its
     /// own (room-suffixed or named) key and is never mistaken for it.
@@ -531,6 +547,15 @@ impl Room {
             Self::from_row,
         )?;
         for room in candidates {
+            // A named group with one or two members is separate from a pair or notes.
+            if wanted.len() <= 2
+                && room
+                    .name
+                    .as_deref()
+                    .is_some_and(|name| !name.trim().is_empty())
+            {
+                continue;
+            }
             let mut members = room.user_ids(conn)?;
             members.sort_unstable();
             if members == wanted {
@@ -558,7 +583,12 @@ impl Room {
         let Some(room) = Self::find_by_id(tx.conn(), self.id)? else {
             return Ok(());
         };
-        if room.deleted_at.is_some() {
+        if room.deleted_at.is_some()
+            || room
+                .direct_member_key
+                .as_deref()
+                .is_some_and(|key| key.starts_with("group:"))
+        {
             return Ok(());
         }
         let user_ids: Vec<i64> = query_all(
@@ -1037,7 +1067,7 @@ fn insert_memberships(
 pub(crate) const MEMBERSHIP_INSERT_BATCH: usize = 1_000;
 
 /// `update_column(:direct_member_key, key)`: no `updated_at`.
-fn set_direct_member_key(tx: &Tx<'_>, room_id: i64, key: &str) -> Result<()> {
+pub(super) fn set_direct_member_key(tx: &Tx<'_>, room_id: i64, key: &str) -> Result<()> {
     tx.conn().execute_cached(
         r#"UPDATE "rooms" SET "direct_member_key" = ? WHERE "rooms"."id" = ?"#,
         params![key, room_id],

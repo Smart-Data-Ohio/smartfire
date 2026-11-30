@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { meFixture } from "../api/testing.ts";
+import { meFixture, roomDetailFixture, sidebarFixture, sidebarRowFixture } from "../api/testing.ts";
 import type { MessageDTO, MessagePage, PendingMessage, SidebarRow, SyncEvent } from "./model.ts";
 import {
   addPending,
@@ -496,5 +496,41 @@ describe("setMe appearance ordering", () => {
       },
     });
     expect(next.users[held.user.id]?.name).toBe("Grace");
+  });
+});
+
+describe("sidebar rows over a loaded room detail", () => {
+  const GROUP = 31;
+
+  function loadedGroup(): State {
+    return setRoomDetail(initialState, {
+      ...roomDetailFixture(GROUP),
+      directMemberIds: [3, 4],
+      groupCapable: true,
+    });
+  }
+
+  function withRow(state: State, groupCapable?: boolean): State {
+    const row = sidebarRowFixture(GROUP, "Grace", "direct", [3]);
+
+    return loadSidebar(
+      state,
+      sidebarFixture([groupCapable === undefined ? row : { ...row, groupCapable }]),
+      0,
+    );
+  }
+
+  it("clears groupCapable when the group shrinks to a pair and the row omits it", () => {
+    const detail = withRow(loadedGroup()).rooms[GROUP]?.detail;
+
+    expect(detail?.directMemberIds).toEqual([3]);
+    expect(detail !== null && detail !== undefined && "groupCapable" in detail).toBe(false);
+  });
+
+  it("keeps groupCapable for an unnamed two-person group whose row carries it", () => {
+    expect(withRow(loadedGroup(), true).rooms[GROUP]?.detail).toMatchObject({
+      directMemberIds: [3],
+      groupCapable: true,
+    });
   });
 });

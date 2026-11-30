@@ -272,10 +272,28 @@ pub async fn exchange(
     request: Request,
     timeouts: &Timeouts,
 ) -> Result<Response, HttpError> {
+    let mut sender = open_sender(net, endpoint, timeouts).await?;
+    let decode_content = request.decode_content;
+    let http_request = build_request(request)?;
+    let response = timeout(timeouts.read, sender.send_request(http_request))
+        .await
+        .map_err(|_| HttpError::ReadTimeout)?
+        .map_err(HttpError::from_hyper)?;
+
+    Ok(from_response(response, timeouts.read, decode_content))
+}
+
+type Sender = hyper::client::conn::http1::SendRequest<Full<Bytes>>;
+
+async fn open_sender(
+    net: &Network,
+    endpoint: &Endpoint,
+    timeouts: &Timeouts,
+) -> Result<Sender, HttpError> {
     let io = timeout(timeouts.open, connect(net, endpoint))
         .await
         .map_err(|_| HttpError::OpenTimeout)??;
-    let (mut sender, connection) = hyper::client::conn::http1::Builder::new()
+    let (sender, connection) = hyper::client::conn::http1::Builder::new()
         .title_case_headers(true)
         .handshake::<_, Full<Bytes>>(TokioIo::new(WriteIo {
             io,
@@ -288,20 +306,26 @@ pub async fn exchange(
         let _ = connection.await;
     });
 
+    Ok(sender)
+}
+
+fn build_request(request: Request) -> Result<hyper::Request<Full<Bytes>>, HttpError> {
     let mut builder = hyper::Request::builder()
         .method(request.method)
         .uri(request.target);
     for (name, value) in &request.headers {
         builder = builder.header(name.as_str(), value.as_str());
     }
-    let http_request = builder
+    builder
         .body(Full::new(Bytes::from(request.body)))
-        .map_err(|e| HttpError::Http(e.to_string()))?;
-    let response = timeout(timeouts.read, sender.send_request(http_request))
-        .await
-        .map_err(|_| HttpError::ReadTimeout)?
-        .map_err(HttpError::from_hyper)?;
+        .map_err(|e| HttpError::Http(e.to_string()))
+}
 
+fn from_response(
+    response: hyper::Response<Incoming>,
+    read_timeout: Duration,
+    decode_content: bool,
+) -> Response {
     let reason = response
         .extensions()
         .get::<hyper::ext::ReasonPhrase>()
@@ -309,14 +333,137 @@ pub async fn exchange(
     let (parts, body) = response.into_parts();
     let reason =
         reason.unwrap_or_else(|| parts.status.canonical_reason().unwrap_or("").to_string());
-    Ok(Response {
+    Response {
         status: parts.status.as_u16(),
         reason,
         headers: parts.headers,
         body,
-        read_timeout: timeouts.read,
-        decode_content: request.decode_content,
+        read_timeout,
+        decode_content,
+    }
+}
+
+/// Idle HTTP/1.1 connections to one origin, all using the same resolver, pin and TLS policy.
+pub struct HttpPool {
+    net: Network,
+    endpoint: Endpoint,
+    timeouts: Timeouts,
+    idle: std::sync::Mutex<Vec<(tokio::time::Instant, Sender)>>,
+}
+
+impl HttpPool {
+    const MAX_IDLE: usize = 8;
+    const IDLE_TTL: Duration = Duration::from_secs(60);
+
+    pub fn new(net: Network, endpoint: Endpoint, timeouts: Timeouts) -> Self {
+        Self {
+            net,
+            endpoint,
+            timeouts,
+            idle: Default::default(),
+        }
+    }
+
+    fn checkout(&self) -> Option<Sender> {
+        let mut idle = self.idle.lock().unwrap();
+        idle.retain(|(since, sender)| since.elapsed() < Self::IDLE_TTL && !sender.is_closed());
+        idle.pop().map(|(_, sender)| sender)
+    }
+
+    pub async fn exchange(&self, request: Request) -> Result<PooledResponse<'_>, HttpError> {
+        let decode = request.decode_content;
+        let request = build_request(request.transport(false, &self.endpoint))?;
+        let mut cached = self.checkout();
+        let (sender, response) = loop {
+            let (mut sender, reused) = match cached.take() {
+                Some(sender) if sender.is_ready() => (sender, true),
+                _ => (
+                    open_sender(&self.net, &self.endpoint, &self.timeouts).await?,
+                    false,
+                ),
+            };
+            let sent = timeout(self.timeouts.read, sender.send_request(request.clone()))
+                .await
+                .map_err(|_| HttpError::ReadTimeout)?;
+            match sent {
+                Ok(response) => break (sender, response),
+                Err(e)
+                    if reused && request.method() == hyper::Method::GET && stale_connection(&e) =>
+                {
+                    continue;
+                }
+                Err(e) => return Err(HttpError::from_hyper(e)),
+            }
+        };
+        let can_reuse = response.version() == hyper::Version::HTTP_11
+            && response.status() != hyper::StatusCode::SWITCHING_PROTOCOLS
+            && !connection_close(response.headers())
+            && !connection_close(request.headers());
+        Ok(PooledResponse {
+            response: from_response(response, self.timeouts.read, decode),
+            pool: self,
+            sender: can_reuse.then_some(sender),
+        })
+    }
+}
+
+fn connection_close(headers: &http::HeaderMap) -> bool {
+    headers.get_all(http::header::CONNECTION).iter().any(|v| {
+        v.as_bytes()
+            .split(|b| *b == b',')
+            .any(|t| t.trim_ascii().eq_ignore_ascii_case(b"close"))
     })
+}
+
+fn stale_connection(error: &hyper::Error) -> bool {
+    use std::error::Error;
+    if error.is_closed() || error.is_canceled() || error.is_incomplete_message() {
+        return true;
+    }
+    let mut source = error.source();
+    while let Some(err) = source {
+        if let Some(io) = err.downcast_ref::<io::Error>() {
+            return matches!(
+                io.kind(),
+                io::ErrorKind::ConnectionReset
+                    | io::ErrorKind::BrokenPipe
+                    | io::ErrorKind::UnexpectedEof
+            );
+        }
+        source = err.source();
+    }
+    false
+}
+
+/// Dropping a response before its body finishes also drops its connection.
+pub struct PooledResponse<'a> {
+    response: Response,
+    pool: &'a HttpPool,
+    sender: Option<Sender>,
+}
+
+impl std::ops::Deref for PooledResponse<'_> {
+    type Target = Response;
+
+    fn deref(&self) -> &Response {
+        &self.response
+    }
+}
+
+impl PooledResponse<'_> {
+    pub async fn read_body(self, limit: usize) -> Result<Body, HttpError> {
+        let body = self.response.read_body(limit).await?;
+        if matches!(body, Body::Complete(_))
+            && let Some(mut sender) = self.sender
+            && sender.ready().await.is_ok()
+        {
+            let mut idle = self.pool.idle.lock().unwrap();
+            if idle.len() < HttpPool::MAX_IDLE {
+                idle.push((tokio::time::Instant::now(), sender));
+            }
+        }
+        Ok(body)
+    }
 }
 
 async fn connect(net: &Network, endpoint: &Endpoint) -> Result<Box<dyn Io>, HttpError> {

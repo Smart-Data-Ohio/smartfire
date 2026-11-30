@@ -61,6 +61,24 @@
     margin-top: var(--space-3);
   }
 
+  /*
+   * Room for rows of inline controls, and a fixed height so a multi-step flow doesn't jump the
+   * frame between steps. A phone shows it as the full-height sheet below.
+   */
+  .dialog[data-size="lg"] {
+    width: min(46rem, calc(100vw - var(--space-8)));
+    height: min(44rem, calc(100dvh - var(--space-10) * 2));
+  }
+
+  .dialog[data-size="lg"] .dialog-surface {
+    height: 100%;
+  }
+
+  .dialog[data-size="lg"] .dialog-body {
+    flex: 1 1 auto;
+    overflow-x: hidden;
+  }
+
   /* Desktop has no grabber: the sheet's, below. */
   .dialog-grabber {
     display: none;
@@ -101,6 +119,11 @@
     .dialog[data-size="sm"] {
       width: 100%;
       height: auto;
+    }
+
+    .dialog[data-size="lg"] {
+      width: 100%;
+      height: var(--sheet-height);
     }
 
     .dialog-surface {

@@ -417,7 +417,7 @@ export function IntegrationsSection() {
       </SettingsGroup>
 
       <SettingsGroup title="Slack import">
-        <p>Bring your Slack direct messages, group DMs and private channels into Smartfire.</p>
+        <p>Bring your Slack DMs, group DMs, and notes to self into Smartfire.</p>
         <Link to="/settings/slack" className="settings-classic-link">
           Import from Slack
           <Icon name="chevron-right" size={14} />

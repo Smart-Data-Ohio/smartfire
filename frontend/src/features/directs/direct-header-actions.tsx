@@ -45,7 +45,7 @@ export function useDirectActions(roomId: number): DirectActions {
   }
 
   const noteToSelf = self;
-  const groupCapable = facts.memberIds.length > 1 || facts.name !== null;
+  const groupCapable = facts.groupCapable;
 
   if (noteToSelf) {
     return { actions: [], dialogs: null };

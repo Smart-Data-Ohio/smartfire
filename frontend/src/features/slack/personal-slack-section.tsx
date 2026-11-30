@@ -1,20 +1,25 @@
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link } from "@tanstack/react-router";
 import { useCallback, useEffect, useState } from "react";
 import type { SlackPersonal } from "../../gen/SlackPersonal.ts";
 import { slack } from "../../sync/admin.ts";
 import { Button } from "../../ui/button.tsx";
 import { Icon } from "../../ui/icons/icon.tsx";
 import { toast } from "../../ui/toast-store.ts";
-import { auditTime } from "../admin/admin-format.ts";
-import { adminFailure, CardCell, CardRow, CardTable, Confirm } from "../admin/admin-parts.tsx";
+import { adminFailure, Confirm } from "../admin/admin-parts.tsx";
 import { useConfirmFirst } from "../auth/confirm-first.ts";
 import { PaneError, PaneListSkeleton } from "../panes/pane-states.tsx";
 import { SettingsGroup, SettingsPage, useBusy } from "../settings/settings-parts.tsx";
-import { CONFIRM, modeLabel, personalConnectionSentence } from "./slack-format.ts";
-import { personalGuideProgress, SlackImportFacts, SlackImportGuideList } from "./slack-guide.tsx";
+import { PersonalSlackImportModal } from "./personal-slack-import-modal.tsx";
+import { CONFIRM, personalConnectionSentence } from "./slack-format.ts";
+import { SlackImportFacts } from "./slack-guide.tsx";
+import { activeImport, rememberResume, takeResume } from "./slack-import-flow.ts";
+import { RecentImports, recentImports } from "./slack-recent-imports.tsx";
 import { SlackRunView, useRunId } from "./slack-run.tsx";
 import "../admin/admin.css";
 import "./slack.css";
+
+/** How many imports the page lists. */
+const RECENT_LIMIT = 10;
 
 type Load =
   | { readonly status: "loading" }
@@ -40,14 +45,13 @@ function IntegrationsBack() {
 }
 
 /**
- * Import from Slack: the person's own Slack connection, a preview of their DMs, group DMs and
- * private channels, and their imports. Connecting goes through Slack's OAuth on the classic
- * routes.
+ * Import from Slack: the person's own Slack connection, the DM import modal, and their imports.
+ * Connecting goes through Slack's OAuth on the classic routes and reopens the modal on the way back.
  */
 export function PersonalSlackSection() {
-  const navigate = useNavigate();
   const { confirmLink } = useConfirmFirst();
   const [load, setLoad] = useState<Load>({ status: "loading" });
+  const [modalOpen, setModalOpen] = useState(false);
   const [ask, setAsk] = useState<Ask | null>(null);
   const { busy, track } = useBusy();
 
@@ -60,22 +64,17 @@ export function PersonalSlackSection() {
 
   useEffect(fetchPage, [fetchPage]);
 
+  const page = load.status === "ready" ? load.page : null;
+  const connected = page?.connection.state === "connected";
+
+  useEffect(() => {
+    if (connected && takeResume("personal")) setModalOpen(true);
+  }, [connected]);
+
   const reload = () => {
     setLoad({ status: "loading" });
     fetchPage();
   };
-
-  const preview = () =>
-    void track(
-      "preview",
-      slack.startPersonal({ mode: "dry_run", dryRunId: null, conversationIds: [] }).then(
-        (change) => {
-          toast({ title: change.notice, tone: "success" });
-          void navigate({ to: "/settings/slack/$runId", params: { runId: `${change.run.id}` } });
-        },
-        (error: Error) => adminFailure("Couldn't start the preview", error),
-      ),
-    );
 
   const disconnect = () =>
     setAsk({
@@ -96,9 +95,8 @@ export function PersonalSlackSection() {
         ),
     });
 
-  const page = load.status === "ready" ? load.page : null;
-  const connected = page?.connection.state === "connected";
-  const progress = page === null ? undefined : personalGuideProgress(page);
+  const imports = page === null ? [] : recentImports(page.runs, "personal", RECENT_LIMIT);
+  const active = page === null ? null : activeImport(page.activeRun, "personal");
 
   return (
     <SettingsPage
@@ -106,7 +104,7 @@ export function PersonalSlackSection() {
       description={
         page === null || !page.teamKnown
           ? undefined
-          : "Bring your Slack history into Smartfire: your direct messages, group DMs, and the private channels you're in. Each one becomes visible in Smartfire to the other members of it. Public channels come over with the workspace import instead."
+          : "Bring your Slack DMs, group DMs, and notes to self into Smartfire. Each DM stays visible only to its Smartfire members."
       }
     >
       <IntegrationsBack />
@@ -119,20 +117,26 @@ export function PersonalSlackSection() {
       ) : null}
       {page?.teamKnown === true ? (
         <>
-          <SettingsGroup
-            title="How it works"
-            description="Follow these steps to copy your personal Slack conversations over — no file exports or technical setup needed."
-          >
-            <SlackImportGuideList progress={progress} showPreviewLink />
-          </SettingsGroup>
           <SettingsGroup title="Your Slack connection">
             <p>{personalConnectionSentence(page.connection)}</p>
             <div className="settings-actions">
+              {active !== null ? (
+                <Button variant="primary" icon="loader-circle" onClick={() => setModalOpen(true)}>
+                  View active import
+                </Button>
+              ) : connected ? (
+                <Button variant="primary" icon="download" onClick={() => setModalOpen(true)}>
+                  Import DMs from Slack
+                </Button>
+              ) : null}
               <a
                 className="button"
-                data-variant={connected ? "secondary" : "primary"}
+                data-variant={connected || active !== null ? "secondary" : "primary"}
                 href={page.connectPath}
-                onClick={confirmLink}
+                onClick={(event) => {
+                  rememberResume("personal");
+                  confirmLink(event);
+                }}
               >
                 {connected ? "Reconnect Slack" : "Connect Slack"}
               </a>
@@ -148,48 +152,27 @@ export function PersonalSlackSection() {
               ) : null}
             </div>
           </SettingsGroup>
-          {connected ? (
-            <SettingsGroup
-              title="Preview"
-              description="A preview reads your DMs, group DMs, and private channels and shows what an import would bring over. It writes nothing."
-            >
-              <div className="settings-actions">
-                <Button
-                  variant="primary"
-                  loading={busy("preview")}
-                  disabled={busy()}
-                  onClick={preview}
-                >
-                  Start preview
-                </Button>
-              </div>
-            </SettingsGroup>
-          ) : null}
           <SettingsGroup title="Your imports">
-            {page.runs.length === 0 ? (
-              <p className="text-muted">No personal imports yet.</p>
+            {imports.length === 0 ? (
+              <p className="text-muted">No imports yet.</p>
             ) : (
-              <section className="admin-audit-wrap" aria-label="Your imports">
-                <CardTable columns={["Run", "Mode", "Status", "When"]}>
-                  {page.runs.map((run) => (
-                    <CardRow key={run.id}>
-                      <CardCell column="Run" title>
-                        <Link to="/settings/slack/$runId" params={{ runId: `${run.id}` }}>
-                          #{run.id}
-                        </Link>
-                      </CardCell>
-                      <CardCell column="Mode">{modeLabel(run.mode)}</CardCell>
-                      <CardCell column="Status">{run.status}</CardCell>
-                      <CardCell column="When">{auditTime(run.createdAt)}</CardCell>
-                    </CardRow>
-                  ))}
-                </CardTable>
-              </section>
+              <RecentImports
+                admin={false}
+                runs={imports}
+                label="Your imports"
+                onAsk={(next) => setAsk({ ...next, danger: true })}
+                onChanged={fetchPage}
+              />
             )}
           </SettingsGroup>
           <SettingsGroup title="Good to know">
             <SlackImportFacts />
           </SettingsGroup>
+          <PersonalSlackImportModal
+            open={modalOpen}
+            onOpenChange={setModalOpen}
+            onChanged={fetchPage}
+          />
         </>
       ) : null}
       <Confirm ask={ask} onCancel={() => setAsk(null)} />

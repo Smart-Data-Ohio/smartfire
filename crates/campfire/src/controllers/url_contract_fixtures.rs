@@ -247,13 +247,10 @@ impl FixtureContext {
         out.insert("PUSH_TOKEN".into(), PUSH_TOKEN.into());
     }
 
-    /// One workspace, David's Slack connection, a completed dry run to apply and a
-    /// completed import to undo. `SLACK_APPLIED` is the id the apply case's new run
-    /// takes: `slack_imports` is `AUTOINCREMENT`, nothing else in this group inserts
-    /// there, and the apply runs first, so it is `MAX(id) + 1`.
+    /// Historical runs for the retirement alert, cancel, and Undo.
     async fn prepare_slack_apply(&self, app: &TestApp, out: &mut BTreeMap<String, String>) {
         let cipher = encryption(app);
-        let (dry_run, import_done, applied) = app
+        let (dry_run, import_done, queued) = app
             .db()
             .write(move |tx| {
                 let workspace = insert_slack_workspace(tx)?;
@@ -274,18 +271,25 @@ impl FixtureContext {
                     "import",
                     imported_stats(),
                 )?;
-                let applied: i64 = tx.conn().query_row(
-                    "SELECT COALESCE(MAX(id), 0) + 1 FROM slack_imports",
-                    [],
-                    |row| row.get(0),
+                let queued = insert_slack_run(
+                    tx,
+                    workspace,
+                    DAVID,
+                    "workspace",
+                    "import",
+                    serde_json::json!({}),
                 )?;
-                Ok((dry_run, import_done, applied))
+                tx.conn().execute(
+                    "UPDATE slack_imports SET status='queued',started_at=NULL,finished_at=NULL WHERE id=?",
+                    [queued],
+                )?;
+                Ok((dry_run, import_done, queued))
             })
             .await
             .unwrap();
         out.insert("SLACK_DRYRUN".into(), dry_run.to_string());
         out.insert("SLACK_IMPORT_DONE".into(), import_done.to_string());
-        out.insert("SLACK_APPLIED".into(), applied.to_string());
+        out.insert("SLACK_QUEUED".into(), queued.to_string());
     }
 
     /// A completed workspace import for `admin_undo`. Undo needs no Slack connection.

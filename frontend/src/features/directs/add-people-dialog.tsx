@@ -30,7 +30,7 @@ export default function AddPeopleDialog({ roomId, open, onOpenChange }: AddPeopl
   const [wasOpen, setWasOpen] = useState(open);
   const { candidates, error } = useCandidates(open);
   const memberIds = facts?.memberIds ?? [];
-  const plan = addPlan(memberIds, facts?.name != null, selected);
+  const plan = addPlan(memberIds, facts?.groupCapable ?? false, selected);
   const excluded = new Set(viewerId === null ? memberIds : [...memberIds, viewerId]);
 
   if (open !== wasOpen) {

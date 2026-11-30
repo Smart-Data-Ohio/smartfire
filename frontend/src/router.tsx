@@ -61,8 +61,11 @@ import {
   PersonalSlackSection,
 } from "./features/slack/personal-slack-section.tsx";
 import { parseRunSearch } from "./features/slack/slack-format.ts";
-import { SlackPlanSection } from "./features/slack/slack-plan-section.tsx";
-import { SlackRunSection, SlackRunsSection } from "./features/slack/slack-runs-section.tsx";
+import {
+  SlackPlanRedirect,
+  SlackRunSection,
+  SlackRunsSection,
+} from "./features/slack/slack-runs-section.tsx";
 import { SlackSetupSection } from "./features/slack/slack-setup-section.tsx";
 import { parseWorkSearch } from "./features/work/work-search.ts";
 import { parseRoomSearch } from "./lib/board-search.ts";
@@ -605,10 +608,11 @@ const adminSections = [
     validateSearch: parseRunSearch,
     component: SlackRunSection,
   }),
+  // The import plan is now the setup page's import modal; old links and the classic plan URL land there.
   createRoute({
     getParentRoute: () => adminRoute,
     path: "slack/runs/$runId/plan",
-    component: SlackPlanSection,
+    component: SlackPlanRedirect,
   }),
 ] as const;
 

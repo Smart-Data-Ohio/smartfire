@@ -471,9 +471,9 @@
         ]
       },
       "expected": {
-        "markdown": "see this\n\n📎 [spec.pdf](https://files.example/s.pdf)\n\n📎 [shot](https://files.example/shot)\n\n📎 [file](https://files.example/private)",
+        "markdown": "see this",
         "truncated": false,
-        "files_linked": 3
+        "files_linked": 0
       }
     },
     {
@@ -730,9 +730,9 @@
         ]
       },
       "expected": {
-        "markdown": "Here is the plan (edited)\n\n📎 [spec.pdf](https://smartdata.slack.com/files/U002/F123/spec.pdf)",
+        "markdown": "Here is the plan (edited)",
         "truncated": false,
-        "files_linked": 1
+        "files_linked": 0
       }
     },
     {

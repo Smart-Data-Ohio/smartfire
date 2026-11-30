@@ -1,4 +1,5 @@
-//! Full row-set oracle from the actual Rails import/undo/reimport jobs and fixtures.
+//! Full row-set checks based on the Rails import, Undo, and reimport jobs and fixtures.
+//! Smartfire's expected Undo and reimport rows reflect placeholder retention in kept rooms.
 use super::client::tests::fake;
 use super::jobs::tests::setup_sequence;
 use super::store::tests::{import, routes};
@@ -248,16 +249,17 @@ async fn compare_sequence(personal: bool, source: &str) {
             }
         }
     }
+    let case =
+        oracle["retained"]
+            .as_str()
+            .unwrap_or(if personal { "personal" } else { "workspace" });
     assert!(
         differences.is_empty(),
-        "Rails/Rust row mismatches:\n{}",
+        "Slack DB row mismatches ({case}):\n{}",
         differences.join("\n")
     );
     println!(
-        "Slack DB differential ({}): import -> undo -> reimport; {} tables x 3 snapshots; every row and field matched",
-        oracle["retained"]
-            .as_str()
-            .unwrap_or(if personal { "personal" } else { "workspace" }),
+        "Slack DB sequence ({case}): import -> undo -> reimport; {} tables x 3 snapshots; every row and field matched",
         oracle["json_columns"].as_object().unwrap().len()
     );
 }
@@ -286,7 +288,7 @@ async fn create(db: &Database, personal: bool, options: Value) -> i64 {
 }
 
 #[tokio::test]
-async fn slack_retained_undo_reimport_matches_rails_saved_poll_schedules_threads_and_claims() {
+async fn slack_retained_undo_reimport_preserves_content_memberships_and_claims() {
     for source in [
         include_str!("../../../../../vectors/slack/sequence_keep_saved_reply.json"),
         include_str!("../../../../../vectors/slack/sequence_keep_poll_reply.json"),

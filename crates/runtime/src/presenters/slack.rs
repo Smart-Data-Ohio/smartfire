@@ -20,8 +20,12 @@ pub async fn setup_data(c: &Ctx, uid: i64) -> Result<SetupData> {
     ));
     let mut data=c.app().db.read(move|conn| {
   let w=SlackWorkspace::current(conn)?;let connection=SlackConnection::for_user(conn,uid)?;
-  let active=conn.query_row("SELECT id,kind,mode,status FROM slack_imports WHERE status IN ('queued','running','undoing') ORDER BY created_at DESC, id DESC LIMIT 1",[],|r|Ok(RunSummary{id:r.get(0)?,kind:r.get(1)?,mode:r.get(2)?,status:r.get(3)?})).optional()?;
-  Ok(SetupData{client_id:w.as_ref().and_then(|w|w.client_id.clone()),configured:w.as_ref().map(|w|w.app_configured(&crypto)).transpose()?.unwrap_or(false),configured_by:w.as_ref().and_then(|w|w.configured_by_id).map(|id|User::find_by_id(conn,id)).transpose()?.flatten().map(|u|u.display_name().to_owned()),team_name:w.as_ref().and_then(|w|w.team_name.clone()).filter(|s|!campfire_richtext::ruby::is_blank(s)),team_known:w.as_ref().and_then(|w|w.team_id.as_deref()).is_some_and(|s|!campfire_richtext::ruby::is_blank(s)),connection_exists:connection.is_some(),connected:connection.as_ref().map(|c|c.connected(&crypto)).transpose()?.unwrap_or(false),disconnected_reason:connection.and_then(|c|c.disconnected_reason).filter(|s|!campfire_richtext::ruby::is_blank(s)),active_run:active,..Default::default()})
+  let active=conn.query_row("SELECT id,kind,mode,status FROM slack_imports WHERE kind = 'workspace' AND status IN ('queued','running','undoing') ORDER BY created_at DESC, id DESC LIMIT 1",[],|r|Ok(RunSummary{id:r.get(0)?,kind:r.get(1)?,mode:r.get(2)?,status:r.get(3)?})).optional()?;
+  let other_import_active = conn.query_row(
+      "SELECT EXISTS(SELECT 1 FROM slack_imports WHERE kind != 'workspace' AND status IN ('queued','running','undoing'))",
+      [], |row| row.get(0)
+  )?;
+  Ok(SetupData{client_id:w.as_ref().and_then(|w|w.client_id.clone()),configured:w.as_ref().map(|w|w.app_configured(&crypto)).transpose()?.unwrap_or(false),configured_by:w.as_ref().and_then(|w|w.configured_by_id).map(|id|User::find_by_id(conn,id)).transpose()?.flatten().map(|u|u.display_name().to_owned()),team_name:w.as_ref().and_then(|w|w.team_name.clone()).filter(|s|!campfire_richtext::ruby::is_blank(s)),team_known:w.as_ref().and_then(|w|w.team_id.as_deref()).is_some_and(|s|!campfire_richtext::ruby::is_blank(s)),connection_exists:connection.is_some(),connected:connection.as_ref().map(|c|c.connected(&crypto)).transpose()?.unwrap_or(false),disconnected_reason:connection.and_then(|c|c.disconnected_reason).filter(|s|!campfire_richtext::ruby::is_blank(s)),active_run:active,other_import_active,..Default::default()})
  }).await.map_err(Error::internal)?;
     data.manifest = oauth::manifest(&c.url_for(""));
     Ok(data)
@@ -149,13 +153,18 @@ pub async fn plan_data(
     let now = campfire_db::Timestamp::from_jiff(c.now());
     let secrets = c.app().secrets.clone();
     let host = crate::presenters::page::renderer_base_url(c);
-    let (data,rooms)=c.app().db.read(move |conn|{
-        let mut data=data(conn,run,now)?;
-        data.sample_htmls=sample_htmls(conn,&secrets,now.jiff(),data.samples(),Some(host))?;
-        let mut stmt=conn.prepare("SELECT id,name FROM rooms WHERE deleted_at IS NULL AND type IN ('Rooms::Open','Rooms::Closed') ORDER BY LOWER(name)")?;
-        let rooms=stmt.query_map([],|r|Ok(RoomTarget{id:r.get(0)?,name:r.get(1)?}))?.collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok((data,rooms))
-    }).await.map_err(Error::internal)?;
+    let (data, rooms) = c
+        .app()
+        .db
+        .read(move |conn| {
+            let mut data = data(conn, run, now)?;
+            data.sample_htmls =
+                sample_htmls(conn, &secrets, now.jiff(), data.samples(), Some(host))?;
+            let rooms = channel_targets(conn)?;
+            Ok((data, rooms))
+        })
+        .await
+        .map_err(Error::internal)?;
     let zone = zone(c, user.id).await?;
     let oldest = c
         .now()
@@ -165,6 +174,23 @@ pub async fn plan_data(
         .map_err(Error::internal)?
         .to_string();
     Ok((data, rooms, oldest))
+}
+
+pub fn channel_targets(conn: &rusqlite::Connection) -> campfire_db::Result<Vec<RoomTarget>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, COALESCE(name,''), CASE type WHEN 'Rooms::Open' THEN 'open' ELSE 'closed' END
+         FROM rooms WHERE deleted_at IS NULL AND type IN ('Rooms::Open','Rooms::Closed')
+         ORDER BY LOWER(name), id",
+    )?;
+    Ok(stmt
+        .query_map([], |r| {
+            Ok(RoomTarget {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                kind: r.get(2)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?)
 }
 
 pub fn sample_htmls(

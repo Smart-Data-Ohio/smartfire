@@ -411,7 +411,12 @@ pub fn resolve(
             if dry {
                 return Ok(Target::room(None, true));
             }
-            let room = Room::create(tx, room_type(c), Some(&channel_name(c)), run.user_id)?;
+            let name = run.options["channel_names"][string(&c["id"])]
+                .as_str()
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map_or_else(|| channel_name(c), str::to_owned);
+            let room = Room::create(tx, room_type(c), Some(&name), run.user_id)?;
             let members = mapped_members(member_ids, users);
             let mut grants = if room.open() {
                 User::active(tx.conn())?

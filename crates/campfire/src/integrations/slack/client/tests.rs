@@ -16,7 +16,7 @@ pub(crate) async fn fake(routes: Vec<Route>) -> (FakeServer, Network) {
     let (mut servers, network) = fake_responses(vec![routes]).await;
     (servers.remove(0), network)
 }
-async fn fake_responses(responses: Vec<Vec<Route>>) -> (Vec<FakeServer>, Network) {
+fn slack_tls() -> (Arc<rustls::ServerConfig>, rustls::RootCertStore) {
     use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
     let rcgen::CertifiedKey { cert, signing_key } =
         rcgen::generate_simple_self_signed(vec![HOST.to_owned()]).unwrap();
@@ -34,6 +34,10 @@ async fn fake_responses(responses: Vec<Vec<Route>>) -> (Vec<FakeServer>, Network
     )
     .unwrap();
     let config = Arc::new(config);
+    (config, roots)
+}
+async fn fake_responses(responses: Vec<Vec<Route>>) -> (Vec<FakeServer>, Network) {
+    let (config, roots) = slack_tls();
     let mut servers = Vec::new();
     for routes in responses {
         let mut listener = None;
@@ -237,6 +241,11 @@ async fn slack_client_fixture_endpoints_queries_user_token_and_archived_rooms() 
             include_str!("../fixtures/conversations_workspace.json"),
         ),
         route(
+            "/api/conversations.list?types=public_channel&exclude_archived=true&limit=5",
+            200,
+            r#"{"ok":true,"channels":[]}"#,
+        ),
+        route(
             "/api/conversations.members?channel=CCHAN&limit=1000",
             200,
             include_str!("../fixtures/members_CCHAN.json"),
@@ -253,7 +262,7 @@ async fn slack_client_fixture_endpoints_queries_user_token_and_archived_rooms() 
         ),
     ];
     let (server, network) = fake(routes).await;
-    let mut c = client(network);
+    let c = client(network);
     assert_eq!(c.auth_test().await.unwrap()["user_id"], "UADMIN");
     assert_eq!(c.team_info().await.unwrap()["team"]["name"], "Smart Data");
     assert_eq!(
@@ -264,7 +273,7 @@ async fn slack_client_fixture_endpoints_queries_user_token_and_archived_rooms() 
         9
     );
     assert_eq!(
-        c.conversations_list("public_channel,private_channel", None, 200)
+        c.conversations_list("public_channel,private_channel", false, None, 200)
             .await
             .unwrap()["channels"]
             .as_array()
@@ -302,7 +311,13 @@ async fn slack_client_fixture_endpoints_queries_user_token_and_archived_rooms() 
             .len(),
         3
     );
-    assert_eq!(server.received().len(), 7);
+    assert_eq!(
+        c.conversations_list("public_channel", true, None, 5)
+            .await
+            .unwrap()["channels"],
+        serde_json::json!([])
+    );
+    assert_eq!(server.received().len(), 8);
     for request in server.received() {
         assert_eq!(
             request.header("Authorization"),
@@ -338,7 +353,7 @@ async fn slack_client_retries_5xx_and_invalid_json_four_times_with_callback_per_
         let (server, network) = fake(vec![route("/api/users.list?limit=200", status, body)]).await;
         let calls = Arc::new(AtomicUsize::new(0));
         let count = calls.clone();
-        let mut c = Client::with_network(
+        let c = Client::with_network(
             "fixture-token".into(),
             Some(Arc::new(move |method| {
                 assert_eq!(method, "users.list");
@@ -383,20 +398,181 @@ async fn slack_client_maps_non_200_json_errors_without_retrying() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn slack_client_pacing_is_shared_per_tier_and_separate_between_tiers() {
-    let (_, network) = fake(vec![]).await;
+async fn slack_limiter_reserves_burst_then_spaces_each_method_and_workspace_independently() {
+    use campfire_app::integrations::slack::rate_limit::{MethodBucket::*, SlackRateLimiter};
+    let limiter = SlackRateLimiter::default();
+    let start = Instant::now();
+    for _ in 0..5 {
+        limiter.acquire(1, ConversationsHistory).await;
+    }
+    let mut waiting = Box::pin(limiter.acquire(1, ConversationsHistory));
+    assert!(futures_util::FutureExt::now_or_never(&mut waiting).is_none());
+    limiter.acquire(1, ConversationsReplies).await;
+    limiter.acquire(2, ConversationsHistory).await;
+    assert_eq!(start.elapsed(), Duration::ZERO);
+    let ((), elapsed) = tokio::join!(waiting, async {
+        limiter.acquire(1, ConversationsHistory).await;
+        start.elapsed()
+    });
+    assert_eq!(elapsed, Duration::from_millis(2400));
+}
+
+#[tokio::test(start_paused = true)]
+async fn slack_limiter_rebooks_sleepers_after_429_and_recovers_after_success() {
+    use campfire_app::integrations::slack::rate_limit::{
+        MethodBucket::UsersList, SlackRateLimiter,
+    };
+    let limiter = SlackRateLimiter::default();
+    for _ in 0..3 {
+        limiter.acquire(1, UsersList).await;
+    }
+    let mut waiting = Box::pin(limiter.acquire(1, UsersList));
+    assert!(futures_util::FutureExt::now_or_never(&mut waiting).is_none());
+    let start = Instant::now();
+    limiter.note_rate_limited(1, UsersList, Duration::from_secs(10));
+    waiting.await;
+    assert_eq!(start.elapsed(), Duration::from_secs(10));
+    limiter.acquire(1, UsersList).await;
+    assert_eq!(start.elapsed(), Duration::from_millis(13750));
+    // After sustained successes the steady-state interval returns to 3s.
+    for _ in 0..10 {
+        limiter.note_success(1, UsersList);
+        limiter.acquire(1, UsersList).await;
+    }
+    let recovered = Instant::now();
+    limiter.acquire(1, UsersList).await;
+    assert_eq!(recovered.elapsed(), Duration::from_secs(3));
+}
+
+#[tokio::test(start_paused = true)]
+async fn slack_limiter_refunds_aborted_waiters_and_bounds_a_long_retry() {
+    use campfire_app::integrations::slack::rate_limit::{
+        MethodBucket::UsersList, SlackRateLimiter,
+    };
+    let limiter = SlackRateLimiter::default();
+    let start = Instant::now();
+    for _ in 0..3 {
+        limiter.acquire(1, UsersList).await;
+    }
+    let mut abandoned = Box::pin(limiter.acquire(1, UsersList));
+    assert!(futures_util::FutureExt::now_or_never(&mut abandoned).is_none());
+    let mut live = Box::pin(limiter.acquire(1, UsersList));
+    assert!(futures_util::FutureExt::now_or_never(&mut live).is_none());
+    drop(abandoned);
+    live.await;
+    assert_eq!(start.elapsed(), Duration::from_secs(3));
+
+    limiter.note_rate_limited(1, UsersList, Duration::from_secs(u64::MAX));
+    let retry = Instant::now();
+    assert_eq!(
+        limiter
+            .acquire_with_max_wait(1, UsersList, Duration::from_secs(30))
+            .await,
+        Err(Duration::from_secs(900))
+    );
+    assert_eq!(retry.elapsed(), Duration::ZERO);
+    limiter.acquire(1, UsersList).await;
+    assert_eq!(retry.elapsed(), Duration::from_secs(900));
+}
+
+#[tokio::test]
+async fn slack_client_shares_retry_after_with_clones() {
+    let (_server, network) = fake(vec![
+        route("/api/users.list?limit=1", 429, "").header("Retry-After", "17"),
+    ])
+    .await;
     let mut c = client(network);
     c.pacing = true;
-    c.pace(Tier::Two).await;
-    let first = Instant::now();
-    c.pace(Tier::Three).await;
-    assert_eq!(first.elapsed(), Duration::ZERO);
-    c.pace(Tier::Two).await;
-    assert!(first.elapsed() >= Tier::Two.interval());
-    let first = Instant::now();
-    c.pace(Tier::Three).await;
-    c.pace(Tier::Three).await;
-    assert!(first.elapsed() >= Tier::Three.interval());
+    let clone = c.clone();
+    assert_eq!(
+        c.users_list(None, 1).await.unwrap_err().retry_after,
+        Some(17)
+    );
+    tokio::time::pause();
+    assert!(
+        tokio::time::timeout(Duration::from_secs(16), clone.users_list(None, 1))
+            .await
+            .is_err()
+    );
+    assert_eq!(c.request_count(), 1);
+}
+
+#[tokio::test]
+async fn slack_client_reuses_tls_then_reconnects_on_close_and_stale_get() {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let (config, roots) = slack_tls();
+    let listener = crate::test_support::bind_listener().await;
+    let dialer = Arc::new(MappingDialer {
+        public: ["203.0.113.16".parse().unwrap()].into(),
+        to: listener.local_addr().unwrap(),
+        dialed: Default::default(),
+    });
+    let server = tokio::spawn(async move {
+        // First TLS session serves three calls and explicitly closes. The next
+        // drops a reused GET before headers. The final session serves its replay.
+        for script in [
+            vec![Some(false), Some(false), Some(true)],
+            vec![Some(false), None],
+            vec![Some(true)],
+        ] {
+            let (tcp, _) = listener.accept().await.unwrap();
+            let tls = tokio_rustls::TlsAcceptor::from(config.clone())
+                .accept(tcp)
+                .await
+                .unwrap();
+            let mut stream = BufReader::new(tls);
+            for close in script {
+                let mut line = String::new();
+                stream.read_line(&mut line).await.unwrap();
+                assert_eq!(line, "GET /api/auth.test? HTTP/1.1\r\n");
+                loop {
+                    line.clear();
+                    assert_ne!(stream.read_line(&mut line).await.unwrap(), 0);
+                    if line == "\r\n" {
+                        break;
+                    }
+                }
+                let Some(close) = close else {
+                    break;
+                };
+                let connection = if close { "Connection: Close\r\n" } else { "" };
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\n{connection}Content-Length: 11\r\n\r\n{{\"ok\":true}}"
+                );
+                stream
+                    .get_mut()
+                    .write_all(response.as_bytes())
+                    .await
+                    .unwrap();
+                stream.get_mut().flush().await.unwrap();
+            }
+            stream.get_mut().shutdown().await.unwrap();
+        }
+    });
+    let network = Network {
+        resolver: Arc::new(FakeResolver::new([(HOST, vec!["203.0.113.16"])])),
+        dialer: dialer.clone(),
+        tls: tls_config(roots),
+    };
+    let calls = Arc::new(AtomicUsize::new(0));
+    let observed = calls.clone();
+    let client = Client::with_network(
+        "test".into(),
+        Some(Arc::new(move |_| {
+            observed.fetch_add(1, Ordering::Relaxed);
+        })),
+        false,
+        network,
+    );
+    let clone = client.clone();
+    for (i, expected_dials) in [1, 1, 1, 2, 3].into_iter().enumerate() {
+        let caller = if i % 2 == 0 { &client } else { &clone };
+        caller.auth_test().await.unwrap();
+        assert_eq!(dialer.dialed.lock().unwrap().len(), expected_dials);
+    }
+    server.await.unwrap();
+    assert_eq!(client.request_count(), 5);
+    assert_eq!(calls.load(Ordering::Relaxed), 5);
 }
 
 #[test]
@@ -417,7 +593,7 @@ fn slack_client_vendored_fixtures_match_our_rails_files() {
 }
 
 #[tokio::test]
-async fn slack_client_network_failure_retries_four_times_then_maps_to_request_error() {
+async fn slack_client_network_failure_stays_distinct_after_four_attempts() {
     let (server, mut network) = fake(vec![]).await;
     let dialer = Arc::new(MappingDialer {
         public: Default::default(),
@@ -426,7 +602,7 @@ async fn slack_client_network_failure_retries_four_times_then_maps_to_request_er
     });
     network.dialer = dialer.clone();
     let error = client(network).users_list(None, 200).await.unwrap_err();
-    assert_eq!(error.kind, ErrorKind::Request);
+    assert_eq!(error.kind, ErrorKind::Network);
     assert_eq!(dialer.dialed.lock().unwrap().len(), 4);
     assert!(server.received().is_empty());
 }
@@ -453,7 +629,7 @@ async fn slack_client_recovering_5xx_counts_each_attempt_and_returns_payload() {
     .await;
     let calls = Arc::new(AtomicUsize::new(0));
     let observed = calls.clone();
-    let mut client = Client::with_network(
+    let client = Client::with_network(
         "fixture-recovery-grant".into(),
         Some(Arc::new(move |method| {
             assert_eq!(method, "users.list");
@@ -506,7 +682,7 @@ async fn slack_client_recovering_network_counts_failed_dials_and_success_once() 
     network.dialer = dialer.clone();
     let calls = Arc::new(AtomicUsize::new(0));
     let observed = calls.clone();
-    let mut client = Client::with_network(
+    let client = Client::with_network(
         "fixture-recovery-grant".into(),
         Some(Arc::new(move |method| {
             assert_eq!(method, "team.info");
@@ -539,7 +715,7 @@ async fn slack_client_history_recording_is_newest_first_on_each_page() {
         ),
     ])
     .await;
-    let mut client = client(network);
+    let client = client(network);
     let mut previous = None;
     for cursor in [None, Some("cchan-page-2")] {
         let page = client

@@ -454,3 +454,25 @@ async fn slack_dry_history_keeps_the_newest_counted_message_or_reply() {
     keep_newer(&mut newest, "1700000250.000000");
     assert_eq!(newest.as_deref(), Some("1700000400.000000"));
 }
+
+#[tokio::test]
+async fn slack_writer_skips_file_only_message_and_persists_caption_without_permalink() {
+    let (db, _, _dir) = setup().await;
+    let id = start(&db).await;
+    let run = run(&db, id).await;
+    db.write(move |tx| {
+        let room = Room::create_for(tx, campfire_db::RoomType::Closed, Some("files"), 1, &[1])?;
+        let files = json!([{"name":"spec.pdf", "permalink":"https://example.slack.com/files/U/F/spec.pdf"}]);
+        let messages = [
+            json!({"user":"UOWNER", "ts":"1700000000.1", "subtype":"file_share", "files":files}),
+            json!({"user":"UOWNER", "ts":"1700000000.2", "subtype":"file_share", "files":files, "text":"A caption"}),
+        ];
+        let page = history(tx, &run, &room, "CFILES", &messages, Bounds::default(), &mut IndexMap::new())?;
+        assert_eq!(page.counts["skipped"], 1);
+        assert_eq!(page.counts["files_linked"], 0);
+        let saved = Message::for_room(tx.conn(), room.id)?;
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].markdown_source.as_deref(), Some("A caption"));
+        Ok(())
+    }).await.unwrap();
+}

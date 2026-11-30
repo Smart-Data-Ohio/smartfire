@@ -22,8 +22,13 @@ pub fn is_unclaimed_slack_placeholder(conn: &Connection, user_id: i64) -> Result
     let Some(user) = User::find_by_id(conn, user_id)? else {
         return Ok(false);
     };
+    Ok(user.is_active() && is_unclaimed_slack_import_user(conn, &user)?)
+}
+
+/// Undo can also remove deactivated historical authors who never had a login.
+pub fn is_unclaimed_slack_import_user(conn: &Connection, user: &User) -> Result<bool> {
     if user.role != Role::Member
-        || user.status != Status::Active
+        || user.status == Status::Banned
         || user
             .password_digest
             .as_deref()
@@ -87,7 +92,7 @@ pub fn is_unclaimed_slack_placeholder(conn: &Connection, user_id: i64) -> Result
          AND NOT EXISTS (SELECT 1 FROM dnd_allowed_users WHERE user_id = ?1)
          AND NOT EXISTS (SELECT 1 FROM active_storage_attachments
                          WHERE record_type = 'User' AND record_id = ?1)",
-        [user_id],
+        [user.id],
     )
 }
 
@@ -362,6 +367,14 @@ fn move_direct_membership(
     source: &Membership,
     to: i64,
 ) -> Result<()> {
+    if room
+        .direct_member_key
+        .as_deref()
+        .is_some_and(|key| key.starts_with("group:"))
+    {
+        move_membership(tx, source, to)?;
+        return broadcast_room_memberships(tx, room);
+    }
     let mut members = room.user_ids(tx.conn())?;
     members.retain(|id| *id != source.user_id);
     members.push(to);
@@ -512,6 +525,10 @@ fn merge_direct_rooms(
         "UPDATE slack_import_records SET record_id = ?2, created_record = 0, updated_at = ?3
          WHERE slack_kind = 'conversation' AND record_type = 'Room' AND record_id = ?1",
         params![room.id, existing.id, tx.now()],
+    )?;
+    conn.execute(
+        "UPDATE slack_import_coverages SET room_id = ?2 WHERE room_id = ?1",
+        params![room.id, existing.id],
     )?;
     room.destroy_imported(tx)?;
     broadcast_room_memberships(tx, existing)

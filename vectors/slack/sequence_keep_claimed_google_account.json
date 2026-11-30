@@ -125,7 +125,7 @@
     {
       "ts": "0.000001",
       "bounds": {
-        "oldest": 0.000001,
+        "oldest": 1e-06,
         "latest": null
       },
       "contains": true
@@ -134,15 +134,15 @@
       "ts": "0.000001",
       "bounds": {
         "oldest": null,
-        "latest": 0.000001
+        "latest": 1e-06
       },
       "contains": true
     },
     {
       "ts": "0.000001",
       "bounds": {
-        "oldest": 0.000001,
-        "latest": 0.000001
+        "oldest": 1e-06,
+        "latest": 1e-06
       },
       "contains": true
     }
@@ -759,7 +759,7 @@
       },
       {
         "id": 6,
-        "body": "<p>Here is the plan (edited)</p>\n<p>📎 <a href=\"https://smartdata.slack.com/files/U002/F123/spec.pdf\" target=\"_blank\" rel=\"nofollow noopener noreferrer\">spec.pdf</a></p>",
+        "body": "<p>Here is the plan (edited)</p>",
         "created_at": "2026-03-02 16:00:00",
         "name": "body",
         "record_id": 6,
@@ -853,7 +853,7 @@
       {
         "id": 1,
         "booster_id": 2,
-        "content": "👍",
+        "content": "\ud83d\udc4d",
         "created_at": "2023-11-14 22:13:25.000005",
         "message_id": 7,
         "updated_at": "2026-03-02 16:00:00"
@@ -861,7 +861,7 @@
       {
         "id": 2,
         "booster_id": 1,
-        "content": "👍",
+        "content": "\ud83d\udc4d",
         "created_at": "2023-11-14 22:13:25.000005",
         "message_id": 7,
         "updated_at": "2026-03-02 16:00:00"
@@ -927,24 +927,15 @@
         "id": 1,
         "created_at": "2026-03-02 16:00:00",
         "link_embed_id": 1,
-        "message_id": 6,
-        "position": 0,
-        "updated_at": "2026-03-02 16:00:00",
-        "url": "https://smartdata.slack.com/files/U002/F123/spec.pdf"
-      },
-      {
-        "id": 2,
-        "created_at": "2026-03-02 16:00:00",
-        "link_embed_id": 2,
         "message_id": 9,
         "position": 0,
         "updated_at": "2026-03-02 16:00:00",
         "url": "https://example.org/plain"
       },
       {
-        "id": 3,
+        "id": 2,
         "created_at": "2026-03-02 16:00:00",
-        "link_embed_id": 3,
+        "link_embed_id": 2,
         "message_id": 9,
         "position": 1,
         "updated_at": "2026-03-02 16:00:00",
@@ -961,27 +952,13 @@
         "fetch_requested_at": null,
         "fetched_at": null,
         "image_url": null,
-        "normalized_url": "https://smartdata.slack.com/files/U002/F123/spec.pdf",
-        "site_name": null,
-        "title": null,
-        "updated_at": "2026-03-02 16:00:00"
-      },
-      {
-        "id": 2,
-        "created_at": "2026-03-02 16:00:00",
-        "description": null,
-        "expires_at": null,
-        "fetch_error": null,
-        "fetch_requested_at": null,
-        "fetched_at": null,
-        "image_url": null,
         "normalized_url": "https://example.org/plain",
         "site_name": null,
         "title": null,
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 3,
+        "id": 2,
         "created_at": "2026-03-02 16:00:00",
         "description": null,
         "expires_at": null,
@@ -1345,7 +1322,7 @@
         "forwarded_at": null,
         "forwarded_from_message_id": null,
         "forwarded_markdown": 0,
-        "markdown_source": "Here is the plan (edited)\n\n📎 [spec.pdf](https://smartdata.slack.com/files/U002/F123/spec.pdf)",
+        "markdown_source": "Here is the plan (edited)",
         "reply_notify_author": 1,
         "reply_target_deleted_at": null,
         "reply_to_message_id": null,
@@ -2282,7 +2259,7 @@
             "threads": 1,
             "reactions": 3,
             "pins": 1,
-            "files_linked": 1,
+            "files_linked": 0,
             "skipped": 6
           },
           "current": null,
@@ -2781,7 +2758,7 @@
       },
       {
         "id": 6,
-        "body": "Here is the plan (edited)\n\n📎 spec.pdf"
+        "body": "Here is the plan (edited)"
       },
       {
         "id": 7,
@@ -2931,11 +2908,11 @@
       },
       {
         "name": "link_embed_references",
-        "seq": 3
+        "seq": 2
       },
       {
         "name": "link_embeds",
-        "seq": 3
+        "seq": 2
       },
       {
         "name": "memberships",
@@ -3115,7 +3092,20 @@
     "github_pull_requests": [],
     "github_repository_subscriptions": [],
     "github_webhook_deliveries": [],
-    "google_accounts": [],
+    "google_accounts": [
+      {
+        "id": 1,
+        "access_token": null,
+        "access_token_expires_at": null,
+        "created_at": "2026-03-02 16:00:00",
+        "disconnected_reason": null,
+        "email": "claimed@example.test",
+        "refresh_token": null,
+        "scopes": null,
+        "updated_at": "2026-03-02 16:00:00",
+        "user_id": 4
+      }
+    ],
     "google_identities": [],
     "huddle_cleanups": [],
     "huddle_grants": [],
@@ -3131,27 +3121,13 @@
         "fetch_requested_at": null,
         "fetched_at": null,
         "image_url": null,
-        "normalized_url": "https://smartdata.slack.com/files/U002/F123/spec.pdf",
-        "site_name": null,
-        "title": null,
-        "updated_at": "2026-03-02 16:00:00"
-      },
-      {
-        "id": 2,
-        "created_at": "2026-03-02 16:00:00",
-        "description": null,
-        "expires_at": null,
-        "fetch_error": null,
-        "fetch_requested_at": null,
-        "fetched_at": null,
-        "image_url": null,
         "normalized_url": "https://example.org/plain",
         "site_name": null,
         "title": null,
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 3,
+        "id": 2,
         "created_at": "2026-03-02 16:00:00",
         "description": null,
         "expires_at": null,
@@ -3202,7 +3178,20 @@
         "slack_ref": "CCHAN:1700000005.000005:party-blob:U002"
       }
     ],
-    "slack_import_records": [],
+    "slack_import_records": [
+      {
+        "id": 4,
+        "created_at": "2026-03-02 16:00:00",
+        "created_record": 1,
+        "record_id": 4,
+        "record_type": "User",
+        "slack_import_id": 1,
+        "slack_key": "U003",
+        "slack_kind": "user",
+        "slack_workspace_id": 1,
+        "updated_at": "2026-03-02 16:00:00"
+      }
+    ],
     "slack_imports": [
       {
         "id": 1,
@@ -3289,7 +3278,7 @@
             "threads": 1,
             "reactions": 3,
             "pins": 1,
-            "files_linked": 1,
+            "files_linked": 0,
             "skipped": 6
           },
           "current": null,
@@ -3404,6 +3393,47 @@
         "text_size": "default",
         "theme": "system",
         "time_zone": null,
+        "time_zone_explicit": 0,
+        "tour_completed_at": null,
+        "updated_at": "2026-03-02 16:00:00",
+        "voice_mode": null
+      },
+      {
+        "id": 4,
+        "bio": null,
+        "bot_token": null,
+        "bot_token_digest": null,
+        "created_at": "2026-03-02 16:00:00",
+        "custom_status_emoji": null,
+        "custom_status_expires_at": null,
+        "custom_status_text": null,
+        "dnd_enabled": 0,
+        "dnd_until": null,
+        "email_address": "jane@other.org",
+        "email_self_changed_at": null,
+        "github_login": null,
+        "google_email_link_allowed": 0,
+        "icon_name": null,
+        "inbox_preferences": {},
+        "meeting_dnd_enabled": 0,
+        "meeting_status_enabled": 0,
+        "name": "Jane Doe",
+        "ooo_broadcast": null,
+        "ooo_calendar_enabled": 0,
+        "ooo_note": null,
+        "ooo_notify_enabled": 0,
+        "ooo_until": null,
+        "password_digest": null,
+        "presence_setting": "auto",
+        "push_to_talk_key": null,
+        "quiet_hours_enabled": 0,
+        "quiet_hours_end_minute": null,
+        "quiet_hours_start_minute": null,
+        "role": 0,
+        "status": 0,
+        "text_size": "default",
+        "theme": "system",
+        "time_zone": "UTC",
         "time_zone_explicit": 0,
         "tour_completed_at": null,
         "updated_at": "2026-03-02 16:00:00",
@@ -3536,11 +3566,11 @@
       },
       {
         "name": "link_embed_references",
-        "seq": 3
+        "seq": 2
       },
       {
         "name": "link_embeds",
-        "seq": 3
+        "seq": 2
       },
       {
         "name": "memberships",
@@ -3727,7 +3757,7 @@
       },
       {
         "id": 19,
-        "body": "<p>Here is the plan (edited)</p>\n<p>📎 <a href=\"https://smartdata.slack.com/files/U002/F123/spec.pdf\" target=\"_blank\" rel=\"nofollow noopener noreferrer\">spec.pdf</a></p>",
+        "body": "<p>Here is the plan (edited)</p>",
         "created_at": "2026-03-02 16:00:00",
         "name": "body",
         "record_id": 19,
@@ -3821,7 +3851,7 @@
       {
         "id": 4,
         "booster_id": 2,
-        "content": "👍",
+        "content": "\ud83d\udc4d",
         "created_at": "2023-11-14 22:13:25.000005",
         "message_id": 20,
         "updated_at": "2026-03-02 16:00:00"
@@ -3829,7 +3859,7 @@
       {
         "id": 5,
         "booster_id": 1,
-        "content": "👍",
+        "content": "\ud83d\udc4d",
         "created_at": "2023-11-14 22:13:25.000005",
         "message_id": 20,
         "updated_at": "2026-03-02 16:00:00"
@@ -3885,34 +3915,38 @@
     "github_pull_requests": [],
     "github_repository_subscriptions": [],
     "github_webhook_deliveries": [],
-    "google_accounts": [],
+    "google_accounts": [
+      {
+        "id": 1,
+        "access_token": null,
+        "access_token_expires_at": null,
+        "created_at": "2026-03-02 16:00:00",
+        "disconnected_reason": null,
+        "email": "claimed@example.test",
+        "refresh_token": null,
+        "scopes": null,
+        "updated_at": "2026-03-02 16:00:00",
+        "user_id": 4
+      }
+    ],
     "google_identities": [],
     "huddle_cleanups": [],
     "huddle_grants": [],
     "keyword_alerts": [],
     "link_embed_references": [
       {
-        "id": 4,
+        "id": 3,
         "created_at": "2026-03-02 16:00:00",
         "link_embed_id": 1,
-        "message_id": 19,
-        "position": 0,
-        "updated_at": "2026-03-02 16:00:00",
-        "url": "https://smartdata.slack.com/files/U002/F123/spec.pdf"
-      },
-      {
-        "id": 5,
-        "created_at": "2026-03-02 16:00:00",
-        "link_embed_id": 2,
         "message_id": 22,
         "position": 0,
         "updated_at": "2026-03-02 16:00:00",
         "url": "https://example.org/plain"
       },
       {
-        "id": 6,
+        "id": 4,
         "created_at": "2026-03-02 16:00:00",
-        "link_embed_id": 3,
+        "link_embed_id": 2,
         "message_id": 22,
         "position": 1,
         "updated_at": "2026-03-02 16:00:00",
@@ -3929,27 +3963,13 @@
         "fetch_requested_at": null,
         "fetched_at": null,
         "image_url": null,
-        "normalized_url": "https://smartdata.slack.com/files/U002/F123/spec.pdf",
-        "site_name": null,
-        "title": null,
-        "updated_at": "2026-03-02 16:00:00"
-      },
-      {
-        "id": 2,
-        "created_at": "2026-03-02 16:00:00",
-        "description": null,
-        "expires_at": null,
-        "fetch_error": null,
-        "fetch_requested_at": null,
-        "fetched_at": null,
-        "image_url": null,
         "normalized_url": "https://example.org/plain",
         "site_name": null,
         "title": null,
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 3,
+        "id": 2,
         "created_at": "2026-03-02 16:00:00",
         "description": null,
         "expires_at": null,
@@ -3998,7 +4018,7 @@
         "stage_role": null,
         "unread_at": null,
         "updated_at": "2026-03-02 16:00:00",
-        "user_id": 11
+        "user_id": 4
       },
       {
         "id": 22,
@@ -4016,7 +4036,7 @@
         "stage_role": null,
         "unread_at": null,
         "updated_at": "2026-03-02 16:00:00",
-        "user_id": 12
+        "user_id": 11
       },
       {
         "id": 23,
@@ -4034,7 +4054,7 @@
         "stage_role": null,
         "unread_at": null,
         "updated_at": "2026-03-02 16:00:00",
-        "user_id": 13
+        "user_id": 12
       },
       {
         "id": 28,
@@ -4070,7 +4090,7 @@
         "stage_role": null,
         "unread_at": null,
         "updated_at": "2026-03-02 16:00:00",
-        "user_id": 11
+        "user_id": 4
       },
       {
         "id": 30,
@@ -4088,7 +4108,7 @@
         "stage_role": null,
         "unread_at": null,
         "updated_at": "2026-03-02 16:00:00",
-        "user_id": 12
+        "user_id": 11
       },
       {
         "id": 31,
@@ -4106,7 +4126,7 @@
         "stage_role": null,
         "unread_at": null,
         "updated_at": "2026-03-02 16:00:00",
-        "user_id": 13
+        "user_id": 12
       },
       {
         "id": 32,
@@ -4206,7 +4226,7 @@
         "board_post_opener": 0,
         "client_message_id": "00000000-0000-4000-8000-000000000015",
         "created_at": "2023-11-14 22:13:31.000011",
-        "creator_id": 12,
+        "creator_id": 4,
         "edited_at": null,
         "embeds_suppressed": 0,
         "forward_note": null,
@@ -4313,7 +4333,7 @@
         "forwarded_at": null,
         "forwarded_from_message_id": null,
         "forwarded_markdown": 0,
-        "markdown_source": "Here is the plan (edited)\n\n📎 [spec.pdf](https://smartdata.slack.com/files/U002/F123/spec.pdf)",
+        "markdown_source": "Here is the plan (edited)",
         "reply_notify_author": 1,
         "reply_target_deleted_at": null,
         "reply_to_message_id": null,
@@ -4356,7 +4376,7 @@
         "board_post_opener": 0,
         "client_message_id": "00000000-0000-4000-8000-000000000021",
         "created_at": "2023-11-14 22:13:24.000004",
-        "creator_id": 18,
+        "creator_id": 17,
         "edited_at": null,
         "embeds_suppressed": 0,
         "forward_note": null,
@@ -4587,6 +4607,18 @@
     ],
     "slack_import_records": [
       {
+        "id": 4,
+        "created_at": "2026-03-02 16:00:00",
+        "created_record": 1,
+        "record_id": 4,
+        "record_type": "User",
+        "slack_import_id": 1,
+        "slack_key": "U003",
+        "slack_kind": "user",
+        "slack_workspace_id": 1,
+        "updated_at": "2026-03-02 16:00:00"
+      },
+      {
         "id": 45,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 0,
@@ -4629,7 +4661,7 @@
         "record_id": 12,
         "record_type": "User",
         "slack_import_id": 2,
-        "slack_key": "U003",
+        "slack_key": "URET",
         "slack_kind": "user",
         "slack_workspace_id": 1,
         "updated_at": "2026-03-02 16:00:00"
@@ -4641,7 +4673,7 @@
         "record_id": 13,
         "record_type": "User",
         "slack_import_id": 2,
-        "slack_key": "URET",
+        "slack_key": "UGUEST1",
         "slack_kind": "user",
         "slack_workspace_id": 1,
         "updated_at": "2026-03-02 16:00:00"
@@ -4653,7 +4685,7 @@
         "record_id": 14,
         "record_type": "User",
         "slack_import_id": 2,
-        "slack_key": "UGUEST1",
+        "slack_key": "UDEL1",
         "slack_kind": "user",
         "slack_workspace_id": 1,
         "updated_at": "2026-03-02 16:00:00"
@@ -4665,7 +4697,7 @@
         "record_id": 15,
         "record_type": "User",
         "slack_import_id": 2,
-        "slack_key": "UDEL1",
+        "slack_key": "UBOT1",
         "slack_kind": "user",
         "slack_workspace_id": 1,
         "updated_at": "2026-03-02 16:00:00"
@@ -4677,25 +4709,13 @@
         "record_id": 16,
         "record_type": "User",
         "slack_import_id": 2,
-        "slack_key": "UBOT1",
-        "slack_kind": "user",
-        "slack_workspace_id": 1,
-        "updated_at": "2026-03-02 16:00:00"
-      },
-      {
-        "id": 53,
-        "created_at": "2026-03-02 16:00:00",
-        "created_record": 1,
-        "record_id": 17,
-        "record_type": "User",
-        "slack_import_id": 2,
         "slack_key": "USLACKBOT",
         "slack_kind": "user",
         "slack_workspace_id": 1,
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 54,
+        "id": 53,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
         "record_id": 4,
@@ -4707,7 +4727,7 @@
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 55,
+        "id": 54,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
         "record_id": 20,
@@ -4719,10 +4739,22 @@
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 56,
+        "id": 55,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
         "record_id": 21,
+        "record_type": "Membership",
+        "slack_import_id": 2,
+        "slack_key": "CARCH:user-4",
+        "slack_kind": "membership",
+        "slack_workspace_id": 1,
+        "updated_at": "2026-03-02 16:00:00"
+      },
+      {
+        "id": 56,
+        "created_at": "2026-03-02 16:00:00",
+        "created_record": 1,
+        "record_id": 22,
         "record_type": "Membership",
         "slack_import_id": 2,
         "slack_key": "CARCH:U001",
@@ -4734,7 +4766,7 @@
         "id": 57,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
-        "record_id": 22,
+        "record_id": 23,
         "record_type": "Membership",
         "slack_import_id": 2,
         "slack_key": "CARCH:user-12",
@@ -4746,18 +4778,6 @@
         "id": 58,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
-        "record_id": 23,
-        "record_type": "Membership",
-        "slack_import_id": 2,
-        "slack_key": "CARCH:user-13",
-        "slack_kind": "membership",
-        "slack_workspace_id": 1,
-        "updated_at": "2026-03-02 16:00:00"
-      },
-      {
-        "id": 59,
-        "created_at": "2026-03-02 16:00:00",
-        "created_record": 1,
         "record_id": 14,
         "record_type": "Message",
         "slack_import_id": 2,
@@ -4767,7 +4787,7 @@
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 60,
+        "id": 59,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
         "record_id": 5,
@@ -4779,7 +4799,7 @@
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 61,
+        "id": 60,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
         "record_id": 28,
@@ -4791,7 +4811,7 @@
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 62,
+        "id": 61,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
         "record_id": 32,
@@ -4803,10 +4823,22 @@
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 63,
+        "id": 62,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
         "record_id": 29,
+        "record_type": "Membership",
+        "slack_import_id": 2,
+        "slack_key": "CCHAN:U003",
+        "slack_kind": "membership",
+        "slack_workspace_id": 1,
+        "updated_at": "2026-03-02 16:00:00"
+      },
+      {
+        "id": 63,
+        "created_at": "2026-03-02 16:00:00",
+        "created_record": 1,
+        "record_id": 30,
         "record_type": "Membership",
         "slack_import_id": 2,
         "slack_key": "CCHAN:U001",
@@ -4818,28 +4850,16 @@
         "id": 64,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
-        "record_id": 30,
+        "record_id": 31,
         "record_type": "Membership",
         "slack_import_id": 2,
-        "slack_key": "CCHAN:U003",
+        "slack_key": "CCHAN:user-12",
         "slack_kind": "membership",
         "slack_workspace_id": 1,
         "updated_at": "2026-03-02 16:00:00"
       },
       {
         "id": 65,
-        "created_at": "2026-03-02 16:00:00",
-        "created_record": 1,
-        "record_id": 31,
-        "record_type": "Membership",
-        "slack_import_id": 2,
-        "slack_key": "CCHAN:user-13",
-        "slack_kind": "membership",
-        "slack_workspace_id": 1,
-        "updated_at": "2026-03-02 16:00:00"
-      },
-      {
-        "id": 66,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
         "record_id": 15,
@@ -4851,7 +4871,7 @@
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 67,
+        "id": 66,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
         "record_id": 16,
@@ -4863,7 +4883,7 @@
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 68,
+        "id": 67,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
         "record_id": 17,
@@ -4875,7 +4895,7 @@
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 69,
+        "id": 68,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
         "record_id": 2,
@@ -4887,7 +4907,7 @@
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 70,
+        "id": 69,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
         "record_id": 18,
@@ -4899,7 +4919,7 @@
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 71,
+        "id": 70,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
         "record_id": 19,
@@ -4911,10 +4931,10 @@
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 72,
+        "id": 71,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
-        "record_id": 18,
+        "record_id": 17,
         "record_type": "User",
         "slack_import_id": 2,
         "slack_key": "bot:B99",
@@ -4923,7 +4943,7 @@
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 73,
+        "id": 72,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
         "record_id": 20,
@@ -4935,7 +4955,7 @@
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 74,
+        "id": 73,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
         "record_id": 4,
@@ -4947,7 +4967,7 @@
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 75,
+        "id": 74,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
         "record_id": 5,
@@ -4959,7 +4979,7 @@
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 76,
+        "id": 75,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
         "record_id": 6,
@@ -4971,7 +4991,7 @@
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 77,
+        "id": 76,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
         "record_id": 21,
@@ -4983,7 +5003,7 @@
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 78,
+        "id": 77,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
         "record_id": 22,
@@ -4995,7 +5015,7 @@
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 79,
+        "id": 78,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
         "record_id": 23,
@@ -5007,7 +5027,7 @@
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 80,
+        "id": 79,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
         "record_id": 2,
@@ -5019,7 +5039,7 @@
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 81,
+        "id": 80,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
         "record_id": 24,
@@ -5031,7 +5051,7 @@
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 82,
+        "id": 81,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
         "record_id": 3,
@@ -5043,7 +5063,7 @@
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 83,
+        "id": 82,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
         "record_id": 25,
@@ -5055,7 +5075,7 @@
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 84,
+        "id": 83,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
         "record_id": 4,
@@ -5067,7 +5087,7 @@
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 85,
+        "id": 84,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
         "record_id": 6,
@@ -5079,7 +5099,7 @@
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 86,
+        "id": 85,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
         "record_id": 37,
@@ -5091,7 +5111,7 @@
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 87,
+        "id": 86,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
         "record_id": 38,
@@ -5103,7 +5123,7 @@
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 88,
+        "id": 87,
         "created_at": "2026-03-02 16:00:00",
         "created_record": 1,
         "record_id": 26,
@@ -5201,7 +5221,7 @@
             "threads": 1,
             "reactions": 3,
             "pins": 1,
-            "files_linked": 1,
+            "files_linked": 0,
             "skipped": 6
           },
           "current": null,
@@ -5295,10 +5315,10 @@
           "phase": "done",
           "users": {
             "matched": 2,
-            "placeholders": 3,
+            "placeholders": 2,
             "deactivated": 2,
             "bots": 2,
-            "total": 9
+            "total": 8
           },
           "conversations": [
             {
@@ -5355,7 +5375,7 @@
             "threads": 1,
             "reactions": 3,
             "pins": 1,
-            "files_linked": 1,
+            "files_linked": 0,
             "skipped": 6
           },
           "current": null,
@@ -5497,6 +5517,47 @@
         "voice_mode": null
       },
       {
+        "id": 4,
+        "bio": null,
+        "bot_token": null,
+        "bot_token_digest": null,
+        "created_at": "2026-03-02 16:00:00",
+        "custom_status_emoji": null,
+        "custom_status_expires_at": null,
+        "custom_status_text": null,
+        "dnd_enabled": 0,
+        "dnd_until": null,
+        "email_address": "jane@other.org",
+        "email_self_changed_at": null,
+        "github_login": null,
+        "google_email_link_allowed": 0,
+        "icon_name": null,
+        "inbox_preferences": {},
+        "meeting_dnd_enabled": 0,
+        "meeting_status_enabled": 0,
+        "name": "Jane Doe",
+        "ooo_broadcast": null,
+        "ooo_calendar_enabled": 0,
+        "ooo_note": null,
+        "ooo_notify_enabled": 0,
+        "ooo_until": null,
+        "password_digest": null,
+        "presence_setting": "auto",
+        "push_to_talk_key": null,
+        "quiet_hours_enabled": 0,
+        "quiet_hours_end_minute": null,
+        "quiet_hours_start_minute": null,
+        "role": 0,
+        "status": 0,
+        "text_size": "default",
+        "theme": "system",
+        "time_zone": "UTC",
+        "time_zone_explicit": 0,
+        "tour_completed_at": null,
+        "updated_at": "2026-03-02 16:00:00",
+        "voice_mode": null
+      },
+      {
         "id": 11,
         "bio": "Engineer",
         "bot_token": null,
@@ -5548,47 +5609,6 @@
         "custom_status_text": null,
         "dnd_enabled": 0,
         "dnd_until": null,
-        "email_address": "jane@other.org",
-        "email_self_changed_at": null,
-        "github_login": null,
-        "google_email_link_allowed": 0,
-        "icon_name": null,
-        "inbox_preferences": {},
-        "meeting_dnd_enabled": 0,
-        "meeting_status_enabled": 0,
-        "name": "Jane Doe",
-        "ooo_broadcast": null,
-        "ooo_calendar_enabled": 0,
-        "ooo_note": null,
-        "ooo_notify_enabled": 0,
-        "ooo_until": null,
-        "password_digest": null,
-        "presence_setting": "auto",
-        "push_to_talk_key": null,
-        "quiet_hours_enabled": 0,
-        "quiet_hours_end_minute": null,
-        "quiet_hours_start_minute": null,
-        "role": 0,
-        "status": 0,
-        "text_size": "default",
-        "theme": "system",
-        "time_zone": "UTC",
-        "time_zone_explicit": 0,
-        "tour_completed_at": null,
-        "updated_at": "2026-03-02 16:00:00",
-        "voice_mode": null
-      },
-      {
-        "id": 13,
-        "bio": null,
-        "bot_token": null,
-        "bot_token_digest": null,
-        "created_at": "2026-03-02 16:00:00",
-        "custom_status_emoji": null,
-        "custom_status_expires_at": null,
-        "custom_status_text": null,
-        "dnd_enabled": 0,
-        "dnd_until": null,
         "email_address": "returning@example.com",
         "email_self_changed_at": null,
         "github_login": null,
@@ -5620,7 +5640,7 @@
         "voice_mode": null
       },
       {
-        "id": 14,
+        "id": 13,
         "bio": null,
         "bot_token": null,
         "bot_token_digest": null,
@@ -5661,7 +5681,7 @@
         "voice_mode": null
       },
       {
-        "id": 15,
+        "id": 14,
         "bio": null,
         "bot_token": null,
         "bot_token_digest": null,
@@ -5702,7 +5722,7 @@
         "voice_mode": null
       },
       {
-        "id": 16,
+        "id": 15,
         "bio": null,
         "bot_token": null,
         "bot_token_digest": null,
@@ -5743,7 +5763,7 @@
         "voice_mode": null
       },
       {
-        "id": 17,
+        "id": 16,
         "bio": null,
         "bot_token": null,
         "bot_token_digest": null,
@@ -5784,7 +5804,7 @@
         "voice_mode": null
       },
       {
-        "id": 18,
+        "id": 17,
         "bio": null,
         "bot_token": null,
         "bot_token_digest": null,
@@ -5854,7 +5874,7 @@
       },
       {
         "id": 19,
-        "body": "Here is the plan (edited)\n\n📎 spec.pdf"
+        "body": "Here is the plan (edited)"
       },
       {
         "id": 20,
@@ -6004,11 +6024,11 @@
       },
       {
         "name": "link_embed_references",
-        "seq": 6
+        "seq": 4
       },
       {
         "name": "link_embeds",
-        "seq": 3
+        "seq": 2
       },
       {
         "name": "memberships",
@@ -6072,7 +6092,7 @@
       },
       {
         "name": "slack_import_records",
-        "seq": 88
+        "seq": 87
       },
       {
         "name": "slack_imports",
@@ -6116,7 +6136,7 @@
       },
       {
         "name": "users",
-        "seq": 18
+        "seq": 17
       },
       {
         "name": "webhooks",
@@ -6353,7 +6373,7 @@
       },
       {
         "id": 6,
-        "body": "<p>Here is the plan (edited)</p>\n<p>📎 <a href=\"https://smartdata.slack.com/files/U002/F123/spec.pdf\" target=\"_blank\" rel=\"nofollow noopener noreferrer\">spec.pdf</a></p>",
+        "body": "<p>Here is the plan (edited)</p>",
         "created_at": "2026-03-02 16:00:00",
         "name": "body",
         "record_id": 6,
@@ -6447,7 +6467,7 @@
       {
         "id": 1,
         "booster_id": 2,
-        "content": "👍",
+        "content": "\ud83d\udc4d",
         "created_at": "2023-11-14 22:13:25.000005",
         "message_id": 7,
         "updated_at": "2026-03-02 16:00:00"
@@ -6455,7 +6475,7 @@
       {
         "id": 2,
         "booster_id": 1,
-        "content": "👍",
+        "content": "\ud83d\udc4d",
         "created_at": "2023-11-14 22:13:25.000005",
         "message_id": 7,
         "updated_at": "2026-03-02 16:00:00"
@@ -6534,24 +6554,15 @@
         "id": 1,
         "created_at": "2026-03-02 16:00:00",
         "link_embed_id": 1,
-        "message_id": 6,
-        "position": 0,
-        "updated_at": "2026-03-02 16:00:00",
-        "url": "https://smartdata.slack.com/files/U002/F123/spec.pdf"
-      },
-      {
-        "id": 2,
-        "created_at": "2026-03-02 16:00:00",
-        "link_embed_id": 2,
         "message_id": 9,
         "position": 0,
         "updated_at": "2026-03-02 16:00:00",
         "url": "https://example.org/plain"
       },
       {
-        "id": 3,
+        "id": 2,
         "created_at": "2026-03-02 16:00:00",
-        "link_embed_id": 3,
+        "link_embed_id": 2,
         "message_id": 9,
         "position": 1,
         "updated_at": "2026-03-02 16:00:00",
@@ -6568,27 +6579,13 @@
         "fetch_requested_at": null,
         "fetched_at": null,
         "image_url": null,
-        "normalized_url": "https://smartdata.slack.com/files/U002/F123/spec.pdf",
-        "site_name": null,
-        "title": null,
-        "updated_at": "2026-03-02 16:00:00"
-      },
-      {
-        "id": 2,
-        "created_at": "2026-03-02 16:00:00",
-        "description": null,
-        "expires_at": null,
-        "fetch_error": null,
-        "fetch_requested_at": null,
-        "fetched_at": null,
-        "image_url": null,
         "normalized_url": "https://example.org/plain",
         "site_name": null,
         "title": null,
         "updated_at": "2026-03-02 16:00:00"
       },
       {
-        "id": 3,
+        "id": 2,
         "created_at": "2026-03-02 16:00:00",
         "description": null,
         "expires_at": null,
@@ -6952,7 +6949,7 @@
         "forwarded_at": null,
         "forwarded_from_message_id": null,
         "forwarded_markdown": 0,
-        "markdown_source": "Here is the plan (edited)\n\n📎 [spec.pdf](https://smartdata.slack.com/files/U002/F123/spec.pdf)",
+        "markdown_source": "Here is the plan (edited)",
         "reply_notify_author": 1,
         "reply_target_deleted_at": null,
         "reply_to_message_id": null,
@@ -7889,7 +7886,7 @@
             "threads": 1,
             "reactions": 3,
             "pins": 1,
-            "files_linked": 1,
+            "files_linked": 0,
             "skipped": 6
           },
           "current": null,
@@ -8388,7 +8385,7 @@
       },
       {
         "id": 6,
-        "body": "Here is the plan (edited)\n\n📎 spec.pdf"
+        "body": "Here is the plan (edited)"
       },
       {
         "id": 7,
@@ -8538,11 +8535,11 @@
       },
       {
         "name": "link_embed_references",
-        "seq": 3
+        "seq": 2
       },
       {
         "name": "link_embeds",
-        "seq": 3
+        "seq": 2
       },
       {
         "name": "memberships",

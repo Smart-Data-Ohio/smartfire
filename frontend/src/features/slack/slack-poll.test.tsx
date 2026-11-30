@@ -18,6 +18,10 @@ const RUNNING: SlackRun = {
   phase: "conversations",
   current: "#general",
   queuedBehind: false,
+  windowPreset: null,
+  totalConversations: 0,
+  completedConversations: 0,
+  importedRooms: [],
   people: null,
   counts: null,
   apiCalls: 41,
@@ -150,5 +154,19 @@ describe("tickets", () => {
     // An undo lands and replaces the run; the read's answer must not put the old status back.
     tickets.take();
     expect(read()).toBe(false);
+  });
+
+  it("let a background read peek without making a write under way stale", () => {
+    const tickets = newestOnly();
+    const write = tickets.take();
+    const poll = tickets.peek();
+
+    expect(write()).toBe(true);
+    expect(poll()).toBe(true);
+
+    // A newer write makes both stale.
+    tickets.take();
+    expect(write()).toBe(false);
+    expect(poll()).toBe(false);
   });
 });

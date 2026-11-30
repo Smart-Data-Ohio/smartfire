@@ -26,6 +26,7 @@ import { ignoresStale } from "../store/ignores.ts";
 import { beginRoomRequest } from "../store/join-state.ts";
 import type { ConnectionStatus, Timeline } from "../store/model.ts";
 import { nextExpiry } from "../store/reducers.ts";
+import { detailWithRowFacts } from "../store/room-facts.ts";
 import { searchMutations } from "../store/search.ts";
 import type { SidebarState, State } from "../store/state.ts";
 import { mutations, store } from "../store/store.ts";
@@ -210,16 +211,7 @@ function landRefreshedRoom(
   const row = state.sidebar.rows[roomId];
 
   const landed = mutations.setRoomDetail(
-    row === undefined
-      ? detail
-      : {
-          ...detail,
-          room: row.room,
-          membership: row.membership,
-          displayName: row.displayName,
-          sidebarDisplayName: row.sidebarDisplayName,
-          directMemberIds: row.directMemberIds,
-        },
+    row === undefined ? detail : detailWithRowFacts(detail, row),
     started,
   );
 

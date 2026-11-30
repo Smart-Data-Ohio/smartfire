@@ -147,6 +147,19 @@ describe("localItems", () => {
     expect(items.find((item) => item.key === "room:11")?.memberIds).toEqual([3, 4]);
     expect(items.find((item) => item.key === "room:2")?.count).toBe(2);
   });
+
+  it("keeps an unnamed two-person group a room beside that person's one-to-one DM", () => {
+    const pair = sidebarRowFixture(9, "Maya Chen", "direct", [2]);
+    const group = { ...sidebarRowFixture(12, "Maya Chen", "direct", [2]), groupCapable: true };
+    const items = localItems(sidebarOf([pair, group]), VIEWER);
+
+    expect(items.find((item) => item.key === "person:2")?.roomId).toBe(9);
+    expect(items.find((item) => item.key === "room:12")).toMatchObject({
+      kind: "room",
+      roomId: 12,
+      memberIds: [2],
+    });
+  });
 });
 
 describe("readsUnread", () => {
