@@ -41,6 +41,7 @@ import {
   roomRevision,
 } from "./room-refresh.ts";
 import { rowTicket, withRowTicket } from "./row-ticket.ts";
+import { keyedSerial } from "./serial.ts";
 import { settingsEpoch } from "./settings-snapshot.ts";
 import { Topics } from "./topics.ts";
 import { Typing } from "./typing.ts";
@@ -69,6 +70,9 @@ let nextVisitToken = 0,
 
 const visits = new Map<number, RoomVisit>();
 
+/** Serializes topic and presence transitions per room so close and open cannot interleave. */
+let roomLifecycle = keyedSerial<number>();
+
 function beginVisit(roomId: number, focusMessageId: number | null): RoomVisit {
   const visit: RoomVisit = {
     token: ++nextVisitToken,
@@ -95,6 +99,7 @@ export function roomVisitToken(roomId: number): number | null {
 /** Test isolation. Visit tokens and join epochs outlive the store. */
 export function resetRoomVisits(): void {
   visits.clear();
+  roomLifecycle = keyedSerial<number>();
   resetJoinState();
   resetRoomRereads();
   resetRoomHandoffs();
@@ -504,23 +509,32 @@ const installJoined = Effect.fnUntraced(function* (
   noteJoined(roomId, managementEpoch());
 
   // The preview's `present` was refused. Say it again only while this visit is still open.
-  const visitBefore = visits.get(roomId);
+  const visit = yield* roomLifecycle.run(
+    roomId,
+    Effect.gen(function* () {
+      const visitBefore = visits.get(roomId);
 
-  if (visitBefore !== undefined) {
-    const presenceService = yield* Presence;
+      if (visitBefore === undefined) {
+        return undefined;
+      }
 
-    yield* presenceService.enter(roomId);
-  }
-
-  const visit = visits.get(roomId);
-
-  if (visit === undefined) {
-    if (visitBefore !== undefined) {
       const presenceService = yield* Presence;
 
-      yield* presenceService.leave(roomId);
-    }
+      yield* presenceService.enter(roomId);
 
+      if (!sameVisit(roomId, visitBefore.token)) {
+        if (visits.get(roomId) === undefined) {
+          yield* presenceService.leave(roomId);
+        }
+
+        return undefined;
+      }
+
+      return visitBefore;
+    }),
+  );
+
+  if (visit === undefined) {
     return;
   }
 
@@ -625,13 +639,47 @@ export const openRoom = Effect.fn("session.openRoom")(function* (
 ) {
   const visit = beginVisit(roomId, focusMessageId);
 
-  yield* interruptRoomRecovery(roomId);
+  const opened = yield* roomLifecycle.run(
+    roomId,
+    Effect.gen(function* () {
+      if (!sameVisit(roomId, visit.token)) {
+        return false;
+      }
 
-  const topics = yield* Topics;
-  const presenceService = yield* Presence;
+      yield* interruptRoomRecovery(roomId);
 
-  yield* topics.acquire(roomTopic(roomId));
-  yield* presenceService.enter(roomId);
+      if (!sameVisit(roomId, visit.token)) {
+        return false;
+      }
+
+      const topics = yield* Topics;
+      const presenceService = yield* Presence;
+
+      yield* topics.acquire(roomTopic(roomId));
+
+      if (!sameVisit(roomId, visit.token)) {
+        yield* topics.release(roomTopic(roomId));
+
+        return false;
+      }
+
+      yield* presenceService.enter(roomId);
+
+      if (!sameVisit(roomId, visit.token)) {
+        yield* topics.release(roomTopic(roomId));
+        yield* presenceService.leave(roomId);
+
+        return false;
+      }
+
+      return true;
+    }),
+  );
+
+  if (!opened || !sameVisit(roomId, visit.token)) {
+    return;
+  }
+
   yield* loadRoom(roomId, visit.token);
 });
 
@@ -649,16 +697,22 @@ export const reloadRoom = Effect.fn("session.reloadRoom")(function* (
 /** Closes a room view: releases its topic, says absent, stops typing, forgets the divider. */
 export const closeRoom = Effect.fn("session.closeRoom")(function* (roomId: number) {
   visits.delete(roomId);
-  yield* interruptRoomRecovery(roomId);
 
-  const topics = yield* Topics;
-  const presenceService = yield* Presence;
-  const typing = yield* Typing;
+  yield* roomLifecycle.run(
+    roomId,
+    Effect.gen(function* () {
+      yield* interruptRoomRecovery(roomId);
 
-  yield* typing.set(roomTopic(roomId), false);
-  yield* topics.release(roomTopic(roomId));
-  yield* presenceService.leave(roomId);
-  mutations.clearUnreadDivider(roomId);
+      const topics = yield* Topics;
+      const presenceService = yield* Presence;
+      const typing = yield* Typing;
+
+      yield* typing.set(roomTopic(roomId), false);
+      yield* topics.release(roomTopic(roomId));
+      yield* presenceService.leave(roomId);
+      mutations.clearUnreadDivider(roomId);
+    }),
+  );
 });
 
 const loadPage = Effect.fnUntraced(function* (roomId: number, direction: "older" | "newer") {

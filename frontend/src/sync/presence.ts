@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, Ref, Stream } from "effect";
+import { Context, Effect, Layer, Ref, Semaphore, Stream } from "effect";
 import type { ClientFrame } from "../gen/ClientFrame.ts";
 import { Lifecycle } from "./lifecycle.ts";
 import { SyncLink } from "./link.ts";
@@ -30,39 +30,80 @@ export class Presence extends Context.Service<
       const link = yield* SyncLink;
       const lifecycle = yield* Lifecycle;
       const openRooms = yield* Ref.make<ReadonlySet<number>>(new Set());
+      /** Rooms the server may currently treat as present on this connection. */
+      const announced = yield* Ref.make<ReadonlySet<number>>(new Set());
       const active = yield* Ref.make(false);
+      /** Serializes enter, leave and visibility transitions so `present` never overtakes `absent`. */
+      const lock = yield* Semaphore.make(1);
 
       const framesFor = (rooms: ReadonlySet<number>, t: "present" | "absent"): ClientFrame[] =>
         Array.from(rooms, (room) => ({ t, room }));
 
-      const sendAll = Effect.fnUntraced(function* (frames: readonly ClientFrame[]) {
-        for (const frame of frames) {
-          yield* link.send(frame);
-        }
-      });
+      const markAnnounced = (roomId: number) =>
+        Ref.update(announced, (rooms) => new Set(rooms).add(roomId));
 
-      const enter = Effect.fnUntraced(function* (roomId: number) {
-        yield* Ref.update(openRooms, (rooms) => new Set(rooms).add(roomId));
-
-        if (yield* lifecycle.isVisible) {
-          yield* link.send({ t: "present", room: roomId });
-        }
-      });
-
-      const leave = Effect.fnUntraced(function* (roomId: number) {
-        const wasOpen = yield* Ref.modify(openRooms, (rooms) => {
-          const next = new Set(rooms);
-
-          return [next.delete(roomId), next] as const;
+      const sendPresent = (roomId: number) =>
+        Effect.gen(function* () {
+          yield* markAnnounced(roomId);
+          yield* link
+            .send({ t: "present", room: roomId })
+            .pipe(Effect.ensuring(markAnnounced(roomId)));
         });
 
-        if (wasOpen && (yield* lifecycle.isVisible)) {
+      const sendAbsent = (roomId: number) =>
+        Effect.gen(function* () {
           yield* link.send({ t: "absent", room: roomId });
-        }
-      });
+          yield* Ref.update(announced, (rooms) => {
+            const next = new Set(rooms);
 
+            next.delete(roomId);
+
+            return next;
+          });
+        });
+
+      const enter = (roomId: number) =>
+        lock.withPermit(
+          Effect.gen(function* () {
+            yield* Ref.update(openRooms, (rooms) => new Set(rooms).add(roomId));
+
+            if (yield* lifecycle.isVisible) {
+              yield* sendPresent(roomId);
+            }
+          }),
+        );
+
+      const leave = (roomId: number) =>
+        lock.withPermit(
+          Effect.gen(function* () {
+            const wasOpen = yield* Ref.modify(openRooms, (rooms) => {
+              const next = new Set(rooms);
+
+              return [next.delete(roomId), next] as const;
+            });
+
+            const wasAnnounced = (yield* Ref.get(announced)).has(roomId);
+
+            if (wasAnnounced || (wasOpen && (yield* lifecycle.isVisible))) {
+              yield* sendAbsent(roomId);
+            }
+          }),
+        );
+
+      // Runs inside `SyncLink.attach`'s semaphore, so it must never wait on `lock`.
       const greeting = Effect.gen(function* () {
-        return (yield* lifecycle.isVisible) ? framesFor(yield* Ref.get(openRooms), "present") : [];
+        const visible = yield* lifecycle.isVisible;
+        const rooms = yield* Ref.get(openRooms);
+
+        if (!visible) {
+          yield* Ref.set(announced, new Set());
+
+          return [];
+        }
+
+        yield* Ref.set(announced, new Set(rooms));
+
+        return framesFor(rooms, "present");
       });
 
       const heartbeat = Ref.getAndSet(active, false).pipe(
@@ -72,9 +113,26 @@ export class Presence extends Context.Service<
       );
 
       const visibility = lifecycle.visibility.pipe(
-        Stream.runForEach((visible) =>
-          Effect.flatMap(Ref.get(openRooms), (rooms) =>
-            sendAll(framesFor(rooms, visible ? "present" : "absent")),
+        Stream.runForEach(() =>
+          lock.withPermit(
+            Effect.gen(function* () {
+              if (yield* lifecycle.isVisible) {
+                const rooms = yield* Ref.get(openRooms);
+                const already = yield* Ref.get(announced);
+
+                for (const room of rooms) {
+                  if (!already.has(room)) {
+                    yield* sendPresent(room);
+                  }
+                }
+
+                return;
+              }
+
+              for (const room of yield* Ref.get(announced)) {
+                yield* sendAbsent(room);
+              }
+            }),
           ),
         ),
       );
