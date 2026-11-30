@@ -4,7 +4,7 @@
 use campfire_api_types as api;
 use campfire_app::app::AppCtx;
 use campfire_db::models::room_directory::{self, DirectoryKey};
-use campfire_db::{Involvement, Membership, Room, RoomType};
+use campfire_db::{Involvement, Membership, Room, RoomType, WorkspaceCategory};
 use campfire_kit::{Ctx, Error, Result, StatusCode};
 use campfire_rooms::controllers::rooms::{find_joinable_open_room, involvements, join_open_room};
 use campfire_runtime::concerns::{self, require_current_user};
@@ -57,7 +57,7 @@ async fn join_room(c: &mut Ctx) -> Result {
     let Some(id) = room_id(c) else {
         return Err(Error::NotFound);
     };
-    let Some((room, membership)) = join_open_room(c, id).await? else {
+    let Some((room, membership, created)) = join_open_room(c, id).await? else {
         return Err(Error::NotFound);
     };
     // Joining also brings an existing invisible membership back to the sidebar.
@@ -69,8 +69,9 @@ async fn join_room(c: &mut Ctx) -> Result {
         involvements::change(c, &room, membership.id, default).await?;
     }
     let viewer = require_current_user(c)?.clone();
+    let viewer_id = viewer.id;
     let (secrets, now) = (c.app().secrets.clone(), now(c));
-    let joined = c
+    let (joined, refresh_workspace) = c
         .app()
         .db
         .read_snapshot(move |conn| {
@@ -87,11 +88,15 @@ async fn join_room(c: &mut Ctx) -> Result {
             let detail = dto::room_detail(conn, &secrets, &viewer, &room, &membership, now)?;
             // `None` only when the membership was hidden again since the join.
             let row = dto::sidebar_row(conn, &room, &membership, now)?;
-            Ok(Some(api::RoomJoin { detail, row }))
+            let refresh_workspace = created && WorkspaceCategory::room_is_placed(conn, id)?;
+            Ok(Some((api::RoomJoin { detail, row }, refresh_workspace)))
         })
         .await
         .map_err(db_error)?
         .ok_or(Error::NotFound)?;
+    if refresh_workspace {
+        c.app().broadcasts.sync_workspace_layout_for_user(viewer_id);
+    }
     c.json(StatusCode::OK, &joined)
 }
 

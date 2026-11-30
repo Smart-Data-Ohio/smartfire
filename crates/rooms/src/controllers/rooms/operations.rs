@@ -12,6 +12,12 @@ pub struct RoomChanges {
     pub voice_user_limit: Option<Option<i64>>,
 }
 
+pub enum RoomTypeUpdate {
+    Keep,
+    Set(RoomType),
+    KeepClosed,
+}
+
 pub async fn create(
     c: &Ctx,
     kind: RoomType,
@@ -58,7 +64,7 @@ pub async fn update(
             voice_bitrate: None,
             voice_user_limit: None,
         },
-        kind,
+        kind.map_or(RoomTypeUpdate::Keep, RoomTypeUpdate::Set),
     )
     .await
 }
@@ -67,12 +73,22 @@ pub async fn update_with_topic(
     c: &Ctx,
     room: Room,
     changes: RoomChanges,
-    kind: Option<RoomType>,
+    type_update: RoomTypeUpdate,
 ) -> campfire_db::Result<Room> {
     c.app()
         .db
         .write(move |tx| {
             let mut room = Room::find(tx.conn(), room.id)?;
+            let kind = match type_update {
+                RoomTypeUpdate::Keep => None,
+                RoomTypeUpdate::Set(kind) => Some(kind),
+                RoomTypeUpdate::KeepClosed if room.room_type == RoomType::Closed => None,
+                RoomTypeUpdate::KeepClosed => {
+                    let mut errors = campfire_db::Errors::default();
+                    errors.add("user_ids", "is required");
+                    return Err(campfire_db::Error::RecordInvalid(errors));
+                }
+            };
             room.update_with_icon(
                 tx,
                 changes.name.as_ref().map(|n| n.as_deref()),

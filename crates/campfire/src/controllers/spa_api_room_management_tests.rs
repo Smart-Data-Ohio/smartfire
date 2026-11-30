@@ -815,13 +815,14 @@ async fn spa_api_rooms_direct_leave_matches_classic() {
 
 #[tokio::test]
 async fn spa_api_room_management_leave_preserves_channels_and_allows_open_rejoin() {
-    use super::api_tests::{Sync, serve};
+    use std::{cell::Cell, time::Duration};
+
+    use super::api_tests::Sync;
 
     let a = app().await.expect("frozen seeds required");
-    let (addr, server) = serve(&a).await;
     let mut david = a.sign_in(DAVID).await;
     let mut kevin = a.sign_in(KEVIN).await;
-    for name in ["open", "closed", "board", "voice", "stage"] {
+    for name in ["stage", "open", "closed", "board", "voice"] {
         let room_type = kind(name);
         let id = a
             .db()
@@ -846,9 +847,16 @@ async fn spa_api_room_management_leave_preserves_channels_and_allows_open_rejoin
             .unwrap();
         david.absorb_cookie_header(&format!("last_room={id}"));
         let cookie = david.cookie_header();
-        let mut kevin_sync = Sync::connect(addr, &kevin.cookie_header(), &[]).await;
+        let topic = format!("room:{id}");
+        let mut kevin_sync = Sync::in_process(
+            &a,
+            &kevin.cookie_header(),
+            std::slice::from_ref(&topic),
+            Value::Null,
+        )
+        .await;
         kevin_sync.welcome().await;
-        let mut sync = Sync::connect(addr, &cookie, &[]).await;
+        let mut sync = Sync::in_process(&a, &cookie, &[], Value::Null).await;
         let Some(api::ServerFrame::Welcome { epoch, seq, .. }) = sync.next().await else {
             panic!("expected welcome for {name}");
         };
@@ -861,8 +869,45 @@ async fn spa_api_room_management_leave_preserves_channels_and_allows_open_rejoin
         let reply = write(&mut david, Method::DELETE, &path, json!({})).await;
         assert_eq!(reply.status, StatusCode::OK, "{name}: {}", reply.text());
         assert_eq!(reply.json(), json!({"roomId": id, "deleted": false}));
+        let refreshed = Cell::new(false);
+        let received_roster = Cell::new(false);
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            kevin_sync.until(
+                |event| {
+                    match &event.payload {
+                        api::SyncPayload::SidebarRowUpserted(row)
+                            if row.room.id == id && row.refresh_room == Some(true) =>
+                        {
+                            assert_eq!(event.topic, "user");
+                            assert_eq!(row.membership.user_id, KEVIN);
+                            refreshed.set(true);
+                        }
+                        api::SyncPayload::StageUpdated(roster) if roster.room_id == id => {
+                            assert_eq!(event.topic, topic);
+                            assert_eq!(roster.members.len(), 1);
+                            assert_eq!(roster.members[0].user_id, KEVIN);
+                            assert_eq!(roster.members[0].role, api::StageRole::Host);
+                            received_roster.set(true);
+                        }
+                        _ => {}
+                    }
+                    refreshed.get() && (room_type != RoomType::Stage || received_roster.get())
+                },
+                |_| false,
+            ),
+        )
+        .await
+        .unwrap_or_else(|_| {
+            panic!(
+                "{name}: received sidebar management refresh = {}, stage roster = {}",
+                refreshed.get(),
+                received_roster.get()
+            )
+        });
         // Leaving resets David's connections. Resume from his cursor before the leave.
-        let mut sync = Sync::open(addr, &cookie, &[], json!({"epoch": epoch, "seq": seq})).await;
+        let mut sync =
+            Sync::in_process(&a, &cookie, &[], json!({"epoch": epoch, "seq": seq})).await;
         assert!(matches!(
             sync.next().await,
             Some(api::ServerFrame::Welcome { resumed: true, .. })
@@ -939,7 +984,131 @@ async fn spa_api_room_management_leave_preserves_channels_and_allows_open_rejoin
             assert!(sidebar.rows.iter().any(|row| row.room.id == id));
         }
     }
-    server.abort();
+}
+
+#[tokio::test]
+async fn spa_api_room_management_rejoin_restores_shared_workspace_category() {
+    use super::api_tests::Sync;
+
+    let a = app().await.expect("frozen seeds required");
+    let id = room(&a, "open").await.id;
+    let category_id = a
+        .db()
+        .write(move |tx| {
+            let category = campfire_db::WorkspaceCategory::create(tx, "Shared channels")?;
+            campfire_db::WorkspaceCategory::move_room(tx, id, Some(category.id), 0)?;
+            Ok(category.id)
+        })
+        .await
+        .unwrap();
+    let mut kevin = a.sign_in(KEVIN).await;
+    let has_placement = |layout: &api::WorkspaceLayout| {
+        layout.rooms.iter().any(|placement| {
+            placement.room_id == id && placement.workspace_category_id == Some(category_id)
+        })
+    };
+    let sidebar: api::Sidebar = parse(&kevin.send(get("/api/v1/sidebar")).await);
+    assert!(has_placement(&sidebar.workspace_layout));
+    let left = write(
+        &mut kevin,
+        Method::DELETE,
+        &format!("/api/v1/rooms/{id}/membership"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(left.status, StatusCode::OK, "{}", left.text());
+    let sidebar: api::Sidebar = parse(&kevin.send(get("/api/v1/sidebar")).await);
+    assert!(!has_placement(&sidebar.workspace_layout));
+
+    a.booted.app.broadcasts.settle_sync().await;
+    let mut sync = Sync::in_process(&a, &kevin.cookie_header(), &[], Value::Null).await;
+    sync.welcome().await;
+    let path = format!("/api/v1/rooms/{id}/join");
+    let joined = write(&mut kevin, Method::POST, &path, json!({})).await;
+    assert_eq!(joined.status, StatusCode::OK, "{}", joined.text());
+    let event = sync
+        .until(
+            |event| matches!(&event.payload, api::SyncPayload::WorkspaceLayoutUpdated(layout)
+                if has_placement(layout) && layout.categories.iter().any(|category| category.id == category_id)),
+            |_| false,
+        )
+        .await;
+    assert_eq!(event.topic, "user");
+
+    let retry = write(&mut kevin, Method::POST, &path, json!({})).await;
+    assert_eq!(retry.status, StatusCode::OK, "{}", retry.text());
+    a.booted.app.broadcasts.settle_sync().await;
+    let read = write(
+        &mut kevin,
+        Method::POST,
+        &format!("/api/v1/rooms/{id}/read"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.text());
+    sync.until(
+        |event| matches!(&event.payload, api::SyncPayload::RoomRead(read) if read.room_id == id),
+        |event| matches!(&event.payload, api::SyncPayload::WorkspaceLayoutUpdated(_)),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn spa_api_room_management_metadata_patch_preserves_memberships_after_leave() {
+    let a = app().await.expect("frozen seeds required");
+    let mut david = a.sign_in(DAVID).await;
+    let mut kevin = a.sign_in(KEVIN).await;
+    for kind in ["closed", "board", "voice", "stage"] {
+        let room = room(&a, kind).await;
+        let path = format!("/api/v1/rooms/{}", room.id);
+        let left = write(
+            &mut kevin,
+            Method::DELETE,
+            &format!("{path}/membership"),
+            json!({}),
+        )
+        .await;
+        assert_eq!(left.status, StatusCode::OK, "{kind}: {}", left.text());
+        let patched = write(
+            &mut david,
+            Method::PATCH,
+            &path,
+            json!({"type":kind,"name":"Renamed","topic":"New topic"}),
+        )
+        .await;
+        assert_eq!(patched.status, StatusCode::OK, "{kind}: {}", patched.text());
+        let patched: api::RoomMutation = parse(&patched);
+        assert_eq!(patched.room.name.as_deref(), Some("Renamed"));
+        assert_eq!(patched.room.topic.as_deref(), Some("New topic"));
+        let detail = patched.detail.unwrap();
+        assert_eq!(detail.member_count, 2);
+        assert_eq!(detail.member_preview_ids, [DAVID, JASON]);
+        assert_eq!(kevin.send(get(&path)).await.status, StatusCode::NOT_FOUND);
+    }
+}
+
+#[tokio::test]
+async fn spa_api_room_management_open_to_closed_requires_explicit_members() {
+    let a = app().await.expect("frozen seeds required");
+    let mut david = a.sign_in(DAVID).await;
+    let room = room(&a, "open").await;
+    let path = format!("/api/v1/rooms/{}", room.id);
+    let before = dump(&a).await;
+    let reply = write(
+        &mut david,
+        Method::PATCH,
+        &path,
+        json!({"type":"closed","name":"Must not persist"}),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(error(&reply)["_tag"], "Validation");
+    assert!(
+        error(&reply)["fields"]["userIds"].is_array(),
+        "{}",
+        reply.text()
+    );
+    assert_eq!(dump(&a).await, before);
 }
 
 #[tokio::test]

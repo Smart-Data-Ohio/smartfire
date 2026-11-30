@@ -282,6 +282,10 @@ pub const TWINS: &[(&str, &[&str])] = &[
         &["thread.read", "sidebar.row.upserted"],
     ),
     ("Broadcasts::room_remove", &["sidebar.row.removed"]),
+    (
+        "Broadcasts::sync_management_sidebar_rows",
+        &["sidebar.row.upserted"],
+    ),
     ("Broadcasts::open_room_create", &["sidebar.row.upserted"]),
     ("Broadcasts::open_room_update", &["sidebar.row.upserted"]),
     ("Broadcasts::closed_room_create", &["sidebar.row.upserted"]),
@@ -339,6 +343,10 @@ pub const TWINS: &[(&str, &[&str])] = &[
     ),
     (
         "workspace_category::WorkspaceOrganized",
+        &["workspace.layout.updated"],
+    ),
+    (
+        "Broadcasts::sync_workspace_layout_for_user",
         &["workspace.layout.updated"],
     ),
     ("poll::PollChanged", &["poll.updated", "poll.ballot"]),
@@ -2276,9 +2284,18 @@ pub fn approval_updated_later(server: &Cable, slot: &RendererSlot, approval_id: 
     }));
 }
 
-/// Reads and publishes the shared layout per member under one lock, so deferred snapshots
-/// cannot arrive in reverse order. Disconnected members get a resume gap and refetch.
+/// Publishes the shared layout to every active member.
 pub fn workspace_organized_later(server: &Cable, slot: &RendererSlot) {
+    workspace_layout_later(server, slot, None);
+}
+
+/// Publishes the shared layout after a change to one member's access.
+pub fn workspace_layout_for_user_later(server: &Cable, slot: &RendererSlot, user_id: i64) {
+    workspace_layout_later(server, slot, Some(user_id));
+}
+
+/// Serializes deferred snapshots across both audiences. Disconnected members get a resume gap.
+fn workspace_layout_later(server: &Cable, slot: &RendererSlot, user_id: Option<i64>) {
     defer_rows(server, slot, move |server, slot, reader| {
         let _guard = hold(&slot.0.workspace);
         let Some(renderer) = slot.get(server) else {
@@ -2286,6 +2303,29 @@ pub fn workspace_organized_later(server: &Cable, slot: &RendererSlot) {
         };
         reader.read(&mut |conn| {
             in_snapshot(conn, 0, |snapshot| {
+                let publish = |user_id| {
+                    if !server.sync_connected(user_id) {
+                        server.sync_skipped_for(user_id);
+                        return;
+                    }
+                    match renderer.workspace_layout(snapshot, user_id) {
+                        Ok(Some(layout)) => send(
+                            server,
+                            Audience::User(user_id),
+                            &SyncPayload::WorkspaceLayoutUpdated(layout),
+                            |publication| publication,
+                        ),
+                        Ok(None) => server.sync_skipped_for(user_id),
+                        Err(error) => {
+                            tracing::warn!(%error, user_id, "sync: workspace layout not read");
+                            server.sync_skipped_for(user_id);
+                        }
+                    }
+                };
+                if let Some(user_id) = user_id {
+                    publish(user_id);
+                    return;
+                }
                 let viewers = match campfire_db::User::active(snapshot) {
                     Ok(viewers) => viewers,
                     Err(error) => {
@@ -2294,23 +2334,7 @@ pub fn workspace_organized_later(server: &Cable, slot: &RendererSlot) {
                     }
                 };
                 for viewer in viewers {
-                    if !server.sync_connected(viewer.id) {
-                        server.sync_skipped_for(viewer.id);
-                        continue;
-                    }
-                    match renderer.workspace_layout(snapshot, viewer.id) {
-                        Ok(Some(layout)) => send(
-                            server,
-                            Audience::User(viewer.id),
-                            &SyncPayload::WorkspaceLayoutUpdated(layout),
-                            |publication| publication,
-                        ),
-                        Ok(None) => server.sync_skipped_for(viewer.id),
-                        Err(error) => {
-                            tracing::warn!(%error, user_id = viewer.id, "sync: workspace layout not read");
-                            server.sync_skipped_for(viewer.id);
-                        }
-                    }
+                    publish(viewer.id);
                 }
             });
         });

@@ -210,7 +210,8 @@ impl CreateRoom {
 }
 
 /// `PATCH /api/v1/rooms/:id`. Only Open and Closed can convert to one another.
-/// Omit an attribute to retain it; null clears it. Member lists replace the full set.
+/// Omit an attribute to retain it. Null clears nullable metadata.
+/// An explicit member list replaces the full set and is required when making an open room private.
 /// Empty numeric lists follow classic absent/empty-array semantics, not its blank sentinel.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(
@@ -244,7 +245,9 @@ pub enum UpdateRoom {
         #[ts(optional)]
         #[serde(skip_serializing_if = "Option::is_none")]
         icon_name: Option<Option<String>>,
-        user_ids: Vec<i64>,
+        #[ts(optional)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        user_ids: Option<Vec<i64>>,
         #[ts(optional)]
         #[serde(skip_serializing_if = "Option::is_none")]
         topic: Option<Option<String>>,
@@ -262,7 +265,9 @@ pub enum UpdateRoom {
         #[ts(optional)]
         #[serde(skip_serializing_if = "Option::is_none")]
         icon_name: Option<Option<String>>,
-        user_ids: Vec<i64>,
+        #[ts(optional)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        user_ids: Option<Vec<i64>>,
         #[ts(optional)]
         #[serde(skip_serializing_if = "Option::is_none")]
         topic: Option<Option<String>>,
@@ -280,7 +285,9 @@ pub enum UpdateRoom {
         #[ts(optional)]
         #[serde(skip_serializing_if = "Option::is_none")]
         icon_name: Option<Option<String>>,
-        user_ids: Vec<i64>,
+        #[ts(optional)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        user_ids: Option<Vec<i64>>,
         #[ts(optional)]
         #[serde(skip_serializing_if = "Option::is_none")]
         topic: Option<Option<String>>,
@@ -298,7 +305,9 @@ pub enum UpdateRoom {
         #[ts(optional)]
         #[serde(skip_serializing_if = "Option::is_none")]
         icon_name: Option<Option<String>>,
-        user_ids: Vec<i64>,
+        #[ts(optional)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        user_ids: Option<Vec<i64>>,
         #[ts(optional)]
         #[serde(skip_serializing_if = "Option::is_none")]
         topic: Option<Option<String>>,
@@ -336,7 +345,8 @@ enum UpdateRoomFields {
         name: Option<Option<String>>,
         #[serde(default, deserialize_with = "present")]
         icon_name: Option<Option<String>>,
-        user_ids: Vec<i64>,
+        #[serde(default, deserialize_with = "present_non_null")]
+        user_ids: Option<Vec<i64>>,
         #[serde(default, deserialize_with = "present")]
         topic: Option<Option<String>>,
         #[serde(default, deserialize_with = "present")]
@@ -349,7 +359,8 @@ enum UpdateRoomFields {
         name: Option<Option<String>>,
         #[serde(default, deserialize_with = "present")]
         icon_name: Option<Option<String>>,
-        user_ids: Vec<i64>,
+        #[serde(default, deserialize_with = "present_non_null")]
+        user_ids: Option<Vec<i64>>,
         #[serde(default, deserialize_with = "present")]
         topic: Option<Option<String>>,
         #[serde(default, deserialize_with = "present")]
@@ -362,7 +373,8 @@ enum UpdateRoomFields {
         name: Option<Option<String>>,
         #[serde(default, deserialize_with = "present")]
         icon_name: Option<Option<String>>,
-        user_ids: Vec<i64>,
+        #[serde(default, deserialize_with = "present_non_null")]
+        user_ids: Option<Vec<i64>>,
         #[serde(default, deserialize_with = "present")]
         topic: Option<Option<String>>,
         #[serde(default, deserialize_with = "present")]
@@ -375,7 +387,8 @@ enum UpdateRoomFields {
         name: Option<Option<String>>,
         #[serde(default, deserialize_with = "present")]
         icon_name: Option<Option<String>>,
-        user_ids: Vec<i64>,
+        #[serde(default, deserialize_with = "present_non_null")]
+        user_ids: Option<Vec<i64>>,
         #[serde(default, deserialize_with = "present")]
         topic: Option<Option<String>>,
         #[serde(default, deserialize_with = "present")]
@@ -471,6 +484,14 @@ where
     T: Deserialize<'de>,
 {
     Option::<T>::deserialize(deserializer).map(Some)
+}
+
+fn present_non_null<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
 }
 
 /// A successful room write. The viewer may have omitted or removed their own membership.
@@ -573,10 +594,32 @@ mod tests {
             json!({"type":"direct","userIds":[]}),
             json!({"type":"open","userIds":[]}),
             json!({"type":"stage","userIds":[""]}),
-            json!({"type":"closed"}),
         ] {
             assert!(serde_json::from_value::<CreateRoom>(input.clone()).is_err());
             assert!(serde_json::from_value::<UpdateRoom>(input).is_err());
+        }
+        for kind in ["closed", "voice", "stage", "board"] {
+            assert!(
+                serde_json::from_value::<CreateRoom>(
+                    json!({"type":kind,"clientRoomId":"room-key"})
+                )
+                .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn room_management_patch_accepts_omitted_and_explicit_member_lists() {
+        for kind in ["closed", "voice", "stage", "board"] {
+            let omitted = json!({"type":kind,"topic":"New topic"});
+            let explicit = json!({"type":kind,"topic":"New topic","userIds":[5, 9]});
+            for input in [omitted, explicit] {
+                let update: UpdateRoom = serde_json::from_value(input.clone()).unwrap();
+                assert_eq!(serde_json::to_value(update).unwrap(), input);
+            }
+            assert!(
+                serde_json::from_value::<UpdateRoom>(json!({"type":kind,"userIds":null})).is_err()
+            );
         }
     }
 

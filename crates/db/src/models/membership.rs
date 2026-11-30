@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::database::Tx;
 use crate::error::{OptionalExt, Result};
 use crate::events::{Broadcast, Event};
-use crate::models::{Room, User};
+use crate::models::{Room, User, WorkspaceCategory};
 use crate::sql::{self, CachedStatements, query_all, query_one};
 use crate::time::Timestamp;
 
@@ -612,11 +612,7 @@ impl Membership {
         let visible =
             |level: Option<Involvement>| level.is_some_and(|level| level != Involvement::Invisible);
         if visible(self.involvement) != visible(involvement)
-            && sql::exists(
-                tx.conn(),
-                "SELECT 1 FROM rooms WHERE id = ? AND type != 'Rooms::Direct' AND deleted_at IS NULL AND (workspace_category_id IS NOT NULL OR workspace_position IS NOT NULL)",
-                [self.room_id],
-            )?
+            && WorkspaceCategory::room_is_placed(tx.conn(), self.room_id)?
         {
             tx.emit_after_commit(Event::broadcast(
                 &super::workspace_category::WorkspaceOrganized,

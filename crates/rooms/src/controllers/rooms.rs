@@ -29,7 +29,8 @@ pub mod stage_streams;
 pub mod settings;
 pub mod slash_commands;
 
-use campfire_db::{Account, Room, RoomType, User};
+use campfire_db::models::huddle_effects::StageRoster;
+use campfire_db::{Account, Event, Room, RoomType, User};
 use campfire_kit::{Ctx, Error, Redirect, Result, StatusCode, halt};
 
 use crate::app::AppCtx;
@@ -73,18 +74,18 @@ pub async fn join(c: &mut Ctx) -> Result {
         Some(id) => join_open_room(c, id).await?,
         None => None,
     };
-    let Some((room, _)) = joined else {
+    let Some((room, _, _)) = joined else {
         return inaccessible_room(c);
     };
     redirect_to_room(c, room.id)
 }
 
 /// `Membership::join_open` plus the joiner's sidebar broadcasts. `None` when the room is not an
-/// alive open room. A membership that already exists is returned without broadcasting again.
+/// alive open room. The boolean reports whether this join created the membership.
 pub async fn join_open_room(
     c: &Ctx,
     room_id: i64,
-) -> Result<Option<(Room, campfire_db::Membership)>> {
+) -> Result<Option<(Room, campfire_db::Membership, bool)>> {
     let Some(room) = find_joinable_open_room(c, room_id).await? else {
         return Ok(None);
     };
@@ -107,7 +108,7 @@ pub async fn join_open_room(
             .await
             .map_err(db_error)?;
     }
-    Ok(Some((room, membership)))
+    Ok(Some((room, membership, created)))
 }
 
 /// `destroy` (RoomsController and `Rooms::DirectsController`).
@@ -207,6 +208,9 @@ pub async fn leave_operation(c: &Ctx, room: &Room) -> Result<bool> {
                 campfire_db::Membership::find_by_room_and_user(tx.conn(), left.id, user.id)?
                     .ok_or(campfire_db::Error::RecordNotFound("Membership"))?
                     .destroy(tx)?;
+                if left.stage() {
+                    tx.emit_after_commit(Event::broadcast(&StageRoster { room_id: left.id }));
+                }
                 false
             };
             Ok(destroyed)
@@ -223,6 +227,9 @@ pub async fn leave_operation(c: &Ctx, room: &Room) -> Result<bool> {
         .await?;
         c.app().broadcasts.room_remove(room);
     } else {
+        if !room.direct() {
+            c.app().broadcasts.sync_management_sidebar_rows(room.id);
+        }
         audit_room(
             c,
             room,

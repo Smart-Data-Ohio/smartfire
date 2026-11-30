@@ -177,6 +177,10 @@ impl Broadcasts {
         sync::workspace_organized_later(&self.server, &self.sync);
     }
 
+    pub fn sync_workspace_layout_for_user(&self, user_id: i64) {
+        sync::workspace_layout_for_user_later(&self.server, &self.sync, user_id);
+    }
+
     /// `poll.updated` and the voter's `poll.ballot` for a vote or a close.
     pub fn sync_poll(&self, change: campfire_db::models::poll::PollChanged) {
         sync::poll_later(&self.server, &self.sync, change);
@@ -392,6 +396,10 @@ impl Broadcasts {
 
     pub fn room_remove(&self, room: &Room) {
         sync::room_removed(&self.server, &self.sync, room.id);
+    }
+
+    pub fn sync_management_sidebar_rows(&self, room_id: i64) {
+        sync::management_sidebar_rows_later(&self.server, &self.sync, room_id, None);
     }
 
     pub fn open_room_create(&self, room: &Room) {

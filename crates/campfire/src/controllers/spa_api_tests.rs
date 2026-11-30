@@ -715,10 +715,8 @@ async fn reads_and_unreads_answer_the_read_state() {
 
 // --- The sync socket ---------------------------------------------------------------------------
 
-pub(crate) struct Sync {
-    socket: tokio_tungstenite::WebSocketStream<
-        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
-    >,
+pub(crate) struct Sync<S = tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>> {
+    socket: tokio_tungstenite::WebSocketStream<S>,
     /// Events of a batch not yet looked at.
     pending: std::collections::VecDeque<api::SyncEvent>,
 }
@@ -745,6 +743,43 @@ impl Sync {
         resume: Value,
         device_class: Option<api::DeviceClass>,
     ) -> Self {
+        let (socket, _) = tokio_tungstenite::connect_async(Self::request(addr, cookie))
+            .await
+            .unwrap();
+        Self::hello(socket, topics, resume, device_class).await
+    }
+
+    /// Drives the HTTP upgrade and WebSocket protocol over an in-process stream.
+    pub(crate) async fn in_process(
+        app: &TestApp,
+        cookie: &str,
+        topics: &[String],
+        resume: Value,
+    ) -> Sync<tokio::io::DuplexStream> {
+        use tower::ServiceExt as _;
+
+        let (client, server) = tokio::io::duplex(64 * 1024);
+        let router = app.booted.router.clone();
+        tokio::spawn(async move {
+            let service =
+                hyper::service::service_fn(move |request| router.clone().oneshot(request));
+            hyper::server::conn::http1::Builder::new()
+                .serve_connection(hyper_util::rt::TokioIo::new(server), service)
+                .with_upgrades()
+                .await
+                .unwrap();
+        });
+        let (socket, _) =
+            tokio_tungstenite::client_async(Self::request("campfire.test", cookie), client)
+                .await
+                .unwrap();
+        Sync::hello(socket, topics, resume, None).await
+    }
+
+    fn request(
+        addr: impl std::fmt::Display,
+        cookie: &str,
+    ) -> tokio_tungstenite::tungstenite::handshake::client::Request {
         let mut request = format!("ws://{addr}/api/v1/sync")
             .into_client_request()
             .unwrap();
@@ -757,7 +792,17 @@ impl Sync {
         request
             .headers_mut()
             .insert("origin", "http://campfire.test".parse().unwrap());
-        let (socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+        request
+    }
+}
+
+impl<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin> Sync<S> {
+    async fn hello(
+        socket: tokio_tungstenite::WebSocketStream<S>,
+        topics: &[String],
+        resume: Value,
+        device_class: Option<api::DeviceClass>,
+    ) -> Self {
         let mut sync = Self {
             socket,
             pending: Default::default(),
