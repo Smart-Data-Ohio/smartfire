@@ -52,6 +52,9 @@ type PlacementState = { readonly placement: string } & (
     }
 );
 
+// Longest a prepend hold waits for the list to come to rest, in frames.
+const PREPEND_HOLD_FRAMES = 120;
+
 function wrapperOf(row: HTMLElement): HTMLElement | null {
   return row.closest(".thread-parent")?.parentElement ?? row.parentElement;
 }
@@ -81,6 +84,7 @@ export function useViewportAnchor({
   placed,
   cardsLoaded,
   parentId = null,
+  shifted = false,
   onTakeControl,
 }: {
   readonly containerRef: RefObject<HTMLElement | null>;
@@ -90,6 +94,8 @@ export function useViewportAnchor({
   readonly placed: boolean;
   readonly cardsLoaded: boolean;
   readonly parentId?: number | null;
+  /** This render put older rows above the committed first row (Virtua's `shift`). */
+  readonly shifted?: boolean;
   /** Real reader input. Layout scrolls do not call this. */
   readonly onTakeControl?: () => void;
 }) {
@@ -104,6 +110,10 @@ export function useViewportAnchor({
   const retentionPendingRef = useRef<number | null>(null);
   const placementRef = useRef<PlacementState | null>(null);
   const beforeResizesRef = useRef<ResizeObserver | null>(null);
+
+  // Older rows landed above the reader's row and the list hasn't come to rest yet.
+  const prependHoldRef = useRef(false);
+  const awaitPrependRestRef = useRef<(() => void) | null>(null);
 
   const committedItemsRef = useRef<{
     readonly placement: string;
@@ -446,6 +456,7 @@ export function useViewportAnchor({
     // Sending from a permalink explicitly takes the reader to the newest message.
     const element = viewport();
 
+    prependHoldRef.current = false;
     pinEnd();
     correctedOffsetRef.current = null;
 
@@ -462,6 +473,14 @@ export function useViewportAnchor({
     const state = placementRef.current;
 
     if (!placed || state?.placement !== placement || isPlacing()) return;
+
+    // Virtua can apply a prepend's jumps frames after the measurement that caused them.
+    // Until the list comes to rest, a layout scroll moves the held row back instead.
+    if (!readerInput && holdsPrepend()) {
+      correct();
+
+      return;
+    }
 
     // Layout scrolls cannot replace the post's work with a visible reply anchor.
     // Reader takeover and sending clear this hold before normal capture resumes.
@@ -676,6 +695,7 @@ export function useViewportAnchor({
         ? { kind: "placing-at-end", placement, follow }
         : { kind: "placing-at-target", placement, key: item.key, align, offset, follow };
     anchorRef.current = null;
+    prependHoldRef.current = false;
 
     const element = viewport();
 
@@ -695,6 +715,7 @@ export function useViewportAnchor({
         ? { kind: "cancelled", placement, allowEnd, awaitEndInput }
         : { kind: "settled", placement, messageId: null };
       anchorRef.current = null;
+      prependHoldRef.current = false;
       endMotionRef.current = false;
       correctedOffsetRef.current = null;
       settle(preferredId, readerInput);
@@ -702,6 +723,7 @@ export function useViewportAnchor({
   );
 
   const noteReaderInput = useEffectEvent(() => {
+    prependHoldRef.current = false;
     onTakeControl?.();
   });
 
@@ -1193,6 +1215,12 @@ export function useViewportAnchor({
 
   const chunkLoaded = useEffectEvent(() => cardsLoaded);
 
+  const holdsPrepend = useEffectEvent(() => {
+    const anchor = anchorRef.current;
+
+    return prependHoldRef.current && anchor?.kind === "message" && anchor.placement === placement;
+  });
+
   const correct = useEffectEvent(() => {
     const anchor = anchorRef.current;
     const list = listRef.current;
@@ -1268,6 +1296,7 @@ export function useViewportAnchor({
     correctedOffsetRef.current = null;
     correctionPendingRef.current = false;
     endMotionRef.current = false;
+    prependHoldRef.current = false;
 
     if (!placed) return;
 
@@ -1279,12 +1308,14 @@ export function useViewportAnchor({
     const heights = new Map<Element, number>();
     const beforeResizes = beforeResizesRef.current;
     let correctingCards = !chunkLoaded();
+    let prependChanged = false;
 
     const resizes = new ResizeObserver((entries) => {
       afterMeasure();
       seed();
 
       let changed = false;
+      const holding = holdsPrepend();
 
       for (const entry of entries) {
         const previous = heights.get(entry.target);
@@ -1292,13 +1323,14 @@ export function useViewportAnchor({
         heights.set(entry.target, entry.contentRect.height);
 
         // Remounting a cached row during reader scrolling is not a height change.
-        // Only the cards reveal can make a first delivery a change worth correcting.
+        // Only the cards reveal or a prepend hold can make a first delivery worth correcting.
         if (
           previous !== entry.contentRect.height &&
-          (previous !== undefined || (correctingCards && chunkLoaded())) &&
-          (entry.target !== content ||
-            anchorRef.current?.kind === "end" ||
-            anchorRef.current?.kind === "intro")
+          (holding ||
+            ((previous !== undefined || (correctingCards && chunkLoaded())) &&
+              (entry.target !== content ||
+                anchorRef.current?.kind === "end" ||
+                anchorRef.current?.kind === "intro")))
         )
           changed = true;
       }
@@ -1308,10 +1340,13 @@ export function useViewportAnchor({
       if (
         changed &&
         (correctingCards ||
+          holding ||
           anchorRef.current?.kind === "end" ||
           anchorRef.current?.kind === "intro")
       )
         correct();
+
+      if (changed && holding) prependChanged = true;
 
       if (correctingCards && chunkLoaded()) {
         // The reveal can span resize deliveries; wait until every rendered card wrapper has
@@ -1364,6 +1399,41 @@ export function useViewportAnchor({
     };
 
     const mutations = new MutationObserver(observeRows);
+    let prependFrame = 0;
+
+    const awaitPrependRest = () => {
+      let frames = 0;
+
+      // Until Virtua's own scroll end (data-scroll-settled), shift mode keeps the distance
+      // from the end through every measurement, so rows mounting below the reader's row move
+      // it. After that, rows measured in view move it too. Release once the scroll has ended
+      // and a frame passes with every mounted row measured and nothing left to correct.
+      const check = () => {
+        frames += 1;
+
+        if (!prependHoldRef.current) return;
+
+        const resting =
+          !prependChanged &&
+          element.dataset.scrollSettled === "true" &&
+          Array.from(content.children).every(
+            (row) => Math.abs((heights.get(row) ?? -1) - row.getBoundingClientRect().height) < 1,
+          );
+
+        prependChanged = false;
+
+        if ((frames > 1 && resting) || frames >= PREPEND_HOLD_FRAMES) {
+          prependHoldRef.current = false;
+
+          return;
+        }
+
+        prependFrame = requestAnimationFrame(check);
+      };
+
+      cancelAnimationFrame(prependFrame);
+      prependFrame = requestAnimationFrame(check);
+    };
 
     const finishCards = () => {
       // Delayed growth can still affect a bottom reader or a post's intro after the chunk.
@@ -1380,6 +1450,8 @@ export function useViewportAnchor({
     };
 
     const stop = () => {
+      cancelAnimationFrame(prependFrame);
+      awaitPrependRestRef.current = null;
       resizes.disconnect();
       beforeResizes?.disconnect();
       measurementRef.current = null;
@@ -1388,6 +1460,7 @@ export function useViewportAnchor({
     };
 
     finishCardsRef.current = finishCards;
+    awaitPrependRestRef.current = awaitPrependRest;
     resizes.observe(element);
     resizes.observe(content);
     beforeResizes?.observe(element);
@@ -1402,6 +1475,23 @@ export function useViewportAnchor({
 
     return stop;
   }, [placed, placement, containerRef]);
+
+  useLayoutEffect(() => {
+    const anchor = anchorRef.current;
+
+    // A later prepend restarts the hold from its own landing. One that lands while the list
+    // is still scrolling leaves the reader's motion alone.
+    if (
+      shifted &&
+      placed &&
+      anchor?.kind === "message" &&
+      anchor.placement === placement &&
+      viewport()?.dataset.scrollSettled === "true"
+    ) {
+      prependHoldRef.current = true;
+      awaitPrependRestRef.current?.();
+    }
+  });
 
   useLayoutEffect(() => {
     // A successful chunk can reveal nothing in this timeline, including suppressed cards.
