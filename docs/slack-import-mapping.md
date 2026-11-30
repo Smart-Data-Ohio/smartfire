@@ -33,7 +33,7 @@ Catalog scans run asynchronously without holding the workspace write lock. State
    - Personal scans request `im,mpim`.
 3. Drop candidates with `num_members == 0`, Slackbot (`USLACKBOT`), and bot or app DMs. Record dropped counts in `skipped_empty`.
 4. Probe each remaining candidate concurrently (up to 6 probes in flight) starting with `conversations.history(oldest=<6 months ago>, limit=10)` and following pagination cursors until finding an importable message or reply (including replies under file-only parents) or exhausting the 6-month window. Conversation-scoped access errors skip only that conversation; conversations with no importable message or reply in the last 6 months are excluded and counted in `skipped_stale`.
-5. Sort active items newest-first by last importable message timestamp and persist them in `slack_catalog_scans`.
+5. Sort active items newest-first by the newest importable timestamp found by the probe and persist them in `slack_catalog_scans`.
 
 ## Time windows and filtering
 
