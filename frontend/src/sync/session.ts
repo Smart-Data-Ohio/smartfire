@@ -27,6 +27,7 @@ import {
   resetJoinState,
   resetRoomRereads,
 } from "../store/join-state.ts";
+import { detailWithRowFacts } from "../store/room-facts.ts";
 import { mutations, store } from "../store/store.ts";
 import { Outbox, roomSendRevision, type SendOptions } from "./outbox.ts";
 import { Presence } from "./presence.ts";
@@ -471,14 +472,7 @@ function withSidebarRow(detail: RoomDetail, row: SidebarRow | undefined): RoomDe
     return detail;
   }
 
-  return {
-    ...detail,
-    room: row.room,
-    membership: row.membership,
-    displayName: row.displayName,
-    sidebarDisplayName: row.sidebarDisplayName,
-    directMemberIds: row.directMemberIds,
-  };
+  return detailWithRowFacts(detail, row);
 }
 
 /**

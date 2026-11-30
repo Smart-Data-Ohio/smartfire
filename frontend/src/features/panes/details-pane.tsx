@@ -175,11 +175,15 @@ export function DetailsPane({ roomId }: { readonly roomId: number }) {
   const kind = detail.room.kind;
   const isDirect = kind === "direct";
 
-  // A group everyone else left lists only you, but it's still the group, not your profile.
+  // A group everyone else left lists only you, but it's still the group, not your profile; a
+  // two-person group is still a group, not its other person's profile.
   const [only] = detail.directMemberIds;
 
   const otherId =
-    isDirect && detail.directMemberIds.length === 1 && (only !== viewerId || self)
+    isDirect &&
+    detail.directMemberIds.length === 1 &&
+    detail.groupCapable !== true &&
+    (only !== viewerId || self)
       ? only
       : undefined;
 

@@ -11,6 +11,7 @@ import type { UpdateChannelWebhook } from "../gen/UpdateChannelWebhook.ts";
 import type { UpdateGithubSubscription } from "../gen/UpdateGithubSubscription.ts";
 import type { UpdateRoom } from "../gen/UpdateRoom.ts";
 import { beginRoomRequest } from "../store/join-state.ts";
+import { detailWithRowFacts } from "../store/room-facts.ts";
 import { mutations, store } from "../store/store.ts";
 import { changedSince, invalidateRoom, managementEpoch, roomRevision } from "./room-refresh.ts";
 import { rowTicket, withRowTicket } from "./row-ticket.ts";
@@ -56,16 +57,7 @@ const refetchSuperseded = Effect.fn("rooms.refetchSuperseded")(function* (roomId
   const row = store.getState().sidebar.rows[roomId];
 
   mutations.setRoomDetail(
-    row === undefined
-      ? fetched.success
-      : {
-          ...fetched.success,
-          room: row.room,
-          membership: row.membership,
-          displayName: row.displayName,
-          sidebarDisplayName: row.sidebarDisplayName,
-          directMemberIds: row.directMemberIds,
-        },
+    row === undefined ? fetched.success : detailWithRowFacts(fetched.success, row),
     started,
   );
 }, Effect.scoped);
