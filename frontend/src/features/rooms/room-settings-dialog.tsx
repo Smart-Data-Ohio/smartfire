@@ -15,6 +15,7 @@ import { BoardTagEditor } from "../boards/board-tag-editor.tsx";
 import { AnnouncementSettings } from "./announcement-settings.tsx";
 import { GithubSubscriptions } from "./github-subscriptions.tsx";
 import { InboundEmailSection } from "./inbound-email.tsx";
+import LeaveRoomDialog from "./leave-room-dialog.tsx";
 import { MemberList } from "./member-list.tsx";
 import {
   DEFAULT_VOICE_BITRATE,
@@ -22,6 +23,7 @@ import {
   hasVoiceBitrate,
   isDirty,
   kbps,
+  leaveNoun,
   type ManagedKind,
   type RoomDraft,
   reconcileMembers,
@@ -138,6 +140,7 @@ export default function RoomSettingsDialog({
   const [tab, setTab] = useState<Tab>("general");
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const [confirmingLeave, setConfirmingLeave] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [iconError, setIconError] = useState<string | undefined>(undefined);
   const [problem, setProblem] = useState<string | null>(null);
@@ -237,6 +240,8 @@ export default function RoomSettingsDialog({
   const topicCount = Array.from(draft.topic ?? "").length;
   const topicTooLong = Array.from((draft.topic ?? "").trim()).length > 1024;
   const noun = NOUN[kind];
+  // What the room is now: the privacy toggle changes `kind` before anything is saved.
+  const savedKind = form === null ? kind : (managed(form) ?? kind);
   const members = hasMemberList(kind);
   const emailable = kind !== "board";
   const taggable = kind === "board" && form !== null && form.canSubmit;
@@ -633,6 +638,26 @@ export default function RoomSettingsDialog({
             Only the person who made this {noun} and administrators can change it.
           </p>
         ) : null}
+        {form.canLeave ? (
+          <section className="room-danger" aria-label="Leave">
+            <div className="room-danger-text">
+              <span className="room-danger-title">Leave this {leaveNoun(savedKind)}</span>
+              <span className="room-danger-hint">
+                {savedKind === "open"
+                  ? "You can rejoin anytime from Browse channels."
+                  : "You won't see it until someone adds you back."}
+              </span>
+            </div>
+            <Button
+              variant="danger"
+              size="sm"
+              icon="log-out"
+              onClick={() => setConfirmingLeave(true)}
+            >
+              Leave…
+            </Button>
+          </section>
+        ) : null}
         {form.canDelete ? (
           <section className="room-danger" aria-label="Delete">
             <div className="room-danger-text">
@@ -760,6 +785,19 @@ export default function RoomSettingsDialog({
           </>
         }
       />
+      {form === null ? null : (
+        <LeaveRoomDialog
+          roomId={roomId}
+          kind={savedKind}
+          displayName={form.displayName}
+          open={confirmingLeave}
+          onOpenChange={setConfirmingLeave}
+          // On the room, leaving takes them home, which closes settings; anywhere else, close it.
+          onLeft={() => {
+            if (!stillOnRoom()) close();
+          }}
+        />
+      )}
     </>
   );
 }

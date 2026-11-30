@@ -139,29 +139,41 @@ export const update = Effect.fn("rooms.update")(function* (roomId: number, body:
   );
 });
 
+/** The room is gone for the viewer: Home stops going back to it, and its row and detail go. */
+const landGone = (roomId: number, rowsSince: number) => {
+  const started = beginRoomRequest();
+
+  mutations.clearLastRoom(roomId);
+
+  if (mutations.setRoomUnavailable(roomId, started, rowsSince)) {
+    invalidateRoom(roomId);
+  }
+};
+
 export const remove = Effect.fn("rooms.remove")(function* (roomId: number) {
   const rowsSince = yield* rowTicket;
   const result = yield* api.removeRoom(roomId);
-  const started = beginRoomRequest();
 
-  if (mutations.setRoomUnavailable(result.roomId, started, rowsSince)) {
-    invalidateRoom(result.roomId);
-  }
+  landGone(result.roomId, rowsSince);
 
   return result;
 }, Effect.scoped);
 
-export const leaveDirect = Effect.fn("rooms.leaveDirect")(function* (roomId: number) {
+/**
+ * Takes the viewer out of a room of any kind. The room stays for everyone else (a public channel
+ * can be joined again from Browse channels); a group DM's last person deletes it.
+ */
+export const leave = Effect.fn("rooms.leave")(function* (roomId: number) {
   const rowsSince = yield* rowTicket;
-  const result = yield* api.leaveDirectRoom(roomId);
-  const started = beginRoomRequest();
+  const result = yield* api.leaveRoom(roomId);
 
-  if (mutations.setRoomUnavailable(result.roomId, started, rowsSince)) {
-    invalidateRoom(result.roomId);
-  }
+  landGone(result.roomId, rowsSince);
 
   return result;
 }, Effect.scoped);
+
+/** Leaving a group DM: the same as leaving any room. */
+export const leaveDirect = leave;
 
 export const githubSubscriptions = Effect.fn("rooms.githubSubscriptions")(function* (
   roomId: number,

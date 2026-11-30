@@ -165,6 +165,71 @@ describe("direct actions", () => {
     }).pipe(Effect.provide(FakeApi.layerClient)),
   );
 
+  it.effect("close a DM Home would go back to: Home stops offering it", () =>
+    Effect.gen(function* () {
+      seed();
+      mutations.setMe({ ...meFixture, lastRoomId: 20 });
+
+      const fake = yield* FakeApi;
+
+      yield* fake.reply("POST /directs/20/close", null);
+      yield* directs.close(20);
+
+      expect(store.getState().me?.lastRoomId).toBeNull();
+    }).pipe(Effect.provide(FakeApi.layerClient)),
+  );
+
+  it.effect("close a DM though it was read, here and by sync, while the close was on its way", () =>
+    Effect.gen(function* () {
+      seed();
+
+      const fake = yield* FakeApi;
+
+      yield* fake.route("POST /directs/20/close", () =>
+        Effect.sync(() => {
+          // The conversation is open: reading it marks it read here, and sync says so too.
+          mutations.markRoomRead(20);
+          mutations.applyEvents(
+            [{ seq: 1, topic: "user:1", type: "room.read", data: { roomId: 20 } }],
+            Date.now(),
+          );
+
+          return null;
+        }),
+      );
+      yield* directs.close(20);
+
+      expect(store.getState().sidebar.rows[20]).toBeUndefined();
+      expect(store.getState().sidebar.order).toEqual([1]);
+    }).pipe(Effect.provide(FakeApi.layerClient)),
+  );
+
+  it.effect("keep a DM a newer message reopened while the close was on its way", () =>
+    Effect.gen(function* () {
+      seed();
+
+      const fake = yield* FakeApi;
+      const reopened = sidebarRowFixture(20, "Grace and Ada", "direct", [3, 4]);
+
+      yield* fake.route("POST /directs/20/close", () =>
+        Effect.sync(() => {
+          mutations.applyEvents(
+            [
+              { seq: 1, topic: "user:1", type: "sidebar.row.removed", data: { roomId: 20 } },
+              { seq: 2, topic: "user:1", type: "sidebar.row.upserted", data: reopened },
+            ],
+            Date.now(),
+          );
+
+          return null;
+        }),
+      );
+      yield* directs.close(20);
+
+      expect(store.getState().sidebar.rows[20]?.room.id).toBe(20);
+    }).pipe(Effect.provide(FakeApi.layerClient)),
+  );
+
   it.effect("keep a DM's row when closing it fails", () =>
     Effect.gen(function* () {
       seed();

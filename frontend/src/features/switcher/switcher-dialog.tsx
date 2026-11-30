@@ -210,11 +210,13 @@ export default function SwitcherDialog({ open, onOpenChange }: SwitcherDialogPro
     onOpenChange(false);
   };
 
-  /** A 1:1 or group DM of the viewer's (not their notes) that isn't in the sidebar: closed. */
+  /**
+   * A 1:1 or group DM of the viewer's (not their notes) that may be closed: not in the sidebar, or
+   * the sidebar hasn't loaded to say. Reopening one that isn't closed changes nothing.
+   */
   const closedDirect = (item: SwitcherItem) =>
     item.roomId !== null &&
-    sidebar.status === "ready" &&
-    sidebar.rows[item.roomId] === undefined &&
+    (sidebar.status !== "ready" || sidebar.rows[item.roomId] === undefined) &&
     ((item.kind === "person" && item.userId !== viewerId) ||
       (item.kind === "room" && item.roomKind === "direct"));
 

@@ -8,7 +8,7 @@ import type { AdminModule } from "../s2/admin.ts";
 import { firstId, type Route, route, type S2Context } from "../s2/context.ts";
 import { lookupIcon } from "../s2/emoji.ts";
 import type { Huddles } from "../s5/huddles.ts";
-import { type RoomRecord, timestamp, VIEWER_ID } from "../seed.ts";
+import { inSidebar, type RoomRecord, timestamp, VIEWER_ID } from "../seed.ts";
 
 const TYPES: readonly RoomKind[] = ["open", "closed", "direct", "voice", "stage", "board"];
 
@@ -137,7 +137,7 @@ export function createRoomManagement(
           : [],
       canSubmit: record === null ? direct || canCreate() : direct ? capable : canEdit(record),
       canDelete: record !== null && canDelete(record),
-      canLeave: record !== null && direct,
+      canLeave: record !== null,
       groupCapable: capable,
       defaultInvolvement: direct ? "everything" : "mentions",
       stageRoles: [...roles].map(([userId, role]) => ({ userId, role })),
@@ -232,7 +232,7 @@ export function createRoomManagement(
   };
 
   const publish = (record: RoomRecord) => {
-    if (!record.memberIds.includes(VIEWER_ID) || record.membership.involvement === "invisible") {
+    if (!record.memberIds.includes(VIEWER_ID) || !inSidebar(record)) {
       ctx.publish([
         {
           topic: "user",
@@ -254,10 +254,7 @@ export function createRoomManagement(
   const result = (record: RoomRecord): RoomMutation => ({
     room: record.room,
     detail: record.memberIds.includes(VIEWER_ID) ? ctx.roomDetail(record.room.id) : null,
-    row:
-      record.memberIds.includes(VIEWER_ID) && record.membership.involvement !== "invisible"
-        ? ctx.sidebarRow(record)
-        : null,
+    row: record.memberIds.includes(VIEWER_ID) && inSidebar(record) ? ctx.sidebarRow(record) : null,
   });
 
   const create = (body: Json | undefined) => {
@@ -427,16 +424,18 @@ export function createRoomManagement(
     return ok({ roomId, deleted: true });
   };
 
+  /**
+   * Takes the viewer out of any room. Only a direct room nobody is left in goes; a channel, board
+   * or call room stays for everyone else (an open channel can be joined again).
+   */
   const leave = (roomId: number) => {
     const record = ctx.roomOr404(roomId);
-
-    if (record.room.kind !== "direct") throw notFound();
     const previous = [...record.memberIds];
 
     record.memberIds = record.memberIds.filter((id) => id !== VIEWER_ID);
     revokeForMembership(roomId, VIEWER_ID);
     huddles.reviseRoom(record, previous);
-    const deleted = record.memberIds.length === 0;
+    const deleted = record.room.kind === "direct" && record.memberIds.length === 0;
 
     if (deleted) {
       huddles.removeRoom(record);

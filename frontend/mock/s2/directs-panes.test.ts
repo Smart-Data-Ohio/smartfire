@@ -55,10 +55,11 @@ describe("directs", () => {
 
     await expectStatus(server, "POST", `/api/v1/directs/${rooms.dmMaya}/close`, null, 204);
 
-    expect(events.at(-1)).toMatchObject({
-      type: "sidebar.row.removed",
-      data: { roomId: rooms.dmMaya },
-    });
+    // Closing reads it too, as the server does.
+    expect(events.slice(-2)).toMatchObject([
+      { type: "room.read", data: { roomId: rooms.dmMaya } },
+      { type: "sidebar.row.removed", data: { roomId: rooms.dmMaya } },
+    ]);
 
     const sidebar = await get<Sidebar>(server, "/api/v1/sidebar");
 
@@ -93,7 +94,54 @@ describe("directs", () => {
       201,
     );
 
-    await expectStatus(server, "POST", `/api/v1/directs/${notes.room.id}/close`, null, 422);
+    const refused = await send(server, "POST", `/api/v1/directs/${notes.room.id}/close`);
+
+    expect(refused.status).toBe(422);
+    expect(refused.json).toMatchObject({
+      error: { fields: { roomId: ["Your notes can't be closed"] } },
+    });
+  });
+
+  it("keeps a closed DM's notification level through reopening and through New message", async () => {
+    const { server } = harness();
+
+    await expectStatus(
+      server,
+      "PUT",
+      `/api/v1/rooms/${rooms.groupDm}/involvement`,
+      { involvement: "mentions" },
+      200,
+    );
+    await expectStatus(server, "POST", `/api/v1/directs/${rooms.groupDm}/close`, null, 204);
+
+    const reopened = await expectStatus<SidebarRow>(
+      server,
+      "DELETE",
+      `/api/v1/directs/${rooms.groupDm}/close`,
+      null,
+      200,
+    );
+
+    expect(reopened.membership.involvement).toBe("mentions");
+
+    await expectStatus(server, "POST", `/api/v1/directs/${rooms.groupDm}/close`, null, 204);
+
+    const detail = await get<RoomDetail>(server, `/api/v1/rooms/${rooms.groupDm}`);
+
+    const found = await expectStatus<SidebarRow>(
+      server,
+      "POST",
+      "/api/v1/directs",
+      { userIds: detail.directMemberIds },
+      200,
+    );
+
+    expect(found.room.id).toBe(rooms.groupDm);
+    expect(found.membership.involvement).toBe("mentions");
+
+    const sidebar = await get<Sidebar>(server, "/api/v1/sidebar");
+
+    expect(sidebar.rows.some((row) => row.room.id === rooms.groupDm)).toBe(true);
   });
 
   it("lists candidates, you then starred first", async () => {

@@ -34,6 +34,8 @@ export interface S2Context {
   readonly mentionables: () => Mentionable[];
   readonly sidebarRow: (record: RoomRecord) => SidebarRow;
   readonly roomDetail: (roomId: number) => RoomDetail;
+  /** Whether this is the viewer's note-to-self (the server's check, not just one member). */
+  readonly isNoteToSelf: (record: RoomRecord) => boolean;
   /** The room's name, or a direct room's other members' names. */
   readonly displayName: (record: RoomRecord) => string;
   /** Posts on a room's root timeline with everything that follows (unread, sidebar, bot). */

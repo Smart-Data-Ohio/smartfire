@@ -107,10 +107,17 @@ export const rename = Effect.fn("directs.rename")(function* (roomId: number, nam
   );
 });
 
-/** Closes a DM: its row leaves the sidebar at once, and the next message brings it back. */
+/**
+ * Closes a DM: its row leaves the sidebar at once (a read made meanwhile doesn't keep it; a newer
+ * upsert, say a message reopening it, does), Home stops going back to it, and the next message
+ * brings it back.
+ */
 export const close = Effect.fn("directs.close")(function* (roomId: number) {
   yield* withRowTicket((since) =>
-    api.closeDirect(roomId).pipe(Effect.flatMap(() => removeRow(roomId, since))),
+    api.closeDirect(roomId).pipe(
+      Effect.tap(() => Effect.sync(() => mutations.clearLastRoom(roomId))),
+      Effect.flatMap(() => removeRow(roomId, since)),
+    ),
   );
 });
 

@@ -305,3 +305,19 @@ export function roomIconLook(
 export function roomLabel(kind: RoomKind, name: string): string {
   return kind === "open" || kind === "closed" ? `#${name}` : name;
 }
+
+const LEAVE_NOUNS = {
+  open: "channel",
+  closed: "channel",
+  board: "board",
+  voice: "voice room",
+  stage: "stage",
+} as const satisfies Record<ManagedKind, string>;
+
+/**
+ * What leaving calls a room that isn't a DM ("Leave channel", "Leave this voice room"); a DM is
+ * left as a group.
+ */
+export function leaveNoun(kind: ManagedKind): string {
+  return LEAVE_NOUNS[kind];
+}

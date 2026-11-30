@@ -29,6 +29,7 @@ import { useCloseDirect } from "../directs/direct-commands.ts";
 import { directFacts } from "../directs/direct-facts.ts";
 import { isNoteToSelf } from "../directs/note-to-self.ts";
 import { ROOM_KIND_ICON } from "../room/room-icon.ts";
+import { leaveNoun } from "../rooms/room-forms.ts";
 import { settingsOverState } from "../rooms/room-settings-host.tsx";
 import { toastFailure } from "../settings/settings-parts.tsx";
 import {
@@ -264,23 +265,26 @@ interface RoomMenuItemsProps {
   readonly shared?: SharedMenu;
   /** "Move to → New category…": opens the name field, the room to move in once it exists. */
   readonly onNewCategory: (row: SidebarRow) => void;
-  /** "Leave group": opens the confirmation, which the sidebar keeps open after the menu goes. */
-  readonly onLeaveGroup?: (row: SidebarRow) => void;
+  /**
+   * "Leave group" or "Leave channel": opens the confirmation, which the sidebar keeps open after
+   * the menu goes.
+   */
+  readonly onLeaveRoom?: (row: SidebarRow) => void;
 }
 
 /**
  * A conversation's menu: favourite (and, for a favourite, move up or down among them), move to a
  * category (channels only; leaving yours puts it back in its shared category, if it has one), for
  * an administrator its place in the shared layout, notification level, mute, mark as read when
- * there is something unread, and the room's settings (not a direct message's: its header has
- * rename and add people; a DM closes instead, and a group DM can be left).
+ * there is something unread, the room's settings and leaving it (not a direct message's
+ * settings: its header has rename and add people; a DM closes instead, and a group DM can be left).
  */
 export function RoomMenuItems({
   row,
   categories,
   shared = NO_SHARED,
   onNewCategory,
-  onLeaveGroup,
+  onLeaveRoom,
 }: RoomMenuItemsProps) {
   const navigate = useNavigate();
   const closeDirect = useCloseDirect();
@@ -404,8 +408,8 @@ export function RoomMenuItems({
           <MenuItem icon="x" onSelect={() => closeDirect(row.room.id, row.sidebarDisplayName)}>
             Close conversation
           </MenuItem>
-          {directFacts(row)?.groupCapable === true && onLeaveGroup !== undefined ? (
-            <MenuItem icon="log-out" tone="danger" onSelect={() => onLeaveGroup(row)}>
+          {directFacts(row)?.groupCapable === true && onLeaveRoom !== undefined ? (
+            <MenuItem icon="log-out" tone="danger" onSelect={() => onLeaveRoom(row)}>
               Leave group
             </MenuItem>
           ) : null}
@@ -417,6 +421,11 @@ export function RoomMenuItems({
           <MenuItem icon="settings" onSelect={openSettings}>
             {kind === "open" || kind === "closed" ? "Channel settings" : "Settings"}
           </MenuItem>
+          {onLeaveRoom === undefined ? null : (
+            <MenuItem icon="log-out" tone="danger" onSelect={() => onLeaveRoom(row)}>
+              Leave {leaveNoun(kind)}
+            </MenuItem>
+          )}
         </>
       )}
     </>
@@ -531,7 +540,7 @@ export function RoomContextMenu({
   categories,
   shared,
   onNewCategory,
-  onLeaveGroup,
+  onLeaveRoom,
   onClosed,
 }: RoomContextMenuProps) {
   return (
@@ -547,7 +556,7 @@ export function RoomContextMenu({
         categories={categories}
         {...(shared === undefined ? {} : { shared })}
         onNewCategory={onNewCategory}
-        {...(onLeaveGroup === undefined ? {} : { onLeaveGroup })}
+        {...(onLeaveRoom === undefined ? {} : { onLeaveRoom })}
       />
     </Menu>
   );

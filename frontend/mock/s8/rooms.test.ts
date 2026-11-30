@@ -392,6 +392,7 @@ describe("room management mock", () => {
       displayName: (record) => record.room.name ?? "",
       sidebarRow: unsupported,
       roomDetail: unsupported,
+      isNoteToSelf: () => false,
       postToRoom: unsupported,
     };
 
@@ -428,7 +429,7 @@ describe("room management mock", () => {
     });
   });
 
-  it("allows direct-only leave, deleting a solo direct, and enforces CSRF", async () => {
+  it("leaves any room, deleting only a solo direct, and enforces CSRF", async () => {
     const { server } = harness();
 
     expect(
@@ -440,9 +441,6 @@ describe("room management mock", () => {
         })
       ).status,
     ).toBe(422);
-    expect((await send(server, "DELETE", `/api/v1/rooms/${rooms.quiet}/membership`)).status).toBe(
-      404,
-    );
     const left = await send(server, "DELETE", `/api/v1/rooms/${rooms.groupDm}/membership`);
 
     expect(left.json).toEqual({ roomId: rooms.groupDm, deleted: false });
@@ -461,6 +459,46 @@ describe("room management mock", () => {
     expect((await send(server, "DELETE", `/api/v1/rooms/${solo.room.id}/membership`)).json).toEqual(
       { roomId: solo.room.id, deleted: true },
     );
+  });
+
+  it("offers leaving every room the viewer is in", async () => {
+    const { server } = harness();
+
+    for (const roomId of [rooms.quiet, rooms.launchPlanning, rooms.lounge, rooms.townHall]) {
+      expect((await get<RoomForm>(server, `/api/v1/rooms/${roomId}/edit`)).canLeave).toBe(true);
+    }
+  });
+
+  it("leaves a channel without deleting it; an open one can be joined again", async () => {
+    const { server } = harness();
+    const events = collect(server, ["user"]);
+
+    for (const roomId of [rooms.quiet, rooms.launchPlanning, rooms.lounge, rooms.townHall]) {
+      const left = await send(server, "DELETE", `/api/v1/rooms/${roomId}/membership`);
+
+      expect(left.json).toEqual({ roomId, deleted: false });
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          type: "sidebar.row.removed",
+          data: { roomId, refreshRoom: true },
+        }),
+      );
+      // Gone for the viewer, there for everyone else.
+      expect((await send(server, "GET", `/api/v1/rooms/${roomId}`)).status).toBe(404);
+    }
+
+    const sidebar = await get<{ rows: { room: { id: number } }[] }>(server, "/api/v1/sidebar");
+
+    expect(sidebar.rows.map((row) => row.room.id)).not.toContain(rooms.quiet);
+
+    const browse = await get<{ channels: { roomId: number; joined: boolean }[] }>(
+      server,
+      "/api/v1/rooms/browse?joinable=1",
+    );
+
+    expect(browse.channels).toContainEqual(expect.objectContaining({ roomId: rooms.quiet }));
+    expect(browse.channels.find((channel) => channel.roomId === rooms.quiet)?.joined).toBe(false);
+    expect((await send(server, "POST", `/api/v1/rooms/${rooms.quiet}/join`)).status).toBe(200);
   });
 
   it("stores a voice user limit on PATCH, clears it with null, and refuses other values", async () => {

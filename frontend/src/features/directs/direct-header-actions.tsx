@@ -12,7 +12,7 @@ const AddPeopleDialog = lazy(() => import("./add-people-dialog.tsx"));
 
 const RenameDirectDialog = lazy(() => import("./rename-direct-dialog.tsx"));
 
-const LeaveGroupDialog = lazy(() => import("./leave-group-dialog.tsx"));
+const LeaveRoomDialog = lazy(() => import("../rooms/leave-room-dialog.tsx"));
 
 type HeaderDialog = "add" | "rename" | "leave";
 
@@ -50,6 +50,13 @@ export function useDirectActions(roomId: number): DirectActions {
   const closeDirect = useCloseDirect();
   const [open, setOpen] = useState<HeaderDialog | null>(null);
   const [seen, setSeen] = useState<ReadonlySet<HeaderDialog>>(new Set());
+  const [openFor, setOpenFor] = useState(roomId);
+
+  // Another conversation: whatever was open here closes rather than carrying over.
+  if (openFor !== roomId) {
+    setOpenFor(roomId);
+    setOpen(null);
+  }
 
   if (open !== null && !seen.has(open)) {
     setSeen(new Set([...seen, open]));
@@ -122,12 +129,18 @@ export function useDirectActions(roomId: number): DirectActions {
       <>
         <Suspense fallback={null}>
           {seen.has("add") ? (
-            <AddPeopleDialog roomId={roomId} open={open === "add"} onOpenChange={close("add")} />
+            <AddPeopleDialog
+              key={roomId}
+              roomId={roomId}
+              open={open === "add"}
+              onOpenChange={close("add")}
+            />
           ) : null}
         </Suspense>
         <Suspense fallback={null}>
           {seen.has("rename") && groupCapable ? (
             <RenameDirectDialog
+              key={roomId}
               roomId={roomId}
               open={open === "rename"}
               onOpenChange={close("rename")}
@@ -135,9 +148,12 @@ export function useDirectActions(roomId: number): DirectActions {
           ) : null}
         </Suspense>
         <Suspense fallback={null}>
-          {seen.has("leave") && groupCapable ? (
-            <LeaveGroupDialog
+          {/* It closes itself if the group stops being one, so it isn't gated on that. */}
+          {seen.has("leave") ? (
+            <LeaveRoomDialog
+              key={roomId}
               roomId={roomId}
+              kind="direct"
               displayName={displayName}
               open={open === "leave"}
               onOpenChange={close("leave")}

@@ -126,6 +126,7 @@ import { realScheduler, type Scheduler } from "./scheduler.ts";
 import {
   BOT_ID,
   CATEGORY_IDS,
+  inSidebar,
   JOINABLE_HISTORY_LENGTH,
   JOINABLE_OLDEST_MESSAGE_ID,
   JOINABLE_OPEN_ROOM,
@@ -569,7 +570,7 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
 
   const visibleRooms = (): RoomRecord[] =>
     memberRooms(world, VIEWER_ID)
-      .filter((record) => record.membership.involvement !== "invisible")
+      .filter(inSidebar)
       .sort((a, b) => {
         const left = (a.room.name ?? "").toLowerCase();
         const right = (b.room.name ?? "").toLowerCase();
@@ -1019,6 +1020,8 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
     }
 
     if (record.memberIds.includes(VIEWER_ID)) {
+      // A new message brings back a DM the viewer closed.
+      if (record.closed === true) record.closed = false;
       events.push({ topic: "user", type: "sidebar.row.upserted", data: sidebarRow(record) });
     }
 
@@ -1271,6 +1274,7 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
     mentionables,
     sidebarRow,
     roomDetail,
+    isNoteToSelf: (record) => record.room.id === noteToSelfId(),
     displayName,
     postToRoom: createMessage,
   };

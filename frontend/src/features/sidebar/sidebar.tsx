@@ -78,9 +78,9 @@ import { useFlip } from "./use-flip.ts";
 import { type DragState, useSidebarDrag } from "./use-sidebar-drag.ts";
 import "./sidebar.css";
 
-const LeaveGroupDialog = lazy(() => import("../directs/leave-group-dialog.tsx"));
+const LeaveRoomDialog = lazy(() => import("../rooms/leave-room-dialog.tsx"));
 
-/** The group DM whose "Leave group" confirmation shows (kept while it plays its exit). */
+/** The room whose "Leave …" confirmation shows (kept while it plays its exit). */
 interface Leaving {
   readonly row: Row;
   readonly open: boolean;
@@ -1414,7 +1414,7 @@ export function Sidebar() {
           categories={categories}
           shared={sharedMenuFor(menuRow)}
           onNewCategory={(row) => newCategory(row)}
-          onLeaveGroup={(row) => setLeaving({ row, open: true })}
+          onLeaveRoom={(row) => setLeaving({ row, open: true })}
           onClosed={(id) => setMenu((current) => (current?.id === id ? null : current))}
         />
       ) : null}
@@ -1450,14 +1450,17 @@ export function Sidebar() {
       />
       {leaving === null ? null : (
         <Suspense fallback={null}>
-          <LeaveGroupDialog
+          <LeaveRoomDialog
             key={leaving.row.room.id}
             roomId={leaving.row.room.id}
+            kind={leaving.row.room.kind}
             displayName={leaving.row.sidebarDisplayName}
             open={leaving.open}
             onOpenChange={(open) =>
               setLeaving((current) => (current === null ? null : { ...current, open }))
             }
+            // Gone once it has faded out, so it stops following the room in the store.
+            onExited={() => setLeaving((current) => (current?.open === false ? null : current))}
           />
         </Suspense>
       )}

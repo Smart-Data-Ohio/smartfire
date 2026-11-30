@@ -739,6 +739,8 @@
     gap: 2px;
     translate: 0 -50%;
     opacity: 0;
+    /* Invisible, they mustn't catch a click meant for the row (or the badge under them). */
+    pointer-events: none;
     transition: opacity var(--duration-micro) var(--ease-enter);
   }
 
@@ -753,8 +755,10 @@
   }
 
   .sidebar-row-item:hover .sidebar-row-actions,
-  .sidebar-row-actions:has([aria-expanded="true"]) {
+  .sidebar-row-item:has([aria-expanded="true"]) .sidebar-row-actions,
+  .sidebar-row-actions:focus-within {
     opacity: 1;
+    pointer-events: auto;
   }
 
   /* A DM's row holds two buttons there: "×" and "⋯". */
@@ -762,12 +766,16 @@
     --sidebar-row-actions-width: 48px;
   }
 
-  .sidebar-row-item:hover .sidebar-row {
+  /* While its menu is open the pointer has moved into the menu: the buttons still show. */
+  .sidebar-row-item:hover .sidebar-row,
+  .sidebar-row-item:has([aria-expanded="true"]) .sidebar-row {
     padding-right: calc(var(--space-1-5) + var(--sidebar-row-actions-width, 24px));
   }
 
   .sidebar-row-item:hover .sidebar-row .badge,
-  .sidebar-row-item:hover .sidebar-row-muted {
+  .sidebar-row-item:hover .sidebar-row-muted,
+  .sidebar-row-item:has([aria-expanded="true"]) .sidebar-row .badge,
+  .sidebar-row-item:has([aria-expanded="true"]) .sidebar-row-muted {
     opacity: 0;
   }
 

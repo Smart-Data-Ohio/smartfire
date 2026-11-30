@@ -27,7 +27,7 @@ import {
   stringArrayField,
   stringField,
 } from "../json.ts";
-import { rowTimestamp, timestamp, VIEWER_ID, type World } from "../seed.ts";
+import { inSidebar, rowTimestamp, timestamp, VIEWER_ID, type World } from "../seed.ts";
 import { VIEWER_TIME_ZONE } from "./composer.ts";
 import { firstId, type Route, route, type S2Context } from "./context.ts";
 import type { PrimaryAddress } from "./email-addresses.ts";
@@ -362,9 +362,7 @@ export function createSettings(
       ctx.publish([{ topic: "user", type: "user.updated", data: user }]);
       ctx.publish(
         [...ctx.world().rooms.values()].flatMap((record) =>
-          record.room.kind === "direct" &&
-          record.memberIds.includes(VIEWER_ID) &&
-          record.membership.involvement !== "invisible"
+          record.room.kind === "direct" && record.memberIds.includes(VIEWER_ID) && inSidebar(record)
             ? [
                 {
                   topic: "user",

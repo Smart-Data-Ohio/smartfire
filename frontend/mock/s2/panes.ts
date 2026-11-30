@@ -189,12 +189,12 @@ export function createPanes(ctx: S2Context): Panes {
   const switcher = (): Switcher => {
     const world = ctx.world();
 
-    // A DM the viewer closed stays findable here: picking it puts it back in the sidebar.
+    // A DM the viewer closed stays findable here: picking it puts it back in the sidebar. A room
+    // they left isn't theirs any more.
     const mine = [...world.rooms.values()]
       .filter(
         (record) =>
-          record.membership.involvement !== "invisible" ||
-          (record.room.kind === "direct" && record.memberIds.includes(VIEWER_ID)),
+          record.memberIds.includes(VIEWER_ID) && record.membership.involvement !== "invisible",
       )
       .sort((a, b) => {
         // `LOWER(rooms.name)`: unnamed direct rooms sort first, as NULL does.

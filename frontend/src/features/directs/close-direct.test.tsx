@@ -24,11 +24,11 @@ import { Button } from "../../ui/button.tsx";
 import { Menu } from "../../ui/menu.tsx";
 import { removeToast, toastSnapshot } from "../../ui/toast-store.ts";
 import { DetailsPane } from "../panes/details-pane.tsx";
+import LeaveRoomDialog from "../rooms/leave-room-dialog.tsx";
 import { RoomMenuItems } from "../sidebar/room-menu.tsx";
 import { SidebarRow } from "../sidebar/sidebar-row.tsx";
 import SwitcherDialog from "../switcher/switcher-dialog.tsx";
 import { DirectHeaderActions } from "./direct-header-actions.tsx";
-import LeaveGroupDialog from "./leave-group-dialog.tsx";
 
 const { dmMaya: ONE_TO_ONE, groupDm: GROUP, general: CHANNEL } = SEED_IDS.rooms;
 
@@ -198,7 +198,7 @@ describe("a DM's sidebar row", () => {
 });
 
 describe("a room's menu", () => {
-  async function openMenu(roomId: number, onLeaveGroup = vi.fn()) {
+  async function openMenu(roomId: number, onLeaveRoom = vi.fn()) {
     const row = rowOf(roomId);
 
     const mounted = await mount("/", () => (
@@ -207,14 +207,14 @@ describe("a room's menu", () => {
           row={row}
           categories={[]}
           onNewCategory={() => {}}
-          onLeaveGroup={onLeaveGroup}
+          onLeaveRoom={onLeaveRoom}
         />
       </Menu>
     ));
 
     await mounted.user.click(screen.getByRole("button", { name: "Open" }));
 
-    return { ...mounted, onLeaveGroup };
+    return { ...mounted, onLeaveRoom };
   }
 
   const item = (name: string) => screen.queryByRole("menuitem", { name });
@@ -229,7 +229,7 @@ describe("a room's menu", () => {
   });
 
   it("offers a group DM both, Leave group asking the sidebar for its confirmation", async () => {
-    const { user, onLeaveGroup } = await openMenu(GROUP);
+    const { user, onLeaveRoom } = await openMenu(GROUP);
 
     expect(item("Close conversation")).not.toBeNull();
 
@@ -237,7 +237,7 @@ describe("a room's menu", () => {
 
     expect(leave.dataset.tone).toBe("danger");
     await user.click(leave);
-    expect(onLeaveGroup).toHaveBeenCalledWith(rowOf(GROUP));
+    expect(onLeaveRoom).toHaveBeenCalledWith(rowOf(GROUP));
   });
 
   it.each([
@@ -251,7 +251,7 @@ describe("a room's menu", () => {
   });
 });
 
-describe("LeaveGroupDialog", () => {
+describe("LeaveRoomDialog for a group DM", () => {
   function dialog(memberCount: number | null, open = true) {
     const onOpenChange = vi.fn();
     const name = rowOf(GROUP).sidebarDisplayName;
@@ -260,8 +260,9 @@ describe("LeaveGroupDialog", () => {
       name,
       onOpenChange,
       ui: () => (
-        <LeaveGroupDialog
+        <LeaveRoomDialog
           roomId={GROUP}
+          kind="direct"
           displayName={name}
           memberCount={memberCount}
           open={open}
@@ -277,7 +278,7 @@ describe("LeaveGroupDialog", () => {
     await mount("/", ui);
 
     expect(screen.getByRole("alertdialog", { name: `Leave ${name}?` }).textContent).toContain(
-      "You'll stop receiving messages here, and the group will see that you left. Someone in the group can add you back later.",
+      "You'll stop receiving messages here, and the group will see that you left. Someone in the group can add you back later; if everyone leaves, the conversation is permanently deleted.",
     );
   });
 
@@ -297,14 +298,20 @@ describe("LeaveGroupDialog", () => {
     const name = rowOf(GROUP).sidebarDisplayName;
 
     await mount("/", () => (
-      <LeaveGroupDialog roomId={GROUP} displayName={name} open onOpenChange={() => {}} />
+      <LeaveRoomDialog
+        roomId={GROUP}
+        kind="direct"
+        displayName={name}
+        open
+        onOpenChange={() => {}}
+      />
     ));
 
     expect(screen.getByRole("alertdialog").textContent).toContain("You're the last person");
   });
 
   it("leaves, takes the viewer home from the group, and says so", async () => {
-    const leave = vi.spyOn(actions.rooms, "leaveDirect");
+    const leave = vi.spyOn(actions.rooms, "leave");
     const { name, onOpenChange, ui } = dialog(3);
     const { router, user } = await mount(`/r/${GROUP}`, ui);
 
@@ -318,7 +325,7 @@ describe("LeaveGroupDialog", () => {
   });
 
   it("says when leaving deleted the group", async () => {
-    vi.spyOn(actions.rooms, "leaveDirect").mockResolvedValue({ roomId: GROUP, deleted: true });
+    vi.spyOn(actions.rooms, "leave").mockResolvedValue({ roomId: GROUP, deleted: true });
 
     const { name, ui } = dialog(1);
     const { router, user } = await mount(`/r/${CHANNEL}`, ui);
@@ -331,7 +338,7 @@ describe("LeaveGroupDialog", () => {
   });
 
   it("keeps the dialog open and says why when leaving fails", async () => {
-    vi.spyOn(actions.rooms, "leaveDirect").mockRejectedValue(new Error("Try again later"));
+    vi.spyOn(actions.rooms, "leave").mockRejectedValue(new Error("Try again later"));
 
     const { name, onOpenChange, ui } = dialog(3);
     const { user } = await mount(`/r/${GROUP}`, ui);

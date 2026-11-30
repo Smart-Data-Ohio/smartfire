@@ -1,8 +1,9 @@
 /**
  * Direct messages: the people the viewer can message, opening (or reusing) the room with a
  * set of people, growing a group, renaming it, and closing it (out of the sidebar) and back.
- * Every change reaches the viewer's sidebar as `sidebar.row.upserted` (`removed` for a close);
- * growing and renaming also leave a system note on the room.
+ * Every change reaches the viewer's sidebar as `sidebar.row.upserted` (`removed`, and `room.read`,
+ * for a close); growing and renaming also leave a system note on the room. A closed DM keeps its
+ * notification level: closing only takes it out of the sidebar.
  */
 import type { DirectCandidateList } from "../../src/gen/DirectCandidateList.ts";
 import type { RoomDetail } from "../../src/gen/RoomDetail.ts";
@@ -96,8 +97,8 @@ export function createDirects(ctx: S2Context): Directs {
     for (const record of world.rooms.values()) {
       if (record.room.kind !== "direct" || !sameMembers(record, members)) continue;
 
-      if (record.membership.involvement === "invisible") {
-        record.membership = { ...record.membership, involvement: "everything" };
+      if (record.closed === true) {
+        record.closed = false;
         upserted(record);
       }
 
@@ -196,9 +197,6 @@ export function createDirects(ctx: S2Context): Directs {
     return ctx.roomDetail(roomId);
   };
 
-  // A closed DM hides as an invisible membership; reopening restores the level it had.
-  const levelsBeforeClose = new WeakMap<RoomRecord, RoomRecord["membership"]["involvement"]>();
-
   const directOr404 = (roomId: number): RoomRecord => {
     const record = ctx.roomOr404(roomId);
 
@@ -210,16 +208,17 @@ export function createDirects(ctx: S2Context): Directs {
   const close = (roomId: number): MockResponse => {
     const record = directOr404(roomId);
 
-    if (record.memberIds.length === 1) {
-      throw validation("base", "Your notes can't be closed");
+    if (ctx.isNoteToSelf(record)) {
+      throw validation("roomId", "Your notes can't be closed");
     }
 
-    if (record.membership.involvement !== "invisible") {
-      levelsBeforeClose.set(record, record.membership.involvement);
-    }
-
-    record.membership = { ...record.membership, involvement: "invisible", unreadAt: null };
-    ctx.publish([{ topic: "user", type: "sidebar.row.removed", data: { roomId } }]);
+    record.closed = true;
+    record.membership = { ...record.membership, unreadAt: null };
+    record.mentionCount = 0;
+    ctx.publish([
+      { topic: "user", type: "room.read", data: { roomId } },
+      { topic: "user", type: "sidebar.row.removed", data: { roomId } },
+    ]);
 
     return noContent();
   };
@@ -227,10 +226,8 @@ export function createDirects(ctx: S2Context): Directs {
   const reopen = (roomId: number): MockResponse => {
     const record = directOr404(roomId);
 
-    if (record.membership.involvement === "invisible") {
-      const involvement = levelsBeforeClose.get(record) ?? "everything";
-
-      record.membership = { ...record.membership, involvement };
+    if (record.closed === true) {
+      record.closed = false;
       upserted(record);
     }
 
