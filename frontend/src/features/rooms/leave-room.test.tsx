@@ -436,6 +436,27 @@ describe("LeaveRoomDialog", () => {
     );
   });
 
+  it("uses the stage roster's size when the room detail isn't loaded", async () => {
+    const me = viewer().user.id;
+
+    mutations.setStage({
+      roomId: STAGE,
+      audienceCount: 0,
+      audienceBudget: 100,
+      audienceAvailability: "open",
+      members: [
+        { membershipId: 1, userId: me, role: "host", handRaisedAt: null, serverMuted: false },
+      ],
+      live: null,
+    });
+
+    const copy = await sidebarCopy(STAGE, "stage", "Town Hall");
+
+    expect(copy).toContain(
+      "You're the last member of this stage. If you leave, it stays empty and nobody can open its settings to add anyone back.",
+    );
+  });
+
   it("can't be dismissed while leaving", async () => {
     let finish: () => void = () => undefined;
 
@@ -745,6 +766,72 @@ describe("room settings", () => {
     await mount(`/r/${OPEN}/settings`, settings);
     await screen.findByRole("region", { name: "Delete" });
     expect(screen.queryByRole("region", { name: "Leave" })).toBeNull();
+  });
+
+  it("updates the settings hint and leave dialog when live membership drops to one", async () => {
+    const me = viewer().user.id;
+
+    vi.spyOn(actions.rooms, "editForm").mockResolvedValue(
+      form("closed", { canSubmit: false, userIds: [me, 5] }),
+    );
+
+    const { user } = await mount(`/r/${OPEN}/settings`, settings);
+    const section = await screen.findByRole("region", { name: "Leave" });
+
+    expect(section.textContent).toContain("You won't see it until someone adds you back.");
+
+    const detail = await openRoom(OPEN);
+
+    act(() => {
+      mutations.setRoomDetail({ ...detail, memberCount: 1 }, beginRoomRequest());
+    });
+
+    expect(section.textContent).toContain(
+      "You're the last member. If you leave, nobody can add anyone back.",
+    );
+
+    await user.click(within(section).getByRole("button", { name: "Leave…" }));
+    await screen.findByRole("alertdialog");
+    expect(alertText()).toContain("You're the last member of this private channel.");
+  });
+
+  it("warns in settings when a co-host leaves a stage after settings opened", async () => {
+    const me = viewer().user.id;
+
+    vi.spyOn(actions.rooms, "editForm").mockResolvedValue(
+      form("stage", {
+        canSubmit: false,
+        userIds: [me, 5, 6],
+        stageRoles: [
+          { userId: me, role: "host" },
+          { userId: 5, role: "host" },
+          { userId: 6, role: "listener" },
+        ],
+      }),
+    );
+
+    const { user } = await mount(`/r/${OPEN}/settings`, settings);
+    const section = await screen.findByRole("region", { name: "Leave" });
+
+    act(() => {
+      mutations.setStage({
+        roomId: OPEN,
+        audienceCount: 1,
+        audienceBudget: 100,
+        audienceAvailability: "open",
+        members: [
+          { membershipId: 1, userId: me, role: "host", handRaisedAt: null, serverMuted: false },
+          { membershipId: 2, userId: 6, role: "listener", handRaisedAt: null, serverMuted: false },
+        ],
+        live: null,
+      });
+    });
+
+    await user.click(within(section).getByRole("button", { name: "Leave…" }));
+    await screen.findByRole("alertdialog");
+    expect(alertText()).toContain(
+      "You're its only host, so leaving ends any live stage and makes another member the host.",
+    );
   });
 });
 

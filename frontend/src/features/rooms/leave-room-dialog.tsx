@@ -59,6 +59,14 @@ function knownMemberCount(state: State, roomId: number, kind: RoomKind): number 
     return detail.memberCount;
   }
 
+  if (kind === "stage") {
+    const stageMembers = state.stages[roomId]?.members;
+
+    if (stageMembers !== undefined) {
+      return stageMembers.length;
+    }
+  }
+
   const row = state.sidebar.rows[roomId];
 
   if (kind !== "direct" || row === undefined) {

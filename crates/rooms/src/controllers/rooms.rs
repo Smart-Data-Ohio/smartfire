@@ -74,18 +74,18 @@ pub async fn join(c: &mut Ctx) -> Result {
         Some(id) => join_open_room(c, id).await?,
         None => None,
     };
-    let Some((room, _, _)) = joined else {
+    let Some((room, _)) = joined else {
         return inaccessible_room(c);
     };
     redirect_to_room(c, room.id)
 }
 
-/// `Membership::join_open` plus the joiner's sidebar broadcasts. `None` when the room is not an
-/// alive open room. The boolean reports whether this join created the membership.
+/// `Membership::join_open` plus the joiner's sidebar and shared-layout broadcasts. `None` when
+/// the room is not an alive open room.
 pub async fn join_open_room(
     c: &Ctx,
     room_id: i64,
-) -> Result<Option<(Room, campfire_db::Membership, bool)>> {
+) -> Result<Option<(Room, campfire_db::Membership)>> {
     let Some(room) = find_joinable_open_room(c, room_id).await? else {
         return Ok(None);
     };
@@ -99,16 +99,20 @@ pub async fn join_open_room(
     if created {
         let broadcasts = c.app().broadcasts.clone();
         let membership_id = membership.id;
-        c.app()
+        let placed = c
+            .app()
             .db
             .read(move |conn| {
                 broadcasts.joined_open_room(conn, membership_id);
-                Ok(())
+                campfire_db::WorkspaceCategory::room_is_placed(conn, room_id)
             })
             .await
             .map_err(db_error)?;
+        if placed {
+            c.app().broadcasts.sync_workspace_layout_for_user(user_id);
+        }
     }
-    Ok(Some((room, membership, created)))
+    Ok(Some((room, membership)))
 }
 
 /// `destroy` (RoomsController and `Rooms::DirectsController`).

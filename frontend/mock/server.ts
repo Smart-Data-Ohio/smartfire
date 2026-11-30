@@ -861,13 +861,23 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
   };
 
   const publishJoined = (record: RoomRecord) => {
-    hub.publish([
+    const events: Outgoing[] = [
       {
         topic: "user",
         type: "sidebar.row.upserted",
         data: { ...sidebarRow(record), refreshRoom: true },
       },
-    ]);
+    ];
+
+    if (world.workspacePlacements.has(record.room.id)) {
+      events.push({
+        topic: "user",
+        type: "workspace.layout.updated",
+        data: workspaceLayoutOf(world),
+      });
+    }
+
+    hub.publish(events);
   };
 
   const joinOpen = (roomId: number) => {

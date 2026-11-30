@@ -134,6 +134,8 @@ export default function RoomSettingsDialog({
   const limitId = useId();
   const nameRef = useRef<HTMLInputElement | null>(null);
   const viewerId = useStore((state) => state.me?.user.id ?? state.boot?.user.id ?? 0);
+  const liveMemberCount = useStore((state) => state.rooms[roomId]?.detail?.memberCount ?? null);
+  const liveStageMembers = useStore((state) => state.stages[roomId]?.members ?? null);
   const [load, setLoad] = useState<Load>({ status: "loading" });
   const [kind, setKind] = useState<ManagedKind>("open");
   const [draft, setDraft] = useState<RoomDraft>({ name: "", iconName: null, userIds: [] });
@@ -245,8 +247,18 @@ export default function RoomSettingsDialog({
   const noun = NOUN[kind];
   // What the room is now: the privacy toggle changes `kind` before anything is saved.
   const savedKind = form === null ? kind : (managed(form) ?? kind);
+
+  // Prefer live room/stage facts over the snapshot captured when Settings opened.
+  const stageMemberCount = savedKind === "stage" ? (liveStageMembers?.length ?? null) : null;
+  const liveCount = liveMemberCount ?? stageMemberCount;
+  const leaveMemberCount = liveCount ?? form?.userIds.length ?? null;
+
+  const leaveStageRoles = liveStageMembers ?? form?.stageRoles;
+
   // Leaving the last seat of a room only its members can add people to strands it.
-  const lastMember = form !== null && savedKind !== "open" && form.userIds.length <= 1;
+  const lastMember =
+    form !== null && savedKind !== "open" && leaveMemberCount !== null && leaveMemberCount <= 1;
+
   const members = hasMemberList(kind);
   const emailable = kind !== "board";
   const taggable = kind === "board" && form !== null && form.canSubmit;
@@ -797,8 +809,8 @@ export default function RoomSettingsDialog({
           roomId={roomId}
           kind={savedKind}
           displayName={form.displayName}
-          memberCount={form.userIds.length}
-          stageRoles={form.stageRoles}
+          memberCount={leaveMemberCount}
+          {...(leaveStageRoles === undefined ? {} : { stageRoles: leaveStageRoles })}
           // Leaving takes them home from the room, which closes settings; anywhere else (say Back
           // left it meanwhile), settings are already closed.
           open={open && confirmingLeave}

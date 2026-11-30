@@ -109,14 +109,23 @@ export const rename = Effect.fn("directs.rename")(function* (roomId: number, nam
 
 /**
  * Closes a DM: its row leaves the sidebar at once (a read made meanwhile doesn't keep it; a newer
- * upsert, say a message reopening it, does), Home stops going back to it, and the next message
- * brings it back.
+ * upsert or reopening message does), Home stops going back to it, and the next message brings it
+ * back. Returns whether the row is closed when the reply lands (`false` when a newer message or
+ * reopen kept it open).
  */
 export const close = Effect.fn("directs.close")(function* (roomId: number) {
-  yield* withRowTicket((since) =>
+  return yield* withRowTicket((since) =>
     api.closeDirect(roomId).pipe(
-      Effect.tap(() => Effect.sync(() => mutations.clearLastRoom(roomId))),
       Effect.flatMap(() => removeRow(roomId, since)),
+      Effect.map(() => {
+        const closed = store.getState().sidebar.rows[roomId] === undefined;
+
+        if (closed) {
+          mutations.clearLastRoom(roomId);
+        }
+
+        return closed;
+      }),
     ),
   );
 });

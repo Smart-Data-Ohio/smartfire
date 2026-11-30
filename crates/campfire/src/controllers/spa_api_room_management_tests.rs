@@ -1051,6 +1051,35 @@ async fn spa_api_room_management_rejoin_restores_shared_workspace_category() {
         |event| matches!(&event.payload, api::SyncPayload::WorkspaceLayoutUpdated(_)),
     )
     .await;
+
+    // Classic POST /rooms/:id/join shares `join_open_room` and must restore the same placement.
+    let left_again = write(
+        &mut kevin,
+        Method::DELETE,
+        &format!("/api/v1/rooms/{id}/membership"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(left_again.status, StatusCode::OK, "{}", left_again.text());
+    a.booted.app.broadcasts.settle_sync().await;
+    let mut classic_sync = Sync::in_process(&a, &kevin.cookie_header(), &[], Value::Null).await;
+    classic_sync.welcome().await;
+    let classic_path = format!("/rooms/{id}/join");
+    let classic_join = write(&mut kevin, Method::POST, &classic_path, json!({})).await;
+    assert_eq!(
+        classic_join.status,
+        StatusCode::FOUND,
+        "{}",
+        classic_join.text()
+    );
+    let event = classic_sync
+        .until(
+            |event| matches!(&event.payload, api::SyncPayload::WorkspaceLayoutUpdated(layout)
+                if has_placement(layout) && layout.categories.iter().any(|category| category.id == category_id)),
+            |_| false,
+        )
+        .await;
+    assert_eq!(event.topic, "user");
 }
 
 #[tokio::test]

@@ -1425,6 +1425,18 @@ function syncShownRooms(
       case "sidebar.row.removed":
         ids.add(event.data.roomId);
         break;
+      case "room.unread":
+        // A root message in a DM reopens it on the server, so a close reply in flight must not
+        // hide the row before `direct_preview_later`'s upsert lands.
+        if (
+          event.data.messageId !== null &&
+          (after.sidebar.rows[event.data.roomId]?.room.kind === "direct" ||
+            before.sidebar.rows[event.data.roomId]?.room.kind === "direct")
+        ) {
+          ids.add(event.data.roomId);
+        }
+
+        break;
     }
   }
 

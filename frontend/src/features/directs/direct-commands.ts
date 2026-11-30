@@ -24,7 +24,11 @@ export function closeDirectConversation(
   beforeOrganizeChange();
 
   directs.close(roomId).then(
-    () => {
+    (closed) => {
+      if (!closed) {
+        return;
+      }
+
       leave();
       toast({
         title: `Closed ${displayName}`,

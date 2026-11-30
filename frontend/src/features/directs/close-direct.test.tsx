@@ -195,6 +195,24 @@ describe("a DM's sidebar row", () => {
     await waitFor(() => expect(store.getState().sidebar.rows[GROUP]).toBeUndefined());
     expect(router.state.location.pathname).toBe(`/r/${CHANNEL}`);
   });
+
+  it("stays on the DM without a Closed toast when a newer message kept it open", async () => {
+    const row = rowOf(ONE_TO_ONE);
+
+    vi.spyOn(directs, "close").mockResolvedValue(false);
+
+    const { router, user } = await mount(`/r/${ONE_TO_ONE}`, () => (
+      <ul>
+        <SidebarRow row={row} selected />
+      </ul>
+    ));
+
+    await user.click(screen.getByRole("button", { name: `Close ${row.sidebarDisplayName}` }));
+
+    await waitFor(() => expect(directs.close).toHaveBeenCalledWith(ONE_TO_ONE));
+    expect(router.state.location.pathname).toBe(`/r/${ONE_TO_ONE}`);
+    expect(toastTitled(`Closed ${row.sidebarDisplayName}`)).toBeUndefined();
+  });
 });
 
 describe("a room's menu", () => {

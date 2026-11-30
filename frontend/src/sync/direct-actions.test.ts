@@ -224,10 +224,46 @@ describe("direct actions", () => {
           return null;
         }),
       );
-      yield* directs.close(20);
+      const closed = yield* directs.close(20);
 
+      expect(closed).toBe(false);
       expect(store.getState().sidebar.rows[20]?.room.id).toBe(20);
     }).pipe(Effect.provide(FakeApi.layerClient)),
+  );
+
+  it.effect(
+    "keep a DM when a message-bearing room.unread lands before the delayed close reply",
+    () =>
+      Effect.gen(function* () {
+        seed();
+        mutations.setMe({ ...meFixture, lastRoomId: 20 });
+
+        const fake = yield* FakeApi;
+
+        yield* fake.route("POST /directs/20/close", () =>
+          Effect.sync(() => {
+            mutations.applyEvents(
+              [
+                {
+                  seq: 1,
+                  topic: "user:1",
+                  type: "room.unread",
+                  data: { roomId: 20, messageId: 900, mentioned: false },
+                },
+              ],
+              Date.now(),
+            );
+
+            return null;
+          }),
+        );
+
+        const closed = yield* directs.close(20);
+
+        expect(closed).toBe(false);
+        expect(store.getState().sidebar.rows[20]?.room.id).toBe(20);
+        expect(store.getState().me?.lastRoomId).toBe(20);
+      }).pipe(Effect.provide(FakeApi.layerClient)),
   );
 
   it.effect("keep a DM's row when closing it fails", () =>

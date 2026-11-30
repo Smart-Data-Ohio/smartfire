@@ -523,6 +523,46 @@ describe("room management mock", () => {
     expect((await send(server, "POST", `/api/v1/rooms/${rooms.quiet}/join`)).status).toBe(200);
   });
 
+  it("publishes workspace.layout.updated once when rejoining a placed open channel", async () => {
+    const { server } = harness();
+    const events = collect(server);
+
+    const category = await expectStatus<{ id: number }>(
+      server,
+      "POST",
+      "/api/v1/workspace_categories",
+      { name: "Shared channels" },
+      201,
+    );
+
+    await expectStatus(
+      server,
+      "PUT",
+      `/api/v1/rooms/${rooms.quiet}/workspace_category`,
+      { workspaceCategoryId: category.id, position: 0 },
+      200,
+    );
+    expect((await send(server, "DELETE", `/api/v1/rooms/${rooms.quiet}/membership`)).status).toBe(
+      200,
+    );
+
+    const beforeJoin = events.length;
+
+    expect((await send(server, "POST", `/api/v1/rooms/${rooms.quiet}/join`)).status).toBe(200);
+
+    const joinEvents = events.slice(beforeJoin);
+
+    expect(joinEvents.map((event) => event.type)).toEqual([
+      "sidebar.row.upserted",
+      "workspace.layout.updated",
+    ]);
+
+    const afterJoin = events.length;
+
+    expect((await send(server, "POST", `/api/v1/rooms/${rooms.quiet}/join`)).status).toBe(200);
+    expect(events.slice(afterJoin)).toEqual([]);
+  });
+
   it("stores a voice user limit on PATCH, clears it with null, and refuses other values", async () => {
     const { server } = harness();
     const path = `/api/v1/rooms/${rooms.quiet}`;
