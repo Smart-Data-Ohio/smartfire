@@ -149,4 +149,31 @@ describe("repeated presence heartbeats", () => {
 
     expect(afterStale.presence[7]).toBeUndefined();
   });
+
+  it("ignores HTTP self-presence snapshots started while disconnected while still applying others", () => {
+    const disconnected = {
+      ...initialState,
+      connection: "reconnecting" as const,
+      me: { ...meFixture, user: { ...meFixture.user, id: 7 } },
+    };
+
+    const reading = beginPresenceRead(disconnected);
+    const next = setPresence(reading, [online, other], reading.presenceClock);
+
+    expect(next.presence[7]).toBeUndefined();
+    expect(next.presence[8]).toEqual(other);
+  });
+
+  it("preserves exact store identity across alternating identical live heartbeats when no HTTP read started", () => {
+    const state1 = setPresence(initialState, [online]);
+    const state2 = setPresence(state1, [other]);
+
+    const next = applyEvents(
+      state2,
+      [{ seq: 4, topic: "user", type: "presence", data: { ...online } }],
+      0,
+    );
+
+    expect(next).toBe(state2);
+  });
 });

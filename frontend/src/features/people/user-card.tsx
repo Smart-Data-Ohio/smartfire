@@ -226,8 +226,10 @@ function PresenceLine({
   const presence =
     live === undefined && loaded === null ? null : presenceOf(live, loaded?.presence ?? "offline");
 
-  const statusText = liveEntry !== undefined ? liveEntry.statusText : (loaded?.statusText ?? null);
-  const text = statusText ?? customStatusLine(customStatus, Date.now());
+  const text =
+    liveEntry !== undefined
+      ? liveEntry.statusText
+      : (loaded?.statusText ?? customStatusLine(customStatus, Date.now()));
 
   if (presence === null && text === null) {
     return null;

@@ -139,6 +139,33 @@ impl HuddleBannerInvitations {
         guard.get(&room_id).cloned().unwrap_or_default()
     }
 
+    pub fn has_overdue(&self, now: Timestamp) -> bool {
+        let cutoff = now.ago(jiff::SignedDuration::from_secs(45));
+        let guard = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        guard
+            .values()
+            .any(|entries| entries.iter().any(|entry| entry.invited_at < cutoff))
+    }
+
+    pub(crate) fn snapshot_overdue(
+        &self,
+        cutoff: Timestamp,
+        user_id: Option<i64>,
+    ) -> Vec<(i64, PendingBannerInvitation)> {
+        let guard = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut overdue = Vec::new();
+        for (&room_id, entries) in guard.iter() {
+            for entry in entries {
+                if entry.invited_at < cutoff
+                    && user_id.is_none_or(|viewer| viewer == entry.recipient_id)
+                {
+                    overdue.push((room_id, entry.clone()));
+                }
+            }
+        }
+        overdue
+    }
+
     pub(crate) fn remove_resolved(&self, room_id: i64, resolved: &[PendingBannerInvitation]) {
         let mut guard = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let Some(entries) = guard.get_mut(&room_id) else {

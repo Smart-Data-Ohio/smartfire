@@ -63,6 +63,8 @@ export interface State {
   readonly presence: Readonly<Record<number, UserPresence>>;
   /** Monotonic sequence shared by presence reads and live observations. */
   readonly presenceClock: number;
+  /** Clock of the latest HTTP presence read started, so idle live heartbeats skip allocation. */
+  readonly lastPresenceRead: number;
   /** Latest live observation clock per user, so older HTTP snapshots never overwrite it. */
   readonly presenceLiveAt: Readonly<Record<number, number>>;
   /** Latest HTTP snapshot request generation applied per user. */
@@ -184,6 +186,7 @@ export const initialState: State = {
   users: {},
   presence: {},
   presenceClock: 0,
+  lastPresenceRead: 0,
   presenceLiveAt: {},
   presenceReadAt: {},
   dndAllowances: {},

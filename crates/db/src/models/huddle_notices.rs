@@ -344,10 +344,21 @@ pub(crate) fn record_missed_huddle_note(
 }
 
 pub fn call_ended(tx: &mut Tx<'_>, grant: &HuddleGrant) -> Result<()> {
-    tx.atomic(|tx| call_ended_in_tx(tx, grant))
+    tx.atomic(|tx| call_ended_in_tx(tx, grant, None))
 }
 
-fn call_ended_in_tx(tx: &mut Tx<'_>, grant: &HuddleGrant) -> Result<()> {
+/// Scoped resolution for an explicit leave on a grant that never had a gateway sighting:
+/// resolves only invitations tied to `grant.id` so a stale grant cannot disturb another
+/// member's active dial in the same room.
+pub(crate) fn call_ended_for_grant(tx: &mut Tx<'_>, grant: &HuddleGrant) -> Result<()> {
+    tx.atomic(|tx| call_ended_in_tx(tx, grant, Some(grant.id)))
+}
+
+fn call_ended_in_tx(
+    tx: &mut Tx<'_>,
+    grant: &HuddleGrant,
+    only_source_grant: Option<i64>,
+) -> Result<()> {
     let Some(room) = Room::find_by_id(tx.conn(), grant.room_id)? else {
         return Ok(());
     };
@@ -360,14 +371,27 @@ fn call_ended_in_tx(tx: &mut Tx<'_>, grant: &HuddleGrant) -> Result<()> {
     }
     // Rails sends rings synchronously, before this ended frame. Cancel Rust's
     // pending started frames, including a claimed job retaining old arguments.
-    tx.conn().execute_cached("UPDATE background_jobs SET arguments=json_set(arguments,'$.cancelled',1) WHERE job_class='Notifications::HuddleRingJob' AND json_extract(arguments,'$.invitation.roomId')=? AND json_extract(arguments,'$.invitation.eventType')='huddle_started' AND json_extract(arguments,'$.invitation.state')='unread'", [room.id])?;
+    if let Some(source_id) = only_source_grant {
+        tx.conn().execute_cached("UPDATE background_jobs SET arguments=json_set(arguments,'$.cancelled',1) WHERE job_class='Notifications::HuddleRingJob' AND json_extract(arguments,'$.grant_id')=? AND json_extract(arguments,'$.invitation.roomId')=? AND json_extract(arguments,'$.invitation.eventType')='huddle_started' AND json_extract(arguments,'$.invitation.state')='unread'", params![source_id, room.id])?;
+    } else {
+        tx.conn().execute_cached("UPDATE background_jobs SET arguments=json_set(arguments,'$.cancelled',1) WHERE job_class='Notifications::HuddleRingJob' AND json_extract(arguments,'$.invitation.roomId')=? AND json_extract(arguments,'$.invitation.eventType')='huddle_started' AND json_extract(arguments,'$.invitation.state')='unread'", [room.id])?;
+    }
     let members = room_users(tx.conn(), room.id)?;
-    let ids: Vec<i64> = query_all(
-        tx.conn(),
-        "SELECT a.id FROM activity_items a JOIN huddle_grants g ON g.id=a.source_id WHERE a.source_type='HuddleGrant' AND a.event_type='huddle_started' AND a.handled_at IS NULL AND g.room_id=? ORDER BY a.id",
-        [room.id],
-        |r| r.get(0),
-    )?;
+    let ids: Vec<i64> = if let Some(source_id) = only_source_grant {
+        query_all(
+            tx.conn(),
+            "SELECT a.id FROM activity_items a JOIN huddle_grants g ON g.id=a.source_id WHERE a.source_type='HuddleGrant' AND a.event_type='huddle_started' AND a.handled_at IS NULL AND g.room_id=? AND a.source_id=? ORDER BY a.id",
+            params![room.id, source_id],
+            |r| r.get(0),
+        )?
+    } else {
+        query_all(
+            tx.conn(),
+            "SELECT a.id FROM activity_items a JOIN huddle_grants g ON g.id=a.source_id WHERE a.source_type='HuddleGrant' AND a.event_type='huddle_started' AND a.handled_at IS NULL AND g.room_id=? ORDER BY a.id",
+            [room.id],
+            |r| r.get(0),
+        )?
+    };
     let mut delivered = BTreeSet::new();
     for id in ids {
         let item = ActivityItem::find(tx.conn(), id)?;
@@ -411,7 +435,13 @@ fn call_ended_in_tx(tx: &mut Tx<'_>, grant: &HuddleGrant) -> Result<()> {
         );
         delivered.insert(item.user_id);
     }
-    let pending_banners = tx.env().huddle_banner_invitations.snapshot(room.id);
+    let pending_banners: Vec<_> = tx
+        .env()
+        .huddle_banner_invitations
+        .snapshot(room.id)
+        .into_iter()
+        .filter(|entry| only_source_grant.is_none_or(|source_id| entry.grant_id == source_id))
+        .collect();
     for entry in &pending_banners {
         if entry.answered || entry.recipient_id == entry.caller_id {
             continue;
@@ -439,7 +469,18 @@ fn call_ended_in_tx(tx: &mut Tx<'_>, grant: &HuddleGrant) -> Result<()> {
             banner_invitations.remove_resolved(room_id, &pending_banners);
         });
     }
+    let superseded_by_newer_dial = only_source_grant.is_some()
+        && grant.last_issued_at.is_some_and(|issued| {
+            tx.conn()
+                .query_row_cached(
+                    "SELECT EXISTS(SELECT 1 FROM huddle_grants WHERE id!=? AND room_id=? AND revoked_at IS NULL AND last_issued_at>=?)",
+                    params![grant.id, room.id, issued],
+                    |r| r.get(0),
+                )
+                .unwrap_or(false)
+        });
     if room.direct()
+        && !superseded_by_newer_dial
         && grant
             .last_issued_at
             .is_some_and(|issued| issued > tx.now().ago(SignedDuration::from_secs(60)))

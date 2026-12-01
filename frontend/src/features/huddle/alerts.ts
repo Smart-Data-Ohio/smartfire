@@ -9,7 +9,7 @@ import { huddles } from "../../sync/huddles.ts";
 import { callController } from "./call-controller.ts";
 import { callStore } from "./call-store.ts";
 import { CallNotices } from "./notices.ts";
-import { IncomingCalls } from "./ring.ts";
+import { type ClearMissedNotificationTarget, IncomingCalls } from "./ring.ts";
 import { playJoinSound, Ringer, soundsMuted } from "./sounds.ts";
 
 /** In (or joining) this room's call: prejoin doesn't count, as in the classic notices. */
@@ -87,18 +87,92 @@ function notifyHidden(ring: HuddleRing): (() => void) | null {
   }
 }
 
+const MISSED_NOTIFICATION_KIND = "huddle-missed";
+
 function missedNotificationTag(roomId: number): string {
   return `huddle-${roomId}`;
 }
 
-const fallbackMissedNotifications = new Map<number, Notification>();
+interface TrackedFallbackNotification {
+  readonly notification: Notification;
+  readonly activityItemId: number | null;
+}
+
+const fallbackMissedNotifications = new Map<number, TrackedFallbackNotification>();
 
 const missedNotificationGeneration = new Map<number, number>();
+
+const roomNotificationQueue = new Map<number, Promise<void>>();
+
+let globalClearQueue: Promise<void> = Promise.resolve();
 
 function serviceWorkerContainer(): ServiceWorkerContainer | null {
   return "serviceWorker" in navigator && navigator.serviceWorker !== undefined
     ? navigator.serviceWorker
     : null;
+}
+
+function isClientMissedNotification(notification: Notification): boolean {
+  return notification.data?.kind === MISSED_NOTIFICATION_KIND;
+}
+
+function matchesClearTarget(
+  notification: Notification,
+  target: ClearMissedNotificationTarget,
+): boolean {
+  if (target.onlyMissed === true && !isClientMissedNotification(notification)) {
+    return false;
+  }
+
+  if (target.activityItemId !== undefined) {
+    if (
+      notification.data?.activityItemId !== undefined &&
+      notification.data?.activityItemId !== null
+    ) {
+      return notification.data.activityItemId === target.activityItemId;
+    }
+
+    return (
+      target.roomId !== undefined &&
+      (notification.data?.roomId === target.roomId ||
+        notification.tag === missedNotificationTag(target.roomId))
+    );
+  }
+
+  if (target.roomId !== undefined) {
+    return (
+      notification.tag === missedNotificationTag(target.roomId) ||
+      notification.data?.roomId === target.roomId
+    );
+  }
+
+  return notification.tag.startsWith("huddle-") || isClientMissedNotification(notification);
+}
+
+function enqueueRoomNotificationOp(roomId: number, op: () => Promise<void>): void {
+  const previous = roomNotificationQueue.get(roomId) ?? Promise.resolve();
+
+  const next = Promise.all([previous, globalClearQueue])
+    .then(op)
+    .catch(() => undefined);
+
+  roomNotificationQueue.set(roomId, next);
+
+  void next.finally(() => {
+    if (roomNotificationQueue.get(roomId) === next) {
+      roomNotificationQueue.delete(roomId);
+    }
+  });
+}
+
+function enqueueGlobalNotificationOp(op: () => Promise<void>): void {
+  const pendingRooms = [...roomNotificationQueue.values()];
+
+  const next = Promise.all([globalClearQueue, ...pendingRooms])
+    .then(op)
+    .catch(() => undefined);
+
+  globalClearQueue = next;
 }
 
 function bumpMissedGeneration(roomId: number): number {
@@ -109,17 +183,27 @@ function bumpMissedGeneration(roomId: number): number {
   return next;
 }
 
-function closeFallbackMissedNotification(roomId: number): void {
+function closeFallbackMissedNotification(roomId: number, activityItemId?: number): void {
   const existing = fallbackMissedNotifications.get(roomId);
 
-  if (existing !== undefined) {
-    fallbackMissedNotifications.delete(roomId);
+  if (existing === undefined) {
+    return;
+  }
 
-    try {
-      existing.close();
-    } catch {
-      // Closing an already dismissed notification is harmless.
-    }
+  if (
+    activityItemId !== undefined &&
+    existing.activityItemId !== null &&
+    existing.activityItemId !== activityItemId
+  ) {
+    return;
+  }
+
+  fallbackMissedNotifications.delete(roomId);
+
+  try {
+    existing.notification.close();
+  } catch {
+    // Closing an already dismissed notification is harmless.
   }
 }
 
@@ -131,10 +215,13 @@ function showFallbackMissedNotification(
   try {
     const notification = new Notification(title, options);
 
-    fallbackMissedNotifications.set(ring.roomId, notification);
+    fallbackMissedNotifications.set(ring.roomId, {
+      notification,
+      activityItemId: ring.activityItemId,
+    });
 
     notification.onclose = () => {
-      if (fallbackMissedNotifications.get(ring.roomId) === notification) {
+      if (fallbackMissedNotifications.get(ring.roomId)?.notification === notification) {
         fallbackMissedNotifications.delete(ring.roomId);
       }
     };
@@ -174,32 +261,42 @@ export function notifyMissedCall(ring: HuddleRing): void {
   const options: NotificationOptions = {
     body: `In ${ring.roomName}`,
     tag: missedNotificationTag(ring.roomId),
-    data: { path: `/rooms/${ring.roomId}` },
+    data: {
+      path: `/rooms/${ring.roomId}`,
+      kind: MISSED_NOTIFICATION_KIND,
+      roomId: ring.roomId,
+      activityItemId: ring.activityItemId,
+    },
   };
 
   const sw = serviceWorkerContainer();
 
   if (sw !== null) {
-    void sw
-      .getRegistration(window.location.origin)
-      .then((registration) => {
+    enqueueRoomNotificationOp(ring.roomId, async () => {
+      if (missedNotificationGeneration.get(ring.roomId) !== generation) {
+        return;
+      }
+
+      try {
+        const registration = await sw.getRegistration(window.location.origin);
+
         if (missedNotificationGeneration.get(ring.roomId) !== generation) {
           return;
         }
 
         if (registration !== undefined) {
-          return registration.showNotification(title, options);
+          await registration.showNotification(title, options);
+
+          return;
         }
 
         showFallbackMissedNotification(ring, title, options);
-
-        return undefined;
-      })
-      .catch(() => {
+      } catch {
         if (missedNotificationGeneration.get(ring.roomId) === generation) {
           showFallbackMissedNotification(ring, title, options);
         }
-      });
+      }
+    });
 
     return;
   }
@@ -208,28 +305,58 @@ export function notifyMissedCall(ring: HuddleRing): void {
 }
 
 /**
- * Closes any persistent missed-huddle notification for `roomId`, or every huddle notification when
- * `roomId` is omitted (account change / reset).
+ * Closes persistent missed-huddle notifications matching `target`, or every huddle notification
+ * when `target` is omitted (account change / reset). Serialized per room so cleanup always runs
+ * after any in-flight `showNotification` settles.
  */
-export function clearMissedNotification(roomId?: number): void {
+export function clearMissedNotification(target?: ClearMissedNotificationTarget): void {
   const sw = serviceWorkerContainer();
 
-  if (roomId !== undefined) {
+  if (target?.roomId !== undefined) {
+    const { roomId, activityItemId } = target;
+
     bumpMissedGeneration(roomId);
-    closeFallbackMissedNotification(roomId);
+    closeFallbackMissedNotification(roomId, activityItemId);
 
     if (sw !== null) {
       const tag = missedNotificationTag(roomId);
 
-      void sw
-        .getRegistration(window.location.origin)
-        .then((registration) => registration?.getNotifications({ tag }))
-        .then((list) => {
-          for (const item of list ?? []) {
+      enqueueRoomNotificationOp(roomId, async () => {
+        const registration = await sw.getRegistration(window.location.origin);
+        const list = (await registration?.getNotifications({ tag })) ?? [];
+
+        for (const item of list) {
+          if (matchesClearTarget(item, target)) {
             item.close();
           }
-        })
-        .catch(() => undefined);
+        }
+      });
+    }
+
+    return;
+  }
+
+  if (target?.activityItemId !== undefined) {
+    const { activityItemId } = target;
+
+    for (const [roomId, tracked] of [...fallbackMissedNotifications.entries()]) {
+      if (tracked.activityItemId === activityItemId) {
+        bumpMissedGeneration(roomId);
+        closeFallbackMissedNotification(roomId, activityItemId);
+      }
+    }
+
+    if (sw !== null) {
+      enqueueGlobalNotificationOp(async () => {
+        const registration = await sw.getRegistration(window.location.origin);
+        const list = (await registration?.getNotifications()) ?? [];
+
+        for (const item of list) {
+          if (matchesClearTarget(item, target)) {
+            item.close();
+          }
+        }
+      });
     }
 
     return;
@@ -244,17 +371,16 @@ export function clearMissedNotification(roomId?: number): void {
   }
 
   if (sw !== null) {
-    void sw
-      .getRegistration(window.location.origin)
-      .then((registration) => registration?.getNotifications())
-      .then((list) => {
-        for (const item of list ?? []) {
-          if (item.tag.startsWith("huddle-")) {
-            item.close();
-          }
+    enqueueGlobalNotificationOp(async () => {
+      const registration = await sw.getRegistration(window.location.origin);
+      const list = (await registration?.getNotifications()) ?? [];
+
+      for (const item of list) {
+        if (item.tag.startsWith("huddle-") || isClientMissedNotification(item)) {
+          item.close();
         }
-      })
-      .catch(() => undefined);
+      }
+    });
   }
 }
 

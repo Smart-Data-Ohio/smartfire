@@ -627,7 +627,7 @@ impl HuddleGrant {
                 let id = self.id;
                 tx.after_commit(move |tx| {
                     if let Some(grant) = Self::find_by_id(tx.conn(), id)? {
-                        crate::models::huddle_notices::call_ended(tx, &grant)?;
+                        crate::models::huddle_notices::call_ended_for_grant(tx, &grant)?;
                     }
                     Ok(())
                 });

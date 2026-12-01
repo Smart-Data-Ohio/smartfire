@@ -1861,6 +1861,7 @@ describe("resuming", () => {
 
           expect((yield* api.requests).slice(before)).toEqual([
             { method: "GET", path: "/activity/unread_count" },
+            { method: "GET", path: "/presence", query: { ids: "7" } },
           ]);
           expect(unreadCount(12)).toBe(2);
         }),
@@ -2179,6 +2180,38 @@ describe("resync", () => {
         expect(store.getState().presence[viewerId]?.presence).toBe("online");
       }),
     ),
+  );
+
+  it.effect(
+    "restores missing self presence on a same-epoch resumed welcome when no replay presence event arrives",
+    () =>
+      withSync(
+        Effect.gen(function* () {
+          const socket = yield* MemorySocket;
+          const api = yield* FakeApi;
+          const viewerId = workspaceBoot.user.id;
+
+          yield* serve([]);
+          mutations.setBoot(workspaceBoot);
+          mutations.setMe({ ...meFixture, user: userFixture(viewerId, workspaceBoot.user.name) });
+          yield* api.reply("GET /presence", {
+            presences: [{ userId: viewerId, presence: "online", statusText: null }],
+          });
+
+          yield* startEngine;
+          yield* welcome(5, false, "e1");
+          expect(store.getState().presence[viewerId]?.presence).toBe("online");
+
+          yield* socket.drop;
+          yield* settle;
+          expect(store.getState().presence[viewerId]).toBeUndefined();
+
+          yield* TestClock.adjust(250);
+          yield* welcome(5, true, "e1");
+          yield* settle;
+          expect(store.getState().presence[viewerId]?.presence).toBe("online");
+        }),
+      ),
   );
 
   it.effect("tells features the topics it resyncs, on a fresh welcome and a resync frame", () =>
@@ -3479,6 +3512,7 @@ describe("resync", () => {
 
         expect((yield* api.requests).slice(before)).toEqual([
           { method: "GET", path: "/activity/unread_count" },
+          { method: "GET", path: "/presence", query: { ids: "7" } },
         ]);
         expect(store.getState().activity.unreadCount).toBe(6);
       }),

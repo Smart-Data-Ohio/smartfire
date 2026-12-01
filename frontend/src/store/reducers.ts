@@ -118,7 +118,9 @@ export function setConnection(state: State, connection: ConnectionStatus): State
 
 /** Reserves a monotonic request generation for an HTTP presence snapshot read. */
 export function beginPresenceRead(state: State): State {
-  return { ...state, presenceClock: state.presenceClock + 1 };
+  const clock = state.presenceClock + 1;
+
+  return { ...state, presenceClock: clock, lastPresenceRead: clock };
 }
 
 /**
@@ -142,8 +144,12 @@ export function setPresence(state: State, list: readonly UserPresence[], readGen
     let next: Record<number, UserPresence> | null = null;
     let readAt: Record<number, number> | null = null;
 
+    const disconnectedViewerId =
+      state.connection === "online" ? undefined : (state.me?.user.id ?? state.boot?.user.id);
+
     for (const entry of list) {
       if (
+        entry.userId === disconnectedViewerId ||
         (state.presenceLiveAt[entry.userId] ?? 0) > readGen ||
         (state.presenceReadAt[entry.userId] ?? 0) > readGen
       ) {
@@ -192,7 +198,7 @@ export function setPresence(state: State, list: readonly UserPresence[], readGen
 
     const lastLive = (liveAt ?? state.presenceLiveAt)[entry.userId] ?? 0;
 
-    if (changed || lastLive < state.presenceClock) {
+    if (changed || lastLive < state.lastPresenceRead) {
       if (liveAt === null) {
         liveAt = { ...state.presenceLiveAt };
         clock += 1;

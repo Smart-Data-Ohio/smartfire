@@ -1052,6 +1052,12 @@ export class Engine extends Context.Service<
           } else {
             yield* Effect.forkChild(refreshUnreadCount(frame.replayThrough));
 
+            const viewerId = store.getState().me?.user.id ?? store.getState().boot?.user.id ?? null;
+
+            if (viewerId !== null && store.getState().presence[viewerId] === undefined) {
+              yield* Effect.forkIn(refreshPresence(viewerId), scope);
+            }
+
             if (frame.replayThrough > point.seq) {
               yield* Ref.set(replayOwed, true);
             } else {

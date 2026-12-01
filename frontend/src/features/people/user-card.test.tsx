@@ -154,7 +154,7 @@ describe("the user card", () => {
         customStatus: { emoji: "🌴", text: "On leave", expiresAt: null },
       }),
     ]);
-    mutations.setPresence([{ userId: PERSON, presence: "online", statusText: null }]);
+    mutations.setPresence([{ userId: PERSON, presence: "online", statusText: "🌴 On leave" }]);
     await renderWithCard(<UserCardTrigger userId={PERSON}>Ashley</UserCardTrigger>);
 
     const card = await openCard("Ashley");
@@ -1193,5 +1193,24 @@ describe("cards from lists, results and quotes", () => {
     });
 
     expect(within(card).queryByText("In a meeting")).toBeNull();
+  });
+
+  it("hides cached user.customStatus text when a live presence entry reports statusText null", async () => {
+    const user = person({
+      customStatus: { emoji: "🌴", text: "On leave", expiresAt: null },
+    });
+
+    mutations.mergeUsers([user]);
+    await renderWithCard(<UserCardTrigger userId={PERSON}>Ashley</UserCardTrigger>);
+
+    const card = await openCard("Ashley");
+
+    expect(within(card).getByText("🌴 On leave")).toBeTruthy();
+
+    act(() => {
+      mutations.setPresence([{ userId: PERSON, presence: "online", statusText: null }]);
+    });
+
+    expect(within(card).queryByText("🌴 On leave")).toBeNull();
   });
 });

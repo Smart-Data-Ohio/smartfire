@@ -2268,5 +2268,176 @@ async fn call_ended_rolls_back_missed_transition_when_dm_note_fails() {
     );
 }
 
+#[tokio::test]
+async fn joining_occupied_group_huddle_does_not_record_missed_note_for_banner_only_absent_member() {
+    use crate::controllers::presenters::test_support::SEED_NOW;
+    let clock = std::sync::Arc::new(campfire_kit::FrozenClock::new(SEED_NOW.parse().unwrap()));
+    let a = TestApp::boot_with_settings(configured(), clock.clone(), &[("SPA_ENABLED", "1")])
+        .await
+        .expect("frozen seeds required");
+    let dm = a
+        .db()
+        .write(|tx| {
+            tx.conn().execute(
+                "UPDATE users SET inbox_preferences=? WHERE id=?",
+                rusqlite::params![r#"{"huddle_invitations":false}"#, KEVIN],
+            )?;
+            Room::create_for(tx, RoomType::Direct, None, DAVID, &[DAVID, JASON, KEVIN])
+        })
+        .await
+        .unwrap();
+    let mut david = a.sign_in(DAVID).await;
+    let mut jason = a.sign_in(JASON).await;
+    let mut kevin = a.sign_in(KEVIN).await;
+
+    // David starts the group huddle and is seen; Jason joins the already-occupied huddle.
+    let david_grant = join(&mut david, dm.id).await;
+    seen(&a, david_grant.grant_id).await;
+    clock.advance(jiff::SignedDuration::from_secs(3));
+    let jason_grant = join(&mut jason, dm.id).await;
+    seen(&a, jason_grant.grant_id).await;
+
+    // David leaves first (clearing David's last_seen_at), then Jason leaves last.
+    clock.advance(jiff::SignedDuration::from_secs(5));
+    assert_eq!(
+        david
+            .write(empty(
+                Method::POST,
+                &format!("/api/v1/rooms/{}/huddle/leave", dm.id),
+            ))
+            .await
+            .status,
+        StatusCode::NO_CONTENT
+    );
+    clock.advance(jiff::SignedDuration::from_secs(2));
+    assert_eq!(
+        jason
+            .write(empty(
+                Method::POST,
+                &format!("/api/v1/rooms/{}/huddle/leave", dm.id),
+            ))
+            .await
+            .status,
+        StatusCode::NO_CONTENT
+    );
+
+    let page: api::MessagePage = parse(
+        &kevin
+            .send(get(&format!("/api/v1/rooms/{}/messages", dm.id)))
+            .await,
+    );
+    assert!(
+        page.messages.iter().all(|message| !message.system_note),
+        "occupied group huddle must not post a missed note when second joiner leaves last: {:?}",
+        page.messages
+            .iter()
+            .filter(|m| m.system_note)
+            .map(|m| &m.body_html)
+            .collect::<Vec<_>>()
+    );
+}
+
+#[tokio::test]
+async fn banner_only_unanswered_invitation_resolves_on_overdue_timeout_without_leave() {
+    use crate::controllers::presenters::test_support::SEED_NOW;
+    let clock = std::sync::Arc::new(campfire_kit::FrozenClock::new(SEED_NOW.parse().unwrap()));
+    let a = TestApp::boot_with_settings(configured(), clock.clone(), &[("SPA_ENABLED", "1")])
+        .await
+        .expect("frozen seeds required");
+    let dm = a
+        .db()
+        .write(|tx| {
+            tx.conn().execute(
+                "UPDATE users SET inbox_preferences=? WHERE id=?",
+                rusqlite::params![r#"{"huddle_invitations":false}"#, KEVIN],
+            )?;
+            Room::create_for(tx, RoomType::Direct, None, DAVID, &[DAVID, KEVIN])
+        })
+        .await
+        .unwrap();
+    let mut david = a.sign_in(DAVID).await;
+    let mut kevin = a.sign_in(KEVIN).await;
+
+    let grant = join(&mut david, dm.id).await;
+    seen(&a, grant.grant_id).await;
+
+    // Caller disappears without calling leave; overdue resolution runs after 45s.
+    clock.advance(jiff::SignedDuration::from_secs(50));
+    a.db()
+        .write(|tx| campfire_db::models::huddle_invitations::resolve_overdue(tx, None))
+        .await
+        .unwrap();
+
+    let page: api::MessagePage = parse(
+        &kevin
+            .send(get(&format!("/api/v1/rooms/{}/messages", dm.id)))
+            .await,
+    );
+    let notes: Vec<_> = page
+        .messages
+        .iter()
+        .filter(|message| message.system_note)
+        .collect();
+    assert_eq!(
+        notes.len(),
+        1,
+        "overdue resolution must record a missed-huddle DM note for unanswered banner-only invitations"
+    );
+    assert!(notes[0].body_html.contains("Missed huddle from David"));
+}
+
+#[tokio::test]
+async fn old_never_seen_grant_leave_does_not_cancel_another_members_active_dial() {
+    use crate::controllers::presenters::test_support::SEED_NOW;
+    let clock = std::sync::Arc::new(campfire_kit::FrozenClock::new(SEED_NOW.parse().unwrap()));
+    let a = TestApp::boot_with_settings(configured(), clock.clone(), &[("SPA_ENABLED", "1")])
+        .await
+        .expect("frozen seeds required");
+    let dm = a
+        .db()
+        .write(|tx| Room::create_for(tx, RoomType::Direct, None, DAVID, &[DAVID, JASON, KEVIN]))
+        .await
+        .unwrap();
+    let mut david = a.sign_in(DAVID).await;
+    let mut jason = a.sign_in(JASON).await;
+    let mut kevin = a.sign_in(KEVIN).await;
+
+    // David had an old grant from 10 minutes ago (never seen) whose invitations already timed out.
+    let old_david_grant = join(&mut david, dm.id).await;
+    clock.advance(jiff::SignedDuration::from_secs(600));
+    a.db()
+        .write(|tx| campfire_db::models::huddle_invitations::resolve_overdue(tx, None))
+        .await
+        .unwrap();
+
+    // Now Jason starts dialing Kevin in the same group DM (not yet seen by gateway).
+    let _jason_grant = join(&mut jason, dm.id).await;
+    clock.advance(jiff::SignedDuration::from_secs(2));
+
+    // A stale client sends leave for David's old never-seen grant.
+    let old_id = old_david_grant.grant_id;
+    a.db()
+        .write(move |tx| {
+            let mut row = HuddleGrant::find_by_id(tx.conn(), old_id)?.unwrap();
+            row.mark_out_of_call(tx, None)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    // Jason's active dial to Kevin must still be huddle_started, not cancelled to huddle_missed!
+    let list: api::ActivityList = parse(&kevin.send(get("/api/v1/activity")).await);
+    let active = list
+        .items
+        .iter()
+        .find(|item| item.source.room_id == Some(dm.id))
+        .expect("Jason's active huddle invitation for Kevin");
+    assert_eq!(
+        active.event_type,
+        api::ActivityEventType::HuddleStarted,
+        "leaving an old never-seen grant must not mark another member's active dial missed"
+    );
+}
+
 #[path = "spa_stage_audience_budget_tests.rs"]
 mod stage_audience_budget_tests;

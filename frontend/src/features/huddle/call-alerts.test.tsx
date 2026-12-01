@@ -89,7 +89,7 @@ describe("missed huddle alerts", () => {
     expect(missedNotification?.options).toEqual({
       body: "In Maya Okafor",
       tag: "huddle-5",
-      data: { path: "/rooms/5" },
+      data: { path: "/rooms/5", kind: "huddle-missed", roomId: 5, activityItemId: 41 },
     });
     expect(missedNotification?.close).not.toHaveBeenCalled();
 
@@ -184,7 +184,7 @@ describe("missed huddle alerts", () => {
     expect(showNotification).toHaveBeenCalledWith("Missed huddle from Maya Okafor", {
       body: "In Maya Okafor",
       tag: "huddle-5",
-      data: { path: "/rooms/5" },
+      data: { path: "/rooms/5", kind: "huddle-missed", roomId: 5, activityItemId: 41 },
     });
 
     incomingCalls.dismissMissed(5);
@@ -193,5 +193,119 @@ describe("missed huddle alerts", () => {
 
     incomingCalls.reset();
     await vi.waitFor(() => expect(swClose).toHaveBeenCalledTimes(2));
+  });
+
+  it("serializes dismiss after an in-flight showNotification so the missed notification is still closed", async () => {
+    const shown: Array<{ tag: string; data: unknown; close: ReturnType<typeof vi.fn> }> = [];
+    const pendingShows: Array<() => void> = [];
+
+    const showNotification = vi.fn(
+      (_title: string, options?: NotificationOptions) =>
+        new Promise<void>((resolve) => {
+          pendingShows.push(() => {
+            shown.push({ tag: options?.tag ?? "", data: options?.data, close: vi.fn() });
+            resolve();
+          });
+        }),
+    );
+
+    const getNotifications = vi.fn(async (filter?: { tag?: string }) =>
+      filter?.tag === undefined ? shown : shown.filter((item) => item.tag === filter.tag),
+    );
+
+    const getRegistration = vi.fn().mockResolvedValue({ showNotification, getNotifications });
+
+    class FakeNotification {
+      static permission: NotificationPermission = "granted";
+      readonly close = vi.fn();
+    }
+
+    vi.stubGlobal("Notification", FakeNotification);
+    Object.defineProperty(navigator, "serviceWorker", {
+      configurable: true,
+      value: { getRegistration },
+    });
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+
+    notifyMissedCall(sampleRing);
+    await vi.waitFor(() => expect(showNotification).toHaveBeenCalledOnce());
+
+    // Dismiss runs while showNotification is still in flight; flush microtasks first to prove
+    // cleanup waits until showNotification settles instead of running early against an empty list.
+    incomingCalls.dismissMissed(5);
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    pendingShows[0]?.();
+
+    await vi.waitFor(() => expect(shown[0]?.close).toHaveBeenCalledOnce());
+  });
+
+  it("clears a matching service worker missed notification on a fresh page when read arrives", async () => {
+    const matchingClose = vi.fn();
+    const otherClose = vi.fn();
+
+    const getNotifications = vi.fn().mockResolvedValue([
+      {
+        tag: "huddle-5",
+        data: { path: "/rooms/5", kind: "huddle-missed", roomId: 5, activityItemId: 41 },
+        close: matchingClose,
+      },
+      {
+        tag: "huddle-6",
+        data: { path: "/rooms/6", kind: "huddle-missed", roomId: 6, activityItemId: 99 },
+        close: otherClose,
+      },
+    ]);
+
+    const getRegistration = vi.fn().mockResolvedValue({
+      showNotification: vi.fn().mockResolvedValue(undefined),
+      getNotifications,
+    });
+
+    Object.defineProperty(navigator, "serviceWorker", {
+      configurable: true,
+      value: { getRegistration },
+    });
+
+    // Fresh page: ringStore.missed is empty, yet reading item 41 still closes its SW notification.
+    expect(ringStore.getState().missed).toEqual([]);
+    incomingCalls.received({ ...sampleRing, event: "missed", state: "read" });
+
+    await vi.waitFor(() => expect(matchingClose).toHaveBeenCalledOnce());
+    expect(otherClose).not.toHaveBeenCalled();
+  });
+
+  it("does not close an active server ringing push when huddle_started arrives", async () => {
+    const serverPushClose = vi.fn();
+    const oldMissedClose = vi.fn();
+
+    const getNotifications = vi.fn().mockResolvedValue([
+      {
+        tag: "huddle-5",
+        data: { path: "/rooms/5" },
+        close: serverPushClose,
+      },
+      {
+        tag: "huddle-5",
+        data: { path: "/rooms/5", kind: "huddle-missed", roomId: 5, activityItemId: 40 },
+        close: oldMissedClose,
+      },
+    ]);
+
+    const getRegistration = vi.fn().mockResolvedValue({
+      showNotification: vi.fn().mockResolvedValue(undefined),
+      getNotifications,
+    });
+
+    Object.defineProperty(navigator, "serviceWorker", {
+      configurable: true,
+      value: { getRegistration },
+    });
+
+    incomingCalls.received(sampleRing);
+
+    await vi.waitFor(() => expect(oldMissedClose).toHaveBeenCalledOnce());
+    expect(serverPushClose).not.toHaveBeenCalled();
   });
 });
