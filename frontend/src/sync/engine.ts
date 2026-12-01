@@ -546,11 +546,11 @@ export class Engine extends Context.Service<
             return Effect.void;
           }
 
-          const since = state.presenceClock;
+          const readGen = mutations.beginPresenceRead();
 
           return fetchPresence(ids).pipe(
             Effect.timeout(RESYNC_READ_TIMEOUT),
-            Effect.tap((list) => Effect.sync(() => mutations.setPresence(list.presences, since))),
+            Effect.tap((list) => Effect.sync(() => mutations.setPresence(list.presences, readGen))),
             Effect.catch((error) =>
               Effect.logWarning("sync: presence refresh failed", error.message),
             ),
@@ -729,7 +729,7 @@ export class Engine extends Context.Service<
             // next shown, and the badge and presence refresh now.
             mutations.markInboxStale();
             yield* Effect.forkChild(refreshUnreadCount(activityThrough));
-            yield* Effect.forkChild(refreshPresence(signedIn));
+            yield* Effect.forkIn(refreshPresence(signedIn), scope);
           } else if (roomId !== null) {
             yield* resyncRoom(roomId).pipe(
               Effect.catch((error) =>

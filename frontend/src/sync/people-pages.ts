@@ -107,14 +107,14 @@ export function peoplePagesOver(requests: PeopleRequests) {
   ): Promise<PersonProfile> {
     for (let refetches = 0; ; refetches += 1) {
       const mark = dndMark(userId);
-      const presenceSince = store.getState().presenceClock;
+      const presenceRead = mutations.beginPresenceRead();
       const profile = await requests.profile(userId, card);
 
       mutations.mergeUsers([profile.user]);
 
       if (!overtaken(profile.user)) {
         landReadAllowance(userId, mark, profile.dndAllowed);
-        landReadPresence(profile, presenceSince);
+        landReadPresence(profile, presenceRead);
 
         return { ...profile, user: store.getState().users[userId] ?? profile.user };
       }
@@ -153,7 +153,7 @@ export function peoplePagesOver(requests: PeopleRequests) {
       signal?: AbortSignal,
     ): Promise<PersonProfile> => {
       const mark = dndMark(userId);
-      const presenceSince = store.getState().presenceClock;
+      const presenceRead = mutations.beginPresenceRead();
       const profile = await requests.setBanned(userId, banned);
 
       mutations.mergeUsers([profile.user]);
@@ -163,7 +163,7 @@ export function peoplePagesOver(requests: PeopleRequests) {
       }
 
       landReadAllowance(userId, mark, profile.dndAllowed);
-      landReadPresence(profile, presenceSince);
+      landReadPresence(profile, presenceRead);
 
       return { ...profile, user: store.getState().users[userId] ?? profile.user };
     },

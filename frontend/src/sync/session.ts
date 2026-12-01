@@ -221,10 +221,10 @@ export const start = Effect.fn("session.start")(function* () {
   const ids = presenceIds(loaded.value, account.user.id);
 
   if (ids.length > 0) {
-    const presenceSince = store.getState().presenceClock;
+    const readGen = mutations.beginPresenceRead();
 
     yield* presence(ids).pipe(
-      Effect.tap((list) => Effect.sync(() => mutations.setPresence(list.presences, presenceSince))),
+      Effect.tap((list) => Effect.sync(() => mutations.setPresence(list.presences, readGen))),
       Effect.catch((error) => Effect.logWarning("presence lookup failed", error.message)),
     );
   }

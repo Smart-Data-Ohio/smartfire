@@ -2072,6 +2072,115 @@ describe("resync", () => {
       ),
   );
 
+  it.effect(
+    "completes the presence refresh forked by a background user resync after blocks.updated",
+    () =>
+      withSync(
+        Effect.gen(function* () {
+          const api = yield* FakeApi;
+          const viewerId = workspaceBoot.user.id;
+
+          yield* serve([]);
+          mutations.setBoot(workspaceBoot);
+          mutations.setMe({ ...meFixture, user: userFixture(viewerId, workspaceBoot.user.name) });
+          yield* api.reply("GET /presence", {
+            presences: [{ userId: viewerId, presence: "online", statusText: null }],
+          });
+
+          yield* startEngine;
+          yield* welcome(5, false);
+
+          const before = (yield* api.requests).filter((r) => r.path === "/presence").length;
+
+          yield* api.reply("GET /presence", {
+            presences: [{ userId: viewerId, presence: "idle", statusText: "Stepped out" }],
+          });
+          yield* api.reply("GET /blocks", { viewerId, people: [], revision: 1 });
+
+          yield* pushEvents({
+            seq: 6,
+            topic: "user",
+            type: "blocks.updated",
+            data: { viewerId, userId: 3, ignoredByMe: true, revision: 1 },
+          });
+          yield* settle;
+
+          const after = (yield* api.requests).filter((r) => r.path === "/presence").length;
+
+          expect(after).toBeGreaterThan(before);
+          expect(store.getState().presence[viewerId]).toEqual({
+            userId: viewerId,
+            presence: "idle",
+            statusText: "Stepped out",
+          });
+        }),
+      ),
+  );
+
+  it.effect(
+    "updates me.presenceSetting when another tab's settings.updated snapshot changes invisible to auto",
+    () =>
+      withSync(
+        Effect.gen(function* () {
+          const viewerId = workspaceBoot.user.id;
+
+          yield* serve([]);
+          mutations.setBoot(workspaceBoot);
+          mutations.setMe({
+            ...meFixture,
+            user: userFixture(viewerId, workspaceBoot.user.name),
+            presenceSetting: "invisible",
+            preferences: { ...meFixture.preferences, settingsRevision: 1 },
+          });
+
+          yield* startEngine;
+          yield* welcome(0, true);
+          yield* pushEvents({
+            seq: 1,
+            topic: "user",
+            type: "settings.updated",
+            data: {
+              ...appearanceSettings,
+              revision: 2,
+              profile: { ...appearanceSettings.profile, userId: viewerId },
+              status: { ...appearanceSettings.status, presenceSetting: "auto" },
+            },
+          });
+
+          expect(store.getState().me?.presenceSetting).toBe("auto");
+        }),
+      ),
+  );
+
+  it.effect("clears self presence to unknown while disconnected and restores it on reconnect", () =>
+    withSync(
+      Effect.gen(function* () {
+        const socket = yield* MemorySocket;
+        const api = yield* FakeApi;
+        const viewerId = workspaceBoot.user.id;
+
+        yield* serve([]);
+        mutations.setBoot(workspaceBoot);
+        mutations.setMe({ ...meFixture, user: userFixture(viewerId, workspaceBoot.user.name) });
+        yield* api.reply("GET /presence", {
+          presences: [{ userId: viewerId, presence: "online", statusText: null }],
+        });
+
+        yield* startEngine;
+        yield* welcome(5, false);
+        expect(store.getState().presence[viewerId]?.presence).toBe("online");
+
+        yield* socket.drop;
+        yield* settle;
+        expect(store.getState().presence[viewerId]).toBeUndefined();
+
+        yield* TestClock.adjust(250);
+        yield* welcome(1, false, "e2");
+        expect(store.getState().presence[viewerId]?.presence).toBe("online");
+      }),
+    ),
+  );
+
   it.effect("tells features the topics it resyncs, on a fresh welcome and a resync frame", () =>
     withSync(
       Effect.gen(function* () {

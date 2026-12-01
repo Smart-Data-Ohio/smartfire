@@ -7,7 +7,7 @@ import type { FileList } from "../gen/FileList.ts";
 import type { MemberList } from "../gen/MemberList.ts";
 import type { MessageDTO } from "../gen/MessageDTO.ts";
 import type { StarState } from "../gen/StarState.ts";
-import { mutations, store } from "../store/store.ts";
+import { mutations } from "../store/store.ts";
 import { onRoomRefresh } from "./room-refresh.ts";
 import { runAction } from "./runtime.ts";
 import { onResync, onSyncEvents } from "./signals.ts";
@@ -73,7 +73,7 @@ export const panes = {
     }),
   /** Every active member with presence and the viewer's stars. */
   members: async (roomId: number): Promise<MemberList> => {
-    const presenceSince = store.getState().presenceClock;
+    const presenceRead = mutations.beginPresenceRead();
     const list = await runAction(members(roomId));
 
     mutations.mergeUsers(list.users);
@@ -93,7 +93,7 @@ export const panes = {
       }));
 
     if (presences.length > 0) {
-      mutations.setPresence(presences, presenceSince);
+      mutations.setPresence(presences, presenceRead);
     }
 
     return list;

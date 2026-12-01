@@ -207,4 +207,53 @@ describe("an incoming call", () => {
     calls.callActive(7);
     expect(ringStore.getState().missed).toEqual([]);
   });
+
+  it("preserves the original caller for missed text when another participant leaves a group DM last", () => {
+    calls.received(ring({ roomId: 5, roomName: "Alice and Bob", callerName: "Alice" }));
+    calls.received(
+      ring({
+        roomId: 5,
+        roomName: "Alice and Bob",
+        event: "ended",
+        state: "unread",
+        callerName: "Bob",
+      }),
+    );
+
+    expect(ringStore.getState().phase).toBe("ended");
+    expect(ringStore.getState().ring?.callerName).toBe("Bob");
+    expect(ringStore.getState().missed).toHaveLength(1);
+    expect(ringStore.getState().missed[0]?.callerName).toBe("Alice");
+    expect(log).toContain("notifyMissed Alice");
+    expect(log).not.toContain("notifyMissed Bob");
+  });
+
+  it("keeps a displaced concurrent ring tracked until it ends or times out", () => {
+    calls.received(ring({ activityItemId: 41, roomId: 5, roomName: "Alice", callerName: "Alice" }));
+    calls.received(ring({ activityItemId: 42, roomId: 6, roomName: "Bob", callerName: "Bob" }));
+
+    expect(ringStore.getState().ring?.roomId).toBe(6);
+
+    calls.received(
+      ring({
+        activityItemId: 41,
+        roomId: 5,
+        roomName: "Alice",
+        callerName: "Alice",
+        event: "ended",
+        state: "unread",
+      }),
+    );
+
+    expect(ringStore.getState().ring?.roomId).toBe(6);
+    expect(ringStore.getState().phase).toBe("ringing");
+    expect(ringStore.getState().missed.map((entry) => entry.callerName)).toEqual(["Alice"]);
+    expect(log).toContain("notifyMissed Alice");
+
+    // A second displaced ring also times out after 45s without losing its missed notice.
+    calls.received(ring({ activityItemId: 43, roomId: 7, roomName: "Cara", callerName: "Cara" }));
+    vi.advanceTimersByTime(RING_TIMEOUT_MS);
+    expect(ringStore.getState().missed.map((entry) => entry.callerName)).toContain("Bob");
+    expect(ringStore.getState().missed.map((entry) => entry.callerName)).toContain("Cara");
+  });
 });

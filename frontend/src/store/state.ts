@@ -61,10 +61,12 @@ export interface State {
   readonly accountChanged: boolean;
   readonly users: Readonly<Record<number, User>>;
   readonly presence: Readonly<Record<number, UserPresence>>;
-  /** Incremented on every presence change; HTTP snapshots pass their start clock as `since`. */
+  /** Monotonic sequence shared by presence reads and live observations. */
   readonly presenceClock: number;
-  /** When each user's presence last changed in the store, so an older HTTP snapshot leaves it be. */
-  readonly presenceTouchedAt: Readonly<Record<number, number>>;
+  /** Latest live observation clock per user, so older HTTP snapshots never overwrite it. */
+  readonly presenceLiveAt: Readonly<Record<number, number>>;
+  /** Latest HTTP snapshot request generation applied per user. */
+  readonly presenceReadAt: Readonly<Record<number, number>>;
   /**
    * Whether the viewer lets each person through Do Not Disturb (`dnd_allowed_users`), by user
    * id, for the people the person pages have seen. Their own table, so not on `users`.
@@ -182,7 +184,8 @@ export const initialState: State = {
   users: {},
   presence: {},
   presenceClock: 0,
-  presenceTouchedAt: {},
+  presenceLiveAt: {},
+  presenceReadAt: {},
   dndAllowances: {},
   ignores: emptyIgnores,
   sidebar: {

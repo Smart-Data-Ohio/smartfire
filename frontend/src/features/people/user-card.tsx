@@ -220,13 +220,14 @@ function PresenceLine({
   readonly profile: CardProfile | null;
 }) {
   const live = usePresenceStatus(userId);
-  const liveText = useStore((state) => state.presence[userId]?.statusText ?? null);
+  const liveEntry = useStore((state) => state.presence[userId]);
   const loaded = profile?.status ?? null;
 
   const presence =
     live === undefined && loaded === null ? null : presenceOf(live, loaded?.presence ?? "offline");
 
-  const text = liveText ?? loaded?.statusText ?? customStatusLine(customStatus, Date.now());
+  const statusText = liveEntry !== undefined ? liveEntry.statusText : (loaded?.statusText ?? null);
+  const text = statusText ?? customStatusLine(customStatus, Date.now());
 
   if (presence === null && text === null) {
     return null;

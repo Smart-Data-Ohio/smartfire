@@ -300,6 +300,7 @@ pub(crate) fn record_missed_huddle_note(
     tx: &mut Tx<'_>,
     room: &Room,
     starter_grant: &HuddleGrant,
+    call_at: Timestamp,
 ) -> Result<()> {
     if !room.direct() || room.deleted_at.is_some() {
         return Ok(());
@@ -312,9 +313,6 @@ pub(crate) fn record_missed_huddle_note(
     if Membership::find_by_room_and_user(tx.conn(), room.id, caller.id)?.is_none() {
         return Ok(());
     }
-    let call_at = starter_grant
-        .last_issued_at
-        .unwrap_or(starter_grant.created_at);
     let answered: bool = tx.conn().query_row_cached(
         "SELECT EXISTS(SELECT 1 FROM huddle_grants WHERE room_id=? AND user_id!=? AND (last_issued_at>=? OR last_seen_at>=?))",
         params![room.id, caller.id, call_at, call_at],
@@ -346,6 +344,10 @@ pub(crate) fn record_missed_huddle_note(
 }
 
 pub fn call_ended(tx: &mut Tx<'_>, grant: &HuddleGrant) -> Result<()> {
+    tx.atomic(|tx| call_ended_in_tx(tx, grant))
+}
+
+fn call_ended_in_tx(tx: &mut Tx<'_>, grant: &HuddleGrant) -> Result<()> {
     let Some(room) = Room::find_by_id(tx.conn(), grant.room_id)? else {
         return Ok(());
     };
@@ -388,7 +390,7 @@ pub fn call_ended(tx: &mut Tx<'_>, grant: &HuddleGrant) -> Result<()> {
                 params![tx.now(), item.id],
             )?;
             if let Some(starter_grant) = HuddleGrant::find_by_id(tx.conn(), item.source_id)? {
-                record_missed_huddle_note(tx, &room, &starter_grant)?;
+                record_missed_huddle_note(tx, &room, &starter_grant, item.created_at)?;
             }
         }
         let viewer_name = User::find_by_id(tx.conn(), item.user_id)?
@@ -408,6 +410,34 @@ pub fn call_ended(tx: &mut Tx<'_>, grant: &HuddleGrant) -> Result<()> {
             json!({"activityItemId":id, "eventType":"huddle_ended", "state":state, "roomId":room.id, "roomName":display_name(&room,item.user_id,&viewer_name,&members,false), "roomPath":format!("/rooms/{}",room.id), "callerName":caller.display_name(), "readPath":format!("/activity/{id}/read?state=read"), "handledPath":format!("/activity/{id}/handled?state=handled")}),
         );
         delivered.insert(item.user_id);
+    }
+    let pending_banners = tx.env().huddle_banner_invitations.snapshot(room.id);
+    for entry in &pending_banners {
+        if entry.answered || entry.recipient_id == entry.caller_id {
+            continue;
+        }
+        let joined: bool = tx.conn().query_row_cached(
+            "SELECT EXISTS(SELECT 1 FROM huddle_grants WHERE room_id=? AND user_id=? AND (last_issued_at>=? OR last_seen_at>?))",
+            params![
+                room.id,
+                entry.recipient_id,
+                entry.invited_at,
+                tx.now().ago(SignedDuration::from_secs(20))
+            ],
+            |r| r.get(0),
+        )?;
+        if !joined
+            && let Some(starter_grant) = HuddleGrant::find_by_id(tx.conn(), entry.grant_id)?
+        {
+            record_missed_huddle_note(tx, &room, &starter_grant, entry.invited_at)?;
+        }
+    }
+    if !pending_banners.is_empty() {
+        let banner_invitations = tx.env().huddle_banner_invitations.clone();
+        let room_id = room.id;
+        tx.on_commit_success(move || {
+            banner_invitations.remove_resolved(room_id, &pending_banners);
+        });
     }
     if room.direct()
         && grant
@@ -436,7 +466,6 @@ pub fn call_ended(tx: &mut Tx<'_>, grant: &HuddleGrant) -> Result<()> {
                 0,
                 json!({"activityItemId":0, "eventType":"huddle_ended", "state":"unread", "roomId":room.id, "roomName":display_name(&room,viewer.id,viewer.display_name(),&members,false), "roomPath":format!("/rooms/{}",room.id), "callerName":caller.display_name(), "readPath":"", "handledPath":""}),
             );
-            record_missed_huddle_note(tx, &room, grant)?;
         }
     }
     Ok(())

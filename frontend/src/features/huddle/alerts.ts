@@ -87,9 +87,74 @@ function notifyHidden(ring: HuddleRing): (() => void) | null {
   }
 }
 
+function missedNotificationTag(roomId: number): string {
+  return `huddle-${roomId}`;
+}
+
+const fallbackMissedNotifications = new Map<number, Notification>();
+
+const missedNotificationGeneration = new Map<number, number>();
+
+function serviceWorkerContainer(): ServiceWorkerContainer | null {
+  return "serviceWorker" in navigator && navigator.serviceWorker !== undefined
+    ? navigator.serviceWorker
+    : null;
+}
+
+function bumpMissedGeneration(roomId: number): number {
+  const next = (missedNotificationGeneration.get(roomId) ?? 0) + 1;
+
+  missedNotificationGeneration.set(roomId, next);
+
+  return next;
+}
+
+function closeFallbackMissedNotification(roomId: number): void {
+  const existing = fallbackMissedNotifications.get(roomId);
+
+  if (existing !== undefined) {
+    fallbackMissedNotifications.delete(roomId);
+
+    try {
+      existing.close();
+    } catch {
+      // Closing an already dismissed notification is harmless.
+    }
+  }
+}
+
+function showFallbackMissedNotification(
+  ring: HuddleRing,
+  title: string,
+  options: NotificationOptions,
+): void {
+  try {
+    const notification = new Notification(title, options);
+
+    fallbackMissedNotifications.set(ring.roomId, notification);
+
+    notification.onclose = () => {
+      if (fallbackMissedNotifications.get(ring.roomId) === notification) {
+        fallbackMissedNotifications.delete(ring.roomId);
+      }
+    };
+
+    notification.onclick = () => {
+      window.focus();
+      incomingCalls.dismissMissed(ring.roomId);
+      incomingCalls.hideRoom(ring.roomId);
+      void navigateTo(ring.roomId);
+      notification.close();
+    };
+  } catch {
+    // Notification construction can throw when permission is revoked mid-session.
+  }
+}
+
 /**
  * Replaces the ringing OS notification with a persistent missed-huddle notice whenever the user
- * isn't actively focused on this tab, so returning to the computer still shows who called.
+ * isn't actively focused on this tab, preferring the service worker registration so the notice
+ * survives page suspension and matches the server push tag.
  */
 export function notifyMissedCall(ring: HuddleRing): void {
   if (
@@ -100,19 +165,96 @@ export function notifyMissedCall(ring: HuddleRing): void {
     return;
   }
 
-  try {
-    const notification = new Notification(`Missed huddle from ${ring.callerName}`, {
-      body: `In ${ring.roomName}`,
-      tag: `huddle-invitation-${ring.roomId}`,
-    });
+  const generation = bumpMissedGeneration(ring.roomId);
 
-    notification.onclick = () => {
-      window.focus();
-      void navigateTo(ring.roomId);
-      notification.close();
-    };
-  } catch {
-    // Notification construction can throw when permission is revoked mid-session.
+  closeFallbackMissedNotification(ring.roomId);
+
+  const title = `Missed huddle from ${ring.callerName}`;
+
+  const options: NotificationOptions = {
+    body: `In ${ring.roomName}`,
+    tag: missedNotificationTag(ring.roomId),
+    data: { path: `/rooms/${ring.roomId}` },
+  };
+
+  const sw = serviceWorkerContainer();
+
+  if (sw !== null) {
+    void sw
+      .getRegistration(window.location.origin)
+      .then((registration) => {
+        if (missedNotificationGeneration.get(ring.roomId) !== generation) {
+          return;
+        }
+
+        if (registration !== undefined) {
+          return registration.showNotification(title, options);
+        }
+
+        showFallbackMissedNotification(ring, title, options);
+
+        return undefined;
+      })
+      .catch(() => {
+        if (missedNotificationGeneration.get(ring.roomId) === generation) {
+          showFallbackMissedNotification(ring, title, options);
+        }
+      });
+
+    return;
+  }
+
+  showFallbackMissedNotification(ring, title, options);
+}
+
+/**
+ * Closes any persistent missed-huddle notification for `roomId`, or every huddle notification when
+ * `roomId` is omitted (account change / reset).
+ */
+export function clearMissedNotification(roomId?: number): void {
+  const sw = serviceWorkerContainer();
+
+  if (roomId !== undefined) {
+    bumpMissedGeneration(roomId);
+    closeFallbackMissedNotification(roomId);
+
+    if (sw !== null) {
+      const tag = missedNotificationTag(roomId);
+
+      void sw
+        .getRegistration(window.location.origin)
+        .then((registration) => registration?.getNotifications({ tag }))
+        .then((list) => {
+          for (const item of list ?? []) {
+            item.close();
+          }
+        })
+        .catch(() => undefined);
+    }
+
+    return;
+  }
+
+  for (const id of [...missedNotificationGeneration.keys()]) {
+    bumpMissedGeneration(id);
+  }
+
+  for (const id of [...fallbackMissedNotifications.keys()]) {
+    closeFallbackMissedNotification(id);
+  }
+
+  if (sw !== null) {
+    void sw
+      .getRegistration(window.location.origin)
+      .then((registration) => registration?.getNotifications())
+      .then((list) => {
+        for (const item of list ?? []) {
+          if (item.tag.startsWith("huddle-")) {
+            item.close();
+          }
+        }
+      })
+      .catch(() => undefined);
   }
 }
 
@@ -133,6 +275,7 @@ export const incomingCalls = new IncomingCalls({
   stopRinging: () => ringer.stop(),
   notify: notifyHidden,
   notifyMissed: notifyMissedCall,
+  clearMissedNotification,
   answer: (activityItemId, action) => {
     void huddles.answerRing(activityItemId, action);
   },

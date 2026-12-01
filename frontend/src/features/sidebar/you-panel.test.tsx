@@ -52,6 +52,9 @@ describe("youStatusLabel", () => {
     expect(youStatusLabel(null, "auto")).toBeNull();
     expect(youStatusLabel(null, "dnd")).toBe("Do not disturb");
     expect(youStatusLabel(null, "invisible")).toBe("Invisible");
+    expect(youStatusLabel({ userId: 1, presence: "online", statusText: null }, "invisible")).toBe(
+      "Active",
+    );
   });
 });
 

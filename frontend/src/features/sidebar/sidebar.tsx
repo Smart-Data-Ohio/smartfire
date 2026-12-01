@@ -656,7 +656,7 @@ export function youStatusLabel(
     return status.statusText;
   }
 
-  if (presenceSetting === "invisible") {
+  if (presenceSetting === "invisible" && (status === null || status.presence === "offline")) {
     return "Invisible";
   }
 

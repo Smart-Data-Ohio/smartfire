@@ -1171,4 +1171,27 @@ describe("cards from lists, results and quotes", () => {
     expect(cachedUserCardProfile(PERSON)?.emailAddress).toBeNull();
     expect(within(card).queryByRole("link", { name: "ashley@example.com" })).toBeNull();
   });
+
+  it("clears status text when a live presence event sets statusText to null while the card is open", async () => {
+    const user = person({ customStatus: null });
+
+    mutations.mergeUsers([user]);
+    vi.mocked(peoplePages.cardProfile).mockResolvedValue(
+      profileOf(user, {
+        status: { presence: "online", statusText: "In a meeting" },
+      }),
+    );
+
+    await renderWithCard(<UserCardTrigger userId={PERSON}>Ashley</UserCardTrigger>);
+
+    const card = await openCard("Ashley");
+
+    expect(await within(card).findByText("In a meeting")).toBeTruthy();
+
+    act(() => {
+      mutations.setPresence([{ userId: PERSON, presence: "online", statusText: null }]);
+    });
+
+    expect(within(card).queryByText("In a meeting")).toBeNull();
+  });
 });

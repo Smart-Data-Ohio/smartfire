@@ -2,9 +2,10 @@ import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HuddleRing } from "../../gen/HuddleRing.ts";
+import { huddles } from "../../sync/huddles.ts";
 import { incomingCalls, notifyMissedCall, setCallNavigator } from "./alerts.ts";
 import { RingBanner } from "./call-alerts.tsx";
-import { ENDED_TIMEOUT_MS, RING_TIMEOUT_MS } from "./ring.ts";
+import { ENDED_TIMEOUT_MS, RING_TIMEOUT_MS, ringStore } from "./ring.ts";
 
 const sampleRing: HuddleRing = {
   activityItemId: 41,
@@ -37,9 +38,10 @@ describe("missed huddle alerts", () => {
     vi.unstubAllGlobals();
   });
 
-  it("shows a persistent missed-huddle OS notification when away and navigates on click", () => {
+  it("falls back to a page notification when no service worker is registered, clearing missed state on click", () => {
     const created: CreatedNotification[] = [];
     const navigated: number[] = [];
+    const answerSpy = vi.spyOn(huddles, "answerRing").mockResolvedValue(undefined);
 
     setCallNavigator(async (roomId) => {
       navigated.push(roomId);
@@ -49,6 +51,7 @@ describe("missed huddle alerts", () => {
       static permission: NotificationPermission = "granted";
       readonly close = vi.fn();
       onclick: (() => void) | null = null;
+      onclose: (() => void) | null = null;
 
       constructor(title: string, options?: NotificationOptions) {
         created.push({ title, options, close: this.close, onclick: null });
@@ -70,22 +73,32 @@ describe("missed huddle alerts", () => {
     }
 
     vi.stubGlobal("Notification", FakeNotification);
+    Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: undefined });
     vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
     vi.spyOn(window, "focus").mockImplementation(() => undefined);
 
-    notifyMissedCall(sampleRing);
+    incomingCalls.received(sampleRing);
+    incomingCalls.received({ ...sampleRing, event: "ended", state: "unread" });
 
-    expect(created).toHaveLength(1);
-    expect(created[0]?.title).toBe("Missed huddle from Maya Okafor");
-    expect(created[0]?.options).toEqual({
+    const missedNotification = created.find((entry) =>
+      entry.title.startsWith("Missed huddle from "),
+    );
+
+    expect(missedNotification).toBeDefined();
+    expect(missedNotification?.title).toBe("Missed huddle from Maya Okafor");
+    expect(missedNotification?.options).toEqual({
       body: "In Maya Okafor",
-      tag: "huddle-invitation-5",
+      tag: "huddle-5",
+      data: { path: "/rooms/5" },
     });
-    expect(created[0]?.close).not.toHaveBeenCalled();
+    expect(missedNotification?.close).not.toHaveBeenCalled();
 
-    created[0]?.onclick?.();
+    missedNotification?.onclick?.();
     expect(navigated).toEqual([5]);
-    expect(created[0]?.close).toHaveBeenCalledOnce();
+    expect(missedNotification?.close).toHaveBeenCalled();
+    expect(ringStore.getState().missed).toEqual([]);
+    expect(ringStore.getState().ring).toBeNull();
+    expect(answerSpy).toHaveBeenCalledWith(41, "read");
   });
 
   it("keeps a persistent missed-huddle banner on screen after the ended notice expires", async () => {
@@ -137,5 +150,48 @@ describe("missed huddle alerts", () => {
 
     await user.click(screen.getByRole("button", { name: "Dismiss" }));
     expect(screen.queryByText("Missed huddle from Maya Okafor")).toBeNull();
+  });
+
+  it("uses the service worker registration for persistent missed notifications and closes them on dismiss and reset", async () => {
+    const swClose = vi.fn();
+    const showNotification = vi.fn().mockResolvedValue(undefined);
+    const getNotifications = vi.fn().mockResolvedValue([{ tag: "huddle-5", close: swClose }]);
+    const getRegistration = vi.fn().mockResolvedValue({ showNotification, getNotifications });
+    const pageNotification = vi.fn();
+
+    class FakeNotification {
+      static permission: NotificationPermission = "granted";
+      readonly close = vi.fn();
+
+      constructor(title: string) {
+        if (title.startsWith("Missed huddle")) {
+          pageNotification(title);
+        }
+      }
+    }
+
+    vi.stubGlobal("Notification", FakeNotification);
+    Object.defineProperty(navigator, "serviceWorker", {
+      configurable: true,
+      value: { getRegistration },
+    });
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+
+    notifyMissedCall(sampleRing);
+
+    await vi.waitFor(() => expect(showNotification).toHaveBeenCalledOnce());
+    expect(pageNotification).not.toHaveBeenCalled();
+    expect(showNotification).toHaveBeenCalledWith("Missed huddle from Maya Okafor", {
+      body: "In Maya Okafor",
+      tag: "huddle-5",
+      data: { path: "/rooms/5" },
+    });
+
+    incomingCalls.dismissMissed(5);
+    await vi.waitFor(() => expect(swClose).toHaveBeenCalledOnce());
+    expect(getNotifications).toHaveBeenCalledWith({ tag: "huddle-5" });
+
+    incomingCalls.reset();
+    await vi.waitFor(() => expect(swClose).toHaveBeenCalledTimes(2));
   });
 });

@@ -360,6 +360,12 @@ pub(crate) fn after_issued(
             Ok(())
         })?;
     }
+    let banner_invitations = tx.env().huddle_banner_invitations.clone();
+    let room_id = grant.room_id;
+    let user_id = grant.user_id;
+    tx.on_commit_success(move || {
+        banner_invitations.mark_joined(room_id, user_id);
+    });
     let dedup = tx.now().ago(SignedDuration::from_secs(120));
     if previous_issue.is_some_and(|at|at>=dedup) || tx.conn().query_row_cached("SELECT EXISTS(SELECT 1 FROM huddle_grants WHERE room_id=? AND user_id=? AND id!=? AND created_at>=?)",params![grant.room_id,grant.user_id,grant.id,dedup],|r|r.get::<_,bool>(0))? { return Ok(()); }
     let room = Room::find(tx.conn(), grant.room_id)?;
@@ -401,16 +407,34 @@ fn invite_recipient(
     if !huddle_notices::invitations_enabled(tx.conn(), recipient.id)? {
         let caller = User::find(tx.conn(), grant.user_id)?;
         let name = room.direct_display_name(tx.conn(), Some(recipient), None)?;
+        let invited_at = tx.now();
         enqueue_ring(
             tx,
             &RingRequest {
                 recipient_id: recipient.id,
                 sender_id: caller.id,
                 grant_id: Some(grant.id),
-                invited_at: Some(tx.now().as_microsecond()),
+                invited_at: Some(invited_at.as_microsecond()),
                 invitation: serde_json::json!({"activityItemId":0,"eventType":"huddle_started","state":"unread","roomId":room.id,"roomName":name,"roomPath":format!("/rooms/{}",room.id),"callerName":caller.display_name(),"readPath":"","handledPath":""}),
             },
         )?;
+        let banner_invitations = tx.env().huddle_banner_invitations.clone();
+        let room_id = room.id;
+        let grant_id = grant.id;
+        let caller_id = caller.id;
+        let recipient_id = recipient.id;
+        tx.on_commit_success(move || {
+            banner_invitations.record(
+                room_id,
+                crate::database::PendingBannerInvitation {
+                    grant_id,
+                    caller_id,
+                    recipient_id,
+                    invited_at,
+                    answered: false,
+                },
+            );
+        });
         return Ok(());
     }
     let owned =
@@ -502,7 +526,7 @@ pub fn resolve_item(tx: &mut Tx<'_>, id: i64) -> Result<()> {
             params![tx.now(), item.id],
         )?;
         if let Some(room) = Room::find_by_id(tx.conn(), grant.room_id)? {
-            huddle_notices::record_missed_huddle_note(tx, &room, &grant)?;
+            huddle_notices::record_missed_huddle_note(tx, &room, &grant, item.created_at)?;
         }
         ActivityItem::broadcast_change(tx, item.user_id, item.id)?;
     }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { meFixture } from "../api/testing.ts";
 import type { UserPresence } from "./model.ts";
-import { applyEvents, setPresence } from "./reducers.ts";
+import { applyEvents, beginPresenceRead, setConnection, setPresence } from "./reducers.ts";
 import { initialState } from "./state.ts";
 
 const online: UserPresence = { userId: 7, presence: "online", statusText: null };
@@ -42,10 +43,11 @@ describe("repeated presence heartbeats", () => {
       { userId: 7, presence: "offline", statusText: null },
     ]);
 
-    const since = booted.presenceClock;
+    const reading = beginPresenceRead(booted);
+    const readGen = reading.presenceClock;
 
     const live = applyEvents(
-      booted,
+      reading,
       [{ seq: 3, topic: "user", type: "presence", data: { ...online, presence: "dnd" } }],
       0,
     );
@@ -53,7 +55,7 @@ describe("repeated presence heartbeats", () => {
     const afterStale = setPresence(
       live,
       [{ userId: 7, presence: "offline", statusText: null }, other],
-      since,
+      readGen,
     );
 
     expect(afterStale.presence[7]?.presence).toBe("dnd");
@@ -65,9 +67,86 @@ describe("repeated presence heartbeats", () => {
       { userId: 7, presence: "offline", statusText: null },
     ]);
 
-    const since = booted.presenceClock;
-    const refreshed = setPresence(booted, [online], since);
+    const reading = beginPresenceRead(booted);
+    const refreshed = setPresence(reading, [online], reading.presenceClock);
 
     expect(refreshed.presence[7]).toEqual(online);
+  });
+
+  it("ignores an older HTTP offline read after an identical live online heartbeat arrived", () => {
+    const booted = setPresence(initialState, [online]);
+    const reading = beginPresenceRead(booted);
+    const readGen = reading.presenceClock;
+
+    const live = applyEvents(
+      reading,
+      [{ seq: 3, topic: "user", type: "presence", data: { ...online } }],
+      0,
+    );
+
+    expect(live.presence).toBe(reading.presence);
+    expect(live.presence[7]).toBe(reading.presence[7]);
+
+    const afterStale = setPresence(
+      live,
+      [{ userId: 7, presence: "offline", statusText: null }],
+      readGen,
+    );
+
+    expect(afterStale.presence[7]?.presence).toBe("online");
+  });
+
+  it("lets a newer overlapping HTTP snapshot land even when an older HTTP read arrived first", () => {
+    const booted = setPresence(initialState, [
+      { userId: 7, presence: "offline", statusText: null },
+    ]);
+
+    const startedRead1 = beginPresenceRead(booted);
+    const read1 = startedRead1.presenceClock;
+    const startedRead2 = beginPresenceRead(startedRead1);
+    const read2 = startedRead2.presenceClock;
+
+    const afterRead1 = setPresence(
+      startedRead2,
+      [{ userId: 7, presence: "idle", statusText: null }],
+      read1,
+    );
+
+    const afterRead2 = setPresence(afterRead1, [online], read2);
+
+    expect(afterRead2.presence[7]).toEqual(online);
+
+    // And in reverse order, an older read arriving after a newer read cannot overwrite it.
+    const reverseRead2 = setPresence(startedRead2, [online], read2);
+
+    const reverseRead1 = setPresence(
+      reverseRead2,
+      [{ userId: 7, presence: "offline", statusText: null }],
+      read1,
+    );
+
+    expect(reverseRead1.presence[7]).toEqual(online);
+  });
+
+  it("drops self presence on disconnect and blocks pre-disconnect HTTP reads from restoring it", () => {
+    const booted = setPresence(
+      {
+        ...initialState,
+        connection: "online",
+        me: { ...meFixture, user: { ...meFixture.user, id: 7 } },
+      },
+      [online, other],
+    );
+
+    const reading = beginPresenceRead(booted);
+    const readGen = reading.presenceClock;
+    const disconnected = setConnection(reading, "offline");
+
+    expect(disconnected.presence[7]).toBeUndefined();
+    expect(disconnected.presence[8]).toEqual(other);
+
+    const afterStale = setPresence(disconnected, [online], readGen);
+
+    expect(afterStale.presence[7]).toBeUndefined();
   });
 });
