@@ -2183,6 +2183,573 @@ mod modal {
             .unwrap()
     }
 
+    async fn personal_import_status(browser: &mut Browser<'_>, id: i64) -> api::SlackRun {
+        let reply = browser
+            .send(get(&format!("/api/v1/slack/imports/{id}/status")))
+            .await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+        parse(&reply)
+    }
+
+    #[tokio::test]
+    async fn slack_personal_empty_window_leaves_new_dm_rooms_for_a_wider_import() {
+        let ids = ["DOLDER", "GTWO", "GTHREE"];
+        let mut routes = vec![
+            slack(
+                "/api/users.list?limit=1000",
+                json!({"ok":true,"members":[
+                    {"id":"UFIXTURE","real_name":"David"},
+                    {"id":"UPEER","real_name":"Kevin"},
+                    {"id":"UTHIRD","real_name":"Jason"}
+                ]}),
+            ),
+            slack(
+                "/api/conversations.list?types=im%2Cmpim&exclude_archived=true&limit=1000",
+                json!({"ok":true,"channels":[
+                    {"id":"DOLDER","is_im":true,"user":"UPEER"},
+                    {"id":"GTWO","is_mpim":true},
+                    {"id":"GTHREE","is_mpim":true}
+                ]}),
+            ),
+        ];
+        for (id, members) in [
+            ("GTWO", json!(["UFIXTURE", "UPEER"])),
+            ("GTHREE", json!(["UFIXTURE", "UPEER", "UTHIRD"])),
+        ] {
+            routes.push(slack(
+                &format!("/api/conversations.members?channel={id}&limit=1000"),
+                json!({"ok":true,"members":members}),
+            ));
+        }
+        for id in ids {
+            let old = text_at(OLDER, "UPEER", &format!("Older message in {id}"));
+            routes.extend([
+                history(id, SIX, true, vec![old.clone()]),
+                history(id, ONE, false, vec![]),
+                history(id, "2025-12-02T16:00:00Z", false, vec![]),
+                history(id, SIX, false, vec![old]),
+            ]);
+        }
+        let Some((a, _server, _clock)) = fixture(routes).await else {
+            return;
+        };
+        let baseline = a
+            .db()
+            .write(|tx| {
+                if let Some(pair) = Room::find_direct_for(tx.conn(), &[DAVID, KEVIN])? {
+                    tx.conn().execute(
+                        "UPDATE rooms SET deleted_at=? WHERE id=?",
+                        params![tx.now(), pair.id],
+                    )?;
+                }
+                Ok(tx
+                    .conn()
+                    .query_row("SELECT count(*) FROM rooms", [], |r| r.get::<_, i64>(0))?)
+            })
+            .await
+            .unwrap();
+        let mut browser = a.sign_in(DAVID).await;
+        scan(&mut browser, PERSONAL, json!({})).await;
+        let catalog = catalog_finished(&mut browser, PERSONAL).await;
+        assert_eq!(catalog["status"], "completed", "{catalog}");
+        for id in ids {
+            assert!(by_id(&catalog, id)["lastMessageAt"].is_string());
+        }
+        let conversations = json!([
+            {"conversationId":"DOLDER","userMappings":{"UPEER":KEVIN}},
+            {"conversationId":"GTWO","userMappings":{"UPEER":KEVIN}},
+            {"conversationId":"GTHREE","userMappings":{"UPEER":KEVIN,"UTHIRD":JASON}}
+        ]);
+        for window in ["1m", "3m"] {
+            let started: api::SlackRunChange = spa(
+                &mut browser,
+                Method::POST,
+                START_DM,
+                json!({"window":window,"conversations":conversations}),
+            )
+            .await;
+            let run = drive_import(&a, started.run.id).await;
+            assert_eq!(run.stats["counts"]["messages"], 0);
+            assert_eq!(run.stats["counts"]["rooms_created"], 0, "{window} import");
+            assert!(run.touched_mapping_keys().is_empty());
+            let status = personal_import_status(&mut browser, run.id).await;
+            assert_eq!(status.completed_conversations, 3);
+            assert!(status.imported_rooms.is_empty());
+            a.db()
+                .read(move |conn| {
+                    let counts: (i64, i64, i64) = conn.query_row(
+                        "SELECT (SELECT count(*) FROM rooms),
+                                (SELECT count(*) FROM slack_import_records WHERE slack_import_id=?1),
+                                (SELECT count(*) FROM slack_import_coverages WHERE slack_import_id=?1)",
+                        [run.id],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    )?;
+                    assert_eq!(counts, (baseline, 0, 0));
+                    Ok(())
+                })
+                .await
+                .unwrap();
+        }
+        let started: api::SlackRunChange = spa(
+            &mut browser,
+            Method::POST,
+            START_DM,
+            json!({"window":"6m","conversations":conversations}),
+        )
+        .await;
+        let run = drive_import(&a, started.run.id).await;
+        assert_eq!(run.stats["counts"]["rooms_created"], 3);
+        assert_eq!(run.stats["counts"]["messages"], 3);
+        let rooms = personal_import_status(&mut browser, run.id)
+            .await
+            .imported_rooms;
+        assert_eq!(rooms.len(), 3);
+        a.db()
+            .read(move |conn| {
+                for id in ids {
+                    let room = rooms
+                        .iter()
+                        .find(|room| room.conversation_id == id)
+                        .unwrap();
+                    assert_eq!(room.action, "create");
+                    let message: String = conn.query_row(
+                        "SELECT markdown_source FROM messages WHERE room_id=?",
+                        [room.room_id],
+                        |r| r.get(0),
+                    )?;
+                    assert_eq!(message, format!("Older message in {id}"));
+                }
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
+
+    fn group_file_routes(mut reply: Value) -> (Vec<Route>, Route) {
+        let parent = json!({
+            "type":"message","subtype":"file_share","ts":ts(RECENT),"user":"UHISTORY",
+            "files":[{"name":"spec.pdf"}],"reply_count":1
+        });
+        reply["thread_ts"] = parent["ts"].clone();
+        let replies = slack(
+            &format!(
+                "/api/conversations.replies?channel=GTEAM&ts={}&oldest={}&latest={}&limit=1000",
+                parent["ts"].as_str().unwrap(),
+                ts(ONE),
+                ts(SEED_NOW),
+            ),
+            json!({"ok":true,"messages":[parent,reply]}),
+        );
+        let mut routes = dm_routes("UFIXTURE", "UPEER");
+        routes.retain(|route| {
+            !route
+                .path
+                .starts_with("/api/conversations.history?channel=GTEAM&")
+        });
+        routes.extend([
+            history("GTEAM", SIX, true, vec![text_at(OLDER, "UFIXTURE", "Older discussion")]),
+            history(
+                "GTEAM",
+                ONE,
+                false,
+                vec![
+                    parent,
+                    json!({"type":"message","subtype":"message_deleted","ts":ts("2026-02-27T11:00:00Z"),
+                        "user":"UHISTORY","text":"Deleted text"}),
+                ],
+            ),
+        ]);
+        (routes, replies)
+    }
+
+    async fn start_group_file_import(browser: &mut Browser<'_>) -> i64 {
+        scan(browser, PERSONAL, json!({})).await;
+        let catalog = catalog_finished(browser, PERSONAL).await;
+        assert_eq!(catalog["status"], "completed", "{catalog}");
+        assert!(by_id(&catalog, "GTEAM")["lastMessageAt"].is_string());
+        let started: api::SlackRunChange = spa(
+            browser,
+            Method::POST,
+            START_DM,
+            json!({"window":"1m","conversations":[
+                {"conversationId":"GTEAM","userMappings":{"UPEER":KEVIN}}
+            ]}),
+        )
+        .await;
+        started.run.id
+    }
+
+    #[tokio::test]
+    async fn slack_personal_group_dm_skips_file_only_and_deleted_messages_without_creating_records()
+    {
+        let (mut routes, replies) = group_file_routes(json!({
+            "type":"message","subtype":"file_share","ts":ts("2026-03-01T15:00:00Z"),
+            "user":"UHISTORY","files":[{"name":"notes.pdf"}]
+        }));
+        routes.push(replies);
+        let Some((a, _server, _clock)) = fixture(routes).await else {
+            return;
+        };
+        let mut browser = a.sign_in(DAVID).await;
+        let id = start_group_file_import(&mut browser).await;
+        let run = drive_import(&a, id).await;
+        assert_eq!(run.stats["counts"]["messages"], 0);
+        assert_eq!(run.stats["counts"]["replies"], 0);
+        assert_eq!(run.stats["counts"]["rooms_created"], 0);
+        assert!(
+            personal_import_status(&mut browser, id)
+                .await
+                .imported_rooms
+                .is_empty()
+        );
+        a.db()
+            .read(move |conn| {
+                let counts: (i64, i64, i64) = conn.query_row(
+                    "SELECT (SELECT count(*) FROM slack_import_records WHERE slack_import_id=?1),
+                            (SELECT count(*) FROM slack_import_coverages WHERE slack_import_id=?1),
+                            (SELECT count(*) FROM users WHERE name='Former colleague')",
+                    [id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )?;
+                assert_eq!(counts, (0, 0, 0));
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn slack_personal_group_dm_materializes_on_a_text_reply_and_undo_removes_it() {
+        let (mut routes, mut replies) = group_file_routes(text_at(
+            "2026-03-01T15:00:00Z",
+            "UHISTORY",
+            "Discussion of the file",
+        ));
+        let gate = Arc::new(ResponseGate::default());
+        replies.response_gate = Some(gate.clone());
+        routes.push(replies);
+        let Some((a, _server, _clock)) = fixture(routes).await else {
+            return;
+        };
+        let mut browser = a.sign_in(DAVID).await;
+        let id = start_group_file_import(&mut browser).await;
+        let before_replies = async {
+            tokio::time::timeout(Duration::from_secs(5), gate.entered.notified())
+                .await
+                .unwrap();
+            let records = a
+                .db()
+                .read(move |conn| {
+                    Ok(conn.query_row(
+                        "SELECT count(*) FROM slack_import_records WHERE slack_import_id=?",
+                        [id],
+                        |r| r.get::<_, i64>(0),
+                    )?)
+                })
+                .await
+                .unwrap();
+            gate.released.notify_one();
+            records
+        };
+        let (run, records) = tokio::join!(drive_import(&a, id), before_replies);
+        assert_eq!(records, 0, "before Slack returns the first text reply");
+        assert_eq!(run.stats["counts"]["rooms_created"], 1);
+        assert_eq!(run.stats["counts"]["messages"], 1);
+        assert_eq!(run.stats["counts"]["replies"], 1);
+        let imported = personal_import_status(&mut browser, id)
+            .await
+            .imported_rooms;
+        assert_eq!(imported.len(), 1);
+        assert_eq!(imported[0].conversation_id, "GTEAM");
+        let room = imported[0].room_id;
+        a.db()
+            .read(move |conn| {
+                let parent: String = conn.query_row(
+                    "SELECT parent.markdown_source FROM messages reply
+                     JOIN messages parent ON parent.id=reply.reply_to_message_id AND parent.room_id=reply.room_id
+                     WHERE reply.room_id=? AND reply.markdown_source='Discussion of the file'",
+                    [room],
+                    |r| r.get(0),
+                )?;
+                assert_eq!(parent, "[File omitted]");
+                Ok(())
+            })
+            .await
+            .unwrap();
+        undo(&a, &mut browser, id).await;
+        assert!(
+            personal_import_status(&mut browser, id)
+                .await
+                .imported_rooms
+                .is_empty()
+        );
+        a.db()
+            .read(move |conn| {
+                assert!(Room::find_by_id(conn, room)?.is_none_or(|room| room.deleted()));
+                let counts: (i64, i64, i64) = conn.query_row(
+                    "SELECT (SELECT count(*) FROM messages WHERE room_id=?1),
+                            (SELECT count(*) FROM slack_import_records WHERE slack_import_id=?2),
+                            (SELECT count(*) FROM slack_import_coverages WHERE slack_import_id=?2)",
+                    params![room, id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )?;
+                assert_eq!(counts, (0, 0, 0));
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn slack_personal_empty_window_updates_coverage_for_an_existing_dm() {
+        let mut routes = dm_routes("UFIXTURE", "UPEER");
+        let empty = history("DPAIR", ONE, false, vec![]);
+        routes.retain(|route| route.path != empty.path);
+        routes.push(empty);
+        let Some((a, _server, _clock)) = fixture(routes).await else {
+            return;
+        };
+        let (room, updated_at) = a
+            .db()
+            .read(|conn| {
+                let room = Room::find_direct_for(conn, &[DAVID, KEVIN])?.unwrap();
+                Ok((room.id, room.updated_at))
+            })
+            .await
+            .unwrap();
+        let mut browser = a.sign_in(DAVID).await;
+        scan(&mut browser, PERSONAL, json!({})).await;
+        let catalog = catalog_finished(&mut browser, PERSONAL).await;
+        assert_eq!(catalog["status"], "completed", "{catalog}");
+        let started: api::SlackRunChange = spa(
+            &mut browser,
+            Method::POST,
+            START_DM,
+            json!({"window":"1m","conversations":[
+                {"conversationId":"DPAIR","userMappings":{"UPEER":KEVIN}}
+            ]}),
+        )
+        .await;
+        let run = drive_import(&a, started.run.id).await;
+        assert_eq!(run.stats["counts"]["rooms_created"], 0);
+        assert_eq!(run.stats["counts"]["rooms_merged"], 1);
+        assert_eq!(run.stats["counts"]["messages"], 0);
+        let imported = personal_import_status(&mut browser, run.id)
+            .await
+            .imported_rooms;
+        assert_eq!(imported.len(), 1);
+        assert_eq!(imported[0].room_id, room);
+        assert_eq!(imported[0].action, "merge");
+        a.db()
+            .read(move |conn| {
+                assert_eq!(Room::find(conn, room)?.updated_at, updated_at);
+                let coverage: (i64, i64) = conn.query_row(
+                    "SELECT room_id, messages_imported FROM slack_import_coverages
+                     WHERE slack_import_id=? AND slack_conversation_id='DPAIR'",
+                    [run.id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?;
+                assert_eq!(coverage, (room, 0));
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn slack_personal_catalog_probes_newer_file_only_parent_over_older_text() {
+        let newer_parent = json!({
+            "type":"message","subtype":"file_share","ts":ts("2026-03-01T10:00:00Z"),
+            "user":"UHISTORY","files":[{"name":"spec.pdf"}],
+            "reply_count":1,"latest_reply":ts("2026-03-02T12:00:00Z")
+        });
+        let mut reply = text_at("2026-03-02T12:00:00Z", "UHISTORY", "Reply on the file");
+        reply["thread_ts"] = newer_parent["ts"].clone();
+        let older_text = text_at("2026-02-15T12:00:00Z", "UFIXTURE", "Two weeks ago");
+        let older_parent = json!({
+            "type":"message","subtype":"file_share","ts":ts("2026-02-01T10:00:00Z"),
+            "user":"UHISTORY","files":[{"name":"old.pdf"}],
+            "reply_count":1,"latest_reply":ts("2026-03-02T14:00:00Z")
+        });
+        let parent_ts = newer_parent["ts"].as_str().unwrap().to_owned();
+        let mut routes = dm_routes("UFIXTURE", "UPEER");
+        routes.retain(|route| {
+            !route
+                .path
+                .starts_with("/api/conversations.history?channel=GTEAM&")
+        });
+        routes.extend([
+            history(
+                "GTEAM",
+                SIX,
+                true,
+                vec![newer_parent.clone(), older_text, older_parent],
+            ),
+            slack(
+                &format!(
+                    "/api/conversations.replies?channel=GTEAM&ts={parent_ts}&oldest={}&limit=10",
+                    ts(SIX),
+                ),
+                json!({"ok":true,"messages":[newer_parent.clone(), reply.clone()]}),
+            ),
+            history("GTEAM", WEEK, false, vec![newer_parent.clone()]),
+            slack(
+                &format!(
+                    "/api/conversations.replies?channel=GTEAM&ts={parent_ts}&oldest={}&latest={}&limit=1000",
+                    ts(WEEK),
+                    ts(SEED_NOW),
+                ),
+                json!({"ok":true,"messages":[newer_parent, reply]}),
+            ),
+        ]);
+        let Some((a, server, _clock)) = fixture(routes).await else {
+            return;
+        };
+        let mut browser = a.sign_in(DAVID).await;
+        scan(&mut browser, PERSONAL, json!({})).await;
+        let catalog = catalog_finished(&mut browser, PERSONAL).await;
+        assert_eq!(catalog["status"], "completed", "{catalog}");
+        assert_eq!(
+            by_id(&catalog, "GTEAM")["lastMessageAt"],
+            "2026-03-01T10:00:00.000Z"
+        );
+        assert_eq!(
+            server
+                .received()
+                .iter()
+                .filter(|req| req.target.starts_with("/api/conversations.replies?channel=GTEAM&"))
+                .count(),
+            1,
+            "probe only the file-only parent newer than the standalone text message",
+        );
+        let started: api::SlackRunChange = spa(
+            &mut browser,
+            Method::POST,
+            START_DM,
+            json!({"window":"1w","conversations":[
+                {"conversationId":"GTEAM","userMappings":{"UPEER":KEVIN}}
+            ]}),
+        )
+        .await;
+        let run = drive_import(&a, started.run.id).await;
+        assert_eq!(run.stats["counts"]["rooms_created"], 1);
+        assert_eq!(run.stats["counts"]["messages"], 1);
+        assert_eq!(run.stats["counts"]["replies"], 1);
+    }
+
+    #[tokio::test]
+    async fn slack_personal_catalog_uses_parent_timestamp_when_cutoff_splits_parent_and_reply() {
+        let parent = json!({
+            "type":"message","subtype":"file_share","ts":ts("2026-02-18T10:00:00Z"),
+            "user":"UHISTORY","files":[{"name":"spec.pdf"}],
+            "reply_count":1,"latest_reply":ts("2026-03-01T12:00:00Z")
+        });
+        let mut reply = text_at("2026-03-01T12:00:00Z", "UHISTORY", "Reply inside one week");
+        reply["thread_ts"] = parent["ts"].clone();
+        let parent_ts = parent["ts"].as_str().unwrap().to_owned();
+        let mut routes = dm_routes("UFIXTURE", "UPEER");
+        routes.retain(|route| {
+            !route
+                .path
+                .starts_with("/api/conversations.history?channel=GTEAM&")
+        });
+        routes.extend([
+            history("GTEAM", SIX, true, vec![parent.clone()]),
+            slack(
+                &format!(
+                    "/api/conversations.replies?channel=GTEAM&ts={parent_ts}&oldest={}&limit=10",
+                    ts(SIX),
+                ),
+                json!({"ok":true,"messages":[parent.clone(), reply.clone()]}),
+            ),
+            history("GTEAM", WEEK, false, vec![]),
+            history("GTEAM", ONE, false, vec![parent.clone()]),
+            slack(
+                &format!(
+                    "/api/conversations.replies?channel=GTEAM&ts={parent_ts}&oldest={}&latest={}&limit=1000",
+                    ts(ONE),
+                    ts(SEED_NOW),
+                ),
+                json!({"ok":true,"messages":[parent, reply]}),
+            ),
+        ]);
+        let Some((a, _server, _clock)) = fixture(routes).await else {
+            return;
+        };
+        let mut browser = a.sign_in(DAVID).await;
+        scan(&mut browser, PERSONAL, json!({})).await;
+        let catalog = catalog_finished(&mut browser, PERSONAL).await;
+        assert_eq!(catalog["status"], "completed", "{catalog}");
+        assert_eq!(
+            by_id(&catalog, "GTEAM")["lastMessageAt"],
+            "2026-02-18T10:00:00.000Z"
+        );
+        let one_week: api::SlackRunChange = spa(
+            &mut browser,
+            Method::POST,
+            START_DM,
+            json!({"window":"1w","conversations":[
+                {"conversationId":"GTEAM","userMappings":{"UPEER":KEVIN}}
+            ]}),
+        )
+        .await;
+        let week_run = drive_import(&a, one_week.run.id).await;
+        assert_eq!(week_run.stats["counts"]["rooms_created"], 0);
+        assert_eq!(week_run.stats["counts"]["messages"], 0);
+        let one_month: api::SlackRunChange = spa(
+            &mut browser,
+            Method::POST,
+            START_DM,
+            json!({"window":"1m","conversations":[
+                {"conversationId":"GTEAM","userMappings":{"UPEER":KEVIN}}
+            ]}),
+        )
+        .await;
+        let month_run = drive_import(&a, one_month.run.id).await;
+        assert_eq!(month_run.stats["counts"]["rooms_created"], 1);
+        assert_eq!(month_run.stats["counts"]["messages"], 1);
+        assert_eq!(month_run.stats["counts"]["replies"], 1);
+    }
+
+    #[tokio::test]
+    async fn slack_workspace_catalog_keeps_standalone_text_fast_path() {
+        let newer_parent = json!({
+            "type":"message","subtype":"file_share","ts":ts("2026-03-01T10:00:00Z"),
+            "user":"UFIXTURE","files":[{"name":"spec.pdf"}],
+            "reply_count":1,"latest_reply":ts("2026-03-02T12:00:00Z")
+        });
+        let older_text = text_at("2026-02-15T12:00:00Z", "UFIXTURE", "Standalone update");
+        let mut routes = workspace_routes(None);
+        routes.retain(|route| {
+            !route
+                .path
+                .starts_with("/api/conversations.history?channel=CGEN&")
+        });
+        routes.push(history("CGEN", SIX, true, vec![newer_parent, older_text]));
+        let Some((a, server, _clock)) = fixture(routes).await else {
+            return;
+        };
+        let mut admin = a.sign_in(DAVID).await;
+        scan(&mut admin, ADMIN, json!({"includePrivate":true})).await;
+        let catalog = catalog_finished(&mut admin, ADMIN).await;
+        assert_eq!(catalog["status"], "completed", "{catalog}");
+        let general = catalog["channels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["id"] == "CGEN")
+            .unwrap();
+        assert_eq!(general["lastMessageAt"], "2026-02-15T12:00:00.000Z");
+        assert_eq!(
+            server
+                .received()
+                .iter()
+                .filter(|req| req.target.starts_with("/api/conversations.replies?"))
+                .count(),
+            0
+        );
+    }
+
     #[tokio::test]
     async fn mapped_dms_backfill_and_undo_with_shared_coverage_and_private_notes() {
         let Some((a, server, _clock)) = fixture(dm_routes("UFIXTURE", "UPEER")).await else {

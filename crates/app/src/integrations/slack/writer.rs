@@ -10,6 +10,7 @@ use campfire_richtext::markdown::{Icon, IconCatalog, IconResolver};
 use indexmap::{IndexMap, IndexSet};
 use rusqlite::{ToSql, params, params_from_iter};
 use serde_json::{Value, json};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, Default)]
@@ -167,23 +168,17 @@ fn prepare(
         add(&mut counts["skipped"], 1);
         return Ok(None);
     }
-    let author = if let Some(key) = author_key {
-        if !users.contains_key(&key) {
-            let user = users::import_author(tx, run, &key)?;
-            if !personal_modal {
-                names.mapped.insert(key.clone(), user.name.clone());
-            }
+    let author = if personal_modal {
+        None
+    } else if let Some(key) = &author_key {
+        if !users.contains_key(key) {
+            let user = users::import_author(tx, run, key)?;
+            names.mapped.insert(key.clone(), user.name.clone());
             users.insert(key.clone(), user);
         }
-        users[&key].id
-    } else if personal_modal {
-        let key = users::bot_key(&source);
-        if !users.contains_key(&key) {
-            users.insert(key.clone(), users::import_author(tx, run, &key)?);
-        }
-        users[&key].id
+        Some(users[key].id)
     } else {
-        users::bot_user(tx, run, &source)?.id
+        Some(users::bot_user(tx, run, &source)?.id)
     };
     let converted =
         markdown::try_convert_with_display_names(&source, &names.mapped, &names.display)?;
@@ -191,6 +186,15 @@ fn prepare(
         add(&mut counts["skipped"], 1);
         return Ok(None);
     }
+    let author = if let Some(author) = author {
+        author
+    } else {
+        let key = author_key.unwrap_or_else(|| users::bot_key(&source));
+        if !users.contains_key(&key) {
+            users.insert(key.clone(), users::import_author(tx, run, &key)?);
+        }
+        users[&key].id
+    };
     let created = slack_time(&ts)?;
     let edited = present(&source["edited"]["ts"])
         .or_else(|| present(&source["edited_ts"]))
@@ -559,42 +563,84 @@ pub(super) fn reply_anchor_eligible(message: &Value) -> bool {
     integer(&message["reply_count"]) > 0 && !markdown::skipped(message, true)
 }
 
-pub fn history(
+pub enum Destination<'a> {
+    Existing(&'a Room),
+    Deferred {
+        mapping_key: &'a str,
+        materialize: &'a mut dyn FnMut(&mut Tx<'_>) -> Result<Option<Room>>,
+    },
+}
+
+impl<'a> From<&'a Room> for Destination<'a> {
+    fn from(room: &'a Room) -> Self {
+        Self::Existing(room)
+    }
+}
+
+impl<'a> Destination<'a> {
+    fn room(&self) -> Option<&Room> {
+        match self {
+            Self::Existing(room) => Some(room),
+            Self::Deferred { .. } => None,
+        }
+    }
+
+    fn key(&self, tx: &Tx<'_>, run: &SlackImport, conversation: &str) -> Result<String> {
+        match self {
+            Self::Existing(room) => users::conversation_key(tx.conn(), run, room, conversation),
+            Self::Deferred { mapping_key, .. } => Ok((*mapping_key).to_owned()),
+        }
+    }
+
+    fn materialize(self, tx: &mut Tx<'_>) -> Result<Option<Cow<'a, Room>>> {
+        match self {
+            Self::Existing(room) => Ok(Some(Cow::Borrowed(room))),
+            Self::Deferred { materialize, .. } => Ok(materialize(tx)?.map(Cow::Owned)),
+        }
+    }
+}
+
+pub fn history<'a>(
     tx: &mut Tx<'_>,
     run: &SlackImport,
-    room: &Room,
+    destination: impl Into<Destination<'a>>,
     conversation: &str,
     messages: &[Value],
     bounds: Bounds,
     users: &mut IndexMap<String, User>,
 ) -> Result<History> {
+    let destination = destination.into();
     let mut counts = counts();
     let mut parents = Vec::new();
     if run.kind != "personal" || run.options["modal_workflow"] != true {
         enrich(tx, run, messages, users)?;
     }
-    let mapping_key = users::conversation_key(tx.conn(), run, room, conversation)?;
-    let known = known(tx, run, &mapping_key, messages)?;
-    for original in messages {
-        let message = unwrap(original);
-        let ts = string(&message["ts"]);
-        let key = format!("{mapping_key}:{ts}");
-        if !ts.is_empty()
-            && reply_anchor_eligible(&message)
-            && bounds.contains(&ts)?
-            && let Some(&id) = known.get(&key)
-            && Message::find_by_id(tx.conn(), id)?.is_some_and(|parent| parent.room_id == room.id)
-        {
-            parents.push(json!({"ts":ts,"message_id":id,
-                "reply_count":integer(&message["reply_count"]),"latest_reply":present(&message["latest_reply"])}));
+    let mapping_key = destination.key(tx, run, conversation)?;
+    let mut known_messages = HashMap::new();
+    if let Some(room) = destination.room() {
+        known_messages = known(tx, run, &mapping_key, messages)?;
+        for original in messages {
+            let message = unwrap(original);
+            let ts = string(&message["ts"]);
+            let key = format!("{mapping_key}:{ts}");
+            if !ts.is_empty()
+                && reply_anchor_eligible(&message)
+                && bounds.contains(&ts)?
+                && let Some(&id) = known_messages.get(&key)
+                && Message::find_by_id(tx.conn(), id)?
+                    .is_some_and(|parent| parent.room_id == room.id)
+            {
+                parents.push(json!({"ts":ts,"message_id":id,
+                    "reply_count":integer(&message["reply_count"]),"latest_reply":present(&message["latest_reply"])}));
+            }
         }
-    }
-    if run.options["modal_workflow"] == true {
-        let covered = covered_threads(tx, run, room, &mapping_key, &parents)?;
-        parents.retain(|parent| !covered.contains(&integer(&parent["message_id"])));
-    }
-    for parent in &mut parents {
-        *parent = json!({"ts":parent["ts"],"message_id":parent["message_id"]});
+        if run.options["modal_workflow"] == true {
+            let covered = covered_threads(tx, run, room, &mapping_key, &parents)?;
+            parents.retain(|parent| !covered.contains(&integer(&parent["message_id"])));
+        }
+        for parent in &mut parents {
+            *parent = json!({"ts":parent["ts"],"message_id":parent["message_id"]});
+        }
     }
     let mut names = page_names(tx, run, messages, users)?;
     let mut planned = Vec::new();
@@ -609,7 +655,7 @@ pub fn history(
             PageScope {
                 conversation: &mapping_key,
                 bounds,
-                known: &known,
+                known: &known_messages,
                 names: &mut names,
                 history: true,
             },
@@ -620,7 +666,7 @@ pub fn history(
             let ts = string(&source["ts"]);
             if reply_anchor_eligible(&source)
                 && !ts.trim().is_empty()
-                && !known.contains_key(&format!("{mapping_key}:{ts}"))
+                && !known_messages.contains_key(&format!("{mapping_key}:{ts}"))
                 && bounds.contains(&ts)?
                 && !markdown::has_renderable_content(&source)
                 && deferred.insert(ts.clone())
@@ -635,21 +681,25 @@ pub fn history(
             }
         }
     }
-    let mut page_leaves = PageLeaves::load(tx, run, room, conversation, &planned)?;
-    for p in planned {
-        let message = create(tx, run, room, &p, None, None)?;
-        add(&mut counts["messages"], 1);
-        add(&mut counts["files_linked"], p.converted.files_linked as i64);
-        leaves(
-            tx,
-            run,
-            (&message, &p),
-            &mut page_leaves,
-            users,
-            &mut counts,
-        )?;
-        if integer(&p.source["reply_count"]) > 0 && bounds.contains(&p.ts)? {
-            parents.push(json!({"ts":p.ts,"message_id":message.id}));
+    if !planned.is_empty()
+        && let Some(room) = destination.materialize(tx)?
+    {
+        let mut page_leaves = PageLeaves::load(tx, run, &room, conversation, &planned)?;
+        for p in planned {
+            let message = create(tx, run, &room, &p, None, None)?;
+            add(&mut counts["messages"], 1);
+            add(&mut counts["files_linked"], p.converted.files_linked as i64);
+            leaves(
+                tx,
+                run,
+                (&message, &p),
+                &mut page_leaves,
+                users,
+                &mut counts,
+            )?;
+            if integer(&p.source["reply_count"]) > 0 && bounds.contains(&p.ts)? {
+                parents.push(json!({"ts":p.ts,"message_id":message.id}));
+            }
         }
     }
     Ok(History {
@@ -740,51 +790,56 @@ pub struct Replies<'a> {
     pub bounds: Bounds,
     pub state: &'a mut Value,
 }
-pub fn replies(
+pub fn replies<'a>(
     tx: &mut Tx<'_>,
     run: &SlackImport,
-    room: &Room,
+    destination: impl Into<Destination<'a>>,
     page: Replies<'_>,
     users: &mut IndexMap<String, User>,
 ) -> Result<Value> {
+    let destination = destination.into();
     let mut counts = counts();
-    let mapping_key = users::conversation_key(tx.conn(), run, room, page.conversation)?;
+    let mapping_key = destination.key(tx, run, page.conversation)?;
     let parent_key = format!("{mapping_key}:{}", page.parent_ts);
     let anchor = page.state["anchor"].clone();
-    let mut parent_id = if anchor.is_null() {
-        Some(page.parent_id)
-    } else {
-        users::mapped_id(tx.conn(), run.slack_workspace_id, "message", &parent_key)?
-    };
-    let parent = parent_id
-        .map(|id| Message::find_by_id(tx.conn(), id))
-        .transpose()?
-        .flatten();
-    if parent
-        .as_ref()
-        .is_some_and(|parent| parent.room_id != room.id)
-        || (parent.is_none() && parent_id.is_some() && (room.direct() || !anchor.is_null()))
-    {
-        deleted_thread(
-            tx,
-            run,
-            &parent_key,
-            page.state,
-            "Reply parent is missing from the destination room; skipped its new replies",
-        )?;
-        add(
-            &mut counts["skipped"],
-            page.messages
-                .iter()
-                .filter(|message| message["ts"] != page.parent_ts)
-                .count() as i64,
-        );
-        return Ok(counts);
+    let mut parent_id = None;
+    let mut known_messages = HashMap::new();
+    if let Some(room) = destination.room() {
+        parent_id = if anchor.is_null() {
+            Some(page.parent_id)
+        } else {
+            users::mapped_id(tx.conn(), run.slack_workspace_id, "message", &parent_key)?
+        };
+        let parent = parent_id
+            .map(|id| Message::find_by_id(tx.conn(), id))
+            .transpose()?
+            .flatten();
+        if parent
+            .as_ref()
+            .is_some_and(|parent| parent.room_id != room.id)
+            || (parent.is_none() && parent_id.is_some() && (room.direct() || !anchor.is_null()))
+        {
+            deleted_thread(
+                tx,
+                run,
+                &parent_key,
+                page.state,
+                "Reply parent is missing from the destination room; skipped its new replies",
+            )?;
+            add(
+                &mut counts["skipped"],
+                page.messages
+                    .iter()
+                    .filter(|message| message["ts"] != page.parent_ts)
+                    .count() as i64,
+            );
+            return Ok(counts);
+        }
+        known_messages = known(tx, run, &mapping_key, page.messages)?;
     }
     if run.kind != "personal" || run.options["modal_workflow"] != true {
         enrich(tx, run, page.messages, users)?;
     }
-    let known = known(tx, run, &mapping_key, page.messages)?;
     let mut names = page_names(tx, run, page.messages, users)?;
     let mut planned = Vec::new();
     for message in page.messages {
@@ -803,7 +858,7 @@ pub fn replies(
             PageScope {
                 conversation: &mapping_key,
                 bounds: page.bounds,
-                known: &known,
+                known: &known_messages,
                 names: &mut names,
                 history: false,
             },
@@ -814,6 +869,10 @@ pub fn replies(
     if planned.is_empty() {
         return Ok(counts);
     }
+    let Some(room) = destination.materialize(tx)? else {
+        return Ok(counts);
+    };
+    let room = room.as_ref();
     if parent_id.is_none() {
         let anchor = prepare(
             tx,
@@ -824,7 +883,7 @@ pub fn replies(
             PageScope {
                 conversation: &mapping_key,
                 bounds: page.bounds,
-                known: &known,
+                known: &known_messages,
                 names: &mut names,
                 history: true,
             },

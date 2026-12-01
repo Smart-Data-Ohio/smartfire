@@ -53,11 +53,45 @@ export const TIME_WINDOWS: readonly { readonly value: SlackTimeWindow; readonly 
 
 export const DEFAULT_WINDOW: SlackTimeWindow = "3m";
 
+/** "3 months". */
+export function windowLabel(window: SlackTimeWindow): string {
+  return TIME_WINDOWS.find((each) => each.value === window)?.label ?? window;
+}
+
 /** "Last 3 months". */
 export function windowPhrase(window: SlackTimeWindow): string {
-  const label = TIME_WINDOWS.find((each) => each.value === window)?.label ?? window;
+  return `Last ${windowLabel(window)}`;
+}
 
-  return `Last ${label}`;
+const WINDOW_MONTHS: Readonly<Record<Exclude<SlackTimeWindow, "1w">, number>> = {
+  "1m": 1,
+  "2m": 2,
+  "3m": 3,
+  "6m": 6,
+};
+
+/**
+ * The oldest moment a window reaches back to from `now`, as the server counts it
+ * (`SlackTimeWindow::oldest_timestamp`): a week is seven days, and months are UTC calendar
+ * months, so the 31st falls back to the target month's last day.
+ */
+export function windowCutoffMs(window: SlackTimeWindow, now: number): number {
+  if (window === "1w") return now - 7 * DAY_MS;
+
+  const at = new Date(now);
+  const year = at.getUTCFullYear();
+  const month = at.getUTCMonth() - WINDOW_MONTHS[window];
+  const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+
+  return Date.UTC(
+    year,
+    month,
+    Math.min(at.getUTCDate(), lastDay),
+    at.getUTCHours(),
+    at.getUTCMinutes(),
+    at.getUTCSeconds(),
+    at.getUTCMilliseconds(),
+  );
 }
 
 /** A completed scan finished within FRESH_SCAN_MS of `now`. */
@@ -424,6 +458,8 @@ export function unconfirmedNameMatch(dm: SlackCatalogDm, choice: DmChoice): bool
 /**
  * Starts every DM from the scan's matches: unimported, importable ones checked. A DM with a match
  * made only from a display name starts unchecked, its suggestion picked, for the person to confirm.
+ * Every DM the scan found gets a choice, inside the window or not, so switching the window back
+ * and forth keeps what the person picked.
  */
 export function initialDmChoices(conversations: readonly SlackCatalogDm[]): DmChoices {
   return Object.fromEntries(
@@ -497,7 +533,25 @@ export function dmTitle(dm: SlackCatalogDm): string {
   return dm.peers[0]?.name ?? dm.name;
 }
 
-export function dmShown(dm: SlackCatalogDm, filter: DmFilter): boolean {
+/**
+ * Whether a DM had a message inside the window. The scan reaches back 6 months, so a shorter
+ * window leaves out the DMs quiet since its start. A DM whose last message time can't be read
+ * stays in, as the server decides what it imports.
+ */
+export function dmInWindow(dm: SlackCatalogDm, window: SlackTimeWindow, now: number): boolean {
+  const last = Date.parse(dm.lastMessageAt);
+
+  return Number.isNaN(last) || last >= windowCutoffMs(window, now);
+}
+
+export function dmShown(
+  dm: SlackCatalogDm,
+  filter: DmFilter,
+  window: SlackTimeWindow,
+  now: number,
+): boolean {
+  if (!dmInWindow(dm, window, now)) return false;
+
   if (dm.coverage !== null && !filter.showImported) return false;
 
   const query = filter.query.trim().toLowerCase();
@@ -518,18 +572,21 @@ export function importedDms(conversations: readonly SlackCatalogDm[]): number {
 
 /**
  * The DMs that would be imported: checked, importable, resting on no unconfirmed display-name
- * guess, and not hidden as already imported.
+ * guess, active inside the window, and not hidden as already imported.
  */
 export function selectedDms(
   conversations: readonly SlackCatalogDm[],
   choices: DmChoices,
   showImported: boolean,
+  window: SlackTimeWindow,
+  now: number,
 ): readonly SlackCatalogDm[] {
   return conversations.filter((dm) => {
     const choice = choices[dm.id];
 
     return (
       choice?.checked === true &&
+      dmInWindow(dm, window, now) &&
       dmProblem(dm, choice) === null &&
       !unconfirmedNameMatch(dm, choice) &&
       (showImported || dm.coverage === null)
@@ -579,8 +636,9 @@ export function personalImportBody(
   choices: DmChoices,
   showImported: boolean,
   window: SlackTimeWindow,
+  now: number,
 ): StartPersonalDmImport | null {
-  const picked = selectedDms(catalog.conversations, choices, showImported);
+  const picked = selectedDms(catalog.conversations, choices, showImported, window, now);
 
   if (picked.length === 0) return null;
 

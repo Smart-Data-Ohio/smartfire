@@ -15,6 +15,7 @@ import {
   coverageLabel,
   DEFAULT_CHANNEL_FILTER,
   DEFAULT_DM_FILTER,
+  dmInWindow,
   dmProblem,
   dmShown,
   dmTitle,
@@ -26,9 +27,12 @@ import {
   mapPeer,
   nameMatch,
   personalImportBody,
+  selectedDms,
   shortAgo,
   takenUserIds,
   verifiedMatch,
+  windowCutoffMs,
+  windowLabel,
   windowPhrase,
 } from "./slack-import-choices.ts";
 
@@ -351,7 +355,9 @@ describe("the personal modal's DM choices", () => {
     expect(twice.checked).toBe(false);
     expect(takenUserIds(twice, "U4")).toEqual(new Set([3]));
     expect(takenUserIds(twice, "U3")).toEqual(new Set([3]));
-    expect(personalImportBody(personalCatalog, { ...choices, M3: twice }, false, "1m")).toEqual({
+    expect(
+      personalImportBody(personalCatalog, { ...choices, M3: twice }, false, "1m", NOW),
+    ).toEqual({
       window: "1m",
       conversations: [
         { conversationId: "DSELF", userMappings: {} },
@@ -379,10 +385,10 @@ describe("the personal modal's DM choices", () => {
     const fixed = mapPeer(group, start, "U2", 8);
 
     expect(fixed).toEqual({ checked: false, mappings: { U1: 7, U2: 8 }, confirmed: ["U2"] });
-    expect(personalImportBody(catalog, { M9: fixed }, false, "1m")).toBeNull();
+    expect(personalImportBody(catalog, { M9: fixed }, false, "1m", NOW)).toBeNull();
     // Even a checked row can't submit a guess nobody confirmed.
     expect(
-      personalImportBody(catalog, { M9: { ...fixed, checked: true } }, false, "1m"),
+      personalImportBody(catalog, { M9: { ...fixed, checked: true } }, false, "1m", NOW),
     ).toBeNull();
 
     // Confirming Peer 1 by picking it, then checking the row, submits both.
@@ -390,13 +396,15 @@ describe("the personal modal's DM choices", () => {
 
     expect(confirmed.confirmed).toEqual(["U2", "U1"]);
     expect(
-      personalImportBody(catalog, { M9: checkDm(group, confirmed, true) }, false, "1m"),
+      personalImportBody(catalog, { M9: checkDm(group, confirmed, true) }, false, "1m", NOW),
     ).toEqual({
       window: "1m",
       conversations: [{ conversationId: "M9", userMappings: { U1: 7, U2: 8 } }],
     });
     // Checking the row by hand confirms everyone it shows.
-    expect(personalImportBody(catalog, { M9: checkDm(group, fixed, true) }, false, "1m")).toEqual({
+    expect(
+      personalImportBody(catalog, { M9: checkDm(group, fixed, true) }, false, "1m", NOW),
+    ).toEqual({
       window: "1m",
       conversations: [{ conversationId: "M9", userMappings: { U1: 7, U2: 8 } }],
     });
@@ -464,24 +472,143 @@ describe("the personal modal's DM choices", () => {
   it("name and search DMs, hiding ones already imported", () => {
     expect(dmTitle(at(DMS, 0))).toBe("Notes to self");
     expect(dmTitle(at(DMS, 3))).toBe("Person U3, Person U4");
-    expect(idsWhere(DMS, (each) => dmShown(each, DEFAULT_DM_FILTER))).toEqual([
+    expect(idsWhere(DMS, (each) => dmShown(each, DEFAULT_DM_FILTER, "3m", NOW))).toEqual([
       "DSELF",
       "D1",
       "D2",
       "M3",
     ]);
-    expect(idsWhere(DMS, (each) => dmShown(each, { query: "u2@", showImported: true }))).toEqual([
-      "D2",
-    ]);
+    expect(
+      idsWhere(DMS, (each) => dmShown(each, { query: "u2@", showImported: true }, "3m", NOW)),
+    ).toEqual(["D2"]);
   });
 
   it("become the import request with only the people matched", () => {
-    expect(personalImportBody(personalCatalog, initialDmChoices(DMS), false, "1m")).toEqual({
+    expect(personalImportBody(personalCatalog, initialDmChoices(DMS), false, "1m", NOW)).toEqual({
       window: "1m",
       conversations: [
         { conversationId: "DSELF", userMappings: {} },
         { conversationId: "D1", userMappings: { U1: 8 } },
         { conversationId: "M3", userMappings: { U3: 3 } },
+      ],
+    });
+  });
+});
+
+describe("The DM time window", () => {
+  const iso = (window: Parameters<typeof windowCutoffMs>[0], now: string) =>
+    new Date(windowCutoffMs(window, Date.parse(now))).toISOString();
+
+  it("reach back a week in days and months by the UTC calendar, as the server does", () => {
+    expect(iso("1w", "2026-11-30T12:00:00.000Z")).toBe("2026-11-23T12:00:00.000Z");
+    expect(iso("1m", "2026-11-30T12:00:00.000Z")).toBe("2026-10-30T12:00:00.000Z");
+    expect(iso("2m", "2026-11-30T12:00:00.000Z")).toBe("2026-09-30T12:00:00.000Z");
+    expect(iso("3m", "2026-11-30T12:00:00.000Z")).toBe("2026-08-30T12:00:00.000Z");
+    expect(iso("6m", "2026-11-30T12:00:00.000Z")).toBe("2026-05-30T12:00:00.000Z");
+    expect(iso("6m", "2026-02-15T00:00:00.000Z")).toBe("2025-08-15T00:00:00.000Z");
+  });
+
+  it("fall back to the target month's last day from a month end, keeping the time of day", () => {
+    expect(iso("6m", "2026-08-31T12:34:56.789Z")).toBe("2026-02-28T12:34:56.789Z");
+    expect(iso("1m", "2026-03-31T23:59:59.999Z")).toBe("2026-02-28T23:59:59.999Z");
+    expect(iso("2m", "2028-04-30T01:02:03.000Z")).toBe("2028-02-29T01:02:03.000Z");
+    expect(iso("3m", "2026-05-31T08:00:00.000Z")).toBe("2026-02-28T08:00:00.000Z");
+    expect(iso("1m", "2027-01-31T00:00:00.000Z")).toBe("2026-12-31T00:00:00.000Z");
+  });
+
+  it("name each window", () => {
+    expect(windowLabel("1w")).toBe("1 week");
+    expect(windowLabel("1m")).toBe("1 month");
+    expect(windowLabel("2m")).toBe("2 months");
+    expect(windowLabel("3m")).toBe("3 months");
+    expect(windowLabel("6m")).toBe("6 months");
+  });
+
+  it("keep a DM whose last message falls on the cutoff or has no readable time", () => {
+    const cutoff = new Date(windowCutoffMs("3m", NOW)).toISOString();
+
+    expect(dmInWindow(dm({ lastMessageAt: cutoff }), "3m", NOW)).toBe(true);
+    expect(
+      dmInWindow(dm({ lastMessageAt: new Date(Date.parse(cutoff) - 1).toISOString() }), "3m", NOW),
+    ).toBe(false);
+    expect(dmInWindow(dm({ lastMessageAt: "" }), "1w", NOW)).toBe(true);
+  });
+
+  it("keep a DM in the 1-week window when its qualifying parent is inside 1 week, and hide it when outside", () => {
+    const marchNow = Date.parse("2026-03-02T16:00:00.000Z");
+
+    const inside = dm({
+      id: "DMIXED",
+      peers: [peer("U6", 9)],
+      lastMessageAt: "2026-03-01T10:00:00.000Z",
+    });
+
+    const split = dm({
+      id: "DSPLIT",
+      peers: [peer("U7", 10)],
+      lastMessageAt: "2026-02-18T10:00:00.000Z",
+    });
+
+    const conversations = [inside, split];
+    const catalog = { ...personalCatalog, conversations };
+    const start = initialDmChoices(conversations);
+
+    expect(dmShown(inside, DEFAULT_DM_FILTER, "1w", marchNow)).toBe(true);
+    expect(dmShown(split, DEFAULT_DM_FILTER, "1w", marchNow)).toBe(false);
+    expect(selectedDms(conversations, start, false, "1w", marchNow).map((each) => each.id)).toEqual(
+      ["DMIXED"],
+    );
+    expect(personalImportBody(catalog, start, false, "1w", marchNow)).toEqual({
+      window: "1w",
+      conversations: [{ conversationId: "DMIXED", userMappings: { U6: 9 } }],
+    });
+    expect(dmShown(split, DEFAULT_DM_FILTER, "1m", marchNow)).toBe(true);
+    expect(
+      personalImportBody(catalog, start, false, "1m", marchNow)?.conversations.map(
+        (each) => each.conversationId,
+      ),
+    ).toEqual(["DMIXED", "DSPLIT"]);
+  });
+
+  it("leave out DMs quiet since the window's start, and bring them back with their choices", () => {
+    // Four months quiet: inside the scan's 6 months, outside the default 3.
+    const older = dm({ id: "D5", peers: [peer("U6", 9)], lastMessageAt: "2026-07-30T12:00:00Z" });
+    const conversations = [...DMS, older];
+    const catalog = { ...personalCatalog, conversations };
+    const start = initialDmChoices(conversations);
+
+    expect(start.D5).toEqual({ checked: true, mappings: { U6: 9 }, confirmed: [] });
+    expect(idsWhere(conversations, (each) => dmShown(each, DEFAULT_DM_FILTER, "3m", NOW))).toEqual([
+      "DSELF",
+      "D1",
+      "D2",
+      "M3",
+    ]);
+    expect(selectedDms(conversations, start, false, "3m", NOW).map((each) => each.id)).toEqual([
+      "DSELF",
+      "D1",
+      "M3",
+    ]);
+    expect(
+      personalImportBody(catalog, start, false, "3m", NOW)?.conversations.map(
+        (each) => each.conversationId,
+      ),
+    ).toEqual(["DSELF", "D1", "M3"]);
+
+    // A pick made at 6 months survives a trip to 3 months and back.
+    const repicked = { ...start, D5: mapPeer(older, at(start, "D5"), "U6", 11) };
+
+    expect(
+      selectedDms(conversations, repicked, false, "3m", NOW).map((each) => each.id),
+    ).not.toContain("D5");
+    expect(dmShown(older, DEFAULT_DM_FILTER, "6m", NOW)).toBe(true);
+    expect(personalImportBody(catalog, repicked, false, "6m", NOW)).toEqual({
+      window: "6m",
+      conversations: [
+        { conversationId: "DSELF", userMappings: {} },
+        { conversationId: "D1", userMappings: { U1: 8 } },
+        { conversationId: "M3", userMappings: { U3: 3 } },
+        { conversationId: "D5", userMappings: { U6: 11 } },
       ],
     });
   });
