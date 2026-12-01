@@ -88,6 +88,32 @@ matrix("a reply indicator opens its thread", async ({ page, theme }) => {
   await shot(page, "thread-pane", theme);
 });
 
+test("hovering a reply indicator keeps its width, so its right edge stays hovered", async ({
+  page,
+}) => {
+  await open(page, `r/${GENERAL}`);
+  await page.getByRole("button", { name: /^Jump to present$|new messages?$/ }).click();
+
+  const indicator = page.getByRole("button", { name: /^\d+ replies, unread\./ }).first();
+
+  await indicator.evaluate((element) =>
+    element.scrollIntoView({ block: "center", behavior: "instant" }),
+  );
+  await page.mouse.move(0, 0);
+  const before = await indicator.boundingBox();
+
+  if (before === null) {
+    throw new Error("the indicator has no box");
+  }
+
+  // Just inside the right edge, where a narrower "View thread" would leave the pointer outside.
+  await page.mouse.move(before.x + before.width - 2, before.y + before.height / 2);
+
+  await expect(indicator.locator(".thread-indicator-view")).toBeVisible();
+  await expect(indicator.locator(".thread-indicator-last")).toBeHidden();
+  expect((await indicator.boundingBox())?.width).toBe(before.width);
+});
+
 matrix("replying in a thread", async ({ page, theme }) => {
   await open(page, `r/${GENERAL}/t/${THREAD_IDS.generalActive}`, theme);
 
