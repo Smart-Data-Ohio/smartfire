@@ -226,7 +226,7 @@ function canStartListMarker(
     return false;
   }
 
-  if (!/^\d+[.)]$/.test(marker) || /^1[.)]$/.test(marker)) {
+  if (!/^\d+[.)]$/.test(marker) || /^0*1[.)]$/.test(marker)) {
     return true;
   }
 
@@ -825,7 +825,7 @@ function continuesPreviousListItem(
   raw: string,
 ): boolean {
   let cursor = lineStart - 1;
-  let sawUnindentedContinuation = false;
+  let blockFirstIndent: number | null = null;
 
   while (cursor > 0) {
     const prevStart = text.lastIndexOf("\n", cursor - 1) + 1;
@@ -837,10 +837,11 @@ function continuesPreviousListItem(
     }
 
     if (/^[ \t]*$/.test(prefix.rest)) {
-      if (sawUnindentedContinuation) {
+      if (blockFirstIndent !== null && blockFirstIndent <= markerIndent) {
         return false;
       }
 
+      blockFirstIndent = null;
       cursor = prevStart - 1;
       continue;
     }
@@ -859,10 +860,7 @@ function continuesPreviousListItem(
       return false;
     }
 
-    if (indent <= markerIndent) {
-      sawUnindentedContinuation = true;
-    }
-
+    blockFirstIndent = indent;
     cursor = prevStart - 1;
   }
 
