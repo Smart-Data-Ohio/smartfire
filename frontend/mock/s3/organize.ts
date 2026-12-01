@@ -16,7 +16,7 @@ import { conflict, type MockResponse, noContent, notFound, ok, validation } from
 import { booleanField, field, intField, isNumber, type Json, stringField } from "../json.ts";
 import { type Route, route, type S2Context } from "../s2/context.ts";
 import type { SettingsModule } from "../s2/settings.ts";
-import { inSidebar, type RoomRecord } from "../seed.ts";
+import { inSidebar, type RoomRecord, VIEWER_ID } from "../seed.ts";
 import type { Outgoing } from "../sync.ts";
 
 /** `RoomCategory::NAME_LIMIT`. */
@@ -95,7 +95,10 @@ export function createOrganize(ctx: S2Context, settings: SettingsModule): Organi
   /** Every favourite, hidden ones included (`favorites_for_user`). */
   const allFavorites = (): RoomRecord[] =>
     [...world().rooms.values()]
-      .filter((record) => record.membership.favoritePosition !== null)
+      .filter(
+        (record) =>
+          record.memberIds.includes(VIEWER_ID) && record.membership.favoritePosition !== null,
+      )
       .sort(byFavorite);
 
   /** The favourites the sidebar shows, in its order. */
@@ -105,13 +108,7 @@ export function createOrganize(ctx: S2Context, settings: SettingsModule): Organi
    * A room the viewer is a member of, hidden or not: as in the classic controllers, organising
    * calls accept a hidden room, which stays hidden.
    */
-  const memberRoomOr404 = (roomId: number): RoomRecord => {
-    const record = world().rooms.get(roomId);
-
-    if (record === undefined) throw notFound("Room not found");
-
-    return record;
-  };
+  const memberRoomOr404 = (roomId: number): RoomRecord => ctx.roomOr404(roomId);
 
   /** A change to a hidden room's membership publishes nothing: it has no sidebar row. */
   const rowEvents = (records: readonly RoomRecord[]): Outgoing[] =>
@@ -162,11 +159,24 @@ export function createOrganize(ctx: S2Context, settings: SettingsModule): Organi
     const events: Outgoing[] = [];
 
     for (const record of world().rooms.values()) {
-      if (record.membership.roomCategoryId !== categoryId) continue;
+      if (
+        !record.memberIds.includes(VIEWER_ID) ||
+        record.membership.roomCategoryId !== categoryId
+      ) {
+        continue;
+      }
 
       setMembership(record, { roomCategoryId: null });
 
-      if (inSidebar(record)) events.push(rowEvent(record));
+      if (inSidebar(record)) {
+        events.push(rowEvent(record));
+      } else if (record.closed === true) {
+        events.push({
+          topic: "user",
+          type: "sidebar.row.removed",
+          data: { roomId: record.room.id },
+        });
+      }
     }
 
     world().categories = world().categories.filter((category) => category.id !== categoryId);
@@ -222,14 +232,24 @@ export function createOrganize(ctx: S2Context, settings: SettingsModule): Organi
       throw validation("roomCategoryId", "Room category must be a number or null");
     }
 
-    if (record.room.kind !== "open" && record.room.kind !== "closed") {
-      throw validation("room", "Only channels can be put in a category");
+    const rawUnfavorite = field(body, "unfavorite");
+    const unfavorite = booleanField(body, "unfavorite");
+
+    if (rawUnfavorite !== undefined && rawUnfavorite !== null && unfavorite === null) {
+      throw validation("unfavorite", "Unfavorite must be a boolean");
     }
 
     if (categoryId !== null) categoryOr404(categoryId);
 
-    setMembership(record, { roomCategoryId: categoryId });
-    ctx.publish(rowEvents([record]));
+    const nextFavorite = unfavorite === true ? null : record.membership.favoritePosition;
+
+    if (
+      record.membership.roomCategoryId !== categoryId ||
+      record.membership.favoritePosition !== nextFavorite
+    ) {
+      setMembership(record, { roomCategoryId: categoryId, favoritePosition: nextFavorite });
+      ctx.publish(rowEvents([record]));
+    }
 
     const row: SidebarRow = ctx.sidebarRow(record);
 
@@ -301,9 +321,7 @@ export function createOrganize(ctx: S2Context, settings: SettingsModule): Organi
 
   const updateInvolvement = (roomId: number, body: Json | undefined): MockResponse => {
     // An invisible room is still the viewer's: it can come back from here.
-    const record = world().rooms.get(roomId);
-
-    if (record === undefined) throw notFound("Room not found");
+    const record = memberRoomOr404(roomId);
 
     const raw = stringField(body, "involvement");
     const involvement = INVOLVEMENTS.find((candidate) => candidate === raw);

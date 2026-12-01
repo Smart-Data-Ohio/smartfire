@@ -3,6 +3,7 @@ import { roomDetailFixture, sidebarFixture, sidebarRowFixture } from "../api/tes
 import type { RoomCategory, SidebarRow } from "./model.ts";
 import {
   addOverlay,
+  canCategorize,
   dropOverlay,
   favoriteRows,
   isInSlot,
@@ -141,7 +142,7 @@ describe("sidebar organisation reducers", () => {
       3: { favoritePosition: 0 },
       4: { favoritePosition: 1 },
     });
-    expect(placementPatches(view, 3, { kind: "channels" })).toEqual({
+    expect(placementPatches(view, 3, { kind: "home" })).toEqual({
       3: { favoritePosition: null, roomCategoryId: null },
     });
   });
@@ -153,7 +154,55 @@ describe("sidebar organisation reducers", () => {
     expect(rows[3] && isInSlot(view, rows[3], { kind: "favorite", index: 0 })).toBe(true);
     expect(rows[3] && isInSlot(view, rows[3], { kind: "favorite", index: 1 })).toBe(false);
     expect(rows[2] && isInSlot(view, rows[2], { kind: "category", categoryId: 1 })).toBe(true);
-    expect(rows[1] && isInSlot(view, rows[1], { kind: "channels" })).toBe(true);
+    expect(rows[1] && isInSlot(view, rows[1], { kind: "home" })).toBe(true);
     expect(rows[1] && isInSlot(view, rows[1], { kind: "category", categoryId: 1 })).toBe(false);
+
+    const categorizedDm = withMembership(sidebarRowFixture(5, "Maya", "direct", [2]), {
+      roomCategoryId: launch.id,
+    });
+
+    expect(isInSlot(view, categorizedDm, { kind: "category", categoryId: launch.id })).toBe(true);
+    expect(isInSlot(view, categorizedDm, { kind: "home" })).toBe(false);
+  });
+
+  it("counts only shown favourites (excluding invisible rooms) in favoriteRows, placementPatches and isInSlot", () => {
+    const hiddenEng = withMembership(sidebarRowFixture(3, "engineering"), {
+      favoritePosition: 0,
+      involvement: "invisible",
+    });
+
+    const maya = withMembership(sidebarRowFixture(4, "Maya", "direct", [2]), {
+      favoritePosition: 1,
+    });
+
+    const ember = withMembership(sidebarRowFixture(5, "Ember", "direct", [3]), {
+      favoritePosition: 2,
+    });
+
+    const state = loadSidebar(
+      initialState,
+      { ...sidebarFixture([hiddenEng, maya, ember]), categories: [launch, team] },
+      0,
+    );
+
+    const view = state.sidebar;
+
+    expect(favoriteRows(view).map((row) => row.room.id)).toEqual([4, 5]);
+    expect(isInSlot(view, maya, { kind: "favorite", index: 0 })).toBe(true);
+    expect(isInSlot(view, maya, { kind: "favorite", index: 1 })).toBe(false);
+    expect(placementPatches(view, 4, { kind: "favorite", index: 1 })).toEqual({
+      5: { favoritePosition: 0 },
+      4: { favoritePosition: 1 },
+    });
+  });
+
+  it("allows every sidebar room kind in a personal category", () => {
+    for (const kind of ["open", "closed", "board", "voice", "stage", "direct"] as const) {
+      expect(canCategorize(sidebarRowFixture(10, kind, kind))).toBe(true);
+    }
+
+    expect(canCategorize({ ...sidebarRowFixture(11, "Me", "direct", [1]), noteToSelf: true })).toBe(
+      true,
+    );
   });
 });

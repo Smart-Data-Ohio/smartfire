@@ -160,7 +160,7 @@ test("categories are created, folded, reordered and deleted, and it all survives
   await field.fill("Ops");
   await field.press("Enter");
   await expect(heading(page, "category-3")).toHaveText("Ops");
-  await expect(section(page, "category-3")).toContainText("Drag channels here");
+  await expect(section(page, "category-3")).toContainText("Drag conversations here");
   // Focus follows the new category from its draft to the one the server made.
   await expect(heading(page, "category-3")).toBeFocused();
 
@@ -265,11 +265,12 @@ test("favourites: star from the menu, reorder by drag, drop a channel back", asy
   await expect.poll(() => names(page, "favorites")).toEqual(["random", "Maya Okafor"]);
   expect(await names(page, "channels")).toContain("engineering");
 
-  // A direct message can't go in a category: those sections step back while it is dragged.
-  await drag(page, row(section(page, "favorites"), "Maya Okafor"), section(page, "category-2"), {
+  // A direct message can go into a personal category, while Channels still refuses it.
+  await drag(page, row(section(page, "favorites"), "Maya Okafor"), section(page, "channels"), {
     drop: false,
   });
-  await expect(section(page, "category-2")).toHaveAttribute("data-drop-disabled");
+  await expect(section(page, "channels")).toHaveAttribute("data-drop-disabled");
+  await expect(section(page, "category-2")).not.toHaveAttribute("data-drop-disabled");
   await page.keyboard.press("Escape");
   await page.mouse.up();
   expect(await names(page, "favorites")).toEqual(["random", "Maya Okafor"]);
@@ -399,4 +400,89 @@ matrix("boards get their own section after Channels", async ({ page, theme, phon
   await section(page, "boards").hover();
   await section(page, "boards").getByRole("button", { name: "Create a board" }).click();
   await expect(page.getByRole("dialog")).toHaveAccessibleName("Create a board");
+});
+
+test("direct messages can be grouped into personal categories, dragged back, and kept out of shared categories", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 1200 });
+
+  const state = await (await page.request.get("/__mock/state")).json();
+
+  await page.request.post("/__mock/workspace-layout", {
+    headers: { "X-CSRF-Token": state.csrfToken },
+    data: {
+      categories: ["Product"],
+      rooms: [{ roomId: ROOM_IDS.general, category: 0 }],
+    },
+  });
+
+  await openApp(page, `r/${ROOM_IDS.general}`);
+
+  const list = sidebar(page);
+
+  // Right-click a 1:1 DM → Move to → New category… creates a personal category with that DM inside.
+  await row(section(page, "direct"), "Ember").click({ button: "right" });
+  await page
+    .getByRole("menu", { name: "Ember options" })
+    .getByRole("menuitem", { name: "Move to" })
+    .click();
+
+  const moveTo = page.getByRole("menu", { name: "Move to" });
+
+  await expect(moveTo.getByRole("menuitemradio", { name: "Direct messages" })).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
+  await moveTo.getByRole("menuitem", { name: "New category…" }).click();
+
+  const field = list.getByRole("textbox", { name: "New category for Ember" });
+
+  await expect(field).toBeFocused();
+  await field.fill("Admin");
+  await field.press("Enter");
+  await expect(heading(page, "category-3")).toHaveText("Admin");
+  await expect.poll(() => names(page, "category-3")).toEqual(["Ember"]);
+
+  // Drag a group DM into Admin: both DMs stay sorted by name and keep their avatars and close button.
+  const groupDmName = "Jonah Lindqvist, Priya Raman";
+  const groupRow = row(section(page, "direct"), groupDmName);
+
+  await groupRow.scrollIntoViewIfNeeded();
+  await drag(page, groupRow, section(page, "category-3"));
+  await expect.poll(() => names(page, "category-3")).toEqual(["Ember", groupDmName]);
+  await expect(section(page, "category-3").locator(".group-avatars")).toHaveCount(1);
+  await expect(section(page, "category-3").locator('[data-closable="true"]')).toHaveCount(2);
+
+  // A DM still cannot be dropped into a shared workspace category.
+  await drag(page, row(section(page, "category-3"), "Ember"), section(page, "shared-1"), {
+    drop: false,
+  });
+  await expect(section(page, "shared-1")).toHaveAttribute("data-drop-disabled");
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+
+  // Survives a reload.
+  await page.reload();
+  await expect(heading(page, "category-3")).toHaveText("Admin");
+  expect(await names(page, "category-3")).toEqual(["Ember", groupDmName]);
+
+  // Dragging a DM back onto Direct messages removes it from the personal category.
+  await section(page, "direct").scrollIntoViewIfNeeded();
+  await drag(page, row(section(page, "category-3"), "Ember"), section(page, "direct"));
+  await expect.poll(() => names(page, "category-3")).toEqual([groupDmName]);
+  expect(await names(page, "direct")).toContain("Ember");
+
+  // Deleting a personal category holding a DM names Direct messages and returns the DM there.
+  await section(page, "category-3").scrollIntoViewIfNeeded();
+  await section(page, "category-3").hover();
+  await list.getByRole("button", { name: "Admin options" }).click();
+  await page.getByRole("menuitem", { name: "Delete category" }).click();
+
+  const confirm = page.getByRole("alertdialog", { name: "Delete Admin?" });
+
+  await expect(confirm).toContainText("Its conversation goes back to Direct messages");
+  await confirm.getByRole("button", { name: "Delete category" }).click();
+  await expect(section(page, "category-3")).toHaveCount(0);
+  expect(await names(page, "direct")).toContain(groupDmName);
 });

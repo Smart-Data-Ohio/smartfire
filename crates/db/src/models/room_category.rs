@@ -184,7 +184,7 @@ impl RoomCategory {
         Self::ordered_for_user(tx.conn(), user_id).map(Some)
     }
 
-    /// Its rooms go back to Channels (their rows are published), then the category goes.
+    /// Its rooms go back to their home sections (their rows are published), then the category goes.
     pub fn destroy(&self, tx: &mut Tx<'_>) -> Result<()> {
         let membership_ids = query_all(
             tx.conn(),

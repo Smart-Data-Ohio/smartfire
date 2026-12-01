@@ -202,7 +202,7 @@ export async function moveSharedRoom(
   beforeLeaving?.();
 
   actions.organize
-    .moveRoom(roomId, { kind: "channels" })
+    .moveRoom(roomId, { kind: "home" })
     .catch(failed(`Couldn't move ${row.sidebarDisplayName}`));
 
   return true;
