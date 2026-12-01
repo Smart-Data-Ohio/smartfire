@@ -2442,6 +2442,14 @@ async fn spa_api_open_channel_replay_accepts_legacy_pre_deploy_fieldless_retry()
             "iconName": null,
             "userIds": [KEVIN]
         }),
+        json!({
+            "type": "open",
+            "clientRoomId": "legacy-pre-deploy-open",
+            "name": "legacy-open",
+            "iconName": null,
+            "addEveryone": true,
+            "userIds": [KEVIN]
+        }),
     ] {
         let reply = write(&mut david, Method::POST, "/api/v1/rooms", conflicting).await;
         assert_eq!(reply.status, StatusCode::CONFLICT, "{}", reply.text());

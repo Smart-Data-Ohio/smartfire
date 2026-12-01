@@ -451,8 +451,7 @@ fn open_replay_matches_recorded_request(
         // everyone. Accept a pre-deploy field-less retry or explicit `addEveryone: true`, while
         // rejecting explicit `addEveryone: false` or non-empty `userIds`.
         None => match add_everyone {
-            Some(true) => true,
-            None => user_ids.is_empty(),
+            Some(true) | None => user_ids.is_empty(),
             Some(false) => false,
         },
     }
