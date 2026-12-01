@@ -232,15 +232,77 @@ fn render_dom(protected: &str) -> Result<(Dom, NodeId), Error> {
     options.render.width = 80;
     options.render.escaped_char_spans = true;
     options.render.r#unsafe = false;
-    options.render.hardbreaks = true;
+    options.render.hardbreaks = false;
     options.render.github_pre_lang = false;
     let protected = end_autolinks_at_spoilers(protected, &options);
-    let html = comrak::markdown_to_html(&protected, &options);
+    let arena = comrak::Arena::new();
+    let doc = comrak::parse_document(&arena, &protected, &options);
+    let softbreak_marker = replace_softbreaks(doc, &protected);
+    let mut html = String::new();
+    comrak::format_html(doc, &options, &mut html).expect("formatting into String cannot fail");
     let safe = sanitizer::sanitize(&html, &markdown_allowlist()).map_err(Error::Parse)?;
     let mut dom = Dom::new();
     let root = dom.parse_fragment(&safe).map_err(Error::Parse)?;
+    if let Some(marker) = softbreak_marker {
+        restore_softbreaks(&mut dom, root, &marker);
+    }
     constrain_generated_markup(&mut dom, root);
     Ok((dom, root))
+}
+
+/// Replaces Comrak `SoftBreak` nodes (single newlines in paragraphs) with a unique text marker so
+/// they become `<br>` without Comrak's trailing formatting `\n`, keeping `plain_text` and
+/// `legacy_markdown` exact while leaving explicit `LineBreak` nodes (`  \n` / `\\\n`) untouched.
+fn replace_softbreaks<'a>(root: &'a AstNode<'a>, source: &str) -> Option<String> {
+    let softbreaks: Vec<_> = root
+        .descendants()
+        .filter(|node| {
+            matches!(node.data().value, NodeValue::SoftBreak)
+                && !node
+                    .ancestors()
+                    .any(|ancestor| matches!(ancestor.data().value, NodeValue::Image(_)))
+        })
+        .collect();
+    if softbreaks.is_empty() {
+        return None;
+    }
+    let marker = loop {
+        let bytes: [u8; 12] = rand::random();
+        let hex = bytes
+            .iter()
+            .map(|byte| format!("{byte:02X}"))
+            .collect::<String>();
+        let candidate = format!("SMARTFIRESOFTBREAK{hex}");
+        if !source.contains(&candidate) {
+            break candidate;
+        }
+    };
+    for node in softbreaks {
+        node.data_mut().value = NodeValue::Text(marker.clone().into());
+    }
+    Some(marker)
+}
+
+fn restore_softbreaks(dom: &mut Dom, root: NodeId, marker: &str) {
+    for node in dom.descendants(root) {
+        let Some(text) = dom.text(node) else {
+            continue;
+        };
+        if !text.contains(marker) {
+            continue;
+        }
+        let text = text.to_owned();
+        let mut replacements = Vec::new();
+        for (index, part) in text.split(marker).enumerate() {
+            if index > 0 {
+                replacements.push(dom.create_element("br", &[]));
+            }
+            if !part.is_empty() {
+                replacements.push(dom.create_text(part));
+            }
+        }
+        dom.replace_with_nodes(node, &replacements);
+    }
 }
 
 /// What ends a bare URL before a `||` (`AUTOLINK_BREAK`): comrak's autolinks stop at `<`, and
@@ -560,28 +622,6 @@ fn constrain_generated_markup(dom: &mut Dom, root: NodeId) {
                 dom.remove_attr(node, "value");
             } else {
                 dom.detach(node);
-            }
-        }
-        // Comrak emits `<br />\n` for line breaks; stripping the renderer's formatting newline
-        // keeps `plain_text` and `legacy_markdown` from double-counting `<br>` plus `\n`.
-        if dom.local_name(node) == Some("br")
-            && let Some(parent) = dom.parent(node)
-        {
-            let next = dom
-                .children(parent)
-                .iter()
-                .position(|&child| child == node)
-                .and_then(|index| dom.children(parent).get(index + 1).copied());
-            if let Some(next) = next
-                && let Some(rest) = dom.text(next).and_then(|text| text.strip_prefix('\n'))
-            {
-                let rest = rest.to_owned();
-                if rest.is_empty() {
-                    dom.detach(next);
-                } else {
-                    let replacement = dom.create_text(&rest);
-                    dom.replace_with_nodes(next, &[replacement]);
-                }
             }
         }
         if dom.local_name(node) == Some("a") {

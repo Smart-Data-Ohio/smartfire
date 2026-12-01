@@ -384,4 +384,18 @@ fn single_newlines_in_paragraphs_render_as_line_breaks() {
         campfire_richtext::legacy_markdown::render(&loaded.to_html(), &ctx).unwrap(),
         source
     );
+
+    // Explicit CommonMark hard breaks keep their existing `<br>\n` HTML and text behavior.
+    let explicit = "foo  \nbaz";
+    let explicit_html = markdown::render(explicit, &(|_: &str| None), &icons).unwrap();
+    assert_eq!(explicit_html, "<p>foo<br>\nbaz</p>\n");
+    assert_eq!(
+        markdown::plain_text(&explicit_html, &ctx, &icons).unwrap(),
+        "foo\n\nbaz"
+    );
+    let explicit_loaded = Content::load(&explicit_html, &ctx).unwrap();
+    assert_eq!(
+        campfire_richtext::legacy_markdown::render(&explicit_loaded.to_html(), &ctx).unwrap(),
+        "foo\n\nbaz"
+    );
 }

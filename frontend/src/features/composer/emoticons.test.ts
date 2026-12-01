@@ -157,14 +157,26 @@ describe("safety guards", () => {
     "    :)",
     "Intro:\n\n    :)",
     "\t:D",
+    "Title\n===\n    example :)",
+    "Title\n---\n    example :)",
+    "1. Build\n    ~~~sh\n    echo :)\n    ~~~",
+    "1. Build\n    ~~~sh\n    echo :)",
+    "~~~\n> ~~~\n:)\n~~~",
+    "~~~\n> ~~~\n:)",
     "> ~~~\n> :D\n> ~~~",
     "> ```\n> :)\n> ```",
     "[icon]: <icons/Happy :) face.svg>",
     "[ref]: /path/:D",
+    "[`logo`]: <icons/Happy :) face.svg>",
+    "- [icon]: <icons/Happy :) face.svg>",
+    "1. Build\n   [icon]: <icons/Happy :) face.svg>",
     "www.example.test/(:D)",
     "www.example.test/:)",
+    "www.bücher.de/(:D)",
     "7) confirm\n8)",
+    "7) first\n   more detail\n8)",
     "A) first\nB)",
+    "A) first\n   more detail\nB)",
   ])("never converts inside or adjacent to %s on submit", (input) => {
     expect(convertTrailingEmoticon({ text: input, mentions: [] }).text).toBe(input);
   });
@@ -177,20 +189,30 @@ describe("safety guards", () => {
     "    :)",
     "Intro:\n\n    :)",
     "\t:D",
+    "Title\n===\n    example :)",
+    "Title\n---\n    example :)",
+    "1. Build\n    ~~~sh\n    echo :)",
+    "~~~\n> ~~~\n:)",
     "> ~~~\n> :D",
     "> ```\n> :)",
     "- ```\n  :)",
     "https://example.com/:)",
     "www.example.test/(:D)",
+    "www.bücher.de/(:D)",
     "[link](/foo/:)",
     "[icon]: <icons/Happy :)",
+    "[`logo`]: <icons/Happy :)",
+    "- [icon]: <icons/Happy :)",
+    "1. Build\n   [icon]: <icons/Happy :)",
     "foo:/",
     "12:3",
     "C:\\",
     "(option B)",
     "(step 8)",
     "7) confirm\n8)",
+    "7) first\n   more detail\n8)",
     "A) first\nB)",
+    "A) first\n   more detail\nB)",
     "8)",
     "B)",
   ])("never converts live inside %s when typing space", (before) => {
@@ -252,5 +274,12 @@ describe("safety guards", () => {
       convertTrailingEmoticon({ text: "> ~~~\n> :D\n> ~~~\n\noutside :)", mentions: [] }).text,
     ).toBe("> ~~~\n> :D\n> ~~~\n\noutside 🙂");
     expect(convertTrailingEmoticon({ text: "hi\n    :)", mentions: [] }).text).toBe("hi\n    🙂");
+    expect(
+      convertTrailingEmoticon({
+        text: "1. Build\n    ~~~sh\n    echo :)\n    ~~~\n\n    done :)",
+        mentions: [],
+      }).text,
+    ).toBe("1. Build\n    ~~~sh\n    echo :)\n    ~~~\n\n    done 🙂");
+    expect(convertTrailingEmoticon({ text: "Thanks!\n8)", mentions: [] }).text).toBe("Thanks!\n😎");
   });
 });

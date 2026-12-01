@@ -1022,6 +1022,27 @@ describe("emoticon conversion in the composer", () => {
     await waitFor(() => expect(preview).toHaveBeenLastCalledWith(ROOM, "thanks :)"));
   });
 
+  it("preserves leading indentation in preview to match send", async () => {
+    const preview = vi
+      .spyOn(composerActions, "preview")
+      .mockResolvedValue("<pre><code>:)</code></pre>");
+
+    vi.spyOn(actions, "jumpToPresent").mockResolvedValue(undefined);
+    const send = vi.spyOn(actions, "send").mockImplementation(() => undefined);
+
+    render(<Composer roomId={ROOM} placeholder="Message" />);
+    const input = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+
+    emitTextInput(input, "    :)", "insertText");
+    fireEvent.click(screen.getByRole("button", { name: "Attach and more" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Preview message" }));
+
+    await waitFor(() => expect(preview).toHaveBeenCalledWith(ROOM, "    :)"));
+
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(send).toHaveBeenCalledWith(ROOM, "    :)", expect.any(Object)));
+  });
+
   it("respects autoConvertEmoticons: false", async () => {
     showAccountPreferences({ version: 1, autoConvertEmoticons: false }, false);
     vi.spyOn(actions, "jumpToPresent").mockResolvedValue(undefined);

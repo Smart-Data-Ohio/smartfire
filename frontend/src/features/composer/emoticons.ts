@@ -90,16 +90,18 @@ export interface UndoEmoticonResult {
 
 const FENCE_OPEN_RE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 
-const LIST_ITEM_PREFIX_RE = /^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]+/;
+const LIST_ITEM_PREFIX_RE = /^( {0,3})([-+*]|\d{1,9}[.)])([ \t]+)(.*)$/;
 
 const BLOCK_BOUNDARY_RE = /^ {0,3}(?:#{1,6}(?:[ \t]|$)|(?:[-*_][ \t]*){3,}$)/;
 
+const SETEXT_UNDERLINE_RE = /^ {0,3}(?:=+|-+)[ \t]*$/;
+
 const LINE_QUOTE_PREFIX_RE = /^(?:[ \t]*>[ \t]*)*[ \t]*$/;
 
-const REF_DEF_RE = /^ {0,3}\[[^\]\n]+\]:[ \t]*(.*)$/;
+const REF_DEF_RE = /^\[(?:[^\]\\\n]|\\.)+\]:[ \t]*(.*)$/;
 
 const URL_RE =
-  /(?:https?:\/\/|mailto:)[^\s<>]+|(?:^|(?<=[\s*_~(]))www\.[a-z0-9-]+(?:\.[a-z0-9-]+)+[^\s<>]*/gi;
+  /(?:https?:\/\/|mailto:)[^\s<>]+|(?:^|(?<=[\s*_~(]))www\.[\p{L}\p{M}\p{N}-]+(?:\.[\p{L}\p{M}\p{N}-]+)+[^\s<>]*/giu;
 
 const TRAILING_PUNCT_RE = /^[.!?,)\]"'”’]/;
 
@@ -109,11 +111,11 @@ interface LinePrefix {
   readonly rest: string;
 }
 
-function stripBlockquotePrefix(line: string): LinePrefix {
+function stripBlockquotePrefix(line: string, maxDepth = Number.POSITIVE_INFINITY): LinePrefix {
   let cursor = 0;
   let quoteDepth = 0;
 
-  while (cursor < line.length) {
+  while (cursor < line.length && quoteDepth < maxDepth) {
     let spaces = 0;
 
     while (spaces < 3 && line[cursor + spaces] === " ") {
@@ -151,6 +153,42 @@ function leadingColumns(text: string): number {
   return columns;
 }
 
+function columnsWidth(text: string, startColumn = 0): number {
+  let columns = startColumn;
+
+  for (const ch of text) {
+    if (ch === "\t") {
+      columns += 4 - (columns % 4);
+    } else {
+      columns += 1;
+    }
+  }
+
+  return columns;
+}
+
+/** Strips `target` leading columns, preserving any partial tab remainder as spaces. */
+function sliceFromColumn(text: string, target: number): string {
+  let columns = 0;
+  let index = 0;
+
+  while (index < text.length && columns < target) {
+    const ch = text[index];
+
+    if (ch === " ") {
+      columns += 1;
+      index += 1;
+    } else if (ch === "\t") {
+      columns += 4 - (columns % 4);
+      index += 1;
+    } else {
+      break;
+    }
+  }
+
+  return columns > target ? " ".repeat(columns - target) + text.slice(index) : text.slice(index);
+}
+
 function matchFenceOpen(rest: string): { readonly char: string; readonly len: number } | null {
   const match = FENCE_OPEN_RE.exec(rest);
   const marker = match?.[1];
@@ -163,8 +201,8 @@ function matchFenceOpen(rest: string): { readonly char: string; readonly len: nu
   return { char: marker[0] ?? "`", len: marker.length };
 }
 
-function isClosingFence(rest: string, char: string, len: number, listNested: boolean): boolean {
-  const trimmed = listNested ? rest.replace(/^[ \t]+/, "") : rest.replace(/^ {0,3}/, "");
+function isClosingFence(rest: string, char: string, len: number): boolean {
+  const trimmed = rest.replace(/^ {0,3}/, "");
   let count = 0;
 
   while (trimmed[count] === char) {
@@ -182,12 +220,19 @@ function codeBlockRanges(text: string): Span[] {
     readonly char: string;
     readonly len: number;
     readonly quoteDepth: number;
-    readonly listNested: boolean;
+    readonly contentIndent: number;
     readonly start: number;
   } | null = null;
 
-  let indented: { readonly quoteDepth: number; readonly start: number } | null = null;
+  let indented: {
+    readonly quoteDepth: number;
+    readonly minIndent: number;
+    readonly start: number;
+  } | null = null;
+
+  let listIndents: number[] = [];
   let canStartIndented = true;
+  let inParagraph = false;
   let prevQuoteDepth = 0;
   let lineStart = 0;
 
@@ -196,21 +241,44 @@ function codeBlockRanges(text: string): Span[] {
     const lineEnd = newline === -1 ? text.length : newline;
     const nextLineStart = newline === -1 ? text.length : newline + 1;
     const line = text.slice(lineStart, lineEnd);
-    const { quoteDepth, rest } = stripBlockquotePrefix(line);
 
     if (fence !== null) {
-      if (quoteDepth < fence.quoteDepth) {
+      const quoted = stripBlockquotePrefix(line, fence.quoteDepth);
+
+      if (quoted.quoteDepth < fence.quoteDepth) {
+        ranges.push({ start: fence.start, end: lineStart });
+        fence = null;
+        listIndents = [];
+        canStartIndented = true;
+        inParagraph = false;
+      } else if (/^[ \t]*$/.test(quoted.rest)) {
+        prevQuoteDepth = fence.quoteDepth;
+
+        if (newline === -1) {
+          break;
+        }
+
+        lineStart = nextLineStart;
+        continue;
+      } else if (fence.contentIndent > 0 && leadingColumns(quoted.rest) < fence.contentIndent) {
         ranges.push({ start: fence.start, end: lineStart });
         fence = null;
         canStartIndented = true;
+        inParagraph = false;
       } else {
-        if (isClosingFence(rest, fence.char, fence.len, fence.listNested)) {
+        const fenceLine =
+          fence.contentIndent === 0
+            ? quoted.rest
+            : sliceFromColumn(quoted.rest, fence.contentIndent);
+
+        if (isClosingFence(fenceLine, fence.char, fence.len)) {
           ranges.push({ start: fence.start, end: nextLineStart });
           fence = null;
           canStartIndented = true;
+          inParagraph = false;
         }
 
-        prevQuoteDepth = quoteDepth;
+        prevQuoteDepth = quoted.quoteDepth;
 
         if (newline === -1) {
           break;
@@ -221,19 +289,22 @@ function codeBlockRanges(text: string): Span[] {
       }
     }
 
+    const { quoteDepth, rest } = stripBlockquotePrefix(line);
+
     if (quoteDepth !== prevQuoteDepth) {
       if (indented !== null && quoteDepth < indented.quoteDepth) {
         ranges.push({ start: indented.start, end: lineStart });
         indented = null;
       }
 
+      listIndents = [];
       canStartIndented = true;
+      inParagraph = false;
     }
 
-    const blank = /^[ \t]*$/.test(rest);
-
-    if (blank) {
+    if (/^[ \t]*$/.test(rest)) {
       canStartIndented = true;
+      inParagraph = false;
       prevQuoteDepth = quoteDepth;
 
       if (newline === -1) {
@@ -246,7 +317,7 @@ function codeBlockRanges(text: string): Span[] {
 
     const columns = leadingColumns(rest);
 
-    if (indented !== null && quoteDepth === indented.quoteDepth && columns >= 4) {
+    if (indented !== null && quoteDepth === indented.quoteDepth && columns >= indented.minIndent) {
       prevQuoteDepth = quoteDepth;
 
       if (newline === -1) {
@@ -262,32 +333,69 @@ function codeBlockRanges(text: string): Span[] {
       indented = null;
     }
 
-    if (canStartIndented && columns >= 4) {
-      indented = { quoteDepth, start: lineStart };
-      prevQuoteDepth = quoteDepth;
+    while (listIndents.length > 0 && columns < (listIndents[listIndents.length - 1] ?? 0)) {
+      listIndents.pop();
+    }
 
-      if (newline === -1) {
+    let containerIndent = listIndents[listIndents.length - 1] ?? 0;
+    let inner = containerIndent === 0 ? rest : sliceFromColumn(rest, containerIndent);
+    let openedBlock = false;
+
+    while (true) {
+      if (canStartIndented && leadingColumns(inner) >= 4) {
+        indented = { quoteDepth, minIndent: containerIndent + 4, start: lineStart };
+        inParagraph = false;
+        openedBlock = true;
         break;
       }
 
-      lineStart = nextLineStart;
-      continue;
+      const directFence = matchFenceOpen(inner);
+
+      if (directFence !== null) {
+        fence = { ...directFence, quoteDepth, contentIndent: containerIndent, start: lineStart };
+        canStartIndented = true;
+        inParagraph = false;
+        openedBlock = true;
+        break;
+      }
+
+      if (BLOCK_BOUNDARY_RE.test(inner)) {
+        break;
+      }
+
+      const listMatch = LIST_ITEM_PREFIX_RE.exec(inner);
+
+      if (listMatch === null) {
+        break;
+      }
+
+      const lead = listMatch[1] ?? "";
+      const marker = listMatch[2] ?? "";
+      const spaces = listMatch[3] ?? "";
+      const afterMarker = listMatch[4] ?? "";
+      const markerEndCol = columnsWidth(lead + marker, containerIndent);
+      const afterSpacesCol = columnsWidth(spaces, markerEndCol);
+      const indentedAfterMarker = afterSpacesCol - markerEndCol >= 5;
+
+      containerIndent =
+        afterMarker === "" || indentedAfterMarker ? markerEndCol + 1 : afterSpacesCol;
+
+      listIndents.push(containerIndent);
+      canStartIndented = true;
+      inParagraph = false;
+
+      inner = indentedAfterMarker
+        ? " ".repeat(afterSpacesCol - containerIndent) + afterMarker
+        : afterMarker;
     }
 
-    const directFence = matchFenceOpen(rest);
-
-    if (directFence !== null) {
-      fence = { ...directFence, quoteDepth, listNested: false, start: lineStart };
-      canStartIndented = true;
-    } else {
-      const listMatch = LIST_ITEM_PREFIX_RE.exec(rest);
-      const listFence = listMatch === null ? null : matchFenceOpen(rest.slice(listMatch[0].length));
-
-      if (listFence !== null) {
-        fence = { ...listFence, quoteDepth, listNested: true, start: lineStart };
+    if (!openedBlock) {
+      if ((inParagraph && SETEXT_UNDERLINE_RE.test(inner)) || BLOCK_BOUNDARY_RE.test(inner)) {
         canStartIndented = true;
+        inParagraph = false;
       } else {
-        canStartIndented = BLOCK_BOUNDARY_RE.test(rest);
+        canStartIndented = false;
+        inParagraph = true;
       }
     }
 
@@ -417,6 +525,38 @@ function destinationEnd(
   return cursor;
 }
 
+function stripReferenceDefPrefix(line: string) {
+  let offset = 0;
+
+  while (offset < line.length) {
+    const slice = line.slice(offset);
+    const quoted = stripBlockquotePrefix(slice);
+
+    if (quoted.quoteDepth > 0) {
+      offset += quoted.contentOffset;
+      continue;
+    }
+
+    const listMatch = LIST_ITEM_PREFIX_RE.exec(slice);
+
+    if (listMatch !== null) {
+      offset +=
+        (listMatch[1]?.length ?? 0) + (listMatch[2]?.length ?? 0) + (listMatch[3]?.length ?? 0);
+      continue;
+    }
+
+    const spaces = /^[ \t]+/.exec(slice)?.[0].length ?? 0;
+
+    if (spaces > 0) {
+      offset += spaces;
+    }
+
+    break;
+  }
+
+  return { offset, rest: line.slice(offset) };
+}
+
 /** Protects CommonMark link reference definitions (`[label]: <dest>` / `[label]: dest`). */
 function referenceDefinitionRanges(
   text: string,
@@ -430,14 +570,15 @@ function referenceDefinitionRanges(
     const newline = text.indexOf("\n", lineStart);
     const lineEnd = newline === -1 ? text.length : newline;
     const line = text.slice(lineStart, lineEnd);
+    const { offset, rest } = stripReferenceDefPrefix(line);
+    const bracketOffset = lineStart + offset;
 
-    if (!insideAny(code, lineStart, Math.max(lineStart + 1, lineEnd))) {
-      const { contentOffset, rest } = stripBlockquotePrefix(line);
+    if (!insideAny(code, bracketOffset, bracketOffset + 1)) {
       const match = REF_DEF_RE.exec(rest);
 
       if (match !== null) {
         const tail = match[1] ?? "";
-        const tailStart = lineStart + contentOffset + rest.length - tail.length;
+        const tailStart = bracketOffset + rest.length - tail.length;
 
         if (tail.length > 0) {
           const end = destinationEnd(text, tailStart, lineEnd, protectOpen);
@@ -450,9 +591,8 @@ function referenceDefinitionRanges(
           const nextNewline = text.indexOf("\n", nextStart);
           const nextEnd = nextNewline === -1 ? text.length : nextNewline;
           const nextLine = text.slice(nextStart, nextEnd);
-          const nextPrefix = stripBlockquotePrefix(nextLine);
-          const leading = /^[ \t]*/.exec(nextPrefix.rest)?.[0].length ?? 0;
-          const destStart = nextStart + nextPrefix.contentOffset + leading;
+          const nextPrefix = stripReferenceDefPrefix(nextLine);
+          const destStart = nextStart + nextPrefix.offset;
           const end = destinationEnd(text, destStart, nextEnd, protectOpen);
 
           if (end > destStart) {
@@ -596,28 +736,53 @@ function hasUnclosedParenOnLine(text: string, beforeIndex: number): boolean {
   return depth > 0;
 }
 
-function previousNonBlankLine(text: string, lineStart: number): string | null {
+function continuesPreviousListItem(
+  text: string,
+  lineStart: number,
+  markerIndent: number,
+  quoteDepth: number,
+  raw: string,
+): boolean {
   let cursor = lineStart - 1;
 
   while (cursor > 0) {
     const prevStart = text.lastIndexOf("\n", cursor - 1) + 1;
     const line = text.slice(prevStart, cursor);
-    const { rest } = stripBlockquotePrefix(line);
+    const prefix = stripBlockquotePrefix(line);
 
-    if (!/^[ \t]*$/.test(rest)) {
-      return rest.trimStart();
+    if (prefix.quoteDepth !== quoteDepth) {
+      return false;
+    }
+
+    if (!/^[ \t]*$/.test(prefix.rest)) {
+      const indent = leadingColumns(prefix.rest);
+
+      if (indent <= markerIndent) {
+        const trimmed = prefix.rest.trimStart();
+
+        if (raw === "8)") {
+          return /^\d+\)(?:\s|$)/.test(trimmed);
+        }
+
+        if (raw === "B)") {
+          return /^[Aa]\)(?:\s|$)/.test(trimmed);
+        }
+
+        return false;
+      }
     }
 
     cursor = prevStart - 1;
   }
 
-  return null;
+  return false;
 }
 
 function isListMarker(text: string, start: number, end: number, raw: string): boolean {
   const lineStart = text.lastIndexOf("\n", start - 1) + 1;
+  const before = text.slice(lineStart, start);
 
-  if (!LINE_QUOTE_PREFIX_RE.test(text.slice(lineStart, start))) {
+  if (!LINE_QUOTE_PREFIX_RE.test(before)) {
     return false;
   }
 
@@ -627,21 +792,15 @@ function isListMarker(text: string, start: number, end: number, raw: string): bo
     return true;
   }
 
-  const previous = previousNonBlankLine(text, lineStart);
+  const prefix = stripBlockquotePrefix(before);
 
-  if (previous === null) {
-    return false;
-  }
-
-  if (raw === "8)") {
-    return /^\d+\)(?:\s|$)/.test(previous);
-  }
-
-  if (raw === "B)") {
-    return /^[Aa]\)(?:\s|$)/.test(previous);
-  }
-
-  return false;
+  return continuesPreviousListItem(
+    text,
+    lineStart,
+    leadingColumns(prefix.rest),
+    prefix.quoteDepth,
+    raw,
+  );
 }
 
 function validLeftBoundary(
