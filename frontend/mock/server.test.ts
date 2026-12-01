@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vitest";
+import type { DirectUpload } from "../src/gen/DirectUpload.ts";
 import type { MessageDTO } from "../src/gen/MessageDTO.ts";
 import type { MessagePage } from "../src/gen/MessagePage.ts";
 import type { ReadState } from "../src/gen/ReadState.ts";
 import type { RoomDetail } from "../src/gen/RoomDetail.ts";
+import type { ScheduledMessage } from "../src/gen/ScheduledMessage.ts";
 import type { Sidebar } from "../src/gen/Sidebar.ts";
 import type { SyncEvent } from "../src/gen/SyncEvent.ts";
 import { field, type Json, stringField } from "./json.ts";
+import { utf8 } from "./s2/assets.ts";
+import { md5Base64 } from "./s2/digest.ts";
 import { manualScheduler } from "./scheduler.ts";
 import { createMockServer, type MockServer, PAGE_SIZE, SEED_IDS } from "./server.ts";
 
@@ -472,25 +476,64 @@ describe("category mute and activity bulk read parity", () => {
       ),
     ).toBe(true);
 
-    // ScheduledMessage activity items are NOT suppressed by room/category mute (unmuted_activity_sql).
+    // Deleted-thread scheduled_message items stay unreachable (SCHEDULED_THREAD_ACCESS parity).
     const readActivity = await get<{
       items: { id: number; source: { sourceType: string; roomId: number | null } }[];
     }>(server, "/api/v1/activity?status=read");
 
-    const designScheduled = readActivity.items.find(
-      (entry) =>
-        entry.source.sourceType === "scheduled_message" && entry.source.roomId === rooms.design,
+    expect(
+      readActivity.items.some(
+        (entry) =>
+          entry.source.sourceType === "scheduled_message" && entry.source.roomId === rooms.design,
+      ),
+    ).toBe(false);
+
+    // A reachable root (threadId: null) ScheduledMessage item in a muted category is NOT suppressed
+    // by room/category mute (unmuted_activity_sql).
+    const bytes = utf8("hello world");
+
+    const uploadRes = await send(server, "POST", "/api/v1/uploads", {
+      filename: "launch-note.txt",
+      byteSize: bytes.length,
+      checksum: md5Base64(bytes),
+      contentType: "text/plain",
+    });
+
+    expect(uploadRes.status).toBe(200);
+    // SAFETY: 200 from POST /api/v1/uploads returns a DirectUpload payload.
+    const upload = uploadRes.json as DirectUpload;
+
+    const putRes = await server.handleBinary({
+      method: "PUT",
+      path: upload.uploadUrl,
+      bytes,
+      headers: { "Content-Type": "text/plain" },
+    });
+
+    expect(putRes.status).toBe(204);
+
+    const scheduledRes = await send(
+      server,
+      "POST",
+      `/api/v1/rooms/${rooms.launchPlanning}/scheduled_messages`,
+      {
+        markdownSource: "Launch update",
+        sendAt: new Date(NOW + 3_600_000).toISOString(),
+        attachmentSignedIds: [upload.signedId],
+      },
     );
 
-    expect(designScheduled).toBeDefined();
+    expect(scheduledRes.status).toBe(201);
+    // SAFETY: 201 from POST /scheduled_messages returns a ScheduledMessage payload.
+    const scheduled = scheduledRes.json as ScheduledMessage;
 
-    if (designScheduled !== undefined) {
-      const markedUnread = await send(server, "PATCH", `/api/v1/activity/${designScheduled.id}`, {
-        action: "unread",
-      });
-
-      expect(markedUnread.status).toBe(200);
-    }
+    expect(
+      (await send(server, "PATCH", "/api/v1/admin/workspace", { uploadLimitBytes: 4 })).status,
+    ).toBe(200);
+    expect(
+      (await send(server, "POST", `/api/v1/scheduled_messages/${scheduled.id}/send_now`, {}))
+        .status,
+    ).toBe(422);
 
     expect(
       (await get<{ unreadCount: number }>(server, "/api/v1/activity/unread_count")).unreadCount,

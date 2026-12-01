@@ -11,7 +11,12 @@ import {
  * engine's clock agree) and returns the next. `store.ts` wraps them in `setState`.
  */
 
-import { applyActivityItem, applyActivityRead, removeActivityItem } from "./activity.ts";
+import {
+  applyActivityItem,
+  applyActivityRead,
+  noteActivityIgnoresChanged,
+  removeActivityItem,
+} from "./activity.ts";
 import { applyAgentStatus, applyAgentSteps } from "./agents.ts";
 import { applyApprovalUpdated, approvalRequested } from "./approvals.ts";
 import {
@@ -1005,7 +1010,11 @@ export function setBlocks(
 ): State {
   const ignores = applyBlockSnapshot(state.ignores, snapshot, coveredAt, state.me?.user.id ?? null);
 
-  return ignores === state.ignores ? state : { ...state, ignores };
+  if (ignores === state.ignores) {
+    return state;
+  }
+
+  return noteActivityIgnoresChanged({ ...state, ignores }, state.ignores);
 }
 
 /**
@@ -1015,7 +1024,15 @@ export function setBlocks(
 export function applyBlockState(state: State, change: BlockState): State {
   const ignores = applyBlockChange(state.ignores, change, state.me?.user.id ?? null);
 
-  return ignores === state.ignores ? state : { ...state, ignores };
+  if (ignores === state.ignores) {
+    return state;
+  }
+
+  return noteActivityIgnoresChanged(
+    { ...state, ignores },
+    state.ignores,
+    change.ignoredByMe ? undefined : { userId: change.userId, revision: change.revision },
+  );
 }
 
 /** A change may have been missed: the ignore set is stale until a later request lands. */

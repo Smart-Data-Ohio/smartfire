@@ -154,10 +154,7 @@ export function createActivity(
   const items = () => ctx.world().activity;
 
   const reachable = (item: ActivityItem): boolean => {
-    if (item.source.threadId === null || item.source.sourceType === "scheduled_message") {
-      return true;
-    }
-
+    if (item.source.threadId === null) return true;
     const thread = ctx.world().threads.get(item.source.threadId);
 
     return thread !== undefined && canAccessThread(ctx.world(), thread);
