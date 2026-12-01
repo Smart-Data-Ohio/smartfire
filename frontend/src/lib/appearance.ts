@@ -698,6 +698,15 @@ export function accountPreferencesSnapshot(): AppearancePreferences | null {
   return accountPreferences;
 }
 
+/**
+ * The account's latest resolved custom tokens, read directly from `accountPreferences` rather than
+ * the View-Transition-lagged `current.customTokens` so reconciliation never sees stale optimistic
+ * tokens while a rollback transition is still queued.
+ */
+export function accountCustomTokensSnapshot(): ThemeCustomTokens {
+  return resolveAccountCustomTokens(personalAppearance(accountPreferences));
+}
+
 export function showAccountPreferences(preferences: AppearancePreferences | null): void {
   accountPreferences = preferences;
   transition(() => commit(current));

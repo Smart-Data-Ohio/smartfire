@@ -1,6 +1,6 @@
 import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
-  appearanceSnapshot,
+  accountCustomTokensSnapshot,
   baseTokenColours,
   endCustomTokenPreview,
   onAppearanceChange,
@@ -178,7 +178,7 @@ export function PaletteEditor({
       if (inFlightSaves.current > 0) return;
 
       const current = latest.current;
-      const pruned = pruneMatchingDrafts(current, appearanceSnapshot().customTokens);
+      const pruned = pruneMatchingDrafts(current, accountCustomTokensSnapshot());
 
       if (pruned.light === current.light && pruned.dark === current.dark) return;
 
@@ -245,7 +245,7 @@ export function PaletteEditor({
 
         const remaining =
           inFlightSaves.current === 0
-            ? pruneMatchingDrafts(afterSave, appearanceSnapshot().customTokens)
+            ? pruneMatchingDrafts(afterSave, accountCustomTokensSnapshot())
             : afterSave;
 
         if (remaining.light === undefined && remaining.dark === undefined) {
@@ -262,7 +262,7 @@ export function PaletteEditor({
         if (!mounted.current || inFlightSaves.current > 0) return;
 
         const current = latest.current;
-        const pruned = pruneMatchingDrafts(current, appearanceSnapshot().customTokens);
+        const pruned = pruneMatchingDrafts(current, accountCustomTokensSnapshot());
 
         if (pruned.light === current.light && pruned.dark === current.dark) return;
 

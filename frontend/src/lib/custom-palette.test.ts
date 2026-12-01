@@ -542,6 +542,34 @@ describe("contrast", () => {
     expect(cards?.ratio).toBeLessThan(2.1);
   });
 
+  it("composites translucent --accent-solid over each pane independently for messages and Settings contrast", () => {
+    const tokens: ThemeCustomTokens = {
+      light: {
+        "--bg-app": "#ffffff",
+        "--bg-pane": "#00000040",
+        "--accent-solid": "#00000099",
+        "--on-accent": "#ffffff",
+      },
+      dark: {},
+    };
+
+    const report = contrastReport(both(tokens).light);
+    const accentButton = pairOf(report, "--accent-solid", "--bg-pane");
+    const onAccent = pairOf(report, "--on-accent", "--accent-solid");
+
+    // Actual button contrast is ~4.67:1 on messages and ~3.57:1 on Settings (never 2.6:1).
+    expect(accentButton?.passes).toBe(true);
+    expect(accentButton?.ratio).toBeGreaterThanOrEqual(3.5);
+    expect(onAccent?.passes).toBe(true);
+    expect(onAccent?.ratio).toBeGreaterThanOrEqual(4.5);
+
+    // Swatch hexes stay opaque RGB composited cleanly over the messages pane.
+    const swatches = bothSwatches(tokens).light;
+
+    expect(swatches.get("--accent-solid")).toEqual({ r: 76, g: 76, b: 76 });
+    expect(swatches.get("--on-accent")).toEqual({ r: 255, g: 255, b: 255 });
+  });
+
   it("parses computed color(display-p3) and color(srgb-linear) values for workspace derivation", () => {
     expect(parseComputed("color(display-p3 1 1 1)")).toEqual({
       rgb: { r: 255, g: 255, b: 255 },

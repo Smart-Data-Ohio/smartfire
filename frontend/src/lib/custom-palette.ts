@@ -394,6 +394,14 @@ export function presetPaints(
   return new Map(EDITOR_TOKENS.map((token) => [token, paint(token)]));
 }
 
+function accentSolidOnPane(paints: ReadonlyMap<string, Paint>, pane: Rgb): Rgb {
+  const accent = paints.get("--accent-solid");
+
+  if (accent === undefined) return pane;
+
+  return accent.alpha < 1 ? composite(accent.rgb, accent.alpha, pane) : accent.rgb;
+}
+
 /**
  * The colour every token the editor shows starts from, as `#rrggbb` in `theme`: what `read`
  * finds on the page, else the preset's own. Translucent colours are shown composited over their
@@ -406,13 +414,12 @@ export function presetColours(
 ): ReadonlyMap<string, string> {
   const paints = effectivePaints({}, presetPaints(preset, theme, read), {}, theme);
   const pane = paints.get("--bg-pane")?.rgb ?? WHITE_RGB;
+  const accentSolid = accentSolidOnPane(paints, pane);
 
   return new Map(
     PALETTE_FIELDS.map((field) => {
       const paint = paints.get(field.token) ?? { rgb: WHITE_RGB, alpha: 1 };
-
-      const backdrop =
-        field.token === "--on-accent" ? (paints.get("--accent-solid")?.rgb ?? pane) : pane;
+      const backdrop = field.token === "--on-accent" ? accentSolid : pane;
 
       return [
         field.token,
@@ -429,7 +436,6 @@ const SURFACE_OVER_PANE = new Set([
   "--bg-skeleton",
   "--mention-bg",
   "--accent-soft",
-  "--accent-solid",
 ]);
 
 /** Internal keys in `effectivePaints` for `.settings` double-painted over `.app-main`. */
@@ -444,9 +450,9 @@ const SETTINGS_SUNKEN_KEY = "settings:--bg-sunken";
  *   paint `--bg-sidebar` / `--bg-pane` over `.app-shell`, `.settings` paints `--bg-pane` a second
  *   time over `.app-main`, `--bg-selected` over `--bg-sidebar`, and pane-hosted surfaces over
  *   `--bg-pane`).
- * - `--bg-hover` and foreground tokens keep their own alpha so `contrastReport` composites
- *   `--bg-hover` over `--bg-pane`, Settings' double-painted pane and `--bg-sidebar` (taking the
- *   worse ratio) and composites each foreground over the exact background it pairs with.
+ * - `--bg-hover`, `--accent-solid` and foreground tokens keep their own alpha so `contrastReport`
+ *   composites them over each real painted backdrop (`--bg-pane`, Settings' double-painted pane
+ *   and `--bg-sidebar`, taking the worse ratio).
  */
 export function effectivePaints(
   tokens: CustomTokens,
@@ -517,12 +523,12 @@ export function effectiveColours(
 ): ReadonlyMap<string, Rgb> {
   const paints = effectivePaints(tokens, presets, derived, theme);
   const pane = paints.get("--bg-pane")?.rgb ?? WHITE_RGB;
+  const accentSolid = accentSolidOnPane(paints, pane);
 
   return new Map(
     EDITOR_TOKENS.map((token) => {
       const paint = paints.get(token) ?? { rgb: pane, alpha: 1 };
-
-      const backdrop = token === "--on-accent" ? (paints.get("--accent-solid")?.rgb ?? pane) : pane;
+      const backdrop = token === "--on-accent" ? accentSolid : pane;
 
       return [token, paint.alpha < 1 ? composite(paint.rgb, paint.alpha, backdrop) : paint.rgb];
     }),
@@ -724,11 +730,16 @@ export function contrastReport(paints: ReadonlyMap<string, Paint>): readonly Con
             ratioAgainst(fg, composite(bgPaint.rgb, bgPaint.alpha, settingsPane)),
             ratioAgainst(fg, composite(bgPaint.rgb, bgPaint.alpha, sidebar)),
           )
-        : pair.background === "--bg-sunken" && settingsSunken !== undefined
-          ? Math.min(ratioAgainst(fg, bgPaint.rgb), ratioAgainst(fg, settingsSunken))
-          : pair.background === "--bg-pane"
-            ? Math.min(ratioAgainst(fg, bgPaint.rgb), ratioAgainst(fg, settingsPane))
-            : ratioAgainst(fg, bgPaint.rgb);
+        : pair.background === "--accent-solid" && bgPaint.alpha < 1
+          ? Math.min(
+              ratioAgainst(fg, composite(bgPaint.rgb, bgPaint.alpha, pane)),
+              ratioAgainst(fg, composite(bgPaint.rgb, bgPaint.alpha, settingsPane)),
+            )
+          : pair.background === "--bg-sunken" && settingsSunken !== undefined
+            ? Math.min(ratioAgainst(fg, bgPaint.rgb), ratioAgainst(fg, settingsSunken))
+            : pair.background === "--bg-pane"
+              ? Math.min(ratioAgainst(fg, bgPaint.rgb), ratioAgainst(fg, settingsPane))
+              : ratioAgainst(fg, bgPaint.rgb);
 
     const foreground = LABELS.get(pair.foreground) ?? pair.foreground;
     const background = (LABELS.get(pair.background) ?? pair.background).toLowerCase();

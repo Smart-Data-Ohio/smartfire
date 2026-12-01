@@ -8,6 +8,7 @@ import {
 } from "../../lib/appearance.ts";
 import type { CustomTokensPatch } from "../../lib/custom-palette.ts";
 import { applyWorkspaceStyles } from "../../lib/workspace-styles.ts";
+import { saveAccountPersonalAppearance, settings } from "../../sync/settings.ts";
 import { PaletteEditor } from "./palette-editor.tsx";
 
 const accent = () => document.documentElement.style.getPropertyValue("--accent-solid");
@@ -420,6 +421,70 @@ it("retains unsaved drafts across a failed optimistic save", async () => {
   expect(screen.getByRole("button", { name: "Save colours" })).toHaveProperty("disabled", false);
   expect(accentInput).toHaveProperty("value", "#4353ff");
   expect(accent()).toBe("#4353ff");
+});
+
+it("retains drafts across a failed save when startViewTransition defers the rollback callback", async () => {
+  const user = userEvent.setup();
+  const transitions: Array<() => void> = [];
+  let rejectSave: (error: Error) => void = () => undefined;
+
+  const updateSpy = vi.spyOn(settings, "updateAppearance").mockImplementation(
+    () =>
+      new Promise((_resolve, reject) => {
+        rejectSave = reject;
+      }),
+  );
+
+  Object.defineProperty(document, "startViewTransition", {
+    configurable: true,
+    value: (callback: () => void) => {
+      transitions.push(callback);
+
+      return {};
+    },
+  });
+
+  try {
+    render(
+      <PaletteEditor disabled={false} onSave={(patch) => saveAccountPersonalAppearance(patch)} />,
+    );
+
+    const accentInput = screen.getByRole("textbox", { name: "Accent hex value" });
+
+    await user.clear(accentInput);
+    await user.type(accentInput, "#4353ff");
+    await user.click(screen.getByRole("button", { name: "Save colours" }));
+
+    // Let saveAccountPersonalAppearance enqueue the optimistic transition, then paint it.
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(transitions).toHaveLength(1);
+    act(() => {
+      transitions[0]?.();
+    });
+
+    // Server rejects: rollback enqueues a deferred View Transition before the promise rejects.
+    await act(async () => {
+      rejectSave(new Error("save failed"));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(transitions).toHaveLength(2);
+
+    // Run the deferred rollback transition.
+    act(() => {
+      transitions[1]?.();
+    });
+
+    // Draft, Save button and live preview must all survive the deferred rollback intact.
+    expect(accentInput).toHaveProperty("value", "#4353ff");
+    expect(screen.getByRole("button", { name: "Save colours" })).toHaveProperty("disabled", false);
+    expect(accent()).toBe("#4353ff");
+  } finally {
+    updateSpy.mockRestore();
+    Reflect.deleteProperty(document, "startViewTransition");
+  }
 });
 
 it("resolves workspace CSS aliases against explicit custom tokens inside the editor", async () => {
