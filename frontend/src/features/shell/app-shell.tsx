@@ -47,7 +47,11 @@ export function useAppIndicators(roomId: number | null, page: Page): void {
       : sidebarTotals(state.sidebar).unreadRooms,
   );
 
-  const unread = useStore((state) => sidebarTotals(state.sidebar).unreadRooms > 0);
+  const unread = useStore(
+    (state) =>
+      sidebarTotals(state.sidebar).unreadRooms > 0 || (state.activity.unreadCount ?? 0) > 0,
+  );
+
   const room = useStore((state) => (roomId === null ? null : (state.sidebar.rows[roomId] ?? null)));
 
   useEffect(() => {

@@ -5,6 +5,7 @@ import {
   newThreadDraftKey,
   readDraft,
   readMentionDraft,
+  readSuppressedEmoticons,
   writeDraft,
 } from "./draft.ts";
 
@@ -79,5 +80,38 @@ describe("composer drafts", () => {
 
     expect(readDraft(newThreadDraftKey(12, 501))).toBe("");
     expect(readDraft(draftKey(12, null))).toBe("room text");
+  });
+
+  it("persists, validates, and clears suppressed emoticon ranges alongside drafts", () => {
+    const key = draftKey(46, null);
+    const suppressed = [{ start: 6, raw: ":D" }];
+
+    writeDraft(key, "other :D ", [], suppressed);
+    const revision = draftRevision(key);
+
+    expect(readSuppressedEmoticons(key)).toEqual(suppressed);
+
+    // Rewriting identical suppressed ranges does not bump the revision.
+    writeDraft(key, "other :D ", [], suppressed);
+    expect(draftRevision(key)).toBe(revision);
+
+    // Clearing the draft clears its suppressed emoticon metadata too.
+    writeDraft(key, "");
+    expect(readSuppressedEmoticons(key)).toEqual([]);
+    expect(sessionStorage.getItem(`${key}.suppressedEmoticons`)).toBeNull();
+  });
+
+  it.each([
+    '{"start":6}',
+    '[{"start":"6","raw":":D"}]',
+    '[{"start":6,"raw":":)"}]',
+    '[{"start":6,"raw":"??"}]',
+    '[{"start":-1,"raw":":D"}]',
+  ])("ignores corrupt, stale, or unknown suppressed emoticon metadata: %s", (metadata) => {
+    const key = draftKey(47, null);
+
+    writeDraft(key, "other :D ");
+    sessionStorage.setItem(`${key}.suppressedEmoticons`, metadata);
+    expect(readSuppressedEmoticons(key)).toEqual([]);
   });
 });

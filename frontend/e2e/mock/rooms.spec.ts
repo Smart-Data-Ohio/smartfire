@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import type { CreateRoom } from "../../src/gen/CreateRoom.ts";
 import {
   DESKTOP,
   expect,
@@ -10,6 +11,7 @@ import {
   shot,
   type Theme,
   test,
+  USER_IDS,
 } from "./support.ts";
 
 const sidebar = (page: Page) => page.getByRole("complementary", { name: "Conversations" });
@@ -184,6 +186,70 @@ test.describe("creating rooms", () => {
 
     await expect(dialog).toBeHidden();
     await expect(page.getByRole("heading", { level: 1, name: "watercooler" })).toBeVisible();
+  });
+
+  test("a public channel starts with just you, accepts optional people, or adds everyone", async ({
+    page,
+  }) => {
+    const payloads: CreateRoom[] = [];
+
+    await page.route("**/api/v1/rooms", async (route) => {
+      if (route.request().method() === "POST") {
+        payloads.push(route.request().postDataJSON());
+      }
+
+      await route.continue();
+    });
+
+    await openApp(page, "rooms/new/open");
+
+    const dialog = page.getByRole("dialog", { name: "Create a channel" });
+    const addEveryone = dialog.getByRole("switch", { name: /Add everyone in the workspace/ });
+    const addPeople = dialog.getByRole("combobox", { name: "Add people" });
+
+    await expect(addEveryone).not.toBeChecked();
+    await expect(addPeople).toBeEnabled();
+    await expect(dialog).not.toContainText("Otherwise everyone in the workspace is in");
+
+    // Pick Maya inline via Enter, confirm a second Enter in the empty search does not submit,
+    // and then create a public channel with just you + Maya.
+    await dialog.getByLabel("Name", { exact: true }).fill("sandbox");
+    await addPeople.fill("Maya");
+    await addPeople.press("Enter");
+    await expect(dialog.getByRole("button", { name: "Remove Maya Okafor" })).toBeVisible();
+    await addPeople.press("Enter");
+    await expect(dialog).toBeVisible();
+    expect(payloads).toHaveLength(0);
+    await dialog.getByRole("button", { name: "Create channel" }).click();
+
+    await expect(dialog).toBeHidden();
+    await expect(page.getByRole("heading", { level: 1, name: "sandbox" })).toBeVisible();
+    expect(payloads[0]).toMatchObject({
+      type: "open",
+      name: "sandbox",
+      userIds: [USER_IDS.maya],
+    });
+    expect(payloads[0]).not.toHaveProperty("addEveryone");
+
+    // Reopen, pick someone, then toggle "Add everyone in the workspace": clears & disables picker.
+    await sidebar(page).getByRole("button", { name: "Add channels" }).click();
+    await page.getByRole("menuitem", { name: "Create a channel…" }).click();
+    await expect(dialog).toBeVisible();
+    await dialog.getByLabel("Name", { exact: true }).fill("town-square");
+    await addPeople.fill("Maya");
+    await dialog.getByRole("option", { name: /Maya/ }).click();
+    await expect(dialog.getByRole("button", { name: "Remove Maya Okafor" })).toBeVisible();
+
+    await addEveryone.click();
+    await expect(addEveryone).toBeChecked();
+    await expect(addPeople).toBeDisabled();
+    await expect(dialog.getByRole("button", { name: "Remove Maya Okafor" })).toHaveCount(0);
+
+    await dialog.getByRole("button", { name: "Create channel" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByRole("heading", { level: 1, name: "town-square" })).toBeVisible();
+    expect(payloads[1]).toMatchObject({ type: "open", name: "town-square", addEveryone: true });
+    expect(payloads[1]).not.toHaveProperty("userIds");
   });
 
   test("nothing is created until the form loads; a failed load can be retried", async ({

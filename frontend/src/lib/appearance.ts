@@ -76,6 +76,10 @@ export interface Appearance {
   readonly customTokens: ThemeCustomTokens;
   /** The workspace's welcome card was put away from Home (`appearancePreferences.welcome`). */
   readonly welcomeDismissed: boolean;
+  /** Whether plain Enter sends a message (default `true`); when `false`, Mod+Enter sends. */
+  readonly enterToSend: boolean;
+  /** Whether typed emoticons like `:)` convert to emoji automatically (default `true`). */
+  readonly autoConvertEmoticons: boolean;
 }
 
 const STORAGE_KEY = "smartfire.appearance";
@@ -106,6 +110,8 @@ const DEFAULTS: Appearance = {
   personalOverride: false,
   customTokens: EMPTY_THEME_TOKENS,
   welcomeDismissed: false,
+  enterToSend: true,
+  autoConvertEmoticons: true,
 };
 
 let current: Appearance = DEFAULTS;
@@ -540,6 +546,8 @@ function commit(next: Omit<Appearance, "theme">): void {
     personalOverride: Object.keys(overrides).length > 0,
     customTokens: resolveAccountCustomTokens(account),
     welcomeDismissed: account?.welcome === "dismissed",
+    enterToSend: account?.enterToSend ?? DEFAULTS.enterToSend,
+    autoConvertEmoticons: account?.autoConvertEmoticons ?? DEFAULTS.autoConvertEmoticons,
   };
   ensureColorSchemeListener();
   writeAttributes(current);
@@ -707,9 +715,17 @@ export function accountCustomTokensSnapshot(): ThemeCustomTokens {
   return resolveAccountCustomTokens(personalAppearance(accountPreferences));
 }
 
-export function showAccountPreferences(preferences: AppearancePreferences | null): void {
+export function showAccountPreferences(
+  preferences: AppearancePreferences | null,
+  animate = true,
+): void {
   accountPreferences = preferences;
-  transition(() => commit(current));
+
+  if (animate) {
+    transition(() => commit(current));
+  } else {
+    commit(current);
+  }
 }
 
 export function setPersonalAppearanceOverride(enabled: boolean): void {

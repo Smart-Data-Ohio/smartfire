@@ -66,6 +66,8 @@ describe("restoreAppearance", () => {
         font: "serif",
         density: "compact",
         motion: "reduce",
+        enterToSend: false,
+        autoConvertEmoticons: false,
       },
     });
     const { restoreAppearance, appearanceSnapshot } = await load();
@@ -75,6 +77,8 @@ describe("restoreAppearance", () => {
       font: "serif",
       density: "compact",
       motion: "reduce",
+      enterToSend: false,
+      autoConvertEmoticons: false,
     });
     expect(stored()).not.toHaveProperty("palette", "ocean");
   });

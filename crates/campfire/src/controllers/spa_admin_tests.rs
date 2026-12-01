@@ -220,6 +220,21 @@ pub(super) async fn dump(a: &TestApp) -> Value {
                                         arguments["body"] = json!("<uuid>");
                                         json!(arguments.to_string())
                                     }
+                                    rusqlite::types::Value::Text(text)
+                                        if table == "audit_logs"
+                                            && name == "details"
+                                            && row.get::<_, String>("action")? == "room.create" =>
+                                    {
+                                        let mut details: Value = serde_json::from_str(&text).unwrap();
+                                        // Classic room forms never record the API's creation-replay
+                                        // parameters (`type`, `add_everyone`, `user_ids`).
+                                        if let Some(map) = details.as_object_mut() {
+                                            map.remove("type");
+                                            map.remove("add_everyone");
+                                            map.remove("user_ids");
+                                        }
+                                        json!(unrandom(&details.to_string()))
+                                    }
                                     rusqlite::types::Value::Text(text) => json!(unrandom(&text)),
                                     rusqlite::types::Value::Blob(bytes) => json!(bytes),
                                 },

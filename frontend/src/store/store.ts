@@ -342,9 +342,7 @@ export const mutations = {
   /** The viewer closed, left or deleted `roomId`: Home no longer goes back to it. */
   clearLastRoom: (roomId: number) => apply((state) => reduce.clearLastRoom(state, roomId)),
   setConnection: (connection: ConnectionStatus) =>
-    apply((state) =>
-      state.connection === connection ? state : { ...state, connection, sidebarCaughtUp: false },
-    ),
+    apply((state) => reduce.setConnection(state, connection)),
   /** Caught up only counts while online: a new connection must catch up again. */
   setSidebarCaughtUp: (caughtUp: boolean) =>
     apply((state) => {
@@ -359,10 +357,8 @@ export const mutations = {
     }
 
     apply((state) => ({
-      ...state,
+      ...reduce.setConnection(state, "offline"),
       accountChanged: true,
-      connection: "offline",
-      sidebarCaughtUp: false,
     }));
 
     // One hook failing must not keep the others from ending what they hold.
@@ -375,7 +371,21 @@ export const mutations = {
     }
   },
   mergeUsers: (users: readonly User[]) => apply((state) => reduce.mergeUsers(state, users)),
-  setPresence: (list: readonly UserPresence[]) => apply((state) => reduce.setPresence(state, list)),
+  beginPresenceRead: (): number => {
+    let readGen = 0;
+
+    apply((state) => {
+      const next = reduce.beginPresenceRead(state);
+
+      readGen = next.presenceClock;
+
+      return next;
+    });
+
+    return readGen;
+  },
+  setPresence: (list: readonly UserPresence[], readGen?: number) =>
+    apply((state) => reduce.setPresence(state, list, readGen)),
   setDndAllowance: (userId: number, allowed: boolean) =>
     apply((state) =>
       state.dndAllowances[userId] === allowed

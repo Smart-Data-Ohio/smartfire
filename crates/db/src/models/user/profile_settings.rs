@@ -328,6 +328,12 @@ fn validate_appearance_preserving(value: &Value, preserved: &Map<String, Value>)
             "motion" => &["system", "reduce", "full"],
             // The Home welcome card, once its person closes it (the guide reopens it).
             "welcome" => &["dismissed"],
+            "enterToSend" | "autoConvertEmoticons" => {
+                if !value.is_boolean() {
+                    return Err(reject(format!("{key} must be a boolean")));
+                }
+                continue;
+            }
             "tokens" | "lightTokens" | "darkTokens" => {
                 let tokens = value
                     .as_object()
@@ -1020,7 +1026,7 @@ mod tests {
     fn appearance_round_trips_v1_and_opaque_versions_without_changing_legacy_columns() {
         let user = id("david");
         for preferences in [
-            json!({"version":1,"palette":"rose","font":"mono","density":"compact","motion":"reduce","tokens":{"--accent":"#abcd","--text":"rgba(10, 20, 30, 0.5)"}}),
+            json!({"version":1,"palette":"rose","font":"mono","density":"compact","motion":"reduce","enterToSend":false,"autoConvertEmoticons":false,"tokens":{"--accent":"#abcd","--text":"rgba(10, 20, 30, 0.5)"}}),
             json!({"version":42,"future":{"nested":[true,null,"keep"]}}),
         ] {
             let t = TestDb::new();
@@ -1067,6 +1073,10 @@ mod tests {
             json!({"version":1,"font":"comic"}),
             json!({"version":1,"density":"small"}),
             json!({"version":1,"motion":"off"}),
+            json!({"version":1,"enterToSend":"false"}),
+            json!({"version":1,"enterToSend":1}),
+            json!({"version":1,"autoConvertEmoticons":"true"}),
+            json!({"version":1,"autoConvertEmoticons":[]}),
             json!({"version":1,"tokens":{"--space-1":"#123456"}}),
             json!({"version":1,"lightTokens":"not-a-map"}),
             json!({"version":1,"lightTokens":{"--space-1":"#123456"}}),

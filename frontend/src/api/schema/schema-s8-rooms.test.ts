@@ -84,6 +84,28 @@ describe("S8 room management schemas", () => {
       Schema.decodeUnknownSync(CreateRoom)({ type: "open", name: null, iconName: null }),
     ).toThrow();
     roundTrips(CreateRoom, { type: "open", clientRoomId: "room-key", name: null, iconName: null });
+    roundTrips(CreateRoom, {
+      type: "open",
+      clientRoomId: "room-key",
+      name: "test",
+      iconName: null,
+      userIds: [7],
+    });
+    roundTrips(CreateRoom, {
+      type: "open",
+      clientRoomId: "room-key",
+      name: "all-hands",
+      iconName: null,
+      addEveryone: true,
+    });
+    roundTrips(CreateRoom, {
+      type: "open",
+      clientRoomId: "room-key",
+      name: "team",
+      iconName: null,
+      userIds: [7],
+      addEveryone: false,
+    });
     roundTrips(UpdateRoom, { type: "open" });
     roundTrips(UpdateRoom, { type: "open", voiceBitrate: null });
     roundTrips(UpdateRoom, { type: "open", voiceBitrate: 384_000 });
@@ -122,6 +144,13 @@ describe("S8 room management schemas", () => {
     ]) {
       expect(() => Schema.decodeUnknownSync(CreateRoom)(value)).toThrow();
       expect(() => Schema.decodeUnknownSync(UpdateRoom)(value)).toThrow();
+    }
+
+    for (const value of [
+      { type: "open", clientRoomId: "k", name: null, iconName: null, userIds: null },
+      { type: "open", clientRoomId: "k", name: null, iconName: null, addEveryone: "true" },
+    ]) {
+      expect(() => Schema.decodeUnknownSync(CreateRoom)(value)).toThrow();
     }
   });
 

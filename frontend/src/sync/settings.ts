@@ -404,13 +404,22 @@ export function saveAccountPersonalAppearance(
       Object.entries(fields).filter(([, value]) => value !== null && value !== undefined),
     );
 
-    showAccountPreferences(preferences);
+    const visual =
+      change.palette !== undefined ||
+      change.font !== undefined ||
+      change.density !== undefined ||
+      change.motion !== undefined ||
+      change.tokens !== undefined ||
+      change.lightTokens !== undefined ||
+      change.darkTokens !== undefined;
+
+    showAccountPreferences(preferences, visual);
 
     try {
       await settings.updateAppearance({ appearancePreferences: { ...change } });
     } catch (error) {
       if (settingsEpoch() === epoch && accountPreferencesSnapshot() === preferences) {
-        showAccountPreferences(before);
+        showAccountPreferences(before, visual);
       }
 
       throw error;

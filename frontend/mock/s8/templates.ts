@@ -437,6 +437,7 @@ export function createTemplates(
                   clientRoomId: ctx.uuid(),
                   name: room.name,
                   iconName: room.iconName,
+                  addEveryone: true,
                 }
               : {
                   type: room.kind,

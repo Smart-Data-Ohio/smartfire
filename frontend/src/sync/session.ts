@@ -28,6 +28,7 @@ import {
   resetRoomRereads,
 } from "../store/join-state.ts";
 import { detailWithRowFacts } from "../store/room-facts.ts";
+import type { State } from "../store/state.ts";
 import { mutations, store } from "../store/store.ts";
 import { Outbox, roomSendRevision, type SendOptions } from "./outbox.ts";
 import { Presence } from "./presence.ts";
@@ -150,11 +151,41 @@ export function resetRoomVisits(): void {
   nextLoad = 0;
 }
 
-/** Everyone the sidebar shows a presence dot for: direct-message members and placeholders. */
-function presenceIds(data: Sidebar): readonly number[] {
-  const ids = new Set<number>(data.directPlaceholderUserIds);
+/** Everyone the sidebar shows a presence dot for: the viewer, direct-message members and placeholders. */
+export function presenceIds(data: Sidebar, viewerId?: number): readonly number[] {
+  const ids = new Set<number>();
+
+  if (viewerId !== undefined) {
+    ids.add(viewerId);
+  }
+
+  for (const id of data.directPlaceholderUserIds) {
+    ids.add(id);
+  }
 
   for (const row of data.rows) {
+    for (const id of row.directMemberIds) {
+      ids.add(id);
+    }
+  }
+
+  return [...ids];
+}
+
+/** Everyone the live sidebar shows a presence dot for, with the viewer first. */
+export function storePresenceIds(state: State, viewerId?: number): readonly number[] {
+  const ids = new Set<number>();
+  const selfId = viewerId ?? state.me?.user.id ?? state.boot?.user.id;
+
+  if (selfId !== undefined) {
+    ids.add(selfId);
+  }
+
+  for (const id of state.sidebar.placeholderUserIds) {
+    ids.add(id);
+  }
+
+  for (const row of Object.values(state.sidebar.rows)) {
     for (const id of row.directMemberIds) {
       ids.add(id);
     }
@@ -187,11 +218,13 @@ export const start = Effect.fn("session.start")(function* () {
     return;
   }
 
-  const ids = presenceIds(loaded.value);
+  const ids = presenceIds(loaded.value, account.user.id);
 
   if (ids.length > 0) {
+    const readGen = mutations.beginPresenceRead();
+
     yield* presence(ids).pipe(
-      Effect.tap((list) => Effect.sync(() => mutations.setPresence(list.presences))),
+      Effect.tap((list) => Effect.sync(() => mutations.setPresence(list.presences, readGen))),
       Effect.catch((error) => Effect.logWarning("presence lookup failed", error.message)),
     );
   }

@@ -1,9 +1,15 @@
 /** Per-conversation drafts in sessionStorage: a room's composer and each thread's keep their own. */
 
-import { decodeDraftMentions } from "../../sync/composer-actions.ts";
+import {
+  decodeDraftMentions,
+  decodeDraftSuppressedEmoticons,
+} from "../../sync/composer-actions.ts";
+import { EMOTICONS, type SuppressedEmoticon } from "./emoticons.ts";
 import type { Mention, MentionText } from "./mentions.ts";
 
 const DRAFT_PREFIX = "smartfire.draft.";
+
+const KNOWN_EMOTICONS = new Set(EMOTICONS.map((entry) => entry.raw));
 
 /**
  * How many times each draft's stored text has changed in this tab. A send that lands late
@@ -73,17 +79,67 @@ export function readMentionDraft(key: string): MentionText {
   return { text, mentions };
 }
 
-export function writeDraft(key: string, text: string, mentions: readonly Mention[] = []): void {
-  const metadata = mentions.length === 0 ? "" : JSON.stringify(mentions);
+/** Validated emoticon ranges the author reverted with Backspace, matching the current draft text. */
+export function readSuppressedEmoticons(key: string): SuppressedEmoticon[] {
+  const text = readDraft(key);
+  const suppressed: SuppressedEmoticon[] = [];
+
+  try {
+    const saved = decodeDraftSuppressedEmoticons(
+      sessionStorage.getItem(`${key}.suppressedEmoticons`) ?? "[]",
+    );
+
+    let end = 0;
+
+    for (const item of saved) {
+      if (
+        item.start < end ||
+        !KNOWN_EMOTICONS.has(item.raw) ||
+        text.slice(item.start, item.start + item.raw.length) !== item.raw
+      ) {
+        continue;
+      }
+
+      suppressed.push(item);
+      end = item.start + item.raw.length;
+    }
+  } catch {
+    // Unavailable storage or stale metadata leaves no suppressed ranges.
+  }
+
+  return suppressed;
+}
+
+export function writeDraft(
+  key: string,
+  text: string,
+  mentions: readonly Mention[] = [],
+  suppressedEmoticons: readonly SuppressedEmoticon[] = [],
+): void {
+  const metadata = text === "" || mentions.length === 0 ? "" : JSON.stringify(mentions);
+
+  const suppressedMetadata =
+    text === "" || suppressedEmoticons.length === 0 ? "" : JSON.stringify(suppressedEmoticons);
+
   const previous = storedDraft(key) ?? lastWritten.get(key) ?? "";
 
   const previousMetadata =
     storedDraft(`${key}.mentions`) ?? lastWritten.get(`${key}.mentions`) ?? "";
 
+  const previousSuppressed =
+    storedDraft(`${key}.suppressedEmoticons`) ??
+    lastWritten.get(`${key}.suppressedEmoticons`) ??
+    "";
+
   lastWritten.set(key, text);
   lastWritten.set(`${key}.mentions`, metadata);
+  lastWritten.set(`${key}.suppressedEmoticons`, suppressedMetadata);
 
-  if (previous !== text || previousMetadata !== metadata) {
+  if (
+    previous !== text ||
+    previousMetadata !== metadata ||
+    previousSuppressed !== suppressedMetadata
+  ) {
     revisions.set(key, draftRevision(key) + 1);
   }
 
@@ -92,6 +148,12 @@ export function writeDraft(key: string, text: string, mentions: readonly Mention
       sessionStorage.removeItem(`${key}.mentions`);
     } else {
       sessionStorage.setItem(`${key}.mentions`, metadata);
+    }
+
+    if (suppressedMetadata === "") {
+      sessionStorage.removeItem(`${key}.suppressedEmoticons`);
+    } else {
+      sessionStorage.setItem(`${key}.suppressedEmoticons`, suppressedMetadata);
     }
 
     if (text === "") {

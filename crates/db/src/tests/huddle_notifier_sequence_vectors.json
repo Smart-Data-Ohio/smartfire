@@ -12962,7 +12962,7 @@
             {
               "id": 1,
               "created_at": "2026-01-01 12:00:00 UTC",
-              "event_type": "huddle_started",
+              "event_type": "huddle_missed",
               "handled_at": null,
               "read_at": null,
               "source_id": 1,
@@ -13039,7 +13039,7 @@
             {
               "id": 1,
               "created_at": "2026-01-01 12:00:00 UTC",
-              "event_type": "huddle_started",
+              "event_type": "huddle_missed",
               "handled_at": null,
               "read_at": null,
               "source_id": 1,
@@ -13091,7 +13091,7 @@
             {
               "id": 1,
               "created_at": "2026-01-01 12:00:00 UTC",
-              "event_type": "huddle_started",
+              "event_type": "huddle_missed",
               "handled_at": "2026-01-01 12:00:06 UTC",
               "read_at": "2026-01-01 12:00:06 UTC",
               "source_id": 1,
@@ -13139,7 +13139,7 @@
                 "activityItemId": 1,
                 "huddleInvitation": {
                   "activityItemId": 1,
-                  "eventType": "huddle_started",
+                  "eventType": "huddle_missed",
                   "state": "handled",
                   "roomId": 9001,
                   "roomName": "David",
@@ -13176,7 +13176,7 @@
             {
               "id": 1,
               "created_at": "2026-01-01 12:00:00 UTC",
-              "event_type": "huddle_started",
+              "event_type": "huddle_missed",
               "handled_at": "2026-01-01 12:00:06 UTC",
               "read_at": "2026-01-01 12:00:06 UTC",
               "source_id": 1,
@@ -13243,7 +13243,7 @@
             {
               "id": 1,
               "created_at": "2026-01-01 12:00:00 UTC",
-              "event_type": "huddle_started",
+              "event_type": "huddle_missed",
               "handled_at": "2026-01-01 12:00:06 UTC",
               "read_at": "2026-01-01 12:00:06 UTC",
               "source_id": 1,
@@ -13324,7 +13324,7 @@
             {
               "id": 1,
               "created_at": "2026-01-01 12:00:00 UTC",
-              "event_type": "huddle_started",
+              "event_type": "huddle_missed",
               "handled_at": "2026-01-01 12:00:06 UTC",
               "read_at": "2026-01-01 12:00:06 UTC",
               "source_id": 1,
@@ -13404,7 +13404,7 @@
             {
               "id": 1,
               "created_at": "2026-01-01 12:00:00 UTC",
-              "event_type": "huddle_started",
+              "event_type": "huddle_missed",
               "handled_at": "2026-01-01 12:00:06 UTC",
               "read_at": "2026-01-01 12:00:06 UTC",
               "source_id": 1,
@@ -13857,7 +13857,7 @@
             {
               "id": 1,
               "created_at": "2026-01-01 12:00:00 UTC",
-              "event_type": "huddle_started",
+              "event_type": "huddle_missed",
               "handled_at": null,
               "read_at": null,
               "source_id": 1,
@@ -13934,7 +13934,7 @@
             {
               "id": 1,
               "created_at": "2026-01-01 12:00:00 UTC",
-              "event_type": "huddle_started",
+              "event_type": "huddle_missed",
               "handled_at": null,
               "read_at": null,
               "source_id": 1,
@@ -13986,7 +13986,7 @@
             {
               "id": 1,
               "created_at": "2026-01-01 12:00:00 UTC",
-              "event_type": "huddle_started",
+              "event_type": "huddle_missed",
               "handled_at": "2026-01-01 12:00:10 UTC",
               "read_at": "2026-01-01 12:00:10 UTC",
               "source_id": 1,
@@ -14034,7 +14034,7 @@
                 "activityItemId": 1,
                 "huddleInvitation": {
                   "activityItemId": 1,
-                  "eventType": "huddle_started",
+                  "eventType": "huddle_missed",
                   "state": "handled",
                   "roomId": 9001,
                   "roomName": "David",
@@ -14071,7 +14071,7 @@
             {
               "id": 1,
               "created_at": "2026-01-01 12:00:00 UTC",
-              "event_type": "huddle_started",
+              "event_type": "huddle_missed",
               "handled_at": "2026-01-01 12:00:10 UTC",
               "read_at": "2026-01-01 12:00:10 UTC",
               "source_id": 1,
@@ -14138,7 +14138,7 @@
             {
               "id": 1,
               "created_at": "2026-01-01 12:00:00 UTC",
-              "event_type": "huddle_started",
+              "event_type": "huddle_missed",
               "handled_at": "2026-01-01 12:00:10 UTC",
               "read_at": "2026-01-01 12:00:10 UTC",
               "source_id": 1,
@@ -14219,7 +14219,7 @@
             {
               "id": 1,
               "created_at": "2026-01-01 12:00:00 UTC",
-              "event_type": "huddle_started",
+              "event_type": "huddle_missed",
               "handled_at": "2026-01-01 12:00:10 UTC",
               "read_at": "2026-01-01 12:00:10 UTC",
               "source_id": 1,
@@ -14299,7 +14299,7 @@
             {
               "id": 1,
               "created_at": "2026-01-01 12:00:00 UTC",
-              "event_type": "huddle_started",
+              "event_type": "huddle_missed",
               "handled_at": "2026-01-01 12:00:10 UTC",
               "read_at": "2026-01-01 12:00:10 UTC",
               "source_id": 1,
@@ -17162,7 +17162,7 @@
             {
               "id": 1,
               "created_at": "2026-01-01 12:00:00 UTC",
-              "event_type": "huddle_started",
+              "event_type": "huddle_missed",
               "handled_at": null,
               "read_at": null,
               "source_id": 1,
@@ -17891,7 +17891,7 @@
             {
               "id": 1,
               "created_at": "2026-01-01 12:00:00 UTC",
-              "event_type": "huddle_started",
+              "event_type": "huddle_missed",
               "handled_at": null,
               "read_at": null,
               "source_id": 1,
@@ -17917,7 +17917,25 @@
               "user_id": 127326141
             }
           ],
-          "broadcasts": [],
+          "broadcasts": [
+            {
+              "stream": "user_149087659_activity",
+              "payload": {
+                "activityItemId": 1,
+                "huddleInvitation": {
+                  "activityItemId": 1,
+                  "eventType": "huddle_ended",
+                  "state": "unread",
+                  "roomId": 9001,
+                  "roomName": "David",
+                  "roomPath": "/rooms/9001",
+                  "callerName": "David",
+                  "readPath": "/activity/1/read?state=read",
+                  "handledPath": "/activity/1/handled?state=handled"
+                }
+              }
+            }
+          ],
           "jobs": [],
           "pushes": [],
           "throttle": [

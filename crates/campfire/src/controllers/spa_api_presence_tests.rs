@@ -604,3 +604,63 @@ async fn push_device_class_from_hello_survives_lease_reestablishment() {
         server.abort();
     }
 }
+
+#[tokio::test]
+async fn fresh_sync_connection_delivers_own_online_presence_after_welcome() {
+    let Some(a) = app(true).await else { return };
+    let (addr, server) = serve(&a).await;
+    let mut browser = a.sign_in(DAVID).await;
+
+    let before: api::PresenceList = parse(
+        &browser
+            .send(get(&format!("/api/v1/presence?ids={DAVID}")))
+            .await,
+    );
+    assert_eq!(
+        before
+            .presences
+            .iter()
+            .map(|row| row.presence)
+            .collect::<Vec<_>>(),
+        [api::Presence::Offline],
+        "before /api/v1/sync establishes a lease, REST reports offline"
+    );
+
+    let mut sync = Sync::connect(addr, &browser.cookie_header(), &[]).await;
+    sync.welcome().await;
+
+    let event = tokio::time::timeout(
+        Duration::from_secs(2),
+        sync.until(
+            |event| {
+                matches!(
+                    &event.payload,
+                    api::SyncPayload::Presence(row)
+                        if row.user_id == DAVID && row.presence == api::Presence::Online
+                )
+            },
+            |_| false,
+        ),
+    )
+    .await
+    .expect("fresh sync connection must receive its own online presence transition");
+    assert_eq!(event.topic, "user");
+
+    let after: api::PresenceList = parse(
+        &browser
+            .send(get(&format!("/api/v1/presence?ids={DAVID}")))
+            .await,
+    );
+    assert_eq!(
+        after
+            .presences
+            .iter()
+            .map(|row| row.presence)
+            .collect::<Vec<_>>(),
+        [api::Presence::Online],
+        "after welcome, REST reflects the established lease"
+    );
+
+    close_device(&a, sync, 0).await;
+    server.abort();
+}

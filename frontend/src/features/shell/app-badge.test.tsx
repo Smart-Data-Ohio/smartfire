@@ -195,3 +195,18 @@ it("does not reassert while loading and removes its event listeners on unmount",
   serviceWorker.dispatchEvent(new MessageEvent("message", { data: { type: "badge-pushed" } }));
   expect(clearAppBadge).toHaveBeenCalledTimes(2);
 });
+
+it("shows the unread bullet in the tab title when Activity has unread items even with no unread rooms", async () => {
+  mutations.loadSidebar(sidebarFixture([]), 0);
+  openApp();
+  expect(document.title).toBe("Smartfire");
+
+  await act(async () =>
+    mutations.setActivityUnreadCount(
+      { unreadCount: 1, unreadRevision: 1, evaluatedAt: "2026-10-10T12:00:00.000000Z" },
+      0,
+    ),
+  );
+  expect(document.title).toBe("• Smartfire");
+  expect(clearAppBadge).toHaveBeenCalledOnce();
+});
