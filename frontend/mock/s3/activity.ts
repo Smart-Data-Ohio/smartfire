@@ -18,6 +18,8 @@ import { type Json, stringField } from "../json.ts";
 import type { ScheduledHooks } from "../s2/composer.ts";
 import { firstId, type Route, route, type S2Context } from "../s2/context.ts";
 import { canAccessThread, iso } from "../s2/model.ts";
+import { inSidebar } from "../seed.ts";
+import type { Outgoing } from "../sync.ts";
 import type { Namer } from "./conversations.ts";
 import { activityStateOf, beforeOf, keysetPage, oneOf, withActivityState } from "./model.ts";
 import { droppedSource } from "./sources.ts";
@@ -134,7 +136,10 @@ function actionOf(body: Json | undefined): ActivityAction {
 }
 
 /** Creates the activity module. */
-export function createActivity(ctx: S2Context): Activity {
+export function createActivity(
+  ctx: S2Context,
+  isRoomMuted: (roomId: number) => boolean = () => false,
+): Activity {
   const items = () => ctx.world().activity;
 
   const reachable = (item: ActivityItem): boolean => {
@@ -147,8 +152,17 @@ export function createActivity(ctx: S2Context): Activity {
   const unreadCount = () => {
     let count = 0;
 
-    for (const item of items().values())
-      if (reachable(item) && activityStateOf(item) === "unread") count++;
+    for (const item of items().values()) {
+      const roomId = item.source.roomId;
+
+      if (
+        reachable(item) &&
+        activityStateOf(item) === "unread" &&
+        (roomId === null || !isRoomMuted(roomId))
+      ) {
+        count++;
+      }
+    }
 
     return count;
   };
@@ -284,6 +298,7 @@ export function createActivity(ctx: S2Context): Activity {
 
   const markAllRead = (): ActivityUnreadCount => {
     const readAt = iso(ctx.now());
+    const affectedRooms = new Set<number>();
     let changed = false;
 
     for (const item of [...items().values()]) {
@@ -294,18 +309,42 @@ export function createActivity(ctx: S2Context): Activity {
       if (next !== item) {
         items().set(item.id, next);
         changed = true;
+
+        if (item.source.sourceType === "message" && item.source.roomId !== null) {
+          affectedRooms.add(item.source.roomId);
+        }
       }
     }
 
     if (changed) {
       ctx.world().activityRevision++;
-      ctx.publish([
+      const readRevision = ctx.world().activityRevision;
+
+      const events: Outgoing[] = [
         {
           topic: "user",
           type: "activity.read",
-          data: { itemIds: null, readAt, ...unreadSnapshot() },
+          data: { itemIds: null, readAt, readRevision, ...unreadSnapshot() },
         },
-      ]);
+      ];
+
+      for (const roomId of affectedRooms) {
+        const record = ctx.world().rooms.get(roomId);
+
+        if (record === undefined) continue;
+
+        record.mentionCount = 0;
+
+        if (inSidebar(record)) {
+          events.push({
+            topic: "user",
+            type: "sidebar.row.upserted",
+            data: ctx.sidebarRow(record),
+          });
+        }
+      }
+
+      ctx.publish(events);
     }
 
     return unreadSnapshot();
@@ -328,11 +367,13 @@ export function createActivity(ctx: S2Context): Activity {
 
     if (itemIds.length > 0) {
       ctx.world().activityRevision++;
+      const readRevision = ctx.world().activityRevision;
+
       ctx.publish([
         {
           topic: "user",
           type: "activity.read",
-          data: { itemIds, readAt, ...unreadSnapshot() },
+          data: { itemIds, readAt, readRevision, ...unreadSnapshot() },
         },
       ]);
     }

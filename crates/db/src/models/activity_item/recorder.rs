@@ -42,6 +42,7 @@ impl ActivityItem {
                 message.thread_id,
                 "thread_activity",
                 Some(user),
+                false,
             )?
         };
         Self::publish_recording_for_user(
@@ -235,6 +236,48 @@ impl ActivityItem {
         Self::record_with_facts(tx, &user, facts, event_type, authorization)
     }
 
+    /// Records a message activity item for one authorized candidate, optionally already marked
+    /// read when the recipient is live-connected and caught up on the root message.
+    pub(crate) fn record_message_for_recipient(
+        tx: &mut Tx<'_>,
+        user_id: i64,
+        message_id: i64,
+        event_type: &str,
+        already_read: bool,
+    ) -> Result<Option<Self>> {
+        let event_type = super::ActivityEventType::parse(event_type)?;
+        let Some(facts) = source_facts(
+            tx,
+            ActivitySource::Message(message_id),
+            super::SourceAuthorization::CallerAuthorized,
+            Some(&PersistedBudgetNoticeReader),
+        )?
+        else {
+            return Ok(None);
+        };
+        let Some(user) = User::find_by_id(tx.conn(), user_id)? else {
+            return Ok(None);
+        };
+        if !Self::can_record_for_recipient(
+            &user,
+            &facts,
+            super::SourceAuthorization::CallerAuthorized,
+        ) {
+            return Ok(None);
+        }
+        let thread = facts.thread_id;
+        Self::record_authorized_with_recipient(
+            tx,
+            user.id,
+            facts.source_type,
+            facts.source_id,
+            thread,
+            event_type.as_str(),
+            Some(&user),
+            already_read,
+        )
+    }
+
     fn record_with_facts(
         tx: &mut Tx<'_>,
         user: &User,
@@ -257,6 +300,7 @@ impl ActivityItem {
             thread,
             event_type.as_str(),
             Some(user),
+            false,
         )
     }
 
@@ -284,6 +328,7 @@ impl ActivityItem {
             Some(event.channel_thread_id),
             event_type,
             None,
+            false,
         )
     }
 
@@ -314,9 +359,11 @@ impl ActivityItem {
             None,
             "work_sla",
             Some(user),
+            false,
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn record_authorized_with_recipient(
         tx: &mut Tx<'_>,
         user_id: i64,
@@ -325,6 +372,7 @@ impl ActivityItem {
         thread_id: Option<i64>,
         event_type: &str,
         recipient: Option<&User>,
+        already_read: bool,
     ) -> Result<Option<Self>> {
         let facts = match source_type {
             "Message" => crate::sql::query_one(
@@ -354,6 +402,7 @@ impl ActivityItem {
                     thread_id,
                     event_type,
                     recipient,
+                    already_read,
                 );
             }
         };
@@ -375,6 +424,7 @@ impl ActivityItem {
                 thread_id,
                 event_type,
                 recipient,
+                already_read,
             )?
         };
         Self::publish_recording(
@@ -390,6 +440,7 @@ impl ActivityItem {
         Ok(item)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn record_visible_for_recipient(
         tx: &mut Tx<'_>,
         user_id: i64,
@@ -398,6 +449,7 @@ impl ActivityItem {
         thread_id: Option<i64>,
         event_type: &str,
         recipient: Option<&User>,
+        already_read: bool,
     ) -> Result<Option<Self>> {
         if let Some(thread_id) =
             thread_id.filter(|_| matches!(event_type, "thread_activity" | "work_update"))
@@ -425,7 +477,11 @@ impl ActivityItem {
                 return Ok(Some(item));
             }
         }
-        let inserted = tx.conn().execute("INSERT INTO activity_items(user_id,source_type,source_id,event_type,created_at,updated_at) VALUES (?,?,?,?,?,?) ON CONFLICT(user_id,source_type,source_id) DO NOTHING",params![user_id,source_type,source_id,event_type,tx.now(),tx.now()])?;
+        let read_at = already_read.then(|| tx.now());
+        let inserted = tx.conn().execute(
+            "INSERT INTO activity_items(user_id,source_type,source_id,event_type,read_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT(user_id,source_type,source_id) DO NOTHING",
+            params![user_id, source_type, source_id, event_type, read_at, tx.now(), tx.now()],
+        )?;
         let item = Self::find_by_user_and_source(tx.conn(), user_id, source_type, source_id)?
             .ok_or(Error::RecordNotFound("ActivityItem"))?;
         if inserted == 1 {

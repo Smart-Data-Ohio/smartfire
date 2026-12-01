@@ -2602,3 +2602,276 @@ async fn non_admin_can_mute_visible_shared_category_and_gets_404_for_hidden_shar
         1
     );
 }
+
+#[tokio::test]
+async fn mute_boundary_transitions_publish_live_activity_badge_and_sidebar_row_updates() {
+    let Some(app) = app().await else {
+        panic!("restored default seed required")
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let router = app.booted.router.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+    let mut david = app.sign_in(DAVID).await;
+    let mut kevin = app.sign_in(KEVIN).await;
+
+    // Seed one unread mention in a shared non-direct room for BOTH David and Kevin.
+    let shared_room: i64 = app
+        .booted
+        .app
+        .db
+        .write(|tx| {
+            for uid in [DAVID, KEVIN] {
+                tx.conn().execute(
+                    "UPDATE memberships SET unread_at=NULL, favorite_position=NULL, room_category_id=NULL WHERE user_id=?",
+                    [uid],
+                )?;
+                tx.conn()
+                    .execute("DELETE FROM activity_items WHERE user_id=?", [uid])?;
+            }
+            let (room, message, created_at): (i64, i64, campfire_db::Timestamp) =
+                tx.conn().query_row(
+                    "SELECT m.room_id, m.id, m.created_at FROM messages m \
+                     JOIN memberships ms_d ON ms_d.room_id=m.room_id AND ms_d.user_id=?1 \
+                     JOIN memberships ms_k ON ms_k.room_id=m.room_id AND ms_k.user_id=?2 \
+                     JOIN rooms r ON r.id=m.room_id \
+                     WHERE r.type!='Rooms::Direct' AND m.thread_id IS NULL AND m.creator_id NOT IN (?1, ?2) AND NOT m.system_note LIMIT 1",
+                    [DAVID, KEVIN],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )?;
+            for uid in [DAVID, KEVIN] {
+                tx.conn().execute(
+                    "UPDATE memberships SET involvement='everything', unread_at=?, last_read_message_id=NULL WHERE user_id=? AND room_id=?",
+                    rusqlite::params![created_at, uid, room],
+                )?;
+                campfire_db::ActivityItem::refresh_unread(tx, uid, "Message", message, "mention")?;
+            }
+            Ok(room)
+        })
+        .await
+        .unwrap();
+
+    let mut david_sync = Sync::connect(addr, &david.cookie_header()).await;
+    let mut kevin_sync = Sync::connect(addr, &kevin.cookie_header()).await;
+
+    async fn await_badge_and_row(
+        sync: &mut Sync,
+        room_id: i64,
+        expected_unread: i64,
+        expect_nonzero_notif: bool,
+        expect_settings_pruned: Option<&str>,
+    ) {
+        let mut saw_badge = false;
+        let mut saw_row = false;
+        let mut saw_settings = expect_settings_pruned.is_none();
+        while !saw_badge || !saw_row || !saw_settings {
+            if let api::ServerFrame::Batch { events } = sync.next().await {
+                for event in events {
+                    match event.payload {
+                        api::SyncPayload::ActivityRead(read)
+                            if read.unread_count == expected_unread =>
+                        {
+                            saw_badge = true;
+                        }
+                        api::SyncPayload::SidebarRowUpserted(row) if row.room.id == room_id => {
+                            let ok_notif = if expect_nonzero_notif {
+                                row.notification_count > 0
+                            } else {
+                                row.notification_count == 0
+                            };
+                            if ok_notif {
+                                saw_row = true;
+                            }
+                        }
+                        api::SyncPayload::SettingsUpdated(settings) => {
+                            if let Some(kind) = expect_settings_pruned {
+                                let empty = match kind {
+                                    "room" => settings.notifications.room_category_mute_until.is_empty(),
+                                    "workspace" => settings.notifications.workspace_category_mute_until.is_empty(),
+                                    _ => false,
+                                };
+                                if empty {
+                                    saw_settings = true;
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+
+    // 1. Personal category move into/out of a muted personal category.
+    let personal_cat: api::RoomCategory = parse(
+        &write(
+            &mut david,
+            Method::POST,
+            "/api/v1/room_categories",
+            json!({"name": "Quiet Zone"}),
+        )
+        .await,
+    );
+    assert_eq!(
+        write(
+            &mut david,
+            Method::PATCH,
+            "/api/v1/settings/notifications",
+            json!({"roomCategoryMute": {"categoryId": personal_cat.id, "duration": "forever"}}),
+        )
+        .await
+        .status,
+        StatusCode::OK
+    );
+
+    assert_eq!(
+        write(
+            &mut david,
+            Method::PUT,
+            &format!("/api/v1/rooms/{shared_room}/category"),
+            json!({"roomCategoryId": personal_cat.id}),
+        )
+        .await
+        .status,
+        StatusCode::OK
+    );
+    await_badge_and_row(&mut david_sync, shared_room, 0, false, None).await;
+
+    assert_eq!(
+        write(
+            &mut david,
+            Method::PUT,
+            &format!("/api/v1/rooms/{shared_room}/category"),
+            json!({"roomCategoryId": null}),
+        )
+        .await
+        .status,
+        StatusCode::OK
+    );
+    await_badge_and_row(&mut david_sync, shared_room, 1, true, None).await;
+
+    // 2. Favorite / unfavorite toggle across a muted personal category.
+    assert_eq!(
+        write(
+            &mut david,
+            Method::PUT,
+            &format!("/api/v1/rooms/{shared_room}/category"),
+            json!({"roomCategoryId": personal_cat.id}),
+        )
+        .await
+        .status,
+        StatusCode::OK
+    );
+    await_badge_and_row(&mut david_sync, shared_room, 0, false, None).await;
+
+    let fav_path = format!("/api/v1/rooms/{shared_room}/favorite");
+    assert_eq!(
+        write(&mut david, Method::POST, &fav_path, json!({}))
+            .await
+            .status,
+        StatusCode::OK
+    );
+    await_badge_and_row(&mut david_sync, shared_room, 1, true, None).await;
+
+    assert_eq!(
+        david.write(Req::new(Method::DELETE, &fav_path)).await.status,
+        StatusCode::OK
+    );
+    await_badge_and_row(&mut david_sync, shared_room, 0, false, None).await;
+
+    // 3. Deleting the muted personal category publishes settings.updated + activity.read + sidebar.row.upserted.
+    assert_eq!(
+        david
+            .write(Req::new(
+                Method::DELETE,
+                &format!("/api/v1/room_categories/{}", personal_cat.id),
+            ))
+            .await
+            .status,
+        StatusCode::NO_CONTENT
+    );
+    await_badge_and_row(&mut david_sync, shared_room, 1, true, Some("room")).await;
+
+    // 4. Shared workspace category move out/in & deletion by admin updates non-admin Kevin live!
+    let shared_cat: Value = parse(
+        &write(
+            &mut david,
+            Method::POST,
+            "/api/v1/workspace_categories",
+            json!({"name": "Shared Muted"}),
+        )
+        .await,
+    );
+    let shared_cat_id = shared_cat["id"].as_i64().unwrap();
+    assert_eq!(
+        write(
+            &mut david,
+            Method::PUT,
+            &format!("/api/v1/rooms/{shared_room}/workspace_category"),
+            json!({"workspaceCategoryId": shared_cat_id, "position": 0}),
+        )
+        .await
+        .status,
+        StatusCode::OK
+    );
+    assert_eq!(
+        write(
+            &mut kevin,
+            Method::PATCH,
+            "/api/v1/settings/notifications",
+            json!({"workspaceCategoryMute": {"categoryId": shared_cat_id, "duration": "forever"}}),
+        )
+        .await
+        .status,
+        StatusCode::OK
+    );
+    assert_eq!(
+        parse::<api::ActivityUnreadCount>(&kevin.send(get("/api/v1/activity/unread_count")).await)
+            .unread_count,
+        0
+    );
+
+    // Admin moves room OUT of muted shared category -> Kevin's badge & sidebar row update live!
+    assert_eq!(
+        write(
+            &mut david,
+            Method::PUT,
+            &format!("/api/v1/rooms/{shared_room}/workspace_category"),
+            json!({"workspaceCategoryId": null, "position": 0}),
+        )
+        .await
+        .status,
+        StatusCode::OK
+    );
+    await_badge_and_row(&mut kevin_sync, shared_room, 1, true, None).await;
+
+    // Admin moves room BACK INTO muted shared category -> Kevin's badge & sidebar row drop to 0 live!
+    assert_eq!(
+        write(
+            &mut david,
+            Method::PUT,
+            &format!("/api/v1/rooms/{shared_room}/workspace_category"),
+            json!({"workspaceCategoryId": shared_cat_id, "position": 0}),
+        )
+        .await
+        .status,
+        StatusCode::OK
+    );
+    await_badge_and_row(&mut kevin_sync, shared_room, 0, false, None).await;
+
+    // Admin deletes the muted shared category -> Kevin gets settings.updated + badge 1 + sidebar row!
+    assert_eq!(
+        david
+            .write(Req::new(
+                Method::DELETE,
+                &format!("/api/v1/workspace_categories/{shared_cat_id}"),
+            ))
+            .await
+            .status,
+        StatusCode::NO_CONTENT
+    );
+    await_badge_and_row(&mut kevin_sync, shared_room, 1, true, Some("workspace")).await;
+
+    server.abort();
+}

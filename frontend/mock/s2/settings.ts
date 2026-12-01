@@ -28,7 +28,14 @@ import {
   stringArrayField,
   stringField,
 } from "../json.ts";
-import { inSidebar, rowTimestamp, timestamp, VIEWER_ID, type World } from "../seed.ts";
+import {
+  inSidebar,
+  type RoomRecord,
+  rowTimestamp,
+  timestamp,
+  VIEWER_ID,
+  type World,
+} from "../seed.ts";
 import { VIEWER_TIME_ZONE } from "./composer.ts";
 import { firstId, type Route, route, type S2Context } from "./context.ts";
 import type { PrimaryAddress } from "./email-addresses.ts";
@@ -278,6 +285,8 @@ export interface SettingsModule {
     readonly appearancePreferences: Json;
   };
   readonly explicitRoomNotification: (roomId: number, changed: boolean) => Settings;
+  /** Whether a room is muted directly or via its effective personal/shared category. */
+  readonly isRoomMuted: (record: RoomRecord) => boolean;
   /** The viewer's primary email address, which linked addresses can replace. */
   readonly primaryAddress: PrimaryAddress;
 }
@@ -998,6 +1007,39 @@ export function createSettings(
       notice: "Google Calendar disconnected.",
     }));
 
+  const muteActive = (mutes: Record<string, string | null>, id: number): boolean => {
+    const key = String(id);
+
+    if (!Object.hasOwn(mutes, key)) return false;
+
+    const until = mutes[key];
+
+    return until === null || (until !== undefined && Date.parse(until) > ctx.now());
+  };
+
+  const isRoomMuted = (record: RoomRecord): boolean => {
+    const { notifications } = current().settings;
+
+    if (muteActive(notifications.roomMuteUntil, record.room.id)) return true;
+
+    if (record.membership.favoritePosition !== null) return false;
+
+    if (record.membership.roomCategoryId !== null) {
+      return muteActive(notifications.roomCategoryMuteUntil, record.membership.roomCategoryId);
+    }
+
+    if (record.room.kind !== "direct") {
+      const workspaceCategoryId =
+        ctx.world().workspacePlacements.get(record.room.id)?.categoryId ?? null;
+
+      if (workspaceCategoryId !== null) {
+        return muteActive(notifications.workspaceCategoryMuteUntil, workspaceCategoryId);
+      }
+    }
+
+    return false;
+  };
+
   return {
     explicitRoomNotification: (roomId, changed) => {
       const held = current();
@@ -1015,6 +1057,7 @@ export function createSettings(
 
       return page();
     },
+    isRoomMuted,
     revision: () => current().settings.revision,
     primaryAddress: {
       get: () => current().settings.profile.emailAddress,

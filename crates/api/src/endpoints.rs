@@ -509,7 +509,7 @@ pub(crate) async fn blob_exists(c: &Ctx, signed_id: &str) -> Result<bool> {
         .map_err(db_error)
 }
 
-const MAX_BULK_READ_ROOMS: usize = 200;
+const MAX_BULK_READ_ROOMS: usize = 1000;
 
 async fn create_rooms_read(c: &mut Ctx) -> Result {
     before_actions(c).await?;
@@ -524,7 +524,7 @@ async fn create_rooms_read(c: &mut Ctx) -> Result {
     if unique.len() > MAX_BULK_READ_ROOMS {
         return Err(fail(
             c,
-            validation("roomIds", "has too many rooms (maximum is 200)"),
+            validation("roomIds", "has too many rooms (maximum is 1000)"),
         ));
     }
     if unique.is_empty() {

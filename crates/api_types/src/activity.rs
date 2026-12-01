@@ -377,6 +377,10 @@ pub struct ActivityItemRemoved {
 pub struct ActivityItemsRead {
     pub item_ids: Option<Vec<i64>>,
     pub read_at: Timestamp,
+    /// Per-user server revision of the write transaction that marked items read (distinct from
+    /// `unread_revision`, which may reflect a later deferred count snapshot).
+    #[ts(type = "number")]
+    pub read_revision: i64,
     pub unread_count: i64,
     /// Per-user server revision of this count. Ignore counts from older revisions.
     #[ts(type = "number")]

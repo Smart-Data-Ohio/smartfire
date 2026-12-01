@@ -864,6 +864,8 @@ export const send = Effect.fn("session.send")(function* (
   return yield* outbox.send(roomId, markdown, options);
 });
 
+const BULK_READ_CHUNK_SIZE = 1000;
+
 function captureReadRollback(
   before: State,
   after: State,
@@ -882,7 +884,11 @@ function captureReadRollback(
 
   const threadMemberships = new Map<
     number,
-    { readonly before: ThreadMembership | null; readonly optimistic: ThreadMembership | null }
+    {
+      readonly roomId: number | null;
+      readonly before: ThreadMembership | null;
+      readonly optimistic: ThreadMembership | null;
+    }
   >();
 
   for (const [id, optimistic] of Object.entries(after.threadMemberships)) {
@@ -890,7 +896,41 @@ function captureReadRollback(
     const previous = before.threadMemberships[threadId];
 
     if (previous !== undefined && previous !== optimistic) {
-      threadMemberships.set(threadId, { before: previous, optimistic });
+      threadMemberships.set(threadId, {
+        roomId: before.threads[threadId]?.roomId ?? null,
+        before: previous,
+        optimistic,
+      });
+    }
+  }
+
+  return { rows, threadMemberships };
+}
+
+function unconfirmedRollback(
+  rollback: RoomReadRollback,
+  confirmed: ReadonlySet<number>,
+): RoomReadRollback {
+  const rows = new Map<number, { readonly before: SidebarRow; readonly optimistic: SidebarRow }>();
+
+  for (const [roomId, entry] of rollback.rows) {
+    if (!confirmed.has(roomId)) {
+      rows.set(roomId, entry);
+    }
+  }
+
+  const threadMemberships = new Map<
+    number,
+    {
+      readonly roomId: number | null;
+      readonly before: ThreadMembership | null;
+      readonly optimistic: ThreadMembership | null;
+    }
+  >();
+
+  for (const [threadId, entry] of rollback.threadMemberships) {
+    if (entry.roomId === null || !confirmed.has(entry.roomId)) {
+      threadMemberships.set(threadId, entry);
     }
   }
 
@@ -923,8 +963,29 @@ export const markRoomsRead = Effect.fn("session.markRoomsRead")(function* (
 
   mutations.markRoomsRead(unique);
   const rollback = captureReadRollback(before, store.getState(), unique);
+  const confirmed = new Set<number>();
 
-  yield* postRoomsRead(unique).pipe(
-    Effect.tapError(() => Effect.sync(() => mutations.rollbackRoomsRead(rollback))),
+  yield* Effect.gen(function* () {
+    for (let offset = 0; offset < unique.length; offset += BULK_READ_CHUNK_SIZE) {
+      const chunk = unique.slice(offset, offset + BULK_READ_CHUNK_SIZE);
+      const reply = yield* postRoomsRead(chunk);
+
+      for (const roomId of reply.roomIds) {
+        confirmed.add(roomId);
+      }
+    }
+  }).pipe(
+    Effect.tapError(() =>
+      Effect.sync(() => mutations.rollbackRoomsRead(unconfirmedRollback(rollback, confirmed))),
+    ),
   );
+
+  // Reconcile optimistic clears if the server skipped any inaccessible or deleted room IDs.
+  if (confirmed.size < unique.length) {
+    const skipped = unconfirmedRollback(rollback, confirmed);
+
+    if (skipped.rows.size > 0 || skipped.threadMemberships.size > 0) {
+      mutations.rollbackRoomsRead(skipped);
+    }
+  }
 });

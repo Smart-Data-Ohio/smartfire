@@ -310,7 +310,11 @@ export interface RoomReadRollback {
   >;
   readonly threadMemberships: ReadonlyMap<
     number,
-    { readonly before: ThreadMembership | null; readonly optimistic: ThreadMembership | null }
+    {
+      readonly roomId: number | null;
+      readonly before: ThreadMembership | null;
+      readonly optimistic: ThreadMembership | null;
+    }
   >;
 }
 

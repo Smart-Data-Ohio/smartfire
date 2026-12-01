@@ -10,6 +10,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { meFixture } from "../../api/testing.ts";
+import { activityLoadStart } from "../../store/activity.ts";
 import { mutations, store } from "../../store/store.ts";
 import { ActionError } from "../../sync/run.ts";
 import { actions } from "../../sync/runtime.ts";
@@ -82,12 +83,21 @@ describe("Rail Activity context menu", () => {
     await waitFor(() => expect(store.getState().activity.unreadCount).toBe(0));
   });
 
-  it("opens on Shift+F10 and shows a disabled item when all caught up", async () => {
-    mutations.setActivityUnreadCount({
-      unreadCount: 0,
-      unreadRevision: 100,
-      evaluatedAt: "2026-10-10T12:00:00.000000000Z",
-    });
+  it("opens on Shift+F10 and shows a disabled item once the unread inbox is verified empty", async () => {
+    mutations.landActivityPage(
+      "all",
+      "unread",
+      {
+        items: [],
+        users: [],
+        unreadCount: 0,
+        unreadRevision: 100,
+        evaluatedAt: "2026-10-10T12:00:00.000000000Z",
+        nextCursor: null,
+      },
+      "replace",
+      activityLoadStart(store.getState(), "all", "unread"),
+    );
 
     await mountRail();
 
@@ -99,6 +109,26 @@ describe("Rail Activity context menu", () => {
 
     expect(markAll.getAttribute("aria-disabled")).toBe("true");
     expect(markAll.textContent).toContain("All caught up");
+  });
+
+  it("keeps Mark all as read enabled on a cold Inbox cache even when unreadCount is 0", async () => {
+    mutations.setActivityUnreadCount({
+      unreadCount: 0,
+      unreadRevision: 100,
+      evaluatedAt: "2026-10-10T12:00:00.000000000Z",
+    });
+
+    const spy = vi.spyOn(actions.activity, "markAllRead").mockResolvedValueOnce(0);
+    const user = await mountRail();
+    const activityButton = screen.getByRole("button", { name: "Activity" });
+
+    fireEvent.contextMenu(activityButton, { clientX: 24, clientY: 160 });
+
+    const markAll = await screen.findByRole("menuitem", { name: "Mark all as read" });
+
+    expect(markAll.getAttribute("aria-disabled")).toBeNull();
+    await user.click(markAll);
+    expect(spy).toHaveBeenCalledTimes(1);
   });
 
   it("shows a danger toast when marking all activity as read fails", async () => {

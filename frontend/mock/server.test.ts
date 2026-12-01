@@ -415,3 +415,60 @@ describe("product tour", () => {
     expect(field(await get<Json>(server, "/__mock/state"), "tourStamps")).toBe(0);
   });
 });
+
+describe("category mute and activity bulk read parity", () => {
+  it("applies category mute precedence to activity unreadCount and sidebar rows, and refreshes mentions on mark-all-read", async () => {
+    const server = quietServer();
+    const launchCategory = SEED_IDS.categories.launch;
+    const beforeCount = await get<{ unreadCount: number }>(server, "/api/v1/activity/unread_count");
+
+    // Mute the Launch personal category (holds #design and #launch-planning).
+    const muted = await send(server, "PATCH", "/api/v1/settings/notifications", {
+      roomCategoryMute: { categoryId: launchCategory, duration: "forever" },
+    });
+
+    expect(muted.status).toBe(200);
+
+    const mutedCount = await get<{ unreadCount: number }>(server, "/api/v1/activity/unread_count");
+    const mutedSidebar = await get<Sidebar>(server, "/api/v1/sidebar");
+    const launchRow = mutedSidebar.rows.find((row) => row.room.id === rooms.launchPlanning);
+
+    expect(mutedCount.unreadCount).toBeLessThan(beforeCount.unreadCount);
+    expect(launchRow?.unreadCount).toBe(0);
+    expect(launchRow?.mentionCount).toBe(0);
+    expect(launchRow?.notificationCount).toBe(0);
+
+    // Unmute Launch, then mark all activity read and verify activity.read carries readRevision
+    // and sidebar.row.upserted clears mentionCount for affected rooms.
+    await send(server, "PATCH", "/api/v1/settings/notifications", {
+      roomCategoryMute: { categoryId: launchCategory, duration: "off" },
+    });
+
+    const events = collect(server);
+    const readAll = await send(server, "POST", "/api/v1/activity/read", {});
+
+    expect(readAll.status).toBe(200);
+
+    const readEvent = events.find((event) => event.type === "activity.read");
+
+    expect(readEvent?.type).toBe("activity.read");
+
+    if (readEvent?.type === "activity.read") {
+      expect(readEvent.data.itemIds).toBeNull();
+      expect(readEvent.data.readRevision).toBe(readEvent.data.unreadRevision);
+      expect(readEvent.data.unreadCount).toBe(0);
+    }
+
+    const rowUpdates = events.filter((event) => event.type === "sidebar.row.upserted");
+
+    expect(rowUpdates.length).toBeGreaterThan(0);
+    expect(
+      rowUpdates.some(
+        (event) =>
+          event.type === "sidebar.row.upserted" &&
+          event.data.room.id === rooms.launchPlanning &&
+          event.data.mentionCount === 0,
+      ),
+    ).toBe(true);
+  });
+});

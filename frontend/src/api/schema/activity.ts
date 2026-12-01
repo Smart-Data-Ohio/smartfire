@@ -239,6 +239,7 @@ export type ActivityItemRemovedPin = Assert<
 export const ActivityItemsRead = Schema.Struct({
   itemIds: Schema.NullOr(Schema.Array(ActivityItemId)),
   readAt: Timestamp,
+  readRevision: Schema.Int,
   unreadCount: Schema.Int,
   unreadRevision: Schema.Int,
   evaluatedAt: EvaluationTimestamp,

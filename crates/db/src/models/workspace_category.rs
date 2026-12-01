@@ -4,8 +4,15 @@ use crate::sql::{CachedStatements, exists, query_all, query_one};
 use crate::{Errors, Event, Result, Room, Timestamp, Tx};
 use rusqlite::{Connection, Row, params};
 
-#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
-pub struct WorkspaceOrganized;
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct WorkspaceOrganized {
+    /// Rooms whose shared category placement changed for viewers with configured shared mutes.
+    #[serde(default)]
+    pub affected_room_ids: Vec<i64>,
+    /// Members whose effective shared-category mute state may have changed.
+    #[serde(default)]
+    pub refresh_activity_user_ids: Vec<i64>,
+}
 
 impl crate::events::Broadcast for WorkspaceOrganized {
     const KIND: &'static str = "WorkspaceCategory#sync_organized";
@@ -79,7 +86,7 @@ impl WorkspaceCategory {
     pub fn create(tx: &mut Tx<'_>, name: &str) -> Result<Self> {
         Self::validate(name)?;
         let id = tx.conn().query_row_cached("INSERT INTO workspace_categories (name, position, created_at, updated_at) VALUES (?, (SELECT COALESCE(MAX(position), -1) + 1 FROM workspace_categories), ?, ?) RETURNING id", params![name, tx.now(), tx.now()], |row| row.get(0))?;
-        tx.emit_after_commit(Event::broadcast(&WorkspaceOrganized));
+        tx.emit_after_commit(Event::broadcast(&WorkspaceOrganized::default()));
         Self::find(tx.conn(), id)
     }
 
@@ -91,7 +98,7 @@ impl WorkspaceCategory {
                 "UPDATE workspace_categories SET name = ?, updated_at = ? WHERE id = ?",
                 params![name, tx.now(), self.id],
             )?;
-            tx.emit_after_commit(Event::broadcast(&WorkspaceOrganized));
+            tx.emit_after_commit(Event::broadcast(&WorkspaceOrganized::default()));
         }
         Self::find(tx.conn(), self.id)
     }
@@ -120,7 +127,7 @@ impl WorkspaceCategory {
             }
         }
         if changed {
-            tx.emit_after_commit(Event::broadcast(&WorkspaceOrganized));
+            tx.emit_after_commit(Event::broadcast(&WorkspaceOrganized::default()));
         }
         Self::ordered(tx.conn()).map(Some)
     }
@@ -139,22 +146,31 @@ impl WorkspaceCategory {
 
     /// Appends this category's rooms to uncategorized and compacts both room and category positions.
     pub fn destroy(&self, tx: &mut Tx<'_>) -> Result<()> {
+        let _ = self.destroy_returning_pruned_users(tx)?;
+        Ok(())
+    }
+
+    /// Like [`Self::destroy`], returning user IDs whose `workspace_category_mute_until` entry was
+    /// pruned so API callers can also publish `settings.updated`.
+    pub fn destroy_returning_pruned_users(&self, tx: &mut Tx<'_>) -> Result<Vec<i64>> {
         Self::find(tx.conn(), self.id)?;
         let mut ids = Self::rooms(tx.conn(), None)?
             .iter()
             .map(|room| room.room_id)
             .collect::<Vec<_>>();
-        ids.extend(
-            Self::rooms(tx.conn(), Some(self.id))?
-                .iter()
-                .map(|room| room.room_id),
-        );
+        let removed_room_ids: Vec<i64> = Self::rooms(tx.conn(), Some(self.id))?
+            .iter()
+            .map(|room| room.room_id)
+            .collect();
+        ids.extend(removed_room_ids.iter().copied());
         tx.conn()
             .execute_cached("DELETE FROM workspace_categories WHERE id = ?", [self.id])?;
         let path = format!("$.workspace_category_mute_until.\"{}\"", self.id);
-        tx.conn().execute(
-            "UPDATE users SET inbox_preferences=json_remove(inbox_preferences, ?), activity_revision=activity_revision+1 WHERE json_type(inbox_preferences, ?) IS NOT NULL",
+        let pruned_users: Vec<i64> = query_all(
+            tx.conn(),
+            "UPDATE users SET inbox_preferences=json_remove(inbox_preferences, ?), activity_revision=activity_revision+1 WHERE json_type(inbox_preferences, ?) IS NOT NULL RETURNING id",
             params![path, path],
+            |row| row.get(0),
         )?;
         write_rooms(tx, None, &ids)?;
         let categories = Self::ordered(tx.conn())?
@@ -162,8 +178,15 @@ impl WorkspaceCategory {
             .map(|row| row.id)
             .collect::<Vec<_>>();
         Self::reorder(tx, &categories)?;
-        tx.emit_after_commit(Event::broadcast(&WorkspaceOrganized));
-        Ok(())
+        tx.emit_after_commit(Event::broadcast(&WorkspaceOrganized {
+            affected_room_ids: if pruned_users.is_empty() {
+                Vec::new()
+            } else {
+                removed_room_ids
+            },
+            refresh_activity_user_ids: pruned_users.clone(),
+        }));
+        Ok(pruned_users)
     }
 
     /// Moves and reorders in the caller's transaction, densely numbering the source and target.
@@ -241,16 +264,28 @@ impl WorkspaceCategory {
             write_rooms(tx, source, &source_ids)?;
         }
         write_rooms(tx, category_id, &target)?;
+        let mut refresh_users = std::collections::BTreeSet::new();
         if source != category_id {
             for cat_id in [source, category_id].into_iter().flatten() {
                 let path = format!("$.workspace_category_mute_until.\"{cat_id}\"");
-                tx.conn().execute(
-                    "UPDATE users SET activity_revision=activity_revision+1 WHERE id IN (SELECT user_id FROM memberships WHERE room_id=?1) AND json_type(inbox_preferences, ?2) IS NOT NULL",
+                let bumped: Vec<i64> = query_all(
+                    tx.conn(),
+                    "UPDATE users SET activity_revision=activity_revision+1 WHERE id IN (SELECT user_id FROM memberships WHERE room_id=?1) AND json_type(inbox_preferences, ?2) IS NOT NULL RETURNING id",
                     params![room_id, path],
+                    |row| row.get(0),
                 )?;
+                refresh_users.extend(bumped);
             }
         }
-        tx.emit_after_commit(Event::broadcast(&WorkspaceOrganized));
+        let refresh_activity_user_ids: Vec<i64> = refresh_users.into_iter().collect();
+        tx.emit_after_commit(Event::broadcast(&WorkspaceOrganized {
+            affected_room_ids: if refresh_activity_user_ids.is_empty() {
+                Vec::new()
+            } else {
+                vec![room_id]
+            },
+            refresh_activity_user_ids,
+        }));
         Ok(())
     }
 
@@ -291,7 +326,7 @@ impl WorkspaceCategory {
             write_rooms(tx, room.workspace_category_id, &ids)?;
         }
         if !importing {
-            tx.emit_after_commit(Event::broadcast(&WorkspaceOrganized));
+            tx.emit_after_commit(Event::broadcast(&WorkspaceOrganized::default()));
         }
         Ok(())
     }

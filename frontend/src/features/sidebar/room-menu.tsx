@@ -157,13 +157,31 @@ function useRoomMuteInfo(roomId: number, fallbackRow?: SidebarRow) {
   const rawRow = sidebar.rows[roomId];
   const patch = sidebar.overlay.memberships[roomId];
   const rawInvolvement = patch?.involvement ?? rawRow?.membership.involvement;
+
+  const effectiveInvolvement =
+    rawInvolvement === undefined
+      ? undefined
+      : roomNotificationLevel(preferences, roomId, rawInvolvement);
+
+  const fallbackInvolvement =
+    fallbackRow === undefined
+      ? undefined
+      : roomNotificationLevel(preferences, roomId, fallbackRow.membership.involvement);
+
   const contextRow = rawRow ?? fallbackRow;
   const context = contextRow === undefined ? undefined : roomMuteContextFor(sidebar, contextRow);
   const directMute = roomDirectlyMuted(preferences, roomId, now);
   const inherited = inheritedCategoryMute(preferences, context, now);
   const inheritedName = categoryNameOf(sidebar, inherited) ?? "category";
 
-  return { directMute, inherited, inheritedName, rawInvolvement };
+  return {
+    directMute,
+    inherited,
+    inheritedName,
+    rawInvolvement,
+    effectiveInvolvement,
+    fallbackInvolvement,
+  };
 }
 
 export function RoomMuteItems({ roomId }: { readonly roomId: number }) {
@@ -353,15 +371,22 @@ export function RoomMenuItems({
   const navigate = useNavigate();
   const closeDirect = useCloseDirect();
 
-  const { directMute, inherited, inheritedName, rawInvolvement } = useRoomMuteInfo(
-    row.room.id,
-    row,
-  );
+  const {
+    directMute,
+    inherited,
+    inheritedName,
+    rawInvolvement,
+    effectiveInvolvement,
+    fallbackInvolvement,
+  } = useRoomMuteInfo(row.room.id, row);
 
   const { favoritePosition, roomCategoryId, involvement } = row.membership;
+  const resolvedInvolvement = effectiveInvolvement ?? fallbackInvolvement ?? involvement;
 
   const individuallyMuted =
-    directMute || rawInvolvement === "muted" || (inherited === null && involvement === "muted");
+    directMute ||
+    effectiveInvolvement === "muted" ||
+    (inherited === null && fallbackInvolvement === "muted");
 
   const starred = favoritePosition !== null;
   const favorite = useFavoritePlace(row.room.id);
@@ -448,7 +473,7 @@ export function RoomMenuItems({
       ) : null}
       {shared.admin && kind !== "direct" ? <SharedItems row={row} shared={shared} /> : null}
       {self ? null : (
-        <SubMenu label="Notifications" icon={involvementChoice(involvement).icon}>
+        <SubMenu label="Notifications" icon={involvementChoice(resolvedInvolvement).icon}>
           <NotificationItems row={row} level={rawInvolvement ?? involvement} />
         </SubMenu>
       )}

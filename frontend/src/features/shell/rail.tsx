@@ -2,7 +2,7 @@ import { Link, useMatchRoute, useNavigate } from "@tanstack/react-router";
 import { type KeyboardEvent, type MouseEvent, type ReactNode, useRef, useState } from "react";
 import { useLongPress } from "../../lib/menu-long-press.ts";
 import { useReducedMotion } from "../../motion/reduced-motion.ts";
-import { useActivityUnread, useHasUnreadActivity } from "../../store/inbox-hooks.ts";
+import { useActivityUnread, useCanMarkAllActivityRead } from "../../store/inbox-hooks.ts";
 import { organizedSidebar } from "../../store/organize.ts";
 import { useStore } from "../../store/store.ts";
 import { actions } from "../../sync/runtime.ts";
@@ -250,7 +250,7 @@ export function Rail() {
   const mentions = useStore((state) => sidebarTotals(state.sidebar).mentions);
   const directUnread = useDirectUnread();
   const activityUnread = useActivityUnread() ?? 0;
-  const hasUnreadActivity = useHasUnreadActivity();
+  const canMarkAllRead = useCanMarkAllActivityRead();
   const [activityMenu, setActivityMenu] = useState<PointMenuRequest | null>(null);
   const [markingAllRead, setMarkingAllRead] = useState(false);
   const menuIds = useRef(0);
@@ -332,8 +332,8 @@ export function Rail() {
         >
           <MenuItem
             icon="check-check"
-            disabled={!hasUnreadActivity || markingAllRead}
-            {...(hasUnreadActivity ? {} : { detail: "All caught up" })}
+            disabled={!canMarkAllRead || markingAllRead}
+            {...(canMarkAllRead ? {} : { detail: "All caught up" })}
             onSelect={markAllActivityRead}
           >
             Mark all as read

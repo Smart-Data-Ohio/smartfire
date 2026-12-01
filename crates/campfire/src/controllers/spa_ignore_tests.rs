@@ -1163,3 +1163,277 @@ async fn ignore_approval_updates_preserve_the_authors_sequence_and_hide_the_bloc
     }
     assert_eq!(increments[0], increments[1]);
 }
+
+#[tokio::test]
+async fn ignore_read_operations_preserve_global_sequence_slots() {
+    use campfire_api_types::SyncPayload;
+    use campfire_db::{
+        ChannelThread, Membership, Message, NewChannelThread, NewMessage, Room, RoomType,
+        ThreadInvolvement, ThreadMembership,
+    };
+
+    let mut observed = Vec::new();
+    for ignored in [false, true] {
+        let a = app(true)
+            .await
+            .expect("seed required")
+            .without_job_runner()
+            .await;
+        let jason = a.sign_in(JASON).await;
+        let mut david = a.sign_in(DAVID).await;
+
+        let (room_pre, thread_pre, room_post) = a
+            .db()
+            .write(move |tx| {
+                let users = [JASON, DAVID];
+                let room_pre =
+                    Room::create_for(tx, RoomType::Closed, Some("Pre ignore"), JASON, &users)?;
+                let room_post =
+                    Room::create_for(tx, RoomType::Closed, Some("Post ignore"), JASON, &users)?;
+                let thread_pre = ChannelThread::create(
+                    tx,
+                    NewChannelThread {
+                        room_id: room_pre.id,
+                        creator_id: JASON,
+                        name: Some("Pre ignore thread".into()),
+                        ..Default::default()
+                    },
+                )?;
+                ThreadMembership::join(tx, thread_pre.id, DAVID)?
+                    .update_involvement(tx, ThreadInvolvement::Everything)?;
+                for room_id in [room_pre.id, room_post.id] {
+                    Membership::find_by_room_and_user(tx.conn(), room_id, DAVID)?
+                        .unwrap()
+                        .read(tx)?;
+                    tx.conn().execute(
+                        "UPDATE memberships SET connected_at=NULL, connections=0 WHERE room_id=? AND user_id=?",
+                        [room_id, DAVID],
+                    )?;
+                }
+
+                // Seed pre-ignore unread mention, thread reply, and active huddle grant from Jason.
+                let pre_msg = Message::create(
+                    tx,
+                    NewMessage {
+                        room_id: room_pre.id,
+                        creator_id: JASON,
+                        markdown_source: Some(format!("Pre mention <@{DAVID}>")),
+                        ..Default::default()
+                    },
+                )?;
+                let pre_reply = Message::create(
+                    tx,
+                    NewMessage {
+                        room_id: room_pre.id,
+                        thread_id: Some(thread_pre.id),
+                        creator_id: JASON,
+                        markdown_source: Some(format!("Pre reply <@{DAVID}>")),
+                        ..Default::default()
+                    },
+                )?;
+                let _ = (pre_msg, pre_reply);
+
+                let direct = Room::find_or_create_direct_for(tx, &[JASON, DAVID], JASON)?;
+                let session_id: i64 = tx.conn().query_row(
+                    "SELECT id FROM sessions WHERE user_id = ? ORDER BY id DESC LIMIT 1",
+                    [JASON],
+                    |row| row.get(0),
+                )?;
+                let membership_id: i64 = tx.conn().query_row(
+                    "SELECT id FROM memberships WHERE room_id = ? AND user_id = ?",
+                    [direct.id, JASON],
+                    |row| row.get(0),
+                )?;
+                let now = tx.now();
+                let grant_id: i64 = tx.conn().query_row(
+                    "INSERT INTO huddle_grants (identity, room_name, session_id, user_id, membership_id, room_id, last_issued_at, last_seen_at, created_at, updated_at) \
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+                    rusqlite::params![
+                        format!("ignore-slot-grant-{ignored}"),
+                        format!("room-{}", direct.id),
+                        session_id,
+                        JASON,
+                        membership_id,
+                        direct.id,
+                        now,
+                        now,
+                        now,
+                        now
+                    ],
+                    |row| row.get(0),
+                )?;
+                campfire_db::ActivityItem::refresh_unread(
+                    tx,
+                    DAVID,
+                    "HuddleGrant",
+                    grant_id,
+                    "huddle_started",
+                )?;
+
+                // Apply ignore policy before posting room_post's mention (so I2 suppresses its activity row when ignored).
+                campfire_db::models::user_block::UserBlock::set(tx, DAVID, JASON, ignored)?;
+                Message::create(
+                    tx,
+                    NewMessage {
+                        room_id: room_post.id,
+                        creator_id: JASON,
+                        markdown_source: Some(format!("Post ignore <@{DAVID}>")),
+                        ..Default::default()
+                    },
+                )?;
+                Ok((room_pre.id, thread_pre.id, room_post.id))
+            })
+            .await
+            .unwrap();
+
+        a.booted.app.broadcasts.settle_sync().await;
+        let (addr, server) = serve(&a).await;
+        let topic = format!("room:{room_pre}");
+        let mut author =
+            Sync::connect(addr, &jason.cookie_header(), std::slice::from_ref(&topic)).await;
+        let mut blocker =
+            Sync::connect(addr, &david.cookie_header(), std::slice::from_ref(&topic)).await;
+        author.welcome().await;
+        blocker.welcome().await;
+        let marker = || {
+            a.booted
+                .app
+                .cable
+                .sync_publish(campfire_cable::sync::SyncPublication::new(
+                    campfire_cable::sync::Audience::Topic(topic.clone()),
+                    serde_json::to_string(&SyncPayload::RoomRead(campfire_api_types::RoomRead {
+                        room_id: room_pre,
+                    }))
+                    .unwrap(),
+                ))
+        };
+        marker();
+        let start = author
+            .until(|e| matches!(e.payload, SyncPayload::RoomRead(_)), |_| false)
+            .await
+            .seq;
+
+        let mut checkpoints = Vec::new();
+        for (path, body) in [
+            (format!("/api/v1/rooms/{room_pre}/read"), json!({})),
+            (format!("/api/v1/threads/{thread_pre}/read"), json!({})),
+            (format!("/api/v1/rooms/{room_post}/read"), json!({})),
+            (
+                "/api/v1/rooms/read".to_owned(),
+                json!({"roomIds": [room_pre, room_post]}),
+            ),
+            ("/api/v1/activity/read".to_owned(), json!({})),
+        ] {
+            let reply = david.write(json_body(Method::POST, &path, &body)).await;
+            assert!(reply.status.is_success(), "{path}: {}", reply.text());
+            a.booted.app.broadcasts.settle_sync().await;
+            marker();
+            let checkpoint = author
+                .until(|e| matches!(e.payload, SyncPayload::RoomRead(_)), |_| false)
+                .await;
+            checkpoints.push(checkpoint.seq - start);
+        }
+        observed.push(checkpoints);
+        server.abort();
+    }
+    assert_eq!(
+        observed[0], observed[1],
+        "global sequence slot counts must be identical whether Jason is ignored or not"
+    );
+}
+
+#[tokio::test]
+async fn mark_all_activity_read_does_not_modify_ignored_authors_saved_item_reminders() {
+    use campfire_db::{Message, NewMessage, Room, RoomType, SavedItem};
+
+    let a = app(true)
+        .await
+        .expect("seed required")
+        .without_job_runner()
+        .await;
+    let mut david = a.sign_in(DAVID).await;
+
+    let (ignored_saved_item_id, visible_item_id) = a
+        .db()
+        .write(|tx| {
+            tx.conn()
+                .execute("DELETE FROM activity_items WHERE user_id = ?", [DAVID])?;
+            let room = Room::create_for(
+                tx,
+                RoomType::Closed,
+                Some("Saved reminder ignore"),
+                JASON,
+                &[JASON, DAVID],
+            )?;
+            let jason_msg = Message::create(
+                tx,
+                NewMessage {
+                    room_id: room.id,
+                    creator_id: JASON,
+                    markdown_source: Some("Remember this".into()),
+                    ..Default::default()
+                },
+            )?;
+            let saved = SavedItem::save_for(tx, DAVID, jason_msg.id, None)?;
+            let ignored_saved_item = campfire_db::ActivityItem::refresh_unread(
+                tx,
+                DAVID,
+                "SavedItem",
+                saved.id,
+                "message_reminder",
+            )?;
+            let session_id: i64 = tx.conn().query_row(
+                "SELECT id FROM sessions WHERE user_id = ? ORDER BY id DESC LIMIT 1",
+                [DAVID],
+                |row| row.get(0),
+            )?;
+            let visible_item = campfire_db::ActivityItem::refresh_unread(
+                tx,
+                DAVID,
+                "Session",
+                session_id,
+                "new_sign_in",
+            )?;
+            campfire_db::models::user_block::UserBlock::set(tx, DAVID, JASON, true)?;
+            Ok((ignored_saved_item.id, visible_item.id))
+        })
+        .await
+        .unwrap();
+
+    // Unread count only counts the visible Session item (1), NOT the ignored author's SavedItem reminder.
+    let before: campfire_api_types::ActivityUnreadCount =
+        parse(&david.send(get("/api/v1/activity/unread_count")).await);
+    assert_eq!(before.unread_count, 1);
+
+    let reply = david
+        .write(json_body(Method::POST, "/api/v1/activity/read", &json!({})))
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+
+    // The visible Session item is marked read, while the ignored author's SavedItem row stays untouched (read_at IS NULL).
+    let (ignored_read_at, visible_read_at): (Option<String>, Option<String>) = a
+        .db()
+        .read(move |conn| {
+            let ignored_read_at: Option<String> = conn.query_row(
+                "SELECT read_at FROM activity_items WHERE id = ?",
+                [ignored_saved_item_id],
+                |row| row.get(0),
+            )?;
+            let visible_read_at: Option<String> = conn.query_row(
+                "SELECT read_at FROM activity_items WHERE id = ?",
+                [visible_item_id],
+                |row| row.get(0),
+            )?;
+            Ok((ignored_read_at, visible_read_at))
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        ignored_read_at, None,
+        "ignored author's SavedItem reminder must not be modified by mark_all_read"
+    );
+    assert!(
+        visible_read_at.is_some(),
+        "visible unread item should be marked read"
+    );
+}

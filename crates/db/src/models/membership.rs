@@ -470,10 +470,12 @@ impl Membership {
                 params![category_id, tx.now(), self.id],
             )?;
             self.reload(tx.conn())?;
-            if self.category_mute_may_change(tx.conn(), previous, category_id)? {
+            let refresh_activity =
+                self.category_mute_may_change(tx.conn(), previous, category_id)?;
+            if refresh_activity {
                 super::user::profile_settings::bump_revision(tx, self.user_id)?;
             }
-            self.emit_organized(tx, vec![self.id]);
+            self.emit_organized_with_activity(tx, vec![self.id], refresh_activity);
         }
         Ok(())
     }
@@ -506,9 +508,19 @@ impl Membership {
 
     /// `sidebar.row.upserted` for these memberships of this person, after commit.
     fn emit_organized(&self, tx: &mut Tx<'_>, membership_ids: Vec<i64>) {
+        self.emit_organized_with_activity(tx, membership_ids, false);
+    }
+
+    fn emit_organized_with_activity(
+        &self,
+        tx: &mut Tx<'_>,
+        membership_ids: Vec<i64>,
+        refresh_activity: bool,
+    ) {
         crate::models::room_category::SidebarOrganized {
             user_id: self.user_id,
             membership_ids,
+            refresh_activity,
             ..Default::default()
         }
         .emit(tx);
@@ -550,10 +562,12 @@ impl Membership {
                 params![position, tx.now(), self.id],
             )?;
             self.reload(tx.conn())?;
-            if favorite_toggled && self.inherits_configured_category_mute(tx.conn())? {
+            let refresh_activity =
+                favorite_toggled && self.inherits_configured_category_mute(tx.conn())?;
+            if refresh_activity {
                 super::user::profile_settings::bump_revision(tx, self.user_id)?;
             }
-            self.emit_organized(tx, vec![self.id]);
+            self.emit_organized_with_activity(tx, vec![self.id], refresh_activity);
         }
         Ok(())
     }
@@ -668,7 +682,7 @@ impl Membership {
             && WorkspaceCategory::room_is_placed(tx.conn(), self.room_id)?
         {
             tx.emit_after_commit(Event::broadcast(
-                &super::workspace_category::WorkspaceOrganized,
+                &super::workspace_category::WorkspaceOrganized::default(),
             ));
         }
         self.store_involvement(tx, involvement)

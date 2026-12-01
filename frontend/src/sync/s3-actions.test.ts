@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import { Deferred, Effect, Exit, Fiber } from "effect";
 import { TestClock } from "effect/testing";
+import { vi } from "vitest";
 import {
   Conflict,
   Forbidden,
@@ -9,7 +10,13 @@ import {
   ServerError,
   Validation,
 } from "../api/errors.ts";
-import { FakeApi, messageFixture, userFixture } from "../api/testing.ts";
+import {
+  FakeApi,
+  messageFixture,
+  sidebarFixture,
+  sidebarRowFixture,
+  userFixture,
+} from "../api/testing.ts";
 import type { ActivityEventType } from "../gen/ActivityEventType.ts";
 import type { ActivityItem } from "../gen/ActivityItem.ts";
 import type { ActivityState } from "../gen/ActivityState.ts";
@@ -22,6 +29,7 @@ import { mutations, store } from "../store/store.ts";
 import * as activity from "./activity-actions.ts";
 import * as saved from "./saved-actions.ts";
 import * as scheduled from "./scheduled-actions.ts";
+import * as session from "./session.ts";
 
 const ROOM = 12;
 
@@ -1693,6 +1701,7 @@ describe("activity actions", () => {
           data: {
             itemIds: [3],
             readAt: at(45),
+            readRevision: 2,
             unreadCount: 4,
             unreadRevision: 2,
             evaluatedAt: "2026-10-10T12:00:00.000000000Z",
@@ -1716,6 +1725,7 @@ describe("activity actions", () => {
           data: {
             itemIds: null,
             readAt: at(50),
+            readRevision: 3,
             unreadCount: 0,
             unreadRevision: 3,
             evaluatedAt: "2026-10-10T12:00:00.000000000Z",
@@ -1729,6 +1739,328 @@ describe("activity actions", () => {
     expect(store.getState().activity.items[2]?.state).toBe("read");
     expect(activityListOf(store.getState(), "all", "unread").ids).toEqual([]);
   });
+
+  it("older Inbox page and older activity.item never restore rows cleared by inbox-wide or room-targeted reads", () => {
+    mutations.reset();
+    const inboxStart = activityLoadStart(store.getState(), "all", "unread");
+
+    // Inbox-wide read commits at revision 6 before an older revision-5 page arrives.
+    mutations.applyEvents(
+      [
+        {
+          seq: 1,
+          topic: "user",
+          type: "activity.read",
+          data: {
+            itemIds: null,
+            readAt: at(55),
+            readRevision: 6,
+            unreadCount: 0,
+            unreadRevision: 6,
+            evaluatedAt: "2026-10-10T12:00:00.000000000Z",
+          },
+        },
+      ],
+      Date.parse(at(55)),
+    );
+
+    mutations.landActivityPage(
+      "all",
+      "unread",
+      {
+        items: [item(99, 50)],
+        users: [userFixture(2)],
+        unreadCount: 1,
+        unreadRevision: 5,
+        evaluatedAt: "2026-10-10T12:00:00.000000000Z",
+        nextCursor: "older-cursor",
+      },
+      "replace",
+      inboxStart,
+    );
+
+    expect(store.getState().activity.unreadCount).toBe(0);
+    expect(store.getState().activity.items[99]?.state).toBe("read");
+    expect(activityListOf(store.getState(), "all", "unread").ids).toEqual([]);
+    expect(activityListOf(store.getState(), "all", "unread").nextCursor).toBeNull();
+
+    // Now test room/thread-targeted read (itemIds: [98]) at revision 10 followed by an older rev-9 page and event.
+    mutations.reset();
+    const targetedStart = activityLoadStart(store.getState(), "all", "unread");
+
+    mutations.applyEvents(
+      [
+        {
+          seq: 2,
+          topic: "user",
+          type: "activity.read",
+          data: {
+            itemIds: [98],
+            readAt: at(56),
+            readRevision: 10,
+            unreadCount: 1,
+            unreadRevision: 10,
+            evaluatedAt: "2026-10-10T12:00:00.000000000Z",
+          },
+        },
+      ],
+      Date.parse(at(56)),
+    );
+
+    mutations.landActivityPage(
+      "all",
+      "unread",
+      {
+        items: [item(98, 52), item(97, 51)],
+        users: [userFixture(2)],
+        unreadCount: 2,
+        unreadRevision: 9,
+        evaluatedAt: "2026-10-10T12:00:00.000000000Z",
+        nextCursor: null,
+      },
+      "replace",
+      targetedStart,
+    );
+
+    expect(store.getState().activity.items[98]?.state).toBe("read");
+    expect(store.getState().activity.items[97]?.state).toBe("unread");
+    expect(activityListOf(store.getState(), "all", "unread").ids).toEqual([97]);
+
+    // An older activity.item for 98 (rev 9) also cannot restore it to unread.
+    mutations.applyEvents(
+      [
+        {
+          seq: 3,
+          topic: "user",
+          type: "activity.item",
+          data: {
+            item: item(98, 52),
+            unreadCount: 2,
+            unreadRevision: 9,
+            evaluatedAt: "2026-10-10T12:00:00.000000000Z",
+          },
+        },
+      ],
+      Date.parse(at(57)),
+    );
+
+    expect(store.getState().activity.items[98]?.state).toBe("read");
+    expect(activityListOf(store.getState(), "all", "unread").ids).toEqual([97]);
+  });
+
+  it("same-millisecond newer mention is not clobbered by an older bulk read carrying a later count snapshot", () => {
+    mutations.reset();
+    mutations.landActivityPage(
+      "all",
+      "unread",
+      {
+        items: [],
+        users: [],
+        unreadCount: 0,
+        unreadRevision: 9,
+        evaluatedAt: "2026-10-10T12:00:00.000000000Z",
+        nextCursor: null,
+      },
+      "replace",
+      activityLoadStart(store.getState(), "all", "unread"),
+    );
+
+    // Newer mention commits at revision 11 at the exact same timestamp as the older bulk read.
+    mutations.applyEvents(
+      [
+        {
+          seq: 1,
+          topic: "user",
+          type: "activity.item",
+          data: {
+            item: item(77, 60),
+            unreadCount: 1,
+            unreadRevision: 11,
+            evaluatedAt: "2026-10-10T12:00:00.000000000Z",
+          },
+        },
+        {
+          seq: 2,
+          topic: "user",
+          type: "activity.read",
+          data: {
+            itemIds: null,
+            readAt: at(60),
+            readRevision: 10,
+            unreadCount: 1,
+            unreadRevision: 11,
+            evaluatedAt: "2026-10-10T12:00:00.000000000Z",
+          },
+        },
+      ],
+      Date.parse(at(60)),
+    );
+
+    expect(store.getState().activity.unreadCount).toBe(1);
+    expect(store.getState().activity.items[77]?.state).toBe("unread");
+    expect(activityListOf(store.getState(), "all", "unread").ids).toEqual([77]);
+  });
+
+  it.effect(
+    "markAllRead settles using server evaluatedAt rather than a skewed browser clock so subsequent server unread applies",
+    () =>
+      Effect.gen(function* () {
+        seedInbox();
+        const fake = yield* FakeApi;
+        const serverNow = Date.UTC(2026, 9, 10, 12, 0, 0);
+        const nowSpy = vi.spyOn(Date, "now").mockReturnValue(serverNow + 30_000);
+
+        try {
+          yield* fake.route("POST /activity/read", () =>
+            Effect.succeed({
+              unreadCount: 0,
+              unreadRevision: 5,
+              evaluatedAt: "2026-10-10T12:00:00.000000000Z",
+            }),
+          );
+
+          yield* activity.markAllRead();
+        } finally {
+          nowSpy.mockRestore();
+        }
+
+        expect(store.getState().activity.items[3]?.state).toBe("read");
+
+        // Two seconds later on the server (still 28s behind the browser clock), item 3 is marked unread.
+        const serverUnreadAt = new Date(serverNow + 2_000).toISOString();
+
+        mutations.applyEvents(
+          [
+            {
+              seq: 10,
+              topic: "user",
+              type: "activity.item",
+              data: {
+                item: {
+                  ...item(3, 30, "unread"),
+                  updatedAt: serverUnreadAt,
+                },
+                unreadCount: 1,
+                unreadRevision: 6,
+                evaluatedAt: "2026-10-10T12:00:02.000000000Z",
+              },
+            },
+          ],
+          serverNow + 2_000,
+        );
+
+        expect(store.getState().activity.items[3]?.state).toBe("unread");
+        expect(store.getState().activity.unreadCount).toBe(1);
+        expect(activityListOf(store.getState(), "all", "unread").ids).toContain(3);
+      }).pipe(Effect.provide(FakeApi.layerClient)),
+  );
+
+  it.effect(
+    "cross-tab activity.read updates a pending single-item read baseline so a later PATCH failure does not revert to unread",
+    () =>
+      Effect.gen(function* () {
+        seedInbox();
+        const fake = yield* FakeApi;
+        const started = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+
+        yield* fake.route("PATCH /activity/3", () =>
+          Deferred.succeed(started, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+            Effect.andThen(Effect.fail(new NetworkError({ message: "offline" }))),
+          ),
+        );
+
+        const running = yield* Effect.forkChild(activity.setState(3, "read"));
+
+        yield* Deferred.await(started);
+        expect(store.getState().activity.items[3]?.state).toBe("read");
+
+        // Another tab commits bulk read for item 3 before our PATCH fails.
+        mutations.applyEvents(
+          [
+            {
+              seq: 20,
+              topic: "user",
+              type: "activity.read",
+              data: {
+                itemIds: [3],
+                readAt: at(45),
+                readRevision: 4,
+                unreadCount: 4,
+                unreadRevision: 4,
+                evaluatedAt: "2026-10-10T12:00:00.000000000Z",
+              },
+            },
+          ],
+          Date.parse(at(45)),
+        );
+
+        yield* Deferred.succeed(release, undefined);
+        const exit = yield* Effect.exit(Fiber.join(running));
+
+        expect(Exit.isFailure(exit)).toBe(true);
+        expect(store.getState().activity.items[3]?.state).toBe("read");
+        expect(store.getState().activity.unreadCount).toBe(4);
+        expect(activityListOf(store.getState(), "all", "unread").ids).toEqual([2]);
+      }).pipe(Effect.provide(FakeApi.layerClient)),
+  );
+
+  it.effect(
+    "session.markRoomsRead reconciles optimistic state against server-confirmed roomIds and chunks >1000 rooms",
+    () =>
+      Effect.gen(function* () {
+        mutations.reset();
+        const baseA = sidebarRowFixture(101, "Alpha");
+        const baseB = sidebarRowFixture(102, "Beta");
+
+        const unreadA = {
+          ...baseA,
+          unreadCount: 2,
+          notificationCount: 2,
+          membership: { ...baseA.membership, unreadAt: at(10) },
+        };
+
+        const unreadB = {
+          ...baseB,
+          unreadCount: 3,
+          notificationCount: 3,
+          membership: { ...baseB.membership, unreadAt: at(11) },
+        };
+
+        mutations.loadSidebar(sidebarFixture([unreadA, unreadB]), 0);
+
+        const fake = yield* FakeApi;
+
+        // Server confirms only room 101 and skips room 102 (e.g. membership revoked).
+        yield* fake.route("POST /rooms/read", () => Effect.succeed({ roomIds: [101] }));
+
+        yield* session.markRoomsRead([101, 102]);
+
+        expect(store.getState().sidebar.rows[101]?.membership.unreadAt).toBeNull();
+        expect(store.getState().sidebar.rows[101]?.unreadCount).toBe(0);
+        // Unconfirmed room 102 is rolled back to its prior unread state.
+        expect(store.getState().sidebar.rows[102]?.membership.unreadAt).toBe(at(11));
+        expect(store.getState().sidebar.rows[102]?.unreadCount).toBe(3);
+
+        // Requests larger than 1000 rooms are chunked into sequential <=1000 batches.
+        const chunkSizes: number[] = [];
+
+        yield* fake.route("POST /rooms/read", (request) => {
+          const parsed = JSON.parse(JSON.stringify(request.body ?? {}));
+          const ids = Array.isArray(parsed.roomIds) ? parsed.roomIds : [];
+
+          chunkSizes.push(ids.length);
+
+          return Effect.succeed({ roomIds: ids });
+        });
+
+        const manyIds = Array.from({ length: 1005 }, (_, index) => 2000 + index);
+
+        yield* session.markRoomsRead(manyIds);
+        expect(chunkSizes).toEqual([1000, 5]);
+      }).pipe(Effect.provide(FakeApi.layerClient)),
+  );
 });
 
 describe("saved actions", () => {

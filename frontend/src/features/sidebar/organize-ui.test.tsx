@@ -426,6 +426,46 @@ describe("a room's menu", () => {
       ),
     );
   });
+
+  it("shows top-level Mute submenu (not Unmute) when a legacy muted room inherits account default", async () => {
+    const rawQuiet = store.getState().sidebar.rows[QUIET];
+
+    if (rawQuiet === undefined) throw new Error("missing quiet");
+
+    store.setState(
+      (state) => ({
+        ...state,
+        sidebar: {
+          ...state.sidebar,
+          rows: {
+            ...state.sidebar.rows,
+            [QUIET]: {
+              ...rawQuiet,
+              membership: { ...rawQuiet.membership, involvement: "muted" },
+            },
+          },
+        },
+      }),
+      true,
+    );
+
+    mutations.setNotificationPreferences(
+      {
+        ...notificationPreferencesFixture,
+        defaultNotificationLevel: "mentions",
+        roomNotificationLevels: { [String(QUIET)]: null },
+        roomMuteUntil: {},
+        roomCategoryMuteUntil: {},
+        workspaceCategoryMuteUntil: {},
+      },
+      new Date().toISOString(),
+    );
+
+    await open(seeded(QUIET));
+
+    expect(screen.getByRole("menuitem", { name: "Mute" })).toBeTruthy();
+    expect(screen.queryByRole("menuitem", { name: "Unmute" })).toBeNull();
+  });
 });
 
 describe("sidebar category and section controls", () => {
@@ -573,5 +613,39 @@ describe("sidebar category and section controls", () => {
     await user.click(markAll);
     expect(markSpy).toHaveBeenCalledTimes(1);
     expect(markSpy.mock.calls[0]?.[0]).toContain(QUIET);
+  });
+
+  it("enables Mark category as read on a muted category and includes rooms with no visible unread badge", async () => {
+    const TEAM = SEED_IDS.categories.team;
+    const ANNOUNCEMENTS = SEED_IDS.rooms.announcements;
+    const QUIET = SEED_IDS.rooms.quiet;
+
+    // Mute the Team category so its rows have suppressed unread flags, and clear QUIET's unread badge
+    // (as happens when a channel only has a non-notifying unread thread).
+    mutations.setNotificationPreferences(
+      {
+        ...notificationPreferencesFixture,
+        roomMuteUntil: {},
+        roomCategoryMuteUntil: { [String(TEAM)]: null },
+        workspaceCategoryMuteUntil: {},
+      },
+      new Date().toISOString(),
+    );
+
+    const user = await mountSidebar();
+    const markSpy = vi.spyOn(actions, "markRoomsRead").mockResolvedValue(undefined);
+
+    await user.click(screen.getByRole("button", { name: "Team options" }));
+    await user.click(screen.getByRole("menuitem", { name: "Mark category as read" }));
+    expect(markSpy).toHaveBeenCalledWith([ANNOUNCEMENTS]);
+
+    // Right-clicking Channels still submits QUIET even though QUIET has unreadAt === null and 0 pills.
+    fireEvent.contextMenu(screen.getByRole("button", { name: "Channels" }), {
+      clientX: 40,
+      clientY: 80,
+    });
+    await user.click(await screen.findByRole("menuitem", { name: "Mark all as read" }));
+    expect(markSpy).toHaveBeenCalledTimes(2);
+    expect(markSpy.mock.calls[1]?.[0]).toContain(QUIET);
   });
 });

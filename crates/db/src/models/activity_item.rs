@@ -39,12 +39,16 @@ impl crate::events::Broadcast for ActivityItemsRemoved {
 
 /// Bulk-read inbox items for one user (`POST /api/v1/activity/read`, room/thread read auto-clear,
 /// or bulk room read). `item_ids: None` means every accessible unread item was marked read;
-/// `room_ids` names message rooms whose sidebar counts should be refreshed.
+/// `room_ids` names rooms whose sidebar counts should be refreshed (allocated independently of
+/// ignore state). `write_revision` is the user's `activity_revision` at the end of the read write
+/// transaction.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ActivityItemsRead {
     pub user_id: i64,
     pub item_ids: Option<Vec<i64>>,
     pub read_at: String,
+    #[serde(default)]
+    pub write_revision: i64,
     #[serde(default)]
     pub room_ids: Vec<i64>,
 }

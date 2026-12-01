@@ -7,7 +7,12 @@
  * `item_ids: null` means every accessible unread item was marked read; `item_ids: [...]` names
  * the specific items marked read by a room or thread read.
  */
-export type ActivityItemsRead = { itemIds: Array<number> | null, readAt: string, unreadCount: number,
+export type ActivityItemsRead = { itemIds: Array<number> | null, readAt: string,
+/**
+ * Per-user server revision of the write transaction that marked items read (distinct from
+ * `unread_revision`, which may reflect a later deferred count snapshot).
+ */
+readRevision: number, unreadCount: number,
 /**
  * Per-user server revision of this count. Ignore counts from older revisions.
  */

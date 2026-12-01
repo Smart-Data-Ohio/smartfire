@@ -242,40 +242,77 @@ impl ActivityItem {
     }
 
     /// Marks every accessible unread inbox item for `user` read in one transaction (including
-    /// items from muted rooms, so both the badge and the Unread inbox view clear completely).
+    /// items from muted rooms, so both the badge and the Unread inbox view clear completely, while
+    /// preserving `unread_activity_sql()` ignore filtering so ignored-author saved-message
+    /// reminders remain untouched).
+    ///
+    /// Publication slots (`activity.read`, sidebar refreshes, and huddle ring dismissals) are
+    /// allocated from unfiltered state so they never leak the reader's ignore list (I1).
     pub fn mark_all_read(tx: &mut Tx<'_>, user: &User) -> Result<ActivityUnread> {
         let now = tx.now();
         if !user.is_active() || user.is_bot() {
             return Self::unread_snapshot(tx.conn(), user.id, now);
         }
+        // Unfiltered authorized unread huddle items for I1-safe ring dismissal across tabs.
+        let huddle_sql = authorized_sql()
+            + " AND activity_items.source_type = 'HuddleGrant' \
+               AND activity_items.event_type IN ('huddle_started', 'huddle_missed') \
+               AND activity_items.read_at IS NULL \
+               AND activity_items.handled_at IS NULL \
+               ORDER BY activity_items.id";
+        let unread_huddles = query_all(tx.conn(), &huddle_sql, [user.id], Self::from_row)?;
+
         let sql = access_sql().replacen(
             "SELECT activity_items.*",
-            "SELECT activity_items.id, activity_messages.room_id",
+            "SELECT activity_items.id",
             1,
-        ) + " AND activity_items.read_at IS NULL AND activity_items.handled_at IS NULL";
-        let rows: Vec<(i64, Option<i64>)> = query_all(tx.conn(), &sql, [user.id], |row| {
-            Ok((row.get(0)?, row.get(1)?))
-        })?;
-        if !rows.is_empty() {
-            let ids: Vec<i64> = rows.iter().map(|(id, _)| *id).collect();
-            let room_ids: Vec<i64> = rows
-                .iter()
-                .filter_map(|(_, room_id)| *room_id)
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .collect();
+        ) + &unread_activity_sql();
+        let ids: Vec<i64> = query_all(tx.conn(), &sql, [user.id], |row| row.get(0))?;
+        let marked_ids: BTreeSet<i64> = ids.iter().copied().collect();
+        if !ids.is_empty() {
             tx.conn().execute(
                 "UPDATE activity_items SET read_at = ?1, updated_at = ?1 WHERE id IN (SELECT value FROM json_each(?2))",
                 rusqlite::params![now, serde_json::json!(ids).to_string()],
             )?;
-            tx.emit_after_commit(crate::Event::broadcast(&ActivityItemsRead {
-                user_id: user.id,
-                item_ids: None,
-                read_at: now.to_wire(),
-                room_ids,
-            }));
         }
-        Self::unread_snapshot(tx.conn(), user.id, now)
+        for huddle in unread_huddles {
+            let item = if marked_ids.contains(&huddle.id) {
+                Self::find(tx.conn(), huddle.id)?
+            } else {
+                // Ignored caller: keep DB untouched while preserving the ring dismissal slot
+                // (`publish_current_ring` stamps `unchanged: true, silent: true`).
+                Self {
+                    read_at: Some(now),
+                    updated_at: now,
+                    ..huddle
+                }
+            };
+            crate::models::huddle_invitations::enqueue_item_ring(tx, &item)?;
+        }
+        let snapshot = Self::unread_snapshot(tx.conn(), user.id, now)?;
+        // Refresh every visible sidebar room for this user so sidebar publication slots never
+        // depend on which rooms happened to have non-ignored unread mentions (I1).
+        let room_ids: Vec<i64> = query_all(
+            tx.conn(),
+            "SELECT m.room_id \
+             FROM memberships m \
+             INNER JOIN rooms r ON r.id = m.room_id \
+             WHERE m.user_id = ?1 \
+               AND r.deleted_at IS NULL \
+               AND m.involvement != 'invisible' \
+               AND m.closed_at IS NULL \
+             ORDER BY m.room_id",
+            [user.id],
+            |row| row.get(0),
+        )?;
+        tx.emit_after_commit(crate::Event::broadcast(&ActivityItemsRead {
+            user_id: user.id,
+            item_ids: None,
+            read_at: now.to_wire(),
+            write_revision: snapshot.revision,
+            room_ids,
+        }));
+        Ok(snapshot)
     }
 
     /// Marks unread root-message inbox items for `user_id` in `room_id` up to `up_to_message_id`
@@ -385,18 +422,27 @@ impl ActivityItem {
         user_id: i64,
         ids: Vec<i64>,
     ) -> Result<Vec<i64>> {
-        if ids.is_empty() {
-            return Ok(ids);
-        }
         let now = tx.now();
-        tx.conn().execute(
-            "UPDATE activity_items SET read_at = ?1, updated_at = ?1 WHERE id IN (SELECT value FROM json_each(?2))",
-            rusqlite::params![now, serde_json::json!(ids).to_string()],
-        )?;
+        if !ids.is_empty() {
+            tx.conn().execute(
+                "UPDATE activity_items SET read_at = ?1, updated_at = ?1 WHERE id IN (SELECT value FROM json_each(?2))",
+                rusqlite::params![now, serde_json::json!(ids).to_string()],
+            )?;
+        }
+        let write_revision: i64 = crate::sql::query_one(
+            tx.conn(),
+            "SELECT activity_revision FROM users WHERE id = ?1",
+            [user_id],
+            |row| row.get(0),
+        )?
+        .unwrap_or(0);
+        // Always emit one `activity.read` publication slot per read operation (even when `ids` is
+        // empty) so global sequence slots never depend on the reader's ignore list (I1).
         tx.emit_after_commit(crate::Event::broadcast(&ActivityItemsRead {
             user_id,
             item_ids: Some(ids.clone()),
             read_at: now.to_wire(),
+            write_revision,
             room_ids: Vec::new(),
         }));
         Ok(ids)

@@ -2318,6 +2318,7 @@ async fn mark_all_activity_read_clears_unread_and_muted_items_refreshes_sidebar_
         unreachable!()
     };
     assert_eq!(bulk.unread_count, 0);
+    assert_eq!(bulk.read_revision, after.unread_revision);
     assert_eq!(bulk.unread_revision, after.unread_revision);
 
     let updated_row = next_designers_row(&mut sync).await;
@@ -2461,7 +2462,7 @@ async fn bulk_rooms_read_clears_root_threads_and_activity_items_atomically() {
     .await;
 
     // Validation bounds & membership scope checks: empty list is a clean 200 no-op,
-    // >200 rooms fails validation, and inaccessible room IDs are skipped cleanly.
+    // >1000 rooms fails validation, and inaccessible room IDs are skipped cleanly.
     let empty = david
         .write(json_body(
             Method::POST,
@@ -2472,7 +2473,7 @@ async fn bulk_rooms_read_clears_root_threads_and_activity_items_atomically() {
     assert_eq!(empty.status, StatusCode::OK, "{}", empty.text());
     assert_eq!(parse::<api::RoomsRead>(&empty).room_ids, Vec::<i64>::new());
 
-    let too_many: Vec<i64> = (1..=201).collect();
+    let too_many: Vec<i64> = (1..=1001).collect();
     let over = david
         .write(json_body(
             Method::POST,
@@ -2538,5 +2539,259 @@ async fn bulk_rooms_read_clears_root_threads_and_activity_items_atomically() {
     assert!(cleared.contains(&root_item), "{cleared:?}");
     assert!(cleared.contains(&thread_item), "{cleared:?}");
     assert!(cleared.contains(&second_item), "{cleared:?}");
+    server.abort();
+}
+
+#[tokio::test]
+async fn connected_viewer_receiving_mention_is_recorded_read_in_activity() {
+    let Some(a) = app(true).await else { return };
+    let mut david = a.sign_in(DAVID).await;
+    let mut jason = a.sign_in(JASON).await;
+    quiet_designers(&a, "mentions").await;
+
+    // Mark David connected and actively watching Designers (unread_at IS NULL, connected_at = now).
+    let now = a.booted.app.db.env().now();
+    exec(
+        &a,
+        "UPDATE memberships SET connected_at = ?, connections = 1 WHERE room_id = ? AND user_id = ?",
+        vec![now.to_db().into(), DESIGNERS.into(), DAVID.into()],
+    )
+    .await;
+
+    // Jason posts a root mention while David is watching the room.
+    let live_msg = post_in(
+        &mut jason,
+        DESIGNERS,
+        "connected-mention-1",
+        &format!("Hey <@{DAVID}> look here"),
+    )
+    .await;
+
+    // David's room membership stayed read and advanced to live_msg, and the mention is recorded
+    // already read in Activity (badge 0, Unread empty, Read has it, sidebar mentionCount 0).
+    let (unread_at, last_read): (Option<String>, Option<i64>) = a
+        .db()
+        .read(|conn| {
+            Ok(conn.query_row(
+                "SELECT unread_at, last_read_message_id FROM memberships WHERE room_id = ? AND user_id = ?",
+                [DESIGNERS, DAVID],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(unread_at, None);
+    assert_eq!(last_read, Some(live_msg.id));
+
+    let unread_count: api::ActivityUnreadCount =
+        parse(&david.send(get("/api/v1/activity/unread_count")).await);
+    assert_eq!(unread_count.unread_count, 0);
+
+    let unread_list: api::ActivityList =
+        parse(&david.send(get("/api/v1/activity?status=unread")).await);
+    assert!(unread_list.items.is_empty(), "{:?}", unread_list.items);
+
+    let read_list: api::ActivityList =
+        parse(&david.send(get("/api/v1/activity?status=read")).await);
+    assert!(
+        read_list
+            .items
+            .iter()
+            .any(|it| it.source.message_id == Some(live_msg.id)),
+        "{:?}",
+        read_list.items
+    );
+    assert_eq!(designers_row(&mut david).await.mention_count, 0);
+
+    // Once David disconnects, a subsequent mention arrives unread as normal.
+    exec(
+        &a,
+        "UPDATE memberships SET connected_at = NULL, connections = 0 WHERE room_id = ? AND user_id = ?",
+        vec![DESIGNERS.into(), DAVID.into()],
+    )
+    .await;
+    let offline_msg = post_in(
+        &mut jason,
+        DESIGNERS,
+        "disconnected-mention-2",
+        &format!("Ping <@{DAVID}> while away"),
+    )
+    .await;
+
+    let unread_count: api::ActivityUnreadCount =
+        parse(&david.send(get("/api/v1/activity/unread_count")).await);
+    assert_eq!(unread_count.unread_count, 1);
+    let unread_list: api::ActivityList =
+        parse(&david.send(get("/api/v1/activity?status=unread")).await);
+    assert!(
+        unread_list
+            .items
+            .iter()
+            .any(|it| it.source.message_id == Some(offline_msg.id)),
+        "{:?}",
+        unread_list.items
+    );
+    assert_eq!(designers_row(&mut david).await.mention_count, 1);
+}
+
+#[tokio::test]
+async fn mark_all_activity_read_dismisses_active_huddle_ring() {
+    let Some(a) = app(true).await else { return };
+    let (addr, server) = serve(&a).await;
+    let mut david = a.sign_in(DAVID).await;
+    let _jason = a.sign_in(JASON).await;
+    quiet_designers(&a, "mentions").await;
+
+    let (direct_room_id, grant_id): (i64, i64) = a
+        .db()
+        .write(|tx| {
+            let direct = campfire_db::Room::find_or_create_direct_for(tx, &[JASON, DAVID], JASON)?;
+            let session_id: i64 = tx.conn().query_row(
+                "SELECT id FROM sessions WHERE user_id = ? ORDER BY id DESC LIMIT 1",
+                [JASON],
+                |row| row.get(0),
+            )?;
+            let membership_id: i64 = tx.conn().query_row(
+                "SELECT id FROM memberships WHERE room_id = ? AND user_id = ?",
+                [direct.id, JASON],
+                |row| row.get(0),
+            )?;
+            let now = tx.now();
+            let grant_id: i64 = tx.conn().query_row(
+                "INSERT INTO huddle_grants (identity, room_name, session_id, user_id, membership_id, room_id, last_issued_at, last_seen_at, created_at, updated_at) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+                rusqlite::params![
+                    format!("huddle-test-s12-{}", direct.id),
+                    format!("room-{}", direct.id),
+                    session_id,
+                    JASON,
+                    membership_id,
+                    direct.id,
+                    now,
+                    now,
+                    now,
+                    now
+                ],
+                |row| row.get(0),
+            )?;
+            Ok((direct.id, grant_id))
+        })
+        .await
+        .unwrap();
+
+    let ring_item_id = item(&a, DAVID, ("HuddleGrant", grant_id), "huddle_started", 5).await;
+
+    let mut sync = Sync::connect(addr, &david.cookie_header(), &[]).await;
+    sync.welcome().await;
+
+    let response = david
+        .write(json_body(Method::POST, "/api/v1/activity/read", &json!({})))
+        .await;
+    assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+    let after: api::ActivityUnreadCount = parse(&response);
+    assert_eq!(after.unread_count, 0);
+
+    let mut saw_read = false;
+    let mut saw_ring_dismiss = false;
+    while !saw_read || !saw_ring_dismiss {
+        let event = sync
+            .until(
+                |event| {
+                    matches!(
+                        &event.payload,
+                        api::SyncPayload::ActivityRead(_) | api::SyncPayload::HuddleRing(_)
+                    )
+                },
+                |_| false,
+            )
+            .await;
+        match event.payload {
+            api::SyncPayload::ActivityRead(read) => {
+                assert_eq!(read.item_ids, None);
+                assert_eq!(read.read_revision, after.unread_revision);
+                saw_read = true;
+            }
+            api::SyncPayload::HuddleRing(ring) => {
+                assert_eq!(ring.room_id, direct_room_id);
+                assert_eq!(ring.activity_item_id, Some(ring_item_id));
+                assert_eq!(ring.state, api::HuddleRingState::Read);
+                saw_ring_dismiss = true;
+            }
+            _ => {}
+        }
+    }
+    server.abort();
+}
+
+#[tokio::test]
+async fn activity_read_carries_write_transaction_revision_separately_from_later_count_snapshot() {
+    let Some(a) = app(true).await else { return };
+    let (addr, server) = serve(&a).await;
+    let david = a.sign_in(DAVID).await;
+    quiet_designers(&a, "mentions").await;
+
+    let first_msg = designers_message(&a, None, false, 10).await;
+    let second_msg = designers_message(&a, None, false, 20).await;
+    item(&a, DAVID, ("Message", first_msg), "mention", 5).await;
+
+    let mut sync = Sync::connect(addr, &david.cookie_header(), &[]).await;
+    sync.welcome().await;
+
+    // Emit an ActivityItemsRead from a transaction at write_revision R, then immediately commit a
+    // newer mention at revision R + 1 so the deferred renderer observes unread_revision > write_revision.
+    let (write_revision, later_revision) = a
+        .db()
+        .write(move |tx| {
+            let before_rev: i64 = tx.conn().query_row(
+                "SELECT activity_revision FROM users WHERE id = ?",
+                [DAVID],
+                |row| row.get(0),
+            )?;
+            let read_rev = before_rev + 1;
+            tx.conn().execute(
+                "UPDATE users SET activity_revision = ? WHERE id = ?",
+                [read_rev, DAVID],
+            )?;
+            let now = tx.now();
+            tx.emit_after_commit(campfire_db::Event::broadcast(
+                &campfire_db::models::activity_item::ActivityItemsRead {
+                    user_id: DAVID,
+                    item_ids: None,
+                    read_at: now.to_wire(),
+                    write_revision: read_rev,
+                    room_ids: Vec::new(),
+                },
+            ));
+            Ok((read_rev, read_rev + 1))
+        })
+        .await
+        .unwrap();
+
+    // Commit a newer unread mention right after (bumps activity_revision to later_revision).
+    a.db()
+        .write(move |tx| {
+            campfire_db::ActivityItem::refresh_unread(tx, DAVID, "Message", second_msg, "mention")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let ev = sync
+        .until(
+            |event| matches!(&event.payload, api::SyncPayload::ActivityRead(r) if r.item_ids.is_none()),
+            |_| false,
+        )
+        .await;
+    let api::SyncPayload::ActivityRead(ev) = ev.payload else {
+        unreachable!()
+    };
+    assert_eq!(ev.read_revision, write_revision);
+    assert!(
+        ev.unread_revision >= write_revision && ev.unread_revision <= later_revision,
+        "read_revision={} unread_revision={} later={}",
+        ev.read_revision,
+        ev.unread_revision,
+        later_revision
+    );
     server.abort();
 }

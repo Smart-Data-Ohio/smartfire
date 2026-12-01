@@ -74,7 +74,6 @@ import {
 import {
   notificationLabel,
   peekingRows,
-  rowUnread,
   type SidebarSection,
   sectionStatus,
   sectionUnread,
@@ -439,7 +438,7 @@ function CategoryMenuItems({
   onNew,
   onDelete,
 }: CategoryMenuItemsProps) {
-  const unreadIds = rows.filter(rowUnread).map((row) => row.room.id);
+  const roomIds = rows.map((row) => row.room.id);
   const shared = kind === "workspace";
 
   const manageItems = (
@@ -461,10 +460,10 @@ function CategoryMenuItems({
 
   return (
     <>
-      {unreadIds.length > 0 ? (
+      {roomIds.length > 0 ? (
         <MenuItem
           icon="check-check"
-          onSelect={() => commands.markRoomsRead(unreadIds, category.name)}
+          onSelect={() => commands.markRoomsRead(roomIds, category.name)}
         >
           Mark category as read
         </MenuItem>
@@ -1580,7 +1579,7 @@ export function Sidebar() {
                     onHeadingMenu={
                       section.category !== null ||
                       section.sharedCategory !== null ||
-                      section.rows.some(rowUnread)
+                      section.rows.length > 0
                         ? (source) => openSectionMenu(section.key, source)
                         : undefined
                     }
@@ -1626,7 +1625,7 @@ export function Sidebar() {
         }
 
         const categoryProps = categoryMenuPropsFor(activeSection);
-        const unreadIds = activeSection.rows.filter(rowUnread).map((row) => row.room.id);
+        const roomIds = activeSection.rows.map((row) => row.room.id);
 
         return (
           <PointMenu
@@ -1642,8 +1641,8 @@ export function Sidebar() {
             ) : (
               <MenuItem
                 icon="check-check"
-                disabled={unreadIds.length === 0}
-                onSelect={() => commands.markRoomsRead(unreadIds, activeSection.title)}
+                disabled={roomIds.length === 0}
+                onSelect={() => commands.markRoomsRead(roomIds, activeSection.title)}
               >
                 Mark all as read
               </MenuItem>

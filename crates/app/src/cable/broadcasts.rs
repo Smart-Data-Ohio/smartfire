@@ -178,8 +178,11 @@ impl Broadcasts {
     }
 
     /// The shared layout changed; each member receives only their visible rooms.
-    pub fn sync_workspace_organized(&self) {
-        sync::workspace_organized_later(&self.server, &self.sync);
+    pub fn sync_workspace_organized(
+        &self,
+        change: campfire_db::models::workspace_category::WorkspaceOrganized,
+    ) {
+        sync::workspace_organized_later(&self.server, &self.sync, change);
     }
 
     pub fn sync_workspace_layout_for_user(&self, user_id: i64) {

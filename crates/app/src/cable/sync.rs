@@ -343,11 +343,16 @@ pub const TWINS: &[(&str, &[&str])] = &[
             "sidebar.row.upserted",
             "sidebar.category.upserted",
             "sidebar.category.removed",
+            "activity.read",
         ],
     ),
     (
         "workspace_category::WorkspaceOrganized",
-        &["workspace.layout.updated"],
+        &[
+            "workspace.layout.updated",
+            "sidebar.row.upserted",
+            "activity.read",
+        ],
     ),
     (
         "Broadcasts::sync_workspace_layout_for_user",
@@ -1091,6 +1096,7 @@ pub fn activity_read_later(server: &Cable, slot: &RendererSlot, read: ActivityIt
                 &SyncPayload::ActivityRead(campfire_api_types::ActivityItemsRead {
                     item_ids: read.item_ids,
                     read_at: read.read_at,
+                    read_revision: read.write_revision,
                     unread_count: unread.count,
                     unread_revision: unread.revision,
                     evaluated_at: unread.evaluated_at.to_evaluation_time(),
@@ -1104,6 +1110,31 @@ pub fn activity_read_later(server: &Cable, slot: &RendererSlot, read: ActivityIt
             sidebar_rows_later(&server, &slot, room_id, Some(vec![user_id]));
         }
     }));
+}
+
+fn send_activity_count_refresh(
+    server: &Cable,
+    renderer: &dyn SyncRenderer,
+    conn: &Connection,
+    user_id: i64,
+) {
+    match renderer.activity_unread_count(conn, user_id) {
+        Ok(Some(unread)) => send(
+            server,
+            Audience::User(user_id),
+            &SyncPayload::ActivityRead(campfire_api_types::ActivityItemsRead {
+                item_ids: Some(Vec::new()),
+                read_at: unread.evaluated_at.to_wire(),
+                read_revision: unread.revision,
+                unread_count: unread.count,
+                unread_revision: unread.revision,
+                evaluated_at: unread.evaluated_at.to_evaluation_time(),
+            }),
+            |publication| publication,
+        ),
+        Ok(None) => (),
+        Err(error) => tracing::warn!(%error, user_id, "sync: activity count refresh not read"),
+    }
 }
 
 /// `scheduled.changed` (read afresh) or `scheduled.removed` on the author's `user` topic.
@@ -2037,6 +2068,11 @@ pub fn organized_later(
                     |publication| publication,
                 );
             }
+            if change.refresh_activity
+                && let Some(renderer) = slot.get(server)
+            {
+                send_activity_count_refresh(server, renderer.as_ref(), conn, user_id);
+            }
         });
     });
 }
@@ -2327,9 +2363,52 @@ pub fn approval_updated_later(server: &Cable, slot: &RendererSlot, approval_id: 
     }));
 }
 
-/// Publishes the shared layout to every active member.
-pub fn workspace_organized_later(server: &Cable, slot: &RendererSlot) {
+/// Publishes the shared layout to every active member, and refreshes sidebar rows and Activity
+/// unread counts for any members whose effective category mute status changed.
+pub fn workspace_organized_later(
+    server: &Cable,
+    slot: &RendererSlot,
+    change: campfire_db::models::workspace_category::WorkspaceOrganized,
+) {
     workspace_layout_later(server, slot, None);
+    if change.refresh_activity_user_ids.is_empty() {
+        return;
+    }
+    for &room_id in &change.affected_room_ids {
+        sidebar_rows_later(
+            server,
+            slot,
+            room_id,
+            Some(change.refresh_activity_user_ids.clone()),
+        );
+    }
+    let Some(renderer) = slot.get(server) else {
+        return;
+    };
+    let connected: Vec<i64> = change
+        .refresh_activity_user_ids
+        .into_iter()
+        .filter(|&user_id| {
+            let open = server.sync_connected(user_id);
+            if !open {
+                server.sync_skipped_for(user_id);
+            }
+            open
+        })
+        .collect();
+    if connected.is_empty() {
+        return;
+    }
+    let render = renderer.clone();
+    let server = server.downgrade();
+    renderer.defer(Box::new(move |conn| {
+        let Some(server) = server.upgrade() else {
+            return;
+        };
+        for user_id in connected {
+            send_activity_count_refresh(&server, render.as_ref(), conn, user_id);
+        }
+    }));
 }
 
 /// Publishes the shared layout after a change to one member's access.

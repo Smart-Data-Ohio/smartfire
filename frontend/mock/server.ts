@@ -537,7 +537,8 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
   };
 
   const sidebarRow = (record: RoomRecord): SidebarRow => {
-    const unreadCount = unreadMessages(record).length;
+    const muted = settings.isRoomMuted(record);
+    const unreadCount = muted ? 0 : unreadMessages(record).length;
     const names = usersFor(directMemberIds(record)).map((user) => user.name);
 
     const row: SidebarRow = {
@@ -552,8 +553,8 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
           : displayName(record),
       directMemberIds: directMemberIds(record),
       unreadCount,
-      mentionCount: record.mentionCount,
-      notificationCount: notificationCount(record, unreadCount),
+      mentionCount: muted ? 0 : record.mentionCount,
+      notificationCount: muted ? 0 : notificationCount(record, unreadCount),
       threadNotificationCount: 0,
     };
 
@@ -1154,7 +1155,7 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
   const markRoomsRead = (body: Json | undefined): RoomsRead => {
     const raw = field(body, "roomIds");
 
-    if (!Array.isArray(raw) || raw.length === 0 || raw.length > 200) {
+    if (!Array.isArray(raw) || raw.length === 0 || raw.length > 1000) {
       throw validation("roomIds", "is invalid");
     }
 
@@ -1389,7 +1390,12 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
   const emailAddresses = createEmailAddresses(ctx, settings.primaryAddress, admin.requireSudo);
   const gifs = createGifs(options.gifsEnabled ?? true);
   const stickers = createStickers(ctx);
-  const activity = createActivity(ctx);
+
+  const activity = createActivity(ctx, (roomId) => {
+    const record = world.rooms.get(roomId);
+
+    return record !== undefined && settings.isRoomMuted(record);
+  });
 
   const threads = createThreads(
     ctx,
