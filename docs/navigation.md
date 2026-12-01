@@ -73,12 +73,13 @@ Right-click (or **Shift+F10**) any sidebar row for the room menu:
   mentions — no reply-author push, no reply or thread-activity inbox
   items, though keyword alerts still record. Muting clears stale unread
   state. Unmuting from the menu restores the room's default involvement.
-- **Categories**: user-defined collapsible sections for channels.
-  Create one from **New category** under Channels, then drag channels
-  in (or assign them from the room menu), collapse, rename, or delete
-  it. Deleting returns its channels to Channels. Collapsed state
-  persists per user. Categories hold channels only, and favourited
-  rooms stay in Favourites until unfavourited.
+- **Categories**: user-defined collapsible sections for any conversation
+  (channels, direct messages, boards, voice and stage rooms). Create one
+  from **New category** under Channels or from a conversation's **Move to**
+  menu, then drag conversations in (or assign them from the room menu),
+  collapse, rename, or delete it. Deleting returns each conversation to its
+  shared category or home section. Collapsed state persists per user, and
+  favourited rooms stay in Favourites until unfavourited.
 
 All three store per membership (`favorite_position`, `involvement`,
 `room_category_id`) or in the per-user `room_categories` table, and
@@ -95,5 +96,5 @@ the sidebar renders them in a constant number of queries.
 | PATCH | `/rooms/:id/favorite` (`position`) | Move a favourite |
 | POST / PATCH / DELETE | `/room_categories` | Manage categories |
 | GET | `/room_categories.json` | List categories for the room menu |
-| PATCH | `/rooms/:id/category_assignment` | Assign a channel to a category |
+| PATCH | `/rooms/:id/category_assignment` | Assign a conversation to a category |
 | PUT | `/rooms/:id/involvement` (`muted`) | Mute / unmute |

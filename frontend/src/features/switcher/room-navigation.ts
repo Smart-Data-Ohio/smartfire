@@ -4,18 +4,19 @@
  */
 import type { SidebarRow } from "../../store/model.ts";
 import type { SidebarState } from "../../store/state.ts";
-import { type SidebarSection, sidebarSections } from "../sidebar/sections.ts";
+import type { Destination } from "../shell/view-store.ts";
+import { sectionsForDestination, sidebarSections } from "../sidebar/sections.ts";
 
 export type Direction = 1 | -1;
 
-/** The sidebar's rows top to bottom, optionally only some sections (the DMs destination). */
+/** The sidebar's rows top to bottom for `destination` (Home or the DMs tab). */
 export function sidebarOrder(
   sidebar: SidebarState,
-  include: (section: SidebarSection) => boolean = () => true,
+  destination: Destination = "home",
 ): readonly SidebarRow[] {
-  return sidebarSections(sidebar)
-    .filter(include)
-    .flatMap((section) => section.rows);
+  return sectionsForDestination(sidebarSections(sidebar), destination).flatMap(
+    (section) => section.rows,
+  );
 }
 
 /** Unread and not muted: what "next unread" stops at. */

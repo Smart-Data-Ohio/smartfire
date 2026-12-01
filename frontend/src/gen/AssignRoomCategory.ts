@@ -5,7 +5,7 @@
  * to take it out (`rooms/categories#update`, `Membership#update_category`). Answers the
  * room's [`SidebarRow`] and publishes it as `sidebar.row.upserted`.
  *
- * Only open and closed channels can be categorized (422 for direct, voice, stage and board
- * rooms). A favourite keeps its category but shows under Favourites while it's one.
+ * Any room kind (channels, direct messages, boards, voice and stage rooms) can be placed in a
+ * personal category. A favourite keeps its category but shows under Favourites while it's one.
  */
 export type AssignRoomCategory = { roomCategoryId: number | null, };

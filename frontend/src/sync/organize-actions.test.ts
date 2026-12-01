@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "@effect/vitest";
 import { Deferred, Effect, Exit, Fiber } from "effect";
 import { TestClock } from "effect/testing";
 import { createMockServer } from "../../mock/server.ts";
-import { Conflict, NetworkError, Validation } from "../api/errors.ts";
+import { Conflict, NetworkError, NotFound, Validation } from "../api/errors.ts";
 import {
   FakeApi,
   meFixture,
@@ -182,9 +182,14 @@ describe("organize actions", () => {
 
       const fake = yield* FakeApi;
 
-      yield* fake.reply("DELETE /rooms/3/favorite", engineering);
       yield* fake.reply(
         "PUT /rooms/3/category",
+        withMembership(engineering, {
+          roomCategoryId: team.id,
+        }),
+      );
+      yield* fake.reply(
+        "DELETE /rooms/3/favorite",
         withMembership(engineering, {
           favoritePosition: null,
           roomCategoryId: team.id,
@@ -196,10 +201,10 @@ describe("organize actions", () => {
       const requests = yield* fake.requests;
 
       expect(requests.map((request) => `${request.method} ${request.path}`)).toEqual([
-        "DELETE /rooms/3/favorite",
         "PUT /rooms/3/category",
+        "DELETE /rooms/3/favorite",
       ]);
-      expect(requests.at(-1)?.body).toEqual({ roomCategoryId: team.id });
+      expect(requests[0]?.body).toEqual({ roomCategoryId: team.id });
     }).pipe(Effect.provide(FakeApi.layerClient)),
   );
 
@@ -688,5 +693,44 @@ describe("organize actions", () => {
       ]);
       expect(view().rows[4]?.membership.roomCategoryId).toBeNull();
     }).pipe(Effect.provide(FakeApi.layerClient)),
+  );
+
+  it.effect(
+    "keep a starred DM in Favourites when moving it into a deleted category fails (404)",
+    () =>
+      Effect.gen(function* () {
+        const starredAda = withMembership(ada, { favoritePosition: 1 });
+
+        mutations.reset();
+        mutations.setMe(meFixture);
+        mutations.loadSidebar(
+          { ...sidebarFixture([general, engineering, starredAda]), categories: [launch, team] },
+          sidebarRowClock(),
+        );
+
+        const fake = yield* FakeApi;
+
+        yield* fake.reply(
+          "DELETE /rooms/4/favorite",
+          withMembership(ada, { favoritePosition: null }),
+        );
+        yield* fake.route("PUT /rooms/4/category", () =>
+          Effect.fail(new NotFound({ message: "Room category not found" })),
+        );
+
+        const exit = yield* Effect.exit(
+          organize.moveRoom(4, { kind: "category", categoryId: team.id }),
+        );
+
+        const requests = yield* fake.requests;
+
+        expect(Exit.isFailure(exit)).toBe(true);
+        expect(requests.map((request) => `${request.method} ${request.path}`)).toEqual([
+          "PUT /rooms/4/category",
+        ]);
+        expect(store.getState().sidebar.rows[4]?.membership.favoritePosition).toBe(1);
+        expect(view().rows[4]?.membership.favoritePosition).toBe(1);
+        expect(overlayIsEmpty()).toBe(true);
+      }).pipe(Effect.provide(FakeApi.layerClient)),
   );
 });

@@ -17,7 +17,7 @@ import { shortcutKeys } from "../../lib/shortcuts.ts";
 import { useReducedMotion } from "../../motion/reduced-motion.ts";
 import { lazyForUpdate as lazy } from "../../service-worker/lazy.ts";
 import type { RoomCategory, SidebarRow as Row } from "../../store/model.ts";
-import { organizedSidebar } from "../../store/organize.ts";
+import { favoriteRows, organizedSidebar } from "../../store/organize.ts";
 import type { State } from "../../store/state.ts";
 import { useStore } from "../../store/store.ts";
 import { groupRooms, sharedCategories, sharedLayout } from "../../store/workspace-layout.ts";
@@ -43,7 +43,7 @@ import { useDestination } from "../shell/view-store.ts";
 import { openOverlay } from "../switcher/overlay-store.ts";
 import { SidebarWelcome, useShowWelcome } from "../welcome/sidebar-welcome.tsx";
 import { CategoryNameField } from "./category-name-field.tsx";
-import { DeleteCategoryDialog } from "./delete-category-dialog.tsx";
+import { DeleteCategoryDialog, type DeleteDestination } from "./delete-category-dialog.tsx";
 import { headingTrigger, movedRowFocus } from "./focus-targets.ts";
 import * as commands from "./organize-commands.ts";
 import {
@@ -58,11 +58,13 @@ import {
 } from "./organize-model.ts";
 import { RoomContextMenu, type RoomMenuRequest, type SharedMenu } from "./room-menu.tsx";
 import {
+  HOME_TITLES,
   homeSection,
   notificationLabel,
   peekingRows,
   type SidebarSection,
   sectionStatus,
+  sectionsForDestination,
   sectionUnread,
   sidebarSections,
 } from "./sections.ts";
@@ -192,7 +194,13 @@ function sectionDrop(
       return { ...NO_DROP, roomId, disabled };
     }
 
-    const line = lineIn(others, others[target.slot.index]?.room.id ?? null);
+    const fullOthers = (context.favorites ?? section.rows).filter(
+      (candidate) => candidate.room.id !== roomId,
+    );
+
+    const visibleIds = new Set(others.map((candidate) => candidate.room.id));
+    const before = fullOthers.slice(target.slot.index).find((row) => visibleIds.has(row.room.id));
+    const line = lineIn(others, before?.room.id ?? null);
 
     return { ...NO_DROP, roomId, disabled, active: others.length === 0, line };
   }
@@ -838,14 +846,23 @@ export function Sidebar() {
   const shared = sharedCategories(layout);
   const homes = new Map(layout.rooms.map((place) => [place.roomId, place.workspaceCategoryId]));
 
-  const context: DropContext = {
+  const shownFavorites =
+    destination === "dms"
+      ? favoriteRows(view).filter((row) => row.membership.involvement !== "invisible")
+      : undefined;
+
+  const baseContext = {
     admin,
-    sharedHome: (roomId) => homes.get(roomId) ?? null,
+    sharedHome: (roomId: number) => homes.get(roomId) ?? null,
     sharedCategories: shared,
   };
 
+  const context: DropContext =
+    shownFavorites === undefined ? baseContext : { ...baseContext, favorites: shownFavorites };
+
   const offerNoteToSelf = useStore(offersNoteToSelf);
   const all = sidebarSections(sidebar, { admin });
+  const shown = sectionsForDestination(all, destination);
   const flip = useFlip(scrollRef);
   const focusAfterRender = useFocusAfterRender();
   // A keyboard drag's steps interrupt: each one answers the key just pressed.
@@ -895,7 +912,7 @@ export function Sidebar() {
 
   // The drag reads the sections as shown, which depend on the drag itself (an empty Favourites
   // appears to take a drop while a room is dragged and nothing is starred yet).
-  const shownRef = useRef<readonly SidebarSection[]>(all);
+  const shownRef = useRef<readonly SidebarSection[]>(shown);
 
   const dnd = useSidebarDrag({
     containerRef: scrollRef,
@@ -909,13 +926,7 @@ export function Sidebar() {
 
   const { drag } = dnd;
 
-  const withPlaceholder =
-    drag?.item.kind === "room" ? dragSections(all, drag.item.row, context) : all;
-
-  const sections =
-    destination === "dms"
-      ? withPlaceholder.filter((section) => section.key === "direct")
-      : withPlaceholder;
+  const sections = drag?.item.kind === "room" ? dragSections(shown, drag.item.row, context) : shown;
 
   useLayoutEffect(() => {
     shownRef.current = sections;
@@ -1163,6 +1174,10 @@ export function Sidebar() {
     }
 
     if (category !== null) {
+      if (destination === "dms") {
+        return undefined;
+      }
+
       const index = categories.findIndex((candidate) => candidate.id === category.id);
 
       return (
@@ -1311,6 +1326,10 @@ export function Sidebar() {
 
   /** Dragging a heading reorders its category: yours, or a shared one for an administrator. */
   const headingDrag = (section: SidebarSection) => {
+    if (destination === "dms") {
+      return undefined;
+    }
+
     const { category, sharedCategory } = section;
 
     if (category !== null) {
@@ -1340,7 +1359,7 @@ export function Sidebar() {
         ? Math.max(-1, firstOf("channels") - 1)
         : lastOf("shared")
       : lastOf("category") === -1
-        ? Math.max(-1, firstOf("shared", "channels") - 1)
+        ? Math.max(-1, firstOf("shared", "channels", "direct") - 1)
         : lastOf("category");
 
   const deletingRooms =
@@ -1352,6 +1371,19 @@ export function Sidebar() {
             row.membership.favoritePosition === null &&
             row.membership.involvement !== "invisible",
         );
+
+  const sharedById = new Map(shared.map((category) => [category.id, category.name]));
+
+  const deletingDestinations: readonly DeleteDestination[] = deletingRooms.map((row) => {
+    const home = homeSection(row);
+    const sharedId = row.room.kind === "direct" ? null : (homes.get(row.room.id) ?? null);
+
+    return {
+      home,
+      section:
+        sharedId === null ? HOME_TITLES[home] : (sharedById.get(sharedId) ?? HOME_TITLES[home]),
+    };
+  });
 
   return (
     <aside className="sidebar" aria-label="Conversations">
@@ -1438,7 +1470,7 @@ export function Sidebar() {
       <DeleteCategoryDialog
         category={deleting}
         roomCount={deletingRooms.length}
-        homeSections={deletingRooms.map(homeSection)}
+        destinations={deletingDestinations}
         onOpenChange={(open) => {
           if (!open) {
             setDeleting(null);

@@ -1,17 +1,30 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Outlet,
+  RouterProvider,
+} from "@tanstack/react-router";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ReactNode } from "react";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { SEED_IDS } from "../../../mock/server.ts";
-import type { Sidebar } from "../../gen/Sidebar.ts";
+import type { Me } from "../../gen/Me.ts";
+import type { Sidebar as SidebarData } from "../../gen/Sidebar.ts";
 import type { RoomCategory, RoomKind, SidebarRow } from "../../store/model.ts";
 import { favoriteRows, organizedSidebar } from "../../store/organize.ts";
 import { mutations, sidebarRowClock, store } from "../../store/store.ts";
 import { installMockNetwork, type MockNetwork } from "../../test/mock-network.ts";
 import { Button } from "../../ui/button.tsx";
 import { Menu } from "../../ui/menu.tsx";
+import { setDestination } from "../shell/view-store.ts";
+import { GlobalOverlays } from "../switcher/global-overlays.tsx";
 import { CategoryNameField } from "./category-name-field.tsx";
-import { DeleteCategoryDialog } from "./delete-category-dialog.tsx";
+import { DeleteCategoryDialog, type DeleteDestination } from "./delete-category-dialog.tsx";
 import { RoomMenuItems } from "./room-menu.tsx";
+import { Sidebar } from "./sidebar.tsx";
 
 // The menus' commands run the real optimistic actions against the in-memory mock backend.
 let network: MockNetwork;
@@ -24,18 +37,40 @@ beforeAll(() => {
   meta.name = "csrf-token";
   meta.content = network.server.csrfToken();
   document.head.append(meta);
+
+  vi.stubGlobal("matchMedia", (media: string) =>
+    Object.assign(new EventTarget(), {
+      media,
+      matches: false,
+      onchange: null,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+    }),
+  );
+  Element.prototype.scrollIntoView = () => {};
 });
 
-afterAll(() => network.restore());
+afterAll(() => {
+  network.restore();
+  Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+});
 
 beforeEach(async () => {
   // Each test starts from the seeded workspace, whatever the one before changed.
   network.server.reset();
+  setDestination("home");
 
-  const sidebar: Sidebar = await (await fetch("/api/v1/sidebar")).json();
+  const me: Me = await (await fetch("/api/v1/me")).json();
+  const sidebar: SidebarData = await (await fetch("/api/v1/sidebar")).json();
 
   mutations.reset();
+  mutations.setMe(me);
   mutations.loadSidebar(sidebar, sidebarRowClock());
+});
+
+afterEach(() => {
+  cleanup();
+  setDestination("home");
 });
 
 /** The viewer's row for a room as the sidebar draws it, pending changes included. */
@@ -205,40 +240,60 @@ describe("DeleteCategoryDialog", () => {
     expect(onOpenChange).toHaveBeenLastCalledWith(false);
   });
 
-  it("names the home section for DM-only, board-only, voice-only and mixed personal categories", () => {
+  it("names the return destination for DM, board, voice, shared-category and mixed personal categories", () => {
     const cases: readonly {
-      readonly homeSections: readonly ("channels" | "boards" | "voice" | "direct")[];
+      readonly destinations: readonly DeleteDestination[];
       readonly expected: string;
     }[] = [
       {
-        homeSections: ["direct", "direct"],
+        destinations: [
+          { home: "direct", section: "Direct messages" },
+          { home: "direct", section: "Direct messages" },
+        ],
         expected: "Its 2 conversations go back to Direct messages",
       },
       {
-        homeSections: ["direct"],
+        destinations: [{ home: "direct", section: "Direct messages" }],
         expected: "Its conversation goes back to Direct messages",
       },
       {
-        homeSections: ["boards"],
+        destinations: [{ home: "boards", section: "Boards" }],
         expected: "Its board goes back to Boards",
       },
       {
-        homeSections: ["voice", "voice"],
+        destinations: [{ home: "boards", section: "Product" }],
+        expected: "Its board goes back to Product",
+      },
+      {
+        destinations: [
+          { home: "boards", section: "Product" },
+          { home: "boards", section: "Boards" },
+        ],
+        expected: "Its 2 boards go back to their sections",
+      },
+      {
+        destinations: [
+          { home: "voice", section: "Voice" },
+          { home: "voice", section: "Voice" },
+        ],
         expected: "Its 2 voice channels go back to Voice",
       },
       {
-        homeSections: ["channels", "direct"],
+        destinations: [
+          { home: "channels", section: "Channels" },
+          { home: "direct", section: "Direct messages" },
+        ],
         expected: "Its 2 conversations go back to their sections",
       },
     ];
 
-    for (const { homeSections, expected } of cases) {
+    for (const { destinations, expected } of cases) {
       cleanup();
       render(
         <DeleteCategoryDialog
           category={CATEGORIES[0] ?? null}
-          roomCount={homeSections.length}
-          homeSections={homeSections}
+          roomCount={destinations.length}
+          destinations={destinations}
           onOpenChange={() => {}}
           onConfirm={() => {}}
         />,
@@ -441,5 +496,166 @@ describe("a room's menu", () => {
       );
       expect(screen.queryByRole("menuitemradio", { name: "Channels" })).toBeNull();
     }
+  });
+});
+
+async function mountSidebar(path: string, extra?: ReactNode) {
+  const root = createRootRoute({
+    component: () => (
+      <>
+        <Sidebar />
+        {extra}
+        <Outlet />
+      </>
+    ),
+  });
+
+  const roomRoute = createRoute({
+    getParentRoute: () => root,
+    path: "/r/$roomId",
+    parseParams: ({ roomId }) => ({ roomId: Number(roomId) }),
+    stringifyParams: ({ roomId }) => ({ roomId: String(roomId) }),
+    component: () => <div data-testid="room-view" />,
+  });
+
+  const router = createRouter({
+    routeTree: root.addChildren([roomRoute]),
+    history: createMemoryHistory({ initialEntries: [path] }),
+  });
+
+  await router.load();
+  render(<RouterProvider router={router} />);
+
+  return { router, user: userEvent.setup() };
+}
+
+describe("sidebar personal categories in DMs tab and shared-category delete dialog", () => {
+  it("shows categorized and favourited DMs in the DMs tab without leaking channels, and Next Unread visits categorized DMs", async () => {
+    const EMBER = SEED_IDS.rooms.dmEmber;
+    const MAYA = SEED_IDS.rooms.dmMaya;
+    const GROUP = SEED_IDS.rooms.groupDm;
+    const TEAM = SEED_IDS.categories.team;
+
+    // Put Ember (marked unread) into Team alongside the channel #announcements.
+    const current = store.getState().sidebar;
+    const emberRow = current.rows[EMBER];
+
+    if (emberRow === undefined) throw new Error("Missing dmEmber");
+
+    mutations.loadSidebar(
+      {
+        ...{
+          rows: Object.values(current.rows).map((entry) =>
+            entry.room.id === EMBER
+              ? {
+                  ...entry,
+                  unreadCount: 1,
+                  notificationCount: 1,
+                  membership: {
+                    ...entry.membership,
+                    roomCategoryId: TEAM,
+                    unreadAt: "2026-10-10T11:00:00.000Z",
+                  },
+                }
+              : entry,
+          ),
+          categories: [...current.categories],
+          workspaceLayout: current.workspaceLayout,
+          directPlaceholderUserIds: [...current.placeholderUserIds],
+          users: [],
+          canCreateRooms: current.canCreateRooms,
+        },
+      },
+      sidebarRowClock(),
+    );
+
+    setDestination("dms");
+
+    const { router } = await mountSidebar(`/r/${GROUP}`, <GlobalOverlays />);
+    const nav = screen.getByRole("complementary", { name: "Conversations" });
+    const favoritesSection = nav.querySelector<HTMLElement>('[data-drop-section="favorites"]');
+    const teamSection = nav.querySelector<HTMLElement>(`[data-drop-section="category-${TEAM}"]`);
+
+    if (favoritesSection === null) {
+      throw new Error("Expected Favourites containing Maya to render in DMs tab");
+    }
+
+    if (teamSection === null) {
+      throw new Error("Expected personal category containing Ember to render in DMs tab");
+    }
+
+    expect(within(favoritesSection).getByRole("link", { name: /Maya/ })).toBeTruthy();
+    expect(within(favoritesSection).queryByRole("link", { name: /engineering/ })).toBeNull();
+    expect(within(teamSection).getByRole("link", { name: /Ember/ })).toBeTruthy();
+    expect(within(teamSection).queryByRole("link", { name: /announcements/ })).toBeNull();
+    // Channel-only categories stay out of the DMs tab, and category actions stay off while filtered.
+    expect(
+      nav.querySelector(`[data-drop-section="category-${SEED_IDS.categories.launch}"]`),
+    ).toBeNull();
+    expect(within(teamSection).queryByRole("button", { name: "Team options" })).toBeNull();
+
+    const nextUnread = async () => {
+      await act(async () => {
+        window.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "ArrowDown",
+            altKey: true,
+            shiftKey: true,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      });
+    };
+
+    // Alt+Shift+ArrowDown (Next Unread) steps through favourited unread DM Maya, then categorized unread DM Ember.
+    await nextUnread();
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/r/${MAYA}`));
+
+    await nextUnread();
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/r/${EMBER}`));
+  });
+
+  it("names a room's shared workspace category when deleting a personal category holding it", async () => {
+    const current = store.getState().sidebar;
+    const TEAM = SEED_IDS.categories.team;
+    const boardRow = Object.values(current.rows).find((entry) => entry.room.kind === "board");
+
+    if (boardRow === undefined) throw new Error("Missing seeded board");
+
+    // Put only the board inside Team, while its shared home is workspace category "Product".
+    mutations.loadSidebar(
+      {
+        rows: Object.values(current.rows).map((entry) => {
+          if (entry.room.id === boardRow.room.id) {
+            return { ...entry, membership: { ...entry.membership, roomCategoryId: TEAM } };
+          }
+
+          if (entry.membership.roomCategoryId === TEAM) {
+            return { ...entry, membership: { ...entry.membership, roomCategoryId: null } };
+          }
+
+          return entry;
+        }),
+        categories: [...current.categories],
+        workspaceLayout: {
+          categories: [{ id: 30, name: "Product", position: 0 }],
+          rooms: [{ roomId: boardRow.room.id, workspaceCategoryId: 30, position: 0 }],
+        },
+        directPlaceholderUserIds: [...current.placeholderUserIds],
+        users: [],
+        canCreateRooms: current.canCreateRooms,
+      },
+      sidebarRowClock(),
+    );
+
+    const { user } = await mountSidebar(`/r/${SEED_IDS.rooms.general}`);
+
+    await user.click(screen.getByRole("button", { name: "Team options" }));
+    await user.click(screen.getByRole("menuitem", { name: "Delete category" }));
+
+    const dialog = screen.getByRole("alertdialog", { name: "Delete Team?" });
+
+    expect(dialog.textContent).toContain("Its board goes back to Product");
   });
 });

@@ -180,14 +180,16 @@ const placeOnServer = Effect.fn("organize.placeOnServer")(function* (
     return;
   }
 
-  if (favorite) {
-    yield* organizing(Effect.map(api.unfavorite(roomId), (row) => [row]));
-  }
-
+  // Assign the category before unstarring so a failed category move (e.g. deleted category, 404)
+  // leaves a starred room safely in Favourites instead of dropping it out.
   const categoryId = categoryAfter(slot, row.membership.roomCategoryId);
 
   if (canCategorize(row) && categoryId !== row.membership.roomCategoryId) {
     yield* organizing(Effect.map(api.assignCategory(roomId, categoryId), (row) => [row]));
+  }
+
+  if (favorite) {
+    yield* organizing(Effect.map(api.unfavorite(roomId), (row) => [row]));
   }
 });
 

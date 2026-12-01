@@ -240,6 +240,102 @@ describe("mock sidebar organisation", () => {
       expect(unknown.status).toBe(404);
     });
 
+    it("rejects category assignment on a left group DM and skips it on category delete", async () => {
+      const { server } = harness();
+
+      await expectStatus(
+        server,
+        "PUT",
+        `/api/v1/rooms/${ROOM_IDS.groupDm}/category`,
+        { roomCategoryId: CATEGORY_IDS.team },
+        200,
+      );
+      await expectStatus(
+        server,
+        "DELETE",
+        `/api/v1/rooms/${ROOM_IDS.groupDm}/membership`,
+        null,
+        200,
+      );
+
+      const refused = await send(server, "PUT", `/api/v1/rooms/${ROOM_IDS.groupDm}/category`, {
+        roomCategoryId: CATEGORY_IDS.launch,
+      });
+
+      expect(refused.status).toBe(404);
+
+      const events = collect(server);
+
+      await expectStatus(
+        server,
+        "DELETE",
+        `/api/v1/room_categories/${CATEGORY_IDS.team}`,
+        null,
+        204,
+      );
+
+      const decoded = events.map((event) =>
+        Schema.decodeUnknownSync(SyncEvent)(parseJson(JSON.stringify(event)) ?? null),
+      );
+
+      expect(
+        decoded.some(
+          (event) =>
+            event.type === "sidebar.row.upserted" && event.data.room.id === ROOM_IDS.groupDm,
+        ),
+      ).toBe(false);
+    });
+
+    it("emits no event on a no-op assignment, and removes closed DMs before category removal", async () => {
+      const { server } = harness();
+
+      await expectStatus(
+        server,
+        "PUT",
+        `/api/v1/rooms/${ROOM_IDS.dmEmber}/category`,
+        { roomCategoryId: CATEGORY_IDS.team },
+        200,
+      );
+
+      const noopEvents = collect(server);
+
+      await expectStatus(
+        server,
+        "PUT",
+        `/api/v1/rooms/${ROOM_IDS.dmEmber}/category`,
+        { roomCategoryId: CATEGORY_IDS.team },
+        200,
+      );
+      expect(noopEvents).toEqual([]);
+
+      await expectStatus(server, "POST", `/api/v1/directs/${ROOM_IDS.dmEmber}/close`, null, 204);
+
+      const deleteEvents = collect(server);
+
+      await expectStatus(
+        server,
+        "DELETE",
+        `/api/v1/room_categories/${CATEGORY_IDS.team}`,
+        null,
+        204,
+      );
+
+      const decoded = deleteEvents.map((event) =>
+        Schema.decodeUnknownSync(SyncEvent)(parseJson(JSON.stringify(event)) ?? null),
+      );
+
+      const removedIndex = decoded.findIndex(
+        (event) => event.type === "sidebar.row.removed" && event.data.roomId === ROOM_IDS.dmEmber,
+      );
+
+      const categoryRemovedIndex = decoded.findIndex(
+        (event) => event.type === "sidebar.category.removed",
+      );
+
+      expect(removedIndex).toBeGreaterThanOrEqual(0);
+      expect(categoryRemovedIndex).toBeGreaterThan(removedIndex);
+    });
+
     it("favourites append, unfavourites leave a gap, a move renumbers from 0", async () => {
       const { server } = harness();
 

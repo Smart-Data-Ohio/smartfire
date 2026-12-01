@@ -4,6 +4,7 @@ import { isNoteToSelf } from "../../store/note-to-self.ts";
 import { byFavoritePosition, organizedSidebar } from "../../store/organize.ts";
 import type { SidebarState } from "../../store/state.ts";
 import { sharedCategories, sharedLayout } from "../../store/workspace-layout.ts";
+import type { Destination } from "../shell/view-store.ts";
 
 /** What a section holds, which decides what can be dropped in it. */
 export type SidebarSectionKind =
@@ -229,6 +230,33 @@ export function sidebarSections(
   sections.push(builtIn("direct", HOME_TITLES.direct, homes.direct));
 
   return sections;
+}
+
+/**
+ * The sections shown for `destination`: Home shows everything; the DMs tab keeps direct messages
+ * inside Favourites, personal categories (dropping any that hold no DMs), and Direct messages.
+ */
+export function sectionsForDestination(
+  sections: readonly SidebarSection[],
+  destination: Destination,
+): readonly SidebarSection[] {
+  if (destination !== "dms") {
+    return sections;
+  }
+
+  return sections.flatMap((section) => {
+    if (section.kind === "direct") {
+      return [section];
+    }
+
+    if (section.kind !== "favorites" && section.kind !== "category") {
+      return [];
+    }
+
+    const rows = section.rows.filter((row) => row.room.kind === "direct");
+
+    return rows.length > 0 ? [{ ...section, rows }] : [];
+  });
 }
 
 /**

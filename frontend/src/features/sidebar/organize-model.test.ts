@@ -175,6 +175,49 @@ describe("roomTargets", () => {
       label: "Top of Favourites",
     });
   });
+
+  it("maps filtered DMs-tab Favourites drops onto the full favourite order without disturbing channels", () => {
+    const ember = row(10, "Ember", "direct", 3);
+    const ops = row(11, "ops", "open", 4);
+    const fullFavorites = [engineering, maya, row(12, "alpha", "open", 2), ember, ops];
+    const dmFavorites = section("favorites", "Favourites", [maya, ember]);
+
+    const dmContext: DropContext = {
+      admin: false,
+      sharedHome: () => null,
+      sharedCategories: [],
+      favorites: fullFavorites,
+    };
+
+    // Dropping Maya in its own visible gap stays at its full-list index (1 -> no-op).
+    expect(targetForSection(dmFavorites, maya, 0, dmContext)).toEqual({
+      kind: "room",
+      slot: { kind: "favorite", index: 1 },
+    });
+    // Dropping Maya after Ember places it immediately after Ember (index 3), ahead of ops.
+    expect(targetForSection(dmFavorites, maya, 1, dmContext)).toEqual({
+      kind: "room",
+      slot: { kind: "favorite", index: 3 },
+    });
+    // Dropping Ember before Maya places it at Maya's index (1); leaving it after Maya keeps 3.
+    expect(targetForSection(dmFavorites, ember, 0, dmContext)).toEqual({
+      kind: "room",
+      slot: { kind: "favorite", index: 1 },
+    });
+    expect(targetForSection(dmFavorites, ember, 1, dmContext)).toEqual({
+      kind: "room",
+      slot: { kind: "favorite", index: 3 },
+    });
+
+    // Dropping an unstarred DM on the empty Favourites placeholder appends past channel favourites.
+    const unstarredDm = row(13, "Jonah", "direct");
+    const onlyChannelFavs: DropContext = { ...dmContext, favorites: [engineering] };
+
+    expect(roomTargets([direct], unstarredDm, onlyChannelFavs)[0]).toEqual({
+      target: { kind: "room", slot: { kind: "favorite", index: 1 } },
+      label: "Top of Favourites",
+    });
+  });
 });
 
 describe("drops on the shared layout", () => {

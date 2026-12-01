@@ -2,14 +2,24 @@ import { Button } from "../../ui/button.tsx";
 import { Dialog } from "../../ui/dialog.tsx";
 import { HOME_TITLES, type HomeSectionKind } from "./sections.ts";
 
+/** Where one conversation in a deleted personal category goes back to. */
+export interface DeleteDestination {
+  readonly home: HomeSectionKind;
+  readonly section: string;
+}
+
+const DEFAULT_DESTINATIONS: readonly DeleteDestination[] = [
+  { home: "channels", section: HOME_TITLES.channels },
+];
+
 interface DeleteCategoryDialogProps<C extends { readonly name: string }> {
   readonly category: C | null;
   /** A shared workspace category, deleted for everyone (administrators only). */
   readonly shared?: boolean;
   /** How many conversations are in it now. */
   readonly roomCount: number;
-  /** The home sections those conversations return to (defaults to Channels when omitted). */
-  readonly homeSections?: readonly HomeSectionKind[];
+  /** Where those conversations return to (defaults to Channels when omitted). */
+  readonly destinations?: readonly DeleteDestination[];
   readonly onOpenChange: (open: boolean) => void;
   readonly onConfirm: (category: C) => void;
 }
@@ -25,7 +35,7 @@ const NOUNS = {
 function consequence(
   shared: boolean,
   roomCount: number,
-  homeSections?: readonly HomeSectionKind[],
+  destinations?: readonly DeleteDestination[],
 ): string {
   if (shared) {
     const rooms = roomCount === 1 ? "Its channel goes" : `Its ${roomCount} channels go`;
@@ -39,24 +49,18 @@ function consequence(
     return "The category is empty. Only you see your categories.";
   }
 
-  const homes = new Set<HomeSectionKind>(
-    homeSections !== undefined && homeSections.length > 0 ? homeSections : ["channels"],
-  );
+  const list =
+    destinations !== undefined && destinations.length > 0 ? destinations : DEFAULT_DESTINATIONS;
 
-  if (homes.size === 1) {
-    const [only] = homes;
+  const homes = new Set<HomeSectionKind>(list.map((destination) => destination.home));
+  const sections = new Set<string>(list.map((destination) => destination.section));
+  const [onlyHome] = homes;
+  const noun = homes.size === 1 && onlyHome !== undefined ? NOUNS[onlyHome] : NOUNS.direct;
+  const subject = roomCount === 1 ? `Its ${noun.one} goes` : `Its ${roomCount} ${noun.many} go`;
+  const [onlySection] = sections;
+  const target = sections.size === 1 && onlySection !== undefined ? onlySection : "their sections";
 
-    if (only !== undefined) {
-      const noun = NOUNS[only];
-      const subject = roomCount === 1 ? `Its ${noun.one} goes` : `Its ${roomCount} ${noun.many} go`;
-
-      return `${subject} back to ${HOME_TITLES[only]}; nothing is deleted but the category. Only you see your categories.`;
-    }
-  }
-
-  const subject = roomCount === 1 ? "Its conversation goes" : `Its ${roomCount} conversations go`;
-
-  return `${subject} back to their sections; nothing is deleted but the category. Only you see your categories.`;
+  return `${subject} back to ${target}; nothing is deleted but the category. Only you see your categories.`;
 }
 
 /** "Delete Launch?": what happens to its conversations, Cancel focused first. */
@@ -64,7 +68,7 @@ export function DeleteCategoryDialog<C extends { readonly name: string }>({
   category,
   shared = false,
   roomCount,
-  homeSections,
+  destinations,
   onOpenChange,
   onConfirm,
 }: DeleteCategoryDialogProps<C>) {
@@ -75,7 +79,7 @@ export function DeleteCategoryDialog<C extends { readonly name: string }>({
       role="alertdialog"
       size="sm"
       title={`Delete ${category?.name ?? "category"}${shared ? " for everyone" : ""}?`}
-      description={consequence(shared, roomCount, homeSections)}
+      description={consequence(shared, roomCount, destinations)}
       // The category's menu goes with it: land on Channels, where its rooms went.
       returnFocus={() =>
         document.querySelector<HTMLElement>(

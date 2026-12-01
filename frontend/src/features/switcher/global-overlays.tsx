@@ -77,10 +77,7 @@ export function GlobalOverlays() {
   usePreloadOverlays();
 
   const step = (shortcut: GlobalShortcut) => {
-    const rows = sidebarOrder(
-      store.getState().sidebar,
-      destination === "dms" ? (section) => section.key === "direct" : undefined,
-    );
+    const rows = sidebarOrder(store.getState().sidebar, destination);
 
     const direction = shortcut === "next-room" || shortcut === "next-unread" ? 1 : -1;
     const unreadOnly = shortcut === "next-unread" || shortcut === "previous-unread";

@@ -48,6 +48,11 @@ export interface DropContext {
   readonly sharedHome: (roomId: number) => number | null;
   /** The shared categories in their order, shown or not. */
   readonly sharedCategories: readonly WorkspaceCategory[];
+  /**
+   * Every shown favourite across the full sidebar when the current view filters Favourites (the
+   * DMs tab), so drops map cleanly onto the server's full favourite order.
+   */
+  readonly favorites?: readonly SidebarRow[];
 }
 
 export const PERSONAL_DROPS: DropContext = {
@@ -225,6 +230,49 @@ export function sharedGroupFor(
 }
 
 /**
+ * Translates an insertion index among `visibleOthers` (filtered favourites in the DMs tab) into
+ * the corresponding 0-based index among all shown favourites (`fullFavorites`).
+ */
+function favoriteSlotIndex(
+  fullFavorites: readonly SidebarRow[],
+  visibleOthers: readonly SidebarRow[],
+  visibleIndex: number,
+  row: SidebarRow,
+): number {
+  const current = fullFavorites.findIndex((candidate) => candidate.room.id === row.room.id);
+
+  if (current !== -1) {
+    const visibleCurrent = visibleOthers.filter(
+      (candidate) =>
+        fullFavorites.findIndex((held) => held.room.id === candidate.room.id) < current,
+    ).length;
+
+    if (visibleIndex === visibleCurrent) {
+      return current;
+    }
+  }
+
+  const fullOthers = fullFavorites.filter((candidate) => candidate.room.id !== row.room.id);
+  const anchor = visibleOthers[visibleIndex];
+
+  if (anchor !== undefined) {
+    const at = fullOthers.findIndex((candidate) => candidate.room.id === anchor.room.id);
+
+    return at === -1 ? fullOthers.length : at;
+  }
+
+  const after = visibleOthers[visibleIndex - 1];
+
+  if (after !== undefined) {
+    const at = fullOthers.findIndex((candidate) => candidate.room.id === after.room.id);
+
+    return at === -1 ? fullOthers.length : at + 1;
+  }
+
+  return fullOthers.length;
+}
+
+/**
  * Where a room dropped on `section` lands, or `null` when it can't go there. `index` is the
  * 0-based place among the section's other rows: among the favourites, or, for an
  * administrator's drop on the shared layout, the room it goes before.
@@ -243,7 +291,17 @@ export function targetForSection(
     return { kind: "shared", categoryId: group, beforeRoomId: others[index]?.room.id ?? null };
   }
 
-  const slot = slotForSection(section, row, index, context.sharedHome(row.room.id));
+  const slotIndex =
+    section.kind === "favorites" && context.favorites !== undefined
+      ? favoriteSlotIndex(
+          context.favorites,
+          section.rows.filter((candidate) => candidate.room.id !== row.room.id),
+          index,
+          row,
+        )
+      : index;
+
+  const slot = slotForSection(section, row, slotIndex, context.sharedHome(row.room.id));
 
   return slot === null ? null : { kind: "room", slot };
 }
@@ -295,7 +353,13 @@ export function roomTargets(
     if (section.kind === "favorites") {
       return gaps("Favourites", others, (index) => ({
         kind: "room",
-        slot: { kind: "favorite", index },
+        slot: {
+          kind: "favorite",
+          index:
+            context.favorites === undefined
+              ? index
+              : favoriteSlotIndex(context.favorites, others, index, row),
+        },
       }));
     }
 
