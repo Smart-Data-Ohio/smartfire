@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { userFixture } from "../../api/testing.ts";
 import type { Thread } from "../../gen/Thread.ts";
+import { showAccountPreferences } from "../../lib/appearance.ts";
 import { emptyTimeline, initialState } from "../../store/state.ts";
 import { store } from "../../store/store.ts";
 import { composerActions } from "../../sync/composer-actions.ts";
@@ -81,6 +82,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  showAccountPreferences(null, false);
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   store.setState(initialState, true);
@@ -845,4 +847,105 @@ it("schedules two uploaded files in tray order without requiring text", async ()
     ),
   );
   expect(screen.getByRole("button", { name: "Remove one.txt" })).toBeDefined();
+});
+
+describe("mention highlighting in the composer", () => {
+  it("highlights picked mentions in the mirror backdrop while keeping typed @names plain", async () => {
+    Element.prototype.scrollIntoView = () => undefined;
+    vi.spyOn(composerActions, "suggestUsers").mockResolvedValue([
+      { user: userFixture(14, "Jordan Chanski"), mentionToken: "<@14>" },
+    ]);
+
+    const { container } = render(<Composer roomId={ROOM} placeholder="Message" />);
+    const input = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+
+    fireEvent.focus(input);
+    fireEvent.change(input, {
+      target: { value: "Hi @Manual and @jo", selectionStart: 18, selectionEnd: 18 },
+    });
+    expect(container.querySelectorAll("mark.composer-mention-highlight")).toHaveLength(0);
+
+    fireEvent.click(await screen.findByRole("option", { name: "Jordan Chanski" }));
+    expect(input.value).toBe("Hi @Manual and @Jordan Chanski ");
+    const marks = [...container.querySelectorAll("mark.composer-mention-highlight")];
+
+    expect(marks.map((mark) => mark.textContent)).toEqual(["@Jordan Chanski"]);
+  });
+});
+
+describe("Enter-to-send preference in the composer", () => {
+  it("leaves plain Enter for newlines and sends on Ctrl/Cmd+Enter when enterToSend is false", async () => {
+    showAccountPreferences({ version: 1, enterToSend: false }, false);
+    vi.spyOn(actions, "jumpToPresent").mockResolvedValue(undefined);
+    const send = vi.spyOn(actions, "send").mockImplementation(() => undefined);
+
+    const { container } = render(<Composer roomId={ROOM} placeholder="Message" />);
+    const input = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+
+    fireEvent.change(input, { target: { value: "Line one" } });
+    expect(container.querySelector(".composer-hint")?.textContent).toContain("send");
+
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(send).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(input, { key: "Enter", ctrlKey: true });
+    await waitFor(() =>
+      expect(send).toHaveBeenCalledExactlyOnceWith(ROOM, "Line one", expect.any(Object)),
+    );
+
+    fireEvent.change(input, { target: { value: "Line two" } });
+    fireEvent.keyDown(input, { key: "Enter", metaKey: true });
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    expect(send).toHaveBeenLastCalledWith(ROOM, "Line two", expect.any(Object));
+  });
+});
+
+describe("emoticon conversion in the composer", () => {
+  it("converts live on trailing space, undoes on immediate Backspace, and converts trailing emoticons on submit", async () => {
+    vi.spyOn(actions, "jumpToPresent").mockResolvedValue(undefined);
+    const send = vi.spyOn(actions, "send").mockImplementation(() => undefined);
+
+    render(<Composer roomId={ROOM} placeholder="Message" />);
+    const input = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+
+    fireEvent.change(input, { target: { value: "hi :)", selectionStart: 5, selectionEnd: 5 } });
+    fireEvent.change(input, { target: { value: "hi :) ", selectionStart: 6, selectionEnd: 6 } });
+    expect(input.value).toBe("hi 🙂 ");
+
+    input.setSelectionRange(input.value.length, input.value.length);
+    fireEvent.keyDown(input, { key: "Backspace" });
+    expect(input.value).toBe("hi :) ");
+
+    // Pressing Enter keeps the undone emoticon literal.
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(send).toHaveBeenCalledWith(ROOM, "hi :)", expect.any(Object)));
+
+    // Typing a trailing emoticon without space converts on submit.
+    fireEvent.change(input, {
+      target: { value: "thanks :)", selectionStart: 9, selectionEnd: 9 },
+    });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() =>
+      expect(send).toHaveBeenLastCalledWith(ROOM, "thanks 🙂", expect.any(Object)),
+    );
+  });
+
+  it("respects autoConvertEmoticons: false", async () => {
+    showAccountPreferences({ version: 1, autoConvertEmoticons: false }, false);
+    vi.spyOn(actions, "jumpToPresent").mockResolvedValue(undefined);
+    const send = vi.spyOn(actions, "send").mockImplementation(() => undefined);
+
+    render(<Composer roomId={ROOM} placeholder="Message" />);
+    const input = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+
+    fireEvent.change(input, { target: { value: "hi :)", selectionStart: 5, selectionEnd: 5 } });
+    fireEvent.change(input, { target: { value: "hi :) ", selectionStart: 6, selectionEnd: 6 } });
+    expect(input.value).toBe("hi :) ");
+
+    fireEvent.change(input, {
+      target: { value: "thanks :)", selectionStart: 9, selectionEnd: 9 },
+    });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(send).toHaveBeenCalledWith(ROOM, "thanks :)", expect.any(Object)));
+  });
 });

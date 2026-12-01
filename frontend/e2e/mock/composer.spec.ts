@@ -941,3 +941,127 @@ test.describe("on a touch phone", () => {
     await expect(more).toBeFocused();
   });
 });
+
+test("highlights picked mentions with matched backdrop metrics, converts emoticons with Backspace undo, and preserves Shift+Enter line breaks", async ({
+  page,
+}) => {
+  await openApp(page, GENERAL);
+
+  const input = composer(page);
+
+  await typeInto(page, "Hi @Manual and @may");
+  await expect(suggestions(page)).toBeVisible();
+  await suggestions(page)
+    .getByRole("option", { name: /Maya Okafor/ })
+    .click();
+
+  await expect(input).toHaveValue("Hi @Manual and @Maya Okafor ");
+  await expect(page.locator(".composer mark.composer-mention-highlight")).toHaveText([
+    "@Maya Okafor",
+  ]);
+
+  const metrics = await page.locator(".composer .mention-textarea").evaluate((wrapper) => {
+    const backdrop = wrapper.querySelector<HTMLElement>(".mention-textarea-backdrop");
+    const textarea = wrapper.querySelector<HTMLTextAreaElement>(".composer-input");
+
+    if (backdrop === null || textarea === null) {
+      throw new Error("missing mention textarea parts");
+    }
+
+    const b = getComputedStyle(backdrop);
+    const t = getComputedStyle(textarea);
+    const br = backdrop.getBoundingClientRect();
+    const tr = textarea.getBoundingClientRect();
+
+    return {
+      sameFont: b.fontFamily === t.fontFamily && b.fontSize === t.fontSize,
+      sameLineHeight: b.lineHeight === t.lineHeight,
+      sameTracking: b.letterSpacing === t.letterSpacing,
+      samePadding:
+        b.paddingTop === t.paddingTop &&
+        b.paddingRight === t.paddingRight &&
+        b.paddingBottom === t.paddingBottom &&
+        b.paddingLeft === t.paddingLeft,
+      sameBox: Math.abs(br.width - tr.width) < 0.5 && Math.abs(br.height - tr.height) < 0.5,
+    };
+  });
+
+  expect(metrics).toEqual({
+    sameFont: true,
+    sameLineHeight: true,
+    sameTracking: true,
+    samePadding: true,
+    sameBox: true,
+  });
+
+  await input.pressSequentially(":) ");
+  await expect(input).toHaveValue("Hi @Manual and @Maya Okafor 🙂 ");
+
+  await input.press("Backspace");
+  await expect(input).toHaveValue("Hi @Manual and @Maya Okafor :) ");
+
+  await input.press("Shift+Enter");
+  await input.pressSequentially("line two :D");
+  await input.press("Enter");
+
+  const row = page.locator(".message[data-message-id]").filter({ hasText: "line two 😄" }).last();
+
+  await expect(row).toBeVisible();
+  await expect(row.locator(`.message-body [data-user-id="${SEED_IDS.users.maya}"]`)).toBeVisible();
+  await expect(row.locator(".message-body br")).toHaveCount(1);
+  await expect(row.locator(".message-body")).toContainText(":)");
+});
+
+test("Press Enter to send and Convert emoticons toggles persist from Appearance settings", async ({
+  page,
+}) => {
+  await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
+  await page.goto("/app/settings/appearance");
+
+  const enterSwitch = page.getByRole("switch", { name: /Press Enter to send/ });
+  const emoticonSwitch = page.getByRole("switch", { name: /Convert emoticons to emoji/ });
+
+  await expect(enterSwitch).toHaveAttribute("aria-checked", "true");
+  await expect(emoticonSwitch).toHaveAttribute("aria-checked", "true");
+
+  const saveEnter = page.waitForResponse(
+    (response) =>
+      response.request().method() === "PATCH" && response.url().endsWith("/settings/appearance"),
+  );
+
+  await enterSwitch.click();
+  expect((await saveEnter).request().postDataJSON()).toMatchObject({
+    appearancePreferences: { enterToSend: false },
+  });
+
+  const saveEmoticons = page.waitForResponse(
+    (response) =>
+      response.request().method() === "PATCH" && response.url().endsWith("/settings/appearance"),
+  );
+
+  await emoticonSwitch.click();
+  expect((await saveEmoticons).request().postDataJSON()).toMatchObject({
+    appearancePreferences: { autoConvertEmoticons: false },
+  });
+
+  await page.goto(`/app/${GENERAL}`);
+
+  const input = composer(page);
+
+  await input.waitFor();
+  await typeInto(page, "First line :)");
+  await input.press("Enter");
+  await input.pressSequentially("Second line :D");
+  await expect(input).toHaveValue("First line :)\nSecond line :D");
+
+  await input.press("ControlOrMeta+Enter");
+
+  const row = page
+    .locator(".message[data-message-id]")
+    .filter({ hasText: "Second line :D" })
+    .last();
+
+  await expect(row).toBeVisible();
+  await expect(row.locator(".message-body br")).toHaveCount(1);
+  await expect(row.locator(".message-body")).toContainText("First line :)");
+});

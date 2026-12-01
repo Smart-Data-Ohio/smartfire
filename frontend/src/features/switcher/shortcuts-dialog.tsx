@@ -1,5 +1,6 @@
 import { useId, useState } from "react";
-import { SHORTCUTS } from "../../lib/shortcuts.ts";
+import { useAppearance } from "../../lib/appearance.ts";
+import { shortcutsForPreferences } from "../../lib/shortcuts.ts";
 import { Dialog } from "../../ui/dialog.tsx";
 import { Icon } from "../../ui/icons/icon.tsx";
 import { Kbd } from "../../ui/kbd.tsx";
@@ -20,9 +21,10 @@ interface ShortcutsDialogProps {
  */
 export default function ShortcutsDialog({ open, onOpenChange }: ShortcutsDialogProps) {
   const id = useId();
+  const { enterToSend } = useAppearance();
   const [query, setQuery] = useState("");
   const [wasOpen, setWasOpen] = useState(open);
-  const sections = groupShortcuts(SHORTCUTS, query);
+  const sections = groupShortcuts(shortcutsForPreferences(enterToSend), query);
 
   if (open !== wasOpen) {
     setWasOpen(open);

@@ -1,4 +1,6 @@
 import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useAppearance } from "../../lib/appearance.ts";
+import { sendShortcutKeys } from "../../lib/shortcuts.ts";
 import type { MessageDTO } from "../../store/model.ts";
 import { useStore } from "../../store/store.ts";
 import type { ActionError } from "../../sync/run.ts";
@@ -8,11 +10,20 @@ import { Kbd } from "../../ui/kbd.tsx";
 import { toast } from "../../ui/toast-store.ts";
 import { DriveChip } from "../cards/link-cards.tsx";
 import {
+  convertEmoticonOnInput,
+  convertTrailingEmoticon,
+  type EmoticonUndo,
+  type SuppressedEmoticon,
+  shiftSuppressedEmoticons,
+  undoEmoticonConversion,
+} from "../composer/emoticons.ts";
+import {
   insertLink,
   markerForChord,
   type TextEdit,
   toggleWrap,
 } from "../composer/markdown-keys.ts";
+import { MentionTextarea } from "../composer/mention-textarea.tsx";
 import {
   formatMentions,
   hydrateMentions,
@@ -72,9 +83,10 @@ export function planEdit(input: {
   };
 }
 
-/** What Enter does in the editor, matching the composer: Enter saves, Shift/Alt+Enter is a newline. */
+/** What Enter does in the editor, matching the composer's `enterToSend` preference. */
 export function editorKeyAction(
   event: Pick<KeyboardEvent, "key" | "shiftKey" | "altKey" | "metaKey" | "ctrlKey">,
+  enterToSend = true,
 ): "save" | "cancel" | null {
   if (event.key === "Escape") {
     return "cancel";
@@ -88,6 +100,10 @@ export function editorKeyAction(
     return "save";
   }
 
+  if (!enterToSend) {
+    return null;
+  }
+
   return event.shiftKey || event.altKey ? null : "save";
 }
 
@@ -97,6 +113,7 @@ export function editorKeyAction(
  * composer's formatting chords work. Saving unchanged text just closes.
  */
 export function MessageEditor({ message, onClose, onRequestDelete }: MessageEditorProps) {
+  const { enterToSend, autoConvertEmoticons } = useAppearance();
   const users = useStore((state) => state.users);
   const [original, setOriginal] = useState<string | null>(message.markdownSource);
   const [editedDraft, setDraft] = useState<MentionText | null>(null);
@@ -109,6 +126,8 @@ export function MessageEditor({ message, onClose, onRequestDelete }: MessageEdit
   const [removedDrive, setRemovedDrive] = useState<readonly string[]>([]);
   const [selection, setSelection] = useState<{ start: number; end: number } | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const emoticonUndoRef = useRef<EmoticonUndo | null>(null);
+  const suppressedEmoticonsRef = useRef<readonly SuppressedEmoticon[]>([]);
   const editInputMentions = useMentionEdit(textareaRef, draft);
   const placedCaret = useRef(false);
   const onCloseRef = useRef(onClose);
@@ -181,8 +200,13 @@ export function MessageEditor({ message, onClose, onRequestDelete }: MessageEdit
     const attached = message.cards.flatMap((card) => (card.kind === "drive" ? [card.data] : []));
     const remaining = attached.filter((card) => !removedDrive.includes(card.fileId));
 
+    const finalDraft =
+      editedDraft !== null && autoConvertEmoticons
+        ? convertTrailingEmoticon(draft, suppressedEmoticonsRef.current)
+        : draft;
+
     const plan = planEdit({
-      markdown: mentionMarkdown(draft),
+      markdown: mentionMarkdown(finalDraft),
       original: original ?? "",
       removedIds: removedDrive,
       remainingDrive: remaining.length,
@@ -213,7 +237,18 @@ export function MessageEditor({ message, onClose, onRequestDelete }: MessageEdit
   };
 
   const apply = (edit: TextEdit) => {
-    if (draft !== null) setDraft(formatMentions(draft, edit));
+    if (draft !== null) {
+      const next = formatMentions(draft, edit);
+
+      suppressedEmoticonsRef.current = shiftSuppressedEmoticons(
+        draft.text,
+        next.text,
+        suppressedEmoticonsRef.current,
+      );
+      emoticonUndoRef.current = null;
+      setDraft(next);
+    }
+
     setSelection({ start: edit.start, end: edit.end });
   };
 
@@ -222,7 +257,40 @@ export function MessageEditor({ message, onClose, onRequestDelete }: MessageEdit
       return;
     }
 
-    const action = editorKeyAction(event);
+    if (
+      draft !== null &&
+      event.key === "Backspace" &&
+      !event.metaKey &&
+      !event.ctrlKey &&
+      !event.altKey &&
+      !event.shiftKey
+    ) {
+      const undone = undoEmoticonConversion(
+        draft,
+        event.currentTarget.selectionStart,
+        event.currentTarget.selectionEnd,
+        emoticonUndoRef.current,
+      );
+
+      if (undone !== null) {
+        event.preventDefault();
+
+        const shifted = shiftSuppressedEmoticons(
+          draft.text,
+          undone.draft.text,
+          suppressedEmoticonsRef.current,
+        );
+
+        suppressedEmoticonsRef.current = [...shifted, undone.suppressed];
+        emoticonUndoRef.current = null;
+        setDraft(undone.draft);
+        setSelection({ start: undone.caret, end: undone.caret });
+
+        return;
+      }
+    }
+
+    const action = editorKeyAction(event, enterToSend);
 
     if (action !== null) {
       event.preventDefault();
@@ -274,16 +342,65 @@ export function MessageEditor({ message, onClose, onRequestDelete }: MessageEdit
             />
           ) : null,
         )}
-        <textarea
+        <MentionTextarea
           ref={textareaRef}
+          wrapperClassName="message-editor-field"
           className="message-editor-input"
           value={text}
+          mentions={draft?.mentions ?? []}
           rows={1}
           aria-label="Edit message"
           disabled={saving}
           onChange={(event) => {
-            if (draft !== null) {
-              setDraft(editInputMentions(draft, event.target.value, event.target.selectionStart));
+            if (draft === null) {
+              return;
+            }
+
+            const edited = editInputMentions(
+              draft,
+              event.target.value,
+              event.target.selectionStart,
+            );
+
+            const shiftedSuppressed = shiftSuppressedEmoticons(
+              draft.text,
+              edited.text,
+              suppressedEmoticonsRef.current,
+            );
+
+            const converted = autoConvertEmoticons
+              ? convertEmoticonOnInput(
+                  draft.text,
+                  edited,
+                  event.target.selectionStart,
+                  shiftedSuppressed,
+                )
+              : null;
+
+            if (converted !== null) {
+              suppressedEmoticonsRef.current = shiftSuppressedEmoticons(
+                edited.text,
+                converted.draft.text,
+                shiftedSuppressed,
+              );
+              emoticonUndoRef.current = converted.undo;
+              setDraft(converted.draft);
+              setSelection({ start: converted.caret, end: converted.caret });
+            } else {
+              suppressedEmoticonsRef.current = shiftedSuppressed;
+              emoticonUndoRef.current = null;
+              setDraft(edited);
+            }
+          }}
+          onSelect={(event) => {
+            const undo = emoticonUndoRef.current;
+
+            if (
+              undo !== null &&
+              (event.currentTarget.selectionStart !== undo.end ||
+                event.currentTarget.selectionEnd !== undo.end)
+            ) {
+              emoticonUndoRef.current = null;
             }
           }}
           onKeyDown={onKeyDown}
@@ -291,8 +408,8 @@ export function MessageEditor({ message, onClose, onRequestDelete }: MessageEdit
       </div>
       <div className="message-editor-footer">
         <span className="message-editor-hint">
-          <Kbd keys={["Esc"]} /> to cancel <span aria-hidden="true">·</span> <Kbd keys={["⏎"]} /> to
-          save
+          <Kbd keys={["Esc"]} /> to cancel <span aria-hidden="true">·</span>{" "}
+          <Kbd keys={sendShortcutKeys(enterToSend)} /> to save
         </span>
         <span className="message-editor-actions">
           <Button variant="ghost" size="sm" onClick={onClose} disabled={saving}>

@@ -359,3 +359,18 @@ fn elements_action_text_allows_keep_their_dimensions() {
     );
     assert_eq!(shown_html(img), action_text);
 }
+
+#[test]
+fn single_newlines_in_paragraphs_render_as_line_breaks() {
+    let source = "This is line one\nThis is line two";
+    let icons = IconCatalog::default();
+    assert_eq!(
+        markdown::render(source, &(|_: &str| None), &icons).unwrap(),
+        "<p>This is line one<br>\nThis is line two</p>\n"
+    );
+    assert_eq!(stored(source), "<p>This is line one<br>\nThis is line two</p>");
+    assert_eq!(
+        compact(&shown(source)),
+        "<div class=\"trix-content\"><p>This is line one<br>This is line two</p></div>"
+    );
+}

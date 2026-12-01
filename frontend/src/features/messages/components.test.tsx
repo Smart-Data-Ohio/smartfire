@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { SEED_IDS } from "../../../mock/server.ts";
 import { messageFixture, pageFixture, userFixture } from "../../api/testing.ts";
 import type { Me } from "../../gen/Me.ts";
+import { showAccountPreferences } from "../../lib/appearance.ts";
 import { loadEmojiData } from "../../lib/emoji/data.ts";
 import { resetRecentEmoji } from "../../lib/emoji/recent.ts";
 import type { MessageDTO } from "../../store/model.ts";
@@ -341,6 +342,48 @@ describe("editing in place", () => {
     expect(editorKeyAction(key("Enter", { metaKey: true }))).toBe("save");
     expect(editorKeyAction(key("Escape"))).toBe("cancel");
     expect(editorKeyAction(key("a"))).toBeNull();
+
+    expect(editorKeyAction(key("Enter"), false)).toBeNull();
+    expect(editorKeyAction(key("Enter", { shiftKey: true }), false)).toBeNull();
+    expect(editorKeyAction(key("Enter", { ctrlKey: true }), false)).toBe("save");
+    expect(editorKeyAction(key("Enter", { metaKey: true }), false)).toBe("save");
+    expect(editorKeyAction(key("Escape"), false)).toBe("cancel");
+  });
+
+  it("highlights hydrated mentions, honors enterToSend: false, and converts emoticons on edit", async () => {
+    try {
+      showAccountPreferences({ version: 1, enterToSend: false }, false);
+      let closed = 0;
+      const message = await post(`Hello <@${SEED_IDS.users.maya}>`);
+
+      const { container } = render(
+        <MessageEditor
+          message={message}
+          onClose={() => (closed += 1)}
+          onRequestDelete={() => {}}
+        />,
+      );
+
+      const box = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Edit message" });
+      const marks = [...container.querySelectorAll("mark.composer-mention-highlight")];
+
+      expect(marks.map((mark) => mark.textContent)).toEqual(["@Maya Okafor"]);
+
+      fireEvent.change(box, {
+        target: {
+          value: "Hello @Maya Okafor :)",
+          selectionStart: "Hello @Maya Okafor :)".length,
+        },
+      });
+      fireEvent.keyDown(box, { key: "Enter" });
+      expect(closed).toBe(0);
+
+      fireEvent.keyDown(box, { key: "Enter", ctrlKey: true });
+      await waitFor(() => expect(closed).toBe(1));
+      expect(current(message.id)?.markdownSource).toBe(`Hello <@${SEED_IDS.users.maya}> 🙂`);
+    } finally {
+      showAccountPreferences(null, false);
+    }
   });
 
   it("saves the edited Markdown with Enter", async () => {

@@ -10,8 +10,15 @@ import type { GifItem } from "../../gen/GifItem.ts";
 import type { SlashCommand } from "../../gen/SlashCommand.ts";
 import type { SlashCommandResult } from "../../gen/SlashCommandResult.ts";
 import type { Sticker } from "../../gen/Sticker.ts";
+import { useAppearance } from "../../lib/appearance.ts";
 import { EmojiImage } from "../../lib/emoji/emoji-image.tsx";
-import { MOD, type ShortcutId, shortcutKeys } from "../../lib/shortcuts.ts";
+import {
+  MOD,
+  newlineShortcutKeys,
+  type ShortcutId,
+  sendShortcutKeys,
+  shortcutKeys,
+} from "../../lib/shortcuts.ts";
 import { uuid7 } from "../../lib/uuid7.ts";
 import { store, useStore } from "../../store/store.ts";
 import { composerActions } from "../../sync/composer-actions.ts";
@@ -55,8 +62,17 @@ import {
 import { attachDriveFile, type DrivePick } from "./drive-picker.ts";
 import { DrivePendingChips, DrivePicker } from "./drive-picker.tsx";
 import { ComposerEmojiButton } from "./emoji-button.tsx";
+import {
+  convertEmoticonOnInput,
+  convertTrailingEmoticon,
+  type EmoticonUndo,
+  type SuppressedEmoticon,
+  shiftSuppressedEmoticons,
+  undoEmoticonConversion,
+} from "./emoticons.ts";
 import { ComposerGifButton } from "./gif-picker.tsx";
 import { insertLink, markerForChord, type TextEdit, toggleWrap } from "./markdown-keys.ts";
+import { MentionTextarea } from "./mention-textarea.tsx";
 import {
   editMentions,
   formatMentions,
@@ -280,9 +296,13 @@ export function Composer({
       : hydrateMentions(draft.text, (id) => store.getState().users[id]?.name);
   });
 
+  const { enterToSend, autoConvertEmoticons } = useAppearance();
   const [text, setText] = useState(initialDraft.text);
+  const [mentions, setMentions] = useState<readonly Mention[]>(initialDraft.mentions);
   const mentionsRef = useRef(initialDraft.mentions);
   const textRef = useRef(text);
+  const emoticonUndoRef = useRef<EmoticonUndo | null>(null);
+  const suppressedEmoticonsRef = useRef<readonly SuppressedEmoticon[]>([]);
   /** Bumps on every edit and clear: a later outcome only puts back a draft nobody has touched. */
   const draftEdits = useRef(0);
   const [caret, setCaret] = useState(() => ({ start: text.length, end: text.length }));
@@ -310,7 +330,7 @@ export function Composer({
   const entrySaving = useRef(savedFields === null);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const editInputMentions = useMentionEdit(textareaRef, { text, mentions: mentionsRef.current });
+  const editInputMentions = useMentionEdit(textareaRef, { text, mentions });
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const conversation = useConversationName(roomId);
   const placeholder = placeholderOverride ?? placeholderFor(conversation);
@@ -322,9 +342,7 @@ export function Composer({
   const scheduledHere = useScheduled(roomId, threadId, !creating);
   const candidate = focused && entry === null ? findTrigger(text, caret.start, caret.end) : null;
 
-  const trigger = mentionsRef.current.some((mention) => mention.start === candidate?.start)
-    ? null
-    : candidate;
+  const trigger = mentions.some((mention) => mention.start === candidate?.start) ? null : candidate;
 
   const autocomplete = useAutocomplete(roomId, threadId, trigger, !creating);
   const hasText = text.trim() !== "";
@@ -450,7 +468,11 @@ export function Composer({
         } else {
           // Its command is gone or takes plain text now: the line comes back as text.
           textRef.current = savedFields;
+          mentionsRef.current = [];
+          emoticonUndoRef.current = null;
+          suppressedEmoticonsRef.current = [];
           setText(savedFields);
+          setMentions([]);
           writeDraft(key, savedFields);
           writeFieldsDraft(key, false);
         }
@@ -498,19 +520,43 @@ export function Composer({
 
   const update = (
     next: string,
-    mentions: readonly Mention[] = editMentions(
+    nextMentions: readonly Mention[] = editMentions(
       { text: textRef.current, mentions: mentionsRef.current },
       next,
     ).mentions,
+    keepEmoticonState = false,
   ) => {
+    const previousText = textRef.current;
+
     draftEdits.current += 1;
     entrySaving.current = true;
     textRef.current = next;
-    mentionsRef.current = mentions;
+    mentionsRef.current = nextMentions;
+
+    if (!keepEmoticonState) {
+      suppressedEmoticonsRef.current = shiftSuppressedEmoticons(
+        previousText,
+        next,
+        suppressedEmoticonsRef.current,
+      );
+      emoticonUndoRef.current = null;
+    }
+
     setText(next);
-    writeDraft(key, next, mentions);
+    setMentions(nextMentions);
+    writeDraft(key, next, nextMentions);
     writeFieldsDraft(key, false);
     actions.setTyping(roomId, next.trim() !== "", threadId);
+  };
+
+  const serializeDraft = (currentText: string, currentMentions: readonly Mention[]): string => {
+    const current = { text: currentText, mentions: currentMentions };
+
+    const finalDraft = autoConvertEmoticons
+      ? convertTrailingEmoticon(current, suppressedEmoticonsRef.current)
+      : current;
+
+    return mentionMarkdown(finalDraft);
   };
 
   const apply = (edit: TextEdit) => {
@@ -552,7 +598,10 @@ export function Composer({
     entrySaving.current = true;
     textRef.current = "";
     mentionsRef.current = [];
+    emoticonUndoRef.current = null;
+    suppressedEmoticonsRef.current = [];
     setText("");
+    setMentions([]);
     writeDraft(key, "");
     writeFieldsDraft(key, false);
     setPreviewOpen(false);
@@ -694,7 +743,7 @@ export function Composer({
   const sendGif = async (item: GifItem): Promise<void> => {
     const submitted = textRef.current;
     const revision = draftRevision(key);
-    const markdown = mentionMarkdown({ text: submitted, mentions: mentionsRef.current }).trimEnd();
+    const markdown = serializeDraft(submitted, mentionsRef.current).trimEnd();
 
     if (onSubmit !== undefined) {
       await onSubmit({
@@ -1043,7 +1092,7 @@ export function Composer({
     const submission: Submission = pending ?? {
       snapshot: currentReply(),
       text,
-      markdown: mentionMarkdown({ text, mentions: mentionsRef.current }),
+      markdown: serializeDraft(text, mentionsRef.current),
       revision: draftRevision(key),
       fileIds: new Set(attachments.files.map((entry) => entry.id)),
       driveFileIds: new Set(driveFiles.map((file) => file.id)),
@@ -1159,7 +1208,7 @@ export function Composer({
   const schedule = (at: Date): Promise<void> => {
     const submitted = text;
     const revision = draftRevision(key);
-    const markdown = mentionMarkdown({ text: submitted, mentions: mentionsRef.current }).trimEnd();
+    const markdown = serializeDraft(submitted, mentionsRef.current).trimEnd();
     const taken = currentReply();
     const files = attachments.files;
 
@@ -1246,6 +1295,33 @@ export function Composer({
 
     const plain = !event.metaKey && !event.ctrlKey && !event.altKey;
 
+    if (event.key === "Backspace" && plain && !event.shiftKey) {
+      const undone = undoEmoticonConversion(
+        { text: textRef.current, mentions: mentionsRef.current },
+        event.currentTarget.selectionStart,
+        event.currentTarget.selectionEnd,
+        emoticonUndoRef.current,
+      );
+
+      if (undone !== null) {
+        event.preventDefault();
+
+        const shifted = shiftSuppressedEmoticons(
+          textRef.current,
+          undone.draft.text,
+          suppressedEmoticonsRef.current,
+        );
+
+        suppressedEmoticonsRef.current = [...shifted, undone.suppressed];
+        emoticonUndoRef.current = null;
+        update(undone.draft.text, undone.draft.mentions, true);
+        setRestore({ start: undone.caret, end: undone.caret });
+        setCaret({ start: undone.caret, end: undone.caret });
+
+        return;
+      }
+    }
+
     if (autocomplete.open && plain) {
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
@@ -1286,11 +1362,17 @@ export function Composer({
       return;
     }
 
-    if (event.key === "Enter" && !event.shiftKey && !event.altKey) {
-      event.preventDefault();
-      send();
+    if (event.key === "Enter") {
+      const shouldSend = enterToSend
+        ? !event.shiftKey && !event.altKey
+        : (event.metaKey || event.ctrlKey) && !event.altKey;
 
-      return;
+      if (shouldSend) {
+        event.preventDefault();
+        send();
+
+        return;
+      }
     }
 
     if (
@@ -1349,6 +1431,15 @@ export function Composer({
     const textarea = textareaRef.current;
 
     if (textarea !== null) {
+      const undo = emoticonUndoRef.current;
+
+      if (
+        undo !== null &&
+        (textarea.selectionStart !== undo.end || textarea.selectionEnd !== undo.end)
+      ) {
+        emoticonUndoRef.current = null;
+      }
+
       setCaret({ start: textarea.selectionStart, end: textarea.selectionEnd });
     }
   };
@@ -1446,7 +1537,7 @@ export function Composer({
           <LazyPreviewPanel
             open={previewOpen}
             roomId={roomId}
-            markdown={mentionMarkdown({ text, mentions: mentionsRef.current })}
+            markdown={mentionMarkdown({ text, mentions })}
             onClose={() => {
               setPreviewOpen(false);
               focusInput();
@@ -1513,10 +1604,12 @@ export function Composer({
             </p>
           )}
           {entry === null ? (
-            <textarea
+            <MentionTextarea
               ref={textareaRef}
+              wrapperClassName="composer-input-field"
               className="composer-input"
               value={text}
+              mentions={mentions}
               placeholder={placeholder}
               aria-label={placeholder}
               aria-autocomplete="list"
@@ -1526,14 +1619,45 @@ export function Composer({
               }
               rows={1}
               onChange={(event) => {
-                const next = editInputMentions(
-                  { text: textRef.current, mentions: mentionsRef.current },
+                const previousText = textRef.current;
+
+                const edited = editInputMentions(
+                  { text: previousText, mentions: mentionsRef.current },
                   event.target.value,
                   event.target.selectionStart,
                 );
 
-                update(next.text, next.mentions);
-                setCaret({ start: event.target.selectionStart, end: event.target.selectionEnd });
+                const shiftedSuppressed = shiftSuppressedEmoticons(
+                  previousText,
+                  edited.text,
+                  suppressedEmoticonsRef.current,
+                );
+
+                const converted = autoConvertEmoticons
+                  ? convertEmoticonOnInput(
+                      previousText,
+                      edited,
+                      event.target.selectionStart,
+                      shiftedSuppressed,
+                    )
+                  : null;
+
+                if (converted !== null) {
+                  suppressedEmoticonsRef.current = shiftSuppressedEmoticons(
+                    edited.text,
+                    converted.draft.text,
+                    shiftedSuppressed,
+                  );
+                  update(converted.draft.text, converted.draft.mentions, true);
+                  emoticonUndoRef.current = converted.undo;
+                  setRestore({ start: converted.caret, end: converted.caret });
+                  setCaret({ start: converted.caret, end: converted.caret });
+                } else {
+                  suppressedEmoticonsRef.current = shiftedSuppressed;
+                  emoticonUndoRef.current = null;
+                  update(edited.text, edited.mentions, true);
+                  setCaret({ start: event.target.selectionStart, end: event.target.selectionEnd });
+                }
               }}
               onSelect={syncCaret}
               onKeyDown={onKeyDown}
@@ -1594,7 +1718,16 @@ export function Composer({
             ) : null}
             <span className="composer-spacer" />
             <span className="composer-hint" data-visible={hasText || undefined} aria-hidden="true">
-              <Kbd keys={shortcutKeys("newline")} /> new line
+              {enterToSend ? (
+                <>
+                  <Kbd keys={newlineShortcutKeys(true)} /> new line
+                </>
+              ) : (
+                <>
+                  <Kbd keys={sendShortcutKeys(false)} /> send ·{" "}
+                  <Kbd keys={newlineShortcutKeys(false)} /> new line
+                </>
+              )}
             </span>
             {creating ? null : <ScheduledPopover items={scheduledHere} />}
             <SendButton

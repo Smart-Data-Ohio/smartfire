@@ -15,6 +15,10 @@ const PersonalAppearance = Schema.Struct({
   darkTokens: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   /** The workspace's welcome card, put away from Home; Settings and the guide bring it back. */
   welcome: Schema.optionalKey(Schema.Literal("dismissed")),
+  /** Whether plain Enter sends a message (true, default) or inserts a new line (false). */
+  enterToSend: Schema.optionalKey(Schema.Boolean),
+  /** Whether typed emoticons like :) convert to emoji automatically (true, default). */
+  autoConvertEmoticons: Schema.optionalKey(Schema.Boolean),
 });
 
 export type PersonalAppearance = typeof PersonalAppearance.Type;

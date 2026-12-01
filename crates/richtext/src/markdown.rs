@@ -232,7 +232,7 @@ fn render_dom(protected: &str) -> Result<(Dom, NodeId), Error> {
     options.render.width = 80;
     options.render.escaped_char_spans = true;
     options.render.r#unsafe = false;
-    options.render.hardbreaks = false;
+    options.render.hardbreaks = true;
     options.render.github_pre_lang = false;
     let protected = end_autolinks_at_spoilers(protected, &options);
     let html = comrak::markdown_to_html(&protected, &options);

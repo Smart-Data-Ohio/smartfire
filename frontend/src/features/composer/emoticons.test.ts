@@ -1,0 +1,177 @@
+import { describe, expect, it } from "vitest";
+import {
+  convertEmoticonOnInput,
+  convertTrailingEmoticon,
+  EMOTICONS,
+  shiftSuppressedEmoticons,
+  undoEmoticonConversion,
+} from "./emoticons.ts";
+import { hydrateMentions, mentionMarkdown } from "./mentions.ts";
+
+describe("emoticon table", () => {
+  it.each(EMOTICONS)(
+    "converts $raw to $emoji on trailing space and on submit",
+    ({ raw, emoji }) => {
+      const live = convertEmoticonOnInput(
+        `hi ${raw}`,
+        { text: `hi ${raw} `, mentions: [] },
+        `hi ${raw} `.length,
+      );
+
+      expect(live?.draft.text).toBe(`hi ${emoji} `);
+      expect(live?.caret).toBe(`hi ${emoji} `.length);
+
+      const submitted = convertTrailingEmoticon({ text: `hi ${raw}`, mentions: [] });
+
+      expect(submitted.text).toBe(`hi ${emoji}`);
+    },
+  );
+});
+
+describe("live emoticon conversion", () => {
+  it("converts on space or newline and supports immediate Backspace undo", () => {
+    const onSpace = convertEmoticonOnInput(
+      "thanks :-)",
+      { text: "thanks :-) ", mentions: [] },
+      "thanks :-) ".length,
+    );
+
+    expect(onSpace?.draft.text).toBe("thanks 🙂 ");
+    expect(onSpace?.caret).toBe("thanks 🙂 ".length);
+
+    const undone = undoEmoticonConversion(
+      onSpace?.draft ?? { text: "", mentions: [] },
+      onSpace?.caret ?? 0,
+      onSpace?.caret ?? 0,
+      onSpace?.undo ?? null,
+    );
+
+    expect(undone?.draft.text).toBe("thanks :-) ");
+    expect(undone?.caret).toBe("thanks :-) ".length);
+
+    // Submitting after Backspace-undo keeps the raw emoticon verbatim.
+    expect(
+      convertTrailingEmoticon(
+        undone?.draft ?? { text: "", mentions: [] },
+        undone === null ? [] : [undone.suppressed],
+      ).text,
+    ).toBe("thanks :-) ");
+
+    const onNewline = convertEmoticonOnInput(
+      "line one :D",
+      { text: "line one :D\n", mentions: [] },
+      "line one :D\n".length,
+    );
+
+    expect(onNewline?.draft.text).toBe("line one 😄\n");
+  });
+
+  it("shifts tracked mention offsets on conversion and restores them on Backspace undo", () => {
+    const initial = hydrateMentions(":-) <@14>", () => "Maya Okafor");
+    // User types a space after `:-)` before the mention.
+    const previous = ":-)@Maya Okafor";
+
+    const typed = {
+      text: ":-) @Maya Okafor",
+      mentions: [{ start: 4, text: "@Maya Okafor", token: "<@14>" }],
+    };
+
+    const converted = convertEmoticonOnInput(previous, typed, 4);
+
+    expect(converted?.draft.text).toBe("🙂 @Maya Okafor");
+    expect(converted?.draft.mentions).toEqual([{ start: 3, text: "@Maya Okafor", token: "<@14>" }]);
+    expect(mentionMarkdown(converted?.draft ?? initial)).toBe("🙂 <@14>");
+
+    const undone = undoEmoticonConversion(
+      converted?.draft ?? initial,
+      converted?.caret ?? 0,
+      converted?.caret ?? 0,
+      converted?.undo ?? null,
+    );
+
+    expect(undone?.draft.text).toBe(":-) @Maya Okafor");
+    expect(undone?.draft.mentions).toEqual([{ start: 4, text: "@Maya Okafor", token: "<@14>" }]);
+    expect(mentionMarkdown(undone?.draft ?? initial)).toBe(":-) <@14>");
+  });
+
+  it("does not convert on multi-character paste", () => {
+    expect(
+      convertEmoticonOnInput("", { text: "hello :) ", mentions: [] }, "hello :) ".length),
+    ).toBeNull();
+  });
+
+  it("shifts suppressed spans across later edits and drops edited ones", () => {
+    const shifted = shiftSuppressedEmoticons("hi :) ", "well hi :) ", [{ start: 3, raw: ":)" }]);
+
+    expect(shifted).toEqual([{ start: 8, raw: ":)" }]);
+    expect(shiftSuppressedEmoticons("hi :) ", "hi :D ", [{ start: 3, raw: ":)" }])).toEqual([]);
+  });
+});
+
+describe("safety guards", () => {
+  it.each([
+    "12:30",
+    "http://example.com",
+    "https://example.com/:)",
+    "https://example.com/:/",
+    "mailto:test@example.com",
+    "foo:/bar",
+    "C:\\path",
+    "a:b",
+    "`:)`",
+    "``:)``",
+    "```\n:)\n```",
+    "~~~\n:D\n~~~",
+    "[link](/path/:/)",
+    "[link](https://example.com/:))",
+    "(step 8)",
+    "(option B)",
+    "(8)",
+    "(B)",
+    ":))",
+    "\\:)",
+    ":o:",
+    "0xD",
+  ])("never converts inside or adjacent to %s on submit", (input) => {
+    expect(convertTrailingEmoticon({ text: input, mentions: [] }).text).toBe(input);
+  });
+
+  it.each([
+    "```\n:)",
+    "~~~\n:D",
+    "`inline :)",
+    "https://example.com/:)",
+    "[link](/foo/:)",
+    "foo:/",
+    "12:3",
+    "C:\\",
+    "(option B)",
+    "(step 8)",
+  ])("never converts live inside %s when typing space", (before) => {
+    const after = `${before} `;
+
+    expect(convertEmoticonOnInput(before, { text: after, mentions: [] }, after.length)).toBeNull();
+  });
+
+  it("never converts inside a tracked mention span", () => {
+    const draft = {
+      text: "@Alex :D ",
+      mentions: [{ start: 0, text: "@Alex :D", token: "<@7>" }],
+    };
+
+    expect(convertEmoticonOnInput("@Alex :D", draft, draft.text.length)).toBeNull();
+    expect(
+      convertTrailingEmoticon({
+        text: "@Alex :D",
+        mentions: [{ start: 0, text: "@Alex :D", token: "<@7>" }],
+      }).text,
+    ).toBe("@Alex :D");
+  });
+
+  it("converts trailing emoticon before closing punctuation or parenthetical", () => {
+    expect(convertTrailingEmoticon({ text: "thanks :)!", mentions: [] }).text).toBe("thanks 🙂!");
+    expect(convertTrailingEmoticon({ text: "(thanks :))", mentions: [] }).text).toBe("(thanks 🙂)");
+    expect(convertTrailingEmoticon({ text: "cool 8)", mentions: [] }).text).toBe("cool 😎");
+    expect(convertTrailingEmoticon({ text: "nice B)", mentions: [] }).text).toBe("nice 😎");
+  });
+});

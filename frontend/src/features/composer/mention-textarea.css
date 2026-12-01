@@ -1,0 +1,104 @@
+/* A textarea with a synchronized mirror backdrop that highlights picked @mentions in blue. */
+@layer app {
+  .mention-textarea {
+    --mt-padding: 0;
+    --mt-font-size: inherit;
+    --mt-line-height: inherit;
+    --mt-min-height: auto;
+    --mt-max-height: none;
+    --mt-resize: none;
+
+    position: relative;
+    display: grid;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .mention-textarea > .mention-textarea-backdrop,
+  .mention-textarea > .mention-textarea-input {
+    grid-area: 1 / 1;
+    display: block;
+    width: 100%;
+    min-width: 0;
+    min-height: var(--mt-min-height);
+    max-height: var(--mt-max-height);
+    padding: var(--mt-padding);
+    border: 0;
+    font: inherit;
+    font-size: var(--mt-font-size);
+    line-height: var(--mt-line-height);
+    letter-spacing: inherit;
+    font-feature-settings: inherit;
+    font-kerning: inherit;
+    tab-size: 8;
+    white-space: pre-wrap;
+    overflow-wrap: break-word;
+    word-break: normal;
+    overflow-y: auto;
+    overflow-x: hidden;
+  }
+
+  .mention-textarea > .mention-textarea-backdrop {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    background: transparent;
+    color: var(--text);
+    pointer-events: none;
+    user-select: none;
+    scrollbar-color: transparent transparent;
+  }
+
+  .mention-textarea > .mention-textarea-backdrop::-webkit-scrollbar,
+  .mention-textarea > .mention-textarea-backdrop::-webkit-scrollbar-thumb {
+    background: transparent;
+  }
+
+  .mention-textarea > .mention-textarea-input {
+    position: relative;
+    z-index: 1;
+    background: transparent;
+    color: transparent;
+    caret-color: var(--text);
+    resize: var(--mt-resize);
+  }
+
+  .mention-textarea > .mention-textarea-input:focus-visible {
+    outline: none;
+  }
+
+  .mention-textarea > .mention-textarea-input::placeholder {
+    color: var(--text-faint);
+    opacity: 1;
+  }
+
+  .mention-textarea > .mention-textarea-input::selection {
+    background: color-mix(in oklch, var(--accent) 28%, transparent);
+    color: transparent;
+  }
+
+  .mention-textarea:has(> .mention-textarea-input:disabled) > .mention-textarea-backdrop {
+    opacity: 0.6;
+  }
+
+  /* Zero-width-shift highlight: no horizontal padding or weight change so caret metrics stay locked. */
+  .composer-mention-highlight {
+    padding: 0;
+    border-radius: var(--radius-xs);
+    background: var(--accent-soft);
+    box-shadow: 0 0 0 1px var(--accent-soft);
+    color: var(--accent);
+    font: inherit;
+    letter-spacing: inherit;
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+  }
+
+  /* Match base.css's touch-phone textarea font-size override so backdrop and textarea stay locked. */
+  @media (width < 720px) and (pointer: coarse) {
+    .mention-textarea > .mention-textarea-backdrop,
+    .mention-textarea > .mention-textarea-input {
+      font-size: var(--text-input);
+    }
+  }
+}
