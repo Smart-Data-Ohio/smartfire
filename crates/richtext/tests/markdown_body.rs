@@ -364,13 +364,24 @@ fn elements_action_text_allows_keep_their_dimensions() {
 fn single_newlines_in_paragraphs_render_as_line_breaks() {
     let source = "This is line one\nThis is line two";
     let icons = IconCatalog::default();
-    assert_eq!(
-        markdown::render(source, &(|_: &str| None), &icons).unwrap(),
-        "<p>This is line one<br>\nThis is line two</p>\n"
-    );
-    assert_eq!(stored(source), "<p>This is line one<br>\nThis is line two</p>");
+    let rendered = markdown::render(source, &(|_: &str| None), &icons).unwrap();
+    assert_eq!(rendered, "<p>This is line one<br>This is line two</p>\n");
+    assert_eq!(stored(source), "<p>This is line one<br>This is line two</p>");
     assert_eq!(
         compact(&shown(source)),
         "<div class=\"trix-content\"><p>This is line one<br>This is line two</p></div>"
+    );
+    let ctx = RenderContext {
+        resolver: &NoRecords,
+        request_host: None,
+    };
+    assert_eq!(
+        markdown::plain_text(&rendered, &ctx, &icons).unwrap(),
+        source
+    );
+    let loaded = Content::load(&rendered, &ctx).unwrap();
+    assert_eq!(
+        campfire_richtext::legacy_markdown::render(&loaded.to_html(), &ctx).unwrap(),
+        source
     );
 }

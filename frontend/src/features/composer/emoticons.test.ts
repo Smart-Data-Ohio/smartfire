@@ -5,6 +5,7 @@ import {
   EMOTICONS,
   shiftSuppressedEmoticons,
   undoEmoticonConversion,
+  undoEmoticonFromDeletedInput,
 } from "./emoticons.ts";
 import { hydrateMentions, mentionMarkdown } from "./mentions.ts";
 
@@ -64,6 +65,27 @@ describe("live emoticon conversion", () => {
     );
 
     expect(onNewline?.draft.text).toBe("line one 😄\n");
+  });
+
+  it("converts emoticons followed by trailing punctuation before a typed space and undoes cleanly", () => {
+    const live = convertEmoticonOnInput(
+      "thanks :)!",
+      { text: "thanks :)! ", mentions: [] },
+      "thanks :)! ".length,
+    );
+
+    expect(live?.draft.text).toBe("thanks 🙂! ");
+    expect(live?.caret).toBe("thanks 🙂! ".length);
+
+    const undone = undoEmoticonConversion(
+      live?.draft ?? { text: "", mentions: [] },
+      live?.caret ?? 0,
+      live?.caret ?? 0,
+      live?.undo ?? null,
+    );
+
+    expect(undone?.draft.text).toBe("thanks :)! ");
+    expect(undone?.suppressed).toEqual({ start: 7, raw: ":)" });
   });
 
   it("shifts tracked mention offsets on conversion and restores them on Backspace undo", () => {
@@ -132,6 +154,17 @@ describe("safety guards", () => {
     "\\:)",
     ":o:",
     "0xD",
+    "    :)",
+    "Intro:\n\n    :)",
+    "\t:D",
+    "> ~~~\n> :D\n> ~~~",
+    "> ```\n> :)\n> ```",
+    "[icon]: <icons/Happy :) face.svg>",
+    "[ref]: /path/:D",
+    "www.example.test/(:D)",
+    "www.example.test/:)",
+    "7) confirm\n8)",
+    "A) first\nB)",
   ])("never converts inside or adjacent to %s on submit", (input) => {
     expect(convertTrailingEmoticon({ text: input, mentions: [] }).text).toBe(input);
   });
@@ -140,13 +173,26 @@ describe("safety guards", () => {
     "```\n:)",
     "~~~\n:D",
     "`inline :)",
+    "`line one\n:)",
+    "    :)",
+    "Intro:\n\n    :)",
+    "\t:D",
+    "> ~~~\n> :D",
+    "> ```\n> :)",
+    "- ```\n  :)",
     "https://example.com/:)",
+    "www.example.test/(:D)",
     "[link](/foo/:)",
+    "[icon]: <icons/Happy :)",
     "foo:/",
     "12:3",
     "C:\\",
     "(option B)",
     "(step 8)",
+    "7) confirm\n8)",
+    "A) first\nB)",
+    "8)",
+    "B)",
   ])("never converts live inside %s when typing space", (before) => {
     const after = `${before} `;
 
@@ -173,5 +219,38 @@ describe("safety guards", () => {
     expect(convertTrailingEmoticon({ text: "(thanks :))", mentions: [] }).text).toBe("(thanks 🙂)");
     expect(convertTrailingEmoticon({ text: "cool 8)", mentions: [] }).text).toBe("cool 😎");
     expect(convertTrailingEmoticon({ text: "nice B)", mentions: [] }).text).toBe("nice 😎");
+  });
+
+  it("reverts live conversion when soft-keyboard deleteContentBackward deletes the trailing space", () => {
+    const live = convertEmoticonOnInput(
+      "thanks :)!",
+      { text: "thanks :)! ", mentions: [] },
+      "thanks :)! ".length,
+    );
+
+    expect(live).not.toBeNull();
+
+    if (live === null) return;
+
+    const afterDelete = { text: live.draft.text.slice(0, -1), mentions: live.draft.mentions };
+
+    const undone = undoEmoticonFromDeletedInput(
+      live.draft.text,
+      afterDelete,
+      afterDelete.text.length,
+      live.undo,
+    );
+
+    expect(undone).not.toBeNull();
+    expect(undone?.draft.text).toBe("thanks :)! ");
+    expect(undone?.caret).toBe("thanks :)! ".length);
+    expect(undone?.suppressed).toEqual({ start: 7, raw: ":)" });
+  });
+
+  it("converts emoticons after a closed blockquoted fence or inside a 4-space paragraph continuation", () => {
+    expect(
+      convertTrailingEmoticon({ text: "> ~~~\n> :D\n> ~~~\n\noutside :)", mentions: [] }).text,
+    ).toBe("> ~~~\n> :D\n> ~~~\n\noutside 🙂");
+    expect(convertTrailingEmoticon({ text: "hi\n    :)", mentions: [] }).text).toBe("hi\n    🙂");
   });
 });

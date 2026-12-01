@@ -56,6 +56,7 @@ import {
   readDraft,
   readFieldsDraft,
   readMentionDraft,
+  readSuppressedEmoticons,
   writeDraft,
   writeFieldsDraft,
 } from "./draft.ts";
@@ -69,6 +70,7 @@ import {
   type SuppressedEmoticon,
   shiftSuppressedEmoticons,
   undoEmoticonConversion,
+  undoEmoticonFromDeletedInput,
 } from "./emoticons.ts";
 import { ComposerGifButton } from "./gif-picker.tsx";
 import { insertLink, markerForChord, type TextEdit, toggleWrap } from "./markdown-keys.ts";
@@ -78,6 +80,7 @@ import {
   formatMentions,
   hydrateMentions,
   type Mention,
+  type MentionText,
   mentionMarkdown,
 } from "./mentions.ts";
 import { type PlusAction, PlusMenu } from "./plus-menu/plus-menu.tsx";
@@ -118,7 +121,7 @@ import {
 } from "./slash.ts";
 import { ComposerStickerButton } from "./sticker-picker.tsx";
 import { TypingIndicator, useAgentReplying } from "./typing-indicator.tsx";
-import { useMentionEdit } from "./use-mention-edit.ts";
+import { isTypedEmoticonInput, useMentionEdit, useTextareaInputMeta } from "./use-mention-edit.ts";
 import "./composer.css";
 import "./schedule/schedule.css";
 
@@ -288,21 +291,45 @@ export function Composer({
   /** A typed command's fields saved as this conversation's draft: their line, to open again. */
   const [savedFields] = useState(() => (readFieldsDraft(key) ? readDraft(key) : null));
 
-  const [initialDraft] = useState(() => {
-    const draft = savedFields === null ? readMentionDraft(key) : { text: "", mentions: [] };
+  const [initialDraft] = useState<
+    MentionText & { readonly suppressedEmoticons: readonly SuppressedEmoticon[] }
+  >(() => {
+    if (savedFields !== null) {
+      return { text: "", mentions: [], suppressedEmoticons: [] };
+    }
 
-    return draft.mentions.length > 0
-      ? draft
-      : hydrateMentions(draft.text, (id) => store.getState().users[id]?.name);
+    const draft = readMentionDraft(key);
+    const savedSuppressed = readSuppressedEmoticons(key);
+
+    const hydrated =
+      draft.mentions.length > 0
+        ? draft
+        : hydrateMentions(draft.text, (id) => store.getState().users[id]?.name);
+
+    const suppressedEmoticons =
+      hydrated.text === draft.text
+        ? savedSuppressed
+        : shiftSuppressedEmoticons(draft.text, hydrated.text, savedSuppressed);
+
+    return { ...hydrated, suppressedEmoticons };
   });
 
   const { enterToSend, autoConvertEmoticons } = useAppearance();
   const [text, setText] = useState(initialDraft.text);
   const [mentions, setMentions] = useState<readonly Mention[]>(initialDraft.mentions);
+
+  const [suppressedEmoticons, setSuppressedEmoticons] = useState<readonly SuppressedEmoticon[]>(
+    initialDraft.suppressedEmoticons,
+  );
+
   const mentionsRef = useRef(initialDraft.mentions);
   const textRef = useRef(text);
   const emoticonUndoRef = useRef<EmoticonUndo | null>(null);
-  const suppressedEmoticonsRef = useRef<readonly SuppressedEmoticon[]>([]);
+
+  const suppressedEmoticonsRef = useRef<readonly SuppressedEmoticon[]>(
+    initialDraft.suppressedEmoticons,
+  );
+
   /** Bumps on every edit and clear: a later outcome only puts back a draft nobody has touched. */
   const draftEdits = useRef(0);
   const [caret, setCaret] = useState(() => ({ start: text.length, end: text.length }));
@@ -331,6 +358,7 @@ export function Composer({
   const rootRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const editInputMentions = useMentionEdit(textareaRef, { text, mentions });
+  const consumeInputMeta = useTextareaInputMeta(textareaRef);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const conversation = useConversationName(roomId);
   const placeholder = placeholderOverride ?? placeholderFor(conversation);
@@ -427,6 +455,7 @@ export function Composer({
       key,
       entry === null ? textRef.current : entryText(entry),
       entry === null ? mentionsRef.current : [],
+      entry === null ? suppressedEmoticonsRef.current : [],
     );
     writeFieldsDraft(key, entry !== null);
   }, [key, entry]);
@@ -473,6 +502,7 @@ export function Composer({
           suppressedEmoticonsRef.current = [];
           setText(savedFields);
           setMentions([]);
+          setSuppressedEmoticons([]);
           writeDraft(key, savedFields);
           writeFieldsDraft(key, false);
         }
@@ -524,36 +554,36 @@ export function Composer({
       { text: textRef.current, mentions: mentionsRef.current },
       next,
     ).mentions,
-    keepEmoticonState = false,
+    nextSuppressed: readonly SuppressedEmoticon[] = shiftSuppressedEmoticons(
+      textRef.current,
+      next,
+      suppressedEmoticonsRef.current,
+    ),
   ) => {
-    const previousText = textRef.current;
-
     draftEdits.current += 1;
     entrySaving.current = true;
     textRef.current = next;
     mentionsRef.current = nextMentions;
-
-    if (!keepEmoticonState) {
-      suppressedEmoticonsRef.current = shiftSuppressedEmoticons(
-        previousText,
-        next,
-        suppressedEmoticonsRef.current,
-      );
-      emoticonUndoRef.current = null;
-    }
+    suppressedEmoticonsRef.current = nextSuppressed;
+    emoticonUndoRef.current = null;
 
     setText(next);
     setMentions(nextMentions);
-    writeDraft(key, next, nextMentions);
+    setSuppressedEmoticons(nextSuppressed);
+    writeDraft(key, next, nextMentions, nextSuppressed);
     writeFieldsDraft(key, false);
     actions.setTyping(roomId, next.trim() !== "", threadId);
   };
 
-  const serializeDraft = (currentText: string, currentMentions: readonly Mention[]): string => {
+  const serializeDraft = (
+    currentText: string,
+    currentMentions: readonly Mention[],
+    currentSuppressed: readonly SuppressedEmoticon[],
+  ): string => {
     const current = { text: currentText, mentions: currentMentions };
 
     const finalDraft = autoConvertEmoticons
-      ? convertTrailingEmoticon(current, suppressedEmoticonsRef.current)
+      ? convertTrailingEmoticon(current, currentSuppressed)
       : current;
 
     return mentionMarkdown(finalDraft);
@@ -602,6 +632,7 @@ export function Composer({
     suppressedEmoticonsRef.current = [];
     setText("");
     setMentions([]);
+    setSuppressedEmoticons([]);
     writeDraft(key, "");
     writeFieldsDraft(key, false);
     setPreviewOpen(false);
@@ -743,7 +774,12 @@ export function Composer({
   const sendGif = async (item: GifItem): Promise<void> => {
     const submitted = textRef.current;
     const revision = draftRevision(key);
-    const markdown = serializeDraft(submitted, mentionsRef.current).trimEnd();
+
+    const markdown = serializeDraft(
+      submitted,
+      mentionsRef.current,
+      suppressedEmoticonsRef.current,
+    ).trimEnd();
 
     if (onSubmit !== undefined) {
       await onSubmit({
@@ -1092,7 +1128,7 @@ export function Composer({
     const submission: Submission = pending ?? {
       snapshot: currentReply(),
       text,
-      markdown: serializeDraft(text, mentionsRef.current),
+      markdown: serializeDraft(text, mentionsRef.current, suppressedEmoticonsRef.current),
       revision: draftRevision(key),
       fileIds: new Set(attachments.files.map((entry) => entry.id)),
       driveFileIds: new Set(driveFiles.map((file) => file.id)),
@@ -1208,7 +1244,13 @@ export function Composer({
   const schedule = (at: Date): Promise<void> => {
     const submitted = text;
     const revision = draftRevision(key);
-    const markdown = serializeDraft(submitted, mentionsRef.current).trimEnd();
+
+    const markdown = serializeDraft(
+      submitted,
+      mentionsRef.current,
+      suppressedEmoticonsRef.current,
+    ).trimEnd();
+
     const taken = currentReply();
     const files = attachments.files;
 
@@ -1312,9 +1354,11 @@ export function Composer({
           suppressedEmoticonsRef.current,
         );
 
-        suppressedEmoticonsRef.current = [...shifted, undone.suppressed];
-        emoticonUndoRef.current = null;
-        update(undone.draft.text, undone.draft.mentions, true);
+        const nextSuppressed = [...shifted, undone.suppressed].sort(
+          (left, right) => left.start - right.start,
+        );
+
+        update(undone.draft.text, undone.draft.mentions, nextSuppressed);
         setRestore({ start: undone.caret, end: undone.caret });
         setCaret({ start: undone.caret, end: undone.caret });
 
@@ -1537,7 +1581,7 @@ export function Composer({
           <LazyPreviewPanel
             open={previewOpen}
             roomId={roomId}
-            markdown={mentionMarkdown({ text, mentions })}
+            markdown={serializeDraft(text, mentions, suppressedEmoticons)}
             onClose={() => {
               setPreviewOpen(false);
               focusInput();
@@ -1619,6 +1663,7 @@ export function Composer({
               }
               rows={1}
               onChange={(event) => {
+                const inputMeta = consumeInputMeta(event.nativeEvent);
                 const previousText = textRef.current;
 
                 const edited = editInputMentions(
@@ -1633,29 +1678,52 @@ export function Composer({
                   suppressedEmoticonsRef.current,
                 );
 
-                const converted = autoConvertEmoticons
-                  ? convertEmoticonOnInput(
-                      previousText,
-                      edited,
-                      event.target.selectionStart,
-                      shiftedSuppressed,
-                    )
-                  : null;
+                const undone =
+                  inputMeta.inputType === "deleteContentBackward" && !inputMeta.isComposing
+                    ? undoEmoticonFromDeletedInput(
+                        previousText,
+                        edited,
+                        event.target.selectionStart,
+                        emoticonUndoRef.current,
+                      )
+                    : null;
+
+                if (undone !== null) {
+                  const restoredSuppressed = [
+                    ...shiftSuppressedEmoticons(edited.text, undone.draft.text, shiftedSuppressed),
+                    undone.suppressed,
+                  ].sort((left, right) => left.start - right.start);
+
+                  update(undone.draft.text, undone.draft.mentions, restoredSuppressed);
+                  setRestore({ start: undone.caret, end: undone.caret });
+                  setCaret({ start: undone.caret, end: undone.caret });
+
+                  return;
+                }
+
+                const converted =
+                  autoConvertEmoticons && isTypedEmoticonInput(inputMeta)
+                    ? convertEmoticonOnInput(
+                        previousText,
+                        edited,
+                        event.target.selectionStart,
+                        shiftedSuppressed,
+                      )
+                    : null;
 
                 if (converted !== null) {
-                  suppressedEmoticonsRef.current = shiftSuppressedEmoticons(
+                  const nextSuppressed = shiftSuppressedEmoticons(
                     edited.text,
                     converted.draft.text,
                     shiftedSuppressed,
                   );
-                  update(converted.draft.text, converted.draft.mentions, true);
+
+                  update(converted.draft.text, converted.draft.mentions, nextSuppressed);
                   emoticonUndoRef.current = converted.undo;
                   setRestore({ start: converted.caret, end: converted.caret });
                   setCaret({ start: converted.caret, end: converted.caret });
                 } else {
-                  suppressedEmoticonsRef.current = shiftedSuppressed;
-                  emoticonUndoRef.current = null;
-                  update(edited.text, edited.mentions, true);
+                  update(edited.text, edited.mentions, shiftedSuppressed);
                   setCaret({ start: event.target.selectionStart, end: event.target.selectionEnd });
                 }
               }}
@@ -1674,6 +1742,7 @@ export function Composer({
               entry={entry}
               focusRequest={entryFocus}
               autoFocus={entryAutoFocus}
+              enterToSend={enterToSend}
               onChange={(edit) => setEntry((current) => (current === null ? null : edit(current)))}
               onSubmit={() => send()}
               onCancel={cancelEntry}

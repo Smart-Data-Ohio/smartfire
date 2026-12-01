@@ -3,7 +3,7 @@ import { editMentions, type Mention, type MentionEdit, type MentionText } from "
 interface EmoticonEntry {
   readonly raw: string;
   readonly emoji: string;
-  /** Emoticons like `8)` and `B)` must not fire inside parentheticals like `(8)` or `(option B)`. */
+  /** Emoticons like `8)` and `B)` must not fire inside parentheticals or list markers. */
   readonly avoidParenthetical?: boolean;
 }
 
@@ -90,52 +90,222 @@ export interface UndoEmoticonResult {
 
 const FENCE_OPEN_RE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 
-const URL_RE = /(?:https?:\/\/|mailto:)[^\s<>]+/gi;
+const LIST_ITEM_PREFIX_RE = /^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]+/;
+
+const BLOCK_BOUNDARY_RE = /^ {0,3}(?:#{1,6}(?:[ \t]|$)|(?:[-*_][ \t]*){3,}$)/;
+
+const LINE_QUOTE_PREFIX_RE = /^(?:[ \t]*>[ \t]*)*[ \t]*$/;
+
+const REF_DEF_RE = /^ {0,3}\[[^\]\n]+\]:[ \t]*(.*)$/;
+
+const URL_RE =
+  /(?:https?:\/\/|mailto:)[^\s<>]+|(?:^|(?<=[\s*_~(]))www\.[a-z0-9-]+(?:\.[a-z0-9-]+)+[^\s<>]*/gi;
 
 const TRAILING_PUNCT_RE = /^[.!?,)\]"'”’]/;
 
-function fencedCodeRanges(text: string): Span[] {
+interface LinePrefix {
+  readonly quoteDepth: number;
+  readonly contentOffset: number;
+  readonly rest: string;
+}
+
+function stripBlockquotePrefix(line: string): LinePrefix {
+  let cursor = 0;
+  let quoteDepth = 0;
+
+  while (cursor < line.length) {
+    let spaces = 0;
+
+    while (spaces < 3 && line[cursor + spaces] === " ") {
+      spaces += 1;
+    }
+
+    if (line[cursor + spaces] !== ">") {
+      break;
+    }
+
+    quoteDepth += 1;
+    cursor += spaces + 1;
+
+    if (line[cursor] === " " || line[cursor] === "\t") {
+      cursor += 1;
+    }
+  }
+
+  return { quoteDepth, contentOffset: cursor, rest: line.slice(cursor) };
+}
+
+function leadingColumns(text: string): number {
+  let columns = 0;
+
+  for (const ch of text) {
+    if (ch === " ") {
+      columns += 1;
+    } else if (ch === "\t") {
+      columns += 4 - (columns % 4);
+    } else {
+      break;
+    }
+  }
+
+  return columns;
+}
+
+function matchFenceOpen(rest: string): { readonly char: string; readonly len: number } | null {
+  const match = FENCE_OPEN_RE.exec(rest);
+  const marker = match?.[1];
+  const info = match?.[2] ?? "";
+
+  if (marker === undefined || (marker.startsWith("`") && info.includes("`"))) {
+    return null;
+  }
+
+  return { char: marker[0] ?? "`", len: marker.length };
+}
+
+function isClosingFence(rest: string, char: string, len: number, listNested: boolean): boolean {
+  const trimmed = listNested ? rest.replace(/^[ \t]+/, "") : rest.replace(/^ {0,3}/, "");
+  let count = 0;
+
+  while (trimmed[count] === char) {
+    count += 1;
+  }
+
+  return count >= len && /^[ \t]*$/.test(trimmed.slice(count));
+}
+
+/** Protects fenced code blocks (including inside blockquotes and list items) and 4-space/tab indented code blocks. */
+function codeBlockRanges(text: string): Span[] {
   const ranges: Span[] = [];
-  let fence: { readonly char: string; readonly len: number; readonly start: number } | null = null;
+
+  let fence: {
+    readonly char: string;
+    readonly len: number;
+    readonly quoteDepth: number;
+    readonly listNested: boolean;
+    readonly start: number;
+  } | null = null;
+
+  let indented: { readonly quoteDepth: number; readonly start: number } | null = null;
+  let canStartIndented = true;
+  let prevQuoteDepth = 0;
   let lineStart = 0;
 
   while (lineStart <= text.length) {
     const newline = text.indexOf("\n", lineStart);
     const lineEnd = newline === -1 ? text.length : newline;
+    const nextLineStart = newline === -1 ? text.length : newline + 1;
     const line = text.slice(lineStart, lineEnd);
+    const { quoteDepth, rest } = stripBlockquotePrefix(line);
 
-    if (fence === null) {
-      const match = FENCE_OPEN_RE.exec(line);
-      const marker = match?.[1];
-      const info = match?.[2] ?? "";
-
-      if (marker !== undefined && !(marker.startsWith("`") && info.includes("`"))) {
-        fence = { char: marker[0] ?? "`", len: marker.length, start: lineStart };
-      }
-    } else {
-      const trimmed = line.replace(/^ {0,3}/, "");
-      const closingChar = fence.char;
-      let count = 0;
-
-      while (trimmed[count] === closingChar) {
-        count += 1;
-      }
-
-      if (count >= fence.len && /^[ \t]*$/.test(trimmed.slice(count))) {
-        ranges.push({ start: fence.start, end: newline === -1 ? text.length : newline + 1 });
+    if (fence !== null) {
+      if (quoteDepth < fence.quoteDepth) {
+        ranges.push({ start: fence.start, end: lineStart });
         fence = null;
+        canStartIndented = true;
+      } else {
+        if (isClosingFence(rest, fence.char, fence.len, fence.listNested)) {
+          ranges.push({ start: fence.start, end: nextLineStart });
+          fence = null;
+          canStartIndented = true;
+        }
+
+        prevQuoteDepth = quoteDepth;
+
+        if (newline === -1) {
+          break;
+        }
+
+        lineStart = nextLineStart;
+        continue;
       }
     }
+
+    if (quoteDepth !== prevQuoteDepth) {
+      if (indented !== null && quoteDepth < indented.quoteDepth) {
+        ranges.push({ start: indented.start, end: lineStart });
+        indented = null;
+      }
+
+      canStartIndented = true;
+    }
+
+    const blank = /^[ \t]*$/.test(rest);
+
+    if (blank) {
+      canStartIndented = true;
+      prevQuoteDepth = quoteDepth;
+
+      if (newline === -1) {
+        break;
+      }
+
+      lineStart = nextLineStart;
+      continue;
+    }
+
+    const columns = leadingColumns(rest);
+
+    if (indented !== null && quoteDepth === indented.quoteDepth && columns >= 4) {
+      prevQuoteDepth = quoteDepth;
+
+      if (newline === -1) {
+        break;
+      }
+
+      lineStart = nextLineStart;
+      continue;
+    }
+
+    if (indented !== null) {
+      ranges.push({ start: indented.start, end: lineStart });
+      indented = null;
+    }
+
+    if (canStartIndented && columns >= 4) {
+      indented = { quoteDepth, start: lineStart };
+      prevQuoteDepth = quoteDepth;
+
+      if (newline === -1) {
+        break;
+      }
+
+      lineStart = nextLineStart;
+      continue;
+    }
+
+    const directFence = matchFenceOpen(rest);
+
+    if (directFence !== null) {
+      fence = { ...directFence, quoteDepth, listNested: false, start: lineStart };
+      canStartIndented = true;
+    } else {
+      const listMatch = LIST_ITEM_PREFIX_RE.exec(rest);
+      const listFence = listMatch === null ? null : matchFenceOpen(rest.slice(listMatch[0].length));
+
+      if (listFence !== null) {
+        fence = { ...listFence, quoteDepth, listNested: true, start: lineStart };
+        canStartIndented = true;
+      } else {
+        canStartIndented = BLOCK_BOUNDARY_RE.test(rest);
+      }
+    }
+
+    prevQuoteDepth = quoteDepth;
 
     if (newline === -1) {
       break;
     }
 
-    lineStart = newline + 1;
+    lineStart = nextLineStart;
   }
 
   if (fence !== null) {
     ranges.push({ start: fence.start, end: text.length });
+  }
+
+  if (indented !== null) {
+    ranges.push({ start: indented.start, end: text.length });
   }
 
   return ranges;
@@ -145,16 +315,30 @@ function insideAny(ranges: readonly Span[], start: number, end: number): boolean
   return ranges.some((range) => range.start < end && start < range.end);
 }
 
+function paragraphLimit(text: string, from: number, codeBlocks: readonly Span[]): number {
+  let limit = text.length;
+
+  for (const block of codeBlocks) {
+    if (block.start >= from && block.start < limit) {
+      limit = block.start;
+    }
+  }
+
+  const blank = /\n[ \t]*\n/.exec(text.slice(from, limit));
+
+  return blank === null ? limit : from + blank.index;
+}
+
 function inlineCodeRanges(
   text: string,
-  fenced: readonly Span[],
+  codeBlocks: readonly Span[],
   protectOpenBackticks: boolean,
 ): Span[] {
   const ranges: Span[] = [];
   let index = 0;
 
   while (index < text.length) {
-    if (text[index] !== "`" || insideAny(fenced, index, index + 1)) {
+    if (text[index] !== "`" || insideAny(codeBlocks, index, index + 1)) {
       index += 1;
       continue;
     }
@@ -166,14 +350,11 @@ function inlineCodeRanges(
     }
 
     const tickCount = index - start;
+    const limit = paragraphLimit(text, index, codeBlocks);
     let search = index;
     let closedAt = -1;
 
-    while (search < text.length) {
-      if (insideAny(fenced, search, search + 1)) {
-        break;
-      }
-
+    while (search < limit) {
       if (text[search] !== "`") {
         search += 1;
         continue;
@@ -195,10 +376,97 @@ function inlineCodeRanges(
       ranges.push({ start, end: closedAt });
       index = closedAt;
     } else if (protectOpenBackticks) {
-      const lineEnd = text.indexOf("\n", index);
-
-      ranges.push({ start, end: lineEnd === -1 ? text.length : lineEnd });
+      ranges.push({ start, end: limit });
     }
+  }
+
+  return ranges;
+}
+
+function destinationEnd(
+  text: string,
+  start: number,
+  lineEnd: number,
+  protectOpen: boolean,
+): number {
+  if (text[start] === "<") {
+    let cursor = start + 1;
+
+    while (cursor < lineEnd) {
+      if (text[cursor] === "\\") {
+        cursor += 2;
+        continue;
+      }
+
+      if (text[cursor] === ">") {
+        return cursor + 1;
+      }
+
+      cursor += 1;
+    }
+
+    return protectOpen ? lineEnd : start;
+  }
+
+  let cursor = start;
+
+  while (cursor < lineEnd && !/\s/.test(text[cursor] ?? "")) {
+    cursor += 1;
+  }
+
+  return cursor;
+}
+
+/** Protects CommonMark link reference definitions (`[label]: <dest>` / `[label]: dest`). */
+function referenceDefinitionRanges(
+  text: string,
+  code: readonly Span[],
+  protectOpen: boolean,
+): Span[] {
+  const ranges: Span[] = [];
+  let lineStart = 0;
+
+  while (lineStart <= text.length) {
+    const newline = text.indexOf("\n", lineStart);
+    const lineEnd = newline === -1 ? text.length : newline;
+    const line = text.slice(lineStart, lineEnd);
+
+    if (!insideAny(code, lineStart, Math.max(lineStart + 1, lineEnd))) {
+      const { contentOffset, rest } = stripBlockquotePrefix(line);
+      const match = REF_DEF_RE.exec(rest);
+
+      if (match !== null) {
+        const tail = match[1] ?? "";
+        const tailStart = lineStart + contentOffset + rest.length - tail.length;
+
+        if (tail.length > 0) {
+          const end = destinationEnd(text, tailStart, lineEnd, protectOpen);
+
+          if (end > tailStart) {
+            ranges.push({ start: tailStart, end });
+          }
+        } else if (newline !== -1) {
+          const nextStart = newline + 1;
+          const nextNewline = text.indexOf("\n", nextStart);
+          const nextEnd = nextNewline === -1 ? text.length : nextNewline;
+          const nextLine = text.slice(nextStart, nextEnd);
+          const nextPrefix = stripBlockquotePrefix(nextLine);
+          const leading = /^[ \t]*/.exec(nextPrefix.rest)?.[0].length ?? 0;
+          const destStart = nextStart + nextPrefix.contentOffset + leading;
+          const end = destinationEnd(text, destStart, nextEnd, protectOpen);
+
+          if (end > destStart) {
+            ranges.push({ start: destStart, end });
+          }
+        }
+      }
+    }
+
+    if (newline === -1) {
+      break;
+    }
+
+    lineStart = newline + 1;
   }
 
   return ranges;
@@ -298,14 +566,15 @@ function mentionRanges(text: string, mentions: readonly Mention[]): Span[] {
 function protectedRanges(
   text: string,
   mentions: readonly Mention[],
-  protectOpenBackticks: boolean,
+  protectOpen: boolean,
 ): readonly Span[] {
-  const fenced = fencedCodeRanges(text);
-  const inline = inlineCodeRanges(text, fenced, protectOpenBackticks);
-  const code = [...fenced, ...inline];
+  const blocks = codeBlockRanges(text);
+  const inline = inlineCodeRanges(text, blocks, protectOpen);
+  const code = [...blocks, ...inline];
 
   return [
     ...code,
+    ...referenceDefinitionRanges(text, code, protectOpen),
     ...linkDestinationRanges(text, code),
     ...urlRanges(text, code),
     ...mentionRanges(text, mentions),
@@ -327,16 +596,79 @@ function hasUnclosedParenOnLine(text: string, beforeIndex: number): boolean {
   return depth > 0;
 }
 
-function validLeftBoundary(text: string, start: number, entry: EmoticonEntry): boolean {
+function previousNonBlankLine(text: string, lineStart: number): string | null {
+  let cursor = lineStart - 1;
+
+  while (cursor > 0) {
+    const prevStart = text.lastIndexOf("\n", cursor - 1) + 1;
+    const line = text.slice(prevStart, cursor);
+    const { rest } = stripBlockquotePrefix(line);
+
+    if (!/^[ \t]*$/.test(rest)) {
+      return rest.trimStart();
+    }
+
+    cursor = prevStart - 1;
+  }
+
+  return null;
+}
+
+function isListMarker(text: string, start: number, end: number, raw: string): boolean {
+  const lineStart = text.lastIndexOf("\n", start - 1) + 1;
+
+  if (!LINE_QUOTE_PREFIX_RE.test(text.slice(lineStart, start))) {
+    return false;
+  }
+
+  const next = text[end];
+
+  if (next === " " || next === "\t") {
+    return true;
+  }
+
+  const previous = previousNonBlankLine(text, lineStart);
+
+  if (previous === null) {
+    return false;
+  }
+
+  if (raw === "8)") {
+    return /^\d+\)(?:\s|$)/.test(previous);
+  }
+
+  if (raw === "B)") {
+    return /^[Aa]\)(?:\s|$)/.test(previous);
+  }
+
+  return false;
+}
+
+function validLeftBoundary(
+  text: string,
+  start: number,
+  end: number,
+  entry: EmoticonEntry,
+): boolean {
+  if (entry.avoidParenthetical === true) {
+    if (isListMarker(text, start, end, entry.raw)) {
+      return false;
+    }
+
+    if (start === 0) {
+      return true;
+    }
+
+    const prev = text[start - 1] ?? "";
+
+    return /\s/.test(prev) && !hasUnclosedParenOnLine(text, start);
+  }
+
   if (start === 0) {
     return true;
   }
 
   const prev = text[start - 1] ?? "";
-
-  if (entry.avoidParenthetical === true) {
-    return /\s/.test(prev) && !hasUnclosedParenOnLine(text, start);
-  }
 
   return /\s/.test(prev) || prev === "(";
 }
@@ -381,7 +713,7 @@ function matchEmoticonEndingAt(
     }
 
     if (
-      !validLeftBoundary(text, start, entry) ||
+      !validLeftBoundary(text, start, end, entry) ||
       !validRightBoundary(text, start, end) ||
       insideAny(blocked, start, end) ||
       isSuppressed(suppressed, start, entry.raw)
@@ -393,6 +725,23 @@ function matchEmoticonEndingAt(
   }
 
   return null;
+}
+
+function findEmoticonEndingNear(
+  text: string,
+  end: number,
+  blocked: readonly Span[],
+  suppressed: readonly SuppressedEmoticon[],
+): { readonly start: number; readonly end: number; readonly entry: EmoticonEntry } | null {
+  let cursor = end;
+  let found = matchEmoticonEndingAt(text, cursor, blocked, suppressed);
+
+  while (found === null && cursor > 0 && TRAILING_PUNCT_RE.test(text[cursor - 1] ?? "")) {
+    cursor -= 1;
+    found = matchEmoticonEndingAt(text, cursor, blocked, suppressed);
+  }
+
+  return found === null ? null : { start: found.start, end: cursor, entry: found.entry };
 }
 
 /** Keeps Backspace-undone emoticons aligned across edits, dropping ones whose text changed. */
@@ -444,7 +793,8 @@ export function shiftSuppressedEmoticons(
 
 /**
  * Live conversion on typing a single trailing space or newline: converts the emoticon immediately
- * before that whitespace, keeping tracked mention offsets intact and returning an undo handle.
+ * before that whitespace (including trailing punctuation like `thanks :)! `), keeping tracked
+ * mention offsets intact and returning an undo handle.
  */
 export function convertEmoticonOnInput(
   previousText: string,
@@ -461,33 +811,36 @@ export function convertEmoticonOnInput(
     return null;
   }
 
-  const trailing = draft.text[caret - 1];
+  const triggerChar = draft.text[caret - 1];
 
-  if (trailing !== " " && trailing !== "\n") {
+  if (triggerChar !== " " && triggerChar !== "\n") {
     return null;
   }
 
   const tokenEnd = caret - 1;
   const blocked = protectedRanges(draft.text, draft.mentions, true);
-  const found = matchEmoticonEndingAt(draft.text, tokenEnd, blocked, suppressed);
+  const found = findEmoticonEndingNear(draft.text, tokenEnd, blocked, suppressed);
 
   if (found === null) {
     return null;
   }
 
-  const { start, entry } = found;
-  const nextText = draft.text.slice(0, start) + entry.emoji + draft.text.slice(tokenEnd);
-  const nextDraft = editMentions(draft, nextText, { start, end: tokenEnd });
-  const nextCaret = start + entry.emoji.length + trailing.length;
+  const trailing = draft.text.slice(found.end, caret);
+
+  const nextText =
+    draft.text.slice(0, found.start) + found.entry.emoji + draft.text.slice(found.end);
+
+  const nextDraft = editMentions(draft, nextText, { start: found.start, end: found.end });
+  const nextCaret = found.start + found.entry.emoji.length + trailing.length;
 
   return {
     draft: nextDraft,
     caret: nextCaret,
     undo: {
-      start,
+      start: found.start,
       end: nextCaret,
-      raw: entry.raw,
-      emoji: entry.emoji,
+      raw: found.entry.raw,
+      emoji: found.entry.emoji,
       trailing,
     },
   };
@@ -522,6 +875,38 @@ export function undoEmoticonConversion(
 }
 
 /**
+ * Reverts a live emoticon conversion when a soft keyboard fires `deleteContentBackward` without a
+ * physical `Backspace` keydown: the browser already deleted the final character of `undo.trailing`,
+ * so restore `undo.raw + undo.trailing` (matching physical Backspace undo).
+ */
+export function undoEmoticonFromDeletedInput(
+  previousText: string,
+  draft: MentionText,
+  caret: number,
+  undo: EmoticonUndo | null,
+): UndoEmoticonResult | null {
+  if (
+    undo === null ||
+    previousText.slice(undo.start, undo.end) !== undo.emoji + undo.trailing ||
+    caret !== undo.end - 1 ||
+    draft.text !== previousText.slice(0, undo.end - 1) + previousText.slice(undo.end)
+  ) {
+    return null;
+  }
+
+  const restored = undo.raw + undo.trailing;
+  const nextText = draft.text.slice(0, undo.start) + restored + draft.text.slice(undo.end - 1);
+  const nextDraft = editMentions(draft, nextText, { start: undo.start, end: undo.end - 1 });
+  const nextCaret = undo.start + restored.length;
+
+  return {
+    draft: nextDraft,
+    caret: nextCaret,
+    suppressed: { start: undo.start, raw: undo.raw },
+  };
+}
+
+/**
  * Submit-time conversion for an emoticon at the end of a message with no trailing space
  * (for example `thanks :)` or `thanks :)!` sent with Enter), leaving suppressed and protected
  * spans untouched.
@@ -537,21 +922,14 @@ export function convertTrailingEmoticon(
   }
 
   const blocked = protectedRanges(draft.text, draft.mentions, false);
-  let end = trimmed.length;
-  let found = matchEmoticonEndingAt(draft.text, end, blocked, suppressed);
-
-  // Also allow trailing closing punctuation right after a final emoticon (`thanks :)!`, `(hi :))`).
-  while (found === null && end > 0 && TRAILING_PUNCT_RE.test(trimmed[end - 1] ?? "")) {
-    end -= 1;
-    found = matchEmoticonEndingAt(draft.text, end, blocked, suppressed);
-  }
+  const found = findEmoticonEndingNear(draft.text, trimmed.length, blocked, suppressed);
 
   if (found === null) {
     return draft;
   }
 
-  const { start, entry } = found;
-  const nextText = draft.text.slice(0, start) + entry.emoji + draft.text.slice(end);
+  const nextText =
+    draft.text.slice(0, found.start) + found.entry.emoji + draft.text.slice(found.end);
 
-  return editMentions(draft, nextText, { start, end });
+  return editMentions(draft, nextText, { start: found.start, end: found.end });
 }

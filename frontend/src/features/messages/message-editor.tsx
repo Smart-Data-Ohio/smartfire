@@ -16,6 +16,7 @@ import {
   type SuppressedEmoticon,
   shiftSuppressedEmoticons,
   undoEmoticonConversion,
+  undoEmoticonFromDeletedInput,
 } from "../composer/emoticons.ts";
 import {
   insertLink,
@@ -30,7 +31,11 @@ import {
   type MentionText,
   mentionMarkdown,
 } from "../composer/mentions.ts";
-import { useMentionEdit } from "../composer/use-mention-edit.ts";
+import {
+  isTypedEmoticonInput,
+  useMentionEdit,
+  useTextareaInputMeta,
+} from "../composer/use-mention-edit.ts";
 import { messageFiles } from "./message-files.ts";
 
 interface MessageEditorProps {
@@ -129,6 +134,7 @@ export function MessageEditor({ message, onClose, onRequestDelete }: MessageEdit
   const emoticonUndoRef = useRef<EmoticonUndo | null>(null);
   const suppressedEmoticonsRef = useRef<readonly SuppressedEmoticon[]>([]);
   const editInputMentions = useMentionEdit(textareaRef, draft);
+  const consumeInputMeta = useTextareaInputMeta(textareaRef);
   const placedCaret = useRef(false);
   const onCloseRef = useRef(onClose);
 
@@ -200,8 +206,11 @@ export function MessageEditor({ message, onClose, onRequestDelete }: MessageEdit
     const attached = message.cards.flatMap((card) => (card.kind === "drive" ? [card.data] : []));
     const remaining = attached.filter((card) => !removedDrive.includes(card.fileId));
 
+    const rawMarkdown = mentionMarkdown(draft);
+    const textChanged = rawMarkdown.trimEnd() !== (original ?? "").trimEnd();
+
     const finalDraft =
-      editedDraft !== null && autoConvertEmoticons
+      editedDraft !== null && textChanged && autoConvertEmoticons
         ? convertTrailingEmoticon(draft, suppressedEmoticonsRef.current)
         : draft;
 
@@ -281,7 +290,9 @@ export function MessageEditor({ message, onClose, onRequestDelete }: MessageEdit
           suppressedEmoticonsRef.current,
         );
 
-        suppressedEmoticonsRef.current = [...shifted, undone.suppressed];
+        suppressedEmoticonsRef.current = [...shifted, undone.suppressed].sort(
+          (left, right) => left.start - right.start,
+        );
         emoticonUndoRef.current = null;
         setDraft(undone.draft);
         setSelection({ start: undone.caret, end: undone.caret });
@@ -356,6 +367,8 @@ export function MessageEditor({ message, onClose, onRequestDelete }: MessageEdit
               return;
             }
 
+            const inputMeta = consumeInputMeta(event.nativeEvent);
+
             const edited = editInputMentions(
               draft,
               event.target.value,
@@ -368,14 +381,37 @@ export function MessageEditor({ message, onClose, onRequestDelete }: MessageEdit
               suppressedEmoticonsRef.current,
             );
 
-            const converted = autoConvertEmoticons
-              ? convertEmoticonOnInput(
-                  draft.text,
-                  edited,
-                  event.target.selectionStart,
-                  shiftedSuppressed,
-                )
-              : null;
+            const undone =
+              inputMeta.inputType === "deleteContentBackward" && !inputMeta.isComposing
+                ? undoEmoticonFromDeletedInput(
+                    draft.text,
+                    edited,
+                    event.target.selectionStart,
+                    emoticonUndoRef.current,
+                  )
+                : null;
+
+            if (undone !== null) {
+              suppressedEmoticonsRef.current = [
+                ...shiftSuppressedEmoticons(edited.text, undone.draft.text, shiftedSuppressed),
+                undone.suppressed,
+              ].sort((left, right) => left.start - right.start);
+              emoticonUndoRef.current = null;
+              setDraft(undone.draft);
+              setSelection({ start: undone.caret, end: undone.caret });
+
+              return;
+            }
+
+            const converted =
+              autoConvertEmoticons && isTypedEmoticonInput(inputMeta)
+                ? convertEmoticonOnInput(
+                    draft.text,
+                    edited,
+                    event.target.selectionStart,
+                    shiftedSuppressed,
+                  )
+                : null;
 
             if (converted !== null) {
               suppressedEmoticonsRef.current = shiftSuppressedEmoticons(

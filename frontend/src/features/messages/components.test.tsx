@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { SEED_IDS } from "../../../mock/server.ts";
 import { messageFixture, pageFixture, userFixture } from "../../api/testing.ts";
 import type { Me } from "../../gen/Me.ts";
@@ -9,6 +9,7 @@ import { loadEmojiData } from "../../lib/emoji/data.ts";
 import { resetRecentEmoji } from "../../lib/emoji/recent.ts";
 import type { MessageDTO } from "../../store/model.ts";
 import { mutations, store } from "../../store/store.ts";
+import { actions } from "../../sync/runtime.ts";
 import { installMockNetwork, type MockNetwork } from "../../test/mock-network.ts";
 import { editLastOwnMessage, lastEditableMessage } from "./edit-last.ts";
 import { editingId, stopEditing } from "./editing-store.ts";
@@ -384,6 +385,95 @@ describe("editing in place", () => {
     } finally {
       showAccountPreferences(null, false);
     }
+  });
+
+  it("does not convert an unchanged message's trailing emoticon after typing and reverting", async () => {
+    const user = userEvent.setup();
+    let closed = 0;
+    const message = await post("original :)");
+    const editSpy = vi.spyOn(actions.messages, "edit");
+
+    try {
+      render(
+        <MessageEditor
+          message={message}
+          onClose={() => (closed += 1)}
+          onRequestDelete={() => {}}
+        />,
+      );
+
+      const box = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Edit message" });
+
+      await user.type(box, "x{Backspace}");
+      expect(box.value).toBe("original :)");
+
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      expect(closed).toBe(1);
+      expect(editSpy).not.toHaveBeenCalled();
+      expect(current(message.id)?.markdownSource).toBe("original :)");
+    } finally {
+      editSpy.mockRestore();
+    }
+  });
+
+  it("gates live emoticon conversion on typed input and undoes on soft-keyboard deleteContentBackward", async () => {
+    let closed = 0;
+    const message = await post("thanks :)");
+
+    render(
+      <MessageEditor message={message} onClose={() => (closed += 1)} onRequestDelete={() => {}} />,
+    );
+
+    const box = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Edit message" });
+
+    // Paste, IME composition, and redo must not trigger live conversion.
+    fireEvent(box, new InputEvent("beforeinput", { bubbles: true, inputType: "insertFromPaste" }));
+    fireEvent.change(box, { target: { value: "thanks :) ", selectionStart: 10 } });
+    expect(box.value).toBe("thanks :) ");
+
+    fireEvent(
+      box,
+      new InputEvent("beforeinput", { bubbles: true, inputType: "deleteContentBackward" }),
+    );
+    fireEvent.change(box, { target: { value: "thanks :)", selectionStart: 9 } });
+
+    fireEvent.compositionStart(box);
+    fireEvent(
+      box,
+      new InputEvent("beforeinput", { bubbles: true, inputType: "insertCompositionText" }),
+    );
+    fireEvent.change(box, { target: { value: "thanks :) ", selectionStart: 10 } });
+    fireEvent.compositionEnd(box);
+    expect(box.value).toBe("thanks :) ");
+
+    fireEvent(box, new InputEvent("beforeinput", { bubbles: true, inputType: "historyUndo" }));
+    fireEvent.change(box, { target: { value: "thanks :)", selectionStart: 9 } });
+    fireEvent(box, new InputEvent("beforeinput", { bubbles: true, inputType: "historyRedo" }));
+    fireEvent.change(box, { target: { value: "thanks :) ", selectionStart: 10 } });
+    expect(box.value).toBe("thanks :) ");
+
+    // Typed space converts live, and soft-keyboard deleteContentBackward reverts it.
+    fireEvent(
+      box,
+      new InputEvent("beforeinput", { bubbles: true, inputType: "deleteContentBackward" }),
+    );
+    fireEvent.change(box, { target: { value: "thanks :)", selectionStart: 9 } });
+    fireEvent(box, new InputEvent("beforeinput", { bubbles: true, inputType: "insertText" }));
+    fireEvent.change(box, { target: { value: "thanks :) ", selectionStart: 10 } });
+    expect(box.value).toBe("thanks 🙂 ");
+
+    fireEvent(
+      box,
+      new InputEvent("beforeinput", { bubbles: true, inputType: "deleteContentBackward" }),
+    );
+    fireEvent.change(box, { target: { value: "thanks 🙂", selectionStart: "thanks 🙂".length } });
+    expect(box.value).toBe("thanks :) ");
+
+    fireEvent(box, new InputEvent("beforeinput", { bubbles: true, inputType: "insertText" }));
+    fireEvent.change(box, { target: { value: "thanks :) !", selectionStart: 11 } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(closed).toBe(1));
+    expect(current(message.id)?.markdownSource).toBe("thanks :) !");
   });
 
   it("saves the edited Markdown with Enter", async () => {

@@ -900,6 +900,18 @@ describe("Enter-to-send preference in the composer", () => {
   });
 });
 
+function emitTextInput(
+  input: HTMLTextAreaElement,
+  value: string,
+  inputType: string,
+  selectionStart = value.length,
+) {
+  fireEvent(input, new InputEvent("beforeinput", { bubbles: true, inputType }));
+  fireEvent.change(input, {
+    target: { value, selectionStart, selectionEnd: selectionStart },
+  });
+}
+
 describe("emoticon conversion in the composer", () => {
   it("converts live on trailing space, undoes on immediate Backspace, and converts trailing emoticons on submit", async () => {
     vi.spyOn(actions, "jumpToPresent").mockResolvedValue(undefined);
@@ -908,8 +920,8 @@ describe("emoticon conversion in the composer", () => {
     render(<Composer roomId={ROOM} placeholder="Message" />);
     const input = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
 
-    fireEvent.change(input, { target: { value: "hi :)", selectionStart: 5, selectionEnd: 5 } });
-    fireEvent.change(input, { target: { value: "hi :) ", selectionStart: 6, selectionEnd: 6 } });
+    emitTextInput(input, "hi :)", "insertText");
+    emitTextInput(input, "hi :) ", "insertText");
     expect(input.value).toBe("hi 🙂 ");
 
     input.setSelectionRange(input.value.length, input.value.length);
@@ -921,13 +933,93 @@ describe("emoticon conversion in the composer", () => {
     await waitFor(() => expect(send).toHaveBeenCalledWith(ROOM, "hi :)", expect.any(Object)));
 
     // Typing a trailing emoticon without space converts on submit.
-    fireEvent.change(input, {
-      target: { value: "thanks :)", selectionStart: 9, selectionEnd: 9 },
-    });
+    emitTextInput(input, "thanks :)", "insertText");
     fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() =>
       expect(send).toHaveBeenLastCalledWith(ROOM, "thanks 🙂", expect.any(Object)),
     );
+  });
+
+  it("ignores pasted, composed, and redone spaces for live emoticon conversion", () => {
+    render(<Composer roomId={ROOM} placeholder="Message" />);
+    const input = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+
+    emitTextInput(input, "thanks :)", "insertText");
+    emitTextInput(input, "thanks :) ", "insertFromPaste");
+    expect(input.value).toBe("thanks :) ");
+
+    emitTextInput(input, "thanks :)", "deleteContentBackward");
+    fireEvent.compositionStart(input);
+    emitTextInput(input, "thanks :) ", "insertCompositionText");
+    fireEvent.compositionEnd(input);
+    expect(input.value).toBe("thanks :) ");
+
+    emitTextInput(input, "thanks :)", "historyUndo");
+    emitTextInput(input, "thanks :) ", "historyRedo");
+    expect(input.value).toBe("thanks :) ");
+  });
+
+  it("reverts a live emoticon on soft-keyboard deleteContentBackward without Backspace keydown", async () => {
+    vi.spyOn(actions, "jumpToPresent").mockResolvedValue(undefined);
+    const send = vi.spyOn(actions, "send").mockImplementation(() => undefined);
+
+    render(<Composer roomId={ROOM} placeholder="Message" />);
+    const input = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+
+    emitTextInput(input, "hi :)", "insertText");
+    emitTextInput(input, "hi :) ", "insertText");
+    expect(input.value).toBe("hi 🙂 ");
+
+    emitTextInput(input, "hi 🙂", "deleteContentBackward", "hi 🙂".length);
+    expect(input.value).toBe("hi :) ");
+
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(send).toHaveBeenCalledWith(ROOM, "hi :)", expect.any(Object)));
+  });
+
+  it("keeps Backspace-undone emoticons literal across composer remounts", async () => {
+    vi.spyOn(actions, "jumpToPresent").mockResolvedValue(undefined);
+    const send = vi.spyOn(actions, "send").mockImplementation(() => undefined);
+
+    const first = render(<Composer roomId={ROOM} placeholder="Message" />);
+    const firstInput = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+
+    emitTextInput(firstInput, "other :D", "insertText");
+    emitTextInput(firstInput, "other :D ", "insertText");
+    expect(firstInput.value).toBe("other 😄 ");
+
+    firstInput.setSelectionRange(firstInput.value.length, firstInput.value.length);
+    fireEvent.keyDown(firstInput, { key: "Backspace" });
+    expect(firstInput.value).toBe("other :D ");
+    first.unmount();
+
+    render(<Composer roomId={ROOM} placeholder="Message" />);
+    const remounted = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+
+    expect(remounted.value).toBe("other :D ");
+    fireEvent.keyDown(remounted, { key: "Enter" });
+    await waitFor(() => expect(send).toHaveBeenCalledWith(ROOM, "other :D", expect.any(Object)));
+  });
+
+  it("sends the same emoticon conversion to preview as it sends on submit", async () => {
+    const preview = vi.spyOn(composerActions, "preview").mockResolvedValue("<p>thanks 🙂</p>");
+
+    render(<Composer roomId={ROOM} placeholder="Message" />);
+    const input = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+
+    emitTextInput(input, "thanks :)", "insertText");
+    fireEvent.click(screen.getByRole("button", { name: "Attach and more" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Preview message" }));
+
+    await waitFor(() => expect(preview).toHaveBeenCalledWith(ROOM, "thanks 🙂"));
+
+    emitTextInput(input, "thanks :) ", "insertText");
+    expect(input.value).toBe("thanks 🙂 ");
+    input.setSelectionRange(input.value.length, input.value.length);
+    fireEvent.keyDown(input, { key: "Backspace" });
+    expect(input.value).toBe("thanks :) ");
+
+    await waitFor(() => expect(preview).toHaveBeenLastCalledWith(ROOM, "thanks :)"));
   });
 
   it("respects autoConvertEmoticons: false", async () => {
@@ -938,13 +1030,11 @@ describe("emoticon conversion in the composer", () => {
     render(<Composer roomId={ROOM} placeholder="Message" />);
     const input = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
 
-    fireEvent.change(input, { target: { value: "hi :)", selectionStart: 5, selectionEnd: 5 } });
-    fireEvent.change(input, { target: { value: "hi :) ", selectionStart: 6, selectionEnd: 6 } });
+    emitTextInput(input, "hi :)", "insertText");
+    emitTextInput(input, "hi :) ", "insertText");
     expect(input.value).toBe("hi :) ");
 
-    fireEvent.change(input, {
-      target: { value: "thanks :)", selectionStart: 9, selectionEnd: 9 },
-    });
+    emitTextInput(input, "thanks :)", "insertText");
     fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() => expect(send).toHaveBeenCalledWith(ROOM, "thanks :)", expect.any(Object)));
   });

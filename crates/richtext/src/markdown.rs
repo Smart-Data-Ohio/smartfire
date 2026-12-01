@@ -562,6 +562,28 @@ fn constrain_generated_markup(dom: &mut Dom, root: NodeId) {
                 dom.detach(node);
             }
         }
+        // Comrak emits `<br />\n` for line breaks; stripping the renderer's formatting newline
+        // keeps `plain_text` and `legacy_markdown` from double-counting `<br>` plus `\n`.
+        if dom.local_name(node) == Some("br")
+            && let Some(parent) = dom.parent(node)
+        {
+            let next = dom
+                .children(parent)
+                .iter()
+                .position(|&child| child == node)
+                .and_then(|index| dom.children(parent).get(index + 1).copied());
+            if let Some(next) = next
+                && let Some(rest) = dom.text(next).and_then(|text| text.strip_prefix('\n'))
+            {
+                let rest = rest.to_owned();
+                if rest.is_empty() {
+                    dom.detach(next);
+                } else {
+                    let replacement = dom.create_text(&rest);
+                    dom.replace_with_nodes(next, &[replacement]);
+                }
+            }
+        }
         if dom.local_name(node) == Some("a") {
             let href = dom.attr(node, "href").map(str::to_owned);
             if let Some(href) = href {
