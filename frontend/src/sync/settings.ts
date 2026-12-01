@@ -92,6 +92,7 @@ import {
   showAccountTheme,
   type ThemePreference,
 } from "../lib/appearance.ts";
+import { legacyTokenScope } from "../lib/custom-palette.ts";
 import { serverNow } from "../store/server-clock.ts";
 import type { State } from "../store/state.ts";
 import { mutations, sidebarRowClock, store } from "../store/store.ts";
@@ -368,7 +369,36 @@ export function saveAccountPersonalAppearance(
 
     if (before !== null && known === null)
       throw new Error("This appearance version needs a newer Smartfire client.");
-    const fields = { ...known, version: 1, ...change };
+
+    const migratingLegacy =
+      known?.tokens !== undefined &&
+      change.tokens === undefined &&
+      (change.lightTokens !== undefined || change.darkTokens !== undefined);
+
+    let migratedBase: Partial<PersonalAppearance> = known ?? {};
+
+    if (migratingLegacy && known?.tokens !== undefined) {
+      const { tokens: legacy, ...withoutLegacy } = known;
+      const scope = legacyTokenScope(legacy);
+
+      migratedBase = withoutLegacy;
+
+      if ((scope === "light" || scope === "both") && change.lightTokens === undefined) {
+        migratedBase = {
+          ...migratedBase,
+          lightTokens: { ...legacy, ...withoutLegacy.lightTokens },
+        };
+      }
+
+      if ((scope === "dark" || scope === "both") && change.darkTokens === undefined) {
+        migratedBase = {
+          ...migratedBase,
+          darkTokens: { ...legacy, ...withoutLegacy.darkTokens },
+        };
+      }
+    }
+
+    const fields = { ...migratedBase, version: 1, ...change };
 
     const preferences = Object.fromEntries(
       Object.entries(fields).filter(([, value]) => value !== null && value !== undefined),

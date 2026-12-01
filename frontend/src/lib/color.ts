@@ -120,6 +120,24 @@ function linearize(channel255: number): number {
   return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
 }
 
+/** OKLCH colour for an sRGB colour, per CSS Color 4 (inverse of `oklchToLinearSrgb`). */
+export function rgbToOklch(color: Rgb, alpha = 1): Oklch {
+  const r = linearize(color.r);
+  const g = linearize(color.g);
+  const b = linearize(color.b);
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  const lightness = 0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s;
+  const a = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s;
+  const bAxis = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s;
+  const chroma = Math.hypot(a, bAxis);
+  const rawHue = chroma < 1e-6 ? 0 : (Math.atan2(bAxis, a) * 180) / Math.PI;
+  const hue = rawHue < 0 ? rawHue + 360 : rawHue;
+
+  return { l: clamp01(lightness), c: chroma, h: hue, alpha };
+}
+
 /** WCAG 2 relative luminance of an sRGB colour. */
 export function relativeLuminance(color: Rgb): number {
   return 0.2126 * linearize(color.r) + 0.7152 * linearize(color.g) + 0.0722 * linearize(color.b);

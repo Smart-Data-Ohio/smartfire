@@ -18,7 +18,7 @@ import {
   type ThemePreference,
   useAppearance,
 } from "../../lib/appearance.ts";
-import type { CustomTokens } from "../../lib/custom-palette.ts";
+import type { CustomTokensPatch } from "../../lib/custom-palette.ts";
 import { saveAccountPersonalAppearance, settings as settingsActions } from "../../sync/settings.ts";
 import { AppearancePreview, FontPicker, PalettePicker } from "./appearance-presets.tsx";
 import { PaletteEditor } from "./palette-editor.tsx";
@@ -123,8 +123,8 @@ export function AppearanceSection() {
     );
   };
 
-  const saveTokens = (tokens: CustomTokens | null) =>
-    track("personal", saveAccountPersonalAppearance({ tokens })).catch((error: Error) => {
+  const saveTokens = (patch: CustomTokensPatch) =>
+    track("personal", saveAccountPersonalAppearance(patch)).catch((error: Error) => {
       toastFailure("Couldn't save your colours", error);
       throw error;
     });
