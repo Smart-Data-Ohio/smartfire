@@ -1,8 +1,13 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { applyAccountAppearance } from "../../lib/appearance.ts";
+import {
+  applyAccountAppearance,
+  setThemeOverride,
+  showAccountPreferences,
+} from "../../lib/appearance.ts";
 import type { CustomTokensPatch } from "../../lib/custom-palette.ts";
+import { applyWorkspaceStyles } from "../../lib/workspace-styles.ts";
 import { PaletteEditor } from "./palette-editor.tsx";
 
 const accent = () => document.documentElement.style.getPropertyValue("--accent-solid");
@@ -325,4 +330,151 @@ it("does not overwrite a reopened editor's live preview when an unmounted editor
   // Completing the unmounted editor's in-flight save must not replace the reopened editor's preview.
   await act(async () => finish());
   expect(accent()).toBe("#222222");
+});
+
+it("prunes a reset draft once a matching remote reset arrives so a later remote light edit is preserved", async () => {
+  const user = userEvent.setup();
+  const saved: CustomTokensPatch[] = [];
+
+  applyAccountAppearance({
+    theme: "system",
+    textSize: "default",
+    appearancePreferences: {
+      version: 1,
+      lightTokens: { "--accent-solid": "#111111" },
+    },
+  });
+
+  render(
+    <PaletteEditor
+      disabled={false}
+      onSave={async (patch) => {
+        saved.push(patch);
+      }}
+    />,
+  );
+
+  // Local user resets Light (creating an unsaved empty draft against saved #111111).
+  await user.click(screen.getByRole("button", { name: "Reset light to Smartfire" }));
+  expect(screen.getByRole("button", { name: "Save colours" })).toHaveProperty("disabled", false);
+
+  // Another device commits the same Light reset, then later saves a new Light accent.
+  act(() => {
+    applyAccountAppearance({
+      theme: "system",
+      textSize: "default",
+      appearancePreferences: { version: 1 },
+    });
+  });
+  act(() => {
+    applyAccountAppearance({
+      theme: "system",
+      textSize: "default",
+      appearancePreferences: {
+        version: 1,
+        lightTokens: { "--accent-solid": "#22aa44" },
+      },
+    });
+  });
+
+  // Editing and saving Dark must NOT send lightTokens: null to wipe #22aa44.
+  await user.click(screen.getByRole("tab", { name: "Dark" }));
+
+  const accentInput = screen.getByRole("textbox", { name: "Accent hex value" });
+
+  await user.clear(accentInput);
+  await user.type(accentInput, "#7c8aff");
+  await user.click(screen.getByRole("button", { name: "Save colours" }));
+
+  expect(saved).toEqual([{ darkTokens: { "--accent-solid": "#7c8aff" } }]);
+});
+
+it("retains unsaved drafts across a failed optimistic save", async () => {
+  const user = userEvent.setup();
+
+  render(
+    <PaletteEditor
+      disabled={false}
+      onSave={async (patch) => {
+        // Optimistic save updates account preferences, then rolls back before rejecting.
+        const optimistic =
+          patch.lightTokens !== undefined && patch.lightTokens !== null
+            ? { version: 1, lightTokens: patch.lightTokens }
+            : { version: 1 };
+
+        showAccountPreferences(optimistic);
+        await Promise.resolve();
+        showAccountPreferences(null);
+        throw new Error("save failed");
+      }}
+    />,
+  );
+
+  const accentInput = screen.getByRole("textbox", { name: "Accent hex value" });
+
+  await user.clear(accentInput);
+  await user.type(accentInput, "#4353ff");
+  await user.click(screen.getByRole("button", { name: "Save colours" }));
+
+  // Draft and live preview remain intact so the user can retry.
+  expect(screen.getByRole("button", { name: "Save colours" })).toHaveProperty("disabled", false);
+  expect(accentInput).toHaveProperty("value", "#4353ff");
+  expect(accent()).toBe("#4353ff");
+});
+
+it("resolves workspace CSS aliases against explicit custom tokens inside the editor", async () => {
+  try {
+    applyWorkspaceStyles(":root { --text: var(--text-muted); --text-muted: #000000; }");
+    applyAccountAppearance({
+      theme: "light",
+      textSize: "default",
+      appearancePreferences: {
+        version: 1,
+        palette: "smartfire",
+        lightTokens: { "--text-muted": "#ffffff", "--bg-pane": "#222222" },
+      },
+    });
+
+    render(<PaletteEditor disabled={false} onSave={async () => undefined} />);
+
+    // --text follows custom --text-muted (#ffffff), so cards are derived dark and pass contrast.
+    expect(screen.getByRole("textbox", { name: "Primary text hex value" })).toHaveProperty(
+      "value",
+      "#ffffff",
+    );
+
+    const cardRow = screen.getByText("Primary text on cards and inputs").closest("li");
+
+    expect(cardRow?.getAttribute("data-low")).toBeNull();
+  } finally {
+    applyWorkspaceStyles(null);
+  }
+});
+
+it("re-samples workspace base tokens when switching from system to explicit light on a light OS", () => {
+  try {
+    applyWorkspaceStyles(
+      ':root:not([data-theme]) { --bg-pane: #112233; } :root[data-theme="light"] { --bg-pane: #445566; }',
+    );
+    applyAccountAppearance({
+      theme: "system",
+      textSize: "default",
+      appearancePreferences: { version: 1, palette: "smartfire" },
+    });
+
+    render(<PaletteEditor disabled={false} onSave={async () => undefined} />);
+
+    const paneInput = screen.getByRole("textbox", { name: "Messages hex value" });
+
+    expect(paneInput).toHaveProperty("value", "#112233");
+
+    act(() => {
+      setThemeOverride("light");
+    });
+
+    expect(paneInput).toHaveProperty("value", "#445566");
+  } finally {
+    setThemeOverride(null);
+    applyWorkspaceStyles(null);
+  }
 });

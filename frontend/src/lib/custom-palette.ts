@@ -141,6 +141,9 @@ export const DERIVATION_BASE_TOKENS = [
   "--bg-pane",
   "--bg-raised",
   "--bg-selected",
+  "--bg-sunken",
+  "--bg-hover",
+  "--bg-active",
   "--text",
   "--text-muted",
   "--border",
@@ -287,25 +290,72 @@ export function effectiveSidebarHex(
  */
 export type ColourReader = (token: string, theme: PaletteTheme) => string | null;
 
-const SRGB = /^color\(srgb ([\d.]+) ([\d.]+) ([\d.]+)(?: \/ ([\d.]+))?\)$/;
+const COLOR_FN =
+  /^color\(\s*(srgb|srgb-linear|display-p3)\s+([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)(%?)\s+([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)(%?)\s+([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)(%?)(?:\s*\/\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)(%?))?\s*\)$/i;
 
-/** A computed colour: the hex and `rgb()` forms, `oklch()` (Chrome keeps it) or `color(srgb)`. */
+function srgbToLinear(channel: number): number {
+  const abs = Math.abs(channel);
+  const linear = abs <= 0.04045 ? abs / 12.92 : ((abs + 0.055) / 1.055) ** 2.4;
+
+  return channel < 0 ? -linear : linear;
+}
+
+function linearToSrgbByte(channel: number): number {
+  const c = Math.min(1, Math.max(0, channel));
+  const encoded = c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055;
+
+  return Math.round(encoded * 255);
+}
+
+/** A computed colour: hex, `rgb()`, `oklch()`, or CSS Color 4 `color(srgb|srgb-linear|display-p3)`. */
 export function parseComputed(value: string): Paint | null {
-  const trimmed = value.trim().replaceAll("none", "0");
+  const trimmed = value.trim().replace(/\bnone\b/gi, "0");
   const oklch = parseOklch(trimmed);
 
   if (oklch !== null) return { rgb: oklchToRgb({ ...oklch, alpha: 1 }), alpha: oklch.alpha };
 
-  const srgb = SRGB.exec(trimmed);
+  const match = COLOR_FN.exec(trimmed);
 
-  if (srgb === null) return parseColour(trimmed);
+  if (match === null) return parseColour(trimmed);
 
-  const [, r = "0", g = "0", b = "0", alpha = "1"] = srgb;
+  const [, spaceRaw = "", rRaw = "0", rPct, gRaw = "0", gPct, bRaw = "0", bPct, aRaw = "1", aPct] =
+    match;
 
-  const byte = (valueChannel: string) =>
-    Math.round(Math.min(1, Math.max(0, Number(valueChannel))) * 255);
+  const r = rPct === "%" ? Number(rRaw) / 100 : Number(rRaw);
+  const g = gPct === "%" ? Number(gRaw) / 100 : Number(gRaw);
+  const b = bPct === "%" ? Number(bRaw) / 100 : Number(bRaw);
+  const alphaValue = aPct === "%" ? Number(aRaw) / 100 : Number(aRaw);
 
-  return { rgb: { r: byte(r), g: byte(g), b: byte(b) }, alpha: Number(alpha) };
+  if (![r, g, b, alphaValue].every(Number.isFinite)) return null;
+
+  const alpha = Math.min(1, Math.max(0, alphaValue));
+  const space = spaceRaw.toLowerCase();
+
+  if (space === "srgb") {
+    const byte = (valueChannel: number) => Math.round(Math.min(1, Math.max(0, valueChannel)) * 255);
+
+    return { rgb: { r: byte(r), g: byte(g), b: byte(b) }, alpha };
+  }
+
+  if (space === "srgb-linear") {
+    return {
+      rgb: { r: linearToSrgbByte(r), g: linearToSrgbByte(g), b: linearToSrgbByte(b) },
+      alpha,
+    };
+  }
+
+  const lr = srgbToLinear(r);
+  const lg = srgbToLinear(g);
+  const lb = srgbToLinear(b);
+
+  return {
+    rgb: {
+      r: linearToSrgbByte(1.2249401763 * lr - 0.2249401763 * lg),
+      g: linearToSrgbByte(-0.0420569547 * lr + 1.0420569547 * lg),
+      b: linearToSrgbByte(-0.0196375546 * lr - 0.0786360456 * lg + 1.0982736001 * lb),
+    },
+    alpha,
+  };
 }
 
 /** `#rgb`, `rrggbb` and the like, as typed, to `#rrggbb`; null for anything else. */
@@ -382,15 +432,21 @@ const SURFACE_OVER_PANE = new Set([
   "--accent-solid",
 ]);
 
+/** Internal keys in `effectivePaints` for `.settings` double-painted over `.app-main`. */
+const SETTINGS_PANE_KEY = "settings:--bg-pane";
+
+const SETTINGS_SUNKEN_KEY = "settings:--bg-sunken";
+
 /**
  * Effective paint of every editor, companion and preview token in `theme`:
  * - Surfaces are composited to their actual painted opaque RGB over the real CSS stacking layers
  *   (`body` + `.app-shell` double-paint `--bg-app` over viewport canvas, `.sidebar` and `.app-main`
- *   paint `--bg-sidebar` / `--bg-pane` over `.app-shell`, `--bg-selected` over `--bg-sidebar`, and
- *   pane-hosted surfaces over `--bg-pane`).
+ *   paint `--bg-sidebar` / `--bg-pane` over `.app-shell`, `.settings` paints `--bg-pane` a second
+ *   time over `.app-main`, `--bg-selected` over `--bg-sidebar`, and pane-hosted surfaces over
+ *   `--bg-pane`).
  * - `--bg-hover` and foreground tokens keep their own alpha so `contrastReport` composites
- *   `--bg-hover` over both `--bg-pane` and `--bg-sidebar` (taking the worse ratio) and composites
- *   each foreground over the exact background it pairs with.
+ *   `--bg-hover` over `--bg-pane`, Settings' double-painted pane and `--bg-sidebar` (taking the
+ *   worse ratio) and composites each foreground over the exact background it pairs with.
  */
 export function effectivePaints(
   tokens: CustomTokens,
@@ -421,6 +477,8 @@ export function effectivePaints(
   const app = paintOver("--bg-app", bodyApp);
   const sidebar = paintOver("--bg-sidebar", app);
   const pane = paintOver("--bg-pane", app);
+  // Both `.app-main` (app-shell.css) and `.settings` (settings.css) paint `background: var(--bg-pane)`.
+  const settingsPane = paintOver("--bg-pane", pane);
   const selected = paintOver("--bg-selected", sidebar);
 
   const out = new Map<string, Paint>();
@@ -440,6 +498,9 @@ export function effectivePaints(
       out.set(token, rawPaint(token));
     }
   }
+
+  out.set(SETTINGS_PANE_KEY, { rgb: settingsPane, alpha: 1 });
+  out.set(SETTINGS_SUNKEN_KEY, { rgb: paintOver("--bg-sunken", settingsPane), alpha: 1 });
 
   return out;
 }
@@ -643,6 +704,8 @@ const LABELS: ReadonlyMap<string, string> = new Map(
 export function contrastReport(paints: ReadonlyMap<string, Paint>): readonly ContrastResult[] {
   const pane = paints.get("--bg-pane")?.rgb ?? WHITE_RGB;
   const sidebar = paints.get("--bg-sidebar")?.rgb ?? pane;
+  const settingsPane = paints.get(SETTINGS_PANE_KEY)?.rgb ?? pane;
+  const settingsSunken = paints.get(SETTINGS_SUNKEN_KEY)?.rgb;
 
   const ratioAgainst = (fg: Paint, bg: Rgb): number => {
     const paintedFg = fg.alpha < 1 ? composite(fg.rgb, fg.alpha, bg) : fg.rgb;
@@ -658,9 +721,14 @@ export function contrastReport(paints: ReadonlyMap<string, Paint>): readonly Con
       pair.background === "--bg-hover" && bgPaint.alpha < 1
         ? Math.min(
             ratioAgainst(fg, composite(bgPaint.rgb, bgPaint.alpha, pane)),
+            ratioAgainst(fg, composite(bgPaint.rgb, bgPaint.alpha, settingsPane)),
             ratioAgainst(fg, composite(bgPaint.rgb, bgPaint.alpha, sidebar)),
           )
-        : ratioAgainst(fg, bgPaint.rgb);
+        : pair.background === "--bg-sunken" && settingsSunken !== undefined
+          ? Math.min(ratioAgainst(fg, bgPaint.rgb), ratioAgainst(fg, settingsSunken))
+          : pair.background === "--bg-pane"
+            ? Math.min(ratioAgainst(fg, bgPaint.rgb), ratioAgainst(fg, settingsPane))
+            : ratioAgainst(fg, bgPaint.rgb);
 
     const foreground = LABELS.get(pair.foreground) ?? pair.foreground;
     const background = (LABELS.get(pair.background) ?? pair.background).toLowerCase();

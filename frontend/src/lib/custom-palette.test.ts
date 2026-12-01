@@ -17,6 +17,7 @@ import {
   normalizeHex,
   PALETTE_FIELDS,
   parseColour,
+  parseComputed,
   presetColours,
   presetPaints,
   resetField,
@@ -205,6 +206,22 @@ describe("legacy flat tokens polarity scoping", () => {
       alpha: 1,
     });
     expect(legacyTokenScope({ "--bg-pane": "rgb(70% 50% 0%)" })).toBe("light");
+  });
+
+  it("matches Rust scientific notation and multiline CSS whitespace in rgb()", () => {
+    expect(parseColour("rgb(1e2 0 0)")).toEqual({ rgb: { r: 100, g: 0, b: 0 }, alpha: 1 });
+    expect(parseColour("rgb(+2.5e2 1e2 0 / 5e-1)")).toEqual({
+      rgb: { r: 250, g: 100, b: 0 },
+      alpha: 0.5,
+    });
+    expect(legacyTokenScope({ "--bg-pane": "rgb(1e2 0 0)" })).toBe("dark");
+
+    expect(parseColour("rgb(255\n255 255)")).toEqual({ rgb: { r: 255, g: 255, b: 255 }, alpha: 1 });
+    expect(parseColour("rgb(255,\t255,\n255)")).toEqual({
+      rgb: { r: 255, g: 255, b: 255 },
+      alpha: 1,
+    });
+    expect(legacyTokenScope({ "--bg-pane": "rgb(255\n255 255)" })).toBe("light");
   });
 });
 
@@ -506,6 +523,52 @@ describe("contrast", () => {
 
     expect(appResult?.passes).toBe(false);
     expect(appResult?.ratio).toBeLessThan(2.2);
+  });
+
+  it("checks transparent cards over Settings' double-painted --bg-pane backdrop", () => {
+    const colours = both({
+      light: {
+        "--bg-app": "#ffffff",
+        "--bg-pane": "#00000080",
+        "--bg-sunken": "#00000000",
+        "--text": "#000000",
+      },
+      dark: {},
+    });
+
+    const cards = pairOf(contrastReport(colours.light), "--text", "--bg-sunken");
+
+    expect(cards?.passes).toBe(false);
+    expect(cards?.ratio).toBeLessThan(2.1);
+  });
+
+  it("parses computed color(display-p3) and color(srgb-linear) values for workspace derivation", () => {
+    expect(parseComputed("color(display-p3 1 1 1)")).toEqual({
+      rgb: { r: 255, g: 255, b: 255 },
+      alpha: 1,
+    });
+    expect(parseComputed("color(display-p3 1 1 1 / 50%)")).toEqual({
+      rgb: { r: 255, g: 255, b: 255 },
+      alpha: 0.5,
+    });
+    expect(parseComputed("color(srgb-linear 0.2158605 0.2158605 0.2158605)")).toEqual({
+      rgb: { r: 128, g: 128, b: 128 },
+      alpha: 1,
+    });
+
+    const readP3Ink: ColourReader = (token) =>
+      token === "--text" ? "color(display-p3 1 1 1)" : null;
+
+    const p3Workspace = both(
+      { light: { "--bg-pane": "#222222" }, dark: {} },
+      "smartfire",
+      readP3Ink,
+    );
+
+    const cards = pairOf(contrastReport(p3Workspace.light), "--text", "--bg-sunken");
+
+    expect(cards?.passes).toBe(true);
+    expect(cards?.ratio).toBeGreaterThanOrEqual(4.5);
   });
 });
 

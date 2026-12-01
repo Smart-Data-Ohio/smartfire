@@ -93,7 +93,7 @@ export function createCustomPaletteResolver(
     /^oklch\(\s*([\d.]+)(%?)\s+([\d.]+)\s+([\d.]+)(?:deg)?\s*(?:\/\s*([\d.]+)(%?))?\s*\)$/;
 
   const LIGHT_DARK_RE = /^light-dark\((oklch\([^)]*\)), (oklch\([^)]*\))\)$/;
-  const CHANNEL_RE = /^(\d+(?:\.\d+)?|\.\d+)(%?)$/;
+  const CHANNEL_RE = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)(%?)$/;
   const BLACK_OKLCH: Oklch = { l: 0, c: 0, h: 0, alpha: 1 };
   const BLACK_RGB: Rgb = { r: 0, g: 0, b: 0 };
   const WHITE_RGB: Rgb = { r: 255, g: 255, b: 255 };
@@ -257,12 +257,11 @@ export function createCustomPaletteResolver(
     if (match === null) return null;
 
     const number = Number(match[1]);
+    const limit = match[2] === "%" ? 100 : max;
 
-    if (match[2] === "%") {
-      return number <= 100 ? (number * max) / 100 : null;
-    }
+    if (!Number.isFinite(number) || number < 0 || number > limit) return null;
 
-    return number <= max ? number : null;
+    return match[2] === "%" ? (number * max) / 100 : number;
   };
 
   const parseColour = (value: string): Paint | null => {
@@ -279,7 +278,7 @@ export function createCustomPaletteResolver(
       };
     }
 
-    const body = /^rgba?\((.*)\)$/.exec(trimmed)?.[1];
+    const body = /^rgba?\(([\s\S]*)\)$/.exec(trimmed)?.[1];
 
     if (body === undefined) return null;
 
@@ -298,11 +297,11 @@ export function createCustomPaletteResolver(
 
       if (slashParts.length > 2) return null;
 
-      const rgbPart = (slashParts[0] ?? "").trim();
+      const rgbPart = (slashParts[0] ?? "").replace(/^[ \t\n\r\f]+|[ \t\n\r\f]+$/g, "");
 
       if (rgbPart === "") return null;
 
-      const rgbParts = rgbPart.split(/\s+/);
+      const rgbParts = rgbPart.split(/[ \t\n\r\f]+/);
 
       if (rgbParts.length !== 3) return null;
 

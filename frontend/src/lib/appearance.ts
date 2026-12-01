@@ -8,6 +8,7 @@ import type { AppearancePreferences } from "../gen/AppearancePreferences.ts";
 import type { TextSize } from "../gen/TextSize.ts";
 import { prefersReducedMotion } from "../motion/reduced-motion.ts";
 import {
+  type CustomTokens,
   DERIVATION_BASE_TOKENS,
   EMPTY_THEME_TOKENS,
   effectiveSidebarHex,
@@ -188,6 +189,10 @@ function adoptBootCustomTokens(root: HTMLElement): void {
   }
 }
 
+const SIDEBAR_THEME_COLOR_TOKENS = ["--bg-app", "--bg-sidebar"] as const;
+
+const VAR_ALIAS_RE = /^var\(\s*(--[\w-]+)\s*(?:,\s*(.+))?\)$/;
+
 function sampleActiveBasePaints(
   names: readonly string[],
   activeTheme: ResolvedTheme,
@@ -216,11 +221,21 @@ function sampleActiveBasePaints(
   return paints.size > 0 ? paints : undefined;
 }
 
+function activeThemeOverrides(
+  activeTheme: ResolvedTheme,
+  paints: ReadonlyMap<string, Paint> | undefined,
+): ThemeBaseOverrides | undefined {
+  if (paints === undefined) return undefined;
+
+  return activeTheme === "light" ? { light: paints } : { dark: paints };
+}
+
 /**
  * Sets the active resolved theme's custom colours (and derived companion tokens) on <html>: the
  * editor's per-theme preview over the account's, leaving untouched themes completely clean so
- * workspace custom CSS and all 61 server-accepted tokens cascade normally. A palette chosen on
- * this device leaves both out.
+ * workspace custom CSS and all 61 server-accepted tokens cascade normally. Explicit custom tokens
+ * are applied before sampling uncustomised base paints so workspace `var(--...)` aliases on `:root`
+ * re-evaluate before companion derivation runs. A palette chosen on this device leaves both out.
  */
 function writeCustomTokens(): void {
   const root = document.documentElement;
@@ -246,27 +261,40 @@ function writeCustomTokens(): void {
       : EMPTY_THEME_TOKENS;
 
   const activeTheme = resolvedTheme();
+  const activeCustom = custom[activeTheme];
+  const explicitEntries = Object.entries(activeCustom);
 
-  const activeBases =
-    !customTokensLifted && Object.keys(custom[activeTheme]).length > 0
-      ? sampleActiveBasePaints(DERIVATION_BASE_TOKENS, activeTheme)
-      : undefined;
+  if (!customTokensLifted && explicitEntries.length > 0) {
+    for (const [name, value] of explicitEntries) root.style.setProperty(name, value);
 
-  const resolved = resolvedThemeTokens(custom, current.palette, activeTheme, activeBases);
+    appliedTokens = explicitEntries.map(([name]) => name);
 
-  appliedTokens = [...resolved.keys()];
+    const uncustomisedBases = DERIVATION_BASE_TOKENS.filter(
+      (name) => !Object.hasOwn(activeCustom, name),
+    );
 
-  for (const [name, value] of resolved) root.style.setProperty(name, value);
+    const activeBases =
+      uncustomisedBases.length > 0
+        ? sampleActiveBasePaints(uncustomisedBases, activeTheme)
+        : undefined;
+
+    const resolved = resolvedThemeTokens(custom, current.palette, activeTheme, activeBases);
+
+    appliedTokens = [...resolved.keys()];
+
+    for (const [name, value] of resolved) root.style.setProperty(name, value);
+
+    writeThemeColor(current.theme, custom, activeThemeOverrides(activeTheme, activeBases));
+
+    return;
+  }
+
+  appliedTokens = [];
 
   if (!customTokensLifted) {
-    const sidebarBases: ThemeBaseOverrides | undefined =
-      activeBases === undefined
-        ? undefined
-        : activeTheme === "light"
-          ? { light: activeBases }
-          : { dark: activeBases };
+    const sidebarPaints = sampleActiveBasePaints(SIDEBAR_THEME_COLOR_TOKENS, activeTheme);
 
-    writeThemeColor(current.theme, custom, sidebarBases);
+    writeThemeColor(current.theme, custom, activeThemeOverrides(activeTheme, sidebarPaints));
   }
 }
 
@@ -304,28 +332,57 @@ export function endCustomTokenPreview(owner: symbol): void {
   writeCustomTokens();
 }
 
+function resolveDeclaredVar(styles: CSSStyleDeclaration, raw: string): string {
+  let value = raw.trim();
+  const seen = new Set<string>();
+
+  while (value !== "") {
+    const match = VAR_ALIAS_RE.exec(value);
+
+    if (match === null) return value;
+
+    const [, target = "", fallback = ""] = match;
+
+    if (seen.has(target)) return "";
+    seen.add(target);
+
+    const next = styles.getPropertyValue(target).trim();
+
+    value = next !== "" ? next : fallback.trim();
+  }
+
+  return "";
+}
+
 function computedColour(probe: HTMLElement, name: string): string {
-  const declared = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  const rootStyles = getComputedStyle(document.documentElement);
+  const declared = rootStyles.getPropertyValue(name).trim();
 
   if (declared === "") return "";
 
   const resolved = getComputedStyle(probe).color;
 
-  return resolved !== "" && !resolved.includes("var(") ? resolved : declared;
+  if (resolved !== "" && !resolved.includes("var(")) return resolved;
+
+  return resolveDeclaredVar(rootStyles, declared);
 }
 
 /**
- * Each of `names` as the page paints it in the light and the dark theme without any custom
- * colour: the palette's tokens over the stylesheet's, under the workspace's custom CSS. The active
- * theme is probed first with `:root`'s real attributes untouched (so `:root:not([data-theme])`
- * rules keep matching in `system` mode); `:root` is only temporarily toggled for the inactive
- * theme, synchronously inside `try/finally` before the next paint.
+ * Each of `names` as the page paints it in the light and the dark theme: the palette's tokens over
+ * the stylesheet's, under the workspace's custom CSS. When `customOverrides` are given, each
+ * theme's explicit custom tokens are applied onto `:root` before probing non-overridden tokens so
+ * workspace `var(--...)` aliases resolve identically to runtime. The active theme is probed first
+ * with `:root`'s real attributes untouched (so `:root:not([data-theme])` rules keep matching in
+ * `system` mode); `:root` is only temporarily toggled for the inactive theme, synchronously inside
+ * `try/finally` before the next paint.
  */
 export function baseTokenColours(
   names: readonly string[],
   read: (probe: HTMLElement, name: string) => string = computedColour,
+  customOverrides?: PartialThemeCustomTokens,
 ): Readonly<Record<ResolvedTheme, ReadonlyMap<string, string>>> {
   const root = document.documentElement;
+  const palette = paletteTokens(current.palette);
   const probe = document.createElement("span");
   const colours = { light: new Map<string, string>(), dark: new Map<string, string>() };
   const active = resolvedTheme();
@@ -334,28 +391,62 @@ export function baseTokenColours(
   const previousScheme = root.style.getPropertyValue("color-scheme");
   const previousSchemePriority = root.style.getPropertyPriority("color-scheme");
 
+  const applyOverrides = (themeOverrides: CustomTokens | undefined): readonly string[] => {
+    if (themeOverrides === undefined) return [];
+
+    const applied: string[] = [];
+
+    for (const [name, value] of Object.entries(themeOverrides)) {
+      root.style.setProperty(name, value);
+      applied.push(name);
+    }
+
+    return applied;
+  };
+
+  const clearOverrides = (applied: readonly string[]): void => {
+    for (const name of applied) {
+      const preset = palette.get(name);
+
+      if (preset !== undefined) root.style.setProperty(name, preset);
+      else root.style.removeProperty(name);
+    }
+  };
+
+  const probeScheme = (scheme: ResolvedTheme): readonly string[] => {
+    const themeOverrides = customOverrides?.[scheme];
+    const applied = applyOverrides(themeOverrides);
+
+    probe.style.colorScheme = scheme;
+
+    for (const name of names) {
+      if (themeOverrides !== undefined && Object.hasOwn(themeOverrides, name)) continue;
+
+      probe.style.color = `var(${name})`;
+      colours[scheme].set(name, read(probe, name));
+    }
+
+    return applied;
+  };
+
   probe.hidden = true;
   document.body.append(probe);
   customTokensLifted = true;
   writeCustomTokens();
 
-  try {
-    probe.style.colorScheme = active;
+  let temporaryOverrides: readonly string[] = [];
 
-    for (const name of names) {
-      probe.style.color = `var(${name})`;
-      colours[active].set(name, read(probe, name));
-    }
+  try {
+    temporaryOverrides = probeScheme(active);
+    clearOverrides(temporaryOverrides);
+    temporaryOverrides = [];
 
     root.dataset.theme = inactive;
     root.style.setProperty("color-scheme", inactive);
-    probe.style.colorScheme = inactive;
-
-    for (const name of names) {
-      probe.style.color = `var(${name})`;
-      colours[inactive].set(name, read(probe, name));
-    }
+    temporaryOverrides = probeScheme(inactive);
   } finally {
+    clearOverrides(temporaryOverrides);
+
     if (previousTheme === undefined) {
       delete root.dataset.theme;
     } else {
@@ -388,7 +479,9 @@ function writeThemeColor(
   const sidebar = effectiveSidebarHex(
     overrides.palette === undefined ? custom : EMPTY_THEME_TOKENS,
     current.palette,
-    overrides.palette === undefined ? baseOverrides : undefined,
+    overrides.palette === undefined || overrides.palette === "smartfire"
+      ? baseOverrides
+      : undefined,
   );
 
   for (const meta of document.querySelectorAll<HTMLMetaElement>(

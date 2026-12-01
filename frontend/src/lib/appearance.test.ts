@@ -781,4 +781,119 @@ describe("custom palette colours", () => {
       applyWorkspaceStyles(null);
     }
   });
+
+  it("applies explicit custom tokens before sampling aliased workspace tokens for derivation", async () => {
+    const { applyAccountAppearance } = await load();
+    const { applyWorkspaceStyles } = await import("./workspace-styles.ts");
+    const { contrastRatio, oklchToRgb, parseOklch } = await import("./color.ts");
+
+    try {
+      applyWorkspaceStyles(":root { --text: var(--text-muted); --text-muted: #000000; }");
+      applyAccountAppearance({
+        theme: "light",
+        textSize: "default",
+        appearancePreferences: {
+          version: 1,
+          palette: "smartfire",
+          lightTokens: { "--text-muted": "#ffffff", "--bg-pane": "#222222" },
+        },
+      });
+
+      const sunken = parseOklch(html().style.getPropertyValue("--bg-sunken"));
+
+      expect(sunken).not.toBeNull();
+
+      if (sunken !== null) {
+        expect(
+          contrastRatio({ r: 255, g: 255, b: 255 }, oklchToRgb(sunken)),
+        ).toBeGreaterThanOrEqual(4.5);
+      }
+
+      // Display-P3 workspace ink also drives dark card derivation instead of falling back to preset.
+      applyWorkspaceStyles(":root { --text: color(display-p3 1 1 1); }");
+      const p3Sunken = parseOklch(html().style.getPropertyValue("--bg-sunken"));
+
+      expect(p3Sunken).not.toBeNull();
+
+      if (p3Sunken !== null) {
+        expect(
+          contrastRatio({ r: 255, g: 255, b: 255 }, oklchToRgb(p3Sunken)),
+        ).toBeGreaterThanOrEqual(4.5);
+      }
+    } finally {
+      applyWorkspaceStyles(null);
+    }
+  });
+
+  it("samples workspace --bg-sunken so runtime derived --text-faint stays legible on dark cards", async () => {
+    const { applyAccountAppearance } = await load();
+    const { applyWorkspaceStyles } = await import("./workspace-styles.ts");
+    const { contrastRatio, oklchToRgb, parseOklch } = await import("./color.ts");
+
+    try {
+      applyWorkspaceStyles(":root { --bg-sunken: #666666; }");
+      applyAccountAppearance({
+        theme: "dark",
+        textSize: "default",
+        appearancePreferences: {
+          version: 1,
+          palette: "smartfire",
+          darkTokens: { "--bg-raised": "#222222" },
+        },
+      });
+
+      const faint = parseOklch(html().style.getPropertyValue("--text-faint"));
+
+      expect(faint).not.toBeNull();
+
+      if (faint !== null) {
+        expect(
+          contrastRatio(oklchToRgb(faint), { r: 0x66, g: 0x66, b: 0x66 }),
+        ).toBeGreaterThanOrEqual(4.5);
+      }
+    } finally {
+      applyWorkspaceStyles(null);
+    }
+  });
+
+  it("keeps workspace --bg-sidebar in meta theme-color after resetting the last custom token", async () => {
+    const lightMeta = document.createElement("meta");
+
+    lightMeta.name = "theme-color";
+    lightMeta.content = "#f1f4f6";
+    lightMeta.dataset.scheme = "light";
+    document.head.append(lightMeta);
+
+    const { applyAccountAppearance } = await load();
+    const { applyWorkspaceStyles } = await import("./workspace-styles.ts");
+
+    try {
+      applyWorkspaceStyles(":root { --bg-sidebar: #123456; }");
+      applyAccountAppearance({
+        theme: "light",
+        textSize: "default",
+        appearancePreferences: {
+          version: 1,
+          palette: "smartfire",
+          lightTokens: { "--accent-solid": "#ff0000" },
+        },
+      });
+
+      expect(lightMeta.content).toBe("#123456");
+
+      applyAccountAppearance({
+        theme: "light",
+        textSize: "default",
+        appearancePreferences: {
+          version: 1,
+          palette: "smartfire",
+        },
+      });
+
+      expect(lightMeta.content).toBe("#123456");
+    } finally {
+      applyWorkspaceStyles(null);
+      lightMeta.remove();
+    }
+  });
 });

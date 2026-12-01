@@ -1,7 +1,9 @@
 import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
+  appearanceSnapshot,
   baseTokenColours,
   endCustomTokenPreview,
+  onAppearanceChange,
   previewCustomTokens,
   refreshCustomTokenPreview,
   useAppearance,
@@ -76,6 +78,22 @@ function withThemeDraft(
   return {};
 }
 
+function pruneMatchingDrafts(
+  drafts: PartialThemeCustomTokens,
+  saved: ThemeCustomTokens,
+): PartialThemeCustomTokens {
+  const keepLight = drafts.light !== undefined && !sameTokens(drafts.light, saved.light);
+  const keepDark = drafts.dark !== undefined && !sameTokens(drafts.dark, saved.dark);
+
+  if (keepLight && keepDark) return { light: drafts.light, dark: drafts.dark };
+
+  if (keepLight) return { light: drafts.light };
+
+  if (keepDark) return { dark: drafts.dark };
+
+  return {};
+}
+
 /**
  * Settings → Appearance → Custom palette: the chosen preset's main colours, editable independently
  * for light and dark themes, shown across the app and in the preview card as they change (through
@@ -90,7 +108,7 @@ export function PaletteEditor({
   readonly disabled: boolean;
   readonly onSave: (patch: CustomTokensPatch) => Promise<void>;
 }) {
-  const { palette, customTokens } = useAppearance();
+  const { palette, theme, customTokens } = useAppearance();
   const activeTheme = useResolvedTheme();
   const stylesRevision = useWorkspaceStylesRevision();
   const [selectedTheme, setSelectedTheme] = useState<PaletteTheme | null>(null);
@@ -98,6 +116,7 @@ export function PaletteEditor({
   // This editor's claim on the preview, so a save finishing after it closed leaves the next alone.
   const [owner] = useState(() => Symbol("palette editor"));
   const mounted = useRef(true);
+  const inFlightSaves = useRef(0);
   // Per-theme drafts edited in this session; omitted themes follow the latest account snapshot.
   const [drafts, setDrafts] = useState<PartialThemeCustomTokens>({});
   const latest = useRef<PartialThemeCustomTokens>({});
@@ -112,19 +131,21 @@ export function PaletteEditor({
 
   const themeTokens = tokens[editingTheme];
 
-  // What each token starts from in both themes, as the page computes it (workspace CSS included).
-  // Re-sampled when the palette, active theme or workspace custom styles change.
+  // What each token starts from in both themes, as the page computes it (workspace CSS and any
+  // explicit overrides for workspace `var()` aliases included). Re-sampled when the palette, theme
+  // preference, active theme, workspace styles or explicit tokens change.
   const bases = useMemo(() => {
+    void theme;
     void activeTheme;
     void stylesRevision;
-    const computed = baseTokenColours(EDITOR_TOKENS);
+    const computed = baseTokenColours(EDITOR_TOKENS, undefined, tokens);
     const read: ColourReader = (token, scheme) => computed[scheme].get(token) ?? null;
 
     return {
       light: presetPaints(palette, "light", read),
       dark: presetPaints(palette, "dark", read),
     };
-  }, [palette, activeTheme, stylesRevision]);
+  }, [palette, theme, activeTheme, stylesRevision, tokens]);
 
   const paints = useMemo(() => themePaints(tokens, bases, palette), [tokens, bases, palette]);
   const colours = useMemo(() => themeColours(tokens, bases, palette), [tokens, bases, palette]);
@@ -147,6 +168,33 @@ export function PaletteEditor({
       mounted.current = false;
       endCustomTokenPreview(owner);
     };
+  }, [owner]);
+
+  // Prune any theme draft that matches a confirmed account snapshot (e.g. a remote reset) while no
+  // local save is in flight so a later remote edit on that theme is never overwritten, while
+  // failed optimistic saves still retain local drafts.
+  useEffect(() => {
+    const reconcile = () => {
+      if (inFlightSaves.current > 0) return;
+
+      const current = latest.current;
+      const pruned = pruneMatchingDrafts(current, appearanceSnapshot().customTokens);
+
+      if (pruned.light === current.light && pruned.dark === current.dark) return;
+
+      latest.current = pruned;
+      setDrafts(pruned);
+
+      if (pruned.light === undefined && pruned.dark === undefined) {
+        endCustomTokenPreview(owner);
+      } else {
+        refreshCustomTokenPreview(pruned, owner);
+      }
+    };
+
+    reconcile();
+
+    return onAppearanceChange(reconcile);
   }, [owner]);
 
   const editTheme = (nextThemeTokens: CustomTokens) => {
@@ -184,12 +232,21 @@ export function PaletteEditor({
             ? { dark: sentDark }
             : {};
 
+    inFlightSaves.current += 1;
+
     // Edits made while the save was in flight stay on screen, unsaved.
     void onSave(patch).then(
       () => {
+        inFlightSaves.current -= 1;
+
         if (!mounted.current) return;
 
-        const remaining = pruneSavedDrafts(latest.current, sent);
+        const afterSave = pruneSavedDrafts(latest.current, sent);
+
+        const remaining =
+          inFlightSaves.current === 0
+            ? pruneMatchingDrafts(afterSave, appearanceSnapshot().customTokens)
+            : afterSave;
 
         if (remaining.light === undefined && remaining.dark === undefined) {
           discard();
@@ -199,7 +256,24 @@ export function PaletteEditor({
           refreshCustomTokenPreview(remaining, owner);
         }
       },
-      () => undefined,
+      () => {
+        inFlightSaves.current -= 1;
+
+        if (!mounted.current || inFlightSaves.current > 0) return;
+
+        const current = latest.current;
+        const pruned = pruneMatchingDrafts(current, appearanceSnapshot().customTokens);
+
+        if (pruned.light === current.light && pruned.dark === current.dark) return;
+
+        if (pruned.light === undefined && pruned.dark === undefined) {
+          discard();
+        } else {
+          latest.current = pruned;
+          setDrafts(pruned);
+          refreshCustomTokenPreview(pruned, owner);
+        }
+      },
     );
   };
 

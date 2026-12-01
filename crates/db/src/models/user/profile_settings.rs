@@ -478,22 +478,6 @@ fn legacy_token_scope(tokens: &Map<String, Value>) -> LegacyTokenScope {
     LegacyTokenScope::Both
 }
 
-fn is_unsigned_decimal(value: &str) -> bool {
-    if value.is_empty() {
-        return false;
-    }
-    let mut seen_dot = false;
-    let mut seen_digit = false;
-    for byte in value.bytes() {
-        match byte {
-            b'0'..=b'9' => seen_digit = true,
-            b'.' if !seen_dot => seen_dot = true,
-            _ => return false,
-        }
-    }
-    seen_digit && !value.ends_with('.')
-}
-
 fn parse_colour(colour: &str) -> Option<([u8; 3], f64)> {
     if let Some(hex) = colour.strip_prefix('#') {
         if !matches!(hex.len(), 3 | 4 | 6 | 8) || !hex.bytes().all(|byte| byte.is_ascii_hexdigit())
@@ -551,9 +535,6 @@ fn parse_colour(colour: &str) -> Option<([u8; 3], f64)> {
             Some(number) => (number, true),
             None => (*value, false),
         };
-        if !is_unsigned_decimal(number) {
-            return None;
-        }
         let n = number.parse::<f64>().ok()?;
         let limit = if is_percent { 100.0 } else { channel_max };
         if !n.is_finite() || !(0.0..=limit).contains(&n) {
@@ -870,6 +851,97 @@ mod tests {
             Some(json!({
                 "version": 1,
                 "lightTokens": {"--bg-pane": "rgb(70% 50% 0%)"},
+                "darkTokens": {"--bg-pane": "#10141c"},
+            }))
+        );
+
+        // Scientific-notation CSS numbers (accepted on origin/main) stay valid on subsequent
+        // non-token saves and migrate with the same polarity as JS.
+        assert_eq!(parse_colour("rgb(1e2 0 0)"), Some(([100, 0, 0], 1.0)));
+        assert_eq!(parse_colour("rgb(255\n255 255)"), Some(([255, 255, 255], 1.0)));
+        let t = TestDb::new();
+        t.write(move |tx| {
+            tx.conn().execute(
+                "UPDATE users SET appearance_preferences=? WHERE id=?",
+                rusqlite::params![
+                    json!({
+                        "version": 1,
+                        "tokens": {"--bg-pane": "rgb(1e2 0 0)"},
+                    })
+                    .to_string(),
+                    user
+                ],
+            )?;
+            update(
+                tx,
+                user,
+                Changes {
+                    appearance_preferences: Some(json!({"font": "mono"})),
+                    ..Default::default()
+                },
+            )
+        });
+        assert_eq!(
+            t.read(move |conn| appearance(conn, user))
+                .appearance_preferences,
+            Some(json!({
+                "version": 1,
+                "font": "mono",
+                "tokens": {"--bg-pane": "rgb(1e2 0 0)"},
+            }))
+        );
+        t.write(move |tx| {
+            update(
+                tx,
+                user,
+                Changes {
+                    appearance_preferences: Some(json!({"lightTokens": {"--bg-pane": "#ffffff"}})),
+                    ..Default::default()
+                },
+            )
+        });
+        assert_eq!(
+            t.read(move |conn| appearance(conn, user))
+                .appearance_preferences,
+            Some(json!({
+                "version": 1,
+                "font": "mono",
+                "lightTokens": {"--bg-pane": "#ffffff"},
+                "darkTokens": {"--bg-pane": "rgb(1e2 0 0)"},
+            }))
+        );
+
+        // Multiline CSS whitespace in rgb() migrates to lightTokens identically to JS.
+        let t = TestDb::new();
+        t.write(move |tx| {
+            update(
+                tx,
+                user,
+                Changes {
+                    appearance_preferences: Some(json!({
+                        "version": 1,
+                        "tokens": {"--bg-pane": "rgb(255\n255 255)"},
+                    })),
+                    ..Default::default()
+                },
+            )
+        });
+        t.write(move |tx| {
+            update(
+                tx,
+                user,
+                Changes {
+                    appearance_preferences: Some(json!({"darkTokens": {"--bg-pane": "#10141c"}})),
+                    ..Default::default()
+                },
+            )
+        });
+        assert_eq!(
+            t.read(move |conn| appearance(conn, user))
+                .appearance_preferences,
+            Some(json!({
+                "version": 1,
+                "lightTokens": {"--bg-pane": "rgb(255\n255 255)"},
                 "darkTokens": {"--bg-pane": "#10141c"},
             }))
         );
