@@ -732,7 +732,7 @@
       },
       {
         "id": 3,
-        "body": "<p>@here standup in #secret with @engs. See <a href=\"mailto:team@example.com\" target=\"_blank\" rel=\"nofollow noopener noreferrer\">email us</a> or <a href=\"mailto:team@example.com\" target=\"_blank\" rel=\"nofollow noopener noreferrer\">team@example.com</a>.</p>\n<ul>\n<li>first item\n<em>italic</em> and <del>struck</del> but <code>code *stays*</code> and:</li>\n</ul>\n<pre><code>*block* _stays_\n</code></pre>",
+        "body": "<p>@here standup in #secret with @engs. See <a href=\"mailto:team@example.com\" target=\"_blank\" rel=\"nofollow noopener noreferrer\">email us</a> or <a href=\"mailto:team@example.com\" target=\"_blank\" rel=\"nofollow noopener noreferrer\">team@example.com</a>.</p>\n<ul>\n<li>first item<br><em>italic</em> and <del>struck</del> but <code>code *stays*</code> and:</li>\n</ul>\n<pre><code>*block* _stays_\n</code></pre>",
         "created_at": "2026-03-02 16:00:00",
         "name": "body",
         "record_id": 3,
@@ -777,7 +777,7 @@
       },
       {
         "id": 8,
-        "body": "<p>Build <strong>passed</strong></p>\n<blockquote>\n<p>Details\nAll green\nBuild passed</p>\n</blockquote>",
+        "body": "<p>Build <strong>passed</strong></p>\n<blockquote>\n<p>Details<br>All green<br>Build passed</p>\n</blockquote>",
         "created_at": "2026-03-02 16:00:00",
         "name": "body",
         "record_id": 8,
@@ -3730,7 +3730,7 @@
       },
       {
         "id": 16,
-        "body": "<p>@here standup in #secret with @engs. See <a href=\"mailto:team@example.com\" target=\"_blank\" rel=\"nofollow noopener noreferrer\">email us</a> or <a href=\"mailto:team@example.com\" target=\"_blank\" rel=\"nofollow noopener noreferrer\">team@example.com</a>.</p>\n<ul>\n<li>first item\n<em>italic</em> and <del>struck</del> but <code>code *stays*</code> and:</li>\n</ul>\n<pre><code>*block* _stays_\n</code></pre>",
+        "body": "<p>@here standup in #secret with @engs. See <a href=\"mailto:team@example.com\" target=\"_blank\" rel=\"nofollow noopener noreferrer\">email us</a> or <a href=\"mailto:team@example.com\" target=\"_blank\" rel=\"nofollow noopener noreferrer\">team@example.com</a>.</p>\n<ul>\n<li>first item<br><em>italic</em> and <del>struck</del> but <code>code *stays*</code> and:</li>\n</ul>\n<pre><code>*block* _stays_\n</code></pre>",
         "created_at": "2026-03-02 16:00:00",
         "name": "body",
         "record_id": 16,
@@ -3775,7 +3775,7 @@
       },
       {
         "id": 21,
-        "body": "<p>Build <strong>passed</strong></p>\n<blockquote>\n<p>Details\nAll green\nBuild passed</p>\n</blockquote>",
+        "body": "<p>Build <strong>passed</strong></p>\n<blockquote>\n<p>Details<br>All green<br>Build passed</p>\n</blockquote>",
         "created_at": "2026-03-02 16:00:00",
         "name": "body",
         "record_id": 21,
@@ -6346,7 +6346,7 @@
       },
       {
         "id": 3,
-        "body": "<p>@here standup in #secret with @engs. See <a href=\"mailto:team@example.com\" target=\"_blank\" rel=\"nofollow noopener noreferrer\">email us</a> or <a href=\"mailto:team@example.com\" target=\"_blank\" rel=\"nofollow noopener noreferrer\">team@example.com</a>.</p>\n<ul>\n<li>first item\n<em>italic</em> and <del>struck</del> but <code>code *stays*</code> and:</li>\n</ul>\n<pre><code>*block* _stays_\n</code></pre>",
+        "body": "<p>@here standup in #secret with @engs. See <a href=\"mailto:team@example.com\" target=\"_blank\" rel=\"nofollow noopener noreferrer\">email us</a> or <a href=\"mailto:team@example.com\" target=\"_blank\" rel=\"nofollow noopener noreferrer\">team@example.com</a>.</p>\n<ul>\n<li>first item<br><em>italic</em> and <del>struck</del> but <code>code *stays*</code> and:</li>\n</ul>\n<pre><code>*block* _stays_\n</code></pre>",
         "created_at": "2026-03-02 16:00:00",
         "name": "body",
         "record_id": 3,
@@ -6391,7 +6391,7 @@
       },
       {
         "id": 8,
-        "body": "<p>Build <strong>passed</strong></p>\n<blockquote>\n<p>Details\nAll green\nBuild passed</p>\n</blockquote>",
+        "body": "<p>Build <strong>passed</strong></p>\n<blockquote>\n<p>Details<br>All green<br>Build passed</p>\n</blockquote>",
         "created_at": "2026-03-02 16:00:00",
         "name": "body",
         "record_id": 8,

@@ -53,3 +53,11 @@ describe("stable user mentions", () => {
     expect(mentionsUser(html, 1)).toBe(false);
   });
 });
+
+describe("line breaks", () => {
+  it("renders a single newline inside a paragraph as a line break", () => {
+    expect(renderMarkdown("This is line one\nThis is line two", [])).toBe(
+      "<p>This is line one<br>This is line two</p>",
+    );
+  });
+});

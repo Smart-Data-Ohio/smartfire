@@ -68,6 +68,8 @@ interface CommandOptionsProps {
   readonly focusRequest: number;
   /** Whether the fields take the focus as they open (not when a saved draft reopens them). */
   readonly autoFocus?: boolean;
+  /** Whether plain Enter on the final field submits; when false, Cmd/Ctrl+Enter submits. */
+  readonly enterToSend?: boolean;
 }
 
 /** What a pick list's row puts in its field. */
@@ -113,6 +115,7 @@ export function CommandOptions({
   onCancel,
   focusRequest,
   autoFocus = true,
+  enterToSend = true,
 }: CommandOptionsProps) {
   const baseId = useId();
   const listboxId = `${baseId}-menu`;
@@ -354,12 +357,19 @@ export function CommandOptions({
     }
 
     const plain = !event.metaKey && !event.ctrlKey && !event.altKey;
+    const last = index === fields.length - 1 && field.option !== null;
+
+    if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.altKey) {
+      event.preventDefault();
+      onChange((current) => touchField(current, field.key));
+      onSubmit();
+
+      return;
+    }
 
     if (!plain) {
       return;
     }
-
-    const last = index === fields.length - 1 && field.option !== null;
 
     if (open && focused === field.key) {
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -409,7 +419,9 @@ export function CommandOptions({
       onChange((current) => touchField(current, field.key));
 
       if (last || fields.length === 1) {
-        onSubmit();
+        if (enterToSend) {
+          onSubmit();
+        }
       } else {
         setPendingFocus(nextKey(field, index));
       }

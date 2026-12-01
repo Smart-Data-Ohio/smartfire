@@ -109,3 +109,32 @@ export type ShortcutId = (typeof SHORTCUTS)[number]["id"];
 export function shortcutKeys(id: ShortcutId): readonly string[] {
   return SHORTCUTS.find((shortcut) => shortcut.id === id)?.keys ?? [];
 }
+
+/** The active key chord for sending messages or saving message edits. */
+export function sendShortcutKeys(enterToSend: boolean): readonly string[] {
+  return enterToSend ? ["⏎"] : [MOD, "⏎"];
+}
+
+/** The active key chord for inserting a new line in the composer. */
+export function newlineShortcutKeys(enterToSend: boolean): readonly string[] {
+  return enterToSend ? ["⇧", "⏎"] : ["⏎"];
+}
+
+/** The full shortcut catalogue adjusted for the viewer's Enter-to-send preference. */
+export function shortcutsForPreferences(enterToSend: boolean): readonly Shortcut[] {
+  if (enterToSend) {
+    return SHORTCUTS;
+  }
+
+  return SHORTCUTS.map((shortcut) => {
+    if (shortcut.id === "send") {
+      return { ...shortcut, keys: sendShortcutKeys(false) };
+    }
+
+    if (shortcut.id === "newline") {
+      return { ...shortcut, keys: newlineShortcutKeys(false) };
+    }
+
+    return shortcut;
+  });
+}
