@@ -4,14 +4,14 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
-    ActivityItemChanged, ActivityItemRemoved, AgentStatusChanged, AgentStepsChanged,
-    ApprovalUpdated, BoardAutomationsChanged, CustomStyles, EventsChanged, HuddleAfkMoved,
-    HuddleNotice, HuddlePresence, HuddleRing, HuddleRoleChanged, HuddleSoundboardPlayed,
-    MessageCards, MessageDTO, MessageReactions, MessageRemoved, PinState, PollBallot, PollUpdated,
-    RoomCategory, RoomCategoryRemoved, RoomFilesChanged, RoomRead, RoomUnread, SavedChanged,
-    ScheduledMessage, ScheduledMessageRemoved, SidebarRow, SidebarRowRemoved, StageState,
-    StageStreamStopped, Thread, ThreadIndicatorChanged, ThreadRead, ThreadRemoved, ThreadUnread,
-    UserPresence,
+    ActivityItemChanged, ActivityItemRemoved, ActivityItemsRead, AgentStatusChanged,
+    AgentStepsChanged, ApprovalUpdated, BoardAutomationsChanged, CustomStyles, EventsChanged,
+    HuddleAfkMoved, HuddleNotice, HuddlePresence, HuddleRing, HuddleRoleChanged,
+    HuddleSoundboardPlayed, MessageCards, MessageDTO, MessageReactions, MessageRemoved, PinState,
+    PollBallot, PollUpdated, RoomCategory, RoomCategoryRemoved, RoomFilesChanged, RoomRead,
+    RoomUnread, SavedChanged, ScheduledMessage, ScheduledMessageRemoved, SidebarRow,
+    SidebarRowRemoved, StageState, StageStreamStopped, Thread, ThreadIndicatorChanged, ThreadRead,
+    ThreadRemoved, ThreadUnread, UserPresence,
 };
 
 /// A frame the client sends.
@@ -221,6 +221,10 @@ pub enum SyncPayload {
     /// On the owner's `user` topic: an activity item was deleted with its source. New.
     #[serde(rename = "activity.removed")]
     ActivityRemoved(ActivityItemRemoved),
+    /// On the owner's `user` topic: inbox items were marked read in bulk (from marking all
+    /// activity read, or automatically when reading a room, DM, or thread).
+    #[serde(rename = "activity.read")]
+    ActivityRead(ActivityItemsRead),
     /// On the author's `user` topic: a scheduled message was created, edited, sent or dropped.
     /// New: the classic app has no scheduled-message broadcast.
     #[serde(rename = "scheduled.changed")]

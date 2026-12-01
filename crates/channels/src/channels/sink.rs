@@ -151,6 +151,14 @@ fn broadcast(cable: &Cable, app: Option<&App>, request: &BroadcastRequest) {
                 app.broadcasts.sync_activity_removed(removed);
             }
         }),
+        campfire_db::models::activity_item::ActivityItemsRead::KIND => decode::<
+            campfire_db::models::activity_item::ActivityItemsRead,
+        >(request)
+        .map(|read| {
+            if let Some(app) = app {
+                app.broadcasts.sync_activity_read(read);
+            }
+        }),
         RoomRemovalBroadcast::KIND => decode(request).map(|broadcast| {
             room_removal(
                 cable,

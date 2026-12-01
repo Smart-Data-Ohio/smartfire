@@ -55,3 +55,20 @@ pub struct RoomUnread {
 pub struct RoomRead {
     pub room_id: i64,
 }
+
+/// The body of `POST /api/v1/rooms/read`: explicitly mark one or more rooms read (root timeline,
+/// all readable threads in those rooms, and all readable message inbox items in those rooms).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct MarkRoomsRead {
+    pub room_ids: Vec<i64>,
+}
+
+/// The reply to `POST /api/v1/rooms/read`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct RoomsRead {
+    pub room_ids: Vec<i64>,
+}

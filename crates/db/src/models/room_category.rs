@@ -193,6 +193,14 @@ impl RoomCategory {
             |row| row.get(0),
         )?;
         self.delete_rows(tx)?;
+        let path = format!("$.room_category_mute_until.\"{}\"", self.id);
+        let removed = tx.conn().execute(
+            "UPDATE users SET inbox_preferences=json_remove(inbox_preferences, ?) WHERE id=? AND json_type(inbox_preferences, ?) IS NOT NULL",
+            params![path, self.user_id, path],
+        )?;
+        if removed != 0 {
+            super::user::profile_settings::bump_revision(tx, self.user_id)?;
+        }
         SidebarOrganized {
             user_id: self.user_id,
             membership_ids,

@@ -176,6 +176,8 @@ function initialState(world: World, now: number): State {
         defaultNotificationLevel: "everything",
         roomNotificationLevels: {},
         roomMuteUntil: {},
+        roomCategoryMuteUntil: {},
+        workspaceCategoryMuteUntil: {},
         dndEnabled: false,
         quietHoursEnabled: false,
         quietHoursStart: "22:00",
@@ -357,17 +359,20 @@ export function createSettings(
       })
       .sort((a, b) => a.name.localeCompare(b.name));
 
+    const activeMutes = (mutes: Record<string, string | null>) =>
+      Object.fromEntries(
+        Object.entries(mutes).filter(([, until]) => until === null || Date.parse(until) > now),
+      );
+
     return {
       ...settings,
       evaluatedAt: new Date(now).toISOString().replace("Z", "000000Z"),
       notifications: {
         ...settings.notifications,
         allowedPeople,
-        roomMuteUntil: Object.fromEntries(
-          Object.entries(settings.notifications.roomMuteUntil).filter(
-            ([, until]) => until === null || Date.parse(until) > now,
-          ),
-        ),
+        roomMuteUntil: activeMutes(settings.notifications.roomMuteUntil),
+        roomCategoryMuteUntil: activeMutes(settings.notifications.roomCategoryMuteUntil),
+        workspaceCategoryMuteUntil: activeMutes(settings.notifications.workspaceCategoryMuteUntil),
       },
     };
   };
@@ -593,8 +598,33 @@ export function createSettings(
       const defaultLevel = given(body, "defaultNotificationLevel");
       const roomNotification = given(body, "roomNotification");
       const roomMute = given(body, "roomMute");
+      const roomCategoryMute = given(body, "roomCategoryMute");
+      const workspaceCategoryMute = given(body, "workspaceCategoryMute");
       const roomNotificationLevels = { ...n.roomNotificationLevels };
       const roomMuteUntil = { ...n.roomMuteUntil };
+      const roomCategoryMuteUntil = { ...n.roomCategoryMuteUntil };
+      const workspaceCategoryMuteUntil = { ...n.workspaceCategoryMuteUntil };
+
+      const applyMute = (
+        target: Record<string, string | null>,
+        id: number,
+        duration: string | null,
+        fieldName: string,
+      ) => {
+        if (duration === "off") delete target[String(id)];
+        else if (duration === "forever") target[String(id)] = null;
+        else {
+          const seconds = new Map<string, number>([
+            ["minutes15", 900],
+            ["hour1", 3600],
+            ["hours8", 28800],
+            ["hours24", 86400],
+          ]).get(duration ?? "");
+
+          if (seconds === undefined) throw validation(fieldName, "is invalid");
+          target[String(id)] = new Date(ctx.now() + seconds * 1000).toISOString();
+        }
+      };
 
       if (isRecord(roomNotification)) {
         const roomId = intField(roomNotification, "roomId");
@@ -608,21 +638,43 @@ export function createSettings(
         const roomId = intField(roomMute, "roomId");
 
         if (roomId === null || !ctx.world().rooms.has(roomId)) throw notFound("Room");
-        const duration = stringField(roomMute, "duration");
+        applyMute(roomMuteUntil, roomId, stringField(roomMute, "duration"), "roomMute");
+      }
 
-        if (duration === "off") delete roomMuteUntil[String(roomId)];
-        else if (duration === "forever") roomMuteUntil[String(roomId)] = null;
-        else {
-          const seconds = new Map<string, number>([
-            ["minutes15", 900],
-            ["hour1", 3600],
-            ["hours8", 28800],
-            ["hours24", 86400],
-          ]).get(duration ?? "");
+      if (isRecord(roomCategoryMute)) {
+        const categoryId = intField(roomCategoryMute, "categoryId");
 
-          if (seconds === undefined) throw validation("roomMute", "is invalid");
-          roomMuteUntil[String(roomId)] = new Date(ctx.now() + seconds * 1000).toISOString();
+        if (
+          categoryId === null ||
+          !ctx.world().categories.some((category) => category.id === categoryId)
+        ) {
+          throw notFound("Category");
         }
+
+        applyMute(
+          roomCategoryMuteUntil,
+          categoryId,
+          stringField(roomCategoryMute, "duration"),
+          "roomCategoryMute",
+        );
+      }
+
+      if (isRecord(workspaceCategoryMute)) {
+        const categoryId = intField(workspaceCategoryMute, "categoryId");
+
+        if (
+          categoryId === null ||
+          !ctx.world().workspaceCategories.some((category) => category.id === categoryId)
+        ) {
+          throw notFound("Shared category");
+        }
+
+        applyMute(
+          workspaceCategoryMuteUntil,
+          categoryId,
+          stringField(workspaceCategoryMute, "duration"),
+          "workspaceCategoryMute",
+        );
       }
 
       return {
@@ -635,6 +687,8 @@ export function createSettings(
               : notificationLevel(defaultLevel),
           roomNotificationLevels,
           roomMuteUntil,
+          roomCategoryMuteUntil,
+          workspaceCategoryMuteUntil,
           dndEnabled: flag("dndEnabled", n.dndEnabled),
           quietHoursEnabled: flag("quietHoursEnabled", n.quietHoursEnabled),
           quietHoursStart: stringField(body, "quietHoursStart") ?? n.quietHoursStart,

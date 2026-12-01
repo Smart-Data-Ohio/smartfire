@@ -81,9 +81,11 @@ fn enqueue_ring(tx: &mut Tx<'_>, request: &RingRequest) -> Result<()> {
         job.arguments["delivered"] = serde_json::json!(1);
     }
     tx.emit_after_commit(event);
+    let room_id = ring_room(tx.conn(), request)?;
+    let scope = crate::RoomMuteScope::load(tx.conn(), room_id, request.recipient_id)?;
     let sound = !UserStatusSettings::find(tx.conn(), request.recipient_id)?
         .notification_preferences
-        .muted(ring_room(tx.conn(), request)?, tx.now())
+        .muted_in_scope(room_id, scope, tx.now())
         && ring_allowed(
             tx.conn(),
             request.recipient_id,
@@ -104,8 +106,9 @@ fn invitation_allowed(
     let Some(member) = crate::Membership::find_by_room_and_user(conn, room, recipient)? else {
         return Ok(false);
     };
+    let scope = crate::RoomMuteScope::load(conn, room, recipient)?;
     let preferences = super::notification_policy::NotificationPreferences::load(conn, recipient)?;
-    Ok(!preferences.muted(room, now)
+    Ok(!preferences.muted_in_scope(room, scope, now)
         && !matches!(
             preferences.involvement(room, member.involvement),
             Some(crate::Involvement::Nothing | crate::Involvement::Invisible)
@@ -142,6 +145,7 @@ pub fn ring_allowed(
         super::notification_policy::dnd_exceptions_for(conn, &[recipient_id], caller_id)?;
     Ok(NotificationPolicy {
         room_id: None,
+        room_mute_scope: None,
         recipient: Some(&recipient),
         kind: NotificationKind::Huddle,
         room_involvement: None,
@@ -163,9 +167,11 @@ pub fn publish_ring_with_policy(
     let Some(current) = current_ring(tx, request)? else {
         return Ok(());
     };
+    let room_id = ring_room(tx.conn(), &current)?;
+    let scope = crate::RoomMuteScope::load(tx.conn(), room_id, current.recipient_id)?;
     let sound = !UserStatusSettings::find(tx.conn(), current.recipient_id)?
         .notification_preferences
-        .muted(ring_room(tx.conn(), &current)?, tx.now())
+        .muted_in_scope(room_id, scope, tx.now())
         && ring_allowed(
             tx.conn(),
             current.recipient_id,

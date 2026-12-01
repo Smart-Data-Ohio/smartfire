@@ -14,7 +14,7 @@ import type { SavedFilter } from "../gen/SavedFilter.ts";
 import type { SavedItem } from "../gen/SavedItem.ts";
 import type { ScheduledMessage } from "../gen/ScheduledMessage.ts";
 import { actions } from "../sync/runtime.ts";
-import { activityListOf } from "./activity.ts";
+import { activityListOf, hasUnreadActivity } from "./activity.ts";
 import { conversationNameOf } from "./conversations.ts";
 import { pagedReloadSignal, useListReload } from "./list-reload.ts";
 import type { LoadStatus, MessageDTO, User } from "./model.ts";
@@ -106,6 +106,11 @@ export function useActivityUnread(): number | null {
   }, [count]);
 
   return count;
+}
+
+/** Whether any activity item is unread (badge count or a loaded muted-room unread item). */
+export function useHasUnreadActivity(): boolean {
+  return useStore(hasUnreadActivity);
 }
 
 // --- saved ---

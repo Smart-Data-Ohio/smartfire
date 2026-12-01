@@ -365,3 +365,22 @@ pub struct ActivityItemRemoved {
     /// The injected server clock used for this count, in UTC with nanoseconds.
     pub evaluated_at: String,
 }
+
+/// The `activity.read` event on the owner's `user` topic: inbox items marked read in bulk (from
+/// `POST /api/v1/activity/read`, or automatically when reading a room, DM, or thread).
+///
+/// `item_ids: null` means every accessible unread item was marked read; `item_ids: [...]` names
+/// the specific items marked read by a room or thread read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ActivityItemsRead {
+    pub item_ids: Option<Vec<i64>>,
+    pub read_at: Timestamp,
+    pub unread_count: i64,
+    /// Per-user server revision of this count. Ignore counts from older revisions.
+    #[ts(type = "number")]
+    pub unread_revision: i64,
+    /// The injected server clock used for this count, in UTC with nanoseconds.
+    pub evaluated_at: String,
+}

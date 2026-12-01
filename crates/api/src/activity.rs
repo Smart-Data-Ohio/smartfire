@@ -26,6 +26,10 @@ endpoint!(
     unread_count => show_unread_count
 );
 endpoint!(
+    /// `POST /api/v1/activity/read`
+    mark_all_read => post_mark_all_read
+);
+endpoint!(
     /// `PATCH /api/v1/activity/:id`
     update => update_item
 );
@@ -253,6 +257,26 @@ async fn show_unread_count(c: &mut Ctx) -> Result {
         .app()
         .db
         .read(move |conn| ActivityItem::unread_snapshot(conn, viewer.id, now))
+        .await
+        .map_err(db_error)?;
+    c.json(
+        StatusCode::OK,
+        &api::ActivityUnreadCount {
+            unread_count: unread.count,
+            unread_revision: unread.revision,
+            evaluated_at: unread.evaluated_at.to_evaluation_time(),
+        },
+    )
+}
+
+async fn post_mark_all_read(c: &mut Ctx) -> Result {
+    before_actions(c).await?;
+    no_store(c);
+    let viewer = concerns::require_current_user(c)?.clone();
+    let unread = c
+        .app()
+        .db
+        .write(move |tx| ActivityItem::mark_all_read(tx, &viewer))
         .await
         .map_err(db_error)?;
     c.json(

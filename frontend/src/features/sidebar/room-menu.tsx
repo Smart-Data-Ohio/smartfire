@@ -5,7 +5,13 @@ import type { WorkspaceCategory } from "../../gen/WorkspaceCategory.ts";
 import type { Placement } from "../../lib/anchor.ts";
 import { readDurationMs } from "../../motion/durations.ts";
 import type { RoomCategory, SidebarRow } from "../../store/model.ts";
-import { roomMuted, roomNotificationLevel } from "../../store/notification-preferences.ts";
+import {
+  type InheritedCategoryMute,
+  inheritedCategoryMute,
+  roomDirectlyMuted,
+  roomMuteContextFor,
+  roomNotificationLevel,
+} from "../../store/notification-preferences.ts";
 import {
   canCategorize,
   defaultInvolvement,
@@ -14,6 +20,7 @@ import {
 } from "../../store/organize.ts";
 import type { State } from "../../store/state.ts";
 import { useStore } from "../../store/store.ts";
+import { sharedLayout } from "../../store/workspace-layout.ts";
 import { settings as settingsActions } from "../../sync/settings.ts";
 import type { IconName } from "../../ui/icons/icon.tsx";
 import {
@@ -36,11 +43,12 @@ import {
   markRead,
   moveRoom,
   moveSharedRoom,
+  setCategoryMute,
   setInvolvement,
   toggleFavorite,
 } from "./organize-commands.ts";
 import { involvementChoice, involvementChoices } from "./organize-model.ts";
-import { type HomeSectionKind, homeSection } from "./sections.ts";
+import { type HomeSectionKind, homeSection, rowUnread } from "./sections.ts";
 
 /** A row's open menu: where it hangs (a viewport box) and how it was opened. */
 export interface RoomMenuRequest {
@@ -108,7 +116,7 @@ export function NotificationItems({ row, level }: NotificationItemsProps) {
   );
 }
 
-const MUTE_DURATIONS = [
+export const MUTE_DURATIONS = [
   { duration: "minutes15", label: "15 minutes" },
   { duration: "hour1", label: "1 hour" },
   { duration: "hours8", label: "8 hours" },
@@ -116,10 +124,50 @@ const MUTE_DURATIONS = [
   { duration: "forever", label: "Until I turn it back on" },
 ] as const satisfies readonly { readonly duration: RoomMuteDuration; readonly label: string }[];
 
+function categoryNameOf(
+  sidebar: State["sidebar"],
+  inherited: InheritedCategoryMute | null,
+): string | null {
+  if (inherited === null) {
+    return null;
+  }
+
+  if (inherited.kind === "room") {
+    const overlaid = sidebar.overlay.categories[inherited.categoryId];
+
+    if (overlaid !== undefined) {
+      return overlaid?.name ?? null;
+    }
+
+    return (
+      sidebar.categories.find((category) => category.id === inherited.categoryId)?.name ?? null
+    );
+  }
+
+  return (
+    sharedLayout(sidebar).categories.find((category) => category.id === inherited.categoryId)
+      ?.name ?? null
+  );
+}
+
+function useRoomMuteInfo(roomId: number, fallbackRow?: SidebarRow) {
+  const sidebar = useStore((state) => state.sidebar);
+  const preferences = sidebar.notificationPreferences;
+  const now = sidebar.notificationClock ?? 0;
+  const rawRow = sidebar.rows[roomId];
+  const patch = sidebar.overlay.memberships[roomId];
+  const rawInvolvement = patch?.involvement ?? rawRow?.membership.involvement;
+  const contextRow = rawRow ?? fallbackRow;
+  const context = contextRow === undefined ? undefined : roomMuteContextFor(sidebar, contextRow);
+  const directMute = roomDirectlyMuted(preferences, roomId, now);
+  const inherited = inheritedCategoryMute(preferences, context, now);
+  const inheritedName = categoryNameOf(sidebar, inherited) ?? "category";
+
+  return { directMute, inherited, inheritedName, rawInvolvement };
+}
+
 export function RoomMuteItems({ roomId }: { readonly roomId: number }) {
-  const preferences = useStore((state) => state.sidebar.notificationPreferences);
-  const now = useStore((state) => state.sidebar.notificationClock ?? 0);
-  const muted = roomMuted(preferences, roomId, now);
+  const { directMute, inherited, inheritedName } = useRoomMuteInfo(roomId);
   const [busy, setBusy] = useState(false);
 
   const save = (duration: RoomMuteDuration) => {
@@ -130,14 +178,30 @@ export function RoomMuteItems({ roomId }: { readonly roomId: number }) {
       .finally(() => setBusy(false));
   };
 
+  const unmuteCategory = () => {
+    if (inherited === null || busy) {
+      return;
+    }
+
+    setBusy(true);
+    void setCategoryMute(inherited.kind, inherited.categoryId, inheritedName, "off").finally(() =>
+      setBusy(false),
+    );
+  };
+
   return (
     <>
-      {muted ? (
+      {directMute ? (
         <MenuItem icon="bell" disabled={busy} onSelect={() => save("off")}>
           Unmute room
         </MenuItem>
       ) : null}
-      <SubMenu label={muted ? "Change mute duration" : "Mute for"} icon="bell-off">
+      {inherited === null ? null : (
+        <MenuItem icon="bell" detail="Muted by category" disabled={busy} onSelect={unmuteCategory}>
+          Unmute {inheritedName}
+        </MenuItem>
+      )}
+      <SubMenu label={directMute ? "Change mute duration" : "Mute for"} icon="bell-off">
         {MUTE_DURATIONS.map(({ duration, label }) => (
           <MenuItem key={duration} disabled={busy} onSelect={() => save(duration)}>
             {label}
@@ -288,16 +352,31 @@ export function RoomMenuItems({
 }: RoomMenuItemsProps) {
   const navigate = useNavigate();
   const closeDirect = useCloseDirect();
-  const preferences = useStore((state) => state.sidebar.notificationPreferences);
-  const now = useStore((state) => state.sidebar.notificationClock ?? 0);
-  const timedMute = roomMuted(preferences, row.room.id, now);
-  const { favoritePosition, roomCategoryId, involvement, unreadAt } = row.membership;
+
+  const { directMute, inherited, inheritedName, rawInvolvement } = useRoomMuteInfo(
+    row.room.id,
+    row,
+  );
+
+  const { favoritePosition, roomCategoryId, involvement } = row.membership;
+
+  const individuallyMuted =
+    directMute || rawInvolvement === "muted" || (inherited === null && involvement === "muted");
+
   const starred = favoritePosition !== null;
   const favorite = useFavoritePlace(row.room.id);
   const { kind } = row.room;
   // Nothing in your note-to-self notifies you, so it has no levels to choose.
   const self = isNoteToSelf(row);
   const sharedHome = shared.categories.find((category) => category.id === shared.home) ?? null;
+
+  const saveRoomMute = (duration: RoomMuteDuration) => {
+    void settingsActions
+      .updateNotifications({ roomMute: { roomId: row.room.id, duration } })
+      .catch((error: Error) =>
+        toastFailure(duration === "off" ? "Couldn't unmute room" : "Couldn't mute room", error),
+      );
+  };
 
   const openSettings = () => {
     // Closing settings steps back to whatever page this menu was opened on.
@@ -370,17 +449,15 @@ export function RoomMenuItems({
       {shared.admin && kind !== "direct" ? <SharedItems row={row} shared={shared} /> : null}
       {self ? null : (
         <SubMenu label="Notifications" icon={involvementChoice(involvement).icon}>
-          <NotificationItems row={row} level={involvement} />
+          <NotificationItems row={row} level={rawInvolvement ?? involvement} />
         </SubMenu>
       )}
-      {involvement === "muted" || timedMute ? (
+      {self ? null : individuallyMuted ? (
         <MenuItem
           icon="bell"
           onSelect={() => {
-            if (timedMute) {
-              void settingsActions
-                .updateNotifications({ roomMute: { roomId: row.room.id, duration: "off" } })
-                .catch((error: Error) => toastFailure("Couldn't unmute room", error));
+            if (directMute) {
+              saveRoomMute("off");
             } else {
               setInvolvement(
                 row.room.id,
@@ -393,15 +470,34 @@ export function RoomMenuItems({
         >
           Unmute
         </MenuItem>
-      ) : null}
-      {unreadAt === null ? null : (
+      ) : (
+        <SubMenu label="Mute" icon="bell-off">
+          {MUTE_DURATIONS.map(({ duration, label }) => (
+            <MenuItem key={duration} onSelect={() => saveRoomMute(duration)}>
+              {label}
+            </MenuItem>
+          ))}
+        </SubMenu>
+      )}
+      {self || inherited === null ? null : (
+        <MenuItem
+          icon="bell"
+          detail="Muted by category"
+          onSelect={() =>
+            void setCategoryMute(inherited.kind, inherited.categoryId, inheritedName, "off")
+          }
+        >
+          Unmute {inheritedName}
+        </MenuItem>
+      )}
+      {rowUnread(row) ? (
         <>
           <MenuSeparator />
           <MenuItem icon="check-check" onSelect={() => markRead(row)}>
             Mark as read
           </MenuItem>
         </>
-      )}
+      ) : null}
       {kind === "direct" && !self ? (
         <>
           <MenuSeparator />

@@ -15,6 +15,7 @@
 import type { ActivityAction } from "../gen/ActivityAction.ts";
 import type { ActivityEventType } from "../gen/ActivityEventType.ts";
 import type { ActivityItem } from "../gen/ActivityItem.ts";
+import type { ActivityItemsRead } from "../gen/ActivityItemsRead.ts";
 import type { ActivityList } from "../gen/ActivityList.ts";
 import type { ActivityState } from "../gen/ActivityState.ts";
 import type { ActivityTab } from "../gen/ActivityTab.ts";
@@ -61,6 +62,16 @@ interface PendingUnread {
   readonly optimistic: ActivityItem;
 }
 
+interface PendingAllRead {
+  readonly token: number;
+  readonly revision: number | null;
+  readonly coveredAtRevision: number | null;
+  readonly settled: boolean;
+  readonly before: Readonly<Record<number, ActivityItem>>;
+  readonly optimistic: Readonly<Record<number, ActivityItem>>;
+  readonly cursors: Readonly<Record<string, Cursor | null>>;
+}
+
 function observedItem(
   change: PendingUnread,
   item: ActivityItem,
@@ -94,6 +105,8 @@ export interface ActivitySlice {
   readonly serverUnreadGeneration: number;
   /** How each change on its way moves the badge, by its token. */
   readonly pendingUnread: Readonly<Record<number, PendingUnread>>;
+  /** An in-flight bulk "mark all as read" until a snapshot covers it. */
+  readonly pendingAllRead: PendingAllRead | null;
 }
 
 export const emptyActivity: ActivitySlice = {
@@ -106,6 +119,7 @@ export const emptyActivity: ActivitySlice = {
   generation: 0,
   serverUnreadGeneration: 0,
   pendingUnread: {},
+  pendingAllRead: null,
 };
 
 /** Whether `incoming` is a later server copy than the `held` version. */
@@ -121,15 +135,39 @@ function newerThan(incoming: string, held: string | undefined): boolean {
 }
 
 /** The badge: the server's count moved by every change on its way. */
-function shownCount(server: number | null, pending: ActivitySlice["pendingUnread"]): number | null {
+function shownCount(
+  server: number | null,
+  pending: ActivitySlice["pendingUnread"],
+  pendingAllRead: PendingAllRead | null,
+): number | null {
   if (server === null) {
     return null;
+  }
+
+  if (pendingAllRead !== null && pendingAllRead.coveredAtRevision === null) {
+    return 0;
   }
 
   return Math.max(
     0,
     Object.values(pending).reduce((total, change) => total + change.delta, server),
   );
+}
+
+function absorbedAllRead(
+  pendingAllRead: PendingAllRead | null,
+  revision: number | null,
+): PendingAllRead | null {
+  if (pendingAllRead === null) {
+    return null;
+  }
+
+  const covered =
+    revision !== null &&
+    pendingAllRead.coveredAtRevision !== null &&
+    pendingAllRead.coveredAtRevision <= revision;
+
+  return covered && pendingAllRead.settled ? null : pendingAllRead;
 }
 
 /** Drops adjustments a count already covers, retaining active requests for row settlement. */
@@ -184,11 +222,13 @@ function withCounts(
   unread: ActivityUnreadCount | null,
   pendingUnread: ActivitySlice["pendingUnread"] = activity.pendingUnread,
   requestSequence?: number,
+  pendingAllRead: PendingAllRead | null = activity.pendingAllRead,
 ): ActivitySlice {
   unread = acceptedCount(activity, unread);
   const held = activity.serverUnread;
   let snapshot = activity.serverUnreadGeneration === activity.generation ? held : null;
   const projected = absorbedUnread(pendingUnread, snapshot?.unreadRevision ?? null);
+  const projectedAllRead = absorbedAllRead(pendingAllRead, snapshot?.unreadRevision ?? null);
 
   for (const candidate of [activity.deferredUnread, unread]) {
     if (
@@ -206,13 +246,21 @@ function withCounts(
     }
   }
 
-  const waiting = Object.values(projected).some(
-    (change) =>
-      change.delta !== 0 &&
-      (change.coveredAtRevision === null ||
-        snapshot === null ||
-        snapshot.unreadRevision < change.coveredAtRevision),
-  );
+  const waitingForAllRead =
+    projectedAllRead !== null &&
+    (projectedAllRead.coveredAtRevision === null ||
+      snapshot === null ||
+      snapshot.unreadRevision < projectedAllRead.coveredAtRevision);
+
+  const waiting =
+    waitingForAllRead ||
+    Object.values(projected).some(
+      (change) =>
+        change.delta !== 0 &&
+        (change.coveredAtRevision === null ||
+          snapshot === null ||
+          snapshot.unreadRevision < change.coveredAtRevision),
+    );
 
   const serverUnread = waiting ? held : (snapshot ?? held);
 
@@ -223,13 +271,18 @@ function withCounts(
     ? projected
     : absorbedUnread(projected, snapshot?.unreadRevision ?? null);
 
+  const remainingAllRead = waiting
+    ? projectedAllRead
+    : absorbedAllRead(projectedAllRead, snapshot?.unreadRevision ?? null);
+
   return {
     ...activity,
     serverUnread,
     serverUnreadGeneration,
     deferredUnread: waiting && snapshot !== held ? snapshot : null,
     pendingUnread: remaining,
-    unreadCount: shownCount(serverUnread?.unreadCount ?? null, remaining),
+    pendingAllRead: remainingAllRead,
+    unreadCount: shownCount(serverUnread?.unreadCount ?? null, remaining, remainingAllRead),
   };
 }
 
@@ -327,9 +380,21 @@ export function beginActivityGeneration(state: State, newEpoch = true): State {
     }
   }
 
+  const pendingAllRead = activity.pendingAllRead;
+
+  if (pendingAllRead !== null) {
+    for (const [id, optimistic] of Object.entries(pendingAllRead.optimistic)) {
+      const before = pendingAllRead.before[Number(id)];
+
+      if (before !== undefined && activity.items[Number(id)] === optimistic) {
+        activity = settleShownItem(activity, before);
+      }
+    }
+  }
+
   // On the same server, the held candidate becomes authoritative once optimism is abandoned.
   if (!newEpoch) {
-    activity = withCounts(activity, null, {});
+    activity = withCounts(activity, null, {}, undefined, null);
   }
 
   return withActivity(state, {
@@ -342,6 +407,7 @@ export function beginActivityGeneration(state: State, newEpoch = true): State {
     deferredUnread: null,
     versions: newEpoch ? {} : activity.versions,
     pendingUnread: {},
+    pendingAllRead: null,
     unreadCount: activity.serverUnread?.unreadCount ?? null,
     lists: eachPaged(activity.lists, (list) => ({
       ...pagedStale(list),
@@ -758,6 +824,264 @@ export function endActivityChange(state: State, end: ActivityChangeEnd): State {
   }
 
   return withActivity(state, withCounts(activity, unread, pendingUnread, end.requestSequence));
+}
+
+/** Whether any inbox item is unread (badge count or a loaded muted-room unread item). */
+export function hasUnreadActivity(state: State): boolean {
+  return (
+    (state.activity.unreadCount ?? 0) > 0 ||
+    Object.values(state.activity.items).some(
+      (item) => item.state === "unread" && !activityIsIgnored(state, item),
+    )
+  );
+}
+
+/** Marks loaded `:read` lists stale so switching to Read loads newly read items from the server. */
+function staleReadLists(lists: ActivitySlice["lists"]): ActivitySlice["lists"] {
+  return eachPaged(lists, (list, key) => {
+    const parsed = parseListKey(key);
+
+    return parsed?.status === "read" && list.status === "ready" ? pagedStale(list) : list;
+  });
+}
+
+/**
+ * Bulk read from the server (`activity.read`): either every accessible unread item (`itemIds` is
+ * `null`), or the specific message items cleared by a room or thread read.
+ */
+export function applyActivityRead(state: State, read: ActivityItemsRead): State {
+  let activity = state.activity;
+  const targetIds = read.itemIds === null ? null : new Set(read.itemIds);
+  const updated: ActivityItem[] = [];
+  let missedLoaded = read.itemIds === null;
+
+  if (targetIds !== null) {
+    for (const id of targetIds) {
+      if (activity.items[id] === undefined) {
+        missedLoaded = true;
+      }
+    }
+  }
+
+  for (const item of Object.values(activity.items)) {
+    const optimisticAllRead = activity.pendingAllRead?.optimistic[item.id] === item;
+
+    if (item.state !== "unread" && !optimisticAllRead) {
+      continue;
+    }
+
+    if (targetIds !== null && !targetIds.has(item.id)) {
+      continue;
+    }
+
+    const version = activity.versions[item.id];
+
+    if (version !== undefined && newerThan(version, read.readAt)) {
+      continue;
+    }
+
+    const base = optimisticAllRead ? (activity.pendingAllRead?.before[item.id] ?? item) : item;
+    const nextUpdatedAt = newerThan(read.readAt, base.updatedAt) ? read.readAt : base.updatedAt;
+
+    const nextItem: ActivityItem = {
+      ...base,
+      state: "read",
+      readAt: base.readAt ?? read.readAt,
+      updatedAt: nextUpdatedAt,
+    };
+
+    updated.push(nextItem);
+    activity = {
+      ...showItem(activity, nextItem),
+      versions: { ...activity.versions, [item.id]: nextUpdatedAt },
+    };
+  }
+
+  if (read.itemIds === null) {
+    activity = {
+      ...activity,
+      lists: eachPaged(activity.lists, (list, key) => {
+        const parsed = parseListKey(key);
+
+        if (parsed?.status === "unread" && list.nextCursor !== null) {
+          return { ...list, nextCursor: null };
+        }
+
+        return list;
+      }),
+    };
+  }
+
+  if (missedLoaded) {
+    activity = { ...activity, lists: staleReadLists(activity.lists) };
+  }
+
+  const pendingUnread = confirmedUnread(
+    state.activity,
+    acceptedCount(state.activity, read),
+    updated,
+  );
+
+  let pendingAllRead = activity.pendingAllRead;
+
+  if (
+    read.itemIds === null &&
+    pendingAllRead !== null &&
+    acceptedCount(state.activity, read) !== null &&
+    (pendingAllRead.revision === null || read.unreadRevision >= pendingAllRead.revision)
+  ) {
+    pendingAllRead = {
+      ...pendingAllRead,
+      coveredAtRevision: Math.min(
+        pendingAllRead.coveredAtRevision ?? Infinity,
+        read.unreadRevision,
+      ),
+    };
+  }
+
+  return withActivity(state, withCounts(activity, read, pendingUnread, undefined, pendingAllRead));
+}
+
+/** Optimistically marks every loaded unread activity item read and clears the badge. */
+export function showActivityAllRead(state: State, token: number, now: string): State {
+  let activity = state.activity;
+  const before: Record<number, ActivityItem> = {};
+  const optimistic: Record<number, ActivityItem> = {};
+  const cursors: Record<string, Cursor | null> = {};
+
+  for (const item of Object.values(activity.items)) {
+    if (item.state !== "unread") {
+      continue;
+    }
+
+    const after = nextActivityItem(item, "read", now);
+
+    if (after !== item) {
+      before[item.id] = item;
+      optimistic[item.id] = after;
+      activity = showItem(activity, after);
+    }
+  }
+
+  const lists = eachPaged(activity.lists, (list, key) => {
+    const parsed = parseListKey(key);
+
+    if (parsed?.status === "unread") {
+      cursors[key] = list.nextCursor;
+
+      return list.nextCursor === null ? list : { ...list, nextCursor: null };
+    }
+
+    return list;
+  });
+
+  const pendingAllRead: PendingAllRead = {
+    token,
+    revision:
+      activity.serverUnreadGeneration === activity.generation
+        ? (activity.serverUnread?.unreadRevision ?? null)
+        : null,
+    coveredAtRevision: null,
+    settled: false,
+    before,
+    optimistic,
+    cursors,
+  };
+
+  return withActivity(
+    state,
+    withCounts({ ...activity, lists }, null, activity.pendingUnread, undefined, pendingAllRead),
+  );
+}
+
+export interface ActivityAllReadEnd {
+  readonly generation: number;
+  readonly token: number;
+  readonly unread: ActivityUnreadCount | null;
+  readonly requestSequence?: number;
+}
+
+/** Settles an in-flight `markAllRead`: confirms on success, or rolls back untouched items on failure. */
+export function endActivityAllRead(state: State, end: ActivityAllReadEnd): State {
+  if (end.generation !== state.activity.generation) {
+    return state;
+  }
+
+  let activity = state.activity;
+  const pending = activity.pendingAllRead?.token === end.token ? activity.pendingAllRead : null;
+
+  if (end.unread === null) {
+    if (pending !== null) {
+      for (const [id, optimistic] of Object.entries(pending.optimistic)) {
+        const before = pending.before[Number(id)];
+
+        if (before !== undefined && activity.items[Number(id)] === optimistic) {
+          activity = showItem(activity, before);
+        }
+      }
+
+      activity = {
+        ...activity,
+        lists: eachPaged(activity.lists, (list, key) => {
+          const savedCursor = pending.cursors[key];
+
+          return savedCursor !== undefined && list.nextCursor === null
+            ? { ...list, nextCursor: savedCursor }
+            : list;
+        }),
+      };
+    }
+
+    return withActivity(
+      state,
+      withCounts(
+        activity,
+        null,
+        activity.pendingUnread,
+        undefined,
+        pending === null ? activity.pendingAllRead : null,
+      ),
+    );
+  }
+
+  if (pending !== null) {
+    const versions = { ...activity.versions };
+
+    for (const [id, optimistic] of Object.entries(pending.optimistic)) {
+      if (activity.items[Number(id)] === optimistic) {
+        const held = versions[Number(id)];
+
+        if (held === undefined || newerThan(optimistic.updatedAt, held)) {
+          versions[Number(id)] = optimistic.updatedAt;
+        }
+      }
+    }
+
+    activity = { ...activity, versions, lists: staleReadLists(activity.lists) };
+  }
+
+  const nextPendingAllRead: PendingAllRead | null =
+    pending === null
+      ? activity.pendingAllRead
+      : {
+          ...pending,
+          settled: true,
+          coveredAtRevision: Math.min(
+            pending.coveredAtRevision ?? end.unread.unreadRevision,
+            end.unread.unreadRevision,
+          ),
+        };
+
+  return withActivity(
+    state,
+    withCounts(
+      activity,
+      end.unread,
+      activity.pendingUnread,
+      end.requestSequence,
+      nextPendingAllRead,
+    ),
+  );
 }
 
 /** An item went with its source (`activity.removed`): out of the store and every list. */

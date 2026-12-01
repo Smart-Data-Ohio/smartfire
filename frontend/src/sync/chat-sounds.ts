@@ -1,6 +1,6 @@
 import type { ChatSounds } from "../gen/ChatSounds.ts";
 import { messageIgnored } from "../store/ignores.ts";
-import { roomMuted } from "../store/notification-preferences.ts";
+import { roomMuteContextFor, roomMuted } from "../store/notification-preferences.ts";
 import { serverNow } from "../store/server-clock.ts";
 import { emptyTimeline } from "../store/state.ts";
 import { store } from "../store/store.ts";
@@ -67,6 +67,8 @@ export function listenForChatSounds(roomId: number, viewingLatestPage: () => boo
 
       const state = store.getState();
       const timeline = state.timelines[roomId] ?? emptyTimeline;
+      const row = state.sidebar.rows[roomId];
+      const muteContext = row === undefined ? undefined : roomMuteContextFor(state.sidebar, row);
 
       if (
         event.seq > liveAfter &&
@@ -75,6 +77,7 @@ export function listenForChatSounds(roomId: number, viewingLatestPage: () => boo
           state.sidebar.notificationPreferences,
           roomId,
           serverNow(state.sidebar.serverClock),
+          muteContext,
         ) &&
         message.sound !== null &&
         message.threadId === null &&

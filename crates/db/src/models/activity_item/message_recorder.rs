@@ -87,16 +87,37 @@ pub fn candidates(
     }
     let mut values = vec![message.room_id];
     values.extend(&ids);
-    let room_rows: Vec<(i64, Option<Involvement>)> = query_all(
+    let room_rows: Vec<(i64, Option<Involvement>, crate::RoomMuteScope)> = query_all(
         conn,
         &format!(
-            "SELECT user_id,involvement FROM memberships WHERE room_id=? AND user_id IN ({})",
+            "SELECT m.user_id, m.involvement, m.favorite_position IS NOT NULL, m.room_category_id, \
+                    CASE WHEN r.type != 'Rooms::Direct' THEN r.workspace_category_id ELSE NULL END \
+             FROM memberships m \
+             INNER JOIN rooms r ON r.id = m.room_id \
+             WHERE m.room_id = ? AND m.user_id IN ({})",
             placeholders(ids.len())
         ),
         rusqlite::params_from_iter(values),
-        |r| Ok((r.get(0)?, r.get(1)?)),
+        |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                crate::RoomMuteScope {
+                    favorited: r.get(2)?,
+                    room_category_id: r.get(3)?,
+                    workspace_category_id: r.get(4)?,
+                },
+            ))
+        },
     )?;
-    let rooms: HashMap<_, _> = room_rows.iter().copied().collect();
+    let rooms: HashMap<_, _> = room_rows
+        .iter()
+        .map(|(user_id, involvement, _)| (*user_id, *involvement))
+        .collect();
+    let scopes: HashMap<_, _> = room_rows
+        .iter()
+        .map(|(user_id, _, scope)| (*user_id, *scope))
+        .collect();
     let settings = UserStatusSettings::for_ids(conn, &ids)?;
     if message.thread_id.is_some() && !text.chars().all(char::is_whitespace) {
         let eligible: Vec<_> = threads
@@ -133,6 +154,7 @@ pub fn candidates(
         }
         let policy = NotificationPolicy {
             room_id: Some(message.room_id),
+            room_mute_scope: scopes.get(&id).copied(),
             recipient: settings.get(&id),
             kind: if message.thread_id.is_some() {
                 NotificationKind::ThreadMessage

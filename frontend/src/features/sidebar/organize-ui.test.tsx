@@ -1,17 +1,32 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Outlet,
+  RouterProvider,
+} from "@tanstack/react-router";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { SEED_IDS } from "../../../mock/server.ts";
+import { meFixture } from "../../api/testing.ts";
 import type { Sidebar } from "../../gen/Sidebar.ts";
 import type { RoomCategory, RoomKind, SidebarRow } from "../../store/model.ts";
 import { favoriteRows, organizedSidebar } from "../../store/organize.ts";
 import { mutations, sidebarRowClock, store } from "../../store/store.ts";
+import { ActionError } from "../../sync/run.ts";
+import { actions } from "../../sync/runtime.ts";
+import { beginSettingsEpoch } from "../../sync/settings.ts";
 import { installMockNetwork, type MockNetwork } from "../../test/mock-network.ts";
+import { notificationPreferencesFixture } from "../../test/notification-fixtures.ts";
 import { Button } from "../../ui/button.tsx";
 import { Menu } from "../../ui/menu.tsx";
+import { removeToast, toastSnapshot } from "../../ui/toast-store.ts";
 import { CategoryNameField } from "./category-name-field.tsx";
 import { DeleteCategoryDialog } from "./delete-category-dialog.tsx";
 import { RoomMenuItems } from "./room-menu.tsx";
+import { Sidebar as SidebarComponent } from "./sidebar.tsx";
 
 // The menus' commands run the real optimistic actions against the in-memory mock backend.
 let network: MockNetwork;
@@ -28,9 +43,21 @@ beforeAll(() => {
 
 afterAll(() => network.restore());
 
+afterEach(() => {
+  vi.restoreAllMocks();
+
+  for (const shown of toastSnapshot()) {
+    removeToast(shown.id);
+  }
+});
+
 beforeEach(async () => {
+  vi.stubGlobal("matchMedia", (media: string) =>
+    Object.assign(new EventTarget(), { media, matches: false, onchange: null }),
+  );
   // Each test starts from the seeded workspace, whatever the one before changed.
   network.server.reset();
+  beginSettingsEpoch();
 
   const sidebar: Sidebar = await (await fetch("/api/v1/sidebar")).json();
 
@@ -334,5 +361,217 @@ describe("a room's menu", () => {
     expect(screen.getByRole("menuitem", { name: "Remove from Favourites" })).toBeTruthy();
     expect(screen.getByRole("menuitem", { name: "Unmute" })).toBeTruthy();
     expect(screen.getByRole("menuitem", { name: "Mark as read" })).toBeTruthy();
+  });
+
+  it("offers a top-level Mute submenu on an unmuted channel", async () => {
+    const user = await open(seeded(QUIET));
+
+    await user.click(screen.getByRole("menuitem", { name: "Mute" }));
+    await user.click(screen.getByRole("menuitem", { name: "1 hour" }));
+    await waitFor(() =>
+      expect(
+        store.getState().sidebar.notificationPreferences?.roomMuteUntil[String(QUIET)],
+      ).toBeTruthy(),
+    );
+  });
+
+  it("shows Unmute <category> with detail when muted only by its category", async () => {
+    const ANNOUNCEMENTS = SEED_IDS.rooms.announcements;
+    const TEAM = SEED_IDS.categories.team;
+
+    mutations.setNotificationPreferences(
+      {
+        ...notificationPreferencesFixture,
+        roomMuteUntil: {},
+        roomCategoryMuteUntil: { [String(TEAM)]: null },
+        workspaceCategoryMuteUntil: {},
+      },
+      new Date().toISOString(),
+    );
+
+    const user = await open(seeded(ANNOUNCEMENTS));
+
+    const unmuteCategory = screen.getByRole("menuitem", { name: /Unmute Team/ });
+
+    expect(unmuteCategory.textContent).toContain("Muted by category");
+    expect(screen.getByRole("menuitem", { name: "Mute" })).toBeTruthy();
+
+    await user.click(unmuteCategory);
+    await waitFor(() =>
+      expect(
+        store.getState().sidebar.notificationPreferences?.roomCategoryMuteUntil[String(TEAM)],
+      ).toBeUndefined(),
+    );
+  });
+
+  it("shows Mark as read for thread-pill-only unread channels and toasts on failure", async () => {
+    const pillOnly: SidebarRow = {
+      ...seeded(QUIET),
+      membership: { ...seeded(QUIET).membership, unreadAt: null },
+      notificationCount: 2,
+      threadNotificationCount: 2,
+    };
+
+    const spy = vi
+      .spyOn(actions, "markRoomsRead")
+      .mockRejectedValueOnce(new ActionError("Network", "offline"));
+
+    const user = await open(pillOnly);
+
+    await user.click(screen.getByRole("menuitem", { name: "Mark as read" }));
+    expect(spy).toHaveBeenCalledWith([QUIET]);
+    await waitFor(() =>
+      expect(toastSnapshot().map((shown) => shown.title)).toContain(
+        `Couldn't mark ${pillOnly.sidebarDisplayName} as read`,
+      ),
+    );
+  });
+});
+
+describe("sidebar category and section controls", () => {
+  async function mountSidebar() {
+    mutations.setMe({ ...meFixture, user: { ...meFixture.user, role: "member" } });
+
+    const root = createRootRoute({ component: Outlet });
+
+    const index = createRoute({
+      getParentRoute: () => root,
+      path: "/",
+      component: SidebarComponent,
+    });
+
+    const room = createRoute({
+      getParentRoute: () => root,
+      path: "/r/$roomId",
+      component: SidebarComponent,
+    });
+
+    const router = createRouter({
+      routeTree: root.addChildren([index, room]),
+      history: createMemoryHistory({ initialEntries: ["/"] }),
+    });
+
+    render(<RouterProvider router={router} />);
+    await act(() => router.load());
+
+    return userEvent.setup();
+  }
+
+  it("lets non-admins mute and mark shared categories read while hiding admin management", async () => {
+    const sharedCategory = { id: 77, name: "Product", position: 0 };
+    const sidebar = store.getState().sidebar;
+    const generalId = SEED_IDS.rooms.general;
+    const generalRow = sidebar.rows[generalId];
+
+    if (generalRow === undefined) throw new Error("missing general");
+
+    const unreadGeneral: SidebarRow = {
+      ...generalRow,
+      unreadCount: 2,
+      notificationCount: 2,
+      membership: {
+        ...generalRow.membership,
+        favoritePosition: null,
+        roomCategoryId: null,
+        unreadAt: "2026-10-10T11:00:00Z",
+      },
+    };
+
+    store.setState(
+      (state) => ({
+        ...state,
+        sidebar: {
+          ...state.sidebar,
+          rows: { ...state.sidebar.rows, [generalId]: unreadGeneral },
+          workspaceLayout: {
+            categories: [sharedCategory],
+            rooms: [{ roomId: generalId, workspaceCategoryId: sharedCategory.id, position: 0 }],
+          },
+        },
+      }),
+      true,
+    );
+
+    // Seed the shared category in the mock world so PATCH /settings/notifications succeeds.
+    await fetch("/api/v1/workspace/categories", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-csrf-token": network.server.csrfToken(),
+      },
+      body: JSON.stringify({ name: "Product" }),
+    });
+
+    const user = await mountSidebar();
+
+    // Non-admin still gets the ⋯ options button on shared category, with no drag handle.
+    expect(screen.queryByRole("button", { name: "Move Product" })).toBeNull();
+    const optionsButton = screen.getByRole("button", { name: "Product options" });
+
+    await user.click(optionsButton);
+
+    expect(screen.getByRole("menuitem", { name: "Mark category as read" })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: "Mute category" })).toBeTruthy();
+    expect(screen.queryByRole("menuitem", { name: "Rename" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Delete shared category" })).toBeNull();
+
+    const markSpy = vi.spyOn(actions, "markRoomsRead").mockResolvedValueOnce(undefined);
+
+    await user.click(screen.getByRole("menuitem", { name: "Mark category as read" }));
+    expect(markSpy).toHaveBeenCalledWith([generalId]);
+  });
+
+  it("shows a muted indicator on a personal category header after muting and supports built-in section mark-all-read", async () => {
+    const TEAM = SEED_IDS.categories.team;
+    const QUIET = SEED_IDS.rooms.quiet;
+    const quietRow = store.getState().sidebar.rows[QUIET];
+
+    if (quietRow === undefined) throw new Error("missing quiet");
+
+    store.setState(
+      (state) => ({
+        ...state,
+        sidebar: {
+          ...state.sidebar,
+          rows: {
+            ...state.sidebar.rows,
+            [QUIET]: {
+              ...quietRow,
+              unreadCount: 1,
+              membership: { ...quietRow.membership, unreadAt: "2026-10-10T11:00:00Z" },
+            },
+          },
+        },
+      }),
+      true,
+    );
+
+    const user = await mountSidebar();
+
+    await user.click(screen.getByRole("button", { name: "Team options" }));
+    await user.click(screen.getByRole("menuitem", { name: "Mute category" }));
+    await user.click(screen.getByRole("menuitem", { name: "15 minutes" }));
+
+    await waitFor(() =>
+      expect(
+        store.getState().sidebar.notificationPreferences?.roomCategoryMuteUntil[String(TEAM)],
+      ).toBeTruthy(),
+    );
+
+    const teamSection = document.querySelector(`[data-drop-section="category-${TEAM}"]`);
+
+    expect(teamSection?.getAttribute("data-muted")).toBe("true");
+    expect(teamSection?.querySelector(".sidebar-section-muted")).not.toBeNull();
+
+    // Right-click on Channels heading offers "Mark all as read".
+    const channelsHeading = screen.getByRole("button", { name: "Channels" });
+
+    fireEvent.contextMenu(channelsHeading, { clientX: 40, clientY: 80 });
+    const markAll = await screen.findByRole("menuitem", { name: "Mark all as read" });
+    const markSpy = vi.spyOn(actions, "markRoomsRead").mockResolvedValueOnce(undefined);
+
+    await user.click(markAll);
+    expect(markSpy).toHaveBeenCalledTimes(1);
+    expect(markSpy.mock.calls[0]?.[0]).toContain(QUIET);
   });
 });

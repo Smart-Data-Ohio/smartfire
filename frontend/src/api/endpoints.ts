@@ -13,6 +13,7 @@ import type { PresenceList } from "../gen/PresenceList.ts";
 import type { ReadState } from "../gen/ReadState.ts";
 import type { RoomDetail } from "../gen/RoomDetail.ts";
 import type { RoomJoin } from "../gen/RoomJoin.ts";
+import type { RoomsRead } from "../gen/RoomsRead.ts";
 import type { Sidebar } from "../gen/Sidebar.ts";
 import type { UserList } from "../gen/UserList.ts";
 import { call, get } from "./call.ts";
@@ -25,7 +26,7 @@ import {
 import { Me as MeSchema } from "./schema/me.ts";
 import { MessagePage as MessagePageSchema, MessageDTO as MessageSchema } from "./schema/message.ts";
 import { PresenceList as PresenceListSchema } from "./schema/presence.ts";
-import { ReadState as ReadStateSchema } from "./schema/read.ts";
+import { ReadState as ReadStateSchema, RoomsRead as RoomsReadSchema } from "./schema/read.ts";
 import { RoomDetail as RoomDetailSchema } from "./schema/room.ts";
 import { Sidebar as SidebarSchema } from "./schema/sidebar.ts";
 import { UserList as UserListSchema } from "./schema/user.ts";
@@ -141,6 +142,14 @@ export const markRead = Effect.fn("api.markRead")(function* (roomId: number) {
   return yield* call(
     { method: "POST", path: `/rooms/${roomId}/read` },
     wire<ReadState>(ReadStateSchema),
+  );
+});
+
+/** `POST /rooms/read`: explicitly mark rooms read (root, threads, and message inbox items). */
+export const markRoomsRead = Effect.fn("api.markRoomsRead")(function* (roomIds: readonly number[]) {
+  return yield* call(
+    { method: "POST", path: "/rooms/read", body: { roomIds } },
+    wire<RoomsRead>(RoomsReadSchema),
   );
 });
 

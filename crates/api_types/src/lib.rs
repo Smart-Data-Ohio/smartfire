@@ -102,8 +102,8 @@ pub use actions::{
 };
 pub use activity::{
     ActivityAction, ActivityEventType, ActivityItem, ActivityItemChanged, ActivityItemRemoved,
-    ActivityList, ActivitySource, ActivitySourceType, ActivityState, ActivityTab,
-    ActivityUnreadCount, AgentApprovalStatus, AgentBudgetCap, UpdateActivityItem,
+    ActivityItemsRead, ActivityList, ActivitySource, ActivitySourceType, ActivityState,
+    ActivityTab, ActivityUnreadCount, AgentApprovalStatus, AgentBudgetCap, UpdateActivityItem,
 };
 pub use admin::{
     AfkPolicy, AuditLogEntry, AuditLogFilters, AuditLogPage, CreateIcon, CustomStyles,
@@ -205,7 +205,7 @@ pub use people::{
 };
 pub use presence::{Presence, PresenceList, UserPresence};
 pub use reaction::{Boost, CreateBoost, MessageReactions, Reaction};
-pub use read::{MarkUnread, ReadState, RoomRead, RoomUnread};
+pub use read::{MarkRoomsRead, MarkUnread, ReadState, RoomRead, RoomUnread, RoomsRead};
 pub use room::{Involvement, Membership, Room, RoomDetail, RoomKind, StageRole, UnreadDivider};
 pub use room_integrations::{
     GithubEventChoice, GithubSubscription, GithubSubscriptionList, InboundEmail,
@@ -222,14 +222,14 @@ pub use search::{
 };
 pub use settings::{
     AccountSettings, AppearancePreferences, AppearanceSettings, BackupCodes, CallSettings,
-    Connection, CreatePushSubscription, DeviceClass, DndAllowedPerson, GoogleIntegration,
-    InboxSwitch, IntegrationChange, IntegrationSettings, IntegrationToken, NotificationLevel,
-    NotificationSettings, OooPreset, ProfileSettings, PushPublicKey, PushSubscriptionInfo,
-    PushSubscriptionList, Reauthentication, RememberedDevice, RoomMembershipRow, RoomMuteDuration,
-    RoomMuteUpdate, RoomNotificationUpdate, SessionInfo, SessionList, Settings, StatusExpiry,
-    StatusSettings, TimeZoneChoice, TwoFactorChange, TwoFactorSettings, UpdateAppearance,
-    UpdateAvatar, UpdateCalls, UpdateNotifications, UpdateProfile, UpdateProfileBanner,
-    UpdateStatus,
+    CategoryMuteUpdate, Connection, CreatePushSubscription, DeviceClass, DndAllowedPerson,
+    GoogleIntegration, InboxSwitch, IntegrationChange, IntegrationSettings, IntegrationToken,
+    NotificationLevel, NotificationSettings, OooPreset, ProfileSettings, PushPublicKey,
+    PushSubscriptionInfo, PushSubscriptionList, Reauthentication, RememberedDevice,
+    RoomMembershipRow, RoomMuteDuration, RoomMuteUpdate, RoomNotificationUpdate, SessionInfo,
+    SessionList, Settings, StatusExpiry, StatusSettings, TimeZoneChoice, TwoFactorChange,
+    TwoFactorSettings, UpdateAppearance, UpdateAvatar, UpdateCalls, UpdateNotifications,
+    UpdateProfile, UpdateProfileBanner, UpdateStatus,
 };
 pub use sidebar::{RoomCategory, Sidebar, SidebarLastMessage, SidebarRow, SidebarRowRemoved};
 pub use slack::{

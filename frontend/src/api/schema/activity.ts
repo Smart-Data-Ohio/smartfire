@@ -4,6 +4,7 @@ import type { ActivityEventType as GeneratedActivityEventType } from "../../gen/
 import type { ActivityItem as GeneratedActivityItem } from "../../gen/ActivityItem.ts";
 import type { ActivityItemChanged as GeneratedActivityItemChanged } from "../../gen/ActivityItemChanged.ts";
 import type { ActivityItemRemoved as GeneratedActivityItemRemoved } from "../../gen/ActivityItemRemoved.ts";
+import type { ActivityItemsRead as GeneratedActivityItemsRead } from "../../gen/ActivityItemsRead.ts";
 import type { ActivityList as GeneratedActivityList } from "../../gen/ActivityList.ts";
 import type { ActivitySource as GeneratedActivitySource } from "../../gen/ActivitySource.ts";
 import type { ActivitySourceType as GeneratedActivitySourceType } from "../../gen/ActivitySourceType.ts";
@@ -232,4 +233,19 @@ export type ActivityItemRemoved = typeof ActivityItemRemoved.Type;
 
 export type ActivityItemRemovedPin = Assert<
   Pinned<typeof ActivityItemRemoved, GeneratedActivityItemRemoved>
+>;
+
+/** The `activity.read` event: items marked read in bulk (all, or by room/thread read). */
+export const ActivityItemsRead = Schema.Struct({
+  itemIds: Schema.NullOr(Schema.Array(ActivityItemId)),
+  readAt: Timestamp,
+  unreadCount: Schema.Int,
+  unreadRevision: Schema.Int,
+  evaluatedAt: EvaluationTimestamp,
+});
+
+export type ActivityItemsRead = typeof ActivityItemsRead.Type;
+
+export type ActivityItemsReadPin = Assert<
+  Pinned<typeof ActivityItemsRead, GeneratedActivityItemsRead>
 >;

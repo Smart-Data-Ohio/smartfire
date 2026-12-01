@@ -4,7 +4,11 @@ import type { ActivityAction } from "../../gen/ActivityAction.ts";
 import type { ActivityItem } from "../../gen/ActivityItem.ts";
 import type { ActivityState } from "../../gen/ActivityState.ts";
 import type { ActivityTab } from "../../gen/ActivityTab.ts";
-import { useActivityList, useActivityUnread } from "../../store/inbox-hooks.ts";
+import {
+  useActivityList,
+  useActivityUnread,
+  useHasUnreadActivity,
+} from "../../store/inbox-hooks.ts";
 import { useStore } from "../../store/store.ts";
 import { actions } from "../../sync/runtime.ts";
 import { Button } from "../../ui/button.tsx";
@@ -133,6 +137,7 @@ export function ActivityPage({ tab, status, onFilterChange }: ActivityPageProps)
   const now = useNow();
   const view = useActivityList(tab, status);
   const unread = useActivityUnread();
+  const hasUnread = useHasUnreadActivity();
   const follow = useFollowTarget();
   const { announce, region } = useAnnouncer();
   const ids = useId();
@@ -140,6 +145,7 @@ export function ActivityPage({ tab, status, onFilterChange }: ActivityPageProps)
   const typeTabs = `${ids}-type`;
   const panelId = `${ids}-panel`;
   const celebrations = useCelebrations();
+  const [markingAllRead, setMarkingAllRead] = useState(false);
   const [menu, setMenu] = useState<{ request: PointMenuRequest; itemId: number } | null>(null);
 
   // The context menu reads the item live, so its labels follow a change made while it's open.
@@ -175,6 +181,25 @@ export function ActivityPage({ tab, status, onFilterChange }: ActivityPageProps)
     });
   };
 
+  const markAllRead = () => {
+    if (markingAllRead) {
+      return;
+    }
+
+    setMarkingAllRead(true);
+    announce("Marked all as read");
+    actions.activity
+      .markAllRead()
+      .catch((error: Error) => {
+        toast({
+          title: "Couldn't mark all activity as read",
+          description: error.message,
+          tone: "danger",
+        });
+      })
+      .finally(() => setMarkingAllRead(false));
+  };
+
   const openMenu = (item: ActivityItem, source: MenuSource) => {
     const id = (menu?.request.id ?? 0) + 1;
 
@@ -197,6 +222,17 @@ export function ActivityPage({ tab, status, onFilterChange }: ActivityPageProps)
       }
       tools={
         <>
+          {hasUnread ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              icon="check-check"
+              disabled={markingAllRead}
+              onClick={markAllRead}
+            >
+              Mark all as read
+            </Button>
+          ) : null}
           <div className="activity-status">
             <Tabs
               id={statusTabs}

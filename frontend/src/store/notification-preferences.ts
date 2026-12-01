@@ -2,6 +2,8 @@ import type { Involvement } from "../gen/Involvement.ts";
 import type { NotificationLevel } from "../gen/NotificationLevel.ts";
 import type { NotificationSettings } from "../gen/NotificationSettings.ts";
 import type { SidebarRow } from "./model.ts";
+import type { SidebarState } from "./state.ts";
+import { placementOf, sharedLayout } from "./workspace-layout.ts";
 
 export const NOTIFICATION_LEVELS = [
   { value: "everything", label: "All messages" },
@@ -9,14 +11,121 @@ export const NOTIFICATION_LEVELS = [
   { value: "nothing", label: "No notifications" },
 ] as const satisfies readonly { readonly value: NotificationLevel; readonly label: string }[];
 
-export function roomMuted(
+/** Placement facts that decide whether a room inherits a personal or shared category mute. */
+export interface RoomMuteContext {
+  readonly favorited: boolean;
+  readonly roomCategoryId: number | null;
+  readonly workspaceCategoryId: number | null;
+}
+
+export type InheritedCategoryMute =
+  | { readonly kind: "room"; readonly categoryId: number }
+  | { readonly kind: "workspace"; readonly categoryId: number };
+
+function muteActive(until: string | null | undefined, now: number): boolean {
+  return until === null || (until !== undefined && Date.parse(until) > now);
+}
+
+export function roomDirectlyMuted(
   preferences: NotificationSettings | undefined,
   roomId: number,
   now: number,
 ): boolean {
-  const until = preferences?.roomMuteUntil[String(roomId)];
+  return muteActive(preferences?.roomMuteUntil[String(roomId)], now);
+}
 
-  return until === null || (until !== undefined && Date.parse(until) > now);
+export function roomCategoryMuted(
+  preferences: NotificationSettings | undefined,
+  categoryId: number,
+  now: number,
+): boolean {
+  return muteActive(preferences?.roomCategoryMuteUntil[String(categoryId)], now);
+}
+
+export function workspaceCategoryMuted(
+  preferences: NotificationSettings | undefined,
+  categoryId: number,
+  now: number,
+): boolean {
+  return muteActive(preferences?.workspaceCategoryMuteUntil[String(categoryId)], now);
+}
+
+/**
+ * The active category mute a room inherits, matching sidebar section precedence:
+ * favourites never inherit a category mute; a personal category wins over a shared category.
+ */
+export function inheritedCategoryMute(
+  preferences: NotificationSettings | undefined,
+  context: RoomMuteContext | undefined,
+  now: number,
+): InheritedCategoryMute | null {
+  if (preferences === undefined || context === undefined || context.favorited) {
+    return null;
+  }
+
+  if (context.roomCategoryId !== null) {
+    return roomCategoryMuted(preferences, context.roomCategoryId, now)
+      ? { kind: "room", categoryId: context.roomCategoryId }
+      : null;
+  }
+
+  if (context.workspaceCategoryId !== null) {
+    return workspaceCategoryMuted(preferences, context.workspaceCategoryId, now)
+      ? { kind: "workspace", categoryId: context.workspaceCategoryId }
+      : null;
+  }
+
+  return null;
+}
+
+/** Resolves a row's effective placement in `sidebar` (with pending overlays applied). */
+export function roomMuteContextFor(sidebar: SidebarState, row: SidebarRow): RoomMuteContext {
+  const patch = sidebar.overlay.memberships[row.room.id];
+
+  const favoritePosition =
+    patch?.favoritePosition !== undefined
+      ? patch.favoritePosition
+      : row.membership.favoritePosition;
+
+  const rawRoomCategoryId =
+    patch?.roomCategoryId !== undefined ? patch.roomCategoryId : row.membership.roomCategoryId;
+
+  const categoryIds = new Set(sidebar.categories.map((category) => category.id));
+
+  for (const [id, category] of Object.entries(sidebar.overlay.categories)) {
+    if (category === null) {
+      categoryIds.delete(Number(id));
+    } else {
+      categoryIds.add(category.id);
+    }
+  }
+
+  const layout = sharedLayout(sidebar);
+  const sharedIds = new Set(layout.categories.map((category) => category.id));
+
+  const rawSharedId =
+    row.room.kind === "direct"
+      ? null
+      : (placementOf(layout, row.room.id)?.workspaceCategoryId ?? null);
+
+  return {
+    favorited: favoritePosition !== null,
+    roomCategoryId:
+      rawRoomCategoryId !== null && categoryIds.has(rawRoomCategoryId) ? rawRoomCategoryId : null,
+    workspaceCategoryId: rawSharedId !== null && sharedIds.has(rawSharedId) ? rawSharedId : null,
+  };
+}
+
+export function roomMuted(
+  preferences: NotificationSettings | undefined,
+  roomId: number,
+  now: number,
+  context?: RoomMuteContext,
+): boolean {
+  return (
+    roomDirectlyMuted(preferences, roomId, now) ||
+    inheritedCategoryMute(preferences, context, now) !== null
+  );
 }
 
 export function roomNotificationLevel(
@@ -33,9 +142,10 @@ export function notificationRow(
   row: SidebarRow,
   preferences: NotificationSettings | undefined,
   now: number,
+  context?: RoomMuteContext,
 ): SidebarRow {
   if (preferences === undefined) return row;
-  const muted = roomMuted(preferences, row.room.id, now);
+  const muted = roomMuted(preferences, row.room.id, now, context);
   const level = roomNotificationLevel(preferences, row.room.id, row.membership.involvement);
 
   return {

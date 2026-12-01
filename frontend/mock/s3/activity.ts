@@ -84,6 +84,8 @@ export interface Activity {
   ): void;
   /** The viewer's unread items across every type. */
   unreadCount(): number;
+  /** Marks matching reachable unread items read and publishes one `activity.read` event. */
+  markWhereRead(matches: (item: ActivityItem) => boolean): void;
 }
 
 /** Whether `tab` shows items of `type`. */
@@ -280,10 +282,67 @@ export function createActivity(ctx: S2Context): Activity {
     }
   };
 
+  const markAllRead = (): ActivityUnreadCount => {
+    const readAt = iso(ctx.now());
+    let changed = false;
+
+    for (const item of [...items().values()]) {
+      if (!reachable(item) || activityStateOf(item) !== "unread") continue;
+
+      const next = applyAction(item, "read", readAt);
+
+      if (next !== item) {
+        items().set(item.id, next);
+        changed = true;
+      }
+    }
+
+    if (changed) {
+      ctx.world().activityRevision++;
+      ctx.publish([
+        {
+          topic: "user",
+          type: "activity.read",
+          data: { itemIds: null, readAt, ...unreadSnapshot() },
+        },
+      ]);
+    }
+
+    return unreadSnapshot();
+  };
+
+  const markWhereRead = (matches: (item: ActivityItem) => boolean) => {
+    const readAt = iso(ctx.now());
+    const itemIds: number[] = [];
+
+    for (const item of [...items().values()]) {
+      if (!reachable(item) || activityStateOf(item) !== "unread" || !matches(item)) continue;
+
+      const next = applyAction(item, "read", readAt);
+
+      if (next !== item) {
+        items().set(item.id, next);
+        itemIds.push(item.id);
+      }
+    }
+
+    if (itemIds.length > 0) {
+      ctx.world().activityRevision++;
+      ctx.publish([
+        {
+          topic: "user",
+          type: "activity.read",
+          data: { itemIds, readAt, ...unreadSnapshot() },
+        },
+      ]);
+    }
+  };
+
   return {
     routes: [
       route("GET", /^\/activity$/, (request) => ok(list(request.query))),
       route("GET", /^\/activity\/unread_count$/, () => ok(unreadSnapshot())),
+      route("POST", /^\/activity\/read$/, () => ok(markAllRead())),
       route("PATCH", /^\/activity\/(\d+)$/, (request) => {
         const id = firstId(request);
 
@@ -297,6 +356,7 @@ export function createActivity(ctx: S2Context): Activity {
     removeWhere,
     updateSourceWhere,
     unreadCount,
+    markWhereRead,
   };
 }
 

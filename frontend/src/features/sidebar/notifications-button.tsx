@@ -1,7 +1,11 @@
 import { useMatchRoute, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import type { SidebarRow } from "../../store/model.ts";
-import { roomMuted, roomNotificationLevel } from "../../store/notification-preferences.ts";
+import {
+  roomMuteContextFor,
+  roomMuted,
+  roomNotificationLevel,
+} from "../../store/notification-preferences.ts";
 import { useStore } from "../../store/store.ts";
 import { IconButton } from "../../ui/icon-button.tsx";
 import { Menu, SubMenu } from "../../ui/menu.tsx";
@@ -20,9 +24,10 @@ export interface NotificationTarget {
  * (no sidebar row) reads the header's own copy of the membership.
  */
 export function useNotificationTarget(roomId: number): NotificationTarget | null {
-  const row = useStore((state) => state.sidebar.rows[roomId]);
-  const preferences = useStore((state) => state.sidebar.notificationPreferences);
-  const now = useStore((state) => state.sidebar.notificationClock ?? 0);
+  const sidebar = useStore((state) => state.sidebar);
+  const row = sidebar.rows[roomId];
+  const preferences = sidebar.notificationPreferences;
+  const now = sidebar.notificationClock ?? 0;
   const detail = useStore((state) => state.rooms[roomId]?.detail ?? null);
   const room = row?.room ?? detail?.room;
   const level = row?.membership.involvement ?? detail?.membership.involvement;
@@ -32,8 +37,9 @@ export function useNotificationTarget(roomId: number): NotificationTarget | null
   }
 
   const displayName = row?.displayName ?? detail?.displayName ?? "";
+  const context = row === undefined ? undefined : roomMuteContextFor(sidebar, row);
 
-  const effective = roomMuted(preferences, roomId, now)
+  const effective = roomMuted(preferences, roomId, now, context)
     ? "muted"
     : roomNotificationLevel(preferences, roomId, level);
 

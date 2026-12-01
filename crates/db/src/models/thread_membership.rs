@@ -276,7 +276,51 @@ impl ThreadMembership {
         self.unread_at = None;
         self.last_read_message_id = read_through;
         self.updated_at = updated_at;
+        crate::ActivityItem::mark_thread_messages_read(
+            tx,
+            self.user_id,
+            self.thread_id,
+            read_through,
+        )?;
         Ok(())
+    }
+
+    /// Marks every readable thread membership for `user_id` in `room_id` read, advancing
+    /// `last_read_message_id` to the current newest message. Returns the thread ids that were
+    /// unread before this call (for `thread.read` sync publication).
+    pub fn read_all_in_room(tx: &mut Tx<'_>, room_id: i64, user_id: i64) -> Result<Vec<i64>> {
+        let readable = super::channel_thread::readable_by_sql(
+            "thread_memberships.thread_id",
+            "thread_memberships.user_id",
+        );
+        let unread_threads: Vec<i64> = query_all(
+            tx.conn(),
+            &format!(
+                r#"SELECT "thread_memberships"."thread_id"
+                   FROM "thread_memberships"
+                   INNER JOIN "channel_threads" ON "channel_threads"."id" = "thread_memberships"."thread_id"
+                   WHERE "channel_threads"."room_id" = ?1
+                     AND "thread_memberships"."user_id" = ?2
+                     AND "thread_memberships"."unread_at" IS NOT NULL
+                     AND ({readable})"#
+            ),
+            params![room_id, user_id],
+            |row| row.get(0),
+        )?;
+        let now = tx.now();
+        tx.conn().execute(
+            &format!(
+                r#"UPDATE "thread_memberships"
+                   SET "unread_at" = NULL,
+                       "last_read_message_id" = MAX(COALESCE("last_read_message_id", 0), COALESCE((SELECT MAX("id") FROM "messages"), 0)),
+                       "updated_at" = CASE WHEN "unread_at" IS NULL THEN "updated_at" ELSE ?1 END
+                   WHERE "user_id" = ?2
+                     AND "thread_id" IN (SELECT "id" FROM "channel_threads" WHERE "room_id" = ?3)
+                     AND ({readable})"#
+            ),
+            params![now, user_id, room_id],
+        )?;
+        Ok(unread_threads)
     }
 
     pub fn unread(&self) -> bool {

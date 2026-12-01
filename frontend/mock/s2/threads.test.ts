@@ -133,16 +133,17 @@ describe("replying", () => {
     const reply = server.threadPost(threads.generalActive, users.priya, "Numbers are back up");
 
     expect(events.map((event) => event.type)).toEqual([
+      "activity.read",
       "thread.read",
       "thread.unread",
       "message.notified",
     ]);
-    expect(events[1]?.data).toEqual({
+    expect(events[2]?.data).toEqual({
       threadId: threads.generalActive,
       roomId: rooms.general,
       refreshOnly: false,
     });
-    expect(events[2]?.data).toEqual({
+    expect(events[3]?.data).toEqual({
       messageId: reply.id,
       roomId: rooms.general,
       threadId: threads.generalActive,

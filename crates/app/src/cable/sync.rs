@@ -20,7 +20,7 @@ use campfire_api_types::{
     ThreadRead, ThreadRemoved, ThreadUnread, Typing,
 };
 use campfire_cable::sync::{Audience, SyncPublication};
-use campfire_db::models::activity_item::ActivityItemsRemoved;
+use campfire_db::models::activity_item::{ActivityItemsRead, ActivityItemsRemoved};
 use campfire_db::{ChannelThread, Connection, Database, Membership, Message, Room, Snapshot};
 
 use super::Cable;
@@ -309,6 +309,10 @@ pub const TWINS: &[(&str, &[&str])] = &[
         &["scheduled.changed", "scheduled.removed"],
     ),
     ("activity_item::ActivityItemsRemoved", &["activity.removed"]),
+    (
+        "activity_item::ActivityItemsRead",
+        &["activity.read", "sidebar.row.upserted"],
+    ),
     ("agent::AgentSyncChange", &["agent.status"]),
     ("agent_approval::ApprovalChange", &["approval.updated"]),
     ("channel_thread::ThreadBoardCreation", &["thread.created"]),
@@ -1059,6 +1063,45 @@ pub fn activity_removed_later(server: &Cable, slot: &RendererSlot, removed: Acti
             if let Some(room_id) = removed.room_id {
                 sidebar_rows_later(&server, &slot, room_id, Some(vec![user_id]));
             }
+        }
+    }));
+}
+
+/// `activity.read` on the owner's `user` topic, with their unread count afterwards, plus sidebar
+/// row refreshes for any affected message rooms (so red mention pills clear immediately).
+pub fn activity_read_later(server: &Cable, slot: &RendererSlot, read: ActivityItemsRead) {
+    let Some(renderer) = slot.get(server) else {
+        return;
+    };
+    let user_id = read.user_id;
+    if !server.sync_connected(user_id) {
+        server.sync_skipped_for(user_id);
+        return;
+    }
+    let render = renderer.clone();
+    let (server, slot) = (server.downgrade(), slot.clone());
+    renderer.defer(Box::new(move |conn| {
+        let Some(server) = server.upgrade() else {
+            return;
+        };
+        match render.activity_unread_count(conn, user_id) {
+            Ok(Some(unread)) => send(
+                &server,
+                Audience::User(user_id),
+                &SyncPayload::ActivityRead(campfire_api_types::ActivityItemsRead {
+                    item_ids: read.item_ids,
+                    read_at: read.read_at,
+                    unread_count: unread.count,
+                    unread_revision: unread.revision,
+                    evaluated_at: unread.evaluated_at.to_evaluation_time(),
+                }),
+                |publication| publication,
+            ),
+            Ok(None) => (),
+            Err(error) => tracing::warn!(%error, user_id, "sync: activity count not read"),
+        }
+        for room_id in read.room_ids {
+            sidebar_rows_later(&server, &slot, room_id, Some(vec![user_id]));
         }
     }));
 }

@@ -325,7 +325,11 @@ describe("read state", () => {
       firstUnreadMessageId: target,
       count: 3,
     });
-    expect(events.map((event) => event.type)).toEqual(["room.read", "room.unread"]);
+    expect(events.map((event) => event.type)).toEqual([
+      "activity.read",
+      "room.read",
+      "room.unread",
+    ]);
   });
 });
 

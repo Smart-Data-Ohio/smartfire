@@ -74,6 +74,7 @@ fn replay(name: &str) {
         };
         let policy = NotificationPolicy {
             room_id: None,
+            room_mute_scope: None,
             recipient: user.as_ref(),
             kind: call["args"]["kind"]
                 .as_str()

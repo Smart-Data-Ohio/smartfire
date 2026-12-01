@@ -313,6 +313,8 @@ const activity = {
   /** Marks it read and answers it; then go to `activityDestination(item)`. */
   open: (activityItemId: number): Promise<ActivityItem> =>
     runAction(activityActions.open(activityItemId)),
+  /** Marks every accessible unread activity item read; answers the new unread count. */
+  markAllRead: (): Promise<number> => runAction(activityActions.markAllRead()),
 };
 
 /** The Saved page (S3). Loads never reject; writes show at once and reject on failure. */
@@ -919,7 +921,11 @@ export const actions = {
   },
 
   /** Clears the room's unread state here at once, then on the server. */
-  markRead: (roomId: number): Promise<void> => runtime.runPromise(session.markRead(roomId)),
+  markRead: (roomId: number): Promise<void> => runAction(session.markRead(roomId)),
+
+  /** Explicitly marks rooms read (root, threads, and message inbox items). */
+  markRoomsRead: (roomIds: readonly number[]): Promise<void> =>
+    runAction(session.markRoomsRead(roomIds)),
 
   /**
    * Call on each keystroke (`true`) and on blur/clear (`false`); throttled to 1 per 3 s. In a

@@ -1,12 +1,22 @@
 import { Link, useMatchRoute, useNavigate } from "@tanstack/react-router";
-import { type ReactNode, useState } from "react";
+import { type KeyboardEvent, type MouseEvent, type ReactNode, useRef, useState } from "react";
+import { useLongPress } from "../../lib/menu-long-press.ts";
 import { useReducedMotion } from "../../motion/reduced-motion.ts";
-import { useActivityUnread } from "../../store/inbox-hooks.ts";
+import { useActivityUnread, useHasUnreadActivity } from "../../store/inbox-hooks.ts";
 import { organizedSidebar } from "../../store/organize.ts";
 import { useStore } from "../../store/store.ts";
+import { actions } from "../../sync/runtime.ts";
 import { Badge } from "../../ui/badge.tsx";
 import { Icon } from "../../ui/icons/icon.tsx";
+import { MenuItem } from "../../ui/menu.tsx";
+import { toast } from "../../ui/toast-store.ts";
 import { Tooltip } from "../../ui/tooltip.tsx";
+import {
+  type MenuSource,
+  PointMenu,
+  type PointMenuRequest,
+  requestMenu,
+} from "../destinations/point-menu.tsx";
 import { UserAvatar } from "../people/user-avatar.tsx";
 import { rowPillCount, sidebarTotals } from "../sidebar/sections.ts";
 import { UserMenu } from "./user-menu.tsx";
@@ -18,10 +28,43 @@ interface RailItemProps {
   readonly unread?: boolean;
   readonly count?: number;
   readonly onSelect: () => void;
+  readonly onMenu?: (source: MenuSource) => void;
   readonly children: ReactNode;
 }
 
-function RailItem({ label, active, unread = false, count = 0, onSelect, children }: RailItemProps) {
+function RailItem({
+  label,
+  active,
+  unread = false,
+  count = 0,
+  onSelect,
+  onMenu,
+  children,
+}: RailItemProps) {
+  const longPress = useLongPress((x, y) => onMenu?.({ x, y }));
+
+  const onContextMenu = (event: MouseEvent<HTMLButtonElement>) => {
+    if (onMenu === undefined) {
+      return;
+    }
+
+    event.preventDefault();
+
+    if (!longPress.claim()) {
+      onMenu(event);
+    }
+  };
+
+  const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (
+      onMenu !== undefined &&
+      (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey))
+    ) {
+      event.preventDefault();
+      onMenu(event);
+    }
+  };
+
   return (
     <div className="rail-item" data-active={active || undefined} data-unread={unread || undefined}>
       <span className="rail-pill" aria-hidden="true" />
@@ -31,7 +74,19 @@ function RailItem({ label, active, unread = false, count = 0, onSelect, children
           className="rail-button"
           aria-label={label}
           aria-pressed={active}
-          onClick={onSelect}
+          onClick={() => {
+            if (onMenu !== undefined && longPress.fired()) {
+              return;
+            }
+
+            onSelect();
+          }}
+          onContextMenu={onMenu === undefined ? undefined : onContextMenu}
+          onKeyDown={onMenu === undefined ? undefined : onKeyDown}
+          onPointerDown={onMenu === undefined ? undefined : longPress.start}
+          onPointerMove={onMenu === undefined ? undefined : longPress.move}
+          onPointerUp={onMenu === undefined ? undefined : longPress.cancel}
+          onPointerCancel={onMenu === undefined ? undefined : longPress.cancel}
         >
           <span className="rail-icon">
             {children}
@@ -195,9 +250,36 @@ export function Rail() {
   const mentions = useStore((state) => sidebarTotals(state.sidebar).mentions);
   const directUnread = useDirectUnread();
   const activityUnread = useActivityUnread() ?? 0;
+  const hasUnreadActivity = useHasUnreadActivity();
+  const [activityMenu, setActivityMenu] = useState<PointMenuRequest | null>(null);
+  const [markingAllRead, setMarkingAllRead] = useState(false);
+  const menuIds = useRef(0);
   const navigate = useNavigate();
   const matchRoute = useMatchRoute();
   const onActivity = matchRoute({ to: "/activity" }) !== false;
+
+  const openActivityMenu = (source: MenuSource) => {
+    menuIds.current += 1;
+    requestMenu(menuIds.current, source, setActivityMenu);
+  };
+
+  const markAllActivityRead = () => {
+    if (markingAllRead) {
+      return;
+    }
+
+    setMarkingAllRead(true);
+    void actions.activity
+      .markAllRead()
+      .catch((error: Error) => {
+        toast({
+          title: "Couldn't mark all activity as read",
+          description: error.message,
+          tone: "danger",
+        });
+      })
+      .finally(() => setMarkingAllRead(false));
+  };
 
   // From the inbox, Home and DMs lead back to the conversations.
   const select = (next: Destination) => () => {
@@ -236,10 +318,28 @@ export function Rail() {
         unread={activityUnread > 0}
         count={activityUnread}
         onSelect={() => void navigate({ to: "/activity" })}
+        onMenu={openActivityMenu}
       >
         <Icon name="inbox" size={20} />
       </RailItem>
       <YouTab />
+      {activityMenu === null ? null : (
+        <PointMenu
+          key={activityMenu.id}
+          request={activityMenu}
+          label="Activity options"
+          onClosed={(id) => setActivityMenu((current) => (current?.id === id ? null : current))}
+        >
+          <MenuItem
+            icon="check-check"
+            disabled={!hasUnreadActivity || markingAllRead}
+            {...(hasUnreadActivity ? {} : { detail: "All caught up" })}
+            onSelect={markAllActivityRead}
+          >
+            Mark all as read
+          </MenuItem>
+        </PointMenu>
+      )}
     </nav>
   );
 }

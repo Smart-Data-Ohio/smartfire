@@ -1,7 +1,14 @@
 import { afterEach, describe, expect, it } from "@effect/vitest";
-import { Deferred, Effect, Fiber } from "effect";
+import { Deferred, Effect, Exit, Fiber } from "effect";
 import { TestClock } from "effect/testing";
-import { Conflict, Forbidden, NotFound, ServerError, Validation } from "../api/errors.ts";
+import {
+  Conflict,
+  Forbidden,
+  NetworkError,
+  NotFound,
+  ServerError,
+  Validation,
+} from "../api/errors.ts";
 import { FakeApi, messageFixture, userFixture } from "../api/testing.ts";
 import type { ActivityEventType } from "../gen/ActivityEventType.ts";
 import type { ActivityItem } from "../gen/ActivityItem.ts";
@@ -1617,6 +1624,111 @@ describe("activity actions", () => {
       }).pipe(Effect.provide(FakeApi.layerClient)),
     );
   }
+
+  it.effect(
+    "markAllRead clears the badge and loaded unread items at once, and settles on reply",
+    () =>
+      Effect.gen(function* () {
+        seedInbox();
+        const fake = yield* FakeApi;
+        const started = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+
+        yield* fake.route("POST /activity/read", () =>
+          Deferred.succeed(started, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+            Effect.as({
+              unreadCount: 0,
+              unreadRevision: 2,
+              evaluatedAt: "2026-10-10T12:00:00.000000000Z",
+            }),
+          ),
+        );
+
+        const running = yield* Effect.forkChild(activity.markAllRead());
+
+        yield* Deferred.await(started);
+        expect(store.getState().activity.unreadCount).toBe(0);
+        expect(activityListOf(store.getState(), "all", "unread").ids).toEqual([]);
+        expect(store.getState().activity.items[3]?.state).toBe("read");
+        expect(store.getState().activity.items[2]?.state).toBe("read");
+
+        yield* Deferred.succeed(release, undefined);
+        const count = yield* Fiber.join(running);
+
+        expect(count).toBe(0);
+        expect(store.getState().activity.unreadCount).toBe(0);
+        expect(store.getState().activity.pendingAllRead).toBeNull();
+      }).pipe(Effect.provide(FakeApi.layerClient)),
+  );
+
+  it.effect("markAllRead rolls back untouched items and badge on server failure", () =>
+    Effect.gen(function* () {
+      seedInbox();
+      const fake = yield* FakeApi;
+
+      yield* fake.route("POST /activity/read", () =>
+        Effect.fail(new NetworkError({ message: "offline" })),
+      );
+
+      const exit = yield* Effect.exit(activity.markAllRead());
+
+      expect(Exit.isFailure(exit)).toBe(true);
+      expect(store.getState().activity.unreadCount).toBe(5);
+      expect(activityListOf(store.getState(), "all", "unread").ids).toEqual([3, 2]);
+      expect(store.getState().activity.items[3]?.state).toBe("unread");
+      expect(store.getState().activity.items[2]?.state).toBe("unread");
+    }).pipe(Effect.provide(FakeApi.layerClient)),
+  );
+
+  it("activity.read sync event clears specific items or all items across tabs", () => {
+    seedInbox();
+
+    mutations.applyEvents(
+      [
+        {
+          seq: 1,
+          topic: "user",
+          type: "activity.read",
+          data: {
+            itemIds: [3],
+            readAt: at(45),
+            unreadCount: 4,
+            unreadRevision: 2,
+            evaluatedAt: "2026-10-10T12:00:00.000000000Z",
+          },
+        },
+      ],
+      Date.parse(at(45)),
+    );
+
+    expect(store.getState().activity.unreadCount).toBe(4);
+    expect(store.getState().activity.items[3]?.state).toBe("read");
+    expect(store.getState().activity.items[2]?.state).toBe("unread");
+    expect(activityListOf(store.getState(), "all", "unread").ids).toEqual([2]);
+
+    mutations.applyEvents(
+      [
+        {
+          seq: 2,
+          topic: "user",
+          type: "activity.read",
+          data: {
+            itemIds: null,
+            readAt: at(50),
+            unreadCount: 0,
+            unreadRevision: 3,
+            evaluatedAt: "2026-10-10T12:00:00.000000000Z",
+          },
+        },
+      ],
+      Date.parse(at(50)),
+    );
+
+    expect(store.getState().activity.unreadCount).toBe(0);
+    expect(store.getState().activity.items[2]?.state).toBe("read");
+    expect(activityListOf(store.getState(), "all", "unread").ids).toEqual([]);
+  });
 });
 
 describe("saved actions", () => {

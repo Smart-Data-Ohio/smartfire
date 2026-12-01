@@ -1,5 +1,5 @@
 //! JSON sync publications and the retained Action Cable channel notifications.
-use campfire_db::models::activity_item::ActivityItemsRemoved;
+use campfire_db::models::activity_item::{ActivityItemsRead, ActivityItemsRemoved};
 use campfire_db::rich_text::RichText;
 use campfire_db::{Connection, Involvement, Membership, Message, Room, UserStatusSettings};
 use serde::Serialize;
@@ -141,6 +141,11 @@ impl Broadcasts {
     /// `activity.removed` for removed inbox items.
     pub fn sync_activity_removed(&self, removed: ActivityItemsRemoved) {
         sync::activity_removed_later(&self.server, &self.sync, removed);
+    }
+
+    /// `activity.read` for bulk-read inbox items (mark all read or room/thread auto-clear).
+    pub fn sync_activity_read(&self, read: ActivityItemsRead) {
+        sync::activity_read_later(&self.server, &self.sync, read);
     }
 
     /// `scheduled.changed` or `scheduled.removed` for a scheduled message's change.
@@ -450,9 +455,10 @@ fn unread_user_ids(
         .collect::<Vec<_>>();
     let users = UserStatusSettings::for_ids(conn, &ids)?;
     memberships.retain(|membership| {
-        !users
-            .get(&membership.user_id)
-            .is_some_and(|user| user.notification_preferences.muted(room.id, now))
+        !users.get(&membership.user_id).is_some_and(|user| {
+            user.notification_preferences
+                .muted_for_room(membership, room, now)
+        })
     });
     let muted = |membership: &Membership| {
         users

@@ -50,7 +50,7 @@ pub fn change_in(
 ) -> campfire_db::Result<()> {
     membership.update_involvement(tx, involvement)?;
     if membership.involved_in(Involvement::Muted) {
-        membership.read(tx)?;
+        membership.read_without_activity(tx)?;
     }
     Ok(())
 }

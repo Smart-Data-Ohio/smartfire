@@ -587,7 +587,7 @@ export function Timeline({ roomId, focusMessageId }: TimelineProps) {
       row !== undefined &&
       row.membership.unreadAt !== null
     ) {
-      void actions.markRead(roomId);
+      void actions.markRead(roomId).catch(() => undefined);
     }
   };
 

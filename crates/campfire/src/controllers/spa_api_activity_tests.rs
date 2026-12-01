@@ -1910,10 +1910,10 @@ async fn reading_the_room_clears_its_count_on_the_server() {
     assert_eq!(response.status, StatusCode::OK, "{}", response.text());
 
     // The server publishes the read row, and a reload agrees: the badge doesn't come back,
-    // while the inbox keeps its own unread mention.
+    // and reading the room also marks its root message mention read in Activity.
     assert_eq!(counts(&next_designers_row(&mut sync).await), (0, 0, 0));
     let row = designers_row(&mut david).await;
-    assert_eq!((counts(&row), row.mention_count), ((0, 0, 0), 1));
+    assert_eq!((counts(&row), row.mention_count), ((0, 0, 0), 0));
     server.abort();
 }
 
@@ -2227,5 +2227,316 @@ async fn being_present_in_the_classic_app_republishes_the_read_row() {
     // `present` reads the room: an authoritative row follows, so a row read before the read
     // can't leave the badge up.
     assert_eq!(counts(&next_designers_row(&mut sync).await), (0, 0, 0));
+    server.abort();
+}
+
+#[tokio::test]
+async fn mark_all_activity_read_clears_unread_and_muted_items_refreshes_sidebar_and_broadcasts() {
+    let Some(a) = app(true).await else { return };
+    let (addr, server) = serve(&a).await;
+    let mut david = a.sign_in(DAVID).await;
+    quiet_designers(&a, "mentions").await;
+
+    // Pick a second room David is in that we will mute, with an unread mention inside it.
+    let (muted_room, muted_msg): (i64, i64) = a
+        .db()
+        .read(|conn| {
+            Ok(conn.query_row(
+                "SELECT m.room_id, m.id FROM messages m \
+                 JOIN memberships ms ON ms.room_id = m.room_id \
+                 WHERE ms.user_id = ?1 AND m.room_id != ?2 AND m.thread_id IS NULL \
+                 ORDER BY m.id DESC LIMIT 1",
+                rusqlite::params![DAVID, DESIGNERS],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?)
+        })
+        .await
+        .unwrap();
+
+    let ping = designers_message(&a, None, false, 10).await;
+    unread_from(&a, ping).await;
+    let session_id: i64 = a
+        .db()
+        .read(|conn| {
+            Ok(conn.query_row(
+                "SELECT id FROM sessions WHERE user_id = ?1 ORDER BY id DESC LIMIT 1",
+                [DAVID],
+                |row| row.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    item(&a, DAVID, ("Message", ping), "mention", 5).await;
+    item(&a, DAVID, ("Message", muted_msg), "mention", 4).await;
+    // Also seed a non-message item (new_sign_in -> source_type Session) so non-message items clear too.
+    item(&a, DAVID, ("Session", session_id), "new_sign_in", 3).await;
+
+    // Mute the second room so its unread item is hidden from the badge count but still listed in Unread.
+    let mute_resp = david
+        .write(json_body(
+            Method::PATCH,
+            "/api/v1/settings/notifications",
+            &json!({"roomMute": {"roomId": muted_room, "duration": "forever"}}),
+        ))
+        .await;
+    assert_eq!(mute_resp.status, StatusCode::OK, "{}", mute_resp.text());
+
+    let before_count: api::ActivityUnreadCount =
+        parse(&david.send(get("/api/v1/activity/unread_count")).await);
+    // Designers mention + new_sign_in = 2 (muted_room mention excluded from badge count).
+    assert_eq!(before_count.unread_count, 2);
+    let before_list: api::ActivityList =
+        parse(&david.send(get("/api/v1/activity?status=unread&type=all")).await);
+    assert_eq!(before_list.items.len(), 3);
+    assert_eq!(designers_row(&mut david).await.mention_count, 1);
+
+    let mut sync = Sync::connect(addr, &david.cookie_header(), &[]).await;
+    sync.welcome().await;
+
+    let response = david
+        .write(json_body(Method::POST, "/api/v1/activity/read", &json!({})))
+        .await;
+    assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+    let after: api::ActivityUnreadCount = parse(&response);
+    assert_eq!(after.unread_count, 0);
+    assert!(after.unread_revision > before_count.unread_revision);
+
+    // Unread list is completely empty — including the item from the muted room!
+    let after_list: api::ActivityList =
+        parse(&david.send(get("/api/v1/activity?status=unread&type=all")).await);
+    assert!(after_list.items.is_empty(), "{:?}", after_list.items);
+    assert_eq!(after_list.unread_count, 0);
+
+    // Both the bulk activity.read frame and the Designers sidebar row refresh reach the socket.
+    let bulk = sync
+        .until(
+            |event| matches!(&event.payload, api::SyncPayload::ActivityRead(r) if r.item_ids.is_none()),
+            |_| false,
+        )
+        .await;
+    let api::SyncPayload::ActivityRead(bulk) = bulk.payload else {
+        unreachable!()
+    };
+    assert_eq!(bulk.unread_count, 0);
+    assert_eq!(bulk.unread_revision, after.unread_revision);
+
+    let updated_row = next_designers_row(&mut sync).await;
+    assert_eq!(updated_row.mention_count, 0);
+
+    // Calling mark-all-read again when nothing is unread is an idempotent no-op.
+    let repeat = david
+        .write(json_body(Method::POST, "/api/v1/activity/read", &json!({})))
+        .await;
+    assert_eq!(repeat.status, StatusCode::OK, "{}", repeat.text());
+    let repeat: api::ActivityUnreadCount = parse(&repeat);
+    assert_eq!(repeat.unread_count, 0);
+    assert_eq!(repeat.unread_revision, after.unread_revision);
+    server.abort();
+}
+
+#[tokio::test]
+async fn reading_room_and_thread_auto_clears_matching_message_activity_items() {
+    let Some(a) = app(true).await else { return };
+    let (addr, server) = serve(&a).await;
+    let mut david = a.sign_in(DAVID).await;
+    quiet_designers(&a, "mentions").await;
+
+    let other_msg: i64 = a
+        .db()
+        .read(|conn| {
+            Ok(conn.query_row(
+                "SELECT m.id FROM messages m \
+                 JOIN memberships ms ON ms.room_id = m.room_id \
+                 WHERE ms.user_id = ?1 AND m.room_id != ?2 AND m.thread_id IS NULL \
+                 ORDER BY m.id DESC LIMIT 1",
+                rusqlite::params![DAVID, DESIGNERS],
+                |row| row.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+
+    let root_ping = designers_message(&a, None, false, 10).await;
+    let thread_ping_msg = designers_message(&a, Some(THREAD), false, 20).await;
+    let root_item = item(&a, DAVID, ("Message", root_ping), "mention", 5).await;
+    let thread_item = item(&a, DAVID, ("Message", thread_ping_msg), "reply", 4).await;
+    let other_item = item(&a, DAVID, ("Message", other_msg), "mention", 3).await;
+    unread_from(&a, root_ping).await;
+    thread_unread(&a, true).await;
+
+    let mut sync = Sync::connect(addr, &david.cookie_header(), &[]).await;
+    sync.welcome().await;
+
+    // Reading the room clears ONLY the Designers root message activity item.
+    let room_read = david
+        .write(json_body(
+            Method::POST,
+            &format!("/api/v1/rooms/{DESIGNERS}/read"),
+            &json!({}),
+        ))
+        .await;
+    assert_eq!(room_read.status, StatusCode::OK, "{}", room_read.text());
+
+    let room_ev = sync
+        .until(
+            |event| matches!(&event.payload, api::SyncPayload::ActivityRead(r) if r.item_ids.as_deref() == Some(&[root_item])),
+            |_| false,
+        )
+        .await;
+    let api::SyncPayload::ActivityRead(room_ev) = room_ev.payload else {
+        unreachable!()
+    };
+    assert_eq!(room_ev.unread_count, 2);
+
+    let mid_list: api::ActivityList =
+        parse(&david.send(get("/api/v1/activity?status=unread")).await);
+    let mid_ids: Vec<i64> = mid_list.items.iter().map(|it| it.id).collect();
+    assert!(!mid_ids.contains(&root_item), "{mid_ids:?}");
+    assert!(mid_ids.contains(&thread_item), "{mid_ids:?}");
+    assert!(mid_ids.contains(&other_item), "{mid_ids:?}");
+
+    // Reading the thread clears ONLY that thread's message activity item.
+    let thread_read = david
+        .write(json_body(
+            Method::POST,
+            &format!("/api/v1/threads/{THREAD}/read"),
+            &json!({}),
+        ))
+        .await;
+    assert_eq!(thread_read.status, StatusCode::OK, "{}", thread_read.text());
+
+    let thread_ev = sync
+        .until(
+            |event| matches!(&event.payload, api::SyncPayload::ActivityRead(r) if r.item_ids.as_deref() == Some(&[thread_item])),
+            |_| false,
+        )
+        .await;
+    let api::SyncPayload::ActivityRead(thread_ev) = thread_ev.payload else {
+        unreachable!()
+    };
+    assert_eq!(thread_ev.unread_count, 1);
+
+    let end_list: api::ActivityList =
+        parse(&david.send(get("/api/v1/activity?status=unread")).await);
+    let end_ids: Vec<i64> = end_list.items.iter().map(|it| it.id).collect();
+    assert_eq!(end_ids, vec![other_item]);
+    server.abort();
+}
+
+#[tokio::test]
+async fn bulk_rooms_read_clears_root_threads_and_activity_items_atomically() {
+    let Some(a) = app(true).await else { return };
+    let (addr, server) = serve(&a).await;
+    let mut david = a.sign_in(DAVID).await;
+    quiet_designers(&a, "mentions").await;
+
+    let (second_room, second_msg): (i64, i64) = a
+        .db()
+        .read(|conn| {
+            Ok(conn.query_row(
+                "SELECT m.room_id, m.id FROM messages m \
+                 JOIN memberships ms ON ms.room_id = m.room_id \
+                 WHERE ms.user_id = ?1 AND m.room_id != ?2 AND m.thread_id IS NULL \
+                 ORDER BY m.id DESC LIMIT 1",
+                rusqlite::params![DAVID, DESIGNERS],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?)
+        })
+        .await
+        .unwrap();
+
+    // Seed unread root + unread thread + root/thread activity items in Designers, and unread + mention in second_room.
+    let root_ping = designers_message(&a, None, false, 10).await;
+    let thread_ping_msg = designers_message(&a, Some(THREAD), false, 20).await;
+    let root_item = item(&a, DAVID, ("Message", root_ping), "mention", 5).await;
+    let thread_item = item(&a, DAVID, ("Message", thread_ping_msg), "mention", 4).await;
+    let second_item = item(&a, DAVID, ("Message", second_msg), "mention", 3).await;
+    unread_from(&a, root_ping).await;
+    thread_unread(&a, true).await;
+    exec(
+        &a,
+        "UPDATE memberships SET unread_at = datetime('now'), last_read_message_id = NULL WHERE user_id = ?1 AND room_id = ?2",
+        vec![DAVID.into(), second_room.into()],
+    )
+    .await;
+
+    // Validation bounds & membership scope checks: empty list is a clean 200 no-op,
+    // >200 rooms fails validation, and inaccessible room IDs are skipped cleanly.
+    let empty = david
+        .write(json_body(
+            Method::POST,
+            "/api/v1/rooms/read",
+            &json!({"roomIds": []}),
+        ))
+        .await;
+    assert_eq!(empty.status, StatusCode::OK, "{}", empty.text());
+    assert_eq!(parse::<api::RoomsRead>(&empty).room_ids, Vec::<i64>::new());
+
+    let too_many: Vec<i64> = (1..=201).collect();
+    let over = david
+        .write(json_body(
+            Method::POST,
+            "/api/v1/rooms/read",
+            &json!({"roomIds": too_many}),
+        ))
+        .await;
+    assert_eq!(validation_fields(&over), vec!["roomIds"]);
+
+    let missing = david
+        .write(json_body(
+            Method::POST,
+            "/api/v1/rooms/read",
+            &json!({"roomIds": [i64::MAX]}),
+        ))
+        .await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND, "{}", missing.text());
+
+    // Now mark both rooms read atomically (including a non-existent id to prove partial skip).
+    let mut sync = Sync::connect(addr, &david.cookie_header(), &[]).await;
+    sync.welcome().await;
+
+    let response = david
+        .write(json_body(
+            Method::POST,
+            "/api/v1/rooms/read",
+            &json!({"roomIds": [DESIGNERS, i64::MAX, second_room]}),
+        ))
+        .await;
+    assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+    let bulk: api::RoomsRead = parse(&response);
+    assert_eq!(bulk.room_ids, vec![DESIGNERS, second_room]);
+
+    // Designers root, Designers thread, and second_room are all read and all 3 activity items cleared!
+    let designers = designers_row(&mut david).await;
+    assert_eq!((counts(&designers), designers.mention_count), ((0, 0, 0), 0));
+    let thread_unread_at: Option<String> = a
+        .db()
+        .read(|conn| {
+            Ok(conn.query_row(
+                "SELECT unread_at FROM thread_memberships WHERE thread_id = ?1 AND user_id = ?2",
+                [THREAD, DAVID],
+                |row| row.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(thread_unread_at, None);
+
+    let list: api::ActivityList = parse(&david.send(get("/api/v1/activity?status=unread")).await);
+    assert!(list.items.is_empty(), "{:?}", list.items);
+
+    let ev = sync
+        .until(
+            |event| matches!(&event.payload, api::SyncPayload::ActivityRead(r) if r.unread_count == 0),
+            |_| false,
+        )
+        .await;
+    let api::SyncPayload::ActivityRead(ev) = ev.payload else {
+        unreachable!()
+    };
+    let cleared = ev.item_ids.expect("bulk room read lists cleared item ids");
+    assert!(cleared.contains(&root_item), "{cleared:?}");
+    assert!(cleared.contains(&thread_item), "{cleared:?}");
+    assert!(cleared.contains(&second_item), "{cleared:?}");
     server.abort();
 }

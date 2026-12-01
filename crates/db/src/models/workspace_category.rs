@@ -151,6 +151,11 @@ impl WorkspaceCategory {
         );
         tx.conn()
             .execute_cached("DELETE FROM workspace_categories WHERE id = ?", [self.id])?;
+        let path = format!("$.workspace_category_mute_until.\"{}\"", self.id);
+        tx.conn().execute(
+            "UPDATE users SET inbox_preferences=json_remove(inbox_preferences, ?), activity_revision=activity_revision+1 WHERE json_type(inbox_preferences, ?) IS NOT NULL",
+            params![path, path],
+        )?;
         write_rooms(tx, None, &ids)?;
         let categories = Self::ordered(tx.conn())?
             .iter()
@@ -236,6 +241,15 @@ impl WorkspaceCategory {
             write_rooms(tx, source, &source_ids)?;
         }
         write_rooms(tx, category_id, &target)?;
+        if source != category_id {
+            for cat_id in [source, category_id].into_iter().flatten() {
+                let path = format!("$.workspace_category_mute_until.\"{cat_id}\"");
+                tx.conn().execute(
+                    "UPDATE users SET activity_revision=activity_revision+1 WHERE id IN (SELECT user_id FROM memberships WHERE room_id=?1) AND json_type(inbox_preferences, ?2) IS NOT NULL",
+                    params![room_id, path],
+                )?;
+            }
+        }
         tx.emit_after_commit(Event::broadcast(&WorkspaceOrganized));
         Ok(())
     }

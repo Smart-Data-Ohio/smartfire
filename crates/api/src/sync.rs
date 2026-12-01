@@ -596,6 +596,7 @@ fn event_thread_id(event: &api::SyncEvent) -> Option<i64> {
         | api::SyncPayload::BoardAutomationsChanged(_)
         | api::SyncPayload::SavedChanged(_)
         | api::SyncPayload::ActivityRemoved(_)
+        | api::SyncPayload::ActivityRead(_)
         | api::SyncPayload::ScheduledChanged(_)
         | api::SyncPayload::ScheduledRemoved(_)
         | api::SyncPayload::SidebarCategoryUpserted(_)

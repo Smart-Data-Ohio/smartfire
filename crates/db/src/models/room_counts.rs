@@ -101,7 +101,8 @@ fn notification_counts_sql(one_room: bool) -> String {
     );
     let preferences = "(SELECT inbox_preferences FROM users WHERE id=?1)";
     let effective = crate::models::notification_policy::involvement_sql("ms", preferences);
-    let unmuted = crate::models::notification_policy::unmuted_sql("ms.room_id", preferences, "?2");
+    let unmuted =
+        crate::models::notification_policy::unmuted_membership_sql("ms", preferences, "?2");
     sql.replace(
         r#""ms"."involvement", "ms"."unread_at""#,
         &format!(r#"({effective}) AS "involvement", "ms"."unread_at""#),
