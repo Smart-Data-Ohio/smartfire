@@ -143,7 +143,7 @@ function categoryAfter(slot: RoomSlot, current: number | null): number | null {
   switch (slot.kind) {
     case "category":
       return serverCategoryId(slot.categoryId);
-    case "channels":
+    case "home":
       return null;
     default:
       return current;

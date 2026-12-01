@@ -107,29 +107,31 @@ describe("slotForSection", () => {
       kind: "category",
       categoryId: 1,
     });
-    expect(slotForSection(channels, general, 0)).toEqual({ kind: "channels" });
+    expect(slotForSection(channels, general, 0)).toEqual({ kind: "home" });
     expect(slotForSection(favorites, lounge, 2)).toEqual({
       kind: "favorite",
       index: 2,
     });
   });
 
-  it("keeps direct and voice rooms out of categories; a favourite one goes home", () => {
-    expect(slotForSection(launch, maya, 0)).toBeNull();
+  it("lets direct and voice rooms enter personal categories and return to their own section", () => {
+    expect(slotForSection(launch, maya, 0)).toEqual({ kind: "category", categoryId: 1 });
     expect(slotForSection(channels, maya, 0)).toBeNull();
-    expect(slotForSection(direct, maya, 0)).toEqual({ kind: "unfavorite" });
+    expect(slotForSection(direct, maya, 0)).toEqual({ kind: "home" });
     expect(slotForSection(voice, maya, 0)).toBeNull();
-    expect(slotForSection(voice, lounge, 0)).toBeNull();
+    expect(slotForSection(launch, lounge, 0)).toEqual({ kind: "category", categoryId: 1 });
+    expect(slotForSection(channels, lounge, 0)).toBeNull();
+    expect(slotForSection(voice, lounge, 0)).toEqual({ kind: "home" });
   });
 
-  it("keeps boards out of categories and Channels; a favourite one goes home to Boards", () => {
+  it("lets boards enter personal categories and go home to Boards, not Channels", () => {
     const roadmap = row(8, "Roadmap", "board");
     const starred = row(9, "Ideas", "board", 2);
     const boards = section("boards", "Boards", [roadmap]);
 
-    expect(slotForSection(launch, roadmap, 0)).toBeNull();
+    expect(slotForSection(launch, roadmap, 0)).toEqual({ kind: "category", categoryId: 1 });
     expect(slotForSection(channels, starred, 0)).toBeNull();
-    expect(slotForSection(boards, starred, 0)).toEqual({ kind: "unfavorite" });
+    expect(slotForSection(boards, starred, 0)).toEqual({ kind: "home" });
     expect(slotForSection(boards, general, 0)).toBeNull();
     expect(
       roomTargets([favorites, launch, channels, boards, voice, direct], starred).map(
@@ -139,7 +141,8 @@ describe("slotForSection", () => {
       "Top of Favourites",
       "Favourites, after engineering",
       "Favourites, after Maya Okafor",
-      "Boards, out of Favourites",
+      "Launch",
+      "Boards",
     ]);
   });
 });
@@ -156,11 +159,13 @@ describe("roomTargets", () => {
     ]);
   });
 
-  it("doesn't count the dragged favourite among the gaps, and names the way home", () => {
+  it("doesn't count the dragged favourite among the gaps, and lists personal categories plus Direct messages", () => {
     expect(roomTargets(sections, maya).map((target) => target.label)).toEqual([
       "Top of Favourites",
       "Favourites, after engineering",
-      "Direct messages, out of Favourites",
+      "Launch",
+      "Team",
+      "Direct messages",
     ]);
   });
 
@@ -247,11 +252,12 @@ describe("drops on the shared layout", () => {
     // #general's shared home is Product: leaving Launch goes there, not to Channels.
     expect(targetForSection(product, placed, 0, member)).toEqual({
       kind: "room",
-      slot: { kind: "channels" },
+      slot: { kind: "home" },
     });
     expect(acceptsRoom(channels, placed, member)).toBe(false);
     expect(acceptsRoom(product, row(6, "ops"), member)).toBe(false);
-    expect(slotForSection(channels, row(6, "ops"), 0, null)).toEqual({ kind: "channels" });
+    expect(acceptsRoom(product, maya, member)).toBe(false);
+    expect(slotForSection(channels, row(6, "ops"), 0, null)).toEqual({ kind: "home" });
   });
 
   it("shows a room's shared category while it is dragged, though nothing else is left in it", () => {
@@ -282,7 +288,7 @@ describe("drops on the shared layout", () => {
       "direct",
     ]);
     expect(roomTargets(hidden, starred, member).at(-1)).toEqual({
-      target: { kind: "room", slot: { kind: "channels" } },
+      target: { kind: "room", slot: { kind: "home" } },
       label: "Product",
     });
   });
@@ -380,11 +386,42 @@ describe("dragging a room home when its section is empty", () => {
 
     const targets = roomTargets(shown, ideas, context);
 
+    expect(targets.map((target) => target.label)).toEqual(["Top of Favourites", "Boards"]);
+    expect(layoutOf(sidebarSections(dropped(sidebar, 9, targets.at(-1)?.target)))).toEqual([
+      ["channels", [1]],
+      ["boards", [9]],
+      ["direct", []],
+    ]);
+  });
+
+  it("shows an empty Boards while your last board is dragged out of a personal category", () => {
+    const ideas = {
+      ...row(9, "Ideas", "board"),
+      membership: { ...row(9, "Ideas", "board").membership, roomCategoryId: LAUNCH.id },
+    };
+
+    const sidebar: SidebarState = { ...sidebarOf([general, ideas]), categories: [LAUNCH] };
+    const shown = sidebarSections(sidebar);
+    const context = contextOf(sidebar, false);
+
+    expect(keysOf(shown)).toEqual(["category-1", "channels", "direct"]);
+    expect(keysOf(dragSections(shown, ideas, context))).toEqual([
+      "favorites",
+      "category-1",
+      "channels",
+      "boards",
+      "direct",
+    ]);
+
+    const targets = roomTargets(shown, ideas, context);
+
     expect(targets.map((target) => target.label)).toEqual([
       "Top of Favourites",
-      "Boards, out of Favourites",
+      "Launch",
+      "Boards",
     ]);
     expect(layoutOf(sidebarSections(dropped(sidebar, 9, targets.at(-1)?.target)))).toEqual([
+      ["category-1", []],
       ["channels", [1]],
       ["boards", [9]],
       ["direct", []],
@@ -407,10 +444,7 @@ describe("dragging a room home when its section is empty", () => {
 
     const targets = roomTargets(shown, hall, context);
 
-    expect(targets.map((target) => target.label)).toEqual([
-      "Top of Favourites",
-      "Voice, out of Favourites",
-    ]);
+    expect(targets.map((target) => target.label)).toEqual(["Top of Favourites", "Voice"]);
     expect(layoutOf(sidebarSections(dropped(sidebar, 7, targets.at(-1)?.target)))).toEqual([
       ["channels", [1]],
       ["boards", [8]],

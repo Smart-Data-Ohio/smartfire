@@ -58,6 +58,7 @@ import {
 } from "./organize-model.ts";
 import { RoomContextMenu, type RoomMenuRequest, type SharedMenu } from "./room-menu.tsx";
 import {
+  homeSection,
   notificationLabel,
   peekingRows,
   type SidebarSection,
@@ -1029,7 +1030,11 @@ export function Sidebar() {
                 `[data-room-id="${row.room.id}"] .sidebar-row`,
               );
 
-        return roomRow ?? headingTrigger(scrollRef.current, "channels");
+        return (
+          roomRow ??
+          headingTrigger(scrollRef.current, "channels") ??
+          headingTrigger(scrollRef.current, "direct")
+        );
       },
       ifLost: false,
     });
@@ -1123,6 +1128,7 @@ export function Sidebar() {
       case "favorites":
         return <span className="text-faint">Drop here to add a favourite</span>;
       case "category":
+        return <span className="text-faint">Drag conversations here</span>;
       case "shared":
         return <span className="text-faint">Drag channels here</span>;
       default:
@@ -1331,11 +1337,21 @@ export function Sidebar() {
   const createAfter =
     editing?.kind === "create-shared"
       ? lastOf("shared") === -1
-        ? firstOf("channels") - 1
+        ? Math.max(-1, firstOf("channels") - 1)
         : lastOf("shared")
       : lastOf("category") === -1
-        ? firstOf("shared", "channels") - 1
+        ? Math.max(-1, firstOf("shared", "channels") - 1)
         : lastOf("category");
+
+  const deletingRooms =
+    deleting === null
+      ? []
+      : Object.values(view.rows).filter(
+          (row) =>
+            row.membership.roomCategoryId === deleting.id &&
+            row.membership.favoritePosition === null &&
+            row.membership.involvement !== "invisible",
+        );
 
   return (
     <aside className="sidebar" aria-label="Conversations">
@@ -1421,16 +1437,8 @@ export function Sidebar() {
       ) : null}
       <DeleteCategoryDialog
         category={deleting}
-        roomCount={
-          deleting === null
-            ? 0
-            : Object.values(view.rows).filter(
-                (row) =>
-                  row.membership.roomCategoryId === deleting.id &&
-                  row.membership.favoritePosition === null &&
-                  row.membership.involvement !== "invisible",
-              ).length
-        }
+        roomCount={deletingRooms.length}
+        homeSections={deletingRooms.map(homeSection)}
         onOpenChange={(open) => {
           if (!open) {
             setDeleting(null);

@@ -188,22 +188,56 @@ describe("mock sidebar organisation", () => {
       expect(out.membership.roomCategoryId).toBeNull();
     });
 
-    it("refuses direct and voice rooms (422) and unknown categories (404)", async () => {
+    it("assigns direct messages, voice and stage rooms to personal categories and rejects unknown categories (404)", async () => {
       const { server } = harness();
 
-      const direct = await send(server, "PUT", `/api/v1/rooms/${ROOM_IDS.dmMaya}/category`, {
-        roomCategoryId: CATEGORY_IDS.team,
-      });
+      for (const roomId of [
+        ROOM_IDS.dmMaya,
+        ROOM_IDS.dmEmber,
+        ROOM_IDS.groupDm,
+        ROOM_IDS.lounge,
+        ROOM_IDS.townHall,
+      ]) {
+        const assigned = await expectStatus<SidebarRowType>(
+          server,
+          "PUT",
+          `/api/v1/rooms/${roomId}/category`,
+          { roomCategoryId: CATEGORY_IDS.team },
+          200,
+        );
 
-      const voice = await send(server, "PUT", `/api/v1/rooms/${ROOM_IDS.lounge}/category`, {
-        roomCategoryId: CATEGORY_IDS.team,
-      });
+        expect(assigned.membership.roomCategoryId).toBe(CATEGORY_IDS.team);
+      }
+
+      // Closing and reopening a categorized DM preserves its category.
+      await expectStatus(server, "POST", `/api/v1/directs/${ROOM_IDS.dmEmber}/close`, null, 204);
+
+      const reopened = await expectStatus<SidebarRowType>(
+        server,
+        "DELETE",
+        `/api/v1/directs/${ROOM_IDS.dmEmber}/close`,
+        null,
+        200,
+      );
+
+      expect(reopened.membership.roomCategoryId).toBe(CATEGORY_IDS.team);
+
+      // Deleting the category clears roomCategoryId on DMs inside it too.
+      await expectStatus(
+        server,
+        "DELETE",
+        `/api/v1/room_categories/${CATEGORY_IDS.team}`,
+        null,
+        204,
+      );
+      expect((await rowOf(server, ROOM_IDS.dmEmber))?.membership.roomCategoryId).toBeNull();
+      expect((await rowOf(server, ROOM_IDS.groupDm))?.membership.roomCategoryId).toBeNull();
 
       const unknown = await send(server, "PUT", `/api/v1/rooms/${ROOM_IDS.general}/category`, {
         roomCategoryId: 99,
       });
 
-      expect([direct.status, voice.status, unknown.status]).toEqual([422, 422, 404]);
+      expect(unknown.status).toBe(404);
     });
 
     it("favourites append, unfavourites leave a gap, a move renumbers from 0", async () => {

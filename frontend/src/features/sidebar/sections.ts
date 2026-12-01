@@ -62,6 +62,13 @@ function byNewest(left: SidebarRow, right: SidebarRow): number {
   return left.room.updatedAt < right.room.updatedAt ? 1 : -1;
 }
 
+function byDisplayName(left: SidebarRow, right: SidebarRow): number {
+  const a = left.sidebarDisplayName.toLowerCase();
+  const b = right.sidebarDisplayName.toLowerCase();
+
+  return a < b ? -1 : a > b ? 1 : left.room.id - right.room.id;
+}
+
 function builtIn(
   key: SidebarSectionKind,
   title: string,
@@ -71,7 +78,7 @@ function builtIn(
 }
 
 /** Each home section's title. */
-const HOME_TITLES = {
+export const HOME_TITLES = {
   channels: "Channels",
   boards: "Boards",
   voice: "Voice",
@@ -196,7 +203,9 @@ export function sidebarSections(
   }
 
   for (const category of view.categories) {
-    sections.push(categorySection(category, categorized.get(category.id) ?? []));
+    const rows = (categorized.get(category.id) ?? []).sort(byDisplayName);
+
+    sections.push(categorySection(category, rows));
   }
 
   for (const category of shared) {

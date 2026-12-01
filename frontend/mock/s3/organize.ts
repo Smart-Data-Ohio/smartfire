@@ -222,10 +222,6 @@ export function createOrganize(ctx: S2Context, settings: SettingsModule): Organi
       throw validation("roomCategoryId", "Room category must be a number or null");
     }
 
-    if (record.room.kind !== "open" && record.room.kind !== "closed") {
-      throw validation("room", "Only channels can be put in a category");
-    }
-
     if (categoryId !== null) categoryOr404(categoryId);
 
     setMembership(record, { roomCategoryId: categoryId });

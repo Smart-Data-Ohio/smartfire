@@ -204,6 +204,51 @@ describe("DeleteCategoryDialog", () => {
     expect(onConfirm).toHaveBeenCalledWith(CATEGORIES[0]);
     expect(onOpenChange).toHaveBeenLastCalledWith(false);
   });
+
+  it("names the home section for DM-only, board-only, voice-only and mixed personal categories", () => {
+    const cases: readonly {
+      readonly homeSections: readonly ("channels" | "boards" | "voice" | "direct")[];
+      readonly expected: string;
+    }[] = [
+      {
+        homeSections: ["direct", "direct"],
+        expected: "Its 2 conversations go back to Direct messages",
+      },
+      {
+        homeSections: ["direct"],
+        expected: "Its conversation goes back to Direct messages",
+      },
+      {
+        homeSections: ["boards"],
+        expected: "Its board goes back to Boards",
+      },
+      {
+        homeSections: ["voice", "voice"],
+        expected: "Its 2 voice channels go back to Voice",
+      },
+      {
+        homeSections: ["channels", "direct"],
+        expected: "Its 2 conversations go back to their sections",
+      },
+    ];
+
+    for (const { homeSections, expected } of cases) {
+      cleanup();
+      render(
+        <DeleteCategoryDialog
+          category={CATEGORIES[0] ?? null}
+          roomCount={homeSections.length}
+          homeSections={homeSections}
+          onOpenChange={() => {}}
+          onConfirm={() => {}}
+        />,
+      );
+
+      expect(screen.getByRole("alertdialog", { name: "Delete Launch?" }).textContent).toContain(
+        expected,
+      );
+    }
+  });
 });
 
 describe("a room's menu", () => {
@@ -327,12 +372,74 @@ describe("a room's menu", () => {
     ).toEqual([["Boards", "true"]]);
   });
 
-  it("offers no Move to for a direct message, and Unmute and Mark as read when they apply", async () => {
-    await open(row("Maya Okafor", { kind: "direct", favorite: 0, muted: true, unread: true }));
+  it("offers Move to (with Direct messages as home) for a direct message, plus Unmute and Mark as read", async () => {
+    const user = await open(
+      row("Maya Okafor", { kind: "direct", favorite: 0, muted: true, unread: true }),
+    );
 
-    expect(screen.queryByRole("menuitem", { name: "Move to" })).toBeNull();
     expect(screen.getByRole("menuitem", { name: "Remove from Favourites" })).toBeTruthy();
     expect(screen.getByRole("menuitem", { name: "Unmute" })).toBeTruthy();
     expect(screen.getByRole("menuitem", { name: "Mark as read" })).toBeTruthy();
+
+    await user.click(screen.getByRole("menuitem", { name: "Move to" }));
+    expect(
+      screen.getByRole("menuitemradio", { name: "Favourites" }).getAttribute("aria-checked"),
+    ).toBe("true");
+    expect(
+      screen.getByRole("menuitemradio", { name: "Direct messages" }).getAttribute("aria-checked"),
+    ).toBe("false");
+    expect(screen.queryByRole("menuitemradio", { name: "Channels" })).toBeNull();
+    expect(screen.getByRole("menuitem", { name: "New category…" })).toBeTruthy();
+  });
+
+  it("moves a direct message into a personal category and back to Direct messages", async () => {
+    const EMBER = SEED_IDS.rooms.dmEmber;
+    const user = await open(seeded(EMBER));
+
+    await user.click(screen.getByRole("menuitem", { name: "Move to" }));
+    expect(
+      screen.getByRole("menuitemradio", { name: "Direct messages" }).getAttribute("aria-checked"),
+    ).toBe("true");
+
+    await user.click(screen.getByRole("menuitemradio", { name: "Team" }));
+    expect(seeded(EMBER).membership.roomCategoryId).toBe(SEED_IDS.categories.team);
+    await waitFor(() =>
+      expect(store.getState().sidebar.rows[EMBER]?.membership.roomCategoryId).toBe(
+        SEED_IDS.categories.team,
+      ),
+    );
+
+    cleanup();
+
+    const userBack = await open(seeded(EMBER));
+
+    await userBack.click(screen.getByRole("menuitem", { name: "Move to" }));
+    expect(screen.getByRole("menuitemradio", { name: "Team" }).getAttribute("aria-checked")).toBe(
+      "true",
+    );
+
+    await userBack.click(screen.getByRole("menuitemradio", { name: "Direct messages" }));
+    expect(seeded(EMBER).membership.roomCategoryId).toBeNull();
+    await waitFor(() =>
+      expect(store.getState().sidebar.rows[EMBER]?.membership.roomCategoryId).toBeNull(),
+    );
+  });
+
+  it("names Boards and Voice as the home option in Move to for boards and voice channels", async () => {
+    for (const [kind, home] of [
+      ["board", "Boards"],
+      ["voice", "Voice"],
+      ["stage", "Voice"],
+    ] as const) {
+      cleanup();
+
+      const user = await open(row("Space", { kind }));
+
+      await user.click(screen.getByRole("menuitem", { name: "Move to" }));
+      expect(screen.getByRole("menuitemradio", { name: home }).getAttribute("aria-checked")).toBe(
+        "true",
+      );
+      expect(screen.queryByRole("menuitemradio", { name: "Channels" })).toBeNull();
+    }
   });
 });

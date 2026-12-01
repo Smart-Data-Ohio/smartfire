@@ -40,7 +40,7 @@ import {
   toggleFavorite,
 } from "./organize-commands.ts";
 import { involvementChoice, involvementChoices } from "./organize-model.ts";
-import { type HomeSectionKind, homeSection } from "./sections.ts";
+import { HOME_TITLES, type HomeSectionKind, homeSection } from "./sections.ts";
 
 /** A row's open menu: where it hangs (a viewport box) and how it was opened. */
 export interface RoomMenuRequest {
@@ -186,12 +186,12 @@ export interface SharedMenu {
 
 const NO_SHARED: SharedMenu = { admin: false, categories: [], home: null, siblings: null };
 
-/** The section a room shared in no category shows in, as "Move for everyone" names it. */
+/** The home section a room shows in when uncategorized, with its icon. */
 const UNGROUPED = {
-  channels: { label: "Channels", icon: "hash" },
-  boards: { label: "Boards", icon: ROOM_KIND_ICON.board },
-  voice: { label: "Voice", icon: "volume" },
-  direct: { label: "Direct messages", icon: ROOM_KIND_ICON.direct },
+  channels: { label: HOME_TITLES.channels, icon: "hash" },
+  boards: { label: HOME_TITLES.boards, icon: ROOM_KIND_ICON.board },
+  voice: { label: HOME_TITLES.voice, icon: "volume" },
+  direct: { label: HOME_TITLES.direct, icon: ROOM_KIND_ICON.direct },
 } as const satisfies Record<HomeSectionKind, { label: string; icon: IconName }>;
 
 interface SharedItemsProps {
@@ -274,7 +274,7 @@ interface RoomMenuItemsProps {
 
 /**
  * A conversation's menu: favourite (and, for a favourite, move up or down among them), move to a
- * category (channels only; leaving yours puts it back in its shared category, if it has one), for
+ * category (any conversation; leaving yours puts it back in its shared category or home section), for
  * an administrator its place in the shared layout, notification level, mute, mark as read when
  * there is something unread, the room's settings and leaving it (not a direct message's
  * settings: its header has rename and add people; a DM closes instead, and a group DM can be left).
@@ -297,7 +297,13 @@ export function RoomMenuItems({
   const { kind } = row.room;
   // Nothing in your note-to-self notifies you, so it has no levels to choose.
   const self = isNoteToSelf(row);
-  const sharedHome = shared.categories.find((category) => category.id === shared.home) ?? null;
+
+  const sharedHome =
+    kind === "direct"
+      ? null
+      : (shared.categories.find((category) => category.id === shared.home) ?? null);
+
+  const uncategorized = UNGROUPED[homeSection(row)];
 
   const openSettings = () => {
     // Closing settings steps back to whatever page this menu was opened on.
@@ -354,12 +360,12 @@ export function RoomMenuItems({
             </MenuRadioItem>
           ))}
           <MenuRadioItem
-            icon={sharedHome === null ? "hash" : "users"}
+            icon={sharedHome === null ? uncategorized.icon : "users"}
             {...(sharedHome === null ? {} : { description: "Shared category" })}
             checked={!starred && roomCategoryId === null}
-            onSelect={() => moveRoom(row, { kind: "channels" })}
+            onSelect={() => moveRoom(row, { kind: "home" })}
           >
-            {sharedHome?.name ?? "Channels"}
+            {sharedHome?.name ?? uncategorized.label}
           </MenuRadioItem>
           <MenuSeparator />
           <MenuItem icon="folder-plus" onSelect={() => onNewCategory(row)}>

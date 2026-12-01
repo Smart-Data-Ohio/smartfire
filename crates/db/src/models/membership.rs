@@ -455,8 +455,8 @@ impl Membership {
         errors.into_result()
     }
 
-    /// Assign/unassign; channel-only eligibility and ownership scoping belong to WS8b's HTTP
-    /// layer. Rails' model permits an assignment on any room type.
+    /// Assign/unassign any conversation to one of the viewer's personal categories; ownership
+    /// scoping belongs to the HTTP layer. Rails' model permits an assignment on any room type.
     ///
     /// Each organising write re-reads the row first, so a change another tab committed since
     /// this copy was read isn't undone.

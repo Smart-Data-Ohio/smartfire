@@ -187,6 +187,38 @@ describe("sidebarSections", () => {
       ["direct", []],
     ]);
   });
+
+  it("places direct messages in personal categories sorted by display name and returns uncategorized ones to Direct messages", () => {
+    const noteToSelf: SidebarRow = {
+      ...row(14, "Riel St. Amand", { kind: "direct", category: 7 }),
+      noteToSelf: true,
+    };
+
+    const sections = sidebarSections(
+      sidebarOf([
+        row(10, "Zara Park", { kind: "direct", category: 7, unread: 2 }),
+        row(11, "ops", { kind: "open", category: 7 }),
+        row(12, "Alice Chen", { kind: "direct", category: 7 }),
+        row(13, "Jonah, Priya", { kind: "direct", category: 7 }),
+        noteToSelf,
+        row(15, "Bob Lee", { kind: "direct", updatedAt: "2026-10-05T00:00:00.000Z" }),
+      ]),
+    );
+
+    const projects = sections.find((section) => section.key === "category-7");
+
+    expect(projects?.rows.map((entry) => entry.sidebarDisplayName)).toEqual([
+      "Alice Chen",
+      "Jonah, Priya",
+      "ops",
+      "Riel St. Amand",
+      "Zara Park",
+    ]);
+    expect(sectionUnread(projects?.rows ?? [])).toEqual({ unread: true, count: 2 });
+    expect(
+      sections.find((section) => section.key === "direct")?.rows.map((entry) => entry.room.id),
+    ).toEqual([15]);
+  });
 });
 
 describe("sidebarSections with the shared layout", () => {

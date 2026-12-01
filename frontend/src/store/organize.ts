@@ -39,17 +39,17 @@ export type RoomSlot =
   | { readonly kind: "favorite"; readonly index: number }
   /** Out of the favourites, into this category. */
   | { readonly kind: "category"; readonly categoryId: number }
-  /** Out of the favourites and out of any category: back to Channels. */
-  | { readonly kind: "channels" }
-  /** Out of the favourites, keeping its category (direct and voice rooms go back to their list). */
+  /** Out of the favourites and out of any personal category: back to its home section or shared category. */
+  | { readonly kind: "home" }
+  /** Out of the favourites, keeping its category. */
   | { readonly kind: "unfavorite" };
 
 /** The server's category limit (`RoomCategory::NAME_LIMIT`). */
 export const CATEGORY_NAME_LIMIT = 50;
 
-/** Only open and closed channels can go in a category (the server answers 422 for the rest). */
-export function canCategorize(row: SidebarRow): boolean {
-  return row.room.kind === "open" || row.room.kind === "closed";
+/** Any conversation in the sidebar can go in a personal category. */
+export function canCategorize(_row: SidebarRow): boolean {
+  return true;
 }
 
 /** What "Mute" toggles back to: everything for direct messages, mentions for the rest. */
@@ -401,7 +401,7 @@ export function placementPatches(
 
     case "category":
       return patchFor(roomId, { favoritePosition: null, roomCategoryId: slot.categoryId });
-    case "channels":
+    case "home":
       return patchFor(roomId, { favoritePosition: null, roomCategoryId: null });
     case "unfavorite":
       return patchFor(roomId, { favoritePosition: null });
@@ -425,7 +425,7 @@ export function isInSlot(view: SidebarState, row: SidebarRow, slot: RoomSlot): b
       );
     case "category":
       return favoritePosition === null && roomCategoryId === slot.categoryId;
-    case "channels":
+    case "home":
       return favoritePosition === null && (roomCategoryId === null || !canCategorize(row));
     case "unfavorite":
       return favoritePosition === null;

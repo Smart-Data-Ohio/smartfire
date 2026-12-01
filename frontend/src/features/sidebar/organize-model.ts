@@ -91,6 +91,10 @@ function withSharedHome(
   row: SidebarRow,
   context: DropContext,
 ): readonly SidebarSection[] {
+  if (row.room.kind === "direct") {
+    return sections;
+  }
+
   const homeId = context.sharedHome(row.room.id);
   const home = context.sharedCategories.find((category) => category.id === homeId);
 
@@ -164,10 +168,10 @@ export function personallyPlaced(row: SidebarRow): boolean {
 
 /**
  * The slot a room dropped on `section` goes to in the viewer's own organisation, or `null` when
- * it can't go there. Categories take open and closed channels only. Leaving Favourites or a
- * category puts the room back where the shared layout has it (`home`, its shared category): a
- * drop there or, without one, on its own list (Channels, Boards, Voice or Direct messages) does
- * that.
+ * it can't go there. Personal categories take any conversation. Leaving Favourites or a personal
+ * category puts the room back where the shared layout has it (`home`, its shared category for
+ * non-direct rooms): a drop there or, without one, on its own list (Channels, Boards, Voice or
+ * Direct messages) does that.
  * `favoriteIndex` is where among the favourites it was dropped.
  */
 export function slotForSection(
@@ -176,8 +180,8 @@ export function slotForSection(
   favoriteIndex: number,
   home: number | null = null,
 ): RoomSlot | null {
-  const favorite = row.membership.favoritePosition !== null;
-  const ownList = home === null && homeSection(row) === section.kind;
+  const sharedHome = row.room.kind === "direct" ? null : home;
+  const ownList = sharedHome === null && homeSection(row) === section.kind;
 
   switch (section.kind) {
     case "favorites":
@@ -187,17 +191,14 @@ export function slotForSection(
         ? { kind: "category", categoryId: section.category.id }
         : null;
     case "shared":
-      return home !== null && section.sharedCategory?.id === home ? { kind: "channels" } : null;
+      return sharedHome !== null && section.sharedCategory?.id === sharedHome
+        ? { kind: "home" }
+        : null;
     case "channels":
-      if (canCategorize(row)) {
-        return home === null ? { kind: "channels" } : null;
-      }
-
-      return favorite && ownList ? { kind: "unfavorite" } : null;
     case "boards":
     case "voice":
     case "direct":
-      return favorite && ownList ? { kind: "unfavorite" } : null;
+      return ownList ? { kind: "home" } : null;
   }
 }
 
@@ -311,15 +312,7 @@ export function roomTargets(
       })).map(({ target: gap, label }) => ({ target: gap, label: `${label}, for everyone` }));
     }
 
-    return [
-      {
-        target,
-        label:
-          target.kind === "room" && target.slot.kind === "unfavorite"
-            ? `${section.title}, out of Favourites`
-            : section.title,
-      },
-    ];
+    return [{ target, label: section.title }];
   });
 }
 

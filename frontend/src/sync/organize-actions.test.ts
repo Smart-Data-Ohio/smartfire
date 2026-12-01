@@ -660,8 +660,33 @@ describe("organize actions", () => {
 
       yield* organize.moveRoom(2, { kind: "category", categoryId: launch.id });
       yield* organize.moveRoom(4, { kind: "unfavorite" });
+      yield* organize.moveRoom(4, { kind: "home" });
 
       expect(yield* fake.requests).toEqual([]);
+    }).pipe(Effect.provide(FakeApi.layerClient)),
+  );
+
+  it.effect("move a direct message into a personal category and back home", () =>
+    Effect.gen(function* () {
+      seed();
+
+      const fake = yield* FakeApi;
+
+      yield* fake.reply("PUT /rooms/4/category", withMembership(ada, { roomCategoryId: team.id }));
+      yield* organize.moveRoom(4, { kind: "category", categoryId: team.id });
+
+      expect(view().rows[4]?.membership.roomCategoryId).toBe(team.id);
+
+      yield* fake.reply("PUT /rooms/4/category", withMembership(ada, { roomCategoryId: null }));
+      yield* organize.moveRoom(4, { kind: "home" });
+
+      const requests = yield* fake.requests;
+
+      expect(requests.map((request) => [request.method, request.path, request.body])).toEqual([
+        ["PUT", "/rooms/4/category", { roomCategoryId: team.id }],
+        ["PUT", "/rooms/4/category", { roomCategoryId: null }],
+      ]);
+      expect(view().rows[4]?.membership.roomCategoryId).toBeNull();
     }).pipe(Effect.provide(FakeApi.layerClient)),
   );
 });

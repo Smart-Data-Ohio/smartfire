@@ -85,7 +85,7 @@ describe("moving a room for everyone", () => {
 
     expect(await moveSharedRoom(starred, 30, null, true, leaving)).toBe(true);
     expect(order).toEqual(["shared", "leaving", "personal"]);
-    expect(personal).toHaveBeenCalledWith(1, { kind: "channels" });
+    expect(personal).toHaveBeenCalledWith(1, { kind: "home" });
   });
 
   it("leaves the room where another tab put it while the shared move was out", async () => {
@@ -129,7 +129,7 @@ describe("moving a room for everyone", () => {
     }
 
     expect([await first, await second]).toEqual([true, false]);
-    expect(personal.mock.calls).toEqual([[1, { kind: "channels" }]]);
+    expect(personal.mock.calls).toEqual([[1, { kind: "home" }]]);
   });
 
   it("keeps the room's personal place when the shared move is refused", async () => {
