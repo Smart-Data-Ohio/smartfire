@@ -159,8 +159,11 @@ describe("safety guards", () => {
     "\t:D",
     "Title\n===\n    example :)",
     "Title\n---\n    example :)",
+    "Intro\n2. Run tests\n\n    echo :)",
     "1. Build\n    ~~~sh\n    echo :)\n    ~~~",
     "1. Build\n    ~~~sh\n    echo :)",
+    "1. Build\n  and test\n    ~~~sh\n    echo :)",
+    "1. Build\n2. Next\n    ~~~sh\n    echo :)",
     "~~~\n> ~~~\n:)\n~~~",
     "~~~\n> ~~~\n:)",
     "> ~~~\n> :D\n> ~~~",
@@ -175,8 +178,12 @@ describe("safety guards", () => {
     "www.bücher.de/(:D)",
     "7) confirm\n8)",
     "7) first\n   more detail\n8)",
+    "7) first\nmore detail\n8)",
+    " 7) first\n8)",
     "A) first\nB)",
     "A) first\n   more detail\nB)",
+    "A) first\nmore detail\nB)",
+    " A) first\nB)",
   ])("never converts inside or adjacent to %s on submit", (input) => {
     expect(convertTrailingEmoticon({ text: input, mentions: [] }).text).toBe(input);
   });
@@ -191,7 +198,9 @@ describe("safety guards", () => {
     "\t:D",
     "Title\n===\n    example :)",
     "Title\n---\n    example :)",
+    "Intro\n2. Run tests\n\n    echo :)",
     "1. Build\n    ~~~sh\n    echo :)",
+    "1. Build\n  and test\n    ~~~sh\n    echo :)",
     "~~~\n> ~~~\n:)",
     "> ~~~\n> :D",
     "> ```\n> :)",
@@ -211,8 +220,12 @@ describe("safety guards", () => {
     "(step 8)",
     "7) confirm\n8)",
     "7) first\n   more detail\n8)",
+    "7) first\nmore detail\n8)",
+    " 7) first\n8)",
     "A) first\nB)",
     "A) first\n   more detail\nB)",
+    "A) first\nmore detail\nB)",
+    " A) first\nB)",
     "8)",
     "B)",
   ])("never converts live inside %s when typing space", (before) => {
@@ -281,5 +294,11 @@ describe("safety guards", () => {
       }).text,
     ).toBe("1. Build\n    ~~~sh\n    echo :)\n    ~~~\n\n    done 🙂");
     expect(convertTrailingEmoticon({ text: "Thanks!\n8)", mentions: [] }).text).toBe("Thanks!\n😎");
+    expect(
+      convertTrailingEmoticon({ text: "7) first\n\nunrelated paragraph\n8)", mentions: [] }).text,
+    ).toBe("7) first\n\nunrelated paragraph\n😎");
+    expect(
+      convertTrailingEmoticon({ text: "Intro\n1. Run tests\n\n    done :)", mentions: [] }).text,
+    ).toBe("Intro\n1. Run tests\n\n    done 🙂");
   });
 });

@@ -212,6 +212,27 @@ function isClosingFence(rest: string, char: string, len: number): boolean {
   return count >= len && /^[ \t]*$/.test(trimmed.slice(count));
 }
 
+function canStartListMarker(
+  marker: string,
+  afterMarker: string,
+  inParagraph: boolean,
+  poppedDelimiter: string | null,
+): boolean {
+  if (!inParagraph) {
+    return true;
+  }
+
+  if (afterMarker.trim() === "") {
+    return false;
+  }
+
+  if (!/^\d+[.)]$/.test(marker) || /^1[.)]$/.test(marker)) {
+    return true;
+  }
+
+  return poppedDelimiter === marker.slice(-1);
+}
+
 /** Protects fenced code blocks (including inside blockquotes and list items) and 4-space/tab indented code blocks. */
 function codeBlockRanges(text: string): Span[] {
   const ranges: Span[] = [];
@@ -230,7 +251,7 @@ function codeBlockRanges(text: string): Span[] {
     readonly start: number;
   } | null = null;
 
-  let listIndents: number[] = [];
+  let listStack: { readonly indent: number; readonly delimiter: string }[] = [];
   let canStartIndented = true;
   let inParagraph = false;
   let prevQuoteDepth = 0;
@@ -248,7 +269,7 @@ function codeBlockRanges(text: string): Span[] {
       if (quoted.quoteDepth < fence.quoteDepth) {
         ranges.push({ start: fence.start, end: lineStart });
         fence = null;
-        listIndents = [];
+        listStack = [];
         canStartIndented = true;
         inParagraph = false;
       } else if (/^[ \t]*$/.test(quoted.rest)) {
@@ -297,7 +318,7 @@ function codeBlockRanges(text: string): Span[] {
         indented = null;
       }
 
-      listIndents = [];
+      listStack = [];
       canStartIndented = true;
       inParagraph = false;
     }
@@ -333,11 +354,53 @@ function codeBlockRanges(text: string): Span[] {
       indented = null;
     }
 
-    while (listIndents.length > 0 && columns < (listIndents[listIndents.length - 1] ?? 0)) {
-      listIndents.pop();
+    let poppedCount = 0;
+
+    while (
+      poppedCount < listStack.length &&
+      columns < (listStack[listStack.length - 1 - poppedCount]?.indent ?? 0)
+    ) {
+      poppedCount += 1;
     }
 
-    let containerIndent = listIndents[listIndents.length - 1] ?? 0;
+    let poppedDelimiter: string | null =
+      poppedCount > 0 ? (listStack[listStack.length - poppedCount]?.delimiter ?? null) : null;
+
+    if (poppedCount > 0 && inParagraph) {
+      const candidateIndent = listStack[listStack.length - 1 - poppedCount]?.indent ?? 0;
+
+      const candidateInner = candidateIndent === 0 ? rest : sliceFromColumn(rest, candidateIndent);
+
+      const candidateList = LIST_ITEM_PREFIX_RE.exec(candidateInner);
+
+      const candidateStartsList =
+        candidateList !== null &&
+        canStartListMarker(candidateList[2] ?? "", candidateList[4] ?? "", true, poppedDelimiter);
+
+      const interruptsParagraph =
+        matchFenceOpen(candidateInner) !== null ||
+        BLOCK_BOUNDARY_RE.test(candidateInner) ||
+        candidateStartsList;
+
+      if (!interruptsParagraph) {
+        // Lazy paragraph continuation keeps the active list container open for later blocks.
+        canStartIndented = false;
+        prevQuoteDepth = quoteDepth;
+
+        if (newline === -1) {
+          break;
+        }
+
+        lineStart = nextLineStart;
+        continue;
+      }
+    }
+
+    for (let index = 0; index < poppedCount; index += 1) {
+      listStack.pop();
+    }
+
+    let containerIndent = listStack[listStack.length - 1]?.indent ?? 0;
     let inner = containerIndent === 0 ? rest : sliceFromColumn(rest, containerIndent);
     let openedBlock = false;
 
@@ -373,6 +436,11 @@ function codeBlockRanges(text: string): Span[] {
       const marker = listMatch[2] ?? "";
       const spaces = listMatch[3] ?? "";
       const afterMarker = listMatch[4] ?? "";
+
+      if (!canStartListMarker(marker, afterMarker, inParagraph, poppedDelimiter)) {
+        break;
+      }
+
       const markerEndCol = columnsWidth(lead + marker, containerIndent);
       const afterSpacesCol = columnsWidth(spaces, markerEndCol);
       const indentedAfterMarker = afterSpacesCol - markerEndCol >= 5;
@@ -380,7 +448,8 @@ function codeBlockRanges(text: string): Span[] {
       containerIndent =
         afterMarker === "" || indentedAfterMarker ? markerEndCol + 1 : afterSpacesCol;
 
-      listIndents.push(containerIndent);
+      listStack.push({ indent: containerIndent, delimiter: marker.slice(-1) });
+      poppedDelimiter = null;
       canStartIndented = true;
       inParagraph = false;
 
@@ -736,6 +805,18 @@ function hasUnclosedParenOnLine(text: string, beforeIndex: number): boolean {
   return depth > 0;
 }
 
+function matchesPreviousListMarker(trimmed: string, raw: string): boolean {
+  if (raw === "8)") {
+    return /^\d+\)(?:\s|$)/.test(trimmed);
+  }
+
+  if (raw === "B)") {
+    return /^[Aa]\)(?:\s|$)/.test(trimmed);
+  }
+
+  return false;
+}
+
 function continuesPreviousListItem(
   text: string,
   lineStart: number,
@@ -744,6 +825,7 @@ function continuesPreviousListItem(
   raw: string,
 ): boolean {
   let cursor = lineStart - 1;
+  let sawUnindentedContinuation = false;
 
   while (cursor > 0) {
     const prevStart = text.lastIndexOf("\n", cursor - 1) + 1;
@@ -754,22 +836,31 @@ function continuesPreviousListItem(
       return false;
     }
 
-    if (!/^[ \t]*$/.test(prefix.rest)) {
-      const indent = leadingColumns(prefix.rest);
-
-      if (indent <= markerIndent) {
-        const trimmed = prefix.rest.trimStart();
-
-        if (raw === "8)") {
-          return /^\d+\)(?:\s|$)/.test(trimmed);
-        }
-
-        if (raw === "B)") {
-          return /^[Aa]\)(?:\s|$)/.test(trimmed);
-        }
-
+    if (/^[ \t]*$/.test(prefix.rest)) {
+      if (sawUnindentedContinuation) {
         return false;
       }
+
+      cursor = prevStart - 1;
+      continue;
+    }
+
+    const indent = leadingColumns(prefix.rest);
+    const trimmed = prefix.rest.trimStart();
+
+    if (Math.abs(indent - markerIndent) <= 3 && matchesPreviousListMarker(trimmed, raw)) {
+      return true;
+    }
+
+    if (
+      indent <= markerIndent &&
+      (BLOCK_BOUNDARY_RE.test(prefix.rest) || matchFenceOpen(prefix.rest) !== null)
+    ) {
+      return false;
+    }
+
+    if (indent <= markerIndent) {
+      sawUnindentedContinuation = true;
     }
 
     cursor = prevStart - 1;
