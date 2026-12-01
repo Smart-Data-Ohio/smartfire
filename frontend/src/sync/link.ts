@@ -1,20 +1,43 @@
-import { Context, Effect, Layer, PubSub, Ref, Semaphore, Stream } from "effect";
+import { Context, Effect, Layer, PubSub, Stream } from "effect";
 import type { ClientFrame } from "../gen/ClientFrame.ts";
+import { keyedSerial } from "./serial.ts";
 import type { SyncConnection } from "./socket.ts";
+
+/** Frame writer passed into `SyncLink.attach`'s greeting under the link permit. */
+export interface SyncSender {
+  readonly send: (frame: ClientFrame) => Effect.Effect<void>;
+  readonly sendIf: (
+    produce: () => ClientFrame | null,
+    onSent?: (frame: ClientFrame) => void,
+  ) => Effect.Effect<boolean>;
+}
 
 /**
  * The current connection, if any, as the rest of the engine sees it. Frames sent while there is
  * none are dropped: the next `hello` carries the topics, and typing or presence would be stale.
- * Attaching sends the greeting (`hello` first) before any other frame can go out.
+ * Attaching runs the greeting (`hello` first) before any other frame can go out.
  */
 export class SyncLink extends Context.Service<
   SyncLink,
   {
     readonly send: (frame: ClientFrame) => Effect.Effect<void>;
-    /** Makes `connection` current, after sending the frames `greeting` computes. */
+    /**
+     * Evaluates `produce` and writes the frame in the same synchronous operation under the link
+     * permit (no Effect yield boundary between check and `ws.send`). `onSent` runs only after the
+     * write completes.
+     */
+    readonly sendIf: (
+      produce: () => ClientFrame | null,
+      onSent?: (frame: ClientFrame) => void,
+    ) => Effect.Effect<boolean>;
+    /**
+     * Makes `connection` current, after `greet` writes the initial frames under the link permit.
+     * Passing `sender` lets later greeting frames (like `present`) recheck live state atomically
+     * with the socket write after `hello`.
+     */
     readonly attach: (
       connection: SyncConnection,
-      greeting: Effect.Effect<readonly ClientFrame[]>,
+      greet: (sender: SyncSender) => Effect.Effect<void>,
     ) => Effect.Effect<void>;
     readonly detach: Effect.Effect<void>;
     readonly isConnected: Effect.Effect<boolean>;
@@ -25,37 +48,53 @@ export class SyncLink extends Context.Service<
   static readonly layer = Layer.effect(
     SyncLink,
     Effect.gen(function* () {
-      const current = yield* Ref.make<SyncConnection | null>(null);
-      const lock = yield* Semaphore.make(1);
+      let current: SyncConnection | null = null;
+      const lock = keyedSerial<0>();
       const attachments = yield* PubSub.unbounded<void>();
 
       const send = (frame: ClientFrame) =>
-        lock.withPermit(
-          Effect.flatMap(Ref.get(current), (connection) =>
-            connection === null ? Effect.void : connection.send(frame),
+        lock.run(
+          0,
+          Effect.suspend(() => (current === null ? Effect.void : current.send(frame))),
+        );
+
+      const sendIf = (produce: () => ClientFrame | null, onSent?: (frame: ClientFrame) => void) =>
+        lock.run(
+          0,
+          Effect.suspend(() =>
+            current === null ? Effect.succeed(false) : current.sendIf(produce, onSent),
           ),
         );
 
       const attach = (
         connection: SyncConnection,
-        greeting: Effect.Effect<readonly ClientFrame[]>,
+        greet: (sender: SyncSender) => Effect.Effect<void>,
       ) =>
-        lock.withPermit(
+        lock.run(
+          0,
           Effect.gen(function* () {
-            for (const frame of yield* greeting) {
-              yield* connection.send(frame);
-            }
+            const sender: SyncSender = {
+              send: connection.send,
+              sendIf: connection.sendIf,
+            };
 
-            yield* Ref.set(current, connection);
+            yield* greet(sender);
+            current = connection;
             yield* PubSub.publish(attachments, undefined);
           }),
         );
 
       return SyncLink.of({
         send,
+        sendIf,
         attach,
-        detach: lock.withPermit(Ref.set(current, null)),
-        isConnected: Effect.map(Ref.get(current), (connection) => connection !== null),
+        detach: lock.run(
+          0,
+          Effect.sync(() => {
+            current = null;
+          }),
+        ),
+        isConnected: Effect.sync(() => current !== null),
         attached: Stream.fromPubSub(attachments),
       });
     }),

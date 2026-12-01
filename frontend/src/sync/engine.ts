@@ -34,7 +34,7 @@ import { captureWorkRead, workDetailStale } from "../store/work.ts";
 import { ACTIVITY_REQUEST_TIMEOUT, loadUnreadCount } from "./activity-actions.ts";
 import { Cursor } from "./cursor.ts";
 import { Lifecycle } from "./lifecycle.ts";
-import { SyncLink } from "./link.ts";
+import { SyncLink, type SyncSender } from "./link.ts";
 import { Presence } from "./presence.ts";
 import {
   invalidateRoom,
@@ -1149,17 +1149,19 @@ export class Engine extends Context.Service<
         }
       });
 
-      const greeting = Effect.gen(function* () {
-        const hello: ClientFrame = {
-          t: "hello",
-          v: 1,
-          resume: yield* cursor.get,
-          topics: [...(yield* topics.subscribed)],
-          deviceClass: browserDeviceClass(),
-        };
+      const greet = (sender: SyncSender) =>
+        Effect.gen(function* () {
+          const hello: ClientFrame = {
+            t: "hello",
+            v: 1,
+            resume: yield* cursor.get,
+            topics: [...(yield* topics.subscribed)],
+            deviceClass: browserDeviceClass(),
+          };
 
-        return [hello, ...(yield* presence.greeting)];
-      });
+          yield* sender.send(hello);
+          yield* presence.greet(sender);
+        });
 
       /**
        * One connection, start to end. Records when it opened in `openedAt`; returns whether to
@@ -1172,7 +1174,7 @@ export class Engine extends Context.Service<
 
             // Detach before the socket's own finalizers run.
             yield* Effect.addFinalizer(() => link.detach);
-            yield* link.attach(connection, greeting);
+            yield* link.attach(connection, greet);
             yield* Ref.set(openedAt, yield* Clock.currentTimeMillis);
             const connectionId = yield* Ref.updateAndGet(connections, (count) => count + 1);
 
