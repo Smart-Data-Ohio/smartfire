@@ -1028,11 +1028,11 @@ export function applyBlockState(state: State, change: BlockState): State {
     return state;
   }
 
-  return noteActivityIgnoresChanged(
-    { ...state, ignores },
-    state.ignores,
-    change.ignoredByMe ? undefined : { userId: change.userId, revision: change.revision },
-  );
+  return noteActivityIgnoresChanged({ ...state, ignores }, state.ignores, {
+    userId: change.userId,
+    ignored: change.ignoredByMe,
+    revision: change.revision,
+  });
 }
 
 /** A change may have been missed: the ignore set is stale until a later request lands. */
