@@ -435,12 +435,11 @@ fn call_ended_in_tx(
         );
         delivered.insert(item.user_id);
     }
-    let pending_banners: Vec<_> = tx
-        .env()
-        .huddle_banner_invitations
-        .snapshot(room.id)
-        .into_iter()
+    let all_room_banners = tx.env().huddle_banner_invitations.snapshot(room.id);
+    let pending_banners: Vec<_> = all_room_banners
+        .iter()
         .filter(|entry| only_source_grant.is_none_or(|source_id| entry.grant_id == source_id))
+        .cloned()
         .collect();
     for entry in &pending_banners {
         if entry.answered || entry.recipient_id == entry.caller_id {
@@ -469,18 +468,7 @@ fn call_ended_in_tx(
             banner_invitations.remove_resolved(room_id, &pending_banners);
         });
     }
-    let superseded_by_newer_dial = only_source_grant.is_some()
-        && grant.last_issued_at.is_some_and(|issued| {
-            tx.conn()
-                .query_row_cached(
-                    "SELECT EXISTS(SELECT 1 FROM huddle_grants WHERE id!=? AND room_id=? AND revoked_at IS NULL AND last_issued_at>=?)",
-                    params![grant.id, room.id, issued],
-                    |r| r.get(0),
-                )
-                .unwrap_or(false)
-        });
     if room.direct()
-        && !superseded_by_newer_dial
         && grant
             .last_issued_at
             .is_some_and(|issued| issued > tx.now().ago(SignedDuration::from_secs(60)))
@@ -500,6 +488,18 @@ fn call_ended_in_tx(
             };
             if invitations_enabled(tx.conn(), viewer.id)? {
                 continue;
+            }
+            // For a grant-scoped leave (never-seen grant), only end a viewer's banner if their
+            // latest emitted banner belongs to this departing grant.
+            if let Some(source_id) = only_source_grant {
+                let latest_grant_id = all_room_banners
+                    .iter()
+                    .filter(|entry| entry.recipient_id == viewer.id)
+                    .max_by_key(|entry| (entry.invited_at, entry.grant_id))
+                    .map(|entry| entry.grant_id);
+                if latest_grant_id != Some(source_id) {
+                    continue;
+                }
             }
             activity(
                 tx,

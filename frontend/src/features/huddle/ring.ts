@@ -99,6 +99,8 @@ export class IncomingCalls {
 
       if (original !== null) {
         this.#showEnded(ring, original);
+      } else if (ring.activityItemId !== null && ring.state !== "unread") {
+        this.#dropMissedItem(ring.activityItemId, ring.roomId);
       }
     } else if (ring.event === "missed" && ring.state === "unread") {
       const original = this.#findActive(ring);

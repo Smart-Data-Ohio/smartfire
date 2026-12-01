@@ -2214,6 +2214,47 @@ describe("resync", () => {
       ),
   );
 
+  it.effect(
+    "refreshes self presence on resume even if an offline HTTP snapshot landed before welcome",
+    () =>
+      withSync(
+        Effect.gen(function* () {
+          const socket = yield* MemorySocket;
+          const api = yield* FakeApi;
+          const viewerId = workspaceBoot.user.id;
+
+          yield* serve([]);
+          mutations.setBoot(workspaceBoot);
+          mutations.setMe({ ...meFixture, user: userFixture(viewerId, workspaceBoot.user.name) });
+          yield* api.reply("GET /presence", {
+            presences: [{ userId: viewerId, presence: "online", statusText: null }],
+          });
+
+          yield* startEngine;
+          yield* welcome(5, false, "e1");
+          expect(store.getState().presence[viewerId]?.presence).toBe("online");
+
+          yield* socket.drop;
+          yield* settle;
+          expect(store.getState().presence[viewerId]).toBeUndefined();
+
+          // Reconnect flips connection to "online" before welcome arrives; simulate a stale HTTP
+          // snapshot landing in that pre-welcome gap reporting the viewer offline.
+          yield* TestClock.adjust(250);
+          expect(store.getState().connection).toBe("online");
+          mutations.setPresence(
+            [{ userId: viewerId, presence: "offline", statusText: null }],
+            mutations.beginPresenceRead(),
+          );
+          expect(store.getState().presence[viewerId]?.presence).toBe("offline");
+
+          yield* welcome(5, true, "e1");
+          yield* settle;
+          expect(store.getState().presence[viewerId]?.presence).toBe("online");
+        }),
+      ),
+  );
+
   it.effect("tells features the topics it resyncs, on a fresh welcome and a resync frame", () =>
     withSync(
       Effect.gen(function* () {

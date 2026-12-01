@@ -100,7 +100,9 @@ interface TrackedFallbackNotification {
 
 const fallbackMissedNotifications = new Map<number, TrackedFallbackNotification>();
 
-const missedNotificationGeneration = new Map<number, number>();
+const roomClearGeneration = new Map<number, number>();
+
+const itemClearGeneration = new Map<number, number>();
 
 const roomNotificationQueue = new Map<number, Promise<void>>();
 
@@ -125,18 +127,7 @@ function matchesClearTarget(
   }
 
   if (target.activityItemId !== undefined) {
-    if (
-      notification.data?.activityItemId !== undefined &&
-      notification.data?.activityItemId !== null
-    ) {
-      return notification.data.activityItemId === target.activityItemId;
-    }
-
-    return (
-      target.roomId !== undefined &&
-      (notification.data?.roomId === target.roomId ||
-        notification.tag === missedNotificationTag(target.roomId))
-    );
+    return notification.data?.activityItemId === target.activityItemId;
   }
 
   if (target.roomId !== undefined) {
@@ -175,10 +166,18 @@ function enqueueGlobalNotificationOp(op: () => Promise<void>): void {
   globalClearQueue = next;
 }
 
-function bumpMissedGeneration(roomId: number): number {
-  const next = (missedNotificationGeneration.get(roomId) ?? 0) + 1;
+function bumpRoomGeneration(roomId: number): number {
+  const next = (roomClearGeneration.get(roomId) ?? 0) + 1;
 
-  missedNotificationGeneration.set(roomId, next);
+  roomClearGeneration.set(roomId, next);
+
+  return next;
+}
+
+function bumpItemGeneration(activityItemId: number): number {
+  const next = (itemClearGeneration.get(activityItemId) ?? 0) + 1;
+
+  itemClearGeneration.set(activityItemId, next);
 
   return next;
 }
@@ -190,11 +189,7 @@ function closeFallbackMissedNotification(roomId: number, activityItemId?: number
     return;
   }
 
-  if (
-    activityItemId !== undefined &&
-    existing.activityItemId !== null &&
-    existing.activityItemId !== activityItemId
-  ) {
+  if (activityItemId !== undefined && existing.activityItemId !== activityItemId) {
     return;
   }
 
@@ -252,7 +247,15 @@ export function notifyMissedCall(ring: HuddleRing): void {
     return;
   }
 
-  const generation = bumpMissedGeneration(ring.roomId);
+  const roomGeneration = bumpRoomGeneration(ring.roomId);
+
+  const itemGeneration =
+    ring.activityItemId === null ? null : (itemClearGeneration.get(ring.activityItemId) ?? 0);
+
+  const stillCurrent = () =>
+    roomClearGeneration.get(ring.roomId) === roomGeneration &&
+    (ring.activityItemId === null ||
+      (itemClearGeneration.get(ring.activityItemId) ?? 0) === itemGeneration);
 
   closeFallbackMissedNotification(ring.roomId);
 
@@ -273,14 +276,14 @@ export function notifyMissedCall(ring: HuddleRing): void {
 
   if (sw !== null) {
     enqueueRoomNotificationOp(ring.roomId, async () => {
-      if (missedNotificationGeneration.get(ring.roomId) !== generation) {
+      if (!stillCurrent()) {
         return;
       }
 
       try {
         const registration = await sw.getRegistration(window.location.origin);
 
-        if (missedNotificationGeneration.get(ring.roomId) !== generation) {
+        if (!stillCurrent()) {
           return;
         }
 
@@ -292,7 +295,7 @@ export function notifyMissedCall(ring: HuddleRing): void {
 
         showFallbackMissedNotification(ring, title, options);
       } catch {
-        if (missedNotificationGeneration.get(ring.roomId) === generation) {
+        if (stillCurrent()) {
           showFallbackMissedNotification(ring, title, options);
         }
       }
@@ -315,7 +318,12 @@ export function clearMissedNotification(target?: ClearMissedNotificationTarget):
   if (target?.roomId !== undefined) {
     const { roomId, activityItemId } = target;
 
-    bumpMissedGeneration(roomId);
+    if (activityItemId !== undefined) {
+      bumpItemGeneration(activityItemId);
+    } else {
+      bumpRoomGeneration(roomId);
+    }
+
     closeFallbackMissedNotification(roomId, activityItemId);
 
     if (sw !== null) {
@@ -339,9 +347,10 @@ export function clearMissedNotification(target?: ClearMissedNotificationTarget):
   if (target?.activityItemId !== undefined) {
     const { activityItemId } = target;
 
+    bumpItemGeneration(activityItemId);
+
     for (const [roomId, tracked] of [...fallbackMissedNotifications.entries()]) {
       if (tracked.activityItemId === activityItemId) {
-        bumpMissedGeneration(roomId);
         closeFallbackMissedNotification(roomId, activityItemId);
       }
     }
@@ -362,8 +371,12 @@ export function clearMissedNotification(target?: ClearMissedNotificationTarget):
     return;
   }
 
-  for (const id of [...missedNotificationGeneration.keys()]) {
-    bumpMissedGeneration(id);
+  for (const id of [...roomClearGeneration.keys()]) {
+    bumpRoomGeneration(id);
+  }
+
+  for (const id of [...itemClearGeneration.keys()]) {
+    bumpItemGeneration(id);
   }
 
   for (const id of [...fallbackMissedNotifications.keys()]) {

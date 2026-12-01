@@ -1054,7 +1054,7 @@ export class Engine extends Context.Service<
 
             const viewerId = store.getState().me?.user.id ?? store.getState().boot?.user.id ?? null;
 
-            if (viewerId !== null && store.getState().presence[viewerId] === undefined) {
+            if (viewerId !== null) {
               yield* Effect.forkIn(refreshPresence(viewerId), scope);
             }
 

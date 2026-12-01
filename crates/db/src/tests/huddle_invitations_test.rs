@@ -896,3 +896,98 @@ fn group_dm_invitations_share_one_attempt_timestamp_and_single_missed_note_when_
         "group DM missed resolution must write exactly one DM note even when clock ticks between invitees"
     );
 }
+
+#[test]
+fn dedup_renewed_never_seen_leave_does_not_end_newer_group_banner() {
+    use crate::models::huddle_grant::HuddleGrant;
+    use crate::models::room_delete::HuddleConfig;
+    use crate::tests::{TestDb, id};
+    use crate::{Event, Membership, Room, RoomType, Session};
+
+    let db = TestDb::new();
+    let config = HuddleConfig {
+        api_secret: Some("test-secret".into()),
+        admin_configured: true,
+    };
+    let david = id("david");
+    let jason = id("jason");
+    let kevin = id("kevin");
+
+    let (room_id, david_member, david_session, jason_member, jason_session) = db.write(move |tx| {
+        tx.conn().execute(
+            "UPDATE users SET inbox_preferences=? WHERE id=?",
+            rusqlite::params![r#"{"huddle_invitations":false}"#, kevin],
+        )?;
+        let room = Room::create_for(
+            tx,
+            RoomType::Direct,
+            None,
+            david,
+            &[david, jason, kevin],
+        )?;
+        let david_member = Membership::find_by_room_and_user(tx.conn(), room.id, david)?
+            .unwrap()
+            .id;
+        let jason_member = Membership::find_by_room_and_user(tx.conn(), room.id, jason)?
+            .unwrap()
+            .id;
+        let david_session = Session::start(tx, david, None, None)?.id;
+        let jason_session = Session::start(tx, jason, None, None)?.id;
+        Ok((
+            room.id,
+            david_member,
+            david_session,
+            jason_member,
+            jason_session,
+        ))
+    });
+
+    // T0: David dials banner-only Kevin (never seen).
+    let base = 1_770_000_000;
+    db.clock.travel_to(Timestamp::from_second(base));
+    let david_grant = db.write({
+        let config = config.clone();
+        move |tx| HuddleGrant::issue(tx, david_session, david_member, room_id, &config)
+    });
+
+    // T+10s: Jason dials next, emitting a newer banner for Kevin.
+    db.clock.travel_to(Timestamp::from_second(base + 10));
+    let _jason_grant = db.write({
+        let config = config.clone();
+        move |tx| HuddleGrant::issue(tx, jason_session, jason_member, room_id, &config)
+    });
+
+    // T+20s: David renews within the 120s dedup window (advancing last_issued_at without emitting a banner).
+    db.clock.travel_to(Timestamp::from_second(base + 20));
+    let _renewed = db.write({
+        let config = config.clone();
+        move |tx| HuddleGrant::issue(tx, david_session, david_member, room_id, &config)
+    });
+
+    // T+25s: David leaves (never seen) while Jason's banner is still ringing Kevin.
+    db.clock.travel_to(Timestamp::from_second(base + 25));
+    db.sink.take();
+    let david_grant_id = david_grant.id;
+    db.write(move |tx| {
+        let mut row = HuddleGrant::find_by_id(tx.conn(), david_grant_id)?.unwrap();
+        row.mark_out_of_call(tx, None)?;
+        Ok(())
+    });
+
+    let kevin_stream = format!("user_{kevin}_activity");
+    let ended_kevin = db.sink.take().into_iter().any(|event| match event {
+        Event::Broadcast(broadcast) => broadcast
+            .decode::<crate::broadcasts::Broadcast>()
+            .is_some_and(|decoded| match decoded {
+                Ok(crate::broadcasts::Broadcast::Cable { stream, payload }) => {
+                    stream == kevin_stream && payload["huddleInvitation"]["eventType"] == "huddle_ended"
+                }
+                _ => false,
+            }),
+        _ => false,
+    });
+    assert!(
+        !ended_kevin,
+        "leaving a dedup-renewed never-seen grant must not send huddle_ended while another member's newer banner is ringing"
+    );
+}

@@ -33,6 +33,10 @@ describe("missed huddle alerts", () => {
   afterEach(() => {
     cleanup();
     incomingCalls.reset();
+    Object.defineProperty(navigator, "serviceWorker", {
+      configurable: true,
+      value: undefined,
+    });
     vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
@@ -307,5 +311,142 @@ describe("missed huddle alerts", () => {
 
     await vi.waitFor(() => expect(oldMissedClose).toHaveBeenCalledOnce());
     expect(serverPushClose).not.toHaveBeenCalled();
+  });
+
+  it("does not cancel a pending missed notification for a newer item when an older item in the same room is read", async () => {
+    const shown: Array<{ tag: string; data: unknown; close: ReturnType<typeof vi.fn> }> = [];
+    const resolveRegistrations: Array<() => void> = [];
+
+    const showNotification = vi.fn(async (_title: string, options?: NotificationOptions) => {
+      shown.push({ tag: options?.tag ?? "", data: options?.data, close: vi.fn() });
+    });
+
+    const getNotifications = vi.fn(async () => shown);
+    let deferredCalls = 0;
+
+    const getRegistration = vi.fn(() => {
+      if (deferredCalls >= 2) {
+        return Promise.resolve({ showNotification, getNotifications });
+      }
+
+      deferredCalls += 1;
+
+      return new Promise((resolve) => {
+        resolveRegistrations.push(() => resolve({ showNotification, getNotifications }));
+      });
+    });
+
+    class FakeNotification {
+      static permission: NotificationPermission = "granted";
+      readonly close = vi.fn();
+    }
+
+    vi.stubGlobal("Notification", FakeNotification);
+    Object.defineProperty(navigator, "serviceWorker", {
+      configurable: true,
+      value: { getRegistration },
+    });
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+
+    // Queue missed notification for newer item 42, then read older item 41 before getRegistration resolves.
+    try {
+      notifyMissedCall({ ...sampleRing, activityItemId: 42 });
+      await vi.waitFor(() => expect(resolveRegistrations).toHaveLength(1));
+
+      incomingCalls.received({ ...sampleRing, activityItemId: 41, event: "missed", state: "read" });
+
+      resolveRegistrations[0]?.();
+      await vi.waitFor(() => expect(showNotification).toHaveBeenCalledOnce());
+      await vi.waitFor(() => expect(resolveRegistrations).toHaveLength(2));
+      resolveRegistrations[1]?.();
+
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(shown).toHaveLength(1);
+      expect(shown[0]?.close).not.toHaveBeenCalled();
+    } finally {
+      for (const resolve of resolveRegistrations) {
+        resolve();
+      }
+    }
+  });
+
+  it("does not close a banner-only notification (activityItemId null) when an older item is read, in both SW and fallback paths", async () => {
+    const swBannerClose = vi.fn();
+
+    const getNotifications = vi.fn().mockResolvedValue([
+      {
+        tag: "huddle-5",
+        data: { path: "/rooms/5", kind: "huddle-missed", roomId: 5, activityItemId: null },
+        close: swBannerClose,
+      },
+    ]);
+
+    const getRegistration = vi.fn().mockResolvedValue({
+      showNotification: vi.fn().mockResolvedValue(undefined),
+      getNotifications,
+    });
+
+    Object.defineProperty(navigator, "serviceWorker", {
+      configurable: true,
+      value: { getRegistration },
+    });
+
+    incomingCalls.received({ ...sampleRing, activityItemId: 41, event: "missed", state: "read" });
+    await vi.waitFor(() => expect(getNotifications).toHaveBeenCalledOnce());
+    await Promise.resolve();
+    expect(swBannerClose).not.toHaveBeenCalled();
+
+    // Page-fallback path: banner-only notification stays open when unrelated item 41 is read.
+    const fallbackCloses: Array<ReturnType<typeof vi.fn>> = [];
+
+    class FakeNotification {
+      static permission: NotificationPermission = "granted";
+      readonly close = vi.fn();
+      onclick: (() => void) | null = null;
+      onclose: (() => void) | null = null;
+
+      constructor() {
+        fallbackCloses.push(this.close);
+      }
+    }
+
+    vi.stubGlobal("Notification", FakeNotification);
+    Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: undefined });
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+
+    notifyMissedCall({ ...sampleRing, activityItemId: null });
+    expect(fallbackCloses).toHaveLength(1);
+
+    incomingCalls.received({ ...sampleRing, activityItemId: 41, event: "missed", state: "read" });
+    expect(fallbackCloses[0]).not.toHaveBeenCalled();
+  });
+
+  it("clears a matching service worker missed notification on a fresh page when a non-unread ended frame arrives", async () => {
+    const matchingClose = vi.fn();
+
+    const getNotifications = vi.fn().mockResolvedValue([
+      {
+        tag: "huddle-5",
+        data: { path: "/rooms/5", kind: "huddle-missed", roomId: 5, activityItemId: 41 },
+        close: matchingClose,
+      },
+    ]);
+
+    const getRegistration = vi.fn().mockResolvedValue({
+      showNotification: vi.fn().mockResolvedValue(undefined),
+      getNotifications,
+    });
+
+    Object.defineProperty(navigator, "serviceWorker", {
+      configurable: true,
+      value: { getRegistration },
+    });
+
+    expect(ringStore.getState().ring).toBeNull();
+    expect(ringStore.getState().missed).toEqual([]);
+
+    incomingCalls.received({ ...sampleRing, event: "ended", state: "read" });
+    await vi.waitFor(() => expect(matchingClose).toHaveBeenCalledOnce());
   });
 });
