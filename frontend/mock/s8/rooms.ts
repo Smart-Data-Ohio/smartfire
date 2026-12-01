@@ -8,7 +8,7 @@ import type { AdminModule } from "../s2/admin.ts";
 import { firstId, type Route, route, type S2Context } from "../s2/context.ts";
 import { lookupIcon } from "../s2/emoji.ts";
 import type { Huddles } from "../s5/huddles.ts";
-import { type RoomRecord, timestamp, VIEWER_ID } from "../seed.ts";
+import { inSidebar, type RoomRecord, timestamp, VIEWER_ID } from "../seed.ts";
 
 const TYPES: readonly RoomKind[] = ["open", "closed", "direct", "voice", "stage", "board"];
 
@@ -137,7 +137,7 @@ export function createRoomManagement(
           : [],
       canSubmit: record === null ? direct || canCreate() : direct ? capable : canEdit(record),
       canDelete: record !== null && canDelete(record),
-      canLeave: record !== null && direct,
+      canLeave: record !== null,
       groupCapable: capable,
       defaultInvolvement: direct ? "everything" : "mentions",
       stageRoles: [...roles].map(([userId, role]) => ({ userId, role })),
@@ -183,8 +183,10 @@ export function createRoomManagement(
 
     const raw = field(body, "userIds");
     const ids: number[] = [];
+    // An update may leave the members out to keep them; creating names them.
+    const membersSent = raw !== undefined;
 
-    if (type !== "open") {
+    if (type !== "open" && (creating || membersSent)) {
       if (!Array.isArray(raw)) throw validation("userIds", "must be an array of numeric ids");
 
       for (const value of raw) {
@@ -198,6 +200,7 @@ export function createRoomManagement(
     return {
       type,
       ids,
+      membersSent,
       hasRemainingIds: Array.isArray(raw) && raw.length > 0,
       name: nullableString(body, "name", creating),
       iconName: nullableString(body, "iconName", creating),
@@ -232,7 +235,7 @@ export function createRoomManagement(
   };
 
   const publish = (record: RoomRecord) => {
-    if (!record.memberIds.includes(VIEWER_ID) || record.membership.involvement === "invisible") {
+    if (!record.memberIds.includes(VIEWER_ID) || !inSidebar(record)) {
       ctx.publish([
         {
           topic: "user",
@@ -254,10 +257,7 @@ export function createRoomManagement(
   const result = (record: RoomRecord): RoomMutation => ({
     room: record.room,
     detail: record.memberIds.includes(VIEWER_ID) ? ctx.roomDetail(record.room.id) : null,
-    row:
-      record.memberIds.includes(VIEWER_ID) && record.membership.involvement !== "invisible"
-        ? ctx.sidebarRow(record)
-        : null,
+    row: record.memberIds.includes(VIEWER_ID) && inSidebar(record) ? ctx.sidebarRow(record) : null,
   });
 
   const create = (body: Json | undefined) => {
@@ -364,6 +364,10 @@ export function createRoomManagement(
         "Type cannot convert this room to that type",
       );
 
+    // Rust's `RoomTypeUpdate::KeepClosed`: only a room that's already private keeps its members.
+    if (input.type !== "open" && !input.membersSent && oldType !== input.type)
+      throw roomInvalid("userIds", "is required", "User ids is required");
+
     // Numeric [] follows the classic empty-array path, not its [""] sentinel.
     if (input.type === "stage" && input.hasRemainingIds) {
       const hosts = [...huddles.roomRoles(record)].flatMap(([id, role]) =>
@@ -400,7 +404,9 @@ export function createRoomManagement(
         ? oldType === "open"
           ? record.memberIds
           : [...new Set([...record.memberIds, ...activeUsers().map((user) => user.id)])]
-        : input.ids;
+        : input.membersSent
+          ? input.ids
+          : record.memberIds;
 
     for (const id of previousMembers) {
       if (!record.memberIds.includes(id)) revokeForMembership(roomId, id);
@@ -427,16 +433,18 @@ export function createRoomManagement(
     return ok({ roomId, deleted: true });
   };
 
+  /**
+   * Takes the viewer out of any room. Only a direct room nobody is left in goes; a channel, board
+   * or call room stays for everyone else (an open channel can be joined again).
+   */
   const leave = (roomId: number) => {
     const record = ctx.roomOr404(roomId);
-
-    if (record.room.kind !== "direct") throw notFound();
     const previous = [...record.memberIds];
 
     record.memberIds = record.memberIds.filter((id) => id !== VIEWER_ID);
     revokeForMembership(roomId, VIEWER_ID);
     huddles.reviseRoom(record, previous);
-    const deleted = record.memberIds.length === 0;
+    const deleted = record.room.kind === "direct" && record.memberIds.length === 0;
 
     if (deleted) {
       huddles.removeRoom(record);

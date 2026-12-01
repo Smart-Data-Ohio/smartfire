@@ -242,6 +242,17 @@ impl Room {
         query_one(conn, &sql, [user_id, room_id], Self::from_row)
     }
 
+    pub fn find_with_unclosed_membership(
+        conn: &Connection,
+        user_id: i64,
+        room_id: i64,
+    ) -> Result<Option<Self>> {
+        let sql = format!(
+            r#"{SELECT_FOR_USER} AND "rooms"."id" = ? AND "memberships"."closed_at" IS NULL LIMIT 1"#
+        );
+        query_one(conn, &sql, [user_id, room_id], Self::from_row)
+    }
+
     /// `user.rooms.directs` / `.opens` / `.closeds`
     pub fn for_user_of_type(
         conn: &Connection,
@@ -263,9 +274,11 @@ impl Room {
         )
     }
 
-    /// `user.rooms.original`
+    /// The user's oldest room with an unclosed membership.
     pub fn original_for_user(conn: &Connection, user_id: i64) -> Result<Option<Self>> {
-        let sql = format!(r#"{SELECT_FOR_USER} ORDER BY "rooms"."created_at" ASC LIMIT 1"#);
+        let sql = format!(
+            r#"{SELECT_FOR_USER} AND "memberships"."closed_at" IS NULL ORDER BY "rooms"."created_at" ASC LIMIT 1"#
+        );
         query_one(conn, &sql, [user_id], Self::from_row)
     }
 
@@ -886,6 +899,10 @@ impl Room {
         if message.system_note {
             return Ok(());
         }
+        let reopened =
+            Membership::reopen_closed_direct_for_message(tx, room_id, message.creator_id, None)?;
+        // A newer root can suppress the preview refresh. Reopening still changes the sidebar.
+        super::room_category::SidebarOrganized::emit_memberships(tx, reopened);
         Self::unread_memberships(tx, room_id, message)
     }
 

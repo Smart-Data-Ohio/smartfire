@@ -17,6 +17,8 @@ export const directs = {
     runAction(directActions.addMembers(roomId, userIds)),
   rename: (roomId: number, name: string | null): Promise<RoomDetail> =>
     runAction(directActions.rename(roomId, name)),
+  close: (roomId: number): Promise<boolean> => runAction(directActions.close(roomId)),
+  reopen: (roomId: number): Promise<SidebarRow> => runAction(directActions.reopen(roomId)),
   switcher: (): Promise<Switcher> => runAction(directActions.switcherData()),
 };
 

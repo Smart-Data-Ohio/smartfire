@@ -165,7 +165,7 @@ pub async fn update_room(
             voice_bitrate: None,
             voice_user_limit: None,
         },
-        ids,
+        Some(ids),
         has_remaining_ids,
         blank_only,
     )
@@ -176,7 +176,7 @@ pub async fn update_room_with_topic(
     c: &Ctx,
     room: Room,
     changes: super::operations::RoomChanges,
-    ids: Vec<i64>,
+    ids: Option<Vec<i64>>,
     has_remaining_ids: bool,
     blank_only: bool,
 ) -> Result<UpdateOutcome> {
@@ -192,7 +192,7 @@ pub async fn update_room_with_topic(
     c.app().db.write(move |tx| {
         let mut room=Room::find(tx.conn(),room.id)?;
         // Re-read the hosts under the same immediate transaction as the revision.
-        if room.stage() && has_remaining_ids {
+        if let Some(ids) = &ids && room.stage() && has_remaining_ids {
             let hosts:Vec<_>=Membership::for_room(tx.conn(),room.id)?.into_iter().filter(|m|m.stage_role==Some(StageRole::Host)).collect();
             if !hosts.iter().any(|m|ids.contains(&m.user_id)) && let Some(removed)=hosts.iter().find(|m|!ids.contains(&m.user_id)) {
                 let user=User::find(tx.conn(),removed.user_id)?;
@@ -210,6 +210,7 @@ pub async fn update_room_with_topic(
         if let Some(topic)=topic { room.update_topic(tx,topic.as_deref())?; }
         if let Some(bitrate)=voice_bitrate { room.update_voice_bitrate(tx,bitrate)?; }
         if let Some(limit)=voice_user_limit { room.update_voice_user_limit(tx,limit)?; }
+        let Some(ids) = ids else { return Ok(Ok(room)); };
         let before=room.user_ids(tx.conn())?;
         let granted=existing_user_ids(tx.conn(),&ids)?;
         let revoked:Vec<_>=before.iter().filter(|id|!blank_only && !ids.contains(id)).copied().collect();

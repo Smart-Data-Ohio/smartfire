@@ -30,6 +30,12 @@ export interface RowTouches {
    * older than the touch is in flight (`pruneTouches`).
    */
   readonly at: Touches;
+  /**
+   * The clock at each room's latest sync change to whether it has a row (`sidebar.row.*`, a row
+   * appearing or going), pruned as `at` is. A reply's removal yields only to these: a read or a
+   * new count after the request began doesn't make the server's removal stale.
+   */
+  readonly shown: Touches;
   /** The same for sidebar categories, by category id. */
   readonly categories: Touches;
   /**
@@ -48,6 +54,7 @@ export const noRowTouches: RowTouches = {
   clock: 0,
   resyncEpoch: 0,
   at: {},
+  shown: {},
   categories: {},
   dividers: {},
   reads: {},
@@ -73,6 +80,11 @@ export function markResynced(state: State): State {
 /** Whether the sync path changed `roomId`'s row after `since` (a ticket still held). */
 export function touchedSince(state: State, roomId: number, since: number): boolean {
   return (state.rowTouches.at[roomId] ?? 0) > since;
+}
+
+/** Whether the sync path put `roomId`'s row in or took it out after `since` (a ticket still held). */
+export function shownSince(state: State, roomId: number, since: number): boolean {
+  return (state.rowTouches.shown[roomId] ?? 0) > since;
 }
 
 /** Whether the sync path changed (or removed) category `categoryId` after `since`. */
@@ -103,25 +115,33 @@ function stamped(touches: Touches, ids: Iterable<number>, clock: number): Touche
 
 /**
  * Records that the sync path (or a read made here) just changed these rooms' rows and these
- * categories, and that sync said these rooms were read.
+ * categories, that sync said these rooms were read, and that it put these rooms' rows in or took
+ * them out (`shownRoomIds`, a subset of `roomIds`).
  */
 export function touchRows(
   state: State,
   roomIds: Iterable<number>,
   categoryIds: Iterable<number> = [],
   readRoomIds: Iterable<number> = [],
+  shownRoomIds: Iterable<number> = [],
 ): State {
   const touches = state.rowTouches;
   const clock = touches.clock + 1;
   const at = stamped(touches.at, roomIds, clock);
+  const shown = stamped(touches.shown, shownRoomIds, clock);
   const categories = stamped(touches.categories, categoryIds, clock);
   const reads = stamped(touches.reads, readRoomIds, clock);
 
-  if (at === touches.at && categories === touches.categories && reads === touches.reads) {
+  if (
+    at === touches.at &&
+    shown === touches.shown &&
+    categories === touches.categories &&
+    reads === touches.reads
+  ) {
     return state;
   }
 
-  return { ...state, rowTouches: { ...touches, clock, at, categories, reads } };
+  return { ...state, rowTouches: { ...touches, clock, at, shown, categories, reads } };
 }
 
 /** A mark-unread reply just moved `roomId`'s divider. */
@@ -150,12 +170,14 @@ function pruned(touches: Touches, oldest: number | undefined): Touches {
 export function pruneTouches(state: State, oldest: number | undefined): State {
   const touches = state.rowTouches;
   const at = pruned(touches.at, oldest);
+  const shown = pruned(touches.shown, oldest);
   const categories = pruned(touches.categories, oldest);
   const dividers = pruned(touches.dividers, oldest);
   const reads = pruned(touches.reads, oldest);
 
   if (
     at === touches.at &&
+    shown === touches.shown &&
     categories === touches.categories &&
     dividers === touches.dividers &&
     reads === touches.reads
@@ -163,19 +185,19 @@ export function pruneTouches(state: State, oldest: number | undefined): State {
     return state;
   }
 
-  return { ...state, rowTouches: { ...touches, at, categories, dividers, reads } };
+  return { ...state, rowTouches: { ...touches, at, shown, categories, dividers, reads } };
 }
 
 /**
  * Whether an HTTP 404 (the request holding `since`) is older than the store's row for `roomId`:
- * a row a resync installed, or sync (or a read here) touched, after the request began stays. With
- * no row, the store already agrees the room is gone. Only the row: the room's own unavailable
+ * a row a resync installed, or sync put back, after the request began stays (a read or a new
+ * count meanwhile doesn't keep it). With no row, the store already agrees the room is gone. Only the row: the room's own unavailable
  * outcome is the room request's to settle.
  */
 export function removalIsStale(state: State, roomId: number, since: number): boolean {
   return (
     state.sidebar.rows[roomId] !== undefined &&
-    (isStale(state, since) || touchedSince(state, roomId, since))
+    (isStale(state, since) || shownSince(state, roomId, since))
   );
 }
 
@@ -207,7 +229,10 @@ export function changedRowIds(
 
 /**
  * An HTTP reply's rows as local sync events, less any row event for a room the sync path changed
- * after `since` (the request's ticket); none at all once a resync made the reply stale.
+ * after `since` (the request's ticket); none at all once a resync made the reply stale. A row the
+ * reply installs yields to any newer touch (its counts and read state may be older); a removal
+ * only to a newer one that put the row in or took it out, so a read made meanwhile (here or by
+ * sync) can't keep a row the server has already let go.
  */
 export function untouchedReplyEvents(
   state: State,
@@ -223,7 +248,7 @@ export function untouchedReplyEvents(
       case "sidebar.row.upserted":
         return !touchedSince(state, event.data.room.id, since);
       case "sidebar.row.removed":
-        return !touchedSince(state, event.data.roomId, since);
+        return !shownSince(state, event.data.roomId, since);
       default:
         return true;
     }

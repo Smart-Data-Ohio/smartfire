@@ -126,6 +126,7 @@ import { realScheduler, type Scheduler } from "./scheduler.ts";
 import {
   BOT_ID,
   CATEGORY_IDS,
+  inSidebar,
   JOINABLE_HISTORY_LENGTH,
   JOINABLE_OLDEST_MESSAGE_ID,
   JOINABLE_OPEN_ROOM,
@@ -569,7 +570,7 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
 
   const visibleRooms = (): RoomRecord[] =>
     memberRooms(world, VIEWER_ID)
-      .filter((record) => record.membership.involvement !== "invisible")
+      .filter(inSidebar)
       .sort((a, b) => {
         const left = (a.room.name ?? "").toLowerCase();
         const right = (b.room.name ?? "").toLowerCase();
@@ -860,13 +861,23 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
   };
 
   const publishJoined = (record: RoomRecord) => {
-    hub.publish([
+    const events: Outgoing[] = [
       {
         topic: "user",
         type: "sidebar.row.upserted",
         data: { ...sidebarRow(record), refreshRoom: true },
       },
-    ]);
+    ];
+
+    if (world.workspacePlacements.has(record.room.id)) {
+      events.push({
+        topic: "user",
+        type: "workspace.layout.updated",
+        data: workspaceLayoutOf(world),
+      });
+    }
+
+    hub.publish(events);
   };
 
   const joinOpen = (roomId: number) => {
@@ -1018,7 +1029,13 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
       }
     }
 
-    if (record.memberIds.includes(VIEWER_ID)) {
+    // `Room::receive`: a message brings back a DM the viewer closed, unless it's a system note
+    // (say a rename) or from someone they ignore.
+    const reopens =
+      !message.systemNote && (creatorId === VIEWER_ID || !world.ignored.has(creatorId));
+
+    if (record.memberIds.includes(VIEWER_ID) && (record.closed !== true || reopens)) {
+      if (record.closed === true) record.closed = false;
       events.push({ topic: "user", type: "sidebar.row.upserted", data: sidebarRow(record) });
     }
 
@@ -1271,6 +1288,7 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
     mentionables,
     sidebarRow,
     roomDetail,
+    isNoteToSelf: (record) => record.room.id === noteToSelfId(),
     displayName,
     postToRoom: createMessage,
   };

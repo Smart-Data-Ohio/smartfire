@@ -8,7 +8,11 @@ import { MenuItem, MenuSeparator } from "../../ui/menu.tsx";
 import { PageHeader } from "../../ui/page-header.tsx";
 import { Skeleton } from "../../ui/skeleton.tsx";
 import { useWorkingPresence } from "../agents/working.ts";
-import { DirectHeaderActions, useDirectActions } from "../directs/direct-header-actions.tsx";
+import {
+  DirectActionItems,
+  DirectHeaderActions,
+  useDirectActions,
+} from "../directs/direct-header-actions.tsx";
 import {
   NOTE_TO_SELF_LINE,
   useNoteToSelf,
@@ -247,7 +251,7 @@ function PhoneTitle({ roomId, kind, name, iconName, otherId, announcement, self 
 
 /**
  * A phone's ⋯ menu: everything the wide header shows as buttons beside the call button. A DM's
- * people actions, the panes, the calendar, the notification level and search.
+ * people and conversation actions, the panes, the calendar, the notification level and search.
  */
 function PhoneOverflowItems({
   roomId,
@@ -263,11 +267,7 @@ function PhoneOverflowItems({
 
   return (
     <>
-      {directActions.map((action) => (
-        <MenuItem key={action.key} icon={action.icon} onSelect={action.onSelect}>
-          {action.label}
-        </MenuItem>
-      ))}
+      <DirectActionItems actions={directActions} />
       {directActions.length === 0 ? null : <MenuSeparator />}
       <PaneMenuItems roomId={roomId} />
       <MenuSeparator />

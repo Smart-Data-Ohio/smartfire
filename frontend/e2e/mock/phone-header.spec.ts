@@ -41,7 +41,7 @@ const ROOMS: readonly RoomCase[] = [
     label: "a DM",
     id: ROOM_IDS.dmMaya,
     name: "Maya Okafor",
-    items: [/^Add people$/, /^Pinned messages/, /^Files$/, ...REST],
+    items: [/^Add people$/, /^Close conversation$/, /^Pinned messages/, /^Files$/, ...REST],
   },
   {
     label: "Town Hall",

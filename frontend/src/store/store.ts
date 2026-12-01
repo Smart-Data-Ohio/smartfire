@@ -339,6 +339,8 @@ export const mutations = {
   applyBlockState: (change: BlockState) => apply((state) => reduce.applyBlockState(state, change)),
   invalidateIgnores: () => apply(reduce.invalidateIgnores),
   setMe: (me: Me) => apply((state) => reduce.setMe(state, me)),
+  /** The viewer closed, left or deleted `roomId`: Home no longer goes back to it. */
+  clearLastRoom: (roomId: number) => apply((state) => reduce.clearLastRoom(state, roomId)),
   setConnection: (connection: ConnectionStatus) =>
     apply((state) =>
       state.connection === connection ? state : { ...state, connection, sidebarCaughtUp: false },

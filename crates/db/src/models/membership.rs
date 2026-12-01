@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::database::Tx;
 use crate::error::{OptionalExt, Result};
 use crate::events::{Broadcast, Event};
-use crate::models::{Room, User};
+use crate::models::{Room, User, WorkspaceCategory};
 use crate::sql::{self, CachedStatements, query_all, query_one};
 use crate::time::Timestamp;
 
@@ -146,6 +146,7 @@ pub struct Membership {
     pub last_huddle_join_push_at: Option<Timestamp>,
     pub room_category_id: Option<i64>,
     pub favorite_position: Option<i64>,
+    pub closed_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -167,6 +168,7 @@ impl Membership {
             last_huddle_join_push_at: row.get("last_huddle_join_push_at")?,
             room_category_id: row.get("room_category_id")?,
             favorite_position: row.get("favorite_position")?,
+            closed_at: row.get("closed_at")?,
             created_at: row.get("created_at")?,
             updated_at: row.get("updated_at")?,
         })
@@ -331,10 +333,26 @@ impl Membership {
 
     /// `user.memberships.visible.with_ordered_room`, each with its room.
     pub fn visible_with_ordered_room(conn: &Connection, user_id: i64) -> Result<Vec<(Self, Room)>> {
+        Self::visible_ordered_rooms(conn, user_id, r#"AND "memberships"."closed_at" IS NULL"#)
+    }
+
+    /// The switcher also finds closed direct rooms.
+    pub fn switcher_with_ordered_room(
+        conn: &Connection,
+        user_id: i64,
+    ) -> Result<Vec<(Self, Room)>> {
+        Self::visible_ordered_rooms(conn, user_id, "")
+    }
+
+    fn visible_ordered_rooms(
+        conn: &Connection,
+        user_id: i64,
+        closed_filter: &str,
+    ) -> Result<Vec<(Self, Room)>> {
         query_all(
             conn,
             &format!(
-                r#"SELECT {}, {} FROM "memberships" INNER JOIN "rooms" ON "rooms"."id" = "memberships"."room_id" WHERE "rooms"."deleted_at" IS NULL AND "memberships"."user_id" = ? AND "memberships"."involvement" != 'invisible' ORDER BY LOWER(rooms.name)"#,
+                r#"SELECT {}, {} FROM "memberships" INNER JOIN "rooms" ON "rooms"."id" = "memberships"."room_id" WHERE "rooms"."deleted_at" IS NULL AND "memberships"."user_id" = ? AND "memberships"."involvement" != 'invisible' {closed_filter} ORDER BY LOWER(rooms.name)"#,
                 Self::policy_columns(),
                 Room::PREFIXED_COLUMNS
             ),
@@ -527,11 +545,10 @@ impl Membership {
             .map(|m| m.id)
             .filter(|id| *id != self.id)
             .collect();
-        // What `visible_with_ordered_room` shows: rooms not deleted, and `involvement !=
-        // 'invisible'`, which leaves out NULL too.
+        // Use the same visibility filters as `visible_with_ordered_room`.
         let shown: Vec<i64> = query_all(
             tx.conn(),
-            r#"SELECT "memberships"."id" FROM "memberships" INNER JOIN "rooms" ON "rooms"."id" = "memberships"."room_id" WHERE "rooms"."deleted_at" IS NULL AND "memberships"."user_id" = ? AND "memberships"."favorite_position" IS NOT NULL AND "memberships"."involvement" != 'invisible' AND "memberships"."id" != ? ORDER BY "memberships"."favorite_position", "memberships"."id""#,
+            r#"SELECT "memberships"."id" FROM "memberships" INNER JOIN "rooms" ON "rooms"."id" = "memberships"."room_id" WHERE "rooms"."deleted_at" IS NULL AND "memberships"."user_id" = ? AND "memberships"."favorite_position" IS NOT NULL AND "memberships"."involvement" != 'invisible' AND "memberships"."closed_at" IS NULL AND "memberships"."id" != ? ORDER BY "memberships"."favorite_position", "memberships"."id""#,
             params![self.user_id, self.id],
             |row| row.get(0),
         )?;
@@ -595,16 +612,21 @@ impl Membership {
         let visible =
             |level: Option<Involvement>| level.is_some_and(|level| level != Involvement::Invisible);
         if visible(self.involvement) != visible(involvement)
-            && sql::exists(
-                tx.conn(),
-                "SELECT 1 FROM rooms WHERE id = ? AND type != 'Rooms::Direct' AND deleted_at IS NULL AND (workspace_category_id IS NOT NULL OR workspace_position IS NOT NULL)",
-                [self.room_id],
-            )?
+            && WorkspaceCategory::room_is_placed(tx.conn(), self.room_id)?
         {
             tx.emit_after_commit(Event::broadcast(
                 &super::workspace_category::WorkspaceOrganized,
             ));
         }
+        self.store_involvement(tx, involvement)
+    }
+
+    /// Restore the involvement of a legacy invisible DM while retaining its notification override.
+    pub fn restore_legacy_invisible_direct(&mut self, tx: &Tx<'_>) -> Result<()> {
+        self.store_involvement(tx, Some(Involvement::Everything))
+    }
+
+    fn store_involvement(&mut self, tx: &Tx<'_>, involvement: Option<Involvement>) -> Result<()> {
         let now = tx.now();
         tx.conn().execute_cached(
             r#"UPDATE "memberships" SET "involvement" = ?, "updated_at" = ? WHERE "memberships"."id" = ?"#,
@@ -613,6 +635,63 @@ impl Membership {
         self.involvement = involvement;
         self.updated_at = now;
         super::user::profile_settings::bump_revision(tx, self.user_id)
+    }
+
+    pub fn closed(&self) -> bool {
+        self.closed_at.is_some()
+    }
+
+    pub fn close_direct(&mut self, tx: &mut Tx<'_>) -> Result<()> {
+        self.reload(tx.conn())?;
+        if !self.closed() {
+            tx.conn().execute_cached(
+                "UPDATE memberships SET closed_at = ?1, updated_at = ?1 WHERE id = ?2",
+                params![tx.now(), self.id],
+            )?;
+        }
+        self.read(tx)?;
+        self.reload(tx.conn())
+    }
+
+    pub fn reopen_direct(&mut self, tx: &Tx<'_>) -> Result<()> {
+        self.reload(tx.conn())?;
+        if self.closed() {
+            tx.conn().execute_cached(
+                "UPDATE memberships SET closed_at = NULL, updated_at = ? WHERE id = ?",
+                params![tx.now(), self.id],
+            )?;
+            self.reload(tx.conn())?;
+        }
+        Ok(())
+    }
+
+    pub fn reopen_closed_direct_for_message(
+        tx: &Tx<'_>,
+        room_id: i64,
+        creator_id: i64,
+        thread_id: Option<i64>,
+    ) -> Result<Vec<(i64, i64)>> {
+        if !sql::exists(
+            tx.conn(),
+            "SELECT 1 FROM rooms WHERE id = ? AND type = 'Rooms::Direct'",
+            [room_id],
+        )? {
+            return Ok(Vec::new());
+        }
+        let visible = super::ignore_policy::visible_sql("memberships.user_id", "?3");
+        let readable = super::channel_thread::readable_by_sql("?4", "memberships.user_id");
+        query_all(
+            tx.conn(),
+            &format!(
+                "UPDATE memberships SET closed_at = NULL, updated_at = ?1
+                 WHERE room_id = ?2 AND closed_at IS NOT NULL
+                   AND (user_id = ?3 OR {visible})
+                   AND (?4 IS NULL OR ({readable}))
+                 RETURNING id, user_id"
+            ),
+            params![tx.now(), room_id, creator_id, thread_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
     }
 
     /// `read`: `update!(unread_at: nil, last_read_message_id: latest_root_message_id)`, which

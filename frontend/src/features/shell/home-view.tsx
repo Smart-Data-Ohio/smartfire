@@ -1,8 +1,10 @@
 import { Link, Navigate } from "@tanstack/react-router";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { PHONE_QUERY } from "../../lib/breakpoints.ts";
+import type { State } from "../../store/state.ts";
 import { useStore } from "../../store/store.ts";
 import { PageFrame } from "../destinations/page-frame.tsx";
+import { sidebarOrder } from "../switcher/room-navigation.ts";
 import { WelcomeCard } from "../welcome/welcome-card.tsx";
 import { useWelcomeDismissed } from "../welcome/welcome-dismissal.ts";
 import { hasWelcomeCard, useWelcome } from "../welcome/welcome-store.ts";
@@ -44,6 +46,32 @@ function useWaitedTooLong(waiting: boolean, ms: number): boolean {
   return expired;
 }
 
+/**
+ * Where Home goes on wide screens: the last room while the sidebar may still list it (it hasn't
+ * loaded, or it does), else the sidebar's first room; `null` when there is none to go to, and
+ * `undefined` while that's not known yet.
+ */
+function homeRoom(state: State): number | null | undefined {
+  const { me, sidebar } = state;
+
+  if (me === null) {
+    return undefined;
+  }
+
+  const last = me.lastRoomId;
+
+  // A room the viewer closed or left is gone from the sidebar: Home doesn't go back into it.
+  if (last !== null && (sidebar.status !== "ready" || sidebar.rows[last] !== undefined)) {
+    return last;
+  }
+
+  if (sidebar.status === "idle" || sidebar.status === "loading") {
+    return undefined;
+  }
+
+  return sidebarOrder(sidebar)[0]?.room.id ?? null;
+}
+
 /** Home with the workspace's welcome on top, and the way back to the last conversation. */
 function WelcomeHome({ lastRoomId }: { readonly lastRoomId: number | null }) {
   const { welcome } = useWelcome();
@@ -75,13 +103,15 @@ function WelcomeHome({ lastRoomId }: { readonly lastRoomId: number | null }) {
 }
 
 /**
- * `/app/`: on wide screens, straight into the last room (`me.lastRoomId`), unless the workspace
- * has a welcome the person hasn't dismissed: then Home shows it. On phones the list is the home
+ * `/app/`: on wide screens, straight into the last room (`me.lastRoomId`; once that's gone from
+ * the sidebar, the sidebar's first room), unless the workspace has a welcome the person hasn't
+ * dismissed: then Home shows it. On phones the list is the home
  * screen (the welcome sits at its top), so this pane stays empty and the shell shows the sidebar.
  */
 export function HomeView() {
   const phone = useSyncExternalStore(subscribePhone, isPhone, () => false);
   const me = useStore((state) => state.me);
+  const destination = useStore(homeRoom);
   const { status, welcome } = useWelcome();
   const welcomeDismissed = useWelcomeDismissed();
   const reading = !phone && !welcomeDismissed && (status === "idle" || status === "loading");
@@ -102,12 +132,12 @@ export function HomeView() {
     }
   }
 
-  if (me?.lastRoomId != null) {
-    return <Navigate to="/r/$roomId" params={{ roomId: me.lastRoomId }} replace />;
+  if (destination === undefined) {
+    return <PageLoading />;
   }
 
-  if (me === null) {
-    return <PageLoading />;
+  if (destination !== null) {
+    return <Navigate to="/r/$roomId" params={{ roomId: destination }} replace />;
   }
 
   return (

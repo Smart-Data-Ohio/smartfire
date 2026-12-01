@@ -83,6 +83,18 @@ export function setMe(state: State, me: Me): State {
   return { ...state, me, users: mergeUserList(state.users, [me.user]) };
 }
 
+/**
+ * The viewer put `roomId` away (closed, left or deleted it): Home stops offering it as the room
+ * to go back to. Other rooms' `lastRoomId` stays.
+ */
+export function clearLastRoom(state: State, roomId: number): State {
+  if (state.me === null || state.me.lastRoomId !== roomId) {
+    return state;
+  }
+
+  return { ...state, me: { ...state.me, lastRoomId: null } };
+}
+
 export function mergeUsers(state: State, users: readonly User[]): State {
   return { ...state, users: mergeUserList(state.users, users) };
 }
@@ -1354,6 +1366,7 @@ export function applyEvents(
         syncTouchedRooms(state, next, events),
         syncTouchedCategories(events),
         syncReadRooms(events),
+        syncShownRooms(state, next, events),
       )
     : next;
 }
@@ -1380,6 +1393,49 @@ function syncTouchedRooms(
       case "room.read":
       case "room.unread":
         ids.add(event.data.roomId);
+        break;
+    }
+  }
+
+  return [...ids];
+}
+
+/**
+ * The rooms whose row a sync batch put in or took out of the sidebar: every room a
+ * `sidebar.row.*` event names, and every row that appeared or went. A read (`room.read`,
+ * `room.unread`) or a new message's count isn't one, so it can't hold back a confirmed removal.
+ */
+function syncShownRooms(
+  before: State,
+  after: State,
+  events: readonly SyncEvent[],
+): readonly number[] {
+  const ids = new Set(
+    changedRowIds(before.sidebar.rows, after.sidebar.rows).filter(
+      (roomId) =>
+        (before.sidebar.rows[roomId] === undefined) !== (after.sidebar.rows[roomId] === undefined),
+    ),
+  );
+
+  for (const event of events) {
+    switch (event.type) {
+      case "sidebar.row.upserted":
+        ids.add(event.data.room.id);
+        break;
+      case "sidebar.row.removed":
+        ids.add(event.data.roomId);
+        break;
+      case "room.unread":
+        // A root message in a DM reopens it on the server, so a close reply in flight must not
+        // hide the row before `direct_preview_later`'s upsert lands.
+        if (
+          event.data.messageId !== null &&
+          (after.sidebar.rows[event.data.roomId]?.room.kind === "direct" ||
+            before.sidebar.rows[event.data.roomId]?.room.kind === "direct")
+        ) {
+          ids.add(event.data.roomId);
+        }
+
         break;
     }
   }

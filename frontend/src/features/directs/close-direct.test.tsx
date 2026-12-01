@@ -1,0 +1,504 @@
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Outlet,
+  RouterProvider,
+} from "@tanstack/react-router";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { SEED_IDS } from "../../../mock/server.ts";
+import { roomDetailFixture } from "../../api/testing.ts";
+import type { Me } from "../../gen/Me.ts";
+import type { Sidebar } from "../../gen/Sidebar.ts";
+import { beginRoomRequest } from "../../store/join-state.ts";
+import type { RoomDetail, SidebarRow as Row } from "../../store/model.ts";
+import { mutations, sidebarRowClock, store } from "../../store/store.ts";
+import { directs } from "../../sync/directs.ts";
+import { actions } from "../../sync/runtime.ts";
+import { installMockNetwork, type MockNetwork } from "../../test/mock-network.ts";
+import { Button } from "../../ui/button.tsx";
+import { Menu } from "../../ui/menu.tsx";
+import { removeToast, toastSnapshot } from "../../ui/toast-store.ts";
+import { DetailsPane } from "../panes/details-pane.tsx";
+import LeaveRoomDialog from "../rooms/leave-room-dialog.tsx";
+import { RoomMenuItems } from "../sidebar/room-menu.tsx";
+import { SidebarRow } from "../sidebar/sidebar-row.tsx";
+import SwitcherDialog from "../switcher/switcher-dialog.tsx";
+import { DirectHeaderActions } from "./direct-header-actions.tsx";
+
+const { dmMaya: ONE_TO_ONE, groupDm: GROUP, general: CHANNEL } = SEED_IDS.rooms;
+
+// The commands run the real actions against the in-memory mock backend.
+let network: MockNetwork;
+
+let notesId: number;
+
+beforeAll(() => {
+  network = installMockNetwork();
+
+  const meta = document.createElement("meta");
+
+  meta.name = "csrf-token";
+  meta.content = network.server.csrfToken();
+  document.head.append(meta);
+});
+
+afterAll(() => network.restore());
+
+beforeEach(async () => {
+  network.server.reset();
+
+  const me: Me = await (await fetch("/api/v1/me")).json();
+
+  // Your note-to-self exists once opened: the server marks its row.
+  const notes: Row = await (
+    await fetch("/api/v1/directs", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-csrf-token": network.server.csrfToken() },
+      body: JSON.stringify({ userIds: [] }),
+    })
+  ).json();
+
+  notesId = notes.room.id;
+
+  const sidebar: Sidebar = await (await fetch("/api/v1/sidebar")).json();
+
+  mutations.reset();
+  mutations.setMe(me);
+  mutations.loadSidebar(sidebar, sidebarRowClock());
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+
+  for (const record of toastSnapshot()) {
+    removeToast(record.id);
+  }
+});
+
+function rowOf(roomId: number): Row {
+  const row = store.getState().sidebar.rows[roomId];
+
+  if (row === undefined) {
+    throw new Error(`No sidebar row for room ${roomId}`);
+  }
+
+  return row;
+}
+
+function toastTitled(title: string) {
+  return toastSnapshot().find((record) => record.title === title);
+}
+
+/** Renders `ui` on `path` under a router that also knows the home page. */
+async function mount(path: string, ui: () => ReactNode) {
+  const root = createRootRoute({ component: Outlet });
+  const home = createRoute({ getParentRoute: () => root, path: "/", component: () => ui() });
+
+  const room = createRoute({
+    getParentRoute: () => root,
+    path: "/r/$roomId",
+    component: () => ui(),
+  });
+
+  const router = createRouter({
+    routeTree: root.addChildren([home, room]),
+    history: createMemoryHistory({ initialEntries: [path] }),
+  });
+
+  render(<RouterProvider router={router} />);
+  await act(() => router.load());
+
+  return { router, user: userEvent.setup() };
+}
+
+/** A DM's header detail, as the room page has it (it stays when the row goes). */
+function directDetail(roomId: number, memberCount: number): RoomDetail {
+  const row = rowOf(roomId);
+
+  return {
+    ...roomDetailFixture(roomId),
+    room: row.room,
+    membership: row.membership,
+    displayName: row.displayName,
+    sidebarDisplayName: row.sidebarDisplayName,
+    directMemberIds: row.directMemberIds,
+    groupCapable: roomId === GROUP,
+    memberCount,
+  };
+}
+
+describe("a DM's sidebar row", () => {
+  it("offers a close button on 1:1 and group DMs, not on notes or channels", async () => {
+    const rows = [ONE_TO_ONE, GROUP, notesId, CHANNEL].map(rowOf);
+
+    await mount("/", () => (
+      <ul>
+        {rows.map((row) => (
+          <SidebarRow key={row.room.id} row={row} selected={false} />
+        ))}
+      </ul>
+    ));
+
+    const closers = screen.getAllByRole("button", { name: /^Close / });
+
+    expect(closers.map((button) => button.getAttribute("aria-label"))).toEqual([
+      `Close ${rowOf(ONE_TO_ONE).sidebarDisplayName}`,
+      `Close ${rowOf(GROUP).sidebarDisplayName}`,
+    ]);
+    // Every row keeps its menu button.
+    expect(screen.getAllByRole("button", { name: / options$/ })).toHaveLength(4);
+  });
+
+  it("closes the DM being read, goes home, and Undo puts it back", async () => {
+    const row = rowOf(ONE_TO_ONE);
+
+    const { router, user } = await mount(`/r/${ONE_TO_ONE}`, () => (
+      <ul>
+        <SidebarRow row={row} selected />
+      </ul>
+    ));
+
+    await user.click(screen.getByRole("button", { name: `Close ${row.sidebarDisplayName}` }));
+
+    await waitFor(() => expect(store.getState().sidebar.rows[ONE_TO_ONE]).toBeUndefined());
+    await waitFor(() => expect(router.state.location.pathname).toBe("/"));
+    // Closing isn't leaving: the room is still there to open.
+    expect((await fetch(`/api/v1/rooms/${ONE_TO_ONE}`)).status).toBe(200);
+
+    const closed = toastTitled(`Closed ${row.sidebarDisplayName}`);
+
+    expect(closed?.description).toBe("New messages will bring it back.");
+    expect(closed?.action?.label).toBe("Undo");
+
+    act(() => closed?.action?.onClick());
+
+    await waitFor(() => expect(store.getState().sidebar.rows[ONE_TO_ONE]).toBeDefined());
+  });
+
+  it("stays put when the closed DM isn't the one being read", async () => {
+    const row = rowOf(GROUP);
+
+    const { router, user } = await mount(`/r/${CHANNEL}`, () => (
+      <ul>
+        <SidebarRow row={row} selected={false} />
+      </ul>
+    ));
+
+    await user.click(screen.getByRole("button", { name: `Close ${row.sidebarDisplayName}` }));
+
+    await waitFor(() => expect(store.getState().sidebar.rows[GROUP]).toBeUndefined());
+    expect(router.state.location.pathname).toBe(`/r/${CHANNEL}`);
+  });
+
+  it("stays on the DM without a Closed toast when a newer message kept it open", async () => {
+    const row = rowOf(ONE_TO_ONE);
+
+    vi.spyOn(directs, "close").mockResolvedValue(false);
+
+    const { router, user } = await mount(`/r/${ONE_TO_ONE}`, () => (
+      <ul>
+        <SidebarRow row={row} selected />
+      </ul>
+    ));
+
+    await user.click(screen.getByRole("button", { name: `Close ${row.sidebarDisplayName}` }));
+
+    await waitFor(() => expect(directs.close).toHaveBeenCalledWith(ONE_TO_ONE));
+    expect(router.state.location.pathname).toBe(`/r/${ONE_TO_ONE}`);
+    expect(toastTitled(`Closed ${row.sidebarDisplayName}`)).toBeUndefined();
+  });
+});
+
+describe("a room's menu", () => {
+  async function openMenu(roomId: number, onLeaveRoom = vi.fn()) {
+    const row = rowOf(roomId);
+
+    const mounted = await mount("/", () => (
+      <Menu label="Options" trigger={(props) => <Button {...props}>Open</Button>}>
+        <RoomMenuItems
+          row={row}
+          categories={[]}
+          onNewCategory={() => {}}
+          onLeaveRoom={onLeaveRoom}
+        />
+      </Menu>
+    ));
+
+    await mounted.user.click(screen.getByRole("button", { name: "Open" }));
+
+    return { ...mounted, onLeaveRoom };
+  }
+
+  const item = (name: string) => screen.queryByRole("menuitem", { name });
+
+  it("closes a 1:1 DM, and offers no Leave group", async () => {
+    const { user } = await openMenu(ONE_TO_ONE);
+
+    expect(item("Leave group")).toBeNull();
+
+    await user.click(screen.getByRole("menuitem", { name: "Close conversation" }));
+    await waitFor(() => expect(store.getState().sidebar.rows[ONE_TO_ONE]).toBeUndefined());
+  });
+
+  it("offers a group DM both, Leave group asking the sidebar for its confirmation", async () => {
+    const { user, onLeaveRoom } = await openMenu(GROUP);
+
+    expect(item("Close conversation")).not.toBeNull();
+
+    const leave = screen.getByRole("menuitem", { name: "Leave group" });
+
+    expect(leave.dataset.tone).toBe("danger");
+    await user.click(leave);
+    expect(onLeaveRoom).toHaveBeenCalledWith(rowOf(GROUP));
+  });
+
+  it.each([
+    ["your notes", () => notesId],
+    ["a channel", () => CHANNEL],
+  ])("offers %s neither", async (_label, roomId) => {
+    await openMenu(roomId());
+
+    expect(item("Close conversation")).toBeNull();
+    expect(item("Leave group")).toBeNull();
+  });
+});
+
+describe("LeaveRoomDialog for a group DM", () => {
+  function dialog(memberCount: number | null, open = true) {
+    const onOpenChange = vi.fn();
+    const name = rowOf(GROUP).sidebarDisplayName;
+
+    return {
+      name,
+      onOpenChange,
+      ui: () => (
+        <LeaveRoomDialog
+          roomId={GROUP}
+          kind="direct"
+          displayName={name}
+          memberCount={memberCount}
+          open={open}
+          onOpenChange={onOpenChange}
+        />
+      ),
+    };
+  }
+
+  it("says what leaving a group with others in it does", async () => {
+    const { name, ui } = dialog(3);
+
+    await mount("/", ui);
+
+    expect(screen.getByRole("alertdialog", { name: `Leave ${name}?` }).textContent).toContain(
+      "You'll stop receiving messages here, and the group will see that you left. Someone in the group can add you back later; if everyone leaves, the conversation is permanently deleted.",
+    );
+  });
+
+  it("warns the last person that leaving deletes the conversation", async () => {
+    const { ui } = dialog(1);
+
+    await mount("/", ui);
+
+    expect(screen.getByRole("alertdialog").textContent).toContain(
+      "You're the last person in this group. Leaving permanently deletes the conversation and its messages.",
+    );
+  });
+
+  it("reads the group's size from the room when it isn't given", async () => {
+    mutations.setRoomDetail(directDetail(GROUP, 1), beginRoomRequest());
+
+    const name = rowOf(GROUP).sidebarDisplayName;
+
+    await mount("/", () => (
+      <LeaveRoomDialog
+        roomId={GROUP}
+        kind="direct"
+        displayName={name}
+        open
+        onOpenChange={() => {}}
+      />
+    ));
+
+    expect(screen.getByRole("alertdialog").textContent).toContain("You're the last person");
+  });
+
+  it("leaves, takes the viewer home from the group, and says so", async () => {
+    const leave = vi.spyOn(actions.rooms, "leave");
+    const { name, onOpenChange, ui } = dialog(3);
+    const { router, user } = await mount(`/r/${GROUP}`, ui);
+
+    await user.click(screen.getByRole("button", { name: "Leave group" }));
+
+    await waitFor(() => expect(toastTitled(`Left ${name}`)).toBeDefined());
+    expect(leave).toHaveBeenCalledWith(GROUP);
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    expect(router.state.location.pathname).toBe("/");
+    expect(store.getState().sidebar.rows[GROUP]).toBeUndefined();
+  });
+
+  it("says when leaving deleted the group", async () => {
+    vi.spyOn(actions.rooms, "leave").mockResolvedValue({ roomId: GROUP, deleted: true });
+
+    const { name, ui } = dialog(1);
+    const { router, user } = await mount(`/r/${CHANNEL}`, ui);
+
+    await user.click(screen.getByRole("button", { name: "Leave group" }));
+
+    await waitFor(() => expect(toastTitled(`Left and deleted ${name}`)).toBeDefined());
+    // Somewhere else, the viewer stays put.
+    expect(router.state.location.pathname).toBe(`/r/${CHANNEL}`);
+  });
+
+  it("keeps the dialog open and says why when leaving fails", async () => {
+    vi.spyOn(actions.rooms, "leave").mockRejectedValue(new Error("Try again later"));
+
+    const { name, onOpenChange, ui } = dialog(3);
+    const { user } = await mount(`/r/${GROUP}`, ui);
+
+    await user.click(screen.getByRole("button", { name: "Leave group" }));
+
+    await waitFor(() =>
+      expect(toastTitled(`Couldn't leave ${name}`)).toMatchObject({
+        description: "Try again later",
+        tone: "danger",
+      }),
+    );
+    expect(onOpenChange).not.toHaveBeenCalled();
+  });
+});
+
+describe("a DM's header and details", () => {
+  async function headerMenu(roomId: number) {
+    const mounted = await mount(`/r/${roomId}`, () => <DirectHeaderActions roomId={roomId} />);
+
+    await mounted.user.click(screen.getByRole("button", { name: "Conversation options" }));
+
+    return mounted;
+  }
+
+  const items = () => screen.getAllByRole("menuitem").map((item) => item.textContent);
+
+  it("puts closing a 1:1 DM in the header's menu, with nothing to leave", async () => {
+    await headerMenu(ONE_TO_ONE);
+
+    expect(screen.getByRole("button", { name: "Add people" })).toBeDefined();
+    expect(items()).toEqual(["Close conversation"]);
+  });
+
+  it("offers a group DM rename beside the menu, and close and leave in it", async () => {
+    await headerMenu(GROUP);
+
+    expect(screen.getByRole("button", { name: "Rename conversation" })).toBeDefined();
+    expect(items()).toEqual(["Close conversation", "Leave group"]);
+  });
+
+  it("offers a closed DM Show in sidebar, which puts it back", async () => {
+    mutations.setRoomDetail(directDetail(ONE_TO_ONE, 2), beginRoomRequest());
+    await directs.close(ONE_TO_ONE);
+
+    const { user } = await headerMenu(ONE_TO_ONE);
+
+    expect(items()).toEqual(["Show in sidebar"]);
+    await user.click(screen.getByRole("menuitem", { name: "Show in sidebar" }));
+    await waitFor(() => expect(store.getState().sidebar.rows[ONE_TO_ONE]).toBeDefined());
+  });
+
+  it("opens Leave group's confirmation from the header's menu", async () => {
+    const { user } = await headerMenu(GROUP);
+
+    await user.click(screen.getByRole("menuitem", { name: "Leave group" }));
+
+    expect(
+      await screen.findByRole("alertdialog", {
+        name: `Leave ${rowOf(GROUP).displayName}?`,
+      }),
+    ).toBeDefined();
+  });
+
+  it("lists close and leave among a group DM's details", async () => {
+    mutations.setRoomDetail(directDetail(GROUP, 3), beginRoomRequest());
+
+    const { user } = await mount(`/r/${GROUP}`, () => <DetailsPane roomId={GROUP} />);
+    const manage = screen.getByRole("list", { name: "Manage this conversation" });
+    const leave = screen.getByRole("button", { name: "Leave group" });
+
+    expect(manage.contains(leave)).toBe(true);
+    expect(leave.dataset.tone).toBe("danger");
+
+    await user.click(screen.getByRole("button", { name: "Close conversation" }));
+    await waitFor(() => expect(store.getState().sidebar.rows[GROUP]).toBeUndefined());
+    expect(await screen.findByRole("button", { name: "Show in sidebar" })).toBeDefined();
+  });
+});
+
+describe("the quick switcher", () => {
+  // The switcher reads the layout and keeps its active option in view.
+  beforeEach(() => {
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      value: (media: string) =>
+        Object.assign(new EventTarget(), {
+          matches: false,
+          media,
+          onchange: null,
+          addListener: () => undefined,
+          removeListener: () => undefined,
+        }),
+    });
+    Element.prototype.scrollIntoView = () => {};
+  });
+
+  afterEach(() => {
+    Reflect.deleteProperty(window, "matchMedia");
+    Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+  });
+
+  async function pick(query: string, option: RegExp) {
+    const mounted = await mount("/", () => <SwitcherDialog open onOpenChange={() => {}} />);
+
+    await mounted.user.type(screen.getByRole("combobox"), query);
+    await mounted.user.click(await screen.findByRole("option", { name: option }));
+
+    return mounted;
+  }
+
+  it("puts a closed 1:1 DM back in the sidebar as it opens it", async () => {
+    const name = rowOf(ONE_TO_ONE).sidebarDisplayName;
+
+    await directs.close(ONE_TO_ONE);
+
+    const reopen = vi.spyOn(directs, "reopen");
+    const { router } = await pick(name, new RegExp(name));
+
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/r/${ONE_TO_ONE}`));
+    expect(reopen).toHaveBeenCalledWith(ONE_TO_ONE);
+    expect(store.getState().sidebar.rows[ONE_TO_ONE]).toBeDefined();
+  });
+
+  it("puts a closed group DM back in the sidebar as it opens it", async () => {
+    await directs.close(GROUP);
+
+    const reopen = vi.spyOn(directs, "reopen");
+    // The server's catalogue names a group by its people.
+    const { router } = await pick("Priya", /Jonah .*Priya/);
+
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/r/${GROUP}`));
+    expect(reopen).toHaveBeenCalledWith(GROUP);
+    expect(store.getState().sidebar.rows[GROUP]).toBeDefined();
+  });
+
+  it("opens a DM already in the sidebar without reopening it", async () => {
+    const name = rowOf(ONE_TO_ONE).sidebarDisplayName;
+    const reopen = vi.spyOn(directs, "reopen");
+    const { router } = await pick(name, new RegExp(name));
+
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/r/${ONE_TO_ONE}`));
+    expect(reopen).not.toHaveBeenCalled();
+  });
+});

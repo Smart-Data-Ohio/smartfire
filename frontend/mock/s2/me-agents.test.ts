@@ -211,6 +211,7 @@ describe("personal agents", () => {
       displayName: (record) => record.room.name ?? "",
       sidebarRow: unused,
       roomDetail: unused,
+      isNoteToSelf: () => false,
       postToRoom: unused,
     };
 

@@ -16,7 +16,7 @@ import { conflict, type MockResponse, noContent, notFound, ok, validation } from
 import { booleanField, field, intField, isNumber, type Json, stringField } from "../json.ts";
 import { type Route, route, type S2Context } from "../s2/context.ts";
 import type { SettingsModule } from "../s2/settings.ts";
-import type { RoomRecord } from "../seed.ts";
+import { inSidebar, type RoomRecord } from "../seed.ts";
 import type { Outgoing } from "../sync.ts";
 
 /** `RoomCategory::NAME_LIMIT`. */
@@ -45,9 +45,9 @@ function byFavorite(left: RoomRecord, right: RoomRecord): number {
   );
 }
 
-/** Whether the room has a sidebar row: a hidden (`invisible`) membership has none. */
+/** Whether the room has a sidebar row: a hidden (`invisible`) membership or a closed DM has none. */
 function visible(record: RoomRecord): boolean {
-  return record.membership.involvement !== "invisible";
+  return inSidebar(record);
 }
 
 /** A category name as the model validates it: present (not just spaces) and at most 50 long. */
@@ -166,7 +166,7 @@ export function createOrganize(ctx: S2Context, settings: SettingsModule): Organi
 
       setMembership(record, { roomCategoryId: null });
 
-      if (record.membership.involvement !== "invisible") events.push(rowEvent(record));
+      if (inSidebar(record)) events.push(rowEvent(record));
     }
 
     world().categories = world().categories.filter((category) => category.id !== categoryId);

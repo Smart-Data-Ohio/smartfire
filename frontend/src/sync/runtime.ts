@@ -499,7 +499,9 @@ const rooms = {
   update: (roomId: number, body: UpdateRoom): Promise<RoomMutation> =>
     runAction(roomActions.update(roomId, body)),
   remove: (roomId: number): Promise<RoomRemoved> => runAction(roomActions.remove(roomId)),
-  leaveDirect: (roomId: number): Promise<RoomLeft> => runAction(roomActions.leaveDirect(roomId)),
+  leave: (roomId: number): Promise<RoomLeft> => runAction(roomActions.leave(roomId)),
+  /** `leave`, for a group DM. */
+  leaveDirect: (roomId: number): Promise<RoomLeft> => rooms.leave(roomId),
   githubSubscriptions: (roomId: number): Promise<GithubSubscriptionList> =>
     runAction(roomActions.githubSubscriptions(roomId)),
   subscribeRepository: (

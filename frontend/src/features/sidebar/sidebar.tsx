@@ -4,6 +4,7 @@ import {
   type PointerEvent,
   type ReactNode,
   type RefObject,
+  Suspense,
   useEffect,
   useId,
   useLayoutEffect,
@@ -14,6 +15,7 @@ import type { WorkspaceCategory } from "../../gen/WorkspaceCategory.ts";
 import { setThemeOverride, useAppearance } from "../../lib/appearance.ts";
 import { shortcutKeys } from "../../lib/shortcuts.ts";
 import { useReducedMotion } from "../../motion/reduced-motion.ts";
+import { lazyForUpdate as lazy } from "../../service-worker/lazy.ts";
 import type { RoomCategory, SidebarRow as Row } from "../../store/model.ts";
 import { organizedSidebar } from "../../store/organize.ts";
 import type { State } from "../../store/state.ts";
@@ -75,6 +77,14 @@ import { useBannerFold } from "./use-banner-fold.ts";
 import { useFlip } from "./use-flip.ts";
 import { type DragState, useSidebarDrag } from "./use-sidebar-drag.ts";
 import "./sidebar.css";
+
+const LeaveRoomDialog = lazy(() => import("../rooms/leave-room-dialog.tsx"));
+
+/** The room whose "Leave …" confirmation shows (kept while it plays its exit). */
+interface Leaving {
+  readonly row: Row;
+  readonly open: boolean;
+}
 
 const COLLAPSED_KEY = "smartfire.sidebar.collapsed";
 
@@ -813,6 +823,7 @@ export function Sidebar() {
   const [editing, setEditing] = useState<Editing>(null);
   const [deleting, setDeleting] = useState<RoomCategory | null>(null);
   const [deletingShared, setDeletingShared] = useState<WorkspaceCategory | null>(null);
+  const [leaving, setLeaving] = useState<Leaving | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const menuIds = useRef(0);
   const hintId = useId();
@@ -968,6 +979,7 @@ export function Sidebar() {
         keyboard,
       });
     },
+    menuRoomId: menu?.roomId ?? null,
   };
 
   const menuRow = menu === null ? undefined : view.rows[menu.roomId];
@@ -1403,6 +1415,7 @@ export function Sidebar() {
           categories={categories}
           shared={sharedMenuFor(menuRow)}
           onNewCategory={(row) => newCategory(row)}
+          onLeaveRoom={(row) => setLeaving({ row, open: true })}
           onClosed={(id) => setMenu((current) => (current?.id === id ? null : current))}
         />
       ) : null}
@@ -1436,6 +1449,22 @@ export function Sidebar() {
         }}
         onConfirm={commands.deleteSharedCategory}
       />
+      {leaving === null ? null : (
+        <Suspense fallback={null}>
+          <LeaveRoomDialog
+            key={leaving.row.room.id}
+            roomId={leaving.row.room.id}
+            kind={leaving.row.room.kind}
+            displayName={leaving.row.sidebarDisplayName}
+            open={leaving.open}
+            onOpenChange={(open) =>
+              setLeaving((current) => (current === null ? null : { ...current, open }))
+            }
+            // Gone once it has faded out, so it stops following the room in the store.
+            onExited={() => setLeaving((current) => (current?.open === false ? null : current))}
+          />
+        </Suspense>
+      )}
       <HuddleDock />
       <YouPanel />
     </aside>

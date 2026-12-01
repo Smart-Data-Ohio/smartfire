@@ -138,10 +138,20 @@ export interface RoomRecord {
   memberIds: number[];
   /** The viewer's membership. */
   membership: Membership;
+  /**
+   * The viewer closed this DM: it has no sidebar row until they reopen it or a message brings it
+   * back. Its notification level stays as it was.
+   */
+  closed?: boolean;
   /** The root timeline, ascending by id (and so by `createdAt`). */
   readonly messages: MessageDTO[];
   /** The viewer's unread mentions here. */
   mentionCount: number;
+}
+
+/** Whether the room has a row in the viewer's sidebar: not hidden (`invisible`), not a closed DM. */
+export function inSidebar(record: RoomRecord): boolean {
+  return record.membership.involvement !== "invisible" && record.closed !== true;
 }
 
 /** Everything the mock knows. Mutated in place by the server. */

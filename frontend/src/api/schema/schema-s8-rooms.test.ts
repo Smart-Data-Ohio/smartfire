@@ -97,15 +97,26 @@ describe("S8 room management schemas", () => {
         iconName: null,
         userIds: [7],
       });
+      roundTrips(UpdateRoom, { type });
+      roundTrips(UpdateRoom, { type, topic: "Planning" });
       roundTrips(UpdateRoom, { type, userIds: [] });
       roundTrips(UpdateRoom, { type, userIds: [7], voiceBitrate: null });
       roundTrips(UpdateRoom, { type, userIds: [7], voiceBitrate: 384_000 });
       roundTrips(UpdateRoom, { type, name: null, iconName: null, userIds: [7] });
     }
 
+    // Creating a room with chosen members needs the list; an update may leave it out.
+    expect(() =>
+      Schema.decodeUnknownSync(CreateRoom)({
+        type: "closed",
+        clientRoomId: "k",
+        name: null,
+        iconName: null,
+      }),
+    ).toThrow();
+
     for (const value of [
       { type: "direct", name: null, iconName: null, userIds: [] },
-      { type: "closed", name: null, iconName: null },
       { type: "stage", userIds: [""] },
       { type: "voice", userIds: null },
     ]) {

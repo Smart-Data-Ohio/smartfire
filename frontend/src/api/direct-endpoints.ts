@@ -4,7 +4,7 @@ import type { DirectCandidateList } from "../gen/DirectCandidateList.ts";
 import type { RoomDetail } from "../gen/RoomDetail.ts";
 import type { SidebarRow } from "../gen/SidebarRow.ts";
 import type { Switcher } from "../gen/Switcher.ts";
-import { call, get } from "./call.ts";
+import { call, get, noContent } from "./call.ts";
 import { DirectCandidateList as DirectCandidateListSchema } from "./schema/direct.ts";
 import { RoomDetail as RoomDetailSchema } from "./schema/room.ts";
 import { SidebarRow as SidebarRowSchema } from "./schema/sidebar.ts";
@@ -46,6 +46,22 @@ export const renameDirect = Effect.fn("api.renameDirect")(function* (
   return yield* call(
     { method: "PATCH", path: `/directs/${roomId}`, body: { name } },
     wire<RoomDetail>(RoomDetailSchema),
+  );
+});
+
+/**
+ * `POST /directs/:id/close`: takes a DM out of the viewer's sidebar (and marks it read). They stay
+ * in it: a new message brings it back. Your note-to-self can't be closed (a 422).
+ */
+export const closeDirect = Effect.fn("api.closeDirect")(function* (roomId: number) {
+  return yield* call({ method: "POST", path: `/directs/${roomId}/close` }, noContent);
+});
+
+/** `DELETE /directs/:id/close`: puts a closed DM back in the viewer's sidebar; answers its row. */
+export const reopenDirect = Effect.fn("api.reopenDirect")(function* (roomId: number) {
+  return yield* call(
+    { method: "DELETE", path: `/directs/${roomId}/close` },
+    wire<SidebarRow>(SidebarRowSchema),
   );
 });
 

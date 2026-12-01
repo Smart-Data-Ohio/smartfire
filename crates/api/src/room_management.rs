@@ -114,7 +114,7 @@ async fn form(c: &Ctx, kind: api::RoomKind, room: Option<Room>) -> Result<api::R
                 } else {
                     can_administer
                 };
-            let can_leave = room.is_some() && kind == api::RoomKind::Direct;
+            let can_leave = room.is_some();
             let conversion_types = if room.is_some()
                 && can_administer
                 && matches!(kind, api::RoomKind::Open | api::RoomKind::Closed)
@@ -286,7 +286,7 @@ type UpdateFields = (
     api::RoomKind,
     Option<Option<String>>,
     Option<Option<String>>,
-    Vec<i64>,
+    Option<Vec<i64>>,
     Option<Option<String>>,
     Option<Option<i64>>,
     Option<Option<i64>>,
@@ -304,7 +304,7 @@ fn update_fields(input: api::UpdateRoom) -> UpdateFields {
             api::RoomKind::Open,
             name,
             icon_name,
-            Vec::new(),
+            None,
             topic,
             voice_bitrate,
             voice_user_limit,
@@ -579,7 +579,7 @@ async fn update_room(c: &mut Ctx) -> Result {
         ));
     }
     let room = if matches!(kind, api::RoomKind::Voice | api::RoomKind::Stage) {
-        let has_remaining_ids = !ids.is_empty();
+        let has_remaining_ids = ids.as_ref().is_some_and(|ids| !ids.is_empty());
         match call_channels::update_room_with_topic(
             c,
             room,
@@ -600,7 +600,11 @@ async fn update_room(c: &mut Ctx) -> Result {
             Err((_, messages)) => return Err(call_invalid(c, messages)),
         }
     } else {
-        let target = (kind != api::RoomKind::Board).then_some(target);
+        let type_update = match kind {
+            api::RoomKind::Board => operations::RoomTypeUpdate::Keep,
+            api::RoomKind::Closed if ids.is_none() => operations::RoomTypeUpdate::KeepClosed,
+            _ => operations::RoomTypeUpdate::Set(target),
+        };
         let room = operations::update_with_topic(
             c,
             room,
@@ -611,11 +615,11 @@ async fn update_room(c: &mut Ctx) -> Result {
                 voice_bitrate,
                 voice_user_limit,
             },
-            target,
+            type_update,
         )
         .await
         .map_err(db_error)?;
-        if kind != api::RoomKind::Open {
+        if let Some(ids) = ids {
             operations::revise_members(c, &room, ids).await?;
         }
         room
@@ -691,9 +695,6 @@ async fn destroy_room(c: &mut Ctx) -> Result {
 async fn leave_room(c: &mut Ctx) -> Result {
     before_actions(c).await?;
     let (_, room) = set_room(c).await?;
-    if !room.direct() {
-        return Err(Error::NotFound);
-    }
     let deleted = rooms::leave_operation(c, &room).await?;
     c.json(
         StatusCode::OK,

@@ -29,6 +29,11 @@ export function onBeforeOrganize(capture: () => void): () => void {
   };
 }
 
+/** Runs the registered capture now: a change made elsewhere (closing a DM) animates the sidebar. */
+export function beforeOrganizeChange(): void {
+  beforeChange?.();
+}
+
 /** Where the viewer has put a room of their own accord: starred, or in a category of theirs. */
 interface PersonalPlace {
   readonly favoritePosition: number | null;

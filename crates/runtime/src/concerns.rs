@@ -1440,8 +1440,8 @@ pub fn remember_last_room_visited(c: &mut Ctx, room_id: i64) {
     }
 }
 
-/// `last_room_visited`: the `last_room` cookie's room if the user is in it, else
-/// `Current.user.rooms.original`.
+/// The `last_room` cookie's room, then the user's oldest room. Both require an
+/// unclosed membership.
 pub async fn last_room_visited(c: &Ctx) -> Result<Option<Room>> {
     let Some(user_id) = current_user(c).map(|user| user.id) else {
         return Ok(None);
@@ -1452,7 +1452,7 @@ pub async fn last_room_visited(c: &Ctx) -> Result<Option<Room>> {
         .db
         .read(move |conn| {
             if let Some(room_id) = last_room
-                && let Some(room) = Room::find_for_user(conn, user_id, room_id)?
+                && let Some(room) = Room::find_with_unclosed_membership(conn, user_id, room_id)?
             {
                 return Ok(Some(room));
             }

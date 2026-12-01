@@ -251,6 +251,10 @@ fn huddle_snapshot(conn: &crate::Connection, selectors: &Value) -> crate::Result
                     if table == "thread_memberships" && column == "last_read_message_id" {
                         continue;
                     }
+                    if table == "memberships" && column == "closed_at" {
+                        assert_eq!(row.get::<_, Option<crate::Timestamp>>(index)?, None);
+                        continue;
+                    }
                     value[column] = match row.get_ref(index)? {
                         ValueRef::Null => Value::Null,
                         ValueRef::Integer(v) => json!(v),

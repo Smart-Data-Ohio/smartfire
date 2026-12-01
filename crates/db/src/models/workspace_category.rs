@@ -1,6 +1,6 @@
 //! Shared workspace organization, independent of memberships' personal categories and favourites.
 use crate::error::OptionalExt;
-use crate::sql::{CachedStatements, query_all, query_one};
+use crate::sql::{CachedStatements, exists, query_all, query_one};
 use crate::{Errors, Event, Result, Room, Timestamp, Tx};
 use rusqlite::{Connection, Row, params};
 
@@ -54,6 +54,14 @@ impl WorkspaceCategory {
             "SELECT * FROM workspace_categories ORDER BY position, id",
             [],
             Self::from_row,
+        )
+    }
+
+    pub fn room_is_placed(conn: &Connection, room_id: i64) -> Result<bool> {
+        exists(
+            conn,
+            "SELECT 1 FROM rooms WHERE id = ? AND type != 'Rooms::Direct' AND deleted_at IS NULL AND (workspace_category_id IS NOT NULL OR workspace_position IS NOT NULL)",
+            [room_id],
         )
     }
 

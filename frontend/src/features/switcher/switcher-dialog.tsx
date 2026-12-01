@@ -133,8 +133,9 @@ const JOINABLE = { joinableOnly: true, limit: PER_JOIN_SECTION } as const;
  * The quick switcher (⌘K): type to jump to any room, person or recent thread. The sidebar's
  * rooms answer the first keystroke; the server's catalogue joins as soon as it arrives. With no
  * query it opens on your recent picks and unread conversations. ↑/↓ move, Enter opens, Esc
- * closes; picking someone you have no DM with yet opens one. Open channels you aren't in that
- * match come last, under "Channels you can join": picking one joins it and opens it.
+ * closes; picking someone you have no DM with yet opens one, and picking a DM you closed puts it
+ * back in the sidebar. Open channels you aren't in that match come last, under "Channels you can
+ * join": picking one joins it and opens it.
  */
 export default function SwitcherDialog({ open, onOpenChange }: SwitcherDialogProps) {
   const id = useId();
@@ -209,6 +210,16 @@ export default function SwitcherDialog({ open, onOpenChange }: SwitcherDialogPro
     onOpenChange(false);
   };
 
+  /**
+   * A 1:1 or group DM of the viewer's (not their notes) that may be closed: not in the sidebar, or
+   * the sidebar hasn't loaded to say. Reopening one that isn't closed changes nothing.
+   */
+  const closedDirect = (item: SwitcherItem) =>
+    item.roomId !== null &&
+    (sidebar.status !== "ready" || sidebar.rows[item.roomId] === undefined) &&
+    ((item.kind === "person" && item.userId !== viewerId) ||
+      (item.kind === "room" && item.roomKind === "direct"));
+
   const choose = (item: SwitcherItem | undefined) => {
     if (item === undefined || busyKey !== null) {
       return;
@@ -235,6 +246,30 @@ export default function SwitcherDialog({ open, onOpenChange }: SwitcherDialogPro
             description: error.message,
             tone: "danger",
           });
+        },
+      );
+
+      return;
+    }
+
+    if (item.roomId !== null && !reopensNotes && closedDirect(item)) {
+      const roomId = item.roomId;
+
+      // A DM the viewer closed goes back in the sidebar as it opens; failing that, it still opens.
+      setBusyKey(item.key);
+      directs.reopen(roomId).then(
+        () => {
+          setBusyKey(null);
+          goTo(roomId, null);
+        },
+        (error: Error) => {
+          setBusyKey(null);
+          toast({
+            title: `Couldn't show ${item.label} in the sidebar`,
+            description: error.message,
+            tone: "danger",
+          });
+          goTo(roomId, null);
         },
       );
 

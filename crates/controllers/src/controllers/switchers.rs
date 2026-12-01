@@ -2,6 +2,7 @@
 use crate::app::AppCtx;
 use crate::concerns::{Before, before_actions, require_current_user};
 use crate::controllers::presenters::page::db_error;
+use crate::controllers::presenters::switcher;
 use campfire_kit::{Ctx, Result, StatusCode, format};
 
 pub async fn show(c: &mut Ctx) -> Result {
@@ -13,7 +14,15 @@ pub async fn show(c: &mut Ctx) -> Result {
     let payload = c
         .app()
         .db
-        .read(move |conn| super::presenters::switcher::load(conn, &secrets, &user, &base_url))
+        .read(move |conn| {
+            switcher::load(
+                conn,
+                &secrets,
+                &user,
+                &base_url,
+                switcher::DirectLabels::PeerNames,
+            )
+        })
         .await
         .map_err(db_error)?;
     c.json(StatusCode::OK, &payload)

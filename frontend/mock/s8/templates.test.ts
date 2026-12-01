@@ -29,6 +29,7 @@ function exportHarness() {
     displayName: unused,
     sidebarRow: unused,
     roomDetail: unused,
+    isNoteToSelf: () => false,
     postToRoom: unused,
   };
 

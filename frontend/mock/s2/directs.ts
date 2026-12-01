@@ -1,12 +1,14 @@
 /**
  * Direct messages: the people the viewer can message, opening (or reusing) the room with a
- * set of people, growing a group and renaming it. Every change reaches the viewer's sidebar as
- * `sidebar.row.upserted`; growing and renaming also leave a system note on the room.
+ * set of people, growing a group, renaming it, and closing it (out of the sidebar) and back.
+ * Every change reaches the viewer's sidebar as `sidebar.row.upserted` (`removed`, and `room.read`,
+ * for a close); growing and renaming also leave a system note on the room. A closed DM keeps its
+ * notification level: closing only takes it out of the sidebar.
  */
 import type { DirectCandidateList } from "../../src/gen/DirectCandidateList.ts";
 import type { RoomDetail } from "../../src/gen/RoomDetail.ts";
 import type { User } from "../../src/gen/User.ts";
-import { type MockResponse, ok, validation } from "../http.ts";
+import { type MockResponse, noContent, notFound, ok, validation } from "../http.ts";
 import { field, type Json, stringField } from "../json.ts";
 import { type RoomRecord, VIEWER_ID } from "../seed.ts";
 import { firstId, type Route, route, type S2Context } from "./context.ts";
@@ -72,7 +74,10 @@ export function createDirects(ctx: S2Context): Directs {
   const sameMembers = (record: RoomRecord, members: ReadonlySet<number>) =>
     record.memberIds.length === members.size && record.memberIds.every((id) => members.has(id));
 
+  /** The row as it changed, unless the viewer closed it: their sidebar doesn't list it. */
   const upserted = (record: RoomRecord) => {
+    if (record.closed === true) return;
+
     ctx.publish([
       {
         topic: "user",
@@ -95,8 +100,8 @@ export function createDirects(ctx: S2Context): Directs {
     for (const record of world.rooms.values()) {
       if (record.room.kind !== "direct" || !sameMembers(record, members)) continue;
 
-      if (record.membership.involvement === "invisible") {
-        record.membership = { ...record.membership, involvement: "everything" };
+      if (record.closed === true) {
+        record.closed = false;
         upserted(record);
       }
 
@@ -195,6 +200,43 @@ export function createDirects(ctx: S2Context): Directs {
     return ctx.roomDetail(roomId);
   };
 
+  const directOr404 = (roomId: number): RoomRecord => {
+    const record = ctx.roomOr404(roomId);
+
+    if (record.room.kind !== "direct" || !record.memberIds.includes(VIEWER_ID)) throw notFound();
+
+    return record;
+  };
+
+  const close = (roomId: number): MockResponse => {
+    const record = directOr404(roomId);
+
+    if (ctx.isNoteToSelf(record)) {
+      throw validation("roomId", "Your notes can't be closed");
+    }
+
+    record.closed = true;
+    record.membership = { ...record.membership, unreadAt: null };
+    record.mentionCount = 0;
+    ctx.publish([
+      { topic: "user", type: "room.read", data: { roomId } },
+      { topic: "user", type: "sidebar.row.removed", data: { roomId } },
+    ]);
+
+    return noContent();
+  };
+
+  const reopen = (roomId: number): MockResponse => {
+    const record = directOr404(roomId);
+
+    if (record.closed === true) {
+      record.closed = false;
+      upserted(record);
+    }
+
+    return ok(ctx.sidebarRow(record));
+  };
+
   return {
     routes: [
       route("GET", /^\/directs\/candidates$/, () => ok(candidates())),
@@ -203,6 +245,8 @@ export function createDirects(ctx: S2Context): Directs {
         ok(addMembers(firstId(request), request.body)),
       ),
       route("PATCH", /^\/directs\/(\d+)$/, (request) => ok(rename(firstId(request), request.body))),
+      route("POST", /^\/directs\/(\d+)\/close$/, (request) => close(firstId(request))),
+      route("DELETE", /^\/directs\/(\d+)\/close$/, (request) => reopen(firstId(request))),
     ],
   };
 }

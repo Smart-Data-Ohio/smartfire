@@ -15,6 +15,7 @@ import { BoardTagEditor } from "../boards/board-tag-editor.tsx";
 import { AnnouncementSettings } from "./announcement-settings.tsx";
 import { GithubSubscriptions } from "./github-subscriptions.tsx";
 import { InboundEmailSection } from "./inbound-email.tsx";
+import LeaveRoomDialog from "./leave-room-dialog.tsx";
 import { MemberList } from "./member-list.tsx";
 import {
   DEFAULT_VOICE_BITRATE,
@@ -22,6 +23,7 @@ import {
   hasVoiceBitrate,
   isDirty,
   kbps,
+  leaveNoun,
   type ManagedKind,
   type RoomDraft,
   reconcileMembers,
@@ -132,12 +134,15 @@ export default function RoomSettingsDialog({
   const limitId = useId();
   const nameRef = useRef<HTMLInputElement | null>(null);
   const viewerId = useStore((state) => state.me?.user.id ?? state.boot?.user.id ?? 0);
+  const liveMemberCount = useStore((state) => state.rooms[roomId]?.detail?.memberCount ?? null);
+  const liveStageMembers = useStore((state) => state.stages[roomId]?.members ?? null);
   const [load, setLoad] = useState<Load>({ status: "loading" });
   const [kind, setKind] = useState<ManagedKind>("open");
   const [draft, setDraft] = useState<RoomDraft>({ name: "", iconName: null, userIds: [] });
   const [tab, setTab] = useState<Tab>("general");
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const [confirmingLeave, setConfirmingLeave] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [iconError, setIconError] = useState<string | undefined>(undefined);
   const [problem, setProblem] = useState<string | null>(null);
@@ -157,6 +162,9 @@ export default function RoomSettingsDialog({
     membershipEpoch.current += 1;
 
     if (memberSync !== "idle") setMemberSync("idle");
+
+    // Settings closed under it (say Back): the leave confirmation goes with them.
+    if (confirmingLeave) setConfirmingLeave(false);
   }
 
   useEffect(() => {
@@ -237,6 +245,20 @@ export default function RoomSettingsDialog({
   const topicCount = Array.from(draft.topic ?? "").length;
   const topicTooLong = Array.from((draft.topic ?? "").trim()).length > 1024;
   const noun = NOUN[kind];
+  // What the room is now: the privacy toggle changes `kind` before anything is saved.
+  const savedKind = form === null ? kind : (managed(form) ?? kind);
+
+  // Prefer live room/stage facts over the snapshot captured when Settings opened.
+  const stageMemberCount = savedKind === "stage" ? (liveStageMembers?.length ?? null) : null;
+  const liveCount = liveMemberCount ?? stageMemberCount;
+  const leaveMemberCount = liveCount ?? form?.userIds.length ?? null;
+
+  const leaveStageRoles = liveStageMembers ?? form?.stageRoles;
+
+  // Leaving the last seat of a room only its members can add people to strands it.
+  const lastMember =
+    form !== null && savedKind !== "open" && leaveMemberCount !== null && leaveMemberCount <= 1;
+
   const members = hasMemberList(kind);
   const emailable = kind !== "board";
   const taggable = kind === "board" && form !== null && form.canSubmit;
@@ -633,6 +655,28 @@ export default function RoomSettingsDialog({
             Only the person who made this {noun} and administrators can change it.
           </p>
         ) : null}
+        {form.canLeave ? (
+          <section className="room-danger" aria-label="Leave">
+            <div className="room-danger-text">
+              <span className="room-danger-title">Leave this {leaveNoun(savedKind)}</span>
+              <span className="room-danger-hint">
+                {savedKind === "open"
+                  ? "You can rejoin anytime from Browse channels."
+                  : lastMember
+                    ? "You're the last member. If you leave, nobody can add anyone back."
+                    : "You won't see it until someone adds you back."}
+              </span>
+            </div>
+            <Button
+              variant="danger"
+              size="sm"
+              icon="log-out"
+              onClick={() => setConfirmingLeave(true)}
+            >
+              Leave…
+            </Button>
+          </section>
+        ) : null}
         {form.canDelete ? (
           <section className="room-danger" aria-label="Delete">
             <div className="room-danger-text">
@@ -760,6 +804,19 @@ export default function RoomSettingsDialog({
           </>
         }
       />
+      {form === null ? null : (
+        <LeaveRoomDialog
+          roomId={roomId}
+          kind={savedKind}
+          displayName={form.displayName}
+          memberCount={leaveMemberCount}
+          {...(leaveStageRoles === undefined ? {} : { stageRoles: leaveStageRoles })}
+          // Leaving takes them home from the room, which closes settings; anywhere else (say Back
+          // left it meanwhile), settings are already closed.
+          open={open && confirmingLeave}
+          onOpenChange={setConfirmingLeave}
+        />
+      )}
     </>
   );
 }

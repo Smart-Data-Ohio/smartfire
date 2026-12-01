@@ -3,6 +3,7 @@ import { Effect, Predicate } from "effect";
 import { NotFound, Validation } from "../api/errors.ts";
 import {
   FakeApi,
+  meFixture,
   roomDetailFixture,
   sidebarFixture,
   sidebarRowFixture,
@@ -128,6 +129,49 @@ describe("room management actions", () => {
       yield* fake.reply("DELETE /rooms/20/membership", { roomId: 20, deleted: false });
       expect((yield* rooms.leaveDirect(20)).deleted).toBe(false);
       expect(store.getState().rooms[20]?.detail).toBeNull();
+    }).pipe(Effect.provide(FakeApi.layerClient)),
+  );
+
+  it.effect("leaves a channel: its row and detail go, and Home stops going back to it", () =>
+    Effect.gen(function* () {
+      seed();
+      mutations.setMe({ ...meFixture, lastRoomId: 20 });
+      const fake = yield* FakeApi;
+
+      yield* fake.route("DELETE /rooms/20/membership", () =>
+        Effect.sync(() => {
+          // Reading the channel while the leave is on its way doesn't keep its row.
+          mutations.markRoomRead(20);
+
+          return { roomId: 20, deleted: false };
+        }),
+      );
+
+      expect(yield* rooms.leave(20)).toEqual({ roomId: 20, deleted: false });
+      expect((yield* fake.requests).at(-1)).toMatchObject({
+        method: "DELETE",
+        path: "/rooms/20/membership",
+      });
+      expect(store.getState().sidebar.rows[20]).toBeUndefined();
+      expect(store.getState().rooms[20]?.detail).toBeNull();
+      expect(store.getState().me?.lastRoomId).toBeNull();
+    }).pipe(Effect.provide(FakeApi.layerClient)),
+  );
+
+  it.effect("keeps another room as the one Home goes back to after a delete", () =>
+    Effect.gen(function* () {
+      seed();
+      mutations.setMe({ ...meFixture, lastRoomId: 12 });
+      const fake = yield* FakeApi;
+
+      yield* fake.reply("DELETE /rooms/20", { roomId: 20, deleted: true });
+      yield* rooms.remove(20);
+      expect(store.getState().me?.lastRoomId).toBe(12);
+
+      seed();
+      mutations.setMe({ ...meFixture, lastRoomId: 20 });
+      yield* rooms.remove(20);
+      expect(store.getState().me?.lastRoomId).toBeNull();
     }).pipe(Effect.provide(FakeApi.layerClient)),
   );
 
