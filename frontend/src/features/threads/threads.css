@@ -70,8 +70,20 @@
     color: var(--text);
   }
 
+  /*
+   * "Last reply" and "View thread" share one grid cell and hover swaps which is visible. Both
+   * always take up space, so the button keeps the wider one's width: if it narrowed on hover,
+   * a pointer at its right edge would leave it and the labels would swap back and forth.
+   */
+  .thread-indicator-swap {
+    display: inline-grid;
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
+  }
+
   .thread-indicator-last,
   .thread-indicator-view {
+    grid-area: 1 / 1;
     min-width: 0;
     overflow: hidden;
     color: var(--text-muted);
@@ -79,30 +91,30 @@
     white-space: nowrap;
   }
 
-  /* "Last reply" and "View thread" share the spot: hover swaps one for the other. */
   .thread-indicator-view {
-    display: none;
+    display: inline-flex;
     align-items: center;
     gap: 2px;
+    visibility: hidden;
   }
 
   .thread-indicator:hover .thread-indicator-last,
   .thread-indicator:focus-visible .thread-indicator-last {
-    display: none;
+    visibility: hidden;
   }
 
   .thread-indicator:hover .thread-indicator-view,
   .thread-indicator:focus-visible .thread-indicator-view {
-    display: inline-flex;
+    visibility: visible;
   }
 
   @media (hover: none) {
     .thread-indicator:hover .thread-indicator-last {
-      display: inline;
+      visibility: visible;
     }
 
     .thread-indicator:hover .thread-indicator-view {
-      display: none;
+      visibility: hidden;
     }
   }
 
