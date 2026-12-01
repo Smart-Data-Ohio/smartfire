@@ -57,7 +57,12 @@ export const loadMore = Effect.fn("activity.loadMore")(function* (
 ) {
   const list = activityListOf(store.getState(), tab, status);
 
-  if (list.nextCursor === null || list.loadingMore || list.status !== "ready") {
+  if (
+    list.nextCursor === null ||
+    list.loadingMore ||
+    list.firstPageLoading ||
+    list.status !== "ready"
+  ) {
     return;
   }
 
