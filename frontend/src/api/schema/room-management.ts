@@ -53,9 +53,14 @@ const createFields = {
 
 const memberFields = { userIds: Schema.Array(UserId) };
 
+const openCreateFields = {
+  userIds: Schema.optionalKey(Schema.Array(UserId)),
+  addEveryone: Schema.optionalKey(Schema.Boolean),
+};
+
 /** Non-direct creation; explicit member lists are required on every selected-members type. */
 export const CreateRoom = Schema.Union([
-  Schema.Struct({ type: Schema.Literal("open"), ...createFields }),
+  Schema.Struct({ type: Schema.Literal("open"), ...createFields, ...openCreateFields }),
   Schema.Struct({ type: Schema.Literal("closed"), ...createFields, ...memberFields }),
   Schema.Struct({ type: Schema.Literal("voice"), ...createFields, ...memberFields }),
   Schema.Struct({ type: Schema.Literal("stage"), ...createFields, ...memberFields }),

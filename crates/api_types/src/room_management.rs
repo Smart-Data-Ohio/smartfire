@@ -65,6 +65,14 @@ pub enum CreateRoom {
         client_room_id: String,
         name: Option<String>,
         icon_name: Option<String>,
+        /// Optional initial members; the creator is always granted membership.
+        #[ts(as = "Option<Vec<i64>>", optional)]
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        user_ids: Vec<i64>,
+        /// Grant membership to every active non-personal-agent user when true.
+        #[ts(as = "Option<bool>", optional)]
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        add_everyone: bool,
     },
     Closed {
         client_room_id: String,
@@ -105,6 +113,10 @@ enum CreateRoomFields {
         client_room_id: String,
         name: Option<String>,
         icon_name: Option<String>,
+        #[serde(default)]
+        user_ids: Vec<i64>,
+        #[serde(default)]
+        add_everyone: bool,
     },
     Closed {
         #[serde(default)]
@@ -143,10 +155,14 @@ impl<'de> Deserialize<'de> for CreateRoom {
                 client_room_id,
                 name,
                 icon_name,
+                user_ids,
+                add_everyone,
             } => Self::Open {
                 client_room_id,
                 name,
                 icon_name,
+                user_ids,
+                add_everyone,
             },
             CreateRoomFields::Closed {
                 client_room_id,
@@ -592,12 +608,37 @@ mod tests {
         }
         for input in [
             json!({"type":"direct","userIds":[]}),
-            json!({"type":"open","userIds":[]}),
             json!({"type":"stage","userIds":[""]}),
+            json!({"type":"open","userIds":null}),
+            json!({"type":"open","userIds":[""]}),
+            json!({"type":"open","addEveryone":null}),
+            json!({"type":"open","addEveryone":"true"}),
         ] {
             assert!(serde_json::from_value::<CreateRoom>(input.clone()).is_err());
             assert!(serde_json::from_value::<UpdateRoom>(input).is_err());
         }
+        assert!(serde_json::from_value::<UpdateRoom>(json!({"type":"open","userIds":[]})).is_err());
+        assert!(
+            serde_json::from_value::<UpdateRoom>(json!({"type":"open","addEveryone":true}))
+                .is_err()
+        );
+        for input in [
+            json!({"type":"open","clientRoomId":"room-key","name":null,"iconName":null}),
+            json!({"type":"open","clientRoomId":"room-key","name":"test","iconName":null,"userIds":[5, 9]}),
+            json!({"type":"open","clientRoomId":"room-key","name":"test","iconName":null,"addEveryone":true}),
+            json!({"type":"open","clientRoomId":"room-key","name":"test","iconName":null,"userIds":[5],"addEveryone":true}),
+        ] {
+            let create: CreateRoom = serde_json::from_value(input.clone()).unwrap();
+            assert_eq!(serde_json::to_value(create).unwrap(), input);
+        }
+        let open_defaults: CreateRoom = serde_json::from_value(
+            json!({"type":"open","clientRoomId":"room-key","name":null,"iconName":null,"userIds":[],"addEveryone":false}),
+        )
+        .unwrap();
+        assert_eq!(
+            serde_json::to_value(open_defaults).unwrap(),
+            json!({"type":"open","clientRoomId":"room-key","name":null,"iconName":null})
+        );
         for kind in ["closed", "voice", "stage", "board"] {
             assert!(
                 serde_json::from_value::<CreateRoom>(

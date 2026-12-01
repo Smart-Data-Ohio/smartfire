@@ -3,7 +3,7 @@ import type { RoomKind } from "../../src/gen/RoomKind.ts";
 import type { RoomMutation } from "../../src/gen/RoomMutation.ts";
 import type { User } from "../../src/gen/User.ts";
 import { conflict, forbidden, HttpError, notFound, ok, validation } from "../http.ts";
-import { field, isNumber, isRecord, isString, type Json } from "../json.ts";
+import { field, isBoolean, isNumber, isRecord, isString, type Json } from "../json.ts";
 import type { AdminModule } from "../s2/admin.ts";
 import { firstId, type Route, route, type S2Context } from "../s2/context.ts";
 import { lookupIcon } from "../s2/emoji.ts";
@@ -92,13 +92,11 @@ export function createRoomManagement(
     const direct = type === "direct";
 
     const selected =
-      type === "open"
-        ? active.map((user) => user.id)
-        : record === null
-          ? direct
-            ? []
-            : [VIEWER_ID]
-          : active.filter((user) => members.includes(user.id)).map((user) => user.id);
+      record === null
+        ? direct
+          ? []
+          : [VIEWER_ID]
+        : active.filter((user) => members.includes(user.id)).map((user) => user.id);
 
     const others = members.filter((id) => id !== VIEWER_ID);
 
@@ -173,33 +171,56 @@ export function createRoomManagement(
     if (type === "direct") throw validation("type", "Use the direct message endpoint");
 
     const keys =
-      type === "open" ? ["type", "name", "iconName"] : ["type", "name", "iconName", "userIds"];
-
-    if (creating) keys.push("clientRoomId");
-    else keys.push("topic", "voiceBitrate", "voiceUserLimit");
+      type === "open"
+        ? creating
+          ? ["type", "name", "iconName", "userIds", "addEveryone", "clientRoomId"]
+          : ["type", "name", "iconName", "topic", "voiceBitrate", "voiceUserLimit"]
+        : creating
+          ? ["type", "name", "iconName", "userIds", "clientRoomId"]
+          : ["type", "name", "iconName", "userIds", "topic", "voiceBitrate", "voiceUserLimit"];
 
     if (Object.keys(body).some((key) => !keys.includes(key)))
       throw validation("base", "Unknown room field");
 
+    const rawAddEveryone = field(body, "addEveryone");
+    let addEveryone = false;
+
+    if (type === "open" && creating && rawAddEveryone !== undefined) {
+      if (!isBoolean(rawAddEveryone)) throw validation("addEveryone", "must be a boolean");
+
+      addEveryone = rawAddEveryone;
+    }
+
     const raw = field(body, "userIds");
     const ids: number[] = [];
-    // An update may leave the members out to keep them; creating names them.
+    // An update may leave the members out to keep them; creating names them (optional for open).
     const membersSent = raw !== undefined;
 
-    if (type !== "open" && (creating || membersSent)) {
+    if (
+      (type !== "open" && (creating || membersSent)) ||
+      (type === "open" && creating && membersSent)
+    ) {
       if (!Array.isArray(raw)) throw validation("userIds", "must be an array of numeric ids");
 
       for (const value of raw) {
         if (!isNumber(value) || !Number.isInteger(value))
           throw validation("userIds", "must be an array of numeric ids");
 
-        if (ctx.world().users.has(value) && !ids.includes(value)) ids.push(value);
+        const user = ctx.world().users.get(value);
+
+        if (
+          user !== undefined &&
+          (type !== "open" || user.status === "active") &&
+          !ids.includes(value)
+        )
+          ids.push(value);
       }
     }
 
     return {
       type,
       ids,
+      addEveryone,
       membersSent,
       hasRemainingIds: Array.isArray(raw) && raw.length > 0,
       name: nullableString(body, "name", creating),
@@ -273,7 +294,12 @@ export function createRoomManagement(
     const keys = creationKeys.get(world) ?? new Map<string, RoomRecord>();
     const replay = keys.get(key);
 
-    const memberIds = input.type === "open" ? activeUsers().map((user) => user.id) : input.ids;
+    const memberIds =
+      input.type === "open"
+        ? input.addEveryone
+          ? activeUsers().map((user) => user.id)
+          : [VIEWER_ID, ...input.ids.filter((id) => id !== VIEWER_ID)]
+        : input.ids;
 
     if (input.type === "stage" && !memberIds.includes(VIEWER_ID)) memberIds.unshift(VIEWER_ID);
 
@@ -288,8 +314,8 @@ export function createRoomManagement(
         replay.room.kind !== input.type ||
         replay.room.name !== (input.name ?? null) ||
         replay.room.iconName !== normalizedIcon ||
-        (input.type !== "open" &&
-          (requested.size !== existing.size || [...requested].some((id) => !existing.has(id))))
+        requested.size !== existing.size ||
+        [...requested].some((id) => !existing.has(id))
       )
         throw conflict("clientRoomId was already used with different room parameters");
 
@@ -400,13 +426,7 @@ export function createRoomManagement(
         input.voiceUserLimit === undefined ? record.room.voiceUserLimit : input.voiceUserLimit,
     };
     record.memberIds =
-      input.type === "open"
-        ? oldType === "open"
-          ? record.memberIds
-          : [...new Set([...record.memberIds, ...activeUsers().map((user) => user.id)])]
-        : input.membersSent
-          ? input.ids
-          : record.memberIds;
+      input.type === "open" ? record.memberIds : input.membersSent ? input.ids : record.memberIds;
 
     for (const id of previousMembers) {
       if (!record.memberIds.includes(id)) revokeForMembership(roomId, id);

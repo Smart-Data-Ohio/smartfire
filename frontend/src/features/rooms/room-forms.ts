@@ -81,7 +81,7 @@ export function privacyChoice(allowed: readonly RoomKind[]): "both" | "open" | "
   return open ? "open" : "closed";
 }
 
-/** Everyone joins an open room; every other kind has a chosen member list. */
+/** Whether the kind has a dedicated member-management step/tab (public channels are open to join). */
 export function hasMemberList(kind: RoomKind): boolean {
   return kind !== "open" && kind !== "direct";
 }
@@ -111,6 +111,8 @@ export interface RoomDraft {
   readonly name: string;
   readonly iconName: string | null;
   readonly userIds: readonly number[];
+  /** Creation only for public channels; when true, grant membership to every active user. */
+  readonly addEveryone?: boolean;
   /** Settings only; creation starts without a topic. */
   readonly topic?: string;
   /** Settings only, in bits per second; `null` is the default. Absent leaves it alone. */
@@ -138,7 +140,13 @@ export function createBody(
 
   switch (kind) {
     case "open":
-      return { type: "open", clientRoomId, name, iconName };
+      if (draft.addEveryone === true) {
+        return { type: "open", clientRoomId, name, iconName, addEveryone: true };
+      }
+
+      return userIds.length > 0
+        ? { type: "open", clientRoomId, name, iconName, userIds }
+        : { type: "open", clientRoomId, name, iconName };
     case "closed":
       return { type: "closed", clientRoomId, name, iconName, userIds };
     case "voice":

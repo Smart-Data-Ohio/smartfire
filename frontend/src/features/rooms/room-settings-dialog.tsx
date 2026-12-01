@@ -632,7 +632,7 @@ export default function RoomSettingsDialog({
               description={
                 kind === "closed"
                   ? "Only its members can see it. Manage who's in it under Members."
-                  : "Everyone in the workspace is in it."
+                  : "Anyone in the workspace can find and join it."
               }
             />
           </div>

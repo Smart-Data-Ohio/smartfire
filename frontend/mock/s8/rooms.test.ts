@@ -80,7 +80,12 @@ describe("room management mock", () => {
         { ...body, iconName: "smile" },
         { ...body, iconName: "invalid_retry_icon" },
         changedType,
-        ...(type === "open" ? [] : [{ ...body, userIds: [viewer, users.sam] }]),
+        ...(type === "open"
+          ? [
+              { ...body, userIds: [users.sam] },
+              { ...body, addEveryone: true },
+            ]
+          : [{ ...body, userIds: [viewer, users.sam] }]),
       ];
 
       for (const retry of retries) {
@@ -143,8 +148,7 @@ describe("room management mock", () => {
       expect(form.type).toBe(type);
       expect(form.roomId).toBeNull();
 
-      if (type === "open") expect(form.userIds).toContain(viewer);
-      else expect(form.userIds).toEqual(type === "direct" ? [] : [viewer]);
+      expect(form.userIds).toEqual(type === "direct" ? [] : [viewer]);
       expect(form.canSubmit).toBe(true);
       expect(form.canDelete).toBe(false);
       expect(form.candidateIds).not.toContain(users.dana);
@@ -270,7 +274,7 @@ describe("room management mock", () => {
     );
 
     expect(converted.detail?.memberCount).toBe(2);
-    expect(openAgain.detail?.memberCount).toBeGreaterThan(2);
+    expect(openAgain.detail?.memberCount).toBe(2);
 
     const removed = await expectStatus<RoomMutation>(
       server,
@@ -634,5 +638,58 @@ describe("room management mock", () => {
 
     expect(refused.status).toBe(422);
     expect(field(field(refused.json, "error"), "_tag")).toBe("Validation");
+  });
+
+  it("starts new public channels with only the creator, optional active userIds, or addEveryone", async () => {
+    const { server } = harness();
+
+    const solo = await expectStatus<RoomMutation>(
+      server,
+      "POST",
+      "/api/v1/rooms",
+      { type: "open", clientRoomId: "open-solo", name: "test", iconName: null },
+      201,
+    );
+
+    expect(solo.detail?.memberCount).toBe(1);
+    expect((await get<RoomForm>(server, `/api/v1/rooms/${solo.room.id}/edit`)).userIds).toEqual([
+      viewer,
+    ]);
+
+    const picked = await expectStatus<RoomMutation>(
+      server,
+      "POST",
+      "/api/v1/rooms",
+      {
+        type: "open",
+        clientRoomId: "open-picked",
+        name: "picked",
+        iconName: null,
+        userIds: [users.maya, users.dana, 999999],
+      },
+      201,
+    );
+
+    expect(picked.detail?.memberCount).toBe(2);
+    expect((await get<RoomForm>(server, `/api/v1/rooms/${picked.room.id}/edit`)).userIds).toEqual([
+      users.maya,
+      viewer,
+    ]);
+
+    const everyone = await expectStatus<RoomMutation>(
+      server,
+      "POST",
+      "/api/v1/rooms",
+      {
+        type: "open",
+        clientRoomId: "open-everyone",
+        name: "all-hands",
+        iconName: null,
+        addEveryone: true,
+      },
+      201,
+    );
+
+    expect(everyone.detail?.memberCount).toBeGreaterThan(2);
   });
 });
