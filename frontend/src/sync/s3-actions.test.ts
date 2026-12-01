@@ -3770,6 +3770,595 @@ describe("activity actions", () => {
         expect(activityListOf(store.getState(), "all", "unread").ids).toEqual([3, 2, 1]);
       }).pipe(Effect.provide(FakeApi.layerClient)),
   );
+
+  it.effect(
+    "delayed older page reconciled by bulk watermark preserves bulkInferred override for later authoritative post-unignore rows",
+    () =>
+      Effect.gen(function* () {
+        // Delayed older page (rev 200) reconciled by rev-202 allReadWatermark must NOT clear
+        // bulkInferredReadRevisions or promote itemRevisions so a later authoritative rev-203
+        // post-unignore page returning untouched reminders unread still wins.
+        mutations.reset();
+
+        const reminder11: ActivityItem = {
+          ...item(11, 30, "unread", "message_reminder"),
+          source: {
+            ...item(11, 30, "unread", "message_reminder").source,
+            sourceType: "saved_item",
+            creatorId: 2,
+          },
+        };
+
+        const reminder13: ActivityItem = {
+          ...item(13, 25, "unread", "message_reminder"),
+          source: {
+            ...item(13, 25, "unread", "message_reminder").source,
+            sourceType: "saved_item",
+            creatorId: 2,
+          },
+        };
+
+        mutations.landActivityPage(
+          "all",
+          "unread",
+          {
+            items: [reminder11],
+            users: [userFixture(2)],
+            unreadCount: 1,
+            unreadRevision: 200,
+            evaluatedAt: "2026-10-06T09:30:00.000000000Z",
+            nextCursor: null,
+          },
+          "replace",
+          activityLoadStart(store.getState(), "all", "unread"),
+        );
+
+        const delayedOldPageStart = activityLoadStart(store.getState(), "all", "unread");
+        const fake = yield* FakeApi;
+
+        yield* fake.route("POST /activity/read", () =>
+          Effect.succeed({
+            unreadCount: 0,
+            unreadRevision: 202,
+            evaluatedAt: "2026-10-06T09:50:00.000000000Z",
+          }),
+        );
+
+        yield* activity.markAllRead();
+        expect(store.getState().activity.items[11]?.state).toBe("read");
+
+        // Delayed older page (rev 200 < watermark rev 202) arrives carrying reminder11 (already
+        // held) and reminder13 (not previously held). Both reconcile to bulk-inferred "read".
+        mutations.landActivityPage(
+          "all",
+          "unread",
+          {
+            items: [reminder11, reminder13],
+            users: [userFixture(2)],
+            unreadCount: 2,
+            unreadRevision: 200,
+            evaluatedAt: "2026-10-06T09:30:00.000000000Z",
+            nextCursor: null,
+          },
+          "replace",
+          delayedOldPageStart,
+        );
+
+        expect(store.getState().activity.items[11]?.state).toBe("read");
+        expect(store.getState().activity.items[13]?.state).toBe("read");
+
+        // Unignore at rev 203, then authoritative rev-203 page returns both reminders unread with
+        // their original untouched timestamps.
+        mutations.applyBlockState({ viewerId: 1, userId: 2, ignoredByMe: false, revision: 203 });
+
+        mutations.landActivityPage(
+          "all",
+          "unread",
+          {
+            items: [reminder11, reminder13],
+            users: [userFixture(2)],
+            unreadCount: 2,
+            unreadRevision: 203,
+            evaluatedAt: "2026-10-06T09:51:00.000000000Z",
+            nextCursor: null,
+          },
+          "replace",
+          activityLoadStart(store.getState(), "all", "unread"),
+        );
+
+        expect(store.getState().activity.items[11]?.state).toBe("unread");
+        expect(store.getState().activity.items[11]?.updatedAt).toBe(at(30));
+        expect(store.getState().activity.items[13]?.state).toBe("unread");
+        expect(store.getState().activity.items[13]?.updatedAt).toBe(at(25));
+        expect(activityListOf(store.getState(), "all", "unread").ids).toEqual([11, 13]);
+      }).pipe(Effect.provide(FakeApi.layerClient)),
+  );
+
+  it.effect(
+    "rev-203 blocks snapshot beating ignore event never lets late rev-202 clear reinsert into an authoritative empty list, and marks older lists stale",
+    () =>
+      Effect.gen(function* () {
+        // Part B1: rev-203 blocks snapshot beats its ignore event AND an authoritative empty
+        // rev-203 unread page lands before the late rev-202 bulk-clear reply settles.
+        mutations.reset();
+
+        const fake = yield* FakeApi;
+
+        const reminder12: ActivityItem = {
+          ...item(12, 30, "unread", "message_reminder"),
+          source: {
+            ...item(12, 30, "unread", "message_reminder").source,
+            sourceType: "saved_item",
+            creatorId: 2,
+          },
+        };
+
+        mutations.landActivityPage(
+          "all",
+          "unread",
+          {
+            items: [reminder12],
+            users: [userFixture(2)],
+            unreadCount: 1,
+            unreadRevision: 200,
+            evaluatedAt: "2026-10-06T09:30:00.000000000Z",
+            nextCursor: null,
+          },
+          "replace",
+          activityLoadStart(store.getState(), "all", "unread"),
+        );
+
+        const startedB1 = yield* Deferred.make<void>();
+        const releaseB1 = yield* Deferred.make<void>();
+
+        yield* fake.route("POST /activity/read", () =>
+          Deferred.succeed(startedB1, undefined).pipe(
+            Effect.andThen(Deferred.await(releaseB1)),
+            Effect.as({
+              unreadCount: 0,
+              unreadRevision: 202,
+              evaluatedAt: "2026-10-06T09:50:00.000000000Z",
+            }),
+          ),
+        );
+
+        const runningB1 = yield* Effect.forkChild(activity.markAllRead());
+
+        yield* Deferred.await(startedB1);
+
+        // Rev-203 blocks snapshot beats the rev-203 ignore event, then authoritative empty rev-203 page lands.
+        mutations.setBlocks({
+          viewerId: 1,
+          people: [{ user: userFixture(2), ignoredByMe: true, createdAt: at(51) }],
+          revision: 203,
+        });
+        mutations.applyBlockState({ viewerId: 1, userId: 2, ignoredByMe: true, revision: 203 });
+
+        mutations.landActivityPage(
+          "all",
+          "unread",
+          {
+            items: [],
+            users: [],
+            unreadCount: 0,
+            unreadRevision: 203,
+            evaluatedAt: "2026-10-06T09:51:00.000000000Z",
+            nextCursor: null,
+          },
+          "replace",
+          activityLoadStart(store.getState(), "all", "unread"),
+        );
+
+        yield* Deferred.succeed(releaseB1, undefined);
+        yield* Fiber.join(runningB1);
+
+        expect(activityListOf(store.getState(), "all", "unread").ids).toEqual([]);
+        expect(activityListOf(store.getState(), "all", "unread").stale).toBe(false);
+
+        // Part B2: when rev-203 blocks snapshot arrives without a rev-203 page yet, settling the
+        // late rev-202 clear marks affected older unread lists stale so server state wins.
+        mutations.reset();
+
+        const reminder14: ActivityItem = {
+          ...item(14, 30, "unread", "message_reminder"),
+          source: {
+            ...item(14, 30, "unread", "message_reminder").source,
+            sourceType: "saved_item",
+            creatorId: 2,
+          },
+        };
+
+        mutations.landActivityPage(
+          "all",
+          "unread",
+          {
+            items: [reminder14],
+            users: [userFixture(2)],
+            unreadCount: 1,
+            unreadRevision: 200,
+            evaluatedAt: "2026-10-06T09:30:00.000000000Z",
+            nextCursor: null,
+          },
+          "replace",
+          activityLoadStart(store.getState(), "all", "unread"),
+        );
+
+        const startedB2 = yield* Deferred.make<void>();
+        const releaseB2 = yield* Deferred.make<void>();
+
+        yield* fake.route("POST /activity/read", () =>
+          Deferred.succeed(startedB2, undefined).pipe(
+            Effect.andThen(Deferred.await(releaseB2)),
+            Effect.as({
+              unreadCount: 0,
+              unreadRevision: 202,
+              evaluatedAt: "2026-10-06T09:50:00.000000000Z",
+            }),
+          ),
+        );
+
+        const runningB2 = yield* Effect.forkChild(activity.markAllRead());
+
+        yield* Deferred.await(startedB2);
+
+        mutations.setBlocks({
+          viewerId: 1,
+          people: [{ user: userFixture(2), ignoredByMe: true, createdAt: at(51) }],
+          revision: 203,
+        });
+
+        yield* Deferred.succeed(releaseB2, undefined);
+        yield* Fiber.join(runningB2);
+
+        expect(activityListOf(store.getState(), "all", "unread").stale).toBe(true);
+      }).pipe(Effect.provide(FakeApi.layerClient)),
+  );
+
+  it.effect(
+    "revealing a newly ignored user after an earlier empty blocks snapshot marks unread all and reminders lists stale post-bulk-clear",
+    () =>
+      Effect.gen(function* () {
+        mutations.reset();
+        mutations.setBlocks({ viewerId: 1, people: [], revision: 1 });
+
+        mutations.landActivityPage(
+          "all",
+          "unread",
+          {
+            items: [item(50, 30, "unread", "mention")],
+            users: [userFixture(9)],
+            unreadCount: 1,
+            unreadRevision: 5,
+            evaluatedAt: "2026-10-10T11:59:59.000000000Z",
+            nextCursor: "after-100",
+          },
+          "replace",
+          activityLoadStart(store.getState(), "all", "unread"),
+        );
+
+        mutations.landActivityPage(
+          "reminders",
+          "unread",
+          {
+            items: [],
+            users: [],
+            unreadCount: 1,
+            unreadRevision: 5,
+            evaluatedAt: "2026-10-10T11:59:59.000000000Z",
+            nextCursor: null,
+          },
+          "replace",
+          activityLoadStart(store.getState(), "reminders", "unread"),
+        );
+
+        const fake = yield* FakeApi;
+
+        yield* fake.route("POST /activity/read", () =>
+          Effect.succeed({
+            unreadCount: 0,
+            unreadRevision: 6,
+            evaluatedAt: "2026-10-10T12:00:00.000000000Z",
+          }),
+        );
+
+        yield* activity.markAllRead();
+        expect(activityListOf(store.getState(), "all", "unread").nextCursor).toBeNull();
+        expect(activityListOf(store.getState(), "all", "unread").stale).toBe(false);
+
+        // Later blocks snapshot reveals a newly ignored user whose saved reminder was on page 2.
+        mutations.setBlocks({
+          viewerId: 1,
+          people: [{ user: userFixture(2), ignoredByMe: true, createdAt: at(40) }],
+          revision: 6,
+        });
+
+        expect(activityListOf(store.getState(), "all", "unread").stale).toBe(true);
+        expect(activityListOf(store.getState(), "reminders", "unread").stale).toBe(true);
+      }).pipe(Effect.provide(FakeApi.layerClient)),
+  );
+
+  it.effect(
+    "failed bulk clear after an intervening same-revision refresh marks all:unread stale instead of dropping a rolled-back tail row",
+    () =>
+      Effect.gen(function* () {
+        mutations.reset();
+        mutations.setBlocks({
+          viewerId: 1,
+          people: [{ user: userFixture(2), ignoredByMe: true, createdAt: at(1) }],
+          revision: 1,
+        });
+
+        const ignoredReminders = Array.from({ length: 99 }, (_, index) => {
+          const id = 101 - index;
+          const timestamp = new Date(Date.UTC(2026, 9, 6, 9, 0, 0) + id * 1_000).toISOString();
+          const base = item(id, 1, "unread", "message_reminder");
+
+          return {
+            ...base,
+            createdAt: timestamp,
+            updatedAt: timestamp,
+            source: {
+              ...base.source,
+              sourceType: "saved_item" as const,
+              creatorId: 2,
+              ignored: true,
+            },
+          };
+        });
+
+        const tailTime = new Date(Date.UTC(2026, 9, 6, 9, 0, 0) + 2_000).toISOString();
+
+        const eligibleTail: ActivityItem = {
+          ...item(2, 1, "unread", "mention"),
+          createdAt: tailTime,
+          updatedAt: tailTime,
+          source: { ...item(2, 1, "unread", "mention").source, creatorId: 9 },
+        };
+
+        mutations.landActivityPage(
+          "all",
+          "unread",
+          {
+            items: [...ignoredReminders, eligibleTail],
+            users: [userFixture(2), userFixture(9)],
+            unreadCount: 2,
+            unreadRevision: 2,
+            evaluatedAt: "2026-10-10T12:00:00.000000000Z",
+            nextCursor: "after-2",
+          },
+          "replace",
+          activityLoadStart(store.getState(), "all", "unread"),
+        );
+
+        const fake = yield* FakeApi;
+        const started = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+
+        yield* fake.route("POST /activity/read", () =>
+          Deferred.succeed(started, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+            Effect.andThen(Effect.fail(new NetworkError({ message: "offline" }))),
+          ),
+        );
+
+        const running = yield* Effect.forkChild(activity.markAllRead());
+
+        yield* Deferred.await(started);
+
+        // Same-revision refresh lands while POST is pending (advancing listPageSeq while optimism
+        // hides eligible tail row 2).
+        mutations.landActivityPage(
+          "all",
+          "unread",
+          {
+            items: [...ignoredReminders, eligibleTail],
+            users: [userFixture(2), userFixture(9)],
+            unreadCount: 2,
+            unreadRevision: 2,
+            evaluatedAt: "2026-10-10T12:00:00.000000000Z",
+            nextCursor: "after-2",
+          },
+          "replace",
+          activityLoadStart(store.getState(), "all", "unread"),
+        );
+
+        yield* Deferred.succeed(release, undefined);
+        const exit = yield* Effect.exit(Fiber.join(running));
+
+        expect(Exit.isFailure(exit)).toBe(true);
+        expect(store.getState().activity.items[2]?.state).toBe("unread");
+        expect(activityListOf(store.getState(), "all", "unread").stale).toBe(true);
+      }).pipe(Effect.provide(FakeApi.layerClient)),
+  );
+
+  it("unignoring a user invalidates loaded handled and read lists, and board_sla_nudge rows respect creatorId ignore filtering", () => {
+    mutations.reset();
+    mutations.setBlocks({
+      viewerId: 1,
+      people: [{ user: userFixture(2), ignoredByMe: true, createdAt: at(1) }],
+      revision: 1,
+    });
+
+    mutations.landActivityPage(
+      "all",
+      "handled",
+      {
+        items: [],
+        users: [],
+        unreadCount: 0,
+        unreadRevision: 2,
+        evaluatedAt: "2026-10-10T12:00:00.000000000Z",
+        nextCursor: null,
+      },
+      "replace",
+      activityLoadStart(store.getState(), "all", "handled"),
+    );
+
+    mutations.landActivityPage(
+      "all",
+      "read",
+      {
+        items: [],
+        users: [],
+        unreadCount: 0,
+        unreadRevision: 2,
+        evaluatedAt: "2026-10-10T12:00:00.000000000Z",
+        nextCursor: null,
+      },
+      "replace",
+      activityLoadStart(store.getState(), "all", "read"),
+    );
+
+    mutations.setActivityListLoading("mentions", "handled", false);
+    const inFlightHandled = activityLoadStart(store.getState(), "mentions", "handled");
+
+    expect(activityListOf(store.getState(), "all", "handled").stale).toBe(false);
+    expect(activityListOf(store.getState(), "all", "read").stale).toBe(false);
+
+    // Unignoring user 2 invalidates loaded handled and read lists as well as unread lists.
+    mutations.applyBlockState({ viewerId: 1, userId: 2, ignoredByMe: false, revision: 3 });
+
+    expect(activityListOf(store.getState(), "all", "handled").stale).toBe(true);
+    expect(activityListOf(store.getState(), "all", "read").stale).toBe(true);
+
+    // An older rev-2 handled page arriving after unignore also stays stale for reload.
+    mutations.landActivityPage(
+      "mentions",
+      "handled",
+      {
+        items: [],
+        users: [],
+        unreadCount: 0,
+        unreadRevision: 2,
+        evaluatedAt: "2026-10-10T12:00:00.000000000Z",
+        nextCursor: null,
+      },
+      "replace",
+      inFlightHandled,
+    );
+
+    expect(activityListOf(store.getState(), "mentions", "handled").stale).toBe(true);
+
+    // A board_sla_nudge item carrying the thread's creatorId is stripped on ignore and triggers
+    // reload on unignore.
+    const slaNudge: ActivityItem = {
+      ...item(88, 30, "unread", "work_sla"),
+      source: {
+        ...item(88, 30, "unread", "work_sla").source,
+        sourceType: "board_sla_nudge",
+        creatorId: 2,
+      },
+    };
+
+    mutations.landActivityPage(
+      "all",
+      "unread",
+      {
+        items: [slaNudge],
+        users: [userFixture(2)],
+        unreadCount: 1,
+        unreadRevision: 3,
+        evaluatedAt: "2026-10-10T12:00:01.000000000Z",
+        nextCursor: null,
+      },
+      "replace",
+      activityLoadStart(store.getState(), "all", "unread"),
+    );
+
+    expect(activityListOf(store.getState(), "all", "unread").ids).toEqual([88]);
+
+    mutations.applyBlockState({ viewerId: 1, userId: 2, ignoredByMe: true, revision: 4 });
+    expect(activityListOf(store.getState(), "all", "unread").ids).toEqual([]);
+
+    mutations.applyBlockState({ viewerId: 1, userId: 2, ignoredByMe: false, revision: 5 });
+    expect(activityListOf(store.getState(), "all", "unread").stale).toBe(true);
+  });
+
+  it.effect(
+    "older in-flight loadMore continuation does not clobber a refreshed window's newer cursor during a failed bulk clear",
+    () =>
+      Effect.gen(function* () {
+        mutations.reset();
+
+        mutations.landActivityPage(
+          "all",
+          "unread",
+          {
+            items: [item(4, 40), item(3, 30)],
+            users: [userFixture(2)],
+            unreadCount: 4,
+            unreadRevision: 203,
+            evaluatedAt: "2026-10-10T12:00:03.000000000Z",
+            nextCursor: "after-203",
+          },
+          "replace",
+          activityLoadStart(store.getState(), "all", "unread"),
+        );
+
+        mutations.setActivityListLoading("all", "unread", true);
+        const staleMoreStart = activityLoadStart(store.getState(), "all", "unread");
+
+        const fake = yield* FakeApi;
+        const started = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+
+        yield* fake.route("POST /activity/read", () =>
+          Deferred.succeed(started, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+            Effect.andThen(Effect.fail(new NetworkError({ message: "offline" }))),
+          ),
+        );
+
+        const running = yield* Effect.forkChild(activity.markAllRead());
+
+        yield* Deferred.await(started);
+        expect(activityListOf(store.getState(), "all", "unread").nextCursor).toBeNull();
+
+        // Older rev-200 continuation lands while POST is pending: must NOT install "after-2".
+        mutations.landActivityPage(
+          "all",
+          "unread",
+          {
+            items: [item(2, 20)],
+            users: [userFixture(2)],
+            unreadCount: 2,
+            unreadRevision: 200,
+            evaluatedAt: "2026-10-10T12:00:00.000000000Z",
+            nextCursor: "after-2",
+          },
+          "more",
+          staleMoreStart,
+        );
+
+        expect(activityListOf(store.getState(), "all", "unread").nextCursor).toBeNull();
+
+        yield* Deferred.succeed(release, undefined);
+        const exit = yield* Effect.exit(Fiber.join(running));
+
+        expect(Exit.isFailure(exit)).toBe(true);
+        expect(activityListOf(store.getState(), "all", "unread").nextCursor).toBe("after-203");
+
+        // Even outside a pending clear, an older rev-200 continuation never overwrites "after-203".
+        mutations.setActivityListLoading("all", "unread", true);
+
+        mutations.landActivityPage(
+          "all",
+          "unread",
+          {
+            items: [item(2, 20)],
+            users: [userFixture(2)],
+            unreadCount: 2,
+            unreadRevision: 200,
+            evaluatedAt: "2026-10-10T12:00:00.000000000Z",
+            nextCursor: "after-2",
+          },
+          "more",
+          activityLoadStart(store.getState(), "all", "unread"),
+        );
+
+        expect(activityListOf(store.getState(), "all", "unread").nextCursor).toBe("after-203");
+      }).pipe(Effect.provide(FakeApi.layerClient)),
+  );
 });
 
 describe("saved actions", () => {

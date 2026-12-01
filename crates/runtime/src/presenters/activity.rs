@@ -502,10 +502,10 @@ pub fn source_refs(
         "BoardSlaNudge" => {
             if let Some(nudge) = sources.nudges.get(&row.source_id) {
                 refs.thread_id = Some(nudge.channel_thread_id);
-                refs.room_id = sources
-                    .threads
-                    .get(&nudge.channel_thread_id)
-                    .map(|thread| thread.room_id);
+                if let Some(thread) = sources.threads.get(&nudge.channel_thread_id) {
+                    refs.room_id = Some(thread.room_id);
+                    refs.creator_id = Some(thread.creator_id);
+                }
             }
         }
         "Event" => {
