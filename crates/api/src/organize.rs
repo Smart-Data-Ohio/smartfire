@@ -168,7 +168,10 @@ async fn row(c: &Ctx, membership_id: i64) -> Result<api::SidebarRow> {
 async fn put_category(c: &mut Ctx) -> Result {
     before_actions(c).await?;
     let (mut membership, _) = set_room(c).await?;
-    let api::AssignRoomCategory { room_category_id } = body(c).await?;
+    let api::AssignRoomCategory {
+        room_category_id,
+        unfavorite,
+    } = body(c).await?;
     let membership_id = membership.id;
     let user_id = membership.user_id;
     c.app()
@@ -178,7 +181,7 @@ async fn put_category(c: &mut Ctx) -> Result {
             let category_id = room_category_id
                 .map(|id| owned(tx.conn(), user_id, id).map(|row| row.id))
                 .transpose()?;
-            membership.update_category(tx, category_id)
+            membership.update_category_and_favorite(tx, category_id, unfavorite.unwrap_or(false))
         })
         .await
         .map_err(db_error)?;

@@ -461,12 +461,28 @@ impl Membership {
     /// Each organising write re-reads the row first, so a change another tab committed since
     /// this copy was read isn't undone.
     pub fn update_category(&mut self, tx: &mut Tx<'_>, category_id: Option<i64>) -> Result<()> {
+        self.update_category_and_favorite(tx, category_id, false)
+    }
+
+    /// Assign/unassign a personal category and, when `unfavorite` is true, clear
+    /// `favorite_position` in a single atomic write and single `SidebarOrganized` event.
+    pub fn update_category_and_favorite(
+        &mut self,
+        tx: &mut Tx<'_>,
+        category_id: Option<i64>,
+        unfavorite: bool,
+    ) -> Result<()> {
         self.reload(tx.conn())?;
         self.validate_organization(tx.conn(), category_id)?;
-        if self.room_category_id != category_id {
+        let next_favorite = if unfavorite {
+            None
+        } else {
+            self.favorite_position
+        };
+        if self.room_category_id != category_id || self.favorite_position != next_favorite {
             tx.conn().execute_cached(
-                "UPDATE memberships SET room_category_id = ?, updated_at = ? WHERE id = ?",
-                params![category_id, tx.now(), self.id],
+                "UPDATE memberships SET room_category_id = ?, favorite_position = ?, updated_at = ? WHERE id = ?",
+                params![category_id, next_favorite, tx.now(), self.id],
             )?;
             self.reload(tx.conn())?;
             self.emit_organized(tx, vec![self.id]);

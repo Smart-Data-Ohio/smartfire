@@ -1742,3 +1742,116 @@ async fn personal_categories_accept_directs_boards_voice_and_stages_while_shared
     }
     server.abort();
 }
+
+#[tokio::test]
+async fn assigning_category_with_unfavorite_is_atomic_and_rejects_deleted_categories() {
+    let Some(a) = app(true).await else { return };
+    clean_slate(&a).await;
+    let (addr, server) = serve(&a).await;
+    let mut david = a.sign_in(DAVID).await;
+    let mut sync = Sync::connect(addr, &david.cookie_header(), &[]).await;
+    sync.welcome().await;
+
+    let reply = send(
+        &mut david,
+        Method::POST,
+        "/api/v1/room_categories",
+        json!({"name": "People"}),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::CREATED);
+    let people: api::RoomCategory = parse(&reply);
+    sync.until(
+        |e| matches!(&e.payload, api::SyncPayload::SidebarCategoryUpserted(c) if c.id == people.id),
+        |_| false,
+    )
+    .await;
+
+    // Star the DM first.
+    let starred: api::SidebarRow = ok(&david
+        .write(Req::new(
+            Method::POST,
+            &format!("/api/v1/rooms/{DIRECT_DAVID_JASON}/favorite"),
+        ))
+        .await);
+    assert!(starred.membership.favorite_position.is_some());
+    sync.until(row_of(DIRECT_DAVID_JASON), |_| false).await;
+
+    // Unknown/deleted category with unfavorite: true returns 404 and leaves the DM starred.
+    let assign_path = format!("/api/v1/rooms/{DIRECT_DAVID_JASON}/category");
+    let missing = send(
+        &mut david,
+        Method::PUT,
+        &assign_path,
+        json!({"roomCategoryId": 999_999, "unfavorite": true}),
+    )
+    .await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+    let after_missing = a
+        .db()
+        .read(|conn| Membership::find_by_room_and_user(conn, DIRECT_DAVID_JASON, DAVID))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(after_missing.favorite_position.is_some());
+    assert_eq!(after_missing.room_category_id, None);
+
+    // Valid category with unfavorite: true updates both atomically and emits SidebarRowUpserted.
+    let moved: api::SidebarRow = ok(&send(
+        &mut david,
+        Method::PUT,
+        &assign_path,
+        json!({"roomCategoryId": people.id, "unfavorite": true}),
+    )
+    .await);
+    assert_eq!(moved.membership.room_category_id, Some(people.id));
+    assert_eq!(moved.membership.favorite_position, None);
+    sync.until(
+        |e| {
+            matches!(
+                &e.payload,
+                api::SyncPayload::SidebarRowUpserted(r)
+                    if r.room.id == DIRECT_DAVID_JASON
+                        && r.membership.room_category_id == Some(people.id)
+                        && r.membership.favorite_position.is_none()
+            )
+        },
+        |_| false,
+    )
+    .await;
+
+    // Re-star while underlying category is already `people.id`, then unfavorite back into `people.id`.
+    let restarred: api::SidebarRow = ok(&david
+        .write(Req::new(
+            Method::POST,
+            &format!("/api/v1/rooms/{DIRECT_DAVID_JASON}/favorite"),
+        ))
+        .await);
+    assert!(restarred.membership.favorite_position.is_some());
+    assert_eq!(restarred.membership.room_category_id, Some(people.id));
+    sync.until(row_of(DIRECT_DAVID_JASON), |_| false).await;
+
+    let unstarred: api::SidebarRow = ok(&send(
+        &mut david,
+        Method::PUT,
+        &assign_path,
+        json!({"roomCategoryId": people.id, "unfavorite": true}),
+    )
+    .await);
+    assert_eq!(unstarred.membership.room_category_id, Some(people.id));
+    assert_eq!(unstarred.membership.favorite_position, None);
+    sync.until(
+        |e| {
+            matches!(
+                &e.payload,
+                api::SyncPayload::SidebarRowUpserted(r)
+                    if r.room.id == DIRECT_DAVID_JASON
+                        && r.membership.room_category_id == Some(people.id)
+                        && r.membership.favorite_position.is_none()
+            )
+        },
+        |_| false,
+    )
+    .await;
+    server.abort();
+}

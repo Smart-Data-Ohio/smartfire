@@ -336,6 +336,51 @@ describe("mock sidebar organisation", () => {
       expect(categoryRemovedIndex).toBeGreaterThan(removedIndex);
     });
 
+    it("assigns category and unstars atomically with unfavorite: true, leaving the star intact on 404", async () => {
+      const { server } = harness();
+
+      // Failing 404 leaves Maya starred.
+      const missing = await send(server, "PUT", `/api/v1/rooms/${ROOM_IDS.dmMaya}/category`, {
+        roomCategoryId: 99,
+        unfavorite: true,
+      });
+
+      expect(missing.status).toBe(404);
+      expect((await rowOf(server, ROOM_IDS.dmMaya))?.membership.favoritePosition).not.toBeNull();
+
+      // Valid move atomically sets category and clears favoritePosition in one sync event.
+      const events = collect(server);
+
+      const moved = await expectStatus<SidebarRowType>(
+        server,
+        "PUT",
+        `/api/v1/rooms/${ROOM_IDS.dmMaya}/category`,
+        { roomCategoryId: CATEGORY_IDS.team, unfavorite: true },
+        200,
+      );
+
+      expect(moved.membership.roomCategoryId).toBe(CATEGORY_IDS.team);
+      expect(moved.membership.favoritePosition).toBeNull();
+      expect(events.map((event) => event.type)).toEqual(["sidebar.row.upserted"]);
+
+      // Re-star Maya while keeping underlying Team category, then atomically unstar into Team again.
+      await expectStatus(server, "POST", `/api/v1/rooms/${ROOM_IDS.dmMaya}/favorite`, null, 200);
+
+      const unstarEvents = collect(server);
+
+      const unstarred = await expectStatus<SidebarRowType>(
+        server,
+        "PUT",
+        `/api/v1/rooms/${ROOM_IDS.dmMaya}/category`,
+        { roomCategoryId: CATEGORY_IDS.team, unfavorite: true },
+        200,
+      );
+
+      expect(unstarred.membership.roomCategoryId).toBe(CATEGORY_IDS.team);
+      expect(unstarred.membership.favoritePosition).toBeNull();
+      expect(unstarEvents.map((event) => event.type)).toEqual(["sidebar.row.upserted"]);
+    });
+
     it("favourites append, unfavourites leave a gap, a move renumbers from 0", async () => {
       const { server } = harness();
 

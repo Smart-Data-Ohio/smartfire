@@ -247,41 +247,48 @@ describe("DeleteCategoryDialog", () => {
     }[] = [
       {
         destinations: [
-          { home: "direct", section: "Direct messages" },
-          { home: "direct", section: "Direct messages" },
+          { key: "direct", home: "direct", label: "Direct messages" },
+          { key: "direct", home: "direct", label: "Direct messages" },
         ],
         expected: "Its 2 conversations go back to Direct messages",
       },
       {
-        destinations: [{ home: "direct", section: "Direct messages" }],
+        destinations: [{ key: "direct", home: "direct", label: "Direct messages" }],
         expected: "Its conversation goes back to Direct messages",
       },
       {
-        destinations: [{ home: "boards", section: "Boards" }],
+        destinations: [{ key: "boards", home: "boards", label: "Boards" }],
         expected: "Its board goes back to Boards",
       },
       {
-        destinations: [{ home: "boards", section: "Product" }],
+        destinations: [{ key: "shared-30", home: "boards", label: "Product" }],
         expected: "Its board goes back to Product",
       },
       {
         destinations: [
-          { home: "boards", section: "Product" },
-          { home: "boards", section: "Boards" },
+          { key: "shared-30", home: "boards", label: "Product" },
+          { key: "shared-31", home: "boards", label: "Product" },
         ],
         expected: "Its 2 boards go back to their sections",
       },
       {
         destinations: [
-          { home: "voice", section: "Voice" },
-          { home: "voice", section: "Voice" },
+          { key: "shared-30", home: "boards", label: "Product" },
+          { key: "boards", home: "boards", label: "Boards" },
+        ],
+        expected: "Its 2 boards go back to their sections",
+      },
+      {
+        destinations: [
+          { key: "voice", home: "voice", label: "Voice" },
+          { key: "voice", home: "voice", label: "Voice" },
         ],
         expected: "Its 2 voice channels go back to Voice",
       },
       {
         destinations: [
-          { home: "channels", section: "Channels" },
-          { home: "direct", section: "Direct messages" },
+          { key: "channels", home: "channels", label: "Channels" },
+          { key: "direct", home: "direct", label: "Direct messages" },
         ],
         expected: "Its 2 conversations go back to their sections",
       },
@@ -371,6 +378,69 @@ describe("a room's menu", () => {
     await user.click(screen.getByRole("menuitem", { name: "Move down" }));
     expect(favorites()).toEqual([MAYA, ENGINEERING]);
     await waitFor(() => expect(favoriteRows(store.getState().sidebar).at(0)?.room.id).toBe(MAYA));
+  });
+
+  it("moves a favourite DM past interleaved channel favourites in the DMs tab", async () => {
+    const ENGINEERING = SEED_IDS.rooms.engineering;
+    const MAYA = SEED_IDS.rooms.dmMaya;
+    const EMBER = SEED_IDS.rooms.dmEmber;
+
+    const current = store.getState().sidebar;
+
+    const csrf = { "x-csrf-token": network.server.csrfToken() };
+
+    // With only one starred DM (Maya) alongside #engineering, DMs tab offers no Move up/down.
+    setDestination("dms");
+    await open(seeded(MAYA));
+    expect(screen.queryByRole("menuitem", { name: "Move up" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Move down" })).toBeNull();
+    cleanup();
+
+    // Seed Home favourites as [Maya (0), #engineering (1), Ember (2)] on both mock and store.
+    await network.server.handle({
+      method: "POST",
+      path: `/api/v1/rooms/${EMBER}/favorite`,
+      headers: csrf,
+    });
+    await network.server.handle({
+      method: "PATCH",
+      path: `/api/v1/rooms/${MAYA}/favorite`,
+      headers: csrf,
+      body: { position: 0 },
+    });
+
+    const latest: SidebarData = await (await fetch("/api/v1/sidebar")).json();
+
+    mutations.loadSidebar(latest, sidebarRowClock());
+
+    const favorites = () =>
+      favoriteRows(organizedSidebar(store.getState().sidebar)).map((entry) => entry.room.id);
+
+    const dmFavorites = () =>
+      favoriteRows(organizedSidebar(store.getState().sidebar))
+        .filter((entry) => entry.room.kind === "direct")
+        .map((entry) => entry.room.id);
+
+    expect(favorites()).toEqual([MAYA, ENGINEERING, EMBER]);
+    expect(dmFavorites()).toEqual([MAYA, EMBER]);
+    expect(current.status).toBe("ready");
+
+    const user = await open(seeded(MAYA));
+
+    expect(screen.getByRole("menuitem", { name: "Move up" }).getAttribute("aria-disabled")).toBe(
+      "true",
+    );
+    await user.click(screen.getByRole("menuitem", { name: "Move down" }));
+
+    expect(dmFavorites()).toEqual([EMBER, MAYA]);
+    expect(favorites()).toEqual([ENGINEERING, EMBER, MAYA]);
+    await waitFor(() =>
+      expect(favoriteRows(store.getState().sidebar).map((entry) => entry.room.id)).toEqual([
+        ENGINEERING,
+        EMBER,
+        MAYA,
+      ]),
+    );
   });
 
   it("offers no Move up or down for a room that isn't a favourite", async () => {

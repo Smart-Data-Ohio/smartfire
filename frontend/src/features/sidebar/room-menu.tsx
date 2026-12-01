@@ -32,6 +32,7 @@ import { ROOM_KIND_ICON } from "../room/room-icon.ts";
 import { leaveNoun } from "../rooms/room-forms.ts";
 import { settingsOverState } from "../rooms/room-settings-host.tsx";
 import { toastFailure } from "../settings/settings-parts.tsx";
+import { type Destination, useDestination } from "../shell/view-store.ts";
 import {
   markRead,
   moveRoom,
@@ -39,7 +40,7 @@ import {
   setInvolvement,
   toggleFavorite,
 } from "./organize-commands.ts";
-import { involvementChoice, involvementChoices } from "./organize-model.ts";
+import { favoriteSlotMapper, involvementChoice, involvementChoices } from "./organize-model.ts";
 import { HOME_TITLES, type HomeSectionKind, homeSection } from "./sections.ts";
 
 /** A row's open menu: where it hangs (a viewport box) and how it was opened. */
@@ -155,21 +156,55 @@ function shownFavorites(state: State): readonly SidebarRow[] {
   );
 }
 
-/** Where a room sits among the shown favourites, and how many there are. */
+/** The favourites visible in the current destination (all on Home, direct only on DMs). */
+function visibleFavorites(state: State, destination: Destination): readonly SidebarRow[] {
+  const all = shownFavorites(state);
+
+  return destination === "dms" ? all.filter((row) => row.room.kind === "direct") : all;
+}
+
+/** Target index in the full favourites order for moving `roomId` up or down one visible row. */
+function favoriteMoveIndex(
+  state: State,
+  roomId: number,
+  destination: Destination,
+  delta: -1 | 1,
+): number | null {
+  const all = shownFavorites(state);
+  const visible = destination === "dms" ? all.filter((row) => row.room.kind === "direct") : all;
+  const index = visible.findIndex((row) => row.room.id === roomId);
+  const next = index + delta;
+
+  if (index === -1 || next < 0 || next >= visible.length) {
+    return null;
+  }
+
+  const others = visible.filter((row) => row.room.id !== roomId);
+
+  return favoriteSlotMapper(all, others, roomId)(next);
+}
+
+/** Where a room sits among the visible favourites, and its full-order Move up/down targets. */
 interface FavoritePlace {
   /** -1 when the room isn't a favourite. */
   readonly index: number;
   readonly count: number;
+  readonly upIndex: number | null;
+  readonly downIndex: number | null;
 }
 
-function useFavoritePlace(roomId: number): FavoritePlace {
+function useFavoritePlace(roomId: number, destination: Destination): FavoritePlace {
   const index = useStore((state) =>
-    shownFavorites(state).findIndex((row) => row.room.id === roomId),
+    visibleFavorites(state, destination).findIndex((row) => row.room.id === roomId),
   );
 
-  const count = useStore((state) => shownFavorites(state).length);
+  const count = useStore((state) => visibleFavorites(state, destination).length);
 
-  return { index, count };
+  const upIndex = useStore((state) => favoriteMoveIndex(state, roomId, destination, -1));
+
+  const downIndex = useStore((state) => favoriteMoveIndex(state, roomId, destination, 1));
+
+  return { index, count, upIndex, downIndex };
 }
 
 /** The workspace's shared layout as a room's menu offers it. */
@@ -290,10 +325,11 @@ export function RoomMenuItems({
   const closeDirect = useCloseDirect();
   const preferences = useStore((state) => state.sidebar.notificationPreferences);
   const now = useStore((state) => state.sidebar.notificationClock ?? 0);
+  const destination = useDestination();
   const timedMute = roomMuted(preferences, row.room.id, now);
   const { favoritePosition, roomCategoryId, involvement, unreadAt } = row.membership;
   const starred = favoritePosition !== null;
-  const favorite = useFavoritePlace(row.room.id);
+  const favorite = useFavoritePlace(row.room.id, destination);
   const { kind } = row.room;
   // Nothing in your note-to-self notifies you, so it has no levels to choose.
   const self = isNoteToSelf(row);
@@ -323,14 +359,22 @@ export function RoomMenuItems({
         // Reordering without a drag (touch has none): the same move a drop makes.
         <>
           <MenuItem
-            disabled={favorite.index === 0}
-            onSelect={() => moveRoom(row, { kind: "favorite", index: favorite.index - 1 })}
+            disabled={favorite.upIndex === null}
+            onSelect={() => {
+              if (favorite.upIndex !== null) {
+                moveRoom(row, { kind: "favorite", index: favorite.upIndex });
+              }
+            }}
           >
             Move up
           </MenuItem>
           <MenuItem
-            disabled={favorite.index === favorite.count - 1}
-            onSelect={() => moveRoom(row, { kind: "favorite", index: favorite.index + 1 })}
+            disabled={favorite.downIndex === null}
+            onSelect={() => {
+              if (favorite.downIndex !== null) {
+                moveRoom(row, { kind: "favorite", index: favorite.downIndex });
+              }
+            }}
           >
             Move down
           </MenuItem>

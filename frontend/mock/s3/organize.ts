@@ -232,10 +232,22 @@ export function createOrganize(ctx: S2Context, settings: SettingsModule): Organi
       throw validation("roomCategoryId", "Room category must be a number or null");
     }
 
+    const rawUnfavorite = field(body, "unfavorite");
+    const unfavorite = booleanField(body, "unfavorite");
+
+    if (rawUnfavorite !== undefined && rawUnfavorite !== null && unfavorite === null) {
+      throw validation("unfavorite", "Unfavorite must be a boolean");
+    }
+
     if (categoryId !== null) categoryOr404(categoryId);
 
-    if (record.membership.roomCategoryId !== categoryId) {
-      setMembership(record, { roomCategoryId: categoryId });
+    const nextFavorite = unfavorite === true ? null : record.membership.favoritePosition;
+
+    if (
+      record.membership.roomCategoryId !== categoryId ||
+      record.membership.favoritePosition !== nextFavorite
+    ) {
+      setMembership(record, { roomCategoryId: categoryId, favoritePosition: nextFavorite });
       ctx.publish(rowEvents([record]));
     }
 

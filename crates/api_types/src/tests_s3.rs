@@ -591,8 +591,16 @@ fn sidebar_organisation_requests_round_trip() {
     assert_wire(
         &AssignRoomCategory {
             room_category_id: None,
+            unfavorite: None,
         },
         json!({"roomCategoryId": null}),
+    );
+    assert_wire(
+        &AssignRoomCategory {
+            room_category_id: Some(3),
+            unfavorite: Some(true),
+        },
+        json!({"roomCategoryId": 3, "unfavorite": true}),
     );
     assert_wire(&MoveFavorite { position: 0 }, json!({"position": 0}));
     assert_wire(&FavoriteList { rows: vec![] }, json!({"rows": []}));

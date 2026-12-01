@@ -180,16 +180,27 @@ const placeOnServer = Effect.fn("organize.placeOnServer")(function* (
     return;
   }
 
-  // Assign the category before unstarring so a failed category move (e.g. deleted category, 404)
-  // leaves a starred room safely in Favourites instead of dropping it out.
+  if (slot.kind === "unfavorite") {
+    if (favorite) {
+      yield* organizing(Effect.map(api.unfavorite(roomId), (row) => [row]));
+    }
+
+    return;
+  }
+
   const categoryId = categoryAfter(slot, row.membership.roomCategoryId);
+
+  // Moving a starred room into a category (or home) sends a single atomic PUT with
+  // `unfavorite: true`, even when cached `roomCategoryId` already matches — so a category
+  // deleted elsewhere still 404s without dropping the star, and one write updates both.
+  if (favorite) {
+    yield* organizing(Effect.map(api.assignCategory(roomId, categoryId, true), (row) => [row]));
+
+    return;
+  }
 
   if (canCategorize(row) && categoryId !== row.membership.roomCategoryId) {
     yield* organizing(Effect.map(api.assignCategory(roomId, categoryId), (row) => [row]));
-  }
-
-  if (favorite) {
-    yield* organizing(Effect.map(api.unfavorite(roomId), (row) => [row]));
   }
 });
 

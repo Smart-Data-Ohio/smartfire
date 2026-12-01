@@ -230,46 +230,59 @@ export function sharedGroupFor(
 }
 
 /**
- * Translates an insertion index among `visibleOthers` (filtered favourites in the DMs tab) into
- * the corresponding 0-based index among all shown favourites (`fullFavorites`).
+ * Builds an O(1) mapper from a 0-based insertion index among `visibleOthers` (filtered favourites
+ * in the DMs tab) to the corresponding 0-based index among all shown favourites (`fullFavorites`).
  */
-function favoriteSlotIndex(
+export function favoriteSlotMapper(
   fullFavorites: readonly SidebarRow[],
   visibleOthers: readonly SidebarRow[],
-  visibleIndex: number,
-  row: SidebarRow,
-): number {
-  const current = fullFavorites.findIndex((candidate) => candidate.room.id === row.room.id);
+  rowId: number,
+): (visibleIndex: number) => number {
+  const fullIndexById = new Map<number, number>();
+  const fullOtherIndexById = new Map<number, number>();
 
-  if (current !== -1) {
-    const visibleCurrent = visibleOthers.filter(
-      (candidate) =>
-        fullFavorites.findIndex((held) => held.room.id === candidate.room.id) < current,
-    ).length;
+  for (let i = 0; i < fullFavorites.length; i += 1) {
+    const candidate = fullFavorites[i];
 
-    if (visibleIndex === visibleCurrent) {
-      return current;
+    if (candidate === undefined) continue;
+
+    fullIndexById.set(candidate.room.id, i);
+
+    if (candidate.room.id !== rowId) {
+      fullOtherIndexById.set(candidate.room.id, fullOtherIndexById.size);
     }
   }
 
-  const fullOthers = fullFavorites.filter((candidate) => candidate.room.id !== row.room.id);
-  const anchor = visibleOthers[visibleIndex];
+  const current = fullIndexById.get(rowId) ?? -1;
+  const fullOtherCount = fullOtherIndexById.size;
 
-  if (anchor !== undefined) {
-    const at = fullOthers.findIndex((candidate) => candidate.room.id === anchor.room.id);
+  const visibleCurrent =
+    current === -1
+      ? -1
+      : visibleOthers.filter((candidate) => (fullIndexById.get(candidate.room.id) ?? -1) < current)
+          .length;
 
-    return at === -1 ? fullOthers.length : at;
-  }
+  return (visibleIndex: number): number => {
+    if (current !== -1 && visibleIndex === visibleCurrent) {
+      return current;
+    }
 
-  const after = visibleOthers[visibleIndex - 1];
+    const anchor = visibleOthers[visibleIndex];
 
-  if (after !== undefined) {
-    const at = fullOthers.findIndex((candidate) => candidate.room.id === after.room.id);
+    if (anchor !== undefined) {
+      return fullOtherIndexById.get(anchor.room.id) ?? fullOtherCount;
+    }
 
-    return at === -1 ? fullOthers.length : at + 1;
-  }
+    const after = visibleOthers[visibleIndex - 1];
 
-  return fullOthers.length;
+    if (after !== undefined) {
+      const at = fullOtherIndexById.get(after.room.id);
+
+      return at === undefined ? fullOtherCount : at + 1;
+    }
+
+    return fullOtherCount;
+  };
 }
 
 /**
@@ -293,12 +306,11 @@ export function targetForSection(
 
   const slotIndex =
     section.kind === "favorites" && context.favorites !== undefined
-      ? favoriteSlotIndex(
+      ? favoriteSlotMapper(
           context.favorites,
           section.rows.filter((candidate) => candidate.room.id !== row.room.id),
-          index,
-          row,
-        )
+          row.room.id,
+        )(index)
       : index;
 
   const slot = slotForSection(section, row, slotIndex, context.sharedHome(row.room.id));
@@ -351,14 +363,16 @@ export function roomTargets(
     const others = section.rows.filter((candidate) => candidate.room.id !== row.room.id);
 
     if (section.kind === "favorites") {
+      const mapIndex =
+        context.favorites === undefined
+          ? (index: number) => index
+          : favoriteSlotMapper(context.favorites, others, row.room.id);
+
       return gaps("Favourites", others, (index) => ({
         kind: "room",
         slot: {
           kind: "favorite",
-          index:
-            context.favorites === undefined
-              ? index
-              : favoriteSlotIndex(context.favorites, others, index, row),
+          index: mapIndex(index),
         },
       }));
     }

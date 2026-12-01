@@ -96,5 +96,6 @@ the sidebar renders them in a constant number of queries.
 | PATCH | `/rooms/:id/favorite` (`position`) | Move a favourite |
 | POST / PATCH / DELETE | `/room_categories` | Manage categories |
 | GET | `/room_categories.json` | List categories for the room menu |
-| PATCH | `/rooms/:id/category_assignment` | Assign a conversation to a category |
+| PUT | `/api/v1/rooms/:id/category` | Assign any conversation to a personal category |
+| PATCH | `/rooms/:id/category_assignment` | Legacy channel-only category assignment |
 | PUT | `/rooms/:id/involvement` (`muted`) | Mute / unmute |

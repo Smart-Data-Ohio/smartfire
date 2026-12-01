@@ -202,9 +202,8 @@ describe("organize actions", () => {
 
       expect(requests.map((request) => `${request.method} ${request.path}`)).toEqual([
         "PUT /rooms/3/category",
-        "DELETE /rooms/3/favorite",
       ]);
-      expect(requests[0]?.body).toEqual({ roomCategoryId: team.id });
+      expect(requests[0]?.body).toEqual({ roomCategoryId: team.id, unfavorite: true });
     }).pipe(Effect.provide(FakeApi.layerClient)),
   );
 
@@ -725,8 +724,50 @@ describe("organize actions", () => {
         const requests = yield* fake.requests;
 
         expect(Exit.isFailure(exit)).toBe(true);
-        expect(requests.map((request) => `${request.method} ${request.path}`)).toEqual([
-          "PUT /rooms/4/category",
+        expect(requests.map((request) => [request.method, request.path, request.body])).toEqual([
+          ["PUT", "/rooms/4/category", { roomCategoryId: team.id, unfavorite: true }],
+        ]);
+        expect(store.getState().sidebar.rows[4]?.membership.favoritePosition).toBe(1);
+        expect(view().rows[4]?.membership.favoritePosition).toBe(1);
+        expect(overlayIsEmpty()).toBe(true);
+      }).pipe(Effect.provide(FakeApi.layerClient)),
+  );
+
+  it.effect(
+    "still validates the category via PUT with unfavorite: true when a starred DM already had that cached roomCategoryId",
+    () =>
+      Effect.gen(function* () {
+        const starredInTeam = withMembership(ada, {
+          favoritePosition: 1,
+          roomCategoryId: team.id,
+        });
+
+        mutations.reset();
+        mutations.setMe(meFixture);
+        mutations.loadSidebar(
+          { ...sidebarFixture([general, engineering, starredInTeam]), categories: [launch, team] },
+          sidebarRowClock(),
+        );
+
+        const fake = yield* FakeApi;
+
+        yield* fake.reply(
+          "DELETE /rooms/4/favorite",
+          withMembership(ada, { favoritePosition: null, roomCategoryId: null }),
+        );
+        yield* fake.route("PUT /rooms/4/category", () =>
+          Effect.fail(new NotFound({ message: "Room category not found" })),
+        );
+
+        const exit = yield* Effect.exit(
+          organize.moveRoom(4, { kind: "category", categoryId: team.id }),
+        );
+
+        const requests = yield* fake.requests;
+
+        expect(Exit.isFailure(exit)).toBe(true);
+        expect(requests.map((request) => [request.method, request.path, request.body])).toEqual([
+          ["PUT", "/rooms/4/category", { roomCategoryId: team.id, unfavorite: true }],
         ]);
         expect(store.getState().sidebar.rows[4]?.membership.favoritePosition).toBe(1);
         expect(view().rows[4]?.membership.favoritePosition).toBe(1);

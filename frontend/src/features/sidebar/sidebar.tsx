@@ -1377,12 +1377,11 @@ export function Sidebar() {
   const deletingDestinations: readonly DeleteDestination[] = deletingRooms.map((row) => {
     const home = homeSection(row);
     const sharedId = row.room.kind === "direct" ? null : (homes.get(row.room.id) ?? null);
+    const sharedLabel = sharedId === null ? undefined : sharedById.get(sharedId);
 
-    return {
-      home,
-      section:
-        sharedId === null ? HOME_TITLES[home] : (sharedById.get(sharedId) ?? HOME_TITLES[home]),
-    };
+    return sharedId !== null && sharedLabel !== undefined
+      ? { key: `shared-${sharedId}`, home, label: sharedLabel }
+      : { key: home, home, label: HOME_TITLES[home] };
   });
 
   return (

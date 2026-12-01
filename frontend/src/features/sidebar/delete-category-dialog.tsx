@@ -4,12 +4,14 @@ import { HOME_TITLES, type HomeSectionKind } from "./sections.ts";
 
 /** Where one conversation in a deleted personal category goes back to. */
 export interface DeleteDestination {
+  /** Stable section identity (e.g. `shared-30` vs `shared-31`, or `boards`), not display name. */
+  readonly key: string;
   readonly home: HomeSectionKind;
-  readonly section: string;
+  readonly label: string;
 }
 
 const DEFAULT_DESTINATIONS: readonly DeleteDestination[] = [
-  { home: "channels", section: HOME_TITLES.channels },
+  { key: "channels", home: "channels", label: HOME_TITLES.channels },
 ];
 
 interface DeleteCategoryDialogProps<C extends { readonly name: string }> {
@@ -53,12 +55,12 @@ function consequence(
     destinations !== undefined && destinations.length > 0 ? destinations : DEFAULT_DESTINATIONS;
 
   const homes = new Set<HomeSectionKind>(list.map((destination) => destination.home));
-  const sections = new Set<string>(list.map((destination) => destination.section));
+  const sections = new Map(list.map((destination) => [destination.key, destination.label]));
   const [onlyHome] = homes;
   const noun = homes.size === 1 && onlyHome !== undefined ? NOUNS[onlyHome] : NOUNS.direct;
   const subject = roomCount === 1 ? `Its ${noun.one} goes` : `Its ${roomCount} ${noun.many} go`;
-  const [onlySection] = sections;
-  const target = sections.size === 1 && onlySection !== undefined ? onlySection : "their sections";
+  const [onlyLabel] = sections.values();
+  const target = sections.size === 1 && onlyLabel !== undefined ? onlyLabel : "their sections";
 
   return `${subject} back to ${target}; nothing is deleted but the category. Only you see your categories.`;
 }

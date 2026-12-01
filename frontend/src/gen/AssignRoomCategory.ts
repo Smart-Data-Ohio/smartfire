@@ -6,6 +6,12 @@
  * room's [`SidebarRow`] and publishes it as `sidebar.row.upserted`.
  *
  * Any room kind (channels, direct messages, boards, voice and stage rooms) can be placed in a
- * personal category. A favourite keeps its category but shows under Favourites while it's one.
+ * personal category. A favourite keeps its category but shows under Favourites while it's one;
+ * pass `unfavorite: true` to move a starred room out of Favourites and into the category in one
+ * atomic write.
  */
-export type AssignRoomCategory = { roomCategoryId: number | null, };
+export type AssignRoomCategory = { roomCategoryId: number | null,
+/**
+ * Left out (or `false`) keeps the room's favourite state; `true` also clears it atomically.
+ */
+unfavorite?: boolean, };

@@ -106,12 +106,18 @@ pub struct RoomCategoryRemoved {
 /// room's [`SidebarRow`] and publishes it as `sidebar.row.upserted`.
 ///
 /// Any room kind (channels, direct messages, boards, voice and stage rooms) can be placed in a
-/// personal category. A favourite keeps its category but shows under Favourites while it's one.
+/// personal category. A favourite keeps its category but shows under Favourites while it's one;
+/// pass `unfavorite: true` to move a starred room out of Favourites and into the category in one
+/// atomic write.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct AssignRoomCategory {
     pub room_category_id: Option<i64>,
+    /// Left out (or `false`) keeps the room's favourite state; `true` also clears it atomically.
+    #[ts(optional)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unfavorite: Option<bool>,
 }
 
 /// `PATCH /api/v1/rooms/:id/favorite`: move a favourite to `position`, 0-based among the
