@@ -244,7 +244,7 @@ describe("organize actions", () => {
       expect(created.id).toBe(9);
       expect(whileAssigning).toEqual([1, 2, 9]);
       expect(placedWhileAssigning).toBe(9);
-      expect(requests.at(-1)?.body).toEqual({ roomCategoryId: 9 });
+      expect(requests.at(-1)?.body).toEqual({ roomCategoryId: 9, unfavorite: true });
       expect(view().categories.map((category) => category.id)).toEqual([1, 2, 9]);
       expect(view().rows[1]?.membership.roomCategoryId).toBe(9);
       expect(overlayIsEmpty()).toBe(true);
@@ -687,8 +687,8 @@ describe("organize actions", () => {
       const requests = yield* fake.requests;
 
       expect(requests.map((request) => [request.method, request.path, request.body])).toEqual([
-        ["PUT", "/rooms/4/category", { roomCategoryId: team.id }],
-        ["PUT", "/rooms/4/category", { roomCategoryId: null }],
+        ["PUT", "/rooms/4/category", { roomCategoryId: team.id, unfavorite: true }],
+        ["PUT", "/rooms/4/category", { roomCategoryId: null, unfavorite: true }],
       ]);
       expect(view().rows[4]?.membership.roomCategoryId).toBeNull();
     }).pipe(Effect.provide(FakeApi.layerClient)),

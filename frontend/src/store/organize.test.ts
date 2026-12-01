@@ -165,6 +165,37 @@ describe("sidebar organisation reducers", () => {
     expect(isInSlot(view, categorizedDm, { kind: "home" })).toBe(false);
   });
 
+  it("counts only shown favourites (excluding invisible rooms) in favoriteRows, placementPatches and isInSlot", () => {
+    const hiddenEng = withMembership(sidebarRowFixture(3, "engineering"), {
+      favoritePosition: 0,
+      involvement: "invisible",
+    });
+
+    const maya = withMembership(sidebarRowFixture(4, "Maya", "direct", [2]), {
+      favoritePosition: 1,
+    });
+
+    const ember = withMembership(sidebarRowFixture(5, "Ember", "direct", [3]), {
+      favoritePosition: 2,
+    });
+
+    const state = loadSidebar(
+      initialState,
+      { ...sidebarFixture([hiddenEng, maya, ember]), categories: [launch, team] },
+      0,
+    );
+
+    const view = state.sidebar;
+
+    expect(favoriteRows(view).map((row) => row.room.id)).toEqual([4, 5]);
+    expect(isInSlot(view, maya, { kind: "favorite", index: 0 })).toBe(true);
+    expect(isInSlot(view, maya, { kind: "favorite", index: 1 })).toBe(false);
+    expect(placementPatches(view, 4, { kind: "favorite", index: 1 })).toEqual({
+      5: { favoritePosition: 0 },
+      4: { favoritePosition: 1 },
+    });
+  });
+
   it("allows every sidebar room kind in a personal category", () => {
     for (const kind of ["open", "closed", "board", "voice", "stage", "direct"] as const) {
       expect(canCategorize(sidebarRowFixture(10, kind, kind))).toBe(true);

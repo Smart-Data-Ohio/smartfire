@@ -371,10 +371,13 @@ export function setMembership(state: State, reply: Membership, since: number): S
   return setDetailMembership(next, membership);
 }
 
-/** The favourites in order, as `view` shows them. */
+/** The shown favourites in order, as `view` draws them (hidden `invisible` rooms excluded). */
 export function favoriteRows(view: SidebarState): readonly SidebarRow[] {
   return Object.values(view.rows)
-    .filter((row) => row.membership.favoritePosition !== null)
+    .filter(
+      (row) =>
+        row.membership.favoritePosition !== null && row.membership.involvement !== "invisible",
+    )
     .sort(byFavoritePosition);
 }
 

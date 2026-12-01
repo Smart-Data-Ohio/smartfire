@@ -151,9 +151,7 @@ export function RoomMuteItems({ roomId }: { readonly roomId: number }) {
 
 /** The favourites the sidebar shows, in order (one being hidden has left). */
 function shownFavorites(state: State): readonly SidebarRow[] {
-  return favoriteRows(organizedSidebar(state.sidebar)).filter(
-    (row) => row.membership.involvement !== "invisible",
-  );
+  return favoriteRows(organizedSidebar(state.sidebar));
 }
 
 /** The favourites visible in the current destination (all on Home, direct only on DMs). */

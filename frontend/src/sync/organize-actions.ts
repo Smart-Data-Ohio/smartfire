@@ -190,17 +190,11 @@ const placeOnServer = Effect.fn("organize.placeOnServer")(function* (
 
   const categoryId = categoryAfter(slot, row.membership.roomCategoryId);
 
-  // Moving a starred room into a category (or home) sends a single atomic PUT with
-  // `unfavorite: true`, even when cached `roomCategoryId` already matches — so a category
-  // deleted elsewhere still 404s without dropping the star, and one write updates both.
-  if (favorite) {
+  // Moving a room into a category (or home) always sends `unfavorite: true` in one atomic PUT,
+  // even when the local cache thinks it isn't starred (another tab may have starred it meanwhile)
+  // or already has the same `roomCategoryId` (another tab may have deleted that category).
+  if (favorite || (canCategorize(row) && categoryId !== row.membership.roomCategoryId)) {
     yield* organizing(Effect.map(api.assignCategory(roomId, categoryId, true), (row) => [row]));
-
-    return;
-  }
-
-  if (canCategorize(row) && categoryId !== row.membership.roomCategoryId) {
-    yield* organizing(Effect.map(api.assignCategory(roomId, categoryId), (row) => [row]));
   }
 });
 

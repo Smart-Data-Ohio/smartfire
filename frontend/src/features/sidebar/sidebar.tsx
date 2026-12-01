@@ -846,10 +846,7 @@ export function Sidebar() {
   const shared = sharedCategories(layout);
   const homes = new Map(layout.rooms.map((place) => [place.roomId, place.workspaceCategoryId]));
 
-  const shownFavorites =
-    destination === "dms"
-      ? favoriteRows(view).filter((row) => row.membership.involvement !== "invisible")
-      : undefined;
+  const shownFavorites = destination === "dms" ? favoriteRows(view) : undefined;
 
   const baseContext = {
     admin,

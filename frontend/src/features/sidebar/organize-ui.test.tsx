@@ -443,6 +443,121 @@ describe("a room's menu", () => {
     );
   });
 
+  it("moves a favourite DM down in the DMs tab even when an earlier channel favourite is hidden in the store", async () => {
+    const ENGINEERING = SEED_IDS.rooms.engineering;
+    const MAYA = SEED_IDS.rooms.dmMaya;
+    const EMBER = SEED_IDS.rooms.dmEmber;
+    const csrf = { "x-csrf-token": network.server.csrfToken() };
+
+    // Favourites on server: [Engineering (0), Maya (1), Ember (2)], then hide Engineering.
+    await network.server.handle({
+      method: "POST",
+      path: `/api/v1/rooms/${EMBER}/favorite`,
+      headers: csrf,
+    });
+    await network.server.handle({
+      method: "PUT",
+      path: `/api/v1/rooms/${ENGINEERING}/involvement`,
+      headers: csrf,
+      body: { involvement: "invisible" },
+    });
+
+    // Simulate the client before `sidebar.row.removed` arrives: Engineering is still in `rows`,
+    // marked `invisible`, ahead of Maya (1) and Ember (2).
+    const current = store.getState().sidebar;
+    const engineeringRow = current.rows[ENGINEERING];
+    const mayaRow = current.rows[MAYA];
+    const emberRow = current.rows[EMBER];
+
+    if (engineeringRow === undefined || mayaRow === undefined || emberRow === undefined) {
+      throw new Error("Missing seeded rows");
+    }
+
+    mutations.loadSidebar(
+      {
+        rows: Object.values(current.rows).map((entry) => {
+          if (entry.room.id === ENGINEERING) {
+            return {
+              ...entry,
+              membership: { ...entry.membership, favoritePosition: 0, involvement: "invisible" },
+            };
+          }
+
+          if (entry.room.id === MAYA) {
+            return { ...entry, membership: { ...entry.membership, favoritePosition: 1 } };
+          }
+
+          if (entry.room.id === EMBER) {
+            return { ...entry, membership: { ...entry.membership, favoritePosition: 2 } };
+          }
+
+          return entry;
+        }),
+        categories: [...current.categories],
+        workspaceLayout: current.workspaceLayout,
+        directPlaceholderUserIds: [...current.placeholderUserIds],
+        users: [],
+        canCreateRooms: current.canCreateRooms,
+      },
+      sidebarRowClock(),
+    );
+
+    setDestination("dms");
+
+    const user = await open(seeded(MAYA));
+
+    await user.click(screen.getByRole("menuitem", { name: "Move down" }));
+
+    await waitFor(() =>
+      expect(
+        favoriteRows(organizedSidebar(store.getState().sidebar))
+          .filter((entry) => entry.room.kind === "direct")
+          .map((entry) => entry.room.id),
+      ).toEqual([EMBER, MAYA]),
+    );
+
+    const serverSidebar: SidebarData = await (await fetch("/api/v1/sidebar")).json();
+
+    expect(
+      serverSidebar.rows
+        .filter((entry) => entry.membership.favoritePosition !== null)
+        .sort(
+          (left, right) =>
+            (left.membership.favoritePosition ?? 0) - (right.membership.favoritePosition ?? 0),
+        )
+        .map((entry) => entry.room.id),
+    ).toEqual([EMBER, MAYA]);
+  });
+
+  it("unstars a DM starred on another tab when moving it into a category via Move to", async () => {
+    const EMBER = SEED_IDS.rooms.dmEmber;
+    const TEAM = SEED_IDS.categories.team;
+    const csrf = { "x-csrf-token": network.server.csrfToken() };
+
+    // Another tab stars Ember on the server before this tab receives the sync event.
+    await network.server.handle({
+      method: "POST",
+      path: `/api/v1/rooms/${EMBER}/favorite`,
+      headers: csrf,
+    });
+    expect(seeded(EMBER).membership.favoritePosition).toBeNull();
+
+    const user = await open(seeded(EMBER));
+
+    await user.click(screen.getByRole("menuitem", { name: "Move to" }));
+    await user.click(screen.getByRole("menuitemradio", { name: "Team" }));
+
+    await waitFor(() =>
+      expect(store.getState().sidebar.rows[EMBER]?.membership.roomCategoryId).toBe(TEAM),
+    );
+
+    const serverSidebar: SidebarData = await (await fetch("/api/v1/sidebar")).json();
+    const ember = serverSidebar.rows.find((entry) => entry.room.id === EMBER);
+
+    expect(ember?.membership.roomCategoryId).toBe(TEAM);
+    expect(ember?.membership.favoritePosition).toBeNull();
+  });
+
   it("offers no Move up or down for a room that isn't a favourite", async () => {
     await open(seeded(QUIET));
 
