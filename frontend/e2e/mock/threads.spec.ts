@@ -100,6 +100,7 @@ test("hovering a reply indicator keeps its width, so its right edge stays hovere
     element.scrollIntoView({ block: "center", behavior: "instant" }),
   );
   await page.mouse.move(0, 0);
+  await expect(indicator.locator(".thread-indicator-last")).toBeVisible();
   const before = await indicator.boundingBox();
 
   if (before === null) {
