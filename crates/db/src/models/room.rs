@@ -419,8 +419,22 @@ impl Room {
             super::ignore_policy::require_contact(tx.conn(), creator_id, user_ids)?;
         }
         let key = (room_type == RoomType::Direct).then(|| Self::direct_member_key_for(user_ids));
-        let mut room = Self::insert(tx, room_type, name, creator_id, key.as_deref(), grants)?;
+        let insert_grants = match grants {
+            OpenRoomGrants::InTransaction => OpenRoomGrants::Explicit,
+            other => other,
+        };
+        let mut room = Self::insert(
+            tx,
+            room_type,
+            name,
+            creator_id,
+            key.as_deref(),
+            insert_grants,
+        )?;
         room.grant_to(tx, user_ids)?;
+        if room_type == RoomType::Open && grants == OpenRoomGrants::InTransaction {
+            grant_to_active_users(tx, room.id)?;
+        }
         if room_type == RoomType::Stage {
             room.make_creator_the_host(tx)?;
         }

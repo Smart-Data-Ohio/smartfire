@@ -160,4 +160,69 @@ describe("template review regressions", () => {
     expect(fold).not.toHaveBeenCalled();
     expect(await get(server, "/api/v1/admin/templates/export")).toEqual(before);
   });
+
+  it("imports open rooms with all active non-personal workspace members", async () => {
+    const { server } = harness();
+
+    const file = {
+      format: "smartfire-template",
+      version: 1,
+      categories: [],
+      rooms: [
+        {
+          kind: "open",
+          name: "template-town-square",
+          iconName: null,
+          topic: null,
+          announcement: false,
+          voiceBitrate: null,
+          voiceUserLimit: null,
+          board: null,
+        },
+      ],
+    };
+
+    const contents = JSON.stringify(file);
+
+    const preview = await expectStatus<TemplatePreview>(
+      server,
+      "POST",
+      "/api/v1/admin/templates/preview",
+      { contents },
+      200,
+    );
+
+    expect(preview.errors).toEqual([]);
+
+    await expectStatus(
+      server,
+      "POST",
+      "/api/v1/admin/templates/import",
+      { contents, expected: preview.template },
+      201,
+    );
+
+    const sidebar = await get<{
+      readonly rows: readonly {
+        readonly room: { readonly id: number; readonly name: string | null };
+      }[];
+    }>(server, "/api/v1/sidebar");
+
+    const created = sidebar.rows.find((row) => row.room.name === "template-town-square");
+
+    expect(created).toBeDefined();
+
+    const form = await get<{ readonly candidateIds: readonly number[] }>(
+      server,
+      "/api/v1/rooms/new?type=open",
+    );
+
+    const edit = await get<{ readonly memberIds: readonly number[] }>(
+      server,
+      `/api/v1/rooms/${created?.room.id}/edit`,
+    );
+
+    expect(edit.memberIds.length).toBeGreaterThan(1);
+    expect(edit.memberIds.length).toBe(form.candidateIds.length);
+  });
 });

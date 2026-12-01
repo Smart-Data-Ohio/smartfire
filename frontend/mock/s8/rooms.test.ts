@@ -7,10 +7,13 @@ import { field } from "../json.ts";
 import { dispatch, type S2Context } from "../s2/context.ts";
 import { collect, expectStatus, get, harness, send } from "../s2/testing.ts";
 import { buildWorld } from "../s3/seed.ts";
+import { AGENT_IDS } from "../s4/agents.ts";
 import { SEED_IDS } from "../server.ts";
 import { createRoomManagement } from "./rooms.ts";
 
 const { rooms, users, viewer } = SEED_IDS;
+
+const agents = AGENT_IDS;
 
 describe("room management mock", () => {
   it("replays each room creation without allocating ids, granting members or publishing again", async () => {
@@ -691,5 +694,152 @@ describe("room management mock", () => {
     );
 
     expect(everyone.detail?.memberCount).toBeGreaterThan(2);
+  });
+
+  it("excludes personal agents from open-channel candidates, explicit userIds, and addEveryone", async () => {
+    const { server } = harness();
+    const form = await get<RoomForm>(server, "/api/v1/rooms/new?type=open");
+
+    expect(form.candidateIds).not.toContain(agents.scout);
+    expect(form.candidateIds).not.toContain(agents.quill);
+    expect(form.candidateIds).toContain(agents.ember);
+    expect(form.candidateIds).toContain(agents.atlas);
+    expect(form.candidateIds).toContain(users.maya);
+
+    const explicit = await expectStatus<RoomMutation>(
+      server,
+      "POST",
+      "/api/v1/rooms",
+      {
+        type: "open",
+        clientRoomId: "open-no-personal-explicit",
+        name: "explicit-open",
+        iconName: null,
+        userIds: [users.maya, agents.scout, agents.quill, agents.atlas],
+      },
+      201,
+    );
+
+    const explicitEdit = await get<RoomForm>(server, `/api/v1/rooms/${explicit.room.id}/edit`);
+
+    expect(explicitEdit.memberIds).not.toContain(agents.scout);
+    expect(explicitEdit.memberIds).not.toContain(agents.quill);
+    expect(explicitEdit.memberIds).toContain(viewer);
+    expect(explicitEdit.memberIds).toContain(users.maya);
+    expect(explicitEdit.memberIds).toContain(agents.atlas);
+
+    const everyone = await expectStatus<RoomMutation>(
+      server,
+      "POST",
+      "/api/v1/rooms",
+      {
+        type: "open",
+        clientRoomId: "open-no-personal-everyone",
+        name: "everyone-open",
+        iconName: null,
+        addEveryone: true,
+      },
+      201,
+    );
+
+    const everyoneEdit = await get<RoomForm>(server, `/api/v1/rooms/${everyone.room.id}/edit`);
+
+    expect(everyoneEdit.memberIds).not.toContain(agents.scout);
+    expect(everyoneEdit.memberIds).not.toContain(agents.quill);
+    expect(everyoneEdit.memberIds).toContain(viewer);
+    expect(everyoneEdit.memberIds).toContain(users.maya);
+    expect(everyoneEdit.memberIds).toContain(agents.atlas);
+    expect(everyoneEdit.memberIds.length).toBe(form.candidateIds.length);
+  });
+
+  it("compares open-channel creation replays against the original request instead of live roster", async () => {
+    const { server } = harness();
+    const form = await get<RoomForm>(server, "/api/v1/rooms/new?type=open");
+
+    const soloBody: CreateRoom = {
+      type: "open",
+      clientRoomId: "mock-replay-after-roster-change",
+      name: "solo-replay",
+      iconName: null,
+    };
+
+    const solo = await expectStatus<RoomMutation>(server, "POST", "/api/v1/rooms", soloBody, 201);
+
+    // Simulate another member joining the room after creation (mutating live roster via closed->open roundtrip).
+    await expectStatus<RoomMutation>(
+      server,
+      "PATCH",
+      `/api/v1/rooms/${solo.room.id}`,
+      { type: "closed", userIds: [viewer, users.maya] },
+      200,
+    );
+    await expectStatus<RoomMutation>(
+      server,
+      "PATCH",
+      `/api/v1/rooms/${solo.room.id}`,
+      { type: "open" },
+      200,
+    );
+
+    const replaySolo = await expectStatus<RoomMutation>(
+      server,
+      "POST",
+      "/api/v1/rooms",
+      soloBody,
+      200,
+    );
+
+    expect(replaySolo.room.id).toBe(solo.room.id);
+
+    // Switching addEveryone: true <-> matching explicit userIds must return 409 Conflict.
+    await expectStatus<RoomMutation>(
+      server,
+      "POST",
+      "/api/v1/rooms",
+      {
+        type: "open",
+        clientRoomId: "mock-flip-from-everyone",
+        name: "flip-a",
+        iconName: null,
+        addEveryone: true,
+      },
+      201,
+    );
+
+    const flippedToExplicit = await send(server, "POST", "/api/v1/rooms", {
+      type: "open",
+      clientRoomId: "mock-flip-from-everyone",
+      name: "flip-a",
+      iconName: null,
+      addEveryone: false,
+      userIds: form.candidateIds,
+    });
+
+    expect(flippedToExplicit.status).toBe(409);
+
+    await expectStatus<RoomMutation>(
+      server,
+      "POST",
+      "/api/v1/rooms",
+      {
+        type: "open",
+        clientRoomId: "mock-flip-to-everyone",
+        name: "flip-b",
+        iconName: null,
+        addEveryone: false,
+        userIds: form.candidateIds,
+      },
+      201,
+    );
+
+    const flippedToEveryone = await send(server, "POST", "/api/v1/rooms", {
+      type: "open",
+      clientRoomId: "mock-flip-to-everyone",
+      name: "flip-b",
+      iconName: null,
+      addEveryone: true,
+    });
+
+    expect(flippedToEveryone.status).toBe(409);
   });
 });

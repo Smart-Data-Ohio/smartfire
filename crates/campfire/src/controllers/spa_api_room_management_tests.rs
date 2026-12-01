@@ -2124,3 +2124,227 @@ async fn spa_api_open_channel_creation_defaults_to_creator_only_with_optional_me
         StatusCode::NOT_FOUND
     );
 }
+
+#[tokio::test]
+async fn spa_api_open_channel_replay_uses_recorded_intent_not_live_roster() {
+    let a = app().await.expect("frozen seeds required");
+    let mut david = a.sign_in(DAVID).await;
+    let mut kevin = a.sign_in(KEVIN).await;
+
+    // (a1) Identical creator-only retry succeeds after another user joins the channel.
+    let solo_body = json!({
+        "type": "open",
+        "clientRoomId": "open-replay-after-join",
+        "name": "replay-solo",
+        "iconName": null
+    });
+    let created_solo = write(&mut david, Method::POST, "/api/v1/rooms", solo_body.clone()).await;
+    assert_eq!(
+        created_solo.status,
+        StatusCode::CREATED,
+        "{}",
+        created_solo.text()
+    );
+    let solo: api::RoomMutation = parse(&created_solo);
+    let joined = write(
+        &mut kevin,
+        Method::POST,
+        &format!("/api/v1/rooms/{}/join", solo.room.id),
+        json!({}),
+    )
+    .await;
+    assert_eq!(joined.status, StatusCode::OK, "{}", joined.text());
+
+    let replay_solo = write(&mut david, Method::POST, "/api/v1/rooms", solo_body).await;
+    assert_eq!(replay_solo.status, StatusCode::OK, "{}", replay_solo.text());
+    assert_eq!(
+        parse::<api::RoomMutation>(&replay_solo).room.id,
+        solo.room.id
+    );
+
+    // (a2) Identical addEveryone retry succeeds even after a member leaves or a new user joins the workspace.
+    let everyone_body = json!({
+        "type": "open",
+        "clientRoomId": "open-replay-everyone-drift",
+        "name": "replay-everyone",
+        "iconName": null,
+        "addEveryone": true
+    });
+    let created_everyone = write(
+        &mut david,
+        Method::POST,
+        "/api/v1/rooms",
+        everyone_body.clone(),
+    )
+    .await;
+    assert_eq!(
+        created_everyone.status,
+        StatusCode::CREATED,
+        "{}",
+        created_everyone.text()
+    );
+    let everyone: api::RoomMutation = parse(&created_everyone);
+    let left = write(
+        &mut kevin,
+        Method::DELETE,
+        &format!("/api/v1/rooms/{}/membership", everyone.room.id),
+        json!({}),
+    )
+    .await;
+    assert_eq!(left.status, StatusCode::OK, "{}", left.text());
+    a.db()
+        .write(|tx| {
+            campfire_db::User::create(
+                tx,
+                campfire_db::NewUser {
+                    name: "Late Joiner".into(),
+                    email_address: Some("late@example.com".into()),
+                    ..Default::default()
+                },
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let replay_everyone = write(&mut david, Method::POST, "/api/v1/rooms", everyone_body).await;
+    assert_eq!(
+        replay_everyone.status,
+        StatusCode::OK,
+        "{}",
+        replay_everyone.text()
+    );
+    assert_eq!(
+        parse::<api::RoomMutation>(&replay_everyone).room.id,
+        everyone.room.id
+    );
+
+    // (b1) Switching addEveryone: true -> matching explicit userIds returns 409 Conflict.
+    let all_open_ids = a.db().read(Room::active_open_room_user_ids).await.unwrap();
+    let flip_from_everyone = json!({
+        "type": "open",
+        "clientRoomId": "open-flip-from-everyone",
+        "name": "flip-1",
+        "iconName": null,
+        "addEveryone": true
+    });
+    let created_flip_1 = write(
+        &mut david,
+        Method::POST,
+        "/api/v1/rooms",
+        flip_from_everyone,
+    )
+    .await;
+    assert_eq!(
+        created_flip_1.status,
+        StatusCode::CREATED,
+        "{}",
+        created_flip_1.text()
+    );
+    let flipped_to_explicit = write(
+        &mut david,
+        Method::POST,
+        "/api/v1/rooms",
+        json!({
+            "type": "open",
+            "clientRoomId": "open-flip-from-everyone",
+            "name": "flip-1",
+            "iconName": null,
+            "addEveryone": false,
+            "userIds": all_open_ids
+        }),
+    )
+    .await;
+    assert_eq!(
+        flipped_to_explicit.status,
+        StatusCode::CONFLICT,
+        "{}",
+        flipped_to_explicit.text()
+    );
+
+    // (b2) Switching explicit userIds (matching all active users) -> addEveryone: true returns 409 Conflict.
+    let created_flip_2 = write(
+        &mut david,
+        Method::POST,
+        "/api/v1/rooms",
+        json!({
+            "type": "open",
+            "clientRoomId": "open-flip-to-everyone",
+            "name": "flip-2",
+            "iconName": null,
+            "addEveryone": false,
+            "userIds": all_open_ids
+        }),
+    )
+    .await;
+    assert_eq!(
+        created_flip_2.status,
+        StatusCode::CREATED,
+        "{}",
+        created_flip_2.text()
+    );
+    let flipped_to_everyone = write(
+        &mut david,
+        Method::POST,
+        "/api/v1/rooms",
+        json!({
+            "type": "open",
+            "clientRoomId": "open-flip-to-everyone",
+            "name": "flip-2",
+            "iconName": null,
+            "addEveryone": true
+        }),
+    )
+    .await;
+    assert_eq!(
+        flipped_to_everyone.status,
+        StatusCode::CONFLICT,
+        "{}",
+        flipped_to_everyone.text()
+    );
+}
+
+#[tokio::test]
+async fn spa_api_open_channel_new_form_excludes_personal_agents() {
+    let a = app().await.expect("frozen seeds required");
+    let (personal_id, workspace_id) = a
+        .db()
+        .write(|tx| {
+            let personal_user = campfire_db::User::create_bot(tx, "Personal Scout", None)?;
+            campfire_db::Agent::create(
+                tx,
+                campfire_db::NewAgent {
+                    user_id: personal_user.id,
+                    owner_id: Some(DAVID),
+                    kind: campfire_db::AgentKind::Personal,
+                    ..Default::default()
+                },
+            )?;
+            let workspace_user = campfire_db::User::create_bot(tx, "Workspace Atlas", None)?;
+            campfire_db::Agent::create(
+                tx,
+                campfire_db::NewAgent {
+                    user_id: workspace_user.id,
+                    owner_id: Some(DAVID),
+                    kind: campfire_db::AgentKind::Workspace,
+                    ..Default::default()
+                },
+            )?;
+            Ok((personal_user.id, workspace_user.id))
+        })
+        .await
+        .unwrap();
+
+    let mut david = a.sign_in(DAVID).await;
+    let form: api::RoomForm = parse(&david.send(get("/api/v1/rooms/new?type=open")).await);
+    assert!(
+        !form.candidate_ids.contains(&personal_id),
+        "personal agent should not be offered as open-channel candidate"
+    );
+    assert!(
+        !form.users.iter().any(|user| user.id == personal_id),
+        "personal agent should not be included in open-channel form users"
+    );
+    assert!(form.candidate_ids.contains(&workspace_id));
+    assert!(form.candidate_ids.contains(&KEVIN));
+}

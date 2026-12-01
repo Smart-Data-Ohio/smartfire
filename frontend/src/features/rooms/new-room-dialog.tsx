@@ -62,11 +62,22 @@ const MEMBERS_HINT = {
   board: "The people you add can see the board, post, and pick up tasks.",
 } as const;
 
-/** The create form for each kind, fetched as the dialog meets it, so its defaults are the server's. */
+/** The create form for each kind, fetched fresh per dialog opening so candidates stay current. */
 function useNewForms(open: boolean, kind: ManagedKind) {
+  const [wasOpen, setWasOpen] = useState(false);
   const [forms, setForms] = useState<Partial<Record<ManagedKind, RoomForm>>>({});
   const [error, setError] = useState<string | null>(null);
   const [tries, setTries] = useState(0);
+
+  if (open !== wasOpen) {
+    setWasOpen(open);
+
+    if (open) {
+      setForms({});
+      setError(null);
+    }
+  }
+
   const loaded = forms[kind] !== undefined;
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: a retry (`tries`) loads the form again
@@ -208,11 +219,12 @@ function OpenChannelMemberPicker({
     } else if (event.key === "Backspace" && effectiveQuery === "" && selected.length > 0) {
       event.preventDefault();
       onSelectedChange(removeLast(selected));
-    } else if (event.key === "Enter" && activeMatch !== undefined) {
+    } else if (event.key === "Enter") {
       event.preventDefault();
-      add(activeMatch.userId);
-    } else if (event.key === "Enter" && effectiveQuery.trim() !== "") {
-      event.preventDefault();
+
+      if (activeMatch !== undefined) {
+        add(activeMatch.userId);
+      }
     } else if (event.key === "Escape" && effectiveQuery !== "") {
       event.preventDefault();
       event.stopPropagation();
@@ -220,10 +232,29 @@ function OpenChannelMemberPicker({
     }
   };
 
+  const inputId = `${id}-input`;
+
   return (
     <div className="member-add">
-      <label className="picker-field room-open-picker-field" data-disabled={disabled || undefined}>
-        <Icon name="user-plus" size={16} className="member-add-icon" />
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: container forwards padding clicks to the combobox input */}
+      {/* biome-ignore lint/a11y/useKeyWithClickEvents: keyboard interaction lives on the combobox input */}
+      <div
+        className="picker-field room-open-picker-field"
+        data-disabled={disabled || undefined}
+        onClick={(event) => {
+          if (disabled) return;
+
+          if (event.target instanceof Element && event.target.closest("button") !== null) {
+            return;
+          }
+
+          inputRef.current?.focus();
+        }}
+      >
+        <label htmlFor={inputId} className="room-open-picker-label">
+          <Icon name="user-plus" size={16} className="member-add-icon" />
+          <span className="visually-hidden">Add people</span>
+        </label>
         {disabled
           ? null
           : selected.map((userId) => (
@@ -234,11 +265,11 @@ function OpenChannelMemberPicker({
               />
             ))}
         <input
+          id={inputId}
           ref={inputRef}
           className="picker-input"
           type="text"
           role="combobox"
-          aria-label="Add people"
           aria-expanded={!disabled && matches.length > 0}
           aria-controls={`${id}-matches`}
           aria-autocomplete="list"
@@ -262,7 +293,7 @@ function OpenChannelMemberPicker({
           }}
           onKeyDown={onKeyDown}
         />
-      </label>
+      </div>
       {!disabled && candidates !== null && effectiveQuery.trim() !== "" ? (
         <div
           id={`${id}-matches`}

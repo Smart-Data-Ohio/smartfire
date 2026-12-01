@@ -211,11 +211,15 @@ test.describe("creating rooms", () => {
     await expect(addPeople).toBeEnabled();
     await expect(dialog).not.toContainText("Otherwise everyone in the workspace is in");
 
-    // Pick Maya inline, then create a public channel with just you + Maya.
+    // Pick Maya inline via Enter, confirm a second Enter in the empty search does not submit,
+    // and then create a public channel with just you + Maya.
     await dialog.getByLabel("Name", { exact: true }).fill("sandbox");
     await addPeople.fill("Maya");
-    await dialog.getByRole("option", { name: /Maya/ }).click();
+    await addPeople.press("Enter");
     await expect(dialog.getByRole("button", { name: "Remove Maya Okafor" })).toBeVisible();
+    await addPeople.press("Enter");
+    await expect(dialog).toBeVisible();
+    expect(payloads).toHaveLength(0);
     await dialog.getByRole("button", { name: "Create channel" }).click();
 
     await expect(dialog).toBeHidden();

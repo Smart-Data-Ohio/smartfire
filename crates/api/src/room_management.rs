@@ -15,6 +15,7 @@ use campfire_rooms::controllers::rooms::{
 use campfire_runtime::concerns::require_current_user;
 use campfire_runtime::context::db_error;
 use campfire_runtime::presenters::{Presenter, accounts};
+use rusqlite::OptionalExtension;
 
 use crate::{
     dto,
@@ -125,15 +126,26 @@ async fn form(c: &Ctx, kind: api::RoomKind, room: Option<Room>) -> Result<api::R
             } else {
                 Vec::new()
             };
+            let open_eligible: Option<BTreeSet<i64>> = (room.is_none()
+                && kind == api::RoomKind::Open)
+                .then(|| {
+                    let active_ids: Vec<i64> = active.iter().map(|u| u.id).collect();
+                    Room::filter_active_open_room_user_ids(conn, &active_ids)
+                        .map(|ids| ids.into_iter().collect())
+                })
+                .transpose()?;
             let mut candidate_ids: Vec<i64> = active
                 .iter()
-                .filter(|u| {
-                    kind != api::RoomKind::Direct
-                        || if room.is_some() {
-                            !member_ids.contains(&u.id)
-                        } else {
-                            u.id != viewer.id
-                        }
+                .filter(|u| match &open_eligible {
+                    Some(eligible) => eligible.contains(&u.id),
+                    None => {
+                        kind != api::RoomKind::Direct
+                            || if room.is_some() {
+                                !member_ids.contains(&u.id)
+                            } else {
+                                u.id != viewer.id
+                            }
+                    }
                 })
                 .map(|u| u.id)
                 .collect();
@@ -336,6 +348,71 @@ fn open_explicit_grantees(
     Ok(grantees)
 }
 
+fn normalized_open_user_ids(creator: i64, ids: &[i64]) -> BTreeSet<i64> {
+    let mut normalized = BTreeSet::from([creator]);
+    normalized.extend(ids.iter().copied());
+    normalized
+}
+
+fn open_create_audit_details(room: &Room, fields: &CreateFields) -> serde_json::Value {
+    if fields.kind == api::RoomKind::Open && !fields.add_everyone {
+        let user_ids: Vec<i64> = normalized_open_user_ids(room.creator_id, &fields.user_ids)
+            .into_iter()
+            .collect();
+        serde_json::json!({
+            "name": room.name,
+            "add_everyone": false,
+            "user_ids": user_ids,
+        })
+    } else {
+        serde_json::json!({"name": room.name})
+    }
+}
+
+fn open_replay_matches_recorded_request(
+    conn: &campfire_db::Connection,
+    room: &Room,
+    add_everyone: bool,
+    user_ids: &[i64],
+) -> campfire_db::Result<bool> {
+    let raw: Option<String> = conn
+        .query_row(
+            "SELECT details FROM audit_logs WHERE action='room.create' AND target_type='Room' AND target_id=? ORDER BY id ASC LIMIT 1",
+            [room.id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(raw) = raw else {
+        return Ok(false);
+    };
+    let Ok(details) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return Ok(false);
+    };
+    match details
+        .get("add_everyone")
+        .and_then(serde_json::Value::as_bool)
+    {
+        Some(false) => {
+            if add_everyone {
+                return Ok(false);
+            }
+            let Some(recorded) = details
+                .get("user_ids")
+                .and_then(serde_json::Value::as_array)
+                .and_then(|ids| {
+                    ids.iter()
+                        .map(serde_json::Value::as_i64)
+                        .collect::<Option<BTreeSet<i64>>>()
+                })
+            else {
+                return Ok(false);
+            };
+            Ok(recorded == normalized_open_user_ids(room.creator_id, user_ids))
+        }
+        Some(true) | None => Ok(add_everyone),
+    }
+}
+
 type UpdateFields = (
     api::RoomKind,
     Option<Option<String>>,
@@ -483,27 +560,21 @@ async fn replay_creation(c: &mut Ctx, room: Room, input: api::CreateRoom) -> Res
         .app()
         .db
         .read(move |conn| {
-            let requested: BTreeSet<_> = if fields.kind == api::RoomKind::Open {
-                if fields.add_everyone {
-                    let mut ids: BTreeSet<_> =
-                        Room::active_open_room_user_ids(conn)?.into_iter().collect();
-                    ids.insert(existing.creator_id);
-                    ids
-                } else {
-                    open_explicit_grantees(conn, existing.creator_id, &fields.user_ids)?
-                        .into_iter()
-                        .collect()
-                }
-            } else {
-                let mut ids: BTreeSet<_> = User::where_ids(conn, &fields.user_ids)?
-                    .into_iter()
-                    .map(|user| user.id)
-                    .collect();
-                if fields.kind == api::RoomKind::Stage {
-                    ids.insert(existing.creator_id);
-                }
-                ids
-            };
+            if fields.kind == api::RoomKind::Open {
+                return open_replay_matches_recorded_request(
+                    conn,
+                    &existing,
+                    fields.add_everyone,
+                    &fields.user_ids,
+                );
+            }
+            let mut requested: BTreeSet<_> = User::where_ids(conn, &fields.user_ids)?
+                .into_iter()
+                .map(|user| user.id)
+                .collect();
+            if fields.kind == api::RoomKind::Stage {
+                requested.insert(existing.creator_id);
+            }
             Ok(requested == existing.user_ids(conn)?.into_iter().collect())
         })
         .await
@@ -562,7 +633,7 @@ async fn create_room(c: &mut Ctx) -> Result {
             }
             let (grantees, open_grants) = if fields.kind == api::RoomKind::Open {
                 if fields.add_everyone {
-                    (vec![creator], OpenRoomGrants::AfterCommit)
+                    (vec![creator], OpenRoomGrants::InTransaction)
                 } else {
                     (
                         open_explicit_grantees(tx.conn(), creator, &fields.user_ids)?,
@@ -597,7 +668,7 @@ async fn create_room(c: &mut Ctx) -> Result {
                 NewAuditLog {
                     action: "room.create".into(),
                     target: Some((&room).into()),
-                    changes: Some(serde_json::json!({"name":room.name})),
+                    changes: Some(open_create_audit_details(&room, &fields)),
                     ..Default::default()
                 },
                 &audit,

@@ -368,6 +368,12 @@
     background: var(--bg-raised);
   }
 
+  .room-open-picker-label {
+    display: inline-flex;
+    align-items: center;
+    cursor: inherit;
+  }
+
   .room-open-picker-field[data-disabled] {
     cursor: default;
     opacity: 0.6;
