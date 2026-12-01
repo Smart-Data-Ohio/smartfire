@@ -81,6 +81,7 @@ const serve = (roomMessages: readonly MessageDTO[]) =>
     yield* api.reply("GET /boot", { ...workspaceBoot, csrfToken: "token" });
     yield* api.reply("GET /blocks", { viewerId: 7, people: [], revision: 0 });
     yield* api.reply("GET /sidebar", sidebarFixture([sidebarRowFixture(12, "general")]));
+    yield* api.reply("GET /presence", { presences: [] });
     yield* api.reply("GET /rooms/12", roomDetailFixture(12));
     yield* api.reply("GET /rooms/12/messages", pageFixture(roomMessages));
     yield* api.reply("GET /users", { users: [] });
@@ -1980,13 +1981,14 @@ describe("resync", () => {
 
         const requests = (yield* api.requests).slice(before);
 
-        expect(requests).toHaveLength(6);
+        expect(requests).toHaveLength(7);
         expect(requests).toEqual(
           expect.arrayContaining([
             { method: "GET", path: "/blocks" },
             { method: "GET", path: "/sidebar" },
             { method: "GET", path: "/boot" },
             { method: "GET", path: "/activity/unread_count" },
+            { method: "GET", path: "/presence", query: { ids: "7" } },
             { method: "GET", path: "/rooms/12" },
             { method: "GET", path: "/rooms/12/messages" },
           ]),
@@ -1997,6 +1999,77 @@ describe("resync", () => {
         );
       }),
     ),
+  );
+
+  it.effect(
+    "refreshes self presence after welcome when initial boot read offline before the socket connected",
+    () =>
+      withSync(
+        Effect.gen(function* () {
+          const api = yield* FakeApi;
+          const viewerId = workspaceBoot.user.id;
+
+          yield* serve([]);
+          mutations.setBoot(workspaceBoot);
+          mutations.setMe({ ...meFixture, user: userFixture(viewerId, workspaceBoot.user.name) });
+          // Simulates `session.start()` fetching `/presence` before `/api/v1/sync` establishes its lease.
+          mutations.setPresence([{ userId: viewerId, presence: "offline", statusText: null }]);
+          yield* api.reply("GET /presence", {
+            presences: [{ userId: viewerId, presence: "online", statusText: null }],
+          });
+
+          yield* startEngine;
+          yield* welcome(5, false);
+
+          expect(store.getState().presence[viewerId]).toEqual({
+            userId: viewerId,
+            presence: "online",
+            statusText: null,
+          });
+        }),
+      ),
+  );
+
+  it.effect(
+    "keeps a newer live presence event over a resync presence snapshot that was in flight",
+    () =>
+      withSync(
+        Effect.gen(function* () {
+          const api = yield* FakeApi;
+          const viewerId = workspaceBoot.user.id;
+          const gate = yield* Deferred.make<void>();
+
+          yield* serve([]);
+          mutations.setBoot(workspaceBoot);
+          mutations.setMe({ ...meFixture, user: userFixture(viewerId, workspaceBoot.user.name) });
+          mutations.setPresence([{ userId: viewerId, presence: "offline", statusText: null }]);
+          yield* api.route("GET /presence", () =>
+            Effect.andThen(
+              Deferred.await(gate),
+              Effect.succeed({
+                presences: [{ userId: viewerId, presence: "online", statusText: null }],
+              }),
+            ),
+          );
+
+          yield* startEngine;
+          yield* welcome(5, false);
+          yield* pushEvents({
+            seq: 6,
+            topic: "user",
+            type: "presence",
+            data: { userId: viewerId, presence: "dnd", statusText: "In a meeting" },
+          });
+          yield* Deferred.succeed(gate, undefined);
+          yield* settle;
+
+          expect(store.getState().presence[viewerId]).toEqual({
+            userId: viewerId,
+            presence: "dnd",
+            statusText: "In a meeting",
+          });
+        }),
+      ),
   );
 
   it.effect("tells features the topics it resyncs, on a fresh welcome and a resync frame", () =>

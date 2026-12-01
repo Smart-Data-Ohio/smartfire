@@ -375,7 +375,8 @@ export const mutations = {
     }
   },
   mergeUsers: (users: readonly User[]) => apply((state) => reduce.mergeUsers(state, users)),
-  setPresence: (list: readonly UserPresence[]) => apply((state) => reduce.setPresence(state, list)),
+  setPresence: (list: readonly UserPresence[], since?: number) =>
+    apply((state) => reduce.setPresence(state, list, since)),
   setDndAllowance: (userId: number, allowed: boolean) =>
     apply((state) =>
       state.dndAllowances[userId] === allowed

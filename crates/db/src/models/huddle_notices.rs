@@ -285,6 +285,66 @@ pub fn notify_leave(tx: &mut Tx<'_>, grant: &HuddleGrant) -> Result<()> {
     Ok(())
 }
 
+fn escape_html(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+}
+
+/// Records one quiet DM timeline note naming who tried to huddle when nobody else joined.
+/// Deduplicated by `(starter_grant.id, call_at)` on `client_message_id` so early hangup,
+/// overdue resolution, and group DM invitees never post duplicates.
+pub(crate) fn record_missed_huddle_note(
+    tx: &mut Tx<'_>,
+    room: &Room,
+    starter_grant: &HuddleGrant,
+) -> Result<()> {
+    if !room.direct() || room.deleted_at.is_some() {
+        return Ok(());
+    }
+    let Some(caller) = User::find_by_id(tx.conn(), starter_grant.user_id)?
+        .filter(|user| user.is_active() && !user.is_bot())
+    else {
+        return Ok(());
+    };
+    if Membership::find_by_room_and_user(tx.conn(), room.id, caller.id)?.is_none() {
+        return Ok(());
+    }
+    let call_at = starter_grant
+        .last_issued_at
+        .unwrap_or(starter_grant.created_at);
+    let answered: bool = tx.conn().query_row_cached(
+        "SELECT EXISTS(SELECT 1 FROM huddle_grants WHERE room_id=? AND user_id!=? AND (last_issued_at>=? OR last_seen_at>=?))",
+        params![room.id, caller.id, call_at, call_at],
+        |r| r.get(0),
+    )?;
+    if answered {
+        return Ok(());
+    }
+    let key = format!("huddle-missed:{}:{}", starter_grant.id, call_at.as_microsecond());
+    if crate::Message::find_duplicate(tx.conn(), room.id, caller.id, &key)?.is_some() {
+        return Ok(());
+    }
+    let body = escape_html(&format!("Missed huddle from {}", caller.display_name()));
+    let note = crate::Message::create(
+        tx,
+        crate::NewMessage {
+            room_id: room.id,
+            creator_id: caller.id,
+            client_message_id: Some(key),
+            body: Some(body),
+            system_note: true,
+            ..Default::default()
+        },
+    )?;
+    tx.emit_after_commit(Event::broadcast(&Broadcast::MessageCreated {
+        message_id: note.id,
+    }));
+    Ok(())
+}
+
 pub fn call_ended(tx: &mut Tx<'_>, grant: &HuddleGrant) -> Result<()> {
     let Some(room) = Room::find_by_id(tx.conn(), grant.room_id)? else {
         return Ok(());
@@ -311,6 +371,25 @@ pub fn call_ended(tx: &mut Tx<'_>, grant: &HuddleGrant) -> Result<()> {
         let item = ActivityItem::find(tx.conn(), id)?;
         if item.user_id == caller.id {
             continue;
+        }
+        let joined: bool = tx.conn().query_row_cached(
+            "SELECT EXISTS(SELECT 1 FROM huddle_grants WHERE room_id=? AND user_id=? AND (last_issued_at>=? OR last_seen_at>?))",
+            params![
+                room.id,
+                item.user_id,
+                item.created_at,
+                tx.now().ago(SignedDuration::from_secs(20))
+            ],
+            |r| r.get(0),
+        )?;
+        if !joined {
+            tx.conn().execute_cached(
+                "UPDATE activity_items SET event_type='huddle_missed',updated_at=? WHERE id=?",
+                params![tx.now(), item.id],
+            )?;
+            if let Some(starter_grant) = HuddleGrant::find_by_id(tx.conn(), item.source_id)? {
+                record_missed_huddle_note(tx, &room, &starter_grant)?;
+            }
         }
         let viewer_name = User::find_by_id(tx.conn(), item.user_id)?
             .map(|user| user.display_name().to_owned())
@@ -357,6 +436,7 @@ pub fn call_ended(tx: &mut Tx<'_>, grant: &HuddleGrant) -> Result<()> {
                 0,
                 json!({"activityItemId":0, "eventType":"huddle_ended", "state":"unread", "roomId":room.id, "roomName":display_name(&room,viewer.id,viewer.display_name(),&members,false), "roomPath":format!("/rooms/{}",room.id), "callerName":caller.display_name(), "readPath":"", "handledPath":""}),
             );
+            record_missed_huddle_note(tx, &room, grant)?;
         }
     }
     Ok(())

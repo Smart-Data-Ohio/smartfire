@@ -501,6 +501,9 @@ pub fn resolve_item(tx: &mut Tx<'_>, id: i64) -> Result<()> {
             "UPDATE activity_items SET event_type='huddle_missed',updated_at=? WHERE id=?",
             params![tx.now(), item.id],
         )?;
+        if let Some(room) = Room::find_by_id(tx.conn(), grant.room_id)? {
+            huddle_notices::record_missed_huddle_note(tx, &room, &grant)?;
+        }
         ActivityItem::broadcast_change(tx, item.user_id, item.id)?;
     }
     Ok(())

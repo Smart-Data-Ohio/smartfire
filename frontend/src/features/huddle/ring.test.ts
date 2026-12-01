@@ -28,13 +28,14 @@ const calls = new IncomingCalls({
 
     return () => log.push("close");
   },
+  notifyMissed: (entry) => log.push(`notifyMissed ${entry.callerName}`),
   answer: (id, action) => log.push(`answer ${id} ${action}`),
   join: (roomId) => log.push(`join ${roomId}`),
 });
 
 beforeEach(() => {
   vi.useFakeTimers();
-  calls.hide();
+  calls.reset();
   log = [];
   callRoom = null;
 });
@@ -129,9 +130,81 @@ describe("an incoming call", () => {
     calls.received(ring());
     calls.received(ring({ event: "missed", state: "handled" }));
     expect(ringStore.getState().ring).toBeNull();
+    expect(ringStore.getState().missed).toEqual([]);
+    expect(log).not.toContain("notifyMissed Maya Okafor");
 
     calls.received(ring());
     calls.callActive(5);
     expect(ringStore.getState().ring).toBeNull();
+    expect(ringStore.getState().missed).toEqual([]);
+    expect(log).not.toContain("notifyMissed Maya Okafor");
+  });
+
+  it("keeps a persistent missed-call notification and notice when a ring times out after 45s", () => {
+    calls.received(ring());
+    vi.advanceTimersByTime(RING_TIMEOUT_MS);
+
+    expect(ringStore.getState().ring).toBeNull();
+    expect(log).toContain("notifyMissed Maya Okafor");
+    expect(ringStore.getState().missed).toHaveLength(1);
+    expect(ringStore.getState().missed[0]?.callerName).toBe("Maya Okafor");
+  });
+
+  it("keeps a persistent missed-call notification and notice after caller hangs up early", () => {
+    calls.received(ring());
+    calls.received(ring({ event: "ended", state: "unread" }));
+
+    expect(ringStore.getState().phase).toBe("ended");
+    expect(log).toContain("notifyMissed Maya Okafor");
+    expect(ringStore.getState().missed).toHaveLength(1);
+
+    vi.advanceTimersByTime(ENDED_TIMEOUT_MS);
+    expect(ringStore.getState().ring).toBeNull();
+    expect(ringStore.getState().missed).toHaveLength(1);
+    expect(ringStore.getState().missed[0]?.callerName).toBe("Maya Okafor");
+  });
+
+  it("records a missed call when the server sends an unread missed transition while ringing", () => {
+    calls.received(ring());
+    calls.received(ring({ event: "missed", state: "unread" }));
+
+    expect(ringStore.getState().ring).toBeNull();
+    expect(log).toContain("notifyMissed Maya Okafor");
+    expect(ringStore.getState().missed).toHaveLength(1);
+    expect(ringStore.getState().missed[0]?.callerName).toBe("Maya Okafor");
+  });
+
+  it("does not emit a missed-call notification when joined or explicitly dismissed", () => {
+    calls.received(ring());
+    calls.join();
+    expect(log).not.toContain("notifyMissed Maya Okafor");
+    expect(ringStore.getState().missed).toEqual([]);
+
+    calls.received(ring());
+    calls.dismiss();
+    expect(log).not.toContain("notifyMissed Maya Okafor");
+    expect(ringStore.getState().missed).toEqual([]);
+  });
+
+  it("clears a missed notice when dismissed, read elsewhere, or the viewer joins that call", () => {
+    calls.received(ring());
+    vi.advanceTimersByTime(RING_TIMEOUT_MS);
+    expect(ringStore.getState().missed).toHaveLength(1);
+
+    calls.dismissMissed(5);
+    expect(ringStore.getState().missed).toEqual([]);
+    expect(log).toContain("answer 41 read");
+
+    calls.received(ring({ activityItemId: 42, roomId: 6 }));
+    vi.advanceTimersByTime(RING_TIMEOUT_MS);
+    expect(ringStore.getState().missed).toHaveLength(1);
+
+    calls.received(ring({ activityItemId: 42, roomId: 6, event: "missed", state: "read" }));
+    expect(ringStore.getState().missed).toEqual([]);
+
+    calls.received(ring({ activityItemId: 43, roomId: 7 }));
+    vi.advanceTimersByTime(RING_TIMEOUT_MS);
+    calls.callActive(7);
+    expect(ringStore.getState().missed).toEqual([]);
   });
 });

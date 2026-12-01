@@ -662,7 +662,15 @@ fn item_with(
             let grant = messages
                 .grant(conn, item.source_id)?
                 .ok_or(campfire_db::Error::RecordNotFound("HuddleGrant"))?;
-            result.created_at = Some(grant.created_at.jiff());
+            let occurred_at = if item.handled_at.is_none() {
+                grant
+                    .last_issued_at
+                    .unwrap_or(grant.created_at)
+                    .max(item.created_at)
+            } else {
+                item.created_at.max(grant.created_at)
+            };
+            result.created_at = Some(occurred_at.jiff());
             result.title = super::accounts::room_display_name(
                 conn,
                 &messages.any_room(conn, grant.room_id)?,

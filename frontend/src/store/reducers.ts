@@ -99,21 +99,38 @@ export function mergeUsers(state: State, users: readonly User[]): State {
   return { ...state, users: mergeUserList(state.users, users) };
 }
 
-export function setPresence(state: State, list: readonly UserPresence[]): State {
+export function setPresence(state: State, list: readonly UserPresence[], since?: number): State {
   let next: Record<number, UserPresence> | null = null;
+  let touched: Record<number, number> | null = null;
+  let clock = state.presenceClock;
 
   for (const entry of list) {
+    if (since !== undefined && (state.presenceTouchedAt[entry.userId] ?? 0) > since) {
+      continue;
+    }
+
     const current = (next ?? state.presence)[entry.userId];
 
     if (current?.presence === entry.presence && current.statusText === entry.statusText) {
       continue;
     }
 
-    next ??= { ...state.presence };
+    if (next === null) {
+      next = { ...state.presence };
+      touched = { ...state.presenceTouchedAt };
+      clock += 1;
+    }
+
     next[entry.userId] = entry;
+
+    if (touched !== null) {
+      touched[entry.userId] = clock;
+    }
   }
 
-  return next === null ? state : { ...state, presence: next };
+  return next === null || touched === null
+    ? state
+    : { ...state, presence: next, presenceClock: clock, presenceTouchedAt: touched };
 }
 
 function sortSidebarOrder(rows: Readonly<Record<number, SidebarRow>>): readonly number[] {

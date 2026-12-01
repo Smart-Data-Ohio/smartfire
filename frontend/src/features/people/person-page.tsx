@@ -56,6 +56,7 @@ function qrControl(): HTMLElement | null {
 /** The status badge: a live presence dot and word, and their status line. */
 function StatusBadge({ profile }: { readonly profile: PersonProfile }) {
   const live = usePresenceStatus(profile.user.id);
+  const liveStatus = useStore((state) => state.presence[profile.user.id]);
   const status = profile.status;
 
   if (status === null) {
@@ -63,13 +64,14 @@ function StatusBadge({ profile }: { readonly profile: PersonProfile }) {
   }
 
   const presence = presenceOf(live, status.presence);
+  const statusText = liveStatus !== undefined ? liveStatus.statusText : status.statusText;
 
   return (
     <p className="person-status" data-presence={presence}>
       <span className="person-status-dot" aria-hidden="true" />
       <span>{PRESENCE_LABEL[presence]}</span>
-      {status.statusText === null ? null : (
-        <span className="person-status-text text-muted">{status.statusText}</span>
+      {statusText === null ? null : (
+        <span className="person-status-text text-muted">{statusText}</span>
       )}
     </p>
   );

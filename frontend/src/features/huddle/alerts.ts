@@ -50,6 +50,11 @@ export function setCallNavigator(next: Navigator): void {
   navigateTo = next;
 }
 
+/** Goes to a room without joining a call (a missed-call notice's Open). */
+export async function goRoom(roomId: number): Promise<void> {
+  await navigateTo(roomId);
+}
+
 /** Goes to a room and joins its call (a banner's or a ring's Join). */
 export async function goJoin(roomId: number, roomName: string): Promise<void> {
   await navigateTo(roomId);
@@ -82,6 +87,35 @@ function notifyHidden(ring: HuddleRing): (() => void) | null {
   }
 }
 
+/**
+ * Replaces the ringing OS notification with a persistent missed-huddle notice whenever the user
+ * isn't actively focused on this tab, so returning to the computer still shows who called.
+ */
+export function notifyMissedCall(ring: HuddleRing): void {
+  if (
+    (document.visibilityState === "visible" && document.hasFocus()) ||
+    typeof Notification === "undefined" ||
+    Notification.permission !== "granted"
+  ) {
+    return;
+  }
+
+  try {
+    const notification = new Notification(`Missed huddle from ${ring.callerName}`, {
+      body: `In ${ring.roomName}`,
+      tag: `huddle-invitation-${ring.roomId}`,
+    });
+
+    notification.onclick = () => {
+      window.focus();
+      void navigateTo(ring.roomId);
+      notification.close();
+    };
+  } catch {
+    // Notification construction can throw when permission is revoked mid-session.
+  }
+}
+
 const ringer = new Ringer();
 
 export const callNotices = new CallNotices({
@@ -98,6 +132,7 @@ export const incomingCalls = new IncomingCalls({
   startRinging: () => ringer.start(),
   stopRinging: () => ringer.stop(),
   notify: notifyHidden,
+  notifyMissed: notifyMissedCall,
   answer: (activityItemId, action) => {
     void huddles.answerRing(activityItemId, action);
   },
@@ -109,5 +144,5 @@ export const incomingCalls = new IncomingCalls({
 // The ring and the call notices end with the page's account, as the call does.
 onAccountChange("huddle-alerts", () => {
   callNotices.reset();
-  incomingCalls.hide();
+  incomingCalls.reset();
 });

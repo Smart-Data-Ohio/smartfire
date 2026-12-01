@@ -1704,5 +1704,205 @@ async fn afk_gateway_keeps_idle_direct_calls_connected() {
     assert_eq!(detail.presence.participants[0].identities, [grant.identity]);
 }
 
+#[tokio::test]
+async fn early_hangup_immediately_marks_huddle_missed_and_records_dm_note() {
+    use crate::controllers::presenters::test_support::SEED_NOW;
+    let clock = std::sync::Arc::new(campfire_kit::FrozenClock::new(SEED_NOW.parse().unwrap()));
+    let a = TestApp::boot_with_settings(configured(), clock.clone(), &[("SPA_ENABLED", "1")])
+        .await
+        .expect("frozen seeds required");
+    let (addr, server) = serve(&a).await;
+    let dm = a
+        .db()
+        .write(|tx| Room::create_for(tx, RoomType::Direct, None, DAVID, &[DAVID, KEVIN]))
+        .await
+        .unwrap();
+    let mut david = a.sign_in(DAVID).await;
+    let mut kevin = a.sign_in(KEVIN).await;
+    let mut kevin_sync = Sync::connect(addr, &kevin.cookie_header(), &[]).await;
+
+    let grant = join(&mut david, dm.id).await;
+    seen(&a, grant.grant_id).await;
+    clock.advance(jiff::SignedDuration::from_secs(5));
+
+    let leave = david
+        .write(empty(
+            Method::POST,
+            &format!("/api/v1/rooms/{}/huddle/leave", dm.id),
+        ))
+        .await;
+    assert_eq!(leave.status, StatusCode::NO_CONTENT, "{}", leave.text());
+
+    // Immediately (only 5s elapsed, well before the 45s reconciler window), Kevin's activity
+    // stream receives the transitioned `huddle_missed` item.
+    let changed = kevin_sync
+        .until(|event| match &event.payload {
+            api::SyncPayload::ActivityItem(changed) => changed
+                .item
+                .as_ref()
+                .filter(|item| item.event_type == api::ActivityEventType::HuddleMissed)
+                .cloned(),
+            _ => None,
+        })
+        .await;
+    assert_eq!(changed.state, api::ActivityState::Unread);
+    assert_eq!(changed.source.body, "You missed a huddle from David");
+
+    // GET /api/v1/activity immediately lists the missed huddle without waiting 45s.
+    let list: api::ActivityList = parse(&kevin.send(get("/api/v1/activity")).await);
+    let missed = list
+        .items
+        .iter()
+        .find(|item| item.source.room_id == Some(dm.id))
+        .expect("missed huddle item in Activity");
+    assert_eq!(missed.event_type, api::ActivityEventType::HuddleMissed);
+    assert_eq!(missed.source.body, "You missed a huddle from David");
+
+    // The DM timeline contains exactly one quiet system note naming who tried to huddle.
+    let page: api::MessagePage = parse(
+        &kevin
+            .send(get(&format!("/api/v1/rooms/{}/messages", dm.id)))
+            .await,
+    );
+    let notes: Vec<_> = page
+        .messages
+        .iter()
+        .filter(|message| message.system_note)
+        .collect();
+    assert_eq!(notes.len(), 1, "one DM system note for the missed huddle");
+    assert!(
+        notes[0].body_html.contains("Missed huddle from David"),
+        "unexpected note body: {}",
+        notes[0].body_html
+    );
+
+    // Running overdue resolution later must not duplicate the DM note.
+    clock.advance(jiff::SignedDuration::from_secs(60));
+    a.db()
+        .write(|tx| campfire_db::models::huddle_invitations::resolve_overdue(tx, None))
+        .await
+        .unwrap();
+    let page_after: api::MessagePage = parse(
+        &kevin
+            .send(get(&format!("/api/v1/rooms/{}/messages", dm.id)))
+            .await,
+    );
+    assert_eq!(
+        page_after
+            .messages
+            .iter()
+            .filter(|message| message.system_note)
+            .count(),
+        1
+    );
+    server.abort();
+}
+
+#[tokio::test]
+async fn answered_dm_huddle_does_not_record_missed_note() {
+    use crate::controllers::presenters::test_support::SEED_NOW;
+    let clock = std::sync::Arc::new(campfire_kit::FrozenClock::new(SEED_NOW.parse().unwrap()));
+    let a = TestApp::boot_with_settings(configured(), clock.clone(), &[("SPA_ENABLED", "1")])
+        .await
+        .expect("frozen seeds required");
+    let dm = a
+        .db()
+        .write(|tx| Room::create_for(tx, RoomType::Direct, None, DAVID, &[DAVID, KEVIN]))
+        .await
+        .unwrap();
+    let mut david = a.sign_in(DAVID).await;
+    let mut kevin = a.sign_in(KEVIN).await;
+
+    let david_grant = join(&mut david, dm.id).await;
+    seen(&a, david_grant.grant_id).await;
+    clock.advance(jiff::SignedDuration::from_secs(3));
+    let kevin_grant = join(&mut kevin, dm.id).await;
+    seen(&a, kevin_grant.grant_id).await;
+    clock.advance(jiff::SignedDuration::from_secs(5));
+    assert_eq!(
+        kevin
+            .write(empty(
+                Method::POST,
+                &format!("/api/v1/rooms/{}/huddle/leave", dm.id),
+            ))
+            .await
+            .status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        david
+            .write(empty(
+                Method::POST,
+                &format!("/api/v1/rooms/{}/huddle/leave", dm.id),
+            ))
+            .await
+            .status,
+        StatusCode::NO_CONTENT
+    );
+
+    let page: api::MessagePage = parse(
+        &kevin
+            .send(get(&format!("/api/v1/rooms/{}/messages", dm.id)))
+            .await,
+    );
+    assert!(
+        page.messages.iter().all(|message| !message.system_note),
+        "answered huddle must not record a missed-huddle note"
+    );
+}
+
+#[tokio::test]
+async fn repeat_huddle_reusing_grant_shows_fresh_timestamp_in_activity() {
+    use campfire_kit::Clock as _;
+    use crate::controllers::presenters::test_support::SEED_NOW;
+    let clock = std::sync::Arc::new(campfire_kit::FrozenClock::new(SEED_NOW.parse().unwrap()));
+    let a = TestApp::boot_with_settings(configured(), clock.clone(), &[("SPA_ENABLED", "1")])
+        .await
+        .expect("frozen seeds required");
+    let dm = a
+        .db()
+        .write(|tx| Room::create_for(tx, RoomType::Direct, None, DAVID, &[DAVID, KEVIN]))
+        .await
+        .unwrap();
+    let mut david = a.sign_in(DAVID).await;
+    let mut kevin = a.sign_in(KEVIN).await;
+
+    // First call at T0: grant is NOT revoked (e.g. client dropped without clean leave).
+    let first = join(&mut david, dm.id).await;
+    let first_at = clock.now();
+
+    // Three days later, David huddles again on the same session, reusing the unrevoked grant.
+    clock.advance(jiff::SignedDuration::from_hours(72));
+    let second = join(&mut david, dm.id).await;
+    assert_eq!(
+        second.grant_id, first.grant_id,
+        "reuses the unrevoked huddle_grants row"
+    );
+    let second_at = clock.now();
+    clock.advance(jiff::SignedDuration::from_secs(5));
+    assert_eq!(
+        david
+            .write(empty(
+                Method::POST,
+                &format!("/api/v1/rooms/{}/huddle/leave", dm.id),
+            ))
+            .await
+            .status,
+        StatusCode::NO_CONTENT
+    );
+
+    let list: api::ActivityList = parse(&kevin.send(get("/api/v1/activity")).await);
+    let missed = list
+        .items
+        .iter()
+        .find(|item| item.source.room_id == Some(dm.id))
+        .expect("missed huddle item in Activity");
+    let occurred: jiff::Timestamp = missed.source.occurred_at.parse().unwrap();
+    assert!(
+        occurred >= second_at,
+        "repeat huddle must report the new call time ({second_at}), not the old grant created_at ({first_at}); got {occurred}"
+    );
+}
+
 #[path = "spa_stage_audience_budget_tests.rs"]
 mod stage_audience_budget_tests;

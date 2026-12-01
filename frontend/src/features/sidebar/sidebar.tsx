@@ -11,12 +11,13 @@ import {
   useRef,
   useState,
 } from "react";
+import type { PresenceSetting } from "../../gen/PresenceSetting.ts";
 import type { WorkspaceCategory } from "../../gen/WorkspaceCategory.ts";
 import { setThemeOverride, useAppearance } from "../../lib/appearance.ts";
 import { shortcutKeys } from "../../lib/shortcuts.ts";
 import { useReducedMotion } from "../../motion/reduced-motion.ts";
 import { lazyForUpdate as lazy } from "../../service-worker/lazy.ts";
-import type { RoomCategory, SidebarRow as Row } from "../../store/model.ts";
+import type { Presence, RoomCategory, SidebarRow as Row, UserPresence } from "../../store/model.ts";
 import { organizedSidebar } from "../../store/organize.ts";
 import type { State } from "../../store/state.ts";
 import { useStore } from "../../store/store.ts";
@@ -636,16 +637,54 @@ const THEME_NEXT = { system: "light", light: "dark", dark: "system" } as const;
 
 const THEME_ICON = { system: "monitor", light: "sun", dark: "moon" } as const;
 
+const YOU_PRESENCE_LABEL: Readonly<Record<Presence, string>> = {
+  online: "Active",
+  idle: "Away",
+  dnd: "Do not disturb",
+  offline: "Offline",
+};
+
+/**
+ * The subtitle shown under your name in the sidebar footer, matching your avatar dot:
+ * custom status when set, "Invisible" when appearing offline, else the live presence word.
+ */
+export function youStatusLabel(
+  status: UserPresence | null,
+  presenceSetting: PresenceSetting | null,
+): string | null {
+  if (status?.statusText != null) {
+    return status.statusText;
+  }
+
+  if (presenceSetting === "invisible") {
+    return "Invisible";
+  }
+
+  if (status !== null) {
+    return YOU_PRESENCE_LABEL[status.presence];
+  }
+
+  if (presenceSetting === "dnd") {
+    return YOU_PRESENCE_LABEL.dnd;
+  }
+
+  return null;
+}
+
 /**
  * Discord's user panel: who you are (it opens your menu), your presence, and the appearance
  * switch. Phones have the tab bar's You tab instead.
  */
-function YouPanel() {
+export function YouPanel() {
   const me = useStore((state) => state.me);
   const bootUser = useStore((state) => state.boot?.user ?? null);
-  const status = useStore((state) => (me === null ? null : (state.presence[me.user.id] ?? null)));
-  const { theme, themeOverride } = useAppearance();
   const userId = me?.user.id ?? bootUser?.id;
+
+  const status = useStore((state) =>
+    userId === undefined ? null : (state.presence[userId] ?? null),
+  );
+
+  const { theme, themeOverride } = useAppearance();
 
   // The next theme: pinned on this device when one is pinned, else saved to the account.
   const cycleTheme = () => {
@@ -666,6 +705,8 @@ function YouPanel() {
     return null;
   }
 
+  const statusLabel = youStatusLabel(status, me?.presenceSetting ?? null);
+
   return (
     <footer className="sidebar-you">
       <UserMenu
@@ -676,7 +717,9 @@ function YouPanel() {
               <span className="sidebar-you-name">
                 {me?.user.name ?? bootUser?.name ?? UNKNOWN_NAME}
               </span>
-              <span className="sidebar-you-status">{status?.statusText ?? "Active"}</span>
+              {statusLabel === null ? null : (
+                <span className="sidebar-you-status">{statusLabel}</span>
+              )}
             </span>
           </button>
         )}

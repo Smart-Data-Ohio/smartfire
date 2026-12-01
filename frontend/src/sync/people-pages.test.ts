@@ -303,4 +303,61 @@ describe("the people pages", () => {
 
     expect(fake.cardReads()).toEqual([false, true]);
   });
+
+  it("reconcile stale store presence when a fresh card or profile loads", async () => {
+    const fake = fakeRequests();
+    const pages = peoplePagesOver(fake.requests);
+
+    mutations.setPresence([{ userId: SAM, presence: "offline", statusText: null }]);
+    fake.profiles.push(
+      Promise.resolve({
+        ...page(sam(1)),
+        status: { presence: "online", statusText: "At desk" },
+      }),
+    );
+
+    await pages.cardProfile(SAM);
+
+    expect(store.getState().presence[SAM]).toEqual({
+      userId: SAM,
+      presence: "online",
+      statusText: "At desk",
+    });
+  });
+
+  it("keep a newer live presence event over a profile fetch that started earlier", async () => {
+    const fake = fakeRequests();
+    const pages = peoplePagesOver(fake.requests);
+    const inFlight = held<PersonProfile>();
+
+    mutations.setPresence([{ userId: SAM, presence: "offline", statusText: null }]);
+    fake.profiles.push(inFlight.promise);
+
+    const loading = pages.cardProfile(SAM);
+
+    // Live sync delivers a newer presence change while the card fetch is in flight.
+    mutations.applyEvents(
+      [
+        {
+          seq: 10,
+          topic: "user",
+          type: "presence",
+          data: { userId: SAM, presence: "dnd", statusText: "Heads down" },
+        },
+      ],
+      1000,
+    );
+    inFlight.release({
+      ...page(sam(1)),
+      status: { presence: "online", statusText: null },
+    });
+
+    await loading;
+
+    expect(store.getState().presence[SAM]).toEqual({
+      userId: SAM,
+      presence: "dnd",
+      statusText: "Heads down",
+    });
+  });
 });

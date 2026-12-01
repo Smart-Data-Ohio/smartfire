@@ -36,4 +36,38 @@ describe("repeated presence heartbeats", () => {
 
     expect(setPresence(state, [changed]).presence[7]).toEqual(changed);
   });
+
+  it("ignores an older HTTP snapshot for a user whose presence changed while it was in flight", () => {
+    const booted = setPresence(initialState, [
+      { userId: 7, presence: "offline", statusText: null },
+    ]);
+
+    const since = booted.presenceClock;
+
+    const live = applyEvents(
+      booted,
+      [{ seq: 3, topic: "user", type: "presence", data: { ...online, presence: "dnd" } }],
+      0,
+    );
+
+    const afterStale = setPresence(
+      live,
+      [{ userId: 7, presence: "offline", statusText: null }, other],
+      since,
+    );
+
+    expect(afterStale.presence[7]?.presence).toBe("dnd");
+    expect(afterStale.presence[8]).toEqual(other);
+  });
+
+  it("applies a fresh HTTP snapshot when no live presence change arrived meanwhile", () => {
+    const booted = setPresence(initialState, [
+      { userId: 7, presence: "offline", statusText: null },
+    ]);
+
+    const since = booted.presenceClock;
+    const refreshed = setPresence(booted, [online], since);
+
+    expect(refreshed.presence[7]).toEqual(online);
+  });
 });

@@ -18,9 +18,18 @@ export interface RingState {
   readonly ring: HuddleRing | null;
   /** `ringing` shows Join and Dismiss; `ended` says the caller left. */
   readonly phase: "ringing" | "ended";
+  /**
+   * Unanswered calls that timed out or ended before the viewer answered or dismissed them.
+   * Persists until the viewer opens, dismisses, joins that room's call, or reads the item.
+   */
+  readonly missed: readonly HuddleRing[];
 }
 
-export const ringStore = createStore<RingState>()(() => ({ ring: null, phase: "ringing" }));
+export const ringStore = createStore<RingState>()(() => ({
+  ring: null,
+  phase: "ringing",
+  missed: [],
+}));
 
 export interface RingEnvironment {
   /** The viewer is in (or joining) this room's call in this tab. */
@@ -29,9 +38,33 @@ export interface RingEnvironment {
   stopRinging(): void;
   /** A system notification for a hidden tab; returns its closer, or `null` if none showed. */
   notify(ring: HuddleRing): (() => void) | null;
+  /** Persistent system notification left visible when a call is missed. */
+  notifyMissed?(ring: HuddleRing): void;
   answer(activityItemId: number, action: "handled" | "read"): void;
   /** Goes to the room and joins its call. */
   join(roomId: number, roomName: string): void;
+}
+
+function withoutRoom(list: readonly HuddleRing[], roomId: number): readonly HuddleRing[] {
+  return list.some((entry) => entry.roomId === roomId)
+    ? list.filter((entry) => entry.roomId !== roomId)
+    : list;
+}
+
+function withoutItem(list: readonly HuddleRing[], activityItemId: number): readonly HuddleRing[] {
+  return list.some((entry) => entry.activityItemId === activityItemId)
+    ? list.filter((entry) => entry.activityItemId !== activityItemId)
+    : list;
+}
+
+function withMissed(list: readonly HuddleRing[], entry: HuddleRing): readonly HuddleRing[] {
+  const rest = list.filter(
+    (held) =>
+      held.roomId !== entry.roomId &&
+      (entry.activityItemId === null || held.activityItemId !== entry.activityItemId),
+  );
+
+  return [entry, ...rest];
 }
 
 export class IncomingCalls {
@@ -50,20 +83,24 @@ export class IncomingCalls {
       this.#show(ring);
     } else if (ring.event === "ended" && this.#matches(ring)) {
       this.#showEnded(ring);
-    } else if (
-      current.ring !== null &&
-      ring.activityItemId !== null &&
-      ring.activityItemId === current.ring.activityItemId
-    ) {
-      this.hide();
+    } else if (ring.event === "missed" && ring.state === "unread" && this.#matches(ring)) {
+      this.#markMissed(current.ring ?? ring);
+    } else if (ring.activityItemId !== null && ring.state !== "unread") {
+      if (current.ring?.activityItemId === ring.activityItemId) {
+        this.hide();
+      }
+
+      this.#dropMissedItem(ring.activityItemId);
     }
   }
 
-  /** The viewer's call went active in a room: a ring for it is answered. */
+  /** The viewer's call went active in a room: a ring or missed notice for it is answered. */
   callActive(roomId: number): void {
     if (ringStore.getState().ring?.roomId === roomId) {
       this.hide();
     }
+
+    this.#dropMissedRoom(roomId);
   }
 
   join(): void {
@@ -74,6 +111,8 @@ export class IncomingCalls {
     if (ring === null) {
       return;
     }
+
+    this.#dropMissedRoom(ring.roomId);
 
     if (ring.activityItemId !== null) {
       this.#env.answer(ring.activityItemId, "handled");
@@ -87,8 +126,23 @@ export class IncomingCalls {
 
     this.hide();
 
+    if (ring !== null) {
+      this.#dropMissedRoom(ring.roomId);
+    }
+
     if (ring?.activityItemId !== null && ring?.activityItemId !== undefined) {
       this.#env.answer(ring.activityItemId, "read");
+    }
+  }
+
+  /** Dismisses one persistent missed-call notice and marks its inbox item read when present. */
+  dismissMissed(roomId: number): void {
+    const entry = ringStore.getState().missed.find((held) => held.roomId === roomId);
+
+    this.#dropMissedRoom(roomId);
+
+    if (entry?.activityItemId !== null && entry?.activityItemId !== undefined) {
+      this.#env.answer(entry.activityItemId, "read");
     }
   }
 
@@ -97,7 +151,16 @@ export class IncomingCalls {
     this.#env.stopRinging();
     this.#closeNotification?.();
     this.#closeNotification = null;
-    ringStore.setState({ ring: null, phase: "ringing" });
+    ringStore.setState((prev) => ({ ...prev, ring: null, phase: "ringing" }));
+  }
+
+  /** Ends any active ring and clears persistent missed-call notices (account switch, tests). */
+  reset(): void {
+    this.#clearTimer();
+    this.#env.stopRinging();
+    this.#closeNotification?.();
+    this.#closeNotification = null;
+    ringStore.setState({ ring: null, phase: "ringing", missed: [] });
   }
 
   #show(ring: HuddleRing): void {
@@ -105,7 +168,11 @@ export class IncomingCalls {
       return;
     }
 
-    ringStore.setState({ ring, phase: "ringing" });
+    ringStore.setState((prev) => ({
+      ring,
+      phase: "ringing",
+      missed: withoutRoom(prev.missed, ring.roomId),
+    }));
     this.#closeNotification?.();
     this.#closeNotification = null;
 
@@ -117,7 +184,13 @@ export class IncomingCalls {
     }
 
     this.#clearTimer();
-    this.#timer = setTimeout(() => this.hide(), RING_TIMEOUT_MS);
+    this.#timer = setTimeout(() => {
+      const shown = ringStore.getState().ring;
+
+      if (shown !== null) {
+        this.#markMissed(shown);
+      }
+    }, RING_TIMEOUT_MS);
   }
 
   #showEnded(ring: HuddleRing): void {
@@ -128,11 +201,64 @@ export class IncomingCalls {
 
     const shown = ringStore.getState().ring;
 
-    ringStore.setState({
-      ring: { ...ring, activityItemId: ring.activityItemId ?? shown?.activityItemId ?? null },
-      phase: "ended",
-    });
+    const endedRing: HuddleRing = {
+      ...ring,
+      activityItemId: ring.activityItemId ?? shown?.activityItemId ?? null,
+      silent: shown?.silent ?? ring.silent,
+    };
+
+    if (ring.state === "unread") {
+      if (!endedRing.silent) {
+        this.#env.notifyMissed?.(endedRing);
+      }
+
+      ringStore.setState((prev) => ({
+        ring: endedRing,
+        phase: "ended",
+        missed: withMissed(prev.missed, endedRing),
+      }));
+    } else {
+      ringStore.setState((prev) => ({
+        ...prev,
+        ring: endedRing,
+        phase: "ended",
+      }));
+    }
+
     this.#timer = setTimeout(() => this.hide(), ENDED_TIMEOUT_MS);
+  }
+
+  #markMissed(ring: HuddleRing): void {
+    this.#clearTimer();
+    this.#env.stopRinging();
+    this.#closeNotification?.();
+    this.#closeNotification = null;
+
+    if (!ring.silent) {
+      this.#env.notifyMissed?.(ring);
+    }
+
+    ringStore.setState((prev) => ({
+      ring: null,
+      phase: "ringing",
+      missed: withMissed(prev.missed, ring),
+    }));
+  }
+
+  #dropMissedRoom(roomId: number): void {
+    ringStore.setState((prev) => {
+      const next = withoutRoom(prev.missed, roomId);
+
+      return next === prev.missed ? prev : { ...prev, missed: next };
+    });
+  }
+
+  #dropMissedItem(activityItemId: number): void {
+    ringStore.setState((prev) => {
+      const next = withoutItem(prev.missed, activityItemId);
+
+      return next === prev.missed ? prev : { ...prev, missed: next };
+    });
   }
 
   /** By inbox item when there is one, by room for rings without an item. */
