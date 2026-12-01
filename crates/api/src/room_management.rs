@@ -265,7 +265,7 @@ struct CreateFields {
     name: Option<String>,
     icon: Option<String>,
     user_ids: Vec<i64>,
-    add_everyone: bool,
+    add_everyone: Option<bool>,
 }
 
 fn create_fields(input: api::CreateRoom) -> CreateFields {
@@ -293,7 +293,7 @@ fn create_fields(input: api::CreateRoom) -> CreateFields {
             name,
             icon: icon_name,
             user_ids,
-            add_everyone: false,
+            add_everyone: None,
         },
         api::CreateRoom::Voice {
             name,
@@ -305,7 +305,7 @@ fn create_fields(input: api::CreateRoom) -> CreateFields {
             name,
             icon: icon_name,
             user_ids,
-            add_everyone: false,
+            add_everyone: None,
         },
         api::CreateRoom::Stage {
             name,
@@ -317,7 +317,7 @@ fn create_fields(input: api::CreateRoom) -> CreateFields {
             name,
             icon: icon_name,
             user_ids,
-            add_everyone: false,
+            add_everyone: None,
         },
         api::CreateRoom::Board {
             name,
@@ -329,8 +329,19 @@ fn create_fields(input: api::CreateRoom) -> CreateFields {
             name,
             icon: icon_name,
             user_ids,
-            add_everyone: false,
+            add_everyone: None,
         },
+    }
+}
+
+fn room_kind_name(kind: api::RoomKind) -> &'static str {
+    match kind {
+        api::RoomKind::Open => "open",
+        api::RoomKind::Closed => "closed",
+        api::RoomKind::Direct => "direct",
+        api::RoomKind::Voice => "voice",
+        api::RoomKind::Stage => "stage",
+        api::RoomKind::Board => "board",
     }
 }
 
@@ -354,47 +365,73 @@ fn normalized_open_user_ids(creator: i64, ids: &[i64]) -> BTreeSet<i64> {
     normalized
 }
 
-fn open_create_audit_details(room: &Room, fields: &CreateFields) -> serde_json::Value {
-    if fields.kind == api::RoomKind::Open && !fields.add_everyone {
-        let user_ids: Vec<i64> = normalized_open_user_ids(room.creator_id, &fields.user_ids)
-            .into_iter()
-            .collect();
+fn create_audit_details(room: &Room, fields: &CreateFields) -> serde_json::Value {
+    let kind = room_kind_name(fields.kind);
+    if fields.kind == api::RoomKind::Open {
+        if fields.add_everyone == Some(true) {
+            serde_json::json!({
+                "name": room.name,
+                "type": kind,
+                "add_everyone": true,
+            })
+        } else {
+            let user_ids: Vec<i64> = normalized_open_user_ids(room.creator_id, &fields.user_ids)
+                .into_iter()
+                .collect();
+            serde_json::json!({
+                "name": room.name,
+                "type": kind,
+                "add_everyone": false,
+                "user_ids": user_ids,
+            })
+        }
+    } else {
         serde_json::json!({
             "name": room.name,
-            "add_everyone": false,
-            "user_ids": user_ids,
+            "type": kind,
         })
-    } else {
-        serde_json::json!({"name": room.name})
+    }
+}
+
+fn recorded_create_audit_details(
+    conn: &campfire_db::Connection,
+    room_id: i64,
+) -> campfire_db::Result<Option<serde_json::Value>> {
+    let raw: Option<String> = conn
+        .query_row(
+            "SELECT details FROM audit_logs WHERE action='room.create' AND target_type='Room' AND target_id=? ORDER BY id ASC LIMIT 1",
+            [room_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(raw.and_then(|json| serde_json::from_str::<serde_json::Value>(&json).ok()))
+}
+
+fn recorded_type_matches(details: &serde_json::Value, expected: api::RoomKind) -> bool {
+    match details.get("type") {
+        Some(serde_json::Value::String(recorded)) => recorded == room_kind_name(expected),
+        Some(_) => false,
+        None => true,
     }
 }
 
 fn open_replay_matches_recorded_request(
-    conn: &campfire_db::Connection,
+    details: Option<&serde_json::Value>,
     room: &Room,
-    add_everyone: bool,
+    add_everyone: Option<bool>,
     user_ids: &[i64],
-) -> campfire_db::Result<bool> {
-    let raw: Option<String> = conn
-        .query_row(
-            "SELECT details FROM audit_logs WHERE action='room.create' AND target_type='Room' AND target_id=? ORDER BY id ASC LIMIT 1",
-            [room.id],
-            |row| row.get(0),
-        )
-        .optional()?;
-    let Some(raw) = raw else {
-        return Ok(false);
+) -> bool {
+    let Some(details) = details else {
+        return false;
     };
-    let Ok(details) = serde_json::from_str::<serde_json::Value>(&raw) else {
-        return Ok(false);
-    };
-    match details
-        .get("add_everyone")
-        .and_then(serde_json::Value::as_bool)
-    {
-        Some(false) => {
-            if add_everyone {
-                return Ok(false);
+    if !recorded_type_matches(details, api::RoomKind::Open) {
+        return false;
+    }
+    match details.get("add_everyone") {
+        Some(serde_json::Value::Bool(true)) => add_everyone == Some(true),
+        Some(serde_json::Value::Bool(false)) => {
+            if add_everyone == Some(true) {
+                return false;
             }
             let Some(recorded) = details
                 .get("user_ids")
@@ -405,11 +442,19 @@ fn open_replay_matches_recorded_request(
                         .collect::<Option<BTreeSet<i64>>>()
                 })
             else {
-                return Ok(false);
+                return false;
             };
-            Ok(recorded == normalized_open_user_ids(room.creator_id, user_ids))
+            recorded == normalized_open_user_ids(room.creator_id, user_ids)
         }
-        Some(true) | None => Ok(add_everyone),
+        Some(_) => false,
+        // Pre-deploy open rooms wrote `{"name": ...}` without `add_everyone` and granted
+        // everyone. Accept a pre-deploy field-less retry or explicit `addEveryone: true`, while
+        // rejecting explicit `addEveryone: false` or non-empty `userIds`.
+        None => match add_everyone {
+            Some(true) => true,
+            None => user_ids.is_empty(),
+            Some(false) => false,
+        },
     }
 }
 
@@ -560,13 +605,19 @@ async fn replay_creation(c: &mut Ctx, room: Room, input: api::CreateRoom) -> Res
         .app()
         .db
         .read(move |conn| {
+            let details = recorded_create_audit_details(conn, existing.id)?;
             if fields.kind == api::RoomKind::Open {
-                return open_replay_matches_recorded_request(
-                    conn,
+                return Ok(open_replay_matches_recorded_request(
+                    details.as_ref(),
                     &existing,
                     fields.add_everyone,
                     &fields.user_ids,
-                );
+                ));
+            }
+            if let Some(details) = details.as_ref()
+                && !recorded_type_matches(details, fields.kind)
+            {
+                return Ok(false);
             }
             let mut requested: BTreeSet<_> = User::where_ids(conn, &fields.user_ids)?
                 .into_iter()
@@ -632,7 +683,7 @@ async fn create_room(c: &mut Ctx) -> Result {
                 return Ok((room, false));
             }
             let (grantees, open_grants) = if fields.kind == api::RoomKind::Open {
-                if fields.add_everyone {
+                if fields.add_everyone == Some(true) {
                     (vec![creator], OpenRoomGrants::InTransaction)
                 } else {
                     (
@@ -668,7 +719,7 @@ async fn create_room(c: &mut Ctx) -> Result {
                 NewAuditLog {
                     action: "room.create".into(),
                     target: Some((&room).into()),
-                    changes: Some(open_create_audit_details(&room, &fields)),
+                    changes: Some(create_audit_details(&room, &fields)),
                     ..Default::default()
                 },
                 &audit,

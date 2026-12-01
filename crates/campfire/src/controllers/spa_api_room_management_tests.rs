@@ -2348,3 +2348,245 @@ async fn spa_api_open_channel_new_form_excludes_personal_agents() {
     assert!(form.candidate_ids.contains(&workspace_id));
     assert!(form.candidate_ids.contains(&KEVIN));
 }
+
+#[tokio::test]
+async fn spa_api_open_channel_replay_accepts_legacy_pre_deploy_fieldless_retry() {
+    use campfire_db::models::audit_log::{AuditLog, Context, NewAuditLog};
+
+    let a = app().await.expect("frozen seeds required");
+    let legacy_id = a
+        .db()
+        .write(|tx| {
+            let room = Room::create_for_atomically(
+                tx,
+                RoomType::Open,
+                Some("legacy-open"),
+                DAVID,
+                &[DAVID],
+            )?;
+            tx.conn().execute_cached(
+                "UPDATE rooms SET client_room_id=? WHERE id=?",
+                rusqlite::params!["legacy-pre-deploy-open", room.id],
+            )?;
+            let david = campfire_db::User::find(tx.conn(), DAVID)?;
+            AuditLog::record(
+                tx,
+                NewAuditLog {
+                    action: "room.create".into(),
+                    target: Some((&room).into()),
+                    changes: Some(json!({"name": room.name})),
+                    ..Default::default()
+                },
+                &Context {
+                    actor: Some((&david).into()),
+                    ..Default::default()
+                },
+            )?;
+            Ok(room.id)
+        })
+        .await
+        .unwrap();
+
+    let mut david = a.sign_in(DAVID).await;
+
+    // Pre-deploy field-less retry (no addEveryone, no userIds) succeeds against legacy audit row.
+    let fieldless = write(
+        &mut david,
+        Method::POST,
+        "/api/v1/rooms",
+        json!({
+            "type": "open",
+            "clientRoomId": "legacy-pre-deploy-open",
+            "name": "legacy-open",
+            "iconName": null
+        }),
+    )
+    .await;
+    assert_eq!(fieldless.status, StatusCode::OK, "{}", fieldless.text());
+    assert_eq!(parse::<api::RoomMutation>(&fieldless).room.id, legacy_id);
+
+    // Explicit addEveryone: true also succeeds against the legacy audit row.
+    let explicit_true = write(
+        &mut david,
+        Method::POST,
+        "/api/v1/rooms",
+        json!({
+            "type": "open",
+            "clientRoomId": "legacy-pre-deploy-open",
+            "name": "legacy-open",
+            "iconName": null,
+            "addEveryone": true
+        }),
+    )
+    .await;
+    assert_eq!(
+        explicit_true.status,
+        StatusCode::OK,
+        "{}",
+        explicit_true.text()
+    );
+
+    // Explicit addEveryone: false or non-empty userIds must conflict against the legacy audit row.
+    for conflicting in [
+        json!({
+            "type": "open",
+            "clientRoomId": "legacy-pre-deploy-open",
+            "name": "legacy-open",
+            "iconName": null,
+            "addEveryone": false
+        }),
+        json!({
+            "type": "open",
+            "clientRoomId": "legacy-pre-deploy-open",
+            "name": "legacy-open",
+            "iconName": null,
+            "userIds": [KEVIN]
+        }),
+    ] {
+        let reply = write(&mut david, Method::POST, "/api/v1/rooms", conflicting).await;
+        assert_eq!(reply.status, StatusCode::CONFLICT, "{}", reply.text());
+    }
+
+    // By contrast, a new post-deploy addEveryone: true create must reject a field-less retry.
+    let new_everyone = write(
+        &mut david,
+        Method::POST,
+        "/api/v1/rooms",
+        json!({
+            "type": "open",
+            "clientRoomId": "post-deploy-everyone-no-downgrade",
+            "name": "new-everyone",
+            "iconName": null,
+            "addEveryone": true
+        }),
+    )
+    .await;
+    assert_eq!(
+        new_everyone.status,
+        StatusCode::CREATED,
+        "{}",
+        new_everyone.text()
+    );
+    let downgraded = write(
+        &mut david,
+        Method::POST,
+        "/api/v1/rooms",
+        json!({
+            "type": "open",
+            "clientRoomId": "post-deploy-everyone-no-downgrade",
+            "name": "new-everyone",
+            "iconName": null
+        }),
+    )
+    .await;
+    assert_eq!(
+        downgraded.status,
+        StatusCode::CONFLICT,
+        "{}",
+        downgraded.text()
+    );
+}
+
+#[tokio::test]
+async fn spa_api_open_channel_replay_rejects_closed_room_converted_to_open() {
+    let a = app().await.expect("frozen seeds required");
+    let mut david = a.sign_in(DAVID).await;
+
+    // Closed room converted to open must conflict on open-room replay (both field-less and addEveryone).
+    let closed_created = write(
+        &mut david,
+        Method::POST,
+        "/api/v1/rooms",
+        json!({
+            "type": "closed",
+            "clientRoomId": "closed-converted-to-open",
+            "name": "converted-channel",
+            "iconName": null,
+            "userIds": [DAVID]
+        }),
+    )
+    .await;
+    assert_eq!(
+        closed_created.status,
+        StatusCode::CREATED,
+        "{}",
+        closed_created.text()
+    );
+    let closed_id = parse::<api::RoomMutation>(&closed_created).room.id;
+    let converted = write(
+        &mut david,
+        Method::PATCH,
+        &format!("/api/v1/rooms/{closed_id}"),
+        json!({"type": "open"}),
+    )
+    .await;
+    assert_eq!(converted.status, StatusCode::OK, "{}", converted.text());
+
+    for open_replay in [
+        json!({
+            "type": "open",
+            "clientRoomId": "closed-converted-to-open",
+            "name": "converted-channel",
+            "iconName": null
+        }),
+        json!({
+            "type": "open",
+            "clientRoomId": "closed-converted-to-open",
+            "name": "converted-channel",
+            "iconName": null,
+            "addEveryone": true
+        }),
+    ] {
+        let reply = write(&mut david, Method::POST, "/api/v1/rooms", open_replay).await;
+        assert_eq!(reply.status, StatusCode::CONFLICT, "{}", reply.text());
+    }
+
+    // Reverse: open room converted to closed must conflict on closed-room replay.
+    let open_created = write(
+        &mut david,
+        Method::POST,
+        "/api/v1/rooms",
+        json!({
+            "type": "open",
+            "clientRoomId": "open-converted-to-closed",
+            "name": "converted-private",
+            "iconName": null
+        }),
+    )
+    .await;
+    assert_eq!(
+        open_created.status,
+        StatusCode::CREATED,
+        "{}",
+        open_created.text()
+    );
+    let open_id = parse::<api::RoomMutation>(&open_created).room.id;
+    let made_closed = write(
+        &mut david,
+        Method::PATCH,
+        &format!("/api/v1/rooms/{open_id}"),
+        json!({"type": "closed", "userIds": [DAVID]}),
+    )
+    .await;
+    assert_eq!(made_closed.status, StatusCode::OK, "{}", made_closed.text());
+
+    let closed_replay = write(
+        &mut david,
+        Method::POST,
+        "/api/v1/rooms",
+        json!({
+            "type": "closed",
+            "clientRoomId": "open-converted-to-closed",
+            "name": "converted-private",
+            "iconName": null,
+            "userIds": [DAVID]
+        }),
+    )
+    .await;
+    assert_eq!(
+        closed_replay.status,
+        StatusCode::CONFLICT,
+        "{}",
+        closed_replay.text()
+    );
+}

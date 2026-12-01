@@ -70,9 +70,9 @@ pub enum CreateRoom {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         user_ids: Vec<i64>,
         /// Grant membership to every active non-personal-agent user when true.
-        #[ts(as = "Option<bool>", optional)]
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        add_everyone: bool,
+        #[ts(optional)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        add_everyone: Option<bool>,
     },
     Closed {
         client_room_id: String,
@@ -115,8 +115,8 @@ enum CreateRoomFields {
         icon_name: Option<String>,
         #[serde(default)]
         user_ids: Vec<i64>,
-        #[serde(default)]
-        add_everyone: bool,
+        #[serde(default, deserialize_with = "present_non_null")]
+        add_everyone: Option<bool>,
     },
     Closed {
         #[serde(default)]
@@ -625,20 +625,43 @@ mod tests {
         for input in [
             json!({"type":"open","clientRoomId":"room-key","name":null,"iconName":null}),
             json!({"type":"open","clientRoomId":"room-key","name":"test","iconName":null,"userIds":[5, 9]}),
+            json!({"type":"open","clientRoomId":"room-key","name":"test","iconName":null,"addEveryone":false}),
             json!({"type":"open","clientRoomId":"room-key","name":"test","iconName":null,"addEveryone":true}),
             json!({"type":"open","clientRoomId":"room-key","name":"test","iconName":null,"userIds":[5],"addEveryone":true}),
         ] {
             let create: CreateRoom = serde_json::from_value(input.clone()).unwrap();
             assert_eq!(serde_json::to_value(create).unwrap(), input);
         }
-        let open_defaults: CreateRoom = serde_json::from_value(
+        let open_omitted: CreateRoom = serde_json::from_value(
+            json!({"type":"open","clientRoomId":"room-key","name":null,"iconName":null,"userIds":[]}),
+        )
+        .unwrap();
+        assert_eq!(
+            serde_json::to_value(&open_omitted).unwrap(),
+            json!({"type":"open","clientRoomId":"room-key","name":null,"iconName":null})
+        );
+        assert!(matches!(
+            open_omitted,
+            CreateRoom::Open {
+                add_everyone: None,
+                ..
+            }
+        ));
+        let open_explicit_false: CreateRoom = serde_json::from_value(
             json!({"type":"open","clientRoomId":"room-key","name":null,"iconName":null,"userIds":[],"addEveryone":false}),
         )
         .unwrap();
         assert_eq!(
-            serde_json::to_value(open_defaults).unwrap(),
-            json!({"type":"open","clientRoomId":"room-key","name":null,"iconName":null})
+            serde_json::to_value(&open_explicit_false).unwrap(),
+            json!({"type":"open","clientRoomId":"room-key","name":null,"iconName":null,"addEveryone":false})
         );
+        assert!(matches!(
+            open_explicit_false,
+            CreateRoom::Open {
+                add_everyone: Some(false),
+                ..
+            }
+        ));
         for kind in ["closed", "voice", "stage", "board"] {
             assert!(
                 serde_json::from_value::<CreateRoom>(
