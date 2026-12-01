@@ -9,6 +9,7 @@ import {
   type PartialThemeCustomTokens,
   type PresetTokenTable,
   type StoredCustomTokens,
+  type ThemeBaseOverrides,
   type ThemeCustomTokens,
 } from "./custom-palette-resolver.ts";
 import { PALETTES, type PalettePreset, paletteTokens } from "./palette.ts";
@@ -20,6 +21,7 @@ export type {
   PaletteTheme,
   PartialThemeCustomTokens,
   StoredCustomTokens,
+  ThemeBaseOverrides,
   ThemeCustomTokens,
 };
 
@@ -132,6 +134,19 @@ export const PREVIEW_TOKENS = [
   "--danger-text",
 ] as const;
 
+/** Driving base tokens sampled from the live page so companion derivation honours workspace CSS. */
+export const DERIVATION_BASE_TOKENS = [
+  "--bg-app",
+  "--bg-sidebar",
+  "--bg-pane",
+  "--bg-raised",
+  "--bg-selected",
+  "--text",
+  "--text-muted",
+  "--border",
+  "--accent",
+] as const;
+
 /** Every token the palette editor reads from the page (fields, derived companions and preview ink). */
 export const EDITOR_TOKENS: readonly string[] = [
   ...PALETTE_FIELDS.map((field) => field.token),
@@ -238,8 +253,9 @@ export function deriveCompanionTokens(
   custom: CustomTokens,
   preset: PalettePreset,
   theme: PaletteTheme,
+  baseOverrides?: ReadonlyMap<string, Paint>,
 ): CustomTokens {
-  return RESOLVER.deriveCompanionTokens(custom, preset, theme);
+  return RESOLVER.deriveCompanionTokens(custom, preset, theme, baseOverrides);
 }
 
 /**
@@ -251,16 +267,18 @@ export function resolvedThemeTokens(
   custom: ThemeCustomTokens,
   preset: PalettePreset,
   activeTheme: PaletteTheme,
+  baseOverrides?: ReadonlyMap<string, Paint>,
 ): ReadonlyMap<string, string> {
-  return RESOLVER.resolvedThemeTokens(custom, preset, activeTheme);
+  return RESOLVER.resolvedThemeTokens(custom, preset, activeTheme, baseOverrides);
 }
 
 /** Effective opaque `#rrggbb` for `--bg-sidebar` in each theme (for `<meta name="theme-color">`). */
 export function effectiveSidebarHex(
   custom: ThemeCustomTokens,
   preset: PalettePreset,
+  baseOverrides?: ThemeBaseOverrides,
 ): Readonly<Record<PaletteTheme, string>> {
-  return RESOLVER.effectiveSidebarHex(custom, preset);
+  return RESOLVER.effectiveSidebarHex(custom, preset, baseOverrides);
 }
 
 /**
@@ -272,7 +290,7 @@ export type ColourReader = (token: string, theme: PaletteTheme) => string | null
 const SRGB = /^color\(srgb ([\d.]+) ([\d.]+) ([\d.]+)(?: \/ ([\d.]+))?\)$/;
 
 /** A computed colour: the hex and `rgb()` forms, `oklch()` (Chrome keeps it) or `color(srgb)`. */
-function parseComputed(value: string): Paint | null {
+export function parseComputed(value: string): Paint | null {
   const trimmed = value.trim().replaceAll("none", "0");
   const oklch = parseOklch(trimmed);
 
@@ -357,7 +375,6 @@ export function presetColours(
 const SURFACE_OVER_PANE = new Set([
   "--bg-raised",
   "--bg-sunken",
-  "--bg-hover",
   "--bg-active",
   "--bg-skeleton",
   "--mention-bg",
@@ -367,11 +384,13 @@ const SURFACE_OVER_PANE = new Set([
 
 /**
  * Effective paint of every editor, companion and preview token in `theme`:
- * - Surfaces are composited to their actual painted opaque RGB over the surface behind them
- *   (`--bg-app` over viewport canvas, `--bg-sidebar` and `--bg-pane` over `--bg-app`,
- *   `--bg-selected` over `--bg-sidebar`, pane-hosted surfaces over `--bg-pane`).
- * - Foreground tokens keep their own alpha so `contrastReport` composites each foreground over
- *   the exact background it pairs with.
+ * - Surfaces are composited to their actual painted opaque RGB over the real CSS stacking layers
+ *   (`body` + `.app-shell` double-paint `--bg-app` over viewport canvas, `.sidebar` and `.app-main`
+ *   paint `--bg-sidebar` / `--bg-pane` over `.app-shell`, `--bg-selected` over `--bg-sidebar`, and
+ *   pane-hosted surfaces over `--bg-pane`).
+ * - `--bg-hover` and foreground tokens keep their own alpha so `contrastReport` composites
+ *   `--bg-hover` over both `--bg-pane` and `--bg-sidebar` (taking the worse ratio) and composites
+ *   each foreground over the exact background it pairs with.
  */
 export function effectivePaints(
   tokens: CustomTokens,
@@ -397,7 +416,9 @@ export function effectivePaints(
     return paint.alpha < 1 ? composite(paint.rgb, paint.alpha, backdrop) : paint.rgb;
   };
 
-  const app = paintOver("--bg-app", canvas);
+  // Both `body` (base.css) and `.app-shell` (app-shell.css) paint `background: var(--bg-app)`.
+  const bodyApp = paintOver("--bg-app", canvas);
+  const app = paintOver("--bg-app", bodyApp);
   const sidebar = paintOver("--bg-sidebar", app);
   const pane = paintOver("--bg-pane", app);
   const selected = paintOver("--bg-selected", sidebar);
@@ -439,6 +460,7 @@ export function effectiveColours(
   return new Map(
     EDITOR_TOKENS.map((token) => {
       const paint = paints.get(token) ?? { rgb: pane, alpha: 1 };
+
       const backdrop = token === "--on-accent" ? (paints.get("--accent-solid")?.rgb ?? pane) : pane;
 
       return [token, paint.alpha < 1 ? composite(paint.rgb, paint.alpha, backdrop) : paint.rgb];
@@ -462,13 +484,13 @@ export function themePaints(
     light: effectivePaints(
       tokens.light,
       presets.light,
-      deriveCompanionTokens(tokens.light, preset, "light"),
+      deriveCompanionTokens(tokens.light, preset, "light", presets.light),
       "light",
     ),
     dark: effectivePaints(
       tokens.dark,
       presets.dark,
-      deriveCompanionTokens(tokens.dark, preset, "dark"),
+      deriveCompanionTokens(tokens.dark, preset, "dark", presets.dark),
       "dark",
     ),
   };
@@ -484,13 +506,13 @@ export function themeColours(
     light: effectiveColours(
       tokens.light,
       presets.light,
-      deriveCompanionTokens(tokens.light, preset, "light"),
+      deriveCompanionTokens(tokens.light, preset, "light", presets.light),
       "light",
     ),
     dark: effectiveColours(
       tokens.dark,
       presets.dark,
-      deriveCompanionTokens(tokens.dark, preset, "dark"),
+      deriveCompanionTokens(tokens.dark, preset, "dark", presets.dark),
       "dark",
     ),
   };
@@ -514,9 +536,12 @@ export function previewStyleTokens(
   preset: PalettePreset,
   theme: PaletteTheme,
 ): Readonly<Record<`--${string}`, string>> {
-  const derived = deriveCompanionTokens(tokens, preset, theme);
+  const derived = deriveCompanionTokens(tokens, preset, theme, bases);
   const overrides: CustomTokens = { ...derived, ...tokens };
-  const style: Record<`--${string}`, string> = {};
+
+  const style: Record<`--${string}`, string> = {
+    "--preview-canvas": theme === "light" ? "#ffffff" : "#121212",
+  };
 
   for (const token of PREVIEW_TOKENS) {
     const custom = Object.hasOwn(overrides, token) ? overrides[token] : undefined;
@@ -611,14 +636,31 @@ const LABELS: ReadonlyMap<string, string> = new Map(
 
 /**
  * Every pair's WCAG 2 ratio in one theme under `paints` (from `effectivePaints` / `themePaints`),
- * compositing translucent foregrounds over each pair's actual painted background.
+ * compositing translucent foregrounds over each pair's actual painted background (and checking
+ * `--bg-hover` over both `--bg-pane` and `--bg-sidebar` since hovered sidebar rows paint over the
+ * sidebar).
  */
 export function contrastReport(paints: ReadonlyMap<string, Paint>): readonly ContrastResult[] {
-  return CONTRAST_PAIRS.map((pair) => {
-    const bg = paints.get(pair.background)?.rgb ?? WHITE_RGB;
-    const fg = paints.get(pair.foreground) ?? { rgb: WHITE_RGB, alpha: 1 };
+  const pane = paints.get("--bg-pane")?.rgb ?? WHITE_RGB;
+  const sidebar = paints.get("--bg-sidebar")?.rgb ?? pane;
+
+  const ratioAgainst = (fg: Paint, bg: Rgb): number => {
     const paintedFg = fg.alpha < 1 ? composite(fg.rgb, fg.alpha, bg) : fg.rgb;
-    const ratio = contrastRatio(paintedFg, bg);
+
+    return contrastRatio(paintedFg, bg);
+  };
+
+  return CONTRAST_PAIRS.map((pair) => {
+    const fg = paints.get(pair.foreground) ?? { rgb: WHITE_RGB, alpha: 1 };
+    const bgPaint = paints.get(pair.background) ?? { rgb: WHITE_RGB, alpha: 1 };
+
+    const ratio =
+      pair.background === "--bg-hover" && bgPaint.alpha < 1
+        ? Math.min(
+            ratioAgainst(fg, composite(bgPaint.rgb, bgPaint.alpha, pane)),
+            ratioAgainst(fg, composite(bgPaint.rgb, bgPaint.alpha, sidebar)),
+          )
+        : ratioAgainst(fg, bgPaint.rgb);
 
     const foreground = LABELS.get(pair.foreground) ?? pair.foreground;
     const background = (LABELS.get(pair.background) ?? pair.background).toLowerCase();

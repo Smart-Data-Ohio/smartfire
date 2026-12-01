@@ -123,9 +123,12 @@
             });
 
         if (!hasDevicePalette) {
+          const bootApplied = [];
           for (const [name, value] of resolver.resolvedThemeTokens(custom, palette, activeTheme)) {
             root.style.setProperty(name, value);
+            bootApplied.push(name);
           }
+          if (bootApplied.length) root.dataset.bootCustomTokens = bootApplied.join(" ");
         }
 
         const sidebar = resolver.effectiveSidebarHex(custom, palette);

@@ -49,6 +49,11 @@ export interface BaseColourTable {
   readonly [token: string]: readonly [string, string];
 }
 
+export interface ThemeBaseOverrides {
+  readonly light?: ReadonlyMap<string, Paint>;
+  readonly dark?: ReadonlyMap<string, Paint>;
+}
+
 export interface CustomPaletteResolver {
   readonly parseColour: (value: string) => Paint | null;
   readonly toHex: (color: Rgb) => string;
@@ -61,15 +66,18 @@ export interface CustomPaletteResolver {
     custom: CustomTokens,
     preset: string,
     theme: PaletteTheme,
+    baseOverrides?: ReadonlyMap<string, Paint>,
   ) => CustomTokens;
   readonly resolvedThemeTokens: (
     custom: ThemeCustomTokens,
     preset: string,
     activeTheme: PaletteTheme,
+    baseOverrides?: ReadonlyMap<string, Paint>,
   ) => ReadonlyMap<string, string>;
   readonly effectiveSidebarHex: (
     custom: ThemeCustomTokens,
     preset: string,
+    baseOverrides?: ThemeBaseOverrides,
   ) => Readonly<Record<PaletteTheme, string>>;
 }
 
@@ -231,6 +239,15 @@ export function createCustomPaletteResolver(
     return (light + 0.05) / (dark + 0.05);
   };
 
+  const paintContrast = (foreground: Paint, background: Rgb): number => {
+    const painted =
+      foreground.alpha < 1
+        ? composite(foreground.rgb, foreground.alpha, background)
+        : foreground.rgb;
+
+    return contrastRatio(painted, background);
+  };
+
   const toHex = ({ r, g, b }: Rgb): string =>
     `#${[r, g, b].map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
 
@@ -240,9 +257,12 @@ export function createCustomPaletteResolver(
     if (match === null) return null;
 
     const number = Number(match[1]);
-    const scaled = match[2] === "%" ? (number / 100) * max : number;
 
-    return scaled <= max ? scaled : null;
+    if (match[2] === "%") {
+      return number <= 100 ? (number * max) / 100 : null;
+    }
+
+    return number <= max ? number : null;
   };
 
   const parseColour = (value: string): Paint | null => {
@@ -263,18 +283,41 @@ export function createCustomPaletteResolver(
 
     if (body === undefined) return null;
 
+    const isRgba = trimmed.startsWith("rgba(");
     const comma = body.includes(",");
-    const [rgb = "", alphaPart] = comma ? [body] : body.split("/");
-    const alpha = alphaPart === undefined ? [] : [alphaPart];
-    const parts = comma ? rgb.split(",") : [...rgb.trim().split(/\s+/), ...alpha];
-    const [r, g, b, a] = parts.map((part, index) => parseChannel(part, index < 3 ? 255 : 1));
-    const counted = parts.length >= 3 && parts.length <= 4;
+    let parts: readonly string[];
 
-    if (!counted || [r, g, b, a].slice(0, parts.length).includes(null)) return null;
+    if (comma) {
+      if (body.includes("/")) return null;
+
+      parts = body.split(",").map((part) => part.trim());
+
+      if (parts.length < 3 || parts.length > 4 || (isRgba && parts.length !== 4)) return null;
+    } else {
+      const slashParts = body.split("/");
+
+      if (slashParts.length > 2) return null;
+
+      const rgbPart = (slashParts[0] ?? "").trim();
+
+      if (rgbPart === "") return null;
+
+      const rgbParts = rgbPart.split(/\s+/);
+
+      if (rgbParts.length !== 3) return null;
+
+      parts = slashParts.length === 2 ? [...rgbParts, (slashParts[1] ?? "").trim()] : rgbParts;
+    }
+
+    const [r, g, b, a] = parts.map((part, index) => parseChannel(part, index < 3 ? 255 : 1));
+
+    if ([r, g, b, a].slice(0, parts.length).includes(null)) return null;
+
+    const clampByte = (channel: number) => Math.min(255, Math.max(0, Math.round(channel)));
 
     return {
-      rgb: { r: Math.round(r ?? 0), g: Math.round(g ?? 0), b: Math.round(b ?? 0) },
-      alpha: a ?? 1,
+      rgb: { r: clampByte(r ?? 0), g: clampByte(g ?? 0), b: clampByte(b ?? 0) },
+      alpha: clamp01(a ?? 1),
     };
   };
 
@@ -343,11 +386,11 @@ export function createCustomPaletteResolver(
     return candidate;
   };
 
-  const clampSurface = (color: Oklch, ink: Rgb, direction: "darker" | "lighter"): Oklch => {
+  const clampSurface = (color: Oklch, ink: Paint, direction: "darker" | "lighter"): Oklch => {
     const step = direction === "darker" ? -0.005 : 0.005;
     let candidate = settle(color);
 
-    while (contrastRatio(ink, oklchToRgb(candidate)) < TARGET_CONTRAST) {
+    while (paintContrast(ink, oklchToRgb(candidate)) < TARGET_CONTRAST) {
       const nextL = candidate.l + step;
 
       if (nextL < 0 || nextL > 1) break;
@@ -440,16 +483,20 @@ export function createCustomPaletteResolver(
     custom: CustomTokens,
     preset: string,
     theme: PaletteTheme,
+    baseOverrides?: ReadonlyMap<string, Paint>,
   ): CustomTokens => {
     if (Object.keys(custom).length === 0) return {};
 
     const canvas = theme === "light" ? WHITE_RGB : VIEWPORT_DARK_RGB;
 
+    const basePaintOf = (token: string): Paint =>
+      baseOverrides?.get(token) ?? presetPaint(token, preset, theme);
+
     const paintOf = (token: string): Paint => {
       const raw = Object.hasOwn(custom, token) ? custom[token] : undefined;
       const parsed = raw === undefined ? null : parseColour(raw);
 
-      return parsed ?? presetPaint(token, preset, theme);
+      return parsed ?? basePaintOf(token);
     };
 
     const paintedOver = (token: string, backdrop: Rgb): Rgb => {
@@ -458,7 +505,9 @@ export function createCustomPaletteResolver(
       return paint.alpha < 1 ? composite(paint.rgb, paint.alpha, backdrop) : paint.rgb;
     };
 
-    const appRgb = paintedOver("--bg-app", canvas);
+    // Both `body` and `.app-shell` paint `--bg-app` over the viewport canvas.
+    const bodyAppRgb = paintedOver("--bg-app", canvas);
+    const appRgb = paintedOver("--bg-app", bodyAppRgb);
     const sidebarRgb = paintedOver("--bg-sidebar", appRgb);
     const paneRgb = paintedOver("--bg-pane", appRgb);
     const raisedRgb = paintedOver("--bg-raised", paneRgb);
@@ -471,22 +520,16 @@ export function createCustomPaletteResolver(
     const selected = rgbToOklch(selectedRgb);
 
     const textPaint = paintOf("--text");
-
-    const inkRgb =
-      textPaint.alpha > 0
-        ? textPaint.alpha < 1
-          ? composite(textPaint.rgb, textPaint.alpha, paneRgb)
-          : textPaint.rgb
-        : oklchToRgb(presetOklch("--text", preset, theme));
-
-    const darkInk = contrastRatio(inkRgb, WHITE_RGB) >= contrastRatio(inkRgb, BLACK_RGB);
-    const textOklch = rgbToOklch(inkRgb);
+    const inkPaint = textPaint.alpha > 0 ? textPaint : basePaintOf("--text");
+    const darkInk = paintContrast(inkPaint, WHITE_RGB) >= paintContrast(inkPaint, BLACK_RGB);
+    const textOklch = rgbToOklch(inkPaint.rgb);
     const surfaceCustom = hasAny(custom, CORE_SURFACES);
     const anySurfaceCustom = hasAny(custom, ALL_EDITABLE_SURFACES);
     const derived: Record<string, string> = {};
 
     let sunken = rgbToOklch(paintedOver("--bg-sunken", paneRgb));
     let hover = rgbToOklch(paintedOver("--bg-hover", paneRgb));
+    let sidebarHover = rgbToOklch(paintedOver("--bg-hover", sidebarRgb));
     let active = rgbToOklch(paintedOver("--bg-active", paneRgb));
 
     if (surfaceCustom) {
@@ -502,11 +545,11 @@ export function createCustomPaletteResolver(
           alpha: 1,
         });
 
-        if (contrastRatio(inkRgb, oklchToRgb(lifted)) >= TARGET_CONTRAST) return lifted;
+        if (paintContrast(inkPaint, oklchToRgb(lifted)) >= TARGET_CONTRAST) return lifted;
 
         return clampSurface(
           { l: Math.max(0.1, pane.l - dropDelta), c: tintC, h: tintH, alpha: 1 },
-          inkRgb,
+          inkPaint,
           "darker",
         );
       };
@@ -519,7 +562,7 @@ export function createCustomPaletteResolver(
               h: tintH,
               alpha: 1,
             },
-            inkRgb,
+            inkPaint,
             "lighter",
           )
         : clampSurface(
@@ -529,14 +572,14 @@ export function createCustomPaletteResolver(
               h: tintH,
               alpha: 1,
             },
-            inkRgb,
+            inkPaint,
             "darker",
           );
 
       const derivedHover = darkInk
         ? clampSurface(
             { l: Math.max(0.82, pane.l - 0.06), c: tintC, h: tintH, alpha: 1 },
-            inkRgb,
+            inkPaint,
             "lighter",
           )
         : pickDarkStep(0.04, 0.2, 0.04);
@@ -544,7 +587,7 @@ export function createCustomPaletteResolver(
       const derivedActive = darkInk
         ? clampSurface(
             { l: Math.max(0.79, pane.l - 0.085), c: tintC, h: tintH, alpha: 1 },
-            inkRgb,
+            inkPaint,
             "lighter",
           )
         : pickDarkStep(0.07, 0.24, 0.07);
@@ -562,7 +605,10 @@ export function createCustomPaletteResolver(
 
       if (!Object.hasOwn(custom, "--bg-sunken")) sunken = derivedSunken;
 
-      if (!Object.hasOwn(custom, "--bg-hover")) hover = derivedHover;
+      if (!Object.hasOwn(custom, "--bg-hover")) {
+        hover = derivedHover;
+        sidebarHover = derivedHover;
+      }
 
       if (!Object.hasOwn(custom, "--bg-active")) active = derivedActive;
     }
@@ -575,6 +621,7 @@ export function createCustomPaletteResolver(
       selected,
       sunken,
       hover,
+      sidebarHover,
       active,
     ];
 
@@ -600,25 +647,27 @@ export function createCustomPaletteResolver(
       (Object.hasOwn(custom, "--text-muted") || anySurfaceCustom) &&
       !Object.hasOwn(custom, "--text-faint")
     ) {
+      const userSetMuted = Object.hasOwn(custom, "--text-muted");
       const mutedPaint = paintOf("--text-muted");
+      const effectiveMutedPaint = mutedPaint.alpha > 0 ? mutedPaint : basePaintOf("--text-muted");
 
-      const mutedRgb =
-        mutedPaint.alpha > 0
-          ? mutedPaint.alpha < 1
-            ? composite(mutedPaint.rgb, mutedPaint.alpha, paneRgb)
-            : mutedPaint.rgb
-          : oklchToRgb(presetOklch("--text-muted", preset, theme));
+      const muted = rgbToOklch(effectiveMutedPaint.rgb);
 
-      const muted = rgbToOklch(mutedRgb);
-      const darkMuted = contrastRatio(mutedRgb, WHITE_RGB) >= contrastRatio(mutedRgb, BLACK_RGB);
+      const darkMuted = userSetMuted
+        ? paintContrast(effectiveMutedPaint, WHITE_RGB) >=
+          paintContrast(effectiveMutedPaint, BLACK_RGB)
+        : darkInk;
+
       const mutedDir = darkMuted ? "darker" : "lighter";
 
       const candidate: Oklch = darkMuted
         ? { l: Math.min(0.65, muted.l + 0.05), c: muted.c, h: muted.h, alpha: 1 }
         : { l: Math.max(0.45, muted.l - 0.05), c: muted.c, h: muted.h, alpha: 1 };
 
+      // When the user only customized surfaces (not --text-muted), always clamp --text-faint to
+      // legible contrast on the effective surfaces instead of copying a failing default muted ink.
       const faint =
-        weakest(muted, surfaces) >= TARGET_CONTRAST
+        !userSetMuted || weakest(muted, surfaces) >= TARGET_CONTRAST
           ? clampLightness(candidate, surfaces, mutedDir)
           : settle(muted);
 
@@ -650,15 +699,11 @@ export function createCustomPaletteResolver(
 
       const accent = rgbToOklch(paintedOver(accentToken, paneRgb));
       const linkPaint = paintOf("--accent");
+      const effectiveLinkPaint = linkPaint.alpha > 0 ? linkPaint : basePaintOf("--accent");
 
-      const linkRgb =
-        linkPaint.alpha > 0
-          ? linkPaint.alpha < 1
-            ? composite(linkPaint.rgb, linkPaint.alpha, paneRgb)
-            : linkPaint.rgb
-          : oklchToRgb(presetOklch("--accent", preset, theme));
-
-      const darkLink = contrastRatio(linkRgb, WHITE_RGB) >= contrastRatio(linkRgb, BLACK_RGB);
+      const darkLink =
+        paintContrast(effectiveLinkPaint, WHITE_RGB) >=
+        paintContrast(effectiveLinkPaint, BLACK_RGB);
 
       const soft = clampSurface(
         {
@@ -669,7 +714,7 @@ export function createCustomPaletteResolver(
           h: accent.h,
           alpha: 1,
         },
-        linkRgb,
+        effectiveLinkPaint,
         darkLink ? "lighter" : "darker",
       );
 
@@ -683,12 +728,13 @@ export function createCustomPaletteResolver(
     custom: ThemeCustomTokens,
     preset: string,
     activeTheme: PaletteTheme,
+    baseOverrides?: ReadonlyMap<string, Paint>,
   ): ReadonlyMap<string, string> => {
     const activeCustom = custom[activeTheme];
 
     if (Object.keys(activeCustom).length === 0) return new Map();
 
-    const derived = deriveCompanionTokens(activeCustom, preset, activeTheme);
+    const derived = deriveCompanionTokens(activeCustom, preset, activeTheme, baseOverrides);
 
     return new Map(Object.entries({ ...derived, ...activeCustom }));
   };
@@ -696,9 +742,11 @@ export function createCustomPaletteResolver(
   const effectiveSidebarHex = (
     custom: ThemeCustomTokens,
     preset: string,
+    baseOverrides?: ThemeBaseOverrides,
   ): Readonly<Record<PaletteTheme, string>> => {
     const resolveTheme = (theme: PaletteTheme): string => {
       const canvas = theme === "light" ? WHITE_RGB : VIEWPORT_DARK_RGB;
+      const overridesForTheme = baseOverrides?.[theme];
 
       const appRaw = Object.hasOwn(custom[theme], "--bg-app")
         ? custom[theme]["--bg-app"]
@@ -706,10 +754,14 @@ export function createCustomPaletteResolver(
 
       const appPaint =
         (appRaw === undefined ? null : parseColour(appRaw)) ??
+        overridesForTheme?.get("--bg-app") ??
         presetPaint("--bg-app", preset, theme);
 
-      const appRgb =
+      const bodyAppRgb =
         appPaint.alpha < 1 ? composite(appPaint.rgb, appPaint.alpha, canvas) : appPaint.rgb;
+
+      const appRgb =
+        appPaint.alpha < 1 ? composite(appPaint.rgb, appPaint.alpha, bodyAppRgb) : appPaint.rgb;
 
       const sbRaw = Object.hasOwn(custom[theme], "--bg-sidebar")
         ? custom[theme]["--bg-sidebar"]
@@ -717,6 +769,7 @@ export function createCustomPaletteResolver(
 
       const sbPaint =
         (sbRaw === undefined ? null : parseColour(sbRaw)) ??
+        overridesForTheme?.get("--bg-sidebar") ??
         presetPaint("--bg-sidebar", preset, theme);
 
       const sbRgb = sbPaint.alpha < 1 ? composite(sbPaint.rgb, sbPaint.alpha, appRgb) : sbPaint.rgb;

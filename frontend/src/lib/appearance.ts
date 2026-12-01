@@ -8,14 +8,19 @@ import type { AppearancePreferences } from "../gen/AppearancePreferences.ts";
 import type { TextSize } from "../gen/TextSize.ts";
 import { prefersReducedMotion } from "../motion/reduced-motion.ts";
 import {
+  DERIVATION_BASE_TOKENS,
   EMPTY_THEME_TOKENS,
   effectiveSidebarHex,
+  type Paint,
   type PartialThemeCustomTokens,
+  parseComputed,
   resolveAccountCustomTokens,
   resolvedThemeTokens,
+  type ThemeBaseOverrides,
   type ThemeCustomTokens,
 } from "./custom-palette.ts";
 import { PALETTE_TOKEN_NAMES, PALETTES, type PalettePreset, paletteTokens } from "./palette.ts";
+import { onWorkspaceStylesChange } from "./workspace-styles.ts";
 
 /**
  * Appearance lives as attributes on <html> (`data-theme`, `data-text-size`, `data-density`,
@@ -169,6 +174,48 @@ function writeAttributes(appearance: Appearance): void {
   writeCustomTokens();
 }
 
+function adoptBootCustomTokens(root: HTMLElement): void {
+  const handoff = root.dataset.bootCustomTokens;
+
+  if (handoff === undefined) return;
+
+  delete root.dataset.bootCustomTokens;
+
+  const names = handoff.split(" ").filter((name) => name.startsWith("--"));
+
+  if (names.length > 0) {
+    appliedTokens = [...new Set([...appliedTokens, ...names])];
+  }
+}
+
+function sampleActiveBasePaints(
+  names: readonly string[],
+  activeTheme: ResolvedTheme,
+): ReadonlyMap<string, Paint> | undefined {
+  if (document.body === null) return undefined;
+
+  const probe = document.createElement("span");
+  const paints = new Map<string, Paint>();
+
+  probe.hidden = true;
+  probe.style.colorScheme = activeTheme;
+  document.body.append(probe);
+
+  try {
+    for (const name of names) {
+      probe.style.color = `var(${name})`;
+      const raw = computedColour(probe, name);
+      const parsed = raw === "" ? null : parseComputed(raw);
+
+      if (parsed !== null) paints.set(name, parsed);
+    }
+  } finally {
+    probe.remove();
+  }
+
+  return paints.size > 0 ? paints : undefined;
+}
+
 /**
  * Sets the active resolved theme's custom colours (and derived companion tokens) on <html>: the
  * editor's per-theme preview over the account's, leaving untouched themes completely clean so
@@ -178,6 +225,8 @@ function writeAttributes(appearance: Appearance): void {
 function writeCustomTokens(): void {
   const root = document.documentElement;
   const palette = paletteTokens(current.palette);
+
+  adoptBootCustomTokens(root);
 
   for (const name of appliedTokens) {
     const preset = palette.get(name);
@@ -196,13 +245,29 @@ function writeCustomTokens(): void {
         }
       : EMPTY_THEME_TOKENS;
 
-  const resolved = resolvedThemeTokens(custom, current.palette, resolvedTheme());
+  const activeTheme = resolvedTheme();
+
+  const activeBases =
+    !customTokensLifted && Object.keys(custom[activeTheme]).length > 0
+      ? sampleActiveBasePaints(DERIVATION_BASE_TOKENS, activeTheme)
+      : undefined;
+
+  const resolved = resolvedThemeTokens(custom, current.palette, activeTheme, activeBases);
 
   appliedTokens = [...resolved.keys()];
 
   for (const [name, value] of resolved) root.style.setProperty(name, value);
 
-  if (!customTokensLifted) writeThemeColor(current.theme, custom);
+  if (!customTokensLifted) {
+    const sidebarBases: ThemeBaseOverrides | undefined =
+      activeBases === undefined
+        ? undefined
+        : activeTheme === "light"
+          ? { light: activeBases }
+          : { dark: activeBases };
+
+    writeThemeColor(current.theme, custom, sidebarBases);
+  }
 }
 
 /**
@@ -213,6 +278,17 @@ function writeCustomTokens(): void {
 export function previewCustomTokens(tokens: PartialThemeCustomTokens, owner: symbol): void {
   previewTokens = tokens;
   previewOwner = owner;
+  writeCustomTokens();
+}
+
+/**
+ * Updates the active preview only if `owner` still owns it, so a completed save from an unmounted
+ * or superseded editor can never replace a newer editor's live preview.
+ */
+export function refreshCustomTokenPreview(tokens: PartialThemeCustomTokens, owner: symbol): void {
+  if (previewOwner !== owner) return;
+
+  previewTokens = tokens;
   writeCustomTokens();
 }
 
@@ -228,24 +304,32 @@ export function endCustomTokenPreview(owner: symbol): void {
   writeCustomTokens();
 }
 
-function computedColour(probe: HTMLElement): string {
-  return getComputedStyle(probe).color;
+function computedColour(probe: HTMLElement, name: string): string {
+  const declared = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+
+  if (declared === "") return "";
+
+  const resolved = getComputedStyle(probe).color;
+
+  return resolved !== "" && !resolved.includes("var(") ? resolved : declared;
 }
 
 /**
  * Each of `names` as the page paints it in the light and the dark theme without any custom
- * colour: the palette's tokens over the stylesheet's, under the workspace's custom CSS. In
- * production builds LightningCSS lowers tokens.css's `light-dark()` to `:root`-scoped
- * `--lightningcss-*` toggles, so `:root`'s own `data-theme` and `color-scheme` are toggled
- * synchronously inside `try/finally` before the next paint while custom colours are lifted.
+ * colour: the palette's tokens over the stylesheet's, under the workspace's custom CSS. The active
+ * theme is probed first with `:root`'s real attributes untouched (so `:root:not([data-theme])`
+ * rules keep matching in `system` mode); `:root` is only temporarily toggled for the inactive
+ * theme, synchronously inside `try/finally` before the next paint.
  */
 export function baseTokenColours(
   names: readonly string[],
-  read: (probe: HTMLElement) => string = computedColour,
+  read: (probe: HTMLElement, name: string) => string = computedColour,
 ): Readonly<Record<ResolvedTheme, ReadonlyMap<string, string>>> {
   const root = document.documentElement;
   const probe = document.createElement("span");
   const colours = { light: new Map<string, string>(), dark: new Map<string, string>() };
+  const active = resolvedTheme();
+  const inactive: ResolvedTheme = active === "light" ? "dark" : "light";
   const previousTheme = root.dataset.theme;
   const previousScheme = root.style.getPropertyValue("color-scheme");
   const previousSchemePriority = root.style.getPropertyPriority("color-scheme");
@@ -256,15 +340,20 @@ export function baseTokenColours(
   writeCustomTokens();
 
   try {
-    for (const theme of ["light", "dark"] as const) {
-      root.dataset.theme = theme;
-      root.style.setProperty("color-scheme", theme);
-      probe.style.colorScheme = theme;
+    probe.style.colorScheme = active;
 
-      for (const name of names) {
-        probe.style.color = `var(${name})`;
-        colours[theme].set(name, read(probe));
-      }
+    for (const name of names) {
+      probe.style.color = `var(${name})`;
+      colours[active].set(name, read(probe, name));
+    }
+
+    root.dataset.theme = inactive;
+    root.style.setProperty("color-scheme", inactive);
+    probe.style.colorScheme = inactive;
+
+    for (const name of names) {
+      probe.style.color = `var(${name})`;
+      colours[inactive].set(name, read(probe, name));
     }
   } finally {
     if (previousTheme === undefined) {
@@ -294,10 +383,12 @@ export function baseTokenColours(
 function writeThemeColor(
   theme: ThemePreference,
   custom: ThemeCustomTokens = current.customTokens,
+  baseOverrides?: ThemeBaseOverrides,
 ): void {
   const sidebar = effectiveSidebarHex(
     overrides.palette === undefined ? custom : EMPTY_THEME_TOKENS,
     current.palette,
+    overrides.palette === undefined ? baseOverrides : undefined,
   );
 
   for (const meta of document.querySelectorAll<HTMLMetaElement>(
@@ -588,6 +679,10 @@ function ensureColorSchemeListener(): void {
 }
 
 ensureColorSchemeListener();
+
+onWorkspaceStylesChange(() => {
+  if (!customTokensLifted) writeCustomTokens();
+});
 
 function subscribe(onChange: () => void): () => void {
   const media = matchDarkQuery();

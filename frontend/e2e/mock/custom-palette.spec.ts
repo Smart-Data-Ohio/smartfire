@@ -269,3 +269,56 @@ test("palette preview and base colours switch to true dark/light in both dev and
     "#ffffff",
   );
 });
+
+test("dark preview carries an opaque dark backing surface under transparent app and pane tokens on a light page", async ({
+  page,
+}) => {
+  await openApp(page, "settings/appearance", "light");
+
+  const saved = await page.evaluate(async () => {
+    const csrf = document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]')?.content ?? "";
+
+    const response = await fetch("/api/v1/settings/appearance", {
+      method: "PATCH",
+      headers: { "content-type": "application/json", "x-csrf-token": csrf },
+      body: JSON.stringify({
+        theme: "light",
+        textSize: null,
+        timeZone: null,
+        appearancePreferences: {
+          version: 1,
+          palette: "smartfire",
+          darkTokens: {
+            "--bg-app": "#0000",
+            "--bg-pane": "#0000",
+            "--text": "#ffffff",
+          },
+        },
+      }),
+    });
+
+    return response.ok;
+  });
+
+  expect(saved).toBe(true);
+  await openApp(page, "settings/appearance", "light");
+
+  const editor = page.getByRole("region", { name: "Custom palette" });
+
+  await editor.getByRole("tab", { name: "Dark" }).click();
+
+  const backing = await page.evaluate(() => {
+    const figure = document.querySelector(".palette-preview");
+
+    if (figure === null) throw new Error("missing .palette-preview");
+
+    return getComputedStyle(figure).backgroundColor;
+  });
+
+  const parsedBacking = parseColour(backing);
+
+  expect(parsedBacking?.alpha, `dark preview backing alpha ${backing}`).toBe(1);
+  expect(relativeLuminance(computedRgb(backing)), `dark preview backing ${backing}`).toBeLessThan(
+    0.05,
+  );
+});

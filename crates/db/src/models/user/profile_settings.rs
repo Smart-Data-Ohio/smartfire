@@ -478,6 +478,22 @@ fn legacy_token_scope(tokens: &Map<String, Value>) -> LegacyTokenScope {
     LegacyTokenScope::Both
 }
 
+fn is_unsigned_decimal(value: &str) -> bool {
+    if value.is_empty() {
+        return false;
+    }
+    let mut seen_dot = false;
+    let mut seen_digit = false;
+    for byte in value.bytes() {
+        match byte {
+            b'0'..=b'9' => seen_digit = true,
+            b'.' if !seen_dot => seen_dot = true,
+            _ => return false,
+        }
+    }
+    seen_digit && !value.ends_with('.')
+}
+
 fn parse_colour(colour: &str) -> Option<([u8; 3], f64)> {
     if let Some(hex) = colour.strip_prefix('#') {
         if !matches!(hex.len(), 3 | 4 | 6 | 8) || !hex.bytes().all(|byte| byte.is_ascii_hexdigit())
@@ -530,23 +546,36 @@ fn parse_colour(colour: &str) -> Option<([u8; 3], f64)> {
     }
     let mut parsed = [0.0_f64; 4];
     for (index, value) in parts.iter().enumerate() {
-        let (number, max, scale) = if let Some(number) = value.strip_suffix('%') {
-            (number, 100.0, if index < 3 { 2.55 } else { 0.01 })
-        } else {
-            (*value, if index < 3 { 255.0 } else { 1.0 }, 1.0)
+        let channel_max = if index < 3 { 255.0 } else { 1.0 };
+        let (number, is_percent) = match value.strip_suffix('%') {
+            Some(number) => (number, true),
+            None => (*value, false),
         };
-        let n = number.parse::<f64>().ok()?;
-        if !n.is_finite() || !(0.0..=max).contains(&n) {
+        if !is_unsigned_decimal(number) {
             return None;
         }
-        parsed[index] = n * scale;
+        let n = number.parse::<f64>().ok()?;
+        let limit = if is_percent { 100.0 } else { channel_max };
+        if !n.is_finite() || !(0.0..=limit).contains(&n) {
+            return None;
+        }
+        // Match JS `(number * max) / 100` so percentage channels like 50% round identically (127.5 -> 128).
+        parsed[index] = if is_percent {
+            (n * channel_max) / 100.0
+        } else {
+            n
+        };
     }
     let rgb = [
         parsed[0].round().clamp(0.0, 255.0) as u8,
         parsed[1].round().clamp(0.0, 255.0) as u8,
         parsed[2].round().clamp(0.0, 255.0) as u8,
     ];
-    let alpha = if parts.len() == 4 { parsed[3] } else { 1.0 };
+    let alpha = if parts.len() == 4 {
+        parsed[3].clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
     Some((rgb, alpha))
 }
 
@@ -806,6 +835,43 @@ mod tests {
             t.read(move |conn| appearance(conn, user))
                 .appearance_preferences,
             Some(json!({"version": 1}))
+        );
+
+        // Percentage rounding parity with JS: rgb(70% 50% 0%) rounds green to 128 (Light),
+        // so a first dark-only save preserves it under lightTokens instead of dropping it.
+        assert_eq!(parse_colour("rgb(70% 50% 0%)"), Some(([179, 128, 0], 1.0)));
+        let t = TestDb::new();
+        t.write(move |tx| {
+            update(
+                tx,
+                user,
+                Changes {
+                    appearance_preferences: Some(json!({
+                        "version": 1,
+                        "tokens": {"--bg-pane": "rgb(70% 50% 0%)"},
+                    })),
+                    ..Default::default()
+                },
+            )
+        });
+        t.write(move |tx| {
+            update(
+                tx,
+                user,
+                Changes {
+                    appearance_preferences: Some(json!({"darkTokens": {"--bg-pane": "#10141c"}})),
+                    ..Default::default()
+                },
+            )
+        });
+        assert_eq!(
+            t.read(move |conn| appearance(conn, user))
+                .appearance_preferences,
+            Some(json!({
+                "version": 1,
+                "lightTokens": {"--bg-pane": "rgb(70% 50% 0%)"},
+                "darkTokens": {"--bg-pane": "#10141c"},
+            }))
         );
     }
 

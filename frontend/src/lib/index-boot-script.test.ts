@@ -327,4 +327,48 @@ describe("index.html pre-paint custom palette script", () => {
       }
     }
   });
+
+  it("clears boot-applied light custom tokens when OS flips to dark before restoreAppearance hydrates", async () => {
+    const media = Object.assign(new EventTarget(), {
+      media: "(prefers-color-scheme: dark)",
+      matches: false,
+      onchange: null,
+    });
+
+    vi.stubGlobal("matchMedia", () => media);
+
+    try {
+      runBootScript({
+        theme: "system",
+        textSize: "default",
+        appearancePreferences: {
+          version: 1,
+          palette: "smartfire",
+          lightTokens: {
+            "--bg-pane": "#ffffff",
+            "--text": "#0d0d12",
+            "--tooltip-bg": "#112233",
+          },
+        },
+      });
+
+      expect(html().style.getPropertyValue("--tooltip-bg")).toBe("#112233");
+      expect(html().style.getPropertyValue("--text-strong")).not.toBe("");
+
+      // OS flips to dark between first paint and SPA hydration.
+      media.matches = true;
+
+      vi.resetModules();
+      const { restoreAppearance } = await import("./appearance.ts");
+
+      restoreAppearance();
+
+      expect(html().style.getPropertyValue("--tooltip-bg")).toBe("");
+      expect(html().style.getPropertyValue("--text-strong")).toBe("");
+      expect(html().style.getPropertyValue("--bg-pane")).toBe("");
+      expect(html().style.getPropertyValue("--bg-sunken")).toBe("");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

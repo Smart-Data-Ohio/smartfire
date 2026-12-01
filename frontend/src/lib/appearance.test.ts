@@ -645,8 +645,9 @@ describe("custom palette colours", () => {
       return "rgb(1, 2, 3)";
     });
 
-    // The custom colours are lifted and :root's data-theme flips while the probe reads, then put back.
-    expect(seen).toEqual(["", "light", "light", "", "dark", "dark"]);
+    // The custom colours are lifted; the active theme keeps :root's real data-theme (unset under
+    // system), while the inactive theme flips :root temporarily before everything is restored.
+    expect(seen).toEqual(["", "", "light", "", "dark", "dark"]);
     expect(html().dataset.theme).toBeUndefined();
     expect(colours.light.get("--mention-bg")).toBe("rgb(1, 2, 3)");
     expect(colours.dark.get("--mention-bg")).toBe("rgb(1, 2, 3)");
@@ -708,6 +709,76 @@ describe("custom palette colours", () => {
       expect(html().style.getPropertyValue("--bg-sunken")).toBe("");
     } finally {
       vi.unstubAllGlobals();
+    }
+  });
+
+  it("preserves :root:not([data-theme]) workspace CSS when baseTokenColours probes the active system theme", async () => {
+    const media = Object.assign(new EventTarget(), {
+      media: "(prefers-color-scheme: dark)",
+      matches: false,
+      onchange: null,
+    });
+
+    vi.stubGlobal("matchMedia", () => media);
+    const style = document.createElement("style");
+
+    style.id = "workspace-styles";
+    style.textContent = ":root:not([data-theme]) { --bg-pane: #123456; }";
+    document.head.append(style);
+
+    try {
+      const { applyAccountAppearance, baseTokenColours } = await load();
+
+      applyAccountAppearance({
+        theme: "system",
+        textSize: "default",
+        appearancePreferences: { version: 1, palette: "smartfire" },
+      });
+
+      const colours = baseTokenColours(["--bg-pane"]);
+
+      expect(colours.light.get("--bg-pane")).toBe("#123456");
+      expect(html().dataset.theme).toBeUndefined();
+    } finally {
+      style.remove();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("derives companion cards against live workspace CSS ink on <html> and updates when styles change", async () => {
+    const { applyAccountAppearance } = await load();
+    const { applyWorkspaceStyles } = await import("./workspace-styles.ts");
+    const { contrastRatio, oklchToRgb, parseOklch } = await import("./color.ts");
+
+    try {
+      applyWorkspaceStyles(":root { --text: #ffffff; }");
+      applyAccountAppearance({
+        theme: "light",
+        textSize: "default",
+        appearancePreferences: {
+          version: 1,
+          palette: "smartfire",
+          lightTokens: { "--bg-pane": "#222222" },
+        },
+      });
+
+      const sunken = parseOklch(html().style.getPropertyValue("--bg-sunken"));
+
+      expect(sunken).not.toBeNull();
+
+      if (sunken !== null) {
+        expect(
+          contrastRatio({ r: 255, g: 255, b: 255 }, oklchToRgb(sunken)),
+        ).toBeGreaterThanOrEqual(4.5);
+      }
+
+      // Removing workspace white ink immediately re-derives light cards for Smartfire's dark text.
+      applyWorkspaceStyles(null);
+      const reverted = parseOklch(html().style.getPropertyValue("--bg-sunken"));
+
+      expect(reverted?.l).toBeGreaterThan(0.8);
+    } finally {
+      applyWorkspaceStyles(null);
     }
   });
 });

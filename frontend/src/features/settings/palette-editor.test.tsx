@@ -248,3 +248,81 @@ it("preserves dark colours saved from another device while saving a light-only e
     "#10141c",
   );
 });
+
+it("drops a theme draft on reset so a later remote edit is never deleted by saving the other theme", async () => {
+  const user = userEvent.setup();
+  const saved: CustomTokensPatch[] = [];
+
+  render(
+    <PaletteEditor
+      disabled={false}
+      onSave={async (patch) => {
+        saved.push(patch);
+      }}
+    />,
+  );
+
+  const accentInput = () => screen.getByRole("textbox", { name: "Accent hex value" });
+
+  await user.clear(accentInput());
+  await user.type(accentInput(), "#4353ff");
+  await user.click(screen.getByRole("button", { name: "Reset light to Smartfire" }));
+  expect(screen.getByRole("button", { name: "Save colours" })).toHaveProperty("disabled", true);
+
+  // Another device now saves a light accent colour.
+  act(() => {
+    applyAccountAppearance({
+      theme: "system",
+      textSize: "default",
+      appearancePreferences: {
+        version: 1,
+        lightTokens: { "--accent-solid": "#11aa22" },
+      },
+    });
+  });
+
+  // Editing and saving Dark must send ONLY darkTokens, never lightTokens: null.
+  await user.click(screen.getByRole("tab", { name: "Dark" }));
+  await user.clear(accentInput());
+  await user.type(accentInput(), "#7c8aff");
+  await user.click(screen.getByRole("button", { name: "Save colours" }));
+
+  expect(saved).toEqual([{ darkTokens: { "--accent-solid": "#7c8aff" } }]);
+});
+
+it("does not overwrite a reopened editor's live preview when an unmounted editor's partial save resolves", async () => {
+  const user = userEvent.setup();
+  let finish: () => void = () => undefined;
+
+  const first = render(
+    <PaletteEditor
+      disabled={false}
+      onSave={() =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        })
+      }
+    />,
+  );
+
+  const accentInput = () => screen.getByRole("textbox", { name: "Accent hex value" });
+
+  await user.clear(accentInput());
+  await user.type(accentInput(), "#111111");
+  await user.click(screen.getByRole("button", { name: "Save colours" }));
+
+  // Make an unsaved dark edit in the first editor while the light save is still in flight.
+  await user.click(screen.getByRole("tab", { name: "Dark" }));
+  await user.clear(accentInput());
+  await user.type(accentInput(), "#333333");
+  first.unmount();
+
+  render(<PaletteEditor disabled={false} onSave={async () => undefined} />);
+  await user.clear(accentInput());
+  await user.type(accentInput(), "#222222");
+  expect(accent()).toBe("#222222");
+
+  // Completing the unmounted editor's in-flight save must not replace the reopened editor's preview.
+  await act(async () => finish());
+  expect(accent()).toBe("#222222");
+});

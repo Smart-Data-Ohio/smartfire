@@ -3,6 +3,7 @@ import {
   baseTokenColours,
   endCustomTokenPreview,
   previewCustomTokens,
+  refreshCustomTokenPreview,
   useAppearance,
   useResolvedTheme,
 } from "../../lib/appearance.ts";
@@ -24,6 +25,7 @@ import {
   previewStyleTokens,
   pruneSavedDrafts,
   resetField,
+  sameTokens,
   setFieldColour,
   type ThemeCustomTokens,
   themeColours,
@@ -31,6 +33,7 @@ import {
   toHex,
 } from "../../lib/custom-palette.ts";
 import { PALETTES } from "../../lib/palette.ts";
+import { useWorkspaceStylesRevision } from "../../lib/workspace-styles.ts";
 import { Button } from "../../ui/button.tsx";
 import { Icon } from "../../ui/icons/icon.tsx";
 import { type TabItem, Tabs } from "../../ui/tabs.tsx";
@@ -41,6 +44,37 @@ const THEME_TABS: readonly TabItem[] = [
   { value: "light", label: "Light", icon: "sun" },
   { value: "dark", label: "Dark", icon: "moon" },
 ];
+
+function withThemeDraft(
+  drafts: PartialThemeCustomTokens,
+  theme: PaletteTheme,
+  nextThemeTokens: CustomTokens,
+  savedThemeTokens: CustomTokens,
+): PartialThemeCustomTokens {
+  const nextLight =
+    theme === "light"
+      ? sameTokens(nextThemeTokens, savedThemeTokens)
+        ? undefined
+        : nextThemeTokens
+      : drafts.light;
+
+  const nextDark =
+    theme === "dark"
+      ? sameTokens(nextThemeTokens, savedThemeTokens)
+        ? undefined
+        : nextThemeTokens
+      : drafts.dark;
+
+  if (nextLight !== undefined && nextDark !== undefined) {
+    return { light: nextLight, dark: nextDark };
+  }
+
+  if (nextLight !== undefined) return { light: nextLight };
+
+  if (nextDark !== undefined) return { dark: nextDark };
+
+  return {};
+}
 
 /**
  * Settings → Appearance → Custom palette: the chosen preset's main colours, editable independently
@@ -58,10 +92,12 @@ export function PaletteEditor({
 }) {
   const { palette, customTokens } = useAppearance();
   const activeTheme = useResolvedTheme();
+  const stylesRevision = useWorkspaceStylesRevision();
   const [selectedTheme, setSelectedTheme] = useState<PaletteTheme | null>(null);
   const editingTheme: PaletteTheme = selectedTheme ?? activeTheme;
   // This editor's claim on the preview, so a save finishing after it closed leaves the next alone.
   const [owner] = useState(() => Symbol("palette editor"));
+  const mounted = useRef(true);
   // Per-theme drafts edited in this session; omitted themes follow the latest account snapshot.
   const [drafts, setDrafts] = useState<PartialThemeCustomTokens>({});
   const latest = useRef<PartialThemeCustomTokens>({});
@@ -77,7 +113,10 @@ export function PaletteEditor({
   const themeTokens = tokens[editingTheme];
 
   // What each token starts from in both themes, as the page computes it (workspace CSS included).
+  // Re-sampled when the palette, active theme or workspace custom styles change.
   const bases = useMemo(() => {
+    void activeTheme;
+    void stylesRevision;
     const computed = baseTokenColours(EDITOR_TOKENS);
     const read: ColourReader = (token, scheme) => computed[scheme].get(token) ?? null;
 
@@ -85,7 +124,7 @@ export function PaletteEditor({
       light: presetPaints(palette, "light", read),
       dark: presetPaints(palette, "dark", read),
     };
-  }, [palette]);
+  }, [palette, activeTheme, stylesRevision]);
 
   const paints = useMemo(() => themePaints(tokens, bases, palette), [tokens, bases, palette]);
   const colours = useMemo(() => themeColours(tokens, bases, palette), [tokens, bases, palette]);
@@ -100,18 +139,27 @@ export function PaletteEditor({
   const dirty = Object.keys(pendingPatch).length > 0;
   const themeCustomised = Object.keys(themeTokens).length > 0;
 
-  // Leaving the page drops whatever wasn't saved.
-  useEffect(() => () => endCustomTokenPreview(owner), [owner]);
+  // Leaving the page drops whatever wasn't saved and stops in-flight saves from reclaiming preview.
+  useEffect(() => {
+    mounted.current = true;
+
+    return () => {
+      mounted.current = false;
+      endCustomTokenPreview(owner);
+    };
+  }, [owner]);
 
   const editTheme = (nextThemeTokens: CustomTokens) => {
-    const next: PartialThemeCustomTokens =
-      editingTheme === "light"
-        ? { ...drafts, light: nextThemeTokens }
-        : { ...drafts, dark: nextThemeTokens };
+    const next = withThemeDraft(drafts, editingTheme, nextThemeTokens, customTokens[editingTheme]);
 
     latest.current = next;
     setDrafts(next);
-    previewCustomTokens(next, owner);
+
+    if (next.light === undefined && next.dark === undefined) {
+      endCustomTokenPreview(owner);
+    } else {
+      previewCustomTokens(next, owner);
+    }
   };
 
   const discard = () => {
@@ -139,6 +187,8 @@ export function PaletteEditor({
     // Edits made while the save was in flight stay on screen, unsaved.
     void onSave(patch).then(
       () => {
+        if (!mounted.current) return;
+
         const remaining = pruneSavedDrafts(latest.current, sent);
 
         if (remaining.light === undefined && remaining.dark === undefined) {
@@ -146,7 +196,7 @@ export function PaletteEditor({
         } else {
           latest.current = remaining;
           setDrafts(remaining);
-          previewCustomTokens(remaining, owner);
+          refreshCustomTokenPreview(remaining, owner);
         }
       },
       () => undefined,

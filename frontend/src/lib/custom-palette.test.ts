@@ -67,7 +67,17 @@ describe("colour parsing and OKLCH conversion", () => {
   });
 
   it("refuses what the server refuses", () => {
-    for (const value of ["red", "#12", "#12345", "rgb(256, 0, 0)", "rgb(1 / 2 3)", "rgb(1, 2)"]) {
+    for (const value of [
+      "red",
+      "#12",
+      "#12345",
+      "rgb(256, 0, 0)",
+      "rgb(1 / 2 3)",
+      "rgb(1, 2)",
+      "rgba(1, 2, 3)",
+      "rgb(1 2 / 0.5)",
+      "rgb(1 2 3 / 0.5 / 0.5)",
+    ]) {
       expect(parseColour(value), value).toBeNull();
     }
   });
@@ -188,6 +198,14 @@ describe("legacy flat tokens polarity scoping", () => {
 
     expect(cards?.ratio).toBeGreaterThanOrEqual(4.5);
   });
+
+  it("matches Rust percentage rounding for rgb(70% 50% 0%) boundary luminance", () => {
+    expect(parseColour("rgb(70% 50% 0%)")).toEqual({
+      rgb: { r: 179, g: 128, b: 0 },
+      alpha: 1,
+    });
+    expect(legacyTokenScope({ "--bg-pane": "rgb(70% 50% 0%)" })).toBe("light");
+  });
 });
 
 describe("companion derivation and root light-dark pairs", () => {
@@ -291,6 +309,13 @@ describe("companion derivation and root light-dark pairs", () => {
         "smartfire",
       ).light,
     ).toBe("#7f7fff");
+    // Translucent --bg-app paints twice (body + .app-shell) over the viewport canvas.
+    expect(
+      effectiveSidebarHex(
+        { light: { "--bg-app": "#00000080", "--bg-sidebar": "#0000" }, dark: {} },
+        "smartfire",
+      ).light,
+    ).toBe("#3f3f3f");
   });
 
   it("derives legible dark companions when only dark --bg-pane is set to #666666", () => {
@@ -311,10 +336,42 @@ describe("companion derivation and root light-dark pairs", () => {
         `${preset} unread sidebar`,
       ).toBeGreaterThanOrEqual(4.5);
       expect(
+        pairOf(report, "--text-faint", "--bg-pane")?.ratio,
+        `${preset} faint text`,
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(
         pairOf(report, "--accent", "--accent-soft")?.ratio,
         `${preset} soft accent`,
       ).toBeGreaterThanOrEqual(4.5);
     }
+  });
+
+  it("derives legible companions for translucent white text on black and workspace white text on dark light-mode pane", () => {
+    const translucent = both({
+      light: {},
+      dark: { "--bg-pane": "#000000", "--text": "#ffffff75" },
+    });
+
+    const translucentReport = contrastReport(translucent.dark);
+
+    expect(pairOf(translucentReport, "--text", "--bg-pane")?.ratio).toBeGreaterThanOrEqual(4.5);
+    expect(pairOf(translucentReport, "--text", "--bg-sunken")?.ratio).toBeGreaterThanOrEqual(4.5);
+    expect(pairOf(translucentReport, "--text", "--bg-hover")?.ratio).toBeGreaterThanOrEqual(4.5);
+
+    const workspaceWhiteInk: ColourReader = (token) =>
+      token === "--text" ? "rgb(255, 255, 255)" : null;
+
+    const workspace = both(
+      { light: { "--bg-pane": "#222222" }, dark: {} },
+      "smartfire",
+      workspaceWhiteInk,
+    );
+
+    const workspaceReport = contrastReport(workspace.light);
+
+    expect(pairOf(workspaceReport, "--text", "--bg-sunken")?.ratio).toBeGreaterThanOrEqual(4.5);
+    expect(pairOf(workspaceReport, "--text", "--bg-hover")?.ratio).toBeGreaterThanOrEqual(4.5);
+    expect(pairOf(workspaceReport, "--text-faint", "--bg-pane")?.ratio).toBeGreaterThanOrEqual(4.5);
   });
 });
 
@@ -422,6 +479,33 @@ describe("contrast", () => {
 
     expect(pairOf(report, "--text", "--bg-sidebar")?.ratio).toBeCloseTo(1, 5);
     expect(pairOf(report, "--text", "--bg-pane")?.ratio).toBeCloseTo(1, 5);
+  });
+
+  it("checks translucent --bg-hover over --bg-sidebar and double-painted --bg-app over canvas", () => {
+    const hoverColours = both({
+      light: {
+        "--text": "#000000",
+        "--bg-hover": "#0008",
+        "--bg-pane": "#ffffff",
+        "--bg-sidebar": "#aaaaaa",
+      },
+      dark: {},
+    });
+
+    const hoverResult = pairOf(contrastReport(hoverColours.light), "--text", "--bg-hover");
+
+    expect(hoverResult?.passes).toBe(false);
+    expect(hoverResult?.ratio).toBeLessThan(2.7);
+
+    const appColours = both({
+      light: { "--text": "#000000", "--bg-app": "#00000080" },
+      dark: {},
+    });
+
+    const appResult = pairOf(contrastReport(appColours.light), "--text", "--bg-app");
+
+    expect(appResult?.passes).toBe(false);
+    expect(appResult?.ratio).toBeLessThan(2.2);
   });
 });
 

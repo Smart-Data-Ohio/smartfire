@@ -620,23 +620,28 @@
 
   /* PaletteEditor binds the edited scheme's resolved colour tokens inline on `.palette-preview` so
      editing light or dark always previews that theme, even in production builds where LightningCSS
-     evaluates `light-dark()` on `:root`. */
+     evaluates `light-dark()` on `:root`. Two `--bg-app` layers over `--preview-canvas` mirror
+     `body` + `.app-shell` over the viewport canvas so transparent app/pane tokens match contrast. */
   .palette-preview {
     display: grid;
     grid-template-columns: minmax(0, 2fr) minmax(0, 5fr);
     margin: 0;
     overflow: hidden;
     border-radius: var(--radius-md);
-    background: var(--bg-app);
+    background:
+      linear-gradient(var(--bg-app), var(--bg-app)), linear-gradient(var(--bg-app), var(--bg-app)),
+      var(--preview-canvas);
     box-shadow: inset 0 0 0 1px var(--border);
     font-size: var(--text-sidebar);
   }
 
   .palette-preview[data-scheme="light"] {
+    --preview-canvas: #ffffff;
     color-scheme: light;
   }
 
   .palette-preview[data-scheme="dark"] {
+    --preview-canvas: #121212;
     color-scheme: dark;
   }
 
