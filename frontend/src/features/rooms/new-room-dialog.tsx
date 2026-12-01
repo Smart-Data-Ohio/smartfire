@@ -1,5 +1,5 @@
 import { useNavigate } from "@tanstack/react-router";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useStore as useZustand } from "zustand";
 import type { DirectCandidate } from "../../gen/DirectCandidate.ts";
 import type { RoomForm } from "../../gen/RoomForm.ts";
@@ -8,10 +8,14 @@ import type { ActionError } from "../../sync/run.ts";
 import { actions } from "../../sync/runtime.ts";
 import { Button } from "../../ui/button.tsx";
 import { Dialog, focusOnOpen } from "../../ui/dialog.tsx";
+import { Icon } from "../../ui/icons/icon.tsx";
 import { TextField } from "../../ui/text-field.tsx";
 import { toast } from "../../ui/toast-store.ts";
 import { Toggle } from "../../ui/toggle.tsx";
 import { PeoplePicker } from "../directs/people-picker.tsx";
+import { pickerOptions, removeLast } from "../directs/picker.ts";
+import { UNKNOWN_NAME, useUser } from "../people/people.ts";
+import { UserAvatar } from "../people/user-avatar.tsx";
 import { KindCards } from "./kind-cards.tsx";
 import { newRoomPreset } from "./new-room-store.ts";
 import {
@@ -58,11 +62,22 @@ const MEMBERS_HINT = {
   board: "The people you add can see the board, post, and pick up tasks.",
 } as const;
 
-/** The create form for each kind, fetched as the dialog meets it, so its defaults are the server's. */
+/** The create form for each kind, fetched fresh per dialog opening so candidates stay current. */
 function useNewForms(open: boolean, kind: ManagedKind) {
+  const [wasOpen, setWasOpen] = useState(false);
   const [forms, setForms] = useState<Partial<Record<ManagedKind, RoomForm>>>({});
   const [error, setError] = useState<string | null>(null);
   const [tries, setTries] = useState(0);
+
+  if (open !== wasOpen) {
+    setWasOpen(open);
+
+    if (open) {
+      setForms({});
+      setError(null);
+    }
+  }
+
   const loaded = forms[kind] !== undefined;
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: a retry (`tries`) loads the form again
@@ -116,10 +131,212 @@ function candidatesOf(form: RoomForm | null, viewerId: number): readonly DirectC
     .map((userId) => ({ userId, agent: agents.has(userId), starred: false }));
 }
 
+const MAX_OPEN_MATCHES = 6;
+
+function OpenMemberChip({
+  userId,
+  onRemove,
+}: {
+  readonly userId: number;
+  readonly onRemove: () => void;
+}) {
+  const name = useUser(userId)?.name ?? UNKNOWN_NAME;
+
+  return (
+    <span className="picker-chip enter-chip">
+      <UserAvatar userId={userId} size={20} decorative />
+      <span className="picker-chip-name">{name}</span>
+      <button
+        type="button"
+        className="picker-chip-remove"
+        aria-label={`Remove ${name}`}
+        tabIndex={-1}
+        onClick={onRemove}
+      >
+        <Icon name="x" size={12} />
+      </button>
+    </span>
+  );
+}
+
+/** Optional inline search-to-add picker for public channels so creation stays one step. */
+function OpenChannelMemberPicker({
+  candidates,
+  selected,
+  disabled,
+  onSelectedChange,
+}: {
+  readonly candidates: readonly DirectCandidate[] | null;
+  readonly selected: readonly number[];
+  readonly disabled: boolean;
+  readonly onSelectedChange: (selected: readonly number[]) => void;
+}) {
+  const id = useId();
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const [query, setQuery] = useState("");
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [wasDisabled, setWasDisabled] = useState(disabled);
+  const users = useStore((state) => state.users);
+
+  if (disabled !== wasDisabled) {
+    setWasDisabled(disabled);
+
+    if (disabled) {
+      setQuery("");
+      setActiveIndex(0);
+    }
+  }
+
+  const effectiveQuery = disabled ? "" : query;
+  const chosen = new Set(selected);
+
+  const matches =
+    disabled || candidates === null || effectiveQuery.trim() === ""
+      ? []
+      : pickerOptions(candidates, users, effectiveQuery, chosen).slice(0, MAX_OPEN_MATCHES);
+
+  const active = Math.min(activeIndex, Math.max(matches.length - 1, 0));
+  const activeMatch = matches[active];
+
+  const add = (userId: number) => {
+    if (!chosen.has(userId)) {
+      onSelectedChange([...selected, userId]);
+    }
+
+    setQuery("");
+    setActiveIndex(0);
+    inputRef.current?.focus();
+  };
+
+  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.nativeEvent.isComposing || disabled) return;
+
+    if ((event.key === "ArrowDown" || event.key === "ArrowUp") && matches.length > 0) {
+      event.preventDefault();
+      setActiveIndex(
+        (active + (event.key === "ArrowDown" ? 1 : -1) + matches.length) % matches.length,
+      );
+    } else if (event.key === "Backspace" && effectiveQuery === "" && selected.length > 0) {
+      event.preventDefault();
+      onSelectedChange(removeLast(selected));
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+
+      if (activeMatch !== undefined) {
+        add(activeMatch.userId);
+      }
+    } else if (event.key === "Escape" && effectiveQuery !== "") {
+      event.preventDefault();
+      event.stopPropagation();
+      setQuery("");
+    }
+  };
+
+  const inputId = `${id}-input`;
+
+  return (
+    <div className="member-add">
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: container forwards padding clicks to the combobox input */}
+      {/* biome-ignore lint/a11y/useKeyWithClickEvents: keyboard interaction lives on the combobox input */}
+      <div
+        className="picker-field room-open-picker-field"
+        data-disabled={disabled || undefined}
+        onClick={(event) => {
+          if (disabled) return;
+
+          if (event.target instanceof Element && event.target.closest("button") !== null) {
+            return;
+          }
+
+          inputRef.current?.focus();
+        }}
+      >
+        <label htmlFor={inputId} className="room-open-picker-label">
+          <Icon name="user-plus" size={16} className="member-add-icon" />
+          <span className="visually-hidden">Add people</span>
+        </label>
+        {disabled
+          ? null
+          : selected.map((userId) => (
+              <OpenMemberChip
+                key={userId}
+                userId={userId}
+                onRemove={() => onSelectedChange(selected.filter((member) => member !== userId))}
+              />
+            ))}
+        <input
+          id={inputId}
+          ref={inputRef}
+          className="picker-input"
+          type="text"
+          role="combobox"
+          aria-expanded={!disabled && matches.length > 0}
+          aria-controls={`${id}-matches`}
+          aria-autocomplete="list"
+          aria-activedescendant={
+            disabled || activeMatch === undefined ? undefined : `${id}-${activeMatch.userId}`
+          }
+          placeholder={
+            disabled
+              ? "Everyone in the workspace will be added"
+              : selected.length === 0
+                ? "Add people (optional)"
+                : ""
+          }
+          autoComplete="off"
+          spellCheck={false}
+          disabled={disabled}
+          value={effectiveQuery}
+          onChange={(event) => {
+            setQuery(event.target.value);
+            setActiveIndex(0);
+          }}
+          onKeyDown={onKeyDown}
+        />
+      </div>
+      {!disabled && candidates !== null && effectiveQuery.trim() !== "" ? (
+        <div
+          id={`${id}-matches`}
+          role="listbox"
+          aria-label="People"
+          className="member-matches enter-fade"
+        >
+          {matches.map((match) => (
+            // The input owns the keyboard (aria-activedescendant); options take clicks.
+            // biome-ignore lint/a11y/useKeyWithClickEvents: the combobox input handles the keys.
+            <div
+              key={match.userId}
+              id={`${id}-${match.userId}`}
+              role="option"
+              tabIndex={-1}
+              aria-selected={false}
+              className="picker-option"
+              data-active={match === activeMatch || undefined}
+              onPointerMove={() => setActiveIndex(matches.indexOf(match))}
+              onClick={() => add(match.userId)}
+            >
+              <UserAvatar userId={match.userId} size={24} presence decorative />
+              <span className="picker-option-text">
+                <span className="picker-option-name">{match.name}</span>
+              </span>
+              {match.agent ? <span className="picker-tag">Agent</span> : null}
+              <Icon name="plus" size={14} className="member-match-add" />
+            </div>
+          ))}
+          {matches.length === 0 ? (
+            <p className="picker-empty">Nobody else matches “{effectiveQuery.trim()}”.</p>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 /**
  * Create a room (the sidebar's "+", its workspace menu, the PWA shortcut, classic "new room"
  * links): pick the kind as a card, name it and give it an icon, choose whether a text channel is
- * private, then (for every kind but a public channel) who's in it. Opens the room it made.
+ * private (or, for a public channel, optionally pick people or add everyone), then (for every
+ * kind but a public channel) who's in it. Opens the room it made.
  */
 export default function NewRoomDialog({ open, onOpenChange }: NewRoomDialogProps) {
   const navigate = useNavigate();
@@ -131,6 +348,7 @@ export default function NewRoomDialog({ open, onOpenChange }: NewRoomDialogProps
   const [opening, setOpening] = useState<typeof preset>(preset);
   const [channel, setChannel] = useState<Channel>("text");
   const [isPrivate, setPrivate] = useState(false);
+  const [addEveryone, setAddEveryone] = useState(false);
   const [name, setName] = useState("");
   const [iconName, setIconName] = useState<string | null>(null);
   const [members, setMembers] = useState<readonly number[]>([]);
@@ -155,6 +373,7 @@ export default function NewRoomDialog({ open, onOpenChange }: NewRoomDialogProps
       setOpening(preset);
       setChannel(channelOf(preset));
       setPrivate(preset === "closed");
+      setAddEveryone(false);
       setName("");
       setIconName(null);
       setMembers([]);
@@ -181,6 +400,7 @@ export default function NewRoomDialog({ open, onOpenChange }: NewRoomDialogProps
     name !== "" ||
     iconName !== null ||
     members.length > 0 ||
+    addEveryone ||
     step !== "details" ||
     channel !== channelOf(opening) ||
     isPrivate !== (opening === "closed");
@@ -231,7 +451,13 @@ export default function NewRoomDialog({ open, onOpenChange }: NewRoomDialogProps
     setBusy(true);
     setProblem(null);
 
-    const draft = { name, iconName, userIds: [viewerId, ...members] };
+    const draft = {
+      name,
+      iconName,
+      userIds: kind === "open" ? (addEveryone ? [] : members) : [viewerId, ...members],
+      addEveryone: kind === "open" && addEveryone,
+    };
+
     const request = JSON.stringify(createBody(kind, draft, form.name, ""));
     const previous = lastSent.current;
 
@@ -375,9 +601,52 @@ export default function NewRoomDialog({ open, onOpenChange }: NewRoomDialogProps
               <div className="room-privacy">
                 <Toggle
                   checked={isPrivate}
-                  onCheckedChange={setPrivate}
+                  onCheckedChange={(next) => {
+                    setPrivate(next);
+
+                    if (next) {
+                      setAddEveryone(false);
+                    }
+
+                    setProblem(null);
+                  }}
                   label={<span className="room-privacy-label">Private channel</span>}
-                  description="Only the people you add can see it. Otherwise everyone in the workspace is in."
+                  description={
+                    isPrivate
+                      ? "Only the people you add can see it."
+                      : "Anyone in the workspace can find and join it."
+                  }
+                />
+              </div>
+            ) : null}
+            {kind === "open" ? (
+              <div className="room-privacy room-open-members">
+                <Toggle
+                  checked={addEveryone}
+                  onCheckedChange={(next) => {
+                    setAddEveryone(next);
+
+                    if (next) {
+                      setMembers([]);
+                    }
+
+                    setProblem(null);
+                  }}
+                  label={<span className="room-privacy-label">Add everyone in the workspace</span>}
+                  description={
+                    addEveryone
+                      ? "Every active person in the workspace will be added right away."
+                      : "Starts with just you and anyone you add. Others can join anytime."
+                  }
+                />
+                <OpenChannelMemberPicker
+                  candidates={candidates}
+                  selected={members}
+                  disabled={addEveryone}
+                  onSelectedChange={(next) => {
+                    setMembers(next);
+                    setProblem(null);
+                  }}
                 />
               </div>
             ) : null}
