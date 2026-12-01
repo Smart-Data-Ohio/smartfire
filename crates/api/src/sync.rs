@@ -167,13 +167,15 @@ impl SyncRenderer for Renderer {
         let Some(app) = self.app.upgrade() else {
             return Ok(None);
         };
-        let Some(viewer) = campfire_db::User::find_by_id(conn, user_id)? else {
+        let snapshot = campfire_db::Snapshot::begin(conn)?;
+        let Some(viewer) = campfire_db::User::find_by_id(&snapshot, user_id)? else {
             return Ok(None);
         };
-        if let Some(changed) = crate::activity::changed(conn, &app, &viewer, item_id)? {
+        if let Some(changed) = crate::activity::changed(&snapshot, &app, &viewer, item_id)? {
             return Ok(Some(changed));
         }
-        let unread = campfire_db::ActivityItem::unread_snapshot(conn, user_id, app.db.env().now())?;
+        let unread =
+            campfire_db::ActivityItem::unread_snapshot(&snapshot, user_id, app.db.env().now())?;
         Ok(Some(api::ActivityItemChanged {
             item: None,
             unread_count: unread.count,

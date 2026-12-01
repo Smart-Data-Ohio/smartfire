@@ -17,6 +17,7 @@ import {
   room,
   sidebar,
 } from "../api/endpoints.ts";
+import type { NotFound } from "../api/errors.ts";
 import type { RoomDetail } from "../gen/RoomDetail.ts";
 import type { Sidebar } from "../gen/Sidebar.ts";
 import type { SidebarRow } from "../gen/SidebarRow.ts";
@@ -966,13 +967,34 @@ export const markRoomsRead = Effect.fn("session.markRoomsRead")(function* (
   const confirmed = new Set<number>();
 
   yield* Effect.gen(function* () {
+    let lastNotFound: NotFound | null = null;
+    let anySucceeded = false;
+
     for (let offset = 0; offset < unique.length; offset += BULK_READ_CHUNK_SIZE) {
       const chunk = unique.slice(offset, offset + BULK_READ_CHUNK_SIZE);
-      const reply = yield* postRoomsRead(chunk);
+
+      const reply = yield* postRoomsRead(chunk).pipe(
+        Effect.map((ok) => {
+          anySucceeded = true;
+
+          return ok;
+        }),
+        Effect.catchTag("NotFound", (error) => {
+          lastNotFound = error;
+
+          const emptyRoomIds: readonly number[] = [];
+
+          return Effect.succeed({ roomIds: emptyRoomIds });
+        }),
+      );
 
       for (const roomId of reply.roomIds) {
         confirmed.add(roomId);
       }
+    }
+
+    if (!anySucceeded && lastNotFound !== null) {
+      return yield* Effect.fail(lastNotFound);
     }
   }).pipe(
     Effect.tapError(() =>

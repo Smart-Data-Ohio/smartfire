@@ -306,10 +306,21 @@ impl ActivityItem {
     /// Persisted-message seam for WS11 finalize and WS12's recorder. The source caller gates
     /// streaming/importing/system notes; inbox policy deliberately does not apply push quietness.
     pub fn record_message(tx: &mut Tx<'_>, message: &Message) -> Result<Vec<Self>> {
+        let now = tx.now();
+        Self::record_message_at(tx, message, now)
+    }
+
+    /// Like [`Self::record_message`], reusing `now` from `Room::receive` so a clock tick across
+    /// `Membership::connection_cutoff` cannot record an unread ping for a caught-up viewer.
+    pub(crate) fn record_message_at(
+        tx: &mut Tx<'_>,
+        message: &Message,
+        now: Timestamp,
+    ) -> Result<Vec<Self>> {
         if Message::find_by_id(tx.conn(), message.id)?.is_none() {
             return Ok(Vec::new());
         }
-        let candidates = candidates(tx.conn(), tx.rich_text(), message, tx.now())?;
+        let candidates = candidates(tx.conn(), tx.rich_text(), message, now)?;
         let mut items = Vec::new();
         for candidate in candidates.recipients {
             if let Some(item) = Self::record_message_for_recipient(

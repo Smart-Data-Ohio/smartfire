@@ -253,14 +253,15 @@ impl ActivityItem {
         if !user.is_active() || user.is_bot() {
             return Self::unread_snapshot(tx.conn(), user.id, now);
         }
-        // Unfiltered authorized unread huddle items for I1-safe ring dismissal across tabs.
+        // Unfiltered authorized active `huddle_started` items (independent of `read_at` so
+        // repeated mark-all-read calls allocate identical global ring slots whether the caller is
+        // ignored or not, since ignored rows keep `read_at IS NULL` in SQLite).
         let huddle_sql = authorized_sql()
             + " AND activity_items.source_type = 'HuddleGrant' \
-               AND activity_items.event_type IN ('huddle_started', 'huddle_missed') \
-               AND activity_items.read_at IS NULL \
+               AND activity_items.event_type = 'huddle_started' \
                AND activity_items.handled_at IS NULL \
                ORDER BY activity_items.id";
-        let unread_huddles = query_all(tx.conn(), &huddle_sql, [user.id], Self::from_row)?;
+        let active_huddles = query_all(tx.conn(), &huddle_sql, [user.id], Self::from_row)?;
 
         let sql = access_sql().replacen(
             "SELECT activity_items.*",
@@ -275,9 +276,13 @@ impl ActivityItem {
                 rusqlite::params![now, serde_json::json!(ids).to_string()],
             )?;
         }
-        for huddle in unread_huddles {
+        for huddle in active_huddles {
             let item = if marked_ids.contains(&huddle.id) {
                 Self::find(tx.conn(), huddle.id)?
+            } else if huddle.read_at.is_some() {
+                // Already read on an earlier pass: re-emitting `state: "read"` is an idempotent
+                // dismissal that preserves identical slot counts across ignored/non-ignored runs.
+                huddle
             } else {
                 // Ignored caller: keep DB untouched while preserving the ring dismissal slot
                 // (`publish_current_ring` stamps `unchanged: true, silent: true`).
@@ -290,8 +295,9 @@ impl ActivityItem {
             crate::models::huddle_invitations::enqueue_item_ring(tx, &item)?;
         }
         let snapshot = Self::unread_snapshot(tx.conn(), user.id, now)?;
-        // Refresh every visible sidebar room for this user so sidebar publication slots never
-        // depend on which rooms happened to have non-ignored unread mentions (I1).
+        // Refresh every non-invisible room for this user (including closed DMs, which emit one
+        // hidden `sidebar.row.removed` slot matching an open DM's `sidebar.row.upserted` slot)
+        // so sidebar publication slots never depend on ignore-driven DM reopening (I1).
         let room_ids: Vec<i64> = query_all(
             tx.conn(),
             "SELECT m.room_id \
@@ -300,7 +306,6 @@ impl ActivityItem {
              WHERE m.user_id = ?1 \
                AND r.deleted_at IS NULL \
                AND m.involvement != 'invisible' \
-               AND m.closed_at IS NULL \
              ORDER BY m.room_id",
             [user.id],
             |row| row.get(0),

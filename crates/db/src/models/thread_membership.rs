@@ -286,14 +286,15 @@ impl ThreadMembership {
     }
 
     /// Marks every readable thread membership for `user_id` in `room_id` read, advancing
-    /// `last_read_message_id` to the current newest message. Returns the thread ids that were
-    /// unread before this call (for `thread.read` sync publication).
+    /// `last_read_message_id` to the current newest message. Returns every readable thread id in
+    /// the room (independent of `unread_at` so `thread.read` publication slots never depend on
+    /// ignore-suppressed unread writes, I1).
     pub fn read_all_in_room(tx: &mut Tx<'_>, room_id: i64, user_id: i64) -> Result<Vec<i64>> {
         let readable = super::channel_thread::readable_by_sql(
             "thread_memberships.thread_id",
             "thread_memberships.user_id",
         );
-        let unread_threads: Vec<i64> = query_all(
+        let thread_ids: Vec<i64> = query_all(
             tx.conn(),
             &format!(
                 r#"SELECT "thread_memberships"."thread_id"
@@ -301,8 +302,8 @@ impl ThreadMembership {
                    INNER JOIN "channel_threads" ON "channel_threads"."id" = "thread_memberships"."thread_id"
                    WHERE "channel_threads"."room_id" = ?1
                      AND "thread_memberships"."user_id" = ?2
-                     AND "thread_memberships"."unread_at" IS NOT NULL
-                     AND ({readable})"#
+                     AND ({readable})
+                   ORDER BY "thread_memberships"."thread_id""#
             ),
             params![room_id, user_id],
             |row| row.get(0),
@@ -320,7 +321,7 @@ impl ThreadMembership {
             ),
             params![now, user_id, room_id],
         )?;
-        Ok(unread_threads)
+        Ok(thread_ids)
     }
 
     pub fn unread(&self) -> bool {

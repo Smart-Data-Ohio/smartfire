@@ -2795,3 +2795,103 @@ async fn activity_read_carries_write_transaction_revision_separately_from_later_
     );
     server.abort();
 }
+
+#[tokio::test]
+async fn activity_list_and_item_reads_use_single_sqlite_snapshot() {
+    let Some(a) = app(true).await else { return };
+    let mut david_reader = a.sign_in(DAVID).await;
+    let mut david_writer = a.sign_in(DAVID).await;
+    quiet_designers(&a, "mentions").await;
+
+    let msg_a = designers_message(&a, None, false, 10).await;
+    item(&a, DAVID, ("Message", msg_a), "mention", 5).await;
+
+    let before: api::ActivityUnreadCount =
+        parse(&david_writer.send(get("/api/v1/activity/unread_count")).await);
+    assert_eq!(before.unread_count, 1);
+
+    // Part A: hold GET /api/v1/activity?status=unread after rows are read and commit POST /activity/read
+    // concurrently. The GET response must report rows, unread_count, and unread_revision from one snapshot.
+    let list_hold = campfire_api::test_hooks::hold_after_activity_rows(a.db().path(), DAVID);
+    let concurrent_mark_all = async {
+        tokio::time::timeout(std::time::Duration::from_secs(5), list_hold.reached)
+            .await
+            .expect("GET /api/v1/activity paused after reading rows")
+            .unwrap();
+        let read_all = david_writer
+            .write(json_body(Method::POST, "/api/v1/activity/read", &json!({})))
+            .await;
+        assert_eq!(read_all.status, StatusCode::OK, "{}", read_all.text());
+        let after_all: api::ActivityUnreadCount = parse(&read_all);
+        assert_eq!(after_all.unread_count, 0);
+        assert!(after_all.unread_revision > before.unread_revision);
+        list_hold.release.send(()).unwrap();
+    };
+    let (list_reply, ()) = tokio::join!(
+        david_reader.send(get("/api/v1/activity?status=unread")),
+        concurrent_mark_all
+    );
+    assert_eq!(list_reply.status, StatusCode::OK, "{}", list_reply.text());
+    let list: api::ActivityList = parse(&list_reply);
+    assert_eq!(list.items.len(), 1);
+    assert_eq!(list.items[0].state, api::ActivityState::Unread);
+    assert_eq!(
+        list.unread_count, 1,
+        "unread_count must come from the same snapshot as items"
+    );
+    assert_eq!(
+        list.unread_revision, before.unread_revision,
+        "unread_revision must match the pre-commit snapshot that produced the unread row"
+    );
+
+    // Part B: hold PATCH /api/v1/activity/:id read-back after reading the item and concurrently read
+    // a second item. The PATCH reply must pair its item with the same snapshot's count and revision.
+    quiet_designers(&a, "mentions").await;
+    let msg_b = designers_message(&a, None, false, 20).await;
+    let msg_c = designers_message(&a, None, false, 30).await;
+    let item_b = item(&a, DAVID, ("Message", msg_b), "mention", 5).await;
+    let item_c = item(&a, DAVID, ("Message", msg_c), "mention", 6).await;
+
+    let before_patch: api::ActivityUnreadCount =
+        parse(&david_writer.send(get("/api/v1/activity/unread_count")).await);
+    assert_eq!(before_patch.unread_count, 2);
+
+    let patch_hold = campfire_api::test_hooks::hold_after_activity_rows(a.db().path(), DAVID);
+    let concurrent_second_patch = async {
+        tokio::time::timeout(std::time::Duration::from_secs(5), patch_hold.reached)
+            .await
+            .expect("PATCH /api/v1/activity/:id paused after reading item")
+            .unwrap();
+        let second = david_writer
+            .write(json_body(
+                Method::PATCH,
+                &format!("/api/v1/activity/{item_c}"),
+                &json!({"action": "read"}),
+            ))
+            .await;
+        assert_eq!(second.status, StatusCode::OK, "{}", second.text());
+        patch_hold.release.send(()).unwrap();
+    };
+    let (first_reply, ()) = tokio::join!(
+        david_reader.write(json_body(
+            Method::PATCH,
+            &format!("/api/v1/activity/{item_b}"),
+            &json!({"action": "read"}),
+        )),
+        concurrent_second_patch
+    );
+    assert_eq!(first_reply.status, StatusCode::OK, "{}", first_reply.text());
+    let first: api::ActivityItemChanged = parse(&first_reply);
+    let first_item = first.item.as_ref().expect("item returned");
+    assert_eq!(first_item.id, item_b);
+    assert_eq!(first_item.state, api::ActivityState::Read);
+    assert_eq!(
+        first.unread_count, 1,
+        "PATCH read-back count must come from the same snapshot as the item read"
+    );
+    assert_eq!(
+        first.unread_revision,
+        before_patch.unread_revision + 1,
+        "PATCH read-back revision must not advance to a concurrent later commit"
+    );
+}

@@ -10,6 +10,7 @@ import type { ActivityItem } from "../../src/gen/ActivityItem.ts";
 import type { ActivityItemChanged } from "../../src/gen/ActivityItemChanged.ts";
 import type { ActivityList } from "../../src/gen/ActivityList.ts";
 import type { ActivitySource } from "../../src/gen/ActivitySource.ts";
+import type { ActivitySourceType } from "../../src/gen/ActivitySourceType.ts";
 import type { ActivityState } from "../../src/gen/ActivityState.ts";
 import type { ActivityTab } from "../../src/gen/ActivityTab.ts";
 import type { ActivityUnreadCount } from "../../src/gen/ActivityUnreadCount.ts";
@@ -56,6 +57,16 @@ export const TAB_TYPES: Readonly<
 };
 
 const ACTIONS: readonly ActivityAction[] = ["read", "unread", "handled", "unhandled"];
+
+/** Source types whose unread badge counts follow room/category mute (`unmuted_activity_sql`). */
+const MUTED_ROOM_SOURCE_TYPES = new Set<ActivitySourceType>([
+  "message",
+  "saved_item",
+  "work_thread_event",
+  "board_sla_nudge",
+  "huddle_grant",
+  "event",
+]);
 
 /** An item to record: what happened, what it's about, and when. */
 export interface ActivityDraft {
@@ -143,7 +154,10 @@ export function createActivity(
   const items = () => ctx.world().activity;
 
   const reachable = (item: ActivityItem): boolean => {
-    if (item.source.threadId === null) return true;
+    if (item.source.threadId === null || item.source.sourceType === "scheduled_message") {
+      return true;
+    }
+
     const thread = ctx.world().threads.get(item.source.threadId);
 
     return thread !== undefined && canAccessThread(ctx.world(), thread);
@@ -155,11 +169,12 @@ export function createActivity(
     for (const item of items().values()) {
       const roomId = item.source.roomId;
 
-      if (
-        reachable(item) &&
-        activityStateOf(item) === "unread" &&
-        (roomId === null || !isRoomMuted(roomId))
-      ) {
+      const suppressedByRoomMute =
+        roomId !== null &&
+        MUTED_ROOM_SOURCE_TYPES.has(item.source.sourceType) &&
+        isRoomMuted(roomId);
+
+      if (reachable(item) && activityStateOf(item) === "unread" && !suppressedByRoomMute) {
         count++;
       }
     }
@@ -318,34 +333,53 @@ export function createActivity(
 
     if (changed) {
       ctx.world().activityRevision++;
-      const readRevision = ctx.world().activityRevision;
+    }
 
-      const events: Outgoing[] = [
-        {
-          topic: "user",
-          type: "activity.read",
-          data: { itemIds: null, readAt, readRevision, ...unreadSnapshot() },
-        },
-      ];
+    const readRevision = ctx.world().activityRevision;
 
-      for (const roomId of affectedRooms) {
-        const record = ctx.world().rooms.get(roomId);
+    const events: Outgoing[] = [
+      {
+        topic: "user",
+        type: "activity.read",
+        data: { itemIds: null, readAt, readRevision, ...unreadSnapshot() },
+      },
+    ];
 
-        if (record === undefined) continue;
+    const remainingMentionsByRoom = new Map<number, number>();
 
-        record.mentionCount = 0;
+    for (const item of items().values()) {
+      if (
+        reachable(item) &&
+        activityStateOf(item) === "unread" &&
+        item.source.sourceType === "message" &&
+        item.eventType === "mention" &&
+        item.source.roomId !== null
+      ) {
+        remainingMentionsByRoom.set(
+          item.source.roomId,
+          (remainingMentionsByRoom.get(item.source.roomId) ?? 0) + 1,
+        );
+      }
+    }
 
-        if (inSidebar(record)) {
-          events.push({
-            topic: "user",
-            type: "sidebar.row.upserted",
-            data: ctx.sidebarRow(record),
-          });
-        }
+    for (const record of ctx.world().rooms.values()) {
+      const expected = remainingMentionsByRoom.get(record.room.id) ?? 0;
+      const reconciled = record.mentionCount !== expected;
+
+      if (reconciled) {
+        record.mentionCount = expected;
       }
 
-      ctx.publish(events);
+      if ((reconciled || affectedRooms.has(record.room.id)) && inSidebar(record)) {
+        events.push({
+          topic: "user",
+          type: "sidebar.row.upserted",
+          data: ctx.sidebarRow(record),
+        });
+      }
     }
+
+    ctx.publish(events);
 
     return unreadSnapshot();
   };

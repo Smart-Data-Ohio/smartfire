@@ -617,3 +617,147 @@ fn activity_unread_revision_tracks_work_event_and_thread_access_links() {
     assert_eq!((removed.count, removed.revision), (0, moved.revision + 2));
     assert_eq!(unread_snapshot(&t, id("jason")), isolated);
 }
+
+#[test]
+fn connected_mention_at_connection_cutoff_boundary_reuses_room_receive_clock() {
+    use crate::rich_text::BasicRichText;
+    use crate::{Config, Database, Env, Membership, Message, NewMessage, RecordingSink, fixtures};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+
+    struct SteppingClock {
+        seconds: AtomicI64,
+        armed: AtomicBool,
+    }
+
+    impl crate::Clock for SteppingClock {
+        fn now(&self) -> Timestamp {
+            let sec = if self.armed.load(Ordering::SeqCst) {
+                self.seconds.fetch_add(1, Ordering::SeqCst)
+            } else {
+                self.seconds.load(Ordering::SeqCst)
+            };
+            Timestamp::from_second(sec)
+        }
+    }
+
+    let base_sec = 1_772_467_200_i64;
+    let clock = Arc::new(SteppingClock {
+        seconds: AtomicI64::new(base_sec),
+        armed: AtomicBool::new(false),
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let env = Env {
+        clock: clock.clone(),
+        sink: Arc::new(RecordingSink::new()),
+        rich_text: Arc::new(BasicRichText),
+        bcrypt_cost: 4,
+        default_url_origin: "http://example.com".into(),
+        ..Default::default()
+    };
+    let mut config = Config::new(dir.path().join("boundary.sqlite3"));
+    config.readers = 1;
+    config.environment = "test".into();
+    let db = Database::open(config, env).unwrap();
+    db.write_blocking(|tx| {
+        let options = fixtures::Options {
+            now: tx.now(),
+            bcrypt_cost: 4,
+        };
+        fixtures::load(tx.conn(), &fixtures::reference_dir(), &options)
+    })
+    .unwrap();
+
+    let room_id = id("designers");
+    let david = id("david");
+    let jason = id("jason");
+    let david_msg_id = db
+        .write_blocking(move |tx| {
+            Ok(Message::create(
+                tx,
+                NewMessage {
+                    room_id,
+                    creator_id: david,
+                    body: Some("David root message".into()),
+                    ..Default::default()
+                },
+            )?
+            .id)
+        })
+        .unwrap();
+
+    // Sweep connected_at across the exact connection_cutoff values hit while a stepping clock
+    // advances +1s on every `tx.now()` call during `Message::create`. Whenever `Room::receive`
+    // treats David as live-connected (`unread_at IS NULL` and `last_read_message_id == msg.id`),
+    // `ActivityItem::record_message_at` must reuse `Room::receive`'s timestamp and record the
+    // reply already read instead of stranding an unread Activity item after a clock tick.
+    let mut hit_boundary = false;
+    for step in 0..12_i64 {
+        let start_sec = base_sec + step * 1_000;
+        clock.armed.store(false, Ordering::SeqCst);
+        clock.seconds.store(start_sec, Ordering::SeqCst);
+
+        // Place connected_at exactly at connection_cutoff(start_sec + step_offset) so for one of
+        // the iterations, `Room::receive` sees `connected_at == connection_cutoff(t_receive)` while
+        // the very next `tx.now()` tick crosses past expiry.
+        let target_connected_at = Membership::connection_cutoff(Timestamp::from_second(start_sec + step));
+        db.write_blocking(move |tx| {
+            tx.conn()
+                .execute("DELETE FROM activity_items WHERE user_id = ?", [david])?;
+            tx.conn().execute(
+                "UPDATE memberships SET involvement = 'mentions', unread_at = NULL, connected_at = ?, connections = 1 WHERE room_id = ? AND user_id = ?",
+                rusqlite::params![target_connected_at, room_id, david],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+        clock.armed.store(true, Ordering::SeqCst);
+        let msg = db
+            .write_blocking(move |tx| {
+                Message::create(
+                    tx,
+                    NewMessage {
+                        room_id,
+                        creator_id: jason,
+                        body: Some(format!("Boundary reply #{step}")),
+                        reply_to_message_id: Some(david_msg_id),
+                        reply_notify_author: Some(true),
+                        ..Default::default()
+                    },
+                )
+            })
+            .unwrap();
+        clock.armed.store(false, Ordering::SeqCst);
+
+        let msg_id = msg.id;
+        let (unread_at, last_read, item_read_at): (Option<String>, Option<i64>, Option<String>) = db
+            .read_blocking(move |conn| {
+                let (unread_at, last_read): (Option<String>, Option<i64>) = conn.query_row(
+                    "SELECT unread_at, last_read_message_id FROM memberships WHERE room_id = ? AND user_id = ?",
+                    [room_id, david],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )?;
+                let item_read_at: Option<String> = conn.query_row(
+                    "SELECT read_at FROM activity_items WHERE user_id = ? AND source_type = 'Message' AND source_id = ?",
+                    [david, msg_id],
+                    |row| row.get(0),
+                )?;
+                Ok((unread_at, last_read, item_read_at))
+            })
+            .unwrap();
+
+        if unread_at.is_none() && last_read == Some(msg.id) {
+            hit_boundary = true;
+            assert!(
+                item_read_at.is_some(),
+                "step={step}: Room::receive marked David caught up (unread_at=NULL, last_read={:?}) so ActivityItem must be recorded read, not unread",
+                last_read
+            );
+        }
+    }
+    assert!(
+        hit_boundary,
+        "sweep must hit at least one iteration where connected_at is right at Room::receive's cutoff"
+    );
+}

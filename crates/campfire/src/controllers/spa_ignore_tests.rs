@@ -1199,7 +1199,18 @@ async fn ignore_read_operations_preserve_global_sequence_slots() {
                         ..Default::default()
                     },
                 )?;
+                let thread_post = ChannelThread::create(
+                    tx,
+                    NewChannelThread {
+                        room_id: room_post.id,
+                        creator_id: JASON,
+                        name: Some("Post ignore thread".into()),
+                        ..Default::default()
+                    },
+                )?;
                 ThreadMembership::join(tx, thread_pre.id, DAVID)?
+                    .update_involvement(tx, ThreadInvolvement::Everything)?;
+                ThreadMembership::join(tx, thread_post.id, DAVID)?
                     .update_involvement(tx, ThreadInvolvement::Everything)?;
                 for room_id in [room_pre.id, room_post.id] {
                     Membership::find_by_room_and_user(tx.conn(), room_id, DAVID)?
@@ -1234,6 +1245,13 @@ async fn ignore_read_operations_preserve_global_sequence_slots() {
                 let _ = (pre_msg, pre_reply);
 
                 let direct = Room::find_or_create_direct_for(tx, &[JASON, DAVID], JASON)?;
+                // Close David's DM before applying ignore policy so Jason's post-ignore message
+                // reopens the DM (`closed_at = NULL`) only when Jason is NOT ignored.
+                let now = tx.now();
+                tx.conn().execute(
+                    "UPDATE memberships SET closed_at = ?, connected_at = NULL, connections = 0 WHERE room_id = ? AND user_id = ?",
+                    rusqlite::params![now, direct.id, DAVID],
+                )?;
                 let session_id: i64 = tx.conn().query_row(
                     "SELECT id FROM sessions WHERE user_id = ? ORDER BY id DESC LIMIT 1",
                     [JASON],
@@ -1244,7 +1262,6 @@ async fn ignore_read_operations_preserve_global_sequence_slots() {
                     [direct.id, JASON],
                     |row| row.get(0),
                 )?;
-                let now = tx.now();
                 let grant_id: i64 = tx.conn().query_row(
                     "INSERT INTO huddle_grants (identity, room_name, session_id, user_id, membership_id, room_id, last_issued_at, last_seen_at, created_at, updated_at) \
                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
@@ -1270,7 +1287,8 @@ async fn ignore_read_operations_preserve_global_sequence_slots() {
                     "huddle_started",
                 )?;
 
-                // Apply ignore policy before posting room_post's mention (so I2 suppresses its activity row when ignored).
+                // Apply ignore policy before posting room_post's mention, thread_post's reply,
+                // and a direct message (each leaves different unread/closed_at rows when ignored).
                 campfire_db::models::user_block::UserBlock::set(tx, DAVID, JASON, ignored)?;
                 Message::create(
                     tx,
@@ -1278,6 +1296,25 @@ async fn ignore_read_operations_preserve_global_sequence_slots() {
                         room_id: room_post.id,
                         creator_id: JASON,
                         markdown_source: Some(format!("Post ignore <@{DAVID}>")),
+                        ..Default::default()
+                    },
+                )?;
+                Message::create(
+                    tx,
+                    NewMessage {
+                        room_id: room_post.id,
+                        thread_id: Some(thread_post.id),
+                        creator_id: JASON,
+                        markdown_source: Some(format!("Post ignore thread reply <@{DAVID}>")),
+                        ..Default::default()
+                    },
+                )?;
+                Message::create(
+                    tx,
+                    NewMessage {
+                        room_id: direct.id,
+                        creator_id: JASON,
+                        markdown_source: Some("Reopen DM?".into()),
                         ..Default::default()
                     },
                 )?;
@@ -1322,6 +1359,7 @@ async fn ignore_read_operations_preserve_global_sequence_slots() {
                 "/api/v1/rooms/read".to_owned(),
                 json!({"roomIds": [room_pre, room_post]}),
             ),
+            ("/api/v1/activity/read".to_owned(), json!({})),
             ("/api/v1/activity/read".to_owned(), json!({})),
         ] {
             let reply = david.write(json_body(Method::POST, &path, &body)).await;

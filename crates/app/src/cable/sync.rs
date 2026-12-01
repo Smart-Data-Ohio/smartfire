@@ -1594,6 +1594,9 @@ enum Viewers<'a> {
     Members,
     /// These people: a row for each who still belongs, `sidebar.row.removed` for any who don't.
     Users(&'a [i64]),
+    /// Only people in this list who currently hold a visible membership in the room — never emits
+    /// `sidebar.row.removed` for nonmembers (e.g. private rooms in a deleted shared category).
+    MembersIn(&'a [i64]),
 }
 
 /// Proof that the room's lock is held: only [`room_locked`] makes one, for as long as it holds
@@ -1724,15 +1727,12 @@ impl RoomRows {
                 return;
             }
             let since = server.sync_head();
+            let retry_viewers = match viewers {
+                Viewers::MembersIn(_) => Viewers::MembersIn(&refused),
+                Viewers::Members | Viewers::Users(_) => Viewers::Users(&refused),
+            };
             let Some(again) = in_snapshot(conn, self.room_id, |conn| {
-                self.rows(
-                    server,
-                    renderer,
-                    conn,
-                    Viewers::Users(&refused),
-                    since,
-                    refresh_room,
-                )
+                self.rows(server, renderer, conn, retry_viewers, since, refresh_room)
             }) else {
                 return;
             };
@@ -1796,6 +1796,17 @@ impl RoomRows {
                     match memberships.iter().find(|m| m.user_id == user_id) {
                         Some(membership) => row(membership),
                         None => self.removed(server, user_id),
+                    }
+                }
+            }
+            Viewers::MembersIn(user_ids) => {
+                for membership in &memberships {
+                    if membership
+                        .involvement
+                        .is_some_and(|inv| inv != campfire_db::Involvement::Invisible)
+                        && user_ids.contains(&membership.user_id)
+                    {
+                        row(membership);
                     }
                 }
             }
@@ -1917,6 +1928,19 @@ pub fn management_sidebar_rows_later(
     user_ids: Option<Vec<i64>>,
 ) {
     sidebar_rows_later_with_refresh(server, slot, room_id, user_ids, Some(true));
+}
+
+fn sidebar_member_rows_later(
+    server: &Cable,
+    slot: &RendererSlot,
+    room_id: i64,
+    user_ids: Vec<i64>,
+) {
+    defer_rows(server, slot, move |server, slot, reader| {
+        room_rows(slot, reader, room_id, |rows, conn| {
+            rows.publish(server, slot, conn, Viewers::MembersIn(&user_ids), None);
+        });
+    });
 }
 
 fn sidebar_rows_later_with_refresh(
@@ -2375,12 +2399,7 @@ pub fn workspace_organized_later(
         return;
     }
     for &room_id in &change.affected_room_ids {
-        sidebar_rows_later(
-            server,
-            slot,
-            room_id,
-            Some(change.refresh_activity_user_ids.clone()),
-        );
+        sidebar_member_rows_later(server, slot, room_id, change.refresh_activity_user_ids.clone());
     }
     let Some(renderer) = slot.get(server) else {
         return;

@@ -2875,3 +2875,183 @@ async fn mute_boundary_transitions_publish_live_activity_badge_and_sidebar_row_u
 
     server.abort();
 }
+
+#[tokio::test]
+async fn deleting_muted_shared_category_never_leaks_private_room_id_to_nonmember() {
+    use campfire_db::{Room, RoomType};
+
+    let Some(app) = app().await else {
+        panic!("restored default seed required")
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let router = app.booted.router.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+    let mut david = app.sign_in(DAVID).await;
+    let mut kevin = app.sign_in(KEVIN).await;
+
+    let (visible_room, private_room) = app
+        .booted
+        .app
+        .db
+        .write(|tx| {
+            tx.conn()
+                .execute("DELETE FROM activity_items WHERE user_id = ?", [KEVIN])?;
+            let visible = Room::create_for(
+                tx,
+                RoomType::Closed,
+                Some("Visible Shared"),
+                DAVID,
+                &[DAVID, KEVIN],
+            )?;
+            let private =
+                Room::create_for(tx, RoomType::Closed, Some("Admin Private"), DAVID, &[DAVID])?;
+            tx.conn().execute(
+                "UPDATE memberships SET unread_at = NULL, connected_at = NULL, connections = 0 WHERE room_id = ? AND user_id = ?",
+                [visible.id, KEVIN],
+            )?;
+            campfire_db::Message::create(
+                tx,
+                campfire_db::NewMessage {
+                    room_id: visible.id,
+                    creator_id: DAVID,
+                    markdown_source: Some(format!("Ping <@{KEVIN}>")),
+                    ..Default::default()
+                },
+            )?;
+            Ok((visible.id, private.id))
+        })
+        .await
+        .unwrap();
+
+    let shared_cat: Value = parse(
+        &write(
+            &mut david,
+            Method::POST,
+            "/api/v1/workspace_categories",
+            json!({"name": "Mixed Privacy Category"}),
+        )
+        .await,
+    );
+    let shared_cat_id = shared_cat["id"].as_i64().unwrap();
+
+    for room_id in [visible_room, private_room] {
+        assert_eq!(
+            write(
+                &mut david,
+                Method::PUT,
+                &format!("/api/v1/rooms/{room_id}/workspace_category"),
+                json!({"workspaceCategoryId": shared_cat_id, "position": 0}),
+            )
+            .await
+            .status,
+            StatusCode::OK
+        );
+    }
+
+    // Kevin mutes the shared category (which contains visible_room AND private_room that Kevin is NOT in).
+    assert_eq!(
+        write(
+            &mut kevin,
+            Method::PATCH,
+            "/api/v1/settings/notifications",
+            json!({"workspaceCategoryMute": {"categoryId": shared_cat_id, "duration": "forever"}}),
+        )
+        .await
+        .status,
+        StatusCode::OK
+    );
+    assert_eq!(
+        parse::<api::ActivityUnreadCount>(&kevin.send(get("/api/v1/activity/unread_count")).await)
+            .unread_count,
+        0
+    );
+
+    app.booted.app.broadcasts.settle_sync().await;
+    let mut kevin_sync = Sync::connect(addr, &kevin.cookie_header()).await;
+
+    // Admin deletes the shared category.
+    assert_eq!(
+        david
+            .write(Req::new(
+                Method::DELETE,
+                &format!("/api/v1/workspace_categories/{shared_cat_id}"),
+            ))
+            .await
+            .status,
+        StatusCode::NO_CONTENT
+    );
+    app.booted.app.broadcasts.settle_sync().await;
+
+    // Publish a marker frame on Kevin's user topic so we deterministically drain every frame
+    // emitted by the category deletion before checking for any private room leak.
+    app.booted
+        .app
+        .cable
+        .sync_publish(campfire_cable::sync::SyncPublication::new(
+            campfire_cable::sync::Audience::User(KEVIN),
+            serde_json::to_string(&api::SyncPayload::RoomRead(api::RoomRead {
+                room_id: visible_room,
+            }))
+            .unwrap(),
+        ));
+
+    let mut saw_settings_pruned = false;
+    let mut saw_activity_refresh = false;
+    let mut saw_visible_row = false;
+    let mut leaked_private_room = Vec::new();
+
+    loop {
+        if let api::ServerFrame::Batch { events } = kevin_sync.next().await {
+            let mut done = false;
+            for event in events {
+                match event.payload {
+                    api::SyncPayload::SettingsUpdated(settings) => {
+                        if settings
+                            .notifications
+                            .workspace_category_mute_until
+                            .is_empty()
+                        {
+                            saw_settings_pruned = true;
+                        }
+                    }
+                    api::SyncPayload::ActivityRead(read) if read.unread_count == 1 => {
+                        saw_activity_refresh = true;
+                    }
+                    api::SyncPayload::SidebarRowUpserted(row) => {
+                        if row.room.id == visible_room {
+                            saw_visible_row = true;
+                        }
+                        if row.room.id == private_room {
+                            leaked_private_room.push(format!("SidebarRowUpserted({})", row.room.id));
+                        }
+                    }
+                    api::SyncPayload::SidebarRowRemoved(removed) => {
+                        if removed.room_id == private_room {
+                            leaked_private_room
+                                .push(format!("SidebarRowRemoved({})", removed.room_id));
+                        }
+                    }
+                    api::SyncPayload::RoomRead(r) if r.room_id == visible_room => {
+                        done = true;
+                    }
+                    _ => {}
+                }
+            }
+            if done {
+                break;
+            }
+        }
+    }
+
+    assert!(saw_settings_pruned, "Kevin should receive pruned workspace mute settings");
+    assert!(saw_activity_refresh, "Kevin should receive Activity badge refresh");
+    assert!(saw_visible_row, "Kevin should receive sidebar row update for visible_room");
+    assert!(
+        leaked_private_room.is_empty(),
+        "nonmember Kevin must NEVER receive sidebar frames for private_room ({private_room}): {leaked_private_room:?}"
+    );
+
+    server.abort();
+}

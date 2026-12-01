@@ -141,9 +141,10 @@ fn snake_case(class: &str) -> String {
 }
 
 /// The item as `activity.item` and the state actions carry it, with the owner's unread count;
-/// `Ok(None)` when they can't see it (any more).
+/// `Ok(None)` when they can't see it (any more). Read from one SQLite snapshot so the item and
+/// `unread_revision` cannot straddle a concurrent write.
 pub(crate) fn changed(
-    conn: &Connection,
+    conn: &campfire_db::Snapshot<'_>,
     app: &AppState,
     viewer: &User,
     item_id: i64,
@@ -155,6 +156,8 @@ pub(crate) fn changed(
     if item.is_none() {
         return Ok(None);
     }
+    #[cfg(feature = "test-support")]
+    crate::test_hooks::after_activity_rows(conn, viewer.id);
     let unread = ActivityItem::unread_snapshot(conn, viewer.id, app.db.env().now())?;
     Ok(Some(api::ActivityItemChanged {
         item,
@@ -210,7 +213,7 @@ async fn index_activity(c: &mut Ctx) -> Result {
     let list = c
         .app()
         .db
-        .read(move |conn| {
+        .read_snapshot(move |conn| {
             let mut rows = ActivityItem::query_accessible_after(
                 conn,
                 &viewer,
@@ -222,6 +225,8 @@ async fn index_activity(c: &mut Ctx) -> Result {
                 },
                 after,
             )?;
+            #[cfg(feature = "test-support")]
+            crate::test_hooks::after_activity_rows(conn, viewer.id);
             let more = rows.len() > PAGE;
             rows.truncate(PAGE);
             let next_cursor = rows
@@ -343,7 +348,7 @@ async fn respond(c: &mut Ctx, viewer: User, item_id: i64) -> Result {
     let changed = c
         .app()
         .db
-        .read(move |conn| changed(conn, &app, &viewer, item_id))
+        .read_snapshot(move |conn| changed(conn, &app, &viewer, item_id))
         .await
         .map_err(db_error)?
         .ok_or(Error::NotFound)?;

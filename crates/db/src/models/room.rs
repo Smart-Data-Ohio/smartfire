@@ -896,11 +896,12 @@ impl Room {
     }
 
     /// `room.receive(message)`, in the message's transaction: marks members
-    /// unread. A system note doesn't. Its `push_later` is [`Room::push_later`], called in the
-    /// message's transaction.
-    pub(crate) fn receive(tx: &mut Tx<'_>, room_id: i64, message: &Message) -> Result<()> {
+    /// unread. A system note doesn't. Returns the exact timestamp used for connection-cutoff
+    /// checks so `ActivityItem::record_message_at` shares the same cutoff. Its `push_later` is
+    /// [`Room::push_later`], called in the message's transaction.
+    pub(crate) fn receive(tx: &mut Tx<'_>, room_id: i64, message: &Message) -> Result<Timestamp> {
         if message.system_note {
-            return Ok(());
+            return Ok(tx.now());
         }
         let reopened =
             Membership::reopen_closed_direct_for_message(tx, room_id, message.creator_id, None)?;
@@ -926,7 +927,7 @@ impl Room {
     /// than the author go unread, legacy muted ones only when mentioned. Resolve inherited
     /// levels and active room mutes from the notification policy. Members watching live, and
     /// the author, have their read pointer advanced unless they're already unread.
-    fn unread_memberships(tx: &Tx<'_>, room_id: i64, message: &Message) -> Result<()> {
+    fn unread_memberships(tx: &Tx<'_>, room_id: i64, message: &Message) -> Result<Timestamp> {
         let now = tx.now();
         let cutoff = Membership::connection_cutoff(now);
         let preferences = "(SELECT inbox_preferences FROM users WHERE id=memberships.user_id)";
@@ -985,7 +986,7 @@ impl Room {
             &format!(r#"UPDATE "memberships" SET "last_read_message_id" = ?, "updated_at" = ? WHERE "memberships"."room_id" = ? AND ({involvement}) != 'invisible' AND "memberships"."unread_at" IS NULL AND (memberships.connected_at >= ? OR memberships.user_id = ?)"#),
             params![message.id, now, room_id, cutoff, message.creator_id],
         )?;
-        Ok(())
+        Ok(now)
     }
 
     /// app/models/room.rb: token rotation is independent of whether inbound email is configured.

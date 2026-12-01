@@ -553,7 +553,7 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
           : displayName(record),
       directMemberIds: directMemberIds(record),
       unreadCount,
-      mentionCount: muted ? 0 : record.mentionCount,
+      mentionCount: record.mentionCount,
       notificationCount: muted ? 0 : notificationCount(record, unreadCount),
       threadNotificationCount: 0,
     };

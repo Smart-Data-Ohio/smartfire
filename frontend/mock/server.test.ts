@@ -435,7 +435,8 @@ describe("category mute and activity bulk read parity", () => {
 
     expect(mutedCount.unreadCount).toBeLessThan(beforeCount.unreadCount);
     expect(launchRow?.unreadCount).toBe(0);
-    expect(launchRow?.mentionCount).toBe(0);
+    // Production room_counts SQL keeps raw mentionCount even when the room's category is muted.
+    expect(launchRow?.mentionCount).toBe(1);
     expect(launchRow?.notificationCount).toBe(0);
 
     // Unmute Launch, then mark all activity read and verify activity.read carries readRevision
@@ -467,6 +468,65 @@ describe("category mute and activity bulk read parity", () => {
         (event) =>
           event.type === "sidebar.row.upserted" &&
           event.data.room.id === rooms.launchPlanning &&
+          event.data.mentionCount === 0,
+      ),
+    ).toBe(true);
+
+    // ScheduledMessage activity items are NOT suppressed by room/category mute (unmuted_activity_sql).
+    const readActivity = await get<{
+      items: { id: number; source: { sourceType: string; roomId: number | null } }[];
+    }>(server, "/api/v1/activity?status=read");
+
+    const designScheduled = readActivity.items.find(
+      (entry) =>
+        entry.source.sourceType === "scheduled_message" && entry.source.roomId === rooms.design,
+    );
+
+    expect(designScheduled).toBeDefined();
+
+    if (designScheduled !== undefined) {
+      const markedUnread = await send(server, "PATCH", `/api/v1/activity/${designScheduled.id}`, {
+        action: "unread",
+      });
+
+      expect(markedUnread.status).toBe(200);
+    }
+
+    expect(
+      (await get<{ unreadCount: number }>(server, "/api/v1/activity/unread_count")).unreadCount,
+    ).toBe(1);
+
+    await send(server, "PATCH", "/api/v1/settings/notifications", {
+      roomCategoryMute: { categoryId: launchCategory, duration: "forever" },
+    });
+
+    expect(
+      (await get<{ unreadCount: number }>(server, "/api/v1/activity/unread_count")).unreadCount,
+    ).toBe(1);
+
+    // Clear everything, then create a stale room mentionCount with zero unread activity rows.
+    // A no-op POST /api/v1/activity/read must still emit activity.read and reconcile mentionCount.
+    await send(server, "POST", "/api/v1/activity/read", {});
+    server.post(rooms.engineering, SEED_IDS.users.jonah, "ping @Riel");
+
+    const beforeNoopSidebar = await get<Sidebar>(server, "/api/v1/sidebar");
+
+    expect(
+      beforeNoopSidebar.rows.find((row) => row.room.id === rooms.engineering)?.mentionCount,
+    ).toBe(1);
+
+    const noopEvents = collect(server);
+    const noopReply = await send(server, "POST", "/api/v1/activity/read", {});
+
+    expect(noopReply.status).toBe(200);
+    expect(
+      noopEvents.some((event) => event.type === "activity.read" && event.data.itemIds === null),
+    ).toBe(true);
+    expect(
+      noopEvents.some(
+        (event) =>
+          event.type === "sidebar.row.upserted" &&
+          event.data.room.id === rooms.engineering &&
           event.data.mentionCount === 0,
       ),
     ).toBe(true);

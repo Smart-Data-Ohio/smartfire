@@ -715,9 +715,13 @@ impl Message {
             // queues its broadcasts here; push persistence stays in this same transaction.
             message.create_in_index(tx)?;
             if !importing {
-                message.receive_in_conversation(tx)?;
+                let received_at = message.receive_in_conversation(tx)?;
                 if !message.system_note {
-                    crate::ActivityItem::record_message(tx, &message)?;
+                    crate::ActivityItem::record_message_at(
+                        tx,
+                        &message,
+                        received_at.unwrap_or_else(|| tx.now()),
+                    )?;
                     tx.model_callback(crate::callbacks::Phase::MessageActivity, message.id)?;
                 }
             }
@@ -1604,10 +1608,13 @@ impl Message {
     }
 
     /// `receive_in_conversation`: the thread's, or the room's.
-    fn receive_in_conversation(&self, tx: &mut Tx<'_>) -> Result<()> {
+    fn receive_in_conversation(&self, tx: &mut Tx<'_>) -> Result<Option<Timestamp>> {
         match self.thread_id {
-            Some(thread_id) => ChannelThread::receive(tx, thread_id, self),
-            None => Room::receive(tx, self.room_id, self),
+            Some(thread_id) => {
+                ChannelThread::receive(tx, thread_id, self)?;
+                Ok(None)
+            }
+            None => Room::receive(tx, self.room_id, self).map(Some),
         }
     }
 
@@ -2060,10 +2067,14 @@ impl Message {
             }
             self.invite_mentionees(tx, self.creator_id)?;
             self.create_in_index(tx)?;
-            self.receive_in_conversation(tx)?;
+            let received_at = self.receive_in_conversation(tx)?;
             self.push_later_in_conversation(tx);
             if !self.system_note {
-                crate::ActivityItem::record_message(tx, self)?;
+                crate::ActivityItem::record_message_at(
+                    tx,
+                    self,
+                    received_at.unwrap_or_else(|| tx.now()),
+                )?;
                 tx.model_callback(crate::callbacks::Phase::MessageActivity, self.id)?;
             }
             crate::models::agent_delivery::enqueue_for_message(tx, self)?;
