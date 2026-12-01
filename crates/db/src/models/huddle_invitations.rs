@@ -360,7 +360,14 @@ pub(crate) fn after_issued(
             Ok(())
         })?;
     }
-    let dedup = tx.now().ago(SignedDuration::from_secs(120));
+    let banner_invitations = tx.env().huddle_banner_invitations.clone();
+    let room_id = grant.room_id;
+    let user_id = grant.user_id;
+    tx.on_commit_success(move || {
+        banner_invitations.mark_joined(room_id, user_id);
+    });
+    let attempt_at = tx.now();
+    let dedup = attempt_at.ago(SignedDuration::from_secs(120));
     if previous_issue.is_some_and(|at|at>=dedup) || tx.conn().query_row_cached("SELECT EXISTS(SELECT 1 FROM huddle_grants WHERE room_id=? AND user_id=? AND id!=? AND created_at>=?)",params![grant.room_id,grant.user_id,grant.id,dedup],|r|r.get::<_,bool>(0))? { return Ok(()); }
     let room = Room::find(tx.conn(), grant.room_id)?;
     if !room.direct() {
@@ -377,7 +384,7 @@ pub(crate) fn after_issued(
     )?;
     for recipient in recipients {
         crate::database::run_write(tx.conn(), tx.env(), |tx| {
-            invite_recipient(tx, grant, &room, &recipient, dedup)
+            invite_recipient(tx, grant, &room, &recipient, attempt_at, dedup)
         })?;
     }
     Ok(())
@@ -388,12 +395,13 @@ fn invite_recipient(
     grant: &HuddleGrant,
     room: &Room,
     recipient: &User,
+    attempt_at: Timestamp,
     dedup: Timestamp,
 ) -> Result<()> {
-    if !invitation_allowed(tx.conn(), recipient.id, room.id, tx.now())? {
+    if !invitation_allowed(tx.conn(), recipient.id, room.id, attempt_at)? {
         return Ok(());
     }
-    let in_call = tx.conn().query_row_cached("SELECT EXISTS(SELECT 1 FROM huddle_grants WHERE room_id=? AND user_id=? AND last_seen_at>?)",params![room.id,recipient.id,tx.now().ago(SignedDuration::from_secs(20))],|r|r.get::<_,bool>(0))?;
+    let in_call = tx.conn().query_row_cached("SELECT EXISTS(SELECT 1 FROM huddle_grants WHERE room_id=? AND user_id=? AND last_seen_at>?)",params![room.id,recipient.id,attempt_at.ago(SignedDuration::from_secs(20))],|r|r.get::<_,bool>(0))?;
     let recent = tx.conn().query_row_cached("SELECT EXISTS(SELECT 1 FROM activity_items ai JOIN huddle_grants g ON g.id=ai.source_id WHERE ai.source_type='HuddleGrant' AND ai.event_type IN ('huddle_started','huddle_missed') AND ai.user_id=? AND g.room_id=? AND ai.created_at>=?)",params![recipient.id,room.id,dedup],|r|r.get::<_,bool>(0))?;
     if in_call || recent {
         return Ok(());
@@ -407,10 +415,35 @@ fn invite_recipient(
                 recipient_id: recipient.id,
                 sender_id: caller.id,
                 grant_id: Some(grant.id),
-                invited_at: Some(tx.now().as_microsecond()),
+                invited_at: Some(attempt_at.as_microsecond()),
                 invitation: serde_json::json!({"activityItemId":0,"eventType":"huddle_started","state":"unread","roomId":room.id,"roomName":name,"roomPath":format!("/rooms/{}",room.id),"callerName":caller.display_name(),"readPath":"","handledPath":""}),
             },
         )?;
+        // Record every emitted banner so a later grant-scoped leave knows which grant owns the
+        // viewer's latest ringing banner; mark it already answered when another participant is
+        // live so leave/overdue resolution never posts a false missed note.
+        let already_occupied: bool = tx.conn().query_row_cached(
+            "SELECT EXISTS(SELECT 1 FROM huddle_grants WHERE room_id=? AND user_id!=? AND revoked_at IS NULL AND last_seen_at>?)",
+            params![room.id, grant.user_id, attempt_at.ago(SignedDuration::from_secs(20))],
+            |r| r.get(0),
+        )?;
+        let banner_invitations = tx.env().huddle_banner_invitations.clone();
+        let room_id = room.id;
+        let grant_id = grant.id;
+        let caller_id = caller.id;
+        let recipient_id = recipient.id;
+        tx.on_commit_success(move || {
+            banner_invitations.record(
+                room_id,
+                crate::database::PendingBannerInvitation {
+                    grant_id,
+                    caller_id,
+                    recipient_id,
+                    invited_at: attempt_at,
+                    answered: already_occupied,
+                },
+            );
+        });
         return Ok(());
     }
     let owned =
@@ -422,22 +455,23 @@ fn invite_recipient(
         {
             return Ok(());
         }
-        refresh(tx, &item, grant.id)?
+        refresh(tx, &item, grant.id, attempt_at)?
     } else {
-        let attempt = tx.conn().query_row_cached("SELECT ai.id FROM activity_items ai JOIN huddle_grants g ON g.id=ai.source_id WHERE ai.source_type='HuddleGrant' AND ai.event_type IN ('huddle_started','huddle_missed') AND ai.user_id=? AND g.room_id=? AND g.user_id=? AND ai.handled_at IS NULL AND ai.created_at>=? ORDER BY ai.created_at DESC LIMIT 1",params![recipient.id,room.id,grant.user_id,tx.now().ago(SignedDuration::from_secs(600))],|r|r.get::<_,i64>(0)).optional()?;
+        let attempt = tx.conn().query_row_cached("SELECT ai.id FROM activity_items ai JOIN huddle_grants g ON g.id=ai.source_id WHERE ai.source_type='HuddleGrant' AND ai.event_type IN ('huddle_started','huddle_missed') AND ai.user_id=? AND g.room_id=? AND g.user_id=? AND ai.handled_at IS NULL AND ai.created_at>=? ORDER BY ai.created_at DESC LIMIT 1",params![recipient.id,room.id,grant.user_id,attempt_at.ago(SignedDuration::from_secs(600))],|r|r.get::<_,i64>(0)).optional()?;
         if let Some(id) = attempt {
             let item = ActivityItem::find(tx.conn(), id)?;
             if item.handled_at.is_some() || item.created_at >= dedup {
                 return Ok(());
             }
-            refresh(tx, &item, grant.id)?
+            refresh(tx, &item, grant.id, attempt_at)?
         } else {
-            ActivityItem::refresh_unread(
+            ActivityItem::refresh_unread_at(
                 tx,
                 recipient.id,
                 "HuddleGrant",
                 grant.id,
                 "huddle_started",
+                attempt_at,
             )?
         }
     };
@@ -447,8 +481,13 @@ fn invite_recipient(
     Ok(())
 }
 
-fn refresh(tx: &mut Tx<'_>, item: &ActivityItem, source: i64) -> Result<ActivityItem> {
-    tx.conn().execute_cached("UPDATE activity_items SET source_id=?,event_type='huddle_started',read_at=NULL,handled_at=NULL,created_at=?,updated_at=? WHERE id=?",params![source,tx.now(),tx.now(),item.id])?;
+fn refresh(
+    tx: &mut Tx<'_>,
+    item: &ActivityItem,
+    source: i64,
+    at: Timestamp,
+) -> Result<ActivityItem> {
+    tx.conn().execute_cached("UPDATE activity_items SET source_id=?,event_type='huddle_started',read_at=NULL,handled_at=NULL,created_at=?,updated_at=? WHERE id=?",params![source,at,at,item.id])?;
     ActivityItem::broadcast_change(tx, item.user_id, item.id)?;
     ActivityItem::find(tx.conn(), item.id)
 }
@@ -458,6 +497,48 @@ pub fn resolve_overdue(tx: &mut Tx<'_>, user_id: Option<i64>) -> Result<()> {
     let ids = overdue_ids(tx.conn(), tx.now(), user_id)?;
     for id in ids {
         resolve_item(tx, id)?;
+    }
+    resolve_overdue_banners(tx, user_id)?;
+    Ok(())
+}
+
+/// Resolves banner-only (`huddle_invitations == false`) invitations that aged past 45s without a
+/// `call_ended` event (e.g. caller disconnected without leaving), recording the deduplicated DM
+/// missed note when nobody joined.
+pub fn resolve_overdue_banners(tx: &mut Tx<'_>, user_id: Option<i64>) -> Result<()> {
+    let now = tx.now();
+    let cutoff = now.ago(SignedDuration::from_secs(45));
+    let overdue = tx
+        .env()
+        .huddle_banner_invitations
+        .snapshot_overdue(cutoff, user_id);
+    for (room_id, entry) in overdue {
+        tx.atomic(|tx| {
+            if !entry.answered && entry.recipient_id != entry.caller_id {
+                let joined: bool = tx.conn().query_row_cached(
+                    "SELECT EXISTS(SELECT 1 FROM huddle_grants WHERE room_id=? AND user_id=? AND (last_issued_at>=? OR last_seen_at>?))",
+                    params![
+                        room_id,
+                        entry.recipient_id,
+                        entry.invited_at,
+                        now.ago(SignedDuration::from_secs(20))
+                    ],
+                    |r| r.get(0),
+                )?;
+                if !joined
+                    && let Some(room) = Room::find_by_id(tx.conn(), room_id)?
+                    && let Some(grant) = HuddleGrant::find_by_id(tx.conn(), entry.grant_id)?
+                {
+                    huddle_notices::record_missed_huddle_note(tx, &room, &grant, entry.invited_at)?;
+                }
+            }
+            let banner_invitations = tx.env().huddle_banner_invitations.clone();
+            let resolved = vec![entry];
+            tx.on_commit_success(move || {
+                banner_invitations.remove_resolved(room_id, &resolved);
+            });
+            Ok(())
+        })?;
     }
     Ok(())
 }
@@ -501,6 +582,9 @@ pub fn resolve_item(tx: &mut Tx<'_>, id: i64) -> Result<()> {
             "UPDATE activity_items SET event_type='huddle_missed',updated_at=? WHERE id=?",
             params![tx.now(), item.id],
         )?;
+        if let Some(room) = Room::find_by_id(tx.conn(), grant.room_id)? {
+            huddle_notices::record_missed_huddle_note(tx, &room, &grant, item.created_at)?;
+        }
         ActivityItem::broadcast_change(tx, item.user_id, item.id)?;
     }
     Ok(())

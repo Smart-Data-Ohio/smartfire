@@ -506,6 +506,12 @@ impl HuddleGrant {
             params![now, self.id],
         )?;
         self.last_seen_at = Some(now);
+        let banner_invitations = tx.env().huddle_banner_invitations.clone();
+        let room_id = self.room_id;
+        let user_id = self.user_id;
+        tx.on_commit_success(move || {
+            banner_invitations.mark_joined(room_id, user_id);
+        });
         if first_seen {
             if crate::Account::first(tx.conn())?
                 .is_some_and(|account| account.settings().afk_policy().room_id.is_some())
@@ -614,6 +620,17 @@ impl HuddleGrant {
         if self.last_seen_at.is_none() {
             if released {
                 crate::models::huddle_effects::broadcast_presence(tx, self.room_id);
+            }
+            // Explicit leave (`seen_after.is_none()`) before the gateway's first sighting still
+            // resolves any DM invitation emitted on grant issuance, without toasting insiders.
+            if seen_after.is_none() {
+                let id = self.id;
+                tx.after_commit(move |tx| {
+                    if let Some(grant) = Self::find_by_id(tx.conn(), id)? {
+                        crate::models::huddle_notices::call_ended_for_grant(tx, &grant)?;
+                    }
+                    Ok(())
+                });
             }
             return Ok(false);
         }

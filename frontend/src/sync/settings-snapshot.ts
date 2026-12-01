@@ -41,6 +41,7 @@ export function applySettingsSnapshot(next: Settings): Settings {
     ) {
       mutations.setMe({
         ...held,
+        presenceSetting: next.status.presenceSetting,
         preferences: {
           ...held.preferences,
           settingsRevision: next.revision,

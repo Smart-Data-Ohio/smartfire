@@ -82,6 +82,24 @@ export function peoplePagesOver(requests: PeopleRequests) {
     return !landsOver(held, user) || (held !== undefined && !sameUserRow(held, user));
   }
 
+  /** Reconciles the store's presence from a profile read unless a newer live update landed meanwhile. */
+  function landReadPresence(profile: PersonProfile, since: number): void {
+    if (profile.status === null) {
+      return;
+    }
+
+    mutations.setPresence(
+      [
+        {
+          userId: profile.user.id,
+          presence: profile.status.presence,
+          statusText: profile.status.statusText,
+        },
+      ],
+      since,
+    );
+  }
+
   async function readProfile(
     userId: number,
     card: boolean,
@@ -89,12 +107,14 @@ export function peoplePagesOver(requests: PeopleRequests) {
   ): Promise<PersonProfile> {
     for (let refetches = 0; ; refetches += 1) {
       const mark = dndMark(userId);
+      const presenceRead = mutations.beginPresenceRead();
       const profile = await requests.profile(userId, card);
 
       mutations.mergeUsers([profile.user]);
 
       if (!overtaken(profile.user)) {
         landReadAllowance(userId, mark, profile.dndAllowed);
+        landReadPresence(profile, presenceRead);
 
         return { ...profile, user: store.getState().users[userId] ?? profile.user };
       }
@@ -133,6 +153,7 @@ export function peoplePagesOver(requests: PeopleRequests) {
       signal?: AbortSignal,
     ): Promise<PersonProfile> => {
       const mark = dndMark(userId);
+      const presenceRead = mutations.beginPresenceRead();
       const profile = await requests.setBanned(userId, banned);
 
       mutations.mergeUsers([profile.user]);
@@ -142,6 +163,7 @@ export function peoplePagesOver(requests: PeopleRequests) {
       }
 
       landReadAllowance(userId, mark, profile.dndAllowed);
+      landReadPresence(profile, presenceRead);
 
       return { ...profile, user: store.getState().users[userId] ?? profile.user };
     },

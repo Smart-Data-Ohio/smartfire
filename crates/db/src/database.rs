@@ -56,6 +56,9 @@ pub struct Env {
     pub message_reference_syncs: Vec<MessageReferenceSync>,
     /// App-owned account disconnects run inside User::deactivate, before its status save.
     pub user_deactivation_hooks: Vec<UserDeactivationHook>,
+    /// In-process tracker for banner-only (`huddle_invitations == false`) DM rings.
+    #[doc(hidden)]
+    pub huddle_banner_invitations: HuddleBannerInvitations,
     /// Deterministic input providers for cross-runtime fixture comparisons. Production
     /// builds expose no provider; UUIDs remain random and insert_all uses SQLite's clock.
     #[cfg(feature = "test-support")]
@@ -81,6 +84,106 @@ pub type UserDeactivationHook = fn(&mut Tx<'_>, &crate::User) -> Result<()>;
 
 pub type MessageReferenceSync = fn(&mut Tx<'_>, &crate::Message, bool) -> Result<()>;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PendingBannerInvitation {
+    pub(crate) grant_id: i64,
+    pub(crate) caller_id: i64,
+    pub(crate) recipient_id: i64,
+    pub(crate) invited_at: Timestamp,
+    pub(crate) answered: bool,
+}
+
+/// Tracks banner-only DM huddle rings (`huddle_invitations == false`) without adding a table so
+/// `call_ended` resolves only genuine invitations sent to unmuted recipients when nobody joined.
+#[derive(Clone, Default)]
+pub struct HuddleBannerInvitations(
+    Arc<std::sync::Mutex<std::collections::BTreeMap<i64, Vec<PendingBannerInvitation>>>>,
+);
+
+impl HuddleBannerInvitations {
+    pub(crate) fn record(&self, room_id: i64, invitation: PendingBannerInvitation) {
+        let cutoff = invitation
+            .invited_at
+            .ago(jiff::SignedDuration::from_hours(24));
+        let mut guard = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        guard.retain(|_, entries| {
+            entries.retain(|entry| entry.invited_at >= cutoff);
+            !entries.is_empty()
+        });
+        let entries = guard.entry(room_id).or_default();
+        entries.retain(|entry| {
+            !(entry.caller_id == invitation.caller_id
+                && entry.recipient_id == invitation.recipient_id)
+        });
+        entries.push(invitation);
+    }
+
+    pub(crate) fn mark_joined(&self, room_id: i64, user_id: i64) {
+        let mut guard = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(entries) = guard.get_mut(&room_id) else {
+            return;
+        };
+        entries.retain(|entry| entry.recipient_id != user_id);
+        for entry in entries.iter_mut() {
+            if entry.caller_id != user_id {
+                entry.answered = true;
+            }
+        }
+        if entries.is_empty() {
+            guard.remove(&room_id);
+        }
+    }
+
+    pub(crate) fn snapshot(&self, room_id: i64) -> Vec<PendingBannerInvitation> {
+        let guard = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        guard.get(&room_id).cloned().unwrap_or_default()
+    }
+
+    pub fn has_overdue(&self, now: Timestamp) -> bool {
+        let cutoff = now.ago(jiff::SignedDuration::from_secs(45));
+        let guard = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        guard
+            .values()
+            .any(|entries| entries.iter().any(|entry| entry.invited_at < cutoff))
+    }
+
+    pub(crate) fn snapshot_overdue(
+        &self,
+        cutoff: Timestamp,
+        user_id: Option<i64>,
+    ) -> Vec<(i64, PendingBannerInvitation)> {
+        let guard = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut overdue = Vec::new();
+        for (&room_id, entries) in guard.iter() {
+            for entry in entries {
+                if entry.invited_at < cutoff
+                    && user_id.is_none_or(|viewer| viewer == entry.recipient_id)
+                {
+                    overdue.push((room_id, entry.clone()));
+                }
+            }
+        }
+        overdue
+    }
+
+    pub(crate) fn remove_resolved(&self, room_id: i64, resolved: &[PendingBannerInvitation]) {
+        let mut guard = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(entries) = guard.get_mut(&room_id) else {
+            return;
+        };
+        entries.retain(|entry| {
+            !resolved.iter().any(|done| {
+                done.grant_id == entry.grant_id
+                    && done.recipient_id == entry.recipient_id
+                    && done.invited_at == entry.invited_at
+            })
+        });
+        if entries.is_empty() {
+            guard.remove(&room_id);
+        }
+    }
+}
+
 impl Default for Env {
     fn default() -> Self {
         Self {
@@ -92,6 +195,7 @@ impl Default for Env {
             default_url_origin: "http://example.com".into(),
             message_reference_syncs: Vec::new(),
             user_deactivation_hooks: Vec::new(),
+            huddle_banner_invitations: HuddleBannerInvitations::default(),
             #[cfg(feature = "test-support")]
             fixture_inputs: None,
             #[cfg(feature = "test-support")]
@@ -363,6 +467,16 @@ impl<'c> Tx<'c> {
     ) -> Result<T> {
         debug_assert!(!self.in_transaction);
         run_write_with_settled_broadcasts(self.conn, self.env, self.settled_broadcasts, f)
+    }
+
+    /// Runs `f` atomically whether already inside a write transaction (savepoint) or from an
+    /// after-commit callback (a fresh write transaction sharing settled broadcasts).
+    pub(crate) fn atomic<T>(&mut self, f: impl FnOnce(&mut Tx<'_>) -> Result<T>) -> Result<T> {
+        if self.in_transaction {
+            self.savepoint(f)
+        } else {
+            self.write_after_commit(f)
+        }
     }
 
     /// [`EventSink::persist`]. A failure fails the write (the transaction rolls back when `f`

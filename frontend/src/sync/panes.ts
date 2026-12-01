@@ -73,9 +73,28 @@ export const panes = {
     }),
   /** Every active member with presence and the viewer's stars. */
   members: async (roomId: number): Promise<MemberList> => {
+    const presenceRead = mutations.beginPresenceRead();
     const list = await runAction(members(roomId));
 
     mutations.mergeUsers(list.users);
+
+    const humans = new Set(
+      list.users
+        .filter((user) => user.role !== "bot" && user.status === "active")
+        .map((user) => user.id),
+    );
+
+    const presences = list.members
+      .filter((member) => humans.has(member.userId))
+      .map((member) => ({
+        userId: member.userId,
+        presence: member.presence,
+        statusText: member.statusText,
+      }));
+
+    if (presences.length > 0) {
+      mutations.setPresence(presences, presenceRead);
+    }
 
     return list;
   },
