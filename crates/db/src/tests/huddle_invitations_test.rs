@@ -991,3 +991,135 @@ fn dedup_renewed_never_seen_leave_does_not_end_newer_group_banner() {
         "leaving a dedup-renewed never-seen grant must not send huddle_ended while another member's newer banner is ringing"
     );
 }
+
+#[test]
+fn occupied_group_banner_ended_on_never_seen_leave_without_missed_note() {
+    use crate::models::huddle_grant::HuddleGrant;
+    use crate::models::room_delete::HuddleConfig;
+    use crate::tests::{TestDb, id};
+    use crate::{Event, Membership, Room, RoomType, Session};
+
+    let db = TestDb::new();
+    let config = HuddleConfig {
+        api_secret: Some("test-secret".into()),
+        admin_configured: true,
+    };
+    let david = id("david");
+    let jason = id("jason");
+    let kevin = id("kevin");
+
+    let (room_id, david_member, david_session, jason_member, jason_session) = db.write(move |tx| {
+        tx.conn().execute(
+            "UPDATE users SET inbox_preferences=? WHERE id=?",
+            rusqlite::params![r#"{"huddle_invitations":false}"#, kevin],
+        )?;
+        let room = Room::create_for(
+            tx,
+            RoomType::Direct,
+            None,
+            david,
+            &[david, jason, kevin],
+        )?;
+        let david_member = Membership::find_by_room_and_user(tx.conn(), room.id, david)?
+            .unwrap()
+            .id;
+        let jason_member = Membership::find_by_room_and_user(tx.conn(), room.id, jason)?
+            .unwrap()
+            .id;
+        let david_session = Session::start(tx, david, None, None)?.id;
+        let jason_session = Session::start(tx, jason, None, None)?.id;
+        Ok((
+            room.id,
+            david_member,
+            david_session,
+            jason_member,
+            jason_session,
+        ))
+    });
+
+    // T0: David joins and is last seen at 0s.
+    let base = 1_770_000_000;
+    db.clock.travel_to(Timestamp::from_second(base));
+    let david_grant = db.write({
+        let config = config.clone();
+        move |tx| HuddleGrant::issue(tx, david_session, david_member, room_id, &config)
+    });
+    let david_grant_id = david_grant.id;
+    db.write(move |tx| {
+        let mut row = HuddleGrant::find_by_id(tx.conn(), david_grant_id)?.unwrap();
+        row.record_seen(tx)?;
+        Ok(())
+    });
+
+    // T+5s: Jason dials while David still counts as present (last_seen_at > attempt_at - 20s).
+    db.clock.travel_to(Timestamp::from_second(base + 5));
+    let jason_grant = db.write({
+        let config = config.clone();
+        move |tx| HuddleGrant::issue(tx, jason_session, jason_member, room_id, &config)
+    });
+
+    // T+25s: David's 20s presence window has expired; Jason leaves before his first gateway sighting.
+    db.clock.travel_to(Timestamp::from_second(base + 25));
+    db.sink.take();
+    let jason_grant_id = jason_grant.id;
+    db.write(move |tx| {
+        let mut row = HuddleGrant::find_by_id(tx.conn(), jason_grant_id)?.unwrap();
+        row.mark_out_of_call(tx, None)?;
+        Ok(())
+    });
+
+    let kevin_stream = format!("user_{kevin}_activity");
+    let ended_kevin = db.sink.take().into_iter().any(|event| match event {
+        Event::Broadcast(broadcast) => broadcast
+            .decode::<crate::broadcasts::Broadcast>()
+            .is_some_and(|decoded| match decoded {
+                Ok(crate::broadcasts::Broadcast::Cable { stream, payload }) => {
+                    stream == kevin_stream && payload["huddleInvitation"]["eventType"] == "huddle_ended"
+                }
+                _ => false,
+            }),
+        _ => false,
+    });
+    assert!(
+        ended_kevin,
+        "leaving a never-seen grant that rang Kevin in an occupied group huddle must still emit huddle_ended"
+    );
+
+    let missed_notes: i64 = db.read(move |conn| {
+        Ok(conn.query_row(
+            "SELECT COUNT(*) FROM messages WHERE room_id=? AND client_message_id LIKE 'huddle-missed:%'",
+            [room_id],
+            |r| r.get(0),
+        )?)
+    });
+    assert_eq!(
+        missed_notes, 0,
+        "occupied group huddle must not post a missed huddle DM note"
+    );
+
+    // Ensure Jason's answered banner entry was cleaned up on leave, and overdue sweep cleans up
+    // David's answered entry without writing a missed note.
+    let remaining_jason = db
+        .db
+        .env()
+        .huddle_banner_invitations
+        .snapshot(room_id)
+        .into_iter()
+        .any(|entry| entry.grant_id == jason_grant_id);
+    assert!(!remaining_jason, "Jason's banner entry must be removed on leave");
+
+    db.clock.travel_to(Timestamp::from_second(base + 50));
+    db.write(|tx| crate::models::huddle_invitations::resolve_overdue(tx, None));
+    assert!(
+        db.db.env().huddle_banner_invitations.snapshot(room_id).is_empty(),
+        "overdue resolution must clean up answered banner entries so they do not leak"
+    );
+    let missed_notes_after_overdue: i64 = db.read(move |conn| {
+        Ok(conn.query_row(
+            "SELECT COUNT(*) FROM messages WHERE room_id=? AND client_message_id LIKE 'huddle-missed:%'",
+            [room_id],
+            |r| r.get(0),
+        )?)
+    });
+    assert_eq!(missed_notes_after_overdue, 0);
+}

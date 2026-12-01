@@ -419,32 +419,31 @@ fn invite_recipient(
                 invitation: serde_json::json!({"activityItemId":0,"eventType":"huddle_started","state":"unread","roomId":room.id,"roomName":name,"roomPath":format!("/rooms/{}",room.id),"callerName":caller.display_name(),"readPath":"","handledPath":""}),
             },
         )?;
-        // Joining an already-occupied group huddle must not leave an unanswered banner entry that
-        // could later record a false missed note after the original participant departs.
+        // Record every emitted banner so a later grant-scoped leave knows which grant owns the
+        // viewer's latest ringing banner; mark it already answered when another participant is
+        // live so leave/overdue resolution never posts a false missed note.
         let already_occupied: bool = tx.conn().query_row_cached(
             "SELECT EXISTS(SELECT 1 FROM huddle_grants WHERE room_id=? AND user_id!=? AND revoked_at IS NULL AND last_seen_at>?)",
             params![room.id, grant.user_id, attempt_at.ago(SignedDuration::from_secs(20))],
             |r| r.get(0),
         )?;
-        if !already_occupied {
-            let banner_invitations = tx.env().huddle_banner_invitations.clone();
-            let room_id = room.id;
-            let grant_id = grant.id;
-            let caller_id = caller.id;
-            let recipient_id = recipient.id;
-            tx.on_commit_success(move || {
-                banner_invitations.record(
-                    room_id,
-                    crate::database::PendingBannerInvitation {
-                        grant_id,
-                        caller_id,
-                        recipient_id,
-                        invited_at: attempt_at,
-                        answered: false,
-                    },
-                );
-            });
-        }
+        let banner_invitations = tx.env().huddle_banner_invitations.clone();
+        let room_id = room.id;
+        let grant_id = grant.id;
+        let caller_id = caller.id;
+        let recipient_id = recipient.id;
+        tx.on_commit_success(move || {
+            banner_invitations.record(
+                room_id,
+                crate::database::PendingBannerInvitation {
+                    grant_id,
+                    caller_id,
+                    recipient_id,
+                    invited_at: attempt_at,
+                    answered: already_occupied,
+                },
+            );
+        });
         return Ok(());
     }
     let owned =
