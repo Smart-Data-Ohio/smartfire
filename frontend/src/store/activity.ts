@@ -51,6 +51,7 @@ interface PendingUnread {
   readonly delta: number;
   readonly revision: number | null;
   readonly beforeRevision: number | undefined;
+  readonly beforeBulkInferred: number | undefined;
   readonly version: string | undefined;
   readonly removed: boolean;
   /** A snapshot at this revision or later includes the change. */
@@ -92,7 +93,10 @@ function observedItem(
   const held = change.serverItem;
 
   const overridesHeldBulk =
-    !bulkInferred && held !== null && held.bulkInferred === true && revision >= held.revision;
+    !bulkInferred &&
+    held !== null &&
+    held.bulkInferred === true &&
+    overridesBulkInferred(revision, held.revision, item.state, held.confirmedRevision);
 
   return held === null ||
     overridesHeldBulk ||
@@ -114,6 +118,8 @@ export interface ActivitySlice {
   readonly lists: Readonly<Record<string, PagedList>>;
   /** The newest page revision landed for each list window (`activityListKey(tab, status)`). */
   readonly listRevisions: Readonly<Record<string, number>>;
+  /** The newest first-page `replace` revision landed for each list (`mode === "more"` leaves it unchanged). */
+  readonly listReplaceRevisions: Readonly<Record<string, number>>;
   /** Monotonic per-list page counter incremented on every landed page (even at the same revision). */
   readonly listPageSeq: Readonly<Record<string, number>>;
   /** Monotonic per-list replace counter incremented whenever a first-page replace starts or lands. */
@@ -156,6 +162,7 @@ export const emptyActivity: ActivitySlice = {
   items: {},
   lists: {},
   listRevisions: {},
+  listReplaceRevisions: {},
   listPageSeq: {},
   listReplaceSeq: {},
   unreadCount: null,
@@ -321,7 +328,6 @@ function reconcileWithReadWatermarks(
   state: State,
   item: ActivityItem,
   incomingRevision: number | null,
-  authoritativeAtSameRevision = false,
 ): ReconciledItem {
   const activity = state.activity;
 
@@ -335,7 +341,7 @@ function reconcileWithReadWatermarks(
   if (
     activity.allReadWatermark !== null &&
     eligibleForAllReadAt(state, item, activity.allReadWatermark.revision) &&
-    watermarkCovers(activity.allReadWatermark, item, incomingRevision, authoritativeAtSameRevision)
+    watermarkCovers(activity.allReadWatermark, item, incomingRevision, true)
   ) {
     covering = activity.allReadWatermark;
     fromBulk = true;
@@ -376,16 +382,29 @@ function reconcileWithReadWatermarks(
 
 /**
  * Whether an authoritative server row at `incomingRevision` supersedes a bulk-inferred read row
- * (even when the untouched server row keeps an older `updatedAt`).
+ * (even when the untouched server row keeps an older `updatedAt`). A bulk read only touches
+ * unread rows, so a server-confirmed `"handled"` row newer than `confirmedRevision` also beats a
+ * later bulk-inferred `"read"`.
  */
 function overridesBulkInferred(
   incomingRevision: number | null,
   inferredRevision: number | undefined,
+  incomingState?: ActivityState,
+  confirmedRevision?: number | null,
 ): boolean {
+  if (incomingRevision === null || inferredRevision === undefined) {
+    return false;
+  }
+
+  if (incomingRevision >= inferredRevision) {
+    return true;
+  }
+
   return (
-    incomingRevision !== null &&
-    inferredRevision !== undefined &&
-    incomingRevision >= inferredRevision
+    incomingState === "handled" &&
+    (confirmedRevision === undefined ||
+      confirmedRevision === null ||
+      incomingRevision > confirmedRevision)
   );
 }
 
@@ -641,6 +660,8 @@ function confirmedUnread(
                 overridesBulkInferred(
                   rowRevision,
                   activity.bulkInferredReadRevisions[candidate.id],
+                  candidate.state,
+                  heldRev,
                 );
 
               const newerOrEqualByTime =
@@ -722,8 +743,15 @@ export function beginActivityGeneration(state: State, newEpoch = true): State {
   for (const change of Object.values(activity.pendingUnread)) {
     if (!change.removed && activity.items[change.itemId] === change.optimistic) {
       const item = change.serverItem?.item ?? change.before;
-      const revision = change.serverItem?.revision ?? change.beforeRevision ?? null;
-      const isBulk = change.serverItem?.bulkInferred === true;
+      const fromBefore = change.serverItem === null;
+
+      const isBulk =
+        change.serverItem?.bulkInferred === true ||
+        (fromBefore && change.beforeBulkInferred !== undefined);
+
+      const revision =
+        change.serverItem?.revision ??
+        (fromBefore ? (change.beforeBulkInferred ?? change.beforeRevision ?? null) : null);
 
       const confirmedRev = isBulk
         ? (change.serverItem?.confirmedRevision ?? change.beforeRevision ?? null)
@@ -766,6 +794,7 @@ export function beginActivityGeneration(state: State, newEpoch = true): State {
     versions: newEpoch ? {} : activity.versions,
     itemRevisions: newEpoch ? {} : activity.itemRevisions,
     listRevisions: newEpoch ? {} : activity.listRevisions,
+    listReplaceRevisions: newEpoch ? {} : activity.listReplaceRevisions,
     listPageSeq: newEpoch ? {} : activity.listPageSeq,
     listReplaceSeq: newEpoch ? {} : activity.listReplaceSeq,
     allReadWatermark: newEpoch ? null : activity.allReadWatermark,
@@ -1013,7 +1042,7 @@ export function landActivityPage(
 
   const reconciledPage = page.items.map((raw) => ({
     raw,
-    reconciled: reconcileWithReadWatermarks(state, raw, page.unreadRevision, true),
+    reconciled: reconcileWithReadWatermarks(state, raw, page.unreadRevision),
   }));
 
   const bulkInferredPageIds = new Set(
@@ -1053,7 +1082,12 @@ export function landActivityPage(
 
     const acceptedByBulkOverride =
       !entry.bulkInferred &&
-      overridesBulkInferred(page.unreadRevision, bulkInferredReadRevisions[item.id]);
+      overridesBulkInferred(
+        page.unreadRevision,
+        bulkInferredReadRevisions[item.id],
+        item.state,
+        heldRev,
+      );
 
     const olderThanHeldRevision = heldRev !== undefined && page.unreadRevision < heldRev;
 
@@ -1072,6 +1106,7 @@ export function landActivityPage(
         item.id,
         entry.revision,
         entry.bulkInferred,
+        item.state,
       );
 
       const placementUnchanged =
@@ -1144,11 +1179,13 @@ export function landActivityPage(
     }
 
     for (const held of Object.values(items)) {
-      const heldRev = itemRevisions[held.id];
+      const heldRev = Math.max(
+        itemRevisions[held.id] ?? -1,
+        bulkInferredReadRevisions[held.id] ?? -1,
+      );
 
       if (
         !seen.has(held.id) &&
-        heldRev !== undefined &&
         heldRev > page.unreadRevision &&
         visibleInActivityLists(state, held) &&
         held.state === status &&
@@ -1220,6 +1257,12 @@ export function landActivityPage(
         return list;
       }
 
+      const destReplaceRev = state.activity.listReplaceRevisions[listKey];
+
+      if (destReplaceRev !== undefined && destReplaceRev > page.unreadRevision) {
+        return list;
+      }
+
       let updatedList = list;
 
       for (const changed of changedItems) {
@@ -1244,6 +1287,13 @@ export function landActivityPage(
       versions,
       itemRevisions,
       listRevisions: { ...state.activity.listRevisions, [key]: nextListRev },
+      listReplaceRevisions:
+        mode === "replace"
+          ? {
+              ...state.activity.listReplaceRevisions,
+              [key]: Math.max(state.activity.listReplaceRevisions[key] ?? -1, page.unreadRevision),
+            }
+          : state.activity.listReplaceRevisions,
       listPageSeq: acceptedPageCursor
         ? {
             ...state.activity.listPageSeq,
@@ -1290,7 +1340,7 @@ function showItem(
       skipUnreadAfterRevision !== undefined &&
       parsed.status === "unread" &&
       belongs &&
-      (activity.listRevisions[key] ?? -1) > skipUnreadAfterRevision
+      (activity.listReplaceRevisions[key] ?? -1) > skipUnreadAfterRevision
     ) {
       return list;
     }
@@ -1307,6 +1357,7 @@ function nextBulkInferredRevisions(
   id: number,
   revision: number | null,
   bulkInferred: boolean,
+  itemState?: ActivityState,
 ): ActivitySlice["bulkInferredReadRevisions"] {
   if (bulkInferred) {
     return revision === null
@@ -1314,7 +1365,10 @@ function nextBulkInferredRevisions(
       : { ...inferred, [id]: Math.max(inferred[id] ?? -1, revision) };
   }
 
-  return inferred[id] === undefined || revision === null || revision >= inferred[id]
+  return inferred[id] === undefined ||
+    revision === null ||
+    revision >= inferred[id] ||
+    itemState === "handled"
     ? withoutBulkInferred(inferred, id)
     : inferred;
 }
@@ -1334,7 +1388,12 @@ function serverCopy(
 
   const acceptedByBulkOverride =
     !bulkInferred &&
-    overridesBulkInferred(compareRevision, activity.bulkInferredReadRevisions[item.id]);
+    overridesBulkInferred(
+      compareRevision,
+      activity.bulkInferredReadRevisions[item.id],
+      item.state,
+      heldRev,
+    );
 
   const olderThanHeldRevision =
     compareRevision !== null && heldRev !== undefined && compareRevision < heldRev;
@@ -1375,6 +1434,7 @@ function serverCopy(
       item.id,
       revision,
       bulkInferred,
+      item.state,
     ),
   };
 }
@@ -1390,7 +1450,21 @@ function settleShownItem(
   skipUnreadAfterRevision?: number,
 ): ActivitySlice {
   const held = activity.versions[item.id];
-  const version = held === undefined || newerThan(item.updatedAt, held) ? item.updatedAt : held;
+
+  const replacesSyntheticBulk =
+    !bulkInferred &&
+    overridesBulkInferred(
+      revision,
+      activity.bulkInferredReadRevisions[item.id],
+      item.state,
+      activity.itemRevisions[item.id],
+    );
+
+  const version =
+    replacesSyntheticBulk || held === undefined || newerThan(item.updatedAt, held)
+      ? item.updatedAt
+      : held;
+
   let readItemWatermarks = activity.readItemWatermarks;
 
   if (item.state === "unread" && readItemWatermarks[item.id] !== undefined) {
@@ -1419,6 +1493,7 @@ function settleShownItem(
       item.id,
       revision,
       bulkInferred,
+      item.state,
     ),
   };
 }
@@ -1434,7 +1509,7 @@ export function applyActivityItem(
   unread: ActivityUnreadCount | null,
 ): State {
   const incomingRevision = unread?.unreadRevision ?? null;
-  const reconciled = reconcileWithReadWatermarks(state, item, incomingRevision, true);
+  const reconciled = reconcileWithReadWatermarks(state, item, incomingRevision);
 
   const next = withCounts(
     // A reply about a thread removed meanwhile (a change sent before) doesn't bring it back.
@@ -1485,6 +1560,7 @@ export function showActivityChange(
             ? (state.activity.serverUnread?.unreadRevision ?? null)
             : null,
         beforeRevision: state.activity.itemRevisions[item.id],
+        beforeBulkInferred: state.activity.bulkInferredReadRevisions[item.id],
         removed: false,
         version: state.activity.versions[item.id],
         coveredAtRevision: null,
@@ -1566,21 +1642,23 @@ export function endActivityChange(state: State, end: ActivityChangeEnd): State {
 
   let activity: ActivitySlice = state.activity;
   const rawSettled = change?.serverItem?.item ?? end.settled;
-  const serverBulkInferred = change?.serverItem?.bulkInferred === true;
+  const fromBefore = change !== undefined && change.serverItem === null && end.unread === null;
+
+  const serverBulkInferred =
+    change?.serverItem?.bulkInferred === true ||
+    (fromBefore && change.beforeBulkInferred !== undefined);
 
   const rawSettledRevision =
     change?.serverItem?.revision ??
     end.unread?.unreadRevision ??
-    (end.unread === null ? (change?.beforeRevision ?? null) : null);
+    (end.unread === null ? (change?.beforeBulkInferred ?? change?.beforeRevision ?? null) : null);
 
   const serverConfirmedRevision = serverBulkInferred
     ? (change?.serverItem?.confirmedRevision ?? change?.beforeRevision ?? null)
     : rawSettledRevision;
 
   const reconciledSettled =
-    rawSettled === null
-      ? null
-      : reconcileWithReadWatermarks(state, rawSettled, rawSettledRevision, end.unread !== null);
+    rawSettled === null ? null : reconcileWithReadWatermarks(state, rawSettled, rawSettledRevision);
 
   if (
     reconciledSettled !== null &&
@@ -1742,7 +1820,10 @@ function applyReadWatermarkToHeldItems(
 
     const itemRev = activity.itemRevisions[item.id];
 
-    if (itemRev !== undefined && itemRev > watermark.revision) {
+    if (
+      itemRev !== undefined &&
+      (targetIds === null ? itemRev >= watermark.revision : itemRev > watermark.revision)
+    ) {
       continue;
     }
 
@@ -1773,10 +1854,13 @@ function applyReadWatermarkToHeldItems(
 
     const nextVersions = { ...activity.versions, [item.id]: nextUpdatedAt };
 
-    const nextItemRevisions = {
-      ...activity.itemRevisions,
-      [item.id]: Math.max(itemRev ?? -1, watermark.revision),
-    };
+    const nextItemRevisions =
+      targetIds === null
+        ? activity.itemRevisions
+        : {
+            ...activity.itemRevisions,
+            [item.id]: Math.max(itemRev ?? -1, watermark.revision),
+          };
 
     const nextBulkInferred =
       targetIds === null
@@ -1827,7 +1911,7 @@ function applyReadWatermarkToHeldItems(
         const keepsReminders = hasIgnored && isReminderTab;
 
         if (keepsReminders) {
-          if (unknownIgnoreReminder && (listRev === undefined || listRev <= watermark.revision)) {
+          if (unknownIgnoreReminder && (listRev === undefined || listRev < watermark.revision)) {
             return pagedStale(list);
           }
 
@@ -1838,7 +1922,7 @@ function applyReadWatermarkToHeldItems(
             : list;
         }
 
-        if (list.nextCursor !== null && (listRev === undefined || listRev <= watermark.revision)) {
+        if (list.nextCursor !== null && (listRev === undefined || listRev < watermark.revision)) {
           const cleared = { ...list, nextCursor: null };
 
           return blocksUnknown && isReminderTab ? pagedStale(cleared) : cleared;
@@ -2062,8 +2146,13 @@ function restoreOptimisticAllReadRows(
       }
 
       const listRev = activity.listRevisions[key];
+      const replaceRev = activity.listReplaceRevisions[key];
 
-      if (committedRevision !== undefined && listRev !== undefined && listRev > committedRevision) {
+      if (
+        committedRevision !== undefined &&
+        replaceRev !== undefined &&
+        replaceRev > committedRevision
+      ) {
         return list;
       }
 
@@ -2109,7 +2198,7 @@ function restoreOptimisticAllReadRows(
 
           const beforeRev = pending.beforeRevisions[id];
 
-          if (listRev !== undefined && beforeRev !== undefined && listRev > beforeRev) {
+          if (replaceRev !== undefined && beforeRev !== undefined && replaceRev > beforeRev) {
             return false;
           }
 
@@ -2167,7 +2256,7 @@ export function endActivityAllRead(state: State, end: ActivityAllReadEnd): State
 
           const supersededByRead =
             activity.allReadWatermark !== null &&
-            (savedRev === undefined || savedRev <= activity.allReadWatermark.revision);
+            (savedRev === undefined || savedRev < activity.allReadWatermark.revision);
 
           const supersededByPage =
             activity.listRevisions[key] !== savedRev ||
