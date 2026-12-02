@@ -38,9 +38,11 @@ pub fn client_host(client_id: &str) -> String {
 }
 
 pub fn redirect_url(value: &str) -> Option<Url> {
+    if value.len() > 2048 || value.bytes().any(|b| b.is_ascii_control()) || value.contains('\\') {
+        return None;
+    }
     let url = Url::parse(value).ok()?;
-    (value.len() <= 2048
-        && url.host_str().is_some()
+    (url.host_str().is_some()
         && url.username().is_empty()
         && url.password().is_none()
         && url.fragment().is_none()
@@ -48,8 +50,9 @@ pub fn redirect_url(value: &str) -> Option<Url> {
     .then_some(url)
 }
 
-/// RFC 8252 native-app redirects: `http` to a loopback literal or to `localhost`, which
-/// Claude Code, Codex CLI, Cursor and MCP Inspector publish.
+/// RFC 8252 native-app redirects: `http` to a loopback literal or to `localhost` (RFC 8252 §8.3
+/// advises IP literals, but Claude Code, Codex CLI, Cursor and MCP Inspector register `localhost`;
+/// PKCE and local-only delivery keep it bounded).
 pub fn loopback(url: &Url) -> bool {
     url.scheme() == "http"
         && match url.host() {
@@ -73,17 +76,18 @@ pub fn valid_jwks_uri(client_id: &str, uri: &str) -> Option<Url> {
         .then_some(url)
 }
 
-fn raw_path_and_query(uri: &str) -> Option<&str> {
-    let rest = uri
-        .get(..7)
-        .filter(|scheme| scheme.eq_ignore_ascii_case("http://"))
-        .map(|_| &uri[7..])?;
-    // Already validated by `redirect_url` (no userinfo or fragment), so the first `/` or `?`
-    // starts the raw path and query before WHATWG URL normalization.
-    match rest.find(['/', '?']) {
-        Some(index) => Some(&rest[index..]),
-        None => Some(""),
-    }
+fn strip_loopback_port(uri: &str) -> Option<(&str, &str)> {
+    let sep = uri.find("://")?;
+    let after_scheme = &uri[sep + 3..];
+    // Already validated by `redirect_url` (no userinfo, fragment, backslash, or control chars).
+    let authority_end = after_scheme.find(['/', '?']).unwrap_or(after_scheme.len());
+    let (authority, tail) = after_scheme.split_at(authority_end);
+    let host_len = if authority.starts_with('[') {
+        authority.find(']')? + 1
+    } else {
+        authority.find(':').unwrap_or(authority.len())
+    };
+    Some((&uri[..sep + 3 + host_len], tail))
 }
 
 pub fn redirect_matches(registered: &str, requested: &str) -> bool {
@@ -101,8 +105,8 @@ pub fn redirect_matches(registered: &str, requested: &str) -> bool {
     let _ = registered_url.set_port(None);
     let _ = requested_url.set_port(None);
     registered_url == requested_url
-        && raw_path_and_query(registered)
-            .zip(raw_path_and_query(requested))
+        && strip_loopback_port(registered)
+            .zip(strip_loopback_port(requested))
             .is_some_and(|(a, b)| a == b)
 }
 
@@ -134,7 +138,7 @@ pub fn has_supported_method(client: &OAuthClient) -> bool {
                 .is_some_and(|uri| valid_jwks_uri(&client.client_id, uri).is_some()))
 }
 
-fn optional<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
+pub(super) fn optional<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
     value.get(key).filter(|value| !value.is_null())
 }
 
@@ -268,17 +272,10 @@ fn parse_document(value: Value, cache_seconds: i64, client_id: &str) -> anyhow::
                 .ok_or_else(|| anyhow::anyhow!("Invalid auth method"))?
                 .into(),
         ]
-    } else if let Some(jwks_uri) = optional(&value, "jwks_uri") {
-        let uri = jwks_uri
-            .as_str()
-            .ok_or_else(|| anyhow::anyhow!("Invalid jwks_uri"))?;
-        anyhow::ensure!(valid_jwks_uri(client_id, uri).is_some(), "Invalid jwks_uri");
-        vec![AuthMethod::PrivateKeyJwt.as_str().into()]
-    } else if optional(&value, "jwks").is_some() {
-        anyhow::bail!("Inline jwks without jwks_uri is unsupported");
     } else {
-        // A document that names no method and publishes no keys is a public client.
-        // RFC 7591's `client_secret_basic` default is a secret CIMD can't hold.
+        // Per draft-ietf-oauth-client-id-metadata-document §5, omitting
+        // token_endpoint_auth_method defaults to `none` (public PKCE client),
+        // even if the metadata also publishes `jwks` or `jwks_uri`.
         vec![AuthMethod::None.as_str().into()]
     };
     Ok(Document {
@@ -414,6 +411,11 @@ mod tests {
             ("http://localhost/cb?x=1", "http://localhost:9/cb?x=2"),
             ("http://localhost/callback", "http://localhost:6274/a/../callback"),
             ("http://localhost/callback", "http://localhost:6274/%63allback"),
+            ("http://localhost/callback", "http://LOCALHOST:6274/callback"),
+            ("http://localhost/callback", "HTTP://localhost:6274/callback"),
+            ("http://localhost/callback", "http://localhost:6274\\a\\../callback"),
+            ("http://localhost/callback", "http://local\thost:6274/callback"),
+            ("http://localhost", "http://localhost:6274/"),
             ("https://client.example/callback", "https://client.example:444/callback"),
         ] {
             assert!(!redirect_matches(registered, requested), "{requested}");
@@ -438,7 +440,7 @@ mod tests {
     }
 
     #[test]
-    fn oauth_cimd_without_auth_method_is_public_unless_it_publishes_valid_jwks_uri() {
+    fn oauth_cimd_without_auth_method_defaults_to_none_even_with_keys() {
         assert_eq!(document(serde_json::json!({})).methods, ["none"]);
         assert_eq!(
             document(serde_json::json!({
@@ -452,10 +454,24 @@ mod tests {
         );
         assert_eq!(
             document(serde_json::json!({"jwks_uri":"https://client.example/jwks.json"})).methods,
+            ["none"]
+        );
+        assert_eq!(
+            document(serde_json::json!({"jwks":{"keys":[]}})).methods,
+            ["none"]
+        );
+        assert_eq!(
+            document(serde_json::json!({"jwks_uri":"https://other.example/jwks.json"})).methods,
+            ["none"]
+        );
+        assert_eq!(
+            document(serde_json::json!({
+                "token_endpoint_auth_method":"private_key_jwt",
+                "jwks_uri":"https://client.example/jwks.json",
+            }))
+            .methods,
             ["private_key_jwt"]
         );
-        assert!(parse_extra(serde_json::json!({"jwks":{"keys":[]}})).is_err());
-        assert!(parse_extra(serde_json::json!({"jwks_uri":"https://other.example/jwks.json"})).is_err());
         assert_eq!(
             document(serde_json::json!({"token_endpoint_auth_method":"client_secret_basic"}))
                 .methods,

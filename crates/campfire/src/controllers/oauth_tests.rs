@@ -2752,6 +2752,64 @@ async fn oauth_long_state_preserves_pending_two_factor_challenge_and_setup_gate(
     let verified = pending.answer_challenge(&code, false).await;
     assert_eq!(verified.status.as_u16(), 200, "{}", verified.text());
 
+    // 1b. A signed-out oversized authorize request must not wipe another tab's CSRF or Google sign-in.
+    let mut visitor = f.app.anonymous();
+    let csrf_visitor = visitor.authenticity_token().await;
+    let raw_csrf_visitor = crate::controllers::spa::signed_out_contracts_tests::browser_session(
+        &f.app,
+        &visitor,
+    )["_csrf_token"]
+        .clone();
+    // Seed an in-flight Google sign-in state and prior return URL into the anonymous session.
+    {
+        use campfire_kit::Crypto;
+        let key = campfire_kit::session::SESSION_KEY;
+        let mut data =
+            crate::controllers::spa::signed_out_contracts_tests::browser_session(&f.app, &visitor);
+        data["google_sign_in_request"] = json!({"state": "in-flight-google-state"});
+        data["return_to_after_authenticating"] = json!("http://campfire.test/rooms/1");
+        let crypto = campfire_kit::RailsCrypto::new(f.app.booted.app.secrets.clone());
+        let encrypted = crypto.encrypt_cookie(key, &data, None);
+        visitor.absorb_cookie_header(&format!(
+            "{key}={}",
+            campfire_kit::cookies::escape(&encrypted)
+        ));
+    }
+    let refused = visitor.get(&authorize_with_state(REDIRECT, &state)).await;
+    assert_eq!(refused.status.as_u16(), 302);
+    assert!(
+        refused
+            .location()
+            .unwrap()
+            .contains("error=invalid_request"),
+        "{:?}",
+        refused.location()
+    );
+    let visitor_after =
+        crate::controllers::spa::signed_out_contracts_tests::browser_session(&f.app, &visitor);
+    assert_eq!(visitor_after["_csrf_token"], raw_csrf_visitor);
+    assert_eq!(
+        visitor_after["google_sign_in_request"]["state"],
+        "in-flight-google-state"
+    );
+    assert_eq!(
+        visitor_after["return_to_after_authenticating"],
+        "http://campfire.test/rooms/1"
+    );
+    let login_with_prior_csrf = visitor
+        .send(
+            Req::new(Method::POST, "/api/v1/session")
+                .header("x-csrf-token", &csrf_visitor)
+                .json_body(&json!({"emailAddress": "nobody@example.com", "password": "wrong"})),
+        )
+        .await;
+    assert_eq!(
+        login_with_prior_csrf.status.as_u16(),
+        401,
+        "{}",
+        login_with_prior_csrf.text()
+    );
+
     // 2. Signed-in admin required to enroll in 2FA keeps their live session and setup redirect.
     f.app
         .db()
@@ -2783,6 +2841,23 @@ async fn oauth_long_state_preserves_pending_two_factor_challenge_and_setup_gate(
         crate::controllers::spa::signed_out_contracts_tests::browser_session(&f.app, &needs_setup);
     assert_eq!(session_after["_csrf_token"], raw_csrf_before);
     assert!(session_after.get("return_to_after_authenticating").is_none());
+    // A normal-sized state stores return_to_after_authenticating so 2FA setup resumes authorize.
+    let normal_redirect = needs_setup
+        .get(&authorize_with_state(REDIRECT, "normal-state"))
+        .await;
+    assert_eq!(normal_redirect.status.as_u16(), 302);
+    assert_eq!(
+        normal_redirect.location(),
+        Some("http://campfire.test/app/two_factor/setup?required=true")
+    );
+    let session_normal =
+        crate::controllers::spa::signed_out_contracts_tests::browser_session(&f.app, &needs_setup);
+    assert!(
+        session_normal["return_to_after_authenticating"]
+            .as_str()
+            .is_some_and(|url| url.contains("/oauth/authorize") && url.contains("state=normal-state")),
+        "{session_normal:?}"
+    );
     // A write using the pre-redirect masked CSRF token still passes CSRF verification.
     let setup_post = needs_setup
         .send(
@@ -2797,20 +2872,36 @@ async fn oauth_long_state_preserves_pending_two_factor_challenge_and_setup_gate(
 
 #[tokio::test]
 async fn oauth_cimd_unusable_key_config_refused_before_consent_and_stale_default_refetched() {
-    // Inline-only `jwks` with no auth method and explicit `private_key_jwt` without `jwks_uri`
-    // must both fail before consent so no agent/connection changes are committed.
+    // Explicit `private_key_jwt` without a valid same-origin `jwks_uri` fails before consent.
     for doc in [
-        json!({"client_id":CLIENT,"client_name":"Inline","redirect_uris":[REDIRECT],"jwks":{"keys":[]}}),
         json!({"client_id":CLIENT,"client_name":"NoUri","redirect_uris":[REDIRECT],"token_endpoint_auth_method":"private_key_jwt"}),
+        json!({"client_id":CLIENT,"client_name":"InlineJwt","redirect_uris":[REDIRECT],"token_endpoint_auth_method":"private_key_jwt","jwks":{"keys":[]}}),
+        json!({"client_id":CLIENT,"client_name":"CrossOrigin","redirect_uris":[REDIRECT],"token_endpoint_auth_method":"private_key_jwt","jwks_uri":"https://other.example/jwks.json"}),
     ] {
         let f = fixture(doc).await;
         let mut owner = f.app.sign_in(DAVID).await;
         let reply = owner.get(&authorize_url(CLIENT, REDIRECT)).await;
         assert!(
-            reply.location().unwrap().contains("/app/oauth/error"),
+            reply
+                .location()
+                .unwrap()
+                .contains("/app/oauth/error?error=unsupported_client_authentication"),
             "{:?}",
             reply.location()
         );
+    }
+
+    // Per CIMD draft §5, omitting `token_endpoint_auth_method` defaults to `none` even when
+    // the document publishes `jwks_uri` or inline `jwks`, so consent + public PKCE succeed.
+    for doc in [
+        json!({"client_id":CLIENT,"client_name":"KeyBearingUri","redirect_uris":[REDIRECT],"jwks_uri":"https://client.example/jwks.json"}),
+        json!({"client_id":CLIENT,"client_name":"KeyBearingInline","redirect_uris":[REDIRECT],"jwks":{"keys":[]}}),
+    ] {
+        let f = fixture(doc).await;
+        let mut owner = f.app.sign_in(DAVID).await;
+        let code = approve(&mut owner, CLIENT, REDIRECT).await;
+        let reply = exchange(&f.app, &code, CLIENT, REDIRECT, VERIFIER, RESOURCE).await;
+        assert_eq!(reply.status.as_u16(), 200, "{}", reply.text());
     }
 
     // A CIMD row cached before deploy with the old `client_secret_basic` default (and no

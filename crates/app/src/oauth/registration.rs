@@ -1,5 +1,5 @@
 //! Public-client registration metadata accepted by the MCP authorization server.
-use super::client::redirect_url;
+use super::client::{optional, redirect_url};
 use serde_json::{Value, json};
 
 pub struct Registration {
@@ -90,9 +90,4 @@ fn supported_grants(grants: &[String]) -> bool {
     let code = grants.iter().filter(|g| *g == "authorization_code").count();
     let refresh = grants.iter().filter(|g| *g == "refresh_token").count();
     code == 1 && refresh <= 1 && code + refresh == grants.len()
-}
-
-/// A field that is absent or JSON `null`, which client libraries send for unset options.
-fn optional<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
-    value.get(key).filter(|value| !value.is_null())
 }
