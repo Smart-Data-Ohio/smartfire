@@ -33,6 +33,7 @@ impl SyncHandler<User> for Handler {
         &self,
         user: Arc<User>,
         _: Option<campfire_api_types::DeviceClass>,
+        _: Option<bool>,
     ) -> Box<dyn SyncSession> {
         self.0.lock().unwrap().push(format!("open {}", user.id));
         Box::new(Session {

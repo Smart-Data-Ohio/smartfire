@@ -1247,6 +1247,7 @@ describe("resuming", () => {
             resume: { epoch: "e1", seq: 12 },
             topics: [],
             deviceClass: "desktop",
+            active: false,
           },
         ]);
 

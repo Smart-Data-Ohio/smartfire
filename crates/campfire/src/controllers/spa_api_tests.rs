@@ -743,10 +743,22 @@ impl Sync {
         resume: Value,
         device_class: Option<api::DeviceClass>,
     ) -> Self {
+        Self::open_with_activity(addr, cookie, topics, resume, device_class, None).await
+    }
+
+    /// Says hello as a `device_class` tab that reports whether it was `active` (none: omitted).
+    pub(crate) async fn open_with_activity(
+        addr: SocketAddr,
+        cookie: &str,
+        topics: &[String],
+        resume: Value,
+        device_class: Option<api::DeviceClass>,
+        active: Option<bool>,
+    ) -> Self {
         let (socket, _) = tokio_tungstenite::connect_async(Self::request(addr, cookie))
             .await
             .unwrap();
-        Self::hello(socket, topics, resume, device_class).await
+        Self::hello(socket, topics, resume, device_class, active).await
     }
 
     /// Drives the HTTP upgrade and WebSocket protocol over an in-process stream.
@@ -773,7 +785,7 @@ impl Sync {
             tokio_tungstenite::client_async(Self::request("campfire.test", cookie), client)
                 .await
                 .unwrap();
-        Sync::hello(socket, topics, resume, None).await
+        Sync::hello(socket, topics, resume, None, None).await
     }
 
     fn request(
@@ -802,13 +814,17 @@ impl<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin> Sync<S> {
         topics: &[String],
         resume: Value,
         device_class: Option<api::DeviceClass>,
+        active: Option<bool>,
     ) -> Self {
         let mut sync = Self {
             socket,
             pending: Default::default(),
         };
-        sync.send(json!({"t": "hello", "v": 1, "resume": resume, "topics": topics, "deviceClass": device_class}))
-            .await;
+        let mut hello = json!({"t": "hello", "v": 1, "resume": resume, "topics": topics, "deviceClass": device_class});
+        if let Some(active) = active {
+            hello["active"] = json!(active);
+        }
+        sync.send(hello).await;
         sync
     }
 

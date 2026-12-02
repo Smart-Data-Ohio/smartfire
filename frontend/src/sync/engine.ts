@@ -1223,6 +1223,7 @@ export class Engine extends Context.Service<
             resume: yield* cursor.get,
             topics: [...(yield* topics.subscribed)],
             deviceClass: browserDeviceClass(),
+            active: yield* presence.helloActive,
           };
 
           yield* sender.send(hello);

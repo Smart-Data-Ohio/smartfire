@@ -1,10 +1,13 @@
-import { Context, Effect, Layer, Ref, Stream } from "effect";
+import { Clock, Context, Effect, Layer, Ref, Stream } from "effect";
 import { Lifecycle } from "./lifecycle.ts";
 import { SyncLink, type SyncSender } from "./link.ts";
 import { keyedSerial } from "./serial.ts";
 
 /** Workspace presence heartbeat, matching `WorkspacePresenceChannel`. */
 export const HEARTBEAT_MS = 25_000;
+
+/** `WorkspacePresenceLease::IDLE_AFTER`: input older than this no longer counts as active. */
+export const IDLE_AFTER_MS = 10 * 60_000;
 
 interface OpenRoom {
   readonly gen: number;
@@ -39,6 +42,13 @@ export class Presence extends Context.Service<
     /** The person typed, clicked or scrolled. */
     readonly noteActivity: Effect.Effect<void>;
     /**
+     * Whether `hello` should report this tab as in use: never while hidden; on the first
+     * connection whenever shown; on a reconnect only with input buffered for the next heartbeat
+     * or within `IDLE_AFTER_MS`. A background tab that reconnects then opens an idle lease, which
+     * neither shows the person online nor holds back their phone's pushes.
+     */
+    readonly helloActive: Effect.Effect<boolean>;
+    /**
      * Writes `present` for each still-open room on a newly attached connection, when shown.
      * Runs inside `SyncLink.attach`'s permit, so it never waits on the presence serializer.
      */
@@ -57,6 +67,9 @@ export class Presence extends Context.Service<
       /** Queued/in-flight `enter` tickets per room; removed on settle or cancel. */
       const pendingEnters = new Map<number, Set<PendingEnter>>();
       const active = yield* Ref.make(false);
+      /** Clock time of the latest input; `null` before any. */
+      const lastInputAt = yield* Ref.make<number | null>(null);
+      const greeted = yield* Ref.make(false);
       /** Strict FIFO serializer for enter, leave and visibility transitions. */
       const transitions = keyedSerial<0>();
       let nextGen = 0;
@@ -226,7 +239,26 @@ export class Presence extends Context.Service<
         ),
       );
 
-      const noteActivity = Ref.set(active, true);
+      const noteActivity = Effect.gen(function* () {
+        yield* Ref.set(active, true);
+        yield* Ref.set(lastInputAt, yield* Clock.currentTimeMillis);
+      });
+
+      const helloActive = Effect.gen(function* () {
+        const firstHello = !(yield* Ref.getAndSet(greeted, true));
+
+        if (!lifecycle.isVisibleNow()) {
+          return false;
+        }
+
+        if (firstHello || (yield* Ref.get(active))) {
+          return true;
+        }
+
+        const inputAt = yield* Ref.get(lastInputAt);
+
+        return inputAt !== null && (yield* Clock.currentTimeMillis) - inputAt <= IDLE_AFTER_MS;
+      });
 
       const input = lifecycle.input.pipe(Stream.runForEach(() => noteActivity));
 
@@ -235,6 +267,7 @@ export class Presence extends Context.Service<
         cancelNow,
         leave,
         noteActivity,
+        helloActive,
         greet,
         run: Effect.all([heartbeat, visibility, input], {
           concurrency: "unbounded",

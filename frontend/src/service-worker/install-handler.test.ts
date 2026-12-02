@@ -103,7 +103,9 @@ async function worker(kind: "SPA" | "classic") {
 
   async function waitForPrecache() {
     await vi.waitFor(() => {
-      expect(kind === "SPA" ? network : add).toHaveBeenCalledOnce();
+      // The SPA worker fetches its precache concurrently; the classic one adds its one file.
+      if (kind === "SPA") expect(network).toHaveBeenCalledTimes(build.precache.length);
+      else expect(add).toHaveBeenCalledOnce();
     });
   }
 

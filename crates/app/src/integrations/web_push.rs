@@ -36,6 +36,12 @@ const TIMEOUTS: Timeouts = Timeouts {
 const DELIVERY_DEADLINE: Duration = Duration::from_secs(30);
 /// `Rails.application.routes.url_helpers.account_logo_path`
 const ICON_PATH: &str = "/account/logo";
+/// How much of a refusal's body goes into its error: push services explain there (FCM's JSON
+/// error, Apple's `reason`).
+const BODY_EXCERPT_BYTES: usize = 512;
+/// Read past the excerpt so a slightly longer explanation still yields one; beyond this the body
+/// is left unread.
+const BODY_READ_LIMIT: usize = 8 * 1024;
 
 /// `Push::Subscription#notification(title:, body:, path:)`: built on the enqueuing side, with
 /// the badge counted there. The endpoint is resolved only when it's delivered.
@@ -92,8 +98,23 @@ impl Notification {
         net: &Network,
         vapid: &VapidConfig,
     ) -> Result<Option<u16>, DeliveryError> {
-        let Some(endpoint_ip) = self.resolved_endpoint_ip(net).await else {
+        let Some(host) = self
+            .subscription
+            .resolved_endpoint_ip(&|host| Some(host.to_string()))
+        else {
             return Ok(None);
+        };
+        let endpoint_ip = match guard::resolve(net.resolver.as_ref(), &host).await {
+            Ok(ip) => ip,
+            Err(error) => {
+                tracing::warn!(
+                    %error,
+                    host,
+                    subscription_id = self.subscription.id,
+                    "web push: the push service's host has no public address; not delivered"
+                );
+                return Ok(None);
+            }
         };
         let endpoint = self.subscription.endpoint.as_deref().unwrap_or_default();
         payload_send(
@@ -109,13 +130,6 @@ impl Notification {
         .map(Some)
     }
 
-    /// `Push::Subscription#resolved_endpoint_ip`
-    async fn resolved_endpoint_ip(&self, net: &Network) -> Option<std::net::IpAddr> {
-        let host = self
-            .subscription
-            .resolved_endpoint_ip(&|host| Some(host.to_string()))?;
-        guard::resolve(net.resolver.as_ref(), &host).await.ok()
-    }
 }
 
 /// What `WebPush.payload_send` raised.
@@ -123,19 +137,23 @@ impl Notification {
 pub enum DeliveryError {
     /// `WebPush::ExpiredSubscription` (410) and `WebPush::InvalidSubscription` (404): the push
     /// service doesn't know the subscription (any more).
-    #[error("{kind}: host: {host}, status: {status}")]
+    #[error("{kind}: host: {host}, status: {status}{}", body_suffix(.body))]
     SubscriptionGone {
         kind: &'static str,
         host: String,
         status: u16,
+        /// An excerpt of the push service's reply, on one line; empty when it sent none.
+        body: String,
     },
     /// The gem's other `ResponseError`s: 401/403 and 400 "UnauthorizedRegistration"
     /// (`Unauthorized`), 413, 429, 5xx, and any other non-2xx.
-    #[error("{kind}: host: {host}, status: {status}")]
+    #[error("{kind}: host: {host}, status: {status}{}", body_suffix(.body))]
     Response {
         kind: &'static str,
         host: String,
         status: u16,
+        /// An excerpt of the push service's reply, on one line; empty when it sent none.
+        body: String,
     },
     /// `OpenSSL::PKey::EC::Point::Error`: the subscription's key isn't a P-256 point.
     #[error("{0}")]
@@ -150,6 +168,14 @@ pub enum DeliveryError {
     /// Connection failures and timeouts.
     #[error("{0}")]
     Http(HttpError),
+}
+
+fn body_suffix(body: &str) -> String {
+    if body.is_empty() {
+        String::new()
+    } else {
+        format!(", body: {body}")
+    }
 }
 
 impl DeliveryError {
@@ -248,22 +274,69 @@ async fn payload_send(
         http::Request::net_http(hyper::Method::POST, http::request_uri(&uri), None, headers)
             .transport(true, &endpoint);
     request.body = payload;
-    let response = tokio::time::timeout(
-        DELIVERY_DEADLINE,
-        http::exchange(net, &endpoint, request, &TIMEOUTS),
-    )
+    let (status, reason, body) = tokio::time::timeout(DELIVERY_DEADLINE, async {
+        let response = http::exchange(net, &endpoint, request, &TIMEOUTS).await?;
+        let (status, reason) = (response.status, response.reason.clone());
+        let body = if (200..=299).contains(&status) {
+            String::new()
+        } else {
+            refusal_excerpt(response).await
+        };
+        Ok::<_, HttpError>((status, reason, body))
+    })
     .await
     .map_err(|_| HttpError::ReadTimeout)??;
-    verify_response(response.status, &response.reason, &host)
+    verify_response(status, &reason, &host, body)
+}
+
+/// The start of a refusal's body as one line of text, for the error; empty when it can't be read.
+async fn refusal_excerpt(response: http::Response) -> String {
+    match response.read_body(BODY_READ_LIMIT).await {
+        Ok(http::Body::Complete(bytes)) => one_line_excerpt(&bytes, BODY_EXCERPT_BYTES),
+        Ok(http::Body::TooLarge) | Err(_) => String::new(),
+    }
+}
+
+/// `bytes` as lossy UTF-8 with control characters and runs of whitespace folded to single spaces,
+/// cut at a character boundary within `max_bytes`.
+fn one_line_excerpt(bytes: &[u8], max_bytes: usize) -> String {
+    let text = String::from_utf8_lossy(bytes);
+    let mut line = String::new();
+    for word in text
+        .split(|c: char| c.is_whitespace() || c.is_control())
+        .filter(|word| !word.is_empty())
+    {
+        if !line.is_empty() {
+            line.push(' ');
+        }
+        line.push_str(word);
+        if line.len() >= max_bytes {
+            break;
+        }
+    }
+    if line.len() > max_bytes {
+        let mut cut = max_bytes;
+        while !line.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        line.truncate(cut);
+    }
+    line
 }
 
 /// `WebPush::Request#verify_response`
-fn verify_response(status: u16, reason: &str, host: &str) -> Result<u16, DeliveryError> {
+fn verify_response(
+    status: u16,
+    reason: &str,
+    host: &str,
+    body: String,
+) -> Result<u16, DeliveryError> {
     let error = |kind| {
         Err(DeliveryError::Response {
             kind,
             host: host.to_string(),
             status,
+            body: body.clone(),
         })
     };
     let gone = |kind| {
@@ -271,6 +344,7 @@ fn verify_response(status: u16, reason: &str, host: &str) -> Result<u16, Deliver
             kind,
             host: host.to_string(),
             status,
+            body: body.clone(),
         })
     };
     match status {

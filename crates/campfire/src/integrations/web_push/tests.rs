@@ -91,7 +91,11 @@ struct PushService {
 }
 
 async fn push_service(status: u16, reason: &str) -> PushService {
-    let mut route = Route::new("POST", "*", "", status);
+    push_service_replying(status, reason, Vec::new()).await
+}
+
+async fn push_service_replying(status: u16, reason: &str, body: Vec<u8>) -> PushService {
+    let mut route = Route::new("POST", "*", "", status).body(body);
     route.reason = reason.into();
     let routes = [
         "/fcm/send/abc",
@@ -424,6 +428,53 @@ async fn raises_what_the_gem_raises() {
             "{status} {reason}"
         );
     }
+}
+
+#[tokio::test]
+async fn a_refusal_names_the_push_services_reason() {
+    let receiver = Receiver::new();
+    let subscription = receiver.subscription(1, "https://fcm.googleapis.com/fcm/send/abc");
+    let reply = b"{\n  \"error\": {\"code\": 400,\r\n \"status\": \"INVALID_ARGUMENT\"}\x07}";
+    let service = push_service_replying(400, "Bad Request", reply.to_vec()).await;
+    let error = notification(subscription.clone())
+        .deliver(&service.net, &vapid())
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (error.class_name(), error.invalidates_subscription()),
+        ("WebPush::ResponseError", false)
+    );
+    assert_eq!(
+        error.to_string(),
+        r#"WebPush::ResponseError: host: fcm.googleapis.com, status: 400, body: { "error": {"code": 400, "status": "INVALID_ARGUMENT"} }"#
+    );
+
+    let service = push_service_replying(410, "Gone", vec![b'x'; 2000]).await;
+    let error = notification(subscription.clone())
+        .deliver(&service.net, &vapid())
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (error.class_name(), error.invalidates_subscription()),
+        ("WebPush::ExpiredSubscription", true)
+    );
+    assert_eq!(
+        error.to_string(),
+        format!(
+            "WebPush::ExpiredSubscription: host: fcm.googleapis.com, status: 410, body: {}",
+            "x".repeat(512)
+        )
+    );
+
+    let service = push_service(403, "Forbidden").await;
+    let error = notification(subscription)
+        .deliver(&service.net, &vapid())
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "WebPush::Unauthorized: host: fcm.googleapis.com, status: 403"
+    );
 }
 
 #[tokio::test]

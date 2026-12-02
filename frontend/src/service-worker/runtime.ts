@@ -9,6 +9,40 @@ import {
 } from "./cache.ts";
 import { canCache, isSpaAsset, requestPolicy } from "./policy.ts";
 
+/** Precache requests in flight at once: a phone installs a few hundred files before push works. */
+export const PRECACHE_CONCURRENCY = 8;
+
+/**
+ * Runs `work` on each item with at most `limit` running, starting them in order. The first
+ * failure stops new items from starting and rejects.
+ */
+async function eachConcurrently<Item>(
+  items: readonly Item[],
+  limit: number,
+  work: (item: Item) => Promise<void>,
+): Promise<void> {
+  const queue = items.values();
+  let failed = false;
+
+  const run = async () => {
+    for (const item of queue) {
+      if (failed) {
+        return;
+      }
+
+      try {
+        await work(item);
+      } catch (error) {
+        failed = true;
+
+        throw error;
+      }
+    }
+  };
+
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, run));
+}
+
 export interface WorkerBuild {
   readonly version: string;
   readonly precache: readonly string[];
@@ -90,10 +124,33 @@ export class WorkerCache {
       );
     });
     const cache = await this.storage.open(this.name);
+    const urls = [...this.currentUrls];
+    const copied = new Set<string>();
+
+    // Fingerprinted chunks an earlier build already holds can't differ; copy them rather than
+    // download them again. Never from this build's own cache, so a rollback re-fetches its files.
+    const earlier = (await this.storage.keys()).filter(
+      (name) => name !== this.name && name.startsWith(CACHE_PREFIX),
+    );
+
+    await eachConcurrently(urls, PRECACHE_CONCURRENCY, async (url) => {
+      if (!isSpaAsset(new URL(url).pathname, this.assetPrefix)) {
+        return;
+      }
+
+      const copy = await this.cachedElsewhere(url, earlier);
+
+      if (copy !== undefined) {
+        await cache.put(url, copy);
+        copied.add(url);
+      }
+    });
 
     // The persistent pin protects the cache while these network requests run without a lock.
     // addAll would cache no-store replies. Reject an incomplete precache instead of activating it.
-    for (const url of this.currentUrls) {
+    const missing = urls.filter((url) => !copied.has(url));
+
+    await eachConcurrently(missing, PRECACHE_CONCURRENCY, async (url) => {
       const request = new Request(url, { cache: "reload" });
       const response = await this.fetch(request);
 
@@ -102,7 +159,23 @@ export class WorkerCache {
       }
 
       await cache.put(request, response);
+    });
+  }
+
+  /** A storable copy of `url` from one of the `caches`, if any holds it. */
+  private async cachedElsewhere(
+    url: string,
+    caches: readonly string[],
+  ): Promise<Response | undefined> {
+    for (const cacheName of caches) {
+      const response = await this.storage.match(url, { cacheName, ignoreVary: true });
+
+      if (response !== undefined && canCache(response)) {
+        return response;
+      }
     }
+
+    return undefined;
   }
 
   private async coordinate<Result>(work: () => Promise<Result>): Promise<Result> {

@@ -398,6 +398,7 @@ impl SyncHandler<CableUser> for Handler {
         &self,
         user: Arc<CableUser>,
         device_class: Option<api::DeviceClass>,
+        active: Option<bool>,
     ) -> Box<dyn SyncSession> {
         let mut session = Session {
             app: self.app.clone(),
@@ -407,7 +408,7 @@ impl SyncHandler<CableUser> for Handler {
             present: BTreeSet::new(),
         };
         if let Some(app) = session.app.upgrade() {
-            session.establish(&app).await;
+            session.establish(&app, active.unwrap_or(true)).await;
         }
         Box::new(session)
     }
@@ -466,8 +467,9 @@ impl Conversation {
 }
 
 impl Session {
-    /// `WorkspacePresenceChannel#subscribed`: a lease for this connection.
-    async fn establish(&mut self, app: &AppState) {
+    /// `WorkspacePresenceChannel#subscribed`: a lease for this connection, idle from the start
+    /// unless the tab reported recent input.
+    async fn establish(&mut self, app: &AppState, active: bool) {
         let (user_id, session_id) = (self.user.id, self.user.session_id);
         let user = self.user.clone();
         let presence_app = self.app.clone();
@@ -475,11 +477,12 @@ impl Session {
         match app
             .db
             .write(move |tx| {
-                let lease = WorkspacePresenceLease::establish_for_device(
+                let lease = WorkspacePresenceLease::establish_for_device_with_activity(
                     tx,
                     user_id,
                     session_id,
                     device_class,
+                    active,
                 )?;
                 if lease.is_some() {
                     publish_presence_after_commit(tx, presence_app, &user);
@@ -888,10 +891,16 @@ impl SyncSession for Session {
         match result {
             Ok(None) => return false,
             Ok(Some((lease, true))) => self.lease = lease,
-            Ok(Some((_, false))) => self.establish(&app).await,
+            Ok(Some((_, false))) => self.establish(&app, active).await,
             Err(error) => {
                 tracing::warn!(%error, user_id = self.user.id, "sync: heartbeat not saved")
             }
+        }
+        // A window left open and unattended past `IDLE_AFTER` stops counting as looking at its
+        // rooms, so their messages push to the person's phone and mark them unread.
+        let now = app.db.env().now();
+        if !self.lease.as_ref().is_some_and(|lease| lease.is_active(now)) {
+            return true;
         }
         for room_id in self.present.clone() {
             self.with_membership(&app, room_id, |membership, tx| {

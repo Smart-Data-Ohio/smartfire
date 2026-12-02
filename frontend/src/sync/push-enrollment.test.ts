@@ -8,11 +8,15 @@ import {
   applicationServerKey,
   enablePushNotifications,
   inspectPush,
+  keepPushSubscriptionFresh,
+  PUSH_REFRESH_INTERVAL_MS,
   type PushBrowser,
   type PushEnrollmentApi,
+  type PushEnrollmentOutcome,
   type PushRegistration,
   tryRefreshPushSubscription,
   unsubscribePushEndpoint,
+  WORKER_ACTIVATION_TIMEOUT_MS,
 } from "./push-enrollment.ts";
 
 const PUBLIC_KEY =
@@ -304,6 +308,122 @@ describe("explicit browser push enrollment", () => {
     expect((await run).kind).toBe("enabled");
   });
 
+  it("follows a newer install of the same script that supersedes the one it waited on", async () => {
+    const f = fixture("granted");
+    const replacement = new Worker();
+
+    f.worker.state = "installing";
+    replacement.state = "installing";
+    let active: Worker | null = null;
+    let installing: Worker | null = f.worker;
+
+    const registration: PushRegistration = {
+      ...f.registration,
+      get active() {
+        return active;
+      },
+      get installing() {
+        return installing;
+      },
+    };
+
+    f.register.mockResolvedValue(registration);
+    const run = enablePushNotifications(f.browser, f.api);
+
+    await vi.waitFor(() => expect(f.register).toHaveBeenCalledOnce());
+    installing = replacement;
+    f.worker.state = "redundant";
+    f.worker.dispatchEvent(new Event("statechange"));
+    expect(f.subscribe).not.toHaveBeenCalled();
+    installing = null;
+    active = replacement;
+    replacement.state = "activated";
+    replacement.dispatchEvent(new Event("statechange"));
+    expect((await run).kind).toBe("enabled");
+    expect(f.subscribe).toHaveBeenCalledOnce();
+  });
+
+  it("fails when the only install goes redundant", async () => {
+    const f = fixture("granted");
+
+    f.worker.state = "installing";
+
+    const registration: PushRegistration = {
+      ...f.registration,
+      active: null,
+      installing: f.worker,
+    };
+
+    f.register.mockResolvedValue(registration);
+    const run = enablePushNotifications(f.browser, f.api);
+
+    await vi.waitFor(() => expect(f.register).toHaveBeenCalledOnce());
+    f.worker.state = "redundant";
+    f.worker.dispatchEvent(new Event("statechange"));
+    expect(await run).toEqual({ kind: "failed", message: "The push worker failed to install." });
+  });
+
+  it("gives a slow install the activation timeout before failing", async () => {
+    vi.useFakeTimers();
+
+    try {
+      const f = fixture("granted");
+
+      f.worker.state = "installing";
+      f.register.mockResolvedValue({ ...f.registration, active: null, installing: f.worker });
+
+      let outcome: PushEnrollmentOutcome | null = null;
+
+      void enablePushNotifications(f.browser, f.api).then((result) => {
+        outcome = result;
+      });
+      await vi.advanceTimersByTimeAsync(WORKER_ACTIVATION_TIMEOUT_MS - 1);
+      expect(outcome).toBeNull();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(outcome).toEqual({ kind: "failed", message: "The push worker did not activate." });
+      expect(WORKER_ACTIVATION_TIMEOUT_MS).toBe(30_000);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("replaces a subscription made for another server key", async () => {
+    const f = fixture("granted");
+
+    const stale = {
+      ...f.subscription,
+      endpoint: "https://fcm.googleapis.com/fcm/send/stale",
+      options: { applicationServerKey: new Uint8Array(65).fill(4).buffer },
+      unsubscribe: vi.fn(async () => true),
+    };
+
+    f.getSubscription.mockResolvedValue(stale);
+    expect(await enablePushNotifications(f.browser, f.api)).toEqual({
+      kind: "enabled",
+      list: LIST,
+      endpoint: ENDPOINT,
+    });
+    expect(stale.unsubscribe).toHaveBeenCalledOnce();
+    expect(f.subscribe).toHaveBeenCalledWith({
+      userVisibleOnly: true,
+      applicationServerKey: applicationServerKey(PUBLIC_KEY),
+    });
+  });
+
+  it("keeps a subscription made for the server's key", async () => {
+    const f = fixture("granted");
+
+    const current = {
+      ...f.subscription,
+      options: { applicationServerKey: applicationServerKey(PUBLIC_KEY).buffer },
+    };
+
+    f.getSubscription.mockResolvedValue(current);
+    expect((await enablePushNotifications(f.browser, f.api)).kind).toBe("enabled");
+    expect(f.unsubscribe).not.toHaveBeenCalled();
+    expect(f.subscribe).not.toHaveBeenCalled();
+  });
+
   it("refuses a registration with another scope or active script", async () => {
     for (const wrong of ["scope", "script"] as const) {
       const f = fixture("granted");
@@ -367,5 +487,40 @@ describe("explicit browser push enrollment", () => {
     expect(padded[0]).toBe(4);
     expect(() => applicationServerKey("invalid")).toThrow();
     expect(() => applicationServerKey("AQ==")).toThrow();
+  });
+});
+
+describe("keeping a long-lived app's push subscription fresh", () => {
+  class Page extends EventTarget {
+    visibilityState: DocumentVisibilityState = "visible";
+
+    show(state: DocumentVisibilityState) {
+      this.visibilityState = state;
+      this.dispatchEvent(new Event("visibilitychange"));
+    }
+  }
+
+  it("refreshes at start, then when shown again at most once per interval", () => {
+    const page = new Page();
+    let now = 1_000;
+    const refresh = vi.fn(async () => undefined);
+    const stop = keepPushSubscriptionFresh(page, () => now, refresh);
+
+    expect(refresh).toHaveBeenCalledTimes(1);
+    now += PUSH_REFRESH_INTERVAL_MS - 1;
+    page.show("visible");
+    expect(refresh).toHaveBeenCalledTimes(1);
+    now += 1;
+    page.show("hidden");
+    expect(refresh).toHaveBeenCalledTimes(1);
+    page.show("visible");
+    expect(refresh).toHaveBeenCalledTimes(2);
+    page.show("visible");
+    expect(refresh).toHaveBeenCalledTimes(2);
+    now += PUSH_REFRESH_INTERVAL_MS;
+    stop();
+    page.show("visible");
+    expect(refresh).toHaveBeenCalledTimes(2);
+    expect(PUSH_REFRESH_INTERVAL_MS).toBe(600_000);
   });
 });

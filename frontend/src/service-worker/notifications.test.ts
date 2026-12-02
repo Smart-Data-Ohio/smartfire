@@ -4,12 +4,12 @@ afterEach(() => vi.unstubAllGlobals());
 
 interface NotificationOptions {
   readonly data: { readonly badge: number | null; readonly path: string };
-  readonly tag: string;
+  readonly tag: string | null;
 }
 
 interface WorkerEvent {
-  readonly data?: { json(): { title: string; options: NotificationOptions } };
-  readonly notification?: { close(): void; readonly data: { readonly path: string } };
+  readonly data?: { json(): object } | null;
+  readonly notification?: { close(): void; readonly data: { readonly path: string } | null };
   readonly waitUntil?: (completion: Promise<unknown>) => void;
 }
 
@@ -180,4 +180,57 @@ it("still asks windows to restore the badge when badging is rejected", async () 
     },
   });
   expect(f.postMessage).toHaveBeenCalledExactlyOnceWith({ type: "badge-pushed" });
+});
+
+describe("pushes WebKit and Android must always show", () => {
+  it.each([
+    ["no payload", null],
+    ["a payload that isn't JSON", { json: () => JSON.parse("not json") }],
+    ["a payload without a title or options", { json: () => ({}) }],
+    ["a JSON array", { json: () => [] }],
+  ])("shows a plain notification for %s", async (_case, data) => {
+    const f = await worker();
+
+    await f.dispatch("push", { data });
+
+    expect(f.showNotification).toHaveBeenCalledExactlyOnceWith("Smartfire", {});
+    expect(f.setAppBadge).toHaveBeenCalledExactlyOnceWith(0);
+  });
+
+  it("leaves out a null tag so untagged notifications don't replace each other", async () => {
+    const f = await worker();
+    const options: NotificationOptions = { data: { badge: 2, path: "/rooms/12" }, tag: null };
+
+    await f.dispatch("push", { data: { json: () => ({ title: "New message", options }) } });
+
+    expect(f.showNotification).toHaveBeenCalledExactlyOnceWith("New message", {
+      data: { badge: 2, path: "/rooms/12" },
+    });
+  });
+
+  it("shows the notification even when updating the badge fails", async () => {
+    const f = await worker();
+
+    f.matchAll.mockRejectedValueOnce(new Error("clients unavailable"));
+    await f.dispatch("push", {
+      data: {
+        json: () => ({
+          title: "New message",
+          options: { data: { badge: 1, path: "/rooms/12" }, tag: "room-12" },
+        }),
+      },
+    });
+
+    expect(f.showNotification).toHaveBeenCalledOnce();
+  });
+
+  it("opens the app's root for a notification without a path", async () => {
+    const f = await worker();
+    const close = vi.fn();
+
+    await f.dispatch("notificationclick", { notification: { close, data: null } });
+
+    expect(close).toHaveBeenCalledOnce();
+    expect(f.navigate).toHaveBeenCalledExactlyOnceWith("https://smartfire.test/");
+  });
 });

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { cacheName } from "./cache.ts";
 import {
   type CacheCoordinator,
+  PRECACHE_CONCURRENCY,
   type WorkerBuild,
   WorkerCache,
   type WorkerCacheStorage,
@@ -264,5 +265,93 @@ describe("service worker cache lifecycle coordination", () => {
     }
 
     expect((await storage.keys()).sort()).toEqual([cacheName("a"), cacheName("b"), cacheName("c")]);
+  });
+});
+
+describe("service worker precache install", () => {
+  it("copies fingerprinted assets an earlier build holds and fetches only the rest", async () => {
+    const storage = new MemoryStorage();
+    const shared = "/app/assets/shared-ssssssss.js";
+    const previous = { ...build("a"), precache: [...build("a").precache, shared] };
+
+    await new WorkerCache(previous, origin, storage, network).install();
+
+    const fetched: string[] = [];
+
+    const counting: typeof fetch = async (input) => {
+      fetched.push(new Request(input).url);
+
+      return new Response("fresh bytes");
+    };
+
+    const next = { ...build("b"), precache: [...build("b").precache, shared] };
+
+    await new WorkerCache(next, origin, storage, counting).install();
+
+    // The new chunk and the fixed offline page come from the network; the shared chunk doesn't.
+    expect(fetched).toEqual([
+      new URL(build("b").precache[0], origin).href,
+      new URL("/offline.html", origin).href,
+    ]);
+    expect(
+      await (
+        await storage.match(new URL(shared, origin).href, { cacheName: cacheName("b") })
+      )?.text(),
+    ).toBe("complete asset bytes");
+  });
+
+  it("fetches in list order with at most PRECACHE_CONCURRENCY requests in flight", async () => {
+    const storage = new MemoryStorage();
+
+    const precache = Array.from(
+      { length: PRECACHE_CONCURRENCY * 3 },
+      (_, index) => `/app/assets/chunk${index}-${"f".repeat(8)}.js`,
+    );
+
+    const started: string[] = [];
+    let inFlight = 0;
+    let peak = 0;
+
+    const slow: typeof fetch = async (input) => {
+      started.push(new URL(new Request(input).url).pathname);
+      inFlight += 1;
+      peak = Math.max(peak, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      inFlight -= 1;
+
+      return new Response("bytes");
+    };
+
+    await new WorkerCache({ ...build("f"), precache }, origin, storage, slow).install();
+
+    expect(started).toEqual(precache);
+    expect(peak).toBe(PRECACHE_CONCURRENCY);
+  });
+
+  it("stops starting requests after one fails", async () => {
+    const storage = new MemoryStorage();
+
+    const precache = Array.from(
+      { length: PRECACHE_CONCURRENCY * 3 },
+      (_, index) => `/app/assets/chunk${index}-${"g".repeat(8)}.js`,
+    );
+
+    const failure = new Error("offline");
+    let calls = 0;
+
+    const failing: typeof fetch = async () => {
+      calls += 1;
+
+      if (calls === 1) throw failure;
+
+      await new Promise((resolve) => setTimeout(resolve, 1));
+
+      return new Response("bytes");
+    };
+
+    await expect(
+      new WorkerCache({ ...build("g"), precache }, origin, storage, failing).install(),
+    ).rejects.toBe(failure);
+    expect(calls).toBeLessThan(precache.length);
   });
 });

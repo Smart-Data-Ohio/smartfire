@@ -38,7 +38,7 @@ import { Engine } from "./engine.ts";
 import { SyncServices } from "./layers.ts";
 import { Lifecycle } from "./lifecycle.ts";
 import { SyncLink } from "./link.ts";
-import { Presence } from "./presence.ts";
+import { IDLE_AFTER_MS, Presence } from "./presence.ts";
 import { decodeFrames } from "./protocol.ts";
 import * as session from "./session.ts";
 import { type SyncConnection, SyncSocket, SyncSocketError } from "./socket.ts";
@@ -1386,5 +1386,93 @@ describe("room presence lifecycle", () => {
           }
         }),
       ),
+  );
+});
+
+describe("hello activity", () => {
+  const withVisibility = <A, E>(
+    body: (setVisible: (shown: boolean) => void) => Effect.Effect<A, E, Presence>,
+  ) =>
+    Effect.suspend(() => {
+      let visible = true;
+
+      const lifecycle = Layer.succeed(
+        Lifecycle,
+        Lifecycle.of({
+          wakeups: Stream.empty,
+          visibility: Stream.never,
+          isVisible: Effect.sync(() => visible),
+          isVisibleNow: () => visible,
+          input: Stream.never,
+        }),
+      );
+
+      return body((shown) => {
+        visible = shown;
+      }).pipe(
+        Effect.provide(
+          Presence.layer.pipe(Layer.provideMerge(Layer.mergeAll(SyncLink.layer, lifecycle))),
+        ),
+      );
+    });
+
+  it.effect("reports a shown tab active on its first hello", () =>
+    withVisibility(() =>
+      Effect.gen(function* () {
+        const presence = yield* Presence;
+
+        expect(yield* presence.helloActive).toBe(true);
+      }),
+    ),
+  );
+
+  it.effect("never reports a hidden tab active, even with input", () =>
+    withVisibility((setVisible) =>
+      Effect.gen(function* () {
+        const presence = yield* Presence;
+
+        setVisible(false);
+        expect(yield* presence.helloActive).toBe(false);
+        yield* presence.noteActivity;
+        expect(yield* presence.helloActive).toBe(false);
+      }),
+    ),
+  );
+
+  it.effect("reports a reconnect active only with input within IDLE_AFTER", () =>
+    withVisibility(() =>
+      Effect.gen(function* () {
+        const presence = yield* Presence;
+
+        expect(yield* presence.helloActive).toBe(true);
+        expect(yield* presence.helloActive).toBe(false);
+
+        yield* presence.noteActivity;
+        yield* TestClock.adjust(IDLE_AFTER_MS);
+        expect(yield* presence.helloActive).toBe(true);
+        yield* TestClock.adjust(1);
+        // Still buffered for the next heartbeat, so the tab was used since the last one.
+        expect(yield* presence.helloActive).toBe(true);
+      }),
+    ),
+  );
+
+  it.effect("stops reporting a reconnect active once the buffered input was sent and aged", () =>
+    withVisibility(() =>
+      Effect.gen(function* () {
+        const presence = yield* Presence;
+        const run = yield* Effect.forkChild(presence.run);
+
+        yield* presence.helloActive;
+        yield* presence.noteActivity;
+        // The heartbeat consumes the buffered input.
+        yield* Effect.yieldNow;
+        yield* TestClock.adjust(IDLE_AFTER_MS);
+        expect(yield* presence.helloActive).toBe(true);
+        yield* TestClock.adjust(1);
+        expect(yield* presence.helloActive).toBe(false);
+        yield* Fiber.interrupt(run);
+      }),
+    ),
   );
 });

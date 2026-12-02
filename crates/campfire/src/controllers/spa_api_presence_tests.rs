@@ -1,4 +1,5 @@
 use super::*;
+use crate::controllers::presenters::test_support::DIRECT_DAVID_JASON;
 
 struct Observer<'a> {
     sync: Sync,
@@ -554,8 +555,9 @@ async fn push_device_class_from_hello_survives_lease_reestablishment() {
         .await;
         sync.welcome().await;
         processed(&mut sync).await;
-        for recreate in [false, true] {
-            if recreate {
+        // `None`: as opened; then a heartbeat after the lease was pruned, idle and active.
+        for recreated_by in [None, Some(false), Some(true)] {
+            if let Some(active) = recreated_by {
                 a.db()
                     .write(|tx| {
                         tx.conn().execute(
@@ -566,7 +568,7 @@ async fn push_device_class_from_hello_survives_lease_reestablishment() {
                     })
                     .await
                     .unwrap();
-                heartbeat(&mut sync, false).await;
+                heartbeat(&mut sync, active).await;
             }
             let now = a.booted.app.db.env().now();
             let (saved, activity) = a
@@ -594,15 +596,180 @@ async fn push_device_class_from_hello_survives_lease_reestablishment() {
                     api::DeviceClass::Unknown => "unknown",
                 })
             );
+            // An idle heartbeat never makes the re-established lease look freshly used.
+            let active = recreated_by != Some(false);
             assert_eq!(
                 activity.overall,
-                campfire_db::models::workspace_presence_lease::Presence::Online
+                if active {
+                    campfire_db::models::workspace_presence_lease::Presence::Online
+                } else {
+                    campfire_db::models::workspace_presence_lease::Presence::Idle
+                },
+                "{class:?} after {recreated_by:?}"
             );
-            assert_eq!(activity.active_desktop, class == api::DeviceClass::Desktop);
+            assert_eq!(
+                activity.active_desktop,
+                active && class == api::DeviceClass::Desktop,
+                "{class:?} after {recreated_by:?}"
+            );
         }
         sync.socket.close(None).await.unwrap();
         server.abort();
     }
+}
+
+/// A phone David can be pushed to.
+async fn add_davids_phone(a: &TestApp) -> i64 {
+    a.db()
+        .write(|tx| {
+            Ok(tx.conn().query_row(
+                "INSERT INTO push_subscriptions (auth_key, created_at, endpoint, p256dh_key, updated_at, user_agent, user_id, device_class) VALUES ('auth', ?1, 'https://push.example.test/davids-phone', 'p256dh', ?1, 'iPhone', ?2, 'mobile') RETURNING id",
+                rusqlite::params![tx.now(), DAVID],
+                |row| row.get(0),
+            )?)
+        })
+        .await
+        .unwrap()
+}
+
+/// Whether `message` pushes to the `phone` subscription now.
+async fn pushes_to(a: &TestApp, message_id: i64, phone: i64) -> bool {
+    let rich_text = a.booted.app.db.env().rich_text.clone();
+    let now = a.booted.app.db.env().now();
+    a.db()
+        .read(move |conn| {
+            let message = campfire_db::Message::find(conn, message_id)?;
+            let (_, pushes) =
+                campfire_db::PushSubscription::pushes_for(conn, &*rich_text, &message, now)?;
+            Ok(pushes.iter().any(|subscription| subscription.id == phone))
+        })
+        .await
+        .unwrap()
+}
+
+/// Jason's latest message to David.
+async fn jasons_direct_message(a: &TestApp) -> i64 {
+    a.db()
+        .read(|conn| {
+            Ok(conn.query_row(
+                "SELECT id FROM messages WHERE room_id=? AND creator_id=? ORDER BY id DESC LIMIT 1",
+                [DIRECT_DAVID_JASON, JASON],
+                |row| row.get(0),
+            )?)
+        })
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_desktop_tab_that_says_hello_inactive_does_not_hold_back_mobile_pushes() {
+    for (active, holds_back) in [(Some(false), false), (None, true), (Some(true), true)] {
+        let Some(a) = app(true).await else { return };
+        let (addr, server) = serve(&a).await;
+        let phone = add_davids_phone(&a).await;
+        let message = jasons_direct_message(&a).await;
+        assert!(pushes_to(&a, message, phone).await, "no desktop open yet");
+        let browser = a.sign_in(DAVID).await;
+        let mut sync = Sync::open_with_activity(
+            addr,
+            &browser.cookie_header(),
+            &[],
+            Value::Null,
+            Some(api::DeviceClass::Desktop),
+            active,
+        )
+        .await;
+        sync.welcome().await;
+        processed(&mut sync).await;
+        assert_eq!(
+            pushes_to(&a, message, phone).await,
+            !holds_back,
+            "desktop hello with active {active:?}"
+        );
+        sync.socket.close(None).await.unwrap();
+        server.abort();
+    }
+}
+
+/// The seed clock, moved forward on demand.
+#[derive(Debug)]
+struct ShiftedClock {
+    seed: campfire_kit::SharedClock,
+    shift: std::sync::Mutex<jiff::SignedDuration>,
+}
+
+impl campfire_kit::Clock for ShiftedClock {
+    fn now(&self) -> jiff::Timestamp {
+        self.seed
+            .now()
+            .checked_add(*self.shift.lock().unwrap())
+            .unwrap()
+    }
+}
+
+#[tokio::test]
+async fn an_unattended_desktop_window_stops_holding_back_its_rooms_pushes() {
+    let clock = std::sync::Arc::new(ShiftedClock {
+        seed: seed_clock(),
+        shift: Default::default(),
+    });
+    let Some(a) =
+        TestApp::boot_seed_with_env("default", clock.clone(), &[("SPA_ENABLED", "1")]).await
+    else {
+        return;
+    };
+    let (addr, server) = serve(&a).await;
+    let phone = add_davids_phone(&a).await;
+    let message = jasons_direct_message(&a).await;
+    assert!(pushes_to(&a, message, phone).await, "away from the room");
+
+    let browser = a.sign_in(DAVID).await;
+    let mut sync = Sync::open_for_device(
+        addr,
+        &browser.cookie_header(),
+        &[],
+        Value::Null,
+        Some(api::DeviceClass::Desktop),
+    )
+    .await;
+    sync.welcome().await;
+    sync.send(json!({"t": "present", "room": DIRECT_DAVID_JASON}))
+        .await;
+    processed(&mut sync).await;
+    assert!(!pushes_to(&a, message, phone).await, "looking at the room");
+    let connected_at = || async {
+        a.db()
+            .read(|conn| {
+                Ok(conn.query_row(
+                    "SELECT connected_at FROM memberships WHERE room_id=? AND user_id=?",
+                    [DIRECT_DAVID_JASON, DAVID],
+                    |row| row.get::<_, Option<String>>(0),
+                )?)
+            })
+            .await
+            .unwrap()
+    };
+    let opened = connected_at().await;
+    assert!(opened.is_some());
+
+    *clock.shift.lock().unwrap() += campfire_db::models::workspace_presence_lease::IDLE_AFTER
+        + jiff::SignedDuration::from_secs(1);
+    heartbeat(&mut sync, false).await;
+    assert_eq!(
+        connected_at().await,
+        opened,
+        "an idle window no longer renews its open room"
+    );
+    assert!(
+        pushes_to(&a, message, phone).await,
+        "the window went unattended past IDLE_AFTER and CONNECTION_TTL"
+    );
+
+    heartbeat(&mut sync, true).await;
+    assert_ne!(connected_at().await, opened);
+    assert!(!pushes_to(&a, message, phone).await, "back at the window");
+    sync.socket.close(None).await.unwrap();
+    server.abort();
 }
 
 #[tokio::test]

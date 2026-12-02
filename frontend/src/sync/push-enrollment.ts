@@ -19,7 +19,12 @@ type Worker = Pick<
   "state" | "scriptURL" | "addEventListener" | "removeEventListener"
 >;
 
-type Subscription = Pick<PushSubscription, "endpoint" | "toJSON" | "unsubscribe">;
+type Subscription = Pick<PushSubscription, "endpoint" | "toJSON" | "unsubscribe"> & {
+  readonly options?: Pick<PushSubscriptionOptions, "applicationServerKey">;
+};
+
+/** Service worker install fetches the whole SPA precache, which takes a while on a phone. */
+export const WORKER_ACTIVATION_TIMEOUT_MS = 30_000;
 
 /** The browser boundary, narrowed so tests need fake only the APIs browsers implement. */
 export interface PushRegistration {
@@ -68,7 +73,7 @@ export function pushBrowser(): PushBrowser | null {
     requestPermission: () => Notification.requestPermission(),
     register: () =>
       navigator.serviceWorker.register(workerUrl, { scope: "/", updateViaCache: "none" }),
-    currentRegistration: () => navigator.serviceWorker.getRegistration(window.location.origin),
+    currentRegistration: () => navigator.serviceWorker.getRegistration("/"),
   };
 }
 
@@ -123,13 +128,21 @@ async function selectedWorker(registration: PushRegistration, browser: PushBrows
 
   if (selected()) return;
 
-  const worker = registration.installing ?? registration.waiting ?? registration.active;
+  /** The newest live worker running the selected script. */
+  const candidate = () =>
+    [registration.installing, registration.waiting, registration.active].find(
+      (worker) => worker != null && worker.scriptURL === script && worker.state !== "redundant",
+    ) ?? null;
 
-  if (worker === null || worker.scriptURL !== script) {
+  const first = registration.installing ?? registration.waiting ?? registration.active;
+
+  if (first === null || first.scriptURL !== script) {
     throw new Error("The selected push worker is unavailable.");
   }
 
   await new Promise<void>((resolve, reject) => {
+    let worker: Worker = first;
+
     const finish = (error: Error | null) => {
       clearTimeout(timeout);
       worker.removeEventListener("statechange", changed);
@@ -139,19 +152,42 @@ async function selectedWorker(registration: PushRegistration, browser: PushBrows
     };
 
     const changed = () => {
-      if (selected()) finish(null);
-      else if (worker.state === "redundant")
-        finish(new Error("The push worker failed to install."));
+      if (selected()) {
+        finish(null);
+      } else if (worker.state === "redundant") {
+        // A newer install of the same script (a deploy mid-enrollment) supersedes this one.
+        const next = candidate();
+
+        if (next === null) {
+          finish(new Error("The push worker failed to install."));
+        } else {
+          worker.removeEventListener("statechange", changed);
+          worker = next;
+          worker.addEventListener("statechange", changed);
+          changed();
+        }
+      }
     };
 
     const timeout = setTimeout(
       () => finish(new Error("The push worker did not activate.")),
-      10_000,
+      WORKER_ACTIVATION_TIMEOUT_MS,
     );
 
     worker.addEventListener("statechange", changed);
     changed();
   });
+}
+
+/** Whether `subscription` was made for `key`; unknown (no options) counts as the same. */
+function subscribedWithKey(subscription: Subscription, key: Uint8Array): boolean {
+  const current = subscription.options?.applicationServerKey;
+
+  if (current == null) return true;
+
+  const bytes = new Uint8Array(current);
+
+  return bytes.length === key.length && bytes.every((byte, index) => byte === key[index]);
 }
 
 async function savePushSubscription(
@@ -192,6 +228,42 @@ export async function tryRefreshPushSubscription(
   }
 }
 
+/** How often showing the tab again may re-save its push subscription. */
+export const PUSH_REFRESH_INTERVAL_MS = 10 * 60_000;
+
+/** The page events `keepPushSubscriptionFresh` listens to. */
+export type VisibilitySource = Pick<
+  Document,
+  "visibilityState" | "addEventListener" | "removeEventListener"
+>;
+
+/**
+ * Re-saves the push subscription now and whenever the page is shown again, at most once per
+ * `PUSH_REFRESH_INTERVAL_MS`, so an installed phone app that stays in memory for days still
+ * reports a subscription the browser rotated. Returns a function that stops listening.
+ */
+export function keepPushSubscriptionFresh(
+  page: VisibilitySource = document,
+  now: () => number = Date.now,
+  refresh: () => Promise<void> = () => tryRefreshPushSubscription(),
+): () => void {
+  let refreshedAt = now();
+
+  void refresh();
+
+  const shown = () => {
+    if (page.visibilityState !== "visible" || now() - refreshedAt < PUSH_REFRESH_INTERVAL_MS)
+      return;
+
+    refreshedAt = now();
+    void refresh();
+  };
+
+  page.addEventListener("visibilitychange", shown);
+
+  return () => page.removeEventListener("visibilitychange", shown);
+}
+
 /**
  * Call directly in the click handler. The permission request runs before the first await,
  * preserving browser user activation; mounting or inspecting state never prompts.
@@ -218,7 +290,13 @@ export async function enablePushNotifications(
 
     await selectedWorker(registration, browser);
 
-    const existing = await registration.pushManager.getSubscription();
+    let existing = await registration.pushManager.getSubscription();
+
+    // A subscription made for an earlier VAPID key never receives this server's pushes.
+    if (existing !== null && !subscribedWithKey(existing, key)) {
+      await existing.unsubscribe();
+      existing = null;
+    }
 
     const subscription =
       existing ??

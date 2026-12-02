@@ -95,7 +95,7 @@ impl WorkspacePresenceLease {
             })?;
         let mut states = std::collections::HashMap::new();
         for (user_id, last_active_at, reported_class) in rows {
-            let state = if last_active_at.is_none_or(|at| at >= now.ago(IDLE_AFTER)) {
+            let state = if Self::active_at(last_active_at, now) {
                 Presence::Online
             } else {
                 Presence::Idle
@@ -161,22 +161,40 @@ impl WorkspacePresenceLease {
         session_id: i64,
         device_class: Option<DeviceClass>,
     ) -> Result<Option<Self>> {
+        Self::establish_for_device_with_activity(tx, user_id, session_id, device_class, true)
+    }
+
+    /// A lease for a connection whose tab reported (`active`) or lacked recent input. An inactive
+    /// one starts already idle, so a background tab neither shows its person online nor holds
+    /// back their mobile pushes as an active desktop would.
+    pub fn establish_for_device_with_activity(
+        tx: &mut Tx<'_>,
+        user_id: i64,
+        session_id: i64,
+        device_class: Option<DeviceClass>,
+        active: bool,
+    ) -> Result<Option<Self>> {
         if !Self::identity_valid(tx.conn(), user_id, session_id)? {
             return Ok(None);
         }
         let now = tx.now();
+        let last_active_at = if active {
+            now
+        } else {
+            now.ago(IDLE_AFTER + SignedDuration::from_secs(1))
+        };
         let connection_id = sql::uuid();
         let expires_at = now.since(TTL);
         let id: i64 = tx.conn().query_row_cached(
             r#"INSERT INTO "workspace_presence_leases" ("connection_id", "created_at", "expires_at", "last_active_at", "session_id", "updated_at", "user_id", "device_class") VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING "id""#,
-            params![connection_id, now, expires_at, now, session_id, now, user_id, device_class],
+            params![connection_id, now, expires_at, last_active_at, session_id, now, user_id, device_class],
             |row| row.get(0),
         )?;
         Ok(Some(Self {
             id,
             connection_id,
             expires_at,
-            last_active_at: Some(now),
+            last_active_at: Some(last_active_at),
             device_class,
             session_id,
             user_id,
@@ -184,6 +202,15 @@ impl WorkspacePresenceLease {
             updated_at: now,
             destroyed: false,
         }))
+    }
+
+    /// Whether the lease saw input within [`IDLE_AFTER`] of `now` (it counts as online).
+    pub fn is_active(&self, now: Timestamp) -> bool {
+        Self::active_at(self.last_active_at, now)
+    }
+
+    fn active_at(last_active_at: Option<Timestamp>, now: Timestamp) -> bool {
+        last_active_at.is_none_or(|at| at >= now.ago(IDLE_AFTER))
     }
 
     /// `identity_valid?(user:, session:)`: `User.active.exists?(id:)` and

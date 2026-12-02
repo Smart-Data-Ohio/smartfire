@@ -235,6 +235,7 @@ describe("work sync and board room sessions", () => {
               leave: () => Effect.void,
               run: Effect.void,
               noteActivity: Effect.void,
+              helloActive: Effect.succeed(true),
               greet: () => Effect.void,
             }),
           ),

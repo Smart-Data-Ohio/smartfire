@@ -103,21 +103,67 @@ self.addEventListener("fetch", (event) => {
   );
 });
 
+/** Shown when a push can't be read: WebKit revokes the subscription of a worker that shows none. */
+const FALLBACK_TITLE = "Smartfire";
+
+interface PushMessage {
+  readonly title: string;
+  readonly options: NotificationOptions;
+}
+
+/** What `Notification#encoded_message` on the server sends; anything may be missing. */
+interface PushPayload {
+  readonly title?: unknown;
+  readonly options?: NotificationOptions | null;
+}
+
+/** The decoded payload, or null when there's none or it isn't a JSON object. */
+function pushPayload(data: PushMessageData | null): PushPayload | null {
+  try {
+    const value = data?.json();
+
+    return value instanceof Object ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The server's `{title, options}`, or a plain notification when the payload is missing or
+ * unreadable. A null `tag` is left out: browsers turn it into the tag `"null"`, and every untagged
+ * notification would replace the last.
+ */
+function pushMessage(data: PushMessageData | null): PushMessage {
+  const payload = pushPayload(data);
+  const title = payload !== null && String(payload.title) === payload.title ? payload.title : "";
+
+  const { tag, ...options }: NotificationOptions =
+    payload?.options instanceof Object ? payload.options : {};
+
+  return {
+    title: title === "" ? FALLBACK_TITLE : title,
+    options: tag == null ? options : { ...options, tag },
+  };
+}
+
 self.addEventListener("push", (event) => {
   event.waitUntil(
     (async () => {
-      const data = event.data?.json();
+      const { title, options } = pushMessage(event.data);
 
       await Promise.all([
-        self.registration.showNotification(data.title, data.options),
-        updateBadgeCount(data.options),
+        self.registration.showNotification(title, options),
+        // The badge is a nicety; its failure must not fail the push event.
+        updateBadgeCount(options).catch(() => undefined),
       ]);
     })(),
   );
 });
 
-async function updateBadgeCount(options: { readonly data: { readonly badge: number | null } }) {
-  await self.navigator.setAppBadge?.(options.data.badge || 0)?.catch(() => undefined);
+async function updateBadgeCount(options: NotificationOptions) {
+  const badge: number = Number.isSafeInteger(options.data?.badge) ? options.data.badge : 0;
+
+  await self.navigator.setAppBadge?.(badge)?.catch(() => undefined);
   const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
 
   for (const client of clients) {
@@ -127,7 +173,12 @@ async function updateBadgeCount(options: { readonly data: { readonly badge: numb
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  event.waitUntil(openNotification(event.notification.data.path));
+  const data = event.notification.data;
+
+  const path: string =
+    data instanceof Object && "path" in data && String(data.path) === data.path ? data.path : "/";
+
+  event.waitUntil(openNotification(path));
 });
 
 /** Exported in the worker's IIFE for browser-context verification; there is no message hook for notification clicks. */
