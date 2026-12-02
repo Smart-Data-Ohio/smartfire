@@ -15,7 +15,12 @@ export const ChallengeState = Schema.Struct({
 export const AuthResponse = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("signedIn"), location: Schema.String }),
   Schema.Struct({ kind: Schema.Literal("secondFactorRequired"), challenge: ChallengeState }),
-  Schema.Struct({ kind: Schema.Literal("navigate"), location: Schema.String }),
+  Schema.Struct({
+    kind: Schema.Literal("navigate"),
+    location: Schema.String,
+    /** Signing out with a push endpoint: whether the server removed this person's row for it. */
+    pushSubscriptionRemoved: Schema.optionalKey(Schema.Boolean),
+  }),
   Schema.Struct({
     kind: Schema.Literal("error"),
     fieldErrors: Schema.Record(Schema.String, Schema.Array(Schema.String)),

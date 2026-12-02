@@ -431,7 +431,11 @@ export const PushPublicKey = Schema.Struct({ publicKey: Schema.NullOr(Schema.Str
 
 export type PushPublicKeyPin = Assert<Pinned<typeof PushPublicKey, GeneratedPushPublicKey>>;
 
-/** Only the browser's endpoint and keys; identity comes from the authenticated session. */
+/**
+ * The browser's endpoint and keys; identity comes from the authenticated session. The request
+ * may add `deviceClass` and `replaceSubscriptionId` (the saved row a refresh or key rotation
+ * replaces), both optional and left out here.
+ */
 export const CreatePushSubscription = Schema.Struct({
   endpoint: Schema.String,
   p256dhKey: Schema.String,

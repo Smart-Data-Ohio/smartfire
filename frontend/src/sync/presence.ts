@@ -294,10 +294,16 @@ export class Presence extends Context.Service<
         return !wasActive;
       };
 
+      /**
+       * Whether a heartbeat may say active: input since the last one, recent, in a shown tab. A
+       * hidden tab's lease stays idle whatever input it buffered before it was hidden.
+       */
+      const activeNow = () => inputBuffered && isRecentlyActive() && lifecycle.isVisibleNow();
+
       /** Sends the buffered input now, as `hb{active:true}`, instead of at the next heartbeat. */
       const flushActive = Effect.asVoid(
         link.sendIf(
-          () => (inputBuffered ? { t: "hb", active: true } : null),
+          () => (activeNow() ? { t: "hb", active: true } : null),
           () => {
             inputBuffered = false;
           },
@@ -321,7 +327,7 @@ export class Presence extends Context.Service<
       // Input buffered before the machine slept hours ago is no longer "since the last one".
       const heartbeat = link
         .sendIf(
-          () => ({ t: "hb", active: inputBuffered && isRecentlyActive() }),
+          () => ({ t: "hb", active: activeNow() }),
           () => {
             inputBuffered = false;
           },
@@ -387,6 +393,9 @@ export class Presence extends Context.Service<
 
         // The new connection has no rooms present until this greeting or later input says so.
         announced.clear();
+        // `hello` reports the input buffered so far (with its age); only input after it is news
+        // for the next heartbeat, which would otherwise restart the server's idle clock.
+        inputBuffered = false;
 
         if (result && firstHello) {
           // Opening the app is using it.

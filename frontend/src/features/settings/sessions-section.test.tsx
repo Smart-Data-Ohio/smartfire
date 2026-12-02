@@ -26,12 +26,13 @@ it("clears the badge before leaving after signing out this device", async () => 
       },
     ],
   });
-  vi.spyOn(settings, "revokeSession").mockResolvedValue({ notice: null, sessions: [] });
+  const signOutHere = vi.spyOn(settings, "signOutHere").mockResolvedValue(true);
   render(<SessionsSection />);
   fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
   fireEvent.click(
     within(screen.getByRole("alertdialog")).getByRole("button", { name: "Sign out" }),
   );
   await waitFor(() => expect(assign).toHaveBeenCalledWith("/app/session/new"));
+  expect(signOutHere).toHaveBeenCalledWith(null);
   expect(clearAppBadge).toHaveBeenCalledOnce();
 });

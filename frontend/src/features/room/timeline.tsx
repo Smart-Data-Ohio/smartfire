@@ -616,7 +616,7 @@ export function Timeline({ roomId, focusMessageId }: TimelineProps) {
     };
   }, []);
 
-  useEffect(() => () => window.clearTimeout(dayTimerRef.current));
+  useEffect(() => () => window.clearTimeout(dayTimerRef.current), []);
 
   /** The next newer page, when the view is within `PAGE_AHEAD` of a window short of the present. */
   const loadNewerNear = (distance: number) => {

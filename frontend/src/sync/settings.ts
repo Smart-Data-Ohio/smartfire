@@ -6,6 +6,7 @@
  */
 
 import { Effect } from "effect";
+import { signOut } from "../api/auth-endpoints.ts";
 import {
   addEmailAddress,
   emailAddresses,
@@ -255,6 +256,16 @@ export const settings = {
    */
   revokeSession: (sessionId: number, endpoint: string | null = null): Promise<SessionList> =>
     runAction(revokeSession(sessionId, endpoint)),
+
+  /**
+   * Signs this browser out, dropping its push subscription (`endpoint`) with it. Resolves
+   * whether the server removed a saved subscription for it: `false` once another device removed
+   * it, or when there was none.
+   */
+  signOutHere: (endpoint: string | null): Promise<boolean> =>
+    runAction(signOut({ pushSubscriptionEndpoint: endpoint })).then(
+      (answer) => answer.kind === "navigate" && answer.pushSubscriptionRemoved === true,
+    ),
 
   revokeOtherSessions: (): Promise<SessionList> => runAction(revokeOtherSessions()),
 

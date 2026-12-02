@@ -4,4 +4,9 @@ import type { ChallengeState } from "./ChallengeState";
 /**
  * Credential refusals keep their HTTP status, but are next actions rather than expired sessions.
  */
-export type AuthResponse = { "kind": "signedIn", location: string, } | { "kind": "secondFactorRequired", challenge: ChallengeState, } | { "kind": "navigate", location: string, } | { "kind": "error", fieldErrors: { [key in string]: Array<string> }, };
+export type AuthResponse = { "kind": "signedIn", location: string, } | { "kind": "secondFactorRequired", challenge: ChallengeState, } | { "kind": "navigate", location: string,
+/**
+ * On signing out with `pushSubscriptionEndpoint`: whether the server removed this
+ * person's subscription to it. `false` when the device was already removed elsewhere.
+ */
+pushSubscriptionRemoved?: boolean, } | { "kind": "error", fieldErrors: { [key in string]: Array<string> }, };

@@ -233,21 +233,21 @@ impl PushSubscription {
         Ok(())
     }
 
-    /// `Push::Subscription.destroy_by(endpoint:, user_id:)`
-    pub fn destroy_by_endpoint(tx: &mut Tx<'_>, user_id: i64, endpoint: &str) -> Result<()> {
+    /// `Push::Subscription.destroy_by(endpoint:, user_id:)`; whether it removed a subscription.
+    pub fn destroy_by_endpoint(tx: &mut Tx<'_>, user_id: i64, endpoint: &str) -> Result<bool> {
         let ids: Vec<i64> = query_all(
             tx.conn(),
             r#"SELECT "push_subscriptions"."id" FROM "push_subscriptions" WHERE "push_subscriptions"."endpoint" = ? AND "push_subscriptions"."user_id" = ?"#,
             params![endpoint, user_id],
             |r| r.get(0),
         )?;
-        for id in ids {
+        for &id in &ids {
             tx.conn().execute_cached(
                 r#"DELETE FROM "push_subscriptions" WHERE "push_subscriptions"."id" = ?"#,
                 [id],
             )?;
         }
-        Ok(())
+        Ok(!ids.is_empty())
     }
 
     /// The badge for a notification: `user.memberships.unread.count`.

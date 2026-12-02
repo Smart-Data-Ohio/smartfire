@@ -829,7 +829,7 @@ describe("background refreshes that race other devices and interruptions", () =>
   it("forgets the signed-out account once this browser unsubscribed cleanly", async () => {
     const f = fixture("granted");
 
-    await releasePushAfterSignOut(f.subscription, 7);
+    await releasePushAfterSignOut(f.subscription, true, 7);
     expect(f.unsubscribe).toHaveBeenCalledOnce();
     expect(localStorage.getItem(SIGNED_OUT)).toBeNull();
   });
@@ -838,7 +838,7 @@ describe("background refreshes that race other devices and interruptions", () =>
     const f = fixture("granted");
 
     f.unsubscribe.mockRejectedValue(new Error("unsubscribe failed"));
-    await releasePushAfterSignOut(f.subscription, 7);
+    await releasePushAfterSignOut(f.subscription, true, 7);
     expect(JSON.parse(localStorage.getItem(SIGNED_OUT) ?? "null")).toEqual({
       userId: 7,
       endpoint: ENDPOINT,
@@ -861,11 +861,64 @@ describe("background refreshes that race other devices and interruptions", () =>
     expect(f.createPushSubscription).toHaveBeenCalledOnce();
   });
 
+  it("never brings back a device removed elsewhere when signing out can't unsubscribe", async () => {
+    const f = fixture("granted");
+
+    // Another device removed this one; signing out here then removed no row.
+    localStorage.setItem(SIGNED_OUT, JSON.stringify({ userId: 7, endpoint: ENDPOINT }));
+    f.unsubscribe.mockRejectedValue(new Error("unsubscribe failed"));
+    await releasePushAfterSignOut(f.subscription, false, 7);
+    expect(f.unsubscribe).toHaveBeenCalledOnce();
+    expect(localStorage.getItem(SIGNED_OUT)).toBeNull();
+
+    // The same account signs back in: the browser still holds the subscription, unlisted.
+    mutations.setMe({ ...meFixture, user: { ...meFixture.user, id: 7 } });
+    f.getSubscription.mockResolvedValue(f.subscription);
+    f.pushSubscriptions.mockResolvedValue({ pushSubscriptions: [] });
+    await expect(tryRefreshPushSubscription(f.browser, f.api)).resolves.toBe(true);
+    expect(f.createPushSubscription).not.toHaveBeenCalled();
+  });
+
+  it("saves again after sign-in a subscription signing out removed but couldn't unsubscribe", async () => {
+    const f = fixture("granted");
+
+    f.unsubscribe.mockRejectedValue(new Error("unsubscribe failed"));
+    await releasePushAfterSignOut(f.subscription, true, 7);
+    mutations.setMe({ ...meFixture, user: { ...meFixture.user, id: 7 } });
+    f.getSubscription.mockResolvedValue(f.subscription);
+    f.pushSubscriptions.mockResolvedValue({ pushSubscriptions: [] });
+    await expect(tryRefreshPushSubscription(f.browser, f.api)).resolves.toBe(true);
+    expect(f.createPushSubscription).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ endpoint: ENDPOINT }),
+    );
+  });
+
+  it("finishes an explicit enable that stopped after dropping the old-key subscription", async () => {
+    const f = staleFixture();
+
+    // The page goes away between the unsubscribe and the new subscription.
+    f.subscribe.mockRejectedValueOnce(new Error("page closed"));
+    expect((await enablePushNotifications(f.browser, f.api)).kind).toBe("failed");
+    expect(f.stale.unsubscribe).toHaveBeenCalledOnce();
+    expect(JSON.parse(localStorage.getItem(ROTATION) ?? "null")).toEqual({
+      oldId: 1,
+      oldEndpoint: ENDPOINT,
+    });
+
+    // The next page load: the browser holds nothing, and row 1 is still listed.
+    f.getSubscription.mockResolvedValue(null);
+    await expect(tryRefreshPushSubscription(f.browser, f.api)).resolves.toBe(true);
+    expect(f.createPushSubscription).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ endpoint: NEW_ENDPOINT, replaceSubscriptionId: 1 }),
+    );
+    expect(localStorage.getItem(ROTATION)).toBeNull();
+  });
+
   it("never enrolls another account that signs in on a browser someone signed out of", async () => {
     const f = fixture("granted");
 
     f.unsubscribe.mockRejectedValue(new Error("unsubscribe failed"));
-    await releasePushAfterSignOut(f.subscription, 7);
+    await releasePushAfterSignOut(f.subscription, true, 7);
     mutations.setMe({ ...meFixture, user: { ...meFixture.user, id: 8 } });
     f.getSubscription.mockResolvedValue(f.subscription);
     f.pushSubscriptions.mockResolvedValue({ pushSubscriptions: [] });

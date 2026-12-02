@@ -83,7 +83,10 @@ async fn create_response(c: &mut Ctx, mode: ResponseMode) -> Result {
     auth::json(
         c,
         StatusCode::OK,
-        &campfire_api_types::AuthResponse::Navigate { location },
+        &campfire_api_types::AuthResponse::Navigate {
+            location,
+            push_subscription_removed: None,
+        },
     )
 }
 pub async fn callback(c: &mut Ctx) -> Result {

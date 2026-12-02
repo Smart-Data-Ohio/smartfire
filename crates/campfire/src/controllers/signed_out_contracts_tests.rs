@@ -1413,6 +1413,48 @@ async fn google_start_shares_the_authorization_url_flow_cookie_and_return_path()
 }
 
 #[tokio::test]
+async fn json_sign_out_reports_whether_it_removed_the_push_subscription() {
+    const ENDPOINT: &str = "https://fcm.googleapis.com/reported-logout";
+    let app = app().await;
+    app.db()
+        .write(|tx| {
+            let subscription = campfire_db::PushSubscription::new(
+                DAVID,
+                Some(ENDPOINT),
+                Some("p256dh"),
+                Some("auth"),
+                None,
+            );
+            campfire_db::PushSubscription::create(tx, &subscription, &|_| {
+                Some("198.51.100.1".into())
+            })?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let sign_out = || {
+        json_request(
+            Method::DELETE,
+            "/api/v1/session",
+            json!({"pushSubscriptionEndpoint": ENDPOINT}),
+        )
+    };
+
+    let removed = app.sign_in(DAVID).await.write(sign_out()).await;
+    // Removed elsewhere already (another session's sign-out, Settings, or a gone endpoint).
+    let already_gone = app.sign_in(DAVID).await.write(sign_out()).await;
+
+    assert_eq!(
+        removed.json(),
+        json!({"kind":"navigate","location":"http://campfire.test/","pushSubscriptionRemoved":true})
+    );
+    assert_eq!(
+        already_gone.json(),
+        json!({"kind":"navigate","location":"http://campfire.test/","pushSubscriptionRemoved":false})
+    );
+}
+
+#[tokio::test]
 async fn google_unconfigured_and_authenticated_and_signed_out_logout_answer_json_next_actions() {
     let app = app().await;
     let mut browser = app.anonymous();

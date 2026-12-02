@@ -39,7 +39,7 @@ import { Engine } from "./engine.ts";
 import { SyncServices } from "./layers.ts";
 import { Lifecycle } from "./lifecycle.ts";
 import { SyncLink } from "./link.ts";
-import { HEARTBEAT_MS, IDLE_AFTER_MS, Presence } from "./presence.ts";
+import { HEARTBEAT_MS, type HelloActivity, IDLE_AFTER_MS, Presence } from "./presence.ts";
 import { decodeFrames } from "./protocol.ts";
 import * as session from "./session.ts";
 import { type SyncConnection, SyncSocket, SyncSocketError } from "./socket.ts";
@@ -1554,6 +1554,8 @@ describe("idle tabs", () => {
   const withWire = <A, E>(
     body: (wire: {
       readonly frames: () => readonly ClientFrame[];
+      /** What each `hello` reported, oldest first; `clear` empties it too. */
+      readonly hellos: () => readonly HelloActivity[];
       readonly clear: () => void;
       readonly reconnect: Effect.Effect<void, never, Presence | SyncLink>;
       /** Reconnects with `during` starting after `hello` went out and before the greeting. */
@@ -1579,6 +1581,7 @@ describe("idle tabs", () => {
       };
 
       const sent: ClientFrame[] = [];
+      const hellos: HelloActivity[] = [];
 
       const sendIf = (produce: () => ClientFrame | null, onSent?: (frame: ClientFrame) => void) =>
         Effect.sync(() => {
@@ -1605,8 +1608,10 @@ describe("idle tabs", () => {
         const link = yield* SyncLink;
 
         yield* link.detach;
-        const { active } = yield* presence.helloActive;
+        const activity = yield* presence.helloActive;
+        const { active } = activity;
 
+        hellos.push(activity);
         sent.push({ t: "hello", v: 1, resume: null, topics: [], active });
         yield* link.attach(connection, (sender) => presence.greet(sender, active));
       });
@@ -1649,8 +1654,10 @@ describe("idle tabs", () => {
 
       return yield* body({
         frames: () => [...sent],
+        hellos: () => [...hellos],
         clear: () => {
           sent.length = 0;
+          hellos.length = 0;
         },
         reconnect,
         reconnectDuring,
@@ -1937,6 +1944,100 @@ describe("idle tabs", () => {
         wire.sleep(IDLE_AFTER_MS + 1);
         yield* TestClock.adjust(HEARTBEAT_MS);
         expect(heartbeats()).toEqual([true, false]);
+        yield* Fiber.interrupt(run);
+      }),
+    ),
+  );
+
+  it.effect("reports input from while disconnected in hello once, keeping its age", () =>
+    withWire((wire) =>
+      Effect.gen(function* () {
+        const presence = yield* Presence;
+        const link = yield* SyncLink;
+
+        yield* wire.reconnect;
+
+        const run = yield* Effect.forkChild(presence.run);
+
+        const heartbeats = () =>
+          wire.frames().flatMap((frame) => (frame.t === "hb" ? [frame.active] : []));
+
+        yield* settle;
+        // The socket drops; the person keeps typing, then the laptop sleeps nine minutes.
+        yield* link.detach;
+        yield* presence.noteActivity;
+        wire.sleep(9 * 60_000);
+        wire.clear();
+        yield* wire.reconnect;
+        expect(wire.hellos()).toEqual([{ active: true, activeAgeSecs: 540 }]);
+
+        // The hello carried that input: the next heartbeat must not make it new again.
+        yield* TestClock.adjust(HEARTBEAT_MS);
+        expect(heartbeats()).toEqual([false]);
+
+        // Input after the reconnect is news.
+        yield* presence.noteActivity;
+        yield* TestClock.adjust(HEARTBEAT_MS);
+        expect(heartbeats()).toEqual([false, true]);
+        yield* Fiber.interrupt(run);
+      }),
+    ),
+  );
+
+  it.effect("keeps a tab that reconnected hidden idle at its next heartbeat", () =>
+    withWire((wire) =>
+      Effect.gen(function* () {
+        const presence = yield* Presence;
+        const lifecycle = yield* TestLifecycle;
+
+        yield* wire.reconnect;
+
+        const run = yield* Effect.forkChild(presence.run);
+
+        const heartbeats = () =>
+          wire.frames().flatMap((frame) => (frame.t === "hb" ? [frame.active] : []));
+
+        yield* settle;
+        yield* presence.noteActivity;
+        yield* lifecycle.fire("hidden");
+        yield* settle;
+        wire.clear();
+        yield* wire.reconnect;
+        expect(wire.hellos()).toEqual([{ active: false }]);
+
+        yield* TestClock.adjust(HEARTBEAT_MS);
+        expect(heartbeats()).toEqual([false]);
+        yield* Fiber.interrupt(run);
+      }),
+    ),
+  );
+
+  it.effect("never sends an active heartbeat from a hidden tab", () =>
+    withWire((wire) =>
+      Effect.gen(function* () {
+        const presence = yield* Presence;
+        const lifecycle = yield* TestLifecycle;
+
+        yield* wire.reconnect;
+
+        const run = yield* Effect.forkChild(presence.run);
+
+        const heartbeats = () =>
+          wire.frames().flatMap((frame) => (frame.t === "hb" ? [frame.active] : []));
+
+        yield* settle;
+        // Input just before the tab was hidden, still within IDLE_AFTER at the heartbeat.
+        yield* presence.noteActivity;
+        yield* lifecycle.fire("hidden");
+        yield* settle;
+        wire.clear();
+        yield* TestClock.adjust(HEARTBEAT_MS);
+        expect(heartbeats()).toEqual([false]);
+
+        // Shown again: that is input, said at once.
+        yield* lifecycle.fire("visible");
+        yield* settle;
+        expect(heartbeats()).toEqual([false, true]);
         yield* Fiber.interrupt(run);
       }),
     ),

@@ -193,7 +193,10 @@ export function TwoFactorSetupPage() {
         // The server has dropped the subscription with the session; the browser follows.
         await Promise.all([
           clearAppBadge(),
-          releasePushAfterSignOut(subscription).catch(() => undefined),
+          releasePushAfterSignOut(
+            subscription,
+            answer.kind === "navigate" && answer.pushSubscriptionRemoved === true,
+          ).catch(() => undefined),
         ]);
 
         if (!alive.current) return;

@@ -37,16 +37,19 @@ export async function pushSubscription(): Promise<PushSubscription | null> {
   return (await registration?.pushManager.getSubscription()) ?? null;
 }
 
-/** Whether a sign-out of this browser went through: the server answers it `Unauthorized`. */
+/** Whether this browser was signed out already: the server answers it `Unauthorized`. */
 function signedOut(error: Error): boolean {
   return error instanceof ActionError && error.tag === "Unauthorized";
 }
 
-/** This browser is signed out: drop its push subscription and leave for the sign-in page. */
-function leave(subscription: PushSubscription | null): void {
+/**
+ * This browser is signed out: drop its push subscription and leave for the sign-in page.
+ * `removedWithSession` says whether the server removed its saved subscription too.
+ */
+function leave(subscription: PushSubscription | null, removedWithSession: boolean): void {
   void Promise.all([
     clearAppBadge(),
-    releasePushAfterSignOut(subscription).catch(() => undefined),
+    releasePushAfterSignOut(subscription, removedWithSession).catch(() => undefined),
   ]).then(() => window.location.assign("/app/session/new"));
 }
 
@@ -98,11 +101,11 @@ export function SessionsSection() {
       void pushSubscription()
         .catch(() => null)
         .then((subscription) =>
-          settingsActions.revokeSession(action.session.id, subscription?.endpoint ?? null).then(
-            () => leave(subscription),
+          settingsActions.signOutHere(subscription?.endpoint ?? null).then(
+            (removedWithSession) => leave(subscription, removedWithSession),
             (error: Error) => {
               if (signedOut(error)) {
-                leave(subscription);
+                leave(subscription, false);
               } else {
                 toastFailure("Couldn't sign that session out", error);
                 setBusy(false);

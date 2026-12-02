@@ -1018,6 +1018,88 @@ async fn a_tab_whose_room_count_lapsed_does_not_disconnect_a_fresher_tab() {
     }
 }
 
+/// A desktop tab of David's, looking at his direct room with Jason.
+async fn davids_tab_on_the_direct_room(addr: SocketAddr, cookie: &str) -> Sync {
+    let mut sync = Sync::open_for_device(
+        addr,
+        cookie,
+        &[],
+        Value::Null,
+        Some(api::DeviceClass::Desktop),
+    )
+    .await;
+    sync.welcome().await;
+    sync.send(json!({"t": "present", "room": DIRECT_DAVID_JASON}))
+        .await;
+    processed(&mut sync).await;
+    sync
+}
+
+#[tokio::test]
+async fn a_tab_whose_lapsed_count_was_reset_counts_again_when_it_is_back() {
+    let Some((a, clock)) = app_with_shifted_clock().await else {
+        return;
+    };
+    let (addr, server) = serve(&a).await;
+    let cookie = a.sign_in(DAVID).await.cookie_header();
+
+    let mut first = davids_tab_on_the_direct_room(addr, &cookie).await;
+    assert_eq!(davids_direct_membership(&a).await.2, 1);
+
+    // The first tab misses its heartbeats long enough for the room's count to lapse.
+    shift(&clock, jiff::SignedDuration::from_secs(65));
+    let second = davids_tab_on_the_direct_room(addr, &cookie).await;
+    assert_eq!(
+        davids_direct_membership(&a).await.2,
+        1,
+        "the lapsed count was reset"
+    );
+
+    // Back within IDLE_AFTER: the first tab counts itself again rather than renewing.
+    heartbeat(&mut first, true).await;
+    assert_eq!(davids_direct_membership(&a).await.2, 2);
+
+    close_device(&a, first, 1).await;
+    let (_, connected_at, connections) = davids_direct_membership(&a).await;
+    assert!(connected_at.is_some(), "the second tab is still looking");
+    assert_eq!(connections, 1);
+
+    close_device(&a, second, 0).await;
+    let (_, connected_at, connections) = davids_direct_membership(&a).await;
+    assert_eq!((connected_at, connections), (None, 0));
+    server.abort();
+}
+
+#[tokio::test]
+async fn a_quiet_tab_releases_its_count_while_another_kept_the_room_fresh() {
+    let Some((a, clock)) = app_with_shifted_clock().await else {
+        return;
+    };
+    let (addr, server) = serve(&a).await;
+    let cookie = a.sign_in(DAVID).await.cookie_header();
+
+    let first = davids_tab_on_the_direct_room(addr, &cookie).await;
+    let mut second = davids_tab_on_the_direct_room(addr, &cookie).await;
+    assert_eq!(davids_direct_membership(&a).await.2, 2);
+
+    // Only the second tab heartbeats, past the first one's CONNECTION_TTL.
+    for _ in 0..3 {
+        shift(&clock, jiff::SignedDuration::from_secs(25));
+        heartbeat(&mut second, true).await;
+    }
+    assert_eq!(davids_direct_membership(&a).await.2, 2);
+
+    close_device(&a, first, 1).await;
+    let (_, connected_at, connections) = davids_direct_membership(&a).await;
+    assert!(connected_at.is_some(), "the second tab is still looking");
+    assert_eq!(connections, 1, "the quiet tab's count went with it");
+
+    close_device(&a, second, 0).await;
+    let (_, connected_at, connections) = davids_direct_membership(&a).await;
+    assert_eq!((connected_at, connections), (None, 0));
+    server.abort();
+}
+
 /// A room David isn't a member of.
 async fn a_room_david_is_not_in(a: &TestApp) -> i64 {
     a.db()
@@ -1116,6 +1198,42 @@ async fn an_idle_tab_remembers_only_rooms_the_person_is_a_member_of() {
     sync.send(json!({"t": "present", "room": room})).await;
     processed(&mut sync).await;
     assert_eq!(davids_membership(&a, room).await, Some((None, 1)));
+    sync.socket.close(None).await.unwrap();
+    server.abort();
+}
+
+#[tokio::test]
+async fn an_idle_tab_forgets_a_room_the_person_left_without_waiting_to_be_used() {
+    let Some(a) = app(true).await else { return };
+    let (addr, server) = serve(&a).await;
+    let room = a_room_david_is_not_in(&a).await;
+    join_unread(&a, room).await;
+    let browser = a.sign_in(DAVID).await;
+    let mut sync = Sync::open_with_activity(
+        addr,
+        &browser.cookie_header(),
+        &[],
+        Value::Null,
+        Some(api::DeviceClass::Desktop),
+        Some(false),
+    )
+    .await;
+    sync.welcome().await;
+    sync.send(json!({"t": "present", "room": room})).await;
+    processed(&mut sync).await;
+
+    // Left while the tab sat idle: the idle heartbeat forgets the room.
+    leave(&a, room).await;
+    heartbeat(&mut sync, false).await;
+    join_unread(&a, room).await;
+    heartbeat(&mut sync, true).await;
+    assert_eq!(
+        davids_membership(&a, room)
+            .await
+            .map(|(_, connections)| connections),
+        Some(0),
+        "the departed room wasn't remembered"
+    );
     sync.socket.close(None).await.unwrap();
     server.abort();
 }

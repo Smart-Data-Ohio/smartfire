@@ -374,17 +374,23 @@ async function rotate(
 }
 
 /**
- * After this browser signed out on the server: remembers which account it held a subscription
- * for, then unsubscribes. Only a failed unsubscribe leaves the record, so that account (and no
- * other) signing back in here saves that subscription again.
+ * After this browser signed out on the server, unsubscribes. When the server removed the
+ * account's saved subscription with the session (`removedWithSession`), it first remembers
+ * which account that was; only a failed unsubscribe leaves the record, so that account (and no
+ * other) signing back in here saves that subscription again. A device the server no longer
+ * listed, removed from another one, is never remembered: it stays removed.
  */
 export async function releasePushAfterSignOut(
   subscription: Pick<PushSubscription, "endpoint" | "unsubscribe"> | null,
+  removedWithSession: boolean,
   userId: number | null = store.getState().me?.user.id ?? store.getState().boot?.user.id ?? null,
 ): Promise<void> {
+  clearRecord(SIGNED_OUT_KEY);
+
   if (subscription === null) return;
 
-  if (userId !== null) writeRecord(SIGNED_OUT_KEY, { userId, endpoint: subscription.endpoint });
+  if (removedWithSession && userId !== null)
+    writeRecord(SIGNED_OUT_KEY, { userId, endpoint: subscription.endpoint });
 
   if (await subscription.unsubscribe().catch(() => false)) clearRecord(SIGNED_OUT_KEY);
 }
@@ -574,6 +580,13 @@ export async function enablePushNotifications(
 
     // A subscription made for an earlier VAPID key never receives this server's pushes.
     if (existing !== null && !subscribedWithKey(existing, key)) {
+      const oldEndpoint = existing.endpoint;
+      const list = await api.pushSubscriptions().catch(() => null);
+      const saved = list?.pushSubscriptions.find((row) => row.endpoint === oldEndpoint);
+
+      // As in a background rotation: a page closed after the unsubscribe can still finish it.
+      if (saved !== undefined) writeRecord(ROTATION_KEY, { oldId: saved.id, oldEndpoint });
+
       await existing.unsubscribe();
       replaced = existing.endpoint;
       existing = null;

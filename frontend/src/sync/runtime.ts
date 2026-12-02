@@ -192,6 +192,28 @@ const withBuiltPresence = <A>(read: (presence: Presence["Service"]) => A) =>
     ? null
     : runtime.runSyncExit(Presence.use((presence) => Effect.sync(() => read(presence))));
 
+/** An `actions.onActive` listener, and how to stop it once `Presence` holds it. */
+interface ActiveRegistration {
+  readonly listener: () => void;
+  stop: (() => void) | null;
+}
+
+/**
+ * `onActive` listeners registered before the runtime existed. A room opened on a cold load
+ * subscribes from its effect before the shell's starts the engine; they join `Presence` before
+ * anything can tell them the tab is in use.
+ */
+const queuedActiveListeners = new Set<ActiveRegistration>();
+
+/** Hands the queued `onActive` listeners to `presence`. */
+const attachQueuedActiveListeners = (presence: Presence["Service"]) => {
+  for (const registration of queuedActiveListeners) {
+    registration.stop = presence.onActive(registration.listener);
+  }
+
+  queuedActiveListeners.clear();
+};
+
 type AppServices = ManagedRuntime.ManagedRuntime.Services<typeof runtime>;
 
 /** Runs an action; failures reject with an `ActionError` whose message is fit to show. */
@@ -852,6 +874,8 @@ export const actions = {
   start(): Promise<void> {
     started ??= runtime.runPromise(session.start()).then(
       () => {
+        // Before the engine's first `hello`, which counts as input.
+        withBuiltPresence(attachQueuedActiveListeners);
         runtime.runFork(runEngine);
         // Runs once per page: `started` is kept after it succeeds.
         keepPushSubscriptionFresh();
@@ -943,7 +967,15 @@ export const actions = {
 
   /** The person did something (typed, clicked, scrolled): the next heartbeat says active. */
   noteActivity(): void {
-    runtime.runFork(Presence.use((presence) => presence.noteActivity));
+    runtime.runFork(
+      Presence.use((presence) =>
+        Effect.suspend(() => {
+          attachQueuedActiveListeners(presence);
+
+          return presence.noteActivity;
+        }),
+      ),
+    );
   },
 
   /**
@@ -956,11 +988,29 @@ export const actions = {
     return exit !== null && Exit.isSuccess(exit) && exit.value;
   },
 
-  /** Calls `listener` each time the tab turns recently active again; returns the unsubscribe. */
+  /**
+   * Calls `listener` each time the tab turns recently active again; returns the unsubscribe,
+   * which may be called any number of times. Registering before the runtime exists doesn't
+   * build it: the listener waits for `start` (or the first input) to hand it to `Presence`.
+   */
   onActive(listener: () => void): () => void {
-    const exit = withBuiltPresence((presence) => presence.onActive(listener));
+    // Each registration is its own, even for a listener registered twice.
+    const registration: ActiveRegistration = { listener: () => listener(), stop: null };
 
-    return exit !== null && Exit.isSuccess(exit) ? exit.value : () => undefined;
+    const exit = withBuiltPresence((presence) => {
+      attachQueuedActiveListeners(presence);
+      registration.stop = presence.onActive(registration.listener);
+    });
+
+    if (exit === null || Exit.isFailure(exit)) {
+      queuedActiveListeners.add(registration);
+    }
+
+    return () => {
+      queuedActiveListeners.delete(registration);
+      registration.stop?.();
+      registration.stop = null;
+    };
   },
 };
 

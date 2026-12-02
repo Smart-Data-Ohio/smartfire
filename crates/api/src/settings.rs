@@ -1399,8 +1399,8 @@ async fn show_push_public_key(c: &mut Ctx) -> Result {
 
 /// Run the classic controller: exact-key matches are revalidated and touched, and a changed
 /// key creates a distinct row. With `replaceSubscriptionId` the save instead replaces that
-/// saved row, and 404s without saving once it's gone. Its DNS guard, user agent, timestamps and lack of side effects
-/// remain the classic ones.
+/// saved row, and 404s without saving once it's gone. Its DNS guard, user agent, timestamps
+/// and lack of side effects remain the classic ones.
 async fn enroll_push_subscription(c: &mut Ctx) -> Result {
     let user = human_viewer(c).await?;
     let input: api::CreatePushSubscription = body(c).await?;

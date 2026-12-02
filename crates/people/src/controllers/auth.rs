@@ -74,6 +74,7 @@ pub fn complete(c: &mut Ctx, result: Result) -> Result {
                     StatusCode::OK,
                     &AuthResponse::Navigate {
                         location: location.into(),
+                        push_subscription_removed: None,
                     },
                 );
             }
@@ -129,14 +130,31 @@ pub async fn body_or_default<T: DeserializeOwned + Default>(c: &mut Ctx) -> Resu
 
 impl ResponseMode {
     pub fn navigate(self, c: &mut Ctx, location: &str) -> Result {
-        self.redirect(c, location, false)
+        self.redirect(c, location, false, None)
+    }
+
+    /// [`Self::navigate`] after signing out, saying whether this browser's push subscription
+    /// was removed with the session (`None` when the sign-out named none).
+    pub fn signed_out(
+        self,
+        c: &mut Ctx,
+        location: &str,
+        push_subscription_removed: Option<bool>,
+    ) -> Result {
+        self.redirect(c, location, false, push_subscription_removed)
     }
 
     pub fn signed_in(self, c: &mut Ctx, location: &str) -> Result {
-        self.redirect(c, location, true)
+        self.redirect(c, location, true, None)
     }
 
-    fn redirect(self, c: &mut Ctx, location: &str, signed_in: bool) -> Result {
+    fn redirect(
+        self,
+        c: &mut Ctx,
+        location: &str,
+        signed_in: bool,
+        push_subscription_removed: Option<bool>,
+    ) -> Result {
         // Validate with the retained redirect implementation before exposing a navigation URL.
         let redirect = c.redirect_to(location)?;
         if self == Self::Html {
@@ -149,7 +167,10 @@ impl ResponseMode {
         let response = if signed_in {
             AuthResponse::SignedIn { location }
         } else {
-            AuthResponse::Navigate { location }
+            AuthResponse::Navigate {
+                location,
+                push_subscription_removed,
+            }
         };
         json(c, StatusCode::OK, &response)
     }
