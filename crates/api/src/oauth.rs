@@ -191,7 +191,7 @@ async fn preflight(c: &mut Ctx) -> Result {
     c.set_header("access-control-allow-methods", "GET, POST, OPTIONS");
     c.set_header(
         "access-control-allow-headers",
-        "Content-Type, Authorization",
+        "Content-Type, Authorization, MCP-Protocol-Version",
     );
     Ok(c.head(StatusCode::NO_CONTENT))
 }
@@ -318,16 +318,16 @@ async fn authorize(c: &mut Ctx) -> Result {
     };
     // Count exactly the Rails JSON string the session serializer will encode,
     // including HTML escaping, before encryption and the metadata's Base64 layers.
-    if rails_compat::json_encode(&json!(&return_url)).len() > 1024 {
-        return authorization_error(c, &redirect, state.as_deref(), "invalid_request", None);
-    }
+    let return_url_too_long = rails_compat::json_encode(&json!(&return_url)).len() > 1024;
     c.set_current(concerns::AuthenticationReturnUrl(return_url));
     let before = concerns::before_actions(c, Before::default()).await;
     if matches!(&before, Err(Error::Halt(_))) {
+        // Only a visitor sent to sign in carries the return URL in the session cookie; a
+        // signed-in owner goes straight to consent, so a long hosted `state` is fine there.
         // Include the sign-in page's CSRF now and reserve wire bytes for flash and
         // pending second-factor fields. The final write still has an overflow refusal.
         c.form_authenticity_token();
-        if !c.session_cookie_fits_with_headroom(1024) {
+        if return_url_too_long || !c.session_cookie_fits_with_headroom(1024) {
             c.reset_session();
             return authorization_error(c, &redirect, state.as_deref(), "invalid_request", None);
         }
@@ -574,7 +574,8 @@ async fn deny_consent(c: &mut Ctx) -> Result {
 async fn register(c: &mut Ctx) -> Result {
     public(c);
     let ip = c.request.remote_ip()?.to_string();
-    throttle_window(c, &format!("register:{ip}"), 10, 3600)?;
+    // Hosted connectors register from shared egress IPs, as do offices behind one NAT.
+    throttle_window(c, &format!("register:{ip}"), 120, 3600)?;
     let invalid = "invalid_client_metadata";
     if c.request.content_type().is_none_or(|value| {
         !value
@@ -761,7 +762,7 @@ async fn token(c: &mut Ctx) -> Result {
                             client_id: &client_id,
                             redirect_uri: input.get("redirect_uri").map(String::as_str),
                             verifier: value("code_verifier"),
-                            resource: value("resource"),
+                            resource: input.get("resource").map(String::as_str),
                             method,
                         },
                     )

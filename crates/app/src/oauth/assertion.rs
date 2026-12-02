@@ -127,7 +127,7 @@ pub fn parse(
             .as_i64()
             .ok_or_else(|| anyhow::anyhow!("Invalid issued-at"))?;
         anyhow::ensure!(
-            iat <= now && (0..=LIFETIME).contains(&exp.saturating_sub(iat)),
+            iat <= now + SKEW && (0..=LIFETIME).contains(&exp.saturating_sub(iat)),
             "Invalid issued-at"
         );
     }

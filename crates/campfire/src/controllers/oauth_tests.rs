@@ -2229,7 +2229,7 @@ async fn oauth_dcr_public_client_completes_pkce_refresh_and_blocking() {
 }
 
 #[tokio::test]
-async fn oauth_dcr_rejects_confidential_other_and_missing_methods() {
+async fn oauth_dcr_rejects_confidential_and_other_methods_and_defaults_omitted_to_none() {
     let app = setup(true).await;
     for (index, method) in [
         json!("client_secret_basic"),
@@ -2249,14 +2249,6 @@ async fn oauth_dcr_rejects_confidential_other_and_missing_methods() {
         assert_eq!(reply.json()["error"], "invalid_client_metadata");
         assert_eq!(reply.header("access-control-allow-origin"), Some("*"));
     }
-    let mut input = registration();
-    input
-        .as_object_mut()
-        .unwrap()
-        .remove("token_endpoint_auth_method");
-    let reply = register(&app, &input, "203.0.113.20").await;
-    assert_eq!(reply.status.as_u16(), 400);
-    assert_eq!(reply.json()["error"], "invalid_client_metadata");
     assert_eq!(
         app.db()
             .read(|conn| Ok(
@@ -2267,6 +2259,25 @@ async fn oauth_dcr_rejects_confidential_other_and_missing_methods() {
             .unwrap(),
         0
     );
+    // Codex CLI and other public clients leave the method out.
+    let mut input = registration();
+    input
+        .as_object_mut()
+        .unwrap()
+        .remove("token_endpoint_auth_method");
+    let reply = register(&app, &input, "203.0.113.20").await;
+    assert_eq!(reply.status.as_u16(), 201, "{}", reply.text());
+    assert_eq!(reply.json()["token_endpoint_auth_method"], "none");
+    let auth_methods = app
+        .db()
+        .read(|conn| {
+            Ok(conn.query_row("SELECT auth_methods FROM oauth_clients", [], |r| {
+                r.get::<_, String>(0)
+            })?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(auth_methods, r#"["none"]"#);
 }
 
 #[tokio::test]
@@ -2277,8 +2288,10 @@ async fn oauth_dcr_validates_redirects_names_and_supported_metadata() {
         json!(null),
         json!("https://client.example/callback"),
         json!(["http://client.example/callback"]),
-        json!(["http://localhost/callback"]),
+        json!(["http://localhost.example/callback"]),
         json!(["http://192.168.1.1/callback"]),
+        json!(["http://localhost/callback#fragment"]),
+        json!(["http://user:secret@localhost/callback"]),
         json!(["ftp://client.example/callback"]),
         json!(["https://client.example/callback#fragment"]),
         json!(["https://user:secret@client.example/callback"]),
@@ -2322,7 +2335,11 @@ async fn oauth_dcr_validates_redirects_names_and_supported_metadata() {
         ("grant_types", json!(["client_credentials"])),
         ("response_types", json!(["token"])),
         ("scope", json!("admin")),
+        ("scope", json!("agent admin")),
+        ("scope", json!(42)),
         ("client_uri", json!("javascript:alert(1)")),
+        ("client_uri", json!("http://client.example/")),
+        ("client_uri", json!(42)),
     ] {
         let mut input = registration();
         input[key] = value;
@@ -2346,7 +2363,37 @@ async fn oauth_dcr_validates_redirects_names_and_supported_metadata() {
 }
 
 #[tokio::test]
-async fn oauth_dcr_rate_limit_is_ten_per_hour_per_ip_and_counts_invalid_requests() {
+async fn oauth_dcr_accepts_blank_or_missing_optional_metadata_and_localhost_client_uri() {
+    let app = setup(true).await;
+    for (index, (key, value)) in [
+        ("scope", json!("")),
+        ("scope", json!("   ")),
+        ("scope", json!(null)),
+        ("scope", json!("agent")),
+        ("scope", json!(" agent ")),
+        ("client_uri", json!("")),
+        ("client_uri", json!(null)),
+        ("response_types", json!(["code"])),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut input = registration();
+        input[key] = value;
+        let reply = register(&app, &input, &format!("203.0.113.{}", index + 100)).await;
+        assert_eq!(reply.status.as_u16(), 201, "{input}: {}", reply.text());
+        assert_eq!(reply.json()["scope"], "agent");
+        assert!(reply.json().get("client_uri").is_none(), "{input}");
+    }
+    let mut input = registration();
+    input["client_uri"] = json!("http://localhost:6274/");
+    let reply = register(&app, &input, "203.0.113.120").await;
+    assert_eq!(reply.status.as_u16(), 201, "{}", reply.text());
+    assert_eq!(reply.json()["client_uri"], "http://localhost:6274/");
+}
+
+#[tokio::test]
+async fn oauth_dcr_rate_limit_is_120_per_hour_per_ip_and_counts_invalid_requests() {
     let clock = Arc::new(FrozenClock::new("2026-10-13T16:00:00Z".parse().unwrap()));
     let app = TestApp::boot_with_clock_and_env(
         clock.clone(),
@@ -2360,7 +2407,7 @@ async fn oauth_dcr_rate_limit_is_ten_per_hour_per_ip_and_counts_invalid_requests
     .without_job_runner()
     .await;
     let mut ids = HashSet::new();
-    for _ in 0..10 {
+    for _ in 0..120 {
         let reply = register(&app, &registration(), "203.0.113.1").await;
         assert_eq!(reply.status.as_u16(), 201, "{}", reply.text());
         assert!(ids.insert(reply.json()["client_id"].as_str().unwrap().to_string()));
@@ -2393,7 +2440,7 @@ async fn oauth_dcr_rate_limit_is_ten_per_hour_per_ip_and_counts_invalid_requests
             .as_u16(),
         201
     );
-    for _ in 0..10 {
+    for _ in 0..120 {
         assert_eq!(
             register(&app, &json!({}), "203.0.113.3")
                 .await
@@ -2475,13 +2522,15 @@ async fn oauth_dcr_rejects_secret_fields_even_with_public_auth_method() {
 }
 
 #[tokio::test]
-async fn oauth_dcr_requires_and_returns_the_fixed_grant_pair() {
+async fn oauth_dcr_accepts_authorization_code_with_optional_refresh_and_returns_the_pair() {
     let app = setup(true).await;
     for (grants, status) in [
         (None, 201),
         (Some(json!(["authorization_code", "refresh_token"])), 201),
-        (Some(json!(["authorization_code"])), 400),
+        (Some(json!(["authorization_code"])), 201),
         (Some(json!(["unknown"])), 400),
+        (Some(json!(["client_credentials"])), 400),
+        (Some(json!(["authorization_code", "client_credentials"])), 400),
         (Some(json!(["refresh_token", "authorization_code"])), 201),
         (Some(json!([])), 400),
         (Some(json!(["refresh_token"])), 400),
@@ -2518,8 +2567,157 @@ async fn oauth_dcr_requires_and_returns_the_fixed_grant_pair() {
             ))
             .await
             .unwrap(),
-        3
+        4
     );
+}
+
+/// Claude Code's published CIMD and MCP Inspector register `http://localhost` callbacks and
+/// name no auth method; the flow completes on any loopback port and binds the exact one.
+#[tokio::test]
+async fn oauth_localhost_cimd_without_auth_method_completes_on_any_port() {
+    let document = json!({"client_id":CLIENT,"client_name":"Claude Code","redirect_uris":["http://localhost/callback","http://127.0.0.1/callback"],"grant_types":["authorization_code","refresh_token"],"response_types":["code"]});
+    let f = fixture(document).await;
+    let mut owner = f.app.sign_in(DAVID).await;
+    let redirect = "http://localhost:54321/callback";
+    let code = approve(&mut owner, CLIENT, redirect).await;
+    invalid(
+        exchange(
+            &f.app,
+            &code,
+            CLIENT,
+            "http://localhost:9999/callback",
+            VERIFIER,
+            RESOURCE,
+        )
+        .await,
+    );
+    let reply = exchange(&f.app, &code, CLIENT, redirect, VERIFIER, RESOURCE).await;
+    assert_eq!(reply.status.as_u16(), 200, "{}", reply.text());
+    // A localhost registration doesn't cover another loopback host.
+    let refused = owner
+        .get(&authorize_url(CLIENT, "http://[::1]:54321/callback"))
+        .await;
+    assert!(
+        refused.location().unwrap().contains("/app/oauth/error"),
+        "{:?}",
+        refused.location()
+    );
+}
+
+#[tokio::test]
+async fn oauth_inspector_dcr_localhost_registration_completes_pkce() {
+    let f = fixture(metadata()).await;
+    let input = json!({"client_name":"MCP Inspector","redirect_uris":["http://localhost:6274/oauth/callback"],"grant_types":["authorization_code","refresh_token"],"response_types":["code"],"scope":"","client_uri":""});
+    let registered = register(&f.app, &input, "203.0.113.9").await;
+    assert_eq!(registered.status.as_u16(), 201, "{}", registered.text());
+    let client = registered.json()["client_id"].as_str().unwrap().to_string();
+    let redirect = "http://localhost:6274/oauth/callback";
+    let mut owner = f.app.sign_in(DAVID).await;
+    let code = approve(&mut owner, &client, redirect).await;
+    let reply = exchange(&f.app, &code, &client, redirect, VERIFIER, RESOURCE).await;
+    assert_eq!(reply.status.as_u16(), 200, "{}", reply.text());
+}
+
+#[tokio::test]
+async fn oauth_code_exchange_resource_is_optional_and_ignores_a_trailing_slash() {
+    let f = fixture(metadata()).await;
+    let mut owner = f.app.sign_in(DAVID).await;
+    for resource in [None, Some(""), Some("https://smartfire.example/agents/mcp/")] {
+        let code = approve(&mut owner, CLIENT, REDIRECT).await;
+        let mut form = vec![
+            ("grant_type", "authorization_code"),
+            ("code", code.as_str()),
+            ("client_id", CLIENT),
+            ("redirect_uri", REDIRECT),
+            ("code_verifier", VERIFIER),
+        ];
+        if let Some(resource) = resource {
+            form.push(("resource", resource));
+        }
+        let reply = f
+            .app
+            .anonymous()
+            .send(Req::new(Method::POST, "/oauth/token").form(&form))
+            .await;
+        assert_eq!(reply.status.as_u16(), 200, "{resource:?}: {}", reply.text());
+        let refreshed = refresh(
+            &f.app,
+            reply.json()["refresh_token"].as_str().unwrap(),
+            CLIENT,
+            "https://smartfire.example/agents/mcp/",
+            false,
+        )
+        .await;
+        assert_eq!(refreshed.status.as_u16(), 200, "{}", refreshed.text());
+    }
+    let code = approve(&mut owner, CLIENT, REDIRECT).await;
+    for wrong in [
+        "https://smartfire.example/agents",
+        "https://smartfire.example/agents/mcp/other",
+        "https://other.example/agents/mcp/",
+    ] {
+        invalid(exchange(&f.app, &code, CLIENT, REDIRECT, VERIFIER, wrong).await);
+    }
+    let reply = exchange(&f.app, &code, CLIENT, REDIRECT, VERIFIER, RESOURCE).await;
+    assert_eq!(reply.status.as_u16(), 200, "{}", reply.text());
+}
+
+/// A hosted connector's long `state` must not bounce an owner who is already signed in:
+/// nothing is stored in their session, so only a signed-out visitor is held to the budget.
+#[tokio::test]
+async fn oauth_long_state_reaches_consent_when_signed_in() {
+    let f = fixture(metadata()).await;
+    let state = "s".repeat(3000);
+    let mut owner = f.app.sign_in(DAVID).await;
+    let reply = owner.get(&authorize_with_state(REDIRECT, &state)).await;
+    let path = consent_path(&reply);
+    assert_oauth_cookie_budget(&reply);
+    let consent = owner.get(&path).await;
+    assert_eq!(consent.status.as_u16(), 200, "{}", consent.text());
+    owner.grant_sudo().await;
+    let done = owner
+        .write(
+            Req::new(Method::POST, &format!("{path}/approve"))
+                .json_body(&json!({"name":"Hosted","roomIds":[],"capabilities":[]})),
+        )
+        .await;
+    assert_eq!(done.status.as_u16(), 200, "{}", done.text());
+    let callback = url::Url::parse(done.json()["redirectTo"].as_str().unwrap()).unwrap();
+    let query = callback
+        .query_pairs()
+        .collect::<std::collections::HashMap<_, _>>();
+    assert_eq!(query.get("state").unwrap(), &state);
+    // A signed-out visitor still gets the trusted error rather than an oversized cookie.
+    let signed_out = f
+        .app
+        .anonymous()
+        .get(&authorize_with_state(REDIRECT, &state))
+        .await;
+    let callback = url::Url::parse(signed_out.location().unwrap()).unwrap();
+    assert_eq!(callback.host_str(), Some("client.example"));
+    assert!(callback.query().unwrap().contains("error=invalid_request"));
+}
+
+#[tokio::test]
+async fn oauth_preflight_allows_the_mcp_protocol_version_header() {
+    let app = setup(true).await;
+    for path in [
+        "/.well-known/oauth-authorization-server",
+        "/oauth/token",
+        "/oauth/register",
+    ] {
+        let reply = app
+            .anonymous()
+            .send(
+                Req::new(Method::OPTIONS, path)
+                    .header("origin", "https://connector.example")
+                    .header("access-control-request-headers", "mcp-protocol-version"),
+            )
+            .await;
+        assert_eq!(reply.status.as_u16(), 204, "{path}");
+        let allowed = reply.header("access-control-allow-headers").unwrap();
+        assert!(allowed.contains("MCP-Protocol-Version"), "{path}: {allowed}");
+    }
 }
 
 #[path = "oauth_assertion_tests.rs"]

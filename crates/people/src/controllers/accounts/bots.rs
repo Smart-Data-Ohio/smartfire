@@ -72,7 +72,8 @@ pub struct NewBot {
 }
 
 /// `create`'s writes once the gates passed: the bot, its webhook, its workspace agent owned by
-/// the viewer, and the audit. The inner result is the save's (`RecordInvalid` for the form).
+/// the viewer, and the audit, in one transaction so a failure leaves no half-made bot behind.
+/// The inner result is the save's (`RecordInvalid` for the form, including a blank name).
 pub async fn create_bot(c: &Ctx, new: NewBot) -> Result<campfire_db::Result<User>> {
     let NewBot {
         name,
@@ -83,65 +84,46 @@ pub async fn create_bot(c: &Ctx, new: NewBot) -> Result<campfire_db::Result<User
     } = new;
     let owner_id = concerns::require_current_user(c)?.id;
     let context = audit_context(c)?;
-    // User.create_bot!, create_agent! and AuditLog.record! are independent Rails
-    // saves. A later failure must leave the earlier committed rows observable.
-    Ok(async {
-        let bot = c
-            .app()
-            .db
-            .write(move |tx| {
-                let bot = User::create_bot_with_attributes(
-                    tx,
-                    NewUser {
-                        name,
-                        icon_name,
-                        ..Default::default()
-                    },
-                    None,
-                )?;
-                attachments::assign(tx, Record::user(bot.id), "avatar", avatar)?;
-                if let Some(with_picture) = with_picture {
-                    with_picture(tx, bot.id)?;
-                }
-                Ok(bot)
-            })
-            .await?;
-        if let Some(url) = webhook_url {
-            let id = bot.id;
-            c.app()
-                .db
-                .write(move |tx| campfire_db::Webhook::create(tx, id, Some(&url)))
-                .await?;
-        }
-        let id = bot.id;
-        let agent = c
-            .app()
-            .db
-            .write(move |tx| {
-                Agent::create(
-                    tx,
-                    NewAgent {
-                        user_id: id,
-                        owner_id: Some(owner_id),
-                        kind: AgentKind::Workspace,
-                        ..Default::default()
-                    },
-                )
-            })
-            .await?;
-        let audit = NewAuditLog {
-            action: "agent.create".into(),
-            target: Some(audit_target(&bot, Some(&agent))),
-            changes: Some(json!({"name":bot.name,"kind":"workspace"})),
-            ..Default::default()
-        };
-        c.app()
-            .db
-            .write(move |tx| AuditLog::record(tx, audit, &context))
-            .await?;
-        Ok::<_, campfire_db::Error>(bot)
-    }
-    .await)
+    Ok(c.app()
+        .db
+        .write(move |tx| {
+            if name.trim().is_empty() {
+                let mut errors = campfire_db::Errors::default();
+                errors.add("name", "can't be blank");
+                return Err(campfire_db::Error::RecordInvalid(errors));
+            }
+            let bot = User::create_bot_with_attributes(
+                tx,
+                NewUser {
+                    name,
+                    icon_name,
+                    ..Default::default()
+                },
+                webhook_url.as_deref(),
+            )?;
+            attachments::assign(tx, Record::user(bot.id), "avatar", avatar)?;
+            if let Some(with_picture) = with_picture {
+                with_picture(tx, bot.id)?;
+            }
+            let agent = Agent::create(
+                tx,
+                NewAgent {
+                    user_id: bot.id,
+                    owner_id: Some(owner_id),
+                    kind: AgentKind::Workspace,
+                    ..Default::default()
+                },
+            )?;
+            let audit = NewAuditLog {
+                action: "agent.create".into(),
+                target: Some(audit_target(&bot, Some(&agent))),
+                changes: Some(json!({"name":bot.name,"kind":"workspace"})),
+                ..Default::default()
+            };
+            AuditLog::record(tx, audit, &context)?;
+            Ok(bot)
+        })
+        .await)
 }
 
 /// Authorization stays in the controller; validated writes use WS11's domain.

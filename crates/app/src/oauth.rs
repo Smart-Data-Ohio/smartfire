@@ -230,7 +230,8 @@ pub struct CodeExchange<'a> {
     /// A supplied value still matches exactly for OAuth 2.0 compatibility.
     pub redirect_uri: Option<&'a str>,
     pub verifier: &'a str,
-    pub resource: &'a str,
+    /// Optional, as at `/oauth/authorize` and on refresh; a trailing `/` is the same resource.
+    pub resource: Option<&'a str>,
     pub method: Option<AuthMethod>,
 }
 pub fn exchange_code(tx: &mut Tx<'_>, input: CodeExchange<'_>) -> Result<Option<TokenPair>> {
@@ -263,7 +264,7 @@ pub fn exchange_code(tx: &mut Tx<'_>, input: CodeExchange<'_>) -> Result<Option<
         || input
             .redirect_uri
             .is_some_and(|uri| uri != auth.redirect_uri)
-        || auth.resource != input.resource
+        || !same_resource(input.resource, &auth.resource)
         || !verifier_valid
     {
         return Ok(None);
@@ -305,7 +306,7 @@ pub fn refresh(
     };
     if connection.auth_method.as_deref() != Some(method.as_str())
         || !client_valid(tx, &connection, client_id, method)?
-        || resource.is_some_and(|resource| resource != connection.resource)
+        || !same_resource(resource, &connection.resource)
         || connection.resource != canonical_resource(&tx.env().default_url_origin)
     {
         return Ok(None);
@@ -382,6 +383,13 @@ pub fn revoke(
     Ok(())
 }
 
+/// An omitted or empty `resource` names the bound one; a supplied value must match it,
+/// ignoring trailing slashes.
+fn same_resource(requested: Option<&str>, bound: &str) -> bool {
+    requested
+        .filter(|resource| !resource.is_empty())
+        .is_none_or(|resource| resource.trim_end_matches('/') == bound)
+}
 fn query_one<T>(
     conn: &Connection,
     sql: &str,

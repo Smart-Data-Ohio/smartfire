@@ -48,12 +48,15 @@ pub fn redirect_url(value: &str) -> Option<Url> {
     .then_some(url)
 }
 
+/// RFC 8252 native-app redirects: `http` to a loopback literal or to `localhost`, which
+/// Claude Code, Codex CLI, Cursor and MCP Inspector publish.
 pub fn loopback(url: &Url) -> bool {
     url.scheme() == "http"
         && match url.host() {
             Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
             Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
-            _ => false,
+            Some(url::Host::Domain(host)) => host.eq_ignore_ascii_case("localhost"),
+            None => false,
         }
 }
 
@@ -209,6 +212,13 @@ fn parse_document(value: Value, cache_seconds: i64, client_id: &str) -> anyhow::
     let methods = if let Some(array) = value.get("token_endpoint_auth_methods_supported") {
         serde_json::from_value::<Vec<String>>(array.clone())?
     } else {
+        // A document that names no method is a public client, or a key-holding one when it
+        // publishes keys. RFC 7591's `client_secret_basic` default is a secret CIMD can't hold.
+        let default = if value.get("jwks_uri").is_some() || value.get("jwks").is_some() {
+            AuthMethod::PrivateKeyJwt
+        } else {
+            AuthMethod::None
+        };
         vec![
             value
                 .get("token_endpoint_auth_method")
@@ -217,7 +227,7 @@ fn parse_document(value: Value, cache_seconds: i64, client_id: &str) -> anyhow::
                         .ok_or_else(|| anyhow::anyhow!("Invalid auth method"))
                 })
                 .transpose()?
-                .unwrap_or("client_secret_basic")
+                .unwrap_or(default.as_str())
                 .into(),
         ]
     };
@@ -307,6 +317,91 @@ mod tests {
         tokio::time::advance(Duration::from_millis(1)).await;
         assert!(request.now_or_never().expect("5-second deadline").is_err());
     }
+    #[test]
+    fn oauth_loopback_redirects_include_localhost() {
+        for uri in [
+            "http://localhost/callback",
+            "http://localhost:6274/oauth/callback",
+            "http://LocalHost:8080/callback",
+            "http://127.0.0.1/callback",
+            "http://127.0.0.2:56789/callback",
+            "http://[::1]:12345/callback",
+        ] {
+            let url = redirect_url(uri).unwrap_or_else(|| panic!("{uri} accepted"));
+            assert!(loopback(&url), "{uri} is loopback");
+        }
+        for uri in [
+            "http://client.example/callback",
+            "http://192.168.1.1/callback",
+            "http://localhost.example/callback",
+            "http://localhost/callback#fragment",
+            "http://user:secret@localhost/callback",
+            "ftp://localhost/callback",
+        ] {
+            assert!(redirect_url(uri).is_none(), "{uri} refused");
+        }
+        let https = redirect_url("https://localhost/callback").unwrap();
+        assert!(!loopback(&https), "https isn't a loopback redirect");
+    }
+
+    #[test]
+    fn oauth_loopback_redirects_match_any_port_on_the_same_host_path_and_query() {
+        for (registered, requested) in [
+            ("http://localhost/callback", "http://localhost:6274/callback"),
+            ("http://localhost:1/callback", "http://localhost:2/callback"),
+            ("http://127.0.0.1/callback", "http://127.0.0.1:54123/callback"),
+            ("http://[::1]/callback", "http://[::1]:54124/callback"),
+            ("http://localhost/cb?x=1", "http://localhost:9/cb?x=1"),
+        ] {
+            assert!(redirect_matches(registered, requested), "{requested}");
+        }
+        for (registered, requested) in [
+            ("http://localhost/callback", "http://127.0.0.1:6274/callback"),
+            ("http://127.0.0.1/callback", "http://localhost:6274/callback"),
+            ("http://[::1]/callback", "http://127.0.0.1/callback"),
+            ("http://localhost/callback", "http://localhost:6274/other"),
+            ("http://localhost/cb?x=1", "http://localhost:9/cb?x=2"),
+            ("https://client.example/callback", "https://client.example:444/callback"),
+        ] {
+            assert!(!redirect_matches(registered, requested), "{requested}");
+        }
+    }
+
+    fn document(extra: Value) -> Document {
+        let mut value = serde_json::json!({
+            "client_id": "https://client.example/metadata.json",
+            "client_name": "Client",
+            "redirect_uris": ["http://localhost/callback"],
+        });
+        value
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        parse_document(value, 300, "https://client.example/metadata.json").unwrap()
+    }
+
+    #[test]
+    fn oauth_cimd_without_auth_method_is_public_unless_it_publishes_keys() {
+        assert_eq!(document(serde_json::json!({})).methods, ["none"]);
+        assert_eq!(
+            document(serde_json::json!({"jwks_uri":"https://client.example/jwks.json"})).methods,
+            ["private_key_jwt"]
+        );
+        assert_eq!(
+            document(serde_json::json!({"jwks":{"keys":[]}})).methods,
+            ["private_key_jwt"]
+        );
+        assert_eq!(
+            document(serde_json::json!({"token_endpoint_auth_method":"client_secret_basic"}))
+                .methods,
+            ["client_secret_basic"]
+        );
+        assert_eq!(
+            document(serde_json::json!({"token_endpoint_auth_methods_supported":["none"],"jwks_uri":"https://client.example/jwks.json"})).methods,
+            ["none"]
+        );
+    }
+
     #[test]
     fn oauth_cimd_cache_lifetime_is_clamped() {
         assert_eq!(cache_seconds(None), 300);
