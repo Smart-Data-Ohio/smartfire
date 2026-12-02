@@ -573,22 +573,14 @@ describe("the quick switcher", () => {
     const name = rowOf(ONE_TO_ONE).sidebarDisplayName;
     const threadId = await startThread(ONE_TO_ONE, "Weekend plans");
 
-    await directs.close(ONE_TO_ONE);
-
-    // A legacy hidden DM: its threads are in the catalogue, the room itself isn't.
-    const switcher = directs.switcher;
-    let answered: Promise<unknown> = Promise.resolve();
-
-    vi.spyOn(directs, "switcher").mockImplementation(() => {
-      const catalogue = switcher().then((all) => ({
-        ...all,
-        rooms: all.rooms.filter((room) => room.roomId !== ONE_TO_ONE),
-      }));
-
-      answered = catalogue;
-
-      return catalogue;
-    });
+    // A legacy hidden DM (`invisible`): its threads are in the catalogue, the room itself isn't.
+    await actions.organize.setInvolvement(ONE_TO_ONE, "invisible");
+    // The row's removal, as the server publishes it.
+    mutations.applyEvents(
+      [{ seq: 1, topic: "user", type: "sidebar.row.removed", data: { roomId: ONE_TO_ONE } }],
+      Date.now(),
+    );
+    expect(store.getState().sidebar.rows[ONE_TO_ONE]).toBeUndefined();
 
     const reopen = vi.spyOn(directs, "reopen");
 
@@ -596,13 +588,13 @@ describe("the quick switcher", () => {
       <SwitcherDialog open onOpenChange={() => {}} />
     ));
 
-    await act(() => answered);
     await user.type(screen.getByRole("combobox"), "Weekend");
 
     const option = await screen.findByRole("option", { name: /Weekend plans/ });
 
     expect(option.textContent).toContain(`in ${name}`);
     expect(option.textContent).not.toContain("#");
+    expect(screen.queryByRole("option", { name: new RegExp(`^${name}`) })).toBeNull();
 
     await user.click(option);
 
@@ -610,6 +602,8 @@ describe("the quick switcher", () => {
       expect(router.state.location.pathname).toBe(`/r/${ONE_TO_ONE}/t/${threadId}`),
     );
     expect(reopen).toHaveBeenCalledWith(ONE_TO_ONE);
+    // Showing it again restores the sidebar row, following everything as the server does.
+    expect(store.getState().sidebar.rows[ONE_TO_ONE]?.membership.involvement).toBe("everything");
   });
 
   it("opens a DM already in the sidebar without reopening it", async () => {

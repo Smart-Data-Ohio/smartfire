@@ -69,6 +69,8 @@ export interface WorkSlice {
 export interface WorkRead {
   readonly at: number;
   readonly since: number;
+  /** The `membershipClock` when the request was sent (see `installMemberships`). */
+  readonly mark: number;
   readonly threads: State["threads"];
   /** Per-thread overrides for a reply's own tracking intent. */
   readonly fields: WorkSlice["fields"];
@@ -94,7 +96,13 @@ const emptyFields: WorkFields = {
 };
 
 export function captureWorkRead(state: State): WorkRead {
-  return { at: nextObservation(), since: state.removalCount, threads: state.threads, fields: {} };
+  return {
+    at: nextObservation(),
+    since: state.removalCount,
+    mark: state.membershipClock,
+    threads: state.threads,
+    fields: {},
+  };
 }
 
 function withWork(state: State, change: Partial<WorkSlice>): State {
@@ -405,7 +413,7 @@ export function loadWorkThreadDetail(
   const thread = next.threads[id] ?? detail.thread;
 
   const merged = mergeWorkDetail(
-    loadThreadDetail(next, { ...detail, thread }, since),
+    loadThreadDetail(next, { ...detail, thread }, since, read?.mark),
     detail,
     read,
   );

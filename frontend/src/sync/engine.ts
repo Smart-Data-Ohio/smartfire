@@ -984,17 +984,23 @@ export class Engine extends Context.Service<
 
         yield* followThreadAccess(before, fresh, open, scope);
 
-        for (const threadId of unreadsToReconcile(before, store.getState(), fresh)) {
+        const unplaced = unreadsToReconcile(before, store.getState(), fresh);
+
+        if (unplaced.length > 0) {
           yield* Effect.forkIn(
-            reconcileMembership(threadId).pipe(
-              Effect.catch((error) =>
-                Effect.logWarning(
-                  `sync: thread ${threadId} membership check failed`,
-                  error.message,
+            Effect.forEach(
+              unplaced,
+              (threadId) =>
+                reconcileMembership(threadId).pipe(
+                  Effect.catch((error) =>
+                    Effect.logWarning(
+                      `sync: thread ${threadId} membership check failed`,
+                      error.message,
+                    ),
+                  ),
                 ),
-              ),
-              Effect.provideContext(api),
-            ),
+              { concurrency: 4, discard: true },
+            ).pipe(Effect.provideContext(api)),
             scope,
           );
         }

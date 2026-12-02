@@ -245,9 +245,16 @@ export function createDirects(ctx: S2Context): Directs {
 
   const reopen = (roomId: number): MockResponse => {
     const record = directOr404(roomId);
+    const hidden = record.membership.involvement === "invisible";
 
-    if (record.closed === true) {
+    if (record.closed === true || hidden) {
       record.closed = false;
+
+      // A legacy hidden DM comes back following everything, as the server restores it.
+      if (hidden) {
+        record.membership = { ...record.membership, involvement: "everything" };
+      }
+
       upserted(record);
     }
 

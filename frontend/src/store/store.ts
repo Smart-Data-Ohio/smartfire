@@ -267,6 +267,7 @@ export const mutations = {
           })),
         },
         generation,
+        read?.mark,
       );
     }),
   addBoardPost: (thread: Thread) => apply((state) => boards.addBoardPost(state, thread)),
@@ -642,7 +643,14 @@ export const mutations = {
           return { ...summary, thread: next.threads[summary.thread.id] ?? summary.thread };
         });
 
-      return threads.loadThreadList(next, roomId, filter, { ...list, threads: summaries }, since);
+      return threads.loadThreadList(
+        next,
+        roomId,
+        filter,
+        { ...list, threads: summaries },
+        since,
+        read?.mark,
+      );
     }),
   setHuddlePresence: (presence: HuddlePresence) =>
     apply((state) => huddles.setHuddlePresence(state, presence)),

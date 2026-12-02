@@ -263,6 +263,8 @@ export default function SwitcherDialog({ open, onOpenChange }: SwitcherDialogPro
 
     if (item.roomId !== null && !reopensNotes && closedDirect(item)) {
       const roomId = item.roomId;
+      // A thread's item is named for the thread; the sidebar row is its conversation's.
+      const shown = item.kind === "thread" ? (item.detail ?? "the conversation") : item.label;
 
       // A DM the viewer closed goes back in the sidebar as it opens (at the thread, for one of its
       // threads); failing that, it still opens.
@@ -275,7 +277,7 @@ export default function SwitcherDialog({ open, onOpenChange }: SwitcherDialogPro
         (error: Error) => {
           setBusyKey(null);
           toast({
-            title: `Couldn't show ${item.label} in the sidebar`,
+            title: `Couldn't show ${shown} in the sidebar`,
             description: error.message,
             tone: "danger",
           });

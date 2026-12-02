@@ -8,7 +8,7 @@ import type { BoardTagCatalog } from "../gen/BoardTagCatalog.ts";
 import type { BoardTagCount } from "../gen/BoardTagCount.ts";
 import type { Thread } from "../gen/Thread.ts";
 import { caselessEqual } from "../lib/case-fold.ts";
-import { noteMembershipChanges } from "./membership-changes.ts";
+import { installMemberships } from "./membership-changes.ts";
 import { mergeUserList } from "./ordering.ts";
 import type { State } from "./state.ts";
 
@@ -134,8 +134,16 @@ export function setBoardError(
   };
 }
 
-/** A stale response changes neither the selected query nor the live facts other views hold. */
-export function loadBoardListing(state: State, listing: BoardListing, generation: number): State {
+/**
+ * A stale response changes neither the selected query nor the live facts other views hold.
+ * `mark` is the `membershipClock` when it was asked for: a membership that changed here since stays.
+ */
+export function loadBoardListing(
+  state: State,
+  listing: BoardListing,
+  generation: number,
+  mark?: number,
+): State {
   const held = state.boards[listing.roomId];
 
   if (held === undefined || held.generation !== generation) return state;
@@ -149,19 +157,16 @@ export function loadBoardListing(state: State, listing: BoardListing, generation
   );
 
   return {
-    ...noteMembershipChanges(
+    ...installMemberships(
       state,
-      posts.map(({ thread }) => thread.id),
+      posts.map(({ thread, membership }) => [thread.id, membership] as const),
+      mark,
     ),
     removedThreads,
     users: mergeUserList(state.users, listing.users),
     threads: {
       ...state.threads,
       ...Object.fromEntries(snapshot.map(({ thread }) => [thread.id, thread])),
-    },
-    threadMemberships: {
-      ...state.threadMemberships,
-      ...Object.fromEntries(posts.map(({ thread, membership }) => [thread.id, membership])),
     },
     boards: {
       ...state.boards,

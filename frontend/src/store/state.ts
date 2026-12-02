@@ -93,7 +93,7 @@ export interface State {
   readonly threads: Readonly<Record<number, Thread>>;
   /** The viewer's membership per thread: absent until known, `null` when not a member. */
   readonly threadMemberships: Readonly<Record<number, ThreadMembership | null>>;
-  /** Counts changes to `threadMemberships`: a request's `membershipMark` is the count at send. */
+  /** Counts changes to `threadMemberships`: a request's mark (`WorkRead.mark`) is the count at send. */
   readonly membershipClock: number;
   /**
    * Per thread, the `membershipClock` its membership last changed at (a read, a leave, an unread,

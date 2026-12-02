@@ -1,12 +1,14 @@
 import { afterEach, describe, expect, it } from "@effect/vitest";
-import { Effect, Fiber, Queue } from "effect";
+import { Deferred, Effect, Fiber, Queue } from "effect";
 import { FakeApi } from "../api/testing.ts";
-import { membershipFixture } from "../features/threads/test-fixtures.ts";
+import { membershipFixture, threadFixture } from "../features/threads/test-fixtures.ts";
 import { threadDetailFixture } from "../features/work/test-fixtures.ts";
+import type { ThreadList } from "../gen/ThreadList.ts";
 import type { ThreadMembership } from "../gen/ThreadMembership.ts";
 import type { SyncEvent } from "../store/model.ts";
 import { mutations, store } from "../store/store.ts";
-import { markRead } from "./thread-actions.ts";
+import { list, markRead } from "./thread-actions.ts";
+import { beginThreadLoad, loadThreadHeader } from "./thread-loads.ts";
 import { reconcileMembership, unreadsToReconcile } from "./thread-membership-sync.ts";
 
 const THREAD = 70;
@@ -222,6 +224,31 @@ describe("thread.unread the store can't place", () => {
     }).pipe(Effect.provide(FakeApi.layerClient)),
   );
 
+  it.effect(
+    "asks again when a newer unread lands on a left thread while the answer is on its way",
+    () =>
+      Effect.gen(function* () {
+        const server = yield* serverMemberships;
+
+        mutations.setThreadMembership(THREAD, null);
+        // An unread sent before the leave: the server still says "not a member" when asked.
+        const check = yield* receive([unread]);
+
+        yield* server.asked;
+        // A rejoin in another tab, then a new reply there. The held `null` stays until asked.
+        yield* receive([{ ...unread, seq: 2 }]);
+        expect(held()).toBeNull();
+
+        yield* server.answer(null);
+        yield* server.asked;
+        yield* server.answer(member({ unreadAt: "2026-10-06T11:00:00.000Z" }));
+        yield* Fiber.join(check);
+
+        expect(held()).toEqual(member({ unreadAt: "2026-10-06T11:00:00.000Z" }));
+        expect(yield* server.requests).toHaveLength(2);
+      }).pipe(Effect.provide(FakeApi.layerClient)),
+  );
+
   it.effect("asks again when a newer unread overtook the answer", () =>
     Effect.gen(function* () {
       const server = yield* serverMemberships;
@@ -237,6 +264,93 @@ describe("thread.unread the store can't place", () => {
 
       expect(held()).toEqual(member({ unreadAt: "2026-10-06T11:00:00.000Z" }));
       expect(yield* server.requests).toHaveLength(2);
+    }).pipe(Effect.provide(FakeApi.layerClient)),
+  );
+});
+
+const threadRead: SyncEvent = {
+  seq: 3,
+  topic: "user",
+  type: "thread.read",
+  data: { threadId: THREAD, roomId: ROOM },
+};
+
+describe("a list or detail asked for before a thread.read", () => {
+  afterEach(() => mutations.reset());
+
+  it.effect("keeps the Threads pane's list from bringing back the unread mark", () =>
+    Effect.gen(function* () {
+      const fake = yield* FakeApi;
+      const asked = yield* Deferred.make<void>();
+      const answer = yield* Deferred.make<void>();
+
+      const page: ThreadList = {
+        threads: [{ thread: threadFixture(THREAD, { roomId: ROOM }), membership: member() }],
+        users: [],
+      };
+
+      yield* fake.route(`GET /rooms/${ROOM}/threads`, () =>
+        Deferred.succeed(asked, undefined).pipe(
+          Effect.andThen(Deferred.await(answer)),
+          Effect.as(page),
+        ),
+      );
+
+      mutations.setThreadMembership(THREAD, member());
+      const loading = yield* Effect.forkChild(list(ROOM, "active"));
+
+      yield* Deferred.await(asked);
+      // Read in another tab while the list, which still has it unread, is on its way.
+      mutations.applyEvents([threadRead], NOW);
+      yield* Deferred.succeed(answer, undefined);
+      yield* Fiber.join(loading);
+
+      const state = store.getState();
+
+      expect(held()).toEqual(member({ unreadAt: null }));
+      expect(state.roomThreads[ROOM]).toEqual({ filter: "active", ids: [THREAD], status: "ready" });
+      expect(state.threads[THREAD]?.name).toBe(`Thread ${THREAD}`);
+    }).pipe(Effect.provide(FakeApi.layerClient)),
+  );
+
+  it.effect("keeps a thread's detail from bringing back the unread mark", () =>
+    Effect.gen(function* () {
+      const server = yield* serverMemberships;
+
+      mutations.setThreadMembership(THREAD, member());
+
+      const loading = yield* Effect.forkChild(
+        loadThreadHeader(THREAD, beginThreadLoad(THREAD, null)),
+      );
+
+      yield* server.asked;
+      mutations.applyEvents([threadRead], NOW);
+      yield* server.answer(member());
+      yield* Fiber.join(loading);
+
+      const state = store.getState();
+
+      expect(held()).toEqual(member({ unreadAt: null }));
+      expect(state.threadPanes[THREAD]?.status).toBe("ready");
+      expect(state.threads[THREAD]).toBeDefined();
+    }).pipe(Effect.provide(FakeApi.layerClient)),
+  );
+
+  it.effect("installs the detail's membership when nothing changed while it was on its way", () =>
+    Effect.gen(function* () {
+      const server = yield* serverMemberships;
+
+      mutations.setThreadMembership(THREAD, null);
+
+      const loading = yield* Effect.forkChild(
+        loadThreadHeader(THREAD, beginThreadLoad(THREAD, null)),
+      );
+
+      yield* server.asked;
+      yield* server.answer(member());
+      yield* Fiber.join(loading);
+
+      expect(held()).toEqual(member());
     }).pipe(Effect.provide(FakeApi.layerClient)),
   );
 });
