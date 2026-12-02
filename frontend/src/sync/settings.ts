@@ -108,7 +108,6 @@ export {
   inspectPush,
   type PushEnrollmentOutcome,
   type PushPermission,
-  releasePushAfterSignOut,
   type SignedOutHere,
   unsubscribePushEndpoint,
 } from "./push-enrollment.ts";

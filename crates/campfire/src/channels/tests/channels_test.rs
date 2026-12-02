@@ -195,6 +195,50 @@ async fn presence_counts_connections_and_refreshes() {
 }
 
 #[tokio::test]
+async fn presence_refreshes_after_a_lapse_count_every_window_still_showing_the_room() {
+    let app = start().await;
+    let presence = room_identifier("PresenceChannel", id("designers"));
+    let mut first = app.connect("david").await;
+    let mut second = app.connect("david").await;
+    first.confirm(&presence).await;
+    second.confirm(&presence).await;
+    let connections = || async {
+        app.membership("designers", "david")
+            .await
+            .unwrap()
+            .connections
+    };
+
+    // Both windows lapse; the first to refresh takes the reset count alone.
+    app.clock.travel(jiff::SignedDuration::from_secs(61));
+    first
+        .perform(&presence, json!({ "action": "refresh" }))
+        .await;
+    eventually("the first refresh to reset the count", || async {
+        connections().await == 1
+    })
+    .await;
+
+    // The second window's refresh counts it again rather than only renewing the first's.
+    second
+        .perform(&presence, json!({ "action": "refresh" }))
+        .await;
+    eventually("the second refresh to count its window", || async {
+        connections().await == 2
+    })
+    .await;
+
+    first.unsubscribe(&presence).await;
+    first
+        .confirm(&identifier(json!({ "channel": "HeartbeatChannel" })))
+        .await;
+    let membership = app.membership("designers", "david").await.unwrap();
+    assert_eq!(membership.connections, 1);
+    assert!(membership.connected_at.is_some());
+    assert!(membership.is_connected(app.clock.now()));
+}
+
+#[tokio::test]
 async fn presence_rejects_rooms_the_user_is_not_in_without_touching_memberships() {
     let app = start().await;
     let mut client = app.connect("david").await;

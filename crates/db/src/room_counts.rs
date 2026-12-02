@@ -60,27 +60,6 @@ impl RoomCounts {
         Ok(())
     }
 
-    /// `refresh_connection` for `connection`: renews the membership's count. One that lapsed is
-    /// reset to this connection's alone, as [`Self::count`] resets it.
-    pub fn refresh(
-        self: &Arc<Self>,
-        tx: &mut Tx<'_>,
-        membership: &mut Membership,
-        connection: u64,
-    ) -> Result<()> {
-        let key = (membership.user_id, membership.room_id);
-        let lapsed = !membership.is_connected(tx.now());
-        membership.refresh_connection(tx)?;
-        if lapsed {
-            let counts = self.clone();
-            tx.after_commit(move |_| {
-                counts.hold(key, connection, true);
-                Ok(())
-            });
-        }
-        Ok(())
-    }
-
     /// Takes `connection`'s count out of the membership's connections, when it still holds one:
     /// a count that lapsed and was reset by another connection belongs to that one.
     pub fn release(

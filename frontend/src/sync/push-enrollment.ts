@@ -70,24 +70,50 @@ export interface PushLocks {
 /** The in-tab queue for browsers without Web Locks: each change starts once the last settled. */
 let lockQueue: Promise<unknown> = Promise.resolve();
 
-/**
- * Runs `task` holding the push enrollment lock, shared by every tab of this origin where the
- * browser has Web Locks (only within this tab otherwise). Refreshing, enabling and signing out
- * each read the browser's subscription and then change it or the server's rows, so one tab's
- * key rotation can't swap the subscription while another tab signs out with the old endpoint.
- * The lock isn't reentrant: `task` must not take it again.
- */
-export function withPushLock<T>(
-  task: () => Promise<T>,
-  locks: PushLocks | undefined = globalThis.navigator?.locks,
-): Promise<T> {
-  if (locks !== undefined) return locks.request(PUSH_ENROLLMENT_LOCK, task);
-
+/** Runs `task` once every change queued before it in this tab has settled. */
+function withTabLock<T>(task: () => Promise<T>): Promise<T> {
   const run = lockQueue.then(task, task);
 
   lockQueue = run.catch(() => undefined);
 
   return run;
+}
+
+/**
+ * Runs `task` holding the push enrollment lock, shared by every tab of this origin where the
+ * browser has Web Locks (only within this tab otherwise). Refreshing, enabling, removing this
+ * device and signing out each read the browser's subscription and then change it or the server's
+ * rows, so one tab's key rotation can't swap the subscription while another tab signs out with
+ * the old endpoint. A browser that refuses the Web Lock before running `task` (an opaque origin,
+ * a document that isn't fully active) falls back to the in-tab queue; `null` always uses it.
+ * A failure of `task` itself rejects as it is. The lock isn't reentrant: `task` must not take it
+ * again.
+ */
+export function withPushLock<T>(
+  task: () => Promise<T>,
+  locks: PushLocks | null = globalThis.navigator?.locks ?? null,
+): Promise<T> {
+  if (locks === null) return withTabLock(task);
+
+  let started = false;
+
+  const held = () => {
+    started = true;
+
+    return task();
+  };
+
+  const request = async () => {
+    try {
+      return await locks.request(PUSH_ENROLLMENT_LOCK, held);
+    } catch (error) {
+      if (started) throw error;
+
+      return withTabLock(task);
+    }
+  };
+
+  return request();
 }
 
 /**
@@ -269,15 +295,22 @@ function subscribedWithKey(subscription: Subscription, key: Uint8Array): boolean
   return bytes.length === key.length && bytes.every((byte, index) => byte === key[index]);
 }
 
+/** What a save names besides the subscription (see `savePushSubscription`). */
+interface SaveConditions {
+  readonly replaceSubscriptionId?: number;
+  readonly expectedUserId?: number;
+}
+
 /**
  * Saves `subscription`. With `replaceSubscriptionId` the server swaps it in for that saved row in
- * one write, or answers `NotFound` (creating nothing) once the row is gone.
+ * one write, or answers `NotFound` (creating nothing) once the row is gone. With `expectedUserId`
+ * it answers `Conflict` (creating nothing) when someone else is signed in.
  */
 async function savePushSubscription(
   subscription: Subscription,
   deviceClass: DeviceClass,
   api: PushEnrollmentApi,
-  replaceSubscriptionId?: number,
+  { replaceSubscriptionId, expectedUserId }: SaveConditions = {},
 ): Promise<PushSubscriptionList> {
   const json = subscription.toJSON();
   const p256dhKey = json.keys?.p256dh;
@@ -296,6 +329,8 @@ async function savePushSubscription(
 
   if (replaceSubscriptionId !== undefined) body.replaceSubscriptionId = replaceSubscriptionId;
 
+  if (expectedUserId !== undefined) body.expectedUserId = expectedUserId;
+
   return api.createPushSubscription(body);
 }
 
@@ -310,9 +345,29 @@ async function replaceSaved(
   replaceSubscriptionId: number,
 ): Promise<void> {
   try {
-    await savePushSubscription(subscription, deviceClass, api, replaceSubscriptionId);
+    await savePushSubscription(subscription, deviceClass, api, { replaceSubscriptionId });
   } catch (error) {
     if (error instanceof ActionError && error.tag === "NotFound") return;
+
+    throw error;
+  }
+}
+
+/**
+ * Saves again the subscription of `userId`, who signed out on this browser and is back. The save
+ * names `userId`, so a tab still showing them after someone else signed in (a `Conflict`) saves
+ * nothing: never enroll this browser for the person signed in now on another's behalf.
+ */
+async function restoreSignedOut(
+  subscription: Subscription,
+  deviceClass: DeviceClass,
+  api: PushEnrollmentApi,
+  userId: number,
+): Promise<void> {
+  try {
+    await savePushSubscription(subscription, deviceClass, api, { expectedUserId: userId });
+  } catch (error) {
+    if (error instanceof ActionError && error.tag === "Conflict") return;
 
     throw error;
   }
@@ -594,7 +649,7 @@ async function refreshPushSubscription(
     if (saved === undefined) {
       if (signedOut?.userId === userId && signedOut.endpoint === subscription.endpoint) {
         // The same person signed back in on this browser: its subscription is theirs again.
-        await savePushSubscription(subscription, browser.deviceClass, api);
+        await restoreSignedOut(subscription, browser.deviceClass, api, userId);
       }
 
       clearRecord(SIGNED_OUT_KEY);
@@ -686,13 +741,14 @@ export async function enablePushNotifications(
 ): Promise<PushEnrollmentOutcome> {
   if (browser === null) return { kind: "unsupported" };
 
+  // A sign-out while the permission prompt is open stops this too.
+  const epoch = signOutEpoch;
+
   try {
     const permission = browser.permission();
     const granted = permission === "default" ? await browser.requestPermission() : permission;
 
     if (granted !== "granted") return { kind: "denied", permission: granted };
-
-    const epoch = signOutEpoch;
 
     return await withPushLock(() =>
       signOutEpoch === epoch
@@ -764,15 +820,20 @@ async function subscribeAndSave(
   return { kind: "enabled", list, endpoint: subscription.endpoint };
 }
 
-/** Called after the server removes a device; other browsers' subscriptions stay untouched. */
+/**
+ * Called after the server removes a device; other browsers' subscriptions stay untouched. Runs
+ * under the enrollment lock, so it reads the subscription a rotation or refresh left behind.
+ */
 export async function unsubscribePushEndpoint(
   endpoint: string,
   browser = pushBrowser(),
 ): Promise<void> {
   if (browser === null) return;
 
-  const registration = await browser.currentRegistration();
-  const subscription = (await registration?.pushManager.getSubscription()) ?? null;
+  await withPushLock(async () => {
+    const registration = await browser.currentRegistration();
+    const subscription = (await registration?.pushManager.getSubscription()) ?? null;
 
-  if (subscription?.endpoint === endpoint) await subscription.unsubscribe();
+    if (subscription?.endpoint === endpoint) await subscription.unsubscribe();
+  });
 }

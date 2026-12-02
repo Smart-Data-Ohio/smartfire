@@ -11,4 +11,10 @@ export type CreatePushSubscription = { endpoint: string, p256dhKey: string, auth
  * save fails with 404, creating nothing, once that row is gone, so a refresh never brings
  * back a device the person removed elsewhere. Explicit enrollment omits it.
  */
-replaceSubscriptionId?: number, };
+replaceSubscriptionId?: number,
+/**
+ * The person this browser expects to enroll for. A save under a different signed-in person
+ * fails with 409, creating nothing, so a tab still showing someone who signed out never
+ * enrolls this browser for whoever signed in since.
+ */
+expectedUserId?: number, };

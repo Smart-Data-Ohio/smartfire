@@ -752,6 +752,50 @@ async fn a_refresh_after_the_device_was_removed_elsewhere_is_not_found_and_saves
 }
 
 #[tokio::test]
+async fn a_save_expecting_someone_else_conflicts_and_saves_nothing() {
+    let Some((app, _, _)) = app(&[]).await else {
+        return;
+    };
+    without_davids_subscriptions(&app).await;
+    let mut spa = app.sign_in(DAVID).await;
+    let expecting = |user: i64| {
+        let mut body = body(ENDPOINT, "p256", "auth");
+        body["expectedUserId"] = json!(user);
+        body
+    };
+
+    // A stale tab still showing Kevin, under David's session.
+    let reply = spa
+        .write(json_body(Method::POST, PATH, expecting(KEVIN)))
+        .await;
+    assert_eq!(reply.status, StatusCode::CONFLICT, "{}", reply.text());
+    let error: api::ApiErrorResponse = parse(&reply);
+    assert!(matches!(error.error, api::ApiError::Conflict { .. }));
+    let saved = app
+        .db()
+        .read(|conn| {
+            conn.query_row(
+                "SELECT COUNT(*) FROM push_subscriptions WHERE endpoint=?",
+                [ENDPOINT],
+                |row| row.get::<_, i64>(0),
+            )
+            .map_err(Into::into)
+        })
+        .await
+        .unwrap();
+    assert_eq!(saved, 0, "no one enrolled");
+
+    let reply = spa
+        .write(json_body(Method::POST, PATH, expecting(DAVID)))
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+    let [(_, endpoint, _)] = &davids_subscriptions(&app).await[..] else {
+        panic!("one subscription");
+    };
+    assert_eq!(endpoint, ENDPOINT);
+}
+
+#[tokio::test]
 async fn a_replacing_save_swaps_the_saved_row_in_one_write() {
     let Some((app, _, _)) = app(&[]).await else {
         return;

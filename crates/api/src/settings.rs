@@ -1399,11 +1399,20 @@ async fn show_push_public_key(c: &mut Ctx) -> Result {
 
 /// Run the classic controller: exact-key matches are revalidated and touched, and a changed
 /// key creates a distinct row. With `replaceSubscriptionId` the save instead replaces that
-/// saved row, and 404s without saving once it's gone. Its DNS guard, user agent, timestamps
+/// saved row, and 404s without saving once it's gone. An `expectedUserId` naming someone other
+/// than the signed-in person 409s before anything is saved. Its DNS guard, user agent, timestamps
 /// and lack of side effects remain the classic ones.
 async fn enroll_push_subscription(c: &mut Ctx) -> Result {
     let user = human_viewer(c).await?;
     let input: api::CreatePushSubscription = body(c).await?;
+    if input.expected_user_id.is_some_and(|id| id != user.id) {
+        return Err(fail(
+            c,
+            api::ApiError::Conflict {
+                message: "Signed in as someone else.".into(),
+            },
+        ));
+    }
     let device_class = input.device_class.map(crate::dto::device_class);
     let params = [
         ("endpoint".into(), Param::Str(input.endpoint)),

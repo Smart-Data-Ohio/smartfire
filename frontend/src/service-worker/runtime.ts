@@ -76,7 +76,8 @@ export function reusableCopy(url: string, response: Response): boolean {
 
 /**
  * Runs `work` on each item with at most `limit` running, starting them in order. The first
- * failure stops new items from starting and rejects.
+ * failure stops new items from starting; once the running ones settle, it rejects with that
+ * failure, so nothing is still writing when the caller sees the rejection.
  */
 async function eachConcurrently<Item>(
   items: readonly Item[],
@@ -84,25 +85,29 @@ async function eachConcurrently<Item>(
   work: (item: Item) => Promise<void>,
 ): Promise<void> {
   const queue = items.values();
-  let failed = false;
+  const failures: unknown[] = [];
 
   const run = async () => {
     for (const item of queue) {
-      if (failed) {
+      if (failures.length > 0) {
         return;
       }
 
       try {
         await work(item);
       } catch (error) {
-        failed = true;
+        failures.push(error);
 
-        throw error;
+        return;
       }
     }
   };
 
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, run));
+  await Promise.allSettled(Array.from({ length: Math.min(limit, items.length) }, run));
+
+  if (failures.length > 0) {
+    throw failures[0];
+  }
 }
 
 export interface WorkerBuild {

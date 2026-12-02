@@ -377,6 +377,54 @@ describe("service worker precache install", () => {
     expect(calls).toBeLessThan(precache.length);
   });
 
+  it("rejects only once the requests already running have finished writing", async () => {
+    const storage = new MemoryStorage();
+
+    const precache = Array.from(
+      { length: PRECACHE_CONCURRENCY * 3 },
+      (_, index) => `/app/assets/chunk${index}-${"h".repeat(8)}.js`,
+    );
+
+    const failure = new Error("offline");
+    let calls = 0;
+    let writes = 0;
+    const open = storage.open.bind(storage);
+
+    storage.open = async (name) => {
+      const cache = await open(name);
+
+      return {
+        keys: cache.keys,
+        put: async (request, response) => {
+          if (precache.includes(new URL(new Request(request).url).pathname)) writes += 1;
+          await cache.put(request, response);
+        },
+      };
+    };
+
+    const failing: typeof fetch = async () => {
+      calls += 1;
+
+      if (calls === 1) throw failure;
+
+      await new Promise((resolve) => setTimeout(resolve, 5));
+
+      return new Response("bytes");
+    };
+
+    await expect(
+      new WorkerCache({ ...build("h"), precache }, origin, storage, failing).install(),
+    ).rejects.toBe(failure);
+
+    // Every request already running wrote before the rejection; none started after the failure.
+    const written = writes;
+
+    expect(written).toBe(PRECACHE_CONCURRENCY - 1);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(writes).toBe(written);
+    expect(calls).toBe(PRECACHE_CONCURRENCY);
+  });
+
   it("reads no earlier caches when there are none", async () => {
     const storage = new MemoryStorage();
     const looked: string[] = [];

@@ -673,6 +673,23 @@ describe("explicit browser push enrollment", () => {
     expect(f.requestPermission).not.toHaveBeenCalled();
   });
 
+  it("removing this device waits for a change holding the enrollment lock", async () => {
+    const f = fixture();
+    const held = Promise.withResolvers<void>();
+
+    f.getSubscription.mockResolvedValue(f.subscription);
+
+    const holding = withPushLock(() => held.promise, null);
+    const removing = unsubscribePushEndpoint(ENDPOINT, f.browser);
+
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(f.getSubscription).not.toHaveBeenCalled();
+    held.resolve();
+    await holding;
+    await removing;
+    expect(f.unsubscribe).toHaveBeenCalledOnce();
+  });
+
   it("decodes padded and unpadded base64url keys and rejects malformed keys", () => {
     const padded = applicationServerKey(PUBLIC_KEY);
 
@@ -857,6 +874,7 @@ describe("background refreshes that race other devices and interruptions", () =>
       p256dhKey: "p256",
       authKey: "auth",
       deviceClass: "mobile",
+      expectedUserId: 7,
     });
     expect(localStorage.getItem(SIGNED_OUT)).toBeNull();
 
@@ -934,6 +952,30 @@ describe("background refreshes that race other devices and interruptions", () =>
     mutations.setMe(meFixture);
     await tryRefreshPushSubscription(f.browser, f.api);
     expect(f.createPushSubscription).not.toHaveBeenCalled();
+  });
+
+  it("never enrolls the account signed in since from a tab still showing the one that left", async () => {
+    const f = fixture("granted");
+
+    // Ada (7) signed out here but the browser kept the subscription.
+    f.unsubscribe.mockRejectedValue(new Error("unsubscribe failed"));
+    await releasePushAfterSignOut(f.subscription, true, 7);
+
+    // Bob then signed in; this older tab's store still holds Ada, but the session is Bob's.
+    f.getSubscription.mockResolvedValue(f.subscription);
+    f.pushSubscriptions.mockResolvedValue({ pushSubscriptions: [] });
+    f.createPushSubscription.mockRejectedValue(
+      new ActionError("Conflict", "Signed in as someone else."),
+    );
+    await expect(tryRefreshPushSubscription(f.browser, f.api)).resolves.toBe(true);
+    expect(f.createPushSubscription).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ endpoint: ENDPOINT, expectedUserId: 7 }),
+    );
+    expect(localStorage.getItem(SIGNED_OUT)).toBeNull();
+
+    // The record is gone, so nothing tries again for anyone.
+    await tryRefreshPushSubscription(f.browser, f.api);
+    expect(f.createPushSubscription).toHaveBeenCalledOnce();
   });
 
   it("fails enabling, keeping the old-key subscription, when the saved rows can't be read", async () => {
@@ -1116,6 +1158,24 @@ describe("signing this browser out", () => {
     expect(f.createPushSubscription).not.toHaveBeenCalled();
   });
 
+  it("stops enabling when the browser signs out while the permission prompt is open", async () => {
+    const f = fixture("default");
+    const answered = Promise.withResolvers<NotificationPermission>();
+
+    f.requestPermission.mockReturnValue(answered.promise);
+
+    const enabling = enablePushNotifications(f.browser, f.api);
+
+    await signOutWithPushCleanup(async () => signedOut(true), 7, f.browser);
+    answered.resolve("granted");
+    await expect(enabling).resolves.toEqual({
+      kind: "failed",
+      message: "This browser signed out.",
+    });
+    expect(f.register).not.toHaveBeenCalled();
+    expect(f.createPushSubscription).not.toHaveBeenCalled();
+  });
+
   it("drops a subscription that appeared while signing out", async () => {
     const f = fixture("granted");
 
@@ -1204,11 +1264,11 @@ describe("the push enrollment lock", () => {
       await first.promise;
       events.push("one:end");
       throw new Error("failed");
-    }, undefined);
+    }, null);
 
     const two = withPushLock(async () => {
       events.push("two");
-    }, undefined);
+    }, null);
 
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(events).toEqual(["one:start"]);
@@ -1216,6 +1276,37 @@ describe("the push enrollment lock", () => {
     await expect(one).rejects.toThrow("failed");
     await two;
     expect(events).toEqual(["one:start", "one:end", "two"]);
+  });
+});
+
+describe("the push enrollment lock where the browser refuses Web Locks", () => {
+  it("uses the in-tab queue when the request throws or rejects before running the change", async () => {
+    const throwing = {
+      request: <T>(_name: string, _callback: () => Promise<T>): Promise<T> => {
+        throw new DOMException("opaque origin", "SecurityError");
+      },
+    };
+
+    const rejecting = {
+      request: <T>(_name: string, _callback: () => Promise<T>): Promise<T> =>
+        Promise.reject(new DOMException("not fully active", "InvalidStateError")),
+    };
+
+    await expect(withPushLock(async () => "thrown", throwing)).resolves.toBe("thrown");
+    await expect(withPushLock(async () => "rejected", rejecting)).resolves.toBe("rejected");
+  });
+
+  it("rejects with the change's own failure and runs it once", async () => {
+    const task = vi.fn(async () => {
+      throw new Error("save failed");
+    });
+
+    const locks = {
+      request: <T>(_name: string, callback: () => Promise<T>) => callback(),
+    };
+
+    await expect(withPushLock(task, locks)).rejects.toThrow("save failed");
+    expect(task).toHaveBeenCalledOnce();
   });
 });
 

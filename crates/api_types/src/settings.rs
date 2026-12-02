@@ -593,6 +593,12 @@ pub struct CreatePushSubscription {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub replace_subscription_id: Option<i64>,
+    /// The person this browser expects to enroll for. A save under a different signed-in person
+    /// fails with 409, creating nothing, so a tab still showing someone who signed out never
+    /// enrolls this browser for whoever signed in since.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub expected_user_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]

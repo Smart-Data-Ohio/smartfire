@@ -74,11 +74,13 @@ impl PresenceChannel {
         Ok(())
     }
 
-    /// `refresh`: `membership&.refresh_connection`.
+    /// `refresh`: `membership&.refresh_connection`, for this subscription's own count. One that
+    /// another connection reset after it lapsed is counted again, so that connection closing
+    /// doesn't take the room away while this window still shows it.
     async fn refresh(&self, sub: &Subscription<CableUser>) -> ChannelResult {
         let (counts, connection) = (self.room_counts.clone(), self.connection);
         self.with_membership(sub, move |membership, tx| {
-            counts.refresh(tx, membership, connection)
+            counts.count(tx, membership, connection, false)
         })
         .await
         .map(|_| ())
