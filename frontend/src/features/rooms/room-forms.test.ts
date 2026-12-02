@@ -74,14 +74,30 @@ describe("channel kinds", () => {
 });
 
 describe("createBody", () => {
-  it("takes the kind's default for a blank name and sends members except for open rooms", () => {
+  it("takes the kind's default for a blank name and encodes open options cleanly", () => {
     const draft = { name: "  ", iconName: null, userIds: [1, 4, 1] };
 
-    expect(createBody("open", draft, "New room", "key-1")).toEqual({
+    expect(createBody("open", { ...draft, userIds: [] }, "New room", "key-1")).toEqual({
       type: "open",
       clientRoomId: "key-1",
       name: "New room",
       iconName: null,
+    });
+
+    expect(createBody("open", draft, "New room", "key-1b")).toEqual({
+      type: "open",
+      clientRoomId: "key-1b",
+      name: "New room",
+      iconName: null,
+      userIds: [1, 4],
+    });
+
+    expect(createBody("open", { ...draft, addEveryone: true }, "New room", "key-1c")).toEqual({
+      type: "open",
+      clientRoomId: "key-1c",
+      name: "New room",
+      iconName: null,
+      addEveryone: true,
     });
 
     expect(

@@ -120,6 +120,30 @@ fn deleting_a_category_nullifies_memberships_without_touching_them() {
 }
 
 #[test]
+fn direct_memberships_keep_their_category_across_close_and_clear_on_delete() {
+    let t = frozen();
+    let cat = category(&t, "david", "Admin", 1);
+    let mut dm = member(&t, "david_and_jason");
+    t.write(move |tx| dm.update_category(tx, Some(cat.id)));
+    assert_eq!(member(&t, "david_and_jason").room_category_id, Some(cat.id));
+
+    let mut dm = member(&t, "david_and_jason");
+    t.write(move |tx| dm.close_direct(tx));
+    let closed = member(&t, "david_and_jason");
+    assert!(closed.closed());
+    assert_eq!(closed.room_category_id, Some(cat.id));
+
+    let mut dm = closed;
+    t.write(move |tx| dm.reopen_direct(tx));
+    let reopened = member(&t, "david_and_jason");
+    assert!(!reopened.closed());
+    assert_eq!(reopened.room_category_id, Some(cat.id));
+
+    t.write(move |tx| cat.destroy(tx));
+    assert_eq!(member(&t, "david_and_jason").room_category_id, None);
+}
+
+#[test]
 fn favorites_append_idempotently_and_unfavorite_without_reordering_others() {
     let t = frozen();
     let mut first = member(&t, "designers");

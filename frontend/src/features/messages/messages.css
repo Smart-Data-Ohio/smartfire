@@ -821,6 +821,14 @@
       0 0 0 3px color-mix(in oklch, var(--accent), transparent 80%);
   }
 
+  .message-editor-field {
+    --mt-min-height: 40px;
+    --mt-max-height: 50dvh;
+    --mt-padding: var(--space-2) var(--space-3);
+    --mt-font-size: var(--text-body);
+    --mt-line-height: var(--leading-body);
+  }
+
   .message-editor-input {
     display: block;
     width: 100%;

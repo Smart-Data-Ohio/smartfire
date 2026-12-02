@@ -39,6 +39,7 @@ import { ROOM_KIND_ICON } from "../room/room-icon.ts";
 import { leaveNoun } from "../rooms/room-forms.ts";
 import { settingsOverState } from "../rooms/room-settings-host.tsx";
 import { toastFailure } from "../settings/settings-parts.tsx";
+import { type Destination, useDestination } from "../shell/view-store.ts";
 import {
   markRead,
   moveRoom,
@@ -47,8 +48,8 @@ import {
   setInvolvement,
   toggleFavorite,
 } from "./organize-commands.ts";
-import { involvementChoice, involvementChoices } from "./organize-model.ts";
-import { type HomeSectionKind, homeSection, rowUnread } from "./sections.ts";
+import { favoriteSlotMapper, involvementChoice, involvementChoices } from "./organize-model.ts";
+import { HOME_TITLES, type HomeSectionKind, homeSection, rowUnread } from "./sections.ts";
 
 /** A row's open menu: where it hangs (a viewport box) and how it was opened. */
 export interface RoomMenuRequest {
@@ -232,26 +233,58 @@ export function RoomMuteItems({ roomId }: { readonly roomId: number }) {
 
 /** The favourites the sidebar shows, in order (one being hidden has left). */
 function shownFavorites(state: State): readonly SidebarRow[] {
-  return favoriteRows(organizedSidebar(state.sidebar)).filter(
-    (row) => row.membership.involvement !== "invisible",
-  );
+  return favoriteRows(organizedSidebar(state.sidebar));
 }
 
-/** Where a room sits among the shown favourites, and how many there are. */
+/** The favourites visible in the current destination (all on Home, direct only on DMs). */
+function visibleFavorites(state: State, destination: Destination): readonly SidebarRow[] {
+  const all = shownFavorites(state);
+
+  return destination === "dms" ? all.filter((row) => row.room.kind === "direct") : all;
+}
+
+/** Target index in the full favourites order for moving `roomId` up or down one visible row. */
+function favoriteMoveIndex(
+  state: State,
+  roomId: number,
+  destination: Destination,
+  delta: -1 | 1,
+): number | null {
+  const all = shownFavorites(state);
+  const visible = destination === "dms" ? all.filter((row) => row.room.kind === "direct") : all;
+  const index = visible.findIndex((row) => row.room.id === roomId);
+  const next = index + delta;
+
+  if (index === -1 || next < 0 || next >= visible.length) {
+    return null;
+  }
+
+  const others = visible.filter((row) => row.room.id !== roomId);
+
+  return favoriteSlotMapper(all, others, roomId)(next);
+}
+
+/** Where a room sits among the visible favourites, and its full-order Move up/down targets. */
 interface FavoritePlace {
   /** -1 when the room isn't a favourite. */
   readonly index: number;
   readonly count: number;
+  readonly upIndex: number | null;
+  readonly downIndex: number | null;
 }
 
-function useFavoritePlace(roomId: number): FavoritePlace {
+function useFavoritePlace(roomId: number, destination: Destination): FavoritePlace {
   const index = useStore((state) =>
-    shownFavorites(state).findIndex((row) => row.room.id === roomId),
+    visibleFavorites(state, destination).findIndex((row) => row.room.id === roomId),
   );
 
-  const count = useStore((state) => shownFavorites(state).length);
+  const count = useStore((state) => visibleFavorites(state, destination).length);
 
-  return { index, count };
+  const upIndex = useStore((state) => favoriteMoveIndex(state, roomId, destination, -1));
+
+  const downIndex = useStore((state) => favoriteMoveIndex(state, roomId, destination, 1));
+
+  return { index, count, upIndex, downIndex };
 }
 
 /** The workspace's shared layout as a room's menu offers it. */
@@ -268,12 +301,12 @@ export interface SharedMenu {
 
 const NO_SHARED: SharedMenu = { admin: false, categories: [], home: null, siblings: null };
 
-/** The section a room shared in no category shows in, as "Move for everyone" names it. */
+/** The home section a room shows in when uncategorized, with its icon. */
 const UNGROUPED = {
-  channels: { label: "Channels", icon: "hash" },
-  boards: { label: "Boards", icon: ROOM_KIND_ICON.board },
-  voice: { label: "Voice", icon: "volume" },
-  direct: { label: "Direct messages", icon: ROOM_KIND_ICON.direct },
+  channels: { label: HOME_TITLES.channels, icon: "hash" },
+  boards: { label: HOME_TITLES.boards, icon: ROOM_KIND_ICON.board },
+  voice: { label: HOME_TITLES.voice, icon: "volume" },
+  direct: { label: HOME_TITLES.direct, icon: ROOM_KIND_ICON.direct },
 } as const satisfies Record<HomeSectionKind, { label: string; icon: IconName }>;
 
 interface SharedItemsProps {
@@ -356,7 +389,7 @@ interface RoomMenuItemsProps {
 
 /**
  * A conversation's menu: favourite (and, for a favourite, move up or down among them), move to a
- * category (channels only; leaving yours puts it back in its shared category, if it has one), for
+ * category (any conversation; leaving yours puts it back in its shared category or home section), for
  * an administrator its place in the shared layout, notification level, mute, mark as read when
  * there is something unread, the room's settings and leaving it (not a direct message's
  * settings: its header has rename and add people; a DM closes instead, and a group DM can be left).
@@ -370,6 +403,7 @@ export function RoomMenuItems({
 }: RoomMenuItemsProps) {
   const navigate = useNavigate();
   const closeDirect = useCloseDirect();
+  const destination = useDestination();
 
   const {
     directMute,
@@ -389,11 +423,17 @@ export function RoomMenuItems({
     (inherited === null && fallbackInvolvement === "muted");
 
   const starred = favoritePosition !== null;
-  const favorite = useFavoritePlace(row.room.id);
+  const favorite = useFavoritePlace(row.room.id, destination);
   const { kind } = row.room;
   // Nothing in your note-to-self notifies you, so it has no levels to choose.
   const self = isNoteToSelf(row);
-  const sharedHome = shared.categories.find((category) => category.id === shared.home) ?? null;
+
+  const sharedHome =
+    kind === "direct"
+      ? null
+      : (shared.categories.find((category) => category.id === shared.home) ?? null);
+
+  const uncategorized = UNGROUPED[homeSection(row)];
 
   const saveRoomMute = (duration: RoomMuteDuration) => {
     void settingsActions
@@ -421,14 +461,22 @@ export function RoomMenuItems({
         // Reordering without a drag (touch has none): the same move a drop makes.
         <>
           <MenuItem
-            disabled={favorite.index === 0}
-            onSelect={() => moveRoom(row, { kind: "favorite", index: favorite.index - 1 })}
+            disabled={favorite.upIndex === null}
+            onSelect={() => {
+              if (favorite.upIndex !== null) {
+                moveRoom(row, { kind: "favorite", index: favorite.upIndex });
+              }
+            }}
           >
             Move up
           </MenuItem>
           <MenuItem
-            disabled={favorite.index === favorite.count - 1}
-            onSelect={() => moveRoom(row, { kind: "favorite", index: favorite.index + 1 })}
+            disabled={favorite.downIndex === null}
+            onSelect={() => {
+              if (favorite.downIndex !== null) {
+                moveRoom(row, { kind: "favorite", index: favorite.downIndex });
+              }
+            }}
           >
             Move down
           </MenuItem>
@@ -458,12 +506,12 @@ export function RoomMenuItems({
             </MenuRadioItem>
           ))}
           <MenuRadioItem
-            icon={sharedHome === null ? "hash" : "users"}
+            icon={sharedHome === null ? uncategorized.icon : "users"}
             {...(sharedHome === null ? {} : { description: "Shared category" })}
             checked={!starred && roomCategoryId === null}
-            onSelect={() => moveRoom(row, { kind: "channels" })}
+            onSelect={() => moveRoom(row, { kind: "home" })}
           >
-            {sharedHome?.name ?? "Channels"}
+            {sharedHome?.name ?? uncategorized.label}
           </MenuRadioItem>
           <MenuSeparator />
           <MenuItem icon="folder-plus" onSelect={() => onNewCategory(row)}>

@@ -237,7 +237,21 @@ impl ActivityItem {
         source_id: i64,
         event_type: &str,
     ) -> Result<Self> {
-        Self::refresh_unread_inner(tx, user_id, source_type, source_id, event_type, true)
+        let now = tx.now();
+        Self::refresh_unread_inner(tx, user_id, source_type, source_id, event_type, true, now)
+    }
+
+    /// [`Self::refresh_unread`] pinned to a shared attempt timestamp so multi-recipient group
+    /// invitations record the exact same `created_at`.
+    pub(crate) fn refresh_unread_at(
+        tx: &mut Tx<'_>,
+        user_id: i64,
+        source_type: &str,
+        source_id: i64,
+        event_type: &str,
+        at: Timestamp,
+    ) -> Result<Self> {
+        Self::refresh_unread_inner(tx, user_id, source_type, source_id, event_type, true, at)
     }
 
     /// [`Self::refresh_unread`] without the broadcast, for a Slack import's undo.
@@ -248,7 +262,8 @@ impl ActivityItem {
         source_id: i64,
         event_type: &str,
     ) -> Result<Self> {
-        Self::refresh_unread_inner(tx, user_id, source_type, source_id, event_type, false)
+        let now = tx.now();
+        Self::refresh_unread_inner(tx, user_id, source_type, source_id, event_type, false, now)
     }
 
     fn refresh_unread_inner(
@@ -258,6 +273,7 @@ impl ActivityItem {
         source_id: i64,
         event_type: &str,
         announce: bool,
+        now: Timestamp,
     ) -> Result<Self> {
         let previous = Self::find_by_user_and_source(tx.conn(), user_id, source_type, source_id)?;
         let mut errors = Errors::default();
@@ -298,7 +314,6 @@ impl ActivityItem {
             errors.add("event_type", "is not included in the list");
         }
         errors.into_result()?;
-        let now = tx.now();
         let item = match previous {
             Some(item) => {
                 let changed = item.event_type != event_type

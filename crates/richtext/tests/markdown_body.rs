@@ -359,3 +359,43 @@ fn elements_action_text_allows_keep_their_dimensions() {
     );
     assert_eq!(shown_html(img), action_text);
 }
+
+#[test]
+fn single_newlines_in_paragraphs_render_as_line_breaks() {
+    let source = "This is line one\nThis is line two";
+    let icons = IconCatalog::default();
+    let rendered = markdown::render(source, &(|_: &str| None), &icons).unwrap();
+    assert_eq!(rendered, "<p>This is line one<br>This is line two</p>\n");
+    assert_eq!(stored(source), "<p>This is line one<br>This is line two</p>");
+    assert_eq!(
+        compact(&shown(source)),
+        "<div class=\"trix-content\"><p>This is line one<br>This is line two</p></div>"
+    );
+    let ctx = RenderContext {
+        resolver: &NoRecords,
+        request_host: None,
+    };
+    assert_eq!(
+        markdown::plain_text(&rendered, &ctx, &icons).unwrap(),
+        source
+    );
+    let loaded = Content::load(&rendered, &ctx).unwrap();
+    assert_eq!(
+        campfire_richtext::legacy_markdown::render(&loaded.to_html(), &ctx).unwrap(),
+        source
+    );
+
+    // Explicit CommonMark hard breaks keep their existing `<br>\n` HTML and text behavior.
+    let explicit = "foo  \nbaz";
+    let explicit_html = markdown::render(explicit, &(|_: &str| None), &icons).unwrap();
+    assert_eq!(explicit_html, "<p>foo<br>\nbaz</p>\n");
+    assert_eq!(
+        markdown::plain_text(&explicit_html, &ctx, &icons).unwrap(),
+        "foo\n\nbaz"
+    );
+    let explicit_loaded = Content::load(&explicit_html, &ctx).unwrap();
+    assert_eq!(
+        campfire_richtext::legacy_markdown::render(&explicit_loaded.to_html(), &ctx).unwrap(),
+        "foo\n\nbaz"
+    );
+}

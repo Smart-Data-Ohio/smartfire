@@ -154,7 +154,7 @@ describe("the user card", () => {
         customStatus: { emoji: "🌴", text: "On leave", expiresAt: null },
       }),
     ]);
-    mutations.setPresence([{ userId: PERSON, presence: "online", statusText: null }]);
+    mutations.setPresence([{ userId: PERSON, presence: "online", statusText: "🌴 On leave" }]);
     await renderWithCard(<UserCardTrigger userId={PERSON}>Ashley</UserCardTrigger>);
 
     const card = await openCard("Ashley");
@@ -1170,5 +1170,47 @@ describe("cards from lists, results and quotes", () => {
     await act(async () => landAdmin(profileOf(user, { emailAddress: "ashley@example.com" })));
     expect(cachedUserCardProfile(PERSON)?.emailAddress).toBeNull();
     expect(within(card).queryByRole("link", { name: "ashley@example.com" })).toBeNull();
+  });
+
+  it("clears status text when a live presence event sets statusText to null while the card is open", async () => {
+    const user = person({ customStatus: null });
+
+    mutations.mergeUsers([user]);
+    vi.mocked(peoplePages.cardProfile).mockResolvedValue(
+      profileOf(user, {
+        status: { presence: "online", statusText: "In a meeting" },
+      }),
+    );
+
+    await renderWithCard(<UserCardTrigger userId={PERSON}>Ashley</UserCardTrigger>);
+
+    const card = await openCard("Ashley");
+
+    expect(await within(card).findByText("In a meeting")).toBeTruthy();
+
+    act(() => {
+      mutations.setPresence([{ userId: PERSON, presence: "online", statusText: null }]);
+    });
+
+    expect(within(card).queryByText("In a meeting")).toBeNull();
+  });
+
+  it("hides cached user.customStatus text when a live presence entry reports statusText null", async () => {
+    const user = person({
+      customStatus: { emoji: "🌴", text: "On leave", expiresAt: null },
+    });
+
+    mutations.mergeUsers([user]);
+    await renderWithCard(<UserCardTrigger userId={PERSON}>Ashley</UserCardTrigger>);
+
+    const card = await openCard("Ashley");
+
+    expect(within(card).getByText("🌴 On leave")).toBeTruthy();
+
+    act(() => {
+      mutations.setPresence([{ userId: PERSON, presence: "online", statusText: null }]);
+    });
+
+    expect(within(card).queryByText("🌴 On leave")).toBeNull();
   });
 });

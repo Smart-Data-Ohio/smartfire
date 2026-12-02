@@ -188,22 +188,197 @@ describe("mock sidebar organisation", () => {
       expect(out.membership.roomCategoryId).toBeNull();
     });
 
-    it("refuses direct and voice rooms (422) and unknown categories (404)", async () => {
+    it("assigns direct messages, voice and stage rooms to personal categories and rejects unknown categories (404)", async () => {
       const { server } = harness();
 
-      const direct = await send(server, "PUT", `/api/v1/rooms/${ROOM_IDS.dmMaya}/category`, {
-        roomCategoryId: CATEGORY_IDS.team,
-      });
+      for (const roomId of [
+        ROOM_IDS.dmMaya,
+        ROOM_IDS.dmEmber,
+        ROOM_IDS.groupDm,
+        ROOM_IDS.lounge,
+        ROOM_IDS.townHall,
+      ]) {
+        const assigned = await expectStatus<SidebarRowType>(
+          server,
+          "PUT",
+          `/api/v1/rooms/${roomId}/category`,
+          { roomCategoryId: CATEGORY_IDS.team },
+          200,
+        );
 
-      const voice = await send(server, "PUT", `/api/v1/rooms/${ROOM_IDS.lounge}/category`, {
-        roomCategoryId: CATEGORY_IDS.team,
-      });
+        expect(assigned.membership.roomCategoryId).toBe(CATEGORY_IDS.team);
+      }
+
+      // Closing and reopening a categorized DM preserves its category.
+      await expectStatus(server, "POST", `/api/v1/directs/${ROOM_IDS.dmEmber}/close`, null, 204);
+
+      const reopened = await expectStatus<SidebarRowType>(
+        server,
+        "DELETE",
+        `/api/v1/directs/${ROOM_IDS.dmEmber}/close`,
+        null,
+        200,
+      );
+
+      expect(reopened.membership.roomCategoryId).toBe(CATEGORY_IDS.team);
+
+      // Deleting the category clears roomCategoryId on DMs inside it too.
+      await expectStatus(
+        server,
+        "DELETE",
+        `/api/v1/room_categories/${CATEGORY_IDS.team}`,
+        null,
+        204,
+      );
+      expect((await rowOf(server, ROOM_IDS.dmEmber))?.membership.roomCategoryId).toBeNull();
+      expect((await rowOf(server, ROOM_IDS.groupDm))?.membership.roomCategoryId).toBeNull();
 
       const unknown = await send(server, "PUT", `/api/v1/rooms/${ROOM_IDS.general}/category`, {
         roomCategoryId: 99,
       });
 
-      expect([direct.status, voice.status, unknown.status]).toEqual([422, 422, 404]);
+      expect(unknown.status).toBe(404);
+    });
+
+    it("rejects category assignment on a left group DM and skips it on category delete", async () => {
+      const { server } = harness();
+
+      await expectStatus(
+        server,
+        "PUT",
+        `/api/v1/rooms/${ROOM_IDS.groupDm}/category`,
+        { roomCategoryId: CATEGORY_IDS.team },
+        200,
+      );
+      await expectStatus(
+        server,
+        "DELETE",
+        `/api/v1/rooms/${ROOM_IDS.groupDm}/membership`,
+        null,
+        200,
+      );
+
+      const refused = await send(server, "PUT", `/api/v1/rooms/${ROOM_IDS.groupDm}/category`, {
+        roomCategoryId: CATEGORY_IDS.launch,
+      });
+
+      expect(refused.status).toBe(404);
+
+      const events = collect(server);
+
+      await expectStatus(
+        server,
+        "DELETE",
+        `/api/v1/room_categories/${CATEGORY_IDS.team}`,
+        null,
+        204,
+      );
+
+      const decoded = events.map((event) =>
+        Schema.decodeUnknownSync(SyncEvent)(parseJson(JSON.stringify(event)) ?? null),
+      );
+
+      expect(
+        decoded.some(
+          (event) =>
+            event.type === "sidebar.row.upserted" && event.data.room.id === ROOM_IDS.groupDm,
+        ),
+      ).toBe(false);
+    });
+
+    it("emits no event on a no-op assignment, and removes closed DMs before category removal", async () => {
+      const { server } = harness();
+
+      await expectStatus(
+        server,
+        "PUT",
+        `/api/v1/rooms/${ROOM_IDS.dmEmber}/category`,
+        { roomCategoryId: CATEGORY_IDS.team },
+        200,
+      );
+
+      const noopEvents = collect(server);
+
+      await expectStatus(
+        server,
+        "PUT",
+        `/api/v1/rooms/${ROOM_IDS.dmEmber}/category`,
+        { roomCategoryId: CATEGORY_IDS.team },
+        200,
+      );
+      expect(noopEvents).toEqual([]);
+
+      await expectStatus(server, "POST", `/api/v1/directs/${ROOM_IDS.dmEmber}/close`, null, 204);
+
+      const deleteEvents = collect(server);
+
+      await expectStatus(
+        server,
+        "DELETE",
+        `/api/v1/room_categories/${CATEGORY_IDS.team}`,
+        null,
+        204,
+      );
+
+      const decoded = deleteEvents.map((event) =>
+        Schema.decodeUnknownSync(SyncEvent)(parseJson(JSON.stringify(event)) ?? null),
+      );
+
+      const removedIndex = decoded.findIndex(
+        (event) => event.type === "sidebar.row.removed" && event.data.roomId === ROOM_IDS.dmEmber,
+      );
+
+      const categoryRemovedIndex = decoded.findIndex(
+        (event) => event.type === "sidebar.category.removed",
+      );
+
+      expect(removedIndex).toBeGreaterThanOrEqual(0);
+      expect(categoryRemovedIndex).toBeGreaterThan(removedIndex);
+    });
+
+    it("assigns category and unstars atomically with unfavorite: true, leaving the star intact on 404", async () => {
+      const { server } = harness();
+
+      // Failing 404 leaves Maya starred.
+      const missing = await send(server, "PUT", `/api/v1/rooms/${ROOM_IDS.dmMaya}/category`, {
+        roomCategoryId: 99,
+        unfavorite: true,
+      });
+
+      expect(missing.status).toBe(404);
+      expect((await rowOf(server, ROOM_IDS.dmMaya))?.membership.favoritePosition).not.toBeNull();
+
+      // Valid move atomically sets category and clears favoritePosition in one sync event.
+      const events = collect(server);
+
+      const moved = await expectStatus<SidebarRowType>(
+        server,
+        "PUT",
+        `/api/v1/rooms/${ROOM_IDS.dmMaya}/category`,
+        { roomCategoryId: CATEGORY_IDS.team, unfavorite: true },
+        200,
+      );
+
+      expect(moved.membership.roomCategoryId).toBe(CATEGORY_IDS.team);
+      expect(moved.membership.favoritePosition).toBeNull();
+      expect(events.map((event) => event.type)).toEqual(["sidebar.row.upserted"]);
+
+      // Re-star Maya while keeping underlying Team category, then atomically unstar into Team again.
+      await expectStatus(server, "POST", `/api/v1/rooms/${ROOM_IDS.dmMaya}/favorite`, null, 200);
+
+      const unstarEvents = collect(server);
+
+      const unstarred = await expectStatus<SidebarRowType>(
+        server,
+        "PUT",
+        `/api/v1/rooms/${ROOM_IDS.dmMaya}/category`,
+        { roomCategoryId: CATEGORY_IDS.team, unfavorite: true },
+        200,
+      );
+
+      expect(unstarred.membership.roomCategoryId).toBe(CATEGORY_IDS.team);
+      expect(unstarred.membership.favoritePosition).toBeNull();
+      expect(unstarEvents.map((event) => event.type)).toEqual(["sidebar.row.upserted"]);
     });
 
     it("favourites append, unfavourites leave a gap, a move renumbers from 0", async () => {

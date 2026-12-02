@@ -120,6 +120,15 @@ pub(crate) async fn run<U: Identified + Send + Sync + 'static>(
     // Counted before the resume point is read, so a skip from here on is built instead, or its
     // gap marker lands past the point and is read.
     let _person = OpenPerson::new(&engine, user_id);
+    // Subscribe to the head and read the resume point before opening the session so transitions
+    // published while establishing it (such as this person coming online) arrive right after
+    // `welcome` instead of being skipped past.
+    let mut head = engine.ring.watch();
+    head.mark_unchanged();
+    let point = resume
+        .as_ref()
+        .map(|point| (point.epoch.as_str(), point.seq));
+    let start = engine.ring.resume(point);
     let session = engine.handler.open(user.clone(), device_class).await;
     let mut connection = Connection {
         engine: engine.clone(),
@@ -133,13 +142,7 @@ pub(crate) async fn run<U: Identified + Send + Sync + 'static>(
     };
     connection.follow(topics).await;
 
-    // Subscribe to the head before reading, so nothing published from here on goes unnoticed.
-    let mut head = engine.ring.watch();
-    head.mark_unchanged();
-    let point = resume
-        .as_ref()
-        .map(|point| (point.epoch.as_str(), point.seq));
-    let welcome = connection.welcome(engine.ring.resume(point));
+    let welcome = connection.welcome(start);
     let mut bye = None;
     if connection
         .send(&mut sink, &[encode(&welcome)])

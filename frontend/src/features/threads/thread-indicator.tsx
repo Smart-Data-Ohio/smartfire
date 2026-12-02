@@ -67,12 +67,14 @@ export function ThreadIndicator({ message }: { readonly message: MessageDTO }) {
         {secret ? <PrivateGlyph /> : null}
         <span className="thread-indicator-count">{count}</span>
         {unread ? <span className="thread-indicator-dot" aria-hidden="true" /> : null}
-        <time className="thread-indicator-last" dateTime={indicator.lastReplyAt} aria-hidden="true">
-          {last}
-        </time>
-        <span className="thread-indicator-view" aria-hidden="true">
-          View thread
-          <Icon name="chevron-right" size={14} />
+        <span className="thread-indicator-swap" aria-hidden="true">
+          <time className="thread-indicator-last" dateTime={indicator.lastReplyAt}>
+            {last}
+          </time>
+          <span className="thread-indicator-view">
+            View thread
+            <Icon name="chevron-right" size={14} />
+          </span>
         </span>
       </button>
       {work === null ? null : (

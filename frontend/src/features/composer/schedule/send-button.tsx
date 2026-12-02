@@ -1,7 +1,8 @@
 import { useState } from "react";
+import { useAppearance } from "../../../lib/appearance.ts";
 import { COARSE_QUERY, PHONE_QUERY } from "../../../lib/breakpoints.ts";
 import { useLongPress } from "../../../lib/long-press.ts";
-import { shortcutKeys } from "../../../lib/shortcuts.ts";
+import { IS_APPLE, sendShortcutKeys } from "../../../lib/shortcuts.ts";
 import { Button } from "../../../ui/button.tsx";
 import type { IconName } from "../../../ui/icons/icon.tsx";
 import { Menu, MenuItem, MenuSeparator } from "../../../ui/menu.tsx";
@@ -41,6 +42,7 @@ function touchPhone(): boolean {
  * presets; the chevron stays in the tab order and shows itself when the keyboard reaches it.
  */
 export function SendButton({ canSend, waiting, onSend, schedule }: SendButtonProps) {
+  const { enterToSend } = useAppearance();
   const [menuOpen, setMenuOpen] = useState(false);
   const schedulable = schedule !== null && canSend && !waiting;
 
@@ -50,14 +52,14 @@ export function SendButton({ canSend, waiting, onSend, schedule }: SendButtonPro
   );
 
   const send = (
-    <Tooltip content="Send" shortcut={shortcutKeys("send")} describe={false}>
+    <Tooltip content="Send" shortcut={sendShortcutKeys(enterToSend)} describe={false}>
       <Button
         variant={canSend || waiting ? "primary" : "ghost"}
         size="sm"
         icon="send"
         className="composer-send"
         aria-label={waiting ? "Sending when uploads finish" : "Send message"}
-        aria-keyshortcuts="Enter"
+        aria-keyshortcuts={enterToSend ? "Enter" : IS_APPLE ? "Meta+Enter" : "Control+Enter"}
         disabled={!canSend && !waiting}
         loading={waiting}
         onMouseDown={(event) => event.preventDefault()}

@@ -3,7 +3,7 @@ import type { RoomKind } from "../../src/gen/RoomKind.ts";
 import type { RoomMutation } from "../../src/gen/RoomMutation.ts";
 import type { User } from "../../src/gen/User.ts";
 import { conflict, forbidden, HttpError, notFound, ok, validation } from "../http.ts";
-import { field, isNumber, isRecord, isString, type Json } from "../json.ts";
+import { field, isBoolean, isNumber, isRecord, isString, type Json } from "../json.ts";
 import type { AdminModule } from "../s2/admin.ts";
 import { firstId, type Route, route, type S2Context } from "../s2/context.ts";
 import { lookupIcon } from "../s2/emoji.ts";
@@ -59,6 +59,39 @@ function roomInvalid(field: string, detail: string, message: string): HttpError 
   return new HttpError(422, { ...invalid.error, message });
 }
 
+type OpenCreateRequest =
+  | { readonly addEveryone: true }
+  | { readonly addEveryone: false; readonly userIds: readonly number[] };
+
+interface CreationReplay {
+  readonly record: RoomRecord;
+  readonly openRequest: OpenCreateRequest | null;
+}
+
+const isOpenEligible = (user: User): boolean =>
+  user.status === "active" && user.agent?.kind !== "personal";
+
+const normalizedOpenUserIds = (ids: readonly number[]): readonly number[] =>
+  [...new Set([VIEWER_ID, ...ids])].sort((a, b) => a - b);
+
+const sameOpenRequest = (
+  left: OpenCreateRequest | null,
+  right: OpenCreateRequest | null,
+): boolean => {
+  if (left === null || right === null || left.addEveryone !== right.addEveryone) {
+    return false;
+  }
+
+  if (left.addEveryone || right.addEveryone) {
+    return true;
+  }
+
+  return (
+    left.userIds.length === right.userIds.length &&
+    left.userIds.every((id, index) => id === right.userIds[index])
+  );
+};
+
 /** Form/API room management on the explicit membership semantics of the classic writes. */
 export function createRoomManagement(
   ctx: S2Context,
@@ -66,7 +99,7 @@ export function createRoomManagement(
   huddles: Pick<Huddles, "roomRoles" | "reviseRoom" | "removeRoom">,
   revokeForMembership: (roomId: number, userId: number) => void = () => {},
 ): RoomManagement {
-  const creationKeys = new WeakMap<ReturnType<S2Context["world"]>, Map<string, RoomRecord>>();
+  const creationKeys = new WeakMap<ReturnType<S2Context["world"]>, Map<string, CreationReplay>>();
   const viewer = () => ctx.world().users.get(VIEWER_ID);
   const isAdmin = () => viewer()?.role === "administrator";
   const canCreate = () => isAdmin() || !admin.roomCreationRestricted();
@@ -92,19 +125,19 @@ export function createRoomManagement(
     const direct = type === "direct";
 
     const selected =
-      type === "open"
-        ? active.map((user) => user.id)
-        : record === null
-          ? direct
-            ? []
-            : [VIEWER_ID]
-          : active.filter((user) => members.includes(user.id)).map((user) => user.id);
+      record === null
+        ? direct
+          ? []
+          : [VIEWER_ID]
+        : active.filter((user) => members.includes(user.id)).map((user) => user.id);
 
     const others = members.filter((id) => id !== VIEWER_ID);
 
     const candidates = direct
       ? active.filter((user) => user.id !== VIEWER_ID && !members.includes(user.id))
-      : active;
+      : record === null && type === "open"
+        ? active.filter(isOpenEligible)
+        : active;
 
     const capable = record === null ? false : groupCapable(record);
 
@@ -173,33 +206,56 @@ export function createRoomManagement(
     if (type === "direct") throw validation("type", "Use the direct message endpoint");
 
     const keys =
-      type === "open" ? ["type", "name", "iconName"] : ["type", "name", "iconName", "userIds"];
-
-    if (creating) keys.push("clientRoomId");
-    else keys.push("topic", "voiceBitrate", "voiceUserLimit");
+      type === "open"
+        ? creating
+          ? ["type", "name", "iconName", "userIds", "addEveryone", "clientRoomId"]
+          : ["type", "name", "iconName", "topic", "voiceBitrate", "voiceUserLimit"]
+        : creating
+          ? ["type", "name", "iconName", "userIds", "clientRoomId"]
+          : ["type", "name", "iconName", "userIds", "topic", "voiceBitrate", "voiceUserLimit"];
 
     if (Object.keys(body).some((key) => !keys.includes(key)))
       throw validation("base", "Unknown room field");
 
+    const rawAddEveryone = field(body, "addEveryone");
+    let addEveryone = false;
+
+    if (type === "open" && creating && rawAddEveryone !== undefined) {
+      if (!isBoolean(rawAddEveryone)) throw validation("addEveryone", "must be a boolean");
+
+      addEveryone = rawAddEveryone;
+    }
+
     const raw = field(body, "userIds");
     const ids: number[] = [];
-    // An update may leave the members out to keep them; creating names them.
+    const rawIds: number[] = [];
+    // An update may leave the members out to keep them; creating names them (optional for open).
     const membersSent = raw !== undefined;
 
-    if (type !== "open" && (creating || membersSent)) {
+    if (
+      (type !== "open" && (creating || membersSent)) ||
+      (type === "open" && creating && membersSent)
+    ) {
       if (!Array.isArray(raw)) throw validation("userIds", "must be an array of numeric ids");
 
       for (const value of raw) {
         if (!isNumber(value) || !Number.isInteger(value))
           throw validation("userIds", "must be an array of numeric ids");
 
-        if (ctx.world().users.has(value) && !ids.includes(value)) ids.push(value);
+        rawIds.push(value);
+
+        const user = ctx.world().users.get(value);
+
+        if (user !== undefined && (type !== "open" || isOpenEligible(user)) && !ids.includes(value))
+          ids.push(value);
       }
     }
 
     return {
       type,
       ids,
+      rawIds,
+      addEveryone,
       membersSent,
       hasRemainingIds: Array.isArray(raw) && raw.length > 0,
       name: nullableString(body, "name", creating),
@@ -270,30 +326,54 @@ export function createRoomManagement(
 
     const key = `${VIEWER_ID}:${rawKey.trim()}`;
     const world = ctx.world();
-    const keys = creationKeys.get(world) ?? new Map<string, RoomRecord>();
+    const keys = creationKeys.get(world) ?? new Map<string, CreationReplay>();
     const replay = keys.get(key);
 
-    const memberIds = input.type === "open" ? activeUsers().map((user) => user.id) : input.ids;
+    const openRequest: OpenCreateRequest | null =
+      input.type === "open"
+        ? input.addEveryone
+          ? { addEveryone: true }
+          : { addEveryone: false, userIds: normalizedOpenUserIds(input.rawIds) }
+        : null;
+
+    const memberIds =
+      input.type === "open"
+        ? input.addEveryone
+          ? activeUsers()
+              .filter(isOpenEligible)
+              .map((user) => user.id)
+          : [VIEWER_ID, ...input.ids.filter((id) => id !== VIEWER_ID)]
+        : input.ids;
 
     if (input.type === "stage" && !memberIds.includes(VIEWER_ID)) memberIds.unshift(VIEWER_ID);
 
     const normalizedIcon = normalizeIcon(input.iconName);
 
     // Like the API's room-backed key, edits can make a replay conflict with the current room.
+    // Open rooms compare against the recorded creation mode + normalized userIds rather than the
+    // live roster, so another member joining before a retry does not break idempotency.
     if (replay !== undefined) {
-      const requested = new Set(memberIds);
-      const existing = new Set(replay.memberIds);
+      const membersMatch =
+        input.type === "open"
+          ? sameOpenRequest(openRequest, replay.openRequest)
+          : (() => {
+              const requested = new Set(memberIds);
+              const existing = new Set(replay.record.memberIds);
+
+              return (
+                requested.size === existing.size && [...requested].every((id) => existing.has(id))
+              );
+            })();
 
       if (
-        replay.room.kind !== input.type ||
-        replay.room.name !== (input.name ?? null) ||
-        replay.room.iconName !== normalizedIcon ||
-        (input.type !== "open" &&
-          (requested.size !== existing.size || [...requested].some((id) => !existing.has(id))))
+        replay.record.room.kind !== input.type ||
+        replay.record.room.name !== (input.name ?? null) ||
+        replay.record.room.iconName !== normalizedIcon ||
+        !membersMatch
       )
         throw conflict("clientRoomId was already used with different room parameters");
 
-      return ok(result(replay));
+      return ok(result(replay.record));
     }
 
     const iconName = icon(input.iconName, null);
@@ -330,7 +410,7 @@ export function createRoomManagement(
     };
 
     world.rooms.set(id, record);
-    keys.set(key, record);
+    keys.set(key, { record, openRequest });
     creationKeys.set(world, keys);
     huddles.reviseRoom(record, []);
     publish(record);
@@ -400,13 +480,7 @@ export function createRoomManagement(
         input.voiceUserLimit === undefined ? record.room.voiceUserLimit : input.voiceUserLimit,
     };
     record.memberIds =
-      input.type === "open"
-        ? oldType === "open"
-          ? record.memberIds
-          : [...new Set([...record.memberIds, ...activeUsers().map((user) => user.id)])]
-        : input.membersSent
-          ? input.ids
-          : record.memberIds;
+      input.type === "open" ? record.memberIds : input.membersSent ? input.ids : record.memberIds;
 
     for (const id of previousMembers) {
       if (!record.memberIds.includes(id)) revokeForMembership(roomId, id);

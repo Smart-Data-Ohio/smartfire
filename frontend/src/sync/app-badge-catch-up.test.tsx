@@ -92,6 +92,7 @@ const serve = (rows: ReturnType<typeof sidebarRowFixture>[]) =>
     yield* api.reply("GET /boot", { ...boot, csrfToken: "token" });
     yield* api.reply("GET /blocks", { viewerId: meFixture.user.id, people: [], revision: 0 });
     yield* api.reply("GET /sidebar", sidebarFixture(rows));
+    yield* api.reply("GET /presence", { presences: [] });
   });
 
 /** Starts the engine, opens the app, and lets the first welcome catch the sidebar up. */

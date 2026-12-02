@@ -76,10 +76,25 @@ impl FromSql for RoomType {
     }
 }
 
-#[derive(Clone, Copy)]
-enum OpenRoomGrants {
+/// How an open room grants initial memberships on creation or conversion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenRoomGrants {
+    /// Grant every active non-personal-agent user after commit (`Rooms::Open`'s Rails callback).
     AfterCommit,
+    /// Grant every active non-personal-agent user inside the caller's transaction.
     InTransaction,
+    /// Grant only explicitly supplied `user_ids`; no automatic workspace-wide grant.
+    Explicit,
+}
+
+/// Parameters for [`Room::create_with_icon`].
+pub struct CreateRoomOptions<'a> {
+    pub room_type: RoomType,
+    pub name: Option<&'a str>,
+    pub icon_name: Option<&'a str>,
+    pub creator_id: i64,
+    pub user_ids: &'a [i64],
+    pub open_grants: OpenRoomGrants,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -350,6 +365,7 @@ impl Room {
                     tx.after_commit(move |tx| grant_to_active_users(tx, id))
                 }
                 OpenRoomGrants::InTransaction => grant_to_active_users(tx, id)?,
+                OpenRoomGrants::Explicit => {}
             }
         }
         Self::find(tx.conn(), id)
@@ -393,7 +409,7 @@ impl Room {
         )
     }
 
-    fn create_for_with_grants(
+    pub fn create_for_with_grants(
         tx: &mut Tx<'_>,
         room_type: RoomType,
         name: Option<&str>,
@@ -406,8 +422,22 @@ impl Room {
             super::ignore_policy::require_contact(tx.conn(), creator_id, user_ids)?;
         }
         let key = (room_type == RoomType::Direct).then(|| Self::direct_member_key_for(user_ids));
-        let mut room = Self::insert(tx, room_type, name, creator_id, key.as_deref(), grants)?;
+        let insert_grants = match grants {
+            OpenRoomGrants::InTransaction => OpenRoomGrants::Explicit,
+            other => other,
+        };
+        let mut room = Self::insert(
+            tx,
+            room_type,
+            name,
+            creator_id,
+            key.as_deref(),
+            insert_grants,
+        )?;
         room.grant_to(tx, user_ids)?;
+        if room_type == RoomType::Open && grants == OpenRoomGrants::InTransaction {
+            grant_to_active_users(tx, room.id)?;
+        }
         if room_type == RoomType::Stage {
             room.make_creator_the_host(tx)?;
         }
@@ -426,9 +456,36 @@ impl Room {
         user_ids: &[i64],
         resolves: impl FnOnce(&Connection, &str) -> Result<bool>,
     ) -> Result<Self> {
-        let icon_name = Self::normalize_icon_name(icon_name);
+        Self::create_with_icon(
+            tx,
+            CreateRoomOptions {
+                room_type,
+                name,
+                icon_name,
+                creator_id,
+                user_ids,
+                open_grants: OpenRoomGrants::AfterCommit,
+            },
+            resolves,
+        )
+    }
+
+    /// [`Self::create_for_with_icon`] with an explicit [`OpenRoomGrants`] policy.
+    pub fn create_with_icon(
+        tx: &mut Tx<'_>,
+        options: CreateRoomOptions<'_>,
+        resolves: impl FnOnce(&Connection, &str) -> Result<bool>,
+    ) -> Result<Self> {
+        let icon_name = Self::normalize_icon_name(options.icon_name);
         validate_icon(tx.conn(), icon_name.as_deref(), resolves)?;
-        let mut room = Self::create_for(tx, room_type, name, creator_id, user_ids)?;
+        let mut room = Self::create_for_with_grants(
+            tx,
+            options.room_type,
+            options.name,
+            options.creator_id,
+            options.user_ids,
+            options.open_grants,
+        )?;
         if icon_name.is_some() {
             tx.conn().execute_cached(
                 "UPDATE rooms SET icon_name=? WHERE id=?",
@@ -645,6 +702,17 @@ impl Room {
         name: Option<Option<&str>>,
         room_type: Option<RoomType>,
     ) -> Result<()> {
+        self.update_with_grants(tx, name, room_type, OpenRoomGrants::AfterCommit)
+    }
+
+    /// [`Self::update`] with an explicit [`OpenRoomGrants`] policy when converting to `Open`.
+    pub fn update_with_grants(
+        &mut self,
+        tx: &mut Tx<'_>,
+        name: Option<Option<&str>>,
+        room_type: Option<RoomType>,
+        grants: OpenRoomGrants,
+    ) -> Result<()> {
         let name = name
             .map(|n| n.map(str::to_string))
             .filter(|n| *n != self.name);
@@ -678,7 +746,13 @@ impl Room {
         )?;
         if room_type == Some(RoomType::Open) && self.deleted_at.is_none() {
             let id = self.id;
-            tx.after_commit(move |tx| grant_to_active_users(tx, id));
+            match grants {
+                OpenRoomGrants::AfterCommit => {
+                    tx.after_commit(move |tx| grant_to_active_users(tx, id));
+                }
+                OpenRoomGrants::InTransaction => grant_to_active_users(tx, id)?,
+                OpenRoomGrants::Explicit => {}
+            }
         }
         Ok(())
     }
@@ -693,13 +767,33 @@ impl Room {
         icon_name: Option<Option<&str>>,
         resolves: impl FnOnce(&Connection, &str) -> Result<bool>,
     ) -> Result<()> {
+        self.update_with_icon_and_grants(
+            tx,
+            name,
+            room_type,
+            icon_name,
+            OpenRoomGrants::AfterCommit,
+            resolves,
+        )
+    }
+
+    /// [`Self::update_with_icon`] with an explicit [`OpenRoomGrants`] policy.
+    pub fn update_with_icon_and_grants(
+        &mut self,
+        tx: &mut Tx<'_>,
+        name: Option<Option<&str>>,
+        room_type: Option<RoomType>,
+        icon_name: Option<Option<&str>>,
+        grants: OpenRoomGrants,
+        resolves: impl FnOnce(&Connection, &str) -> Result<bool>,
+    ) -> Result<()> {
         let icon_name = icon_name
             .map(Self::normalize_icon_name)
             .filter(|name| *name != self.icon_name);
         if let Some(icon_name) = &icon_name {
             validate_icon(tx.conn(), icon_name.as_deref(), resolves)?;
         }
-        self.update(tx, name, room_type)?;
+        self.update_with_grants(tx, name, room_type, grants)?;
         if let Some(icon_name) = icon_name {
             self.updated_at = tx.now();
             tx.conn().execute_cached(
@@ -1053,6 +1147,37 @@ impl Room {
         self.room_type.default_involvement()
     }
 
+    /// Active users granted access to workspace-wide open rooms: `User.active` excluding
+    /// personal agents (`Rooms::Open#grant_access_to_all_users`).
+    pub fn active_open_room_user_ids(conn: &Connection) -> Result<Vec<i64>> {
+        query_all(
+            conn,
+            r#"SELECT "users"."id" FROM "users" WHERE "users"."status" = ? AND NOT EXISTS (SELECT 1 FROM agents WHERE agents.user_id=users.id AND agents.kind='personal')"#,
+            [0],
+            |r| r.get(0),
+        )
+    }
+
+    /// Active non-personal-agent users among `user_ids` eligible for explicit open-room grants.
+    pub fn filter_active_open_room_user_ids(
+        conn: &Connection,
+        user_ids: &[i64],
+    ) -> Result<Vec<i64>> {
+        if user_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        query_all(
+            conn,
+            r#"SELECT "users"."id" FROM "users" WHERE "users"."status" = ? AND "users"."role" != ? AND "users"."id" IN (SELECT value FROM json_each(?)) AND NOT EXISTS (SELECT 1 FROM agents WHERE agents.user_id=users.id AND agents.kind='personal')"#,
+            params![
+                crate::Status::Active,
+                crate::Role::WebhookAuthor,
+                serde_json::json!(user_ids).to_string()
+            ],
+            |r| r.get(0),
+        )
+    }
+
     pub fn reload(&mut self, conn: &Connection) -> Result<()> {
         *self = Self::find(conn, self.id)?;
         Ok(())
@@ -1119,12 +1244,7 @@ fn validate_icon(
 /// `memberships.grant_to(User.active)`, from `Rooms::Open`'s `after_save_commit`, unless the
 /// room was deleted meanwhile.
 fn grant_to_active_users(tx: &mut Tx<'_>, room_id: i64) -> Result<()> {
-    let user_ids: Vec<i64> = query_all(
-        tx.conn(),
-        r#"SELECT "users"."id" FROM "users" WHERE "users"."status" = ? AND NOT EXISTS (SELECT 1 FROM agents WHERE agents.user_id=users.id AND agents.kind='personal')"#,
-        [0],
-        |r| r.get(0),
-    )?;
+    let user_ids = Room::active_open_room_user_ids(tx.conn())?;
     let room = Room::find(tx.conn(), room_id)?;
     if room.deleted() {
         return Ok(());

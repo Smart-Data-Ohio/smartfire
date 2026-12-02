@@ -1,7 +1,7 @@
 //! Format-independent writes shared by the classic room forms and the JSON API.
 use crate::app::AppCtx;
 use crate::controllers::presenters::page::db_error;
-use campfire_db::{Room, RoomType, User};
+use campfire_db::{OpenRoomGrants, Room, RoomType, User};
 use campfire_kit::{Ctx, Result};
 
 pub struct RoomChanges {
@@ -15,6 +15,8 @@ pub struct RoomChanges {
 pub enum RoomTypeUpdate {
     Keep,
     Set(RoomType),
+    /// Keep or convert to `Open` without automatically adding non-members.
+    SetOpenKeepMembers,
     KeepClosed,
 }
 
@@ -79,21 +81,27 @@ pub async fn update_with_topic(
         .db
         .write(move |tx| {
             let mut room = Room::find(tx.conn(), room.id)?;
-            let kind = match type_update {
-                RoomTypeUpdate::Keep => None,
-                RoomTypeUpdate::Set(kind) => Some(kind),
-                RoomTypeUpdate::KeepClosed if room.room_type == RoomType::Closed => None,
+            let (kind, open_grants) = match type_update {
+                RoomTypeUpdate::Keep => (None, OpenRoomGrants::AfterCommit),
+                RoomTypeUpdate::Set(kind) => (Some(kind), OpenRoomGrants::AfterCommit),
+                RoomTypeUpdate::SetOpenKeepMembers => {
+                    (Some(RoomType::Open), OpenRoomGrants::Explicit)
+                }
+                RoomTypeUpdate::KeepClosed if room.room_type == RoomType::Closed => {
+                    (None, OpenRoomGrants::AfterCommit)
+                }
                 RoomTypeUpdate::KeepClosed => {
                     let mut errors = campfire_db::Errors::default();
                     errors.add("user_ids", "is required");
                     return Err(campfire_db::Error::RecordInvalid(errors));
                 }
             };
-            room.update_with_icon(
+            room.update_with_icon_and_grants(
                 tx,
                 changes.name.as_ref().map(|n| n.as_deref()),
                 kind,
                 changes.icon.as_ref().map(|i| i.as_deref()),
+                open_grants,
                 crate::rich_text::room_icon_resolves,
             )?;
             if let Some(topic) = changes.topic {

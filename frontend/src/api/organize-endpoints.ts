@@ -5,6 +5,7 @@
  * its sync event, which the reply has already landed.
  */
 import { Effect } from "effect";
+import type { AssignRoomCategory } from "../gen/AssignRoomCategory.ts";
 import type { CreateRoomCategory } from "../gen/CreateRoomCategory.ts";
 import type { FavoriteList } from "../gen/FavoriteList.ts";
 import type { Involvement } from "../gen/Involvement.ts";
@@ -71,13 +72,17 @@ export const reorderCategories = Effect.fn("api.reorderCategories")(function* (
   );
 });
 
-/** `PUT /rooms/:id/category`: into a category, or out with `null`. Open and closed channels only. */
+/** `PUT /rooms/:id/category`: into a personal category, or out with `null` (any conversation). */
 export const assignCategory = Effect.fn("api.assignCategory")(function* (
   roomId: number,
   roomCategoryId: number | null,
+  unfavorite?: boolean,
 ) {
+  const body: AssignRoomCategory =
+    unfavorite === undefined ? { roomCategoryId } : { roomCategoryId, unfavorite };
+
   return yield* call(
-    { method: "PUT", path: `/rooms/${roomId}/category`, body: { roomCategoryId } },
+    { method: "PUT", path: `/rooms/${roomId}/category`, body },
     wire<SidebarRow>(SidebarRowSchema),
   );
 });

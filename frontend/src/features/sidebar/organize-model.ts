@@ -48,6 +48,11 @@ export interface DropContext {
   readonly sharedHome: (roomId: number) => number | null;
   /** The shared categories in their order, shown or not. */
   readonly sharedCategories: readonly WorkspaceCategory[];
+  /**
+   * Every shown favourite across the full sidebar when the current view filters Favourites (the
+   * DMs tab), so drops map cleanly onto the server's full favourite order.
+   */
+  readonly favorites?: readonly SidebarRow[];
 }
 
 export const PERSONAL_DROPS: DropContext = {
@@ -91,6 +96,10 @@ function withSharedHome(
   row: SidebarRow,
   context: DropContext,
 ): readonly SidebarSection[] {
+  if (row.room.kind === "direct") {
+    return sections;
+  }
+
   const homeId = context.sharedHome(row.room.id);
   const home = context.sharedCategories.find((category) => category.id === homeId);
 
@@ -164,10 +173,10 @@ export function personallyPlaced(row: SidebarRow): boolean {
 
 /**
  * The slot a room dropped on `section` goes to in the viewer's own organisation, or `null` when
- * it can't go there. Categories take open and closed channels only. Leaving Favourites or a
- * category puts the room back where the shared layout has it (`home`, its shared category): a
- * drop there or, without one, on its own list (Channels, Boards, Voice or Direct messages) does
- * that.
+ * it can't go there. Personal categories take any conversation. Leaving Favourites or a personal
+ * category puts the room back where the shared layout has it (`home`, its shared category for
+ * non-direct rooms): a drop there or, without one, on its own list (Channels, Boards, Voice or
+ * Direct messages) does that.
  * `favoriteIndex` is where among the favourites it was dropped.
  */
 export function slotForSection(
@@ -176,8 +185,8 @@ export function slotForSection(
   favoriteIndex: number,
   home: number | null = null,
 ): RoomSlot | null {
-  const favorite = row.membership.favoritePosition !== null;
-  const ownList = home === null && homeSection(row) === section.kind;
+  const sharedHome = row.room.kind === "direct" ? null : home;
+  const ownList = sharedHome === null && homeSection(row) === section.kind;
 
   switch (section.kind) {
     case "favorites":
@@ -187,17 +196,14 @@ export function slotForSection(
         ? { kind: "category", categoryId: section.category.id }
         : null;
     case "shared":
-      return home !== null && section.sharedCategory?.id === home ? { kind: "channels" } : null;
+      return sharedHome !== null && section.sharedCategory?.id === sharedHome
+        ? { kind: "home" }
+        : null;
     case "channels":
-      if (canCategorize(row)) {
-        return home === null ? { kind: "channels" } : null;
-      }
-
-      return favorite && ownList ? { kind: "unfavorite" } : null;
     case "boards":
     case "voice":
     case "direct":
-      return favorite && ownList ? { kind: "unfavorite" } : null;
+      return ownList ? { kind: "home" } : null;
   }
 }
 
@@ -224,6 +230,62 @@ export function sharedGroupFor(
 }
 
 /**
+ * Builds an O(1) mapper from a 0-based insertion index among `visibleOthers` (filtered favourites
+ * in the DMs tab) to the corresponding 0-based index among all shown favourites (`fullFavorites`).
+ */
+export function favoriteSlotMapper(
+  fullFavorites: readonly SidebarRow[],
+  visibleOthers: readonly SidebarRow[],
+  rowId: number,
+): (visibleIndex: number) => number {
+  const fullIndexById = new Map<number, number>();
+  const fullOtherIndexById = new Map<number, number>();
+
+  for (let i = 0; i < fullFavorites.length; i += 1) {
+    const candidate = fullFavorites[i];
+
+    if (candidate === undefined) continue;
+
+    fullIndexById.set(candidate.room.id, i);
+
+    if (candidate.room.id !== rowId) {
+      fullOtherIndexById.set(candidate.room.id, fullOtherIndexById.size);
+    }
+  }
+
+  const current = fullIndexById.get(rowId) ?? -1;
+  const fullOtherCount = fullOtherIndexById.size;
+
+  const visibleCurrent =
+    current === -1
+      ? -1
+      : visibleOthers.filter((candidate) => (fullIndexById.get(candidate.room.id) ?? -1) < current)
+          .length;
+
+  return (visibleIndex: number): number => {
+    if (current !== -1 && visibleIndex === visibleCurrent) {
+      return current;
+    }
+
+    const anchor = visibleOthers[visibleIndex];
+
+    if (anchor !== undefined) {
+      return fullOtherIndexById.get(anchor.room.id) ?? fullOtherCount;
+    }
+
+    const after = visibleOthers[visibleIndex - 1];
+
+    if (after !== undefined) {
+      const at = fullOtherIndexById.get(after.room.id);
+
+      return at === undefined ? fullOtherCount : at + 1;
+    }
+
+    return fullOtherCount;
+  };
+}
+
+/**
  * Where a room dropped on `section` lands, or `null` when it can't go there. `index` is the
  * 0-based place among the section's other rows: among the favourites, or, for an
  * administrator's drop on the shared layout, the room it goes before.
@@ -242,7 +304,16 @@ export function targetForSection(
     return { kind: "shared", categoryId: group, beforeRoomId: others[index]?.room.id ?? null };
   }
 
-  const slot = slotForSection(section, row, index, context.sharedHome(row.room.id));
+  const slotIndex =
+    section.kind === "favorites" && context.favorites !== undefined
+      ? favoriteSlotMapper(
+          context.favorites,
+          section.rows.filter((candidate) => candidate.room.id !== row.room.id),
+          row.room.id,
+        )(index)
+      : index;
+
+  const slot = slotForSection(section, row, slotIndex, context.sharedHome(row.room.id));
 
   return slot === null ? null : { kind: "room", slot };
 }
@@ -292,9 +363,17 @@ export function roomTargets(
     const others = section.rows.filter((candidate) => candidate.room.id !== row.room.id);
 
     if (section.kind === "favorites") {
+      const mapIndex =
+        context.favorites === undefined
+          ? (index: number) => index
+          : favoriteSlotMapper(context.favorites, others, row.room.id);
+
       return gaps("Favourites", others, (index) => ({
         kind: "room",
-        slot: { kind: "favorite", index },
+        slot: {
+          kind: "favorite",
+          index: mapIndex(index),
+        },
       }));
     }
 
@@ -311,15 +390,7 @@ export function roomTargets(
       })).map(({ target: gap, label }) => ({ target: gap, label: `${label}, for everyone` }));
     }
 
-    return [
-      {
-        target,
-        label:
-          target.kind === "room" && target.slot.kind === "unfavorite"
-            ? `${section.title}, out of Favourites`
-            : section.title,
-      },
-    ];
+    return [{ target, label: section.title }];
   });
 }
 

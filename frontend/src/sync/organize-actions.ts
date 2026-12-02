@@ -143,7 +143,7 @@ function categoryAfter(slot: RoomSlot, current: number | null): number | null {
   switch (slot.kind) {
     case "category":
       return serverCategoryId(slot.categoryId);
-    case "channels":
+    case "home":
       return null;
     default:
       return current;
@@ -180,14 +180,21 @@ const placeOnServer = Effect.fn("organize.placeOnServer")(function* (
     return;
   }
 
-  if (favorite) {
-    yield* organizing(Effect.map(api.unfavorite(roomId), (row) => [row]));
+  if (slot.kind === "unfavorite") {
+    if (favorite) {
+      yield* organizing(Effect.map(api.unfavorite(roomId), (row) => [row]));
+    }
+
+    return;
   }
 
   const categoryId = categoryAfter(slot, row.membership.roomCategoryId);
 
-  if (canCategorize(row) && categoryId !== row.membership.roomCategoryId) {
-    yield* organizing(Effect.map(api.assignCategory(roomId, categoryId), (row) => [row]));
+  // Moving a room into a category (or home) always sends `unfavorite: true` in one atomic PUT,
+  // even when the local cache thinks it isn't starred (another tab may have starred it meanwhile)
+  // or already has the same `roomCategoryId` (another tab may have deleted that category).
+  if (favorite || (canCategorize(row) && categoryId !== row.membership.roomCategoryId)) {
+    yield* organizing(Effect.map(api.assignCategory(roomId, categoryId, true), (row) => [row]));
   }
 });
 

@@ -13,7 +13,7 @@
 //! What a drag can do, given what the server stores:
 //! - reorder **favourites** ([`MoveFavorite`]);
 //! - reorder **categories** ([`ReorderRoomCategories`]);
-//! - move a channel **into or out of a category** ([`AssignRoomCategory`]) or **into or out of
+//! - move a room **into or out of a category** ([`AssignRoomCategory`]) or **into or out of
 //!   favourites**.
 //!
 //! Rooms within a category (and within Channels, Voice and Direct messages) stay in name order:
@@ -105,13 +105,19 @@ pub struct RoomCategoryRemoved {
 /// to take it out (`rooms/categories#update`, `Membership#update_category`). Answers the
 /// room's [`SidebarRow`] and publishes it as `sidebar.row.upserted`.
 ///
-/// Only open and closed channels can be categorized (422 for direct, voice, stage and board
-/// rooms). A favourite keeps its category but shows under Favourites while it's one.
+/// Any room kind (channels, direct messages, boards, voice and stage rooms) can be placed in a
+/// personal category. A favourite keeps its category but shows under Favourites while it's one;
+/// pass `unfavorite: true` to move a starred room out of Favourites and into the category in one
+/// atomic write.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct AssignRoomCategory {
     pub room_category_id: Option<i64>,
+    /// Left out (or `false`) keeps the room's favourite state; `true` also clears it atomically.
+    #[ts(optional)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unfavorite: Option<bool>,
 }
 
 /// `PATCH /api/v1/rooms/:id/favorite`: move a favourite to `position`, 0-based among the

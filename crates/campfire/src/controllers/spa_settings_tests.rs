@@ -250,7 +250,7 @@ async fn profile_identity_changes_reach_other_users_and_refresh_direct_labels() 
 #[tokio::test]
 async fn personal_appearance_round_trips_through_settings_boot_and_me() {
     for preferences in [
-        json!({"version":1,"palette":"ocean","font":"serif","density":"compact","motion":"reduce","tokens":{"--accent":"#123abc","--bg-app":"rgb(10, 20, 30)"}}),
+        json!({"version":1,"palette":"ocean","font":"serif","density":"compact","motion":"reduce","enterToSend":false,"autoConvertEmoticons":false,"tokens":{"--accent":"#123abc","--bg-app":"rgb(10, 20, 30)"}}),
         json!({"version":1,"palette":"ocean","lightTokens":{"--bg-pane":"#ffffff","--text":"#0d0d12"},"darkTokens":{"--bg-pane":"#141820","--text":"#eef1f5"}}),
         json!({"version":7,"future":{"keep":[1,2,3]},"palette":"future"}),
     ] {
@@ -296,6 +296,8 @@ async fn personal_appearance_rejects_invalid_inputs_without_changing_the_account
         json!({"version":1,"font":"unknown"}),
         json!({"version":1,"density":"tiny"}),
         json!({"version":1,"motion":true}),
+        json!({"version":1,"enterToSend":"no"}),
+        json!({"version":1,"autoConvertEmoticons":1}),
         json!({"version":1,"other":1}),
         json!({"version":1,"tokens":{"--font-sans":"#123456"}}),
         json!({"version":1,"tokens":{"--accent":"url(https://example.com)"}}),

@@ -30,10 +30,11 @@ interface PreviewPanelProps {
 export function PreviewPanel({ open, roomId, markdown, onClose }: PreviewPanelProps) {
   const presence = usePresence<HTMLElement>(open);
   const [state, setState] = useState<PreviewState>({ status: "loading", html: null });
-  const source = markdown.trim();
+  const source = markdown.trimEnd();
+  const empty = source.trim() === "";
 
   useEffect(() => {
-    if (!open || source === "") {
+    if (!open || empty) {
       return;
     }
 
@@ -63,7 +64,7 @@ export function PreviewPanel({ open, roomId, markdown, onClose }: PreviewPanelPr
       live = false;
       window.clearTimeout(timer);
     };
-  }, [open, roomId, source]);
+  }, [open, empty, roomId, source]);
 
   if (!presence.mounted) {
     return null;
@@ -100,7 +101,7 @@ export function PreviewPanel({ open, roomId, markdown, onClose }: PreviewPanelPr
 }
 
 function PreviewBody({ source, state }: { readonly source: string; readonly state: PreviewState }) {
-  if (source === "") {
+  if (source.trim() === "") {
     return <p className="composer-preview-empty">Nothing to preview yet. Start typing.</p>;
   }
 

@@ -296,7 +296,14 @@ async fn spa_api_rooms_creation_rejects_changed_parameters_without_side_effects(
             changed_type.as_object_mut().unwrap().remove("userIds");
         }
         let mut retries = vec![changed_name, changed_icon, invalid_icon, changed_type];
-        if name != "open" {
+        if name == "open" {
+            let mut with_member = body.clone();
+            with_member["userIds"] = json!([DAVID, JASON]);
+            let mut with_everyone = body.clone();
+            with_everyone["addEveryone"] = json!(true);
+            retries.push(with_member);
+            retries.push(with_everyone);
+        } else {
             let mut changed_members = body.clone();
             changed_members["userIds"] = json!([DAVID, JASON]);
             retries.push(changed_members);
@@ -538,11 +545,8 @@ async fn room(a: &TestApp, name: &str) -> Room {
 }
 
 async fn created(b: &mut Browser<'_>, name: &str, ids: &[i64]) -> api::RoomMutation {
-    let mut body = json!({"type":name,"name":"API room","iconName":"smile"});
+    let mut body = json!({"type":name,"name":"API room","iconName":"smile","userIds":ids});
     body["clientRoomId"] = json!(uuid::Uuid::new_v4().to_string());
-    if name != "open" {
-        body["userIds"] = json!(ids);
-    }
     let reply = write(b, Method::POST, "/api/v1/rooms", body).await;
     assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.text());
     parse(&reply)
@@ -567,7 +571,20 @@ async fn create_parity(name: &str) {
             classic(b, Method::POST, &path, &fields).await;
         },
         async |b, _| {
-            let result = created(b, name, &[DAVID, KEVIN, RITA]).await;
+            let result = if name == "open" {
+                let body = json!({
+                    "type": "open",
+                    "clientRoomId": uuid::Uuid::new_v4().to_string(),
+                    "name": "API room",
+                    "iconName": "smile",
+                    "addEveryone": true,
+                });
+                let reply = write(b, Method::POST, "/api/v1/rooms", body).await;
+                assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.text());
+                parse(&reply)
+            } else {
+                created(b, name, &[DAVID, KEVIN, RITA]).await
+            };
             assert_eq!(serde_json::to_value(result.room.kind).unwrap(), name);
             assert_eq!(result.room.name.as_deref(), Some("API room"));
             assert_eq!(result.room.icon_name.as_deref(), Some("smile"));
@@ -1449,9 +1466,21 @@ async fn spa_api_rooms_nullable_patches_and_only_open_closed_conversion() {
     let room = room(&a, "closed").await;
     let path = format!("/api/v1/rooms/{}", room.id);
     let reply = write(&mut david, Method::PATCH, &path, json!({"type":"open"})).await;
-    assert_eq!(
-        parse::<api::RoomMutation>(&reply).room.kind,
-        api::RoomKind::Open
+    let opened: api::RoomMutation = parse(&reply);
+    assert_eq!(opened.room.kind, api::RoomKind::Open);
+    // Converting private -> public keeps existing members without force-adding everyone else.
+    assert_eq!(opened.detail.unwrap().member_count, 3);
+    let mut lou = a.sign_in(LOU).await;
+    assert_eq!(lou.send(get(&path)).await.status, StatusCode::NOT_FOUND);
+    let preview = lou.send(get(&format!("{path}/preview"))).await;
+    assert_eq!(preview.status, StatusCode::OK);
+    let browse: api::ChannelDirectory =
+        parse(&lou.send(get("/api/v1/rooms/browse?joinable=1")).await);
+    assert!(
+        browse
+            .channels
+            .iter()
+            .any(|c| c.room_id == room.id && !c.joined)
     );
     let reply = write(
         &mut david,
@@ -1523,7 +1552,9 @@ async fn spa_api_rooms_reject_non_session_auth_and_invalid_contract_inputs() {
     for body in [
         json!({"type":"direct","clientRoomId":"invalid-room","userIds":[KEVIN]}),
         json!({"type":"closed","clientRoomId":"invalid-room","userIds":["773523952"]}),
-        json!({"type":"open","clientRoomId":"invalid-room","userIds":[DAVID]}),
+        json!({"type":"open","clientRoomId":"invalid-room","userIds":["773523952"]}),
+        json!({"type":"open","clientRoomId":"invalid-room","userIds":null}),
+        json!({"type":"open","clientRoomId":"invalid-room","addEveryone":"yes"}),
         json!({"type":"stage","clientRoomId":"invalid-room","userIds":[],"stageRoles":[]}),
     ] {
         let reply = write(&mut david, Method::POST, "/api/v1/rooms", body).await;
@@ -1874,4 +1905,696 @@ async fn spa_api_room_topics_round_trip_validate_and_reuse_name_permissions() {
             assert_eq!(parse::<Value>(&cleared)["room"]["topic"], json!(null));
         }
     }
+}
+
+#[tokio::test]
+async fn spa_api_open_channel_creation_defaults_to_creator_only_with_optional_members_and_add_everyone()
+ {
+    use std::time::Duration;
+
+    use super::api_tests::Sync;
+
+    let a = app().await.expect("frozen seeds required");
+    let mut david = a.sign_in(DAVID).await;
+    let mut kevin = a.sign_in(KEVIN).await;
+    let mut lou = a.sign_in(LOU).await;
+
+    let mut david_sync = Sync::in_process(&a, &david.cookie_header(), &[], Value::Null).await;
+    let mut kevin_sync = Sync::in_process(&a, &kevin.cookie_header(), &[], Value::Null).await;
+    let mut lou_sync = Sync::in_process(&a, &lou.cookie_header(), &[], Value::Null).await;
+    david_sync.welcome().await;
+    kevin_sync.welcome().await;
+    lou_sync.welcome().await;
+
+    // 1. Default open channel starts with only the creator; non-members get no sidebar row,
+    //    and can still discover, preview, and join via Browse channels.
+    let solo_reply = write(
+        &mut david,
+        Method::POST,
+        "/api/v1/rooms",
+        json!({"type":"open","clientRoomId":"open-solo","name":"test","iconName":null}),
+    )
+    .await;
+    assert_eq!(
+        solo_reply.status,
+        StatusCode::CREATED,
+        "{}",
+        solo_reply.text()
+    );
+    let solo: api::RoomMutation = parse(&solo_reply);
+    let solo_id = solo.room.id;
+    assert_eq!(solo.detail.as_ref().unwrap().member_count, 1);
+    assert_eq!(
+        a.db()
+            .read(move |conn| Room::find(conn, solo_id)?.user_ids(conn))
+            .await
+            .unwrap(),
+        vec![DAVID]
+    );
+
+    let edit_form: api::RoomForm = parse(
+        &david
+            .send(get(&format!("/api/v1/rooms/{solo_id}/edit")))
+            .await,
+    );
+    assert_eq!(edit_form.user_ids, vec![DAVID]);
+
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        david_sync.until(
+            |event| {
+                matches!(
+                    &event.payload,
+                    api::SyncPayload::SidebarRowUpserted(row) if row.room.id == solo_id
+                )
+            },
+            |_| false,
+        ),
+    )
+    .await
+    .expect("creator receives sidebar row");
+
+    a.booted.app.broadcasts.settle_sync().await;
+    let kevin_sidebar: api::Sidebar = parse(&kevin.send(get("/api/v1/sidebar")).await);
+    assert!(!kevin_sidebar.rows.iter().any(|row| row.room.id == solo_id));
+
+    let browse: api::ChannelDirectory =
+        parse(&kevin.send(get("/api/v1/rooms/browse?joinable=1")).await);
+    assert!(
+        browse
+            .channels
+            .iter()
+            .any(|channel| channel.room_id == solo_id
+                && !channel.joined
+                && channel.member_count == 1)
+    );
+    let preview = kevin
+        .send(get(&format!("/api/v1/rooms/{solo_id}/preview")))
+        .await;
+    assert_eq!(preview.status, StatusCode::OK, "{}", preview.text());
+    let joined = write(
+        &mut kevin,
+        Method::POST,
+        &format!("/api/v1/rooms/{solo_id}/join"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(joined.status, StatusCode::OK, "{}", joined.text());
+
+    // 2. Explicit userIds grants creator plus valid active non-personal users only.
+    let picked_reply = write(
+        &mut david,
+        Method::POST,
+        "/api/v1/rooms",
+        json!({
+            "type": "open",
+            "clientRoomId": "open-picked",
+            "name": "picked-open",
+            "iconName": null,
+            "userIds": [KEVIN, RITA, 999_999_999]
+        }),
+    )
+    .await;
+    assert_eq!(
+        picked_reply.status,
+        StatusCode::CREATED,
+        "{}",
+        picked_reply.text()
+    );
+    let picked: api::RoomMutation = parse(&picked_reply);
+    let picked_id = picked.room.id;
+    let mut picked_members = a
+        .db()
+        .read(move |conn| Room::find(conn, picked_id)?.user_ids(conn))
+        .await
+        .unwrap();
+    picked_members.sort();
+    let mut expected_picked = vec![DAVID, KEVIN];
+    expected_picked.sort();
+    assert_eq!(picked_members, expected_picked);
+
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        kevin_sync.until(
+            |event| {
+                matches!(
+                    &event.payload,
+                    api::SyncPayload::SidebarRowUpserted(row) if row.room.id == picked_id
+                )
+            },
+            |_| false,
+        ),
+    )
+    .await
+    .expect("selected member receives sidebar row");
+
+    a.booted.app.broadcasts.settle_sync().await;
+    let lou_sidebar: api::Sidebar = parse(&lou.send(get("/api/v1/sidebar")).await);
+    assert!(!lou_sidebar.rows.iter().any(|row| row.room.id == picked_id));
+
+    // 3. addEveryone: true grants all active non-personal users and broadcasts to them.
+    let everyone_reply = write(
+        &mut david,
+        Method::POST,
+        "/api/v1/rooms",
+        json!({
+            "type": "open",
+            "clientRoomId": "open-everyone",
+            "name": "all-hands",
+            "iconName": null,
+            "addEveryone": true
+        }),
+    )
+    .await;
+    assert_eq!(
+        everyone_reply.status,
+        StatusCode::CREATED,
+        "{}",
+        everyone_reply.text()
+    );
+    let everyone: api::RoomMutation = parse(&everyone_reply);
+    let everyone_id = everyone.room.id;
+    let (mut members, mut active) = a
+        .db()
+        .read(move |conn| {
+            Ok((
+                Room::find(conn, everyone_id)?.user_ids(conn)?,
+                Room::active_open_room_user_ids(conn)?,
+            ))
+        })
+        .await
+        .unwrap();
+    members.sort();
+    active.sort();
+    assert_eq!(members, active);
+
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        lou_sync.until(
+            |event| {
+                matches!(
+                    &event.payload,
+                    api::SyncPayload::SidebarRowUpserted(row) if row.room.id == everyone_id
+                )
+            },
+            |event| {
+                matches!(
+                    &event.payload,
+                    api::SyncPayload::SidebarRowUpserted(row)
+                        if row.room.id == solo_id || row.room.id == picked_id
+                )
+            },
+        ),
+    )
+    .await
+    .expect("workspace member receives sidebar row when addEveryone is true");
+
+    // Verify Lou never received sidebar rows for solo_id or picked_id before everyone_id.
+    // (lou_sync.until discarded earlier events; also verify Lou is still not in picked_id.)
+    assert_eq!(
+        lou.send(get(&format!("/api/v1/rooms/{picked_id}")))
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        lou.send(get(&format!("/api/v1/rooms/{solo_id}")))
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn spa_api_open_channel_replay_uses_recorded_intent_not_live_roster() {
+    let a = app().await.expect("frozen seeds required");
+    let mut david = a.sign_in(DAVID).await;
+    let mut kevin = a.sign_in(KEVIN).await;
+
+    // (a1) Identical creator-only retry succeeds after another user joins the channel.
+    let solo_body = json!({
+        "type": "open",
+        "clientRoomId": "open-replay-after-join",
+        "name": "replay-solo",
+        "iconName": null
+    });
+    let created_solo = write(&mut david, Method::POST, "/api/v1/rooms", solo_body.clone()).await;
+    assert_eq!(
+        created_solo.status,
+        StatusCode::CREATED,
+        "{}",
+        created_solo.text()
+    );
+    let solo: api::RoomMutation = parse(&created_solo);
+    let joined = write(
+        &mut kevin,
+        Method::POST,
+        &format!("/api/v1/rooms/{}/join", solo.room.id),
+        json!({}),
+    )
+    .await;
+    assert_eq!(joined.status, StatusCode::OK, "{}", joined.text());
+
+    let replay_solo = write(&mut david, Method::POST, "/api/v1/rooms", solo_body).await;
+    assert_eq!(replay_solo.status, StatusCode::OK, "{}", replay_solo.text());
+    assert_eq!(
+        parse::<api::RoomMutation>(&replay_solo).room.id,
+        solo.room.id
+    );
+
+    // (a2) Identical addEveryone retry succeeds even after a member leaves or a new user joins the workspace.
+    let everyone_body = json!({
+        "type": "open",
+        "clientRoomId": "open-replay-everyone-drift",
+        "name": "replay-everyone",
+        "iconName": null,
+        "addEveryone": true
+    });
+    let created_everyone = write(
+        &mut david,
+        Method::POST,
+        "/api/v1/rooms",
+        everyone_body.clone(),
+    )
+    .await;
+    assert_eq!(
+        created_everyone.status,
+        StatusCode::CREATED,
+        "{}",
+        created_everyone.text()
+    );
+    let everyone: api::RoomMutation = parse(&created_everyone);
+    let left = write(
+        &mut kevin,
+        Method::DELETE,
+        &format!("/api/v1/rooms/{}/membership", everyone.room.id),
+        json!({}),
+    )
+    .await;
+    assert_eq!(left.status, StatusCode::OK, "{}", left.text());
+    a.db()
+        .write(|tx| {
+            campfire_db::User::create(
+                tx,
+                campfire_db::NewUser {
+                    name: "Late Joiner".into(),
+                    email_address: Some("late@example.com".into()),
+                    ..Default::default()
+                },
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let replay_everyone = write(&mut david, Method::POST, "/api/v1/rooms", everyone_body).await;
+    assert_eq!(
+        replay_everyone.status,
+        StatusCode::OK,
+        "{}",
+        replay_everyone.text()
+    );
+    assert_eq!(
+        parse::<api::RoomMutation>(&replay_everyone).room.id,
+        everyone.room.id
+    );
+
+    // (b1) Switching addEveryone: true -> matching explicit userIds returns 409 Conflict.
+    let all_open_ids = a.db().read(Room::active_open_room_user_ids).await.unwrap();
+    let flip_from_everyone = json!({
+        "type": "open",
+        "clientRoomId": "open-flip-from-everyone",
+        "name": "flip-1",
+        "iconName": null,
+        "addEveryone": true
+    });
+    let created_flip_1 = write(
+        &mut david,
+        Method::POST,
+        "/api/v1/rooms",
+        flip_from_everyone,
+    )
+    .await;
+    assert_eq!(
+        created_flip_1.status,
+        StatusCode::CREATED,
+        "{}",
+        created_flip_1.text()
+    );
+    let flipped_to_explicit = write(
+        &mut david,
+        Method::POST,
+        "/api/v1/rooms",
+        json!({
+            "type": "open",
+            "clientRoomId": "open-flip-from-everyone",
+            "name": "flip-1",
+            "iconName": null,
+            "addEveryone": false,
+            "userIds": all_open_ids
+        }),
+    )
+    .await;
+    assert_eq!(
+        flipped_to_explicit.status,
+        StatusCode::CONFLICT,
+        "{}",
+        flipped_to_explicit.text()
+    );
+
+    // (b2) Switching explicit userIds (matching all active users) -> addEveryone: true returns 409 Conflict.
+    let created_flip_2 = write(
+        &mut david,
+        Method::POST,
+        "/api/v1/rooms",
+        json!({
+            "type": "open",
+            "clientRoomId": "open-flip-to-everyone",
+            "name": "flip-2",
+            "iconName": null,
+            "addEveryone": false,
+            "userIds": all_open_ids
+        }),
+    )
+    .await;
+    assert_eq!(
+        created_flip_2.status,
+        StatusCode::CREATED,
+        "{}",
+        created_flip_2.text()
+    );
+    let flipped_to_everyone = write(
+        &mut david,
+        Method::POST,
+        "/api/v1/rooms",
+        json!({
+            "type": "open",
+            "clientRoomId": "open-flip-to-everyone",
+            "name": "flip-2",
+            "iconName": null,
+            "addEveryone": true
+        }),
+    )
+    .await;
+    assert_eq!(
+        flipped_to_everyone.status,
+        StatusCode::CONFLICT,
+        "{}",
+        flipped_to_everyone.text()
+    );
+}
+
+#[tokio::test]
+async fn spa_api_open_channel_new_form_excludes_personal_agents() {
+    let a = app().await.expect("frozen seeds required");
+    let (personal_id, workspace_id) = a
+        .db()
+        .write(|tx| {
+            let personal_user = campfire_db::User::create_bot(tx, "Personal Scout", None)?;
+            campfire_db::Agent::create(
+                tx,
+                campfire_db::NewAgent {
+                    user_id: personal_user.id,
+                    owner_id: Some(DAVID),
+                    kind: campfire_db::AgentKind::Personal,
+                    ..Default::default()
+                },
+            )?;
+            let workspace_user = campfire_db::User::create_bot(tx, "Workspace Atlas", None)?;
+            campfire_db::Agent::create(
+                tx,
+                campfire_db::NewAgent {
+                    user_id: workspace_user.id,
+                    owner_id: Some(DAVID),
+                    kind: campfire_db::AgentKind::Workspace,
+                    ..Default::default()
+                },
+            )?;
+            Ok((personal_user.id, workspace_user.id))
+        })
+        .await
+        .unwrap();
+
+    let mut david = a.sign_in(DAVID).await;
+    let form: api::RoomForm = parse(&david.send(get("/api/v1/rooms/new?type=open")).await);
+    assert!(
+        !form.candidate_ids.contains(&personal_id),
+        "personal agent should not be offered as open-channel candidate"
+    );
+    assert!(
+        !form.users.iter().any(|user| user.id == personal_id),
+        "personal agent should not be included in open-channel form users"
+    );
+    assert!(form.candidate_ids.contains(&workspace_id));
+    assert!(form.candidate_ids.contains(&KEVIN));
+}
+
+#[tokio::test]
+async fn spa_api_open_channel_replay_accepts_legacy_pre_deploy_fieldless_retry() {
+    use campfire_db::models::audit_log::{AuditLog, Context, NewAuditLog};
+
+    let a = app().await.expect("frozen seeds required");
+    let legacy_id = a
+        .db()
+        .write(|tx| {
+            let room = Room::create_for_atomically(
+                tx,
+                RoomType::Open,
+                Some("legacy-open"),
+                DAVID,
+                &[DAVID],
+            )?;
+            tx.conn().execute_cached(
+                "UPDATE rooms SET client_room_id=? WHERE id=?",
+                rusqlite::params!["legacy-pre-deploy-open", room.id],
+            )?;
+            let david = campfire_db::User::find(tx.conn(), DAVID)?;
+            AuditLog::record(
+                tx,
+                NewAuditLog {
+                    action: "room.create".into(),
+                    target: Some((&room).into()),
+                    changes: Some(json!({"name": room.name})),
+                    ..Default::default()
+                },
+                &Context {
+                    actor: Some((&david).into()),
+                    ..Default::default()
+                },
+            )?;
+            Ok(room.id)
+        })
+        .await
+        .unwrap();
+
+    let mut david = a.sign_in(DAVID).await;
+
+    // Pre-deploy field-less retry (no addEveryone, no userIds) succeeds against legacy audit row.
+    let fieldless = write(
+        &mut david,
+        Method::POST,
+        "/api/v1/rooms",
+        json!({
+            "type": "open",
+            "clientRoomId": "legacy-pre-deploy-open",
+            "name": "legacy-open",
+            "iconName": null
+        }),
+    )
+    .await;
+    assert_eq!(fieldless.status, StatusCode::OK, "{}", fieldless.text());
+    assert_eq!(parse::<api::RoomMutation>(&fieldless).room.id, legacy_id);
+
+    // Explicit addEveryone: true also succeeds against the legacy audit row.
+    let explicit_true = write(
+        &mut david,
+        Method::POST,
+        "/api/v1/rooms",
+        json!({
+            "type": "open",
+            "clientRoomId": "legacy-pre-deploy-open",
+            "name": "legacy-open",
+            "iconName": null,
+            "addEveryone": true
+        }),
+    )
+    .await;
+    assert_eq!(
+        explicit_true.status,
+        StatusCode::OK,
+        "{}",
+        explicit_true.text()
+    );
+
+    // Explicit addEveryone: false or non-empty userIds must conflict against the legacy audit row.
+    for conflicting in [
+        json!({
+            "type": "open",
+            "clientRoomId": "legacy-pre-deploy-open",
+            "name": "legacy-open",
+            "iconName": null,
+            "addEveryone": false
+        }),
+        json!({
+            "type": "open",
+            "clientRoomId": "legacy-pre-deploy-open",
+            "name": "legacy-open",
+            "iconName": null,
+            "userIds": [KEVIN]
+        }),
+        json!({
+            "type": "open",
+            "clientRoomId": "legacy-pre-deploy-open",
+            "name": "legacy-open",
+            "iconName": null,
+            "addEveryone": true,
+            "userIds": [KEVIN]
+        }),
+    ] {
+        let reply = write(&mut david, Method::POST, "/api/v1/rooms", conflicting).await;
+        assert_eq!(reply.status, StatusCode::CONFLICT, "{}", reply.text());
+    }
+
+    // By contrast, a new post-deploy addEveryone: true create must reject a field-less retry.
+    let new_everyone = write(
+        &mut david,
+        Method::POST,
+        "/api/v1/rooms",
+        json!({
+            "type": "open",
+            "clientRoomId": "post-deploy-everyone-no-downgrade",
+            "name": "new-everyone",
+            "iconName": null,
+            "addEveryone": true
+        }),
+    )
+    .await;
+    assert_eq!(
+        new_everyone.status,
+        StatusCode::CREATED,
+        "{}",
+        new_everyone.text()
+    );
+    let downgraded = write(
+        &mut david,
+        Method::POST,
+        "/api/v1/rooms",
+        json!({
+            "type": "open",
+            "clientRoomId": "post-deploy-everyone-no-downgrade",
+            "name": "new-everyone",
+            "iconName": null
+        }),
+    )
+    .await;
+    assert_eq!(
+        downgraded.status,
+        StatusCode::CONFLICT,
+        "{}",
+        downgraded.text()
+    );
+}
+
+#[tokio::test]
+async fn spa_api_open_channel_replay_rejects_closed_room_converted_to_open() {
+    let a = app().await.expect("frozen seeds required");
+    let mut david = a.sign_in(DAVID).await;
+
+    // Closed room converted to open must conflict on open-room replay (both field-less and addEveryone).
+    let closed_created = write(
+        &mut david,
+        Method::POST,
+        "/api/v1/rooms",
+        json!({
+            "type": "closed",
+            "clientRoomId": "closed-converted-to-open",
+            "name": "converted-channel",
+            "iconName": null,
+            "userIds": [DAVID]
+        }),
+    )
+    .await;
+    assert_eq!(
+        closed_created.status,
+        StatusCode::CREATED,
+        "{}",
+        closed_created.text()
+    );
+    let closed_id = parse::<api::RoomMutation>(&closed_created).room.id;
+    let converted = write(
+        &mut david,
+        Method::PATCH,
+        &format!("/api/v1/rooms/{closed_id}"),
+        json!({"type": "open"}),
+    )
+    .await;
+    assert_eq!(converted.status, StatusCode::OK, "{}", converted.text());
+
+    for open_replay in [
+        json!({
+            "type": "open",
+            "clientRoomId": "closed-converted-to-open",
+            "name": "converted-channel",
+            "iconName": null
+        }),
+        json!({
+            "type": "open",
+            "clientRoomId": "closed-converted-to-open",
+            "name": "converted-channel",
+            "iconName": null,
+            "addEveryone": true
+        }),
+    ] {
+        let reply = write(&mut david, Method::POST, "/api/v1/rooms", open_replay).await;
+        assert_eq!(reply.status, StatusCode::CONFLICT, "{}", reply.text());
+    }
+
+    // Reverse: open room converted to closed must conflict on closed-room replay.
+    let open_created = write(
+        &mut david,
+        Method::POST,
+        "/api/v1/rooms",
+        json!({
+            "type": "open",
+            "clientRoomId": "open-converted-to-closed",
+            "name": "converted-private",
+            "iconName": null
+        }),
+    )
+    .await;
+    assert_eq!(
+        open_created.status,
+        StatusCode::CREATED,
+        "{}",
+        open_created.text()
+    );
+    let open_id = parse::<api::RoomMutation>(&open_created).room.id;
+    let made_closed = write(
+        &mut david,
+        Method::PATCH,
+        &format!("/api/v1/rooms/{open_id}"),
+        json!({"type": "closed", "userIds": [DAVID]}),
+    )
+    .await;
+    assert_eq!(made_closed.status, StatusCode::OK, "{}", made_closed.text());
+
+    let closed_replay = write(
+        &mut david,
+        Method::POST,
+        "/api/v1/rooms",
+        json!({
+            "type": "closed",
+            "clientRoomId": "open-converted-to-closed",
+            "name": "converted-private",
+            "iconName": null,
+            "userIds": [DAVID]
+        }),
+    )
+    .await;
+    assert_eq!(
+        closed_replay.status,
+        StatusCode::CONFLICT,
+        "{}",
+        closed_replay.text()
+    );
 }

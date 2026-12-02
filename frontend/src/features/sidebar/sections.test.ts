@@ -9,6 +9,7 @@ import {
   rowState,
   rowUnread,
   sectionStatus,
+  sectionsForDestination,
   sectionUnread,
   sidebarSections,
   sidebarTotals,
@@ -186,6 +187,77 @@ describe("sidebarSections", () => {
       ["channels", [2]],
       ["direct", []],
     ]);
+  });
+
+  it("places direct messages in personal categories sorted by display name and returns uncategorized ones to Direct messages", () => {
+    const noteToSelf: SidebarRow = {
+      ...row(14, "Riel St. Amand", { kind: "direct", category: 7 }),
+      noteToSelf: true,
+    };
+
+    const sections = sidebarSections(
+      sidebarOf([
+        row(10, "Zara Park", { kind: "direct", category: 7, unread: 2 }),
+        row(11, "ops", { kind: "open", category: 7 }),
+        row(12, "Alice Chen", { kind: "direct", category: 7 }),
+        row(13, "Jonah, Priya", { kind: "direct", category: 7 }),
+        noteToSelf,
+        row(15, "Bob Lee", { kind: "direct", updatedAt: "2026-10-05T00:00:00.000Z" }),
+      ]),
+    );
+
+    const projects = sections.find((section) => section.key === "category-7");
+
+    expect(projects?.rows.map((entry) => entry.sidebarDisplayName)).toEqual([
+      "Alice Chen",
+      "Jonah, Priya",
+      "ops",
+      "Riel St. Amand",
+      "Zara Park",
+    ]);
+    expect(sectionUnread(projects?.rows ?? [])).toEqual({ unread: true, count: 2 });
+    expect(
+      sections.find((section) => section.key === "direct")?.rows.map((entry) => entry.room.id),
+    ).toEqual([15]);
+  });
+
+  it("filters sections for the DMs destination without dropping categorized or favourited DMs", () => {
+    const state: SidebarState = {
+      ...sidebarOf([
+        row(1, "general", { favorite: 0 }),
+        row(2, "Maya", { kind: "direct", favorite: 1 }),
+        row(3, "launch-channel", { category: 7 }),
+        row(4, "Ember", { kind: "direct", category: 7 }),
+        row(5, "ops-only", { category: 8 }),
+        row(6, "roadmap", { kind: "board" }),
+        row(7, "Bob", { kind: "direct" }),
+      ]),
+      categories: [
+        { id: 7, name: "Projects", collapsed: false, position: 0 },
+        { id: 8, name: "Ops", collapsed: false, position: 1 },
+      ],
+    };
+
+    const all = sidebarSections(state);
+
+    expect(sectionsForDestination(all, "home")).toBe(all);
+    expect(
+      sectionsForDestination(all, "dms").map((section) => [
+        section.key,
+        section.rows.map((entry) => entry.room.id),
+      ]),
+    ).toEqual([
+      ["favorites", [2]],
+      ["category-7", [4]],
+      ["direct", [7]],
+    ]);
+
+    // When no DM is starred or categorized, only Direct messages stays (even when empty).
+    const noDms = sidebarSections(sidebarOf([row(1, "general", { favorite: 0 })]));
+
+    expect(
+      sectionsForDestination(noDms, "dms").map((section) => [section.key, section.rows]),
+    ).toEqual([["direct", []]]);
   });
 });
 

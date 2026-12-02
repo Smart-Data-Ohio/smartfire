@@ -51194,7 +51194,7 @@
       "saved": null,
       "rich_text": {
         "name": "body",
-        "body": "<p>hi\nthere ¯\\_(ツ)_/¯</p>",
+        "body": "<p>hi<br>there ¯\\_(ツ)_/¯</p>",
         "record_type": "Message",
         "created_at": "2026-09-23 12:00:00",
         "updated_at": "2026-09-23 12:00:00"
@@ -51274,7 +51274,7 @@
       "saved": null,
       "rich_text": {
         "name": "body",
-        "body": "<p>hi\nthere ¯\\_(ツ)_/¯</p>",
+        "body": "<p>hi<br>there ¯\\_(ツ)_/¯</p>",
         "record_type": "Message",
         "created_at": "2026-09-23 12:00:00",
         "updated_at": "2026-09-23 12:00:00"

@@ -487,6 +487,7 @@ describe("setMe appearance ordering", () => {
     const next = setMe({ ...initialState, me: held }, delayed);
     expect(next.me).toEqual({
       ...delayed,
+      presenceSetting: held.presenceSetting,
       preferences: {
         ...delayed.preferences,
         settingsRevision: 20,

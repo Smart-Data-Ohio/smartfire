@@ -222,7 +222,7 @@ async fn categories_answer_and_tell_the_other_tabs() {
         StatusCode::NOT_FOUND
     );
 
-    // Into a category, then out of a deleted one.
+    // Into a category, then out of a deleted one (channels and DMs alike).
     let row: api::SidebarRow = ok(&send(
         &mut david,
         Method::PUT,
@@ -232,26 +232,23 @@ async fn categories_answer_and_tell_the_other_tabs() {
     .await);
     assert_eq!(row.membership.room_category_id, Some(work.id));
     sync.until(|e| matches!(&e.payload, api::SyncPayload::SidebarRowUpserted(r) if r.room.id == ALL_TALK && r.membership.room_category_id == Some(work.id)), |_| false).await;
-    // Only channels have a category.
     let direct = format!("/api/v1/rooms/{DIRECT_DAVID_JASON}/category");
-    assert_eq!(
-        fields(
-            &send(
-                &mut david,
-                Method::PUT,
-                &direct,
-                json!({"roomCategoryId": work.id})
-            )
-            .await
-        ),
-        ["roomCategoryId"]
-    );
+    let direct_row: api::SidebarRow = ok(&send(
+        &mut david,
+        Method::PUT,
+        &direct,
+        json!({"roomCategoryId": work.id}),
+    )
+    .await);
+    assert_eq!(direct_row.membership.room_category_id, Some(work.id));
+    sync.until(|e| matches!(&e.payload, api::SyncPayload::SidebarRowUpserted(r) if r.room.id == DIRECT_DAVID_JASON && r.membership.room_category_id == Some(work.id)), |_| false).await;
     let reply = david.write(Req::new(Method::DELETE, &path)).await;
     assert_eq!(reply.status, StatusCode::NO_CONTENT, "{}", reply.text());
-    // The room goes back to Channels before the category goes.
-    sync.until(
+    // Both rooms go back to their home sections before the category goes.
+    both(
+        &mut sync,
         |e| matches!(&e.payload, api::SyncPayload::SidebarRowUpserted(r) if r.room.id == ALL_TALK && r.membership.room_category_id.is_none()),
-        |e| matches!(&e.payload, api::SyncPayload::SidebarCategoryRemoved(_)),
+        |e| matches!(&e.payload, api::SyncPayload::SidebarRowUpserted(r) if r.room.id == DIRECT_DAVID_JASON && r.membership.room_category_id.is_none()),
     )
     .await;
     sync.until(
@@ -1573,4 +1570,288 @@ async fn workspace_room_moves_before_a_room_counting_rooms_the_admin_is_not_in()
     // Designers is in the target group, but David isn't in it: refused word for word as a room
     // that doesn't exist, so the answer doesn't tell him it is there.
     assert_eq!(refusals[3], refusals[2]);
+}
+
+#[tokio::test]
+async fn personal_categories_accept_directs_boards_voice_and_stages_while_shared_rejects_directs() {
+    const GROUP: i64 = 699448329;
+    let Some(a) = app(true).await else { return };
+    clean_slate(&a).await;
+    let (board, voice, stage) = a
+        .db()
+        .write(|tx| {
+            let board = Room::create_for(tx, RoomType::Board, Some("Roadmap"), DAVID, &[DAVID])?;
+            let voice = Room::create_for(tx, RoomType::Voice, Some("Lounge"), DAVID, &[DAVID])?;
+            let stage = Room::create_for(tx, RoomType::Stage, Some("Hall"), DAVID, &[DAVID])?;
+            Ok((board.id, voice.id, stage.id))
+        })
+        .await
+        .unwrap();
+    let (addr, server) = serve(&a).await;
+    let mut david = a.sign_in(DAVID).await;
+    let mut sync = Sync::connect(addr, &david.cookie_header(), &[]).await;
+    sync.welcome().await;
+
+    let reply = send(
+        &mut david,
+        Method::POST,
+        "/api/v1/room_categories",
+        json!({"name": "Admin"}),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.text());
+    let admin_cat: api::RoomCategory = parse(&reply);
+    sync.until(category_upserted(admin_cat.id), |_| false).await;
+
+    // 1:1 DM, group DM, board, voice and stage all enter a personal category.
+    for room_id in [DIRECT_DAVID_JASON, GROUP, board, voice, stage] {
+        let path = format!("/api/v1/rooms/{room_id}/category");
+        let assigned: api::SidebarRow = ok(&send(
+            &mut david,
+            Method::PUT,
+            &path,
+            json!({"roomCategoryId": admin_cat.id}),
+        )
+        .await);
+        assert_eq!(assigned.membership.room_category_id, Some(admin_cat.id));
+        sync.until(
+            |e| matches!(&e.payload, api::SyncPayload::SidebarRowUpserted(r) if r.room.id == room_id && r.membership.room_category_id == Some(admin_cat.id)),
+            |_| false,
+        )
+        .await;
+    }
+
+    // Moving a DM back out clears room_category_id.
+    let cleared: api::SidebarRow = ok(&send(
+        &mut david,
+        Method::PUT,
+        &format!("/api/v1/rooms/{GROUP}/category"),
+        json!({"roomCategoryId": null}),
+    )
+    .await);
+    assert_eq!(cleared.membership.room_category_id, None);
+    sync.until(
+        |e| matches!(&e.payload, api::SyncPayload::SidebarRowUpserted(r) if r.room.id == GROUP && r.membership.room_category_id.is_none()),
+        |_| false,
+    )
+    .await;
+
+    // Closing a categorized DM and reopening it preserves its personal category.
+    let close_path = format!("/api/v1/directs/{DIRECT_DAVID_JASON}/close");
+    assert_eq!(
+        david
+            .write(Req::new(Method::POST, &close_path))
+            .await
+            .status,
+        StatusCode::NO_CONTENT
+    );
+    sync.until(
+        |e| matches!(&e.payload, api::SyncPayload::SidebarRowRemoved(r) if r.room_id == DIRECT_DAVID_JASON),
+        |_| false,
+    )
+    .await;
+    let reopened: api::SidebarRow = ok(&david
+        .write(Req::new(Method::DELETE, &close_path))
+        .await);
+    assert_eq!(reopened.membership.room_category_id, Some(admin_cat.id));
+    sync.until(
+        |e| matches!(&e.payload, api::SyncPayload::SidebarRowUpserted(r) if r.room.id == DIRECT_DAVID_JASON && r.membership.room_category_id == Some(admin_cat.id)),
+        |_| false,
+    )
+    .await;
+
+    // Reopening via POST /api/v1/directs also preserves its personal category.
+    assert_eq!(
+        david
+            .write(Req::new(Method::POST, &close_path))
+            .await
+            .status,
+        StatusCode::NO_CONTENT
+    );
+    sync.until(
+        |e| matches!(&e.payload, api::SyncPayload::SidebarRowRemoved(r) if r.room_id == DIRECT_DAVID_JASON),
+        |_| false,
+    )
+    .await;
+    let reopened_again: api::SidebarRow = ok(&send(
+        &mut david,
+        Method::POST,
+        "/api/v1/directs",
+        json!({"userIds": [JASON]}),
+    )
+    .await);
+    assert_eq!(reopened_again.room.id, DIRECT_DAVID_JASON);
+    assert_eq!(
+        reopened_again.membership.room_category_id,
+        Some(admin_cat.id)
+    );
+    sync.until(
+        |e| matches!(&e.payload, api::SyncPayload::SidebarRowUpserted(r) if r.room.id == DIRECT_DAVID_JASON && r.membership.room_category_id == Some(admin_cat.id)),
+        |_| false,
+    )
+    .await;
+
+    // Deleting the personal category returns the DM (and other rooms) to NULL.
+    assert_eq!(
+        david
+            .write(Req::new(
+                Method::DELETE,
+                &format!("/api/v1/room_categories/{}", admin_cat.id),
+            ))
+            .await
+            .status,
+        StatusCode::NO_CONTENT
+    );
+    sync.until(
+        |e| matches!(&e.payload, api::SyncPayload::SidebarRowUpserted(r) if r.room.id == DIRECT_DAVID_JASON && r.membership.room_category_id.is_none()),
+        |e| matches!(&e.payload, api::SyncPayload::SidebarCategoryRemoved(_)),
+    )
+    .await;
+    sync.until(
+        |e| matches!(&e.payload, api::SyncPayload::SidebarCategoryRemoved(r) if r.id == admin_cat.id),
+        |_| false,
+    )
+    .await;
+    let dm_membership = a
+        .db()
+        .read(|conn| Membership::find_by_room_and_user(conn, DIRECT_DAVID_JASON, DAVID))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(dm_membership.room_category_id, None);
+
+    // DMs still cannot enter a workspace shared category (422).
+    let shared_reply = send(
+        &mut david,
+        Method::POST,
+        "/api/v1/workspace_categories",
+        json!({"name": "Shared"}),
+    )
+    .await;
+    assert_eq!(shared_reply.status, StatusCode::CREATED);
+    let shared_cat: api::WorkspaceCategory = parse(&shared_reply);
+    for dm_id in [DIRECT_DAVID_JASON, GROUP] {
+        let refused = send(
+            &mut david,
+            Method::PUT,
+            &format!("/api/v1/rooms/{dm_id}/workspace_category"),
+            json!({"workspaceCategoryId": shared_cat.id, "position": 0}),
+        )
+        .await;
+        assert_eq!(fields(&refused), ["workspaceCategoryId"]);
+    }
+    server.abort();
+}
+
+#[tokio::test]
+async fn assigning_category_with_unfavorite_is_atomic_and_rejects_deleted_categories() {
+    let Some(a) = app(true).await else { return };
+    clean_slate(&a).await;
+    let (addr, server) = serve(&a).await;
+    let mut david = a.sign_in(DAVID).await;
+    let mut sync = Sync::connect(addr, &david.cookie_header(), &[]).await;
+    sync.welcome().await;
+
+    let reply = send(
+        &mut david,
+        Method::POST,
+        "/api/v1/room_categories",
+        json!({"name": "People"}),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::CREATED);
+    let people: api::RoomCategory = parse(&reply);
+    sync.until(
+        |e| matches!(&e.payload, api::SyncPayload::SidebarCategoryUpserted(c) if c.id == people.id),
+        |_| false,
+    )
+    .await;
+
+    // Star the DM first.
+    let starred: api::SidebarRow = ok(&david
+        .write(Req::new(
+            Method::POST,
+            &format!("/api/v1/rooms/{DIRECT_DAVID_JASON}/favorite"),
+        ))
+        .await);
+    assert!(starred.membership.favorite_position.is_some());
+    sync.until(row_of(DIRECT_DAVID_JASON), |_| false).await;
+
+    // Unknown/deleted category with unfavorite: true returns 404 and leaves the DM starred.
+    let assign_path = format!("/api/v1/rooms/{DIRECT_DAVID_JASON}/category");
+    let missing = send(
+        &mut david,
+        Method::PUT,
+        &assign_path,
+        json!({"roomCategoryId": 999_999, "unfavorite": true}),
+    )
+    .await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+    let after_missing = a
+        .db()
+        .read(|conn| Membership::find_by_room_and_user(conn, DIRECT_DAVID_JASON, DAVID))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(after_missing.favorite_position.is_some());
+    assert_eq!(after_missing.room_category_id, None);
+
+    // Valid category with unfavorite: true updates both atomically and emits SidebarRowUpserted.
+    let moved: api::SidebarRow = ok(&send(
+        &mut david,
+        Method::PUT,
+        &assign_path,
+        json!({"roomCategoryId": people.id, "unfavorite": true}),
+    )
+    .await);
+    assert_eq!(moved.membership.room_category_id, Some(people.id));
+    assert_eq!(moved.membership.favorite_position, None);
+    sync.until(
+        |e| {
+            matches!(
+                &e.payload,
+                api::SyncPayload::SidebarRowUpserted(r)
+                    if r.room.id == DIRECT_DAVID_JASON
+                        && r.membership.room_category_id == Some(people.id)
+                        && r.membership.favorite_position.is_none()
+            )
+        },
+        |_| false,
+    )
+    .await;
+
+    // Re-star while underlying category is already `people.id`, then unfavorite back into `people.id`.
+    let restarred: api::SidebarRow = ok(&david
+        .write(Req::new(
+            Method::POST,
+            &format!("/api/v1/rooms/{DIRECT_DAVID_JASON}/favorite"),
+        ))
+        .await);
+    assert!(restarred.membership.favorite_position.is_some());
+    assert_eq!(restarred.membership.room_category_id, Some(people.id));
+    sync.until(row_of(DIRECT_DAVID_JASON), |_| false).await;
+
+    let unstarred: api::SidebarRow = ok(&send(
+        &mut david,
+        Method::PUT,
+        &assign_path,
+        json!({"roomCategoryId": people.id, "unfavorite": true}),
+    )
+    .await);
+    assert_eq!(unstarred.membership.room_category_id, Some(people.id));
+    assert_eq!(unstarred.membership.favorite_position, None);
+    sync.until(
+        |e| {
+            matches!(
+                &e.payload,
+                api::SyncPayload::SidebarRowUpserted(r)
+                    if r.room.id == DIRECT_DAVID_JASON
+                        && r.membership.room_category_id == Some(people.id)
+                        && r.membership.favorite_position.is_none()
+            )
+        },
+        |_| false,
+    )
+    .await;
+    server.abort();
 }

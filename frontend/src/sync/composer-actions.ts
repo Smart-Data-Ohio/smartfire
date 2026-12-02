@@ -33,6 +33,17 @@ export const decodeDraftMentions = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Array(DraftMention)),
 );
 
+const DraftSuppressedEmoticon = Schema.Struct({
+  start: Schema.Int,
+  raw: Schema.String,
+});
+
+export type DraftSuppressedEmoticon = typeof DraftSuppressedEmoticon.Type;
+
+export const decodeDraftSuppressedEmoticons = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Array(DraftSuppressedEmoticon)),
+);
+
 export const composerActions = {
   /** People to `@`-mention in the room, matching `query` anywhere in the name. */
   suggestUsers: async (roomId: number, query: string): Promise<readonly UserSuggestion[]> =>

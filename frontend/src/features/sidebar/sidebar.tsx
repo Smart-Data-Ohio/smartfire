@@ -12,15 +12,16 @@ import {
   useRef,
   useState,
 } from "react";
+import type { PresenceSetting } from "../../gen/PresenceSetting.ts";
 import type { WorkspaceCategory } from "../../gen/WorkspaceCategory.ts";
 import { setThemeOverride, useAppearance } from "../../lib/appearance.ts";
 import { useLongPress } from "../../lib/menu-long-press.ts";
 import { shortcutKeys } from "../../lib/shortcuts.ts";
 import { useReducedMotion } from "../../motion/reduced-motion.ts";
 import { lazyForUpdate as lazy } from "../../service-worker/lazy.ts";
-import type { RoomCategory, SidebarRow as Row } from "../../store/model.ts";
+import type { Presence, RoomCategory, SidebarRow as Row, UserPresence } from "../../store/model.ts";
 import { roomCategoryMuted, workspaceCategoryMuted } from "../../store/notification-preferences.ts";
-import { organizedSidebar } from "../../store/organize.ts";
+import { favoriteRows, organizedSidebar } from "../../store/organize.ts";
 import type { State } from "../../store/state.ts";
 import { useStore } from "../../store/store.ts";
 import { groupRooms, sharedCategories, sharedLayout } from "../../store/workspace-layout.ts";
@@ -52,7 +53,7 @@ import { useDestination } from "../shell/view-store.ts";
 import { openOverlay } from "../switcher/overlay-store.ts";
 import { SidebarWelcome, useShowWelcome } from "../welcome/sidebar-welcome.tsx";
 import { CategoryNameField } from "./category-name-field.tsx";
-import { DeleteCategoryDialog } from "./delete-category-dialog.tsx";
+import { DeleteCategoryDialog, type DeleteDestination } from "./delete-category-dialog.tsx";
 import { headingTrigger, movedRowFocus } from "./focus-targets.ts";
 import * as commands from "./organize-commands.ts";
 import {
@@ -72,10 +73,13 @@ import {
   type SharedMenu,
 } from "./room-menu.tsx";
 import {
+  HOME_TITLES,
+  homeSection,
   notificationLabel,
   peekingRows,
   type SidebarSection,
   sectionStatus,
+  sectionsForDestination,
   sectionUnread,
   sidebarSections,
 } from "./sections.ts";
@@ -205,7 +209,13 @@ function sectionDrop(
       return { ...NO_DROP, roomId, disabled };
     }
 
-    const line = lineIn(others, others[target.slot.index]?.room.id ?? null);
+    const fullOthers = (context.favorites ?? section.rows).filter(
+      (candidate) => candidate.room.id !== roomId,
+    );
+
+    const visibleIds = new Set(others.map((candidate) => candidate.room.id));
+    const before = fullOthers.slice(target.slot.index).find((row) => visibleIds.has(row.room.id));
+    const line = lineIn(others, before?.room.id ?? null);
 
     return { ...NO_DROP, roomId, disabled, active: others.length === 0, line };
   }
@@ -768,16 +778,54 @@ const THEME_NEXT = { system: "light", light: "dark", dark: "system" } as const;
 
 const THEME_ICON = { system: "monitor", light: "sun", dark: "moon" } as const;
 
+const YOU_PRESENCE_LABEL: Readonly<Record<Presence, string>> = {
+  online: "Active",
+  idle: "Away",
+  dnd: "Do not disturb",
+  offline: "Offline",
+};
+
+/**
+ * The subtitle shown under your name in the sidebar footer, matching your avatar dot:
+ * custom status when set, "Invisible" when appearing offline, else the live presence word.
+ */
+export function youStatusLabel(
+  status: UserPresence | null,
+  presenceSetting: PresenceSetting | null,
+): string | null {
+  if (status?.statusText != null) {
+    return status.statusText;
+  }
+
+  if (presenceSetting === "invisible" && (status === null || status.presence === "offline")) {
+    return "Invisible";
+  }
+
+  if (status !== null) {
+    return YOU_PRESENCE_LABEL[status.presence];
+  }
+
+  if (presenceSetting === "dnd") {
+    return YOU_PRESENCE_LABEL.dnd;
+  }
+
+  return null;
+}
+
 /**
  * Discord's user panel: who you are (it opens your menu), your presence, and the appearance
  * switch. Phones have the tab bar's You tab instead.
  */
-function YouPanel() {
+export function YouPanel() {
   const me = useStore((state) => state.me);
   const bootUser = useStore((state) => state.boot?.user ?? null);
-  const status = useStore((state) => (me === null ? null : (state.presence[me.user.id] ?? null)));
-  const { theme, themeOverride } = useAppearance();
   const userId = me?.user.id ?? bootUser?.id;
+
+  const status = useStore((state) =>
+    userId === undefined ? null : (state.presence[userId] ?? null),
+  );
+
+  const { theme, themeOverride } = useAppearance();
 
   // The next theme: pinned on this device when one is pinned, else saved to the account.
   const cycleTheme = () => {
@@ -798,6 +846,8 @@ function YouPanel() {
     return null;
   }
 
+  const statusLabel = youStatusLabel(status, me?.presenceSetting ?? null);
+
   return (
     <footer className="sidebar-you">
       <UserMenu
@@ -808,7 +858,9 @@ function YouPanel() {
               <span className="sidebar-you-name">
                 {me?.user.name ?? bootUser?.name ?? UNKNOWN_NAME}
               </span>
-              <span className="sidebar-you-status">{status?.statusText ?? "Active"}</span>
+              {statusLabel === null ? null : (
+                <span className="sidebar-you-status">{statusLabel}</span>
+              )}
             </span>
           </button>
         )}
@@ -975,14 +1027,20 @@ export function Sidebar() {
   const shared = sharedCategories(layout);
   const homes = new Map(layout.rooms.map((place) => [place.roomId, place.workspaceCategoryId]));
 
-  const context: DropContext = {
+  const shownFavorites = destination === "dms" ? favoriteRows(view) : undefined;
+
+  const baseContext = {
     admin,
-    sharedHome: (roomId) => homes.get(roomId) ?? null,
+    sharedHome: (roomId: number) => homes.get(roomId) ?? null,
     sharedCategories: shared,
   };
 
+  const context: DropContext =
+    shownFavorites === undefined ? baseContext : { ...baseContext, favorites: shownFavorites };
+
   const offerNoteToSelf = useStore(offersNoteToSelf);
   const all = sidebarSections(sidebar, { admin });
+  const shown = sectionsForDestination(all, destination);
   const flip = useFlip(scrollRef);
   const focusAfterRender = useFocusAfterRender();
   // A keyboard drag's steps interrupt: each one answers the key just pressed.
@@ -1032,7 +1090,7 @@ export function Sidebar() {
 
   // The drag reads the sections as shown, which depend on the drag itself (an empty Favourites
   // appears to take a drop while a room is dragged and nothing is starred yet).
-  const shownRef = useRef<readonly SidebarSection[]>(all);
+  const shownRef = useRef<readonly SidebarSection[]>(shown);
 
   const dnd = useSidebarDrag({
     containerRef: scrollRef,
@@ -1046,13 +1104,7 @@ export function Sidebar() {
 
   const { drag } = dnd;
 
-  const withPlaceholder =
-    drag?.item.kind === "room" ? dragSections(all, drag.item.row, context) : all;
-
-  const sections =
-    destination === "dms"
-      ? withPlaceholder.filter((section) => section.key === "direct")
-      : withPlaceholder;
+  const sections = drag?.item.kind === "room" ? dragSections(shown, drag.item.row, context) : shown;
 
   useLayoutEffect(() => {
     shownRef.current = sections;
@@ -1191,7 +1243,11 @@ export function Sidebar() {
                 `[data-room-id="${row.room.id}"] .sidebar-row`,
               );
 
-        return roomRow ?? headingTrigger(scrollRef.current, "channels");
+        return (
+          roomRow ??
+          headingTrigger(scrollRef.current, "channels") ??
+          headingTrigger(scrollRef.current, "direct")
+        );
       },
       ifLost: false,
     });
@@ -1285,6 +1341,7 @@ export function Sidebar() {
       case "favorites":
         return <span className="text-faint">Drop here to add a favourite</span>;
       case "category":
+        return <span className="text-faint">Drag conversations here</span>;
       case "shared":
         return <span className="text-faint">Drag channels here</span>;
       default:
@@ -1320,7 +1377,7 @@ export function Sidebar() {
         category,
         rows: section.rows,
         muted: isSectionMuted(section),
-        canManage: true,
+        canManage: destination !== "dms",
         index: categories.findIndex((candidate) => candidate.id === category.id),
         count: categories.length,
         onRename: () => setEditing({ kind: "rename", categoryId: category.id }),
@@ -1355,6 +1412,10 @@ export function Sidebar() {
     }
 
     if (category !== null && categoryProps !== null) {
+      if (destination === "dms") {
+        return undefined;
+      }
+
       return (
         <CategoryActions
           {...categoryProps}
@@ -1491,6 +1552,10 @@ export function Sidebar() {
 
   /** Dragging a heading reorders its category: yours, or a shared one for an administrator. */
   const headingDrag = (section: SidebarSection) => {
+    if (destination === "dms") {
+      return undefined;
+    }
+
     const { category, sharedCategory } = section;
 
     if (category !== null) {
@@ -1517,11 +1582,33 @@ export function Sidebar() {
   const createAfter =
     editing?.kind === "create-shared"
       ? lastOf("shared") === -1
-        ? firstOf("channels") - 1
+        ? Math.max(-1, firstOf("channels") - 1)
         : lastOf("shared")
       : lastOf("category") === -1
-        ? firstOf("shared", "channels") - 1
+        ? Math.max(-1, firstOf("shared", "channels", "direct") - 1)
         : lastOf("category");
+
+  const deletingRooms =
+    deleting === null
+      ? []
+      : Object.values(view.rows).filter(
+          (row) =>
+            row.membership.roomCategoryId === deleting.id &&
+            row.membership.favoritePosition === null &&
+            row.membership.involvement !== "invisible",
+        );
+
+  const sharedById = new Map(shared.map((category) => [category.id, category.name]));
+
+  const deletingDestinations: readonly DeleteDestination[] = deletingRooms.map((row) => {
+    const home = homeSection(row);
+    const sharedId = row.room.kind === "direct" ? null : (homes.get(row.room.id) ?? null);
+    const sharedLabel = sharedId === null ? undefined : sharedById.get(sharedId);
+
+    return sharedId !== null && sharedLabel !== undefined
+      ? { key: `shared-${sharedId}`, home, label: sharedLabel }
+      : { key: home, home, label: HOME_TITLES[home] };
+  });
 
   return (
     <aside className="sidebar" aria-label="Conversations">
@@ -1652,16 +1739,8 @@ export function Sidebar() {
       })()}
       <DeleteCategoryDialog
         category={deleting}
-        roomCount={
-          deleting === null
-            ? 0
-            : Object.values(view.rows).filter(
-                (row) =>
-                  row.membership.roomCategoryId === deleting.id &&
-                  row.membership.favoritePosition === null &&
-                  row.membership.involvement !== "invisible",
-              ).length
-        }
+        roomCount={deletingRooms.length}
+        destinations={deletingDestinations}
         onOpenChange={(open) => {
           if (!open) {
             setDeleting(null);

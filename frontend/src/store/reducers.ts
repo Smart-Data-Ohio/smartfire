@@ -30,6 +30,7 @@ import { isRemovedThread, updateConversationRoom } from "./conversations.ts";
 import { setHuddlePresence, setStage } from "./huddles.ts";
 import { mergeSavedMarks, setPinState, setReactions } from "./message-extras.ts";
 import type {
+  ConnectionStatus,
   Me,
   MessageDTO,
   MessagePage,
@@ -76,6 +77,7 @@ export function setMe(state: State, me: Me): State {
   ) {
     me = {
       ...me,
+      presenceSetting: state.me.presenceSetting,
       preferences: {
         ...me.preferences,
         settingsRevision: state.me.preferences.settingsRevision,
@@ -87,6 +89,44 @@ export function setMe(state: State, me: Me): State {
   }
 
   return { ...state, me, users: mergeUserList(state.users, [me.user]) };
+}
+
+export function setConnection(state: State, connection: ConnectionStatus): State {
+  if (state.connection === connection) {
+    return state;
+  }
+
+  const base: State = { ...state, connection, sidebarCaughtUp: false };
+
+  if (connection === "online") {
+    return base;
+  }
+
+  const viewerId = state.me?.user.id ?? state.boot?.user.id;
+
+  if (viewerId === undefined) {
+    return base;
+  }
+
+  const clock = state.presenceClock + 1;
+  const presenceLiveAt = { ...state.presenceLiveAt, [viewerId]: clock };
+
+  if (state.presence[viewerId] === undefined) {
+    return { ...base, presenceClock: clock, presenceLiveAt };
+  }
+
+  const presence = { ...state.presence };
+
+  delete presence[viewerId];
+
+  return { ...base, presence, presenceClock: clock, presenceLiveAt };
+}
+
+/** Reserves a monotonic request generation for an HTTP presence snapshot read. */
+export function beginPresenceRead(state: State): State {
+  const clock = state.presenceClock + 1;
+
+  return { ...state, presenceClock: clock, lastPresenceRead: clock };
 }
 
 /**
@@ -105,21 +145,85 @@ export function mergeUsers(state: State, users: readonly User[]): State {
   return { ...state, users: mergeUserList(state.users, users) };
 }
 
-export function setPresence(state: State, list: readonly UserPresence[]): State {
+export function setPresence(state: State, list: readonly UserPresence[], readGen?: number): State {
+  if (readGen !== undefined) {
+    let next: Record<number, UserPresence> | null = null;
+    let readAt: Record<number, number> | null = null;
+
+    const disconnectedViewerId =
+      state.connection === "online" ? undefined : (state.me?.user.id ?? state.boot?.user.id);
+
+    for (const entry of list) {
+      if (
+        entry.userId === disconnectedViewerId ||
+        (state.presenceLiveAt[entry.userId] ?? 0) > readGen ||
+        (state.presenceReadAt[entry.userId] ?? 0) > readGen
+      ) {
+        continue;
+      }
+
+      const current = (next ?? state.presence)[entry.userId];
+
+      const changed =
+        current?.presence !== entry.presence || current.statusText !== entry.statusText;
+
+      if (changed) {
+        next ??= { ...state.presence };
+        next[entry.userId] = entry;
+      }
+
+      if (((readAt ?? state.presenceReadAt)[entry.userId] ?? 0) < readGen) {
+        readAt ??= { ...state.presenceReadAt };
+        readAt[entry.userId] = readGen;
+      }
+    }
+
+    if (next === null && readAt === null) {
+      return state;
+    }
+
+    return {
+      ...state,
+      presence: next ?? state.presence,
+      presenceReadAt: readAt ?? state.presenceReadAt,
+    };
+  }
+
   let next: Record<number, UserPresence> | null = null;
+  let liveAt: Record<number, number> | null = null;
+  let clock = state.presenceClock;
 
   for (const entry of list) {
     const current = (next ?? state.presence)[entry.userId];
+    const changed = current?.presence !== entry.presence || current.statusText !== entry.statusText;
 
-    if (current?.presence === entry.presence && current.statusText === entry.statusText) {
-      continue;
+    if (changed) {
+      next ??= { ...state.presence };
+      next[entry.userId] = entry;
     }
 
-    next ??= { ...state.presence };
-    next[entry.userId] = entry;
+    const lastLive = (liveAt ?? state.presenceLiveAt)[entry.userId] ?? 0;
+
+    if (changed || lastLive < state.lastPresenceRead) {
+      if (liveAt === null) {
+        liveAt = { ...state.presenceLiveAt };
+        clock += 1;
+      }
+
+      liveAt[entry.userId] = clock;
+    }
   }
 
-  return next === null ? state : { ...state, presence: next };
+  if (next === null && liveAt === null) {
+    return state;
+  }
+
+  return {
+    ...state,
+    presence: next ?? state.presence,
+    presenceClock: clock,
+    presenceLiveAt: liveAt ?? state.presenceLiveAt,
+  };
 }
 
 function sortSidebarOrder(rows: Readonly<Record<number, SidebarRow>>): readonly number[] {

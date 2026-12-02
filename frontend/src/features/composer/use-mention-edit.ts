@@ -3,6 +3,81 @@ import { editMentions, type MentionEdit, type MentionText } from "./mentions.ts"
 
 const HISTORY_LIMIT = 1000;
 
+const TYPED_EMOTICON_INPUT_TYPES = new Set(["insertText", "insertLineBreak", "insertParagraph"]);
+
+export interface TextareaInputMeta {
+  readonly inputType: string;
+  readonly isComposing: boolean;
+}
+
+/** True only for a committed typed character or line break, never paste, IME, or undo/redo. */
+export function isTypedEmoticonInput(meta: TextareaInputMeta): boolean {
+  return !meta.isComposing && TYPED_EMOTICON_INPUT_TYPES.has(meta.inputType);
+}
+
+/** Captures the latest `beforeinput` and composition state for a textarea's `onChange`. */
+export function useTextareaInputMeta(
+  ref: RefObject<HTMLTextAreaElement | null>,
+): (nativeEvent: Event) => TextareaInputMeta {
+  const pending = useRef<TextareaInputMeta | null>(null);
+  const composing = useRef(false);
+
+  useLayoutEffect(() => {
+    const textarea = ref.current;
+
+    if (textarea === null) return;
+
+    const onBeforeInput = (event: InputEvent) => {
+      pending.current = {
+        inputType: event.inputType,
+        isComposing: event.isComposing || composing.current,
+      };
+    };
+
+    const onCompositionStart = () => {
+      composing.current = true;
+    };
+
+    const onCompositionEnd = () => {
+      composing.current = false;
+    };
+
+    const onBlur = () => {
+      pending.current = null;
+      composing.current = false;
+    };
+
+    textarea.addEventListener("beforeinput", onBeforeInput);
+    textarea.addEventListener("compositionstart", onCompositionStart);
+    textarea.addEventListener("compositionend", onCompositionEnd);
+    textarea.addEventListener("blur", onBlur);
+
+    return () => {
+      textarea.removeEventListener("beforeinput", onBeforeInput);
+      textarea.removeEventListener("compositionstart", onCompositionStart);
+      textarea.removeEventListener("compositionend", onCompositionEnd);
+      textarea.removeEventListener("blur", onBlur);
+    };
+  });
+
+  return (nativeEvent: Event): TextareaInputMeta => {
+    const captured = pending.current;
+    pending.current = null;
+
+    const fromNative = nativeEvent instanceof InputEvent ? nativeEvent : null;
+
+    const inputType =
+      fromNative !== null && fromNative.inputType !== ""
+        ? fromNative.inputType
+        : (captured?.inputType ?? "");
+
+    const isComposing =
+      composing.current || (captured?.isComposing ?? false) || (fromNative?.isComposing ?? false);
+
+    return { inputType, isComposing };
+  };
+}
+
 interface PendingEdit extends MentionEdit {
   readonly inputType: string;
 }
