@@ -159,7 +159,7 @@ external HTTPS origin. Forward the OAuth paths and `/.well-known/*` unchanged.
 Set `X-Forwarded-Proto: https` and preserve the external host. Restrict direct
 access to the app so clients cannot bypass the proxy.
 
-Client registration is limited to **10 requests per hour per client IP**.
+Client registration is limited to **120 requests per hour per client IP**.
 At the public proxy, discard incoming `Forwarded`, `X-Forwarded-For`, and
 `Client-IP` headers, then set `X-Forwarded-For` to the actual client IP.
 Additional trusted proxies may append their hop. Smartfire uses the first

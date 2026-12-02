@@ -384,11 +384,11 @@ pub fn revoke(
 }
 
 /// An omitted or empty `resource` names the bound one; a supplied value must match it,
-/// ignoring trailing slashes.
-fn same_resource(requested: Option<&str>, bound: &str) -> bool {
+/// allowing a single trailing slash.
+pub fn same_resource(requested: Option<&str>, bound: &str) -> bool {
     requested
         .filter(|resource| !resource.is_empty())
-        .is_none_or(|resource| resource.trim_end_matches('/') == bound)
+        .is_none_or(|resource| resource.strip_suffix('/').unwrap_or(resource) == bound)
 }
 fn query_one<T>(
     conn: &Connection,

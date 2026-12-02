@@ -25,6 +25,9 @@ pub async fn create(c: &mut Ctx) -> Result {
     let name = params.get("name").and_then(Param::to_s).ok_or_else(|| {
         Error::internal(anyhow::anyhow!("NOT NULL constraint failed: users.name"))
     })?;
+    if name.trim().is_empty() {
+        return Ok(c.head(StatusCode::UNPROCESSABLE_ENTITY));
+    }
     let webhook_url = params.get("webhook_url").and_then(Param::to_s);
     let icon_name = icon_attribute(&params).flatten();
     let avatar = Assignment::from_params(&params, "avatar")?

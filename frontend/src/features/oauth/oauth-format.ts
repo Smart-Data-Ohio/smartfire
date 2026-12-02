@@ -83,6 +83,7 @@ export function serializeConsent(form: ConsentForm): string {
   return new URLSearchParams({
     agent: form.pick.kind === "new" ? "new" : String(form.pick.id),
     name: form.pick.kind === "new" ? form.name : "",
+    avatar: form.pick.kind === "new" && form.avatar.kind === "upload" ? "upload" : "",
     botAvatar: form.avatar.kind === "bot" ? JSON.stringify(form.avatar.spec) : "",
     roomIds: form.roomIds.join(","),
     capabilities: form.capabilities.join(","),
@@ -101,14 +102,14 @@ function items(text: string | null): string[] {
 export function parseConsent(consent: OAuthConsent, text: string): ConsentForm | null {
   const fields = new URLSearchParams(text);
   const agent = fields.get("agent");
-  const id = Number(agent);
+  const id = agent !== null && agent !== "" ? Number(agent) : Number.NaN;
 
   const pick: AgentPick | null =
     agent === "new"
       ? canCreateNew(consent)
         ? { kind: "new" }
         : null
-      : consent.agents.some((candidate) => candidate.id === id)
+      : Number.isInteger(id) && consent.agents.some((candidate) => candidate.id === id)
         ? { kind: "existing", id }
         : null;
 
@@ -119,9 +120,18 @@ export function parseConsent(consent: OAuthConsent, text: string): ConsentForm |
   const abilities = new Set(consent.capabilities);
   const spec = keptSpec(fields.get("botAvatar") ?? "");
 
+  const avatar =
+    pick.kind === "new"
+      ? fields.get("avatar") === "upload"
+        ? ({ kind: "upload", file: null } as const)
+        : spec !== null
+          ? ({ kind: "bot", spec } as const)
+          : base.avatar
+      : base.avatar;
+
   return {
     ...base,
-    avatar: pick.kind === "new" && spec !== null ? { kind: "bot", spec } : base.avatar,
+    avatar,
     roomIds: items(fields.get("roomIds"))
       .map(Number)
       .filter((room) => rooms.has(room)),

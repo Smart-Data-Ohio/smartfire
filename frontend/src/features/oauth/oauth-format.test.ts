@@ -82,5 +82,17 @@ describe("consent drafts", () => {
     expect(parseConsent(CONSENT, "agent=8")).toBeNull();
     expect(parseConsent({ ...CONSENT, limit: 1 }, "agent=new")).toBeNull();
     expect(parseConsent(CONSENT, "")).toBeNull();
+    expect(parseConsent({ ...CONSENT, agents: [{ ...HELPER, id: 0 }] }, "agent=")).toBeNull();
+  });
+
+  it("keeps the upload choice without substituting a random bot avatar", () => {
+    const form: ConsentForm = {
+      ...formFor(CONSENT, { kind: "new" }, "Scout"),
+      avatar: { kind: "upload", file: new File(["png"], "pic.png", { type: "image/png" }) },
+    };
+
+    const parsed = parseConsent(CONSENT, serializeConsent(form));
+
+    expect(parsed?.avatar).toEqual({ kind: "upload", file: null });
   });
 });

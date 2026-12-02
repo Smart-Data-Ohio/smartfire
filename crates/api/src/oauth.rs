@@ -276,6 +276,9 @@ async fn authorize(c: &mut Ctx) -> Result {
         return error_page(c, "invalid_redirect_uri");
     }
     let state = c.param_str("state").map(str::to_owned);
+    if state.as_deref().is_some_and(|state| state.len() > 8192) {
+        return error_page(c, "invalid_request");
+    }
     let overflow = authorization_error(c, &redirect, state.as_deref(), "invalid_request", None)?;
     c.on_session_cookie_overflow(overflow);
     let resource = canonical_resource(&issuer(c));
@@ -289,10 +292,7 @@ async fn authorize(c: &mut Ctx) -> Result {
         || !oauth::valid_challenge(&challenge)
     {
         Some("invalid_request")
-    } else if c
-        .param_str("resource")
-        .is_some_and(|value| value.trim_end_matches('/') != resource)
-    {
+    } else if !oauth::same_resource(c.param_str("resource"), &resource) {
         Some("invalid_target")
     } else if c
         .param_str("scope")
@@ -319,17 +319,44 @@ async fn authorize(c: &mut Ctx) -> Result {
     // Count exactly the Rails JSON string the session serializer will encode,
     // including HTML escaping, before encryption and the metadata's Base64 layers.
     let return_url_too_long = rails_compat::json_encode(&json!(&return_url)).len() > 1024;
+    let previous_return_to = c
+        .session()
+        .get(concerns::session_keys::RETURN_TO_KEY)
+        .cloned();
     c.set_current(concerns::AuthenticationReturnUrl(return_url));
     let before = concerns::before_actions(c, Before::default()).await;
-    if matches!(&before, Err(Error::Halt(_))) {
-        // Only a visitor sent to sign in carries the return URL in the session cookie; a
-        // signed-in owner goes straight to consent, so a long hosted `state` is fine there.
-        // Include the sign-in page's CSRF now and reserve wire bytes for flash and
-        // pending second-factor fields. The final write still has an overflow refusal.
-        c.form_authenticity_token();
-        if return_url_too_long || !c.session_cookie_fits_with_headroom(1024) {
+    let saved_return_url = c
+        .take_current::<concerns::AuthenticationReturnUrl>()
+        .is_none();
+    if matches!(&before, Err(Error::Halt(_))) && saved_return_url {
+        // Only paths that actually persisted `RETURN_TO_KEY` (sign-in or 2FA enrollment) carry
+        // the return URL in the session cookie. Pending 2FA challenges and other halts leave it
+        // alone, so they must never be disturbed here.
+        if concerns::signed_in(c) {
+            // A signed-in owner sent to mandatory 2FA setup keeps their live session and gate
+            // redirect; drop only the oversized return URL so the cookie stays within budget.
+            if return_url_too_long || !c.session_cookie_fits_with_headroom(1024) {
+                match previous_return_to {
+                    Some(previous) => {
+                        c.session()
+                            .insert(concerns::session_keys::RETURN_TO_KEY, previous);
+                    }
+                    None => {
+                        c.session().remove(concerns::session_keys::RETURN_TO_KEY);
+                    }
+                }
+            }
+        } else if return_url_too_long {
             c.reset_session();
             return authorization_error(c, &redirect, state.as_deref(), "invalid_request", None);
+        } else {
+            // Include the sign-in page's CSRF now and reserve wire bytes for flash and
+            // pending second-factor fields. The final write still has an overflow refusal.
+            c.form_authenticity_token();
+            if !c.session_cookie_fits_with_headroom(1024) {
+                c.reset_session();
+                return authorization_error(c, &redirect, state.as_deref(), "invalid_request", None);
+            }
         }
     }
     before?;

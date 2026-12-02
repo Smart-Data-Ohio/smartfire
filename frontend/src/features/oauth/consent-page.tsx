@@ -90,6 +90,7 @@ export function ConsentPage({ publicId }: { readonly publicId: string }) {
       (error: Error) => {
         if (gone.current) return;
 
+        if (expired(error)) takeDraft(consentDraftKey(publicId));
         setShown(expired(error) ? { kind: "gone" } : { kind: "failed", message: error.message });
       },
     );
@@ -339,10 +340,21 @@ function ApprovalForm({
   readonly onLeave: (to: string) => void;
   readonly onGone: () => void;
 }) {
-  const [form, setForm] = useState<ConsentForm>(
-    () =>
-      (kept === null ? null : parseConsent(consent, kept)) ?? formFor(consent, firstPick(consent)),
-  );
+  const [initial] = useState(() => {
+    const restored = kept === null ? null : parseConsent(consent, kept);
+
+    return {
+      form: restored ?? formFor(consent, firstPick(consent)),
+      reselectUpload:
+        restored !== null &&
+        restored.pick.kind === "new" &&
+        restored.avatar.kind === "upload" &&
+        restored.avatar.file === null,
+    };
+  });
+
+  const [form, setForm] = useState<ConsentForm>(initial.form);
+  const [reselectUpload, setReselectUpload] = useState(initial.reselectUpload);
 
   const [busy, setBusy] = useState<"approve" | "deny" | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -355,6 +367,7 @@ function ApprovalForm({
   const pick = (next: AgentPick) => {
     if (form.pick.kind === "new") newName.current = form.name;
     setForm(formFor(consent, next, newName.current));
+    setReselectUpload(false);
     setProblem(null);
     setNameError(undefined);
   };
@@ -449,13 +462,24 @@ function ApprovalForm({
           <>
             <AgentPicker consent={consent} pick={form.pick} onPick={pick} />
             {form.pick.kind === "new" ? (
-              <IdentityFields
-                name={form.name}
-                avatar={form.avatar}
-                error={nameError}
-                onName={(name) => setForm((current) => ({ ...current, name }))}
-                onAvatar={(avatar) => setForm((current) => ({ ...current, avatar }))}
-              />
+              <>
+                <IdentityFields
+                  name={form.name}
+                  avatar={form.avatar}
+                  error={nameError}
+                  onName={(name) => setForm((current) => ({ ...current, name }))}
+                  onAvatar={(avatar) => {
+                    if (avatar.kind !== "upload" || avatar.file !== null) setReselectUpload(false);
+                    setForm((current) => ({ ...current, avatar }));
+                  }}
+                />
+                {reselectUpload ? (
+                  <p className="settings-hint" role="status">
+                    Choose your image again if you want a custom picture; uploads aren't kept across
+                    Google confirmation.
+                  </p>
+                ) : null}
+              </>
             ) : null}
             <AccessFields
               rooms={consent.rooms}

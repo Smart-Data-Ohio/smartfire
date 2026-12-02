@@ -920,9 +920,9 @@ fn ruby_space(c: char) -> bool {
 #[derive(Clone)]
 pub struct AuthenticationReturnUrl(pub String);
 
-fn authentication_return_url(c: &Ctx) -> String {
-    c.current::<AuthenticationReturnUrl>()
-        .map_or_else(|| c.request.url(), |url| url.0.clone())
+fn authentication_return_url(c: &mut Ctx) -> String {
+    c.take_current::<AuthenticationReturnUrl>()
+        .map_or_else(|| c.request.url(), |url| url.0)
 }
 
 /// `request_authentication`: someone waiting on their second factor goes back to the challenge;

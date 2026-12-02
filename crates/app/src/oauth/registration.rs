@@ -1,5 +1,5 @@
 //! Public-client registration metadata accepted by the MCP authorization server.
-use super::client::{loopback, redirect_url};
+use super::client::redirect_url;
 use serde_json::{Value, json};
 
 pub struct Registration {
@@ -17,6 +17,8 @@ impl Registration {
             || client_name.chars().count() > 100
             || value.get("client_secret").is_some()
             || value.get("client_secret_expires_at").is_some()
+            || optional(&value, "jwks").is_some()
+            || optional(&value, "jwks_uri").is_some()
         {
             return Err(invalid);
         }
@@ -55,10 +57,7 @@ impl Registration {
             None => None,
             Some(Value::String(uri)) if uri.trim().is_empty() => None,
             Some(Value::String(uri)) => {
-                let url = redirect_url(uri).ok_or(invalid)?;
-                if url.scheme() != "https" && !loopback(&url) {
-                    return Err(invalid);
-                }
+                redirect_url(uri).ok_or(invalid)?;
                 Some(uri.clone())
             }
             Some(_) => return Err(invalid),

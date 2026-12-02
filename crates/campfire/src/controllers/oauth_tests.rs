@@ -2696,6 +2696,200 @@ async fn oauth_long_state_reaches_consent_when_signed_in() {
     let callback = url::Url::parse(signed_out.location().unwrap()).unwrap();
     assert_eq!(callback.host_str(), Some("client.example"));
     assert!(callback.query().unwrap().contains("error=invalid_request"));
+    // Even a signed-in owner is bounded against unbounded `state` payloads.
+    let oversized = "s".repeat(8193);
+    let rejected = owner.get(&authorize_with_state(REDIRECT, &oversized)).await;
+    assert!(
+        rejected
+            .location()
+            .unwrap()
+            .ends_with("/app/oauth/error?error=invalid_request"),
+        "{:?}",
+        rejected.location()
+    );
+}
+
+#[tokio::test]
+async fn oauth_long_state_preserves_pending_two_factor_challenge_and_setup_gate() {
+    let f = fixture(metadata()).await;
+    let state = "s".repeat(3000);
+    // 1. Visitor mid-2FA challenge keeps their pending challenge and redirects back to it.
+    let mut pending = f.app.anonymous();
+    let login = pending
+        .password_sign_in("david@37signals.com", "secret123456")
+        .await;
+    assert_eq!(login.status.as_u16(), 200, "{}", login.text());
+    assert_eq!(login.json()["kind"], "secondFactorRequired");
+    let bounce = pending.get(&authorize_with_state(REDIRECT, &state)).await;
+    assert_eq!(bounce.status.as_u16(), 302);
+    assert!(
+        bounce
+            .location()
+            .unwrap()
+            .contains("/app/two_factor/challenge"),
+        "{:?}",
+        bounce.location()
+    );
+    assert_oauth_cookie_budget(&bounce);
+    let encryption = f.app.booted.app.ar_encryption.clone();
+    let code = f
+        .app
+        .db()
+        .read(move |conn| {
+            let factor = campfire_db::TwoFactorCredential::for_user(conn, DAVID)?.unwrap();
+            let secret = factor.secret(&encryption)?;
+            Ok(rails_compat::totp::at(
+                &secret,
+                "2026-10-13T16:00:00Z"
+                    .parse::<jiff::Timestamp>()
+                    .unwrap()
+                    .as_second(),
+            )
+            .unwrap())
+        })
+        .await
+        .unwrap();
+    let verified = pending.answer_challenge(&code, false).await;
+    assert_eq!(verified.status.as_u16(), 200, "{}", verified.text());
+
+    // 2. Signed-in admin required to enroll in 2FA keeps their live session and setup redirect.
+    f.app
+        .db()
+        .write(|tx| campfire_db::User::find(tx.conn(), DAVID)?.reset_two_factor(tx))
+        .await
+        .unwrap();
+    let mut needs_setup = f.app.anonymous();
+    let signed_in = needs_setup
+        .password_sign_in("david@37signals.com", "secret123456")
+        .await;
+    assert_eq!(signed_in.status.as_u16(), 200, "{}", signed_in.text());
+    let csrf_before = needs_setup.authenticity_token().await;
+    let raw_csrf_before = crate::controllers::spa::signed_out_contracts_tests::browser_session(
+        &f.app,
+        &needs_setup,
+    )["_csrf_token"]
+        .clone();
+    assert!(raw_csrf_before.is_string());
+    let setup_redirect = needs_setup
+        .get(&authorize_with_state(REDIRECT, &state))
+        .await;
+    assert_eq!(setup_redirect.status.as_u16(), 302);
+    assert_eq!(
+        setup_redirect.location(),
+        Some("http://campfire.test/app/two_factor/setup?required=true")
+    );
+    assert_oauth_cookie_budget(&setup_redirect);
+    let session_after =
+        crate::controllers::spa::signed_out_contracts_tests::browser_session(&f.app, &needs_setup);
+    assert_eq!(session_after["_csrf_token"], raw_csrf_before);
+    assert!(session_after.get("return_to_after_authenticating").is_none());
+    // A write using the pre-redirect masked CSRF token still passes CSRF verification.
+    let setup_post = needs_setup
+        .send(
+            Req::new(Method::POST, "/api/v1/two_factor/setup")
+                .header("x-csrf-token", &csrf_before)
+                .json_body(&json!({"code": "000000"})),
+        )
+        .await;
+    assert_eq!(setup_post.status.as_u16(), 422, "{}", setup_post.text());
+    assert_eq!(setup_post.json()["kind"], "error");
+}
+
+#[tokio::test]
+async fn oauth_cimd_unusable_key_config_refused_before_consent_and_stale_default_refetched() {
+    // Inline-only `jwks` with no auth method and explicit `private_key_jwt` without `jwks_uri`
+    // must both fail before consent so no agent/connection changes are committed.
+    for doc in [
+        json!({"client_id":CLIENT,"client_name":"Inline","redirect_uris":[REDIRECT],"jwks":{"keys":[]}}),
+        json!({"client_id":CLIENT,"client_name":"NoUri","redirect_uris":[REDIRECT],"token_endpoint_auth_method":"private_key_jwt"}),
+    ] {
+        let f = fixture(doc).await;
+        let mut owner = f.app.sign_in(DAVID).await;
+        let reply = owner.get(&authorize_url(CLIENT, REDIRECT)).await;
+        assert!(
+            reply.location().unwrap().contains("/app/oauth/error"),
+            "{:?}",
+            reply.location()
+        );
+    }
+
+    // A CIMD row cached before deploy with the old `client_secret_basic` default (and no
+    // explicit auth method in its metadata) is refetched rather than failing for up to 24h.
+    let document = json!({"client_id":CLIENT,"client_name":"Claude Code","redirect_uris":[REDIRECT],"jwks_uri":null});
+    let f = fixture(document.clone()).await;
+    f.app
+        .db()
+        .write(move |tx| {
+            let later = tx.now().since(jiff::SignedDuration::from_secs(3600));
+            tx.conn().execute(
+                "INSERT INTO oauth_clients(client_id,registration,client_name,redirect_uris,auth_methods,metadata,fetched_at,refetch_after,created_at,updated_at) VALUES(?,'cimd','Claude Code',?,'[\"client_secret_basic\"]',?,?,?,?,?)",
+                rusqlite::params![
+                    CLIENT,
+                    json!([REDIRECT]).to_string(),
+                    document.to_string(),
+                    tx.now(),
+                    later,
+                    tx.now(),
+                    tx.now()
+                ],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let mut owner = f.app.sign_in(DAVID).await;
+    let code = approve(&mut owner, CLIENT, REDIRECT).await;
+    let reply = exchange(&f.app, &code, CLIENT, REDIRECT, VERIFIER, RESOURCE).await;
+    assert_eq!(reply.status.as_u16(), 200, "{}", reply.text());
+}
+
+#[tokio::test]
+async fn oauth_authorize_and_token_match_empty_and_single_slash_resource_consistently() {
+    let f = fixture(metadata()).await;
+    let mut owner = f.app.sign_in(DAVID).await;
+    let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(VERIFIER));
+    for resource in ["", "https://smartfire.example/agents/mcp/"] {
+        let url = format!(
+            "/oauth/authorize?{}",
+            url::form_urlencoded::Serializer::new(String::new())
+                .extend_pairs([
+                    ("client_id", CLIENT),
+                    ("redirect_uri", REDIRECT),
+                    ("response_type", "code"),
+                    ("code_challenge_method", "S256"),
+                    ("code_challenge", challenge.as_str()),
+                    ("resource", resource),
+                    ("state", "ok"),
+                ])
+                .finish()
+        );
+        let reply = owner.get(&url).await;
+        assert!(
+            reply.location().unwrap().contains("/app/oauth/consent/"),
+            "{resource}: {:?}",
+            reply.location()
+        );
+    }
+    // Multiple trailing slashes are rejected at both authorize and token endpoints.
+    let double = "https://smartfire.example/agents/mcp//";
+    let url = format!(
+        "/oauth/authorize?{}",
+        url::form_urlencoded::Serializer::new(String::new())
+            .extend_pairs([
+                ("client_id", CLIENT),
+                ("redirect_uri", REDIRECT),
+                ("response_type", "code"),
+                ("code_challenge_method", "S256"),
+                ("code_challenge", challenge.as_str()),
+                ("resource", double),
+                ("state", "ok"),
+            ])
+            .finish()
+    );
+    let bad = owner.get(&url).await;
+    assert!(bad.location().unwrap().contains("error=invalid_target"));
+    let code = approve(&mut owner, CLIENT, REDIRECT).await;
+    invalid(exchange(&f.app, &code, CLIENT, REDIRECT, VERIFIER, double).await);
 }
 
 #[tokio::test]
