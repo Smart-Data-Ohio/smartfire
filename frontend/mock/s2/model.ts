@@ -120,6 +120,8 @@ export interface S2World {
   /** By signed id. */
   readonly blobs: Map<string, BlobRecord>;
   nextBlobId: number;
+  nextAttachmentId: number;
+  readonly legacyAttachmentIds: Set<number>;
   nextBoostId: number;
   nextRoomId: number;
   nextMembershipId: number;
@@ -151,6 +153,8 @@ export function emptyS2World(): S2World {
     nextScheduledId: 1,
     blobs: new Map(),
     nextBlobId: 1,
+    nextAttachmentId: 1,
+    legacyAttachmentIds: new Set(),
     nextBoostId: 1,
     nextRoomId: 100,
     nextMembershipId: 1000,
@@ -208,6 +212,27 @@ export function plainDraft(
     systemNote: false,
     forward: null,
   };
+}
+
+/** An attachment row has its own id even when two messages share a blob. */
+export function newAttachment(world: S2World, file: Attachment, legacy: boolean): Attachment {
+  const id = world.nextAttachmentId++;
+
+  if (legacy) world.legacyAttachmentIds.add(id);
+
+  return { ...file, id };
+}
+
+export function withNewFileIds(world: S2World, draft: MessageDraft): MessageDraft {
+  if (draft.attachments !== undefined) {
+    const attachments = draft.attachments.map((file) => newAttachment(world, file, false));
+
+    return { ...draft, attachment: attachments[0] ?? null, attachments };
+  }
+
+  return draft.attachment === null
+    ? draft
+    : { ...draft, attachment: newAttachment(world, draft.attachment, true) };
 }
 
 /** The wire DTO for a new message. */

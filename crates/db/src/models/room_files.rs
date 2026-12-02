@@ -28,6 +28,7 @@ const DOCUMENT: &str = "b.content_type LIKE 'application/pdf' OR b.content_type 
 const OTHER: &str = "b.content_type NOT LIKE 'image/%' AND b.content_type NOT LIKE 'video/%' AND b.content_type NOT LIKE 'application/pdf' AND b.content_type NOT LIKE 'text/%' AND b.content_type NOT LIKE 'application/msword' AND b.content_type NOT LIKE 'application/vnd.ms-%' AND b.content_type NOT LIKE 'application/vnd.openxmlformats-officedocument.%' AND b.content_type NOT LIKE 'application/vnd.oasis.opendocument.%'";
 #[derive(Debug)]
 pub struct Upload {
+    pub id: i64,
     pub spoiler: bool,
     pub blob_id: i64,
     pub message_id: i64,
@@ -81,7 +82,7 @@ fn uploads_scoped(
     };
     let mut values = vec![Value::Integer(room_id)];
     let mut sql = format!(
-        "SELECT a.spoiler AS file_spoiler,a.blob_id,m.id AS file_message_id,m.thread_id,a.created_at AS file_created_at,u.* FROM active_storage_attachments a JOIN active_storage_blobs b ON b.id=a.blob_id JOIN messages m ON m.id=a.record_id JOIN users u ON u.id=m.creator_id WHERE a.record_type='Message' AND a.name IN ('attachment','attachments') AND m.room_id=? AND ({condition})"
+        "SELECT a.id AS file_id,a.spoiler AS file_spoiler,a.blob_id,m.id AS file_message_id,m.thread_id,a.created_at AS file_created_at,u.* FROM active_storage_attachments a JOIN active_storage_blobs b ON b.id=a.blob_id JOIN messages m ON m.id=a.record_id JOIN users u ON u.id=m.creator_id WHERE a.record_type='Message' AND a.name IN ('attachment','attachments') AND m.room_id=? AND ({condition})"
     );
     if let Some(viewer) = viewer {
         sql.push_str(&format!(
@@ -103,6 +104,7 @@ fn uploads_scoped(
         .prepare(&sql)?
         .query_map(rusqlite::params_from_iter(values), |r| {
             Ok(Upload {
+                id: r.get("file_id")?,
                 spoiler: r.get("file_spoiler")?,
                 blob_id: r.get("blob_id")?,
                 message_id: r.get("file_message_id")?,

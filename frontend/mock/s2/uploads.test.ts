@@ -105,6 +105,7 @@ describe("direct uploads", () => {
     );
 
     expect(message.attachment).toEqual({
+      id: expect.any(Number),
       filename: "pixel art.gif",
       contentType: "image/gif",
       byteSize: GIF.length,
@@ -335,6 +336,76 @@ describe("grouped uploads", () => {
 
     expect(message.attachment?.filename).toBe("solo.txt");
     expect("attachments" in message).toBe(false);
+  });
+
+  it("applies swaps and spoiler flags in order and refuses empty or already-attached uploads", async () => {
+    const { server } = harness();
+
+    const [first = "", second = "", replacement = ""] = await finished(server, [
+      "old.txt",
+      "kept.txt",
+      "new.txt",
+    ]);
+
+    const sent = await expectStatus<MessageDTO>(
+      server,
+      "POST",
+      `/api/v1/rooms/${rooms.quiet}/messages`,
+      messageBody("edit-with-uploads", "", {
+        attachmentSignedIds: [first, second],
+        attachmentSpoilers: [false, true],
+        driveFileIds: ["drive-file-one"],
+      }),
+      201,
+    );
+
+    const all = sent.attachments ?? [];
+    const path = `/api/v1/messages/${sent.id}`;
+
+    expect(all.map((file) => file.id)).toEqual([expect.any(Number), expect.any(Number)]);
+    await expectStatus(
+      server,
+      "PATCH",
+      path,
+      {
+        markdownSource: "",
+        removeAttachmentIds: all.map((file) => file.id ?? 0),
+        removeDriveFileIds: ["drive-file-one"],
+      },
+      422,
+    );
+    await expectStatus(
+      server,
+      "PATCH",
+      path,
+      {
+        markdownSource: "",
+        addAttachmentSignedIds: [second],
+      },
+      422,
+    );
+
+    const updated = await expectStatus<MessageDTO>(
+      server,
+      "PATCH",
+      path,
+      {
+        markdownSource: "",
+        removeAttachmentIds: [all[0]?.id ?? 0],
+        addAttachmentSignedIds: [replacement],
+        removeDriveFileIds: ["drive-file-one"],
+        addDriveFileIds: ["drive-file-two"],
+        attachmentSpoilers: [false, true],
+      },
+      200,
+    );
+
+    expect(updated.editedAt).toBeNull();
+    expect(updated.attachments).toMatchObject([
+      { id: all[1]?.id, filename: "kept.txt", spoiler: false },
+      { filename: "new.txt", spoiler: true },
+    ]);
+    expect(updated.cards).toMatchObject([{ kind: "drive", data: { fileId: "drive-file-two" } }]);
   });
 
   it("refuses more than ten files, repeats, and mixing with the legacy slot", async () => {

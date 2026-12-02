@@ -1810,6 +1810,22 @@ async fn grouped_files_read_existing_slots_in_attachment_id_order_and_keep_share
         .await,
     );
     assert_eq!(files["files"][0]["attachment"]["filename"], "first.txt");
+    let detached = b.write(json_body(
+        Method::PATCH,
+        &format!("/api/v1/messages/{id}"),
+        &json!({"markdownSource": "Files", "removeAttachmentIds": [read["message"]["attachments"][0]["id"]]}),
+    )).await;
+    assert_eq!(detached.status, StatusCode::OK, "{}", detached.text());
+    let detached: api::MessageDTO = parse(&detached);
+    assert!(detached.attachments.is_none());
+    assert_eq!(detached.attachment.unwrap().filename, "first.txt");
+    crate::active_storage::purge(&a.booted.app, second_id)
+        .await
+        .unwrap();
+    let shared: api::MessageRead =
+        parse(&b.send(get(&format!("/api/v1/messages/{shared_id}"))).await);
+    assert_eq!(shared.message.attachment.unwrap().filename, "second.txt");
+
     let removed = b
         .write(json_body(
             Method::DELETE,
@@ -1924,8 +1940,36 @@ async fn grouped_files_validate_every_file_and_the_ten_file_cap_atomically() {
         ))
         .await;
     assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.text());
-    let posted: Value = parse(&reply);
-    assert_eq!(posted["attachments"].as_array().unwrap().len(), 10);
+    let posted: api::MessageDTO = parse(&reply);
+    let files = posted.attachments.unwrap();
+    assert_eq!(files.len(), 10);
+    let extra = self::upload(&mut b, "replacement-eleven.txt").await;
+    let edit_path = format!("/api/v1/messages/{}", posted.id);
+    let overflow = b
+        .write(json_body(
+            Method::PATCH,
+            &edit_path,
+            &json!({"markdownSource": "", "addAttachmentSignedIds": [extra.signed_id]}),
+        ))
+        .await;
+    assert_eq!(
+        overflow.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{}",
+        overflow.text()
+    );
+    let untouched: api::MessageRead = parse(&b.send(get(&edit_path)).await);
+    assert_eq!(untouched.message.attachments.unwrap(), files);
+    let swapped = b.write(json_body(
+        Method::PATCH,
+        &edit_path,
+        &json!({"markdownSource": "", "removeAttachmentIds": [files[0].id.unwrap()], "addAttachmentSignedIds": [extra.signed_id]}),
+    )).await;
+    assert_eq!(swapped.status, StatusCode::OK, "{}", swapped.text());
+    let swapped = parse::<api::MessageDTO>(&swapped).attachments.unwrap();
+    assert_eq!(swapped.len(), 10);
+    assert_eq!(&swapped[..9], &files[1..]);
+    assert_eq!(swapped[9].filename, "replacement-eleven.txt");
     let unfinished: api::DirectUpload = parse(&b.write(json_body(Method::POST, "/api/v1/uploads", &json!({"filename": "pending.txt", "byteSize": 5, "checksum": "XUFAKrxLKna5cZ2REBfFkg==", "contentType": "text/plain"}))).await);
     let reply = b.write(json_body(Method::POST, &path, &json!({"clientMessageId": "unfinished", "markdownSource": "Files", "attachmentSignedIds": [unfinished.signed_id]}))).await;
     assert_eq!(
@@ -2722,4 +2766,179 @@ async fn file_spoilers_thread_and_board_openers_store_the_per_file_flag() {
             .await
             .unwrap();
     }
+}
+
+#[tokio::test]
+async fn message_attachment_edit_replaces_a_legacy_upload_and_rejects_an_empty_save() {
+    let a = app(true)
+        .await
+        .expect("restored default seed")
+        .without_job_runner()
+        .await;
+    let mut david = a.sign_in(DAVID).await;
+    let old = upload(&mut david, "legacy-edit-before.txt").await;
+    let old_blob = blob_id(&a, &old);
+    let legacy = a
+        .db()
+        .write(move |tx| {
+            campfire_db::Message::create(
+                tx,
+                campfire_db::NewMessage {
+                    room_id: ALL_TALK,
+                    creator_id: DAVID,
+                    attachment_blob_id: Some(old_blob),
+                    ..Default::default()
+                },
+            )
+        })
+        .await
+        .unwrap();
+    let path = format!("/api/v1/messages/{}", legacy.id);
+    let before: api::MessageRead = parse(&david.send(get(&path)).await);
+    let old_id = before.message.attachment.as_ref().unwrap().id.unwrap();
+    let empty = david
+        .write(json_body(
+            Method::PATCH,
+            &path,
+            &json!({
+                "markdownSource": " ", "removeAttachmentIds": [old_id]
+            }),
+        ))
+        .await;
+    assert_eq!(
+        empty.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{}",
+        empty.text()
+    );
+    let after_refusal: api::MessageRead = parse(&david.send(get(&path)).await);
+    assert_eq!(after_refusal.message.attachment, before.message.attachment);
+    assert_eq!(after_refusal.message.updated_at, before.message.updated_at);
+
+    let replacement = upload(&mut david, "legacy-edit-after.txt").await;
+    let edited = david
+        .write(json_body(
+            Method::PATCH,
+            &path,
+            &json!({
+                "markdownSource": "", "removeAttachmentIds": [old_id],
+                "addAttachmentSignedIds": [replacement.signed_id], "attachmentSpoilers": [true]
+            }),
+        ))
+        .await;
+    assert_eq!(edited.status, StatusCode::OK, "{}", edited.text());
+    let edited: api::MessageDTO = parse(&edited);
+    assert!(edited.edited_at.is_none());
+    assert!(edited.attachments.is_none());
+    let attachment = edited.attachment.unwrap();
+    assert_eq!(attachment.filename, "legacy-edit-after.txt");
+    assert!(attachment.spoiler);
+    assert_ne!(attachment.id.unwrap(), old_id);
+}
+
+#[tokio::test]
+async fn message_attachment_edit_owns_new_uploads_and_keeps_forwarded_rows() {
+    let a = app(true)
+        .await
+        .expect("restored default seed")
+        .without_job_runner()
+        .await;
+    let mut kevin = a.sign_in(KEVIN).await;
+    let mut david = a.sign_in(DAVID).await;
+    let first = upload(&mut kevin, "forwarded-keep.txt").await;
+    let second = upload(&mut kevin, "forwarded-remove.txt").await;
+    let foreign = upload(&mut kevin, "foreign-unused.txt").await;
+    let source = kevin
+        .write(json_body(
+            Method::POST,
+            &format!("/api/v1/rooms/{HQ}/messages"),
+            &json!({
+                "clientMessageId": "edit-forward-source", "markdownSource": "Caption",
+                "attachmentSignedIds": [first.signed_id, second.signed_id],
+                "attachmentSpoilers": [true, false]
+            }),
+        ))
+        .await;
+    assert_eq!(source.status, StatusCode::CREATED, "{}", source.text());
+    let source: api::MessageDTO = parse(&source);
+    let forwarded = david
+        .write(json_body(
+            Method::POST,
+            &format!("/api/v1/messages/{}/forwards", source.id),
+            &json!({
+                "destinations": [{"roomId": ALL_TALK}]
+            }),
+        ))
+        .await;
+    assert_eq!(
+        forwarded.status,
+        StatusCode::CREATED,
+        "{}",
+        forwarded.text()
+    );
+    let copy = parse::<api::ForwardResult>(&forwarded).forwards.remove(0);
+    let files = copy.attachments.unwrap();
+    let path = format!("/api/v1/messages/{}", copy.id);
+    let replacement = upload(&mut david, "edit-forward-replacement.txt").await;
+    let edit = |signed_id: &str| {
+        json_body(
+            Method::PATCH,
+            &path,
+            &json!({
+                "markdownSource": "Caption changed",
+                "removeAttachmentIds": [files[1].id.unwrap(), source.attachments.as_ref().unwrap()[0].id.unwrap()],
+                "addAttachmentSignedIds": [signed_id], "attachmentSpoilers": [false, true]
+            }),
+        )
+    };
+    let outsider = kevin.write(edit(&replacement.signed_id)).await;
+    assert_eq!(
+        outsider.status,
+        StatusCode::NOT_FOUND,
+        "{}",
+        outsider.text()
+    );
+    let mut jason = a.sign_in(JASON).await;
+    let non_author = jason.write(edit(&replacement.signed_id)).await;
+    assert_eq!(
+        non_author.status,
+        StatusCode::FORBIDDEN,
+        "{}",
+        non_author.text()
+    );
+    let denied = david.write(edit(&foreign.signed_id)).await;
+    assert_eq!(
+        denied.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{}",
+        denied.text()
+    );
+    assert_eq!(
+        parse::<Value>(&denied)["error"]["fields"]["attachmentSignedIds"],
+        json!(["includes an upload that isn't yours"])
+    );
+    let unchanged: api::MessageRead = parse(&david.send(get(&path)).await);
+    assert_eq!(unchanged.message.attachments.as_ref().unwrap(), &files);
+    let accepted = david.write(edit(&replacement.signed_id)).await;
+    assert_eq!(accepted.status, StatusCode::OK, "{}", accepted.text());
+    let accepted: api::MessageDTO = parse(&accepted);
+    assert!(accepted.edited_at.is_some());
+    let saved = accepted.attachments.unwrap();
+    assert_eq!(
+        saved[0],
+        api::Attachment {
+            spoiler: false,
+            ..files[0].clone()
+        }
+    );
+    assert_eq!(saved[1].filename, "edit-forward-replacement.txt");
+    assert!(saved[1].spoiler);
+    assert_ne!(saved[1].id, files[1].id);
+
+    let original: api::MessageRead = parse(
+        &kevin
+            .send(get(&format!("/api/v1/messages/{}", source.id)))
+            .await,
+    );
+    assert_eq!(original.message.attachments, source.attachments);
 }

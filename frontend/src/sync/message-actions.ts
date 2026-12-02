@@ -21,10 +21,9 @@ const viewerId = () => {
 /** `PATCH`es the Markdown and keeps the updated message. */
 export const edit = Effect.fn("messages.edit")(function* (
   messageId: number,
-  markdown: string,
-  removeDriveFileIds?: readonly string[],
+  body: Parameters<typeof api.updateMessage>[1],
 ) {
-  const message = yield* api.updateMessage(messageId, markdown, removeDriveFileIds);
+  const message = yield* api.updateMessage(messageId, body);
 
   mutations.updateMessage(message);
 

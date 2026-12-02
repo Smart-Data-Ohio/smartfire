@@ -34,6 +34,7 @@ import {
   defaultThreadName,
   indicatorOf,
   iso,
+  newAttachment,
   plainDraft,
   type ThreadRecord,
 } from "./model.ts";
@@ -260,7 +261,7 @@ export function seedS2(world: World, now: number, random: Random): void {
       USER_IDS.maya,
       "Weekly signups since the pricing change. The dip in week 3 is the holiday, not the change.",
     )(),
-    attachment: attachmentOf(chart),
+    attachment: newAttachment(world, attachmentOf(chart), true),
     reactions: reactions([
       ["📈", [USER_IDS.priya, USER_IDS.jonah]],
       ["👀", [USER_IDS.theo]],
@@ -280,7 +281,7 @@ export function seedS2(world: World, now: number, random: Random): void {
       USER_IDS.priya,
       "Board update deck for Thursday. Comments welcome before Wednesday noon.",
     )(),
-    attachment: attachmentOf(deck),
+    attachment: newAttachment(world, attachmentOf(deck), true),
   }));
 
   edit(MESSAGE_IDS.generalBoosts, (message) => ({
@@ -381,12 +382,12 @@ export function seedS2(world: World, now: number, random: Random): void {
 
   edit(MESSAGE_IDS.designImage, () => ({
     ...text(USER_IDS.lucia, "Onboarding v3 mockups. The checklist moves into the sidebar.")(),
-    attachment: attachmentOf(mockup),
+    attachment: newAttachment(world, attachmentOf(mockup), true),
   }));
 
   edit(MESSAGE_IDS.engineeringCode, () => ({
     ...text(USER_IDS.jonah, "Token bucket rate limiter for the sync endpoint, ready for review.")(),
-    attachment: attachmentOf(code),
+    attachment: newAttachment(world, attachmentOf(code), true),
   }));
 
   // --- threads ---
@@ -429,7 +430,8 @@ export function seedS2(world: World, now: number, random: Random): void {
         id,
         {
           ...plainDraft(reply.creatorId, reply.markdown, seededUuid(random)),
-          attachment: reply.file === "funnel" ? attachmentOf(funnel) : null,
+          attachment:
+            reply.file === "funnel" ? newAttachment(world, attachmentOf(funnel), true) : null,
         },
         iso(at),
         people,

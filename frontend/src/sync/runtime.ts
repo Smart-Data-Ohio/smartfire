@@ -197,11 +197,8 @@ export const runAction = <A, E extends ActionFailure>(
 const messages = {
   /** Reads one reachable message without opening or caching its conversation. */
   read: (messageId: number): Promise<MessageRead> => runAction(readMessage(messageId)),
-  edit: (
-    messageId: number,
-    markdown: string,
-    removeDriveFileIds?: readonly string[],
-  ): Promise<MessageDTO> => runAction(messageActions.edit(messageId, markdown, removeDriveFileIds)),
+  edit: (messageId: number, body: Parameters<typeof messageActions.edit>[1]): Promise<MessageDTO> =>
+    runAction(messageActions.edit(messageId, body)),
   source: (messageId: number): Promise<string> => runAction(messageActions.source(messageId)),
   remove: (messageId: number): Promise<void> => runAction(messageActions.remove(messageId)),
   toggleReaction: (

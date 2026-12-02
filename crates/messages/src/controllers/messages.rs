@@ -459,12 +459,15 @@ pub async fn update_human_message(
         "reply_to_message_id",
         "reply_notify_author",
     ]));
-    let attachment_given = attributes.attachment.is_some();
-    let attachment =
-        stage_attachment(c, attributes.attachment.unwrap_or(Assignment::Unchanged)).await?;
-    if matches!(attachment, Assignment::Invalid) {
-        return Err(invalid_attachment());
-    }
+    let attachment = if let Some(assignment) = attributes.attachment {
+        let staged = stage_attachment(c, assignment).await?;
+        if matches!(staged, Assignment::Invalid) {
+            return Err(invalid_attachment());
+        }
+        Some(staged)
+    } else {
+        None
+    };
     let changes = campfire_db::MessageChanges {
         mention_inviter_id: Some(require_current_user(c)?.id),
         clear_markdown_source: attributes.markdown_source.is_none(),
@@ -480,50 +483,44 @@ pub async fn update_human_message(
             .map(|_| attributes.drive_file_ids),
         ..Default::default()
     };
-    apply_human_edit(c, thread_id, message, changes, attachment, attachment_given).await
+    apply_human_edit(
+        c,
+        thread_id,
+        message.id,
+        changes,
+        EditFiles::Legacy(attachment),
+    )
+    .await
 }
 
-/// The SPA's edit (`PATCH /api/v1/messages/:id`): the classic update given
-/// `message[markdown_source]`, and `remove_drive_file_ids` dropped from the current set
-/// (`message[drive_file_ids][]` on the classic edit form is what remains).
+/// The SPA's Markdown edit with an optional diff to its files and Drive attachments.
 pub async fn update_markdown_source(
     c: &Ctx,
-    thread_id: Option<i64>,
-    message: Message,
-    markdown_source: String,
-    remove_drive_file_ids: &[String],
-    attachment_spoilers: Option<Vec<bool>>,
+    message: &Message,
+    mut changes: campfire_db::MessageChanges,
+    signed_ids: Vec<String>,
 ) -> Result<Message> {
-    let drive_file_ids = if remove_drive_file_ids.is_empty() {
-        None
-    } else {
-        let id = message.id;
-        let current = c
-            .app()
-            .db
-            .read(move |conn| Message::find(conn, id)?.drive_file_ids(conn))
-            .await
-            .map_err(db_error)?;
-        Some(
-            current
-                .into_iter()
-                .filter(|file_id| {
-                    !remove_drive_file_ids
-                        .iter()
-                        .any(|removed| removed == file_id)
-                })
-                .collect(),
-        )
-    };
-    let changes = campfire_db::MessageChanges {
-        attachment_spoilers,
-        mention_inviter_id: Some(require_current_user(c)?.id),
-        markdown_source: Some(markdown_source),
-        drive_file_ids,
-        ..Default::default()
-    };
-    let attachment = Assignment::Unchanged.stage(c.app()).await?;
-    apply_human_edit(c, thread_id, message, changes, attachment, false).await
+    let actor_id = require_current_user(c)?.id;
+    changes.mention_inviter_id = Some(actor_id);
+    let files = attachments::stage_many(
+        c.app(),
+        signed_ids.into_iter().map(Assignment::Signed).collect(),
+        actor_id,
+    )
+    .await?;
+    apply_human_edit(
+        c,
+        message.thread_id,
+        message.id,
+        changes,
+        EditFiles::Add(files),
+    )
+    .await
+}
+
+enum EditFiles {
+    Legacy(Option<Assignment<Staged>>),
+    Add(Vec<Assignment<Staged>>),
 }
 
 /// The write half of [`update_human_message`]: a locked thread refuses, a rich-text message
@@ -531,17 +528,10 @@ pub async fn update_markdown_source(
 async fn apply_human_edit(
     c: &Ctx,
     thread_id: Option<i64>,
-    message: Message,
-    changes: campfire_db::MessageChanges,
-    attachment: Assignment<Staged>,
-    attachment_given: bool,
+    id: i64,
+    mut changes: campfire_db::MessageChanges,
+    files: EditFiles,
 ) -> Result<Message> {
-    let preserve = !message.markdown()
-        && changes
-            .markdown_source
-            .as_ref()
-            .is_some_and(|source| !source.chars().all(char::is_whitespace));
-    let id = message.id;
     let app = c.app().clone();
     let host = Some(c.request.host());
     let actor_id = require_current_user(c)?.id;
@@ -549,6 +539,10 @@ async fn apply_human_edit(
         .app()
         .db
         .write(move |tx| {
+            let mut message = match &files {
+                EditFiles::Legacy(_) => Message::find(tx.conn(), id)?,
+                EditFiles::Add(_) => Message::find_reachable(tx.conn(), actor_id, id)?,
+            };
             if let Some(thread_id) = thread_id {
                 let thread = campfire_db::ChannelThread::find(tx.conn(), thread_id)?;
                 if !thread.readable_by(tx.conn(), actor_id)? {
@@ -560,28 +554,50 @@ async fn apply_human_edit(
                     ));
                 }
             }
-            let mut message = message;
-            let mut changes = changes;
-            if preserve {
+            if !message.markdown()
+                && changes
+                    .markdown_source
+                    .as_ref()
+                    .is_some_and(|source| !source.trim().is_empty())
+            {
                 let body = Presenter::new(tx.conn(), &app, host).rendered_body_html(&message)?;
                 changes.legacy_attachment_snapshot = Some(
                     campfire_richtext::legacy_markdown::non_mention_attachments(&body)
                         .map_err(|error| campfire_db::Error::Other(error.to_string()))?,
                 );
             }
-            let blob = attachment_blob(
-                tx,
-                attachment,
-                AttachmentPolicy::SignedBlob {
-                    actor_id: Some(actor_id),
-                },
-                "attachment",
-            )?;
-            if attachment_given {
-                message.replace_attachment_for(tx, blob.as_ref().map(|blob| blob.id), actor_id)?;
-            }
+            let blobs = match files {
+                EditFiles::Legacy(None) => Vec::new(),
+                EditFiles::Legacy(Some(assignment)) => {
+                    let blob = attachment_blob(
+                        tx,
+                        assignment,
+                        AttachmentPolicy::SignedBlob {
+                            actor_id: Some(actor_id),
+                        },
+                        "attachment",
+                    )?;
+                    message.replace_attachment_for(
+                        tx,
+                        blob.as_ref().map(|blob| blob.id),
+                        actor_id,
+                    )?;
+                    blob.into_iter().collect()
+                }
+                EditFiles::Add(files) => {
+                    let blobs = attachment_blobs(
+                        tx,
+                        files,
+                        AttachmentPolicy::OwnedUpload {
+                            uploader_id: actor_id,
+                        },
+                    )?;
+                    changes.add_attachment_blob_ids = blobs.iter().map(|blob| blob.id).collect();
+                    blobs
+                }
+            };
             message.edit(tx, changes)?;
-            if let Some(blob) = &blob {
+            for blob in &blobs {
                 attachments::enqueue_analysis(tx, blob);
             }
             Ok(id)

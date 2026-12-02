@@ -50,6 +50,7 @@ import {
   threadDto,
   threadStatus,
   touched,
+  withNewFileIds,
 } from "./model.ts";
 import {
   clientMessageIdOf,
@@ -259,7 +260,7 @@ export function createThreads(
       world.nextMessageId++,
       thread.roomId,
       thread.id,
-      draft,
+      withNewFileIds(world, draft),
       createdAt,
       ctx.mentionables(),
     );

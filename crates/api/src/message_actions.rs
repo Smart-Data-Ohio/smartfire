@@ -14,7 +14,9 @@ use campfire_runtime::context::db_error;
 use campfire_runtime::messaging::ForwarderCopier;
 
 use crate::dto;
-use crate::endpoints::{before_actions, body, now, set_room};
+use crate::endpoints::{
+    before_actions, body, grouped_signed_ids, now, require_grouped_uploads, set_room,
+};
 use crate::error::{fail, validation};
 
 endpoint!(
@@ -156,14 +158,26 @@ async fn update_message(c: &mut Ctx) -> Result {
         c,
         input.remove_drive_file_ids.as_deref().unwrap_or(&[]),
     )?;
+    let add =
+        crate::drive::checked_drive_file_ids(input.add_drive_file_ids.as_deref().unwrap_or(&[]))
+            .map_err(|message| fail(c, validation("addDriveFileIds", message)))?;
+    let signed_ids =
+        grouped_signed_ids(c, None, input.add_attachment_signed_ids.unwrap_or_default())?;
+    require_grouped_uploads(c, &signed_ids).await?;
     let thread_id = message.thread_id;
+    let drive_given = !remove.is_empty() || !add.is_empty();
     let updated = match classic::update_markdown_source(
         c,
-        thread_id,
-        message,
-        input.markdown_source,
-        &remove,
-        input.attachment_spoilers,
+        &message,
+        campfire_db::MessageChanges {
+            markdown_source: Some(input.markdown_source),
+            attachment_spoilers: input.attachment_spoilers,
+            remove_attachment_ids: input.remove_attachment_ids.unwrap_or_default(),
+            remove_drive_file_ids: remove,
+            add_drive_file_ids: add,
+            ..Default::default()
+        },
+        signed_ids,
     )
     .await
     {
@@ -179,7 +193,6 @@ async fn update_message(c: &mut Ctx) -> Result {
         Err(error) => return Err(error),
     };
     // `messages#update` / `channel_thread_messages#update`'s edit frames.
-    let drive_given = !remove.is_empty();
     if thread_id.is_some() {
         rendered::broadcast_thread_edit(c, &room, &updated, drive_given).await?;
     } else {

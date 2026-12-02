@@ -40,6 +40,7 @@ fn a_message_carries_its_play_sound() {
 
 fn attachment() -> Attachment {
     Attachment {
+        id: None,
         spoiler: false,
         filename: "roadmap.png".into(),
         content_type: "image/png".into(),
@@ -173,7 +174,10 @@ fn message_edits_and_sources_round_trip() {
         &UpdateMessage {
             attachment_spoilers: None,
             markdown_source: "Hello **again**".into(),
+            remove_attachment_ids: None,
+            add_attachment_signed_ids: None,
             remove_drive_file_ids: None,
+            add_drive_file_ids: None,
         },
         json!({"markdownSource": "Hello **again**"}),
     );

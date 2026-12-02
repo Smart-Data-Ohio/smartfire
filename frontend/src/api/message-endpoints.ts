@@ -28,6 +28,7 @@ import {
   MessageRead as MessageReadSchema,
   MessageDTO as MessageSchema,
   MessageSource as MessageSourceSchema,
+  type UpdateMessage,
 } from "./schema/message.ts";
 import { MessageReactions as MessageReactionsSchema } from "./schema/reaction.ts";
 import { wire } from "./wire.ts";
@@ -43,14 +44,8 @@ export const readMessage = Effect.fn("api.readMessage")(function* (messageId: nu
 /** `PATCH /messages/:id`: the creator's edit; answers the updated message. */
 export const updateMessage = Effect.fn("api.updateMessage")(function* (
   messageId: number,
-  markdownSource: string,
-  removeDriveFileIds?: readonly string[],
+  body: UpdateMessage,
 ) {
-  const body =
-    removeDriveFileIds === undefined || removeDriveFileIds.length === 0
-      ? { markdownSource }
-      : { markdownSource, removeDriveFileIds: [...removeDriveFileIds] };
-
   return yield* call(
     { method: "PATCH", path: `/messages/${messageId}`, body },
     wire<MessageDTO>(MessageSchema),

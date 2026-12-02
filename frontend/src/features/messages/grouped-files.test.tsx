@@ -98,6 +98,35 @@ describe("the grouped gallery", () => {
     expect(container.querySelectorAll(".attachment-gallery")).toHaveLength(1);
   });
 
+  it.each([true, false])("keeps a replacement spoiler covered (row id present: %s)", (withId) => {
+    const old = { ...image("one.png"), spoiler: true };
+    const other = image("other.png");
+    const replacement = { ...image("replacement.png"), spoiler: true };
+
+    if (withId) {
+      old.id = 1;
+      replacement.id = 2;
+      replacement.url = old.url;
+    }
+
+    const message = grouped();
+
+    const { rerender } = render(
+      <MessageContent message={{ ...message, attachment: old, attachments: [old, other] }} />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Spoiler, activate to reveal" }));
+    expect(screen.getByRole("button", { name: "Open one.png" })).toBeTruthy();
+    rerender(
+      <MessageContent
+        message={{ ...message, attachment: replacement, attachments: [replacement, other] }}
+      />,
+    );
+
+    expect(screen.queryByRole("button", { name: "Open replacement.png" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Spoiler, activate to reveal" })).toBeTruthy();
+  });
+
   it("opens the lightbox at the clicked image and steps through the message's images", async () => {
     render(<MessageContent message={grouped()} />);
 

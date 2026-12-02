@@ -203,8 +203,11 @@ export type CreateMessagePin = Assert<Pinned<typeof CreateMessage, GeneratedCrea
 
 /** The body of `PATCH /api/v1/messages/:id`. Always carries the Markdown. */
 export const UpdateMessage = Schema.Struct({
+  addAttachmentSignedIds: Schema.optionalKey(Schema.Array(Schema.String)),
+  addDriveFileIds: Schema.optionalKey(Schema.Array(Schema.String)),
   attachmentSpoilers: Schema.optionalKey(Schema.Array(Schema.Boolean)),
   markdownSource: Schema.String,
+  removeAttachmentIds: Schema.optionalKey(Schema.Array(Schema.Int)),
   removeDriveFileIds: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 
