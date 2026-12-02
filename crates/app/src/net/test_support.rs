@@ -120,6 +120,9 @@ pub struct Route {
     pub gzip: bool,
     /// Wait this long before answering.
     pub delay: std::time::Duration,
+    /// Keep the connection open this long after the body before closing it, so a declared
+    /// `Content-Length` longer than the body stalls the reader.
+    pub hold_open: std::time::Duration,
     pub response_gate: Option<Arc<ResponseGate>>,
 }
 
@@ -137,6 +140,7 @@ impl Route {
             echo_body: false,
             gzip: false,
             delay: std::time::Duration::ZERO,
+            hold_open: std::time::Duration::ZERO,
             response_gate: None,
         }
     }
@@ -537,6 +541,7 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
         }
     }
     stream.flush().await?;
+    tokio::time::sleep(route.hold_open).await;
     stream.shutdown().await
 }
 

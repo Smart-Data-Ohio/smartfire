@@ -406,9 +406,11 @@ impl SyncHandler<CableUser> for Handler {
             lease: None,
             device_class: device_class.map(dto::device_class),
             present: BTreeSet::new(),
+            room_connections_active: false,
         };
         if let Some(app) = session.app.upgrade() {
-            session.establish(&app, active.unwrap_or(true)).await;
+            session.establish(&app, active.unwrap_or(true), None).await;
+            session.room_connections_active = session.lease_active(&app);
         }
         Box::new(session)
     }
@@ -421,6 +423,10 @@ pub struct Session {
     lease: Option<WorkspacePresenceLease>,
     device_class: Option<campfire_db::DeviceClass>,
     present: BTreeSet<i64>,
+    /// Whether this connection holds a membership connection in each room in `present`. Only an
+    /// active tab does: an idle one looks at its rooms without reading them, so their messages
+    /// still mark them unread and push to the person's phone.
+    room_connections_active: bool,
 }
 
 /// A conversation topic: `room:<id>` or `thread:<id>`.
@@ -468,8 +474,14 @@ impl Conversation {
 
 impl Session {
     /// `WorkspacePresenceChannel#subscribed`: a lease for this connection, idle from the start
-    /// unless the tab reported recent input.
-    async fn establish(&mut self, app: &AppState, active: bool) {
+    /// unless the tab reported recent input (or `previous_active_at`, a pruned lease's input
+    /// time, is still recent).
+    async fn establish(
+        &mut self,
+        app: &AppState,
+        active: bool,
+        previous_active_at: Option<campfire_db::Timestamp>,
+    ) {
         let (user_id, session_id) = (self.user.id, self.user.session_id);
         let user = self.user.clone();
         let presence_app = self.app.clone();
@@ -477,12 +489,13 @@ impl Session {
         match app
             .db
             .write(move |tx| {
-                let lease = WorkspacePresenceLease::establish_for_device_with_activity(
+                let lease = WorkspacePresenceLease::reestablish_for_device(
                     tx,
                     user_id,
                     session_id,
                     device_class,
                     active,
+                    previous_active_at,
                 )?;
                 if lease.is_some() {
                     publish_presence_after_commit(tx, presence_app, &user);
@@ -494,6 +507,46 @@ impl Session {
             Ok(lease) => self.lease = lease,
             Err(error) => tracing::warn!(%error, user_id, "sync: presence lease not established"),
         }
+    }
+
+    /// Whether the person used this tab within `IDLE_AFTER`.
+    fn lease_active(&self, app: &AppState) -> bool {
+        let now = app.db.env().now();
+        self.lease.as_ref().is_some_and(|lease| lease.is_active(now))
+    }
+
+    /// Brings the open rooms' membership connections in line with the tab's activity: a tab
+    /// that went idle releases them, one used again takes them back without reading the rooms
+    /// (the app marks them read once the person is looking), and an active one renews them.
+    async fn sync_room_connections(&mut self, app: &AppState) {
+        let active = self.lease_active(app);
+        let rooms = self.present.clone();
+        match (self.room_connections_active, active) {
+            (true, false) => {
+                for room_id in rooms {
+                    self.with_membership(app, room_id, |membership, tx| {
+                        membership.disconnected(tx)
+                    })
+                    .await;
+                }
+            }
+            (false, true) => {
+                for room_id in rooms {
+                    self.with_membership(app, room_id, |membership, tx| membership.connected(tx))
+                        .await;
+                }
+            }
+            (true, true) => {
+                for room_id in rooms {
+                    self.with_membership(app, room_id, |membership, tx| {
+                        membership.refresh_connection(tx)
+                    })
+                    .await;
+                }
+            }
+            (false, false) => {}
+        }
+        self.room_connections_active = active;
     }
 
     /// Applies `change` to the person's membership in `room_id`; false when there's none.
@@ -824,12 +877,20 @@ impl SyncSession for Session {
         twins::typing(&app.cable, topic, self.user.id, on);
     }
 
-    /// `PresenceChannel#subscribed`: the person is in the room, which they've now read.
+    /// `PresenceChannel#subscribed`: the person is in the room, which they've now read. An idle
+    /// tab only notes the room; it connects (without reading it) once the person is back.
     async fn present(&mut self, room_id: i64) {
         let Some(app) = self.app.upgrade() else {
             return;
         };
         if self.present.contains(&room_id) {
+            return;
+        }
+        if self.room_connections_active != self.lease_active(&app) {
+            self.sync_room_connections(&app).await;
+        }
+        if !self.room_connections_active {
+            self.present.insert(room_id);
             return;
         }
         if self
@@ -847,7 +908,7 @@ impl SyncSession for Session {
         let Some(app) = self.app.upgrade() else {
             return;
         };
-        if self.present.remove(&room_id) {
+        if self.present.remove(&room_id) && self.room_connections_active {
             self.with_membership(&app, room_id, |membership, tx| membership.disconnected(tx))
                 .await;
         }
@@ -891,23 +952,17 @@ impl SyncSession for Session {
         match result {
             Ok(None) => return false,
             Ok(Some((lease, true))) => self.lease = lease,
-            Ok(Some((_, false))) => self.establish(&app, active).await,
+            Ok(Some((_, false))) => {
+                let previous_active_at = self.lease.as_ref().and_then(|lease| lease.last_active_at);
+                self.establish(&app, active, previous_active_at).await;
+            }
             Err(error) => {
                 tracing::warn!(%error, user_id = self.user.id, "sync: heartbeat not saved")
             }
         }
         // A window left open and unattended past `IDLE_AFTER` stops counting as looking at its
         // rooms, so their messages push to the person's phone and mark them unread.
-        let now = app.db.env().now();
-        if !self.lease.as_ref().is_some_and(|lease| lease.is_active(now)) {
-            return true;
-        }
-        for room_id in self.present.clone() {
-            self.with_membership(&app, room_id, |membership, tx| {
-                membership.refresh_connection(tx)
-            })
-            .await;
-        }
+        self.sync_room_connections(&app).await;
         true
     }
 
@@ -915,9 +970,12 @@ impl SyncSession for Session {
         let Some(app) = self.app.upgrade() else {
             return;
         };
-        for room_id in std::mem::take(&mut self.present) {
-            self.with_membership(&app, room_id, |membership, tx| membership.disconnected(tx))
-                .await;
+        let rooms = std::mem::take(&mut self.present);
+        if self.room_connections_active {
+            for room_id in rooms {
+                self.with_membership(&app, room_id, |membership, tx| membership.disconnected(tx))
+                    .await;
+            }
         }
         if let Some(mut lease) = self.lease.take() {
             let user = self.user.clone();

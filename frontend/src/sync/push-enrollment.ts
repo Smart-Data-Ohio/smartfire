@@ -20,7 +20,7 @@ type Worker = Pick<
 >;
 
 type Subscription = Pick<PushSubscription, "endpoint" | "toJSON" | "unsubscribe"> & {
-  readonly options?: Pick<PushSubscriptionOptions, "applicationServerKey">;
+  readonly options?: Pick<PushSubscriptionOptions, "applicationServerKey"> | undefined;
 };
 
 /** Service worker install fetches the whole SPA precache, which takes a while on a phone. */
@@ -50,7 +50,9 @@ export interface PushBrowser {
 
 export interface PushEnrollmentApi {
   pushPublicKey(): Promise<PushPublicKey>;
+  pushSubscriptions(): Promise<PushSubscriptionList>;
   createPushSubscription(body: CreatePushSubscription): Promise<PushSubscriptionList>;
+  removePushSubscription(subscriptionId: number): Promise<PushSubscriptionList>;
 }
 
 /** A null boot URL selects the classic UI's worker; an explicit click can install it too. */
@@ -83,11 +85,20 @@ export interface BrowserPush {
   readonly subscribed: boolean;
   /** The browser subscription's endpoint, to match against the server's saved devices. */
   readonly endpoint: string | null;
+  /**
+   * The subscription was made for a server key Smartfire no longer uses, so its pushes can't
+   * arrive even while the server still lists the endpoint. Enabling again replaces it.
+   */
+  readonly staleKey: boolean;
 }
 
 /** Read the browser's state without registering anything or asking for permission. */
-export async function inspectPush(browser = pushBrowser()): Promise<BrowserPush> {
-  if (browser === null) return { permission: "unsupported", subscribed: false, endpoint: null };
+export async function inspectPush(
+  browser = pushBrowser(),
+  api: Pick<PushEnrollmentApi, "pushPublicKey"> = settings,
+): Promise<BrowserPush> {
+  if (browser === null)
+    return { permission: "unsupported", subscribed: false, endpoint: null, staleKey: false };
 
   const permission = browser.permission();
   const registration = await browser.currentRegistration();
@@ -97,7 +108,24 @@ export async function inspectPush(browser = pushBrowser()): Promise<BrowserPush>
     permission,
     subscribed: subscription !== null,
     endpoint: subscription?.endpoint ?? null,
+    staleKey: subscription !== null && (await madeForAnotherKey(subscription, api)),
   };
+}
+
+/** Whether `subscription` names a server key other than the current one; false when unknown. */
+async function madeForAnotherKey(
+  subscription: Subscription,
+  api: Pick<PushEnrollmentApi, "pushPublicKey">,
+): Promise<boolean> {
+  if (subscription.options?.applicationServerKey == null) return false;
+
+  try {
+    const { publicKey } = await api.pushPublicKey();
+
+    return publicKey !== null && !subscribedWithKey(subscription, applicationServerKey(publicKey));
+  } catch {
+    return false;
+  }
 }
 
 /** Base64url VAPID public keys are passed as bytes, including on Safari. */
@@ -128,15 +156,18 @@ async function selectedWorker(registration: PushRegistration, browser: PushBrows
 
   if (selected()) return;
 
-  /** The newest live worker running the selected script. */
+  /**
+   * The live worker running the selected script that will activate first: an `activating`
+   * active worker beats a newer one still installing behind it.
+   */
   const candidate = () =>
-    [registration.installing, registration.waiting, registration.active].find(
+    [registration.active, registration.waiting, registration.installing].find(
       (worker) => worker != null && worker.scriptURL === script && worker.state !== "redundant",
     ) ?? null;
 
-  const first = registration.installing ?? registration.waiting ?? registration.active;
+  const first = candidate();
 
-  if (first === null || first.scriptURL !== script) {
+  if (first === null) {
     throw new Error("The selected push worker is unavailable.");
   }
 
@@ -211,20 +242,68 @@ async function savePushSubscription(
   });
 }
 
+/** Removes the server's row for `endpoint` when it's still listed; returns the list after. */
+async function forgetEndpoint(
+  list: PushSubscriptionList,
+  endpoint: string,
+  api: PushEnrollmentApi,
+): Promise<PushSubscriptionList> {
+  const row = list.pushSubscriptions.find((subscription) => subscription.endpoint === endpoint);
+
+  return row === undefined ? list : api.removePushSubscription(row.id);
+}
+
+/**
+ * Re-saves this browser's push subscription, if the server still lists it, and replaces one made
+ * for an old server key. A subscription the server no longer lists was removed from another
+ * device (or never saved), so it stays unsaved. Resolves false when it couldn't finish.
+ */
 export async function tryRefreshPushSubscription(
   browser = pushBrowser(),
   api: PushEnrollmentApi = settings,
-): Promise<void> {
+): Promise<boolean> {
   if (store.getState().me === null || browser === null || browser.permission() !== "granted")
-    return;
+    return true;
 
   try {
     const registration = await browser.currentRegistration();
-    const subscription = await registration?.pushManager.getSubscription();
+    const subscription = (await registration?.pushManager.getSubscription()) ?? null;
 
-    if (subscription != null) await savePushSubscription(subscription, browser.deviceClass, api);
+    if (registration === undefined || subscription === null) return true;
+
+    const list = await api.pushSubscriptions();
+
+    if (!list.pushSubscriptions.some((saved) => saved.endpoint === subscription.endpoint))
+      return true;
+
+    const publicKey =
+      subscription.options?.applicationServerKey == null
+        ? null
+        : (await api.pushPublicKey()).publicKey;
+
+    const key = publicKey === null ? null : applicationServerKey(publicKey);
+
+    if (key === null || subscribedWithKey(subscription, key)) {
+      await savePushSubscription(subscription, browser.deviceClass, api);
+
+      return true;
+    }
+
+    await subscription.unsubscribe();
+
+    const replacement = await registration.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: key,
+    });
+
+    const saved = await savePushSubscription(replacement, browser.deviceClass, api);
+
+    if (replacement.endpoint !== subscription.endpoint)
+      await forgetEndpoint(saved, subscription.endpoint, api);
+
+    return true;
   } catch {
-    return;
+    return false;
   }
 }
 
@@ -239,24 +318,41 @@ export type VisibilitySource = Pick<
 
 /**
  * Re-saves the push subscription now and whenever the page is shown again, at most once per
- * `PUSH_REFRESH_INTERVAL_MS`, so an installed phone app that stays in memory for days still
- * reports a subscription the browser rotated. Returns a function that stops listening.
+ * `PUSH_REFRESH_INTERVAL_MS` after one that finished, so an installed phone app that stays in
+ * memory for days still repairs its subscription. A refresh that failed (offline) is tried again
+ * the next time the page is shown. Returns a function that stops listening.
  */
 export function keepPushSubscriptionFresh(
   page: VisibilitySource = document,
   now: () => number = Date.now,
-  refresh: () => Promise<void> = () => tryRefreshPushSubscription(),
+  refresh: () => Promise<boolean> = () => tryRefreshPushSubscription(),
 ): () => void {
-  let refreshedAt = now();
+  let refreshedAt: number | null = null;
+  let inFlight = false;
 
-  void refresh();
+  const run = () => {
+    inFlight = true;
+    void Promise.resolve()
+      .then(refresh)
+      .catch(() => false)
+      .then((finished) => {
+        inFlight = false;
+
+        if (finished) refreshedAt = now();
+      });
+  };
+
+  run();
 
   const shown = () => {
-    if (page.visibilityState !== "visible" || now() - refreshedAt < PUSH_REFRESH_INTERVAL_MS)
+    if (
+      page.visibilityState !== "visible" ||
+      inFlight ||
+      (refreshedAt !== null && now() - refreshedAt < PUSH_REFRESH_INTERVAL_MS)
+    )
       return;
 
-    refreshedAt = now();
-    void refresh();
+    run();
   };
 
   page.addEventListener("visibilitychange", shown);
@@ -291,10 +387,12 @@ export async function enablePushNotifications(
     await selectedWorker(registration, browser);
 
     let existing = await registration.pushManager.getSubscription();
+    let replaced: string | null = null;
 
     // A subscription made for an earlier VAPID key never receives this server's pushes.
     if (existing !== null && !subscribedWithKey(existing, key)) {
       await existing.unsubscribe();
+      replaced = existing.endpoint;
       existing = null;
     }
 
@@ -305,7 +403,11 @@ export async function enablePushNotifications(
         applicationServerKey: key,
       }));
 
-    const list = await savePushSubscription(subscription, browser.deviceClass, api);
+    let list = await savePushSubscription(subscription, browser.deviceClass, api);
+
+    // The replaced endpoint's row would only fail; a failure to drop it leaves it listed.
+    if (replaced !== null && replaced !== subscription.endpoint)
+      list = await forgetEndpoint(list, replaced, api).catch(() => list);
 
     return { kind: "enabled", list, endpoint: subscription.endpoint };
   } catch (error) {

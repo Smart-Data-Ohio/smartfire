@@ -9,7 +9,7 @@ interface NotificationOptions {
 
 interface WorkerEvent {
   readonly data?: { json(): object } | null;
-  readonly notification?: { close(): void; readonly data: { readonly path: string } | null };
+  readonly notification?: { close(): void; readonly data: unknown };
   readonly waitUntil?: (completion: Promise<unknown>) => void;
 }
 
@@ -19,7 +19,9 @@ async function worker(
   const handlers = new Map<string, (event: WorkerEvent) => Promise<void> | void>();
   const navigate = vi.fn(async () => undefined);
   const focus = vi.fn(async () => null);
+
   const showNotification = vi.fn(async () => undefined);
+
   const setAppBadge = vi.fn(async (): Promise<void> => undefined);
   const postMessage = vi.fn();
   const secondPostMessage = vi.fn();
@@ -96,7 +98,10 @@ describe("shared worker notifications", () => {
 
     await f.dispatch("push", { data: { json: () => ({ title: "New message", options }) } });
 
-    expect(f.showNotification).toHaveBeenCalledExactlyOnceWith("New message", options);
+    expect(f.showNotification).toHaveBeenCalledExactlyOnceWith("New message", {
+      ...options,
+      renotify: true,
+    });
     expect(f.setAppBadge).toHaveBeenCalledExactlyOnceWith(7);
   });
 
@@ -110,7 +115,10 @@ describe("shared worker notifications", () => {
 
     await f.dispatch("push", { data: { json: () => ({ title: "New message", options }) } });
 
-    expect(f.showNotification).toHaveBeenCalledExactlyOnceWith("New message", options);
+    expect(f.showNotification).toHaveBeenCalledExactlyOnceWith("New message", {
+      ...options,
+      renotify: true,
+    });
   });
 
   it("opens an old classic click URL unchanged, for the server to send on to the SPA", async () => {
@@ -135,8 +143,16 @@ describe("shared worker notifications", () => {
 
     await f.dispatch("push", { data: { json: () => ({ title: "New message", options }) } });
 
-    expect(f.showNotification).toHaveBeenCalledExactlyOnceWith("New message", options);
-    expect(f.setAppBadge).toHaveBeenCalledExactlyOnceWith(badge || 0);
+    expect(f.showNotification).toHaveBeenCalledExactlyOnceWith("New message", {
+      ...options,
+      renotify: true,
+    });
+
+    if (badge === null) {
+      expect(f.setAppBadge).not.toHaveBeenCalled();
+    } else {
+      expect(f.setAppBadge).toHaveBeenCalledExactlyOnceWith(badge);
+    }
   });
 });
 
@@ -194,7 +210,53 @@ describe("pushes WebKit and Android must always show", () => {
     await f.dispatch("push", { data });
 
     expect(f.showNotification).toHaveBeenCalledExactlyOnceWith("Smartfire", {});
-    expect(f.setAppBadge).toHaveBeenCalledExactlyOnceWith(0);
+    // Without a count the badge stays as it was rather than claiming nothing is unread.
+    expect(f.setAppBadge).not.toHaveBeenCalled();
+    expect(f.postMessage).toHaveBeenCalledExactlyOnceWith({ type: "badge-pushed" });
+  });
+
+  it.each([
+    ["an empty tag", ""],
+    ["a tag that isn't a string", 12],
+    ["no tag", undefined],
+  ])("shows %s untagged and without renotify", async (_case, tag) => {
+    const f = await worker();
+    const data = { badge: 2, path: "/rooms/12" };
+
+    await f.dispatch("push", {
+      data: { json: () => ({ title: "New message", options: { data, tag, renotify: true } }) },
+    });
+
+    expect(f.showNotification).toHaveBeenCalledExactlyOnceWith("New message", { data });
+  });
+
+  it("reads options sent as an array as none", async () => {
+    const f = await worker();
+
+    await f.dispatch("push", {
+      data: { json: () => ({ title: "New message", options: [{ tag: "room-12" }] }) },
+    });
+
+    expect(f.showNotification).toHaveBeenCalledExactlyOnceWith("New message", {});
+    expect(f.setAppBadge).not.toHaveBeenCalled();
+  });
+
+  it("falls back to a plain notification when the browser refuses the push's options", async () => {
+    const f = await worker();
+
+    f.showNotification.mockRejectedValueOnce(new TypeError("Invalid notification options"));
+    await f.dispatch("push", {
+      data: {
+        json: () => ({
+          title: "New message",
+          options: { data: { badge: 1, path: "/rooms/12" }, tag: "room-12" },
+        }),
+      },
+    });
+
+    expect(f.showNotification).toHaveBeenCalledTimes(2);
+    expect(f.showNotification).toHaveBeenLastCalledWith("Smartfire", {});
+    expect(f.setAppBadge).toHaveBeenCalledExactlyOnceWith(1);
   });
 
   it("leaves out a null tag so untagged notifications don't replace each other", async () => {
@@ -232,5 +294,20 @@ describe("pushes WebKit and Android must always show", () => {
 
     expect(close).toHaveBeenCalledOnce();
     expect(f.navigate).toHaveBeenCalledExactlyOnceWith("https://smartfire.test/");
+  });
+
+  it.each([
+    ["another origin", { path: "https://elsewhere.test/rooms/12" }],
+    ["a protocol-relative URL", { path: "//elsewhere.test/rooms/12" }],
+    ["a javascript: URL", { path: "javascript:alert(1)" }],
+    ["a path that won't parse", { path: "http://[" }],
+    ["data sent as an array", [{ path: "/rooms/12" }]],
+  ])("opens the app's root for %s", async (_case, data) => {
+    const f = await worker();
+
+    await f.dispatch("notificationclick", { notification: { close: vi.fn(), data } });
+
+    expect(f.navigate).toHaveBeenCalledExactlyOnceWith("https://smartfire.test/");
+    expect(f.openWindow).not.toHaveBeenCalled();
   });
 });

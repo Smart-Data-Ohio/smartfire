@@ -584,6 +584,8 @@ export function Timeline({ roomId, focusMessageId }: TimelineProps) {
       atBottomRef.current &&
       timeline.after === null &&
       document.visibilityState === "visible" &&
+      // A window left unattended doesn't read what arrives in it; it waits for the person.
+      actions.isRecentlyActive() &&
       row !== undefined &&
       row.membership.unreadAt !== null
     ) {
@@ -599,9 +601,12 @@ export function Timeline({ roomId, focusMessageId }: TimelineProps) {
     document.addEventListener("visibilitychange", onVisible);
     window.addEventListener("focus", onVisible);
 
+    const stopWatching = actions.onActive(onVisible);
+
     return () => {
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("focus", onVisible);
+      stopWatching();
       window.clearTimeout(dayTimerRef.current);
     };
   });

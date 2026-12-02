@@ -3,6 +3,7 @@ import { cacheName } from "./cache.ts";
 import {
   type CacheCoordinator,
   PRECACHE_CONCURRENCY,
+  reusableCopy,
   type WorkerBuild,
   WorkerCache,
   type WorkerCacheStorage,
@@ -82,7 +83,28 @@ function build(version: string): WorkerBuild & { readonly precache: readonly [st
   };
 }
 
-const network: typeof fetch = async () => new Response("complete asset bytes");
+/** The media type a server sends for `url`'s extension. */
+function servedType(url: string): string {
+  return url.endsWith(".html") ? "text/html; charset=utf-8" : "text/javascript; charset=utf-8";
+}
+
+const network: typeof fetch = async (input) =>
+  new Response("complete asset bytes", {
+    headers: { "Content-Type": servedType(new Request(input).url) },
+  });
+
+/** Fetches with `network`, recording each URL asked for. */
+function recording() {
+  const fetched: string[] = [];
+
+  const recordingFetch: typeof fetch = async (input, init) => {
+    fetched.push(new Request(input).url);
+
+    return network(input, init);
+  };
+
+  return { fetched, fetch: recordingFetch };
+}
 
 describe("service worker cache lifecycle coordination", () => {
   it("retains a live pre-cutover build when the offline URL moves to the root", async () => {
@@ -353,5 +375,105 @@ describe("service worker precache install", () => {
       new WorkerCache({ ...build("g"), precache }, origin, storage, failing).install(),
     ).rejects.toBe(failure);
     expect(calls).toBeLessThan(precache.length);
+  });
+
+  it("reads no earlier caches when there are none", async () => {
+    const storage = new MemoryStorage();
+    const looked: string[] = [];
+    const match = storage.match.bind(storage);
+
+    storage.match = async (request, options) => {
+      looked.push(new Request(request).url);
+
+      return match(request, options);
+    };
+
+    await new WorkerCache(build("h"), origin, storage, network).install();
+
+    expect(looked.filter((url) => url.includes("/app/assets/chunk-"))).toEqual([]);
+  });
+
+  it("downloads again an earlier copy that isn't a whole, storable asset of its type", async () => {
+    const shared = "/app/assets/shared-ssssssss.js";
+    const url = new URL(shared, origin).href;
+    const js = { "Content-Type": "text/javascript" };
+
+    const unusable = {
+      partial: new Response("part", { status: 206, headers: js }),
+      "not 200": new Response("bytes", { status: 203, headers: js }),
+      "no-store": new Response("bytes", { headers: { ...js, "Cache-Control": "no-store" } }),
+      "Vary: *": new Response("bytes", { headers: { ...js, Vary: "*" } }),
+      "an HTML page": new Response("<!doctype html>", { headers: { "Content-Type": "text/html" } }),
+      "no type": new Response(new Blob(["bytes"])),
+    };
+
+    for (const [why, response] of Object.entries(unusable)) {
+      const storage = new MemoryStorage();
+
+      await (await storage.open(cacheName("a"))).put(url, response);
+
+      const wire = recording();
+      const next = { ...build("b"), precache: [...build("b").precache, shared] };
+
+      await new WorkerCache(next, origin, storage, wire.fetch).install();
+
+      expect(wire.fetched, why).toContain(url);
+      expect(await (await storage.match(url, { cacheName: cacheName("b") }))?.text(), why).toBe(
+        "complete asset bytes",
+      );
+    }
+  });
+
+  it("never reuses a redirected response", () => {
+    const url = new URL("/app/assets/shared-ssssssss.js", origin).href;
+    const direct = new Response("bytes", { headers: { "Content-Type": "text/javascript" } });
+    const redirected = new Response("bytes", { headers: { "Content-Type": "text/javascript" } });
+
+    Object.defineProperty(redirected, "redirected", { value: true });
+    expect(reusableCopy(url, direct)).toBe(true);
+    expect(reusableCopy(url, redirected)).toBe(false);
+    expect(
+      reusableCopy(
+        new URL("/app/assets/font-ssssssss.unknown", origin).href,
+        new Response("bytes", { headers: { "Content-Type": "application/octet-stream" } }),
+      ),
+    ).toBe(false);
+  });
+
+  it("downloads an asset whose earlier copy can't be read", async () => {
+    const storage = new MemoryStorage();
+    const shared = "/app/assets/shared-ssssssss.js";
+    const url = new URL(shared, origin).href;
+
+    await new WorkerCache(
+      { ...build("a"), precache: [...build("a").precache, shared] },
+      origin,
+      storage,
+      network,
+    ).install();
+
+    const match = storage.match.bind(storage);
+
+    storage.match = async (request, options) => {
+      if (new Request(request).url === url && options?.cacheName === cacheName("a")) {
+        throw new Error("cache entry is unreadable");
+      }
+
+      return match(request, options);
+    };
+
+    const wire = recording();
+
+    await new WorkerCache(
+      { ...build("b"), precache: [...build("b").precache, shared] },
+      origin,
+      storage,
+      wire.fetch,
+    ).install();
+
+    expect(wire.fetched).toContain(url);
+    expect(await (await storage.match(url, { cacheName: cacheName("b") }))?.text()).toBe(
+      "complete asset bytes",
+    );
   });
 });

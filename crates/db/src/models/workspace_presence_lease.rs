@@ -174,6 +174,20 @@ impl WorkspacePresenceLease {
         device_class: Option<DeviceClass>,
         active: bool,
     ) -> Result<Option<Self>> {
+        Self::reestablish_for_device(tx, user_id, session_id, device_class, active, None)
+    }
+
+    /// A lease replacing one that was pruned while its connection stayed open. An idle report
+    /// keeps the previous lease's input time while it's within [`IDLE_AFTER`], so a person who
+    /// was using the tab moments ago doesn't drop to idle; with no recent input it starts idle.
+    pub fn reestablish_for_device(
+        tx: &mut Tx<'_>,
+        user_id: i64,
+        session_id: i64,
+        device_class: Option<DeviceClass>,
+        active: bool,
+        previous_active_at: Option<Timestamp>,
+    ) -> Result<Option<Self>> {
         if !Self::identity_valid(tx.conn(), user_id, session_id)? {
             return Ok(None);
         }
@@ -181,7 +195,9 @@ impl WorkspacePresenceLease {
         let last_active_at = if active {
             now
         } else {
-            now.ago(IDLE_AFTER + SignedDuration::from_secs(1))
+            previous_active_at
+                .filter(|at| Self::active_at(Some(*at), now))
+                .unwrap_or_else(|| now.ago(IDLE_AFTER + SignedDuration::from_secs(1)))
         };
         let connection_id = sql::uuid();
         let expires_at = now.since(TTL);

@@ -106,9 +106,12 @@ self.addEventListener("fetch", (event) => {
 /** Shown when a push can't be read: WebKit revokes the subscription of a worker that shows none. */
 const FALLBACK_TITLE = "Smartfire";
 
+/** `renotify` is in the Notifications API but missing from TypeScript's DOM types. */
+type PushOptions = NotificationOptions & { readonly renotify?: boolean };
+
 interface PushMessage {
   readonly title: string;
-  readonly options: NotificationOptions;
+  readonly options: PushOptions;
 }
 
 /** What `Notification#encoded_message` on the server sends; anything may be missing. */
@@ -122,7 +125,8 @@ function pushPayload(data: PushMessageData | null): PushPayload | null {
   try {
     const value = data?.json();
 
-    return value instanceof Object ? value : null;
+    // An array is an object too, but never the server's `{title, options}`.
+    return value instanceof Object && !Array.isArray(value) ? value : null;
   } catch {
     return null;
   }
@@ -130,20 +134,36 @@ function pushPayload(data: PushMessageData | null): PushPayload | null {
 
 /**
  * The server's `{title, options}`, or a plain notification when the payload is missing or
- * unreadable. A null `tag` is left out: browsers turn it into the tag `"null"`, and every untagged
- * notification would replace the last.
+ * unreadable. A tag that isn't a non-empty string is left out: browsers turn null into the tag
+ * `"null"`, and every untagged notification would replace the last. A tagged one alerts again when
+ * it replaces an earlier one (`renotify`), which browsers refuse without a tag.
  */
 function pushMessage(data: PushMessageData | null): PushMessage {
   const payload = pushPayload(data);
   const title = payload !== null && String(payload.title) === payload.title ? payload.title : "";
 
-  const { tag, ...options }: NotificationOptions =
-    payload?.options instanceof Object ? payload.options : {};
+  const {
+    tag,
+    renotify: _renotify,
+    ...options
+  }: NotificationOptions & { readonly renotify?: unknown } = payload?.options instanceof Object &&
+  !Array.isArray(payload.options)
+    ? payload.options
+    : {};
 
   return {
     title: title === "" ? FALLBACK_TITLE : title,
-    options: tag == null ? options : { ...options, tag },
+    options: String(tag) === tag && tag !== "" ? { ...options, tag, renotify: true } : options,
   };
+}
+
+/** Shows the push, or a plain notification when the browser refuses its options. */
+async function showPush(title: string, options: PushOptions): Promise<void> {
+  try {
+    await self.registration.showNotification(title, options);
+  } catch {
+    await self.registration.showNotification(FALLBACK_TITLE, {});
+  }
 }
 
 self.addEventListener("push", (event) => {
@@ -152,7 +172,7 @@ self.addEventListener("push", (event) => {
       const { title, options } = pushMessage(event.data);
 
       await Promise.all([
-        self.registration.showNotification(title, options),
+        showPush(title, options),
         // The badge is a nicety; its failure must not fail the push event.
         updateBadgeCount(options).catch(() => undefined),
       ]);
@@ -161,9 +181,18 @@ self.addEventListener("push", (event) => {
 });
 
 async function updateBadgeCount(options: NotificationOptions) {
-  const badge: number = Number.isSafeInteger(options.data?.badge) ? options.data.badge : 0;
+  const data = options.data;
 
-  await self.navigator.setAppBadge?.(badge)?.catch(() => undefined);
+  const badge =
+    data instanceof Object && !Array.isArray(data) && Number.isSafeInteger(data.badge)
+      ? Number(data.badge)
+      : null;
+
+  // A push without a count leaves the badge alone: clearing it would hide unread work.
+  if (badge !== null) {
+    await self.navigator.setAppBadge?.(badge)?.catch(() => undefined);
+  }
+
   const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
 
   for (const client of clients) {
@@ -176,7 +205,12 @@ self.addEventListener("notificationclick", (event) => {
   const data = event.notification.data;
 
   const path: string =
-    data instanceof Object && "path" in data && String(data.path) === data.path ? data.path : "/";
+    data instanceof Object &&
+    !Array.isArray(data) &&
+    "path" in data &&
+    String(data.path) === data.path
+      ? data.path
+      : "/";
 
   event.waitUntil(openNotification(path));
 });
@@ -184,7 +218,7 @@ self.addEventListener("notificationclick", (event) => {
 /** Exported in the worker's IIFE for browser-context verification; there is no message hook for notification clicks. */
 export async function openNotification(path: string): Promise<WindowClient | null> {
   // The server's aliases select the person's UI, including an explicit classic preference.
-  const url = new URL(path, self.location.origin).href;
+  const url = sameOriginUrl(path);
   const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
 
   const existing = clients.find((client) => {
@@ -206,4 +240,17 @@ export async function openNotification(path: string): Promise<WindowClient | nul
   }
 
   return self.clients.openWindow(url);
+}
+
+/** `path` resolved on this origin, or the app's root when it names another origin or can't parse. */
+function sameOriginUrl(path: string): string {
+  const root = new URL("/", self.location.origin).href;
+
+  try {
+    const url = new URL(path, self.location.origin);
+
+    return url.origin === self.location.origin ? url.href : root;
+  } catch {
+    return root;
+  }
 }

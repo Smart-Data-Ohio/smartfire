@@ -97,6 +97,11 @@ async fn push_service(status: u16, reason: &str) -> PushService {
 async fn push_service_replying(status: u16, reason: &str, body: Vec<u8>) -> PushService {
     let mut route = Route::new("POST", "*", "", status).body(body);
     route.reason = reason.into();
+    push_service_with(route).await
+}
+
+/// A push service answering every subscription path with `route`.
+async fn push_service_with(route: Route) -> PushService {
     let routes = [
         "/fcm/send/abc",
         "/fcm/send/123",
@@ -430,50 +435,120 @@ async fn raises_what_the_gem_raises() {
     }
 }
 
-#[tokio::test]
-async fn a_refusal_names_the_push_services_reason() {
-    let receiver = Receiver::new();
-    let subscription = receiver.subscription(1, "https://fcm.googleapis.com/fcm/send/abc");
-    let reply = b"{\n  \"error\": {\"code\": 400,\r\n \"status\": \"INVALID_ARGUMENT\"}\x07}";
-    let service = push_service_replying(400, "Bad Request", reply.to_vec()).await;
-    let error = notification(subscription.clone())
+async fn refusal(service: &PushService) -> DeliveryError {
+    let subscription = Receiver::new().subscription(1, "https://fcm.googleapis.com/fcm/send/abc");
+    notification(subscription)
         .deliver(&service.net, &vapid())
         .await
-        .unwrap_err();
-    assert_eq!(
-        (error.class_name(), error.invalidates_subscription()),
-        ("WebPush::ResponseError", false)
-    );
-    assert_eq!(
-        error.to_string(),
-        r#"WebPush::ResponseError: host: fcm.googleapis.com, status: 400, body: { "error": {"code": 400, "status": "INVALID_ARGUMENT"} }"#
-    );
+        .unwrap_err()
+}
 
-    let service = push_service_replying(410, "Gone", vec![b'x'; 2000]).await;
-    let error = notification(subscription.clone())
-        .deliver(&service.net, &vapid())
-        .await
-        .unwrap_err();
+#[tokio::test]
+async fn a_refusal_names_only_a_known_push_service_reason() {
+    let sensitive = [
+        "https://fcm.googleapis.com/fcm/send/abc",
+        "fcm/send",
+        "vapid t=",
+        "secret-token",
+        "Requested entity",
+        "please",
+    ];
+    for (status, reply, expected) in [
+        (
+            400,
+            br#"{"reason": "BadDeviceToken"}"#.to_vec(),
+            "WebPush::ResponseError: host: fcm.googleapis.com, status: 400, reason: BadDeviceToken",
+        ),
+        (
+            404,
+            br#"{"error": {"code": 404, "message": "Requested entity https://fcm.googleapis.com/fcm/send/abc vapid t=secret-token", "status": "NOT_FOUND", "details": [{"@type": "type.googleapis.com/google.firebase.fcm.v1.FcmError", "errorCode": "UNREGISTERED"}]}}"#.to_vec(),
+            "WebPush::InvalidSubscription: host: fcm.googleapis.com, status: 404, reason: UNREGISTERED",
+        ),
+        (
+            400,
+            br#"{"error": {"code": 400, "message": "secret-token", "status": "INVALID_ARGUMENT"}}"#.to_vec(),
+            "WebPush::ResponseError: host: fcm.googleapis.com, status: 400, reason: INVALID_ARGUMENT",
+        ),
+        (
+            410,
+            br#"{"code": 410, "errno": 103, "error": "Gone", "message": "https://fcm.googleapis.com/fcm/send/abc", "more_info": "please"}"#.to_vec(),
+            "WebPush::ExpiredSubscription: host: fcm.googleapis.com, status: 410, reason: errno 103",
+        ),
+        (
+            400,
+            b"  UnauthorizedRegistration\n".to_vec(),
+            "WebPush::ResponseError: host: fcm.googleapis.com, status: 400, reason: UnauthorizedRegistration",
+        ),
+        (
+            400,
+            br#"{"reason": "secret-token https://fcm.googleapis.com/fcm/send/abc"}"#.to_vec(),
+            "WebPush::ResponseError: host: fcm.googleapis.com, status: 400",
+        ),
+        (
+            500,
+            b"please retry: vapid t=secret-token for https://fcm.googleapis.com/fcm/send/abc".to_vec(),
+            "WebPush::PushServiceError: host: fcm.googleapis.com, status: 500",
+        ),
+        (
+            400,
+            "\u{e9}t\u{e9} \u{1F525} BadDeviceToken".as_bytes().to_vec(),
+            "WebPush::ResponseError: host: fcm.googleapis.com, status: 400",
+        ),
+    ] {
+        let service = push_service_replying(status, "Refused", reply).await;
+        let error = refusal(&service).await;
+        let message = error.to_string();
+        assert_eq!(message, expected);
+        for text in sensitive {
+            assert!(!message.contains(text), "{message:?} leaks {text:?}");
+        }
+    }
+
+    let service = push_service(403, "Forbidden").await;
+    assert_eq!(
+        refusal(&service).await.to_string(),
+        "WebPush::Unauthorized: host: fcm.googleapis.com, status: 403"
+    );
+}
+
+#[tokio::test]
+async fn an_oversized_refusal_body_is_left_unread_and_keeps_its_status() {
+    let reply = "\u{e9}\u{1F525}secret-token ".repeat(2000).into_bytes();
+    assert!(reply.len() > 8 * 1024);
+    let service = push_service_replying(410, "Gone", reply).await;
+    let error = refusal(&service).await;
     assert_eq!(
         (error.class_name(), error.invalidates_subscription()),
         ("WebPush::ExpiredSubscription", true)
     );
     assert_eq!(
         error.to_string(),
-        format!(
-            "WebPush::ExpiredSubscription: host: fcm.googleapis.com, status: 410, body: {}",
-            "x".repeat(512)
-        )
+        "WebPush::ExpiredSubscription: host: fcm.googleapis.com, status: 410"
     );
+}
 
-    let service = push_service(403, "Forbidden").await;
-    let error = notification(subscription)
-        .deliver(&service.net, &vapid())
-        .await
-        .unwrap_err();
+#[tokio::test]
+async fn a_stalled_refusal_body_still_reports_the_gone_status() {
+    let mut route = Route::new("POST", "*", "/fcm/send/abc", 410)
+        .header("Content-Length", "4096")
+        .body(br#"{"reason": "Unreg"#.to_vec());
+    route.reason = "Gone".into();
+    route.hold_open = Duration::from_secs(60);
+    let service = push_service_with(route).await;
+    let started = std::time::Instant::now();
+    let error = refusal(&service).await;
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "waited {:?} for the body",
+        started.elapsed()
+    );
+    assert_eq!(
+        (error.class_name(), error.invalidates_subscription()),
+        ("WebPush::ExpiredSubscription", true)
+    );
     assert_eq!(
         error.to_string(),
-        "WebPush::Unauthorized: host: fcm.googleapis.com, status: 403"
+        "WebPush::ExpiredSubscription: host: fcm.googleapis.com, status: 410"
     );
 }
 

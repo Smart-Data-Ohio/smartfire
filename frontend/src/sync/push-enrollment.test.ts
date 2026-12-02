@@ -19,6 +19,9 @@ import {
   WORKER_ACTIVATION_TIMEOUT_MS,
 } from "./push-enrollment.ts";
 
+/** A browser push subscription as the enrollment code reads it. */
+type Subscription = Awaited<ReturnType<PushRegistration["pushManager"]["subscribe"]>>;
+
 const PUBLIC_KEY =
   "BGsX0fLhLEJH-Lzm5WOkQPJ3A32BLeszoPShOUXYmMKWT-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU=";
 
@@ -39,7 +42,7 @@ function fixture(permission: NotificationPermission = "default") {
   const events: string[] = [];
   const unsubscribe = vi.fn(async () => true);
 
-  const subscription = {
+  const subscription: Subscription = {
     endpoint: ENDPOINT,
     toJSON: () => ({ endpoint: ENDPOINT, keys: { p256dh: "p256", auth: "auth" } }),
     unsubscribe,
@@ -100,7 +103,18 @@ function fixture(permission: NotificationPermission = "default") {
     return LIST;
   });
 
-  const api: PushEnrollmentApi = { pushPublicKey, createPushSubscription };
+  const pushSubscriptions = vi.fn(async (): Promise<PushSubscriptionList> => LIST);
+
+  const removePushSubscription = vi.fn(
+    async (_id: number): Promise<PushSubscriptionList> => ({ pushSubscriptions: [] }),
+  );
+
+  const api: PushEnrollmentApi = {
+    pushPublicKey,
+    pushSubscriptions,
+    createPushSubscription,
+    removePushSubscription,
+  };
 
   return {
     browser,
@@ -116,9 +130,14 @@ function fixture(permission: NotificationPermission = "default") {
     register,
     currentRegistration,
     pushPublicKey,
+    pushSubscriptions,
     createPushSubscription,
+    removePushSubscription,
   };
 }
+
+/** A subscription the browser made for some other server key. */
+const STALE_KEY = new Uint8Array(65).fill(4).buffer;
 
 describe("explicit browser push enrollment", () => {
   beforeEach(() => mutations.setMe(meFixture));
@@ -186,7 +205,7 @@ describe("explicit browser push enrollment", () => {
 
     f.getSubscription.mockResolvedValue(f.subscription);
     f.createPushSubscription.mockRejectedValue(new Error("offline"));
-    await expect(tryRefreshPushSubscription(f.browser, f.api)).resolves.toBeUndefined();
+    await expect(tryRefreshPushSubscription(f.browser, f.api)).resolves.toBe(false);
   });
 
   it("requests permission synchronously, then registers the selected root worker and saves typed keys", async () => {
@@ -446,6 +465,7 @@ describe("explicit browser push enrollment", () => {
       permission: "default",
       subscribed: false,
       endpoint: null,
+      staleKey: false,
     });
     expect(f.requestPermission).not.toHaveBeenCalled();
     expect(f.register).not.toHaveBeenCalled();
@@ -453,6 +473,7 @@ describe("explicit browser push enrollment", () => {
       permission: "unsupported",
       subscribed: false,
       endpoint: null,
+      staleKey: false,
     });
   });
 
@@ -464,8 +485,169 @@ describe("explicit browser push enrollment", () => {
       permission: "granted",
       subscribed: true,
       endpoint: ENDPOINT,
+      staleKey: false,
     });
     expect(f.subscribe).not.toHaveBeenCalled();
+    expect(f.pushPublicKey).not.toHaveBeenCalled();
+  });
+
+  it("inspection flags a subscription made for another server key, even one still saved", async () => {
+    const f = fixture("granted");
+
+    const subscription = (applicationServerKey: ArrayBuffer | null | undefined) => ({
+      ...f.subscription,
+      options: applicationServerKey === undefined ? undefined : { applicationServerKey },
+    });
+
+    f.getSubscription.mockResolvedValue(subscription(STALE_KEY));
+    expect((await inspectPush(f.browser, f.api)).staleKey).toBe(true);
+
+    f.getSubscription.mockResolvedValue(subscription(applicationServerKey(PUBLIC_KEY).buffer));
+    expect((await inspectPush(f.browser, f.api)).staleKey).toBe(false);
+
+    f.pushPublicKey.mockClear();
+
+    for (const unknown of [null, undefined]) {
+      f.getSubscription.mockResolvedValue(subscription(unknown));
+      expect((await inspectPush(f.browser, f.api)).staleKey).toBe(false);
+    }
+
+    expect(f.pushPublicKey).not.toHaveBeenCalled();
+
+    // An unreachable key endpoint can't say it's stale.
+    f.getSubscription.mockResolvedValue(subscription(STALE_KEY));
+    f.pushPublicKey.mockRejectedValue(new Error("offline"));
+    expect((await inspectPush(f.browser, f.api)).staleKey).toBe(false);
+  });
+
+  it("does not save again a subscription removed from another device", async () => {
+    const f = fixture("granted");
+
+    f.getSubscription.mockResolvedValue(f.subscription);
+    f.pushSubscriptions.mockResolvedValue({ pushSubscriptions: [] });
+    await expect(tryRefreshPushSubscription(f.browser, f.api)).resolves.toBe(true);
+    expect(f.createPushSubscription).not.toHaveBeenCalled();
+    expect(f.subscribe).not.toHaveBeenCalled();
+    expect(f.unsubscribe).not.toHaveBeenCalled();
+  });
+
+  it("replaces a saved subscription made for an old server key in the background", async () => {
+    const f = fixture("granted");
+    const NEW_ENDPOINT = "https://fcm.googleapis.com/fcm/send/renewed";
+
+    const stale = {
+      ...f.subscription,
+      options: { applicationServerKey: STALE_KEY },
+      unsubscribe: vi.fn(async () => true),
+    };
+
+    const renewed = {
+      ...f.subscription,
+      endpoint: NEW_ENDPOINT,
+      toJSON: () => ({ endpoint: NEW_ENDPOINT, keys: { p256dh: "p256-new", auth: "auth-new" } }),
+    };
+
+    f.getSubscription.mockResolvedValue(stale);
+    f.subscribe.mockResolvedValue(renewed);
+    f.createPushSubscription.mockResolvedValue({
+      pushSubscriptions: [
+        ...LIST.pushSubscriptions,
+        { id: 2, endpoint: NEW_ENDPOINT, browser: "Chrome", version: "144", platform: "Linux" },
+      ],
+    });
+    await expect(tryRefreshPushSubscription(f.browser, f.api)).resolves.toBe(true);
+    expect(stale.unsubscribe).toHaveBeenCalledOnce();
+    expect(f.subscribe).toHaveBeenCalledWith({
+      userVisibleOnly: true,
+      applicationServerKey: applicationServerKey(PUBLIC_KEY),
+    });
+    expect(f.createPushSubscription).toHaveBeenCalledExactlyOnceWith({
+      endpoint: NEW_ENDPOINT,
+      p256dhKey: "p256-new",
+      authKey: "auth-new",
+      deviceClass: "mobile",
+    });
+    expect(f.removePushSubscription).toHaveBeenCalledExactlyOnceWith(1);
+    expect(f.requestPermission).not.toHaveBeenCalled();
+  });
+
+  it("re-saves a saved subscription made for the current key without replacing it", async () => {
+    const f = fixture("granted");
+
+    f.getSubscription.mockResolvedValue({
+      ...f.subscription,
+      options: { applicationServerKey: applicationServerKey(PUBLIC_KEY).buffer },
+    });
+    await expect(tryRefreshPushSubscription(f.browser, f.api)).resolves.toBe(true);
+    expect(f.createPushSubscription).toHaveBeenCalledOnce();
+    expect(f.unsubscribe).not.toHaveBeenCalled();
+    expect(f.subscribe).not.toHaveBeenCalled();
+    expect(f.removePushSubscription).not.toHaveBeenCalled();
+  });
+
+  it("reports a refresh that couldn't reach the server as unfinished", async () => {
+    const f = fixture("granted");
+
+    f.getSubscription.mockResolvedValue(f.subscription);
+    f.pushSubscriptions.mockRejectedValue(new Error("offline"));
+    await expect(tryRefreshPushSubscription(f.browser, f.api)).resolves.toBe(false);
+    expect(f.createPushSubscription).not.toHaveBeenCalled();
+  });
+
+  it("waits on an activating worker rather than a newer one installing behind it", async () => {
+    const f = fixture("granted");
+    const newer = new Worker();
+
+    f.worker.state = "activating";
+    newer.state = "installing";
+    f.register.mockResolvedValue({ ...f.registration, active: f.worker, installing: newer });
+
+    const run = enablePushNotifications(f.browser, f.api);
+
+    await vi.waitFor(() => expect(f.register).toHaveBeenCalledOnce());
+    expect(f.subscribe).not.toHaveBeenCalled();
+    f.worker.state = "activated";
+    f.worker.dispatchEvent(new Event("statechange"));
+    expect((await run).kind).toBe("enabled");
+    expect(f.subscribe).toHaveBeenCalledOnce();
+  });
+
+  it("drops the replaced endpoint's saved row when enabling replaces an old-key subscription", async () => {
+    const f = fixture("granted");
+    const STALE_ENDPOINT = "https://fcm.googleapis.com/fcm/send/stale";
+
+    const stale = {
+      ...f.subscription,
+      endpoint: STALE_ENDPOINT,
+      options: { applicationServerKey: STALE_KEY },
+      unsubscribe: vi.fn(async () => true),
+    };
+
+    const both: PushSubscriptionList = {
+      pushSubscriptions: [
+        ...LIST.pushSubscriptions,
+        { id: 7, endpoint: STALE_ENDPOINT, browser: "Chrome", version: "143", platform: "Linux" },
+      ],
+    };
+
+    f.getSubscription.mockResolvedValue(stale);
+    f.createPushSubscription.mockResolvedValue(both);
+    f.removePushSubscription.mockResolvedValue(LIST);
+    expect(await enablePushNotifications(f.browser, f.api)).toEqual({
+      kind: "enabled",
+      list: LIST,
+      endpoint: ENDPOINT,
+    });
+    expect(f.removePushSubscription).toHaveBeenCalledExactlyOnceWith(7);
+
+    // The new subscription is saved even when the old row can't be dropped.
+    f.getSubscription.mockResolvedValue(stale);
+    f.removePushSubscription.mockRejectedValue(new Error("offline"));
+    expect(await enablePushNotifications(f.browser, f.api)).toEqual({
+      kind: "enabled",
+      list: both,
+      endpoint: ENDPOINT,
+    });
   });
 
   it("unsubscribes only the local endpoint after removing a device", async () => {
@@ -500,12 +682,16 @@ describe("keeping a long-lived app's push subscription fresh", () => {
     }
   }
 
-  it("refreshes at start, then when shown again at most once per interval", () => {
+  /** Lets the refresh's promise chain settle. */
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it("refreshes at start, then when shown again at most once per interval", async () => {
     const page = new Page();
     let now = 1_000;
-    const refresh = vi.fn(async () => undefined);
+    const refresh = vi.fn(async () => true);
     const stop = keepPushSubscriptionFresh(page, () => now, refresh);
 
+    await settled();
     expect(refresh).toHaveBeenCalledTimes(1);
     now += PUSH_REFRESH_INTERVAL_MS - 1;
     page.show("visible");
@@ -514,6 +700,7 @@ describe("keeping a long-lived app's push subscription fresh", () => {
     page.show("hidden");
     expect(refresh).toHaveBeenCalledTimes(1);
     page.show("visible");
+    await settled();
     expect(refresh).toHaveBeenCalledTimes(2);
     page.show("visible");
     expect(refresh).toHaveBeenCalledTimes(2);
@@ -522,5 +709,53 @@ describe("keeping a long-lived app's push subscription fresh", () => {
     page.show("visible");
     expect(refresh).toHaveBeenCalledTimes(2);
     expect(PUSH_REFRESH_INTERVAL_MS).toBe(600_000);
+  });
+
+  it("tries a failed refresh again the next time the page is shown", async () => {
+    const page = new Page();
+    const results = [false, true];
+    const refresh = vi.fn(async () => results.shift() ?? true);
+
+    const failing = vi.fn(async (): Promise<boolean> => {
+      throw new Error("offline");
+    });
+
+    keepPushSubscriptionFresh(page, () => 1_000, refresh);
+    await settled();
+    page.show("visible");
+    await settled();
+    expect(refresh).toHaveBeenCalledTimes(2);
+    page.show("visible");
+    await settled();
+    expect(refresh).toHaveBeenCalledTimes(2);
+
+    keepPushSubscriptionFresh(page, () => 1_000, failing);
+    await settled();
+    page.show("visible");
+    await settled();
+    expect(failing).toHaveBeenCalledTimes(2);
+  });
+
+  it("never runs two refreshes at once", async () => {
+    const page = new Page();
+    let finish: (finished: boolean) => void = () => undefined;
+
+    const refresh = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          finish = resolve;
+        }),
+    );
+
+    keepPushSubscriptionFresh(page, () => 1_000, refresh);
+    await settled();
+    page.show("visible");
+    page.show("visible");
+    expect(refresh).toHaveBeenCalledTimes(1);
+    finish(false);
+    await settled();
+    page.show("visible");
+    await settled();
+    expect(refresh).toHaveBeenCalledTimes(2);
   });
 });

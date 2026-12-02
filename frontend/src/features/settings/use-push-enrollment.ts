@@ -13,6 +13,8 @@ export interface PushEnrollment {
   readonly subscribed: boolean;
   /** That subscription's endpoint, which the Devices list must contain for push to work. */
   readonly endpoint: string | null;
+  /** The subscription was made for a server key Smartfire no longer signs with: pushes can't reach it. */
+  readonly staleKey: boolean;
   readonly busy: boolean;
   enable(): Promise<PushEnrollmentOutcome>;
   refresh(): void;
@@ -30,6 +32,7 @@ export function usePushEnrollment(onEnabled: (list: PushSubscriptionList) => voi
   const [permission, setPermission] = useState<PushPermission>("unsupported");
   const [subscribed, setSubscribed] = useState(false);
   const [endpoint, setEndpoint] = useState<string | null>(null);
+  const [staleKey, setStaleKey] = useState(false);
   const [busy, setBusy] = useState(false);
   const running = useRef(false);
   const inspection = useRef(0);
@@ -44,6 +47,7 @@ export function usePushEnrollment(onEnabled: (list: PushSubscriptionList) => voi
         setPermission(state.permission);
         setSubscribed(state.subscribed);
         setEndpoint(state.endpoint);
+        setStaleKey(state.staleKey);
       },
       () => undefined,
     );
@@ -74,6 +78,7 @@ export function usePushEnrollment(onEnabled: (list: PushSubscriptionList) => voi
           setPermission("granted");
           setSubscribed(true);
           setEndpoint(outcome.endpoint);
+          setStaleKey(false);
           onEnabled(outcome.list);
         } else {
           refresh();
@@ -88,8 +93,8 @@ export function usePushEnrollment(onEnabled: (list: PushSubscriptionList) => voi
   }, [onEnabled, refresh]);
 
   const enrollment = useMemo<PushEnrollment>(
-    () => ({ permission, subscribed, endpoint, busy, enable, refresh }),
-    [permission, subscribed, endpoint, busy, enable, refresh],
+    () => ({ permission, subscribed, endpoint, staleKey, busy, enable, refresh }),
+    [permission, subscribed, endpoint, staleKey, busy, enable, refresh],
   );
 
   useEffect(() => {

@@ -236,6 +236,8 @@ describe("work sync and board room sessions", () => {
               run: Effect.void,
               noteActivity: Effect.void,
               helloActive: Effect.succeed(true),
+              isRecentlyActive: () => true,
+              onActive: () => () => undefined,
               greet: () => Effect.void,
             }),
           ),

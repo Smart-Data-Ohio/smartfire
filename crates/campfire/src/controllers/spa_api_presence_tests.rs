@@ -596,20 +596,15 @@ async fn push_device_class_from_hello_survives_lease_reestablishment() {
                     api::DeviceClass::Unknown => "unknown",
                 })
             );
-            // An idle heartbeat never makes the re-established lease look freshly used.
-            let active = recreated_by != Some(false);
+            // The tab was used moments ago, so even an idle heartbeat keeps it online.
             assert_eq!(
                 activity.overall,
-                if active {
-                    campfire_db::models::workspace_presence_lease::Presence::Online
-                } else {
-                    campfire_db::models::workspace_presence_lease::Presence::Idle
-                },
+                campfire_db::models::workspace_presence_lease::Presence::Online,
                 "{class:?} after {recreated_by:?}"
             );
             assert_eq!(
                 activity.active_desktop,
-                active && class == api::DeviceClass::Desktop,
+                class == api::DeviceClass::Desktop,
                 "{class:?} after {recreated_by:?}"
             );
         }
@@ -757,17 +752,260 @@ async fn an_unattended_desktop_window_stops_holding_back_its_rooms_pushes() {
     heartbeat(&mut sync, false).await;
     assert_eq!(
         connected_at().await,
-        opened,
-        "an idle window no longer renews its open room"
+        None,
+        "an idle window lets go of its open room"
     );
     assert!(
         pushes_to(&a, message, phone).await,
-        "the window went unattended past IDLE_AFTER and CONNECTION_TTL"
+        "the window went unattended past IDLE_AFTER"
     );
 
     heartbeat(&mut sync, true).await;
     assert_ne!(connected_at().await, opened);
     assert!(!pushes_to(&a, message, phone).await, "back at the window");
+    sync.socket.close(None).await.unwrap();
+    server.abort();
+}
+
+/// An app on the seed clock that the test moves forward.
+async fn app_with_shifted_clock() -> Option<(TestApp, std::sync::Arc<ShiftedClock>)> {
+    let clock = std::sync::Arc::new(ShiftedClock {
+        seed: seed_clock(),
+        shift: Default::default(),
+    });
+    let a = TestApp::boot_seed_with_env("default", clock.clone(), &[("SPA_ENABLED", "1")]).await?;
+    Some((a, clock))
+}
+
+fn shift(clock: &ShiftedClock, by: jiff::SignedDuration) {
+    *clock.shift.lock().unwrap() += by;
+}
+
+/// David's direct room with Jason: `(unread_at, connected_at, connections)`.
+async fn davids_direct_membership(a: &TestApp) -> (Option<String>, Option<String>, i64) {
+    a.db()
+        .read(|conn| {
+            Ok(conn.query_row(
+                "SELECT unread_at, connected_at, connections FROM memberships WHERE room_id=? AND user_id=?",
+                [DIRECT_DAVID_JASON, DAVID],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )?)
+        })
+        .await
+        .unwrap()
+}
+
+/// David hasn't read his direct room with Jason and has no tab on it.
+async fn mark_davids_direct_room_unread(a: &TestApp) {
+    a.db()
+        .write(|tx| {
+            tx.conn().execute(
+                "UPDATE memberships SET unread_at=?, connected_at=NULL, connections=0 WHERE room_id=? AND user_id=?",
+                rusqlite::params![tx.now(), DIRECT_DAVID_JASON, DAVID],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+async fn davids_lease_last_active_at(a: &TestApp) -> Option<String> {
+    a.db()
+        .read(|conn| {
+            Ok(conn.query_row(
+                "SELECT last_active_at FROM workspace_presence_leases WHERE user_id=?",
+                [DAVID],
+                |row| row.get(0),
+            )?)
+        })
+        .await
+        .unwrap()
+}
+
+async fn prune_davids_leases(a: &TestApp) {
+    a.db()
+        .write(|tx| {
+            tx.conn().execute(
+                "DELETE FROM workspace_presence_leases WHERE user_id=?",
+                [DAVID],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn an_idle_tab_looking_at_a_room_neither_reads_it_nor_holds_back_pushes() {
+    let Some(a) = app(true).await else { return };
+    let (addr, server) = serve(&a).await;
+    let phone = add_davids_phone(&a).await;
+    let message = jasons_direct_message(&a).await;
+    mark_davids_direct_room_unread(&a).await;
+    let unread = davids_direct_membership(&a).await;
+    assert!(unread.0.is_some());
+
+    let browser = a.sign_in(DAVID).await;
+    let mut sync = Sync::open_with_activity(
+        addr,
+        &browser.cookie_header(),
+        &[],
+        Value::Null,
+        Some(api::DeviceClass::Desktop),
+        Some(false),
+    )
+    .await;
+    sync.welcome().await;
+    sync.send(json!({"t": "present", "room": DIRECT_DAVID_JASON}))
+        .await;
+    processed(&mut sync).await;
+    assert_eq!(
+        davids_direct_membership(&a).await,
+        unread,
+        "a reconnecting idle tab leaves the room unread and unconnected"
+    );
+    assert!(pushes_to(&a, message, phone).await, "nobody is looking");
+    heartbeat(&mut sync, false).await;
+    assert_eq!(davids_direct_membership(&a).await, unread, "still idle");
+
+    heartbeat(&mut sync, true).await;
+    let (unread_at, connected_at, connections) = davids_direct_membership(&a).await;
+    assert_eq!(
+        unread_at, unread.0,
+        "the app, not the connection, reads the room once David is back"
+    );
+    assert!(connected_at.is_some());
+    assert_eq!(connections, 1);
+    assert!(!pushes_to(&a, message, phone).await, "back at the window");
+
+    close_device(&a, sync, 0).await;
+    assert_eq!(davids_direct_membership(&a).await.2, 0);
+    server.abort();
+}
+
+#[tokio::test]
+async fn a_tab_that_went_idle_does_not_disconnect_another_tab_on_close() {
+    let Some((a, clock)) = app_with_shifted_clock().await else {
+        return;
+    };
+    let (addr, server) = serve(&a).await;
+    let cookie = a.sign_in(DAVID).await.cookie_header();
+    let present = json!({"t": "present", "room": DIRECT_DAVID_JASON});
+
+    let mut first = Sync::open_for_device(
+        addr,
+        &cookie,
+        &[],
+        Value::Null,
+        Some(api::DeviceClass::Desktop),
+    )
+    .await;
+    first.welcome().await;
+    first.send(present.clone()).await;
+    processed(&mut first).await;
+    assert_eq!(davids_direct_membership(&a).await.2, 1);
+
+    shift(
+        &clock,
+        campfire_db::models::workspace_presence_lease::IDLE_AFTER
+            + jiff::SignedDuration::from_secs(1),
+    );
+    heartbeat(&mut first, false).await;
+    let (_, connected_at, connections) = davids_direct_membership(&a).await;
+    assert_eq!(
+        (connected_at, connections),
+        (None, 0),
+        "the idle tab let go of the room"
+    );
+
+    let mut second = Sync::open_for_device(
+        addr,
+        &cookie,
+        &[],
+        Value::Null,
+        Some(api::DeviceClass::Desktop),
+    )
+    .await;
+    second.welcome().await;
+    second.send(present).await;
+    processed(&mut second).await;
+    assert_eq!(davids_direct_membership(&a).await.2, 1);
+
+    close_device(&a, first, 1).await;
+    let (_, connected_at, connections) = davids_direct_membership(&a).await;
+    assert!(connected_at.is_some(), "the active tab is still looking");
+    assert_eq!(connections, 1);
+
+    close_device(&a, second, 0).await;
+    let (_, connected_at, connections) = davids_direct_membership(&a).await;
+    assert_eq!((connected_at, connections), (None, 0));
+    server.abort();
+}
+
+#[tokio::test]
+async fn a_pruned_lease_recreated_by_an_idle_heartbeat_keeps_recent_activity() {
+    let Some((a, clock)) = app_with_shifted_clock().await else {
+        return;
+    };
+    let (addr, server) = serve(&a).await;
+    let browser = a.sign_in(DAVID).await;
+    let mut sync = Sync::open_for_device(
+        addr,
+        &browser.cookie_header(),
+        &[],
+        Value::Null,
+        Some(api::DeviceClass::Desktop),
+    )
+    .await;
+    sync.welcome().await;
+    processed(&mut sync).await;
+    let used_at = davids_lease_last_active_at(&a).await;
+    assert!(used_at.is_some());
+    let presence = || async {
+        let now = a.booted.app.db.env().now();
+        a.db()
+            .read(move |conn| {
+                Ok(
+                    campfire_db::WorkspacePresenceLease::activity_by_user_id(
+                        conn,
+                        &[DAVID],
+                        now,
+                    )?[&DAVID],
+                )
+            })
+            .await
+            .unwrap()
+    };
+
+    let half = jiff::SignedDuration::from_secs(
+        campfire_db::models::workspace_presence_lease::IDLE_AFTER.as_secs() / 2,
+    );
+    shift(&clock, half);
+    prune_davids_leases(&a).await;
+    heartbeat(&mut sync, false).await;
+    assert_eq!(
+        davids_lease_last_active_at(&a).await,
+        used_at,
+        "the recreated lease keeps the input from moments ago"
+    );
+    let activity = presence().await;
+    assert_eq!(
+        activity.overall,
+        campfire_db::models::workspace_presence_lease::Presence::Online
+    );
+    assert!(activity.active_desktop);
+
+    shift(&clock, half + jiff::SignedDuration::from_secs(2));
+    prune_davids_leases(&a).await;
+    heartbeat(&mut sync, false).await;
+    assert_ne!(davids_lease_last_active_at(&a).await, used_at);
+    let activity = presence().await;
+    assert_eq!(
+        activity.overall,
+        campfire_db::models::workspace_presence_lease::Presence::Idle,
+        "no input within IDLE_AFTER"
+    );
+    assert!(!activity.active_desktop);
     sync.socket.close(None).await.unwrap();
     server.abort();
 }

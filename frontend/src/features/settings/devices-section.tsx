@@ -201,6 +201,17 @@ function browserState(enrollment: PushEnrollment, saved: boolean | null): Browse
     };
   }
 
+  // Saved, but made for a server key Smartfire replaced: the push service refuses its pushes.
+  if (enrollment.permission === "granted" && enrollment.subscribed && enrollment.staleKey) {
+    return {
+      key: "unsaved",
+      icon: "bell-off",
+      title: "Notifications need setting up again",
+      text: "Smartfire changed how it sends notifications, so this browser stopped getting them. Set it up again to finish.",
+      action: "Finish setting up",
+    };
+  }
+
   if (enrollment.permission === "granted" && enrollment.subscribed && saved === true) {
     return {
       key: "on",

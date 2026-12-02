@@ -36,12 +36,11 @@ const TIMEOUTS: Timeouts = Timeouts {
 const DELIVERY_DEADLINE: Duration = Duration::from_secs(30);
 /// `Rails.application.routes.url_helpers.account_logo_path`
 const ICON_PATH: &str = "/account/logo";
-/// How much of a refusal's body goes into its error: push services explain there (FCM's JSON
-/// error, Apple's `reason`).
-const BODY_EXCERPT_BYTES: usize = 512;
-/// Read past the excerpt so a slightly longer explanation still yields one; beyond this the body
-/// is left unread.
+/// The most of a refusal's body read for its reason code; a longer body is left unread.
 const BODY_READ_LIMIT: usize = 8 * 1024;
+/// How long a refusal's body may take to arrive. The status alone decides what happens to the
+/// subscription, so a slow body must never turn a 410 into a timeout.
+const REFUSAL_BODY_WAIT: Duration = Duration::from_secs(2);
 
 /// `Push::Subscription#notification(title:, body:, path:)`: built on the enqueuing side, with
 /// the badge counted there. The endpoint is resolved only when it's delivered.
@@ -137,23 +136,23 @@ impl Notification {
 pub enum DeliveryError {
     /// `WebPush::ExpiredSubscription` (410) and `WebPush::InvalidSubscription` (404): the push
     /// service doesn't know the subscription (any more).
-    #[error("{kind}: host: {host}, status: {status}{}", body_suffix(.body))]
+    #[error("{kind}: host: {host}, status: {status}{}", reason_suffix(*.reason))]
     SubscriptionGone {
         kind: &'static str,
         host: String,
         status: u16,
-        /// An excerpt of the push service's reply, on one line; empty when it sent none.
-        body: String,
+        /// The push service's error code, when its reply named a known one.
+        reason: Option<&'static str>,
     },
     /// The gem's other `ResponseError`s: 401/403 and 400 "UnauthorizedRegistration"
     /// (`Unauthorized`), 413, 429, 5xx, and any other non-2xx.
-    #[error("{kind}: host: {host}, status: {status}{}", body_suffix(.body))]
+    #[error("{kind}: host: {host}, status: {status}{}", reason_suffix(*.reason))]
     Response {
         kind: &'static str,
         host: String,
         status: u16,
-        /// An excerpt of the push service's reply, on one line; empty when it sent none.
-        body: String,
+        /// The push service's error code, when its reply named a known one.
+        reason: Option<&'static str>,
     },
     /// `OpenSSL::PKey::EC::Point::Error`: the subscription's key isn't a P-256 point.
     #[error("{0}")]
@@ -170,12 +169,8 @@ pub enum DeliveryError {
     Http(HttpError),
 }
 
-fn body_suffix(body: &str) -> String {
-    if body.is_empty() {
-        String::new()
-    } else {
-        format!(", body: {body}")
-    }
+fn reason_suffix(reason: Option<&str>) -> String {
+    reason.map_or_else(String::new, |reason| format!(", reason: {reason}"))
 }
 
 impl DeliveryError {
@@ -274,54 +269,153 @@ async fn payload_send(
         http::Request::net_http(hyper::Method::POST, http::request_uri(&uri), None, headers)
             .transport(true, &endpoint);
     request.body = payload;
-    let (status, reason, body) = tokio::time::timeout(DELIVERY_DEADLINE, async {
-        let response = http::exchange(net, &endpoint, request, &TIMEOUTS).await?;
-        let (status, reason) = (response.status, response.reason.clone());
-        let body = if (200..=299).contains(&status) {
-            String::new()
-        } else {
-            refusal_excerpt(response).await
-        };
-        Ok::<_, HttpError>((status, reason, body))
-    })
+    let deadline = tokio::time::Instant::now() + DELIVERY_DEADLINE;
+    let response = tokio::time::timeout_at(
+        deadline,
+        http::exchange(net, &endpoint, request, &TIMEOUTS),
+    )
     .await
     .map_err(|_| HttpError::ReadTimeout)??;
-    verify_response(status, &reason, &host, body)
+    let (status, reason) = (response.status, response.reason.clone());
+    let code = if (200..=299).contains(&status) {
+        None
+    } else {
+        let wait_until = deadline.min(tokio::time::Instant::now() + REFUSAL_BODY_WAIT);
+        tokio::time::timeout_at(wait_until, refusal_reason(response))
+            .await
+            .unwrap_or(None)
+    };
+    verify_response(status, &reason, &host, code)
 }
 
-/// The start of a refusal's body as one line of text, for the error; empty when it can't be read.
-async fn refusal_excerpt(response: http::Response) -> String {
+/// The push service's error code from a refusal's body, if it names one we know. Only these
+/// fixed codes reach the log: a reply's free text can echo the endpoint or our credentials.
+async fn refusal_reason(response: http::Response) -> Option<&'static str> {
     match response.read_body(BODY_READ_LIMIT).await {
-        Ok(http::Body::Complete(bytes)) => one_line_excerpt(&bytes, BODY_EXCERPT_BYTES),
-        Ok(http::Body::TooLarge) | Err(_) => String::new(),
+        Ok(http::Body::Complete(bytes)) => known_refusal_reason(&bytes),
+        Ok(http::Body::TooLarge) | Err(_) => None,
     }
 }
 
-/// `bytes` as lossy UTF-8 with control characters and runs of whitespace folded to single spaces,
-/// cut at a character boundary within `max_bytes`.
-fn one_line_excerpt(bytes: &[u8], max_bytes: usize) -> String {
-    let text = String::from_utf8_lossy(bytes);
-    let mut line = String::new();
-    for word in text
-        .split(|c: char| c.is_whitespace() || c.is_control())
-        .filter(|word| !word.is_empty())
-    {
-        if !line.is_empty() {
-            line.push(' ');
-        }
-        line.push_str(word);
-        if line.len() >= max_bytes {
-            break;
-        }
-    }
-    if line.len() > max_bytes {
-        let mut cut = max_bytes;
-        while !line.is_char_boundary(cut) {
-            cut -= 1;
-        }
-        line.truncate(cut);
-    }
-    line
+/// Error codes push services put in a refusal: APNs' `reason`, FCM's `status` and `errorCode`,
+/// and autopush's `errno` (as `errno <n>`).
+const KNOWN_REFUSAL_REASONS: &[&str] = &[
+    // APNs (Safari and iOS web push)
+    "BadCollapseId",
+    "BadDeviceToken",
+    "BadExpirationDate",
+    "BadJwtToken",
+    "BadMessageId",
+    "BadPath",
+    "BadPriority",
+    "BadTopic",
+    "BadWebPushTopic",
+    "BadWebPushUrgency",
+    "DeviceTokenNotForTopic",
+    "ExpiredProviderToken",
+    "ExpiredToken",
+    "Forbidden",
+    "IdleTimeout",
+    "InternalServerError",
+    "InvalidProviderToken",
+    "MissingProviderToken",
+    "MissingTopic",
+    "PayloadEmpty",
+    "PayloadTooLarge",
+    "ServiceUnavailable",
+    "Shutdown",
+    "TooManyProviderTokenUpdates",
+    "TooManyRequests",
+    "TopicDisallowed",
+    "Unregistered",
+    // FCM
+    "INTERNAL",
+    "INVALID_ARGUMENT",
+    "NOT_FOUND",
+    "PERMISSION_DENIED",
+    "QUOTA_EXCEEDED",
+    "RESOURCE_EXHAUSTED",
+    "SENDER_ID_MISMATCH",
+    "THIRD_PARTY_AUTH_ERROR",
+    "UNAUTHENTICATED",
+    "UNAVAILABLE",
+    "UNREGISTERED",
+    "InvalidRegistration",
+    "NotRegistered",
+    "MismatchSenderId",
+    "MessageTooBig",
+    "UnauthorizedRegistration",
+    // Mozilla autopush `errno`
+    "errno 102",
+    "errno 103",
+    "errno 104",
+    "errno 105",
+    "errno 106",
+    "errno 107",
+    "errno 108",
+    "errno 109",
+    "errno 110",
+    "errno 111",
+    "errno 112",
+    "errno 113",
+    "errno 114",
+    "errno 115",
+    "errno 116",
+    "errno 117",
+    "errno 118",
+    "errno 119",
+    "errno 120",
+    "errno 121",
+    "errno 122",
+    "errno 123",
+    "errno 124",
+    "errno 125",
+    "errno 126",
+    "errno 127",
+    "errno 128",
+    "errno 129",
+    "errno 201",
+    "errno 202",
+    "errno 203",
+    "errno 999",
+];
+
+fn text(value: Option<&serde_json::Value>) -> Option<&str> {
+    value.and_then(serde_json::Value::as_str)
+}
+
+/// The first known code in a refusal body: a JSON reply's `reason`, `error.details[].errorCode`,
+/// `error.status`, `error` or `errno`, or a body that is just a known code.
+fn known_refusal_reason(body: &[u8]) -> Option<&'static str> {
+    let known = |candidate: &str| {
+        KNOWN_REFUSAL_REASONS
+            .iter()
+            .copied()
+            .find(|code| *code == candidate)
+    };
+    let Ok(json) = serde_json::from_slice::<serde_json::Value>(body) else {
+        return std::str::from_utf8(body)
+            .ok()
+            .and_then(|text| known(text.trim()));
+    };
+    let error = json.get("error");
+    let error_codes = error
+        .and_then(|error| error.get("details"))
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|detail| text(detail.get("errorCode")));
+    let errno = json
+        .get("errno")
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|errno| known(&format!("errno {errno}")));
+    [text(json.get("reason"))]
+        .into_iter()
+        .chain(error_codes)
+        .chain([text(error.and_then(|error| error.get("status"))), text(error)])
+    .flatten()
+    .find_map(known)
+    .or(errno)
 }
 
 /// `WebPush::Request#verify_response`
@@ -329,14 +423,14 @@ fn verify_response(
     status: u16,
     reason: &str,
     host: &str,
-    body: String,
+    refusal_reason: Option<&'static str>,
 ) -> Result<u16, DeliveryError> {
     let error = |kind| {
         Err(DeliveryError::Response {
             kind,
             host: host.to_string(),
             status,
-            body: body.clone(),
+            reason: refusal_reason,
         })
     };
     let gone = |kind| {
@@ -344,7 +438,7 @@ fn verify_response(
             kind,
             host: host.to_string(),
             status,
-            body: body.clone(),
+            reason: refusal_reason,
         })
     };
     match status {

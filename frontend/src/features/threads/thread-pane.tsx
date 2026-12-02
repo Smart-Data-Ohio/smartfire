@@ -702,14 +702,15 @@ export function ThreadPane({
     void navigate({ href: `/app${elsewhere}`, replace: true });
   }, [elsewhere, navigate]);
 
-  // Viewing it reads it: now, and whenever a reply makes it unread while it's on screen.
+  // Viewing it reads it: now, and whenever a reply makes it unread while it's on screen. A window
+  // left unattended doesn't count as viewing: the reply stays unread until the person is back.
   useEffect(() => {
     if (status !== "ready" || !unread) {
       return;
     }
 
     const markIfVisible = () => {
-      if (document.visibilityState === "visible") {
+      if (document.visibilityState === "visible" && actions.isRecentlyActive()) {
         void actions.threads.markRead(threadId).catch(() => undefined);
       }
     };
@@ -717,7 +718,12 @@ export function ThreadPane({
     markIfVisible();
     document.addEventListener("visibilitychange", markIfVisible);
 
-    return () => document.removeEventListener("visibilitychange", markIfVisible);
+    const stopWatching = actions.onActive(markIfVisible);
+
+    return () => {
+      document.removeEventListener("visibilitychange", markIfVisible);
+      stopWatching();
+    };
   }, [status, unread, threadId]);
 
   if (elsewhere !== null) {

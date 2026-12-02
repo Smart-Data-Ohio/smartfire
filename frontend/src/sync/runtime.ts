@@ -1,4 +1,4 @@
-import { type Effect, Layer, ManagedRuntime } from "effect";
+import { Effect, Exit, Layer, ManagedRuntime } from "effect";
 import { workList } from "../api/board-endpoints.ts";
 import type { GithubCardScope } from "../api/cards-endpoints.ts";
 import { ApiClient, ApiConfig, endpointUrl } from "../api/client.ts";
@@ -185,6 +185,12 @@ export const runtime = ManagedRuntime.make(
 const runEngine = Engine.use((engine) => engine.run);
 
 let started: Promise<void> | null = null;
+
+/** Reads `Presence` synchronously, without building the runtime from a render; `null` before. */
+const withBuiltPresence = <A>(read: (presence: Presence["Service"]) => A) =>
+  runtime.cachedContext === undefined
+    ? null
+    : runtime.runSyncExit(Presence.use((presence) => Effect.sync(() => read(presence))));
 
 type AppServices = ManagedRuntime.ManagedRuntime.Services<typeof runtime>;
 
@@ -938,6 +944,23 @@ export const actions = {
   /** The person did something (typed, clicked, scrolled): the next heartbeat says active. */
   noteActivity(): void {
     runtime.runFork(Presence.use((presence) => presence.noteActivity));
+  },
+
+  /**
+   * Whether the person used this tab within `IDLE_AFTER_MS`: only then does a message arriving
+   * on screen count as read. False before the sync services exist.
+   */
+  isRecentlyActive(): boolean {
+    const exit = withBuiltPresence((presence) => presence.isRecentlyActive());
+
+    return exit !== null && Exit.isSuccess(exit) && exit.value;
+  },
+
+  /** Calls `listener` each time the tab turns recently active again; returns the unsubscribe. */
+  onActive(listener: () => void): () => void {
+    const exit = withBuiltPresence((presence) => presence.onActive(listener));
+
+    return exit !== null && Exit.isSuccess(exit) ? exit.value : () => undefined;
   },
 };
 

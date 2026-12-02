@@ -12,6 +12,68 @@ import { canCache, isSpaAsset, requestPolicy } from "./policy.ts";
 /** Precache requests in flight at once: a phone installs a few hundred files before push works. */
 export const PRECACHE_CONCURRENCY = 8;
 
+/** The media type a fingerprinted asset with each extension is served as. */
+const ASSET_TYPES: ReadonlyMap<string, string> = new Map([
+  ["js", "text/javascript"],
+  ["mjs", "text/javascript"],
+  ["css", "text/css"],
+  ["wasm", "application/wasm"],
+  ["json", "application/json"],
+  ["map", "application/json"],
+  ["webmanifest", "application/manifest+json"],
+  ["html", "text/html"],
+  ["svg", "image/svg+xml"],
+  ["png", "image/png"],
+  ["jpg", "image/jpeg"],
+  ["jpeg", "image/jpeg"],
+  ["gif", "image/gif"],
+  ["webp", "image/webp"],
+  ["avif", "image/avif"],
+  ["ico", "image/x-icon"],
+  ["woff", "font/woff"],
+  ["woff2", "font/woff2"],
+  ["ttf", "font/ttf"],
+  ["otf", "font/otf"],
+  ["mp3", "audio/mpeg"],
+  ["ogg", "audio/ogg"],
+  ["wav", "audio/wav"],
+  ["mp4", "video/mp4"],
+  ["webm", "video/webm"],
+]);
+
+/** JavaScript has legacy media types a server may still send. */
+const JAVASCRIPT_TYPES = new Set([
+  "text/javascript",
+  "application/javascript",
+  "application/x-javascript",
+]);
+
+/** Whether `contentType` is what an asset at `url` should be; an unknown extension never is. */
+function typeMatchesExtension(url: string, contentType: string | null): boolean {
+  const extension = new URL(url).pathname.split(".").pop()?.toLowerCase() ?? "";
+  const expected = ASSET_TYPES.get(extension);
+  const actual = contentType?.split(";")[0]?.trim().toLowerCase() ?? "";
+
+  if (expected === undefined || actual === "") {
+    return false;
+  }
+
+  return expected === "text/javascript" ? JAVASCRIPT_TYPES.has(actual) : actual === expected;
+}
+
+/**
+ * Whether an earlier build's cached `response` for `url` can stand in for a download: a whole,
+ * direct 200 that may be stored, of the type its extension names. Anything else is fetched again.
+ */
+export function reusableCopy(url: string, response: Response): boolean {
+  return (
+    response.status === 200 &&
+    !response.redirected &&
+    canCache(response) &&
+    typeMatchesExtension(url, response.headers.get("Content-Type"))
+  );
+}
+
 /**
  * Runs `work` on each item with at most `limit` running, starting them in order. The first
  * failure stops new items from starting and rejects.
@@ -133,18 +195,25 @@ export class WorkerCache {
       (name) => name !== this.name && name.startsWith(CACHE_PREFIX),
     );
 
-    await eachConcurrently(urls, PRECACHE_CONCURRENCY, async (url) => {
-      if (!isSpaAsset(new URL(url).pathname, this.assetPrefix)) {
-        return;
-      }
+    if (earlier.length > 0) {
+      await eachConcurrently(urls, PRECACHE_CONCURRENCY, async (url) => {
+        if (!isSpaAsset(new URL(url).pathname, this.assetPrefix)) {
+          return;
+        }
 
-      const copy = await this.cachedElsewhere(url, earlier);
+        // A copy that fails to read or store is downloaded with the rest instead.
+        try {
+          const copy = await this.cachedElsewhere(url, earlier);
 
-      if (copy !== undefined) {
-        await cache.put(url, copy);
-        copied.add(url);
-      }
-    });
+          if (copy !== undefined) {
+            await cache.put(url, copy);
+            copied.add(url);
+          }
+        } catch {
+          copied.delete(url);
+        }
+      });
+    }
 
     // The persistent pin protects the cache while these network requests run without a lock.
     // addAll would cache no-store replies. Reject an incomplete precache instead of activating it.
@@ -170,7 +239,7 @@ export class WorkerCache {
     for (const cacheName of caches) {
       const response = await this.storage.match(url, { cacheName, ignoreVary: true });
 
-      if (response !== undefined && canCache(response)) {
+      if (response !== undefined && reusableCopy(url, response)) {
         return response;
       }
     }
