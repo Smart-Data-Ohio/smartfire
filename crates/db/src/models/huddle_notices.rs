@@ -185,7 +185,7 @@ pub fn notify_join(tx: &mut Tx<'_>, grant_id: i64) -> Result<()> {
         else {
             continue;
         };
-        if preferences.muted(room.id, tx.now()) {
+        if preferences.muted_for_room(&membership, &room, tx.now()) {
             continue;
         }
         let viewer_in_call = in_call.contains(&viewer.id);
@@ -241,17 +241,20 @@ pub fn notify_leave(tx: &mut Tx<'_>, grant: &HuddleGrant) -> Result<()> {
         .collect::<BTreeSet<_>>();
     if !in_call.is_empty() {
         for id in &in_call {
-            if let Some(viewer) = human(tx.conn(), *id)?
-                && !NotificationPreferences::load(tx.conn(), viewer.id)?.muted(room.id, tx.now())
-            {
-                leave_notice(
-                    tx,
-                    &room,
-                    &leaver,
-                    &viewer,
-                    &members,
-                    blockers.contains(&viewer.id),
-                );
+            if let Some(viewer) = human(tx.conn(), *id)? {
+                let scope = crate::RoomMuteScope::load(tx.conn(), room.id, viewer.id)?;
+                if !NotificationPreferences::load(tx.conn(), viewer.id)?
+                    .muted_in_scope(room.id, scope, tx.now())
+                {
+                    leave_notice(
+                        tx,
+                        &room,
+                        &leaver,
+                        &viewer,
+                        &members,
+                        blockers.contains(&viewer.id),
+                    );
+                }
             }
         }
         if room.direct() {

@@ -13,6 +13,10 @@ use std::collections::{HashMap, HashSet};
 pub struct MessageCandidate {
     pub user_id: i64,
     pub event_type: &'static str,
+    /// True when the recipient is already live-connected and caught up on this root message
+    /// (`Room::receive` advanced `last_read_message_id` while leaving `unread_at` null), so the
+    /// activity record starts read rather than stranding an unread inbox ping.
+    pub already_read: bool,
 }
 #[derive(Debug, Default)]
 pub struct MessageCandidates {
@@ -85,18 +89,50 @@ pub fn candidates(
     if ids.is_empty() {
         return Ok(MessageCandidates::default());
     }
-    let mut values = vec![message.room_id];
-    values.extend(&ids);
-    let room_rows: Vec<(i64, Option<Involvement>)> = query_all(
+    let cutoff = crate::Membership::connection_cutoff(now);
+    let mut values: Vec<rusqlite::types::Value> = vec![
+        message.room_id.into(),
+        cutoff.to_db().into(),
+        message.id.into(),
+    ];
+    values.extend(ids.iter().copied().map(rusqlite::types::Value::from));
+    let room_rows: Vec<(i64, Option<Involvement>, crate::RoomMuteScope, bool)> = query_all(
         conn,
         &format!(
-            "SELECT user_id,involvement FROM memberships WHERE room_id=? AND user_id IN ({})",
+            "SELECT m.user_id, m.involvement, m.favorite_position IS NOT NULL, m.room_category_id, \
+                    CASE WHEN r.type != 'Rooms::Direct' THEN r.workspace_category_id ELSE NULL END, \
+                    COALESCE(m.unread_at IS NULL AND m.connected_at >= ?2 AND m.last_read_message_id = ?3, 0) \
+             FROM memberships m \
+             INNER JOIN rooms r ON r.id = m.room_id \
+             WHERE m.room_id = ?1 AND m.user_id IN ({})",
             placeholders(ids.len())
         ),
         rusqlite::params_from_iter(values),
-        |r| Ok((r.get(0)?, r.get(1)?)),
+        |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                crate::RoomMuteScope {
+                    favorited: r.get(2)?,
+                    room_category_id: r.get(3)?,
+                    workspace_category_id: r.get(4)?,
+                },
+                r.get(5)?,
+            ))
+        },
     )?;
-    let rooms: HashMap<_, _> = room_rows.iter().copied().collect();
+    let rooms: HashMap<_, _> = room_rows
+        .iter()
+        .map(|(user_id, involvement, _, _)| (*user_id, *involvement))
+        .collect();
+    let scopes: HashMap<_, _> = room_rows
+        .iter()
+        .map(|(user_id, _, scope, _)| (*user_id, *scope))
+        .collect();
+    let caught_up: HashMap<_, _> = room_rows
+        .iter()
+        .map(|(user_id, _, _, caught_up)| (*user_id, *caught_up))
+        .collect();
     let settings = UserStatusSettings::for_ids(conn, &ids)?;
     if message.thread_id.is_some() && !text.chars().all(char::is_whitespace) {
         let eligible: Vec<_> = threads
@@ -133,6 +169,7 @@ pub fn candidates(
         }
         let policy = NotificationPolicy {
             room_id: Some(message.room_id),
+            room_mute_scope: scopes.get(&id).copied(),
             recipient: settings.get(&id),
             kind: if message.thread_id.is_some() {
                 NotificationKind::ThreadMessage
@@ -151,6 +188,8 @@ pub fn candidates(
             recipients.push(MessageCandidate {
                 user_id: id,
                 event_type,
+                already_read: message.thread_id.is_none()
+                    && caught_up.get(&id).copied().unwrap_or(false),
             });
         }
     }
@@ -267,18 +306,29 @@ impl ActivityItem {
     /// Persisted-message seam for WS11 finalize and WS12's recorder. The source caller gates
     /// streaming/importing/system notes; inbox policy deliberately does not apply push quietness.
     pub fn record_message(tx: &mut Tx<'_>, message: &Message) -> Result<Vec<Self>> {
+        let now = tx.now();
+        Self::record_message_at(tx, message, now)
+    }
+
+    /// Like [`Self::record_message`], reusing `now` from `Room::receive` so a clock tick across
+    /// `Membership::connection_cutoff` cannot record an unread ping for a caught-up viewer.
+    pub(crate) fn record_message_at(
+        tx: &mut Tx<'_>,
+        message: &Message,
+        now: Timestamp,
+    ) -> Result<Vec<Self>> {
         if Message::find_by_id(tx.conn(), message.id)?.is_none() {
             return Ok(Vec::new());
         }
-        let candidates = candidates(tx.conn(), tx.rich_text(), message, tx.now())?;
+        let candidates = candidates(tx.conn(), tx.rich_text(), message, now)?;
         let mut items = Vec::new();
         for candidate in candidates.recipients {
-            if let Some(item) = Self::record(
+            if let Some(item) = Self::record_message_for_recipient(
                 tx,
                 candidate.user_id,
-                super::ActivitySource::Message(message.id),
+                message.id,
                 candidate.event_type,
-                true,
+                candidate.already_read,
             )? {
                 items.push(item);
             }

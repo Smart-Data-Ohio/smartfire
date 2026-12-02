@@ -13,7 +13,7 @@ import {
   setPersonalAppearanceOverride,
 } from "../lib/appearance.ts";
 import { PALETTE_FIELDS, setFieldColour, tokensPayload } from "../lib/custom-palette.ts";
-import { roomMuted } from "../store/notification-preferences.ts";
+import { roomCategoryMuted, roomMuted } from "../store/notification-preferences.ts";
 import { organizedSidebar } from "../store/organize.ts";
 import { mutations, sidebarRowClock, store } from "../store/store.ts";
 import { installMockNetwork } from "../test/mock-network.ts";
@@ -831,3 +831,28 @@ it.each(["pending", "failed"])(
     }
   },
 );
+
+it("persists personal category mutes, unmutes without touching room mutes, and schedules expiry", async () => {
+  const categoryId = SEED_IDS.categories.team;
+  const roomId = SEED_IDS.rooms.announcements;
+
+  await settings.updateNotifications({ roomMute: { roomId, duration: "forever" } });
+  await settings.updateNotifications({
+    roomCategoryMute: { categoryId, duration: "minutes15" },
+  });
+
+  expect(
+    roomCategoryMuted(store.getState().sidebar.notificationPreferences, categoryId, Date.now()),
+  ).toBe(true);
+  expect(roomMuted(store.getState().sidebar.notificationPreferences, roomId, Date.now())).toBe(
+    true,
+  );
+
+  await settings.updateNotifications({ roomCategoryMute: { categoryId, duration: "off" } });
+  expect(
+    roomCategoryMuted(store.getState().sidebar.notificationPreferences, categoryId, Date.now()),
+  ).toBe(false);
+  expect(roomMuted(store.getState().sidebar.notificationPreferences, roomId, Date.now())).toBe(
+    true,
+  );
+});

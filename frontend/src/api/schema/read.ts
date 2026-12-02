@@ -1,7 +1,9 @@
 import { Schema } from "effect";
+import type { MarkRoomsRead as GeneratedMarkRoomsRead } from "../../gen/MarkRoomsRead.ts";
 import type { MarkUnread as GeneratedMarkUnread } from "../../gen/MarkUnread.ts";
 import type { ReadState as GeneratedReadState } from "../../gen/ReadState.ts";
 import type { RoomRead as GeneratedRoomRead } from "../../gen/RoomRead.ts";
+import type { RoomsRead as GeneratedRoomsRead } from "../../gen/RoomsRead.ts";
 import type { RoomUnread as GeneratedRoomUnread } from "../../gen/RoomUnread.ts";
 import { MessageId, RoomId } from "./ids.ts";
 import type { Assert, Pinned } from "./pin.ts";
@@ -40,3 +42,15 @@ export type RoomUnreadPin = Assert<Pinned<typeof RoomUnread, GeneratedRoomUnread
 export const RoomRead = Schema.Struct({ roomId: RoomId });
 
 export type RoomReadPin = Assert<Pinned<typeof RoomRead, GeneratedRoomRead>>;
+
+/** The body of `POST /api/v1/rooms/read`. */
+export const MarkRoomsRead = Schema.Struct({ roomIds: Schema.Array(RoomId) });
+
+export type MarkRoomsReadPin = Assert<Pinned<typeof MarkRoomsRead, GeneratedMarkRoomsRead>>;
+
+/** The reply to `POST /api/v1/rooms/read`. */
+export const RoomsRead = Schema.Struct({ roomIds: Schema.Array(RoomId) });
+
+export type RoomsRead = typeof RoomsRead.Type;
+
+export type RoomsReadPin = Assert<Pinned<typeof RoomsRead, GeneratedRoomsRead>>;

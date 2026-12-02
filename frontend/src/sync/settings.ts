@@ -98,7 +98,7 @@ import type { State } from "../store/state.ts";
 import { mutations, sidebarRowClock, store } from "../store/store.ts";
 import { loadUnreadCount } from "./activity-actions.ts";
 import { runAction } from "./runtime.ts";
-import { applySettingsSnapshot, settingsEpoch } from "./settings-snapshot.ts";
+import { applySettingsSnapshot, beginSettingsEpoch, settingsEpoch } from "./settings-snapshot.ts";
 import { onResync } from "./signals.ts";
 
 export {
@@ -108,6 +108,8 @@ export {
   type PushPermission,
   unsubscribePushEndpoint,
 } from "./push-enrollment.ts";
+
+export { beginSettingsEpoch };
 
 /** Every key of a write body, unchanged (`null`), so a caller names only what it changes. */
 const UNCHANGED = {
@@ -127,6 +129,8 @@ const UNCHANGED = {
     defaultNotificationLevel: null,
     roomNotification: null,
     roomMute: null,
+    roomCategoryMute: null,
+    workspaceCategoryMute: null,
     dndEnabled: null,
     quietHoursEnabled: null,
     quietHoursStart: null,
@@ -457,7 +461,11 @@ export function followNotificationPreferences(): () => void {
     clearTimeout(timer);
     const now = serverNow(store.getState().sidebar.serverClock);
 
-    const ends = Object.values(held?.roomMuteUntil ?? {})
+    const ends = [
+      ...Object.values(held?.roomMuteUntil ?? {}),
+      ...Object.values(held?.roomCategoryMuteUntil ?? {}),
+      ...Object.values(held?.workspaceCategoryMuteUntil ?? {}),
+    ]
       .flatMap((until) => (until === null ? [] : [Date.parse(until)]))
       .filter((end) => end > now);
 

@@ -1,7 +1,12 @@
 //! ActivityItem.accessible_to and ActivityItemsController's ordered/filter/cursor query.
+use std::collections::BTreeSet;
+
+use crate::database::Tx;
 use crate::sql::query_all;
 use crate::{ActivityItem, Connection, Result, Timestamp, User};
 use rusqlite::types::Value;
+
+use super::ActivityItemsRead;
 
 /// Unfiltered is useful for counts and source lookups; the inbox defaults belong to its controller.
 #[derive(Clone, Debug, Default)]
@@ -64,9 +69,17 @@ fn unread_activity_sql() -> String {
 
 fn unmuted_activity_sql() -> String {
     let room = "COALESCE(activity_messages.room_id, activity_saved_messages.room_id, activity_work_threads.room_id, activity_sla_nudges.room_id, activity_huddle_grants.room_id, activity_events.room_id)";
+    let favorite = "COALESCE(activity_message_memberships.favorite_position, activity_saved_memberships.favorite_position, activity_work_memberships.favorite_position, activity_sla_memberships.favorite_position, activity_huddle_memberships.favorite_position, activity_event_memberships.favorite_position)";
+    let room_category = "COALESCE(activity_message_memberships.room_category_id, activity_saved_memberships.room_category_id, activity_work_memberships.room_category_id, activity_sla_memberships.room_category_id, activity_huddle_memberships.room_category_id, activity_event_memberships.room_category_id)";
     format!(
         " AND {}",
-        crate::models::notification_policy::unmuted_sql(room, "users.inbox_preferences", "?2")
+        crate::models::notification_policy::unmuted_scope_sql(
+            room,
+            favorite,
+            room_category,
+            "users.inbox_preferences",
+            "?2",
+        )
     )
 }
 
@@ -226,5 +239,217 @@ impl ActivityItem {
             rusqlite::params_from_iter(values),
             Self::from_row,
         )
+    }
+
+    /// Marks every accessible unread inbox item for `user` read in one transaction (including
+    /// items from muted rooms, so both the badge and the Unread inbox view clear completely, while
+    /// preserving `unread_activity_sql()` ignore filtering so ignored-author saved-message
+    /// reminders remain untouched).
+    ///
+    /// Publication slots (`activity.read`, sidebar refreshes, and huddle ring dismissals) are
+    /// allocated from unfiltered state so they never leak the reader's ignore list (I1).
+    pub fn mark_all_read(tx: &mut Tx<'_>, user: &User) -> Result<ActivityUnread> {
+        let now = tx.now();
+        if !user.is_active() || user.is_bot() {
+            return Self::unread_snapshot(tx.conn(), user.id, now);
+        }
+        // Unfiltered authorized active `huddle_started` items (independent of `read_at` so
+        // repeated mark-all-read calls allocate identical global ring slots whether the caller is
+        // ignored or not, since ignored rows keep `read_at IS NULL` in SQLite).
+        let huddle_sql = authorized_sql()
+            + " AND activity_items.source_type = 'HuddleGrant' \
+               AND activity_items.event_type = 'huddle_started' \
+               AND activity_items.handled_at IS NULL \
+               ORDER BY activity_items.id";
+        let active_huddles = query_all(tx.conn(), &huddle_sql, [user.id], Self::from_row)?;
+
+        let sql = access_sql().replacen(
+            "SELECT activity_items.*",
+            "SELECT activity_items.id",
+            1,
+        ) + &unread_activity_sql();
+        let ids: Vec<i64> = query_all(tx.conn(), &sql, [user.id], |row| row.get(0))?;
+        let marked_ids: BTreeSet<i64> = ids.iter().copied().collect();
+        if !ids.is_empty() {
+            tx.conn().execute(
+                "UPDATE activity_items SET read_at = ?1, updated_at = ?1 WHERE id IN (SELECT value FROM json_each(?2))",
+                rusqlite::params![now, serde_json::json!(ids).to_string()],
+            )?;
+        }
+        for huddle in active_huddles {
+            let item = if marked_ids.contains(&huddle.id) {
+                Self::find(tx.conn(), huddle.id)?
+            } else if huddle.read_at.is_some() {
+                // Already read on an earlier pass: re-emitting `state: "read"` is an idempotent
+                // dismissal that preserves identical slot counts across ignored/non-ignored runs.
+                huddle
+            } else {
+                // Ignored caller: keep DB untouched while preserving the ring dismissal slot
+                // (`publish_current_ring` stamps `unchanged: true, silent: true`).
+                Self {
+                    read_at: Some(now),
+                    updated_at: now,
+                    ..huddle
+                }
+            };
+            crate::models::huddle_invitations::enqueue_item_ring(tx, &item)?;
+        }
+        let snapshot = Self::unread_snapshot(tx.conn(), user.id, now)?;
+        // Refresh every non-invisible room for this user (including closed DMs, which emit one
+        // hidden `sidebar.row.removed` slot matching an open DM's `sidebar.row.upserted` slot)
+        // so sidebar publication slots never depend on ignore-driven DM reopening (I1).
+        let room_ids: Vec<i64> = query_all(
+            tx.conn(),
+            "SELECT m.room_id \
+             FROM memberships m \
+             INNER JOIN rooms r ON r.id = m.room_id \
+             WHERE m.user_id = ?1 \
+               AND r.deleted_at IS NULL \
+               AND m.involvement != 'invisible' \
+             ORDER BY m.room_id",
+            [user.id],
+            |row| row.get(0),
+        )?;
+        tx.emit_after_commit(crate::Event::broadcast(&ActivityItemsRead {
+            user_id: user.id,
+            item_ids: None,
+            read_at: now.to_wire(),
+            write_revision: snapshot.revision,
+            room_ids,
+        }));
+        Ok(snapshot)
+    }
+
+    /// Marks unread root-message inbox items for `user_id` in `room_id` up to `up_to_message_id`
+    /// as read, keeping the Activity inbox in sync when reading a room or DM.
+    pub(crate) fn mark_room_messages_read(
+        tx: &mut Tx<'_>,
+        user_id: i64,
+        room_id: i64,
+        up_to_message_id: Option<i64>,
+    ) -> Result<Vec<i64>> {
+        let Some(up_to) = up_to_message_id else {
+            return Ok(Vec::new());
+        };
+        let visible = crate::models::ignore_policy::visible_sql("ai.user_id", "m.creator_id");
+        let sql = format!(
+            "SELECT ai.id
+             FROM activity_items ai
+             INNER JOIN messages m ON m.id = ai.source_id
+             LEFT JOIN messages read_msg ON read_msg.id = ?3
+             WHERE ai.user_id = ?1
+               AND ai.source_type = 'Message'
+               AND ai.read_at IS NULL
+               AND ai.handled_at IS NULL
+               AND m.room_id = ?2
+               AND m.thread_id IS NULL
+               AND ((read_msg.id IS NOT NULL AND (m.created_at, m.id) <= (read_msg.created_at, read_msg.id))
+                    OR (read_msg.id IS NULL AND m.id <= ?3))
+               AND {visible}"
+        );
+        let ids: Vec<i64> = query_all(
+            tx.conn(),
+            &sql,
+            rusqlite::params![user_id, room_id, up_to],
+            |row| row.get(0),
+        )?;
+        Self::mark_message_ids_read(tx, user_id, ids)
+    }
+
+    /// Marks unread thread-message inbox items for `user_id` in `thread_id` up to
+    /// `up_to_message_id` as read, keeping the Activity inbox in sync when reading a thread.
+    pub(crate) fn mark_thread_messages_read(
+        tx: &mut Tx<'_>,
+        user_id: i64,
+        thread_id: i64,
+        up_to_message_id: Option<i64>,
+    ) -> Result<Vec<i64>> {
+        let Some(up_to) = up_to_message_id else {
+            return Ok(Vec::new());
+        };
+        let visible = crate::models::ignore_policy::visible_sql("ai.user_id", "m.creator_id");
+        let sql = format!(
+            "SELECT ai.id
+             FROM activity_items ai
+             INNER JOIN messages m ON m.id = ai.source_id
+             WHERE ai.user_id = ?1
+               AND ai.source_type = 'Message'
+               AND ai.read_at IS NULL
+               AND ai.handled_at IS NULL
+               AND m.thread_id = ?2
+               AND m.id <= ?3
+               AND {visible}"
+        );
+        let ids: Vec<i64> = query_all(
+            tx.conn(),
+            &sql,
+            rusqlite::params![user_id, thread_id, up_to],
+            |row| row.get(0),
+        )?;
+        Self::mark_message_ids_read(tx, user_id, ids)
+    }
+
+    /// Marks all readable unread message inbox items (root and thread) across `room_ids` read in
+    /// one batch, for explicit "Mark as read" on one or more rooms/categories.
+    pub fn mark_rooms_messages_read(
+        tx: &mut Tx<'_>,
+        user_id: i64,
+        room_ids: &[i64],
+    ) -> Result<Vec<i64>> {
+        if room_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let visible = crate::models::ignore_policy::visible_sql("ai.user_id", "m.creator_id");
+        let readable = super::super::channel_thread::readable_by_sql("m.thread_id", "ai.user_id");
+        let sql = format!(
+            "SELECT ai.id
+             FROM activity_items ai
+             INNER JOIN messages m ON m.id = ai.source_id
+             WHERE ai.user_id = ?1
+               AND ai.source_type = 'Message'
+               AND ai.read_at IS NULL
+               AND ai.handled_at IS NULL
+               AND m.room_id IN (SELECT value FROM json_each(?2))
+               AND (m.thread_id IS NULL OR ({readable}))
+               AND {visible}"
+        );
+        let ids: Vec<i64> = query_all(
+            tx.conn(),
+            &sql,
+            rusqlite::params![user_id, serde_json::json!(room_ids).to_string()],
+            |row| row.get(0),
+        )?;
+        Self::mark_message_ids_read(tx, user_id, ids)
+    }
+
+    fn mark_message_ids_read(
+        tx: &mut Tx<'_>,
+        user_id: i64,
+        ids: Vec<i64>,
+    ) -> Result<Vec<i64>> {
+        let now = tx.now();
+        if !ids.is_empty() {
+            tx.conn().execute(
+                "UPDATE activity_items SET read_at = ?1, updated_at = ?1 WHERE id IN (SELECT value FROM json_each(?2))",
+                rusqlite::params![now, serde_json::json!(ids).to_string()],
+            )?;
+        }
+        let write_revision: i64 = crate::sql::query_one(
+            tx.conn(),
+            "SELECT activity_revision FROM users WHERE id = ?1",
+            [user_id],
+            |row| row.get(0),
+        )?
+        .unwrap_or(0);
+        // Always emit one `activity.read` publication slot per read operation (even when `ids` is
+        // empty) so global sequence slots never depend on the reader's ignore list (I1).
+        tx.emit_after_commit(crate::Event::broadcast(&ActivityItemsRead {
+            user_id,
+            item_ids: Some(ids.clone()),
+            read_at: now.to_wire(),
+            write_revision,
+            room_ids: Vec::new(),
+        }));
+        Ok(ids)
     }
 }

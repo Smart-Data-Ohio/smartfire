@@ -8,6 +8,7 @@ import type { Membership, RoomCategory, SidebarRow } from "./model.ts";
 import { notificationRow } from "./notification-preferences.ts";
 import { categoryTouchedSince, isStale, touchedSince } from "./row-touches.ts";
 import type { SidebarState, State } from "./state.ts";
+import { sharedLayout } from "./workspace-layout.ts";
 
 /** The organisation fields a pending change can set on a membership. */
 export interface MembershipPatch {
@@ -128,15 +129,37 @@ export function organizedSidebar(sidebar: SidebarState): SidebarState {
     return cached;
   }
 
+  const nextCategories = patchedCategories(sidebar.categories, categories);
+  const categoryIds = new Set(nextCategories.map((category) => category.id));
+  const layout = sharedLayout(sidebar);
+  const sharedIds = new Set(layout.categories.map((category) => category.id));
+  const places = new Map(layout.rooms.map((place) => [place.roomId, place]));
+
   const view: SidebarState = {
     ...sidebar,
     rows: Object.fromEntries(
-      Object.entries(patchedRows(sidebar.rows, memberships)).map(([id, row]) => [
-        id,
-        notificationRow(row, sidebar.notificationPreferences, sidebar.notificationClock ?? 0),
-      ]),
+      Object.entries(patchedRows(sidebar.rows, memberships)).map(([id, row]) => {
+        const rawSharedId =
+          row.room.kind === "direct"
+            ? null
+            : (places.get(row.room.id)?.workspaceCategoryId ?? null);
+
+        return [
+          id,
+          notificationRow(row, sidebar.notificationPreferences, sidebar.notificationClock ?? 0, {
+            favorited: row.membership.favoritePosition !== null,
+            roomCategoryId:
+              row.membership.roomCategoryId !== null &&
+              categoryIds.has(row.membership.roomCategoryId)
+                ? row.membership.roomCategoryId
+                : null,
+            workspaceCategoryId:
+              rawSharedId !== null && sharedIds.has(rawSharedId) ? rawSharedId : null,
+          }),
+        ];
+      }),
     ),
-    categories: patchedCategories(sidebar.categories, categories),
+    categories: nextCategories,
   };
 
   views.set(sidebar, view);

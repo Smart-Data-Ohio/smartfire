@@ -11,7 +11,12 @@ import {
  * engine's clock agree) and returns the next. `store.ts` wraps them in `setState`.
  */
 
-import { applyActivityItem, removeActivityItem } from "./activity.ts";
+import {
+  applyActivityItem,
+  applyActivityRead,
+  noteActivityIgnoresChanged,
+  removeActivityItem,
+} from "./activity.ts";
 import { applyAgentStatus, applyAgentSteps } from "./agents.ts";
 import { applyApprovalUpdated, approvalRequested } from "./approvals.ts";
 import {
@@ -36,6 +41,7 @@ import type {
   Sidebar,
   SidebarRow,
   SyncEvent,
+  ThreadMembership,
   Timeline,
   User,
   UserPresence,
@@ -338,6 +344,120 @@ export function markRoomRead(state: State, roomId: number): State {
           membership: { ...row.membership, unreadAt: null },
         },
   );
+}
+
+/**
+ * Explicit bulk room read (`POST /rooms/read`): clears root unread state, mention/thread pills,
+ * and loaded thread unread flags for every named room in one step.
+ */
+export function markRoomsRead(state: State, roomIds: readonly number[]): State {
+  if (roomIds.length === 0) {
+    return state;
+  }
+
+  const targetRooms = new Set(roomIds);
+  let rowsChanged = false;
+  const rows = { ...state.sidebar.rows };
+
+  for (const roomId of targetRooms) {
+    const row = rows[roomId];
+
+    if (
+      row === undefined ||
+      (row.unreadCount === 0 &&
+        row.notificationCount === 0 &&
+        row.threadNotificationCount === 0 &&
+        row.mentionCount === 0 &&
+        row.membership.unreadAt === null)
+    ) {
+      continue;
+    }
+
+    rowsChanged = true;
+    rows[roomId] = {
+      ...row,
+      unreadCount: 0,
+      notificationCount: 0,
+      threadNotificationCount: 0,
+      mentionCount: 0,
+      membership: { ...row.membership, unreadAt: null },
+    };
+  }
+
+  let threadsChanged = false;
+  const threadMemberships = { ...state.threadMemberships };
+
+  for (const [id, membership] of Object.entries(state.threadMemberships)) {
+    const thread = state.threads[Number(id)];
+
+    if (
+      membership !== null &&
+      membership.unreadAt !== null &&
+      thread !== undefined &&
+      targetRooms.has(thread.roomId)
+    ) {
+      threadsChanged = true;
+      threadMemberships[Number(id)] = { ...membership, unreadAt: null };
+    }
+  }
+
+  if (!rowsChanged && !threadsChanged) {
+    return state;
+  }
+
+  return {
+    ...state,
+    sidebar: rowsChanged ? { ...state.sidebar, rows } : state.sidebar,
+    threadMemberships: threadsChanged ? threadMemberships : state.threadMemberships,
+  };
+}
+
+export interface RoomReadRollback {
+  readonly rows: ReadonlyMap<
+    number,
+    { readonly before: SidebarRow; readonly optimistic: SidebarRow }
+  >;
+  readonly threadMemberships: ReadonlyMap<
+    number,
+    {
+      readonly roomId: number | null;
+      readonly before: ThreadMembership | null;
+      readonly optimistic: ThreadMembership | null;
+    }
+  >;
+}
+
+/** Restores only rows and thread memberships still holding our optimistic mark-read copies. */
+export function rollbackRoomsRead(state: State, rollback: RoomReadRollback): State {
+  let rowsChanged = false;
+  const rows = { ...state.sidebar.rows };
+
+  for (const [roomId, entry] of rollback.rows) {
+    if (rows[roomId] === entry.optimistic) {
+      rows[roomId] = entry.before;
+      rowsChanged = true;
+    }
+  }
+
+  let threadsChanged = false;
+  const threadMemberships = { ...state.threadMemberships };
+
+  for (const [threadId, entry] of rollback.threadMemberships) {
+    if (threadMemberships[threadId] === entry.optimistic) {
+      threadMemberships[threadId] = entry.before;
+      threadsChanged = true;
+    }
+  }
+
+  if (!rowsChanged && !threadsChanged) {
+    return state;
+  }
+
+  return {
+    ...state,
+    sidebar: rowsChanged ? { ...state.sidebar, rows } : state.sidebar,
+    threadMemberships: threadsChanged ? threadMemberships : state.threadMemberships,
+  };
 }
 
 function timelineOf(state: State, roomId: number): Timeline {
@@ -994,7 +1114,11 @@ export function setBlocks(
 ): State {
   const ignores = applyBlockSnapshot(state.ignores, snapshot, coveredAt, state.me?.user.id ?? null);
 
-  return ignores === state.ignores ? state : { ...state, ignores };
+  if (ignores === state.ignores) {
+    return state;
+  }
+
+  return noteActivityIgnoresChanged({ ...state, ignores }, state.ignores);
 }
 
 /**
@@ -1004,7 +1128,15 @@ export function setBlocks(
 export function applyBlockState(state: State, change: BlockState): State {
   const ignores = applyBlockChange(state.ignores, change, state.me?.user.id ?? null);
 
-  return ignores === state.ignores ? state : { ...state, ignores };
+  if (ignores === state.ignores) {
+    return state;
+  }
+
+  return noteActivityIgnoresChanged({ ...state, ignores }, state.ignores, {
+    userId: change.userId,
+    ignored: change.ignoredByMe,
+    revision: change.revision,
+  });
 }
 
 /** A change may have been missed: the ignore set is stale until a later request lands. */
@@ -1356,6 +1488,9 @@ export function applyEvents(
           next = removeActivityItem(next, id, event.data);
         }
 
+        break;
+      case "activity.read":
+        next = applyActivityRead(next, event.data);
         break;
       case "scheduled.changed":
         next = applyScheduled(next, event.data);

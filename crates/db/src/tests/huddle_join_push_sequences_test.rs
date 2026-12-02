@@ -55,6 +55,7 @@ fn run(number: i64) {
                     let membership = Membership::find(conn, member)?;
                     Ok(NotificationPolicy {
                         room_id: None,
+                        room_mute_scope: None,
                         recipient: Some(&recipient),
                         kind: NotificationKind::HuddleJoin,
                         room_involvement: Some(membership.involvement),

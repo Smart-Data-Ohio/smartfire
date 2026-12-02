@@ -1450,6 +1450,7 @@ impl ChannelThread {
 
 struct ThreadPolicy {
     room_id: i64,
+    workspace_category_id: Option<i64>,
     users: HashMap<i64, crate::UserStatusSettings>,
     exceptions: HashSet<i64>,
     now: Timestamp,
@@ -1463,8 +1464,12 @@ impl ThreadPolicy {
             [thread_id],
             |row| row.get(0),
         )?;
+        let workspace_category_id = Room::find_by_id(conn, message.room_id)?
+            .filter(|room| !room.direct())
+            .and_then(|room| room.workspace_category_id);
         Ok(Self {
             room_id: message.room_id,
+            workspace_category_id,
             users: crate::UserStatusSettings::for_ids(conn, &ids)?,
             exceptions: super::notification_policy::dnd_exceptions_for(
                 conn,
@@ -1478,6 +1483,13 @@ impl ThreadPolicy {
     fn push(&self, candidate: &ThreadPushCandidate) -> bool {
         crate::NotificationPolicy {
             room_id: Some(self.room_id),
+            room_mute_scope: candidate.room_membership.as_ref().map(|m| {
+                crate::RoomMuteScope {
+                    favorited: m.favorited(),
+                    room_category_id: m.room_category_id,
+                    workspace_category_id: self.workspace_category_id,
+                }
+            }),
             recipient: self.users.get(&candidate.recipient.id),
             kind: crate::NotificationKind::ThreadMessage,
             room_involvement: candidate.room_membership.as_ref().map(|m| m.involvement),

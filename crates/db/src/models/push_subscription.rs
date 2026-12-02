@@ -389,6 +389,7 @@ impl PushSubscription {
             }
             _ => None,
         };
+        let room = Room::find(conn, message.room_id)?;
         let members = query_all(
             conn,
             "SELECT m.* FROM memberships m WHERE m.room_id=?1 AND m.user_id!=?2 AND (m.involvement IS NULL OR m.involvement!='invisible')",
@@ -404,6 +405,7 @@ impl PushSubscription {
             .filter(|m| {
                 NotificationPolicy {
                     room_id: Some(message.room_id),
+                    room_mute_scope: Some(crate::RoomMuteScope::from_membership(m, &room)),
                     recipient: users.get(&m.user_id),
                     kind: NotificationKind::RoomMessage,
                     room_involvement: Some(m.involvement),

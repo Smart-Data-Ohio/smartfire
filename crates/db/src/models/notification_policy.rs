@@ -1,10 +1,10 @@
 //! Notifications::Policy: a pure decision over preloaded status/membership data.
 use super::user_status_settings::UserStatusSettings;
-use crate::sql::{placeholders, query_all};
-use crate::{Involvement, Result, ThreadInvolvement, Timestamp};
+use crate::sql::{placeholders, query_all, query_one};
+use crate::{Involvement, Membership, Result, Room, ThreadInvolvement, Timestamp};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotificationKind {
@@ -52,6 +52,83 @@ impl NotificationLevel {
     }
 }
 
+/// Category placement context for resolving whether a room inherits a category mute.
+/// Matches sidebar placement: favorited rooms live in Favourites (never inheriting a category mute);
+/// otherwise a personal `room_category_id` overrides any shared `workspace_category_id` (non-direct only).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RoomMuteScope {
+    pub favorited: bool,
+    pub room_category_id: Option<i64>,
+    pub workspace_category_id: Option<i64>,
+}
+
+impl RoomMuteScope {
+    pub fn from_membership(membership: &Membership, room: &Room) -> Self {
+        Self {
+            favorited: membership.favorited(),
+            room_category_id: membership.room_category_id,
+            workspace_category_id: (!room.direct())
+                .then_some(room.workspace_category_id)
+                .flatten(),
+        }
+    }
+
+    pub fn load(conn: &Connection, room_id: i64, user_id: i64) -> Result<Option<Self>> {
+        query_one(
+            conn,
+            "SELECT m.favorite_position IS NOT NULL, m.room_category_id, \
+                    CASE WHEN r.type != 'Rooms::Direct' THEN r.workspace_category_id ELSE NULL END \
+             FROM memberships m \
+             INNER JOIN rooms r ON r.id = m.room_id \
+             WHERE m.room_id = ?1 AND m.user_id = ?2 \
+             LIMIT 1",
+            rusqlite::params![room_id, user_id],
+            |row| {
+                Ok(Self {
+                    favorited: row.get(0)?,
+                    room_category_id: row.get(1)?,
+                    workspace_category_id: row.get(2)?,
+                })
+            },
+        )
+    }
+
+    pub fn for_room_users(
+        conn: &Connection,
+        room_id: i64,
+        user_ids: &[i64],
+    ) -> Result<HashMap<i64, Self>> {
+        if user_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let mut values = vec![room_id];
+        values.extend(user_ids);
+        let rows = query_all(
+            conn,
+            &format!(
+                "SELECT m.user_id, m.favorite_position IS NOT NULL, m.room_category_id, \
+                        CASE WHEN r.type != 'Rooms::Direct' THEN r.workspace_category_id ELSE NULL END \
+                 FROM memberships m \
+                 INNER JOIN rooms r ON r.id = m.room_id \
+                 WHERE m.room_id = ? AND m.user_id IN ({})",
+                placeholders(user_ids.len())
+            ),
+            rusqlite::params_from_iter(values),
+            |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    Self {
+                        favorited: row.get(1)?,
+                        room_category_id: row.get(2)?,
+                        workspace_category_id: row.get(3)?,
+                    },
+                ))
+            },
+        )?;
+        Ok(rows.into_iter().collect())
+    }
+}
+
 /// Existing memberships remain overrides until the person chooses to inherit.
 /// A null mute deadline means muted until the person turns it back on.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -62,6 +139,8 @@ pub struct NotificationPreferences {
     pub default_notification_level: NotificationLevel,
     pub room_notification_levels: BTreeMap<i64, Option<NotificationLevel>>,
     pub room_mute_until: BTreeMap<i64, Option<jiff::Timestamp>>,
+    pub room_category_mute_until: BTreeMap<i64, Option<jiff::Timestamp>>,
+    pub workspace_category_mute_until: BTreeMap<i64, Option<jiff::Timestamp>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message_sound: Option<bool>,
     #[serde(flatten)]
@@ -89,10 +168,59 @@ impl NotificationPreferences {
         self.message_sound.unwrap_or(true)
     }
 
-    pub fn muted(&self, room_id: i64, now: Timestamp) -> bool {
-        self.room_mute_until
-            .get(&room_id)
+    fn deadline_active(
+        map: &BTreeMap<i64, Option<jiff::Timestamp>>,
+        id: i64,
+        now: Timestamp,
+    ) -> bool {
+        map.get(&id)
             .is_some_and(|until| until.is_none_or(|until| until > now.jiff()))
+    }
+
+    pub fn muted(&self, room_id: i64, now: Timestamp) -> bool {
+        Self::deadline_active(&self.room_mute_until, room_id, now)
+    }
+
+    pub fn room_category_muted(&self, category_id: i64, now: Timestamp) -> bool {
+        Self::deadline_active(&self.room_category_mute_until, category_id, now)
+    }
+
+    pub fn workspace_category_muted(&self, category_id: i64, now: Timestamp) -> bool {
+        Self::deadline_active(&self.workspace_category_mute_until, category_id, now)
+    }
+
+    /// Whether `room_id` is muted directly or via its effective sidebar category (`scope`).
+    /// Favorited rooms never inherit a category mute; personal categories override shared ones.
+    pub fn muted_in_scope(
+        &self,
+        room_id: i64,
+        scope: Option<RoomMuteScope>,
+        now: Timestamp,
+    ) -> bool {
+        if self.muted(room_id, now) {
+            return true;
+        }
+        let Some(scope) = scope else {
+            return false;
+        };
+        if scope.favorited {
+            return false;
+        }
+        if let Some(category_id) = scope.room_category_id {
+            return self.room_category_muted(category_id, now);
+        }
+        if let Some(category_id) = scope.workspace_category_id {
+            return self.workspace_category_muted(category_id, now);
+        }
+        false
+    }
+
+    pub fn muted_for_room(&self, membership: &Membership, room: &Room, now: Timestamp) -> bool {
+        self.muted_in_scope(
+            room.id,
+            Some(RoomMuteScope::from_membership(membership, room)),
+            now,
+        )
     }
 
     pub fn involvement(&self, room_id: i64, stored: Option<Involvement>) -> Option<Involvement> {
@@ -111,6 +239,8 @@ pub const NOTIFICATION_PREFERENCE_KEYS: &[&str] = &[
     "default_notification_level",
     "room_notification_levels",
     "room_mute_until",
+    "room_category_mute_until",
+    "workspace_category_mute_until",
     "message_sound",
 ];
 
@@ -123,7 +253,7 @@ pub fn valid_preference(key: &str, value: &serde_json::Value) -> bool {
             serde_json::from_value::<BTreeMap<i64, Option<NotificationLevel>>>(value.clone())
                 .is_ok_and(|levels| levels.keys().all(|id| *id > 0))
         }
-        "room_mute_until" => {
+        "room_mute_until" | "room_category_mute_until" | "workspace_category_mute_until" => {
             serde_json::from_value::<BTreeMap<i64, Option<jiff::Timestamp>>>(value.clone())
                 .is_ok_and(|mutes| mutes.keys().all(|id| *id > 0))
         }
@@ -140,16 +270,59 @@ pub fn involvement_sql(membership: &str, preferences: &str) -> String {
     )
 }
 
-pub fn unmuted_sql(room: &str, preferences: &str, now: &str) -> String {
-    let path = format!("'$.room_mute_until.\"' || {room} || '\"'");
+fn unmuted_map_entry_sql(map_key: &str, id_expr: &str, preferences: &str, now: &str) -> String {
+    let path = format!("'$.{map_key}.\"' || ({id_expr}) || '\"'");
     format!(
-        "(COALESCE(json_type({preferences}, {path}), '') != 'null' AND (json_type({preferences}, {path}) IS NULL OR julianday(json_extract({preferences}, {path})) <= julianday({now})))"
+        "(({id_expr}) IS NULL OR (COALESCE(json_type({preferences}, {path}), '') != 'null' AND (json_type({preferences}, {path}) IS NULL OR julianday(json_extract({preferences}, {path})) <= julianday({now}))))"
+    )
+}
+
+pub fn unmuted_sql(room: &str, preferences: &str, now: &str) -> String {
+    unmuted_map_entry_sql("room_mute_until", room, preferences, now)
+}
+
+pub fn unmuted_scope_sql(
+    room_expr: &str,
+    favorite_position_expr: &str,
+    room_category_expr: &str,
+    preferences: &str,
+    now: &str,
+) -> String {
+    let direct = unmuted_map_entry_sql("room_mute_until", room_expr, preferences, now);
+    let personal = unmuted_map_entry_sql(
+        "room_category_mute_until",
+        room_category_expr,
+        preferences,
+        now,
+    );
+    let ws_cat_expr = format!(
+        "(SELECT CASE WHEN _mute_r.type != 'Rooms::Direct' THEN _mute_r.workspace_category_id ELSE NULL END FROM rooms _mute_r WHERE _mute_r.id = ({room_expr}))"
+    );
+    let shared = unmuted_map_entry_sql(
+        "workspace_category_mute_until",
+        &ws_cat_expr,
+        preferences,
+        now,
+    );
+    format!(
+        "({direct} AND (({favorite_position_expr}) IS NOT NULL OR CASE WHEN ({room_category_expr}) IS NOT NULL THEN {personal} ELSE {shared} END))"
+    )
+}
+
+pub fn unmuted_membership_sql(membership: &str, preferences: &str, now: &str) -> String {
+    unmuted_scope_sql(
+        &format!("{membership}.room_id"),
+        &format!("{membership}.favorite_position"),
+        &format!("{membership}.room_category_id"),
+        preferences,
+        now,
     )
 }
 
 /// `Some(None)` represents an existing membership whose involvement is SQL NULL.
 pub struct NotificationPolicy<'a> {
     pub room_id: Option<i64>,
+    pub room_mute_scope: Option<RoomMuteScope>,
     pub recipient: Option<&'a UserStatusSettings>,
     pub kind: NotificationKind,
     pub room_involvement: Option<Option<Involvement>>,
@@ -171,9 +344,10 @@ impl NotificationPolicy<'_> {
             })
     }
     fn muted(&self) -> bool {
-        self.recipient
-            .zip(self.room_id)
-            .is_some_and(|(user, room)| user.notification_preferences.muted(room, self.now))
+        self.recipient.zip(self.room_id).is_some_and(|(user, room)| {
+            user.notification_preferences
+                .muted_in_scope(room, self.room_mute_scope, self.now)
+        })
     }
 
     fn invisible(&self) -> bool {

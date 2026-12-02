@@ -392,7 +392,7 @@ impl Membership {
         Ok(Self::visible_with_ordered_room(conn, user_id)?
             .into_iter()
             .filter(|(membership, room)| {
-                !preferences.muted(room.id, now)
+                !preferences.muted_for_room(membership, room, now)
                     && (membership.unread()
                         || counts
                             .get(&room.id)
@@ -474,6 +474,8 @@ impl Membership {
     ) -> Result<()> {
         self.reload(tx.conn())?;
         self.validate_organization(tx.conn(), category_id)?;
+        let previous = self.room_category_id;
+        let previous_favorited = self.favorited();
         let next_favorite = if unfavorite {
             None
         } else {
@@ -485,16 +487,59 @@ impl Membership {
                 params![category_id, next_favorite, tx.now(), self.id],
             )?;
             self.reload(tx.conn())?;
-            self.emit_organized(tx, vec![self.id]);
+            let favorite_toggled = previous_favorited != self.favorited();
+            let refresh_activity =
+                self.category_mute_may_change(tx.conn(), previous, category_id)?
+                    || (favorite_toggled && self.inherits_configured_category_mute(tx.conn())?);
+            if refresh_activity {
+                super::user::profile_settings::bump_revision(tx, self.user_id)?;
+            }
+            self.emit_organized_with_activity(tx, vec![self.id], refresh_activity);
         }
         Ok(())
     }
 
+    fn category_mute_may_change(
+        &self,
+        conn: &Connection,
+        old_personal: Option<i64>,
+        new_personal: Option<i64>,
+    ) -> Result<bool> {
+        let preferences =
+            super::notification_policy::NotificationPreferences::load(conn, self.user_id)?;
+        if old_personal
+            .into_iter()
+            .chain(new_personal)
+            .any(|id| preferences.room_category_mute_until.contains_key(&id))
+        {
+            return Ok(true);
+        }
+        if !self.favorited() && !preferences.workspace_category_mute_until.is_empty() {
+            let ws_cat = Room::find_by_id(conn, self.room_id)?
+                .filter(|room| !room.direct())
+                .and_then(|room| room.workspace_category_id);
+            if ws_cat.is_some_and(|id| preferences.workspace_category_mute_until.contains_key(&id)) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// `sidebar.row.upserted` for these memberships of this person, after commit.
     fn emit_organized(&self, tx: &mut Tx<'_>, membership_ids: Vec<i64>) {
+        self.emit_organized_with_activity(tx, membership_ids, false);
+    }
+
+    fn emit_organized_with_activity(
+        &self,
+        tx: &mut Tx<'_>,
+        membership_ids: Vec<i64>,
+        refresh_activity: bool,
+    ) {
         crate::models::room_category::SidebarOrganized {
             user_id: self.user_id,
             membership_ids,
+            refresh_activity,
             ..Default::default()
         }
         .emit(tx);
@@ -530,14 +575,39 @@ impl Membership {
     fn set_favorite_position(&mut self, tx: &mut Tx<'_>, position: Option<i64>) -> Result<()> {
         self.validate_organization(tx.conn(), self.room_category_id)?;
         if self.favorite_position != position {
+            let favorite_toggled = self.favorite_position.is_some() != position.is_some();
             tx.conn().execute_cached(
                 "UPDATE memberships SET favorite_position = ?, updated_at = ? WHERE id = ?",
                 params![position, tx.now(), self.id],
             )?;
             self.reload(tx.conn())?;
-            self.emit_organized(tx, vec![self.id]);
+            let refresh_activity =
+                favorite_toggled && self.inherits_configured_category_mute(tx.conn())?;
+            if refresh_activity {
+                super::user::profile_settings::bump_revision(tx, self.user_id)?;
+            }
+            self.emit_organized_with_activity(tx, vec![self.id], refresh_activity);
         }
         Ok(())
+    }
+
+    fn inherits_configured_category_mute(&self, conn: &Connection) -> Result<bool> {
+        let preferences =
+            super::notification_policy::NotificationPreferences::load(conn, self.user_id)?;
+        if let Some(category_id) = self.room_category_id {
+            return Ok(preferences
+                .room_category_mute_until
+                .contains_key(&category_id));
+        }
+        if !preferences.workspace_category_mute_until.is_empty() {
+            let ws_cat = Room::find_by_id(conn, self.room_id)?
+                .filter(|room| !room.direct())
+                .and_then(|room| room.workspace_category_id);
+            if ws_cat.is_some_and(|id| preferences.workspace_category_mute_until.contains_key(&id)) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// `move_favorite_to`, with `position` counting the favourites the sidebar shows (as both
@@ -631,7 +701,7 @@ impl Membership {
             && WorkspaceCategory::room_is_placed(tx.conn(), self.room_id)?
         {
             tx.emit_after_commit(Event::broadcast(
-                &super::workspace_category::WorkspaceOrganized,
+                &super::workspace_category::WorkspaceOrganized::default(),
             ));
         }
         self.store_involvement(tx, involvement)
@@ -711,8 +781,27 @@ impl Membership {
     }
 
     /// `read`: `update!(unread_at: nil, last_read_message_id: latest_root_message_id)`, which
-    /// writes nothing when neither changes.
+    /// writes nothing when neither changes, and marks unread root-message inbox items up to that
+    /// message read so the Activity inbox stays in sync.
     pub fn read(&mut self, tx: &mut Tx<'_>) -> Result<()> {
+        self.read_room(tx)?;
+        crate::ActivityItem::mark_room_messages_read(
+            tx,
+            self.user_id,
+            self.room_id,
+            self.last_read_message_id,
+        )?;
+        Ok(())
+    }
+
+    /// Updates the membership read pointer without clearing Activity items (used by bulk room
+    /// read, which marks all rooms' message activity items in one batch, and by mute-involvement
+    /// transitions).
+    pub fn read_without_activity(&mut self, tx: &mut Tx<'_>) -> Result<()> {
+        self.read_room(tx)
+    }
+
+    fn read_room(&mut self, tx: &mut Tx<'_>) -> Result<()> {
         self.validate_organization(tx.conn(), self.room_category_id)?;
         let last_read_message_id = self.latest_root_message_id(tx.conn())?;
         let stored = query_one(
@@ -980,12 +1069,19 @@ impl Membership {
     }
 
     /// `Membership.connect(membership, connections)`: no `updated_at`. The member now sees the
-    /// room, so the read pointer moves to its newest root message.
+    /// room, so the read pointer moves to its newest root message and unread root-message inbox
+    /// items up to that message are marked read.
     pub fn connect(tx: &mut Tx<'_>, membership: &Membership, connections: i64) -> Result<()> {
         let last_read_message_id = membership.latest_root_message_id(tx.conn())?;
         tx.conn().execute_cached(
             r#"UPDATE "memberships" SET "connections" = ?, "connected_at" = ?, "unread_at" = ?, "last_read_message_id" = ? WHERE "memberships"."id" = ?"#,
             params![connections, tx.now(), None::<Timestamp>, last_read_message_id, membership.id],
+        )?;
+        crate::ActivityItem::mark_room_messages_read(
+            tx,
+            membership.user_id,
+            membership.room_id,
+            last_read_message_id,
         )?;
         Ok(())
     }

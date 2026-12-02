@@ -190,6 +190,7 @@ type SnapshotHolds = Mutex<Option<HashMap<(PathBuf, i64), SnapshotPause>>>;
 static AFTER_THREAD_SNAPSHOT: SnapshotHolds = Mutex::new(None);
 static AFTER_SIDEBAR_SNAPSHOT: SnapshotHolds = Mutex::new(None);
 static AFTER_SIDEBAR_MEMBERSHIPS: SnapshotHolds = Mutex::new(None);
+static AFTER_ACTIVITY_ROWS: SnapshotHolds = Mutex::new(None);
 
 fn hold_snapshot(holds: &SnapshotHolds, database: &Path, id: i64) -> SnapshotHold {
     let (reached, ready) = tokio::sync::oneshot::channel();
@@ -251,6 +252,22 @@ pub(crate) fn after_sidebar_memberships(conn: &campfire_db::Connection, user_id:
     if let Some(database) = conn.path() {
         after_snapshot(
             &AFTER_SIDEBAR_MEMBERSHIPS,
+            &canonical(Path::new(database)),
+            user_id,
+        );
+    }
+}
+
+/// Holds the person's next `GET /api/v1/activity` (or item read-back) after reading rows and
+/// before reading `unread_snapshot`, to test single-snapshot SQLite consistency.
+pub fn hold_after_activity_rows(database: &Path, user_id: i64) -> SnapshotHold {
+    hold_snapshot(&AFTER_ACTIVITY_ROWS, &canonical(database), user_id)
+}
+
+pub(crate) fn after_activity_rows(conn: &campfire_db::Connection, user_id: i64) {
+    if let Some(database) = conn.path() {
+        after_snapshot(
+            &AFTER_ACTIVITY_ROWS,
             &canonical(Path::new(database)),
             user_id,
         );

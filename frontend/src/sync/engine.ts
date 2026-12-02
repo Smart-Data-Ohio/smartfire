@@ -128,6 +128,7 @@ const SNAPSHOT_EVENTS: ReadonlySet<SyncEvent["type"]> = new Set([
   "workspace.layout.updated",
   "activity.item",
   "activity.removed",
+  "activity.read",
 ]);
 
 /** Frames this close together land in one store commit. */
@@ -914,7 +915,9 @@ export class Engine extends Context.Service<
             seq = event.seq;
 
             const through =
-              event.type === "activity.item" || event.type === "activity.removed"
+              event.type === "activity.item" ||
+              event.type === "activity.removed" ||
+              event.type === "activity.read"
                 ? activityCovered
                 : covered;
 

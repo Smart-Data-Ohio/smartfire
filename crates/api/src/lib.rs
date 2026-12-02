@@ -155,6 +155,10 @@ pub fn routes(app: &AppState) -> Router<Kit> {
         .route("/api/v1/rooms/new", get(action(room_management::new)))
         .route("/api/v1/rooms/browse", get(action(join::browse)))
         .route(
+            "/api/v1/rooms/read",
+            post(unparsed_action(endpoints::mark_rooms_read)),
+        )
+        .route(
             "/api/v1/rooms/{room_id}/edit",
             get(action(room_management::edit)),
         )
@@ -384,6 +388,10 @@ pub fn routes(app: &AppState) -> Router<Kit> {
         .route(
             "/api/v1/activity/unread_count",
             get(action(activity::unread_count)),
+        )
+        .route(
+            "/api/v1/activity/read",
+            post(action(activity::mark_all_read)),
         )
         .route(
             "/api/v1/activity/{id}",

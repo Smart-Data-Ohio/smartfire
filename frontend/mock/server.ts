@@ -18,6 +18,7 @@ import type { Presence } from "../src/gen/Presence.ts";
 import type { PresenceList } from "../src/gen/PresenceList.ts";
 import type { ReadState } from "../src/gen/ReadState.ts";
 import type { RoomDetail } from "../src/gen/RoomDetail.ts";
+import type { RoomsRead } from "../src/gen/RoomsRead.ts";
 import type { Sidebar } from "../src/gen/Sidebar.ts";
 import type { SidebarRow } from "../src/gen/SidebarRow.ts";
 import type { SudoMethod } from "../src/gen/SudoMethod.ts";
@@ -43,6 +44,7 @@ import {
   booleanField,
   field,
   intField,
+  isNumber,
   type Json,
   type JsonRecord,
   stringArrayField,
@@ -535,7 +537,8 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
   };
 
   const sidebarRow = (record: RoomRecord): SidebarRow => {
-    const unreadCount = unreadMessages(record).length;
+    const muted = settings.isRoomMuted(record);
+    const unreadCount = muted ? 0 : unreadMessages(record).length;
     const names = usersFor(directMemberIds(record)).map((user) => user.name);
 
     const row: SidebarRow = {
@@ -551,7 +554,7 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
       directMemberIds: directMemberIds(record),
       unreadCount,
       mentionCount: record.mentionCount,
-      notificationCount: notificationCount(record, unreadCount),
+      notificationCount: muted ? 0 : notificationCount(record, unreadCount),
       threadNotificationCount: 0,
     };
 
@@ -1138,9 +1141,88 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
     const record = roomOr404(roomId);
 
     markReadUpTo(record, record.messages.at(-1)?.id ?? null);
+    activity.markWhereRead(
+      (item) =>
+        item.source.sourceType === "message" &&
+        item.source.roomId === roomId &&
+        item.source.threadId === null,
+    );
     hub.publish([{ topic: "user", type: "room.read", data: { roomId } }]);
 
     return { roomId, unread: false, firstUnreadMessageId: null, unreadCount: 0 };
+  };
+
+  const markRoomsRead = (body: Json | undefined): RoomsRead => {
+    const raw = field(body, "roomIds");
+
+    if (!Array.isArray(raw) || raw.length === 0 || raw.length > 1000) {
+      throw validation("roomIds", "is invalid");
+    }
+
+    const ids: number[] = [];
+
+    for (const entry of raw) {
+      if (!isNumber(entry) || !Number.isInteger(entry)) {
+        throw validation("roomIds", "is invalid");
+      }
+
+      if (!ids.includes(entry)) {
+        ids.push(entry);
+      }
+    }
+
+    const accessible: RoomRecord[] = [];
+
+    for (const id of ids) {
+      const record = world.rooms.get(id);
+
+      if (record?.memberIds.includes(VIEWER_ID)) {
+        accessible.push(record);
+      }
+    }
+
+    if (accessible.length === 0) {
+      throw notFound("Room not found");
+    }
+
+    const accessibleIds = new Set(accessible.map((record) => record.room.id));
+    const events: Outgoing[] = [];
+
+    for (const record of accessible) {
+      markReadUpTo(record, record.messages.at(-1)?.id ?? null);
+
+      for (const thread of world.threads.values()) {
+        if (
+          thread.roomId === record.room.id &&
+          thread.viewerMembership !== null &&
+          thread.viewerMembership.unreadAt !== null &&
+          canAccessThread(world, thread)
+        ) {
+          thread.viewerMembership = { ...thread.viewerMembership, unreadAt: null };
+          events.push({
+            topic: "user",
+            type: "thread.read",
+            data: { threadId: thread.id, roomId: thread.roomId },
+          });
+        }
+      }
+
+      events.push({ topic: "user", type: "room.read", data: { roomId: record.room.id } });
+      events.push({ topic: "user", type: "sidebar.row.upserted", data: sidebarRow(record) });
+    }
+
+    if (events.length > 0) {
+      hub.publish(events);
+    }
+
+    activity.markWhereRead(
+      (item) =>
+        item.source.sourceType === "message" &&
+        item.source.roomId !== null &&
+        accessibleIds.has(item.source.roomId),
+    );
+
+    return { roomIds: accessible.map((record) => record.room.id) };
   };
 
   const markUnread = (roomId: number, body: Json | undefined): ReadState => {
@@ -1308,8 +1390,26 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
   const emailAddresses = createEmailAddresses(ctx, settings.primaryAddress, admin.requireSudo);
   const gifs = createGifs(options.gifsEnabled ?? true);
   const stickers = createStickers(ctx);
-  const threads = createThreads(ctx, uploads, whenReleased, stickers.reference, gifs.attachment);
-  const activity = createActivity(ctx);
+
+  const activity = createActivity(ctx, (roomId) => {
+    const record = world.rooms.get(roomId);
+
+    return record !== undefined && settings.isRoomMuted(record);
+  });
+
+  const threads = createThreads(
+    ctx,
+    uploads,
+    whenReleased,
+    stickers.reference,
+    gifs.attachment,
+    (threadId) => {
+      activity.markWhereRead(
+        (item) => item.source.sourceType === "message" && item.source.threadId === threadId,
+      );
+    },
+  );
+
   const saved = createSaved(ctx, activity);
 
   const messageActions = createMessages(ctx, threads, saved.savedChanged, () =>
@@ -1590,6 +1690,8 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
         roomOr404(roomId);
 
         return whenReleased(() => createFromClient(roomId, request.body));
+      case "POST /rooms/read":
+        return { status: 200, json: markRoomsRead(request.body) };
       case "POST /rooms/:id/read":
         return { status: 200, json: markRead(roomId) };
       case "DELETE /rooms/:id/read":

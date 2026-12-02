@@ -254,6 +254,17 @@
       display: inline-flex;
     }
 
+    .activity-mark-all-read {
+      --button-height: var(--touch-target);
+      --button-pad: 0;
+
+      min-width: var(--touch-target);
+    }
+
+    .activity-mark-all-read-label {
+      display: none;
+    }
+
     .activity-row {
       gap: 10px;
       padding-inline: var(--space-3) var(--space-2);

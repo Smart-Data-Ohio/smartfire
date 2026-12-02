@@ -19,6 +19,10 @@ pub struct SidebarOrganized {
     pub membership_ids: Vec<i64>,
     pub category_ids: Vec<i64>,
     pub removed_category_id: Option<i64>,
+    /// True when the change crossed a configured category mute boundary so the viewer's Activity
+    /// unread badge must be republished alongside their sidebar rows.
+    #[serde(default)]
+    pub refresh_activity: bool,
 }
 
 impl crate::events::Broadcast for SidebarOrganized {
@@ -41,6 +45,7 @@ impl SidebarOrganized {
         if !self.membership_ids.is_empty()
             || !self.category_ids.is_empty()
             || self.removed_category_id.is_some()
+            || self.refresh_activity
         {
             tx.emit_after_commit(Event::broadcast(&self));
         }
@@ -186,21 +191,42 @@ impl RoomCategory {
 
     /// Its rooms go back to their home sections (their rows are published), then the category goes.
     pub fn destroy(&self, tx: &mut Tx<'_>) -> Result<()> {
+        let _ = self.destroy_and_report_mute_prune(tx)?;
+        Ok(())
+    }
+
+    /// Like [`Self::destroy`], returning whether a mute entry for this category was pruned from
+    /// `users.inbox_preferences` (so API callers can also publish `settings.updated`).
+    pub fn destroy_and_report_mute_prune(&self, tx: &mut Tx<'_>) -> Result<bool> {
         let membership_ids = query_all(
             tx.conn(),
             "SELECT id FROM memberships WHERE room_category_id = ? ORDER BY id",
             [self.id],
             |row| row.get(0),
         )?;
+        let preferences =
+            super::notification_policy::NotificationPreferences::load(tx.conn(), self.user_id)?;
+        let had_mute = preferences.room_category_mute_until.contains_key(&self.id);
+        let ws_mutes = !preferences.workspace_category_mute_until.is_empty();
         self.delete_rows(tx)?;
+        let path = format!("$.room_category_mute_until.\"{}\"", self.id);
+        let removed = tx.conn().execute(
+            "UPDATE users SET inbox_preferences=json_remove(inbox_preferences, ?) WHERE id=? AND json_type(inbox_preferences, ?) IS NOT NULL",
+            params![path, self.user_id, path],
+        )?;
+        let refresh_activity = removed != 0 || had_mute || (ws_mutes && !membership_ids.is_empty());
+        if removed != 0 || refresh_activity {
+            super::user::profile_settings::bump_revision(tx, self.user_id)?;
+        }
         SidebarOrganized {
             user_id: self.user_id,
             membership_ids,
             removed_category_id: Some(self.id),
+            refresh_activity,
             ..Default::default()
         }
         .emit(tx);
-        Ok(())
+        Ok(removed != 0)
     }
 
     /// [`Self::destroy`] without telling the person's tabs: for removing the person.

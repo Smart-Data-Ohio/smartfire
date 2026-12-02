@@ -135,7 +135,7 @@ pub use keyword_alert::KeywordAlert;
 pub use membership::{Involvement, Membership, RoomRemovalBroadcast, StageRole};
 pub use message::{ContentType, Message, MessageChanges, NewMessage, Timeline};
 pub use message_pin::MessagePin;
-pub use notification_policy::{NotificationKind, NotificationPolicy};
+pub use notification_policy::{NotificationKind, NotificationPolicy, RoomMuteScope};
 pub use poll::{NewPoll, Poll, PollOption, PollVote};
 pub use push_subscription::{
     MAX_PAYLOAD_BODY_BYTES, MAX_PAYLOAD_TITLE_BYTES, PushPayload, PushSubscription,

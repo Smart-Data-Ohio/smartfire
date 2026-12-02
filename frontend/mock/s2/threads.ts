@@ -97,6 +97,7 @@ export function createThreads(
   held: (run: () => MockResponse) => MockResponse | Promise<MockResponse>,
   sticker: ((id: number) => MessageSticker) | undefined = undefined,
   gif: ((slug: string) => Attachment) | undefined = undefined,
+  onRead: ((threadId: number, roomId: number) => void) | undefined = undefined,
 ): Threads {
   const threadOr404 = (threadId: number): ThreadRecord => {
     const thread = ctx.world().threads.get(threadId);
@@ -633,6 +634,7 @@ export function createThreads(
     if (membership === null) throw notFound("Thread membership not found");
 
     thread.viewerMembership = { ...membership, unreadAt: null };
+    onRead?.(thread.id, thread.roomId);
     ctx.publish([
       { topic: "user", type: "thread.read", data: { threadId: thread.id, roomId: thread.roomId } },
     ]);

@@ -1,6 +1,7 @@
 import { useParams } from "@tanstack/react-router";
 import {
   type KeyboardEvent,
+  type MouseEvent,
   type PointerEvent,
   type ReactNode,
   type RefObject,
@@ -14,10 +15,12 @@ import {
 import type { PresenceSetting } from "../../gen/PresenceSetting.ts";
 import type { WorkspaceCategory } from "../../gen/WorkspaceCategory.ts";
 import { setThemeOverride, useAppearance } from "../../lib/appearance.ts";
+import { useLongPress } from "../../lib/menu-long-press.ts";
 import { shortcutKeys } from "../../lib/shortcuts.ts";
 import { useReducedMotion } from "../../motion/reduced-motion.ts";
 import { lazyForUpdate as lazy } from "../../service-worker/lazy.ts";
 import type { Presence, RoomCategory, SidebarRow as Row, UserPresence } from "../../store/model.ts";
+import { roomCategoryMuted, workspaceCategoryMuted } from "../../store/notification-preferences.ts";
 import { favoriteRows, organizedSidebar } from "../../store/organize.ts";
 import type { State } from "../../store/state.ts";
 import { useStore } from "../../store/store.ts";
@@ -28,10 +31,16 @@ import { Button } from "../../ui/button.tsx";
 import { IconButton } from "../../ui/icon-button.tsx";
 import { Icon } from "../../ui/icons/icon.tsx";
 import { ariaKeyShortcuts, Kbd } from "../../ui/kbd.tsx";
-import { Menu, MenuGroup, MenuItem, MenuSeparator } from "../../ui/menu.tsx";
+import { Menu, MenuGroup, MenuItem, MenuSeparator, SubMenu } from "../../ui/menu.tsx";
 import { Skeleton, SkeletonReveal } from "../../ui/skeleton.tsx";
 import { toast } from "../../ui/toast-store.ts";
 import { useAnnouncer } from "../destinations/live-region.tsx";
+import {
+  type MenuSource,
+  PointMenu,
+  type PointMenuRequest,
+  requestMenu,
+} from "../destinations/point-menu.tsx";
 import { SidebarDestinations } from "../destinations/sidebar-destinations.tsx";
 import { offersNoteToSelf } from "../directs/note-to-self.ts";
 import { HuddleDock } from "../huddle/huddle-dock.tsx";
@@ -57,7 +66,12 @@ import {
   sameTarget,
   targetForSection,
 } from "./organize-model.ts";
-import { RoomContextMenu, type RoomMenuRequest, type SharedMenu } from "./room-menu.tsx";
+import {
+  MUTE_DURATIONS,
+  RoomContextMenu,
+  type RoomMenuRequest,
+  type SharedMenu,
+} from "./room-menu.tsx";
 import {
   HOME_TITLES,
   homeSection,
@@ -225,6 +239,7 @@ function sectionDrop(
 interface SectionProps {
   readonly section: SidebarSection;
   readonly open: boolean;
+  readonly muted?: boolean;
   readonly selectedRoomId: number | null;
   readonly onToggle: () => void;
   /** Buttons at the heading's end (Direct messages' "+", a category's menu). */
@@ -236,6 +251,8 @@ interface SectionProps {
   readonly drop: SectionDrop;
   /** Dragging the heading reorders a category. */
   readonly onHeadingPointerDown?: ((event: PointerEvent<HTMLElement>) => void) | undefined;
+  /** Right-click, long-press or Shift+F10 on the heading opens its context menu. */
+  readonly onHeadingMenu?: ((source: MenuSource) => void) | undefined;
   /** Direct rows show their newest message (the DMs tab). */
   readonly preview?: boolean;
   /** Before the rows: your note-to-self, offered before it exists. */
@@ -250,6 +267,7 @@ interface SectionProps {
 function Section({
   section,
   open,
+  muted = false,
   selectedRoomId,
   onToggle,
   action,
@@ -257,25 +275,55 @@ function Section({
   empty,
   drop,
   onHeadingPointerDown,
+  onHeadingMenu,
   preview = false,
   lead = null,
 }: SectionProps) {
   const id = useId();
+  const longPress = useLongPress((x, y) => onHeadingMenu?.({ x, y }));
 
   const peeking = open ? [] : peekingRows(section.rows, selectedRoomId);
 
   const folded = open ? { unread: false, count: 0 } : sectionUnread(section.rows);
   // A folded category says what it hides when its trigger takes focus. The status is `hidden` so
   // reading the page doesn't say it twice beside the badge; a description still reads it.
-  const status = sectionStatus(folded);
+
+  const statusParts = [sectionStatus(folded), muted ? "Muted" : null].filter(
+    (part): part is string => part !== null,
+  );
+
+  const status = statusParts.length === 0 ? null : statusParts.join(", ");
 
   const edgeFor = (row: Row) => (drop.line?.roomId === row.room.id ? drop.line.edge : undefined);
+
+  const onContextMenu = (event: MouseEvent<HTMLButtonElement>) => {
+    if (onHeadingMenu === undefined) {
+      return;
+    }
+
+    event.preventDefault();
+
+    if (!longPress.claim()) {
+      onHeadingMenu(event);
+    }
+  };
+
+  const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (
+      onHeadingMenu !== undefined &&
+      (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey))
+    ) {
+      event.preventDefault();
+      onHeadingMenu(event);
+    }
+  };
 
   return (
     <div
       className="sidebar-section t-acc"
       data-open={open}
       data-unread={folded.unread || undefined}
+      data-muted={muted || undefined}
       data-kind={section.kind}
       data-drop-section={section.key}
       data-flip={`section-${section.key}`}
@@ -294,13 +342,31 @@ function Section({
               aria-expanded={open}
               aria-controls={`${id}-panel`}
               aria-describedby={status === null ? undefined : `${id}-status`}
-              onClick={onToggle}
-              onPointerDown={onHeadingPointerDown}
+              onClick={() => {
+                if (onHeadingMenu !== undefined && longPress.fired()) {
+                  return;
+                }
+
+                onToggle();
+              }}
+              onPointerDown={(event) => {
+                if (onHeadingMenu !== undefined) {
+                  longPress.start(event);
+                }
+
+                onHeadingPointerDown?.(event);
+              }}
+              onPointerMove={onHeadingMenu === undefined ? undefined : longPress.move}
+              onPointerUp={onHeadingMenu === undefined ? undefined : longPress.cancel}
+              onPointerCancel={onHeadingMenu === undefined ? undefined : longPress.cancel}
+              onContextMenu={onHeadingMenu === undefined ? undefined : onContextMenu}
+              onKeyDown={onHeadingMenu === undefined ? undefined : onKeyDown}
             >
               <span className="t-acc-chevron">
                 <Icon name="chevron-down" size={12} />
               </span>
               <span className="sidebar-section-name">{section.title}</span>
+              {muted ? <Icon name="bell-off" size={12} className="sidebar-section-muted" /> : null}
             </button>
           </h2>
         )}
@@ -355,42 +421,37 @@ function Section({
   );
 }
 
-interface CategoryActionsProps {
+interface CategoryMenuItemsProps {
+  readonly kind: "room" | "workspace";
   readonly category: { readonly id: number; readonly name: string };
-  /** Its move handle's key: "category-3" for yours, "shared-4" for a shared one. */
-  readonly handle: string;
-  /** A shared category's menu says who it changes for. */
-  readonly shared?: boolean;
+  readonly rows: readonly Row[];
+  readonly muted: boolean;
+  readonly canManage: boolean;
   readonly index: number;
   readonly count: number;
-  readonly onPickUp: KeyHandler;
-  readonly onBlur: () => void;
   readonly onRename: () => void;
   readonly onMove: (index: number) => void;
   readonly onNew: () => void;
   readonly onDelete: () => void;
 }
 
-type KeyHandler = (event: KeyboardEvent<HTMLElement>) => void;
-
-/**
- * A category heading's end: its move handle (Space to pick up) and its menu. A shared category's
- * belong to administrators, and its menu is headed by who sees the changes.
- */
-function CategoryActions({
+function CategoryMenuItems({
+  kind,
   category,
-  handle,
-  shared = false,
+  rows,
+  muted,
+  canManage,
   index,
   count,
-  onPickUp,
-  onBlur,
   onRename,
   onMove,
   onNew,
   onDelete,
-}: CategoryActionsProps) {
-  const items = (
+}: CategoryMenuItemsProps) {
+  const roomIds = rows.map((row) => row.room.id);
+  const shared = kind === "workspace";
+
+  const manageItems = (
     <>
       <MenuItem icon="pencil" onSelect={onRename}>
         Rename
@@ -409,34 +470,105 @@ function CategoryActions({
 
   return (
     <>
-      <IconButton
-        icon="grip-vertical"
-        label={`Move ${category.name}`}
-        size="sm"
-        className="sidebar-section-action sidebar-category-grip"
-        data-drag-handle={handle}
-        aria-roledescription="draggable category"
-        onKeyDown={onPickUp}
-        onBlur={onBlur}
-      />
+      {roomIds.length > 0 ? (
+        <MenuItem
+          icon="check-check"
+          onSelect={() => commands.markRoomsRead(roomIds, category.name)}
+        >
+          Mark category as read
+        </MenuItem>
+      ) : null}
+      {muted ? (
+        <>
+          <MenuItem
+            icon="bell"
+            onSelect={() => void commands.setCategoryMute(kind, category.id, category.name, "off")}
+          >
+            Unmute category
+          </MenuItem>
+          <SubMenu label="Change mute duration" icon="bell-off">
+            {MUTE_DURATIONS.map(({ duration, label }) => (
+              <MenuItem
+                key={duration}
+                onSelect={() =>
+                  void commands.setCategoryMute(kind, category.id, category.name, duration)
+                }
+              >
+                {label}
+              </MenuItem>
+            ))}
+          </SubMenu>
+        </>
+      ) : (
+        <SubMenu label="Mute category" icon="bell-off">
+          {MUTE_DURATIONS.map(({ duration, label }) => (
+            <MenuItem
+              key={duration}
+              onSelect={() =>
+                void commands.setCategoryMute(kind, category.id, category.name, duration)
+              }
+            >
+              {label}
+            </MenuItem>
+          ))}
+        </SubMenu>
+      )}
+      {canManage ? (
+        <>
+          <MenuSeparator />
+          {shared ? <MenuGroup label="Changes for everyone">{manageItems}</MenuGroup> : manageItems}
+          <MenuSeparator />
+          <MenuItem icon="trash" tone="danger" onSelect={onDelete}>
+            {shared ? "Delete shared category" : "Delete category"}
+          </MenuItem>
+        </>
+      ) : null}
+    </>
+  );
+}
+
+interface CategoryActionsProps extends CategoryMenuItemsProps {
+  /** Its move handle's key: "category-3" for yours, "shared-4" for a shared one. */
+  readonly handle: string;
+  readonly onPickUp: KeyHandler;
+  readonly onBlur: () => void;
+}
+
+type KeyHandler = (event: KeyboardEvent<HTMLElement>) => void;
+
+/**
+ * A category heading's end: its move handle (Space to pick up, when manageable) and its menu.
+ * Every viewer can mute or mark a category read; shared management stays administrator-only.
+ */
+function CategoryActions({ handle, onPickUp, onBlur, ...menuProps }: CategoryActionsProps) {
+  return (
+    <>
+      {menuProps.canManage ? (
+        <IconButton
+          icon="grip-vertical"
+          label={`Move ${menuProps.category.name}`}
+          size="sm"
+          className="sidebar-section-action sidebar-category-grip"
+          data-drag-handle={handle}
+          aria-roledescription="draggable category"
+          onKeyDown={onPickUp}
+          onBlur={onBlur}
+        />
+      ) : null}
       <Menu
-        label={`${category.name} options`}
+        label={`${menuProps.category.name} options`}
         placement="bottom-end"
         trigger={(props) => (
           <IconButton
             {...props}
             icon="more"
-            label={`${category.name} options`}
+            label={`${menuProps.category.name} options`}
             size="sm"
             className="sidebar-section-action"
           />
         )}
       >
-        {shared ? <MenuGroup label="Changes for everyone">{items}</MenuGroup> : items}
-        <MenuSeparator />
-        <MenuItem icon="trash" tone="danger" onSelect={onDelete}>
-          {shared ? "Delete shared category" : "Delete category"}
-        </MenuItem>
+        <CategoryMenuItems {...menuProps} />
       </Menu>
     </>
   );
@@ -872,6 +1004,12 @@ export function Sidebar() {
   const params = useParams({ strict: false });
   const [collapsed, setCollapsedKeys] = useState(readCollapsed);
   const [menu, setMenu] = useState<RoomMenuRequest | null>(null);
+
+  const [sectionMenu, setSectionMenu] = useState<{
+    readonly request: PointMenuRequest;
+    readonly sectionKey: string;
+  } | null>(null);
+
   const [editing, setEditing] = useState<Editing>(null);
   const [deleting, setDeleting] = useState<RoomCategory | null>(null);
   const [deletingShared, setDeletingShared] = useState<WorkspaceCategory | null>(null);
@@ -997,6 +1135,30 @@ export function Sidebar() {
   const openMenu = (request: Omit<RoomMenuRequest, "id">) => {
     menuIds.current += 1;
     setMenu({ ...request, id: menuIds.current });
+  };
+
+  const openSectionMenu = (sectionKey: string, source: MenuSource) => {
+    menuIds.current += 1;
+    requestMenu(menuIds.current, source, (request) => setSectionMenu({ request, sectionKey }));
+  };
+
+  const notificationPreferences = sidebar.notificationPreferences;
+  const notificationNow = sidebar.notificationClock ?? 0;
+
+  const isSectionMuted = (section: SidebarSection): boolean => {
+    if (section.category !== null) {
+      return roomCategoryMuted(notificationPreferences, section.category.id, notificationNow);
+    }
+
+    if (section.sharedCategory !== null) {
+      return workspaceCategoryMuted(
+        notificationPreferences,
+        section.sharedCategory.id,
+        notificationNow,
+      );
+    }
+
+    return false;
   };
 
   const rowActions: RowActions = {
@@ -1187,55 +1349,79 @@ export function Sidebar() {
     }
   };
 
-  const actionFor = (section: SidebarSection) => {
+  const categoryMenuPropsFor = (section: SidebarSection): CategoryMenuItemsProps | null => {
     const { category, sharedCategory } = section;
 
     if (sharedCategory !== null) {
-      return admin ? (
+      return {
+        kind: "workspace",
+        category: sharedCategory,
+        rows: section.rows,
+        muted: isSectionMuted(section),
+        canManage: admin,
+        index: shared.findIndex((candidate) => candidate.id === sharedCategory.id),
+        count: shared.length,
+        onRename: () => setEditing({ kind: "rename-shared", categoryId: sharedCategory.id }),
+        onMove: (to) => {
+          commands.reorderSharedCategories(reorderedIds(shared, sharedCategory.id, to));
+          focusHeading(section.key);
+        },
+        onNew: newSharedCategory,
+        onDelete: () => setDeletingShared(sharedCategory),
+      };
+    }
+
+    if (category !== null) {
+      return {
+        kind: "room",
+        category,
+        rows: section.rows,
+        muted: isSectionMuted(section),
+        canManage: destination !== "dms",
+        index: categories.findIndex((candidate) => candidate.id === category.id),
+        count: categories.length,
+        onRename: () => setEditing({ kind: "rename", categoryId: category.id }),
+        onMove: (to) => {
+          commands.reorderCategories(reorderedIds(categories, category.id, to));
+          // The menu hands focus to its button, which moves with the section: the heading.
+          focusHeading(section.key);
+        },
+        onNew: () => newCategory(),
+        onDelete: () => setDeleting(category),
+      };
+    }
+
+    return null;
+  };
+
+  const actionFor = (section: SidebarSection) => {
+    const { category, sharedCategory } = section;
+    const categoryProps = categoryMenuPropsFor(section);
+
+    if (sharedCategory !== null && categoryProps !== null) {
+      return (
         <CategoryActions
-          category={sharedCategory}
+          {...categoryProps}
           handle={section.key}
-          shared
-          index={shared.findIndex((candidate) => candidate.id === sharedCategory.id)}
-          count={shared.length}
           onPickUp={(event) =>
             dnd.onKeyDown(event, { kind: "shared-category", category: sharedCategory })
           }
           onBlur={dnd.onBlur}
-          onRename={() => setEditing({ kind: "rename-shared", categoryId: sharedCategory.id })}
-          onMove={(to) => {
-            commands.reorderSharedCategories(reorderedIds(shared, sharedCategory.id, to));
-            focusHeading(section.key);
-          }}
-          onNew={newSharedCategory}
-          onDelete={() => setDeletingShared(sharedCategory)}
         />
-      ) : undefined;
+      );
     }
 
-    if (category !== null) {
+    if (category !== null && categoryProps !== null) {
       if (destination === "dms") {
         return undefined;
       }
 
-      const index = categories.findIndex((candidate) => candidate.id === category.id);
-
       return (
         <CategoryActions
-          category={category}
+          {...categoryProps}
           handle={section.key}
-          index={index}
-          count={categories.length}
           onPickUp={(event) => dnd.onKeyDown(event, { kind: "category", category })}
           onBlur={dnd.onBlur}
-          onRename={() => setEditing({ kind: "rename", categoryId: category.id })}
-          onMove={(to) => {
-            commands.reorderCategories(reorderedIds(categories, category.id, to));
-            // The menu hands focus to its button, which moves with the section: the heading.
-            focusHeading(section.key);
-          }}
-          onNew={() => newCategory()}
-          onDelete={() => setDeleting(category)}
         />
       );
     }
@@ -1458,6 +1644,7 @@ export function Sidebar() {
                   <Section
                     section={section}
                     open={isOpen(section)}
+                    muted={isSectionMuted(section)}
                     selectedRoomId={selectedRoomId}
                     onToggle={() => toggle(section)}
                     action={actionFor(section)}
@@ -1476,6 +1663,13 @@ export function Sidebar() {
                       ) : null
                     }
                     onHeadingPointerDown={headingDrag(section)}
+                    onHeadingMenu={
+                      section.category !== null ||
+                      section.sharedCategory !== null ||
+                      section.rows.length > 0
+                        ? (source) => openSectionMenu(section.key, source)
+                        : undefined
+                    }
                   />
                 </SectionWithField>
               ))}
@@ -1506,6 +1700,43 @@ export function Sidebar() {
           onClosed={(id) => setMenu((current) => (current?.id === id ? null : current))}
         />
       ) : null}
+      {(() => {
+        if (sectionMenu === null) {
+          return null;
+        }
+
+        const activeSection = sections.find((section) => section.key === sectionMenu.sectionKey);
+
+        if (activeSection === undefined) {
+          return null;
+        }
+
+        const categoryProps = categoryMenuPropsFor(activeSection);
+        const roomIds = activeSection.rows.map((row) => row.room.id);
+
+        return (
+          <PointMenu
+            key={sectionMenu.request.id}
+            request={sectionMenu.request}
+            label={`${activeSection.title} options`}
+            onClosed={(id) =>
+              setSectionMenu((current) => (current?.request.id === id ? null : current))
+            }
+          >
+            {categoryProps !== null ? (
+              <CategoryMenuItems {...categoryProps} />
+            ) : (
+              <MenuItem
+                icon="check-check"
+                disabled={roomIds.length === 0}
+                onSelect={() => commands.markRoomsRead(roomIds, activeSection.title)}
+              >
+                Mark all as read
+              </MenuItem>
+            )}
+          </PointMenu>
+        );
+      })()}
       <DeleteCategoryDialog
         category={deleting}
         roomCount={deletingRooms.length}

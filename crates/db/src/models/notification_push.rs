@@ -193,12 +193,14 @@ fn allowed_reminders(
     now: Timestamp,
 ) -> Result<Vec<i64>> {
     let users = UserStatusSettings::for_ids(conn, ids)?;
+    let scopes = crate::RoomMuteScope::for_room_users(conn, room_id, ids)?;
     Ok(ids
         .iter()
         .copied()
         .filter(|id| {
             NotificationPolicy {
                 room_id: Some(room_id),
+                room_mute_scope: scopes.get(id).copied(),
                 recipient: users.get(id),
                 kind: NotificationKind::Reminder,
                 room_involvement: None,
@@ -432,8 +434,10 @@ fn huddle_recipient(
     }
     let users = UserStatusSettings::for_ids(conn, &[recipient_id])?;
     let exceptions = dnd_exceptions_for(conn, &[recipient_id], Some(sender_id))?;
+    let scope = crate::RoomMuteScope::load(conn, room_id, recipient_id)?;
     if !(NotificationPolicy {
         room_id: Some(room_id),
+        room_mute_scope: scope,
         recipient: users.get(&recipient_id),
         kind: if join {
             NotificationKind::HuddleJoin

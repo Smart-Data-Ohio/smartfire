@@ -6,7 +6,7 @@ import type { SyncEvent as GeneratedSyncEvent } from "../../gen/SyncEvent.ts";
 import type { SyncPayload as GeneratedSyncPayload } from "../../gen/SyncPayload.ts";
 import type { Typing as GeneratedTyping } from "../../gen/Typing.ts";
 import { PinState, SavedChanged } from "./actions.ts";
-import { ActivityItemChanged, ActivityItemRemoved } from "./activity.ts";
+import { ActivityItemChanged, ActivityItemRemoved, ActivityItemsRead } from "./activity.ts";
 import { CustomStyles, WorkspaceBranding } from "./admin.ts";
 import { AgentStatusChanged, AgentStepsChanged, ApprovalUpdated } from "./agents.ts";
 import { BoardAutomationsChanged } from "./board-automations.ts";
@@ -113,6 +113,7 @@ export const SyncPayload = Schema.Union([
   Schema.Struct({ type: Schema.Literal("saved.changed"), data: SavedChanged }),
   Schema.Struct({ type: Schema.Literal("activity.item"), data: ActivityItemChanged }),
   Schema.Struct({ type: Schema.Literal("activity.removed"), data: ActivityItemRemoved }),
+  Schema.Struct({ type: Schema.Literal("activity.read"), data: ActivityItemsRead }),
   Schema.Struct({ type: Schema.Literal("scheduled.changed"), data: ScheduledMessage }),
   Schema.Struct({ type: Schema.Literal("scheduled.removed"), data: ScheduledMessageRemoved }),
   Schema.Struct({ type: Schema.Literal("sidebar.category.upserted"), data: RoomCategory }),
@@ -206,6 +207,11 @@ export const SyncEvent = Schema.Union([
     ...eventFields,
     type: Schema.Literal("activity.removed"),
     data: ActivityItemRemoved,
+  }),
+  Schema.Struct({
+    ...eventFields,
+    type: Schema.Literal("activity.read"),
+    data: ActivityItemsRead,
   }),
   Schema.Struct({
     ...eventFields,

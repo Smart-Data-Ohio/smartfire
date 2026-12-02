@@ -45,6 +45,10 @@ endpoint!(
     create_message => post_message
 );
 endpoint!(
+    /// `POST /api/v1/rooms/read`
+    mark_rooms_read => create_rooms_read
+);
+endpoint!(
     /// `POST /api/v1/rooms/:room_id/read`
     mark_read => create_read
 );
@@ -503,6 +507,78 @@ pub(crate) async fn blob_exists(c: &Ctx, signed_id: &str) -> Result<bool> {
         })
         .await
         .map_err(db_error)
+}
+
+const MAX_BULK_READ_ROOMS: usize = 1000;
+
+async fn create_rooms_read(c: &mut Ctx) -> Result {
+    before_actions(c).await?;
+    let api::MarkRoomsRead { room_ids } = body(c).await?;
+    let mut unique = Vec::with_capacity(room_ids.len());
+    let mut seen = std::collections::BTreeSet::new();
+    for id in room_ids {
+        if seen.insert(id) {
+            unique.push(id);
+        }
+    }
+    if unique.len() > MAX_BULK_READ_ROOMS {
+        return Err(fail(
+            c,
+            validation("roomIds", "has too many rooms (maximum is 1000)"),
+        ));
+    }
+    if unique.is_empty() {
+        return c.json(StatusCode::OK, &api::RoomsRead { room_ids: Vec::new() });
+    }
+    let user_id = concerns::require_current_user(c)?.id;
+    let requested = unique.clone();
+    let (read_rooms, read_threads) = c
+        .app()
+        .db
+        .write(move |tx| {
+            let mut read_rooms = Vec::new();
+            let mut read_threads = Vec::new();
+            for room_id in requested {
+                let Some(room) = campfire_db::Room::find_by_id(tx.conn(), room_id)?
+                    .filter(|room| room.deleted_at.is_none())
+                else {
+                    continue;
+                };
+                let Some(mut membership) =
+                    campfire_db::Membership::find_by_room_and_user(tx.conn(), room.id, user_id)?
+                else {
+                    continue;
+                };
+                membership.read_without_activity(tx)?;
+                let threads = campfire_db::ThreadMembership::read_all_in_room(tx, room.id, user_id)?;
+                for thread_id in threads {
+                    read_threads.push((thread_id, room.id));
+                }
+                read_rooms.push(room.id);
+            }
+            if !read_rooms.is_empty() {
+                campfire_db::ActivityItem::mark_rooms_messages_read(tx, user_id, &read_rooms)?;
+            }
+            Ok((read_rooms, read_threads))
+        })
+        .await
+        .map_err(db_error)?;
+    if read_rooms.is_empty() {
+        return Err(Error::NotFound);
+    }
+    for (thread_id, room_id) in read_threads {
+        campfire_app::cable::sync::thread_read(&c.app().cable, user_id, thread_id, room_id);
+    }
+    for &room_id in &read_rooms {
+        campfire_app::cable::broadcasts::read_room(&c.app().cable, user_id, room_id);
+        c.app().broadcasts.sync_read_row(user_id, room_id);
+    }
+    c.json(
+        StatusCode::OK,
+        &api::RoomsRead {
+            room_ids: read_rooms,
+        },
+    )
 }
 
 async fn create_read(c: &mut Ctx) -> Result {

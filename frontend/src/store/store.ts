@@ -451,6 +451,10 @@ export const mutations = {
   /** Read here: newer than any HTTP reply already on its way, so that reply leaves the row be. */
   markRoomRead: (roomId: number) =>
     apply((state) => touchRows(reduce.markRoomRead(state, roomId), [roomId])),
+  markRoomsRead: (roomIds: readonly number[]) =>
+    apply((state) => touchRows(reduce.markRoomsRead(state, roomIds), roomIds)),
+  rollbackRoomsRead: (rollback: reduce.RoomReadRollback) =>
+    apply((state) => reduce.rollbackRoomsRead(state, rollback)),
   setRoomLoading: (roomId: number) => apply((state) => reduce.setRoomLoading(state, roomId)),
   /**
    * A room read failed. With `started` (the read's outcome sequence) it lands only when no newer
@@ -679,6 +683,12 @@ export const mutations = {
   /** A change on its way ended (see `activity.endActivityChange`). */
   endActivityChange: (end: activity.ActivityChangeEnd) =>
     apply((state) => activity.endActivityChange(state, end)),
+  /** Optimistically marks all loaded unread activity items read. */
+  showActivityAllRead: (token: number, now: string) =>
+    apply((state) => activity.showActivityAllRead(state, token, now)),
+  /** Settles an in-flight mark-all-read (confirms or rolls back). */
+  endActivityAllRead: (end: activity.ActivityAllReadEnd) =>
+    apply((state) => activity.endActivityAllRead(state, end)),
   setActivityUnreadCount: (
     unread: ActivityUnreadCount,
     generation?: number,

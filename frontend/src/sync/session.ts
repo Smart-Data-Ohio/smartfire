@@ -12,13 +12,16 @@ import {
   type PageCursor,
   joinOpenRoom as postJoin,
   markRead as postRead,
+  markRoomsRead as postRoomsRead,
   presence,
   room,
   sidebar,
 } from "../api/endpoints.ts";
+import type { NotFound } from "../api/errors.ts";
 import type { RoomDetail } from "../gen/RoomDetail.ts";
 import type { Sidebar } from "../gen/Sidebar.ts";
 import type { SidebarRow } from "../gen/SidebarRow.ts";
+import type { ThreadMembership } from "../gen/ThreadMembership.ts";
 import {
   beginRoomRequest,
   clearRoomJoin,
@@ -27,6 +30,7 @@ import {
   resetJoinState,
   resetRoomRereads,
 } from "../store/join-state.ts";
+import type { RoomReadRollback } from "../store/reducers.ts";
 import { detailWithRowFacts } from "../store/room-facts.ts";
 import type { State } from "../store/state.ts";
 import { mutations, store } from "../store/store.ts";
@@ -893,11 +897,149 @@ export const send = Effect.fn("session.send")(function* (
   return yield* outbox.send(roomId, markdown, options);
 });
 
-/** Marks the room read here at once, then tells the server. */
+const BULK_READ_CHUNK_SIZE = 1000;
+
+function captureReadRollback(
+  before: State,
+  after: State,
+  roomIds: readonly number[],
+): RoomReadRollback {
+  const rows = new Map<number, { readonly before: SidebarRow; readonly optimistic: SidebarRow }>();
+
+  for (const roomId of roomIds) {
+    const previous = before.sidebar.rows[roomId];
+    const optimistic = after.sidebar.rows[roomId];
+
+    if (previous !== undefined && optimistic !== undefined && previous !== optimistic) {
+      rows.set(roomId, { before: previous, optimistic });
+    }
+  }
+
+  const threadMemberships = new Map<
+    number,
+    {
+      readonly roomId: number | null;
+      readonly before: ThreadMembership | null;
+      readonly optimistic: ThreadMembership | null;
+    }
+  >();
+
+  for (const [id, optimistic] of Object.entries(after.threadMemberships)) {
+    const threadId = Number(id);
+    const previous = before.threadMemberships[threadId];
+
+    if (previous !== undefined && previous !== optimistic) {
+      threadMemberships.set(threadId, {
+        roomId: before.threads[threadId]?.roomId ?? null,
+        before: previous,
+        optimistic,
+      });
+    }
+  }
+
+  return { rows, threadMemberships };
+}
+
+function unconfirmedRollback(
+  rollback: RoomReadRollback,
+  confirmed: ReadonlySet<number>,
+): RoomReadRollback {
+  const rows = new Map<number, { readonly before: SidebarRow; readonly optimistic: SidebarRow }>();
+
+  for (const [roomId, entry] of rollback.rows) {
+    if (!confirmed.has(roomId)) {
+      rows.set(roomId, entry);
+    }
+  }
+
+  const threadMemberships = new Map<
+    number,
+    {
+      readonly roomId: number | null;
+      readonly before: ThreadMembership | null;
+      readonly optimistic: ThreadMembership | null;
+    }
+  >();
+
+  for (const [threadId, entry] of rollback.threadMemberships) {
+    if (entry.roomId === null || !confirmed.has(entry.roomId)) {
+      threadMemberships.set(threadId, entry);
+    }
+  }
+
+  return { rows, threadMemberships };
+}
+
+/** Marks the room read here at once, then tells the server; rolls back untouched rows on failure. */
 export const markRead = Effect.fn("session.markRead")(function* (roomId: number) {
+  const before = store.getState();
+
   mutations.markRoomRead(roomId);
+  const rollback = captureReadRollback(before, store.getState(), [roomId]);
 
   yield* postRead(roomId).pipe(
-    Effect.catch((error) => Effect.logWarning("mark read failed", error.message)),
+    Effect.tapError(() => Effect.sync(() => mutations.rollbackRoomsRead(rollback))),
   );
+});
+
+/** Explicitly marks one or more rooms read (root, threads, and message inbox items). */
+export const markRoomsRead = Effect.fn("session.markRoomsRead")(function* (
+  roomIds: readonly number[],
+) {
+  const unique = [...new Set(roomIds)];
+
+  if (unique.length === 0) {
+    return;
+  }
+
+  const before = store.getState();
+
+  mutations.markRoomsRead(unique);
+  const rollback = captureReadRollback(before, store.getState(), unique);
+  const confirmed = new Set<number>();
+
+  yield* Effect.gen(function* () {
+    let lastNotFound: NotFound | null = null;
+    let anySucceeded = false;
+
+    for (let offset = 0; offset < unique.length; offset += BULK_READ_CHUNK_SIZE) {
+      const chunk = unique.slice(offset, offset + BULK_READ_CHUNK_SIZE);
+
+      const reply = yield* postRoomsRead(chunk).pipe(
+        Effect.map((ok) => {
+          anySucceeded = true;
+
+          return ok;
+        }),
+        Effect.catchTag("NotFound", (error) => {
+          lastNotFound = error;
+
+          const emptyRoomIds: readonly number[] = [];
+
+          return Effect.succeed({ roomIds: emptyRoomIds });
+        }),
+      );
+
+      for (const roomId of reply.roomIds) {
+        confirmed.add(roomId);
+      }
+    }
+
+    if (!anySucceeded && lastNotFound !== null) {
+      return yield* Effect.fail(lastNotFound);
+    }
+  }).pipe(
+    Effect.tapError(() =>
+      Effect.sync(() => mutations.rollbackRoomsRead(unconfirmedRollback(rollback, confirmed))),
+    ),
+  );
+
+  // Reconcile optimistic clears if the server skipped any inaccessible or deleted room IDs.
+  if (confirmed.size < unique.length) {
+    const skipped = unconfirmedRollback(rollback, confirmed);
+
+    if (skipped.rows.size > 0 || skipped.threadMemberships.size > 0) {
+      mutations.rollbackRoomsRead(skipped);
+    }
+  }
 });

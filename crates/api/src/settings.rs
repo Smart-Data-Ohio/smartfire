@@ -389,13 +389,20 @@ pub(crate) async fn load(c: &mut Ctx, id: i64) -> Result<api::Settings> {
                 .iter()
                 .map(|(id, level)| (id.to_string(), level.map(notification_level)))
                 .collect(),
-            room_mute_until: status
-                .notification_preferences
-                .room_mute_until
-                .iter()
-                .filter(|(_, until)| until.is_none_or(|until| until > now.jiff()))
-                .map(|(id, until)| (id.to_string(), until.map(|until| until.to_string())))
-                .collect(),
+            room_mute_until: active_mutes(
+                &status.notification_preferences.room_mute_until,
+                now.jiff(),
+            ),
+            room_category_mute_until: active_mutes(
+                &status.notification_preferences.room_category_mute_until,
+                now.jiff(),
+            ),
+            workspace_category_mute_until: active_mutes(
+                &status
+                    .notification_preferences
+                    .workspace_category_mute_until,
+                now.jiff(),
+            ),
             dnd_enabled: sections.notifications.manual_dnd,
             quiet_hours_enabled: sections.notifications.quiet_hours,
             quiet_hours_start: sections.notifications.quiet_start.clone(),
@@ -940,8 +947,11 @@ async fn save_notifications(c: &mut Ctx) -> Result {
     let default_level = update.default_notification_level;
     let room_notification = update.room_notification;
     let room_mute = update.room_mute;
+    let room_category_mute = update.room_category_mute;
+    let workspace_category_mute = update.workspace_category_mute;
     let keywords = update.keyword_alerts;
     let message_sound = update.message_sound;
+    let viewer_is_admin = user.is_administrator();
     c.app()
         .db
         .write(move |tx| {
@@ -949,6 +959,8 @@ async fn save_notifications(c: &mut Ctx) -> Result {
             if default_level.is_some()
                 || room_notification.is_some()
                 || room_mute.is_some()
+                || room_category_mute.is_some()
+                || workspace_category_mute.is_some()
                 || message_sound.is_some()
             {
                 let mut preferences =
@@ -972,25 +984,52 @@ async fn save_notifications(c: &mut Ctx) -> Result {
                 if let Some(change) = room_mute {
                     Membership::find_by_room_and_user(tx.conn(), change.room_id, id)?
                         .ok_or(campfire_db::Error::RecordNotFound("Membership"))?;
-                    let seconds = match change.duration {
-                        api::RoomMuteDuration::Minutes15 => Some(15 * 60),
-                        api::RoomMuteDuration::Hour1 => Some(60 * 60),
-                        api::RoomMuteDuration::Hours8 => Some(8 * 60 * 60),
-                        api::RoomMuteDuration::Hours24 => Some(24 * 60 * 60),
-                        api::RoomMuteDuration::Forever | api::RoomMuteDuration::Off => None,
-                    };
-                    if change.duration == api::RoomMuteDuration::Off {
-                        preferences.room_mute_until.remove(&change.room_id);
-                    } else {
-                        preferences.room_mute_until.insert(
-                            change.room_id,
-                            seconds.map(|seconds| {
-                                tx.now()
-                                    .since(jiff::SignedDuration::from_secs(seconds))
-                                    .jiff()
-                            }),
-                        );
+                    apply_mute_duration(
+                        &mut preferences.room_mute_until,
+                        change.room_id,
+                        change.duration,
+                        tx.now(),
+                    );
+                }
+                if let Some(change) = room_category_mute {
+                    let clearing_existing = change.duration == api::RoomMuteDuration::Off
+                        && preferences
+                            .room_category_mute_until
+                            .contains_key(&change.category_id);
+                    if !clearing_existing {
+                        campfire_db::RoomCategory::find_by_id(tx.conn(), change.category_id)?
+                            .filter(|category| category.user_id == id)
+                            .ok_or(campfire_db::Error::RecordNotFound("RoomCategory"))?;
                     }
+                    apply_mute_duration(
+                        &mut preferences.room_category_mute_until,
+                        change.category_id,
+                        change.duration,
+                        tx.now(),
+                    );
+                }
+                if let Some(change) = workspace_category_mute {
+                    let clearing_existing = change.duration == api::RoomMuteDuration::Off
+                        && preferences
+                            .workspace_category_mute_until
+                            .contains_key(&change.category_id);
+                    if !clearing_existing {
+                        campfire_db::WorkspaceCategory::find(tx.conn(), change.category_id)?;
+                        if !viewer_is_admin {
+                            let visible = campfire_db::WorkspaceCategory::visible_rooms(tx.conn(), id)?
+                                .into_iter()
+                                .any(|room| room.workspace_category_id == Some(change.category_id));
+                            if !visible {
+                                return Err(campfire_db::Error::RecordNotFound("WorkspaceCategory"));
+                            }
+                        }
+                    }
+                    apply_mute_duration(
+                        &mut preferences.workspace_category_mute_until,
+                        change.category_id,
+                        change.duration,
+                        tx.now(),
+                    );
                 }
                 profile_settings::update(
                     tx,
@@ -1018,6 +1057,42 @@ async fn save_notifications(c: &mut Ctx) -> Result {
         .await
         .map_err(Error::internal)?;
     reply(c, id).await
+}
+
+fn active_mutes(
+    mutes: &std::collections::BTreeMap<i64, Option<jiff::Timestamp>>,
+    now: jiff::Timestamp,
+) -> std::collections::BTreeMap<String, Option<String>> {
+    mutes
+        .iter()
+        .filter(|(_, until)| until.is_none_or(|until| until > now))
+        .map(|(id, until)| (id.to_string(), until.map(|until| until.to_string())))
+        .collect()
+}
+
+fn apply_mute_duration(
+    mutes: &mut std::collections::BTreeMap<i64, Option<jiff::Timestamp>>,
+    target_id: i64,
+    duration: api::RoomMuteDuration,
+    now: campfire_db::Timestamp,
+) {
+    let seconds = match duration {
+        api::RoomMuteDuration::Minutes15 => Some(15 * 60),
+        api::RoomMuteDuration::Hour1 => Some(60 * 60),
+        api::RoomMuteDuration::Hours8 => Some(8 * 60 * 60),
+        api::RoomMuteDuration::Hours24 => Some(24 * 60 * 60),
+        api::RoomMuteDuration::Forever | api::RoomMuteDuration::Off => None,
+    };
+    if duration == api::RoomMuteDuration::Off {
+        mutes.remove(&target_id);
+    } else {
+        mutes.insert(
+            target_id,
+            seconds.map(|seconds| {
+                now.since(jiff::SignedDuration::from_secs(seconds)).jiff()
+            }),
+        );
+    }
 }
 
 async fn save_status(c: &mut Ctx) -> Result {
