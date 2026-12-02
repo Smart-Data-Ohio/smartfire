@@ -8,7 +8,7 @@ test("schedules files, edits the group, and sends one gallery reply", async ({ p
   await page.getByRole("textbox", { name: "Message #general" }).waitFor();
   const target = page.locator(`[data-message-id="${MESSAGE_IDS.generalReactions}"]`);
   await target.hover();
-  await target.getByRole("button", { name: "Reply", exact: true }).click();
+  await target.getByRole("button", { name: "Quote", exact: true }).click();
   await page.locator('.composer input[type="file"]').setInputFiles([
     {
       name: "scheduled-one.png",

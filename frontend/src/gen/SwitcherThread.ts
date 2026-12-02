@@ -2,6 +2,7 @@
 
 export type SwitcherThread = { threadId: number, name: string, roomId: number,
 /**
- * `rooms.name`; `null` for a direct room.
+ * `rooms.name`, or for an unnamed direct room the viewer's label for it: its other members'
+ * names (the viewer's own for a note to self).
  */
 roomName: string | null, };

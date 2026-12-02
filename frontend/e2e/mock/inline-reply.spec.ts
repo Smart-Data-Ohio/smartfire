@@ -14,7 +14,7 @@ import {
 } from "./support.ts";
 
 /**
- * Inline replies (classic's Reply): pick Reply on a message, the composer quotes it with Notify
+ * Inline replies (classic's Reply): pick Quote on a message, the composer quotes it with Notify
  * author, Esc or × drops it, and the sent message carries the quote, which jumps to the original.
  */
 
@@ -78,7 +78,7 @@ for (const theme of THEMES) {
 
     const bar = await hoverBar(row(page, TARGET));
 
-    await bar.getByRole("button", { name: "Reply", exact: true }).click();
+    await bar.getByRole("button", { name: "Quote", exact: true }).click();
     await expect(chip(page)).toBeVisible();
     await expect(chip(page)).toContainText(TARGET_TEXT);
     await expect(chip(page).getByRole("checkbox", { name: "Notify author" })).toBeChecked();
@@ -116,7 +116,7 @@ test("Esc and × drop the reply; the menu and Q pick it again", async ({ page })
   await row(page, TARGET).locator(".message-body").first().click({ button: "right" });
   await page
     .getByRole("menu", { name: "Message actions" })
-    .getByRole("menuitem", { name: "Reply", exact: true })
+    .getByRole("menuitem", { name: "Quote", exact: true })
     .click();
   await expect(chip(page)).toBeVisible();
   await expect(composer(page)).toBeFocused();
@@ -196,7 +196,7 @@ test("a file send that fails brings the reply back", async ({ page }) => {
 
   const bar = await hoverBar(row(page, TARGET));
 
-  await bar.getByRole("button", { name: "Reply", exact: true }).click();
+  await bar.getByRole("button", { name: "Quote", exact: true }).click();
   await page
     .locator('.composer input[type="file"]')
     .setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("notes") });
@@ -229,7 +229,7 @@ test("a send waiting on an upload carries the reply it was submitted with", asyn
 
   const bar = await hoverBar(row(page, TARGET));
 
-  await bar.getByRole("button", { name: "Reply", exact: true }).click();
+  await bar.getByRole("button", { name: "Quote", exact: true }).click();
   await page
     .locator('.composer input[type="file"]')
     .setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("notes") });
@@ -276,7 +276,7 @@ test.describe("on a 360 px touch phone", () => {
     await longPress(row(page, TARGET).locator(".message-body").first());
     await page
       .getByRole("menu", { name: "Message actions" })
-      .getByRole("menuitem", { name: "Reply", exact: true })
+      .getByRole("menuitem", { name: "Quote", exact: true })
       .click();
 
     const longChip = page.locator(".composer").getByRole("region", { name: `Replying to ${LONG}` });
@@ -302,7 +302,7 @@ test.describe("on a 360 px touch phone", () => {
   });
 
   for (const theme of THEMES) {
-    test(`a long press offers Reply; the quote fits and sends without notifying (${theme})`, async ({
+    test(`a long press offers Quote; the quote fits and sends without notifying (${theme})`, async ({
       page,
     }) => {
       await openOn(page, TARGET, theme);
@@ -310,7 +310,7 @@ test.describe("on a 360 px touch phone", () => {
 
       const sheet = page.getByRole("menu", { name: "Message actions" });
 
-      await sheet.getByRole("menuitem", { name: "Reply", exact: true }).click();
+      await sheet.getByRole("menuitem", { name: "Quote", exact: true }).click();
       await expect(sheet).toBeHidden();
       await expect(chip(page)).toBeVisible();
       await expectTouchTargets(page, ".composer-reply");

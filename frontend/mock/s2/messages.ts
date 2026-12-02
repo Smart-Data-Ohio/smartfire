@@ -588,13 +588,11 @@ export function createMessages(
           roomId: record.room.id,
           name,
           direct,
-          threads: direct
-            ? []
-            : forwardableThreads(record.room.id).map((thread) => ({
-                id: thread.id,
-                name: thread.name,
-                status: threadStatus(thread, ctx.now()),
-              })),
+          threads: forwardableThreads(record.room.id).map((thread) => ({
+            id: thread.id,
+            name: thread.name,
+            status: threadStatus(thread, ctx.now()),
+          })),
         };
       }),
     };
@@ -642,12 +640,7 @@ export function createMessages(
 
       const thread = world.threads.get(threadId);
 
-      if (
-        thread === undefined ||
-        thread.roomId !== roomId ||
-        !canAccessThread(world, thread) ||
-        record.room.kind === "direct"
-      ) {
+      if (thread === undefined || thread.roomId !== roomId || !canAccessThread(world, thread)) {
         throw validation("destinations", "That thread isn't in that room");
       }
 

@@ -43,7 +43,7 @@ function MembersButton({
 /**
  * The room header's pane toggles, Slack's set: the member stack (Members), Threads, Pinned
  * messages (with the room's pin count) and Files. A pressed button is the pane showing; pressing
- * it again closes the pane. Direct messages have no threads and no member stack.
+ * it again closes the pane. Direct messages have no member stack.
  */
 export function PaneButtons({ roomId }: { readonly roomId: number }) {
   const { view, toggle } = usePaneNavigation(roomId);
@@ -66,16 +66,14 @@ export function PaneButtons({ roomId }: { readonly roomId: number }) {
           onClick={() => toggle("stage")}
         />
       ) : null}
-      {direct ? null : (
-        <IconButton
-          icon="thread"
-          label="Threads"
-          tooltipPlacement="bottom"
-          className="pane-button"
-          aria-pressed={isPaneShowing(view, "threads")}
-          onClick={() => toggle("threads")}
-        />
-      )}
+      <IconButton
+        icon="thread"
+        label="Threads"
+        tooltipPlacement="bottom"
+        className="pane-button"
+        aria-pressed={isPaneShowing(view, "threads")}
+        onClick={() => toggle("threads")}
+      />
       <span className="pane-button-wrap">
         <IconButton
           icon="pin"
@@ -142,11 +140,9 @@ export function PaneMenuItems({ roomId }: { readonly roomId: number }) {
           Members ({detail.memberCount})
         </MenuItem>
       )}
-      {direct ? null : (
-        <MenuItem icon="thread" onSelect={() => toggle("threads")}>
-          Threads
-        </MenuItem>
-      )}
+      <MenuItem icon="thread" onSelect={() => toggle("threads")}>
+        Threads
+      </MenuItem>
       <MenuItem icon="pin" onSelect={() => toggle("pins")}>
         {pins > 0 ? `Pinned messages (${pins})` : "Pinned messages"}
       </MenuItem>

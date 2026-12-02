@@ -459,7 +459,25 @@ impl ChannelThread {
         if thread.visibility == ThreadVisibility::Private {
             thread.add_access_member(tx, thread.creator_id, thread.creator_id)?;
         }
+        Self::involve_direct_members(tx, &thread, &room)?;
         Ok(thread)
+    }
+
+    /// A public thread in a direct room follows the room's own default (`everything`): every
+    /// human member of the conversation joins it involved in everything, so a reply reaches
+    /// the other people in the DM as unread, Activity and push without an `@`-mention. Members
+    /// who already joined keep their chosen involvement. Runs when the thread starts and again
+    /// before each reply is received, so people added to a group DM later are included.
+    fn involve_direct_members(tx: &mut Tx<'_>, thread: &ChannelThread, room: &Room) -> Result<()> {
+        if !room.direct() || thread.visibility != ThreadVisibility::Public {
+            return Ok(());
+        }
+        let now = tx.now();
+        tx.conn().execute_cached(
+            r#"INSERT INTO "thread_memberships" ("created_at", "involvement", "joined_at", "thread_id", "updated_at", "user_id") SELECT ?1, ?2, ?1, ?3, ?1, "memberships"."user_id" FROM "memberships" INNER JOIN "users" ON "users"."id" = "memberships"."user_id" WHERE "memberships"."room_id" = ?4 AND "users"."status" = 0 AND "users"."role" NOT IN (2, 3) AND NOT EXISTS (SELECT 1 FROM "thread_memberships" AS "existing" WHERE "existing"."thread_id" = ?3 AND "existing"."user_id" = "memberships"."user_id") ORDER BY "memberships"."id""#,
+            params![now, ThreadInvolvement::Everything, thread.id, room.id],
+        )?;
+        Ok(())
     }
 
     /// The validations of `app/models/channel_thread.rb`, including new owner eligibility.
@@ -520,9 +538,9 @@ impl ChannelThread {
         if owner_changed {
             errors.0.extend(self.validate_work_owner(conn)?.0);
         }
-        // room_cannot_be_direct
-        if room.direct() {
-            errors.add("room", "can't be a direct room");
+        // A direct conversation is already private to its members.
+        if room.direct() && self.visibility == ThreadVisibility::Private {
+            errors.add("visibility", "can't be private in a direct room");
         }
         // parent_message_belongs_to_room
         if let Some(parent_id) = self.parent_message_id
@@ -961,6 +979,9 @@ impl ChannelThread {
             Some(thread.id),
         )?;
         super::room_category::SidebarOrganized::emit_memberships(tx, reopened);
+        if let Some(room) = Room::find_by_id(tx.conn(), thread.room_id)? {
+            Self::involve_direct_members(tx, &thread, &room)?;
+        }
         let now = tx.now();
         let mut unread_user_ids = Vec::new();
         let blockers = super::ignore_policy::blockers_of(tx.conn(), message.creator_id)?

@@ -134,7 +134,7 @@ function RoomPane({ roomId, focusMessageId }: RoomPaneProps) {
 
   // Learn which of the room's threads the viewer follows, so reply indicators can show unread.
   useEffect(() => {
-    if (kind !== null && kind !== "direct") {
+    if (kind !== null) {
       prefetchThreadMemberships(roomId);
     }
   }, [roomId, kind]);

@@ -87,11 +87,11 @@ describe("message permissions", () => {
     expect(messagePermissions(note, member).reply).toBe(false);
   });
 
-  it("offers threads on root messages outside direct rooms, and mark unread on the timeline", () => {
+  it("offers threads on root messages, direct rooms included, and mark unread on the timeline", () => {
     const reply = messageFixture(6, ROOM, { threadId: 5 });
 
     expect(messagePermissions(theirs, member).thread).toBe(true);
-    expect(messagePermissions(theirs, { ...member, roomKind: "direct" }).thread).toBe(false);
+    expect(messagePermissions(theirs, { ...member, roomKind: "direct" }).thread).toBe(true);
     expect(messagePermissions(reply, member)).toMatchObject({ markUnread: false });
   });
 });

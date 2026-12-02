@@ -67,6 +67,7 @@ pub struct SwitcherThread {
     pub thread_id: i64,
     pub name: String,
     pub room_id: i64,
-    /// `rooms.name`; `null` for a direct room.
+    /// `rooms.name`, or for an unnamed direct room the viewer's label for it: its other members'
+    /// names (the viewer's own for a note to self).
     pub room_name: Option<String>,
 }

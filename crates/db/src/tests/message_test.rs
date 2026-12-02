@@ -870,25 +870,20 @@ fn thread_messages_stay_in_their_threads_room() {
     let before = t.read(Message::count);
 
     let error = full_messages(create_in(&t, id("designers"), Some(thread), false));
-    assert_eq!(
-        error,
-        ["Thread must belong to the message room and cannot be a direct room thread"]
-    );
+    assert_eq!(error, ["Thread must belong to the message room"]);
     assert_eq!(t.read(Message::count), before);
 
     assert!(create_in(&t, id("watercooler"), Some(thread), false).is_ok());
 }
 
-/// `validate_conversation_links`: direct rooms have no threads, even in their own room.
+/// `validate_conversation_links`: a direct room's thread takes messages in its own room only.
 #[test]
-fn direct_room_threads_take_no_messages() {
+fn direct_room_threads_take_messages_in_their_room() {
     let t = TestDb::new();
     let thread = t.write(|tx| create_thread(tx, id("david_and_kevin"), id("david")));
-    let error = full_messages(create_in(&t, id("david_and_kevin"), Some(thread), false));
-    assert_eq!(
-        error,
-        ["Thread must belong to the message room and cannot be a direct room thread"]
-    );
+    assert!(create_in(&t, id("david_and_kevin"), Some(thread), false).is_ok());
+    let error = full_messages(create_in(&t, id("david_and_jason"), Some(thread), false));
+    assert_eq!(error, ["Thread must belong to the message room"]);
 }
 
 /// `no_root_messages_in_boards`: a board's chat lives in its posts' threads; only quiet system

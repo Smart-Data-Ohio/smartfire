@@ -319,9 +319,6 @@ async fn message_params(
 async fn create_thread(c: &mut Ctx) -> Result {
     before_actions(c).await?;
     let (_, room) = set_room(c).await?;
-    if room.direct() {
-        return Err(forbidden(c, "Direct rooms cannot contain channel threads"));
-    }
     // Boards use the post endpoint, which accepts work fields and an optional brief.
     if room.board() {
         return Err(forbidden(c, "Board rooms take posts, not threads"));

@@ -73,17 +73,7 @@ pub fn load(
                 && (matches!(direct_labels, DirectLabels::PeerNames)
                     || room.name.as_deref().is_none_or(is_blank))
             {
-                let names: Vec<String> = members
-                    .iter()
-                    .filter(|u| u.id != user.id)
-                    .map(|u| u.display_name().to_owned())
-                    .collect();
-                let label = campfire_presentation::helpers::to_sentence(&names, " and ");
-                Some(if label.trim().is_empty() {
-                    user.display_name().to_owned()
-                } else {
-                    label
-                })
+                Some(direct_label(members, user))
             } else {
                 room.name
             };
@@ -144,15 +134,28 @@ pub fn load(
             dm_room_id: rooms_by_user.get(&u.id).copied(),
         })
         .collect();
-    let mut statement=conn.prepare(&format!("SELECT channel_threads.id,channel_threads.name,rooms.name,rooms.id FROM channel_threads INNER JOIN rooms ON rooms.id=channel_threads.room_id WHERE rooms.deleted_at IS NULL AND rooms.id IN (SELECT room_id FROM memberships WHERE user_id=?) AND {} ORDER BY channel_threads.last_activity_at DESC LIMIT 15", campfire_db::channel_thread::readable_by_sql("channel_threads.id", &user.id.to_string())))?;
+    let mut statement=conn.prepare(&format!("SELECT channel_threads.id,channel_threads.name,rooms.name,rooms.id,rooms.type FROM channel_threads INNER JOIN rooms ON rooms.id=channel_threads.room_id WHERE rooms.deleted_at IS NULL AND rooms.id IN (SELECT room_id FROM memberships WHERE user_id=?) AND {} ORDER BY channel_threads.last_activity_at DESC LIMIT 15", campfire_db::channel_thread::readable_by_sql("channel_threads.id", &user.id.to_string())))?;
     let threads = statement
         .query_map([user.id], |row| {
             let id = row.get::<_, i64>(0)?;
             let room_id = row.get::<_, i64>(3)?;
+            let room_name: Option<String> = row.get(2)?;
+            // An unnamed direct conversation is known by its other members.
+            let room_name = if row.get::<_, String>(4)? == "Rooms::Direct"
+                && room_name.as_deref().is_none_or(is_blank)
+            {
+                let members = members_by_room
+                    .get(&room_id)
+                    .map(Vec::as_slice)
+                    .unwrap_or_default();
+                Some(direct_label(members, user))
+            } else {
+                room_name
+            };
             Ok(SwitcherThread {
                 id,
                 name: row.get(1)?,
-                room_name: row.get(2)?,
+                room_name,
                 room_id,
                 url: format!("{base_url}{}?thread={id}", campfire_routes::room(room_id)),
             })
@@ -163,4 +166,20 @@ pub fn load(
         people,
         threads,
     })
+}
+
+/// A direct room's label: its other members' names as a sentence, or the viewer's own name for
+/// a note to self.
+fn direct_label(members: &[User], viewer: &User) -> String {
+    let names: Vec<String> = members
+        .iter()
+        .filter(|member| member.id != viewer.id)
+        .map(|member| member.display_name().to_owned())
+        .collect();
+    let label = campfire_presentation::helpers::to_sentence(&names, " and ");
+    if label.trim().is_empty() {
+        viewer.display_name().to_owned()
+    } else {
+        label
+    }
 }

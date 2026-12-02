@@ -38,13 +38,6 @@ async fn alive_room(c: &mut Ctx) -> Result<Room> {
 pub async fn create(c: &mut Ctx) -> Result {
     before_actions(c, Before::default()).await?;
     let room = alive_room(c).await?;
-    if room.direct() {
-        return render_error(
-            c,
-            StatusCode::FORBIDDEN,
-            "Direct rooms cannot contain channel threads",
-        );
-    }
     if room.board() {
         return create_board(c, room).await;
     }
