@@ -305,7 +305,24 @@ describe("mergeItems", () => {
       label: "Launch checklist",
       detail: "general",
       roomId: 1,
+      roomKind: "open",
     });
+  });
+
+  it("gives a thread its room's kind: direct for a DM's, none for a room it doesn't list", () => {
+    const threads = remoteItems({
+      ...CATALOGUE,
+      threads: [
+        { threadId: 71, name: "Weekend", roomId: 9, roomName: "Maya Chen" },
+        { threadId: 72, name: "Elsewhere", roomId: 99, roomName: "elsewhere" },
+      ],
+    });
+
+    expect(threads.find((item) => item.key === "thread:71")).toMatchObject({
+      detail: "Maya Chen",
+      roomKind: "direct",
+    });
+    expect(threads.find((item) => item.key === "thread:72")?.roomKind).toBeNull();
   });
 
   it("drops a person whose name isn't known yet", () => {

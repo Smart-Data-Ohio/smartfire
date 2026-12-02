@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use super::api_tests::{app, get, json_body, parse};
 use crate::controllers::presenters::test_support::{
-    DAVID, DIRECT_DAVID_JASON, JASON, KEVIN, Reply, TestApp,
+    DAVID, DIRECT_DAVID_JASON, JASON, KEVIN, Reply, Req, TestApp,
 };
 
 /// JZ: a plain member who isn't in David and Jason's conversation.
@@ -234,4 +234,280 @@ async fn a_group_thread_takes_forwards_and_shows_in_the_switcher_by_member_names
         .as_deref()
         .expect("an unnamed group is named by its members");
     assert!(name.contains(" and "), "{name}");
+}
+
+/// A group conversation `creator` starts with `others`.
+async fn group(a: &TestApp, creator: i64, others: &[i64]) -> i64 {
+    let mut browser = a.sign_in(creator).await;
+    let reply = browser
+        .write(json_body(
+            Method::POST,
+            "/api/v1/directs",
+            &json!({"userIds": others}),
+        ))
+        .await;
+    // A note to self may already exist, so it's found rather than created.
+    assert!(reply.status.is_success(), "{}", reply.text());
+    parse::<api::SidebarRow>(&reply).room.id
+}
+
+/// A thread `starter` opens in `room` on a fresh root message.
+async fn thread_in(a: &TestApp, starter: i64, room: i64, name: &str) -> i64 {
+    let root = post_root(a, starter, room, &format!("{name}-root"), name).await;
+    let body = json!({
+        "parentMessageId": root.id,
+        "name": name,
+        "message": message(&format!("{name}-first"), "First"),
+    });
+    let reply = start_thread(a, starter, room, &body).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.text());
+    parse::<api::ThreadCreated>(&reply).detail.thread.id
+}
+
+async fn reply_in(a: &TestApp, user: i64, thread: i64, client: &str) {
+    let mut browser = a.sign_in(user).await;
+    let path = format!("/api/v1/threads/{thread}/messages");
+    let reply = browser
+        .write(json_body(Method::POST, &path, &message(client, "More")))
+        .await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.text());
+}
+
+async fn involvement(a: &TestApp, user: i64, thread: i64) -> Option<api::ThreadInvolvement> {
+    let detail: api::ThreadDetail = read(a, user, &format!("/api/v1/threads/{thread}")).await;
+    detail.membership.map(|membership| membership.involvement)
+}
+
+#[tokio::test]
+async fn leaving_a_direct_thread_sticks_through_later_replies() {
+    let Some(a) = app(true).await else { return };
+    let room = group(&a, DAVID, &[JASON, KEVIN]).await;
+    let thread = thread_in(&a, DAVID, room, "Leaving").await;
+
+    // Jason leaves on `/api/v1`, Kevin on the classic route.
+    let mut jason = a.sign_in(JASON).await;
+    let reply = jason
+        .write(
+            Req::new(Method::DELETE, &format!("/api/v1/threads/{thread}/join"))
+                .header("accept", "application/json"),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::NO_CONTENT, "{}", reply.text());
+    let mut kevin = a.sign_in(KEVIN).await;
+    let reply = kevin
+        .write(
+            Req::new(
+                Method::DELETE,
+                &format!("/rooms/{room}/threads/{thread}/leave"),
+            )
+            .header("accept", "application/json"),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::NO_CONTENT, "{}", reply.text());
+
+    reply_in(&a, DAVID, thread, "after-leave").await;
+    assert_eq!(involvement(&a, JASON, thread).await, None);
+    assert_eq!(involvement(&a, KEVIN, thread).await, None);
+
+    // Joining again, or replying, follows it for everything once more.
+    let reply = jason
+        .write(Req::new(
+            Method::POST,
+            &format!("/api/v1/threads/{thread}/join"),
+        ))
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+    assert_eq!(
+        involvement(&a, JASON, thread).await,
+        Some(api::ThreadInvolvement::Everything)
+    );
+    reply_in(&a, KEVIN, thread, "kevin-back").await;
+    assert_eq!(
+        involvement(&a, KEVIN, thread).await,
+        Some(api::ThreadInvolvement::Everything)
+    );
+}
+
+#[tokio::test]
+async fn people_added_to_a_group_follow_its_threads() {
+    let Some(a) = app(true).await else { return };
+    let room = group(&a, DAVID, &[JASON, JZ]).await;
+    let thread = thread_in(&a, DAVID, room, "Added").await;
+    let mut david = a.sign_in(DAVID).await;
+    let reply = david
+        .write(json_body(
+            Method::POST,
+            &format!("/api/v1/directs/{room}/members"),
+            &json!({"userIds": [KEVIN]}),
+        ))
+        .await;
+    assert!(reply.status.is_success(), "{}", reply.text());
+    assert_eq!(
+        involvement(&a, KEVIN, thread).await,
+        Some(api::ThreadInvolvement::Everything)
+    );
+    reply_in(&a, DAVID, thread, "welcome").await;
+    let detail: api::ThreadDetail = read(&a, KEVIN, &format!("/api/v1/threads/{thread}")).await;
+    assert!(detail.membership.and_then(|m| m.unread_at).is_some());
+}
+
+/// The person who happened to send a conversation's first message (the room's creator) gets no
+/// say over the other person's threads; the thread's creator and administrators do.
+#[tokio::test]
+async fn direct_threads_are_moderated_by_their_creator_and_administrators() {
+    let Some(a) = app(true).await else { return };
+    // Kevin starts the group, so he is its room creator; Jason is an administrator.
+    let room = group(&a, KEVIN, &[JZ, JASON]).await;
+    let thread = thread_in(&a, JZ, room, "Moderation").await;
+    let detail_path = format!("/api/v1/threads/{thread}");
+
+    let detail: api::ThreadDetail = read(&a, KEVIN, &detail_path).await;
+    let permissions = detail.permissions;
+    assert!(!permissions.can_delete && !permissions.can_lock && !permissions.can_rename);
+    let mut kevin = a.sign_in(KEVIN).await;
+    let reply = kevin
+        .write(json_body(
+            Method::PATCH,
+            &detail_path,
+            &json!({"status": "locked"}),
+        ))
+        .await;
+    assert_eq!(reply.status, StatusCode::FORBIDDEN, "{}", reply.text());
+    let reply = kevin
+        .write(Req::new(Method::DELETE, &detail_path).header("accept", "application/json"))
+        .await;
+    assert_eq!(reply.status, StatusCode::FORBIDDEN, "{}", reply.text());
+    let reply = kevin
+        .write(
+            Req::new(Method::DELETE, &format!("/rooms/{room}/threads/{thread}"))
+                .header("accept", "application/json"),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::FORBIDDEN, "{}", reply.text());
+
+    // JZ started it: she may lock and unlock it.
+    let detail: api::ThreadDetail = read(&a, JZ, &detail_path).await;
+    assert!(detail.permissions.can_delete && detail.permissions.can_lock);
+    let mut jz = a.sign_in(JZ).await;
+    for status in ["locked", "active"] {
+        let reply = jz
+            .write(json_body(
+                Method::PATCH,
+                &detail_path,
+                &json!({"status": status}),
+            ))
+            .await;
+        assert_eq!(reply.status, StatusCode::OK, "{status}: {}", reply.text());
+    }
+
+    // Jason, an administrator in the conversation, may delete it.
+    let detail: api::ThreadDetail = read(&a, JASON, &detail_path).await;
+    assert!(detail.permissions.can_delete && detail.permissions.can_lock);
+    let mut jason = a.sign_in(JASON).await;
+    let reply = jason
+        .write(Req::new(Method::DELETE, &detail_path).header("accept", "application/json"))
+        .await;
+    assert_eq!(reply.status, StatusCode::NO_CONTENT, "{}", reply.text());
+}
+
+/// An administrator outside a conversation can't see its threads either, on either route.
+#[tokio::test]
+async fn administrators_outside_a_conversation_get_not_found() {
+    let Some(a) = app(true).await else { return };
+    let room = group(&a, KEVIN, &[JZ]).await;
+    let thread = thread_in(&a, KEVIN, room, "Isolated").await;
+    let mut david = a.sign_in(DAVID).await;
+    for path in [
+        format!("/api/v1/rooms/{room}/threads"),
+        format!("/api/v1/threads/{thread}"),
+        format!("/api/v1/threads/{thread}/messages"),
+    ] {
+        let reply = david.send(get(&path)).await;
+        assert_eq!(
+            reply.status,
+            StatusCode::NOT_FOUND,
+            "{path}: {}",
+            reply.text()
+        );
+    }
+    let path = format!("/api/v1/threads/{thread}");
+    let reply = david
+        .write(Req::new(Method::DELETE, &path).header("accept", "application/json"))
+        .await;
+    assert_eq!(reply.status, StatusCode::NOT_FOUND, "{}", reply.text());
+    // A visibility change is refused only after the lookup, so it's a 404 here too.
+    let reply = david
+        .write(
+            Req::new(Method::PATCH, &format!("/rooms/{room}/threads/{thread}"))
+                .header("accept", "application/json")
+                .form(&[("thread[visibility]", "private")]),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::NOT_FOUND, "{}", reply.text());
+}
+
+#[tokio::test]
+async fn a_note_to_self_takes_threads() {
+    let Some(a) = app(true).await else { return };
+    let room = group(&a, DAVID, &[]).await;
+    let thread = thread_in(&a, DAVID, room, "Reminders").await;
+    reply_in(&a, DAVID, thread, "note-reply").await;
+
+    let list: api::ThreadList = read(&a, DAVID, &format!("/api/v1/rooms/{room}/threads")).await;
+    let row = list
+        .threads
+        .iter()
+        .find(|row| row.thread.id == thread)
+        .expect("the note's thread is listed");
+    assert_eq!(row.thread.name, "Reminders");
+    let membership = row.membership.as_ref().expect("David follows it");
+    assert_eq!(membership.involvement, api::ThreadInvolvement::Everything);
+    // Nobody else writes in a note to self, so it never goes unread.
+    assert!(membership.unread_at.is_none());
+    let page: api::MessagePage =
+        read(&a, DAVID, &format!("/api/v1/threads/{thread}/messages")).await;
+    assert_eq!(page.messages.len(), 2);
+
+    let switcher: api::Switcher = read(&a, DAVID, "/api/v1/switcher").await;
+    let row = switcher
+        .threads
+        .iter()
+        .find(|row| row.thread_id == thread)
+        .expect("the note's thread is in the switcher");
+    assert_eq!(row.room_name.as_deref(), Some("David"));
+}
+
+#[tokio::test]
+async fn closing_a_conversation_reads_its_threads() {
+    let Some(a) = app(true).await else { return };
+    let thread = thread_in(&a, DAVID, DIRECT_DAVID_JASON, "Closing").await;
+    let detail: api::ThreadDetail = read(&a, JASON, &format!("/api/v1/threads/{thread}")).await;
+    assert!(detail.membership.and_then(|m| m.unread_at).is_some());
+
+    let mut jason = a.sign_in(JASON).await;
+    let reply = jason
+        .write(Req::new(
+            Method::POST,
+            &format!("/api/v1/directs/{DIRECT_DAVID_JASON}/close"),
+        ))
+        .await;
+    assert_eq!(reply.status, StatusCode::NO_CONTENT, "{}", reply.text());
+    let detail: api::ThreadDetail = read(&a, JASON, &format!("/api/v1/threads/{thread}")).await;
+    assert!(
+        detail
+            .membership
+            .expect("still following")
+            .unread_at
+            .is_none()
+    );
+    let activity: api::ActivityList = read(&a, JASON, "/api/v1/activity").await;
+    assert!(
+        activity
+            .items
+            .iter()
+            .filter(|item| item.source.thread_id == Some(thread))
+            .all(|item| item.read_at.is_some()),
+        "{:?}",
+        activity.items
+    );
 }

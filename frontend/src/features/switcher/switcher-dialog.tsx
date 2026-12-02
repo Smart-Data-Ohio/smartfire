@@ -66,7 +66,12 @@ function ItemGlyph({ item }: { readonly item: SwitcherItem }) {
 
 function itemDetail(item: SwitcherItem): string | null {
   if (item.kind === "thread") {
-    return item.detail === null ? "Thread" : `in #${item.detail}`;
+    if (item.detail === null) {
+      return "Thread";
+    }
+
+    // A conversation goes by its people, not a channel's `#name`.
+    return item.roomKind === "direct" ? `in ${item.detail}` : `in #${item.detail}`;
   }
 
   if (item.kind === "joinable") {
@@ -211,14 +216,18 @@ export default function SwitcherDialog({ open, onOpenChange }: SwitcherDialogPro
   };
 
   /**
-   * A 1:1 or group DM of the viewer's (not their notes) that may be closed: not in the sidebar, or
-   * the sidebar hasn't loaded to say. Reopening one that isn't closed changes nothing.
+   * A 1:1 or group DM of the viewer's (not their notes), or a thread in one, that may be closed:
+   * not in the sidebar, or the sidebar hasn't loaded to say. Reopening one that isn't closed
+   * changes nothing.
    */
   const closedDirect = (item: SwitcherItem) =>
     item.roomId !== null &&
     (sidebar.status !== "ready" || sidebar.rows[item.roomId] === undefined) &&
     ((item.kind === "person" && item.userId !== viewerId) ||
-      (item.kind === "room" && item.roomKind === "direct"));
+      (item.kind === "room" && item.roomKind === "direct") ||
+      (item.kind === "thread" &&
+        item.roomKind === "direct" &&
+        item.roomId !== sidebar.noteToSelfRoomId));
 
   const choose = (item: SwitcherItem | undefined) => {
     if (item === undefined || busyKey !== null) {
@@ -255,12 +264,13 @@ export default function SwitcherDialog({ open, onOpenChange }: SwitcherDialogPro
     if (item.roomId !== null && !reopensNotes && closedDirect(item)) {
       const roomId = item.roomId;
 
-      // A DM the viewer closed goes back in the sidebar as it opens; failing that, it still opens.
+      // A DM the viewer closed goes back in the sidebar as it opens (at the thread, for one of its
+      // threads); failing that, it still opens.
       setBusyKey(item.key);
       directs.reopen(roomId).then(
         () => {
           setBusyKey(null);
-          goTo(roomId, null);
+          goTo(roomId, item.threadId);
         },
         (error: Error) => {
           setBusyKey(null);
@@ -269,7 +279,7 @@ export default function SwitcherDialog({ open, onOpenChange }: SwitcherDialogPro
             description: error.message,
             tone: "danger",
           });
-          goTo(roomId, null);
+          goTo(roomId, item.threadId);
         },
       );
 

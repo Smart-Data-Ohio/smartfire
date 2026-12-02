@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { membershipFixture, threadFixture } from "../features/threads/test-fixtures.ts";
 import type { ThreadList } from "../gen/ThreadList.ts";
+import { applyEvents } from "../store/reducers.ts";
 import { initialState, type State } from "../store/state.ts";
 import { mergeThreadSummaries } from "./thread-prefetch.ts";
 
@@ -43,5 +44,24 @@ describe("mergeThreadSummaries", () => {
     const once = mergeThreadSummaries(initialState, list);
 
     expect(mergeThreadSummaries(once, list)).toBe(once);
+  });
+
+  it("keeps the membership a live thread.unread made before the list landed", () => {
+    const unread = applyEvents(
+      initialState,
+      [
+        {
+          seq: 1,
+          topic: "user",
+          type: "thread.unread",
+          data: { threadId: 2, roomId: threadFixture(2).roomId, refreshOnly: false },
+        },
+      ],
+      Date.UTC(2026, 9, 6, 11),
+    );
+
+    const next = mergeThreadSummaries(unread, list);
+
+    expect(next.threadMemberships[2]?.unreadAt).toBe("2026-10-06T11:00:00.000Z");
   });
 });

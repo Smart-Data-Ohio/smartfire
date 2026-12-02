@@ -144,7 +144,7 @@ pub struct ThreadList {
 }
 
 /// What the viewer may do to a thread (`thread_with_facts`' permissions). A moderator is an
-/// administrator or the room's creator.
+/// administrator or the room's creator; in a direct room, the thread's creator instead.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]

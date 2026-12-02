@@ -1,8 +1,8 @@
 /**
  * The viewer's memberships in a room's active threads, fetched when the room opens. Without them
- * the store can't tell a followed thread from a stranger's, so `thread.unread` events for it
- * would be dropped and reply indicators couldn't show the unread dot. The Threads pane's own list
- * (`roomThreads`) is left alone.
+ * the store can't tell a followed thread from a stranger's, and reply indicators couldn't show the
+ * unread dot on threads that went unread before the room opened (a later `thread.unread` brings a
+ * membership the store lacks). The Threads pane's own list (`roomThreads`) is left alone.
  */
 import { Effect } from "effect";
 import * as api from "../api/thread-endpoints.ts";

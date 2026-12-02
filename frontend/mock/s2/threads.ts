@@ -445,9 +445,15 @@ export function createThreads(
 
     world.threads.set(thread.id, thread);
 
-    // Everyone in a direct message follows its threads, involved in everything.
+    // Every active person in a direct message follows its threads, involved in everything.
     if (direct) {
-      for (const memberId of record.memberIds) join(thread, memberId, "everything");
+      for (const memberId of record.memberIds) {
+        const member = world.users.get(memberId);
+
+        if (member?.status === "active" && member.role !== "bot") {
+          join(thread, memberId, "everything");
+        }
+      }
     }
 
     ctx.publish([createdEvent(thread)]);

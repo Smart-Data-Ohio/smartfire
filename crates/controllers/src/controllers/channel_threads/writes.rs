@@ -318,6 +318,9 @@ async fn create_channel(c: &mut Ctx, room: Room) -> Result {
 }
 
 pub async fn update(c: &mut Ctx) -> Result {
+    before_actions(c, Before::default()).await?;
+    // After the thread's lookup, so someone who can't see it gets a 404, as in `/api/v1`.
+    let (room, thread) = scope(c).await?;
     if source(c)?.contains_key("visibility") {
         return render_error(
             c,
@@ -325,8 +328,6 @@ pub async fn update(c: &mut Ctx) -> Result {
             "Thread visibility cannot be changed",
         );
     }
-    before_actions(c, Before::default()).await?;
-    let (room, thread) = scope(c).await?;
     let attributes = permitted(
         c,
         &[

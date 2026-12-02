@@ -236,12 +236,16 @@ export function createPanes(ctx: S2Context): Panes {
         favorite: record.membership.favoritePosition !== null,
       })),
       people: people.map((user) => ({ userId: user.id, directRoomId: directWith(user.id) })),
-      threads: threads.map((thread) => ({
-        threadId: thread.id,
-        name: thread.name,
-        roomId: thread.roomId,
-        roomName: world.rooms.get(thread.roomId)?.room.name ?? null,
-      })),
+      threads: threads.map((thread) => {
+        const room = world.rooms.get(thread.roomId);
+
+        return {
+          threadId: thread.id,
+          name: thread.name,
+          roomId: thread.roomId,
+          roomName: room === undefined ? null : switcherName(room),
+        };
+      }),
       users: people,
     };
   };

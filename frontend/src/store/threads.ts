@@ -7,7 +7,7 @@ import { boardThreadChanged, mergeSteps, removeBoardPost } from "./boards.ts";
 import { reconcileMessage } from "./cards.ts";
 import { conversationKey } from "./conversations.ts";
 import { setSavedMark } from "./message-extras.ts";
-import type { Thread, ThreadFilter, ThreadMembership } from "./model.ts";
+import type { RoomKind, Thread, ThreadFilter, ThreadMembership } from "./model.ts";
 import { mergeUserList } from "./ordering.ts";
 import { dropSavedForMessage, markSavedStale } from "./saved-list.ts";
 import { forgetScheduledThread, markScheduledStale } from "./scheduled.ts";
@@ -289,6 +289,47 @@ export function setThreadUnread(state: State, threadId: number, unreadAt: string
     ...state,
     threadMemberships: { ...state.threadMemberships, [threadId]: { ...membership, unreadAt } },
   };
+}
+
+/**
+ * A reply made the thread unread for the viewer. The server sends this only to members, so a
+ * thread the store holds no membership for yet is one the viewer was enrolled in without hearing
+ * of it (`thread.created` goes to the whole room): `everything` in a direct room, which follows
+ * its threads, else `mentions`, as a mention brought them in. A known `null` stays: it is a leave
+ * (or a list's "not a member") that an unread sent before it landed mustn't undo.
+ */
+export function receiveThreadUnread(
+  state: State,
+  threadId: number,
+  roomId: number,
+  unreadAt: string,
+): State {
+  if (state.threadMemberships[threadId] !== undefined) {
+    return setThreadUnread(state, threadId, unreadAt);
+  }
+
+  if (state.removedThreads[threadId] !== undefined) {
+    return state;
+  }
+
+  const membership: ThreadMembership = {
+    threadId,
+    involvement: roomKindOf(state, roomId) === "direct" ? "everything" : "mentions",
+    unreadAt,
+    joinedAt: unreadAt,
+  };
+
+  return setThreadMembership(state, threadId, membership);
+}
+
+/** The room's kind as far as the store knows it: its sidebar row, its loaded page or a list. */
+function roomKindOf(state: State, roomId: number): RoomKind | null {
+  return (
+    state.sidebar.rows[roomId]?.room.kind ??
+    state.rooms[roomId]?.detail?.room.kind ??
+    state.conversationNames[conversationKey(roomId, null)]?.roomKind ??
+    null
+  );
 }
 
 /** The viewer joined, changed involvement or left (`null`). */

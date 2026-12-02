@@ -219,17 +219,20 @@ export function remoteItems(catalogue: RemoteCatalogue): SwitcherItem[] {
     };
   });
 
-  const threads = catalogue.threads.map(
-    (thread): SwitcherItem => ({
+  const threads = catalogue.threads.map((thread): SwitcherItem => {
+    const room = roomState.get(thread.roomId);
+
+    return {
       ...BLANK,
       key: `thread:${thread.threadId}`,
       kind: "thread",
       label: thread.name,
       detail: thread.roomName ?? roomNames.get(thread.roomId) ?? null,
       roomId: thread.roomId,
+      roomKind: room === undefined ? null : REMOTE_ROOM_KIND[room.kind],
       threadId: thread.threadId,
-    }),
-  );
+    };
+  });
 
   return [...rooms, ...people, ...threads];
 }

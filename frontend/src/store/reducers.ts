@@ -64,7 +64,13 @@ import { applySavedChange, dropSavedForMessage } from "./saved-list.ts";
 import { applyScheduled, removeScheduled } from "./scheduled.ts";
 import { compareSnapshots } from "./snapshot-order.ts";
 import { emptyTimeline, type State, TOMBSTONE_TTL_MS, TYPING_TTL_MS } from "./state.ts";
-import { regainThread, removeThread, setThreadIndicator, setThreadUnread } from "./threads.ts";
+import {
+  receiveThreadUnread,
+  regainThread,
+  removeThread,
+  setThreadIndicator,
+  setThreadUnread,
+} from "./threads.ts";
 import { receiveWorkThread } from "./work.ts";
 import { setWorkspaceBranding, setWorkspaceStyles } from "./workspace.ts";
 
@@ -1519,7 +1525,12 @@ export function applyEvents(
       case "thread.unread":
         next = event.data.refreshOnly
           ? next
-          : setThreadUnread(next, event.data.threadId, new Date(now).toISOString());
+          : receiveThreadUnread(
+              next,
+              event.data.threadId,
+              event.data.roomId,
+              new Date(now).toISOString(),
+            );
         break;
       case "thread.read":
         next = setThreadUnread(next, event.data.threadId, null);

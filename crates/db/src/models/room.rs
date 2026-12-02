@@ -916,11 +916,12 @@ impl Room {
 
     /// `memberships.grant_to(users)`: `Membership.insert_all` with the room's default
     /// involvement, skipping existing members. `insert_all` skips the membership callbacks, so a
-    /// direct room refreshes its member key here.
+    /// direct room refreshes its member key here, and enrolls the people in its threads.
     pub fn grant_to(&self, tx: &mut Tx<'_>, user_ids: &[i64]) -> Result<()> {
         insert_memberships(tx, self.id, self.room_type.default_involvement(), user_ids)?;
         if self.direct() {
             self.refresh_direct_member_key(tx)?;
+            super::channel_thread::ChannelThread::involve_new_direct_members(tx, self, user_ids)?;
         }
         Ok(())
     }

@@ -47,9 +47,16 @@ export function NewThreadPane({
   const timelineReady = useStore((state) => state.timelines[roomId]?.status === "ready");
   const viewerId = useStore((state) => state.me?.user.id ?? state.boot?.user.id ?? null);
   const [name, setName] = useState("");
-  const direct = useStore((state) => state.rooms[roomId]?.detail?.room.kind === "direct");
   const [choseSecret, setSecret] = useState(false);
-  const secret = choseSecret && !direct;
+
+  const roomKind = useStore(
+    (state) =>
+      state.rooms[roomId]?.detail?.room.kind ?? state.sidebar.rows[roomId]?.room.kind ?? null,
+  );
+
+  // Offered once the room is known not to be a direct message, so it never flashes up in one.
+  const offersPrivate = roomKind !== null && roomKind !== "direct";
+  const secret = choseSecret && offersPrivate;
   // One id for every attempt from this pane, so a retry after a lost reply can't start a second
   // thread: the server answers the one the first attempt made.
   const [clientMessageId] = useState(() => uuid7(Date.now()));
@@ -161,7 +168,7 @@ export function NewThreadPane({
               onChange={(event) => setName(event.target.value)}
             />
           </div>
-          {direct ? null : (
+          {offersPrivate ? (
             <div className="new-thread-private">
               <Toggle
                 checked={secret}
@@ -179,7 +186,7 @@ export function NewThreadPane({
                 }
               />
             </div>
-          )}
+          ) : null}
         </div>
       )}
     </PaneFrame>
