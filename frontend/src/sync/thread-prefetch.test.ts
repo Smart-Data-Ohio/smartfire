@@ -7,11 +7,12 @@ import type { SyncEvent } from "../store/model.ts";
 import { applyEvents } from "../store/reducers.ts";
 import { initialState, type State } from "../store/state.ts";
 import { mutations, store } from "../store/store.ts";
+import { captureWorkRead } from "../store/work.ts";
 import { mergeThreadSummaries, prefetchMemberships } from "./thread-prefetch.ts";
 
 /** The list landing on `state` with nothing in between since it was asked for. */
 const merge = (state: State, list: ThreadList) =>
-  mergeThreadSummaries(state, list, state.removalCount, state.membershipClock);
+  mergeThreadSummaries(state, list, state.removalCount, captureWorkRead(state));
 
 describe("mergeThreadSummaries", () => {
   const list: ThreadList = {
@@ -74,7 +75,7 @@ describe("mergeThreadSummaries", () => {
   });
 
   it("leaves out a thread removed after the list was asked for, and its membership", () => {
-    const { removalCount: since, membershipClock: mark } = initialState;
+    const read = captureWorkRead(initialState);
 
     const removed = applyEvents(
       initialState,
@@ -89,7 +90,7 @@ describe("mergeThreadSummaries", () => {
       Date.UTC(2026, 9, 6, 11),
     );
 
-    const next = mergeThreadSummaries(removed, list, since, mark);
+    const next = mergeThreadSummaries(removed, list, read.since, read);
 
     expect(next.threads[1]).toBeUndefined();
     expect(1 in next.threadMemberships).toBe(false);
@@ -97,7 +98,7 @@ describe("mergeThreadSummaries", () => {
   });
 
   it("doesn't bring back an unread mark a thread.read cleared after the list was asked for", () => {
-    const { removalCount: since, membershipClock: mark } = initialState;
+    const asked = captureWorkRead(initialState);
 
     const read = applyEvents(
       initialState,
@@ -112,7 +113,7 @@ describe("mergeThreadSummaries", () => {
       Date.UTC(2026, 9, 6, 11),
     );
 
-    const next = mergeThreadSummaries(read, list, since, mark);
+    const next = mergeThreadSummaries(read, list, asked.since, asked);
 
     expect(next.threadMemberships[1]?.unreadAt ?? null).toBeNull();
     expect(next.threadMemberships[2]).toBeNull();

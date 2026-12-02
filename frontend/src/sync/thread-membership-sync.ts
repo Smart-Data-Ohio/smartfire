@@ -4,7 +4,8 @@
  * membership for the thread, or holds `null` (a leave here, or a list's "not a member"), it can't
  * tell such an unread from one sent before a leave here, so it asks the server for the viewer's
  * membership. A leave, read or removal here while the answer is on its way is newer than the
- * answer, so it isn't replaced (see `reconcileThreadMembership`).
+ * answer, and so is a membership from a reply asked for after it, so neither is replaced (see
+ * `reconcileThreadMembership`).
  */
 import { Effect } from "effect";
 import { membershipChangedSince } from "../store/membership-changes.ts";
@@ -12,6 +13,7 @@ import type { SyncEvent } from "../store/model.ts";
 import type { State } from "../store/state.ts";
 import { mutations, store } from "../store/store.ts";
 import { removedSince } from "../store/threads.ts";
+import { captureWorkRead } from "../store/work.ts";
 import { refetchThread } from "./settle.ts";
 
 /** How many answers are asked for while changes here keep overtaking them. */
@@ -69,16 +71,18 @@ export const reconcileMembership = Effect.fn("threads.reconcileMembership")(func
 
 const askUntilPlaced = Effect.fnUntraced(function* (threadId: number) {
   for (let attempt = 1; attempt <= MAX_RECONCILE_ATTEMPTS; attempt += 1) {
-    const { removalCount: since, membershipClock: mark } = store.getState();
+    const read = captureWorkRead(store.getState());
     const detail = yield* refetchThread(threadId);
     const state = store.getState();
 
-    if (detail === null || removedSince(state, threadId, since)) {
+    if (detail === null || removedSince(state, threadId, read.since)) {
       return;
     }
 
-    if (!membershipChangedSince(state, threadId, mark)) {
-      mutations.reconcileThreadMembership(threadId, detail.membership, since, mark);
+    // Only a change here makes the answer stale enough to ask again; another reply's membership
+    // doesn't (the newer of the two stays).
+    if (!membershipChangedSince(state, threadId, read.mark)) {
+      mutations.reconcileThreadMembership(threadId, detail.membership, read);
 
       return;
     }

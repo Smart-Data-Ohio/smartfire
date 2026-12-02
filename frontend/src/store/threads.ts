@@ -8,7 +8,7 @@ import { reconcileMessage } from "./cards.ts";
 import { conversationKey } from "./conversations.ts";
 import {
   installMemberships,
-  membershipChangedSince,
+  type MembershipRead,
   noteMembershipChanges,
 } from "./membership-changes.ts";
 import { setSavedMark } from "./message-extras.ts";
@@ -170,6 +170,7 @@ function forgetThreadContent(state: State, threadId: number, roomId: number): St
   const gone = new Set(replies.map(({ id }) => id));
   const { [threadId]: _timeline, ...threadTimelines } = unsaved.threadTimelines;
   const { [threadId]: _membership, ...threadMemberships } = unsaved.threadMemberships;
+  const { [threadId]: _readAt, ...membershipReadAt } = unsaved.membershipReadAt;
   const nameKey = conversationKey(roomId, threadId);
   const { [nameKey]: _name, ...conversationNames } = unsaved.conversationNames;
   const { [`thread:${threadId}`]: _typists, ...typing } = unsaved.typing;
@@ -182,6 +183,7 @@ function forgetThreadContent(state: State, threadId: number, roomId: number): St
       ),
       threadTimelines,
       threadMemberships,
+      membershipReadAt,
       conversationNames,
       typing,
     },
@@ -356,25 +358,25 @@ function roomKindOf(state: State, roomId: number): RoomKind | null {
 
 /**
  * The server's membership for a thread whose `thread.unread` the store couldn't place, from a
- * request sent at `since` (the `removalCount`) and `mark` (the `membershipClock`). It replaces the
- * held one unless the thread was removed since, or its membership changed here since (a leave, a
- * read): that change is newer than the answer.
+ * request sent at `since` (the `removalCount`) and `read`. It replaces the held one unless the
+ * thread was removed since, its membership changed here since (a leave, a read), or a reply asked
+ * for later already installed one: those are newer than the answer.
  */
 export function reconcileThreadMembership(
   state: State,
   threadId: number,
   membership: ThreadMembership | null,
   since: number,
-  mark: number,
+  read: MembershipRead,
 ): State {
-  if (removedSince(state, threadId, since) || membershipChangedSince(state, threadId, mark)) {
+  if (removedSince(state, threadId, since)) {
     return state;
   }
 
-  return setThreadMembership(state, threadId, membership);
+  return installMemberships(state, [[threadId, membership]], read);
 }
 
-/** The viewer joined, changed involvement or left (`null`). */
+/** The viewer joined, changed involvement or left (`null`), here or as a write's reply says. */
 export function setThreadMembership(
   state: State,
   threadId: number,
@@ -432,14 +434,14 @@ export function setThreadPaneError(state: State, threadId: number, error: string
  * `GET /threads/:id` (or a write that answers the thread) landed: the record, the viewer's
  * membership, the parent and permissions. `since` is the `removalCount` when the request was
  * sent: a reply to a request sent after the thread's removal lifts it; an older one is dropped.
- * `mark` is the `membershipClock` then: a membership that changed here since stays.
+ * The membership goes in as `installMemberships` says for `read`, when the request was sent.
  * Agent steps merge with the ones held, by `updatedAt`, since `agent.steps` may be newer.
  */
 export function loadThreadDetail(
   state: State,
   detail: ThreadDetail,
   since = state.removalCount,
-  mark?: number,
+  read?: MembershipRead,
 ): State {
   const threadId = detail.thread.id;
 
@@ -461,7 +463,7 @@ export function loadThreadDetail(
   const kept = parent === null ? undefined : reconcileMessage(held, parent, true);
 
   return {
-    ...installMemberships(next, [[threadId, detail.membership]], mark),
+    ...installMemberships(next, [[threadId, detail.membership]], read),
     users: mergeUserList(next.users, detail.users),
     messages:
       kept === undefined || kept === held ? next.messages : { ...next.messages, [kept.id]: kept },
@@ -510,8 +512,8 @@ export function setThreadListFailed(state: State, roomId: number, filter: Thread
 
 /**
  * `GET /rooms/:id/threads` landed for `filter`. `since` is the `removalCount` when it was sent: a
- * thread removed after that stays out, and one it shows that was removed before is back. `mark`
- * is the `membershipClock` then: a membership that changed here since stays.
+ * thread removed after that stays out, and one it shows that was removed before is back. The
+ * memberships go in as `installMemberships` says for `read`, when the request was sent.
  */
 export function loadThreadList(
   state: State,
@@ -519,7 +521,7 @@ export function loadThreadList(
   filter: ThreadFilter,
   page: ThreadList,
   since: number,
-  mark?: number,
+  read?: MembershipRead,
 ): State {
   const list = {
     ...page,
@@ -536,7 +538,7 @@ export function loadThreadList(
     ...installMemberships(
       state,
       list.threads.map(({ thread, membership }) => [thread.id, membership] as const),
-      mark,
+      read,
     ),
     users: mergeUserList(state.users, list.users),
     threads: {

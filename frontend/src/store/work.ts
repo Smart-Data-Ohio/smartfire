@@ -67,9 +67,10 @@ export interface WorkSlice {
 
 /** A read captures only fields outside WorkFacts.updatedAt, never record freshness. */
 export interface WorkRead {
+  /** The request's send order; it also orders the memberships replies bring (see `membershipCurrent`). */
   readonly at: number;
   readonly since: number;
-  /** The `membershipClock` when the request was sent (see `installMemberships`). */
+  /** The `membershipClock` when the request was sent (see `membershipCurrent`). */
   readonly mark: number;
   readonly threads: State["threads"];
   /** Per-thread overrides for a reply's own tracking intent. */
@@ -413,7 +414,7 @@ export function loadWorkThreadDetail(
   const thread = next.threads[id] ?? detail.thread;
 
   const merged = mergeWorkDetail(
-    loadThreadDetail(next, { ...detail, thread }, since, read?.mark),
+    loadThreadDetail(next, { ...detail, thread }, since, read),
     detail,
     read,
   );

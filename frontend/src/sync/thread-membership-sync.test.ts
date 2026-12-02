@@ -5,11 +5,15 @@ import { membershipFixture, threadFixture } from "../features/threads/test-fixtu
 import { threadDetailFixture } from "../features/work/test-fixtures.ts";
 import type { ThreadList } from "../gen/ThreadList.ts";
 import type { ThreadMembership } from "../gen/ThreadMembership.ts";
+import { defaultBoardQuery } from "../store/boards.ts";
 import type { SyncEvent } from "../store/model.ts";
 import { mutations, store } from "../store/store.ts";
+import { captureWorkRead } from "../store/work.ts";
+import { BOARD, boardListing, boardThread } from "../test/board-fixtures.ts";
 import { list, markRead } from "./thread-actions.ts";
 import { beginThreadLoad, loadThreadHeader } from "./thread-loads.ts";
 import { reconcileMembership, unreadsToReconcile } from "./thread-membership-sync.ts";
+import { prefetchMemberships } from "./thread-prefetch.ts";
 
 const THREAD = 70;
 
@@ -352,5 +356,279 @@ describe("a list or detail asked for before a thread.read", () => {
 
       expect(held()).toEqual(member());
     }).pipe(Effect.provide(FakeApi.layerClient)),
+  );
+});
+
+/**
+ * Holds each `GET /threads/70` and `GET /rooms/4/threads` until the test answers it with a
+ * membership, so replies can land in any order. `next*` waits for the next request (it has been
+ * sent) and resolves to what answers it.
+ */
+const heldReplies = Effect.gen(function* () {
+  const fake = yield* FakeApi;
+  const details = yield* Queue.unbounded<Deferred.Deferred<ThreadMembership | null>>();
+
+  const lists = yield* Queue.unbounded<{
+    readonly filter: string | undefined;
+    readonly answer: Deferred.Deferred<ThreadMembership | null>;
+  }>();
+
+  yield* fake.route(`GET /threads/${THREAD}`, () =>
+    Effect.gen(function* () {
+      const answer = yield* Deferred.make<ThreadMembership | null>();
+
+      yield* Queue.offer(details, answer);
+
+      return detail(yield* Deferred.await(answer));
+    }),
+  );
+
+  yield* fake.route(`GET /rooms/${ROOM}/threads`, (request) =>
+    Effect.gen(function* () {
+      const answer = yield* Deferred.make<ThreadMembership | null>();
+      yield* Queue.offer(lists, { filter: request.query?.state, answer });
+
+      const page: ThreadList = {
+        threads: [
+          {
+            thread: threadFixture(THREAD, { roomId: ROOM }),
+            membership: yield* Deferred.await(answer),
+          },
+        ],
+        users: [],
+      };
+
+      return page;
+    }),
+  );
+
+  const requests = Effect.map(fake.requests, (all) =>
+    all.filter(
+      (request) =>
+        request.method === "GET" &&
+        (request.path === `/threads/${THREAD}` || request.path === `/rooms/${ROOM}/threads`),
+    ),
+  );
+
+  return { nextDetail: Queue.take(details), nextList: Queue.take(lists), requests };
+});
+
+/** Opens the thread's pane: its header is asked for as a fresh load. */
+const openPane = () => Effect.forkChild(loadThreadHeader(THREAD, beginThreadLoad(THREAD, null)));
+
+const answerWith = (
+  answer: Deferred.Deferred<ThreadMembership | null>,
+  membership: ThreadMembership | null,
+) => Deferred.succeed(answer, membership);
+
+const following = member({ involvement: "everything", unreadAt: null });
+
+const mentioned = member({ involvement: "mentions", unreadAt: null });
+
+describe("overlapping replies, nothing changed here between them", () => {
+  afterEach(() => mutations.reset());
+
+  it.effect.each(["list first", "detail first"])(
+    "keep a newer detail's membership over an older room list landing %s",
+    (order) =>
+      Effect.gen(function* () {
+        const server = yield* heldReplies;
+        const listing = yield* Effect.forkChild(list(ROOM, "active"));
+        const older = yield* server.nextList;
+        const loading = yield* openPane();
+        const newer = yield* server.nextDetail;
+
+        if (order === "list first") {
+          yield* answerWith(older.answer, mentioned);
+          yield* Fiber.join(listing);
+          yield* answerWith(newer, following);
+          yield* Fiber.join(loading);
+        } else {
+          yield* answerWith(newer, following);
+          yield* Fiber.join(loading);
+          yield* answerWith(older.answer, mentioned);
+          yield* Fiber.join(listing);
+        }
+
+        expect(held()).toEqual(following);
+        expect(store.getState().threadPanes[THREAD]?.status).toBe("ready");
+        expect(store.getState().roomThreads[ROOM]?.ids).toEqual([THREAD]);
+        expect(yield* server.requests).toHaveLength(2);
+      }).pipe(Effect.provide(FakeApi.layerClient)),
+  );
+
+  it.effect("keep the current tab's membership over a stale tab's landing first", () =>
+    Effect.gen(function* () {
+      const server = yield* heldReplies;
+      const active = yield* Effect.forkChild(list(ROOM, "active"));
+      const stale = yield* server.nextList;
+      const all = yield* Effect.forkChild(list(ROOM, "all"));
+      const current = yield* server.nextList;
+
+      expect([stale.filter, current.filter]).toEqual(["active", "all"]);
+
+      yield* answerWith(stale.answer, mentioned);
+      yield* Fiber.join(active);
+      yield* answerWith(current.answer, following);
+      yield* Fiber.join(all);
+
+      expect(held()).toEqual(following);
+      expect(store.getState().roomThreads[ROOM]).toEqual({
+        filter: "all",
+        ids: [THREAD],
+        status: "ready",
+      });
+    }).pipe(Effect.provide(FakeApi.layerClient)),
+  );
+
+  it.effect("keep the pane's detail over the room's prefetch landing first", () =>
+    Effect.gen(function* () {
+      const server = yield* heldReplies;
+      const prefetch = yield* Effect.forkChild(prefetchMemberships(ROOM));
+      const older = yield* server.nextList;
+      const loading = yield* openPane();
+      const newer = yield* server.nextDetail;
+
+      yield* answerWith(older.answer, mentioned);
+      yield* Fiber.join(prefetch);
+      expect(held()).toEqual(mentioned);
+
+      yield* answerWith(newer, following);
+      yield* Fiber.join(loading);
+
+      expect(held()).toEqual(following);
+    }).pipe(Effect.provide(FakeApi.layerClient)),
+  );
+
+  it.effect("don't make a membership check ask again when the pane's detail lands first", () =>
+    Effect.gen(function* () {
+      const server = yield* heldReplies;
+      const check = yield* receive([unread]);
+      const asked = yield* server.nextDetail;
+      const loading = yield* openPane();
+      const newer = yield* server.nextDetail;
+      const unreadFollowing = member({ unreadAt: "2026-10-06T11:00:00.000Z" });
+
+      yield* answerWith(newer, unreadFollowing);
+      yield* Fiber.join(loading);
+      yield* answerWith(asked, member({ involvement: "mentions" }));
+      yield* Fiber.join(check);
+
+      expect(held()).toEqual(unreadFollowing);
+      expect(yield* server.requests).toHaveLength(2);
+    }).pipe(Effect.provide(FakeApi.layerClient)),
+  );
+
+  it.effect("let a newer detail replace the null a membership check installed first", () =>
+    Effect.gen(function* () {
+      const server = yield* heldReplies;
+
+      mutations.setThreadMembership(THREAD, null);
+      const check = yield* receive([unread]);
+      const asked = yield* server.nextDetail;
+      const loading = yield* openPane();
+      const newer = yield* server.nextDetail;
+
+      yield* answerWith(asked, null);
+      yield* Fiber.join(check);
+      expect(held()).toBeNull();
+
+      yield* answerWith(newer, following);
+      yield* Fiber.join(loading);
+
+      expect(held()).toEqual(following);
+      expect(yield* server.requests).toHaveLength(2);
+    }).pipe(Effect.provide(FakeApi.layerClient)),
+  );
+});
+
+describe("a thread.read during the first load of a thread's detail", () => {
+  afterEach(() => mutations.reset());
+
+  it.effect("asks for the membership again instead of leaving it unknown", () =>
+    Effect.gen(function* () {
+      const server = yield* heldReplies;
+      const loading = yield* openPane();
+      const first = yield* server.nextDetail;
+
+      mutations.applyEvents([threadRead], NOW);
+      yield* answerWith(first, member());
+
+      const again = yield* server.nextDetail;
+
+      expect(store.getState().threadPanes[THREAD]?.status).toBe("ready");
+      expect(THREAD in store.getState().threadMemberships).toBe(false);
+
+      yield* answerWith(again, member({ unreadAt: null }));
+      yield* Fiber.join(loading);
+
+      expect(held()).toEqual(member({ unreadAt: null }));
+      expect(yield* server.requests).toHaveLength(2);
+    }).pipe(Effect.provide(FakeApi.layerClient)),
+  );
+
+  it.effect("stops at a not-a-member answer", () =>
+    Effect.gen(function* () {
+      const server = yield* heldReplies;
+      const loading = yield* openPane();
+      const first = yield* server.nextDetail;
+
+      mutations.applyEvents([threadRead], NOW);
+      yield* answerWith(first, member());
+      yield* answerWith(yield* server.nextDetail, null);
+      yield* Fiber.join(loading);
+
+      expect(held()).toBeNull();
+      expect(yield* server.requests).toHaveLength(2);
+    }).pipe(Effect.provide(FakeApi.layerClient)),
+  );
+});
+
+describe("replies installed without a pane", () => {
+  afterEach(() => mutations.reset());
+
+  it("keep a thread.read that landed while a regained thread's detail was on its way", () => {
+    mutations.setThreadMembership(THREAD, member());
+    const read = captureWorkRead(store.getState());
+
+    mutations.applyEvents([threadRead], NOW);
+    mutations.regainedThread(detail(member()), read);
+
+    expect(held()).toEqual(member({ unreadAt: null }));
+    expect(store.getState().threads[THREAD]).toBeDefined();
+    expect(store.getState().threadPanes[THREAD]).toBeUndefined();
+  });
+
+  it.each(["a thread.read landed", "a newer detail landed"])(
+    "keep the store's membership when %s while a board listing was on its way",
+    (overtaken) => {
+      const post = boardThread(THREAD);
+
+      mutations.setThreadMembership(THREAD, member());
+      mutations.setBoardLoading(BOARD, defaultBoardQuery);
+      const generation = store.getState().boards[BOARD]?.generation ?? -1;
+      const read = captureWorkRead(store.getState());
+
+      if (overtaken === "a thread.read landed") {
+        mutations.applyEvents([threadRead], NOW);
+      } else {
+        const newer = captureWorkRead(store.getState());
+
+        mutations.loadThreadDetail(
+          { ...detail(member({ unreadAt: null })), thread: post },
+          newer.since,
+          newer,
+        );
+      }
+
+      mutations.loadBoardListing(
+        { ...boardListing([post]), posts: [{ thread: post, membership: member() }] },
+        generation,
+        read,
+      );
+
+      expect(held()).toEqual(member({ unreadAt: null }));
+      expect(store.getState().boards[BOARD]?.status).toBe("ready");
+    },
   );
 });

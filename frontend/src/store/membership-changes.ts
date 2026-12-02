@@ -1,15 +1,27 @@
 /**
- * When the viewer's thread memberships last changed here. A request for memberships (a room's
- * thread list, a thread's detail, a board's listing, a membership check, a room's prefetch) takes
- * the `membershipClock` as its mark when sent (`WorkRead.mark` for the loaders that `settled`
- * runs); whatever changed after that mark (a `thread.read` or `thread.unread`, a mark-read, a
- * leave, a removal, another reply landing) is newer than its reply, which then leaves that
- * thread's membership alone.
+ * Which reply's memberships the store keeps. Two things make a reply's membership older than the
+ * store's:
+ *
+ * - A change here after it was asked for: a `thread.read` or `thread.unread`, a mark-read, a
+ *   follow or leave, a removal. Each of those advances the `membershipClock`, and a request takes
+ *   the clock as its mark when sent (`WorkRead.mark`).
+ * - Another reply installed first that was asked for later. Each reply records the order its
+ *   request was sent in (`WorkRead.at`) per thread, so an older one landing after it is dropped.
+ *
+ * Replies themselves don't advance the clock: two requests sent with nothing changing in between
+ * share a mark, and whichever landed first would otherwise drop the other.
  */
+import { nextObservation } from "../lib/request-observation.ts";
 import type { ThreadMembership } from "./model.ts";
 import type { State } from "./state.ts";
 
-/** Records that the memberships of `threadIds` changed now, held or not. */
+/** When a request for memberships was sent: the `membershipClock` then, and its send order. */
+export interface MembershipRead {
+  readonly mark: number;
+  readonly at: number;
+}
+
+/** Records that the memberships of `threadIds` changed here now, held or not. */
 export function noteMembershipChanges(state: State, threadIds: Iterable<number>): State {
   const ids = [...threadIds];
 
@@ -29,35 +41,46 @@ export function noteMembershipChanges(state: State, threadIds: Iterable<number>)
   };
 }
 
-/** The thread's membership changed after a request marked `mark` was sent. */
+/** The thread's membership changed here after a request marked `mark` was sent. */
 export function membershipChangedSince(state: State, threadId: number, mark: number): boolean {
   return (state.membershipChanges[threadId] ?? 0) > mark;
 }
 
+/** Nothing here and no reply asked for later replaced the thread's membership since `read`. */
+export function membershipCurrent(state: State, threadId: number, read: MembershipRead): boolean {
+  return (
+    !membershipChangedSince(state, threadId, read.mark) &&
+    (state.membershipReadAt[threadId] ?? 0) <= read.at
+  );
+}
+
 /**
- * Installs a reply's memberships and notes them, except those that changed here after `mark`,
- * the `membershipClock` when its request was sent: the store's are newer. Without a mark (a
- * reply whose send wasn't recorded) every one is installed.
+ * Installs a reply's memberships, except those that `membershipCurrent` says are older than the
+ * store's. Without a `read` (a reply whose send wasn't recorded) every one is installed, as if
+ * asked for now.
  */
 export function installMemberships(
   state: State,
   memberships: readonly (readonly [number, ThreadMembership | null])[],
-  mark: number | undefined,
+  read: MembershipRead | undefined,
 ): State {
   const fresh =
-    mark === undefined
+    read === undefined
       ? memberships
-      : memberships.filter(([threadId]) => !membershipChangedSince(state, threadId, mark));
+      : memberships.filter(([threadId]) => membershipCurrent(state, threadId, read));
 
   if (fresh.length === 0) {
     return state;
   }
 
+  const at = read?.at ?? nextObservation();
+
   return {
-    ...noteMembershipChanges(
-      state,
-      fresh.map(([threadId]) => threadId),
-    ),
+    ...state,
     threadMemberships: { ...state.threadMemberships, ...Object.fromEntries(fresh) },
+    membershipReadAt: {
+      ...state.membershipReadAt,
+      ...Object.fromEntries(fresh.map(([threadId]) => [threadId, at])),
+    },
   };
 }

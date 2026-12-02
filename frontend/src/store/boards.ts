@@ -8,7 +8,7 @@ import type { BoardTagCatalog } from "../gen/BoardTagCatalog.ts";
 import type { BoardTagCount } from "../gen/BoardTagCount.ts";
 import type { Thread } from "../gen/Thread.ts";
 import { caselessEqual } from "../lib/case-fold.ts";
-import { installMemberships } from "./membership-changes.ts";
+import { installMemberships, type MembershipRead } from "./membership-changes.ts";
 import { mergeUserList } from "./ordering.ts";
 import type { State } from "./state.ts";
 
@@ -135,14 +135,14 @@ export function setBoardError(
 }
 
 /**
- * A stale response changes neither the selected query nor the live facts other views hold.
- * `mark` is the `membershipClock` when it was asked for: a membership that changed here since stays.
+ * A stale response changes neither the selected query nor the live facts other views hold. The
+ * memberships go in as `installMemberships` says for `read`, when the listing was asked for.
  */
 export function loadBoardListing(
   state: State,
   listing: BoardListing,
   generation: number,
-  mark?: number,
+  read?: MembershipRead,
 ): State {
   const held = state.boards[listing.roomId];
 
@@ -160,7 +160,7 @@ export function loadBoardListing(
     ...installMemberships(
       state,
       posts.map(({ thread, membership }) => [thread.id, membership] as const),
-      mark,
+      read,
     ),
     removedThreads,
     users: mergeUserList(state.users, listing.users),

@@ -7,24 +7,25 @@
 import { Effect } from "effect";
 import * as api from "../api/thread-endpoints.ts";
 import type { ThreadList } from "../gen/ThreadList.ts";
-import { membershipChangedSince, noteMembershipChanges } from "../store/membership-changes.ts";
+import { installMemberships, type MembershipRead } from "../store/membership-changes.ts";
 import { mergeUserList } from "../store/ordering.ts";
 import type { State } from "../store/state.ts";
 import { store } from "../store/store.ts";
 import { uncertainSince } from "../store/threads.ts";
+import { captureWorkRead } from "../store/work.ts";
 
 /**
  * Adds what the store doesn't know yet: thread records it lacks (a held record may be newer) and
  * memberships it has never seen (a held one came from the pane or an event, so it's fresher).
- * `since` and `mark` are the `removalCount` and `membershipClock` when the list was asked for: a
- * thread removed since stays out, and so does a membership that changed since (a `thread.read`
- * for one the store didn't hold), as the list's is older.
+ * `since` is the `removalCount` when the list was asked for, so a thread removed since stays out;
+ * `read` is when it was asked for, so a membership that changed since (a `thread.read` for one the
+ * store didn't hold) stays out too, as the list's is older (see `installMemberships`).
  */
 export function mergeThreadSummaries(
   state: State,
   list: ThreadList,
   since: number,
-  mark: number,
+  read: MembershipRead,
 ): State {
   const known = list.threads.filter(
     ({ thread }) =>
@@ -33,28 +34,24 @@ export function mergeThreadSummaries(
 
   const fresh = known.filter((summary) => state.threads[summary.thread.id] === undefined);
 
-  const unknown = known.filter(
-    ({ thread }) =>
-      !(thread.id in state.threadMemberships) && !membershipChangedSince(state, thread.id, mark),
+  const installed = installMemberships(
+    state,
+    known
+      .filter(({ thread }) => !(thread.id in state.threadMemberships))
+      .map(({ thread, membership }) => [thread.id, membership] as const),
+    read,
   );
 
-  if (fresh.length === 0 && unknown.length === 0) {
+  if (fresh.length === 0 && installed === state) {
     return state;
   }
 
   return {
-    ...noteMembershipChanges(
-      state,
-      unknown.map(({ thread }) => thread.id),
-    ),
+    ...installed,
     users: mergeUserList(state.users, list.users),
     threads: {
       ...state.threads,
       ...Object.fromEntries(fresh.map((summary) => [summary.thread.id, summary.thread])),
-    },
-    threadMemberships: {
-      ...state.threadMemberships,
-      ...Object.fromEntries(unknown.map((summary) => [summary.thread.id, summary.membership])),
     },
   };
 }
@@ -63,12 +60,12 @@ export function mergeThreadSummaries(
 export const prefetchMemberships = Effect.fn("threads.prefetchMemberships")(function* (
   roomId: number,
 ) {
-  const { removalCount: since, membershipClock: mark } = store.getState();
+  const read = captureWorkRead(store.getState());
 
   yield* api.threads(roomId, "active").pipe(
     Effect.tap((list) =>
       Effect.sync(() =>
-        store.setState((state) => mergeThreadSummaries(state, list, since, mark), true),
+        store.setState((state) => mergeThreadSummaries(state, list, read.since, read), true),
       ),
     ),
     Effect.catch((error) => Effect.logDebug("thread prefetch failed", error.message)),

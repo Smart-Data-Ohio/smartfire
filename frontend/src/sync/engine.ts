@@ -867,13 +867,13 @@ export class Engine extends Context.Service<
               scope,
             );
           } else {
-            const since = store.getState().removalCount;
+            const read = captureWorkRead(store.getState());
 
             yield* Effect.forkIn(
               refetchThread(threadId).pipe(
                 Effect.tap((detail) =>
                   Effect.sync(() => {
-                    if (detail !== null) mutations.regainedThread(detail, since);
+                    if (detail !== null) mutations.regainedThread(detail, read);
                   }),
                 ),
                 Effect.catch((error) =>
