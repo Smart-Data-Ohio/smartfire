@@ -38,7 +38,11 @@ pub fn client_host(client_id: &str) -> String {
 }
 
 pub fn redirect_url(value: &str) -> Option<Url> {
-    if value.len() > 2048 || value.bytes().any(|b| b.is_ascii_control()) || value.contains('\\') {
+    if value.len() > 2048
+        || value != value.trim()
+        || value.bytes().any(|b| b.is_ascii_control())
+        || value.contains('\\')
+    {
         return None;
     }
     let url = Url::parse(value).ok()?;
@@ -82,11 +86,20 @@ fn strip_loopback_port(uri: &str) -> Option<(&str, &str)> {
     // Already validated by `redirect_url` (no userinfo, fragment, backslash, or control chars).
     let authority_end = after_scheme.find(['/', '?']).unwrap_or(after_scheme.len());
     let (authority, tail) = after_scheme.split_at(authority_end);
-    let host_len = if authority.starts_with('[') {
-        authority.find(']')? + 1
+    let (host_len, rest) = if authority.starts_with('[') {
+        let close = authority.find(']')? + 1;
+        (close, &authority[close..])
+    } else if let Some(colon) = authority.find(':') {
+        (colon, &authority[colon..])
     } else {
-        authority.find(':').unwrap_or(authority.len())
+        (authority.len(), "")
     };
+    if !rest.is_empty() {
+        let port = rest.strip_prefix(':')?;
+        if !port.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+    }
     Some((&uri[..sep + 3 + host_len], tail))
 }
 
@@ -416,6 +429,8 @@ mod tests {
             ("http://localhost/callback", "http://localhost:6274\\a\\../callback"),
             ("http://localhost/callback", "http://local\thost:6274/callback"),
             ("http://localhost", "http://localhost:6274/"),
+            ("http://localhost", "http://localhost:6274 "),
+            ("http://localhost:6274", "http://localhost:6274 "),
             ("https://client.example/callback", "https://client.example:444/callback"),
         ] {
             assert!(!redirect_matches(registered, requested), "{requested}");

@@ -319,11 +319,7 @@ async fn authorize(c: &mut Ctx) -> Result {
     // Count exactly the Rails JSON string the session serializer will encode,
     // including HTML escaping, before encryption and the metadata's Base64 layers.
     let return_url_too_long = rails_compat::json_encode(&json!(&return_url)).len() > 1024;
-    let previous_return_to = c
-        .session()
-        .get(concerns::session_keys::RETURN_TO_KEY)
-        .cloned();
-    let previous_csrf = c.session().get("_csrf_token").cloned();
+    let session_checkpoint = c.snapshot_session();
     c.set_current(concerns::AuthenticationReturnUrl(return_url));
     let before = concerns::before_actions(c, Before::default()).await;
     let saved_return_url = c
@@ -335,21 +331,21 @@ async fn authorize(c: &mut Ctx) -> Result {
         // alone, so they must never be disturbed here.
         if concerns::signed_in(c) {
             // A signed-in owner sent to mandatory 2FA setup keeps their live session and gate
-            // redirect; drop only the oversized return URL so the cookie stays within budget.
+            // redirect; roll back the provisional return URL so no oversized cookie is written.
             if return_url_too_long || !c.session_cookie_fits_with_headroom(1024) {
-                restore_session_key(c, concerns::session_keys::RETURN_TO_KEY, previous_return_to);
+                c.restore_session(session_checkpoint);
             }
         } else if return_url_too_long {
-            // Preserve any existing anonymous session state (CSRF token or in-flight Google sign-in).
-            restore_session_key(c, concerns::session_keys::RETURN_TO_KEY, previous_return_to);
+            // Roll back provisional session writes so the refusal emits no `_campfire_session`
+            // Set-Cookie and cannot overwrite another tab's concurrent sign-in state.
+            c.restore_session(session_checkpoint);
             return authorization_error(c, &redirect, state.as_deref(), "invalid_request", None);
         } else {
             // Include the sign-in page's CSRF now and reserve wire bytes for flash and
             // pending second-factor fields. The final write still has an overflow refusal.
             c.form_authenticity_token();
             if !c.session_cookie_fits_with_headroom(1024) {
-                restore_session_key(c, concerns::session_keys::RETURN_TO_KEY, previous_return_to);
-                restore_session_key(c, "_csrf_token", previous_csrf);
+                c.restore_session(session_checkpoint);
                 return authorization_error(c, &redirect, state.as_deref(), "invalid_request", None);
             }
         }
@@ -842,15 +838,4 @@ async fn revoke(c: &mut Ctx) -> Result {
         }
     }
     Ok(c.head(StatusCode::OK))
-}
-
-fn restore_session_key(c: &mut Ctx, key: &str, previous: Option<serde_json::Value>) {
-    match previous {
-        Some(value) => {
-            c.session().insert(key, value);
-        }
-        None => {
-            c.session().remove(key);
-        }
-    }
 }

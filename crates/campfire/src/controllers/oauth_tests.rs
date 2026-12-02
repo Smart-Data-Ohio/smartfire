@@ -1623,7 +1623,11 @@ async fn oauth_cookie_serialization_overflow_with_existing_session_redirects() {
     let key = campfire_kit::session::SESSION_KEY;
     let raw = crypto.encrypt_cookie(
         key,
-        &json!({"session_id":"a".repeat(32),"existing":"a".repeat(1800)}),
+        &json!({
+            "session_id": "a".repeat(32),
+            "existing": "a".repeat(1800),
+            "google_sign_in_request": {"state": "in-flight-headroom-state"}
+        }),
         None,
     );
     let cookie = format!("{key}={}", campfire_kit::cookies::escape(&raw));
@@ -1637,6 +1641,25 @@ async fn oauth_cookie_serialization_overflow_with_existing_session_redirects() {
     let state = "overflow state & < >";
     let reply = browser.get(&authorize_with_state(REDIRECT, state)).await;
     assert_oauth_cookie_budget(&reply);
+    assert!(
+        !reply
+            .headers
+            .get_all("set-cookie")
+            .iter()
+            .any(|v| v.to_str().unwrap_or_default().starts_with("_campfire_session=")),
+        "headroom refusal must not emit _campfire_session Set-Cookie"
+    );
+    let session_after =
+        crate::controllers::spa::signed_out_contracts_tests::browser_session(&f.app, &browser);
+    assert_eq!(
+        session_after["google_sign_in_request"]["state"],
+        "in-flight-headroom-state"
+    );
+    assert!(
+        session_after.get("_csrf_token").is_none(),
+        "headroom refusal must not persist a provisional _csrf_token"
+    );
+    assert!(session_after.get("return_to_after_authenticating").is_none());
     assert_eq!(reply.status.as_u16(), 302);
     let callback = url::Url::parse(reply.location().unwrap()).unwrap();
     assert_eq!(callback.host_str(), Some("client.example"));
@@ -2777,6 +2800,14 @@ async fn oauth_long_state_preserves_pending_two_factor_challenge_and_setup_gate(
     }
     let refused = visitor.get(&authorize_with_state(REDIRECT, &state)).await;
     assert_eq!(refused.status.as_u16(), 302);
+    assert!(
+        !refused
+            .headers
+            .get_all("set-cookie")
+            .iter()
+            .any(|v| v.to_str().unwrap_or_default().starts_with("_campfire_session=")),
+        "oversize refusal must not emit _campfire_session Set-Cookie"
+    );
     assert!(
         refused
             .location()
