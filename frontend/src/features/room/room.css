@@ -641,6 +641,16 @@
     padding-top: 2px;
   }
 
+  /* Compact has no avatar column (--message-gutter is 0), so the avatar and hover time go too:
+     drawn there, they cover the author's name. */
+  :root[data-density="compact"] .message {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  :root[data-density="compact"] .message-gutter {
+    display: none;
+  }
+
   .message-hover-time {
     display: block;
     padding-top: 3px;
