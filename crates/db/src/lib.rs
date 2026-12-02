@@ -17,6 +17,7 @@ pub mod fixtures;
 pub mod migrations;
 pub mod models;
 pub mod rich_text;
+pub mod room_counts;
 pub mod schema;
 pub mod time;
 
@@ -31,6 +32,7 @@ pub use events::{
 };
 pub use models::*;
 pub use rich_text::{BasicRichText, RichText};
+pub use room_counts::RoomCounts;
 pub use rusqlite::Connection;
 pub use time::{Clock, SystemClock, TestClock, Timestamp};
 

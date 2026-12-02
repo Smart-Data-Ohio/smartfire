@@ -1100,6 +1100,52 @@ async fn a_quiet_tab_releases_its_count_while_another_kept_the_room_fresh() {
     server.abort();
 }
 
+#[tokio::test]
+async fn a_lapsed_sync_tab_does_not_disconnect_a_classic_presence_that_reset_the_count() {
+    use crate::channels::tests::support::{classic_cable, room_identifier};
+
+    let Some((a, clock)) = app_with_shifted_clock().await else {
+        return;
+    };
+    let (addr, server) = serve(&a).await;
+    let cookie = a.sign_in(DAVID).await.cookie_header();
+
+    let tab = davids_tab_on_the_direct_room(addr, &cookie).await;
+    assert_eq!(davids_direct_membership(&a).await.2, 1);
+
+    // The sync tab misses its heartbeats past CONNECTION_TTL; a classic window then opens the
+    // room, which resets the lapsed count to its own.
+    shift(&clock, jiff::SignedDuration::from_secs(70));
+    let mut classic = classic_cable(addr, &cookie).await;
+    let presence = room_identifier("PresenceChannel", DIRECT_DAVID_JASON);
+    classic.confirm(&presence).await;
+    let (_, connected_at, connections) = davids_direct_membership(&a).await;
+    assert!(connected_at.is_some());
+    assert_eq!(connections, 1, "the lapsed count was reset");
+
+    // The stale sync tab closing takes back nothing: its count went with the reset.
+    close_device(&a, tab, 0).await;
+    let (_, connected_at, connections) = davids_direct_membership(&a).await;
+    assert!(
+        connected_at.is_some(),
+        "the classic window is still looking"
+    );
+    assert_eq!(connections, 1);
+
+    // The classic window's own count is still its to give back.
+    classic.unsubscribe(&presence).await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while davids_direct_membership(&a).await.2 != 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the classic window released its count");
+    let (_, connected_at, connections) = davids_direct_membership(&a).await;
+    assert_eq!((connected_at, connections), (None, 0));
+    server.abort();
+}
+
 /// A room David isn't a member of.
 async fn a_room_david_is_not_in(a: &TestApp) -> i64 {
     a.db()

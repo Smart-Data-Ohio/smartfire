@@ -98,6 +98,7 @@ import { serverNow } from "../store/server-clock.ts";
 import type { State } from "../store/state.ts";
 import { mutations, sidebarRowClock, store } from "../store/store.ts";
 import { loadUnreadCount } from "./activity-actions.ts";
+import { type SignedOutHere, signOutWithPushCleanup } from "./push-enrollment.ts";
 import { runAction } from "./runtime.ts";
 import { applySettingsSnapshot, beginSettingsEpoch, settingsEpoch } from "./settings-snapshot.ts";
 import { onResync } from "./signals.ts";
@@ -108,6 +109,7 @@ export {
   type PushEnrollmentOutcome,
   type PushPermission,
   releasePushAfterSignOut,
+  type SignedOutHere,
   unsubscribePushEndpoint,
 } from "./push-enrollment.ts";
 
@@ -258,13 +260,12 @@ export const settings = {
     runAction(revokeSession(sessionId, endpoint)),
 
   /**
-   * Signs this browser out, dropping its push subscription (`endpoint`) with it. Resolves
-   * whether the server removed a saved subscription for it: `false` once another device removed
-   * it, or when there was none.
+   * Signs this browser out and drops its push subscription with it, on the server and then in
+   * the browser. Rejects, changing nothing locally, when the server keeps the session.
    */
-  signOutHere: (endpoint: string | null): Promise<boolean> =>
-    runAction(signOut({ pushSubscriptionEndpoint: endpoint })).then(
-      (answer) => answer.kind === "navigate" && answer.pushSubscriptionRemoved === true,
+  signOutHere: (): Promise<SignedOutHere> =>
+    signOutWithPushCleanup((endpoint) =>
+      runAction(signOut({ pushSubscriptionEndpoint: endpoint })),
     ),
 
   revokeOtherSessions: (): Promise<SessionList> => runAction(revokeOtherSessions()),

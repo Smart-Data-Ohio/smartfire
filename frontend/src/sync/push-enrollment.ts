@@ -1,4 +1,6 @@
 import { Option, Schema } from "effect";
+import { inlineBoot } from "../api/boot.ts";
+import type { AuthResponse } from "../api/schema/auth.ts";
 import type { CreatePushSubscription } from "../gen/CreatePushSubscription.ts";
 import type { DeviceClass } from "../gen/DeviceClass.ts";
 import type { PushPublicKey } from "../gen/PushPublicKey.ts";
@@ -55,6 +57,50 @@ export interface PushEnrollmentApi {
   pushSubscriptions(): Promise<PushSubscriptionList>;
   createPushSubscription(body: CreatePushSubscription): Promise<PushSubscriptionList>;
   removePushSubscription(subscriptionId: number): Promise<PushSubscriptionList>;
+}
+
+/** The Web Locks name every tab's push enrollment changes take turns under. */
+export const PUSH_ENROLLMENT_LOCK = "campfire:push-enrollment";
+
+/** The part of `navigator.locks` the enrollment lock uses. */
+export interface PushLocks {
+  request<T>(name: string, callback: () => Promise<T>): Promise<T>;
+}
+
+/** The in-tab queue for browsers without Web Locks: each change starts once the last settled. */
+let lockQueue: Promise<unknown> = Promise.resolve();
+
+/**
+ * Runs `task` holding the push enrollment lock, shared by every tab of this origin where the
+ * browser has Web Locks (only within this tab otherwise). Refreshing, enabling and signing out
+ * each read the browser's subscription and then change it or the server's rows, so one tab's
+ * key rotation can't swap the subscription while another tab signs out with the old endpoint.
+ * The lock isn't reentrant: `task` must not take it again.
+ */
+export function withPushLock<T>(
+  task: () => Promise<T>,
+  locks: PushLocks | undefined = globalThis.navigator?.locks,
+): Promise<T> {
+  if (locks !== undefined) return locks.request(PUSH_ENROLLMENT_LOCK, task);
+
+  const run = lockQueue.then(task, task);
+
+  lockQueue = run.catch(() => undefined);
+
+  return run;
+}
+
+/**
+ * Counts this page's confirmed sign-outs. A refresh or enable that was waiting for the lock when
+ * the browser signed out stops instead of saving a subscription for the account that left.
+ */
+let signOutEpoch = 0;
+
+/** The signed-in person: the app's store, else (outside the shell) the page's boot data. */
+function signedInUserId(): number | null {
+  const state = store.getState();
+
+  return state.me?.user.id ?? state.boot?.user.id ?? inlineBoot()?.user.id ?? null;
 }
 
 /** A null boot URL selects the classic UI's worker; an explicit click can install it too. */
@@ -383,7 +429,7 @@ async function rotate(
 export async function releasePushAfterSignOut(
   subscription: Pick<PushSubscription, "endpoint" | "unsubscribe"> | null,
   removedWithSession: boolean,
-  userId: number | null = store.getState().me?.user.id ?? store.getState().boot?.user.id ?? null,
+  userId: number | null = signedInUserId(),
 ): Promise<void> {
   clearRecord(SIGNED_OUT_KEY);
 
@@ -393,6 +439,75 @@ export async function releasePushAfterSignOut(
     writeRecord(SIGNED_OUT_KEY, { userId, endpoint: subscription.endpoint });
 
   if (await subscription.unsubscribe().catch(() => false)) clearRecord(SIGNED_OUT_KEY);
+}
+
+/** What the server answered signing this browser out (`DELETE /api/v1/session`). */
+export type SignOutAnswer = typeof AuthResponse.Type;
+
+/** A sign-out the server confirmed: where it sends the browser next, when it said. */
+export interface SignedOutHere {
+  readonly location: string | null;
+}
+
+/** Said when the server refused a sign-out without a reason. */
+const SIGN_OUT_REFUSED = "Couldn't sign out. Try again.";
+
+/** The server kept the session (a rate limit or a blocked address answers `kind: "error"`). */
+function signOutRefusal(answer: SignOutAnswer): ActionError {
+  if (answer.kind !== "error") return new ActionError("Refused", SIGN_OUT_REFUSED);
+
+  const { fieldErrors } = answer;
+  const message = fieldErrors.base?.[0] ?? Object.values(fieldErrors).flat()[0];
+
+  return new ActionError("Refused", message ?? SIGN_OUT_REFUSED, fieldErrors);
+}
+
+/**
+ * Signs this browser out with `runSignOut`, sending its push subscription's endpoint so the
+ * server drops the saved row with the session, then unsubscribes. It holds the enrollment lock
+ * from reading the subscription to unsubscribing, so a key rotation in flight (in any tab)
+ * finishes first and the endpoint sent is the one the browser ends up holding.
+ *
+ * Only a `navigate` answer (or `Unauthorized`: already signed out) counts as signed out. Any
+ * other answer means the server kept the session: this rejects with its message and leaves the
+ * subscription alone. `userId` is remembered with a subscription the browser fails to drop.
+ */
+export async function signOutWithPushCleanup(
+  runSignOut: (endpoint: string | null) => Promise<SignOutAnswer>,
+  userId: number | null = signedInUserId(),
+  browser = pushBrowser(),
+): Promise<SignedOutHere> {
+  return withPushLock(async () => {
+    const registration = await browser?.currentRegistration().catch(() => undefined);
+    const current = () => registration?.pushManager.getSubscription().catch(() => null) ?? null;
+    const subscription = await current();
+    let answer: SignOutAnswer | null = null;
+
+    try {
+      answer = await runSignOut(subscription?.endpoint ?? null);
+    } catch (error) {
+      if (!(error instanceof ActionError && error.tag === "Unauthorized")) throw error;
+    }
+
+    if (answer !== null && answer.kind !== "navigate") throw signOutRefusal(answer);
+
+    signOutEpoch += 1;
+
+    await releasePushAfterSignOut(
+      subscription,
+      answer?.pushSubscriptionRemoved === true,
+      userId,
+    ).catch(() => undefined);
+
+    // Defensive: a subscription some other path made meanwhile belongs to nobody now.
+    const after = await current();
+
+    if (after !== null && after.endpoint !== subscription?.endpoint) {
+      await after.unsubscribe().catch(() => false);
+    }
+
+    return { location: answer?.location ?? null };
+  });
 }
 
 /** Removes the server's row for `endpoint` when it's still listed; returns the list after. */
@@ -411,12 +526,24 @@ async function forgetEndpoint(
  * for an old server key. Each save names the row it refreshes, so a device removed from another
  * one meanwhile stays removed; one the server no longer lists stays unsaved. Finishes a key
  * rotation an earlier page load left halfway, and saves again the subscription of the account
- * that signed out here when that same account signs back in. Resolves false when it couldn't
- * finish.
+ * that signed out here when that same account signs back in. Runs under the enrollment lock, and
+ * not at all once this page signed out while it waited. Resolves false when it couldn't finish.
  */
 export async function tryRefreshPushSubscription(
   browser = pushBrowser(),
   api: PushEnrollmentApi = settings,
+): Promise<boolean> {
+  const epoch = signOutEpoch;
+
+  return withPushLock(() =>
+    // Signed out here while this waited: the account it would save for has left.
+    signOutEpoch === epoch ? refreshPushSubscription(browser, api) : Promise.resolve(true),
+  );
+}
+
+async function refreshPushSubscription(
+  browser: PushBrowser | null,
+  api: PushEnrollmentApi,
 ): Promise<boolean> {
   const me = store.getState().me;
 
@@ -565,58 +692,76 @@ export async function enablePushNotifications(
 
     if (granted !== "granted") return { kind: "denied", permission: granted };
 
-    const { publicKey } = await api.pushPublicKey();
+    const epoch = signOutEpoch;
 
-    if (publicKey === null)
-      return { kind: "failed", message: "Push notifications are not configured." };
-
-    const key = applicationServerKey(publicKey);
-    const registration = await browser.register();
-
-    await selectedWorker(registration, browser);
-
-    let existing = await registration.pushManager.getSubscription();
-    let replaced: string | null = null;
-
-    // A subscription made for an earlier VAPID key never receives this server's pushes.
-    if (existing !== null && !subscribedWithKey(existing, key)) {
-      const oldEndpoint = existing.endpoint;
-      const list = await api.pushSubscriptions().catch(() => null);
-      const saved = list?.pushSubscriptions.find((row) => row.endpoint === oldEndpoint);
-
-      // As in a background rotation: a page closed after the unsubscribe can still finish it.
-      if (saved !== undefined) writeRecord(ROTATION_KEY, { oldId: saved.id, oldEndpoint });
-
-      await existing.unsubscribe();
-      replaced = existing.endpoint;
-      existing = null;
-    }
-
-    const subscription =
-      existing ??
-      (await registration.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: key,
-      }));
-
-    let list = await savePushSubscription(subscription, browser.deviceClass, api);
-
-    // A rotation an earlier page load left halfway already unsubscribed its endpoint.
-    replaced ??= pendingRotation()?.oldEndpoint ?? null;
-    clearRecord(ROTATION_KEY);
-    clearRecord(SIGNED_OUT_KEY);
-
-    // The replaced endpoint's row would only fail; a failure to drop it leaves it listed.
-    if (replaced !== null && replaced !== subscription.endpoint)
-      list = await forgetEndpoint(list, replaced, api).catch(() => list);
-
-    return { kind: "enabled", list, endpoint: subscription.endpoint };
+    return await withPushLock(() =>
+      signOutEpoch === epoch
+        ? subscribeAndSave(browser, api)
+        : Promise.resolve<PushEnrollmentOutcome>({
+            kind: "failed",
+            message: "This browser signed out.",
+          }),
+    );
   } catch (error) {
     return {
       kind: "failed",
       message: error instanceof Error ? error.message : "Couldn't enable push notifications.",
     };
   }
+}
+
+/** The rest of enabling, once permission is granted: runs under the enrollment lock. */
+async function subscribeAndSave(
+  browser: PushBrowser,
+  api: PushEnrollmentApi,
+): Promise<PushEnrollmentOutcome> {
+  const { publicKey } = await api.pushPublicKey();
+
+  if (publicKey === null)
+    return { kind: "failed", message: "Push notifications are not configured." };
+
+  const key = applicationServerKey(publicKey);
+  const registration = await browser.register();
+
+  await selectedWorker(registration, browser);
+
+  let existing = await registration.pushManager.getSubscription();
+  let replaced: string | null = null;
+
+  // A subscription made for an earlier VAPID key never receives this server's pushes.
+  if (existing !== null && !subscribedWithKey(existing, key)) {
+    const oldEndpoint = existing.endpoint;
+    // Without the saved rows the old one couldn't be replaced later: fail before unsubscribing.
+    const list = await api.pushSubscriptions();
+    const saved = list.pushSubscriptions.find((row) => row.endpoint === oldEndpoint);
+
+    // As in a background rotation: a page closed after the unsubscribe can still finish it.
+    if (saved !== undefined) writeRecord(ROTATION_KEY, { oldId: saved.id, oldEndpoint });
+
+    await existing.unsubscribe();
+    replaced = existing.endpoint;
+    existing = null;
+  }
+
+  const subscription =
+    existing ??
+    (await registration.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: key,
+    }));
+
+  let list = await savePushSubscription(subscription, browser.deviceClass, api);
+
+  // A rotation an earlier page load left halfway already unsubscribed its endpoint.
+  replaced ??= pendingRotation()?.oldEndpoint ?? null;
+  clearRecord(ROTATION_KEY);
+  clearRecord(SIGNED_OUT_KEY);
+
+  // The replaced endpoint's row would only fail; a failure to drop it leaves it listed.
+  if (replaced !== null && replaced !== subscription.endpoint)
+    list = await forgetEndpoint(list, replaced, api).catch(() => list);
+
+  return { kind: "enabled", list, endpoint: subscription.endpoint };
 }
 
 /** Called after the server removes a device; other browsers' subscriptions stay untouched. */

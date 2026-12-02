@@ -2185,26 +2185,6 @@ async fn leaving_a_thread_in_the_classic_app_republishes_the_row() {
     server.abort();
 }
 
-/// A classic app socket (`/cable`) signed in with `cookie`, past its welcome.
-async fn classic_cable(
-    addr: std::net::SocketAddr,
-    cookie: &str,
-) -> crate::channels::tests::support::Client {
-    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-    let mut request = format!("ws://{addr}/cable").into_client_request().unwrap();
-    let headers = request.headers_mut();
-    headers.insert("origin", format!("http://{addr}").parse().unwrap());
-    headers.insert("cookie", cookie.parse().unwrap());
-    headers.insert(
-        "sec-websocket-protocol",
-        "actioncable-v1-json".parse().unwrap(),
-    );
-    let (socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
-    let mut client = crate::channels::tests::support::Client { socket };
-    assert_eq!(client.next_text().await, r#"{"type":"welcome"}"#);
-    client
-}
-
 #[tokio::test]
 async fn being_present_in_the_classic_app_republishes_the_read_row() {
     let Some(a) = app(true).await else { return };
@@ -2217,7 +2197,8 @@ async fn being_present_in_the_classic_app_republishes_the_read_row() {
 
     let mut sync = Sync::connect(addr, &david.cookie_header(), &[]).await;
     sync.welcome().await;
-    let mut cable = classic_cable(addr, &david.cookie_header()).await;
+    let mut cable =
+        crate::channels::tests::support::classic_cable(addr, &david.cookie_header()).await;
     cable
         .confirm(&crate::channels::tests::support::room_identifier(
             "PresenceChannel",

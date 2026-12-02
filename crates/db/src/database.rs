@@ -958,6 +958,8 @@ pub struct Database {
     writer_query_log: Arc<Mutex<Option<QueryLog>>>,
     env: Env,
     path: PathBuf,
+    /// Which live connections hold each membership's connection counts.
+    room_counts: Arc<crate::RoomCounts>,
 }
 
 impl Database {
@@ -1019,7 +1021,14 @@ impl Database {
             writer_query_log,
             env,
             path: config.path,
+            room_counts: Arc::default(),
         })
+    }
+
+    /// Which live connections (sync or classic presence) hold each membership's connection
+    /// counts, shared by every clone of this database.
+    pub fn room_counts(&self) -> &Arc<crate::RoomCounts> {
+        &self.room_counts
     }
 
     pub fn env(&self) -> &Env {

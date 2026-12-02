@@ -174,7 +174,16 @@ async fn presence_counts_connections_and_refreshes() {
         1
     );
 
+    // The refresh reset the lapsed count to `first`'s alone: `second` leaving takes nothing.
     second.unsubscribe(&presence).await;
+    second
+        .confirm(&identifier(json!({ "channel": "HeartbeatChannel" })))
+        .await;
+    let membership = app.membership("designers", "david").await.unwrap();
+    assert_eq!(membership.connections, 1);
+    assert!(membership.is_connected(app.clock.now()));
+
+    first.unsubscribe(&presence).await;
     eventually("room disconnect to clear connected_at", || async {
         app.membership("designers", "david")
             .await

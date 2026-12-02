@@ -2,8 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { SessionInfo } from "../../gen/SessionInfo.ts";
 import type { SessionList } from "../../gen/SessionList.ts";
 import { clearAppBadge } from "../../lib/app-badge.ts";
-import { ActionError } from "../../sync/run.ts";
-import { releasePushAfterSignOut, settings as settingsActions } from "../../sync/settings.ts";
+import { settings as settingsActions } from "../../sync/settings.ts";
 import { Button } from "../../ui/button.tsx";
 import { Dialog } from "../../ui/dialog.tsx";
 import { toast } from "../../ui/toast-store.ts";
@@ -23,34 +22,11 @@ type Pending =
   | { readonly kind: "others" };
 
 /**
- * This browser's push subscription, if it has one. Its endpoint goes with the sign-out so the
- * server drops the subscription too (the classic sessions controller does the same); the browser
- * unsubscribes only once the server has signed it out.
+ * This browser is signed out (its push subscription went with it): clear the badge and leave for
+ * the sign-in page.
  */
-export async function pushSubscription(): Promise<PushSubscription | null> {
-  if (!("serviceWorker" in navigator)) {
-    return null;
-  }
-
-  const registration = await navigator.serviceWorker.getRegistration(window.location.origin);
-
-  return (await registration?.pushManager.getSubscription()) ?? null;
-}
-
-/** Whether this browser was signed out already: the server answers it `Unauthorized`. */
-function signedOut(error: Error): boolean {
-  return error instanceof ActionError && error.tag === "Unauthorized";
-}
-
-/**
- * This browser is signed out: drop its push subscription and leave for the sign-in page.
- * `removedWithSession` says whether the server removed its saved subscription too.
- */
-function leave(subscription: PushSubscription | null, removedWithSession: boolean): void {
-  void Promise.all([
-    clearAppBadge(),
-    releasePushAfterSignOut(subscription, removedWithSession).catch(() => undefined),
-  ]).then(() => window.location.assign("/app/session/new"));
+function leave(): void {
+  void clearAppBadge().then(() => window.location.assign("/app/session/new"));
 }
 
 /**
@@ -98,21 +74,11 @@ export function SessionsSection() {
     setBusy(true);
 
     if (action.kind === "one" && action.session.current) {
-      void pushSubscription()
-        .catch(() => null)
-        .then((subscription) =>
-          settingsActions.signOutHere(subscription?.endpoint ?? null).then(
-            (removedWithSession) => leave(subscription, removedWithSession),
-            (error: Error) => {
-              if (signedOut(error)) {
-                leave(subscription, false);
-              } else {
-                toastFailure("Couldn't sign that session out", error);
-                setBusy(false);
-              }
-            },
-          ),
-        );
+      // A refusal (a rate limit, say) keeps the session, so this browser stays and stays subscribed.
+      settingsActions.signOutHere().then(leave, (error: Error) => {
+        toastFailure("Couldn't sign that session out", error);
+        setBusy(false);
+      });
 
       return;
     }

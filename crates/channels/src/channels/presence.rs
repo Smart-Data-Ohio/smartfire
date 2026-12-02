@@ -1,8 +1,14 @@
 //! `PresenceChannel` (reference/app/channels/presence_channel.rb): a `RoomChannel` that marks the
 //! membership connected while subscribed (`Membership::Connectable`) and tells the user's other
 //! windows the room has been read.
+//!
+//! Each subscription counts in the membership's connections through the database's
+//! [`RoomCounts`], which the SPA's sync connections share: it takes back only a count it still
+//! holds, so a count another connection reset after it lapsed is left alone.
+use std::sync::Arc;
+
 use campfire_cable::{Channel, ChannelError, ChannelResult, Params, Subscription};
-use campfire_db::{Database, Membership, Room};
+use campfire_db::{Database, Membership, Room, RoomCounts};
 
 use super::broadcasts::read_room;
 use super::{CableUser, room};
@@ -10,18 +16,31 @@ use super::{CableUser, room};
 pub struct PresenceChannel {
     db: Database,
     room: Option<Room>,
+    /// The database's, shared with the sync connections.
+    room_counts: Arc<RoomCounts>,
+    /// This subscription's number in `room_counts`.
+    connection: u64,
 }
 
 impl PresenceChannel {
     pub fn new(db: Database) -> Self {
-        Self { db, room: None }
+        let room_counts = db.room_counts().clone();
+        let connection = room_counts.next_connection();
+        Self {
+            db,
+            room: None,
+            room_counts,
+            connection,
+        }
     }
 
     /// `present`: `membership.present`, then `broadcast_read_room`. Raises (NoMethodError on nil)
-    /// once the membership is gone.
+    /// once the membership is gone. A subscription that already holds a count only reads the
+    /// room again.
     async fn present(&self, sub: &Subscription<CableUser>) -> ChannelResult {
-        let present = |membership: &mut Membership, tx: &mut campfire_db::Tx<'_>| {
-            membership.present(tx)?;
+        let (counts, connection) = (self.room_counts.clone(), self.connection);
+        let present = move |membership: &mut Membership, tx: &mut campfire_db::Tx<'_>| {
+            counts.count(tx, membership, connection, true)?;
             // Single-page app only: an authoritative row after the read.
             campfire_db::models::membership::PresentRead {
                 user_id: membership.user_id,
@@ -39,18 +58,30 @@ impl PresenceChannel {
         Ok(())
     }
 
-    /// `absent`: `membership&.disconnected`, so a membership removed with its room is skipped.
+    /// `absent`: `membership&.disconnected`, so a membership removed with its room is skipped,
+    /// for a count this subscription still holds.
     async fn absent(&self, sub: &Subscription<CableUser>) -> ChannelResult {
-        self.with_membership(sub, |membership, tx| membership.disconnected(tx))
-            .await
-            .map(|_| ())
+        let (counts, connection) = (self.room_counts.clone(), self.connection);
+        let found = self
+            .with_membership(sub, move |membership, tx| {
+                counts.release(tx, membership, connection)
+            })
+            .await?;
+        if !found {
+            let (room_id, _) = self.ids(sub)?;
+            self.room_counts.forget(self.connection, Some(room_id));
+        }
+        Ok(())
     }
 
     /// `refresh`: `membership&.refresh_connection`.
     async fn refresh(&self, sub: &Subscription<CableUser>) -> ChannelResult {
-        self.with_membership(sub, |membership, tx| membership.refresh_connection(tx))
-            .await
-            .map(|_| ())
+        let (counts, connection) = (self.room_counts.clone(), self.connection);
+        self.with_membership(sub, move |membership, tx| {
+            counts.refresh(tx, membership, connection)
+        })
+        .await
+        .map(|_| ())
     }
 
     /// `@room.memberships.find_by(user: current_user)`, which is nil (and so raises
@@ -91,6 +122,13 @@ impl PresenceChannel {
             .as_ref()
             .ok_or_else(|| ChannelError("undefined method 'memberships' for nil".into()))?;
         Ok((room.id, sub.current_user().id))
+    }
+}
+
+impl Drop for PresenceChannel {
+    /// A subscription that ended holds no counts, even one whose `absent` didn't go through.
+    fn drop(&mut self) {
+        self.room_counts.forget(self.connection, None);
     }
 }
 

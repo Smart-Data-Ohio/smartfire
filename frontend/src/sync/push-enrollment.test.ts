@@ -9,15 +9,19 @@ import {
   enablePushNotifications,
   inspectPush,
   keepPushSubscriptionFresh,
+  PUSH_ENROLLMENT_LOCK,
   PUSH_REFRESH_INTERVAL_MS,
   type PushBrowser,
   type PushEnrollmentApi,
   type PushEnrollmentOutcome,
   type PushRegistration,
   releasePushAfterSignOut,
+  type SignOutAnswer,
+  signOutWithPushCleanup,
   tryRefreshPushSubscription,
   unsubscribePushEndpoint,
   WORKER_ACTIVATION_TIMEOUT_MS,
+  withPushLock,
 } from "./push-enrollment.ts";
 import { ActionError } from "./run.ts";
 
@@ -930,6 +934,288 @@ describe("background refreshes that race other devices and interruptions", () =>
     mutations.setMe(meFixture);
     await tryRefreshPushSubscription(f.browser, f.api);
     expect(f.createPushSubscription).not.toHaveBeenCalled();
+  });
+
+  it("fails enabling, keeping the old-key subscription, when the saved rows can't be read", async () => {
+    const f = staleFixture();
+
+    f.pushSubscriptions.mockRejectedValue(new Error("offline"));
+    expect(await enablePushNotifications(f.browser, f.api)).toEqual({
+      kind: "failed",
+      message: "offline",
+    });
+    expect(f.stale.unsubscribe).not.toHaveBeenCalled();
+    expect(f.subscribe).not.toHaveBeenCalled();
+    expect(localStorage.getItem(ROTATION)).toBeNull();
+
+    // Once the rows can be read, enabling replaces the old row as usual.
+    f.pushSubscriptions.mockResolvedValue(LIST);
+    expect((await enablePushNotifications(f.browser, f.api)).kind).toBe("enabled");
+    expect(f.removePushSubscription).toHaveBeenCalledExactlyOnceWith(1);
+  });
+});
+
+describe("signing this browser out", () => {
+  const NEW_ENDPOINT = "https://fcm.googleapis.com/fcm/send/renewed";
+  const SIGNED_OUT = "smartfire.push.signedOut";
+
+  afterEach(() => {
+    mutations.reset();
+    vi.restoreAllMocks();
+    localStorage.clear();
+    document.getElementById("boot")?.remove();
+  });
+
+  const signedOut = (pushSubscriptionRemoved: boolean): SignOutAnswer => ({
+    kind: "navigate",
+    location: "/session/new",
+    pushSubscriptionRemoved,
+  });
+
+  /** Lets every pending promise and timer callback run. */
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
+
+  it("sends this browser's endpoint, then unsubscribes once the server signed it out", async () => {
+    const f = fixture("granted");
+    const runSignOut = vi.fn(async (_endpoint: string | null) => signedOut(true));
+
+    f.getSubscription.mockResolvedValue(f.subscription);
+    await expect(signOutWithPushCleanup(runSignOut, 7, f.browser)).resolves.toEqual({
+      location: "/session/new",
+    });
+    expect(runSignOut).toHaveBeenCalledExactlyOnceWith(ENDPOINT);
+    expect(f.unsubscribe).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the subscription and rejects with the reason when the server keeps the session", async () => {
+    const f = fixture("granted");
+
+    const refusal: SignOutAnswer = {
+      kind: "error",
+      fieldErrors: { base: ["Too many requests. Try again later."] },
+    };
+
+    f.getSubscription.mockResolvedValue(f.subscription);
+    await expect(signOutWithPushCleanup(async () => refusal, 7, f.browser)).rejects.toMatchObject({
+      tag: "Refused",
+      message: "Too many requests. Try again later.",
+    });
+    expect(f.unsubscribe).not.toHaveBeenCalled();
+    expect(localStorage.getItem(SIGNED_OUT)).toBeNull();
+  });
+
+  it("counts an already ended session as signed out", async () => {
+    const f = fixture("granted");
+
+    f.getSubscription.mockResolvedValue(f.subscription);
+    await expect(
+      signOutWithPushCleanup(
+        async () => {
+          throw new ActionError("Unauthorized", "Signed out");
+        },
+        7,
+        f.browser,
+      ),
+    ).resolves.toEqual({ location: null });
+    expect(f.unsubscribe).toHaveBeenCalledOnce();
+  });
+
+  it("waits for a key rotation in flight and signs out the endpoint it saved", async () => {
+    const f = fixture("granted");
+
+    const stale = {
+      ...f.subscription,
+      options: { applicationServerKey: STALE_KEY },
+      unsubscribe: vi.fn(async () => {
+        held = null;
+
+        return true;
+      }),
+    };
+
+    const renewed = {
+      ...f.subscription,
+      endpoint: NEW_ENDPOINT,
+      options: { applicationServerKey: applicationServerKey(PUBLIC_KEY).buffer },
+      toJSON: () => ({ endpoint: NEW_ENDPOINT, keys: { p256dh: "p256-new", auth: "auth-new" } }),
+      unsubscribe: vi.fn(async () => {
+        held = null;
+
+        return true;
+      }),
+    };
+
+    let held: Subscription | null = stale;
+
+    f.getSubscription.mockImplementation(async () => held);
+    f.subscribe.mockImplementation(async () => {
+      held = renewed;
+
+      return renewed;
+    });
+
+    // The server's rows: the old-key one, which the rotation replaces in place.
+    let rows = [...LIST.pushSubscriptions];
+    const saving = Promise.withResolvers<void>();
+
+    f.pushSubscriptions.mockImplementation(async () => ({ pushSubscriptions: rows }));
+    f.createPushSubscription.mockImplementation(async (body) => {
+      await saving.promise;
+      rows = rows.map((row) =>
+        row.id === body.replaceSubscriptionId ? { ...row, endpoint: body.endpoint } : row,
+      );
+
+      return { pushSubscriptions: rows };
+    });
+
+    const runSignOut = vi.fn(async (endpoint: string | null) => {
+      const before = rows.length;
+
+      rows = rows.filter((row) => row.endpoint !== endpoint);
+
+      return signedOut(rows.length < before);
+    });
+
+    // The rotation has swapped the browser's subscription and is saving the new one...
+    mutations.setMe(meFixture);
+    const refreshed = tryRefreshPushSubscription(f.browser, f.api);
+
+    await vi.waitFor(() => expect(f.createPushSubscription).toHaveBeenCalledOnce());
+
+    // ...when this browser signs out: it waits for the rotation rather than send the old endpoint.
+    const leaving = signOutWithPushCleanup(runSignOut, meFixture.user.id, f.browser);
+
+    await settle();
+    expect(runSignOut).not.toHaveBeenCalled();
+
+    saving.resolve();
+    await expect(refreshed).resolves.toBe(true);
+    await expect(leaving).resolves.toEqual({ location: "/session/new" });
+    expect(runSignOut).toHaveBeenCalledExactlyOnceWith(NEW_ENDPOINT);
+    expect(renewed.unsubscribe).toHaveBeenCalledOnce();
+    expect(held).toBeNull();
+    expect(rows).toEqual([]);
+    expect(localStorage.getItem(SIGNED_OUT)).toBeNull();
+  });
+
+  it("stops a refresh that waited behind the sign-out", async () => {
+    const f = fixture("granted");
+    const answered = Promise.withResolvers<SignOutAnswer>();
+
+    mutations.setMe(meFixture);
+    f.getSubscription.mockResolvedValue(f.subscription);
+
+    const leaving = signOutWithPushCleanup(() => answered.promise, 7, f.browser);
+    const refreshed = tryRefreshPushSubscription(f.browser, f.api);
+
+    await settle();
+    answered.resolve(signedOut(true));
+    await expect(leaving).resolves.toEqual({ location: "/session/new" });
+    await expect(refreshed).resolves.toBe(true);
+    expect(f.pushSubscriptions).not.toHaveBeenCalled();
+    expect(f.createPushSubscription).not.toHaveBeenCalled();
+  });
+
+  it("drops a subscription that appeared while signing out", async () => {
+    const f = fixture("granted");
+
+    const other = {
+      ...f.subscription,
+      endpoint: NEW_ENDPOINT,
+      unsubscribe: vi.fn(async () => true),
+    };
+
+    f.getSubscription.mockResolvedValueOnce(f.subscription).mockResolvedValue(other);
+    await signOutWithPushCleanup(async () => signedOut(true), 7, f.browser);
+    expect(f.unsubscribe).toHaveBeenCalledOnce();
+    expect(other.unsubscribe).toHaveBeenCalledOnce();
+  });
+
+  it("remembers the account from the page's boot data on a cold load outside the shell", async () => {
+    const f = fixture("granted");
+    const boot = document.createElement("script");
+
+    boot.type = "application/json";
+    boot.id = "boot";
+    boot.textContent = JSON.stringify({
+      user: { id: 7, name: "Ada Lovelace", avatarUrl: "/users/7/avatar" },
+      account: {
+        name: "Smart Data",
+        logoUrl: null,
+        logoStillUrl: null,
+        bannerUrl: null,
+        bannerStillUrl: null,
+        uploadLimitBytes: 1024,
+      },
+      theme: "system",
+      textSize: "default",
+      customStyles: null,
+      cableUrl: "/cable",
+      version: "test",
+      revision: null,
+      appearancePreferences: null,
+      serviceWorkerUrl: null,
+    });
+    document.body.append(boot);
+
+    // The two-step setup screen loads without the shell: the store knows nobody.
+    mutations.reset();
+    f.getSubscription.mockResolvedValue(f.subscription);
+    f.unsubscribe.mockRejectedValue(new Error("unsubscribe failed"));
+    await signOutWithPushCleanup(async () => signedOut(true), undefined, f.browser);
+    expect(JSON.parse(localStorage.getItem(SIGNED_OUT) ?? "null")).toEqual({
+      userId: 7,
+      endpoint: ENDPOINT,
+    });
+
+    // The same account signs back in: its subscription is saved again.
+    boot.remove();
+    mutations.setMe({ ...meFixture, user: { ...meFixture.user, id: 7 } });
+    f.pushSubscriptions.mockResolvedValue({ pushSubscriptions: [] });
+    await expect(tryRefreshPushSubscription(f.browser, f.api)).resolves.toBe(true);
+    expect(f.createPushSubscription).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ endpoint: ENDPOINT }),
+    );
+  });
+});
+
+describe("the push enrollment lock", () => {
+  it("takes the shared Web Lock when the browser has one", async () => {
+    const names: string[] = [];
+
+    const locks = {
+      request: <T>(name: string, callback: () => Promise<T>) => {
+        names.push(name);
+
+        return callback();
+      },
+    };
+
+    await expect(withPushLock(async () => 1, locks)).resolves.toBe(1);
+    expect(names).toEqual([PUSH_ENROLLMENT_LOCK]);
+  });
+
+  it("runs one change at a time within the tab otherwise, past a failed one", async () => {
+    const events: string[] = [];
+    const first = Promise.withResolvers<void>();
+
+    const one = withPushLock(async () => {
+      events.push("one:start");
+      await first.promise;
+      events.push("one:end");
+      throw new Error("failed");
+    }, undefined);
+
+    const two = withPushLock(async () => {
+      events.push("two");
+    }, undefined);
+
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(events).toEqual(["one:start"]);
+    first.resolve();
+    await expect(one).rejects.toThrow("failed");
+    await two;
+    expect(events).toEqual(["one:start", "one:end", "two"]);
   });
 });
 

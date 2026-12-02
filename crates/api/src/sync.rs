@@ -3,18 +3,19 @@
 //! `WorkspacePresenceChannel`), and how the broadcast points render their JSON twins
 //! ([`Renderer`]).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 #[cfg(feature = "test-support")]
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Weak};
 
 use campfire_api_types as api;
 use campfire_app::app::AppState;
 use campfire_app::cable::sync::{self as twins, SyncRenderer};
 use campfire_app::cable::{CableUser, room_gid, thread_gid};
 use campfire_cable::sync::{SyncHandler, SyncSession};
-use campfire_db::{Connection, Membership, Message, Room, Timestamp, WorkspacePresenceLease};
+use campfire_db::{
+    Connection, Membership, Message, Room, RoomCounts, Timestamp, WorkspacePresenceLease,
+};
 use campfire_runtime::concerns::expire_idle_timed_out_session;
 use jiff::SignedDuration;
 
@@ -380,6 +381,7 @@ impl twins::Reader for PooledReader<'_> {
 /// Opens a [`Session`] per connection.
 pub struct Handler {
     app: Weak<AppState>,
+    /// The database's, shared with the classic `PresenceChannel`.
     room_counts: Arc<RoomCounts>,
 }
 
@@ -387,67 +389,10 @@ impl Handler {
     pub fn new(app: &Arc<AppState>) -> Self {
         Self {
             app: Arc::downgrade(app),
-            room_counts: Arc::default(),
+            room_counts: app.db.room_counts().clone(),
         }
     }
 }
-
-/// Which sync connections hold a count in each membership's `connections`, by `(user_id,
-/// room_id)`. A connection takes back only a count it still holds, so it never releases one
-/// that belongs to the person's other tabs. Read inside the write that changes the count and
-/// updated after it commits; the database's one writer keeps the two in step.
-#[derive(Default)]
-struct RoomCounts(Mutex<HashMap<(i64, i64), HashSet<u64>>>);
-
-impl RoomCounts {
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<(i64, i64), HashSet<u64>>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn holds(&self, key: (i64, i64), connection: u64) -> bool {
-        self.lock()
-            .get(&key)
-            .is_some_and(|holders| holders.contains(&connection))
-    }
-
-    /// `connection` now holds a count. After a lapsed aggregate was reset, it's the only one.
-    fn hold(&self, key: (i64, i64), connection: u64, lapsed: bool) {
-        let mut counts = self.lock();
-        let holders = counts.entry(key).or_default();
-        if lapsed {
-            holders.clear();
-        }
-        holders.insert(connection);
-    }
-
-    /// `connection` gave its count back. A lapsed aggregate took every other count with it.
-    fn release(&self, key: (i64, i64), connection: u64, lapsed: bool) {
-        let mut counts = self.lock();
-        if let Some(holders) = counts.get_mut(&key) {
-            if lapsed {
-                holders.clear();
-            } else {
-                holders.remove(&connection);
-            }
-            if holders.is_empty() {
-                counts.remove(&key);
-            }
-        }
-    }
-
-    /// Forgets `connection` everywhere, for a closed connection or a room it can't count in.
-    fn forget(&self, connection: u64, room_id: Option<i64>) {
-        self.lock().retain(|&(_, room), holders| {
-            if room_id.is_none_or(|id| id == room) {
-                holders.remove(&connection);
-            }
-            !holders.is_empty()
-        });
-    }
-}
-
-/// Numbers each sync connection for [`RoomCounts`].
-static NEXT_CONNECTION: AtomicU64 = AtomicU64::new(1);
 
 #[async_trait::async_trait]
 impl SyncHandler<CableUser> for Handler {
@@ -465,7 +410,7 @@ impl SyncHandler<CableUser> for Handler {
         let mut session = Session {
             app: self.app.clone(),
             user,
-            connection: NEXT_CONNECTION.fetch_add(1, Ordering::Relaxed),
+            connection: self.room_counts.next_connection(),
             room_counts: self.room_counts.clone(),
             lease: None,
             device_class: device_class.map(dto::device_class),
@@ -651,25 +596,9 @@ impl Session {
     /// A count that lapsed (nobody renewed the room within `CONNECTION_TTL`) is reset: the
     /// connection then holds the only one.
     async fn count_room(&self, app: &AppState, room_id: i64, read: bool) -> MembershipChange {
-        let (counts, connection, key) = (
-            self.room_counts.clone(),
-            self.connection,
-            (self.user.id, room_id),
-        );
+        let (counts, connection) = (self.room_counts.clone(), self.connection);
         self.with_membership(app, room_id, move |membership, tx| {
-            let lapsed = !membership.is_connected(tx.now());
-            let held = !lapsed && counts.holds(key, connection);
-            match (read, held) {
-                (true, true) => Membership::connect(tx, membership, membership.connections)?,
-                (true, false) => membership.present(tx)?,
-                (false, true) => membership.refresh_connection(tx)?,
-                (false, false) => membership.connected(tx)?,
-            }
-            tx.after_commit(move |_| {
-                counts.hold(key, connection, lapsed);
-                Ok(())
-            });
-            Ok(())
+            counts.count(tx, membership, connection, read)
         })
         .await
     }
@@ -677,22 +606,9 @@ impl Session {
     /// Takes this connection's count out of the room's membership connections, when it still
     /// holds one: a count that lapsed and was reset by another tab belongs to that tab.
     async fn release_room(&self, app: &AppState, room_id: i64) -> MembershipChange {
-        let (counts, connection, key) = (
-            self.room_counts.clone(),
-            self.connection,
-            (self.user.id, room_id),
-        );
+        let (counts, connection) = (self.room_counts.clone(), self.connection);
         self.with_membership(app, room_id, move |membership, tx| {
-            if !counts.holds(key, connection) {
-                return Ok(());
-            }
-            let lapsed = !membership.is_connected(tx.now());
-            membership.disconnected(tx)?;
-            tx.after_commit(move |_| {
-                counts.release(key, connection, lapsed);
-                Ok(())
-            });
-            Ok(())
+            counts.release(tx, membership, connection)
         })
         .await
     }
@@ -1115,8 +1031,11 @@ impl SyncSession for Session {
         let Some(app) = self.app.upgrade() else {
             return;
         };
-        if self.present.remove(&room_id) == Some(true) {
-            self.release_room(&app, room_id).await;
+        if self.present.remove(&room_id) == Some(true)
+            && let MembershipChange::NotMember = self.release_room(&app, room_id).await
+        {
+            // No membership left to count in: drop the hold now rather than at close.
+            self.room_counts.forget(self.connection, Some(room_id));
         }
     }
 
