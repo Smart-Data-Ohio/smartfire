@@ -1,9 +1,11 @@
+import { Option, Schema } from "effect";
 import type { CreatePushSubscription } from "../gen/CreatePushSubscription.ts";
 import type { DeviceClass } from "../gen/DeviceClass.ts";
 import type { PushPublicKey } from "../gen/PushPublicKey.ts";
 import type { PushSubscriptionList } from "../gen/PushSubscriptionList.ts";
 import { browserDeviceClass } from "../lib/device-class.ts";
 import { store } from "../store/store.ts";
+import { ActionError } from "./run.ts";
 import { settings } from "./settings.ts";
 
 export type PushPermission = NotificationPermission | "unsupported";
@@ -221,10 +223,15 @@ function subscribedWithKey(subscription: Subscription, key: Uint8Array): boolean
   return bytes.length === key.length && bytes.every((byte, index) => byte === key[index]);
 }
 
+/**
+ * Saves `subscription`. With `replaceSubscriptionId` the server swaps it in for that saved row in
+ * one write, or answers `NotFound` (creating nothing) once the row is gone.
+ */
 async function savePushSubscription(
   subscription: Subscription,
   deviceClass: DeviceClass,
   api: PushEnrollmentApi,
+  replaceSubscriptionId?: number,
 ): Promise<PushSubscriptionList> {
   const json = subscription.toJSON();
   const p256dhKey = json.keys?.p256dh;
@@ -234,12 +241,152 @@ async function savePushSubscription(
     throw new Error("The browser did not provide push encryption keys.");
   }
 
-  return api.createPushSubscription({
+  const body: CreatePushSubscription = {
     endpoint: subscription.endpoint,
     p256dhKey,
     authKey,
     deviceClass,
+  };
+
+  if (replaceSubscriptionId !== undefined) body.replaceSubscriptionId = replaceSubscriptionId;
+
+  return api.createPushSubscription(body);
+}
+
+/**
+ * Saves `subscription` in place of the row `replaceSubscriptionId`. When that row is gone the
+ * device was removed elsewhere, and it stays removed: the server created nothing.
+ */
+async function replaceSaved(
+  subscription: Subscription,
+  deviceClass: DeviceClass,
+  api: PushEnrollmentApi,
+  replaceSubscriptionId: number,
+): Promise<void> {
+  try {
+    await savePushSubscription(subscription, deviceClass, api, replaceSubscriptionId);
+  } catch (error) {
+    if (error instanceof ActionError && error.tag === "NotFound") return;
+
+    throw error;
+  }
+}
+
+/**
+ * The small records that let push enrollment pick up where it stopped across page loads. Every
+ * access tolerates storage that is missing, full or blocked: losing one only skips a repair.
+ */
+const ROTATION_KEY = "smartfire.push.rotation";
+
+const SIGNED_OUT_KEY = "smartfire.push.signedOut";
+
+/** A key rotation that unsubscribed `oldEndpoint` and hasn't yet replaced its saved row. */
+interface PendingRotation {
+  readonly oldId: number;
+  readonly oldEndpoint: string;
+}
+
+/** This browser signed `userId` out while it still held a subscription to `endpoint`. */
+interface SignedOutPush {
+  readonly userId: number;
+  readonly endpoint: string;
+}
+
+const decodeRotation = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ oldId: Schema.Int, oldEndpoint: Schema.String })),
+);
+
+const decodeSignedOut = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ userId: Schema.Int, endpoint: Schema.String })),
+);
+
+/** The stored record under `key`, or null when there's none or storage is out of reach. */
+function readRecord(key: string): string | null {
+  try {
+    return globalThis.localStorage?.getItem(key) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function writeRecord(key: string, value: PendingRotation | SignedOutPush): void {
+  try {
+    globalThis.localStorage?.setItem(key, JSON.stringify(value));
+  } catch {
+    // Without storage the next refresh can't resume; it starts over instead.
+  }
+}
+
+function clearRecord(key: string): void {
+  try {
+    globalThis.localStorage?.removeItem(key);
+  } catch {
+    // Nothing to clear.
+  }
+}
+
+function pendingRotation(): PendingRotation | null {
+  const record = readRecord(ROTATION_KEY);
+
+  return record === null ? null : Option.getOrNull(decodeRotation(record));
+}
+
+function signedOutPush(): SignedOutPush | null {
+  const record = readRecord(SIGNED_OUT_KEY);
+
+  return record === null ? null : Option.getOrNull(decodeSignedOut(record));
+}
+
+/**
+ * Replaces the saved row `oldId` with a subscription for `key`: drops `current` when it was
+ * made for another key (only once the worker is fully active), subscribes again when needed,
+ * then saves in place of `oldId`. The pending-rotation record, written before any unsubscribe,
+ * lets an interrupted run finish later. Resolves false when it should be tried again.
+ */
+async function rotate(
+  registration: PushRegistration,
+  current: Subscription | null,
+  key: Uint8Array<ArrayBuffer>,
+  oldId: number,
+  deviceClass: DeviceClass,
+  api: PushEnrollmentApi,
+): Promise<boolean> {
+  let subscription = current;
+
+  if (subscription !== null && !subscribedWithKey(subscription, key)) {
+    // Unsubscribing under a worker that isn't active yet could leave nothing to subscribe with.
+    if (registration.active?.state !== "activated") return false;
+
+    writeRecord(ROTATION_KEY, { oldId, oldEndpoint: subscription.endpoint });
+    await subscription.unsubscribe();
+    subscription = null;
+  }
+
+  subscription ??= await registration.pushManager.subscribe({
+    userVisibleOnly: true,
+    applicationServerKey: key,
   });
+
+  await replaceSaved(subscription, deviceClass, api, oldId);
+  clearRecord(ROTATION_KEY);
+
+  return true;
+}
+
+/**
+ * After this browser signed out on the server: remembers which account it held a subscription
+ * for, then unsubscribes. Only a failed unsubscribe leaves the record, so that account (and no
+ * other) signing back in here saves that subscription again.
+ */
+export async function releasePushAfterSignOut(
+  subscription: Pick<PushSubscription, "endpoint" | "unsubscribe"> | null,
+  userId: number | null = store.getState().me?.user.id ?? store.getState().boot?.user.id ?? null,
+): Promise<void> {
+  if (subscription === null) return;
+
+  if (userId !== null) writeRecord(SIGNED_OUT_KEY, { userId, endpoint: subscription.endpoint });
+
+  if (await subscription.unsubscribe().catch(() => false)) clearRecord(SIGNED_OUT_KEY);
 }
 
 /** Removes the server's row for `endpoint` when it's still listed; returns the list after. */
@@ -255,26 +402,74 @@ async function forgetEndpoint(
 
 /**
  * Re-saves this browser's push subscription, if the server still lists it, and replaces one made
- * for an old server key. A subscription the server no longer lists was removed from another
- * device (or never saved), so it stays unsaved. Resolves false when it couldn't finish.
+ * for an old server key. Each save names the row it refreshes, so a device removed from another
+ * one meanwhile stays removed; one the server no longer lists stays unsaved. Finishes a key
+ * rotation an earlier page load left halfway, and saves again the subscription of the account
+ * that signed out here when that same account signs back in. Resolves false when it couldn't
+ * finish.
  */
 export async function tryRefreshPushSubscription(
   browser = pushBrowser(),
   api: PushEnrollmentApi = settings,
 ): Promise<boolean> {
-  if (store.getState().me === null || browser === null || browser.permission() !== "granted")
-    return true;
+  const me = store.getState().me;
+
+  if (me === null || browser === null || browser.permission() !== "granted") return true;
+
+  const userId = me.user.id;
 
   try {
     const registration = await browser.currentRegistration();
-    const subscription = (await registration?.pushManager.getSubscription()) ?? null;
 
-    if (registration === undefined || subscription === null) return true;
+    if (registration === undefined) return true;
+
+    const subscription = await registration.pushManager.getSubscription();
+    const signedOut = signedOutPush();
+
+    if (signedOut !== null && (signedOut.userId !== userId || subscription === null)) {
+      // Someone else signed in, or nothing is left to save: never enroll on their behalf.
+      clearRecord(SIGNED_OUT_KEY);
+    }
 
     const list = await api.pushSubscriptions();
+    const rotation = pendingRotation();
 
-    if (!list.pushSubscriptions.some((saved) => saved.endpoint === subscription.endpoint))
+    if (rotation !== null) {
+      if (!list.pushSubscriptions.some((saved) => saved.id === rotation.oldId)) {
+        // Replaced already, or the device was removed elsewhere: nothing left to finish.
+        clearRecord(ROTATION_KEY);
+      } else {
+        const { publicKey } = await api.pushPublicKey();
+
+        if (publicKey === null) return true;
+
+        return await rotate(
+          registration,
+          subscription,
+          applicationServerKey(publicKey),
+          rotation.oldId,
+          browser.deviceClass,
+          api,
+        );
+      }
+    }
+
+    if (subscription === null) return true;
+
+    const saved = list.pushSubscriptions.find((row) => row.endpoint === subscription.endpoint);
+
+    if (saved === undefined) {
+      if (signedOut?.userId === userId && signedOut.endpoint === subscription.endpoint) {
+        // The same person signed back in on this browser: its subscription is theirs again.
+        await savePushSubscription(subscription, browser.deviceClass, api);
+      }
+
+      clearRecord(SIGNED_OUT_KEY);
+
       return true;
+    }
+
+    clearRecord(SIGNED_OUT_KEY);
 
     const publicKey =
       subscription.options?.applicationServerKey == null
@@ -284,24 +479,12 @@ export async function tryRefreshPushSubscription(
     const key = publicKey === null ? null : applicationServerKey(publicKey);
 
     if (key === null || subscribedWithKey(subscription, key)) {
-      await savePushSubscription(subscription, browser.deviceClass, api);
+      await replaceSaved(subscription, browser.deviceClass, api, saved.id);
 
       return true;
     }
 
-    await subscription.unsubscribe();
-
-    const replacement = await registration.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: key,
-    });
-
-    const saved = await savePushSubscription(replacement, browser.deviceClass, api);
-
-    if (replacement.endpoint !== subscription.endpoint)
-      await forgetEndpoint(saved, subscription.endpoint, api);
-
-    return true;
+    return await rotate(registration, subscription, key, saved.id, browser.deviceClass, api);
   } catch {
     return false;
   }
@@ -404,6 +587,11 @@ export async function enablePushNotifications(
       }));
 
     let list = await savePushSubscription(subscription, browser.deviceClass, api);
+
+    // A rotation an earlier page load left halfway already unsubscribed its endpoint.
+    replaced ??= pendingRotation()?.oldEndpoint ?? null;
+    clearRecord(ROTATION_KEY);
+    clearRecord(SIGNED_OUT_KEY);
 
     // The replaced endpoint's row would only fail; a failure to drop it leaves it listed.
     if (replaced !== null && replaced !== subscription.endpoint)

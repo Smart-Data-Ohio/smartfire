@@ -201,6 +201,18 @@ function browserState(enrollment: PushEnrollment, saved: boolean | null): Browse
     };
   }
 
+  // The browser subscribed but Smartfire has no record of it (the save never landed, or the
+  // device was removed elsewhere): nothing arrives until it's saved, whatever key it was made for.
+  if (enrollment.permission === "granted" && enrollment.subscribed && saved === false) {
+    return {
+      key: "unsaved",
+      icon: "bell-off",
+      title: "Notifications aren't set up yet",
+      text: "This browser agreed to notifications, but Smartfire couldn't save it. Try again to finish.",
+      action: "Finish setting up",
+    };
+  }
+
   // Saved, but made for a server key Smartfire replaced: the push service refuses its pushes.
   if (enrollment.permission === "granted" && enrollment.subscribed && enrollment.staleKey) {
     return {
@@ -229,17 +241,6 @@ function browserState(enrollment: PushEnrollment, saved: boolean | null): Browse
       title: "Notifications",
       text: "Checking whether this browser is set up…",
       action: null,
-    };
-  }
-
-  // The browser subscribed but the save never reached Smartfire: nothing arrives until it does.
-  if (enrollment.permission === "granted" && enrollment.subscribed) {
-    return {
-      key: "unsaved",
-      icon: "bell-off",
-      title: "Notifications aren't set up yet",
-      text: "This browser agreed to notifications, but Smartfire couldn't save it. Try again to finish.",
-      action: "Finish setting up",
     };
   }
 

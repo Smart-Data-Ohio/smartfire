@@ -3,6 +3,7 @@ import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from 
 import { clearAppBadge } from "../../lib/app-badge.ts";
 import { useKeyboardInset } from "../../lib/keyboard-inset.ts";
 import { isSpaPath, spaUrlFor } from "../../lib/screens.ts";
+import { releasePushAfterSignOut } from "../../sync/settings.ts";
 import { type SetupAnswer, type SetupState, twoFactorSetup } from "../../sync/two-factor-setup.ts";
 import { Button } from "../../ui/button.tsx";
 import { Dialog } from "../../ui/dialog.tsx";
@@ -190,7 +191,10 @@ export function TwoFactorSetupPage() {
         const answer = await twoFactorSetup.signOut(subscription?.endpoint ?? null);
 
         // The server has dropped the subscription with the session; the browser follows.
-        await Promise.all([clearAppBadge(), subscription?.unsubscribe().catch(() => false)]);
+        await Promise.all([
+          clearAppBadge(),
+          releasePushAfterSignOut(subscription).catch(() => undefined),
+        ]);
 
         if (!alive.current) return;
 

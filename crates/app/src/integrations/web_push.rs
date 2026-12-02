@@ -32,7 +32,7 @@ const TIMEOUTS: Timeouts = Timeouts {
     read: Duration::from_secs(10),
     write: http::NET_HTTP_DEFAULT_TIMEOUT,
 };
-/// For a whole delivery, however the push service trickles its reply.
+/// For a whole delivery, from resolving the push service's host to its last reply byte.
 const DELIVERY_DEADLINE: Duration = Duration::from_secs(30);
 /// `Rails.application.routes.url_helpers.account_logo_path`
 const ICON_PATH: &str = "/account/logo";
@@ -103,7 +103,13 @@ impl Notification {
         else {
             return Ok(None);
         };
-        let endpoint_ip = match guard::resolve(net.resolver.as_ref(), &host).await {
+        // One deadline covers the lookup and the exchange, so a stalled resolver can't add to it.
+        let deadline = tokio::time::Instant::now() + DELIVERY_DEADLINE;
+        let lookup =
+            tokio::time::timeout_at(deadline, guard::resolve(net.resolver.as_ref(), &host))
+                .await
+                .map_err(|_| HttpError::OpenTimeout)?;
+        let endpoint_ip = match lookup {
             Ok(ip) => ip,
             Err(error) => {
                 tracing::warn!(
@@ -115,20 +121,18 @@ impl Notification {
                 return Ok(None);
             }
         };
-        let endpoint = self.subscription.endpoint.as_deref().unwrap_or_default();
         payload_send(
             net,
             vapid,
-            endpoint,
             endpoint_ip,
             &self.subscription,
             self.encoded_message().as_bytes(),
             unix_now(),
+            deadline,
         )
         .await
         .map(Some)
     }
-
 }
 
 /// What `WebPush.payload_send` raised.
@@ -224,12 +228,13 @@ impl From<HttpError> for DeliveryError {
 async fn payload_send(
     net: &Network,
     vapid: &VapidConfig,
-    endpoint: &str,
     endpoint_ip: std::net::IpAddr,
     subscription: &PushSubscription,
     message: &[u8],
     now: i64,
+    deadline: tokio::time::Instant,
 ) -> Result<u16, DeliveryError> {
+    let endpoint = subscription.endpoint.as_deref().unwrap_or_default();
     let uri = campfire_richtext::uri::parse(endpoint)
         .map_err(|_| DeliveryError::Argument(format!("bad URI(is not URI?): {endpoint:?}")))?;
     let host = uri.host.clone().unwrap_or_default();
@@ -269,13 +274,10 @@ async fn payload_send(
         http::Request::net_http(hyper::Method::POST, http::request_uri(&uri), None, headers)
             .transport(true, &endpoint);
     request.body = payload;
-    let deadline = tokio::time::Instant::now() + DELIVERY_DEADLINE;
-    let response = tokio::time::timeout_at(
-        deadline,
-        http::exchange(net, &endpoint, request, &TIMEOUTS),
-    )
-    .await
-    .map_err(|_| HttpError::ReadTimeout)??;
+    let response =
+        tokio::time::timeout_at(deadline, http::exchange(net, &endpoint, request, &TIMEOUTS))
+            .await
+            .map_err(|_| HttpError::ReadTimeout)??;
     let (status, reason) = (response.status, response.reason.clone());
     let code = if (200..=299).contains(&status) {
         None
@@ -412,10 +414,13 @@ fn known_refusal_reason(body: &[u8]) -> Option<&'static str> {
     [text(json.get("reason"))]
         .into_iter()
         .chain(error_codes)
-        .chain([text(error.and_then(|error| error.get("status"))), text(error)])
-    .flatten()
-    .find_map(known)
-    .or(errno)
+        .chain([
+            text(error.and_then(|error| error.get("status"))),
+            text(error),
+        ])
+        .flatten()
+        .find_map(known)
+        .or(errno)
 }
 
 /// `WebPush::Request#verify_response`

@@ -110,4 +110,16 @@ describe("DevicesSection, this browser", () => {
     expect(screen.queryByRole("button", { name: "Finish setting up" })).toBeNull();
     expect(f.held.unsubscribe).not.toHaveBeenCalled();
   });
+
+  it("offers to finish setting up a browser removed elsewhere, even one made for an old key", async () => {
+    const f = browserSubscribedWith(new Uint8Array(65).fill(4).buffer);
+
+    vi.spyOn(settings, "pushSubscriptions").mockResolvedValue({ pushSubscriptions: [] });
+    render(<DevicesSection />);
+
+    expect(await screen.findByText("Notifications aren't set up yet")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Finish setting up" })).toBeTruthy();
+    expect(screen.queryByText("Notifications need setting up again")).toBeNull();
+    expect(f.createPushSubscription).not.toHaveBeenCalled();
+  });
 });

@@ -10,4 +10,9 @@ export type ClientFrame = { "t": "hello", v: number, resume: ResumePoint | null,
  * Whether the person used this tab recently. Absent (older clients) counts as active;
  * false opens an idle lease that doesn't hold back the person's mobile pushes.
  */
-active?: boolean, } | { "t": "sub", topics: Array<string>, } | { "t": "unsub", topics: Array<string>, } | { "t": "typing", conv: string, on: boolean, } | { "t": "present", room: number, } | { "t": "absent", room: number, } | { "t": "hb", active: boolean, };
+active?: boolean,
+/**
+ * Seconds since the person last used this tab, when `active`: a reconnect near the
+ * idle cutoff keeps its input time instead of restarting it. Absent counts as zero.
+ */
+activeAgeSecs?: number, } | { "t": "sub", topics: Array<string>, } | { "t": "unsub", topics: Array<string>, } | { "t": "typing", conv: string, on: boolean, } | { "t": "present", room: number, } | { "t": "absent", room: number, } | { "t": "hb", active: boolean, };

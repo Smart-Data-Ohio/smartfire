@@ -174,18 +174,30 @@ impl WorkspacePresenceLease {
         device_class: Option<DeviceClass>,
         active: bool,
     ) -> Result<Option<Self>> {
-        Self::reestablish_for_device(tx, user_id, session_id, device_class, active, None)
+        Self::reestablish_for_device(
+            tx,
+            user_id,
+            session_id,
+            device_class,
+            active,
+            SignedDuration::ZERO,
+            None,
+        )
     }
 
-    /// A lease replacing one that was pruned while its connection stayed open. An idle report
-    /// keeps the previous lease's input time while it's within [`IDLE_AFTER`], so a person who
-    /// was using the tab moments ago doesn't drop to idle; with no recent input it starts idle.
+    /// A lease for a connection that (re)opened, or one replacing a lease pruned while its
+    /// connection stayed open. An active report dates its input `active_age` back (capped at
+    /// [`IDLE_AFTER`]), so a tab reconnecting near the idle cutoff still goes idle on time. An
+    /// idle report keeps the previous lease's input time while it's within [`IDLE_AFTER`], so a
+    /// person who was using the tab moments ago doesn't drop to idle; with no recent input it
+    /// starts idle.
     pub fn reestablish_for_device(
         tx: &mut Tx<'_>,
         user_id: i64,
         session_id: i64,
         device_class: Option<DeviceClass>,
         active: bool,
+        active_age: SignedDuration,
         previous_active_at: Option<Timestamp>,
     ) -> Result<Option<Self>> {
         if !Self::identity_valid(tx.conn(), user_id, session_id)? {
@@ -193,7 +205,7 @@ impl WorkspacePresenceLease {
         }
         let now = tx.now();
         let last_active_at = if active {
-            now
+            now.ago(active_age.clamp(SignedDuration::ZERO, IDLE_AFTER))
         } else {
             previous_active_at
                 .filter(|at| Self::active_at(Some(*at), now))

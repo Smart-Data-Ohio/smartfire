@@ -761,6 +761,28 @@ impl Sync {
         Self::hello(socket, topics, resume, device_class, active).await
     }
 
+    /// Says hello as a desktop tab with these `hello` fields added (or replaced).
+    pub(crate) async fn open_with_hello_fields(
+        addr: SocketAddr,
+        cookie: &str,
+        fields: Value,
+    ) -> Self {
+        let (socket, _) = tokio_tungstenite::connect_async(Self::request(addr, cookie))
+            .await
+            .unwrap();
+        let mut sync = Self {
+            socket,
+            pending: Default::default(),
+        };
+        let mut hello =
+            json!({"t": "hello", "v": 1, "resume": null, "topics": [], "deviceClass": "desktop"});
+        for (key, value) in fields.as_object().expect("hello fields") {
+            hello[key] = value.clone();
+        }
+        sync.send(hello).await;
+        sync
+    }
+
     /// Drives the HTTP upgrade and WebSocket protocol over an in-process stream.
     pub(crate) async fn in_process(
         app: &TestApp,

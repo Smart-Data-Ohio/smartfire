@@ -9,6 +9,17 @@ export const HEARTBEAT_MS = 25_000;
 /** `WorkspacePresenceLease::IDLE_AFTER`: input older than this no longer counts as active. */
 export const IDLE_AFTER_MS = 10 * 60_000;
 
+const IDLE_AFTER_SECS = IDLE_AFTER_MS / 1000;
+
+/**
+ * What `hello` reports about this tab: whether it's in use and, when it is, how many seconds
+ * ago the person last used it, so a reconnect near the idle cutoff doesn't restart the clock.
+ */
+export interface HelloActivity {
+  readonly active: boolean;
+  readonly activeAgeSecs?: number;
+}
+
 interface OpenRoom {
   readonly gen: number;
   readonly isCurrent: () => boolean;
@@ -41,23 +52,26 @@ export class Presence extends Context.Service<
     /** A room view closed. */
     readonly leave: (roomId: number) => Effect.Effect<void>;
     /**
-     * The person typed, clicked, scrolled or brought the tab back. After an idle reconnect it
-     * also says `present` for the open rooms, which the greeting held back.
+     * The person typed, clicked, scrolled or brought the tab back. Coming back from idle sends
+     * `hb{active:true}` right away; after an idle reconnect it also says `present` for the open
+     * rooms, which the greeting held back.
      */
     readonly noteActivity: Effect.Effect<void>;
     /**
      * Whether `hello` should report this tab as in use: never while hidden; on the first
      * connection whenever shown (which counts as input); on a reconnect only with input within
      * `IDLE_AFTER_MS`. A background tab that reconnects then opens an idle lease, which neither
-     * shows the person online nor holds back their phone's pushes.
+     * shows the person online nor holds back their phone's pushes. Forgets which rooms were
+     * announced: the new connection starts with none.
      */
-    readonly helloActive: Effect.Effect<boolean>;
+    readonly helloActive: Effect.Effect<HelloActivity>;
     /**
      * Writes `present` for each still-open room on a newly attached connection, when shown and
-     * the `hello` reported the tab in use; an idle tab waits for input before it reads its rooms.
-     * Runs inside `SyncLink.attach`'s permit, so it never waits on the presence serializer.
+     * the `hello` (`active`, as `helloActive` returned it) reported the tab in use; an idle tab
+     * waits for input before it reads its rooms. Runs inside `SyncLink.attach`'s permit, so it
+     * never waits on the presence serializer.
      */
-    readonly greet: (sender: SyncSender) => Effect.Effect<void>;
+    readonly greet: (sender: SyncSender, active: boolean) => Effect.Effect<void>;
     /**
      * Whether the person used this tab within `IDLE_AFTER_MS`. Only then does a message arriving
      * on screen count as read: an unattended window leaves it unread for their phone.
@@ -79,12 +93,19 @@ export class Presence extends Context.Service<
       /** Queued/in-flight `enter` tickets per room; removed on settle or cancel. */
       const pendingEnters = new Map<number, Set<PendingEnter>>();
       const clock = yield* Clock.Clock;
-      const active = yield* Ref.make(false);
+      /**
+       * Input since the last `hb`, not yet sent. A plain variable: `flushActive` reads and clears
+       * it under the link permit, atomically with the write, so no `present` passes its `hb`.
+       */
+      let inputBuffered = false;
       /** Clock time of the latest input; `null` before any. */
       let lastInputAt: number | null = null;
       const activeListeners = new Set<() => void>();
       const greeted = yield* Ref.make(false);
-      /** The last `hello` said idle, so the greeting held back `present` until input. */
+      /**
+       * The server would not read this tab's rooms yet (the last `hello` said idle, or a room
+       * opened in an unattended tab), so `present` waits for input.
+       */
       let presentDeferred = false;
       /** Strict FIFO serializer for enter, leave and visibility transitions. */
       const transitions = keyedSerial<0>();
@@ -166,9 +187,20 @@ export class Presence extends Context.Service<
 
                 openRooms.set(roomId, { gen: ticket.gen, isCurrent });
 
-                if (lifecycle.isVisibleNow()) {
-                  yield* sendPresent(roomId, ticket.gen);
+                if (!lifecycle.isVisibleNow()) {
+                  return;
                 }
+
+                if (presentDeferred || !isRecentlyActive()) {
+                  // An unattended tab doesn't read the room; the person's next input does.
+                  presentDeferred = true;
+
+                  return;
+                }
+
+                // The lease must be active before the server reads the room.
+                yield* flushActive;
+                yield* sendPresent(roomId, ticket.gen);
               }),
               () => {
                 ticket = { gen: ++nextGen, cancelled: false };
@@ -195,12 +227,11 @@ export class Presence extends Context.Service<
           cancelNow(roomId);
         });
 
-      // Runs inside `SyncLink.attach`'s permit, so it must never wait on `transitions`.
-      const greet = (sender: SyncSender) =>
+      // Runs inside `SyncLink.attach`'s permit, so it must never wait on `transitions`. Input
+      // landing between `hello` and here may clear `presentDeferred`, so only `active` decides.
+      const greet = (sender: SyncSender, active: boolean) =>
         Effect.gen(function* () {
-          announced.clear();
-
-          if (presentDeferred) {
+          if (!active) {
             return;
           }
 
@@ -241,7 +272,10 @@ export class Presence extends Context.Service<
         };
       };
 
-      /** Records input now; tells listeners when the tab was idle (or never used) before it. */
+      /**
+       * Records input now; tells listeners when the tab was idle (or never used) before it, and
+       * returns whether it was. A throwing listener never stops the others or presence.
+       */
       const recordInput = () => {
         const wasActive = isRecentlyActive();
 
@@ -249,19 +283,50 @@ export class Presence extends Context.Service<
 
         if (!wasActive) {
           for (const listener of Array.from(activeListeners)) {
-            listener();
+            try {
+              listener();
+            } catch {
+              // A listener's failure is its own.
+            }
           }
         }
+
+        return !wasActive;
       };
 
-      // Input buffered before the machine slept hours ago is no longer "since the last one".
-      const heartbeat = Ref.getAndSet(active, false).pipe(
-        Effect.flatMap((wasActive) =>
-          link.send({ t: "hb", active: wasActive && isRecentlyActive() }),
+      /** Sends the buffered input now, as `hb{active:true}`, instead of at the next heartbeat. */
+      const flushActive = Effect.asVoid(
+        link.sendIf(
+          () => (inputBuffered ? { t: "hb", active: true } : null),
+          () => {
+            inputBuffered = false;
+          },
         ),
-        Effect.delay(HEARTBEAT_MS),
-        Effect.forever,
       );
+
+      /** Buffers input and records it in one step; true when the tab was idle before it. */
+      const bufferInput = () => {
+        inputBuffered = true;
+
+        return recordInput();
+      };
+
+      /** Input arrived: buffer it, and tell the server at once when the tab was idle. */
+      const markActive = Effect.gen(function* () {
+        if (bufferInput()) {
+          yield* flushActive;
+        }
+      });
+
+      // Input buffered before the machine slept hours ago is no longer "since the last one".
+      const heartbeat = link
+        .sendIf(
+          () => ({ t: "hb", active: inputBuffered && isRecentlyActive() }),
+          () => {
+            inputBuffered = false;
+          },
+        )
+        .pipe(Effect.delay(HEARTBEAT_MS), Effect.forever);
 
       /**
        * Marks the lease active before the rooms are read: the server connects a room only for a
@@ -278,7 +343,8 @@ export class Presence extends Context.Service<
           return;
         }
 
-        yield* link.send({ t: "hb", active: true });
+        // Input set `active` just before; a heartbeat that took it already said so.
+        yield* flushActive;
 
         for (const [room, entry] of pending) {
           yield* sendPresent(room, entry.gen);
@@ -286,8 +352,7 @@ export class Presence extends Context.Service<
       });
 
       const noteActivity = Effect.gen(function* () {
-        yield* Ref.set(active, true);
-        recordInput();
+        yield* markActive;
 
         if (presentDeferred && lifecycle.isVisibleNow()) {
           yield* transitions.run(0, announceOpenRooms);
@@ -300,9 +365,9 @@ export class Presence extends Context.Service<
             0,
             Effect.gen(function* () {
               if (lifecycle.isVisibleNow()) {
-                // Switching to the tab is using it.
-                yield* Ref.set(active, true);
-                recordInput();
+                // Switching to the tab is using it, which the server hears at once.
+                bufferInput();
+                yield* flushActive;
                 yield* announceOpenRooms;
 
                 return;
@@ -320,6 +385,9 @@ export class Presence extends Context.Service<
         const firstHello = !(yield* Ref.getAndSet(greeted, true));
         let result = lifecycle.isVisibleNow();
 
+        // The new connection has no rooms present until this greeting or later input says so.
+        announced.clear();
+
         if (result && firstHello) {
           // Opening the app is using it.
           recordInput();
@@ -329,7 +397,16 @@ export class Presence extends Context.Service<
 
         presentDeferred = !result;
 
-        return result;
+        if (!result || lastInputAt === null) {
+          return { active: result };
+        }
+
+        const age = Math.floor((clock.currentTimeMillisUnsafe() - lastInputAt) / 1000);
+
+        return {
+          active: true,
+          activeAgeSecs: Math.min(IDLE_AFTER_SECS, Math.max(0, age)),
+        } satisfies HelloActivity;
       });
 
       const input = lifecycle.input.pipe(Stream.runForEach(() => noteActivity));

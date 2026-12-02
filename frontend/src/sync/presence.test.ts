@@ -63,6 +63,7 @@ interface ControllableLink {
 
 const makeControllableLink = Effect.gen(function* () {
   const link = yield* SyncLink;
+  const presence = yield* Presence;
   const sent: ClientFrame[] = [];
 
   let hold: {
@@ -132,7 +133,8 @@ const makeControllableLink = Effect.gen(function* () {
 
         return { reached, release };
       }),
-    connect: link.attach(connection, () => Effect.void),
+    // Like the engine's greeting: the first `hello` from a shown tab counts as input.
+    connect: Effect.flatMap(presence.helloActive, () => link.attach(connection, () => Effect.void)),
   } satisfies ControllableLink;
 });
 
@@ -141,25 +143,28 @@ const collectGreeting = Effect.gen(function* () {
   const presence = yield* Presence;
   const frames: ClientFrame[] = [];
 
-  yield* presence.greet({
-    send: (frame) =>
-      Effect.sync(() => {
-        frames.push(frame);
-      }),
-    sendIf: (produce, onSent) =>
-      Effect.sync(() => {
-        const frame = produce();
+  yield* presence.greet(
+    {
+      send: (frame) =>
+        Effect.sync(() => {
+          frames.push(frame);
+        }),
+      sendIf: (produce, onSent) =>
+        Effect.sync(() => {
+          const frame = produce();
 
-        if (frame === null) {
-          return false;
-        }
+          if (frame === null) {
+            return false;
+          }
 
-        frames.push(frame);
-        onSent?.(frame);
+          frames.push(frame);
+          onSent?.(frame);
 
-        return true;
-      }),
-  });
+          return true;
+        }),
+    },
+    true,
+  );
 
   return frames;
 });
@@ -1028,7 +1033,7 @@ describe("room presence lifecycle", () => {
                   .attach(nextConnection, (sender) =>
                     Effect.gen(function* () {
                       yield* sender.send({ t: "hello", v: 1, resume: null, topics: ["room:12"] });
-                      yield* presence.greet(sender);
+                      yield* presence.greet(sender, true);
                     }),
                   )
                   .pipe(Effect.provideService(References.MaxOpsBeforeYield, 4)),
@@ -1422,7 +1427,7 @@ describe("hello activity", () => {
       Effect.gen(function* () {
         const presence = yield* Presence;
 
-        expect(yield* presence.helloActive).toBe(true);
+        expect((yield* presence.helloActive).active).toBe(true);
       }),
     ),
   );
@@ -1433,9 +1438,9 @@ describe("hello activity", () => {
         const presence = yield* Presence;
 
         setVisible(false);
-        expect(yield* presence.helloActive).toBe(false);
+        expect((yield* presence.helloActive).active).toBe(false);
         yield* presence.noteActivity;
-        expect(yield* presence.helloActive).toBe(false);
+        expect((yield* presence.helloActive).active).toBe(false);
       }),
     ),
   );
@@ -1446,18 +1451,38 @@ describe("hello activity", () => {
         const presence = yield* Presence;
 
         // The first hello counts as input: the app was just opened.
-        expect(yield* presence.helloActive).toBe(true);
+        expect((yield* presence.helloActive).active).toBe(true);
         expect(presence.isRecentlyActive()).toBe(true);
         yield* TestClock.adjust(IDLE_AFTER_MS + 1);
-        expect(yield* presence.helloActive).toBe(false);
+        expect((yield* presence.helloActive).active).toBe(false);
         expect(presence.isRecentlyActive()).toBe(false);
 
         yield* presence.noteActivity;
         yield* TestClock.adjust(IDLE_AFTER_MS);
-        expect(yield* presence.helloActive).toBe(true);
+        expect((yield* presence.helloActive).active).toBe(true);
         yield* TestClock.adjust(1);
         // Still buffered for the next heartbeat, but the laptop slept past IDLE_AFTER since.
-        expect(yield* presence.helloActive).toBe(false);
+        expect((yield* presence.helloActive).active).toBe(false);
+      }),
+    ),
+  );
+
+  it.effect("reports how long ago the person used a tab that reconnects active", () =>
+    withVisibility((setVisible) =>
+      Effect.gen(function* () {
+        const presence = yield* Presence;
+
+        expect(yield* presence.helloActive).toEqual({ active: true, activeAgeSecs: 0 });
+        // Last input at 12:00; the reconnect at 12:09:59 keeps that time, not 12:09:59's.
+        yield* TestClock.adjust(599_999);
+        expect(yield* presence.helloActive).toEqual({ active: true, activeAgeSecs: 599 });
+        yield* TestClock.adjust(1);
+        expect(yield* presence.helloActive).toEqual({ active: true, activeAgeSecs: 600 });
+        yield* TestClock.adjust(1);
+        expect(yield* presence.helloActive).toEqual({ active: false });
+        setVisible(false);
+        yield* presence.noteActivity;
+        expect(yield* presence.helloActive).toEqual({ active: false });
       }),
     ),
   );
@@ -1468,10 +1493,10 @@ describe("hello activity", () => {
         const presence = yield* Presence;
 
         setVisible(false);
-        expect(yield* presence.helloActive).toBe(false);
+        expect((yield* presence.helloActive).active).toBe(false);
         expect(presence.isRecentlyActive()).toBe(false);
         setVisible(true);
-        expect(yield* presence.helloActive).toBe(false);
+        expect((yield* presence.helloActive).active).toBe(false);
       }),
     ),
   );
@@ -1512,9 +1537,9 @@ describe("hello activity", () => {
         // The heartbeat consumes the buffered input.
         yield* Effect.yieldNow;
         yield* TestClock.adjust(IDLE_AFTER_MS);
-        expect(yield* presence.helloActive).toBe(true);
+        expect((yield* presence.helloActive).active).toBe(true);
         yield* TestClock.adjust(1);
-        expect(yield* presence.helloActive).toBe(false);
+        expect((yield* presence.helloActive).active).toBe(false);
         yield* Fiber.interrupt(run);
       }),
     ),
@@ -1531,6 +1556,10 @@ describe("idle tabs", () => {
       readonly frames: () => readonly ClientFrame[];
       readonly clear: () => void;
       readonly reconnect: Effect.Effect<void, never, Presence | SyncLink>;
+      /** Reconnects with `during` starting after `hello` went out and before the greeting. */
+      readonly reconnectDuring: (
+        during: Effect.Effect<void, never, Presence>,
+      ) => Effect.Effect<void, never, Presence | SyncLink>;
       readonly sleep: (ms: number) => void;
     }) => Effect.Effect<A, E, Presence | SyncLink | TestLifecycle>,
   ) =>
@@ -1576,11 +1605,47 @@ describe("idle tabs", () => {
         const link = yield* SyncLink;
 
         yield* link.detach;
-        const active = yield* presence.helloActive;
+        const { active } = yield* presence.helloActive;
 
         sent.push({ t: "hello", v: 1, resume: null, topics: [], active });
-        yield* link.attach(connection, presence.greet);
+        yield* link.attach(connection, (sender) => presence.greet(sender, active));
       });
+
+      const reconnectDuring = (during: Effect.Effect<void, never, Presence>) =>
+        Effect.gen(function* () {
+          const presence = yield* Presence;
+          const link = yield* SyncLink;
+          const helloSent = yield* Deferred.make<void>();
+          const greetNow = yield* Deferred.make<void>();
+
+          yield* link.detach;
+
+          // As in the engine, `hello` and the greeting go out under the link permit.
+          const attaching = yield* Effect.forkChild(
+            link.attach(connection, (sender) =>
+              Effect.gen(function* () {
+                const { active } = yield* presence.helloActive;
+
+                sent.push({ t: "hello", v: 1, resume: null, topics: [], active });
+                yield* Deferred.succeed(helloSent, undefined);
+                yield* Deferred.await(greetNow);
+                yield* presence.greet(sender, active);
+              }),
+            ),
+          );
+
+          yield* Deferred.await(helloSent);
+
+          const racing = yield* Effect.forkChild(during);
+
+          for (let turn = 0; turn < 10; turn += 1) {
+            yield* Effect.yieldNow;
+          }
+
+          yield* Deferred.succeed(greetNow, undefined);
+          yield* Fiber.join(attaching);
+          yield* Fiber.join(racing);
+        });
 
       return yield* body({
         frames: () => [...sent],
@@ -1588,6 +1653,7 @@ describe("idle tabs", () => {
           sent.length = 0;
         },
         reconnect,
+        reconnectDuring,
         sleep: (ms) => {
           slept += ms;
         },
@@ -1689,6 +1755,163 @@ describe("idle tabs", () => {
         ]);
         stop();
         yield* Fiber.interrupt(run);
+      }),
+    ),
+  );
+
+  it.effect("wakes a shown tab that idled without a reconnect, then reads the room it opens", () =>
+    withWire((wire) =>
+      Effect.gen(function* () {
+        const presence = yield* Presence;
+
+        yield* wire.reconnect;
+        yield* presence.enter(12);
+        expect(serverPresentRooms(wire.frames())).toEqual([12]);
+
+        // The window sat unattended; heartbeats told the server it went idle.
+        wire.sleep(IDLE_AFTER_MS + 1);
+        wire.clear();
+        yield* presence.noteActivity;
+        // Coming back is said at once, even with nothing held back.
+        expect(wire.frames()).toEqual([{ t: "hb", active: true }]);
+
+        wire.clear();
+        yield* presence.enter(14);
+        expect(wire.frames()).toEqual([{ t: "present", room: 14 }]);
+      }),
+    ),
+  );
+
+  it.effect(
+    "holds back a room opened in an unattended tab until input, then hb before present",
+    () =>
+      withWire((wire) =>
+        Effect.gen(function* () {
+          const presence = yield* Presence;
+
+          yield* wire.reconnect;
+          wire.sleep(IDLE_AFTER_MS + 1);
+          wire.clear();
+          yield* presence.enter(14);
+          expect(wire.frames()).toEqual([]);
+
+          yield* presence.noteActivity;
+          expect(wire.frames()).toEqual([
+            { t: "hb", active: true },
+            { t: "present", room: 14 },
+          ]);
+        }),
+      ),
+  );
+
+  it.effect("flushes buffered input before present when a room opens", () =>
+    withWire((wire) =>
+      Effect.gen(function* () {
+        const presence = yield* Presence;
+
+        yield* wire.reconnect;
+        yield* presence.noteActivity;
+        wire.clear();
+        yield* presence.enter(12);
+        expect(wire.frames()).toEqual([
+          { t: "hb", active: true },
+          { t: "present", room: 12 },
+        ]);
+      }),
+    ),
+  );
+
+  it.effect("marks the lease active when shown on a screen with no room, then reads a room", () =>
+    withWire((wire) =>
+      Effect.gen(function* () {
+        const presence = yield* Presence;
+        const lifecycle = yield* TestLifecycle;
+        const run = yield* Effect.forkChild(presence.run);
+
+        yield* settle;
+        yield* wire.reconnect;
+        yield* lifecycle.fire("hidden");
+        yield* settle;
+        wire.sleep(IDLE_AFTER_MS + 1);
+        wire.clear();
+        yield* lifecycle.fire("visible");
+        yield* settle;
+        expect(wire.frames()).toEqual([{ t: "hb", active: true }]);
+
+        wire.clear();
+        yield* presence.enter(12);
+        expect(wire.frames()).toEqual([{ t: "present", room: 12 }]);
+        yield* Fiber.interrupt(run);
+      }),
+    ),
+  );
+
+  it.effect("never greets with present after an idle hello, even with input racing it", () =>
+    withWire((wire) =>
+      Effect.gen(function* () {
+        const presence = yield* Presence;
+
+        yield* wire.reconnect;
+        yield* presence.enter(12);
+        wire.sleep(IDLE_AFTER_MS + 1);
+        wire.clear();
+        yield* wire.reconnectDuring(presence.noteActivity);
+        expect(wire.frames()).toEqual([
+          { t: "hello", v: 1, resume: null, topics: [], active: false },
+          { t: "hb", active: true },
+          { t: "present", room: 12 },
+        ]);
+      }),
+    ),
+  );
+
+  it.effect(
+    "never greets with present after a hidden hello when the tab is shown mid-greeting",
+    () =>
+      withWire((wire) =>
+        Effect.gen(function* () {
+          const presence = yield* Presence;
+          const lifecycle = yield* TestLifecycle;
+
+          yield* wire.reconnect;
+          yield* presence.enter(12);
+          yield* presence.noteActivity;
+          yield* lifecycle.fire("hidden");
+          wire.clear();
+          // Recent input, but hidden: the hello says idle. Then the person clicks into the tab.
+          yield* wire.reconnectDuring(
+            Effect.gen(function* () {
+              yield* lifecycle.fire("visible");
+              yield* presence.noteActivity;
+            }),
+          );
+          expect(wire.frames()).toEqual([
+            { t: "hello", v: 1, resume: null, topics: [], active: false },
+            { t: "hb", active: true },
+            { t: "present", room: 12 },
+          ]);
+        }),
+      ),
+  );
+
+  it.effect("keeps presence running when an onActive listener throws", () =>
+    withWire((wire) =>
+      Effect.gen(function* () {
+        const presence = yield* Presence;
+        let reached = 0;
+
+        presence.onActive(() => {
+          throw new Error("listener failed");
+        });
+        presence.onActive(() => {
+          reached += 1;
+        });
+        yield* wire.reconnect;
+        wire.clear();
+        wire.sleep(IDLE_AFTER_MS + 1);
+        yield* presence.noteActivity;
+        expect(reached).toBe(2);
+        expect(wire.frames()).toEqual([{ t: "hb", active: true }]);
       }),
     ),
   );

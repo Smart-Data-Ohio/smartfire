@@ -552,6 +552,40 @@ async fn a_stalled_refusal_body_still_reports_the_gone_status() {
     );
 }
 
+/// A resolver that never answers.
+struct StalledResolver;
+
+impl campfire_app::net::Resolver for StalledResolver {
+    fn lookup<'a>(
+        &'a self,
+        _: &'a str,
+    ) -> campfire_app::net::BoxFuture<'a, std::io::Result<Vec<std::net::IpAddr>>> {
+        Box::pin(std::future::pending())
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_delivery_deadline_covers_a_stalled_lookup() {
+    let service = push_service(201, "Created").await;
+    let mut net = service.net.clone();
+    net.resolver = Arc::new(StalledResolver);
+    let subscription = Receiver::new().subscription(1, "https://fcm.googleapis.com/fcm/send/abc");
+    let started = tokio::time::Instant::now();
+    let error = notification(subscription)
+        .deliver(&net, &vapid())
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            error,
+            DeliveryError::Http(campfire_app::net::http::HttpError::OpenTimeout)
+        ),
+        "{error:?}"
+    );
+    assert_eq!(started.elapsed(), Duration::from_secs(30));
+    assert!(service.dialer.dialed.lock().unwrap().is_empty());
+}
+
 #[tokio::test]
 async fn invalidation_matches_the_rails_openssl_rescue() {
     // A key that isn't a point on the curve (as in the fixtures) can never be delivered to.

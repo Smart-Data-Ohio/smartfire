@@ -3,7 +3,7 @@ import type { SessionInfo } from "../../gen/SessionInfo.ts";
 import type { SessionList } from "../../gen/SessionList.ts";
 import { clearAppBadge } from "../../lib/app-badge.ts";
 import { ActionError } from "../../sync/run.ts";
-import { settings as settingsActions } from "../../sync/settings.ts";
+import { releasePushAfterSignOut, settings as settingsActions } from "../../sync/settings.ts";
 import { Button } from "../../ui/button.tsx";
 import { Dialog } from "../../ui/dialog.tsx";
 import { toast } from "../../ui/toast-store.ts";
@@ -44,11 +44,10 @@ function signedOut(error: Error): boolean {
 
 /** This browser is signed out: drop its push subscription and leave for the sign-in page. */
 function leave(subscription: PushSubscription | null): void {
-  const unsubscribed = subscription === null ? Promise.resolve(true) : subscription.unsubscribe();
-
-  void Promise.all([clearAppBadge(), unsubscribed.catch(() => false)]).then(() =>
-    window.location.assign("/app/session/new"),
-  );
+  void Promise.all([
+    clearAppBadge(),
+    releasePushAfterSignOut(subscription).catch(() => undefined),
+  ]).then(() => window.location.assign("/app/session/new"));
 }
 
 /**

@@ -942,6 +942,303 @@ async fn a_tab_that_went_idle_does_not_disconnect_another_tab_on_close() {
     server.abort();
 }
 
+/// How a tab lets go of a room it stopped heartbeating for.
+#[derive(Debug, Clone, Copy)]
+enum Release {
+    IdleHeartbeat,
+    Absent,
+    Close,
+}
+
+#[tokio::test]
+async fn a_tab_whose_room_count_lapsed_does_not_disconnect_a_fresher_tab() {
+    for release in [Release::IdleHeartbeat, Release::Absent, Release::Close] {
+        let Some((a, clock)) = app_with_shifted_clock().await else {
+            return;
+        };
+        let (addr, server) = serve(&a).await;
+        let cookie = a.sign_in(DAVID).await.cookie_header();
+        let present = json!({"t": "present", "room": DIRECT_DAVID_JASON});
+
+        let mut first = Sync::open_for_device(
+            addr,
+            &cookie,
+            &[],
+            Value::Null,
+            Some(api::DeviceClass::Desktop),
+        )
+        .await;
+        first.welcome().await;
+        first.send(present.clone()).await;
+        processed(&mut first).await;
+        // Still within IDLE_AFTER of the last input: the heartbeat renews the room's count.
+        shift(
+            &clock,
+            campfire_db::models::workspace_presence_lease::IDLE_AFTER
+                - jiff::SignedDuration::from_secs(10),
+        );
+        heartbeat(&mut first, false).await;
+        assert_eq!(davids_direct_membership(&a).await.2, 1);
+
+        // The first tab misses its heartbeats long enough for its count to lapse (and to go idle).
+        shift(&clock, jiff::SignedDuration::from_secs(70));
+        let mut second = Sync::open_for_device(
+            addr,
+            &cookie,
+            &[],
+            Value::Null,
+            Some(api::DeviceClass::Desktop),
+        )
+        .await;
+        second.welcome().await;
+        second.send(present.clone()).await;
+        processed(&mut second).await;
+        let (_, connected_at, connections) = davids_direct_membership(&a).await;
+        assert!(connected_at.is_some());
+        assert_eq!(connections, 1, "the lapsed count was reset");
+
+        match release {
+            Release::IdleHeartbeat => heartbeat(&mut first, false).await,
+            Release::Absent => {
+                first
+                    .send(json!({"t": "absent", "room": DIRECT_DAVID_JASON}))
+                    .await;
+                processed(&mut first).await;
+            }
+            Release::Close => close_device(&a, first, 1).await,
+        }
+        let (_, connected_at, connections) = davids_direct_membership(&a).await;
+        assert!(
+            connected_at.is_some(),
+            "{release:?}: the second tab is still looking"
+        );
+        assert_eq!(connections, 1, "{release:?}");
+        second.socket.close(None).await.unwrap();
+        server.abort();
+    }
+}
+
+/// A room David isn't a member of.
+async fn a_room_david_is_not_in(a: &TestApp) -> i64 {
+    a.db()
+        .read(|conn| {
+            Ok(conn.query_row(
+                "SELECT id FROM rooms WHERE deleted_at IS NULL AND id NOT IN (SELECT room_id FROM memberships WHERE user_id=?) ORDER BY id LIMIT 1",
+                [DAVID],
+                |row| row.get(0),
+            )?)
+        })
+        .await
+        .unwrap()
+}
+
+/// David joins `room_id` with it unread.
+async fn join_unread(a: &TestApp, room_id: i64) {
+    a.db()
+        .write(move |tx| {
+            tx.conn().execute(
+                "INSERT INTO memberships (room_id, user_id, created_at, updated_at, unread_at, involvement) VALUES (?1, ?2, ?3, ?3, ?3, 'everything')",
+                rusqlite::params![room_id, DAVID, tx.now()],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+async fn leave(a: &TestApp, room_id: i64) {
+    a.db()
+        .write(move |tx| {
+            tx.conn().execute(
+                "DELETE FROM memberships WHERE room_id=? AND user_id=?",
+                [room_id, DAVID],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+/// David's membership in `room_id`: `(unread_at, connections)`.
+async fn davids_membership(a: &TestApp, room_id: i64) -> Option<(Option<String>, i64)> {
+    use rusqlite::OptionalExtension as _;
+    a.db()
+        .read(move |conn| {
+            Ok(conn
+                .query_row(
+                    "SELECT unread_at, connections FROM memberships WHERE room_id=? AND user_id=?",
+                    [room_id, DAVID],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?)
+        })
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn an_idle_tab_remembers_only_rooms_the_person_is_a_member_of() {
+    let Some(a) = app(true).await else { return };
+    let (addr, server) = serve(&a).await;
+    let room = a_room_david_is_not_in(&a).await;
+    let browser = a.sign_in(DAVID).await;
+    let mut sync = Sync::open_with_activity(
+        addr,
+        &browser.cookie_header(),
+        &[],
+        Value::Null,
+        Some(api::DeviceClass::Desktop),
+        Some(false),
+    )
+    .await;
+    sync.welcome().await;
+
+    // Previewed while idle, then joined: once the person is back, looking at it reads it.
+    sync.send(json!({"t": "present", "room": room})).await;
+    processed(&mut sync).await;
+    join_unread(&a, room).await;
+    heartbeat(&mut sync, true).await;
+    assert_eq!(
+        davids_membership(&a, room)
+            .await
+            .map(|(_, connections)| connections),
+        Some(0),
+        "the preview wasn't remembered"
+    );
+    sync.send(json!({"t": "present", "room": room})).await;
+    processed(&mut sync).await;
+    assert_eq!(davids_membership(&a, room).await, Some((None, 1)));
+
+    // Left while open, then rejoined: the renewal forgets it, so looking again reads it.
+    leave(&a, room).await;
+    heartbeat(&mut sync, true).await;
+    join_unread(&a, room).await;
+    sync.send(json!({"t": "present", "room": room})).await;
+    processed(&mut sync).await;
+    assert_eq!(davids_membership(&a, room).await, Some((None, 1)));
+    sync.socket.close(None).await.unwrap();
+    server.abort();
+}
+
+#[tokio::test]
+async fn a_connection_remembers_a_bounded_number_of_rooms() {
+    let Some(a) = app(true).await else { return };
+    let (addr, server) = serve(&a).await;
+    let rooms: Vec<i64> = a
+        .db()
+        .write(|tx| {
+            let now = tx.now();
+            let mut rooms = Vec::new();
+            for index in 0..70 {
+                let room: i64 = tx.conn().query_row(
+                    "INSERT INTO rooms (created_at, creator_id, name, type, updated_at) VALUES (?1, ?2, ?3, 'Rooms::Closed', ?1) RETURNING id",
+                    rusqlite::params![now, DAVID, format!("cap {index}")],
+                    |row| row.get(0),
+                )?;
+                tx.conn().execute(
+                    "INSERT INTO memberships (room_id, user_id, created_at, updated_at) VALUES (?1, ?2, ?3, ?3)",
+                    rusqlite::params![room, DAVID, now],
+                )?;
+                rooms.push(room);
+            }
+            Ok(rooms)
+        })
+        .await
+        .unwrap();
+    let browser = a.sign_in(DAVID).await;
+    let mut sync = Sync::open_with_activity(
+        addr,
+        &browser.cookie_header(),
+        &[],
+        Value::Null,
+        Some(api::DeviceClass::Desktop),
+        Some(false),
+    )
+    .await;
+    sync.welcome().await;
+    for room in &rooms {
+        sync.send(json!({"t": "present", "room": room})).await;
+    }
+    processed(&mut sync).await;
+    heartbeat(&mut sync, true).await;
+    let mut connected = 0;
+    for room in &rooms {
+        if davids_membership(&a, *room)
+            .await
+            .is_some_and(|(_, connections)| connections == 1)
+        {
+            connected += 1;
+        }
+    }
+    assert_eq!(connected, 64);
+    sync.socket.close(None).await.unwrap();
+    server.abort();
+}
+
+#[tokio::test]
+async fn a_reconnect_near_the_idle_cutoff_keeps_the_last_input_time() {
+    let Some((a, clock)) = app_with_shifted_clock().await else {
+        return;
+    };
+    let (addr, server) = serve(&a).await;
+    let phone = add_davids_phone(&a).await;
+    let cookie = a.sign_in(DAVID).await.cookie_header();
+    let present = json!({"t": "present", "room": DIRECT_DAVID_JASON});
+
+    // Last input at 12:00; the network drops and the unattended tab reconnects at 12:09:59.
+    let mut first = Sync::open_for_device(
+        addr,
+        &cookie,
+        &[],
+        Value::Null,
+        Some(api::DeviceClass::Desktop),
+    )
+    .await;
+    first.welcome().await;
+    first.send(present.clone()).await;
+    processed(&mut first).await;
+    close_device(&a, first, 0).await;
+    shift(&clock, jiff::SignedDuration::from_secs(599));
+    let mut sync =
+        Sync::open_with_hello_fields(addr, &cookie, json!({"active": true, "activeAgeSecs": 599}))
+            .await;
+    sync.welcome().await;
+    sync.send(present).await;
+    processed(&mut sync).await;
+
+    // 12:10:05: ten minutes since the input, so the tab is idle and lets go of the room.
+    shift(&clock, jiff::SignedDuration::from_secs(6));
+    heartbeat(&mut sync, false).await;
+    let now = a.booted.app.db.env().now();
+    let activity = a
+        .db()
+        .read(move |conn| {
+            Ok(
+                campfire_db::WorkspacePresenceLease::activity_by_user_id(conn, &[DAVID], now)?
+                    [&DAVID],
+            )
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        activity.overall,
+        campfire_db::models::workspace_presence_lease::Presence::Idle
+    );
+    assert!(!activity.active_desktop);
+
+    let mut jason = a.sign_in(JASON).await;
+    let reply = post(&mut jason, DIRECT_DAVID_JASON, "after-idle", "still there?").await;
+    assert!(reply.status.is_success(), "{}", reply.text());
+    let message = jasons_direct_message(&a).await;
+    assert!(
+        davids_direct_membership(&a).await.0.is_some(),
+        "the message stays unread"
+    );
+    assert!(pushes_to(&a, message, phone).await, "it reaches the phone");
+    sync.socket.close(None).await.unwrap();
+    server.abort();
+}
+
 #[tokio::test]
 async fn a_pruned_lease_recreated_by_an_idle_heartbeat_keeps_recent_activity() {
     let Some((a, clock)) = app_with_shifted_clock().await else {
@@ -966,11 +1263,8 @@ async fn a_pruned_lease_recreated_by_an_idle_heartbeat_keeps_recent_activity() {
         a.db()
             .read(move |conn| {
                 Ok(
-                    campfire_db::WorkspacePresenceLease::activity_by_user_id(
-                        conn,
-                        &[DAVID],
-                        now,
-                    )?[&DAVID],
+                    campfire_db::WorkspacePresenceLease::activity_by_user_id(conn, &[DAVID], now)?
+                        [&DAVID],
                 )
             })
             .await

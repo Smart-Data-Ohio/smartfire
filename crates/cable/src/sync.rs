@@ -392,12 +392,14 @@ pub trait SyncSession: Send {
 pub trait SyncHandler<U>: Send + Sync + 'static {
     /// The person's id, as [`Audience::User`] names them.
     fn user_id(&self, user: &U) -> i64;
-    /// `active` is the `hello`'s report of recent input in the tab; `None` from older clients.
+    /// `active` is the `hello`'s report of recent input in the tab (`None` from older clients),
+    /// and `active_age_secs` how long ago that input was.
     async fn open(
         &self,
         user: Arc<U>,
         device_class: Option<campfire_api_types::DeviceClass>,
         active: Option<bool>,
+        active_age_secs: Option<u32>,
     ) -> Box<dyn SyncSession>;
 }
 

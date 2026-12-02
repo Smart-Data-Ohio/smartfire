@@ -254,9 +254,64 @@ describe("pushes WebKit and Android must always show", () => {
       },
     });
 
+    // The title alone still says what arrived.
     expect(f.showNotification).toHaveBeenCalledTimes(2);
-    expect(f.showNotification).toHaveBeenLastCalledWith("Smartfire", {});
+    expect(f.showNotification).toHaveBeenLastCalledWith("New message", {});
     expect(f.setAppBadge).toHaveBeenCalledExactlyOnceWith(1);
+  });
+
+  it("falls back to the plain title only when the push's title is refused too", async () => {
+    const f = await worker();
+
+    f.showNotification
+      .mockRejectedValueOnce(new TypeError("Invalid notification options"))
+      .mockRejectedValueOnce(new TypeError("Invalid title"));
+    await f.dispatch("push", {
+      data: { json: () => ({ title: "New message", options: { tag: "room-12" } }) },
+    });
+
+    expect(f.showNotification).toHaveBeenCalledTimes(3);
+    expect(f.showNotification).toHaveBeenLastCalledWith("Smartfire", {});
+  });
+
+  it("reads fields whose toString throws as missing instead of failing the push", async () => {
+    const f = await worker();
+    const hostile = { toString: 1 };
+
+    await f.dispatch("push", {
+      data: {
+        json: () => ({
+          title: hostile,
+          options: { tag: hostile, data: { badge: 1, path: hostile } },
+        }),
+      },
+    });
+
+    expect(f.showNotification).toHaveBeenCalledExactlyOnceWith("Smartfire", {
+      data: { badge: 1, path: hostile },
+    });
+
+    const close = vi.fn();
+
+    await f.dispatch("notificationclick", {
+      notification: { close, data: { path: hostile } },
+    });
+    expect(f.navigate).toHaveBeenCalledExactlyOnceWith("https://smartfire.test/");
+  });
+
+  it.each([
+    ["a negative count", -1],
+    ["a fraction", 1.5],
+    ["a string", "3"],
+  ])("leaves the badge alone for %s", async (_case, badge) => {
+    const f = await worker();
+
+    await f.dispatch("push", {
+      data: { json: () => ({ title: "New message", options: { data: { badge } } }) },
+    });
+
+    expect(f.setAppBadge).not.toHaveBeenCalled();
+    expect(f.postMessage).toHaveBeenCalledExactlyOnceWith({ type: "badge-pushed" });
   });
 
   it("leaves out a null tag so untagged notifications don't replace each other", async () => {
@@ -300,6 +355,7 @@ describe("pushes WebKit and Android must always show", () => {
     ["another origin", { path: "https://elsewhere.test/rooms/12" }],
     ["a protocol-relative URL", { path: "//elsewhere.test/rooms/12" }],
     ["a javascript: URL", { path: "javascript:alert(1)" }],
+    ["a blob: URL on this origin", { path: "blob:https://smartfire.test/0b6f4c1e" }],
     ["a path that won't parse", { path: "http://[" }],
     ["data sent as an array", [{ path: "/rooms/12" }]],
   ])("opens the app's root for %s", async (_case, data) => {

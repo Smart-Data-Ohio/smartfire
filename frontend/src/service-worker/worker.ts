@@ -114,6 +114,13 @@ interface PushMessage {
   readonly options: PushOptions;
 }
 
+/**
+ * Whether `value` is text. Objects are ruled out before `String` sees them: a payload's own
+ * `toString` (even a non-callable one, which makes `String` throw) never runs.
+ */
+const textOf = (value: PushPayload["title"]): string | null =>
+  !(value instanceof Object) && String(value) === value ? value : null;
+
 /** What `Notification#encoded_message` on the server sends; anything may be missing. */
 interface PushPayload {
   readonly title?: unknown;
@@ -140,7 +147,7 @@ function pushPayload(data: PushMessageData | null): PushPayload | null {
  */
 function pushMessage(data: PushMessageData | null): PushMessage {
   const payload = pushPayload(data);
-  const title = payload !== null && String(payload.title) === payload.title ? payload.title : "";
+  const title = textOf(payload?.title) ?? "";
 
   const {
     tag,
@@ -151,18 +158,27 @@ function pushMessage(data: PushMessageData | null): PushMessage {
     ? payload.options
     : {};
 
+  const tagText = textOf(tag) ?? "";
+
   return {
     title: title === "" ? FALLBACK_TITLE : title,
-    options: String(tag) === tag && tag !== "" ? { ...options, tag, renotify: true } : options,
+    options: tagText === "" ? options : { ...options, tag: tagText, renotify: true },
   };
 }
 
-/** Shows the push, or a plain notification when the browser refuses its options. */
+/**
+ * Shows the push. When the browser refuses its options, the title alone still says what
+ * arrived; only when that fails too does a plain notification stand in.
+ */
 async function showPush(title: string, options: PushOptions): Promise<void> {
   try {
     await self.registration.showNotification(title, options);
   } catch {
-    await self.registration.showNotification(FALLBACK_TITLE, {});
+    try {
+      await self.registration.showNotification(title, {});
+    } catch {
+      await self.registration.showNotification(FALLBACK_TITLE, {});
+    }
   }
 }
 
@@ -184,7 +200,10 @@ async function updateBadgeCount(options: NotificationOptions) {
   const data = options.data;
 
   const badge =
-    data instanceof Object && !Array.isArray(data) && Number.isSafeInteger(data.badge)
+    data instanceof Object &&
+    !Array.isArray(data) &&
+    Number.isSafeInteger(data.badge) &&
+    data.badge >= 0
       ? Number(data.badge)
       : null;
 
@@ -205,11 +224,8 @@ self.addEventListener("notificationclick", (event) => {
   const data = event.notification.data;
 
   const path: string =
-    data instanceof Object &&
-    !Array.isArray(data) &&
-    "path" in data &&
-    String(data.path) === data.path
-      ? data.path
+    data instanceof Object && !Array.isArray(data) && "path" in data
+      ? (textOf(data.path) ?? "/")
       : "/";
 
   event.waitUntil(openNotification(path));
@@ -242,14 +258,20 @@ export async function openNotification(path: string): Promise<WindowClient | nul
   return self.clients.openWindow(url);
 }
 
-/** `path` resolved on this origin, or the app's root when it names another origin or can't parse. */
+/**
+ * `path` resolved on this origin, or the app's root when it names another origin, isn't a web
+ * page (a `blob:` URL carries this origin too) or can't parse.
+ */
 function sameOriginUrl(path: string): string {
   const root = new URL("/", self.location.origin).href;
 
   try {
     const url = new URL(path, self.location.origin);
 
-    return url.origin === self.location.origin ? url.href : root;
+    return url.origin === self.location.origin &&
+      (url.protocol === "https:" || url.protocol === "http:")
+      ? url.href
+      : root;
   } catch {
     return root;
   }

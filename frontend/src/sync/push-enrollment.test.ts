@@ -14,10 +14,12 @@ import {
   type PushEnrollmentApi,
   type PushEnrollmentOutcome,
   type PushRegistration,
+  releasePushAfterSignOut,
   tryRefreshPushSubscription,
   unsubscribePushEndpoint,
   WORKER_ACTIVATION_TIMEOUT_MS,
 } from "./push-enrollment.ts";
+import { ActionError } from "./run.ts";
 
 /** A browser push subscription as the enrollment code reads it. */
 type Subscription = Awaited<ReturnType<PushRegistration["pushManager"]["subscribe"]>>;
@@ -144,6 +146,7 @@ describe("explicit browser push enrollment", () => {
   afterEach(() => {
     mutations.reset();
     vi.restoreAllMocks();
+    localStorage.clear();
   });
 
   it("does not refresh or navigate a signed-out browser with a granted subscription", async () => {
@@ -164,11 +167,13 @@ describe("explicit browser push enrollment", () => {
     await tryRefreshPushSubscription(f.browser, f.api);
     await tryRefreshPushSubscription(f.browser, f.api);
     expect(f.createPushSubscription).toHaveBeenCalledTimes(2);
+    // Each refresh names the row it renews, so it can't recreate one removed meanwhile.
     expect(f.createPushSubscription).toHaveBeenLastCalledWith({
       endpoint: ENDPOINT,
       p256dhKey: "p256",
       authKey: "auth",
       deviceClass: "mobile",
+      replaceSubscriptionId: 1,
     });
     expect(f.requestPermission).not.toHaveBeenCalled();
     expect(f.register).not.toHaveBeenCalled();
@@ -561,14 +566,17 @@ describe("explicit browser push enrollment", () => {
       userVisibleOnly: true,
       applicationServerKey: applicationServerKey(PUBLIC_KEY),
     });
+    // One save swaps the new endpoint in for row 1; nothing is removed separately.
     expect(f.createPushSubscription).toHaveBeenCalledExactlyOnceWith({
       endpoint: NEW_ENDPOINT,
       p256dhKey: "p256-new",
       authKey: "auth-new",
       deviceClass: "mobile",
+      replaceSubscriptionId: 1,
     });
-    expect(f.removePushSubscription).toHaveBeenCalledExactlyOnceWith(1);
+    expect(f.removePushSubscription).not.toHaveBeenCalled();
     expect(f.requestPermission).not.toHaveBeenCalled();
+    expect(localStorage.getItem("smartfire.push.rotation")).toBeNull();
   });
 
   it("re-saves a saved subscription made for the current key without replacing it", async () => {
@@ -669,6 +677,206 @@ describe("explicit browser push enrollment", () => {
     expect(padded[0]).toBe(4);
     expect(() => applicationServerKey("invalid")).toThrow();
     expect(() => applicationServerKey("AQ==")).toThrow();
+  });
+});
+
+describe("background refreshes that race other devices and interruptions", () => {
+  const NEW_ENDPOINT = "https://fcm.googleapis.com/fcm/send/renewed";
+  const ROTATION = "smartfire.push.rotation";
+  const SIGNED_OUT = "smartfire.push.signedOut";
+
+  beforeEach(() => mutations.setMe(meFixture));
+  afterEach(() => {
+    mutations.reset();
+    vi.restoreAllMocks();
+    localStorage.clear();
+  });
+
+  /** A browser holding a saved subscription made for an old key, and its renewal. */
+  function staleFixture() {
+    const f = fixture("granted");
+
+    const stale = {
+      ...f.subscription,
+      options: { applicationServerKey: STALE_KEY },
+      unsubscribe: vi.fn(async () => true),
+    };
+
+    const renewed = {
+      ...f.subscription,
+      endpoint: NEW_ENDPOINT,
+      options: { applicationServerKey: applicationServerKey(PUBLIC_KEY).buffer },
+      toJSON: () => ({ endpoint: NEW_ENDPOINT, keys: { p256dh: "p256-new", auth: "auth-new" } }),
+    };
+
+    f.getSubscription.mockResolvedValue(stale);
+    f.subscribe.mockResolvedValue(renewed);
+
+    return { ...f, stale, renewed };
+  }
+
+  const removedElsewhere = () => new ActionError("NotFound", "Not found");
+
+  it("never brings back a device removed elsewhere between the list and the save", async () => {
+    const f = fixture("granted");
+
+    f.getSubscription.mockResolvedValue(f.subscription);
+    // The row was listed, then removed from another device before this save landed.
+    f.createPushSubscription.mockRejectedValue(removedElsewhere());
+    await expect(tryRefreshPushSubscription(f.browser, f.api)).resolves.toBe(true);
+    expect(f.createPushSubscription).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ endpoint: ENDPOINT, replaceSubscriptionId: 1 }),
+    );
+    expect(f.subscribe).not.toHaveBeenCalled();
+    expect(f.removePushSubscription).not.toHaveBeenCalled();
+  });
+
+  it("ends a key rotation without a row when the device was removed meanwhile", async () => {
+    const f = staleFixture();
+
+    f.createPushSubscription.mockRejectedValue(removedElsewhere());
+    await expect(tryRefreshPushSubscription(f.browser, f.api)).resolves.toBe(true);
+    expect(f.createPushSubscription).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ endpoint: NEW_ENDPOINT, replaceSubscriptionId: 1 }),
+    );
+    expect(localStorage.getItem(ROTATION)).toBeNull();
+  });
+
+  it("leaves an old-key subscription alone until the worker is fully active", async () => {
+    const f = staleFixture();
+
+    f.worker.state = "activating";
+    await expect(tryRefreshPushSubscription(f.browser, f.api)).resolves.toBe(false);
+    expect(f.stale.unsubscribe).not.toHaveBeenCalled();
+    expect(f.subscribe).not.toHaveBeenCalled();
+    expect(f.createPushSubscription).not.toHaveBeenCalled();
+    expect(localStorage.getItem(ROTATION)).toBeNull();
+  });
+
+  it("finishes a rotation whose subscribe failed, replacing the old row", async () => {
+    const f = staleFixture();
+
+    f.subscribe.mockRejectedValueOnce(new Error("push service unreachable"));
+    await expect(tryRefreshPushSubscription(f.browser, f.api)).resolves.toBe(false);
+    expect(f.stale.unsubscribe).toHaveBeenCalledOnce();
+    expect(JSON.parse(localStorage.getItem(ROTATION) ?? "null")).toEqual({
+      oldId: 1,
+      oldEndpoint: ENDPOINT,
+    });
+
+    // The next page load: the browser holds nothing, and row 1 is still listed.
+    f.getSubscription.mockResolvedValue(null);
+    await expect(tryRefreshPushSubscription(f.browser, f.api)).resolves.toBe(true);
+    expect(f.createPushSubscription).toHaveBeenCalledExactlyOnceWith({
+      endpoint: NEW_ENDPOINT,
+      p256dhKey: "p256-new",
+      authKey: "auth-new",
+      deviceClass: "mobile",
+      replaceSubscriptionId: 1,
+    });
+    expect(f.removePushSubscription).not.toHaveBeenCalled();
+    expect(localStorage.getItem(ROTATION)).toBeNull();
+  });
+
+  it("finishes a rotation whose save failed without subscribing again", async () => {
+    const f = staleFixture();
+
+    f.createPushSubscription.mockRejectedValueOnce(new Error("offline"));
+    await expect(tryRefreshPushSubscription(f.browser, f.api)).resolves.toBe(false);
+    expect(localStorage.getItem(ROTATION)).not.toBeNull();
+
+    // The browser now holds the renewed subscription, which the server doesn't list yet.
+    f.getSubscription.mockResolvedValue(f.renewed);
+    await expect(tryRefreshPushSubscription(f.browser, f.api)).resolves.toBe(true);
+    expect(f.subscribe).toHaveBeenCalledOnce();
+    expect(f.createPushSubscription).toHaveBeenCalledTimes(2);
+    expect(f.createPushSubscription).toHaveBeenLastCalledWith(
+      expect.objectContaining({ endpoint: NEW_ENDPOINT, replaceSubscriptionId: 1 }),
+    );
+    expect(localStorage.getItem(ROTATION)).toBeNull();
+  });
+
+  it("drops an interrupted rotation once its device was removed elsewhere", async () => {
+    const f = staleFixture();
+
+    localStorage.setItem(ROTATION, JSON.stringify({ oldId: 1, oldEndpoint: ENDPOINT }));
+    f.getSubscription.mockResolvedValue(f.renewed);
+    f.pushSubscriptions.mockResolvedValue({ pushSubscriptions: [] });
+    await expect(tryRefreshPushSubscription(f.browser, f.api)).resolves.toBe(true);
+    expect(f.createPushSubscription).not.toHaveBeenCalled();
+    expect(localStorage.getItem(ROTATION)).toBeNull();
+  });
+
+  it("explicit enabling after an interrupted rotation drops the old row and saves anew", async () => {
+    const f = staleFixture();
+
+    localStorage.setItem(ROTATION, JSON.stringify({ oldId: 1, oldEndpoint: ENDPOINT }));
+    f.getSubscription.mockResolvedValue(null);
+    f.createPushSubscription.mockResolvedValue({
+      pushSubscriptions: [
+        ...LIST.pushSubscriptions,
+        { id: 2, endpoint: NEW_ENDPOINT, browser: "Chrome", version: "144", platform: "Linux" },
+      ],
+    });
+    expect((await enablePushNotifications(f.browser, f.api)).kind).toBe("enabled");
+    expect(f.createPushSubscription).toHaveBeenCalledExactlyOnceWith(
+      expect.not.objectContaining({ replaceSubscriptionId: expect.anything() }),
+    );
+    expect(f.removePushSubscription).toHaveBeenCalledExactlyOnceWith(1);
+    expect(localStorage.getItem(ROTATION)).toBeNull();
+  });
+
+  it("forgets the signed-out account once this browser unsubscribed cleanly", async () => {
+    const f = fixture("granted");
+
+    await releasePushAfterSignOut(f.subscription, 7);
+    expect(f.unsubscribe).toHaveBeenCalledOnce();
+    expect(localStorage.getItem(SIGNED_OUT)).toBeNull();
+  });
+
+  it("saves the subscription again when the account that signed out here signs back in", async () => {
+    const f = fixture("granted");
+
+    f.unsubscribe.mockRejectedValue(new Error("unsubscribe failed"));
+    await releasePushAfterSignOut(f.subscription, 7);
+    expect(JSON.parse(localStorage.getItem(SIGNED_OUT) ?? "null")).toEqual({
+      userId: 7,
+      endpoint: ENDPOINT,
+    });
+
+    // Signing out removed its row on the server.
+    f.getSubscription.mockResolvedValue(f.subscription);
+    f.pushSubscriptions.mockResolvedValue({ pushSubscriptions: [] });
+    await expect(tryRefreshPushSubscription(f.browser, f.api)).resolves.toBe(true);
+    expect(f.createPushSubscription).toHaveBeenCalledExactlyOnceWith({
+      endpoint: ENDPOINT,
+      p256dhKey: "p256",
+      authKey: "auth",
+      deviceClass: "mobile",
+    });
+    expect(localStorage.getItem(SIGNED_OUT)).toBeNull();
+
+    // Handled once: a later removal elsewhere stays removed.
+    await tryRefreshPushSubscription(f.browser, f.api);
+    expect(f.createPushSubscription).toHaveBeenCalledOnce();
+  });
+
+  it("never enrolls another account that signs in on a browser someone signed out of", async () => {
+    const f = fixture("granted");
+
+    f.unsubscribe.mockRejectedValue(new Error("unsubscribe failed"));
+    await releasePushAfterSignOut(f.subscription, 7);
+    mutations.setMe({ ...meFixture, user: { ...meFixture.user, id: 8 } });
+    f.getSubscription.mockResolvedValue(f.subscription);
+    f.pushSubscriptions.mockResolvedValue({ pushSubscriptions: [] });
+    await expect(tryRefreshPushSubscription(f.browser, f.api)).resolves.toBe(true);
+    expect(f.createPushSubscription).not.toHaveBeenCalled();
+    expect(localStorage.getItem(SIGNED_OUT)).toBeNull();
+
+    // Nor the first account later, once the record was cleared.
+    mutations.setMe(meFixture);
+    await tryRefreshPushSubscription(f.browser, f.api);
+    expect(f.createPushSubscription).not.toHaveBeenCalled();
   });
 });
 

@@ -70,7 +70,7 @@ pub(crate) async fn run<U: Identified + Send + Sync + 'static>(
 
     // `hello` comes first; nothing else is accepted before it.
     let hello_deadline = Instant::now() + config.hello_timeout;
-    let (resume, topics, device_class, active) = loop {
+    let (resume, topics, device_class, active, active_age_secs) = loop {
         let message = tokio::select! {
             message = incoming.recv() => message,
             () = sleep_until(hello_deadline) => {
@@ -87,7 +87,8 @@ pub(crate) async fn run<U: Identified + Send + Sync + 'static>(
                     topics,
                     device_class,
                     active,
-                }) => break (resume, topics, device_class, active),
+                    active_age_secs,
+                }) => break (resume, topics, device_class, active, active_age_secs),
                 Ok(ClientFrame::Hello { .. }) => {
                     let bye = Bye {
                         reconnect: false,
@@ -130,7 +131,10 @@ pub(crate) async fn run<U: Identified + Send + Sync + 'static>(
         .as_ref()
         .map(|point| (point.epoch.as_str(), point.seq));
     let start = engine.ring.resume(point);
-    let session = engine.handler.open(user.clone(), device_class, active).await;
+    let session = engine
+        .handler
+        .open(user.clone(), device_class, active, active_age_secs)
+        .await;
     let mut connection = Connection {
         engine: engine.clone(),
         session,
@@ -606,6 +610,7 @@ mod tests {
             _: Arc<()>,
             _: Option<campfire_api_types::DeviceClass>,
             _: Option<bool>,
+            _: Option<u32>,
         ) -> Box<dyn SyncSession> {
             Box::new(Nobody)
         }

@@ -1029,7 +1029,25 @@ function heldPoll(messageId: number): Poll {
 }
 
 describe("reading on arrival", () => {
+  let previousObserver: typeof ResizeObserver;
+  let previousScrollTo: PropertyDescriptor | undefined;
+
+  // The timeline stays mounted only with the browser APIs its list uses.
+  beforeEach(() => {
+    previousObserver = globalThis.ResizeObserver;
+    previousScrollTo = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollTo");
+    globalThis.ResizeObserver = SilentObserver;
+    HTMLElement.prototype.scrollTo = function scrollTo() {};
+  });
+
   afterEach(() => {
+    if (previousScrollTo === undefined) {
+      Reflect.deleteProperty(HTMLElement.prototype, "scrollTo");
+    } else {
+      Object.defineProperty(HTMLElement.prototype, "scrollTo", previousScrollTo);
+    }
+
+    globalThis.ResizeObserver = previousObserver;
     vi.restoreAllMocks();
     store.setState(initialState, true);
   });
@@ -1080,6 +1098,44 @@ describe("reading on arrival", () => {
       resume();
     });
     expect(markRead).toHaveBeenCalledWith(ROOM);
+  });
+
+  it("watches for the person's return once, not on every render", async () => {
+    const stops: number[] = [];
+    let subscriptions = 0;
+    const isRecentlyActive = vi.spyOn(actions, "isRecentlyActive").mockReturnValue(false);
+
+    vi.spyOn(actions, "onActive").mockImplementation(() => {
+      subscriptions += 1;
+
+      return () => {
+        stops.push(subscriptions);
+      };
+    });
+    vi.spyOn(actions, "markRead").mockResolvedValue(undefined);
+    vi.spyOn(actions, "loadNewer").mockResolvedValue(undefined);
+    install([1, 2], { after: null });
+
+    const row = sidebarRowFixture(ROOM, "Design");
+
+    store.setState({
+      sidebar: {
+        ...store.getState().sidebar,
+        rows: { [ROOM]: { ...row, membership: { ...row.membership, unreadAt: null } } },
+      },
+    });
+    await renderTimeline(null);
+
+    await act(async () => {
+      patchTimeline({ ids: [1, 2, 3] });
+    });
+    await act(async () => {
+      patchTimeline({ ids: [1, 2, 3, 4] });
+    });
+    expect(subscriptions).toBe(1);
+    expect(stops).toEqual([]);
+    // Nothing unread: the activity check never runs.
+    expect(isRecentlyActive).not.toHaveBeenCalled();
   });
 
   it("reads on arrival while the person is using the window", async () => {

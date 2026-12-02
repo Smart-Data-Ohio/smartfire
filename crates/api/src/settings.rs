@@ -1016,11 +1016,16 @@ async fn save_notifications(c: &mut Ctx) -> Result {
                     if !clearing_existing {
                         campfire_db::WorkspaceCategory::find(tx.conn(), change.category_id)?;
                         if !viewer_is_admin {
-                            let visible = campfire_db::WorkspaceCategory::visible_rooms(tx.conn(), id)?
-                                .into_iter()
-                                .any(|room| room.workspace_category_id == Some(change.category_id));
+                            let visible =
+                                campfire_db::WorkspaceCategory::visible_rooms(tx.conn(), id)?
+                                    .into_iter()
+                                    .any(|room| {
+                                        room.workspace_category_id == Some(change.category_id)
+                                    });
                             if !visible {
-                                return Err(campfire_db::Error::RecordNotFound("WorkspaceCategory"));
+                                return Err(campfire_db::Error::RecordNotFound(
+                                    "WorkspaceCategory",
+                                ));
                             }
                         }
                     }
@@ -1088,9 +1093,7 @@ fn apply_mute_duration(
     } else {
         mutes.insert(
             target_id,
-            seconds.map(|seconds| {
-                now.since(jiff::SignedDuration::from_secs(seconds)).jiff()
-            }),
+            seconds.map(|seconds| now.since(jiff::SignedDuration::from_secs(seconds)).jiff()),
         );
     }
 }
@@ -1395,7 +1398,8 @@ async fn show_push_public_key(c: &mut Ctx) -> Result {
 }
 
 /// Run the classic controller: exact-key matches are revalidated and touched, and a changed
-/// key creates a distinct row. Its DNS guard, user agent, timestamps and lack of side effects
+/// key creates a distinct row. With `replaceSubscriptionId` the save instead replaces that
+/// saved row, and 404s without saving once it's gone. Its DNS guard, user agent, timestamps and lack of side effects
 /// remain the classic ones.
 async fn enroll_push_subscription(c: &mut Ctx) -> Result {
     let user = human_viewer(c).await?;
@@ -1409,7 +1413,15 @@ async fn enroll_push_subscription(c: &mut Ctx) -> Result {
     .into_iter()
     .collect();
     c.params.insert("push_subscription", Param::Hash(params));
-    let response = push_subscriptions::enroll_for_device(c, user.id, device_class).await?;
+    let response = match input.replace_subscription_id {
+        Some(replaced_id) => {
+            push_subscriptions::replace_for_device(c, user.id, device_class, replaced_id).await?
+        }
+        None => push_subscriptions::enroll_for_device(c, user.id, device_class).await?,
+    };
+    if response.status == StatusCode::NOT_FOUND {
+        return Err(fail(c, not_found()));
+    }
     if response.status == StatusCode::UNPROCESSABLE_ENTITY {
         return Err(fail(
             c,

@@ -1249,6 +1249,7 @@ describe("resuming", () => {
             deviceClass: "desktop",
             // Opening the app moments ago counts as using it.
             active: true,
+            activeAgeSecs: 0,
           },
         ]);
 

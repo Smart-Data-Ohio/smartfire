@@ -437,6 +437,7 @@ fn client_frames_match_the_protocol() {
                 topics: vec!["room:12".into(), "thread:88".into()],
                 device_class: None,
                 active: None,
+                active_age_secs: None,
             },
             json!({"t": "hello", "v": 1, "resume": {"epoch": "b7c1", "seq": 48211}, "topics": ["room:12", "thread:88"]}),
         ),
@@ -447,6 +448,7 @@ fn client_frames_match_the_protocol() {
                 topics: vec![],
                 device_class: None,
                 active: None,
+                active_age_secs: None,
             },
             json!({"t": "hello", "v": 1, "resume": null, "topics": []}),
         ),
@@ -457,8 +459,20 @@ fn client_frames_match_the_protocol() {
                 topics: vec![],
                 device_class: Some(crate::DeviceClass::Desktop),
                 active: Some(false),
+                active_age_secs: None,
             },
             json!({"t": "hello", "v": 1, "resume": null, "topics": [], "deviceClass": "desktop", "active": false}),
+        ),
+        (
+            ClientFrame::Hello {
+                v: 1,
+                resume: None,
+                topics: vec![],
+                device_class: None,
+                active: Some(true),
+                active_age_secs: Some(599),
+            },
+            json!({"t": "hello", "v": 1, "resume": null, "topics": [], "active": true, "activeAgeSecs": 599}),
         ),
         (
             ClientFrame::Sub {
