@@ -1025,6 +1025,30 @@ fn leaving_a_direct_thread_stays_left_until_rejoined() {
     );
 }
 
+/// Granting a group to people who are already in it leaves their thread choices alone: only the
+/// people the grant adds join its threads.
+#[test]
+fn granting_existing_members_again_keeps_them_out_of_threads_they_left() {
+    let t = frozen();
+    let thread = direct_thread(&t, "david", &["david", "kevin"], "david");
+    let (thread_id, room_id, kevin) = (thread.id, thread.room_id, id("kevin"));
+    t.write(move |tx| {
+        tx.conn().execute(
+            "DELETE FROM thread_memberships WHERE thread_id = ? AND user_id = ?",
+            [thread_id, kevin],
+        )?;
+        Ok(())
+    });
+
+    let granted = [kevin, id("jason")];
+    t.write(move |tx| Room::find(tx.conn(), room_id)?.grant_to(tx, &granted));
+    assert!(involvement_of(&t, thread_id, "kevin").is_none());
+    assert_eq!(
+        involvement_of(&t, thread_id, "jason").unwrap().involvement,
+        ThreadInvolvement::Everything
+    );
+}
+
 /// A bot joining a direct thread, and anyone joining a channel thread, start at mentions.
 #[test]
 fn only_people_join_direct_threads_for_everything() {

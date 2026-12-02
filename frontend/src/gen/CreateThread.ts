@@ -15,7 +15,8 @@ import type { ThreadVisibility } from "./ThreadVisibility";
  */
 export type CreateThread = { parentMessageId: number,
 /**
- * Omit to create a public thread. Visibility is fixed at creation.
+ * Omit to create a public thread. Visibility is fixed at creation. A direct room's threads
+ * can't be private: it's already private to its members (`private` there is a 422).
  */
 visibility?: ThreadVisibility,
 /**

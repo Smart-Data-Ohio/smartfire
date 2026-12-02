@@ -85,14 +85,14 @@
       "pull_request_id": 816,
       "message_id": 818
     },
-    "status": 422,
-    "location": null,
-    "body": null,
-    "threads": 0,
-    "mappings": 0,
-    "mapping_thread": null,
-    "joined": null,
-    "fetches": 0
+    "status": 303,
+    "location": "http://example.org/rooms/815/threads/818",
+    "body": "",
+    "threads": 1,
+    "mappings": 1,
+    "mapping_thread": 818,
+    "joined": true,
+    "fetches": 1
   },
   {
     "name": "missing_pr",

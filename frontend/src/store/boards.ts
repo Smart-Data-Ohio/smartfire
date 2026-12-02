@@ -8,6 +8,7 @@ import type { BoardTagCatalog } from "../gen/BoardTagCatalog.ts";
 import type { BoardTagCount } from "../gen/BoardTagCount.ts";
 import type { Thread } from "../gen/Thread.ts";
 import { caselessEqual } from "../lib/case-fold.ts";
+import { noteMembershipChanges } from "./membership-changes.ts";
 import { mergeUserList } from "./ordering.ts";
 import type { State } from "./state.ts";
 
@@ -148,7 +149,10 @@ export function loadBoardListing(state: State, listing: BoardListing, generation
   );
 
   return {
-    ...state,
+    ...noteMembershipChanges(
+      state,
+      posts.map(({ thread }) => thread.id),
+    ),
     removedThreads,
     users: mergeUserList(state.users, listing.users),
     threads: {

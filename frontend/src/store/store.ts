@@ -607,6 +607,14 @@ export const mutations = {
     }),
   setThreadMembership: (threadId: number, membership: ThreadMembership | null) =>
     apply((state) => threads.setThreadMembership(state, threadId, membership)),
+  /** `since` and `mark`: the state's `removalCount` and `membershipClock` when the check was sent. */
+  reconcileThreadMembership: (
+    threadId: number,
+    membership: ThreadMembership | null,
+    since: number,
+    mark: number,
+  ) =>
+    apply((state) => threads.reconcileThreadMembership(state, threadId, membership, since, mark)),
   setThreadListLoading: (roomId: number, filter: ThreadFilter) =>
     apply((state) => threads.setThreadListLoading(state, roomId, filter)),
   setThreadListFailed: (roomId: number, filter: ThreadFilter) =>

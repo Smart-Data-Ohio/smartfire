@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::User;
+use crate::{RoomKind, User};
 
 /// `GET /api/v1/switcher` (`switchers#show`): everything the switcher searches, in one
 /// response; the client ranks as the person types (fuzzy subsequence, recents first when the
@@ -67,6 +67,9 @@ pub struct SwitcherThread {
     pub thread_id: i64,
     pub name: String,
     pub room_id: i64,
+    /// The thread's room's type, which `rooms` may not list (a hidden direct room's threads
+    /// are still here).
+    pub room_kind: RoomKind,
     /// `rooms.name`, or for an unnamed direct room the viewer's label for it: its other members'
     /// names (the viewer's own for a note to self).
     pub room_name: Option<String>,

@@ -209,7 +209,8 @@ pub struct ThreadDetail {
 #[ts(export)]
 pub struct CreateThread {
     pub parent_message_id: i64,
-    /// Omit to create a public thread. Visibility is fixed at creation.
+    /// Omit to create a public thread. Visibility is fixed at creation. A direct room's threads
+    /// can't be private: it's already private to its members (`private` there is a 422).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub visibility: Option<ThreadVisibility>,
@@ -250,7 +251,8 @@ pub struct UpdateThread {
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct JoinThread {
-    /// `null` joins with the default (`mentions`) or keeps the current one.
+    /// `null` joins with the default (`everything` for an active person in a direct room, else
+    /// `mentions`) or keeps the current one.
     pub involvement: Option<ThreadInvolvement>,
 }
 

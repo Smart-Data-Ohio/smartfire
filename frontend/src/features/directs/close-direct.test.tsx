@@ -569,6 +569,49 @@ describe("the quick switcher", () => {
     expect(store.getState().sidebar.rows[ONE_TO_ONE]).toBeDefined();
   });
 
+  it("treats a thread in a DM the catalogue doesn't list (a hidden one) as the DM's", async () => {
+    const name = rowOf(ONE_TO_ONE).sidebarDisplayName;
+    const threadId = await startThread(ONE_TO_ONE, "Weekend plans");
+
+    await directs.close(ONE_TO_ONE);
+
+    // A legacy hidden DM: its threads are in the catalogue, the room itself isn't.
+    const switcher = directs.switcher;
+    let answered: Promise<unknown> = Promise.resolve();
+
+    vi.spyOn(directs, "switcher").mockImplementation(() => {
+      const catalogue = switcher().then((all) => ({
+        ...all,
+        rooms: all.rooms.filter((room) => room.roomId !== ONE_TO_ONE),
+      }));
+
+      answered = catalogue;
+
+      return catalogue;
+    });
+
+    const reopen = vi.spyOn(directs, "reopen");
+
+    const { router, user } = await mount("/", () => (
+      <SwitcherDialog open onOpenChange={() => {}} />
+    ));
+
+    await act(() => answered);
+    await user.type(screen.getByRole("combobox"), "Weekend");
+
+    const option = await screen.findByRole("option", { name: /Weekend plans/ });
+
+    expect(option.textContent).toContain(`in ${name}`);
+    expect(option.textContent).not.toContain("#");
+
+    await user.click(option);
+
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(`/r/${ONE_TO_ONE}/t/${threadId}`),
+    );
+    expect(reopen).toHaveBeenCalledWith(ONE_TO_ONE);
+  });
+
   it("opens a DM already in the sidebar without reopening it", async () => {
     const name = rowOf(ONE_TO_ONE).sidebarDisplayName;
     const reopen = vi.spyOn(directs, "reopen");

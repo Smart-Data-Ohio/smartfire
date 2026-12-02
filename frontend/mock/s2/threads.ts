@@ -228,10 +228,18 @@ export function createThreads(
     if (userId !== VIEWER_ID) return;
 
     const current = thread.viewerMembership;
+    const world = ctx.world();
+    const viewer = world.users.get(VIEWER_ID);
+
+    // An active person joining a direct room's thread follows everything in it.
+    const directHuman =
+      world.rooms.get(thread.roomId)?.room.kind === "direct" &&
+      viewer?.status === "active" &&
+      viewer.role !== "bot";
 
     thread.viewerMembership = {
       threadId: thread.id,
-      involvement: involvement ?? current?.involvement ?? "mentions",
+      involvement: involvement ?? current?.involvement ?? (directHuman ? "everything" : "mentions"),
       unreadAt: current?.unreadAt ?? null,
       joinedAt: current?.joinedAt ?? iso(ctx.now()),
     };

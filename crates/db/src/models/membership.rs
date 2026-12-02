@@ -737,7 +737,7 @@ impl Membership {
                 params![tx.now(), self.id],
             )?;
         }
-        self.read(tx)?;
+        self.read_without_activity(tx)?;
         let threads = super::ThreadMembership::read_all_in_room(tx, self.room_id, self.user_id)?;
         crate::ActivityItem::mark_rooms_messages_read(tx, self.user_id, &[self.room_id])?;
         self.reload(tx.conn())?;

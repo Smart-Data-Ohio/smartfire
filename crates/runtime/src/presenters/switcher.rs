@@ -39,6 +39,8 @@ pub struct SwitcherThread {
     pub room_name: Option<String>,
     pub room_id: i64,
     pub url: String,
+    #[serde(skip)]
+    pub room_type: RoomType,
 }
 
 pub enum DirectLabels {
@@ -140,24 +142,25 @@ pub fn load(
             let id = row.get::<_, i64>(0)?;
             let room_id = row.get::<_, i64>(3)?;
             let room_name: Option<String> = row.get(2)?;
+            let room_type: RoomType = row.get(4)?;
             // An unnamed direct conversation is known by its other members.
-            let room_name = if row.get::<_, String>(4)? == "Rooms::Direct"
-                && room_name.as_deref().is_none_or(is_blank)
-            {
-                let members = members_by_room
-                    .get(&room_id)
-                    .map(Vec::as_slice)
-                    .unwrap_or_default();
-                Some(direct_label(members, user))
-            } else {
-                room_name
-            };
+            let room_name =
+                if room_type == RoomType::Direct && room_name.as_deref().is_none_or(is_blank) {
+                    let members = members_by_room
+                        .get(&room_id)
+                        .map(Vec::as_slice)
+                        .unwrap_or_default();
+                    Some(direct_label(members, user))
+                } else {
+                    room_name
+                };
             Ok(SwitcherThread {
                 id,
                 name: row.get(1)?,
                 room_name,
                 room_id,
                 url: format!("{base_url}{}?thread={id}", campfire_routes::room(room_id)),
+                room_type,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;

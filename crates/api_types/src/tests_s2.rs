@@ -868,6 +868,7 @@ fn the_switcher_round_trips() {
                 thread_id: 88,
                 name: "Hello there".into(),
                 room_id: 12,
+                room_kind: RoomKind::Open,
                 room_name: Some("general".into()),
             }],
             users: vec![],
@@ -883,7 +884,13 @@ fn the_switcher_round_trips() {
                 "favorite": false,
             }],
             "people": [{"userId": 8, "directRoomId": 9}],
-            "threads": [{"threadId": 88, "name": "Hello there", "roomId": 12, "roomName": "general"}],
+            "threads": [{
+                "threadId": 88,
+                "name": "Hello there",
+                "roomId": 12,
+                "roomKind": "open",
+                "roomName": "general",
+            }],
             "users": [],
         }),
     );

@@ -7,7 +7,7 @@ use axum::http::{Method, StatusCode};
 use campfire_api_types as api;
 use serde_json::{Value, json};
 
-use super::api_tests::{app, get, json_body, parse};
+use super::api_tests::{Sync, app, get, json_body, parse, serve};
 use crate::controllers::presenters::test_support::{
     DAVID, DIRECT_DAVID_JASON, JASON, KEVIN, Reply, Req, TestApp,
 };
@@ -477,6 +477,38 @@ async fn a_note_to_self_takes_threads() {
     assert_eq!(row.room_name.as_deref(), Some("David"));
 }
 
+/// A legacy hidden conversation (`involvement = 'invisible'`) is left out of the switcher's
+/// rooms, but its threads are still listed, so each carries its room's kind.
+#[tokio::test]
+async fn the_switcher_types_threads_in_a_hidden_conversation_as_direct() {
+    let Some(a) = app(true).await else { return };
+    let thread = thread_in(&a, JASON, DIRECT_DAVID_JASON, "Hidden").await;
+    a.db()
+        .write(|tx| {
+            tx.conn().execute(
+                "UPDATE memberships SET involvement = 'invisible' WHERE room_id = ? AND user_id = ?",
+                [DIRECT_DAVID_JASON, DAVID],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let switcher: api::Switcher = read(&a, DAVID, "/api/v1/switcher").await;
+    assert!(
+        switcher
+            .rooms
+            .iter()
+            .all(|room| room.room_id != DIRECT_DAVID_JASON)
+    );
+    let row = switcher
+        .threads
+        .iter()
+        .find(|row| row.thread_id == thread)
+        .expect("the hidden conversation's thread is in the switcher");
+    assert_eq!(row.room_kind, api::RoomKind::Direct);
+}
+
 #[tokio::test]
 async fn closing_a_conversation_reads_its_threads() {
     let Some(a) = app(true).await else { return };
@@ -485,6 +517,9 @@ async fn closing_a_conversation_reads_its_threads() {
     assert!(detail.membership.and_then(|m| m.unread_at).is_some());
 
     let mut jason = a.sign_in(JASON).await;
+    let (addr, server) = serve(&a).await;
+    let mut sync = Sync::connect(addr, &jason.cookie_header(), &[]).await;
+    sync.welcome().await;
     let reply = jason
         .write(Req::new(
             Method::POST,
@@ -492,6 +527,24 @@ async fn closing_a_conversation_reads_its_threads() {
         ))
         .await;
     assert_eq!(reply.status, StatusCode::NO_CONTENT, "{}", reply.text());
+    // Jason's other tabs drop the thread's unread badge too.
+    let event = sync
+        .until(
+            |event| matches!(event.payload, api::SyncPayload::ThreadRead(_)),
+            |_| false,
+        )
+        .await;
+    assert_eq!(
+        (event.topic.as_str(), event.payload),
+        (
+            "user",
+            api::SyncPayload::ThreadRead(api::ThreadRead {
+                thread_id: thread,
+                room_id: DIRECT_DAVID_JASON,
+            })
+        )
+    );
+    server.abort();
     let detail: api::ThreadDetail = read(&a, JASON, &format!("/api/v1/threads/{thread}")).await;
     assert!(
         detail

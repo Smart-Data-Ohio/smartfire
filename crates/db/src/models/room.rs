@@ -918,10 +918,11 @@ impl Room {
     /// involvement, skipping existing members. `insert_all` skips the membership callbacks, so a
     /// direct room refreshes its member key here, and enrolls the people in its threads.
     pub fn grant_to(&self, tx: &mut Tx<'_>, user_ids: &[i64]) -> Result<()> {
-        insert_memberships(tx, self.id, self.room_type.default_involvement(), user_ids)?;
+        let added =
+            insert_memberships(tx, self.id, self.room_type.default_involvement(), user_ids)?;
         if self.direct() {
             self.refresh_direct_member_key(tx)?;
-            super::channel_thread::ChannelThread::involve_new_direct_members(tx, self, user_ids)?;
+            super::channel_thread::ChannelThread::involve_new_direct_members(tx, self, &added)?;
         }
         Ok(())
     }
@@ -1185,13 +1186,15 @@ impl Room {
     }
 }
 
-/// `Membership.insert_all(... { room_id:, user_id:, involvement: })`
+/// `Membership.insert_all(... { room_id:, user_id:, involvement: })`. Returns the people it
+/// added, leaving out existing members.
 fn insert_memberships(
     tx: &Tx<'_>,
     room_id: i64,
     involvement: &str,
     user_ids: &[i64],
-) -> Result<()> {
+) -> Result<Vec<i64>> {
+    let mut added = Vec::new();
     // In batches: SQLite binds at most 32,766 variables per statement, 3 per row here.
     let sqlite_now = tx.env().sqlite_now_sql();
     for user_ids in user_ids.chunks(MEMBERSHIP_INSERT_BATCH) {
@@ -1200,7 +1203,7 @@ fn insert_memberships(
             .map(|_| format!("({sqlite_now}, ?, ?, {sqlite_now}, ?)"))
             .collect();
         let sql = format!(
-            r#"INSERT INTO "memberships" ("created_at","involvement","room_id","updated_at","user_id") VALUES {} ON CONFLICT  DO NOTHING RETURNING "id""#,
+            r#"INSERT INTO "memberships" ("created_at","involvement","room_id","updated_at","user_id") VALUES {} ON CONFLICT  DO NOTHING RETURNING "user_id""#,
             rows.join(", ")
         );
         let mut values: Vec<rusqlite::types::Value> = Vec::new();
@@ -1211,9 +1214,11 @@ fn insert_memberships(
         }
         let mut stmt = tx.conn().prepare(&sql)?;
         let mut rows = stmt.query(rusqlite::params_from_iter(values))?;
-        while rows.next()?.is_some() {}
+        while let Some(row) = rows.next()? {
+            added.push(row.get(0)?);
+        }
     }
-    Ok(())
+    Ok(added)
 }
 
 /// Rows per `INSERT` of memberships, well under SQLite's bound-variable limit.
@@ -1250,5 +1255,6 @@ fn grant_to_active_users(tx: &mut Tx<'_>, room_id: i64) -> Result<()> {
     if room.deleted() {
         return Ok(());
     }
-    insert_memberships(tx, room_id, room.default_involvement(), &user_ids)
+    insert_memberships(tx, room_id, room.default_involvement(), &user_ids)?;
+    Ok(())
 }

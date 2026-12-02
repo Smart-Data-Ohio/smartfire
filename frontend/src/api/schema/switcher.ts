@@ -6,6 +6,7 @@ import type { SwitcherRoomKind as GeneratedSwitcherRoomKind } from "../../gen/Sw
 import type { SwitcherThread as GeneratedSwitcherThread } from "../../gen/SwitcherThread.ts";
 import { RoomId, ThreadId, UserId } from "./ids.ts";
 import type { Assert, Pinned } from "./pin.ts";
+import { RoomKind } from "./room.ts";
 import { User } from "./user.ts";
 
 export const SwitcherRoomKind = Schema.Literals([
@@ -50,6 +51,7 @@ export const SwitcherThread = Schema.Struct({
   threadId: ThreadId,
   name: Schema.String,
   roomId: RoomId,
+  roomKind: RoomKind,
   roomName: Schema.NullOr(Schema.String),
 });
 

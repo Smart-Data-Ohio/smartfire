@@ -617,6 +617,7 @@ async fn show_switcher(c: &mut Ctx) -> Result {
                         thread_id: thread.id,
                         name: thread.name,
                         room_id: thread.room_id,
+                        room_kind: dto::room_kind(thread.room_type),
                         room_name: thread.room_name,
                     })
                     .collect(),
