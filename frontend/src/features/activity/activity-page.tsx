@@ -227,10 +227,12 @@ export function ActivityPage({ tab, status, onFilterChange }: ActivityPageProps)
               variant="ghost"
               size="sm"
               icon="check-check"
+              className="activity-mark-all-read"
+              aria-label="Mark all as read"
               disabled={markingAllRead}
               onClick={markAllRead}
             >
-              Mark all as read
+              <span className="activity-mark-all-read-label">Mark all as read</span>
             </Button>
           ) : null}
           <div className="activity-status">

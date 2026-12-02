@@ -296,10 +296,15 @@ test("anyone else sees the shared layout live, and their drags stay their own", 
   // An empty shared category is only an administrator's.
   await expect(section(page, "shared-2")).toHaveCount(0);
 
-  // No way to change it for everyone.
+  // No way to change it for everyone; members only see mute and mark-as-read actions.
   await section(page, "shared-1").hover();
-  await expect(list.getByRole("button", { name: "Product options" })).toHaveCount(0);
   await expect(list.getByRole("button", { name: "Move Product" })).toHaveCount(0);
+  await list.getByRole("button", { name: "Product options" }).click();
+  await expect(page.getByRole("menuitem", { name: "Mute category" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Mark category as read" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Rename" })).toHaveCount(0);
+  await expect(page.getByRole("menuitem", { name: "Delete category" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
   await page.locator(".sidebar-workspace").click();
   await expect(page.getByRole("menuitem", { name: "New message" })).toBeVisible();
   await expect(page.getByRole("menuitem", { name: "New shared category" })).toHaveCount(0);
