@@ -16,7 +16,15 @@ import type { PinState } from "../../src/gen/PinState.ts";
 import type { Reaction } from "../../src/gen/Reaction.ts";
 import type { SavedItem } from "../../src/gen/SavedItem.ts";
 import { forbidden, type MockResponse, noContent, notFound, ok, validation } from "../http.ts";
-import { field, intField, isRecord, type Json, stringArrayField, stringField } from "../json.ts";
+import {
+  field,
+  intField,
+  isNumber,
+  isRecord,
+  type Json,
+  stringArrayField,
+  stringField,
+} from "../json.ts";
 import { renderMarkdown } from "../markdown.ts";
 import { VIEWER_ID } from "../seed.ts";
 import { mockSound } from "../sounds.ts";
@@ -29,7 +37,9 @@ import {
   iso,
   locate,
   MAX_PINS_PER_ROOM,
+  type MessageDraft,
   type MessageLocation,
+  newAttachment,
   pinCount,
   SOURCE_LIMIT,
   type ThreadRecord,
@@ -38,14 +48,29 @@ import {
   touched,
   visibleMessage,
 } from "./model.ts";
-import { checkMarkdown, filesOf, withSpoilers } from "./posting.ts";
+import { checkMarkdown, driveCards, filesOf, MAX_MESSAGE_FILES, withSpoilers } from "./posting.ts";
 import type { Threads } from "./threads.ts";
+import type { Uploads } from "./uploads.ts";
 
 /** A boost is at most this many characters. */
 export const BOOST_LIMIT = 16;
 
 /** A message can go to at most this many places at once. */
 export const MAX_FORWARD_DESTINATIONS = 5;
+
+function driveEditIds(body: Json | undefined, key: string): readonly string[] {
+  const ids = (stringArrayField(body, key) ?? []).map((id) => id.trim()).filter(Boolean);
+
+  if (ids.some((id) => !/^[A-Za-z0-9_-]{10,}$/.test(id))) {
+    throw validation(key, "includes an invalid file id");
+  }
+
+  return ids;
+}
+
+function legacySource(html: string): string {
+  return html.replace(/<br\s*\/?>/g, "\n").replace(/<[^>]+>/g, "");
+}
 
 /** The messages module. */
 export interface Messages {
@@ -72,6 +97,7 @@ export type SavedHook = (
 export function createMessages(
   ctx: S2Context,
   threads: Threads,
+  uploads: Uploads,
   savedChanged: SavedHook = () => undefined,
   uploadedIcons: () => readonly Icon[] = () => [],
 ): Messages {
@@ -126,35 +152,84 @@ export function createMessages(
 
     const current = location.message;
 
-    const remove = new Set(stringArrayField(body, "removeDriveFileIds") ?? []);
+    const remove = new Set(driveEditIds(body, "removeDriveFileIds"));
 
     const cards = current.cards.filter(
       (card) => card.kind !== "drive" || !remove.has(card.data.fileId),
     );
 
+    const keptDriveIds = cards.flatMap((card) => (card.kind === "drive" ? [card.data.fileId] : []));
+
+    const addedDrive = [...new Set(driveEditIds(body, "addDriveFileIds"))].filter(
+      (id) => !keptDriveIds.includes(id),
+    );
+
+    if (keptDriveIds.length + addedDrive.length > 10) {
+      throw validation("drive_attachments", "are limited to 10 per message");
+    }
+
+    const removed = field(body, "removeAttachmentIds");
+    const removedIds = new Set(Array.isArray(removed) ? removed.filter(isNumber) : []);
+
+    const kept = filesOf(current).filter(
+      (file) => file.id === undefined || !removedIds.has(file.id),
+    );
+
+    const signedIds = stringArrayField(body, "addAttachmentSignedIds") ?? [];
+
+    if (kept.length + signedIds.length > MAX_MESSAGE_FILES) {
+      throw validation("attachments", "are limited to 10 per message");
+    }
+
+    if (new Set(signedIds).size !== signedIds.length) {
+      throw validation("addAttachmentSignedIds", "includes a duplicate file");
+    }
+
+    const added = signedIds.map((id) => uploads.attachment(id, null));
+
     const markdown = checkMarkdown(
       stringField(body, "markdownSource"),
-      filesOf(current).length > 0 ||
-        cards.some((card) => card.kind === "drive") ||
+      kept.length + added.length > 0 ||
+        keptDriveIds.length + addedDrive.length > 0 ||
         current.sticker !== undefined,
     );
 
-    const files = withSpoilers(body, filesOf(current), filesOf(current));
+    const world = ctx.world();
+    const flagged = withSpoilers(body, [...kept, ...added], kept);
+
+    const files = flagged.map((file, index) =>
+      index < kept.length ? file : newAttachment(world, file, flagged.length === 1),
+    );
+
     const updatedAt = touched(ctx.now(), current.updatedAt);
-    const changed = markdown !== current.markdownSource;
+
+    const changed =
+      current.markdownSource === null
+        ? markdown.trim() !== "" || legacySource(current.bodyHtml).trim() !== ""
+        : markdown !== current.markdownSource;
 
     const next: MessageDTO = {
       ...current,
       attachment: files[0] ?? null,
       bodyHtml: renderMarkdown(markdown, ctx.mentionables()),
       markdownSource: markdown,
-      cards,
-      sound: filesOf(current).length === 0 ? mockSound(markdown) : null,
+      cards: [...cards, ...driveCards(addedDrive)],
+      sound: files.length === 0 ? mockSound(markdown) : null,
       editedAt: changed ? updatedAt : current.editedAt,
       updatedAt,
     };
 
-    if (current.attachments !== undefined) next.attachments = [...files];
+    if (
+      files.some((file) =>
+        file.id === undefined
+          ? current.attachments !== undefined
+          : !world.legacyAttachmentIds.has(file.id),
+      )
+    ) {
+      next.attachments = files;
+    } else {
+      delete next.attachments;
+    }
 
     if (location.thread !== null) {
       inviteThreadMentionees(ctx.world(), location.thread, next, VIEWER_ID, updatedAt);
@@ -174,9 +249,7 @@ export function createMessages(
 
     ensureCanEdit(location);
 
-    const markdown =
-      location.message.markdownSource ??
-      location.message.bodyHtml.replace(/<br\s*\/?>/g, "\n").replace(/<[^>]+>/g, "");
+    const markdown = location.message.markdownSource ?? legacySource(location.message.bodyHtml);
 
     return { messageId, markdownSource: markdown };
   };
@@ -596,10 +669,15 @@ export function createMessages(
         action: false,
         systemNote: false,
         forward: { messageId: original.id, at: forwardedAt, note, bodyHtml: original.bodyHtml },
-      };
+      } satisfies MessageDraft;
+
+      const withFiles =
+        original.attachments === undefined
+          ? draft
+          : { ...draft, attachments: original.attachments };
 
       const forwarded =
-        original.sticker === undefined ? draft : { ...draft, sticker: original.sticker };
+        original.sticker === undefined ? withFiles : { ...withFiles, sticker: original.sticker };
 
       return thread === null
         ? ctx.postToRoom(record, forwarded)

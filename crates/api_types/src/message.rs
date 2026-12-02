@@ -268,7 +268,8 @@ pub struct CreateMessage {
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct UpdateMessage {
-    /// Replace the retained files' flags in attachment order. Omit to keep them.
+    /// Flags for retained files in row id order, then new files in request order.
+    /// Omit to preserve retained flags and leave new files unspoiled.
     #[ts(optional)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attachment_spoilers: Option<Vec<bool>>,
@@ -276,11 +277,23 @@ pub struct UpdateMessage {
     /// attachment or a Drive file left. Always sent: the classic update without it turns the
     /// message into rich text.
     pub markdown_source: String,
+    /// Attachment row ids to remove. Ids outside this message are ignored.
+    #[ts(optional)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remove_attachment_ids: Option<Vec<i64>>,
+    /// Finished, unattached uploads owned by the editor.
+    #[ts(optional)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub add_attachment_signed_ids: Option<Vec<String>>,
     /// Drive file ids to remove. Left out when the edit doesn't touch attachments. An invalid
     /// id is a 422 (`includes an invalid file id`), as the classic edit is.
     #[ts(optional)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remove_drive_file_ids: Option<Vec<String>>,
+    /// Drive file ids to add after removals.
+    #[ts(optional)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub add_drive_file_ids: Option<Vec<String>>,
 }
 
 /// `GET /api/v1/messages/:id/source`: what the edit box starts from

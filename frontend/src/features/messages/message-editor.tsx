@@ -6,9 +6,15 @@ import { useStore } from "../../store/store.ts";
 import type { ActionError } from "../../sync/run.ts";
 import { actions } from "../../sync/runtime.ts";
 import { Button, Spinner } from "../../ui/button.tsx";
+import { IconButton } from "../../ui/icon-button.tsx";
+import { Icon } from "../../ui/icons/icon.tsx";
 import { Kbd } from "../../ui/kbd.tsx";
 import { toast } from "../../ui/toast-store.ts";
 import { DriveChip } from "../cards/link-cards.tsx";
+import { AttachmentTray } from "../composer/attachments/attachment-tray.tsx";
+import { MAX_FILES, pastedName, useAttachments } from "../composer/attachments/use-attachments.ts";
+import { DRIVE_FILES_PER_MESSAGE, type DrivePick } from "../composer/drive-picker.ts";
+import { DrivePendingChips, DrivePicker } from "../composer/drive-picker.tsx";
 import {
   convertEmoticonOnInput,
   convertTrailingEmoticon,
@@ -36,6 +42,7 @@ import {
   useMentionEdit,
   useTextareaInputMeta,
 } from "../composer/use-mention-edit.ts";
+import { FileSpoiler } from "./file-spoiler.tsx";
 import { messageFiles } from "./message-files.ts";
 
 interface MessageEditorProps {
@@ -45,34 +52,32 @@ interface MessageEditorProps {
   readonly onRequestDelete: () => void;
 }
 
+type UpdateMessage = Parameters<typeof actions.messages.edit>[1];
+
+type AttachmentChanges = Omit<UpdateMessage, "markdownSource">;
+
 export type EditPlan =
   | { readonly kind: "close" }
   | { readonly kind: "delete" }
-  | {
-      readonly kind: "save";
-      readonly body: {
-        readonly markdownSource: string;
-        readonly removeDriveFileIds?: readonly string[];
-      };
-    };
+  | { readonly kind: "save"; readonly body: UpdateMessage };
 
 export function planEdit(input: {
   readonly markdown: string;
   readonly original: string;
-  readonly removedIds: readonly string[];
+  readonly changes: AttachmentChanges;
   readonly remainingDrive: number;
-  readonly hasAttachment: boolean;
+  readonly remainingFiles: number;
   readonly hasSticker: boolean;
 }): EditPlan {
   const markdown = input.markdown.trimEnd();
 
-  if (markdown === input.original.trimEnd() && input.removedIds.length === 0) {
+  if (markdown === input.original.trimEnd() && Object.keys(input.changes).length === 0) {
     return { kind: "close" };
   }
 
   if (
     markdown.trim() === "" &&
-    !input.hasAttachment &&
+    input.remainingFiles === 0 &&
     !input.hasSticker &&
     input.remainingDrive === 0
   ) {
@@ -81,10 +86,7 @@ export function planEdit(input: {
 
   return {
     kind: "save",
-    body:
-      input.removedIds.length === 0
-        ? { markdownSource: markdown }
-        : { markdownSource: markdown, removeDriveFileIds: input.removedIds },
+    body: { markdownSource: markdown, ...input.changes },
   };
 }
 
@@ -128,7 +130,29 @@ export function MessageEditor({ message, onClose, onRequestDelete }: MessageEdit
 
   const text = draft?.text ?? null;
   const [saving, setSaving] = useState(false);
+  const [removedAttachmentIds, setRemovedAttachmentIds] = useState<readonly number[]>([]);
+  const [spoilerToggles, setSpoilerToggles] = useState<ReadonlySet<number | string>>(new Set());
+
+  const keptFiles = messageFiles(message).filter(
+    (file) => file.id === undefined || !removedAttachmentIds.includes(file.id),
+  );
+
+  const uploads = useAttachments(MAX_FILES - keptFiles.length);
+  const filesInputRef = useRef<HTMLInputElement>(null);
+  const canAttach = !saving && keptFiles.length + uploads.files.length < MAX_FILES;
   const [removedDrive, setRemovedDrive] = useState<readonly string[]>([]);
+  const [addedDrive, setAddedDrive] = useState<readonly DrivePick[]>([]);
+  const [driveOpen, setDriveOpen] = useState(false);
+
+  const keptDrive = message.cards.flatMap((card) =>
+    card.kind === "drive" && !removedDrive.includes(card.data.fileId) ? [card.data] : [],
+  );
+
+  const attachedDriveIds = [
+    ...keptDrive.map((card) => card.fileId),
+    ...addedDrive.map((file) => file.id),
+  ];
+
   const [selection, setSelection] = useState<{ start: number; end: number } | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const emoticonUndoRef = useRef<EmoticonUndo | null>(null);
@@ -199,12 +223,9 @@ export function MessageEditor({ message, onClose, onRequestDelete }: MessageEdit
   });
 
   const save = () => {
-    if (draft === null || saving) {
+    if (draft === null || saving || !uploads.ready) {
       return;
     }
-
-    const attached = message.cards.flatMap((card) => (card.kind === "drive" ? [card.data] : []));
-    const remaining = attached.filter((card) => !removedDrive.includes(card.fileId));
 
     const rawMarkdown = mentionMarkdown(draft);
     const textChanged = rawMarkdown.trimEnd() !== (original ?? "").trimEnd();
@@ -214,12 +235,37 @@ export function MessageEditor({ message, onClose, onRequestDelete }: MessageEdit
         ? convertTrailingEmoticon(draft, suppressedEmoticonsRef.current)
         : draft;
 
+    const addAttachmentSignedIds = uploads.files.flatMap(({ snapshot }) =>
+      snapshot.signedId === null ? [] : [snapshot.signedId],
+    );
+
+    const attachmentSpoilers = [
+      ...keptFiles.map((file) => file.spoiler !== spoilerToggles.has(file.id ?? file.url)),
+      ...uploads.files.map((file) => file.spoiler),
+    ];
+
+    const spoilersChanged =
+      keptFiles.some((file) => spoilerToggles.has(file.id ?? file.url)) ||
+      uploads.files.some((file) => file.spoiler);
+
+    const changes: { -readonly [K in keyof AttachmentChanges]: AttachmentChanges[K] } = {};
+
+    if (removedAttachmentIds.length > 0) changes.removeAttachmentIds = removedAttachmentIds;
+
+    if (addAttachmentSignedIds.length > 0) changes.addAttachmentSignedIds = addAttachmentSignedIds;
+
+    if (spoilersChanged) changes.attachmentSpoilers = attachmentSpoilers;
+
+    if (removedDrive.length > 0) changes.removeDriveFileIds = removedDrive;
+
+    if (addedDrive.length > 0) changes.addDriveFileIds = addedDrive.map((file) => file.id);
+
     const plan = planEdit({
       markdown: mentionMarkdown(finalDraft),
       original: original ?? "",
-      removedIds: removedDrive,
-      remainingDrive: remaining.length,
-      hasAttachment: messageFiles(message).length > 0,
+      changes,
+      remainingDrive: attachedDriveIds.length,
+      remainingFiles: keptFiles.length + addAttachmentSignedIds.length,
       hasSticker: message.sticker !== undefined,
     });
 
@@ -237,12 +283,16 @@ export function MessageEditor({ message, onClose, onRequestDelete }: MessageEdit
 
     setSaving(true);
 
-    actions.messages
-      .edit(message.id, plan.body.markdownSource, plan.body.removeDriveFileIds)
-      .then(onClose, (error: ActionError) => {
-        setSaving(false);
-        toast({ title: "Couldn't save your edit", description: error.message, tone: "danger" });
-      });
+    actions.messages.edit(message.id, plan.body).then(onClose, (error: ActionError) => {
+      setSaving(false);
+      toast({ title: "Couldn't save your edit", description: error.message, tone: "danger" });
+    });
+  };
+
+  const addFiles = (files: readonly File[]) => {
+    if (!saving && uploads.add(files) > 0) {
+      toast({ title: `A message holds up to ${MAX_FILES} files`, tone: "danger" });
+    }
   };
 
   const apply = (edit: TextEdit) => {
@@ -342,17 +392,92 @@ export function MessageEditor({ message, onClose, onRequestDelete }: MessageEdit
   }
 
   return (
-    <div className="message-editor enter-fade">
+    <div
+      className="message-editor enter-fade"
+      onDragOverCapture={(event) => {
+        if (event.dataTransfer.types.includes("Files")) event.preventDefault();
+      }}
+      onDropCapture={(event) => {
+        const files = [...event.dataTransfer.files];
+
+        if (files.length === 0) return;
+        event.preventDefault();
+        addFiles(files);
+      }}
+    >
       <div className="message-editor-card">
-        {message.cards.map((card) =>
-          card.kind === "drive" && !removedDrive.includes(card.data.fileId) ? (
+        <fieldset className="message-editor-files" disabled={saving}>
+          {keptFiles.length === 0 ? null : (
+            <ul className="message-editor-kept-files" aria-label="Current attachments">
+              {keptFiles.map((file) => {
+                const id = file.id;
+                const key = id ?? file.url;
+                const spoiler = file.spoiler !== spoilerToggles.has(key);
+
+                return (
+                  <li key={key}>
+                    <span className="message-editor-file-preview">
+                      <FileSpoiler spoiler={spoiler} tile>
+                        {file.preview === "image" || file.thumbnailUrl !== null ? (
+                          <img
+                            className="message-editor-file-image"
+                            src={file.thumbnailUrl ?? file.url}
+                            alt=""
+                          />
+                        ) : (
+                          <Icon name="file" size={18} />
+                        )}
+                      </FileSpoiler>
+                    </span>
+                    <span className="message-editor-filename">{file.filename}</span>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      aria-label={`Mark ${file.filename} as spoiler`}
+                      aria-pressed={spoiler}
+                      onClick={() =>
+                        setSpoilerToggles((current) => {
+                          const next = new Set(current);
+
+                          if (!next.delete(key)) next.add(key);
+
+                          return next;
+                        })
+                      }
+                    >
+                      {spoiler ? "Spoiler" : "Mark as spoiler"}
+                    </Button>
+                    {id === undefined ? null : (
+                      <IconButton
+                        icon="x"
+                        label={`Remove ${file.filename}`}
+                        size="sm"
+                        onClick={() => setRemovedAttachmentIds((current) => [...current, id])}
+                      />
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          <AttachmentTray
+            files={uploads.files}
+            onRemove={uploads.remove}
+            onRetry={uploads.retry}
+            onToggleSpoiler={uploads.toggleSpoiler}
+          />
+          <DrivePendingChips
+            files={addedDrive}
+            onRemove={(id) => setAddedDrive((current) => current.filter((file) => file.id !== id))}
+          />
+          {keptDrive.map((card) => (
             <DriveChip
-              key={card.data.fileId}
-              card={card.data}
-              onRemove={() => setRemovedDrive((current) => [...current, card.data.fileId])}
+              key={card.fileId}
+              card={card}
+              onRemove={() => setRemovedDrive((current) => [...current, card.fileId])}
             />
-          ) : null,
-        )}
+          ))}
+        </fieldset>
         <MentionTextarea
           ref={textareaRef}
           wrapperClassName="message-editor-field"
@@ -362,6 +487,13 @@ export function MessageEditor({ message, onClose, onRequestDelete }: MessageEdit
           rows={1}
           aria-label="Edit message"
           disabled={saving}
+          onPaste={(event) => {
+            const files = [...event.clipboardData.files];
+
+            if (files.length === 0) return;
+            event.preventDefault();
+            addFiles(files.map((file) => pastedName(file)));
+          }}
           onChange={(event) => {
             if (draft === null) {
               return;
@@ -443,6 +575,55 @@ export function MessageEditor({ message, onClose, onRequestDelete }: MessageEdit
         />
       </div>
       <div className="message-editor-footer">
+        <span className="message-editor-actions">
+          <input
+            type="file"
+            ref={filesInputRef}
+            aria-label="Add files to message"
+            multiple
+            hidden
+            disabled={!canAttach}
+            onChange={(event) => {
+              addFiles(Array.from(event.currentTarget.files ?? []));
+              event.currentTarget.value = "";
+            }}
+          />
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={!canAttach}
+            onClick={() => filesInputRef.current?.click()}
+          >
+            Attach
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={saving || attachedDriveIds.length >= DRIVE_FILES_PER_MESSAGE}
+            onClick={() => setDriveOpen(true)}
+          >
+            Google Drive
+          </Button>
+          <DrivePicker
+            roomId={message.roomId}
+            attachedFileIds={attachedDriveIds}
+            open={driveOpen}
+            onOpenChange={setDriveOpen}
+            onAttach={(file) => {
+              if (
+                attachedDriveIds.includes(file.id) ||
+                attachedDriveIds.length >= DRIVE_FILES_PER_MESSAGE
+              )
+                return;
+
+              if (removedDrive.includes(file.id)) {
+                setRemovedDrive((current) => current.filter((id) => id !== file.id));
+              } else {
+                setAddedDrive((current) => [...current, file]);
+              }
+            }}
+          />
+        </span>
         <span className="message-editor-hint">
           <Kbd keys={["Esc"]} /> to cancel <span aria-hidden="true">·</span>{" "}
           <Kbd keys={sendShortcutKeys(enterToSend)} /> to save
@@ -451,7 +632,14 @@ export function MessageEditor({ message, onClose, onRequestDelete }: MessageEdit
           <Button variant="ghost" size="sm" onClick={onClose} disabled={saving}>
             Cancel
           </Button>
-          <Button variant="primary" size="sm" onClick={save} loading={saving} loadingLabel="Saving">
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={save}
+            disabled={!uploads.ready}
+            loading={saving}
+            loadingLabel="Saving"
+          >
             Save
           </Button>
         </span>

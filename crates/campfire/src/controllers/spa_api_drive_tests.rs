@@ -460,6 +460,40 @@ async fn editing_a_message_removes_its_drive_file_and_only_the_author_can() {
     assert_eq!(kept.status, StatusCode::OK, "{}", kept.text());
     assert_eq!(attachment_ids(&app, both.id).await, vec![FILE_TWO]);
 
+    let swapped = david
+        .write(json_body(
+            Method::PATCH,
+            &format!("/api/v1/messages/{}", both.id),
+            &json!({
+                "markdownSource": "Two files", "removeDriveFileIds": [FILE_TWO],
+                "addDriveFileIds": [FILE, FILE]
+            }),
+        ))
+        .await;
+    assert_eq!(swapped.status, StatusCode::OK, "{}", swapped.text());
+    let swapped: api::MessageDTO = parse(&swapped);
+    assert!(swapped.edited_at.is_none());
+    assert_eq!(drive_card(&swapped).unwrap().file_id, FILE);
+    assert_eq!(attachment_ids(&app, both.id).await, vec![FILE]);
+
+    let overflow = david
+        .write(json_body(
+            Method::PATCH,
+            &format!("/api/v1/messages/{}", both.id),
+            &json!({
+                "markdownSource": "Refused caption",
+                "addDriveFileIds": (0..10).map(|i| format!("addedDrive-{i}")).collect::<Vec<_>>()
+            }),
+        ))
+        .await;
+    assert_eq!(
+        overflow.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{}",
+        overflow.text()
+    );
+    assert_eq!(attachment_ids(&app, both.id).await, vec![FILE]);
+
     let reply = david
         .write(json_body(
             Method::POST,

@@ -503,6 +503,7 @@ pub(crate) fn scheduled_rows(
                     view.spoiler = file.spoiler;
                     Ok(api::ScheduledAttachment {
                         attachment: dto::attachment(
+                            file.id,
                             view,
                             blob.content_type.as_deref(),
                             blob.byte_size,

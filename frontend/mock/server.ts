@@ -77,6 +77,7 @@ import {
   plainDraft,
   threadStatus,
   visibleMessage,
+  withNewFileIds,
 } from "./s2/model.ts";
 import { createOAuth } from "./s2/oauth.ts";
 import { createPanes } from "./s2/panes.ts";
@@ -994,7 +995,7 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
       world.nextMessageId++,
       record.room.id,
       null,
-      draft,
+      withNewFileIds(world, draft),
       createdAt,
       mentionables(),
     );
@@ -1412,7 +1413,7 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
 
   const saved = createSaved(ctx, activity);
 
-  const messageActions = createMessages(ctx, threads, saved.savedChanged, () =>
+  const messageActions = createMessages(ctx, threads, uploads, saved.savedChanged, () =>
     admin.uploadedIcons(),
   );
 

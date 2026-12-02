@@ -9,6 +9,10 @@ use ts_rs::TS;
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct Attachment {
+    /// The Active Storage attachment row, independent of the shared blob.
+    #[ts(optional)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<i64>,
     /// Presentation flag on this attachment, independent of the shared blob.
     pub spoiler: bool,
     /// `active_storage_blobs.filename`.

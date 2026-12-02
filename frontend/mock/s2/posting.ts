@@ -195,6 +195,10 @@ export function withSpoilers(
 
   return files.map((file, index) => ({
     ...file,
-    spoiler: flags?.[index] ?? retained.find((kept) => kept.url === file.url)?.spoiler ?? false,
+    spoiler:
+      flags?.[index] ??
+      retained.find((kept) => (file.id === undefined ? kept.url === file.url : kept.id === file.id))
+        ?.spoiler ??
+      false,
   }));
 }

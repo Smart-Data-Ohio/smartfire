@@ -5,7 +5,7 @@ import {
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -203,6 +203,82 @@ describe("grouped file previews", () => {
 
     expect(saved.message.markdownSource).toBe("");
     expect(saved.message.attachments).toEqual(files);
+  });
+
+  it.each(["attach", "paste", "drop"])(
+    "replaces an attachment without a caption via %s",
+    async (method) => {
+      const user = userEvent.setup();
+      const sent = network.server.post(ROOM, SEED_IDS.viewer, "");
+      const original = files[0];
+
+      if (original === undefined) throw new Error("expected a fixture attachment");
+      sent.attachment = { ...original, id: 5000 };
+      const onClose = vi.fn();
+      const onRequestDelete = vi.fn();
+
+      const { container } = render(
+        <MessageEditor message={sent} onClose={onClose} onRequestDelete={onRequestDelete} />,
+      );
+
+      await user.click(screen.getByRole("button", { name: "Remove first.txt" }));
+      network.server.holdUploads(true);
+      const file = new File(["new contents"], "replacement.txt", { type: "text/plain" });
+      const editor = screen.getByRole("textbox", { name: "Edit message" });
+      const composerDrop = vi.fn((event: Event) => event.defaultPrevented);
+
+      container.addEventListener("drop", composerDrop);
+
+      if (method === "attach") {
+        await user.upload(screen.getByLabelText("Add files to message"), file);
+      } else if (method === "paste") {
+        fireEvent.paste(editor, { clipboardData: { files: [file] } });
+      } else {
+        fireEvent.drop(editor, { dataTransfer: { files: [file], types: ["Files"] } });
+        expect(composerDrop).toHaveReturnedWith(true);
+      }
+
+      const save = screen.getByRole("button", { name: "Save" });
+
+      expect(save).toHaveProperty("disabled", true);
+      fireEvent.keyDown(editor, { key: "Enter" });
+      expect(onClose).not.toHaveBeenCalled();
+      expect(onRequestDelete).not.toHaveBeenCalled();
+
+      network.server.holdUploads(false);
+      await waitFor(() => expect(save).toHaveProperty("disabled", false));
+      await user.click(screen.getByRole("button", { name: "Mark replacement.txt as spoiler" }));
+      await user.click(save);
+      await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+      expect(onRequestDelete).not.toHaveBeenCalled();
+
+      const { message } = await actions.messages.read(sent.id);
+
+      expect(message.markdownSource).toBe("");
+      expect(message.editedAt).toBeNull();
+      expect(message.attachment).toMatchObject({ filename: "replacement.txt", spoiler: true });
+      expect(message.attachment?.id).not.toBe(sent.attachment.id);
+    },
+  );
+
+  it("saves a spoiler-only change on an existing attachment", async () => {
+    const user = userEvent.setup();
+    const sent = network.server.post(ROOM, SEED_IDS.viewer, "Caption");
+    const original = files[0];
+
+    if (original === undefined) throw new Error("expected a fixture attachment");
+    sent.attachment = { ...original, id: 5000 };
+    const onClose = vi.fn();
+    const onRequestDelete = vi.fn();
+    render(<MessageEditor message={sent} onClose={onClose} onRequestDelete={onRequestDelete} />);
+    await user.click(screen.getByRole("button", { name: "Mark first.txt as spoiler" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+
+    const { message } = await actions.messages.read(sent.id);
+
+    expect(message.attachment).toMatchObject({ id: 5000, filename: "first.txt", spoiler: true });
+    expect(message.editedAt).toBeNull();
   });
 
   it("clears a sticker message's caption without requesting deletion", async () => {

@@ -85,9 +85,13 @@ export function useDropTarget(
         return;
       }
 
-      event.preventDefault();
       depth = 0;
       setRect(null);
+
+      // An inline message editor can claim the drop during capture.
+      if (event.defaultPrevented) return;
+
+      event.preventDefault();
 
       const files = [...(event.dataTransfer?.files ?? [])];
 
