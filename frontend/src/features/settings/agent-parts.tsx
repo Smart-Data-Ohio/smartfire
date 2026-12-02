@@ -345,7 +345,7 @@ export function SignInSetup({
       )}
       <p className="settings-hint text-faint">
         There's no token to keep. On Smartfire's approval page you pick a new or existing agent, its
-        rooms and abilities, and confirm your password. A connection lasts up to 180 days, then you
+        rooms and abilities, and confirm it's you. A connection lasts up to 180 days, then you
         approve it again.
       </p>
     </div>

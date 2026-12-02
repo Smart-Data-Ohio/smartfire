@@ -37,6 +37,14 @@ impl Default for SessionConfig {
 }
 
 #[derive(Debug, Clone)]
+pub struct SessionSnapshot {
+    loaded: bool,
+    changed: bool,
+    written: bool,
+    data: Map<String, Value>,
+}
+
+#[derive(Debug, Clone)]
 pub struct Session {
     config: SessionConfig,
     loaded: bool,
@@ -160,6 +168,24 @@ impl Session {
         self.loaded = true;
         self.changed = true;
         self.written = true;
+    }
+
+    /// Capture session state so a provisional mutation can be rolled back without emitting a cookie.
+    pub fn snapshot(&self) -> SessionSnapshot {
+        SessionSnapshot {
+            loaded: self.loaded,
+            changed: self.changed,
+            written: self.written,
+            data: self.data.clone(),
+        }
+    }
+
+    /// Restore a checkpoint taken by [`Self::snapshot`], including its change tracking.
+    pub fn restore(&mut self, snapshot: SessionSnapshot) {
+        self.loaded = snapshot.loaded;
+        self.changed = snapshot.changed;
+        self.written = snapshot.written;
+        self.data = snapshot.data;
     }
 
     /// Writes the cookie into `jar` if the session changed, or deletes it if that left nothing but

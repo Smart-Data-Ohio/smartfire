@@ -517,6 +517,95 @@ async fn a_new_bot_without_a_name_does_what_the_classic_form_does() {
     }
 }
 
+/// The bot, webhook, agent and audit rows a new bot writes.
+async fn bot_rows(a: &TestApp) -> [i64; 4] {
+    a.db()
+        .read(|conn| {
+            let count = |table: &str| {
+                conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+            };
+            Ok([
+                count("users")?,
+                count("webhooks")?,
+                count("agents")?,
+                count("audit_logs")?,
+            ])
+        })
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_new_bot_with_a_blank_name_is_refused_and_saves_nothing() {
+    let Some(a) = app().await else { return };
+    let mut david = a.sign_in(DAVID).await;
+    david.grant_sudo().await;
+    let before = bot_rows(&a).await;
+    for name in ["", "   ", "\t\n "] {
+        let reply = write(
+            &mut david,
+            Method::POST,
+            "/api/v1/admin/bots",
+            json!({"name": name, "iconName": null, "webhookUrl": "https://example.com/hook", "avatar": null}),
+        )
+        .await;
+        assert_eq!(
+            reply.status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{name:?}: {}",
+            reply.text()
+        );
+        assert_eq!(error(&reply)["_tag"], "Validation", "{}", reply.text());
+        let reply = david
+            .write(Req::new(Method::POST, "/account/bots").form(&[("user[name]", name)]))
+            .await;
+        assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY, "{name:?}");
+    }
+    assert_eq!(bot_rows(&a).await, before, "no half-made bot");
+}
+
+#[tokio::test]
+async fn a_new_bot_that_fails_part_way_leaves_nothing_behind() {
+    let Some(a) = app().await else { return };
+    let mut david = a.sign_in(DAVID).await;
+    david.grant_sudo().await;
+    let before = bot_rows(&a).await;
+    // The agent is written after the bot and its webhook: refuse it to fail mid-creation.
+    a.db()
+        .write(|tx| {
+            tx.conn().execute_batch(
+                "CREATE TRIGGER refuse_agents BEFORE INSERT ON agents BEGIN SELECT RAISE(ABORT, 'refused'); END",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let reply = write(
+        &mut david,
+        Method::POST,
+        "/api/v1/admin/bots",
+        json!({"name": "Robo", "iconName": null, "webhookUrl": "https://example.com/robo", "avatar": null}),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::INTERNAL_SERVER_ERROR, "{}", reply.text());
+    a.db()
+        .write(|tx| {
+            tx.conn().execute_batch("DROP TRIGGER refuse_agents")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert_eq!(bot_rows(&a).await, before, "the bot and its webhook rolled back");
+    let key: api::BotKey = spa(
+        &mut david,
+        Method::POST,
+        "/api/v1/admin/bots",
+        json!({"name": "Robo", "iconName": null, "webhookUrl": "https://example.com/robo", "avatar": null}),
+    )
+    .await;
+    assert_eq!(key.name, "Robo");
+}
+
 #[tokio::test]
 async fn an_edit_matches_the_classic_form() {
     let outcome = assert_parity(

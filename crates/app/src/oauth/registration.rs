@@ -1,5 +1,5 @@
 //! Public-client registration metadata accepted by the MCP authorization server.
-use super::client::redirect_url;
+use super::client::{optional, redirect_url};
 use serde_json::{Value, json};
 
 pub struct Registration {
@@ -15,9 +15,18 @@ impl Registration {
         let client_name = value["client_name"].as_str().ok_or(invalid)?;
         if client_name.trim().is_empty()
             || client_name.chars().count() > 100
-            || value["token_endpoint_auth_method"].as_str() != Some("none")
             || value.get("client_secret").is_some()
             || value.get("client_secret_expires_at").is_some()
+            || optional(&value, "jwks").is_some()
+            || optional(&value, "jwks_uri").is_some()
+        {
+            return Err(invalid);
+        }
+        // Registration only issues public clients, so an omitted method means `none` here
+        // rather than RFC 7591's `client_secret_basic`. A named method must be `none`.
+        if value
+            .get("token_endpoint_auth_method")
+            .is_some_and(|method| method.as_str() != Some("none"))
         {
             return Err(invalid);
         }
@@ -26,15 +35,11 @@ impl Registration {
         if redirect_uris.is_empty() || redirect_uris.iter().any(|uri| redirect_url(uri).is_none()) {
             return Err("invalid_redirect_uri");
         }
-        let mut grant_types: Vec<String> = match value.get("grant_types") {
-            Some(grants) => serde_json::from_value(grants.clone()).map_err(|_| invalid)?,
-            None => vec!["authorization_code".into(), "refresh_token".into()],
-        };
-        // Token issuance and refresh support both grants for every connection. Require the
-        // fixed pair so metadata matches that policy without per-client grant checks.
-        grant_types.sort_unstable();
-        if grant_types != ["authorization_code", "refresh_token"] {
-            return Err(invalid);
+        if let Some(grants) = value.get("grant_types") {
+            let grants: Vec<String> = serde_json::from_value(grants.clone()).map_err(|_| invalid)?;
+            if !supported_grants(&grants) {
+                return Err(invalid);
+            }
         }
         if let Some(responses) = value.get("response_types") {
             let responses: Vec<String> =
@@ -43,22 +48,22 @@ impl Registration {
                 return Err(invalid);
             }
         }
-        if value
-            .get("scope")
-            .is_some_and(|scope| scope.as_str() != Some("agent"))
-        {
-            return Err(invalid);
+        match optional(&value, "scope") {
+            Some(Value::String(scope)) if scope.split_whitespace().all(|scope| scope == "agent") => {}
+            None => {}
+            Some(_) => return Err(invalid),
         }
-        let client_uri = value
-            .get("client_uri")
-            .map(|uri| {
-                let uri = uri.as_str().ok_or(invalid)?;
-                if redirect_url(uri).is_none_or(|url| url.scheme() != "https") {
-                    return Err(invalid);
-                }
-                Ok(uri.to_string())
-            })
-            .transpose()?;
+        let client_uri = match optional(&value, "client_uri") {
+            None => None,
+            Some(Value::String(uri)) if uri.trim().is_empty() => None,
+            Some(Value::String(uri)) => {
+                redirect_url(uri).ok_or(invalid)?;
+                Some(uri.clone())
+            }
+            Some(_) => return Err(invalid),
+        };
+        // Every connection may refresh, so the stored metadata always names both grants.
+        let grant_types = ["authorization_code", "refresh_token"];
         // Unknown metadata is ignored, and only the server's accepted values are stored/returned.
         let mut metadata = json!({
             "client_name": client_name,
@@ -78,4 +83,11 @@ impl Registration {
             metadata,
         })
     }
+}
+
+/// `authorization_code`, alone or with `refresh_token`, each named once.
+fn supported_grants(grants: &[String]) -> bool {
+    let code = grants.iter().filter(|g| *g == "authorization_code").count();
+    let refresh = grants.iter().filter(|g| *g == "refresh_token").count();
+    code == 1 && refresh <= 1 && code + refresh == grants.len()
 }

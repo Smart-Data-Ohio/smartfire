@@ -1,6 +1,6 @@
 import type { OAuthConsent } from "../../gen/OAuthConsent.ts";
 import type { PersonalAgent } from "../../gen/PersonalAgent.ts";
-import { randomSpec } from "../../ui/bot-avatar-spec.ts";
+import { keptSpec, randomSpec } from "../../ui/bot-avatar-spec.ts";
 import type { AvatarChoice } from "../bot-avatar/avatar-choice.ts";
 import { abilityLabel } from "../settings/agents-format.ts";
 
@@ -70,6 +70,72 @@ export function formFor(consent: OAuthConsent, pick: AgentPick, name = ""): Cons
     avatar: { kind: "keep" },
     roomIds: agent.roomIds,
     capabilities: agent.roomIds.length === 0 ? [...consent.capabilities] : agent.capabilities,
+  };
+}
+
+/** Where a request's choices wait while a Google confirmation leaves the page. */
+export function consentDraftKey(publicId: string): string {
+  return `smartfire.draft.oauth-consent.${publicId}`;
+}
+
+/** The form as text for session storage: what was chosen, never a picture file. */
+export function serializeConsent(form: ConsentForm): string {
+  return new URLSearchParams({
+    agent: form.pick.kind === "new" ? "new" : String(form.pick.id),
+    name: form.pick.kind === "new" ? form.name : "",
+    avatar: form.pick.kind === "new" && form.avatar.kind === "upload" ? "upload" : "",
+    botAvatar: form.avatar.kind === "bot" ? JSON.stringify(form.avatar.spec) : "",
+    roomIds: form.roomIds.join(","),
+    capabilities: form.capabilities.join(","),
+  }).toString();
+}
+
+/** A comma list, its blanks dropped. */
+function items(text: string | null): string[] {
+  return (text ?? "").split(",").filter((item) => item !== "");
+}
+
+/**
+ * The choices kept across a Google confirmation, read back against the request as it is now:
+ * only its agents, rooms and abilities survive. `null` when the pick isn't available any more.
+ */
+export function parseConsent(consent: OAuthConsent, text: string): ConsentForm | null {
+  const fields = new URLSearchParams(text);
+  const agent = fields.get("agent");
+  const id = agent !== null && agent !== "" ? Number(agent) : Number.NaN;
+
+  const pick: AgentPick | null =
+    agent === "new"
+      ? canCreateNew(consent)
+        ? { kind: "new" }
+        : null
+      : Number.isInteger(id) && consent.agents.some((candidate) => candidate.id === id)
+        ? { kind: "existing", id }
+        : null;
+
+  if (pick === null) return null;
+
+  const base = formFor(consent, pick, fields.get("name") ?? "");
+  const rooms = new Set(consent.rooms.map((room) => room.id));
+  const abilities = new Set(consent.capabilities);
+  const spec = keptSpec(fields.get("botAvatar") ?? "");
+
+  const avatar =
+    pick.kind === "new"
+      ? fields.get("avatar") === "upload"
+        ? ({ kind: "upload", file: null } as const)
+        : spec !== null
+          ? ({ kind: "bot", spec } as const)
+          : base.avatar
+      : base.avatar;
+
+  return {
+    ...base,
+    avatar,
+    roomIds: items(fields.get("roomIds"))
+      .map(Number)
+      .filter((room) => rooms.has(room)),
+    capabilities: items(fields.get("capabilities")).filter((ability) => abilities.has(ability)),
   };
 }
 

@@ -226,8 +226,37 @@ async fn oauth_jwt_expiry_too_far_without_iat_is_rejected() {
 }
 
 #[tokio::test]
-async fn oauth_jwt_future_iat_is_rejected() {
-    refuses_claim(|claim, now| claim["iat"] = json!(now + 1)).await;
+async fn oauth_jwt_future_iat_beyond_skew_is_rejected() {
+    refuses_claim(|claim, now| claim["iat"] = json!(now + 61)).await;
+}
+
+#[tokio::test]
+async fn oauth_jwt_iat_within_clock_skew_is_accepted() {
+    // A client whose clock runs up to a minute ahead, including a full five-minute lifetime.
+    let f = jwt_fixture("RS256").await;
+    let code = code(&f).await;
+    let now = f.clock.now().as_second();
+    let mut too_long = claims(&f, "too-long");
+    too_long["iat"] = json!(now + 60);
+    too_long["exp"] = json!(now + 361);
+    invalid_client(
+        send(
+            &f.app,
+            &code_form(&code),
+            &sign("RS256", &header("RS256"), &too_long),
+        )
+        .await,
+    );
+    let mut claim = claims(&f, "ahead");
+    claim["iat"] = json!(now + 60);
+    claim["exp"] = json!(now + 360);
+    let reply = send(
+        &f.app,
+        &code_form(&code),
+        &sign("RS256", &header("RS256"), &claim),
+    )
+    .await;
+    assert_eq!(reply.status.as_u16(), 200, "{}", reply.text());
 }
 
 #[tokio::test]

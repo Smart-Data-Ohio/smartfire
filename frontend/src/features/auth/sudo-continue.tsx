@@ -98,7 +98,9 @@ function announceWrites(result: GoogleReturn): boolean {
   toast({
     title: "Confirmed",
     description:
-      result.dropped > 0 ? "Enter the token or secret again to finish." : "Try that again.",
+      result.dropped > 0
+        ? "Send the form again to finish. Re-enter any token or secret you typed."
+        : "Try that again.",
     tone: "success",
   });
 

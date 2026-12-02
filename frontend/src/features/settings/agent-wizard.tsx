@@ -377,7 +377,7 @@ export function AgentWizard({
           <>
             <ExpiryField value={draft.expiry} onChange={(expiry) => edit({ expiry })} />
             <p className="settings-hint text-faint">
-              You'll confirm your password, then see the token once.
+              You'll confirm it's you, then see the token once.
             </p>
           </>
         ) : null}

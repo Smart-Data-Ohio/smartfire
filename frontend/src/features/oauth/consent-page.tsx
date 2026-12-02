@@ -8,8 +8,9 @@ import { AgentAvatar } from "../../ui/agent-avatar.tsx";
 import { Button } from "../../ui/button.tsx";
 import { Icon } from "../../ui/icons/icon.tsx";
 import { toast } from "../../ui/toast-store.ts";
+import { keepDraft, takeDraft } from "../admin/admin-parts.tsx";
 import { pageExit } from "../auth/auth-navigation.ts";
-import { stoppedAtConfirmation } from "../auth/confirmation.ts";
+import { leftToConfirm, stoppedAtConfirmation } from "../auth/confirmation.ts";
 import { avatarFields, keptUpload } from "../bot-avatar/avatar-choice.ts";
 import { PageFrame } from "../destinations/page-frame.tsx";
 import { PaneError } from "../panes/pane-states.tsx";
@@ -23,13 +24,16 @@ import {
   badgeWarning,
   type ConsentForm,
   canCreateNew,
+  consentDraftKey,
   consentProblem,
   firstPick,
   formFor,
   hiddenRoomsText,
+  parseConsent,
   pickedAgent,
   type RoomChange,
   roomChangeText,
+  serializeConsent,
   unchanged,
 } from "./oauth-format.ts";
 import "../settings/settings.css";
@@ -37,7 +41,8 @@ import "./oauth.css";
 
 type Shown =
   | { readonly kind: "loading" }
-  | { readonly kind: "ready"; readonly consent: OAuthConsent }
+  /** `kept`: the choices made before a Google confirmation left the page, if any. */
+  | { readonly kind: "ready"; readonly consent: OAuthConsent; readonly kept: string | null }
   /** Expired, used already, or someone else's: the server answers all three alike. */
   | { readonly kind: "gone" }
   | { readonly kind: "failed"; readonly message: string }
@@ -78,11 +83,14 @@ export function ConsentPage({ publicId }: { readonly publicId: string }) {
     ran.current = read;
     oauth.consent(publicId).then(
       (consent) => {
-        if (!gone.current) setShown({ kind: "ready", consent });
+        if (!gone.current) {
+          setShown({ kind: "ready", consent, kept: takeDraft(consentDraftKey(publicId)) });
+        }
       },
       (error: Error) => {
         if (gone.current) return;
 
+        if (expired(error)) takeDraft(consentDraftKey(publicId));
         setShown(expired(error) ? { kind: "gone" } : { kind: "failed", message: error.message });
       },
     );
@@ -139,7 +147,13 @@ export function ConsentPage({ publicId }: { readonly publicId: string }) {
 
     case "ready":
       return (
-        <ApprovalForm publicId={publicId} consent={shown.consent} onLeave={leave} onGone={lost} />
+        <ApprovalForm
+          publicId={publicId}
+          consent={shown.consent}
+          kept={shown.kept}
+          onLeave={leave}
+          onGone={lost}
+        />
       );
   }
 }
@@ -316,15 +330,32 @@ function DiffSummary({
 function ApprovalForm({
   publicId,
   consent,
+  kept,
   onLeave,
   onGone,
 }: {
   readonly publicId: string;
   readonly consent: OAuthConsent;
+  readonly kept: string | null;
   readonly onLeave: (to: string) => void;
   readonly onGone: () => void;
 }) {
-  const [form, setForm] = useState<ConsentForm>(() => formFor(consent, firstPick(consent)));
+  const [initial] = useState(() => {
+    const restored = kept === null ? null : parseConsent(consent, kept);
+
+    return {
+      form: restored ?? formFor(consent, firstPick(consent)),
+      reselectUpload:
+        restored !== null &&
+        restored.pick.kind === "new" &&
+        restored.avatar.kind === "upload" &&
+        restored.avatar.file === null,
+    };
+  });
+
+  const [form, setForm] = useState<ConsentForm>(initial.form);
+  const [reselectUpload, setReselectUpload] = useState(initial.reselectUpload);
+
   const [busy, setBusy] = useState<"approve" | "deny" | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [nameError, setNameError] = useState<string | undefined>(undefined);
@@ -336,12 +367,16 @@ function ApprovalForm({
   const pick = (next: AgentPick) => {
     if (form.pick.kind === "new") newName.current = form.name;
     setForm(formFor(consent, next, newName.current));
+    setReselectUpload(false);
     setProblem(null);
     setNameError(undefined);
   };
 
   const failed = (error: Error, doing: string) => {
     setBusy(null);
+
+    // Confirming with Google leaves the page; the choices come back with it (never the picture).
+    if (leftToConfirm(error)) keepDraft(consentDraftKey(publicId), serializeConsent(form));
 
     if (stoppedAtConfirmation(error)) return;
 
@@ -427,13 +462,24 @@ function ApprovalForm({
           <>
             <AgentPicker consent={consent} pick={form.pick} onPick={pick} />
             {form.pick.kind === "new" ? (
-              <IdentityFields
-                name={form.name}
-                avatar={form.avatar}
-                error={nameError}
-                onName={(name) => setForm((current) => ({ ...current, name }))}
-                onAvatar={(avatar) => setForm((current) => ({ ...current, avatar }))}
-              />
+              <>
+                <IdentityFields
+                  name={form.name}
+                  avatar={form.avatar}
+                  error={nameError}
+                  onName={(name) => setForm((current) => ({ ...current, name }))}
+                  onAvatar={(avatar) => {
+                    if (avatar.kind !== "upload" || avatar.file !== null) setReselectUpload(false);
+                    setForm((current) => ({ ...current, avatar }));
+                  }}
+                />
+                {reselectUpload ? (
+                  <p className="settings-hint" role="status">
+                    Choose your image again if you want a custom picture; uploads aren't kept across
+                    Google confirmation.
+                  </p>
+                ) : null}
+              </>
             ) : null}
             <AccessFields
               rooms={consent.rooms}

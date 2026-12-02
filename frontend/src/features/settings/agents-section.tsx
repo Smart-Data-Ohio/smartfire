@@ -554,7 +554,7 @@ function TokenDialog({
       title={replacing === null ? `New token for ${agent.name}` : `Rotate ${replacing.name}`}
       description={
         replacing === null
-          ? "You'll confirm your password, then see the token once."
+          ? "You'll confirm it's you, then see the token once."
           : "The new token replaces it, and the old one stops working at once."
       }
       footer={

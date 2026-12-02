@@ -103,11 +103,20 @@ export function BotNewSection() {
     event.preventDefault();
     setFields({});
 
+    const name = draft.name.trim();
+
+    // Spaces alone aren't a name: the server refuses them too.
+    if (name === "") {
+      setFields({ name: ["Name the bot."] });
+
+      return;
+    }
+
     const save = async () => {
       const picture = await avatarFields(choice, null, pictureUpload);
 
       return bots.create({
-        name: draft.name,
+        name,
         iconName: null,
         webhookUrl: optional(draft.webhookUrl),
         avatar: picture.avatar,

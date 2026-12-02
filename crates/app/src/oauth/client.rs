@@ -38,9 +38,15 @@ pub fn client_host(client_id: &str) -> String {
 }
 
 pub fn redirect_url(value: &str) -> Option<Url> {
+    if value.len() > 2048
+        || value != value.trim()
+        || value.bytes().any(|b| b.is_ascii_control())
+        || value.contains('\\')
+    {
+        return None;
+    }
     let url = Url::parse(value).ok()?;
-    (value.len() <= 2048
-        && url.host_str().is_some()
+    (url.host_str().is_some()
         && url.username().is_empty()
         && url.password().is_none()
         && url.fragment().is_none()
@@ -48,13 +54,53 @@ pub fn redirect_url(value: &str) -> Option<Url> {
     .then_some(url)
 }
 
+/// RFC 8252 native-app redirects: `http` to a loopback literal or to `localhost` (RFC 8252 §8.3
+/// advises IP literals, but Claude Code, Codex CLI, Cursor and MCP Inspector register `localhost`;
+/// PKCE and local-only delivery keep it bounded).
 pub fn loopback(url: &Url) -> bool {
     url.scheme() == "http"
         && match url.host() {
             Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
             Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
-            _ => false,
+            Some(url::Host::Domain(host)) => host.eq_ignore_ascii_case("localhost"),
+            None => false,
         }
+}
+
+pub fn valid_jwks_uri(client_id: &str, uri: &str) -> Option<Url> {
+    let url = Url::parse(uri).ok()?;
+    let origin = metadata_url(client_id).ok()?.origin();
+    (uri.len() <= 2048
+        && url.scheme() == "https"
+        && url.host_str().is_some()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.fragment().is_none()
+        && url.origin() == origin)
+        .then_some(url)
+}
+
+fn strip_loopback_port(uri: &str) -> Option<(&str, &str)> {
+    let sep = uri.find("://")?;
+    let after_scheme = &uri[sep + 3..];
+    // Already validated by `redirect_url` (no userinfo, fragment, backslash, or control chars).
+    let authority_end = after_scheme.find(['/', '?']).unwrap_or(after_scheme.len());
+    let (authority, tail) = after_scheme.split_at(authority_end);
+    let (host_len, rest) = if authority.starts_with('[') {
+        let close = authority.find(']')? + 1;
+        (close, &authority[close..])
+    } else if let Some(colon) = authority.find(':') {
+        (colon, &authority[colon..])
+    } else {
+        (authority.len(), "")
+    };
+    if !rest.is_empty() {
+        let port = rest.strip_prefix(':')?;
+        if !port.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+    }
+    Some((&uri[..sep + 3 + host_len], tail))
 }
 
 pub fn redirect_matches(registered: &str, requested: &str) -> bool {
@@ -72,6 +118,9 @@ pub fn redirect_matches(registered: &str, requested: &str) -> bool {
     let _ = registered_url.set_port(None);
     let _ = requested_url.set_port(None);
     registered_url == requested_url
+        && strip_loopback_port(registered)
+            .zip(strip_loopback_port(requested))
+            .is_some_and(|(a, b)| a == b)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,7 +143,28 @@ pub fn allows(client: &OAuthClient, method: AuthMethod) -> bool {
 }
 
 pub fn has_supported_method(client: &OAuthClient) -> bool {
-    allows(client, AuthMethod::None) || allows(client, AuthMethod::PrivateKeyJwt)
+    allows(client, AuthMethod::None)
+        || (allows(client, AuthMethod::PrivateKeyJwt)
+            && client
+                .jwks_uri
+                .as_deref()
+                .is_some_and(|uri| valid_jwks_uri(&client.client_id, uri).is_some()))
+}
+
+pub(super) fn optional<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
+    value.get(key).filter(|value| !value.is_null())
+}
+
+fn stale_default_method(client: &OAuthClient) -> bool {
+    !has_supported_method(client)
+        && client
+            .metadata
+            .as_deref()
+            .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+            .is_some_and(|metadata| {
+                optional(&metadata, "token_endpoint_auth_methods_supported").is_none()
+                    && optional(&metadata, "token_endpoint_auth_method").is_none()
+            })
 }
 
 struct PublicResolver<'a>(&'a dyn net::Resolver);
@@ -206,20 +276,20 @@ fn parse_document(value: Value, cache_seconds: i64, client_id: &str) -> anyhow::
         !redirect_uris.is_empty() && redirect_uris.iter().all(|uri| redirect_url(uri).is_some()),
         "Invalid redirect URIs"
     );
-    let methods = if let Some(array) = value.get("token_endpoint_auth_methods_supported") {
+    let methods = if let Some(array) = optional(&value, "token_endpoint_auth_methods_supported") {
         serde_json::from_value::<Vec<String>>(array.clone())?
-    } else {
+    } else if let Some(method) = optional(&value, "token_endpoint_auth_method") {
         vec![
-            value
-                .get("token_endpoint_auth_method")
-                .map(|v| {
-                    v.as_str()
-                        .ok_or_else(|| anyhow::anyhow!("Invalid auth method"))
-                })
-                .transpose()?
-                .unwrap_or("client_secret_basic")
+            method
+                .as_str()
+                .ok_or_else(|| anyhow::anyhow!("Invalid auth method"))?
                 .into(),
         ]
+    } else {
+        // Per draft-ietf-oauth-client-id-metadata-document §5, omitting
+        // token_endpoint_auth_method defaults to `none` (public PKCE client),
+        // even if the metadata also publishes `jwks` or `jwks_uri`.
+        vec![AuthMethod::None.as_str().into()]
     };
     Ok(Document {
         value,
@@ -261,9 +331,10 @@ pub async fn identify(
             return Err(Error::NotFound);
         }
         if client.registration == "dcr"
-            || client
+            || (client
                 .refetch_after
                 .is_some_and(|at| at > Timestamp::from_jiff(app.clock.now()))
+                && !stale_default_method(&client))
         {
             return Ok(client);
         }
@@ -307,6 +378,126 @@ mod tests {
         tokio::time::advance(Duration::from_millis(1)).await;
         assert!(request.now_or_never().expect("5-second deadline").is_err());
     }
+    #[test]
+    fn oauth_loopback_redirects_include_localhost() {
+        for uri in [
+            "http://localhost/callback",
+            "http://localhost:6274/oauth/callback",
+            "http://LocalHost:8080/callback",
+            "http://127.0.0.1/callback",
+            "http://127.0.0.2:56789/callback",
+            "http://[::1]:12345/callback",
+        ] {
+            let url = redirect_url(uri).unwrap_or_else(|| panic!("{uri} accepted"));
+            assert!(loopback(&url), "{uri} is loopback");
+        }
+        for uri in [
+            "http://client.example/callback",
+            "http://192.168.1.1/callback",
+            "http://localhost.example/callback",
+            "http://localhost/callback#fragment",
+            "http://user:secret@localhost/callback",
+            "ftp://localhost/callback",
+        ] {
+            assert!(redirect_url(uri).is_none(), "{uri} refused");
+        }
+        let https = redirect_url("https://localhost/callback").unwrap();
+        assert!(!loopback(&https), "https isn't a loopback redirect");
+    }
+
+    #[test]
+    fn oauth_loopback_redirects_match_any_port_on_the_same_host_path_and_query() {
+        for (registered, requested) in [
+            ("http://localhost/callback", "http://localhost:6274/callback"),
+            ("http://localhost:1/callback", "http://localhost:2/callback"),
+            ("http://127.0.0.1/callback", "http://127.0.0.1:54123/callback"),
+            ("http://[::1]/callback", "http://[::1]:54124/callback"),
+            ("http://localhost/cb?x=1", "http://localhost:9/cb?x=1"),
+        ] {
+            assert!(redirect_matches(registered, requested), "{requested}");
+        }
+        for (registered, requested) in [
+            ("http://localhost/callback", "http://127.0.0.1:6274/callback"),
+            ("http://127.0.0.1/callback", "http://localhost:6274/callback"),
+            ("http://[::1]/callback", "http://127.0.0.1/callback"),
+            ("http://localhost/callback", "http://localhost:6274/other"),
+            ("http://localhost/cb?x=1", "http://localhost:9/cb?x=2"),
+            ("http://localhost/callback", "http://localhost:6274/a/../callback"),
+            ("http://localhost/callback", "http://localhost:6274/%63allback"),
+            ("http://localhost/callback", "http://LOCALHOST:6274/callback"),
+            ("http://localhost/callback", "HTTP://localhost:6274/callback"),
+            ("http://localhost/callback", "http://localhost:6274\\a\\../callback"),
+            ("http://localhost/callback", "http://local\thost:6274/callback"),
+            ("http://localhost", "http://localhost:6274/"),
+            ("http://localhost", "http://localhost:6274 "),
+            ("http://localhost:6274", "http://localhost:6274 "),
+            ("https://client.example/callback", "https://client.example:444/callback"),
+        ] {
+            assert!(!redirect_matches(registered, requested), "{requested}");
+        }
+    }
+
+    fn parse_extra(extra: Value) -> anyhow::Result<Document> {
+        let mut value = serde_json::json!({
+            "client_id": "https://client.example/metadata.json",
+            "client_name": "Client",
+            "redirect_uris": ["http://localhost/callback"],
+        });
+        value
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        parse_document(value, 300, "https://client.example/metadata.json")
+    }
+
+    fn document(extra: Value) -> Document {
+        parse_extra(extra).unwrap()
+    }
+
+    #[test]
+    fn oauth_cimd_without_auth_method_defaults_to_none_even_with_keys() {
+        assert_eq!(document(serde_json::json!({})).methods, ["none"]);
+        assert_eq!(
+            document(serde_json::json!({
+                "token_endpoint_auth_method": null,
+                "token_endpoint_auth_methods_supported": null,
+                "jwks_uri": null,
+                "jwks": null,
+            }))
+            .methods,
+            ["none"]
+        );
+        assert_eq!(
+            document(serde_json::json!({"jwks_uri":"https://client.example/jwks.json"})).methods,
+            ["none"]
+        );
+        assert_eq!(
+            document(serde_json::json!({"jwks":{"keys":[]}})).methods,
+            ["none"]
+        );
+        assert_eq!(
+            document(serde_json::json!({"jwks_uri":"https://other.example/jwks.json"})).methods,
+            ["none"]
+        );
+        assert_eq!(
+            document(serde_json::json!({
+                "token_endpoint_auth_method":"private_key_jwt",
+                "jwks_uri":"https://client.example/jwks.json",
+            }))
+            .methods,
+            ["private_key_jwt"]
+        );
+        assert_eq!(
+            document(serde_json::json!({"token_endpoint_auth_method":"client_secret_basic"}))
+                .methods,
+            ["client_secret_basic"]
+        );
+        assert_eq!(
+            document(serde_json::json!({"token_endpoint_auth_methods_supported":["none"],"jwks_uri":"https://client.example/jwks.json"})).methods,
+            ["none"]
+        );
+    }
+
     #[test]
     fn oauth_cimd_cache_lifetime_is_clamped() {
         assert_eq!(cache_seconds(None), 300);
