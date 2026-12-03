@@ -134,11 +134,11 @@ export function createSwarm(ctx: S2Context, agents: Agents, approvals: Approvals
   };
 
   const detail = (taskId: number): SwarmWork => {
-    const { task, state, canManage } = work(taskId);
+    const { task, state, canManage, thread } = work(taskId);
 
     return {
       enabled: state.enabled,
-      canManage,
+      canManage: canManage && !thread.closed && !thread.locked,
       task: task === undefined ? null : presentTask(state, task),
       reports: task?.reports ?? [],
     };

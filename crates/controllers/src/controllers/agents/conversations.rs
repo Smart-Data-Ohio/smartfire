@@ -532,17 +532,6 @@ pub async fn stream(
         .app()
         .db
         .write(move |tx| {
-            if let Some(message) = campfire_db::Message::find_by_id(tx.conn(), id)?
-                && let Err(error) =
-                    boards::authorize_if_enabled(tx.conn(), message.room_id, agent_id)
-            {
-                return match error {
-                    campfire_db::Error::Swarm(error) => Ok(agent_posting::PostResult::Denied(
-                        ServiceResult::fail(error.code(), error.status()),
-                    )),
-                    other => Err(other),
-                };
-            }
             if finalize {
                 agent_streaming::finalize(tx, agent_id, id)
             } else {

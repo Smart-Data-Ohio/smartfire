@@ -175,6 +175,14 @@ fn authorized_room(tx: &Tx<'_>, agent_id: i64, room_id: i64) -> Result<Option<Se
             403,
         )));
     };
+    if let Err(error) = super::swarm::boards::authorize_if_enabled(tx.conn(), room_id, agent_id) {
+        return match error {
+            crate::Error::Swarm(error) => {
+                Ok(Some(ServiceResult::fail(error.code(), error.status())))
+            }
+            other => Err(other),
+        };
+    }
     Ok(None)
 }
 pub fn register(
@@ -323,6 +331,16 @@ pub fn invoke_with_options(
         "post_messages",
         Some(context.room_id),
     )?;
+    let available = available
+        && match super::swarm::boards::authorize_if_enabled(
+            tx.conn(),
+            context.room_id,
+            command.agent_id,
+        ) {
+            Ok(_) => true,
+            Err(crate::Error::Swarm(_)) => false,
+            Err(error) => return Err(error),
+        };
     if !available {
         return Ok(Some(crate::slash_commands::CommandResult::error(format!(
             "“/{}” is no longer available.",

@@ -576,8 +576,7 @@ fn ws11_approvals_service_replay_grants_budgets_and_payloads_match_rails() {
         "../../../../vectors/agents_approvals_service_contract.json"
     ))
     .unwrap();
-    let expected = gold.clone();
-    let reads = t.write(move |tx| {
+    let results = t.write(move |tx| {
         let mut reads = Vec::new();
         let agent = id("bender_agent");
         tx.conn().execute(
@@ -597,13 +596,8 @@ fn ws11_approvals_service_replay_grants_budgets_and_payloads_match_rails() {
             external_id: Some("repeat".into()),
             ..Default::default()
         };
-        let check = |key: &str, result: crate::models::agent_service::ServiceResult| {
-            assert_eq!(
-                json!({"status":result.status,"error":result.error,"payload":result.payload}),
-                expected["results"][key],
-                "{key}"
-            );
-        };
+        let mut writes = Vec::new();
+        let mut check = |key, result| writes.push((key, result));
         check("forbidden", service::create(tx, agent, request(), None)?);
         check(
             "missing_before_grant",
@@ -713,10 +707,11 @@ fn ws11_approvals_service_replay_grants_budgets_and_payloads_match_rails() {
         grant.revoke(tx)?;
         reads.push(("revoked_show", service::show(tx, agent, approval_id)?));
         reads.push(("revoked_list", service::list(tx, agent, None)?));
-        Ok(reads)
+        writes.extend(reads);
+        Ok(writes)
     });
-    for (key, read) in reads {
-        let result = admitted_approval_read(&t.db, read);
+    for (key, result) in results {
+        let result = admitted_approval_read(&t.db, result);
         assert_eq!(
             json!({"status":result.status,"error":result.error,"payload":result.payload}),
             gold["results"][key],

@@ -354,6 +354,12 @@ pub fn create_with_input_errors(
     if !member(tx.conn(), agent_id, room)? {
         return Ok(ServiceResult::fail(missing, 404));
     };
+    if let Err(error) = super::swarm::boards::authorize_if_enabled(tx.conn(), room, agent_id) {
+        return match error {
+            crate::Error::Swarm(error) => Ok(ServiceResult::fail(error.code(), error.status())),
+            other => Err(other),
+        };
+    }
     let capability = if attributes.message_id.is_some() {
         "post_messages"
     } else {
@@ -413,30 +419,34 @@ pub fn update_with_input_errors(
     } else {
         "manage_threads"
     };
-    let mut accessible = false;
-    if let Some(room) = parent_room(tx.conn(), &step.attributes())? {
-        let is_work = step.message_id.is_some()
-            || step
-                .channel_thread_id
-                .map(|id| ChannelThread::find_by_id(tx.conn(), id))
-                .transpose()?
-                .flatten()
-                .is_some_and(|t| work(&t));
-        accessible = is_work
-            && member(tx.conn(), agent_id, room)?
-            && super::agent_access::capability_for_agent(
-                tx.conn(),
-                agent_id,
-                capability,
-                Some(room),
-            )?;
-    }
-    if !accessible {
-        return Ok(ServiceResult::fail(
+    let forbidden = || {
+        ServiceResult::fail(
             format!("Forbidden: agent lacks {capability} capability"),
             403,
-        ));
+        )
     };
+    let Some(room) = parent_room(tx.conn(), &step.attributes())? else {
+        return Ok(forbidden());
+    };
+    let is_work = step.message_id.is_some()
+        || step
+            .channel_thread_id
+            .map(|id| ChannelThread::find_by_id(tx.conn(), id))
+            .transpose()?
+            .flatten()
+            .is_some_and(|t| work(&t));
+    if !is_work
+        || !member(tx.conn(), agent_id, room)?
+        || !super::agent_access::capability_for_agent(tx.conn(), agent_id, capability, Some(room))?
+    {
+        return Ok(forbidden());
+    }
+    if let Err(error) = super::swarm::boards::authorize_if_enabled(tx.conn(), room, agent_id) {
+        return match error {
+            crate::Error::Swarm(error) => Ok(ServiceResult::fail(error.code(), error.status())),
+            other => Err(other),
+        };
+    }
     if let Err(error) = step.update_with_input_errors(tx, changes, input_errors) {
         return match error {
             crate::Error::RecordInvalid(errors) => Ok(invalid(errors)),

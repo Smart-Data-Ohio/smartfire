@@ -102,3 +102,11 @@ it("enables, enrolls, opts in, reviews, reopens and fences a retry against the n
   ).toEqual([]);
   expect(events.some((event) => event.type === "board.automations.changed")).toBe(true);
 });
+
+it("does not offer management actions on closed or locked posts", async () => {
+  const { server } = harness();
+
+  for (const id of [BOARD_POST_IDS.pricingPage, BOARD_POST_IDS.iconRefresh]) {
+    expect((await get<SwarmWork>(server, `/api/v1/work/${id}/swarm`)).canManage).toBe(false);
+  }
+});

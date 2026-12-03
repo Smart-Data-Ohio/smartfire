@@ -190,9 +190,9 @@ pub fn acknowledge(tx: &Tx<'_>, agent_id: i64, id: i64) -> Result<Acknowledgment
     };
     let scope = event_scope(tx.conn(), &event)?;
     let permitted = match scope {
-        Some(scope) if scope.swarm_review => match boards::authorize_worker(
+        Some(scope) if scope.managed(tx.conn())? => match boards::authorize_worker(
             tx.conn(),
-            scope.room_id.expect("scoped review"),
+            scope.room_id.expect("managed event has a room"),
             agent_id,
         ) {
             Ok(_) => true,

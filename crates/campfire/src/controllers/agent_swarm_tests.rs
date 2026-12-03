@@ -20,12 +20,16 @@ async fn managed_board() -> (TestApp, i64) {
 }
 
 pub(super) async fn enroll(app: &TestApp) -> i64 {
+    enroll_named(app, "Managed board").await
+}
+
+async fn enroll_named(app: &TestApp, name: &'static str) -> i64 {
     app.db()
-        .write_durable(|tx| {
+        .write_durable(move |tx| {
             let board = Room::create_for(
                 tx,
                 RoomType::Board,
-                Some("Managed board"),
+                Some(name),
                 DAVID,
                 &[DAVID, BENDER],
             )?
@@ -604,33 +608,65 @@ async fn swarm_removed_managers_cannot_access_board_work_reviews_or_inbox() {
                 .any(|item| item["source"]["sourceId"] == approval)
         );
     }
-    app.db()
-        .write(move |tx| {
-            tx.conn().execute(
-                "DELETE FROM memberships WHERE room_id=? AND user_id IN (?,?)",
-                params![board, KEVIN, DAVID],
-            )?;
-            for user in [KEVIN, DAVID] {
-                assert!(!boards::can_manage(tx.conn(), board, user)?);
-                assert!(!campfire_db::AgentApproval::has_reviews_for_manager(
-                    tx.conn(),
-                    AGENT,
-                    user
-                )?);
-                let history = campfire_db::AgentApproval::history_page_for_viewer(
-                    tx.conn(),
-                    AGENT,
-                    None,
-                    tx.now(),
-                    None,
-                    user,
+    let history = format!("/api/v1/agents/{AGENT}/approvals");
+    let before = admin.get(&history).await;
+    assert_eq!(before.status.as_u16(), 200, "{}", before.text());
+    assert!(before.text().contains("Private review board"));
+    let hold =
+        campfire_api::test_hooks::hold_before_approval_page_snapshot(app.db().path(), AGENT);
+    let (during_revocation, ()) = tokio::join!(admin.get(&history), async {
+        hold.reached.wait().await;
+        app.db()
+            .write(move |tx| {
+                tx.conn().execute(
+                    "DELETE FROM memberships WHERE room_id=? AND user_id IN (?,?)",
+                    params![board, KEVIN, DAVID],
                 )?;
-                assert!(history.iter().all(|row| row.id != approval));
-            }
-            Ok(())
-        })
-        .await
-        .unwrap();
+                for user in [KEVIN, DAVID] {
+                    assert!(!boards::can_manage(tx.conn(), board, user)?);
+                    assert!(!campfire_db::AgentApproval::has_reviews_for_manager(
+                        tx.conn(),
+                        AGENT,
+                        user
+                    )?);
+                    let history = campfire_db::AgentApproval::history_page_for_viewer(
+                        tx.conn(),
+                        AGENT,
+                        None,
+                        tx.now(),
+                        None,
+                        user,
+                    )?;
+                    assert!(history.iter().all(|row| row.id != approval));
+                }
+                Ok(())
+            })
+            .await
+            .unwrap();
+        hold.release.wait().await;
+    });
+    for page in [
+        during_revocation,
+        admin.get(&history).await,
+        creator.get(&history).await,
+    ] {
+        assert!(
+            !page.text().contains("Private review board"),
+            "{}",
+            page.text()
+        );
+        if page.status.as_u16() == 200 {
+            assert!(
+                page.json()["approvals"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|card| card["id"] != approval)
+            );
+        } else {
+            assert_eq!(page.status.as_u16(), 404, "{}", page.text());
+        }
+    }
 
     for viewer in [&mut creator, &mut admin] {
         let settings = format!("/api/v1/rooms/{board}/swarm");
@@ -983,4 +1019,357 @@ async fn swarm_agent_write_responses_and_approval_reads_obey_board_isolation() {
             }
         }
     }
+}
+
+async fn grant_board_capabilities(
+    app: &TestApp,
+    board: i64,
+    capabilities: &'static [&'static str],
+) {
+    app.db()
+        .write(move |tx| {
+            for &capability in capabilities {
+                AgentGrant::create(
+                    tx,
+                    NewGrant {
+                        agent_id: AGENT,
+                        room_id: Some(board),
+                        capability: capability.into(),
+                        granted_by_id: DAVID,
+                        ..Default::default()
+                    },
+                )?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+async fn set_board_enrollment(app: &TestApp, board: i64, enrolled: bool) {
+    app.db()
+        .write_durable(move |tx| boards::set_enrolled(tx, board, AGENT, DAVID, enrolled))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn swarm_approval_create_replay_and_cancel_require_live_enrollment_and_log_exposures() {
+    let (app, board) = managed_board().await;
+    let other_board = enroll_named(&app, "Other managed board").await;
+    for room in [board, other_board] {
+        grant_board_capabilities(&app, room, &["external_action"]).await;
+    }
+    let input = json!({
+        "room_id":board, "action":"deploy.preview", "summary":"Managed action",
+        "external_id":"managed-action",
+    });
+    let path = "/agents/approvals";
+    let created = post(&app, path, input.clone()).await;
+    assert_eq!(created.status.as_u16(), 201, "{}", created.text());
+    let approval = created.json()["id"].as_i64().unwrap();
+    let cancel = format!("{path}/{approval}");
+    let retry = json!({"room_id":other_board, "external_id":"managed-action", "action":"deploy.preview", "summary":"Retry"});
+    let exposures = || async {
+        app.db()
+            .read(move |conn| {
+                Ok(conn.query_row(
+                    "SELECT count(*) FROM agent_exposures e JOIN swarm_items i ON i.id=e.source_id
+                 WHERE e.agent_id=? AND i.room_id=? AND i.source_id=?",
+                    params![AGENT, board, format!("approval:{approval}")],
+                    |r| r.get::<_, i64>(0),
+                )?)
+            })
+            .await
+            .unwrap()
+    };
+    assert_eq!(exposures().await, 1);
+    let replay = tool(&app, "request_approval", retry.clone()).await;
+    assert_eq!(replay["structuredContent"], created.json(), "{replay}");
+    assert_eq!(exposures().await, 2);
+
+    set_board_enrollment(&app, board, false).await;
+    let mut new_request = input;
+    new_request["external_id"] = json!("managed-denied");
+    assert_eq!(
+        post(&app, path, new_request.clone()).await.status.as_u16(),
+        403
+    );
+    for args in [new_request, retry] {
+        let denied = tool(&app, "request_approval", args).await;
+        assert_eq!(denied["isError"], true, "{denied}");
+        assert!(denied["structuredContent"]["id"].is_null(), "{denied}");
+    }
+    let denied = app
+        .anonymous()
+        .send(request(Method::DELETE, &cancel, Value::Null))
+        .await;
+    assert_eq!(denied.status.as_u16(), 404, "{}", denied.text());
+    assert_eq!(exposures().await, 2);
+    app.db()
+        .read(move |conn| {
+            assert_eq!(
+                campfire_db::AgentApproval::find(conn, approval)?
+                    .unwrap()
+                    .status,
+                "pending"
+            );
+            assert!(
+                campfire_db::AgentApproval::find_by_external_id(conn, AGENT, "managed-denied")?
+                    .is_none()
+            );
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    set_board_enrollment(&app, board, true).await;
+    let cancelled = app
+        .anonymous()
+        .send(request(Method::DELETE, &cancel, Value::Null))
+        .await;
+    assert_eq!(cancelled.status.as_u16(), 200, "{}", cancelled.text());
+    assert_eq!(cancelled.json()["status"], "cancelled");
+    assert_eq!(exposures().await, 3);
+}
+
+#[tokio::test]
+async fn swarm_approval_list_checks_room_capability_before_the_page_limit() {
+    let (app, board) = managed_board().await;
+    let other_board = enroll_named(&app, "Other managed board").await;
+    grant_board_capabilities(&app, other_board, &["external_action"]).await;
+    let (visible, hidden) = app
+        .db()
+        .write(move |tx| {
+            let mut insert = |room| {
+                campfire_db::AgentApproval::create(
+                    tx,
+                    campfire_db::NewApproval {
+                        agent_id: AGENT,
+                        room_id: Some(room),
+                        action: "deploy.preview".into(),
+                        summary: "Board action".into(),
+                        ..Default::default()
+                    },
+                )
+                .map(|approval| approval.id)
+            };
+            let visible = insert(other_board)?;
+            let hidden = insert(board)?;
+            for _ in 0..100 {
+                insert(board)?;
+            }
+            Ok((visible, hidden))
+        })
+        .await
+        .unwrap();
+
+    let shown = app
+        .anonymous()
+        .send(request(
+            Method::GET,
+            &format!("/agents/approvals/{hidden}"),
+            Value::Null,
+        ))
+        .await;
+    assert_eq!(shown.status.as_u16(), 403, "{}", shown.text());
+    let listed = app
+        .anonymous()
+        .send(request(
+            Method::GET,
+            "/agents/approvals?status=pending",
+            Value::Null,
+        ))
+        .await;
+    assert_eq!(listed.status.as_u16(), 200, "{}", listed.text());
+    let page = listed.json();
+    let rows = page.as_array().unwrap();
+    assert!(rows.iter().any(|row| row["id"] == visible), "{page}");
+    assert!(rows.iter().all(|row| row["room_id"] != board), "{page}");
+}
+
+async fn ordinary_board_post(app: &TestApp, board: i64) -> i64 {
+    app.db()
+        .write(move |tx| {
+            ChannelThread::create_board_post(
+                tx,
+                NewChannelThread {
+                    room_id: board,
+                    creator_id: DAVID,
+                    name: Some("Board discussion".into()),
+                    work_status: Some("planned".into()),
+                    ..Default::default()
+                },
+                Some("Discussion opener".into()),
+            )
+            .map(|post| post.id)
+        })
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn swarm_event_ack_requires_enrollment_for_ordinary_managed_events() {
+    use campfire_db::models::agent_delivery::{AgentEvent, NewEvent};
+
+    let (app, board) = managed_board().await;
+    let thread = ordinary_board_post(&app, board).await;
+    let (allowed, mention, work) = app
+        .db()
+        .write(move |tx| {
+            let message = campfire_db::Message::create(
+                tx,
+                campfire_db::NewMessage {
+                    room_id: board,
+                    creator_id: DAVID,
+                    thread_id: Some(thread),
+                    markdown_source: Some("Board event".into()),
+                    ..Default::default()
+                },
+            )?;
+            let event = |kind: &str, message_id| {
+                AgentEvent::create(
+                    tx,
+                    NewEvent {
+                        agent_id: AGENT,
+                        room_id: Some(board),
+                        message_id,
+                        event_type: kind.into(),
+                        outcome: Some("pending".into()),
+                        ..Default::default()
+                    },
+                )
+                .map(|event| event.id)
+            };
+            Ok((
+                event("mention", Some(message.id))?,
+                event("reply", Some(message.id))?,
+                event("work_assigned", None)?,
+            ))
+        })
+        .await
+        .unwrap();
+    let response = post(&app, &format!("/agents/events/{allowed}/ack"), json!({})).await;
+    assert_eq!(response.status.as_u16(), 200, "{}", response.text());
+    set_board_enrollment(&app, board, false).await;
+    let response = post(&app, &format!("/agents/events/{mention}/ack"), json!({})).await;
+    assert_eq!(response.status.as_u16(), 403, "{}", response.text());
+    let ack = tool(&app, "ack_events", json!({"event_ids":[work]})).await;
+    assert!(
+        ack["structuredContent"]["results"][0]["error"].is_string(),
+        "{ack}"
+    );
+    app.db()
+        .read(move |conn| {
+            for id in [mention, work] {
+                assert_eq!(
+                    AgentEvent::find(conn, id)?.unwrap().outcome.as_deref(),
+                    Some("pending")
+                );
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn swarm_agent_steps_slash_commands_and_stream_updates_require_live_board_access() {
+    use campfire_db::{AgentSlashCommand, AgentStep, models::agent_slash_command as commands};
+
+    let (app, board) = managed_board().await;
+    grant_board_capabilities(&app, board, &["post_messages"]).await;
+    let thread = ordinary_board_post(&app, board).await;
+    let (own, foreign) = app
+        .db()
+        .write(move |tx| {
+            let mut create = |creator_id| {
+                campfire_db::Message::create(
+                    tx,
+                    campfire_db::NewMessage {
+                        room_id: board,
+                        creator_id,
+                        thread_id: Some(thread),
+                        streaming: creator_id == BENDER,
+                        markdown_source: Some("Board message".into()),
+                        ..Default::default()
+                    },
+                )
+                .map(|message| message.id)
+            };
+            Ok((create(BENDER)?, create(DAVID)?))
+        })
+        .await
+        .unwrap();
+    let args = json!({"message_id":own, "name":"Managed step"});
+    let added = tool(&app, "add_step", args.clone()).await;
+    assert_eq!(added["isError"], false, "{added}");
+    let step = added["structuredContent"]["id"].as_i64().unwrap();
+    let command = json!({"room_id":board, "name":"managed-check"});
+    let registered = tool(&app, "register_slash_command", command.clone()).await;
+    assert_eq!(registered["isError"], false, "{registered}");
+
+    set_board_enrollment(&app, board, false).await;
+    for (name, args) in [
+        ("add_step", args),
+        ("update_step", json!({"step_id":step, "status":"done"})),
+        (
+            "register_slash_command",
+            json!({"room_id":board, "name":"new-managed-check"}),
+        ),
+        ("unregister_slash_command", command),
+    ] {
+        let denied = tool(&app, name, args).await;
+        assert_eq!(
+            denied["structuredContent"]["error"], "forbidden",
+            "{name}: {denied}"
+        );
+    }
+    for name in ["append_stream", "finalize_stream"] {
+        let denied = tool(&app, name, json!({"message_id":foreign, "append":" more"})).await;
+        assert_eq!(
+            denied["structuredContent"]["error"], "Message not found",
+            "{name}: {denied}"
+        );
+    }
+    let denied = tool(&app, "finalize_stream", json!({"message_id":own})).await;
+    assert_eq!(
+        denied["structuredContent"]["error"], "forbidden",
+        "{denied}"
+    );
+    app.db()
+        .write(move |tx| {
+            let invoked = commands::invoke(
+                tx,
+                &campfire_db::slash_commands::Context {
+                    user_id: DAVID,
+                    room_id: board,
+                    thread_id: Some(thread),
+                    huddles_configured: false,
+                },
+                "managed-check",
+                "",
+            )?
+            .unwrap();
+            assert_eq!(invoked.kind, "error");
+            assert_eq!(
+                invoked.message.as_deref(),
+                Some("“/managed-check” is no longer available.")
+            );
+            assert!(AgentSlashCommand::find_by_name(tx.conn(), board, "managed-check")?.is_some());
+            assert!(
+                AgentSlashCommand::find_by_name(tx.conn(), board, "new-managed-check")?.is_none()
+            );
+            assert_eq!(AgentStep::find(tx.conn(), step)?.unwrap().status, "running");
+            assert!(campfire_db::Message::find(tx.conn(), own)?.streaming);
+            let events: i64 = tx.conn().query_row(
+                "SELECT count(*) FROM agent_events WHERE room_id=? AND event_type='slash_command'",
+                [board],
+                |r| r.get(0),
+            )?;
+            assert_eq!(events, 0);
+            Ok(())
+        })
+        .await
+        .unwrap();
 }

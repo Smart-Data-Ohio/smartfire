@@ -85,7 +85,14 @@ pub fn list(tx: &mut Tx<'_>, agent_id: i64, status: Option<&str>) -> ReadResult 
         for approval in rows {
             let approval = approval?;
             let scope = scope(tx.conn(), &approval)?;
-            if !matches!(scope, ApprovalScope::Denied) {
+            let visible = match scope {
+                ApprovalScope::Denied => false,
+                ApprovalScope::Unmanaged => true,
+                ApprovalScope::Managed { board, .. } => {
+                    capability_for_agent(tx.conn(), agent_id, "external_action", Some(board))?
+                }
+            };
+            if visible {
                 approvals.push((approval, scope));
                 if approvals.len() == 100 {
                     break;
@@ -130,16 +137,62 @@ fn approval_payload(
 ) -> Result<Value> {
     approval.expire_if_due(tx)?;
     let value = approval.payload(tx.conn(), tx.now())?;
-    if let ApprovalScope::Managed { board, thread } = scope {
-        disclosures.push(Disclosure::json(
+    disclosures.extend(approval_disclosure(approval.id, scope, &value));
+    Ok(value)
+}
+
+fn approval_disclosure(id: i64, scope: ApprovalScope, value: &Value) -> Option<Disclosure> {
+    match scope {
+        ApprovalScope::Managed { board, thread } => Some(Disclosure::json(
             board,
             thread,
             ItemSource::Event,
-            format!("approval:{}", approval.id),
-            &value,
-        ));
+            format!("approval:{id}"),
+            value,
+        )),
+        _ => None,
     }
-    Ok(value)
+}
+
+fn exposed_receipt(
+    approval: &AgentApproval,
+    scope: ApprovalScope,
+    now: Timestamp,
+) -> Exposed<Value> {
+    let value = approval.created_payload(now);
+    let disclosures = approval_disclosure(approval.id, scope, &value);
+    Exposed::new(value, disclosures.into_iter().collect())
+}
+
+pub fn created_receipt(approval: &AgentApproval, now: Timestamp, managed: bool) -> Exposed<Value> {
+    let scope = match approval.room_id.filter(|_| managed) {
+        Some(board) => ApprovalScope::Managed {
+            board,
+            thread: None,
+        },
+        None => ApprovalScope::Unmanaged,
+    };
+    exposed_receipt(approval, scope, now)
+}
+
+pub fn replay(tx: &mut Tx<'_>, mut approval: AgentApproval) -> ReadResult {
+    let scope = scope(tx.conn(), &approval)?;
+    match scope {
+        ApprovalScope::Denied => return Ok(Err(missing())),
+        ApprovalScope::Managed { board, .. }
+            if !capability_for_agent(
+                tx.conn(),
+                approval.agent_id,
+                "external_action",
+                Some(board),
+            )? =>
+        {
+            return Ok(Err(forbidden()));
+        }
+        _ => {}
+    }
+    approval.expire_if_due(tx)?;
+    Ok(Ok((exposed_receipt(&approval, scope, tx.now()), 200)))
 }
 
 pub fn create(
@@ -147,7 +200,7 @@ pub fn create(
     agent_id: i64,
     request: ApprovalRequest,
     credential_id: Option<i64>,
-) -> Result<ServiceResult> {
+) -> ReadResult {
     create_with_input_error(tx, agent_id, request, credential_id, None)
 }
 
@@ -158,12 +211,12 @@ pub fn create_with_input_error(
     request: ApprovalRequest,
     credential_id: Option<i64>,
     input_error: Option<String>,
-) -> Result<ServiceResult> {
+) -> ReadResult {
     if request.action.trim().starts_with("swarm.") {
-        return Ok(ServiceResult::fail(
+        return Ok(Err(ServiceResult::fail(
             "Swarm approvals are issued by managed task execution",
             422,
-        ));
+        )));
     }
     if let Some(room) = request.room_id
         && !exists(
@@ -172,36 +225,38 @@ pub fn create_with_input_error(
             params![room, agent_id],
         )?
     {
-        return Ok(ServiceResult::fail("Room not found", 404));
+        return Ok(Err(ServiceResult::fail("Room not found", 404)));
+    };
+    let managed = match request.room_id {
+        Some(room) => boards::authorize_if_enabled(tx.conn(), room, agent_id)?,
+        None => false,
     };
     if !capability_for_agent(tx.conn(), agent_id, "external_action", request.room_id)? {
-        return Ok(forbidden());
+        return Ok(Err(forbidden()));
     };
     if let Some(external) = &request.external_id
         && !campfire_richtext::ruby::is_blank(external)
-        && let Some(mut existing) =
-            AgentApproval::find_by_external_id(tx.conn(), agent_id, external)?
+        && let Some(existing) = AgentApproval::find_by_external_id(tx.conn(), agent_id, external)?
     {
-        existing.expire_if_due(tx)?;
-        return Ok(ServiceResult::ok(existing.created_payload(tx.now()), 200));
+        return replay(tx, existing);
     }
     if request.action.starts_with("github.") {
-        return Ok(ServiceResult::fail(
+        return Ok(Err(ServiceResult::fail(
             "github.* actions are requested through /rooms/:room_id/agents/github/pull_request_actions",
             422,
-        ));
+        )));
     };
     if request.action.starts_with("fizzy.") {
-        return Ok(ServiceResult::fail(
+        return Ok(Err(ServiceResult::fail(
             "fizzy.* actions are requested through /agents/fizzy/card_actions",
             422,
-        ));
+        )));
     };
     if let Some(denial) = check_budget(tx, agent_id, Cap::ExternalActions)? {
-        return Ok(ServiceResult::budget(denial));
+        return Ok(Err(ServiceResult::budget(denial)));
     };
     if let Some(error) = input_error {
-        return Ok(ServiceResult::fail(error, 422));
+        return Ok(Err(ServiceResult::fail(error, 422)));
     }
     let attributes = NewApproval {
         agent_id,
@@ -216,42 +271,45 @@ pub fn create_with_input_error(
     };
     let errors = AgentApproval::validate(tx.conn(), &attributes, tx.now(), None)?;
     if !errors.is_empty() {
-        return Ok(ServiceResult::fail(
+        return Ok(Err(ServiceResult::fail(
             crate::slash_commands::sentence(errors.full_messages()),
             422,
-        ));
+        )));
     };
     let approval = AgentApproval::create(tx, attributes)?;
-    Ok(ServiceResult::ok(approval.created_payload(tx.now()), 201))
+    Ok(Ok((created_receipt(&approval, tx.now(), managed), 201)))
 }
-pub fn cancel(tx: &mut Tx<'_>, agent_id: i64, id: i64) -> Result<ServiceResult> {
+pub fn cancel(tx: &mut Tx<'_>, agent_id: i64, id: i64) -> ReadResult {
     let Some(mut approval) = AgentApproval::find(tx.conn(), id)?.filter(|a| a.agent_id == agent_id)
     else {
-        return Ok(missing());
+        return Ok(Err(missing()));
+    };
+    let scope = scope(tx.conn(), &approval)?;
+    let room_id = match scope {
+        ApprovalScope::Denied => return Ok(Err(missing())),
+        ApprovalScope::Managed { board, .. } => Some(board),
+        ApprovalScope::Unmanaged => resolved_room(tx, approval.room_id)?,
     };
     if approval.swarm_review() {
-        return Ok(ServiceResult::fail(
+        return Ok(Err(ServiceResult::fail(
             "Only a board manager can resolve a task review",
             422,
-        ));
+        )));
     }
-    if !capability_for_agent(
-        tx.conn(),
-        agent_id,
-        "external_action",
-        resolved_room(tx, approval.room_id)?,
-    )? {
-        return Ok(forbidden());
-    };
+    if !capability_for_agent(tx.conn(), agent_id, "external_action", room_id)? {
+        return Ok(Err(forbidden()));
+    }
     let errors = approval.cancel_by_agent(tx)?;
     if !errors.is_empty() {
-        return Ok(ServiceResult::fail(
+        return Ok(Err(ServiceResult::fail(
             crate::slash_commands::sentence(errors.full_messages()),
             422,
-        ));
-    };
-    Ok(ServiceResult::ok(
-        approval.payload(tx.conn(), tx.now())?,
+        )));
+    }
+    let value = approval.payload(tx.conn(), tx.now())?;
+    let disclosure = approval_disclosure(approval.id, scope, &value);
+    Ok(Ok((
+        Exposed::new(value, disclosure.into_iter().collect()),
         200,
-    ))
+    )))
 }

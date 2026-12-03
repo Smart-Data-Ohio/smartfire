@@ -66,19 +66,29 @@ export function useSwarmWork(threadId: number) {
 
     const lifetime = new AbortController();
 
-    const load = () =>
-      actions.swarm.work(threadId, lifetime.signal).then(
+    let tick: number | undefined;
+
+    const load = () => {
+      void actions.swarm.work(threadId, lifetime.signal).then(
         (work) => {
-          if (!lifetime.signal.aborted) setSnapshot({ threadId, work });
+          if (lifetime.signal.aborted) return;
+
+          setSnapshot({ threadId, work });
+
+          if (work.enabled || work.task !== null) {
+            tick ??= window.setInterval(() => {
+              if (!document.hidden) load();
+            }, 5_000);
+          } else if (tick !== undefined) {
+            window.clearInterval(tick);
+            tick = undefined;
+          }
         },
         () => undefined,
       );
+    };
 
-    void load();
-
-    const tick = window.setInterval(() => {
-      if (!document.hidden) void load();
-    }, 5_000);
+    load();
 
     return () => {
       lifetime.abort();

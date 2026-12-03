@@ -424,95 +424,94 @@ async fn list_approvals(c: &mut Ctx) -> Result {
             None => return Err(fail(c, validation("before", "is invalid"))),
         },
     };
-    let lookup = viewer.clone();
-    let agent = c
-        .app()
-        .db
-        .read(move |conn| {
-            let Some(agent) = Agent::find(conn, id)? else {
-                return Ok(None);
-            };
-            Ok(manages_approvals(conn, &agent, &lookup)?.then_some(agent))
-        })
-        .await
-        .map_err(db_error)?
-        .ok_or(Error::NotFound)?;
+    let db = &c.app().db;
     let status = filter.clone();
     let selected_at = now(c);
     let viewer_id = viewer.id;
-    let mut rows = c
-        .app()
-        .db
-        .read(move |conn| {
-            AgentApproval::history_page_for_viewer(
+    let overdue = db
+        .read_snapshot(move |conn| {
+            let Some(agent) = Agent::find(conn, id)? else {
+                return Ok(None);
+            };
+            if !manages_approvals(conn, &agent, &viewer)? {
+                return Ok(None);
+            }
+            let rows = AgentApproval::history_page_for_viewer(
                 conn,
                 id,
                 status.as_deref(),
                 selected_at,
                 before,
                 viewer_id,
-            )
+            )?;
+            Ok(Some(
+                rows.into_iter()
+                    .take(PAGE)
+                    .filter(|row| row.status == "pending" && row.expires_at <= selected_at)
+                    .collect::<Vec<_>>(),
+            ))
+        })
+        .await
+        .map_err(db_error)?
+        .ok_or(Error::NotFound)?;
+    // Settle overdue requests on the page as the classic page does. The guarded expiry
+    // write reloads each request, then the final page is selected from a fresh snapshot.
+    if !overdue.is_empty() {
+        db.write(move |tx| {
+            for mut row in overdue {
+                row.expire_if_due(tx)?;
+            }
+            Ok(())
         })
         .await
         .map_err(db_error)?;
+    }
     #[cfg(feature = "test-support")]
-    crate::test_hooks::after_approval_page_read(id).await;
-    let more = rows.len() > PAGE;
-    rows.truncate(PAGE);
-    let next_cursor = rows
-        .last()
-        .filter(|_| more)
-        .map(|row| crate::cursor::encode_id(row.id));
-    // Listing settles the overdue requests on the page first, as the classic page does: the
-    // guarded expiry write reloads each one in the writer.
-    if rows
-        .iter()
-        .any(|row| row.status == "pending" && row.expires_at <= selected_at)
-    {
-        rows = c
-            .app()
-            .db
-            .write(move |tx| {
-                for row in &mut rows {
-                    if row.status == "pending" && row.expires_at <= tx.now() {
-                        row.expire_if_due(tx)?;
-                    }
-                }
-                Ok(rows)
-            })
-            .await
-            .map_err(db_error)?;
-    }
-    // This timestamp preceded the row read. A pending snapshot must not acquire an expiry
-    // revision from a later clock after another request has already decided that row.
-    let now = selected_at;
-    if let Some(status) = filter
-        .as_deref()
-        .filter(|status| matches!(*status, "pending" | "expired"))
-    {
-        rows.retain(|row| row.effective_status(now) == status);
-    }
+    crate::test_hooks::before_approval_page_snapshot(db.path(), id).await;
     let secrets = c.app().secrets.clone();
-    let page = c
-        .app()
-        .db
-        .read(move |conn| {
+    let page = db
+        .read_snapshot(move |conn| {
+            let (Some(agent), Some(viewer)) =
+                (Agent::find(conn, id)?, User::find_by_id(conn, viewer_id)?)
+            else {
+                return Ok(None);
+            };
+            if !manages_approvals(conn, &agent, &viewer)? {
+                return Ok(None);
+            }
+            let mut rows = AgentApproval::history_page_for_viewer(
+                conn,
+                id,
+                filter.as_deref(),
+                selected_at,
+                before,
+                viewer_id,
+            )?;
+            let more = rows.len() > PAGE;
+            rows.truncate(PAGE);
+            let next_cursor = rows
+                .last()
+                .filter(|_| more)
+                .map(|row| crate::cursor::encode_id(row.id));
             let mut cards = ApprovalCards::new(conn, &viewer);
             let approvals = rows
                 .iter()
-                .map(|row| cards.card(row, agent.user_id, now))
+                .map(|row| cards.card(row, agent.user_id, selected_at))
                 .collect::<campfire_db::Result<Vec<_>>>()?;
             let people = std::iter::once(agent.user_id)
                 .chain(rows.iter().filter_map(|row| row.decided_by_id))
                 .collect::<BTreeSet<_>>();
-            Ok(api::AgentApprovalPage {
+            Ok(Some(api::AgentApprovalPage {
                 approvals,
-                users: dto::users(conn, &secrets, people, now)?,
+                users: dto::users(conn, &secrets, people, selected_at)?,
                 next_cursor,
-            })
+            }))
         })
         .await
-        .map_err(db_error)?;
+        .map_err(db_error)?
+        .ok_or(Error::NotFound)?;
+    #[cfg(feature = "test-support")]
+    crate::test_hooks::after_approval_page_read(id).await;
     c.json(StatusCode::OK, &page)
 }
 
