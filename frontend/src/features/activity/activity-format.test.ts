@@ -96,6 +96,16 @@ describe("activityTarget", () => {
         item({ sourceType: "agent_approval", roomId: null, path: "/agents/3/approvals" }),
       ),
     ).toEqual({ kind: "page", href: "/app/agents/3/approvals" });
+    expect(
+      activityTarget(
+        item({
+          sourceType: "agent_approval",
+          roomId: 12,
+          threadId: 34,
+          path: "/rooms/12?thread=34",
+        }),
+      ),
+    ).toEqual({ kind: "thread", roomId: 12, threadId: 34, messageId: null });
     expect(activityTarget(item({ sourceType: "scheduled_message" }))).toEqual({
       kind: "scheduled",
     });

@@ -7,7 +7,7 @@ use campfire_db::models::agent_service::ServiceResult;
 use campfire_kit::{Ctx, Result, StatusCode, format};
 use serde_json::{Value, json};
 
-use super::{acknowledge, create_step_service, poll, ruby_i64, text, update_step_service};
+use super::{acknowledge, create_step_service, poll, ruby_i64, swarm, text, update_step_service};
 use crate::app::AppCtx;
 use crate::concerns::agent_api;
 
@@ -40,7 +40,7 @@ pub const PERSONAL_TOOLS: [&str; 24] = [
     "add_step",
     "update_step",
 ];
-pub const PERSONAL_DENIED_TOOLS: [&str; 14] = [
+pub const PERSONAL_DENIED_TOOLS: [&str; 18] = [
     "request_approval",
     "get_approval",
     "list_fizzy_boards",
@@ -55,6 +55,10 @@ pub const PERSONAL_DENIED_TOOLS: [&str; 14] = [
     "register_slash_command",
     "unregister_slash_command",
     "handoff_work",
+    "swarm_claim",
+    "swarm_renew",
+    "swarm_release",
+    "swarm_report",
 ];
 async fn personal(c: &Ctx, agent_id: i64) -> Result<bool> {
     c.app()
@@ -518,6 +522,23 @@ async fn execute(
     if PERSONAL_DENIED_TOOLS.contains(&name) && personal(c, agent_id).await? {
         return Ok(ServiceResult::fail("Not available to personal agents", 403));
     }
+    let swarm_operation = match name {
+        "swarm_claim" => Some((swarm::Operation::Claim, "board_id")),
+        "swarm_renew" => Some((swarm::Operation::Renew, "task_id")),
+        "swarm_release" => Some((swarm::Operation::Release, "task_id")),
+        "swarm_report" => Some((swarm::Operation::Report, "task_id")),
+        _ => None,
+    };
+    if let Some((operation, id_key)) = swarm_operation {
+        let identity = *c
+            .current::<crate::concerns::CurrentAgent>()
+            .expect("authenticated agent");
+        let id = required(&args, id_key)?
+            .as_i64()
+            .filter(|id| *id > 0)
+            .ok_or_else(|| ToolError::Invalid(format!("{id_key} must be a positive integer")))?;
+        return Ok(swarm::execute(c, identity, operation, id, args).await?);
+    }
     let args = super::id_args::normalize_request(c, agent_id, name, args).await?;
     match name {
         "request_approval" => {
@@ -901,6 +922,7 @@ fn status_name(status: u16) -> &'static str {
         401 => "unauthorized",
         403 => "forbidden",
         404 => "not_found",
+        409 => "conflict",
         422 => "unprocessable_entity",
         429 => "too_many_requests",
         502 => "bad_gateway",

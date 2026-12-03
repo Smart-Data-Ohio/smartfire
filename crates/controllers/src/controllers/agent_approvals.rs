@@ -185,22 +185,52 @@ pub async fn decide(
         ip_address: Some(c.request.remote_ip()?.to_string()),
         user_agent: c.request.user_agent().map(str::to_owned),
     };
-    let (decision_result, approval, payload, audit) = c.app().db.write(move |tx| {
+    let managed = approval.swarm_review();
+    let apply_decision = move |tx: &mut campfire_db::Tx<'_>| {
         let mut approval = approval;
         let result = approval.decide_authorized(tx, &decision, &actor, note.as_deref())?;
         let audit = if result == ApprovalDecision::Applied {
             let mut changes = json!({"decision": campfire_db::models::audit_log::pair(json!("pending"), json!(approval.status))});
-            if let Some(note) = &approval.decision_note { changes["note"] = json!(note); }
+            if let Some(note) = &approval.decision_note {
+                changes["note"] = json!(note);
+            }
             Some(NewAuditLog {
                 action: "agent.approval.decide".into(),
-                target: Some(Target {record_type:"AgentApproval".into(), id:approval.id, label:Some(format!("{} approval #{}",approval.action,approval.id))}),
-                changes:Some(changes), ..Default::default()
+                target: Some(Target {
+                    record_type: "AgentApproval".into(),
+                    id: approval.id,
+                    label: Some(format!("{} approval #{}", approval.action, approval.id)),
+                }),
+                changes: Some(changes),
+                ..Default::default()
             })
-        } else { None };
+        } else {
+            None
+        };
         let mut payload = approval.payload(tx.conn(), tx.now())?;
-        payload.as_object_mut().unwrap().retain(|k,_| ["id", "status", "decided_by", "decided_by_id", "decided_at", "decision_note", "note"].contains(&k.as_str()));
-        Ok((result,approval,payload,audit))
-    }).await.map_err(Error::internal)?;
+        payload.as_object_mut().unwrap().retain(|k, _| {
+            [
+                "id",
+                "status",
+                "decided_by",
+                "decided_by_id",
+                "decided_at",
+                "decision_note",
+                "note",
+            ]
+            .contains(&k.as_str())
+        });
+        Ok((result, approval, payload, audit))
+    };
+    let (decision_result, approval, payload, audit) = if managed {
+        c.app().db.write_durable(apply_decision).await
+    } else {
+        c.app().db.write(apply_decision).await
+    }
+    .map_err(Error::internal)?;
+    if managed && decision_result == ApprovalDecision::Applied {
+        c.app().work_wake.wake();
+    }
     // Rails commits decide! (including inbox/ledger callbacks) before the
     // independent audit insert. An audit failure returns 500 with that decision
     // preserved; it must not roll the owner mutation back.

@@ -205,6 +205,7 @@ impl AgentGrant {
     pub fn create(tx: &Tx<'_>, a: NewGrant) -> Result<Self> {
         Self::validate(tx.conn(), &a, None)?.into_result()?;
         let id=tx.conn().query_row("INSERT INTO agent_grants(agent_id,room_id,capability,granted_by_id,revoked_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?) RETURNING id",params![a.agent_id,a.room_id,a.capability,a.granted_by_id,a.revoked_at,tx.now(),tx.now()],|r|r.get(0))?;
+        super::swarm::leases::fence_ineligible_worker(tx, a.agent_id)?;
         Ok(Self::find(tx.conn(), id)?.expect("inserted grant"))
     }
     pub fn update(&mut self, tx: &Tx<'_>, changes: GrantChanges) -> Result<()> {
@@ -243,6 +244,10 @@ impl AgentGrant {
                 values.as_slice(),
             )?;
             candidate.updated_at = tx.now();
+            super::swarm::leases::fence_ineligible_worker(tx, before.agent_id)?;
+            if candidate.agent_id != before.agent_id {
+                super::swarm::leases::fence_ineligible_worker(tx, candidate.agent_id)?;
+            }
         }
         drop(sets);
         *self = candidate;
@@ -251,7 +256,7 @@ impl AgentGrant {
     pub fn destroy(&self, tx: &Tx<'_>) -> Result<()> {
         tx.conn()
             .execute("DELETE FROM agent_grants WHERE id=?", [self.id])?;
-        Ok(())
+        super::swarm::leases::fence_ineligible_worker(tx, self.agent_id)
     }
     pub fn revoke(&mut self, tx: &Tx<'_>) -> Result<()> {
         if self.revoked_at.is_some() {
@@ -263,10 +268,17 @@ impl AgentGrant {
         )?;
         self.revoked_at = Some(tx.now());
         self.updated_at = tx.now();
-        Ok(())
+        super::swarm::leases::fence_ineligible_worker(tx, self.agent_id)
     }
     pub fn revoke_for_agent(tx: &Tx<'_>, id: i64) -> Result<usize> {
-        Ok(tx.conn().execute("UPDATE agent_grants SET revoked_at=?,updated_at=? WHERE agent_id=? AND revoked_at IS NULL",params![tx.now(),tx.now(),id])?)
+        let count = tx.conn().execute(
+            "UPDATE agent_grants SET revoked_at=?,updated_at=? WHERE agent_id=? AND revoked_at IS NULL",
+            params![tx.now(), tx.now(), id],
+        )?;
+        if count != 0 {
+            super::swarm::leases::fence_ineligible_worker(tx, id)?;
+        }
+        Ok(count)
     }
     pub fn revoke_for_user(tx: &Tx<'_>, user_id: i64) -> Result<usize> {
         Ok(tx.conn().execute("UPDATE agent_grants SET revoked_at=?,updated_at=? WHERE agent_id IN (SELECT id FROM agents WHERE user_id=?) AND revoked_at IS NULL",params![tx.now(),tx.now(),user_id])?)

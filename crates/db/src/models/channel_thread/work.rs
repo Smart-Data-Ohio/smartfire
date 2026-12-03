@@ -225,6 +225,21 @@ impl ChannelThread {
         })
     }
 
+    pub(crate) fn project_swarm_work_status(
+        &mut self,
+        tx: &mut Tx<'_>,
+        status: &str,
+    ) -> Result<()> {
+        if self.work_status.as_deref() != Some(status) {
+            let before = self.clone();
+            let mut changed = before.clone();
+            changed.work_status = Some(status.into());
+            self.save(tx, changed)?;
+            WorkThreadEvent::create_for_change(tx, &before, self, None, None)?;
+        }
+        Ok(())
+    }
+
     pub fn update_work(
         &mut self,
         tx: &mut Tx<'_>,
@@ -262,11 +277,19 @@ impl ChannelThread {
             if owner.is_some() && status.is_none() {
                 return Err(invalid("work_owner", "requires work tracking"));
             }
+            if before.work_status != status
+                && crate::models::swarm::tasks::is_managed(tx.conn(), fresh.id)?
+            {
+                return Err(invalid("work_status", "is managed by swarm execution"));
+            }
             if before.work_status != status || before.work_owner_id != owner {
                 let mut changed = fresh.clone();
                 changed.work_status = status;
                 changed.work_owner_id = owner;
                 fresh.save(tx, changed)?;
+                if before.work_owner_id != owner {
+                    crate::models::swarm::leases::fence_owner_change(tx, fresh.id, owner)?;
+                }
                 WorkThreadEvent::create_for_change(tx, &before, &fresh, Some(actor), None)?;
                 crate::models::agent_work_events::record_owner_change(
                     tx,

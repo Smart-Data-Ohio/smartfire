@@ -1848,6 +1848,7 @@ fn ws8_periodic_tasks_match_rails_names_and_intervals() {
     let board: serde_json::Value =
         serde_json::from_str(include_str!("../../../../vectors/board_automations.json")).unwrap();
     expected.extend(board["cadence"].as_array().unwrap().iter().cloned());
+    expected.push(serde_json::json!({"name":"swarm expiry sweep","seconds":5}));
     assert_eq!(serde_json::json!(tasks), serde_json::json!(expected));
     let events = periodic
         .tasks()

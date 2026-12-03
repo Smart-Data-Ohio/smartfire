@@ -214,6 +214,12 @@ fn writable(conn: &Connection, agent: &Agent, id: i64) -> Result<Outcome<Channel
             403,
         ));
     }
+    if super::swarm::tasks::is_managed(conn, id)? {
+        return Ok(Outcome::fail(
+            "Use the managed task lease and report endpoints",
+            409,
+        ));
+    }
     Ok(Outcome::ok(thread, 200))
 }
 pub fn update_work(

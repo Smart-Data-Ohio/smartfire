@@ -13,6 +13,7 @@ import type { EventPrefill } from "../api/event-endpoints.ts";
 import type { FizzyMessageScope } from "../api/fizzy-endpoints.ts";
 import { prepareGooglePicker } from "../api/google-picker.ts";
 import { readMessage } from "../api/message-endpoints.ts";
+import * as swarmApi from "../api/swarm-endpoints.ts";
 import { welcome as readWelcome } from "../api/welcome-endpoints.ts";
 import type { ActivityItem } from "../gen/ActivityItem.ts";
 import type { ActivityState } from "../gen/ActivityState.ts";
@@ -37,6 +38,7 @@ import type { CreateFizzyCard } from "../gen/CreateFizzyCard.ts";
 import type { CreatePoll } from "../gen/CreatePoll.ts";
 import type { CreateRoom } from "../gen/CreateRoom.ts";
 import type { CreateScheduledMessage } from "../gen/CreateScheduledMessage.ts";
+import type { CreateSwarmTask } from "../gen/CreateSwarmTask.ts";
 import type { CreateUpload } from "../gen/CreateUpload.ts";
 import type { CreateWorkHandoff } from "../gen/CreateWorkHandoff.ts";
 import type { CreateWorkLink } from "../gen/CreateWorkLink.ts";
@@ -802,6 +804,15 @@ export function onWelcomeStale(listener: () => void): () => void {
 }
 
 export const actions = {
+  swarm: {
+    board: (roomId: number, signal?: AbortSignal) => runAction(swarmApi.board(roomId), signal),
+    enable: (roomId: number, enabled: boolean) => runAction(swarmApi.enable(roomId, enabled)),
+    enroll: (roomId: number, agentId: number, enrolled: boolean) =>
+      runAction(swarmApi.enroll(roomId, agentId, enrolled)),
+    work: (taskId: number, signal?: AbortSignal) => runAction(swarmApi.work(taskId), signal),
+    create: (taskId: number, input: CreateSwarmTask) => runAction(swarmApi.create(taskId, input)),
+    reopen: (taskId: number) => runAction(swarmApi.reopen(taskId)),
+  },
   chatSounds: { listen: listenForChatSounds, play: playChatSound },
   messageChimes: { follow: followMessageChimes, view: holdChimeView },
   boards: {

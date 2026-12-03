@@ -86,6 +86,12 @@ pub fn create_with_input_error(
     credential_id: Option<i64>,
     input_error: Option<String>,
 ) -> Result<ServiceResult> {
+    if request.action.trim().starts_with("swarm.") {
+        return Ok(ServiceResult::fail(
+            "Swarm approvals are issued by managed task execution",
+            422,
+        ));
+    }
     if let Some(room) = request.room_id
         && !exists(
             tx.conn(),
@@ -150,6 +156,12 @@ pub fn cancel(tx: &mut Tx<'_>, agent_id: i64, id: i64) -> Result<ServiceResult> 
     else {
         return Ok(missing());
     };
+    if approval.swarm_review() {
+        return Ok(ServiceResult::fail(
+            "Only a board manager can resolve a task review",
+            422,
+        ));
+    }
     if !capability_for_agent(
         tx.conn(),
         agent_id,

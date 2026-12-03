@@ -645,6 +645,7 @@ dependencies = [
  "caseless",
  "crc32fast",
  "hex",
+ "hmac 0.12.1",
  "jiff",
  "rails_compat",
  "rand 0.9.5",

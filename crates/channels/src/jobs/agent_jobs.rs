@@ -3,10 +3,18 @@ use super::integrations as jobs;
 use crate::integrations::webhook;
 use crate::net::Network;
 use crate::{app::App, queue::Registry};
-use campfire_db::models::agent_delivery::{self as domain, AgentEvent, AttemptOutcome};
+use campfire_db::models::{
+    agent_delivery::{self as domain, AgentEvent, AttemptOutcome, MESSAGE_TYPES, ruby_i64},
+    swarm::{
+        SwarmError, boards,
+        exposures::{Committed, Disclosure, Exposed, ExposureLog, ExposureSource},
+        items::ItemSource,
+    },
+};
 use campfire_db::{Message, Room, User, Webhook};
 use campfire_jobs::{Execution, JobKind, JobResult, Outcome, RetryPolicy};
 use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 use std::time::{Duration, UNIX_EPOCH};
 
 #[derive(Serialize, Deserialize)]
@@ -99,6 +107,54 @@ pub async fn post_with_network(
         .await?;
     Ok(())
 }
+pub(super) fn event_scope(
+    conn: &campfire_db::Connection,
+    event: &AgentEvent,
+) -> campfire_db::Result<(Option<i64>, Option<i64>)> {
+    use rusqlite::OptionalExtension;
+    let metadata_thread = event
+        .metadata
+        .get("thread_id")
+        .filter(|v| !v.is_null())
+        .map(ruby_i64)
+        .filter(|&id| id > 0);
+    if matches!(
+        event.event_type.as_str(),
+        "approval_decided" | "github_action_completed" | "fizzy_action_completed"
+    ) {
+        let approval_id = event.agent_approval_id.or_else(|| {
+            event
+                .metadata
+                .get("approval_id")
+                .filter(|v| !v.is_null())
+                .map(ruby_i64)
+                .filter(|&id| id > 0)
+        });
+        let room_id = match approval_id {
+            Some(id) => conn
+                .query_row(
+                    "SELECT room_id FROM agent_approvals WHERE id=? AND agent_id=?",
+                    rusqlite::params![id, event.agent_id],
+                    |row| row.get::<_, Option<i64>>(0),
+                )
+                .optional()?
+                .flatten()
+                .or(event.room_id),
+            None => event.room_id,
+        };
+        return Ok((room_id, metadata_thread));
+    }
+    if MESSAGE_TYPES.contains(&event.event_type.as_str()) {
+        if let Some(message_id) = event.message_id
+            && let Some(message) = Message::find_by_id(conn, message_id)?
+        {
+            return Ok((Some(message.room_id), message.thread_id.or(metadata_thread)));
+        }
+        return Ok((event.room_id, metadata_thread));
+    }
+    Ok((event.room_id, metadata_thread))
+}
+
 pub async fn post_event(app: &App, e: &AgentEvent, net: &Network) -> AttemptOutcome {
     let id = e.agent_id;
     let event_id = e.id;
@@ -108,9 +164,19 @@ pub async fn post_event(app: &App, e: &AgentEvent, net: &Network) -> AttemptOutc
     let storage = app.storage.clone();
     let base = app.config.mail.app_url.clone();
     let event = e.clone();
-    let threads = match app
+    let (threads, managed_denied) = match app
         .db
         .read(move |conn| {
+            let (room_id, _) = event_scope(conn, &event)?;
+            if let Some(room_id) = room_id
+                && boards::is_enabled(conn, room_id)?
+            {
+                match boards::authorize_worker(conn, room_id, event.agent_id) {
+                    Ok(_) => {}
+                    Err(campfire_db::Error::Swarm(error)) => return Ok((Vec::new(), Some(error))),
+                    Err(error) => return Err(error),
+                }
+            }
             let mut ids = Vec::new();
             if let Some(message_id) = event.message_id
                 && let Some(message) = Message::find_by_id(conn, message_id)?
@@ -125,13 +191,23 @@ pub async fn post_event(app: &App, e: &AgentEvent, net: &Network) -> AttemptOutc
             {
                 ids.push(thread_id);
             }
-            Ok(ids)
+            Ok((ids, None))
         })
         .await
     {
-        Ok(ids) => ids,
+        Ok(result) => result,
         Err(error) => return AttemptOutcome::Retry(error.to_string(), None),
     };
+    if let Some(error) = managed_denied {
+        return match error {
+            SwarmError::AgentPaused => AttemptOutcome::Permanent(
+                "Agent::Delivery::UndeliverableWebhook: Agent paused".into(),
+            ),
+            _ => AttemptOutcome::Permanent(
+                "Agent::Delivery::UndeliverableWebhook: Managed board access denied".into(),
+            ),
+        };
+    }
     let access_result =
         if campfire_db::models::agent_delivery::MESSAGE_TYPES.contains(&e.event_type.as_str()) {
             app.agent_repositories
@@ -151,6 +227,27 @@ pub async fn post_event(app: &App, e: &AgentEvent, net: &Network) -> AttemptOutc
         .write(move |tx| {
             if domain::suppress_if_paused(tx, e.id)? {
                 return Ok(None);
+            }
+            let (room_id, thread_id) = event_scope(tx.conn(), &e)?;
+            let managed = room_id
+                .map(|room| boards::is_enabled(tx.conn(), room))
+                .transpose()?
+                .unwrap_or(false);
+            if managed {
+                match boards::authorize_worker(tx.conn(), room_id.expect("managed room"), id) {
+                    Ok(_) => {}
+                    Err(campfire_db::Error::Swarm(SwarmError::AgentPaused)) => {
+                        domain::suppress_if_paused(tx, e.id)?;
+                        return Ok(None);
+                    }
+                    Err(campfire_db::Error::Swarm(_)) => {
+                        return Err(campfire_db::Error::Other(
+                            "Agent::Delivery::UndeliverableWebhook: Managed board access denied"
+                                .into(),
+                        ));
+                    }
+                    Err(error) => return Err(error),
+                }
             }
             let user_id: i64 =
                 tx.conn()
@@ -186,6 +283,20 @@ pub async fn post_event(app: &App, e: &AgentEvent, net: &Network) -> AttemptOutc
                 )?,
                 None => body,
             };
+            let raw = RawValue::from_string(body.clone())
+                .map_err(|error| campfire_db::Error::Other(error.to_string()))?;
+            let disclosures = if managed {
+                vec![Disclosure {
+                    room_id: room_id.expect("managed room"),
+                    thread_id,
+                    source_kind: ItemSource::Event,
+                    source_id: format!("webhook:event:{}", e.id),
+                    body,
+                }]
+            } else {
+                Vec::new()
+            };
+            let exposed = Exposed::new(raw, disclosures);
             let sync = sync_message
                 .map(|message| {
                     Ok::<_, campfire_db::Error>((Room::find(tx.conn(), message.room_id)?, *message))
@@ -196,7 +307,7 @@ pub async fn post_event(app: &App, e: &AgentEvent, net: &Network) -> AttemptOutc
                 &encryption,
                 id,
             )?;
-            Ok(Some((webhook, secret, body, bot, sync)))
+            Ok(Some((webhook, secret, exposed, bot, sync)))
         })
         .await;
     let prepared = match prepared {
@@ -213,20 +324,34 @@ pub async fn post_event(app: &App, e: &AgentEvent, net: &Network) -> AttemptOutc
         }
         Err(error) => return AttemptOutcome::Retry(error.to_string(), None),
     };
-    let (webhook, secret, payload, bot, sync) = prepared;
-    let response =
-        match webhook::post_payload(net, webhook.url.as_deref().unwrap_or(""), payload, |body| {
-            Ok(rails_compat::webhook::smartfire_headers(
-                Some(&secret),
-                body,
-                app.clock.now(),
-            ))
-        })
-        .await
-        {
-            Ok(v) => v,
-            Err(error) => return classify_error(error),
+    let (webhook, secret, exposed, bot, sync) = prepared;
+    let committed =
+        match ExposureLog::commit_batch(&app.db, id, ExposureSource::Webhook, exposed).await {
+            Ok(committed) => committed,
+            Err(campfire_db::Error::Swarm(SwarmError::AgentPaused)) => {
+                return AttemptOutcome::Permanent(
+                    "Agent::Delivery::UndeliverableWebhook: Agent paused".into(),
+                );
+            }
+            Err(campfire_db::Error::Swarm(_)) => {
+                return AttemptOutcome::Permanent(
+                    "Agent::Delivery::UndeliverableWebhook: Managed board access denied".into(),
+                );
+            }
+            Err(error) => return AttemptOutcome::Retry(error.to_string(), None),
         };
+    let response = match post_committed_webhook(
+        net,
+        webhook.url.as_deref().unwrap_or(""),
+        &secret,
+        committed,
+        || app.clock.now(),
+    )
+    .await
+    {
+        Ok(v) => v,
+        Err(outcome) => return outcome,
+    };
     let result = classify_response(
         response.status,
         response
@@ -245,6 +370,26 @@ pub async fn post_event(app: &App, e: &AgentEvent, net: &Network) -> AttemptOutc
         }
     }
     result
+}
+
+async fn post_committed_webhook<F: FnOnce() -> jiff::Timestamp + Send>(
+    net: &Network,
+    url: &str,
+    secret: &str,
+    payload: Committed<Box<RawValue>>,
+    now: F,
+) -> std::result::Result<webhook::Posted, AttemptOutcome> {
+    let body = serde_json::to_string(&payload)
+        .map_err(|error| AttemptOutcome::Retry(error.to_string(), None))?;
+    webhook::post_payload(net, url, body, |body| {
+        Ok(rails_compat::webhook::smartfire_headers(
+            Some(secret),
+            body,
+            now(),
+        ))
+    })
+    .await
+    .map_err(classify_error)
 }
 async fn receive_sync_reply(
     app: &App,

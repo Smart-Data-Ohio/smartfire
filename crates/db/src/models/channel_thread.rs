@@ -733,6 +733,11 @@ impl ChannelThread {
                 .or_not_found("ChannelThread")?
             }
         };
+        if (changed.closed_at != self.closed_at && changed.closed_at.is_some())
+            || (changed.locked_at != self.locked_at && changed.locked_at.is_some())
+        {
+            super::swarm::leases::fence_ineligible_thread(tx, self.id)?;
+        }
         let status_changed = changed.work_status != self.work_status;
         let row_changed = status_changed
             || changed.name != self.name
@@ -1156,6 +1161,7 @@ impl ChannelThread {
         deleted_by_id: Option<i64>,
     ) -> Result<()> {
         let fresh = Self::find(tx.conn(), self.id)?;
+        super::swarm::leases::retire(tx, fresh.id)?;
         if !importing && fresh.visibility == ThreadVisibility::Private {
             for membership in Membership::for_room(tx.conn(), fresh.room_id)? {
                 if fresh.readable_by(tx.conn(), membership.user_id)? {

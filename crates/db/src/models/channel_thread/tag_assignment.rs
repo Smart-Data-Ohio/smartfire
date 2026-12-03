@@ -103,6 +103,11 @@ impl ChannelThread {
                         let mut changed = fresh.clone();
                         changed.work_owner_id = Some(user.id);
                         fresh.save(tx, changed)?;
+                        crate::models::swarm::leases::fence_owner_change(
+                            tx,
+                            fresh.id,
+                            Some(user.id),
+                        )?;
                         WorkThreadEvent::create_for_change(
                             tx,
                             &before,

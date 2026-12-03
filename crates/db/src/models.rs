@@ -49,6 +49,7 @@ pub mod board_tag_assignment;
 pub mod message_attachment_processing;
 pub mod oauth;
 pub mod personal_agents;
+pub mod swarm;
 pub use board_sla_nudge::{BoardSlaNudge, NewBoardSlaNudge};
 pub use board_sla_rule::{BoardSlaRule, NewBoardSlaRule};
 pub use board_stale_digest::BoardStaleDigest;

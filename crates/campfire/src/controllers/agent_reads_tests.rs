@@ -213,3 +213,493 @@ async fn agent_reads_work_bytes() {
 async fn agent_reads_board_bytes() {
     group(&["posts_", "mcp_posts_"]).await;
 }
+
+#[tokio::test]
+async fn swarm_managed_reads_context_and_polling_admit_exact_snapshots_and_fail_closed() {
+    use super::presenters::test_support::{BENDER, DAVID};
+    use campfire_db::models::{
+        agent_delivery::{AgentEvent, NewEvent},
+        swarm::boards,
+    };
+    use campfire_db::{
+        AgentGrant, ChannelThread, MessageChanges, NewChannelThread, NewGrant, Room, RoomType,
+    };
+    use serde_json::json;
+
+    let app = setup().await.without_job_runner().await;
+    let (
+        managed_board,
+        unmanaged_board,
+        managed_post,
+        unmanaged_post,
+        managed_msg,
+        managed_event,
+        unmanaged_event,
+    ) = app
+        .db()
+        .write_durable(|tx| {
+            let managed_board = Room::create_for(
+                tx,
+                RoomType::Board,
+                Some("Managed disclosure board"),
+                DAVID,
+                &[DAVID, BENDER],
+            )?
+            .id;
+            let unmanaged_board = Room::create_for(
+                tx,
+                RoomType::Board,
+                Some("Unmanaged disclosure board"),
+                DAVID,
+                &[DAVID, BENDER],
+            )?
+            .id;
+            for capability in ["read_messages", "post_messages"] {
+                AgentGrant::create(
+                    tx,
+                    NewGrant {
+                        agent_id: AGENT,
+                        room_id: None,
+                        capability: capability.into(),
+                        granted_by_id: DAVID,
+                        ..Default::default()
+                    },
+                )?;
+            }
+            boards::set_enabled(tx, managed_board, DAVID, true)?;
+            boards::set_enrolled(tx, managed_board, AGENT, DAVID, true)?;
+
+            let managed_post = ChannelThread::create_board_post(
+                tx,
+                NewChannelThread {
+                    room_id: managed_board,
+                    creator_id: DAVID,
+                    name: Some("Managed work post".into()),
+                    work_status: Some("planned".into()),
+                    work_owner_id: Some(BENDER),
+                    ..Default::default()
+                },
+                Some("Managed opener body".into()),
+            )?
+            .id;
+            let managed_msg = Message::create(
+                tx,
+                NewMessage {
+                    room_id: managed_board,
+                    thread_id: Some(managed_post),
+                    creator_id: DAVID,
+                    markdown_source: Some("Alpha".into()),
+                    ..Default::default()
+                },
+            )?
+            .id;
+            let unmanaged_post = ChannelThread::create_board_post(
+                tx,
+                NewChannelThread {
+                    room_id: unmanaged_board,
+                    creator_id: DAVID,
+                    name: Some("Unmanaged work post".into()),
+                    work_status: Some("planned".into()),
+                    work_owner_id: Some(BENDER),
+                    ..Default::default()
+                },
+                Some("Unmanaged opener body".into()),
+            )?
+            .id;
+            let unmanaged_msg = Message::create(
+                tx,
+                NewMessage {
+                    room_id: unmanaged_board,
+                    thread_id: Some(unmanaged_post),
+                    creator_id: DAVID,
+                    markdown_source: Some("Unmanaged note".into()),
+                    ..Default::default()
+                },
+            )?
+            .id;
+            tx.conn()
+                .execute("DELETE FROM agent_events WHERE agent_id=?", [AGENT])?;
+            let managed_event = AgentEvent::create(
+                tx,
+                NewEvent {
+                    agent_id: AGENT,
+                    room_id: Some(managed_board),
+                    message_id: Some(managed_msg),
+                    actor_id: Some(DAVID),
+                    event_type: "mention".into(),
+                    outcome: Some("delivered".into()),
+                    metadata: json!({"hop": 0, "thread_id": managed_post}),
+                    ..Default::default()
+                },
+            )?
+            .id;
+            let unmanaged_event = AgentEvent::create(
+                tx,
+                NewEvent {
+                    agent_id: AGENT,
+                    room_id: Some(unmanaged_board),
+                    message_id: Some(unmanaged_msg),
+                    actor_id: Some(DAVID),
+                    event_type: "mention".into(),
+                    outcome: Some("delivered".into()),
+                    metadata: json!({"hop": 0, "thread_id": unmanaged_post}),
+                    ..Default::default()
+                },
+            )?
+            .id;
+            Ok((
+                managed_board,
+                unmanaged_board,
+                managed_post,
+                unmanaged_post,
+                managed_msg,
+                managed_event,
+                unmanaged_event,
+            ))
+        })
+        .await
+        .unwrap();
+
+    let bearer = format!("Bearer {SECRET}");
+    let get = |path: String| {
+        Req::new(Method::GET, &path)
+            .header("authorization", &bearer)
+            .header("accept", "application/json")
+    };
+    let mcp = |name: &str, arguments: Value| {
+        Req::new(Method::POST, "/agents/mcp")
+            .header("authorization", &bearer)
+            .header("accept", "application/json")
+            .json_body(&json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {"name": name, "arguments": arguments}
+            }))
+    };
+
+    // Unmanaged board reads never write swarm_items or agent_exposures.
+    assert_eq!(
+        app.anonymous()
+            .send(mcp("read_messages", json!({"thread_id": unmanaged_post})))
+            .await
+            .json()["result"]["isError"],
+        false
+    );
+    assert_eq!(
+        app.anonymous()
+            .send(get(format!("/rooms/{unmanaged_board}/agents/posts")))
+            .await
+            .status
+            .as_u16(),
+        200
+    );
+    assert_eq!(
+        app.anonymous()
+            .send(get(format!("/agents/work/{unmanaged_post}")))
+            .await
+            .status
+            .as_u16(),
+        200
+    );
+    assert_eq!(
+        app.anonymous()
+            .send(get(format!("/agents/context?thread_id={unmanaged_post}")))
+            .await
+            .status
+            .as_u16(),
+        200
+    );
+    let (items, exposures) = app
+        .db()
+        .read(|conn| {
+            Ok((
+                conn.query_row("SELECT COUNT(*) FROM swarm_items", [], |r| {
+                    r.get::<_, i64>(0)
+                })?,
+                conn.query_row("SELECT COUNT(*) FROM agent_exposures", [], |r| {
+                    r.get::<_, i64>(0)
+                })?,
+            ))
+        })
+        .await
+        .unwrap();
+    assert_eq!((items, exposures), (0, 0));
+
+    // Managed read_messages admits exact rendered snapshots and tracks A -> B -> A revisions.
+    let read_v1 = app
+        .anonymous()
+        .send(mcp("read_messages", json!({"thread_id": managed_post})))
+        .await
+        .json();
+    assert_eq!(read_v1["result"]["isError"], false, "{read_v1}");
+    let rendered_alpha = read_v1["result"]["structuredContent"]["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["id"] == managed_msg)
+        .unwrap()
+        .to_string();
+    let stored_v1: (i64, String, String) = app
+        .db()
+        .read(move |conn| {
+            Ok(conn.query_row(
+                "SELECT i.source_revision, p.body, e.source_kind
+                 FROM agent_exposures e
+                 JOIN swarm_items i ON i.id = e.source_id
+                 JOIN swarm_item_payloads p ON p.item_id = i.id
+                 WHERE e.agent_id = ?1 AND i.source_kind = 'message' AND i.source_id = ?2
+                 ORDER BY e.seq DESC LIMIT 1",
+                rusqlite::params![AGENT, format!("read:message:{managed_msg}")],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(stored_v1, (1, rendered_alpha, "read".into()));
+
+    for next_body in ["Beta", "Alpha"] {
+        let next_body = next_body.to_owned();
+        app.db()
+            .write(move |tx| {
+                let mut msg = Message::find(tx.conn(), managed_msg)?;
+                msg.edit(
+                    tx,
+                    MessageChanges {
+                        markdown_source: Some(next_body),
+                        ..Default::default()
+                    },
+                )
+            })
+            .await
+            .unwrap();
+        let reply = app
+            .anonymous()
+            .send(mcp("read_messages", json!({"thread_id": managed_post})))
+            .await
+            .json();
+        assert_eq!(reply["result"]["isError"], false, "{reply}");
+    }
+    let revisions: Vec<i64> = app
+        .db()
+        .read(move |conn| {
+            let mut stmt = conn.prepare(
+                "SELECT source_revision FROM swarm_items
+                 WHERE source_kind = 'message' AND source_id = ?
+                 ORDER BY source_revision",
+            )?;
+            Ok(stmt
+                .query_map([format!("read:message:{managed_msg}")], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(revisions, [1, 2, 3]);
+
+    // list_board_posts, show_work, list_work, get_context, and polling (REST + MCP) admit snapshots.
+    let posts_reply = app
+        .anonymous()
+        .send(get(format!("/rooms/{managed_board}/agents/posts")))
+        .await;
+    assert_eq!(posts_reply.status.as_u16(), 200, "{}", posts_reply.text());
+    let rendered_post = posts_reply.json()[0].to_string();
+    let stored_post: String = app
+        .db()
+        .read(move |conn| {
+            Ok(conn.query_row(
+                "SELECT p.body FROM agent_exposures e
+                 JOIN swarm_items i ON i.id = e.source_id
+                 JOIN swarm_item_payloads p ON p.item_id = i.id
+                 WHERE e.agent_id = ?1 AND i.source_kind = 'thread' AND i.source_id = ?2
+                 ORDER BY e.seq DESC LIMIT 1",
+                rusqlite::params![AGENT, format!("work:{managed_post}")],
+                |r| r.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(stored_post, rendered_post);
+
+    let show_reply = app
+        .anonymous()
+        .send(get(format!("/agents/work/{managed_post}")))
+        .await;
+    assert_eq!(show_reply.status.as_u16(), 200, "{}", show_reply.text());
+    let list_reply = app.anonymous().send(get("/agents/work".into())).await;
+    assert_eq!(list_reply.status.as_u16(), 200, "{}", list_reply.text());
+    let list_ids: Vec<i64> = list_reply
+        .json()
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["id"].as_i64().unwrap())
+        .collect();
+    assert!(list_ids.contains(&managed_post));
+    assert!(list_ids.contains(&unmanaged_post));
+
+    let ctx_reply = app
+        .anonymous()
+        .send(get(format!("/agents/context?thread_id={managed_post}")))
+        .await;
+    assert_eq!(ctx_reply.status.as_u16(), 200, "{}", ctx_reply.text());
+    let ctx_exposures: i64 = app
+        .db()
+        .read(move |conn| {
+            Ok(conn.query_row(
+                "SELECT COUNT(*) FROM agent_exposures e
+                 JOIN swarm_items i ON i.id = e.source_id
+                 WHERE e.agent_id = ?1 AND i.source_id IN (?2, ?3)",
+                rusqlite::params![
+                    AGENT,
+                    format!("context:thread:{managed_post}"),
+                    format!("context:message:{managed_msg}")
+                ],
+                |r| r.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(ctx_exposures, 2);
+
+    let poll_reply = app
+        .anonymous()
+        .send(get("/agents/events?since=0&envelope=1".into()))
+        .await;
+    assert_eq!(poll_reply.status.as_u16(), 200, "{}", poll_reply.text());
+    let poll_json = poll_reply.json();
+    let rendered_event = poll_json["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|ev| ev["id"] == managed_event)
+        .unwrap()
+        .to_string();
+    let stored_event: (String, String) = app
+        .db()
+        .read(move |conn| {
+            Ok(conn.query_row(
+                "SELECT e.source_kind, p.body FROM agent_exposures e
+                 JOIN swarm_items i ON i.id = e.source_id
+                 JOIN swarm_item_payloads p ON p.item_id = i.id
+                 WHERE e.agent_id = ?1 AND i.source_kind = 'event' AND i.source_id = ?2
+                 ORDER BY e.seq DESC LIMIT 1",
+                rusqlite::params![AGENT, format!("poll:event:{managed_event}")],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(stored_event, ("poll".into(), rendered_event));
+    let unmanaged_items: i64 = app
+        .db()
+        .read(move |conn| {
+            Ok(conn.query_row(
+                "SELECT COUNT(*) FROM swarm_items WHERE room_id = ?",
+                [unmanaged_board],
+                |r| r.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(unmanaged_items, 0);
+
+    let mcp_poll = app
+        .anonymous()
+        .send(mcp("poll_events", json!({"since": 0})))
+        .await
+        .json();
+    assert_eq!(mcp_poll["result"]["isError"], false, "{mcp_poll}");
+
+    // Exposure admission failure fails closed with zero disclosed bytes.
+    app.db()
+        .write(|tx| {
+            tx.conn().execute_batch(
+                "CREATE TRIGGER fail_exposure_insert BEFORE INSERT ON agent_exposures
+                 BEGIN SELECT RAISE(ABORT, 'admission failed'); END;",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    for path in [
+        format!("/rooms/{managed_board}/agents/posts"),
+        format!("/agents/work/{managed_post}"),
+        format!("/agents/context?thread_id={managed_post}"),
+        "/agents/events?since=0&envelope=1".into(),
+    ] {
+        let reply = app.anonymous().send(get(path.clone())).await;
+        assert_eq!(reply.status.as_u16(), 500, "{path}: {}", reply.text());
+        assert!(!reply.text().contains("Managed work post"), "{path}");
+        assert!(!reply.text().contains("Alpha"), "{path}");
+    }
+    let mcp_failed = app
+        .anonymous()
+        .send(mcp("read_messages", json!({"thread_id": managed_post})))
+        .await
+        .json();
+    assert_eq!(mcp_failed["error"]["code"], -32603, "{mcp_failed}");
+    app.db()
+        .write(|tx| {
+            tx.conn()
+                .execute_batch("DROP TRIGGER fail_exposure_insert;")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    // Non-enrolled agent fails closed on managed board while unmanaged items and watermarks survive.
+    app.db()
+        .write_durable(move |tx| boards::set_enrolled(tx, managed_board, AGENT, DAVID, false))
+        .await
+        .unwrap();
+    for path in [
+        format!("/rooms/{managed_board}/agents/posts"),
+        format!("/agents/work/{managed_post}"),
+        format!("/agents/context?thread_id={managed_post}"),
+    ] {
+        let reply = app.anonymous().send(get(path.clone())).await;
+        assert_eq!(reply.status.as_u16(), 403, "{path}: {}", reply.text());
+        assert_eq!(reply.json()["error"], "forbidden", "{path}");
+    }
+    for args in [
+        json!({"thread_id": managed_post}),
+        json!({"room_id": managed_board}),
+    ] {
+        let reply = app
+            .anonymous()
+            .send(mcp("read_messages", args.clone()))
+            .await
+            .json();
+        assert_eq!(reply["result"]["isError"], true, "{args}: {reply}");
+        assert_eq!(
+            reply["result"]["structuredContent"]["error"], "forbidden",
+            "{args}: {reply}"
+        );
+    }
+    let list_after = app.anonymous().send(get("/agents/work".into())).await;
+    assert_eq!(list_after.status.as_u16(), 200, "{}", list_after.text());
+    let list_after_ids: Vec<i64> = list_after
+        .json()
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["id"].as_i64().unwrap())
+        .collect();
+    assert!(list_after_ids.contains(&unmanaged_post));
+    assert!(!list_after_ids.contains(&managed_post));
+
+    let poll_after = app
+        .anonymous()
+        .send(get("/agents/events?since=0&limit=1&envelope=1".into()))
+        .await;
+    assert_eq!(poll_after.status.as_u16(), 200, "{}", poll_after.text());
+    let poll_after_json = poll_after.json();
+    let poll_after_ids: Vec<i64> = poll_after_json["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|ev| ev["id"].as_i64().unwrap())
+        .collect();
+    assert_eq!(poll_after_ids, [unmanaged_event]);
+    assert_eq!(poll_after_json["next_since"], unmanaged_event);
+}

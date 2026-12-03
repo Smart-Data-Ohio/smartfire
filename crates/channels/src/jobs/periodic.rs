@@ -26,6 +26,7 @@
 //! | board sla nudges | 5 min | WS12 |
 //! | board stale digests | 1 h | WS12 |
 //! | streaming messages | 30 s | WS11 |
+//! | swarm expiry sweep | 5 s | Swarm |
 //! | slack imports (`SlackImport.sweep_stalled!`) | 30 s | WS16 |
 //!
 //! The huddle reconciler's steps (overdue invitations, stale streams) belong to WS13, and are
@@ -274,6 +275,21 @@ pub fn periodic(intervals: PeriodicIntervals) -> Periodic<App> {
         "streaming messages",
         Duration::from_secs(30),
         |app: App| async move { streaming_messages(&app.db).await },
+    ));
+    periodic.task(Task::new(
+        "swarm expiry sweep",
+        Duration::from_secs(5),
+        |app: App| async move {
+            if app
+                .db
+                .write_durable(campfire_db::models::swarm::leases::sweep)
+                .await?
+                != 0
+            {
+                app.work_wake.wake();
+            }
+            Ok(())
+        },
     ));
     periodic
 }

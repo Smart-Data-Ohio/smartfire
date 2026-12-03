@@ -2131,3 +2131,241 @@ async fn assert_pause_preserves_suppression_and_expiry(cursor: Option<Value>) {
         assert_eq!(server.received().len(), before_new + 1);
     }
 }
+
+#[tokio::test]
+async fn swarm_mcp_event_delivery_admits_exact_snapshot_and_fails_closed() {
+    use campfire_db::models::swarm::boards;
+    use campfire_db::{AgentGrant, ChannelThread, NewChannelThread, NewGrant, RoomType};
+
+    let (app, server, _clock) = setup().await;
+    let (board, post_id) = app
+        .db()
+        .write_durable(|tx| {
+            let board = Room::create_for(
+                tx,
+                RoomType::Board,
+                Some("Managed MCP webhook board"),
+                DAVID,
+                &[DAVID, BENDER],
+            )?
+            .id;
+            AgentGrant::create(
+                tx,
+                NewGrant {
+                    agent_id: AGENT,
+                    room_id: Some(board),
+                    capability: "read_messages".into(),
+                    granted_by_id: DAVID,
+                    ..Default::default()
+                },
+            )?;
+            boards::set_enabled(tx, board, DAVID, true)?;
+            boards::set_enrolled(tx, board, AGENT, DAVID, true)?;
+            let post_id = ChannelThread::create_board_post(
+                tx,
+                NewChannelThread {
+                    room_id: board,
+                    creator_id: DAVID,
+                    name: Some("Managed MCP event post".into()),
+                    work_status: Some("planned".into()),
+                    ..Default::default()
+                },
+                Some("Initial MCP board post".into()),
+            )?
+            .id;
+            Ok((board, post_id))
+        })
+        .await
+        .unwrap();
+
+    let subscription = subscribe(&app, "mention").await;
+    let before = server.received().len();
+
+    // Enrolled managed delivery admits exact outbound JSON before HTTP POST.
+    let msg1 = app
+        .db()
+        .write(move |tx| {
+            Ok(Message::create(
+                tx,
+                NewMessage {
+                    room_id: board,
+                    thread_id: Some(post_id),
+                    creator_id: DAVID,
+                    markdown_source: Some("@[Bender Bot] managed mcp 1".into()),
+                    ..Default::default()
+                },
+            )?
+            .id)
+        })
+        .await
+        .unwrap();
+    let event1 = publish(&app, msg1).await;
+    let pending = jobs(&app).await;
+    assert_eq!(pending.len(), 1);
+    let delivery1_id = pending[0].delivery_id;
+    deliver(&app, pending[0].clone()).await;
+
+    let received = server.received();
+    assert_eq!(received.len(), before + 1);
+    let sent_body = String::from_utf8(received.last().unwrap().body.clone()).unwrap();
+    assert_eq!(status(&app).await[0], "delivered");
+    let stored: (String, String) = app
+        .db()
+        .read(move |conn| {
+            Ok(conn.query_row(
+                "SELECT e.source_kind, p.body
+                 FROM agent_exposures e
+                 JOIN swarm_items i ON i.id = e.source_id
+                 JOIN swarm_item_payloads p ON p.item_id = i.id
+                 WHERE e.agent_id = ?1 AND i.source_kind = 'event' AND i.source_id = ?2
+                 ORDER BY e.seq DESC LIMIT 1",
+                rusqlite::params![AGENT, format!("mcp-webhook:delivery:{delivery1_id}")],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(stored, ("webhook".into(), sent_body));
+    let sub_id = subscription.clone();
+    let watermark_1: i64 = app
+        .db()
+        .read(move |conn| {
+            Ok(conn.query_row(
+                "SELECT watermark_event_id FROM mcp_event_subscriptions WHERE id=?",
+                [sub_id],
+                |r| r.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(watermark_1, event1);
+
+    // Admission error fails closed: zero outbound POSTs and watermark does not advance.
+    let msg2 = app
+        .db()
+        .write(move |tx| {
+            Ok(Message::create(
+                tx,
+                NewMessage {
+                    room_id: board,
+                    thread_id: Some(post_id),
+                    creator_id: DAVID,
+                    markdown_source: Some("@[Bender Bot] managed mcp 2".into()),
+                    ..Default::default()
+                },
+            )?
+            .id)
+        })
+        .await
+        .unwrap();
+    let event2 = publish(&app, msg2).await;
+    let pending = jobs(&app).await;
+    assert_eq!(pending.len(), 1);
+    let job2 = pending[0].clone();
+    app.db()
+        .write(|tx| {
+            tx.conn().execute_batch(
+                "CREATE TRIGGER fail_mcp_exposure BEFORE INSERT ON agent_exposures
+                 BEGIN SELECT RAISE(ABORT, 'mcp admission failed'); END;",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let failed = campfire_channels::jobs::mcp_events::post_with_network(
+        &app.booted.app,
+        job2.clone(),
+        &app.booted.app.subscription_network,
+    )
+    .await;
+    assert!(failed.is_err(), "admission failure must fail closed");
+    assert_eq!(
+        server.received().len(),
+        before + 1,
+        "admission error must make zero outbound HTTP POSTs"
+    );
+    assert_eq!(status(&app).await[0], "pending");
+    let sub_id = subscription.clone();
+    let watermark_after_fail: i64 = app
+        .db()
+        .read(move |conn| {
+            Ok(conn.query_row(
+                "SELECT watermark_event_id FROM mcp_event_subscriptions WHERE id=?",
+                [sub_id],
+                |r| r.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(watermark_after_fail, event1);
+
+    // Revoked agent's managed delivery is suppressed cleanly and watermark advances so unmanaged events continue.
+    app.db()
+        .write_durable(move |tx| {
+            tx.conn().execute_batch("DROP TRIGGER fail_mcp_exposure;")?;
+            boards::set_enrolled(tx, board, AGENT, DAVID, false)
+        })
+        .await
+        .unwrap();
+    deliver(
+        &app,
+        domain::DeliveryJob {
+            delivery_id: job2.delivery_id,
+            attempt: job2.attempt + 1,
+        },
+    )
+    .await;
+    assert_eq!(
+        server.received().len(),
+        before + 1,
+        "revoked agent must receive zero managed MCP webhook POSTs"
+    );
+    assert_eq!(status(&app).await[0], "suppressed");
+    let sub_id = subscription.clone();
+    let watermark_after_suppress: i64 = app
+        .db()
+        .read(move |conn| {
+            Ok(conn.query_row(
+                "SELECT watermark_event_id FROM mcp_event_subscriptions WHERE id=?",
+                [sub_id],
+                |r| r.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(watermark_after_suppress, event2);
+
+    // Unmanaged room MCP delivery succeeds normally with zero swarm exposures.
+    let unmanaged_msg = post(&app, "@[Bender Bot] unmanaged mcp", None, DAVID).await;
+    let unmanaged_event = publish(&app, unmanaged_msg).await;
+    let pending = jobs(&app).await;
+    assert_eq!(pending.len(), 1);
+    deliver(&app, pending[0].clone()).await;
+    assert_eq!(server.received().len(), before + 2);
+    assert_eq!(status(&app).await[0], "delivered");
+    let sub_id = subscription.clone();
+    let watermark_final: i64 = app
+        .db()
+        .read(move |conn| {
+            Ok(conn.query_row(
+                "SELECT watermark_event_id FROM mcp_event_subscriptions WHERE id=?",
+                [sub_id],
+                |r| r.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(watermark_final, unmanaged_event);
+    let unmanaged_items: i64 = app
+        .db()
+        .read(|conn| {
+            Ok(conn.query_row(
+                "SELECT COUNT(*) FROM swarm_items WHERE room_id=?",
+                [ALL_TALK],
+                |r| r.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(unmanaged_items, 0);
+}

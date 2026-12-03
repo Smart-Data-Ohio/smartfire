@@ -236,7 +236,7 @@ pub fn cap_usage(
             user_id,
         ),
         Cap::ExternalActions => (
-            "SELECT COUNT(*) FROM agent_approvals WHERE agent_id=? AND created_at BETWEEN ? AND ?",
+            "SELECT COUNT(*) FROM agent_approvals WHERE agent_id=? AND created_at BETWEEN ? AND ? AND action NOT GLOB 'swarm.*'",
             agent_id,
         ),
     };
