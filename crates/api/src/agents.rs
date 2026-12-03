@@ -428,7 +428,7 @@ async fn list_approvals(c: &mut Ctx) -> Result {
     let status = filter.clone();
     let selected_at = now(c);
     let viewer_id = viewer.id;
-    let overdue = db
+    let pending = db
         .read_snapshot(move |conn| {
             let Some(agent) = Agent::find(conn, id)? else {
                 return Ok(None);
@@ -447,7 +447,7 @@ async fn list_approvals(c: &mut Ctx) -> Result {
             Ok(Some(
                 rows.into_iter()
                     .take(PAGE)
-                    .filter(|row| row.status == "pending" && row.expires_at <= selected_at)
+                    .filter(|row| row.status == "pending")
                     .collect::<Vec<_>>(),
             ))
         })
@@ -455,11 +455,14 @@ async fn list_approvals(c: &mut Ctx) -> Result {
         .map_err(db_error)?
         .ok_or(Error::NotFound)?;
     // Settle overdue requests on the page as the classic page does. The guarded expiry
-    // write reloads each request, then the final page is selected from a fresh snapshot.
-    if !overdue.is_empty() {
+    // write reloads each request (including pending rows that cross their deadline while
+    // waiting for the writer), then the final page is selected from a fresh snapshot.
+    if pending.iter().any(|row| row.expires_at <= selected_at) {
         db.write(move |tx| {
-            for mut row in overdue {
-                row.expire_if_due(tx)?;
+            for mut row in pending {
+                if row.expires_at <= tx.now() {
+                    row.expire_if_due(tx)?;
+                }
             }
             Ok(())
         })

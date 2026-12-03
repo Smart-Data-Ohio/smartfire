@@ -198,20 +198,23 @@ impl AgentApproval {
     ) -> Result<Vec<Self>> {
         query_all(
             conn,
-            "SELECT a.* FROM agent_approvals a JOIN users actor ON actor.id=?5
-             WHERE a.agent_id=?1 AND actor.status=0 AND actor.role!=2
-               AND (?4 IS NULL OR a.id<?4)
-               AND (?2 IS NULL OR (?2='pending' AND a.status='pending' AND a.expires_at>?3)
-                 OR (?2='expired' AND (a.status='expired' OR (a.status='pending' AND a.expires_at<=?3)))
-                 OR (?2 NOT IN ('pending','expired') AND a.status=?2))
-               AND ((a.action='swarm.review_report' AND EXISTS (
-                 SELECT 1 FROM rooms r JOIN memberships m ON m.room_id=r.id AND m.user_id=actor.id
-                 WHERE r.id=a.room_id AND r.type='Rooms::Board'
-                   AND r.deleted_at IS NULL AND (r.creator_id=actor.id OR actor.role=1)
-               )) OR (a.action!='swarm.review_report' AND EXISTS (
-                 SELECT 1 FROM agents ag JOIN users bot ON bot.id=ag.user_id
-                 WHERE ag.id=a.agent_id AND bot.status=0 AND (ag.owner_id=actor.id OR actor.role=1)
-               ))) ORDER BY a.id DESC LIMIT 51",
+            "SELECT * FROM agent_approvals WHERE agent_id=?1
+               AND EXISTS (
+                 SELECT 1 FROM users actor WHERE actor.id=?5 AND actor.status=0 AND actor.role!=2
+                   AND ((agent_approvals.action='swarm.review_report' AND EXISTS (
+                     SELECT 1 FROM rooms r JOIN memberships m ON m.room_id=r.id AND m.user_id=actor.id
+                     WHERE r.id=agent_approvals.room_id AND r.type='Rooms::Board'
+                       AND r.deleted_at IS NULL AND (r.creator_id=actor.id OR actor.role=1)
+                   )) OR (agent_approvals.action!='swarm.review_report' AND EXISTS (
+                     SELECT 1 FROM agents ag JOIN users bot ON bot.id=ag.user_id
+                     WHERE ag.id=agent_approvals.agent_id AND bot.status=0 AND (ag.owner_id=actor.id OR actor.role=1)
+                   )))
+               )
+               AND (?4 IS NULL OR id<?4)
+               AND (?2 IS NULL OR (?2='pending' AND status='pending' AND expires_at>?3)
+                 OR (?2='expired' AND (status='expired' OR (status='pending' AND expires_at<=?3)))
+                 OR (?2 NOT IN ('pending','expired') AND status=?2))
+             ORDER BY id DESC LIMIT 51",
             params![agent_id, status, now, before, viewer_id],
             Self::from_row,
         )
