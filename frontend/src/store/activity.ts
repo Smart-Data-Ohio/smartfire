@@ -2689,6 +2689,7 @@ export function activityDestination(item: ActivityItem): ActivityDestination {
       break;
     case "work_thread_event":
     case "board_sla_nudge":
+    case "agent_approval":
       if (roomId !== null && threadId !== null) {
         return { kind: "thread", roomId, threadId };
       }

@@ -25,7 +25,7 @@ mod sql;
 
 pub use sql::CachedStatements;
 
-pub use database::{Config, Database, Env, Snapshot, Tx, run_write};
+pub use database::{Config, Database, Env, Snapshot, Tx, run_write, run_write_durable};
 pub use error::{Error, Errors, Result};
 pub use events::{
     Broadcast, BroadcastRequest, Event, EventSink, Job, JobRequest, NullSink, RecordingSink,

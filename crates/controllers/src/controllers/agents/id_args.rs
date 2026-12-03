@@ -90,7 +90,13 @@ pub(super) fn normalize(
             "AND room_id=?",
             vec![super::ruby_i64(&args["room_id"])],
         )],
-        "append_stream" | "finalize_stream" | "pin_message" | "unpin_message" => {
+        "append_stream" | "finalize_stream" => vec![(
+            "message_id",
+            "messages",
+            "AND creator_id=?",
+            vec![agent.user_id],
+        )],
+        "pin_message" | "unpin_message" => {
             vec![("message_id", "messages", "", vec![])]
         }
         "open_dm" => vec![("user_id", "users", "", vec![])],

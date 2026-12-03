@@ -2,7 +2,6 @@
 use super::{attribute_string, field, id, integer, render_result, text};
 use crate::app::AppCtx;
 use crate::concerns::{CurrentAgent, agent_api};
-use crate::controllers::presenters::page::db_error;
 use campfire_db::models::{agent_approvals, agent_service::ServiceResult};
 use campfire_kit::{Ctx, Result};
 use serde_json::{Value, json};
@@ -20,21 +19,28 @@ pub async fn index(c: &mut Ctx) -> Result {
         .app()
         .db
         .write(move |tx| agent_approvals::list(tx, identity.agent_id, status.as_deref()))
-        .await
-        .map_err(db_error)?;
-    render_result(c, result)
+        .await;
+    render_result(
+        c,
+        super::commit_operation(c, identity.agent_id, result).await?,
+    )
 }
 pub async fn show(c: &mut Ctx) -> Result {
     let identity = before(c, 120, "show").await?;
     let id = id(c, "id");
+    let result = show_operation(c, identity.agent_id, id).await?;
+    render_result(c, result)
+}
+
+pub(super) async fn show_operation(c: &Ctx, agent_id: i64, id: i64) -> Result<ServiceResult> {
     let result = c
         .app()
         .db
-        .write(move |tx| agent_approvals::show(tx, identity.agent_id, id))
-        .await
-        .map_err(db_error)?;
-    render_result(c, result)
+        .write(move |tx| agent_approvals::show(tx, agent_id, id))
+        .await;
+    super::commit_operation(c, agent_id, result).await
 }
+
 pub async fn destroy(c: &mut Ctx) -> Result {
     let identity = before(c, 60, "destroy").await?;
     let id = id(c, "id");
@@ -42,9 +48,11 @@ pub async fn destroy(c: &mut Ctx) -> Result {
         .app()
         .db
         .write(move |tx| agent_approvals::cancel(tx, identity.agent_id, id))
-        .await
-        .map_err(db_error)?;
-    render_result(c, result)
+        .await;
+    render_result(
+        c,
+        super::commit_operation(c, identity.agent_id, result).await?,
+    )
 }
 pub async fn create(c: &mut Ctx) -> Result {
     let identity = before(c, 60, "create").await?;
@@ -100,7 +108,9 @@ pub async fn create_operation(
     fields: Value,
 ) -> Result<ServiceResult> {
     let zone = crate::controllers::message_features::user_zone(c).await?;
-    c.app()
+    let agent_id = identity.agent_id;
+    let result = c
+        .app()
         .db
         .write(move |tx| {
             let mut fields = fields;
@@ -168,6 +178,6 @@ pub async fn create_operation(
                 input_error,
             )
         })
-        .await
-        .map_err(db_error)
+        .await;
+    super::commit_operation(c, agent_id, result).await
 }

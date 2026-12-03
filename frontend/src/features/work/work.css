@@ -756,3 +756,15 @@
     }
   }
 }
+
+.work-swarm-report {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.work-swarm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}

@@ -99,7 +99,7 @@ function Decide({
         ) : null}
         {approval.deniable ? (
           <Button variant="secondary" size="sm" icon="x" onClick={() => decide("denied")}>
-            Deny
+            {approval.action === "swarm.review_report" ? "Reopen task" : "Deny"}
           </Button>
         ) : null}
         {noting ? null : (

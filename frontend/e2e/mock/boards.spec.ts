@@ -400,3 +400,39 @@ test("New post from a column starts in that column's status", async ({ page }) =
   await page.getByRole("button", { name: "New post", exact: true }).click();
   await expect(dialog.getByLabel("Status")).toHaveValue("planned");
 });
+
+test("managed board posts show review and reopen against the current attempt", async ({
+  page,
+  request,
+}) => {
+  await page.setViewportSize(DESKTOP);
+  await openApp(page, `r/${BOARD}/automations`);
+  await page.getByRole("button", { name: "Enable managed execution" }).click();
+  await page.getByRole("button", { name: "Enroll Ember" }).click();
+  await expect(page.getByRole("button", { name: "Revoke Ember" })).toBeVisible();
+
+  const taskId = BOARD_POST_IDS.retryBug;
+
+  await openApp(page, `r/${BOARD}/t/${taskId}`);
+  await pane(page).getByRole("button", { name: "Managed execution" }).click();
+  await pane(page).getByLabel("Stakes").selectOption("high");
+  await pane(page).getByRole("button", { name: "Manage this post" }).click();
+  await expect(pane(page).getByText("Attempt 1", { exact: true })).toBeVisible();
+  await expect(pane(page).getByRole("button", { name: "Reopen task" })).toHaveCount(0);
+
+  const agentId = USER_IDS.ember;
+  const claim = await request.post("/__mock/swarm-claim", { data: { taskId, agentId } });
+
+  expect(claim.ok()).toBe(true);
+
+  const report = await request.post("/__mock/swarm-report", {
+    data: { taskId, agentId, body: "Reviewed the delivery issue." },
+  });
+
+  expect(report.ok()).toBe(true);
+  await expect(pane(page).getByRole("button", { name: "Approve report" })).toBeVisible();
+  await pane(page).getByRole("button", { name: "Done · Attempt 1" }).click();
+  await expect(pane(page).getByText("Reviewed the delivery issue.")).toBeVisible();
+  await pane(page).getByRole("button", { name: "Reopen task" }).click();
+  await expect(pane(page).getByText("Attempt 2", { exact: true })).toBeVisible();
+});

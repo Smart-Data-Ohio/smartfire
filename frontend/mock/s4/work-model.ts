@@ -135,7 +135,7 @@ export function isActiveHumanMember(world: World, roomId: number, userId: number
   return user !== undefined && user.role !== "bot" && user.status === "active" && member;
 }
 
-function holdsCapability(
+export function holdsCapability(
   world: World,
   roomId: number,
   agentId: number,

@@ -996,7 +996,7 @@ impl User {
         // An agent's approvals leave their owners' and admins' inboxes with its user.
         let approvals = crate::sql::query_all(
             tx.conn(),
-            "SELECT a.id FROM agent_approvals a JOIN agents g ON g.id = a.agent_id WHERE g.user_id = ?",
+            "SELECT a.id FROM agent_approvals a JOIN agents g ON g.id = a.agent_id WHERE g.user_id = ? AND a.action!='swarm.review_report'",
             [self.id],
             |row| row.get::<_, i64>(0),
         )?;

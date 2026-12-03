@@ -76,6 +76,7 @@ static BEFORE_INVOLVEMENT_WRITE: Holds = Mutex::new(None);
 static BEFORE_POLL_VOTE_WRITE: Holds = Mutex::new(None);
 static BEFORE_ATTENDANCE_WRITE: Holds = Mutex::new(None);
 static BEFORE_PROFILE_READ: Holds = Mutex::new(None);
+static BEFORE_APPROVAL_PAGE_SNAPSHOT: Holds<(PathBuf, i64)> = Mutex::new(None);
 static AFTER_APPROVAL_PAGE_READ: Holds = Mutex::new(None);
 static BEFORE_EMAIL_ADDRESS_WRITE: Holds<(PathBuf, i64)> = Mutex::new(None);
 
@@ -166,7 +167,23 @@ pub(crate) async fn before_profile_read(user_id: i64) {
     wait(&BEFORE_PROFILE_READ, user_id).await;
 }
 
-/// Holds the next approvals page for this agent after its row read, before expiry/presentation.
+/// Holds the next approvals page after expiry settlement, before its authorization snapshot.
+pub fn hold_before_approval_page_snapshot(database: &Path, agent_id: i64) -> WriteHold {
+    hold(
+        &BEFORE_APPROVAL_PAGE_SNAPSHOT,
+        (database.to_owned(), agent_id),
+    )
+}
+
+pub(crate) async fn before_approval_page_snapshot(database: &Path, agent_id: i64) {
+    wait(
+        &BEFORE_APPROVAL_PAGE_SNAPSHOT,
+        (database.to_owned(), agent_id),
+    )
+    .await;
+}
+
+/// Holds the next approvals page after the authorized response has been read.
 pub fn hold_after_approval_page_read(agent_id: i64) -> WriteHold {
     hold(&AFTER_APPROVAL_PAGE_READ, agent_id)
 }

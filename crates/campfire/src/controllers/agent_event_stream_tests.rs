@@ -536,3 +536,224 @@ async fn assistants_pause_closes_sse_stream() {
         .unwrap();
     closed_promptly(&mut body).await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn swarm_managed_sse_admits_exact_snapshot_and_fails_closed() {
+    use campfire_db::models::swarm::boards;
+    use campfire_db::{AgentGrant, ChannelThread, NewChannelThread, NewGrant, RoomType};
+
+    let app = setup().await;
+    let (board, post_id) = app
+        .db()
+        .write_durable(|tx| {
+            let board = Room::create_for(
+                tx,
+                RoomType::Board,
+                Some("Managed SSE board"),
+                DAVID,
+                &[DAVID, BENDER],
+            )?
+            .id;
+            AgentGrant::create(
+                tx,
+                NewGrant {
+                    agent_id: AGENT,
+                    room_id: None,
+                    capability: "read_messages".into(),
+                    granted_by_id: DAVID,
+                    ..Default::default()
+                },
+            )?;
+            boards::set_enabled(tx, board, DAVID, true)?;
+            boards::set_enrolled(tx, board, AGENT, DAVID, true)?;
+            let post_id = ChannelThread::create_board_post(
+                tx,
+                NewChannelThread {
+                    room_id: board,
+                    creator_id: DAVID,
+                    name: Some("SSE board post".into()),
+                    work_status: Some("planned".into()),
+                    ..Default::default()
+                },
+                Some("Initial body".into()),
+            )?
+            .id;
+            tx.conn()
+                .execute("DELETE FROM agent_events WHERE agent_id=?", [AGENT])?;
+            Ok((board, post_id))
+        })
+        .await
+        .unwrap();
+
+    let managed_event_1 = app
+        .db()
+        .write(move |tx| {
+            let msg = Message::create(
+                tx,
+                NewMessage {
+                    room_id: board,
+                    thread_id: Some(post_id),
+                    creator_id: DAVID,
+                    markdown_source: Some("Hey @[Bender Bot] managed sse 1".into()),
+                    ..Default::default()
+                },
+            )?;
+            Ok(tx.conn().query_row(
+                "SELECT id FROM agent_events WHERE agent_id=? AND message_id=? AND event_type='mention'",
+                rusqlite::params![AGENT, msg.id],
+                |r| r.get::<_, i64>(0),
+            )?)
+        })
+        .await
+        .unwrap();
+
+    let mut body = stream(&app, "", None).await;
+    assert!(frame(&mut body).await.unwrap().contains("retry: "));
+    let data = event(&mut body).await;
+    assert_eq!(data["id"], managed_event_1);
+    let stored: (String, String) = app
+        .db()
+        .read(move |conn| {
+            Ok(conn.query_row(
+                "SELECT e.source_kind, p.body
+                 FROM agent_exposures e
+                 JOIN swarm_items i ON i.id = e.source_id
+                 JOIN swarm_item_payloads p ON p.item_id = i.id
+                 WHERE e.agent_id = ?1 AND i.source_kind = 'event' AND i.source_id = ?2
+                 ORDER BY e.seq DESC LIMIT 1",
+                rusqlite::params![AGENT, format!("poll:event:{managed_event_1}")],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(stored, ("sse".into(), data.to_string()));
+    drop(body);
+
+    // Admission error on managed SSE closes the stream without emitting any event frame.
+    let managed_event_2 = app
+        .db()
+        .write(move |tx| {
+            tx.conn().execute_batch(
+                "CREATE TRIGGER fail_sse_exposure BEFORE INSERT ON agent_exposures
+                 BEGIN SELECT RAISE(ABORT, 'sse admission failed'); END;",
+            )?;
+            let msg = Message::create(
+                tx,
+                NewMessage {
+                    room_id: board,
+                    thread_id: Some(post_id),
+                    creator_id: DAVID,
+                    markdown_source: Some("Hey @[Bender Bot] managed sse 2".into()),
+                    ..Default::default()
+                },
+            )?;
+            Ok(tx.conn().query_row(
+                "SELECT id FROM agent_events WHERE agent_id=? AND message_id=? AND event_type='mention'",
+                rusqlite::params![AGENT, msg.id],
+                |r| r.get::<_, i64>(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    let mut failing = stream(&app, &format!("?since={managed_event_1}"), None).await;
+    assert!(frame(&mut failing).await.unwrap().contains("retry: "));
+    closed_promptly(&mut failing).await;
+    let failed_exposures: i64 = app
+        .db()
+        .read(move |conn| {
+            Ok(conn.query_row(
+                "SELECT COUNT(*) FROM swarm_items WHERE source_kind = 'event' AND source_id = ?",
+                [format!("poll:event:{managed_event_2}")],
+                |r| r.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(failed_exposures, 0);
+
+    // Revoking enrollment skips managed events cleanly while still streaming unmanaged events.
+    app.db()
+        .write_durable(move |tx| {
+            tx.conn().execute_batch("DROP TRIGGER fail_sse_exposure;")?;
+            boards::set_enrolled(tx, board, AGENT, DAVID, false)
+        })
+        .await
+        .unwrap();
+    let unmanaged_event = mention(&app).await;
+    let mut resumed = stream(&app, &format!("?since={managed_event_1}"), None).await;
+    assert!(frame(&mut resumed).await.unwrap().contains("retry: "));
+    let next = event(&mut resumed).await;
+    assert_eq!(next["id"], unmanaged_event);
+    let unmanaged_exposures: i64 = app
+        .db()
+        .read(|conn| {
+            Ok(conn.query_row(
+                "SELECT COUNT(*) FROM swarm_items WHERE room_id = ?",
+                [ALL_TALK],
+                |r| r.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(unmanaged_exposures, 0);
+}
+
+#[tokio::test]
+async fn swarm_sse_suppresses_review_after_hard_board_deletion() {
+    use super::agent_swarm_tests::{enroll, pending_review};
+    use campfire_db::{AgentGrant, NewGrant};
+    use campfire_kit::Method;
+    use serde_json::json;
+
+    let app = setup().await;
+    let board = enroll(&app).await;
+    let (_, approval) = pending_review(&app, board, DAVID).await;
+    app.db()
+        .write(|tx| {
+            for capability in ["read_messages", "external_action"] {
+                AgentGrant::create(
+                    tx,
+                    NewGrant {
+                        agent_id: AGENT,
+                        capability: capability.into(),
+                        granted_by_id: DAVID,
+                        ..Default::default()
+                    },
+                )?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let mut manager = app.sign_in(DAVID).await;
+    let reply = manager
+        .write(
+            Req::new(
+                Method::PATCH,
+                &format!("/api/v1/agent_approvals/{approval}"),
+            )
+            .json_body(&json!({"decision":"approved","note":"SSE review note"})),
+        )
+        .await;
+    assert_eq!(reply.status.as_u16(), 200, "{}", reply.text());
+    let mut live = stream(&app, "?since=0", None).await;
+    assert!(
+        event(&mut live)
+            .await
+            .to_string()
+            .contains("SSE review note")
+    );
+    drop(live);
+    app.db()
+        .write(move |tx| Room::find(tx.conn(), board)?.destroy(tx))
+        .await
+        .unwrap();
+
+    let mut gone = stream(&app, "?since=0", None).await;
+    assert_eq!(frame(&mut gone).await.as_deref(), Some("retry: 1000\n\n"));
+    // A subsequently created ordinary event proves the replay progressed past the old review.
+    let ordinary = mention(&app).await;
+    let next = event(&mut gone).await;
+    assert_eq!(next["id"], ordinary, "{next}");
+}

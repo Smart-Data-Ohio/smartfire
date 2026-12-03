@@ -2,6 +2,8 @@ use std::fmt;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error(transparent)]
+    Swarm(#[from] crate::models::swarm::SwarmError),
     #[error("Sticker capacity reached (limit: 60 stickers)")]
     StickerLimitReached,
     #[error(transparent)]

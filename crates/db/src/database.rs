@@ -520,7 +520,7 @@ impl<'c> Tx<'c> {
         f: impl FnOnce(&mut Tx<'_>) -> Result<T>,
     ) -> Result<T> {
         debug_assert!(!self.in_transaction);
-        run_write_with_settled_broadcasts(self.conn, self.env, self.settled_broadcasts, f)
+        run_write_with_settled_broadcasts(self.conn, self.env, self.settled_broadcasts, false, f)
     }
 
     /// Runs `f` atomically whether already inside a write transaction (savepoint) or from an
@@ -750,9 +750,49 @@ pub fn run_write<T>(
     env: &Env,
     f: impl FnOnce(&mut Tx<'_>) -> Result<T>,
 ) -> Result<T> {
+    run_write_mode(conn, env, false, f)
+}
+
+/// Runs the primary commit with SQLite WAL synchronous=FULL.
+pub fn run_write_durable<T>(
+    conn: &Connection,
+    env: &Env,
+    f: impl FnOnce(&mut Tx<'_>) -> Result<T>,
+) -> Result<T> {
+    run_write_mode(conn, env, true, f)
+}
+
+struct FullSync<'a>(&'a Connection);
+
+impl<'a> FullSync<'a> {
+    fn enter(conn: &'a Connection) -> Result<Self> {
+        conn.pragma_update(None, "synchronous", "FULL")?;
+        Ok(Self(conn))
+    }
+}
+
+impl Drop for FullSync<'_> {
+    fn drop(&mut self) {
+        if !self.0.is_autocommit()
+            && let Err(error) = self.0.execute_batch("ROLLBACK TRANSACTION")
+        {
+            tracing::error!(%error, "failed to roll back durable write");
+        }
+        if let Err(error) = self.0.pragma_update(None, "synchronous", "NORMAL") {
+            tracing::error!(%error, "failed to restore SQLite synchronous mode");
+        }
+    }
+}
+
+fn run_write_mode<T>(
+    conn: &Connection,
+    env: &Env,
+    durable: bool,
+    f: impl FnOnce(&mut Tx<'_>) -> Result<T>,
+) -> Result<T> {
     let settled_broadcasts = RefCell::new(Vec::new());
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        run_write_with_settled_broadcasts(conn, env, &settled_broadcasts, f)
+        run_write_with_settled_broadcasts(conn, env, &settled_broadcasts, durable, f)
     }));
     match result {
         Ok(result) => {
@@ -814,8 +854,10 @@ fn run_write_with_settled_broadcasts<T>(
     conn: &Connection,
     env: &Env,
     settled_broadcasts: &RefCell<Vec<Event>>,
+    durable: bool,
     f: impl FnOnce(&mut Tx<'_>) -> Result<T>,
 ) -> Result<T> {
+    let full_sync = durable.then(|| FullSync::enter(conn)).transpose()?;
     conn.execute_batch("BEGIN IMMEDIATE TRANSACTION")?;
     let mut tx = Tx {
         conn,
@@ -892,6 +934,8 @@ fn run_write_with_settled_broadcasts<T>(
         let _ = conn.execute_batch("ROLLBACK TRANSACTION");
         return Err(error.into());
     }
+
+    drop(full_sync);
 
     // These descriptions are now committed. They wait for the entire callback tree,
     // including tag assignment's separate commit, without reordering classic events.
@@ -1025,6 +1069,7 @@ type QueryLog = Arc<Mutex<Vec<String>>>;
 #[derive(Clone)]
 pub struct Database {
     writer_generation: Arc<AtomicU64>,
+    exposure_committer: Arc<crate::models::swarm::exposures::ExposureCommitter>,
     writer: mpsc::Sender<Job>,
     readers: Arc<ReaderPool>,
     #[cfg(feature = "test-support")]
@@ -1089,6 +1134,7 @@ impl Database {
         Ok(Self {
             writer: sender,
             writer_generation,
+            exposure_committer: Arc::default(),
             readers: Arc::new(ReaderPool::new(readers)),
             #[cfg(feature = "test-support")]
             writer_query_log,
@@ -1106,6 +1152,10 @@ impl Database {
 
     pub fn env(&self) -> &Env {
         &self.env
+    }
+
+    pub(crate) fn exposure_committer(&self) -> &crate::models::swarm::exposures::ExposureCommitter {
+        &self.exposure_committer
     }
 
     /// Issues the single-use confirmation `token`, good until `expires_at`, for one write to
@@ -1144,6 +1194,15 @@ impl Database {
         self.write_scoped(|| (), f).await
     }
 
+    pub async fn write_durable<T, F>(&self, f: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut Tx<'_>) -> Result<T> + Send + 'static,
+    {
+        self.write_operation(move |conn, env| run_write_durable(conn, env, f))
+            .await
+    }
+
     /// Holds a caller-owned runtime guard across the write AND its ordered after-commit
     /// callbacks. Models remain unaware of request/rendering context.
     pub async fn write_scoped<T, F, G>(
@@ -1156,13 +1215,21 @@ impl Database {
         F: FnOnce(&mut Tx<'_>) -> Result<T> + Send + 'static,
         G: 'static,
     {
+        self.write_operation(move |conn, env| {
+            let _scope = scope();
+            run_write(conn, env, f)
+        })
+        .await
+    }
+
+    async fn write_operation<T: Send + 'static>(
+        &self,
+        operation: impl FnOnce(&mut Connection, &Env) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
         let (reply, response) = oneshot::channel();
         self.writer
             .send(Box::new(WriteJob {
-                operation: Some(move |conn: &mut Connection, env: &Env| {
-                    let _scope = scope();
-                    run_write(conn, env, f)
-                }),
+                operation: Some(operation),
                 result: None,
                 reply,
             }))
@@ -1177,10 +1244,25 @@ impl Database {
         T: Send + 'static,
         F: FnOnce(&mut Tx<'_>) -> Result<T> + Send + 'static,
     {
+        self.write_operation_blocking(move |conn, env| run_write(conn, env, f))
+    }
+
+    pub fn write_durable_blocking<T, F>(&self, f: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut Tx<'_>) -> Result<T> + Send + 'static,
+    {
+        self.write_operation_blocking(move |conn, env| run_write_durable(conn, env, f))
+    }
+
+    fn write_operation_blocking<T: Send + 'static>(
+        &self,
+        operation: impl FnOnce(&mut Connection, &Env) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
         let (reply, response) = oneshot::channel();
         self.writer
             .blocking_send(Box::new(WriteJob {
-                operation: Some(move |conn: &mut Connection, env: &Env| run_write(conn, env, f)),
+                operation: Some(operation),
                 result: None,
                 reply,
             }))

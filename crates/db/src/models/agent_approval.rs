@@ -3,6 +3,7 @@
 //! Rails model's `decide` operation, whose permission check lives in its controller.
 use crate::models::agent_delivery::{NewEvent, create_delivered, enqueue_delivered_webhook};
 use crate::models::agent_payloads::{compact, json_time};
+use crate::models::swarm::{approvals as swarm_approvals, boards as swarm_boards};
 use crate::sql::{exists, query_all, query_one};
 use crate::{ActivityItem, Connection, Errors, Event, Job, Result, Timestamp, Tx, User};
 use rails_compat::unicode;
@@ -186,6 +187,56 @@ impl AgentApproval {
         )
     }
 
+    /// Page only rows the live viewer can see, before applying the cursor limit.
+    pub fn history_page_for_viewer(
+        conn: &Connection,
+        agent_id: i64,
+        status: Option<&str>,
+        now: Timestamp,
+        before: Option<i64>,
+        viewer_id: i64,
+    ) -> Result<Vec<Self>> {
+        query_all(
+            conn,
+            "SELECT * FROM agent_approvals WHERE agent_id=?1
+               AND EXISTS (
+                 SELECT 1 FROM users actor WHERE actor.id=?5 AND actor.status=0 AND actor.role!=2
+                   AND ((agent_approvals.action='swarm.review_report' AND EXISTS (
+                     SELECT 1 FROM rooms r JOIN memberships m ON m.room_id=r.id AND m.user_id=actor.id
+                     WHERE r.id=agent_approvals.room_id AND r.type='Rooms::Board'
+                       AND r.deleted_at IS NULL AND (r.creator_id=actor.id OR actor.role=1)
+                   )) OR (agent_approvals.action!='swarm.review_report' AND EXISTS (
+                     SELECT 1 FROM agents ag JOIN users bot ON bot.id=ag.user_id
+                     WHERE ag.id=agent_approvals.agent_id AND bot.status=0 AND (ag.owner_id=actor.id OR actor.role=1)
+                   )))
+               )
+               AND (?4 IS NULL OR id<?4)
+               AND (?2 IS NULL OR (?2='pending' AND status='pending' AND expires_at>?3)
+                 OR (?2='expired' AND (status='expired' OR (status='pending' AND expires_at<=?3)))
+                 OR (?2 NOT IN ('pending','expired') AND status=?2))
+             ORDER BY id DESC LIMIT 51",
+            params![agent_id, status, now, before, viewer_id],
+            Self::from_row,
+        )
+    }
+
+    pub fn has_reviews_for_manager(
+        conn: &Connection,
+        agent_id: i64,
+        viewer_id: i64,
+    ) -> Result<bool> {
+        exists(
+            conn,
+            "SELECT 1 FROM agent_approvals a JOIN rooms r ON r.id=a.room_id
+             JOIN users actor ON actor.id=?2
+             JOIN memberships m ON m.room_id=r.id AND m.user_id=actor.id
+             WHERE a.agent_id=?1 AND a.action='swarm.review_report' AND r.type='Rooms::Board'
+               AND r.deleted_at IS NULL AND actor.status=0 AND actor.role!=2
+               AND (r.creator_id=actor.id OR actor.role=1)",
+            params![agent_id, viewer_id],
+        )
+    }
+
     /// Rows by id, for batch preloads (missing ids are skipped).
     pub fn for_ids(conn: &Connection, ids: &[i64]) -> Result<Vec<Self>> {
         if ids.is_empty() {
@@ -233,7 +284,9 @@ impl AgentApproval {
             a
         };
         let mut errors = Errors::default();
-        if !exists(conn, "SELECT 1 FROM agents WHERE id=?", [a.agent_id])? {
+        if (a.action != swarm_approvals::REVIEW_ACTION || exclude.is_none())
+            && !exists(conn, "SELECT 1 FROM agents WHERE id=?", [a.agent_id])?
+        {
             errors.add("agent", "must exist");
         }
         for (field, text, max) in [("action", &a.action, 60), ("summary", &a.summary, 500)] {
@@ -296,8 +349,10 @@ impl AgentApproval {
         Self::validate(tx.conn(), &a, now, None)?.into_result()?;
         let id=tx.conn().query_row("INSERT INTO agent_approvals(agent_id,agent_credential_id,room_id,action,summary,payload,external_id,status,expires_at,decided_by_id,decided_at,decision_note,github_account_id,github_login,fizzy_connected_account_id,fizzy_user_id,fizzy_user_name,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id",params![a.agent_id,a.agent_credential_id,a.room_id,a.action,a.summary,a.payload,a.external_id,a.status,a.expires_at,a.decided_by_id,a.decided_at,a.decision_note,a.github_account_id,a.github_login,a.fizzy_connected_account_id,a.fizzy_user_id,a.fizzy_user_name,now,now],|r|r.get(0))?;
         let record = Self::find(tx.conn(), id)?.expect("inserted approval");
-        let approval = record.clone();
-        tx.after_commit(move |tx| approval.fan_out_inbox_items_after_commit(tx));
+        if !record.swarm_review() {
+            let approval = record.clone();
+            tx.after_commit(move |tx| approval.fan_out_inbox_items_after_commit(tx));
+        }
         Ok(record)
     }
     fn attributes(&self) -> NewApproval {
@@ -375,6 +430,9 @@ impl AgentApproval {
         if !["approved", "denied"].contains(&decision) {
             return Err(crate::Error::Other(format!("Unknown decision: {decision}")));
         };
+        if self.swarm_review() && !self.decidable_by(tx.conn(), by)? {
+            return Err(crate::models::swarm::SwarmError::Forbidden.into());
+        }
         self.expire_if_due(tx)?;
         let errors = self.pending_errors(tx.now());
         if !errors.is_empty() {
@@ -394,8 +452,20 @@ impl AgentApproval {
         let revision = tx.revision_after(self.updated_at);
         tx.conn().execute("UPDATE agent_approvals SET status=?,decided_by_id=?,decided_at=?,decision_note=?,updated_at=? WHERE id=?",params![decision,by.id,now,note,revision,self.id])?;
         *self = Self::find(tx.conn(), self.id)?.expect("updated approval");
+        if self.swarm_review() {
+            swarm_approvals::decide_report(tx, self, by, decision)?;
+        }
         ActivityItem::handle_for_source(tx, "AgentApproval", self.id)?;
         ApprovalChange::emit(tx, self.id);
+        if self.swarm_review()
+            && !exists(
+                tx.conn(),
+                "SELECT 1 FROM agents WHERE id=?",
+                [self.agent_id],
+            )?
+        {
+            return Ok(Errors::default());
+        }
         let event = create_delivered(
             tx,
             NewEvent {
@@ -445,6 +515,11 @@ impl AgentApproval {
         })
     }
     pub fn cancel_by_agent(&mut self, tx: &mut Tx<'_>) -> Result<Errors> {
+        if self.swarm_review() {
+            let mut errors = Errors::default();
+            errors.add("base", "Only a board manager can resolve a task review");
+            return Ok(errors);
+        }
         self.expire_if_due(tx)?;
         let errors = self.pending_errors(tx.now());
         if !errors.is_empty() {
@@ -467,6 +542,9 @@ impl AgentApproval {
         ApprovalChange::emit(tx, self.id);
         Ok(Errors::default())
     }
+    pub fn swarm_review(&self) -> bool {
+        self.action == swarm_approvals::REVIEW_ACTION
+    }
     pub fn github_action(&self) -> bool {
         self.action.starts_with("github.")
     }
@@ -487,6 +565,12 @@ impl AgentApproval {
                 .is_some_and(|s| !campfire_richtext::ruby::is_blank(s) && s == user_id)
     }
     pub fn decidable_by(&self, conn: &Connection, user: &User) -> Result<bool> {
+        if self.swarm_review() {
+            return match self.room_id {
+                Some(board) => swarm_boards::can_manage(conn, board, user.id),
+                None => Ok(false),
+            };
+        }
         // Re-read the actor and agent user so cached request objects cannot preserve
         // authority after a concurrent deactivation or ownership change.
         exists(
@@ -501,6 +585,12 @@ impl AgentApproval {
                 || exists(conn, "SELECT 1 FROM users WHERE id=? AND role=1", [user.id])?))
     }
     pub fn decider_ids(&self, conn: &Connection) -> Result<Vec<i64>> {
+        if self.swarm_review() {
+            return match self.room_id {
+                Some(board) => swarm_boards::manager_ids(conn, board),
+                None => Ok(Vec::new()),
+            };
+        }
         query_all(
             conn,
             "SELECT u.id FROM users u WHERE u.status=0 AND u.role!=2 AND (u.role=1 OR u.id=(SELECT owner_id FROM agents WHERE id=?)) ORDER BY CASE WHEN u.id=(SELECT owner_id FROM agents WHERE id=?) THEN 0 ELSE 1 END,u.id",

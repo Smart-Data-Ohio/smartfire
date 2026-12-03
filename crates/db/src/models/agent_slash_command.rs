@@ -1,7 +1,12 @@
 //! AgentSlashCommand, Agents::SlashCommands and the agent branch of the composer
 //! dispatcher. Registration policy and invocation stay shared by all transports.
 use super::agent_delivery::{NewEvent, record_delivered};
-use super::agent_service::ServiceResult;
+use super::agent_service::{OperationResult, ServiceResult};
+use super::swarm::{
+    boards,
+    exposures::{Disclosure, Exposed},
+    items::ItemSource,
+};
 use crate::sql::{exists, query_one};
 use crate::{Connection, Errors, Result, Timestamp, Tx};
 use campfire_slash_schema::{CommandOption, CommandSchema, CommandValues, OptionValue};
@@ -146,13 +151,17 @@ impl AgentSlashCommand {
     }
 }
 
-fn authorized_room(tx: &Tx<'_>, agent_id: i64, room_id: i64) -> Result<Option<ServiceResult>> {
+fn authorized_room(
+    tx: &Tx<'_>,
+    agent_id: i64,
+    room_id: i64,
+) -> Result<std::result::Result<bool, ServiceResult>> {
     if exists(
         tx.conn(),
         "SELECT 1 FROM agents WHERE id=? AND kind='personal'",
         [agent_id],
     )? {
-        return Ok(Some(ServiceResult::fail(
+        return Ok(Err(ServiceResult::fail(
             "Not available to personal agents",
             403,
         )));
@@ -162,7 +171,7 @@ fn authorized_room(tx: &Tx<'_>, agent_id: i64, room_id: i64) -> Result<Option<Se
         "SELECT 1 FROM rooms r JOIN memberships m ON m.room_id=r.id JOIN agents a ON a.user_id=m.user_id WHERE r.id=? AND a.id=? AND r.deleted_at IS NULL",
         params![room_id, agent_id],
     )? {
-        return Ok(Some(ServiceResult::fail("Room not found", 404)));
+        return Ok(Err(ServiceResult::fail("Room not found", 404)));
     };
     if !super::agent_access::capability_for_agent(
         tx.conn(),
@@ -170,30 +179,18 @@ fn authorized_room(tx: &Tx<'_>, agent_id: i64, room_id: i64) -> Result<Option<Se
         "post_messages",
         Some(room_id),
     )? {
-        return Ok(Some(ServiceResult::fail(
+        return Ok(Err(ServiceResult::fail(
             "Forbidden: agent lacks post_messages capability",
             403,
         )));
     };
-    Ok(None)
-}
-pub fn register(
-    tx: &Tx<'_>,
-    agent_id: i64,
-    room_id: i64,
-    name: &str,
-    description: Option<&str>,
-    takes_arguments: Option<bool>,
-) -> Result<ServiceResult> {
-    register_with_schema(
-        tx,
-        agent_id,
-        room_id,
-        name,
-        description,
-        takes_arguments,
-        None,
-    )
+    match boards::authorize_if_enabled(tx.conn(), room_id, agent_id) {
+        Ok(managed) => Ok(Ok(managed)),
+        Err(crate::Error::Swarm(error)) => {
+            Ok(Err(ServiceResult::fail(error.code(), error.status())))
+        }
+        Err(error) => Err(error),
+    }
 }
 
 pub fn register_with_schema(
@@ -204,17 +201,18 @@ pub fn register_with_schema(
     description: Option<&str>,
     takes_arguments: Option<bool>,
     option_schema: Option<Value>,
-) -> Result<ServiceResult> {
-    if let Some(denial) = authorized_room(tx, agent_id, room_id)? {
-        return Ok(denial);
+) -> OperationResult {
+    let managed = match authorized_room(tx, agent_id, room_id)? {
+        Ok(managed) => managed,
+        Err(denial) => return Ok(Err(denial)),
     };
     let name = normalized_name(name);
     let existing = AgentSlashCommand::find_by_name(tx.conn(), room_id, &name)?;
     if existing.as_ref().is_some_and(|c| c.agent_id != agent_id) {
-        return Ok(ServiceResult::fail(
+        return Ok(Err(ServiceResult::fail(
             format!("“/{name}” is already registered in this room"),
             422,
-        ));
+        )));
     };
     let update_schema = option_schema.is_some();
     let schema = match option_schema {
@@ -223,10 +221,10 @@ pub fn register_with_schema(
             let schema: CommandSchema = match serde_json::from_value(value) {
                 Ok(schema) => schema,
                 Err(error) => {
-                    return Ok(schema_invalid(std::collections::BTreeMap::from([(
+                    return Ok(Err(schema_invalid(std::collections::BTreeMap::from([(
                         "option_schema".into(),
                         vec![error.to_string()],
-                    )])));
+                    )]))));
                 }
             };
             let errors = schema
@@ -235,7 +233,7 @@ pub fn register_with_schema(
                 .map(|(field, messages)| (format!("option_schema.{field}"), messages))
                 .collect::<campfire_slash_schema::FieldErrors>();
             if !errors.is_empty() {
-                return Ok(schema_invalid(errors));
+                return Ok(Err(schema_invalid(errors)));
             }
             Some(schema)
         }
@@ -259,10 +257,10 @@ pub fn register_with_schema(
     let errors =
         AgentSlashCommand::validate(tx.conn(), &attributes, existing.as_ref().map(|c| c.id))?;
     if !errors.is_empty() {
-        return Ok(ServiceResult::fail(
+        return Ok(Err(ServiceResult::fail(
             crate::slash_commands::sentence(errors.full_messages()),
             422,
-        ));
+        )));
     };
     let command = if let Some(existing) = existing {
         if attributes.description != existing.description
@@ -275,10 +273,23 @@ pub fn register_with_schema(
     } else {
         AgentSlashCommand::create(tx, attributes)?
     };
-    Ok(ServiceResult::ok(command.payload(), 201))
+    let payload = command.payload();
+    let disclosures = managed
+        .then(|| {
+            Disclosure::json(
+                room_id,
+                None,
+                ItemSource::Event,
+                format!("slash_command:{}", command.id),
+                &payload,
+            )
+        })
+        .into_iter()
+        .collect();
+    Ok(Ok((Exposed::new(payload, disclosures), 201)))
 }
 pub fn unregister(tx: &Tx<'_>, agent_id: i64, room_id: i64, name: &str) -> Result<ServiceResult> {
-    if let Some(denial) = authorized_room(tx, agent_id, room_id)? {
+    if let Err(denial) = authorized_room(tx, agent_id, room_id)? {
         return Ok(denial);
     };
     let Some(command) = AgentSlashCommand::find_by_name(tx.conn(), room_id, name)?
@@ -323,6 +334,16 @@ pub fn invoke_with_options(
         "post_messages",
         Some(context.room_id),
     )?;
+    let available = available
+        && match super::swarm::boards::authorize_if_enabled(
+            tx.conn(),
+            context.room_id,
+            command.agent_id,
+        ) {
+            Ok(_) => true,
+            Err(crate::Error::Swarm(_)) => false,
+            Err(error) => return Err(error),
+        };
     if !available {
         return Ok(Some(crate::slash_commands::CommandResult::error(format!(
             "“/{}” is no longer available.",

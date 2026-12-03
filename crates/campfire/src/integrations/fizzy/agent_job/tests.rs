@@ -733,7 +733,7 @@ async fn ws15e_review_legacy_banned_owner_cannot_request_action() {
         tx.conn().execute("UPDATE users SET status=2 WHERE id=?",[DAVID])?;
         let before:i64=tx.conn().query_row("SELECT COUNT(*) FROM agent_approvals",[],|r|r.get(0))?;
         let result=super::super::agent_requests::create(tx,&crypto,agent,json!({"kind":"comment","account_id":"897362094","number":579,"body":"Legacy owner","external_id":"review-owner-inactive"}),None,&jiff::tz::TimeZone::UTC)?;
-        assert_eq!(result.status,403,"unsafe legacy owner cannot create approvals");
+        assert!(matches!(result, Err(denial) if denial.status == 403), "unsafe legacy owner cannot create approvals");
         assert_eq!(tx.conn().query_row("SELECT COUNT(*) FROM agent_approvals",[],|r|r.get::<_,i64>(0))?,before);
         Ok(())
     }).await.unwrap();

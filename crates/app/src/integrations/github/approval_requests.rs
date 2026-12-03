@@ -4,8 +4,9 @@ use super::{
     threads::PullRequestThread,
 };
 use campfire_db::models::{
-    agent_access,
+    agent_access, agent_approvals,
     agent_posting::{self, Cap},
+    swarm::{boards, exposures::Exposed},
 };
 use campfire_db::{AgentApproval, Connection, NewApproval, Result, Room, Tx};
 use rusqlite::OptionalExtension;
@@ -16,6 +17,7 @@ pub struct Scope {
     pub owner_id: Option<i64>,
     pub user_id: i64,
     pub pull_request: PullRequest,
+    managed: bool,
 }
 pub struct Reply {
     pub status: u16,
@@ -58,6 +60,13 @@ pub fn scope(
     if Room::find_for_user(conn, user_id, room_id)?.is_none() {
         return Ok(Err(Reply::missing()));
     }
+    let managed = match boards::authorize_if_enabled(conn, room_id, agent_id) {
+        Ok(managed) => managed,
+        Err(campfire_db::Error::Swarm(error)) => {
+            return Ok(Err(Reply::error(error.status(), error.code())));
+        }
+        Err(error) => return Err(error),
+    };
     let Some(pr_id) = pr_id else {
         return Ok(Err(Reply::missing()));
     };
@@ -80,6 +89,7 @@ pub fn scope(
         owner_id,
         user_id,
         pull_request: pr,
+        managed,
     }))
 }
 /// Replay, budget and approval/durable-job writes share the writer transaction.
@@ -93,7 +103,13 @@ pub struct Request {
     pub account: Account,
     pub submitted: Value,
 }
-pub fn create(tx: &mut Tx<'_>, request: Request) -> Result<Reply> {
+pub struct Receipt {
+    pub agent_id: i64,
+    pub payload: Exposed<Value>,
+    pub status: u16,
+}
+
+pub fn create(tx: &mut Tx<'_>, request: Request) -> Result<std::result::Result<Receipt, Reply>> {
     let Request {
         user_id,
         room_id,
@@ -105,17 +121,20 @@ pub fn create(tx: &mut Tx<'_>, request: Request) -> Result<Reply> {
     let Some(identity) =
         agent_access::verify_identity(tx.conn(), &secret, tx.now(), &tx.env().default_url_origin)?
     else {
-        return Ok(Reply {
+        return Ok(Err(Reply {
             status: 401,
             body: None,
-        });
+        }));
     };
     if identity.user.id != user_id {
-        return Ok(Reply::error(403, "Forbidden: Bearer agent token required"));
+        return Ok(Err(Reply::error(
+            403,
+            "Forbidden: Bearer agent token required",
+        )));
     }
     let scope = match scope(tx.conn(), user_id, room_id, pr_id)? {
         Ok(scope) => scope,
-        Err(reply) => return Ok(reply),
+        Err(reply) => return Ok(Err(reply)),
     };
     // Don't retain an authorization snapshot across an App-token refresh or a relink.
     let current = Account::find(tx.conn(), account.id)?;
@@ -124,7 +143,7 @@ pub fn create(tx: &mut Tx<'_>, request: Request) -> Result<Reply> {
             || a.github_login != account.github_login
             || (a.user_id != user_id && Some(a.user_id) != scope.owner_id)
     }) {
-        return Ok(Reply::error(422, "Agent has no usable GitHub account"));
+        return Ok(Err(Reply::error(422, "Agent has no usable GitHub account")));
     }
     let external = submitted
         .get("external_id")
@@ -132,14 +151,24 @@ pub fn create(tx: &mut Tx<'_>, request: Request) -> Result<Reply> {
         .map(super::client::ruby_string)
         .filter(|s| !super::blank(s));
     if let Some(external) = &external
-        && let Some(mut existing) =
+        && let Some(existing) =
             AgentApproval::find_by_external_id(tx.conn(), scope.agent_id, external)?
     {
-        existing.expire_if_due(tx)?;
-        return Ok(Reply {
-            status: 200,
-            body: Some(existing.created_payload(tx.now())),
-        });
+        return match agent_approvals::replay(tx, existing) {
+            Ok(Ok((payload, status))) => Ok(Ok(Receipt {
+                agent_id: scope.agent_id,
+                payload,
+                status,
+            })),
+            Ok(Err(denial)) => Ok(Err(Reply {
+                status: denial.status,
+                body: Some(denial.failure_body()),
+            })),
+            Err(campfire_db::Error::Swarm(error)) => {
+                Ok(Err(Reply::error(error.status(), error.code())))
+            }
+            Err(error) => Err(error),
+        };
     }
     let pr = scope.pull_request;
     let mut action = Action::from_payload(
@@ -163,16 +192,16 @@ pub fn create(tx: &mut Tx<'_>, request: Request) -> Result<Reply> {
                 .expect("array")
                 .push(message.into());
         }
-        return Ok(Reply {
+        return Ok(Err(Reply {
             status: 422,
             body: Some(json!({"errors":fields})),
-        });
+        }));
     }
     if let Some(denial) = agent_posting::check_budget(tx, scope.agent_id, Cap::ExternalActions)? {
-        return Ok(Reply {
+        return Ok(Err(Reply {
             status: 429,
             body: Some(denial),
-        });
+        }));
     }
     let attributes = NewApproval {
         agent_id: scope.agent_id,
@@ -188,13 +217,14 @@ pub fn create(tx: &mut Tx<'_>, request: Request) -> Result<Reply> {
     };
     let errors = AgentApproval::validate(tx.conn(), &attributes, tx.now(), None)?;
     if !errors.is_empty() {
-        return Ok(Reply::error(422, &sentence(errors.full_messages())));
+        return Ok(Err(Reply::error(422, &sentence(errors.full_messages()))));
     }
     let approval = AgentApproval::create(tx, attributes)?;
-    Ok(Reply {
+    Ok(Ok(Receipt {
+        agent_id: scope.agent_id,
         status: 202,
-        body: Some(approval.created_payload(tx.now())),
-    })
+        payload: agent_approvals::created_receipt(&approval, tx.now(), scope.managed),
+    }))
 }
 
 fn sentence(messages: Vec<String>) -> String {

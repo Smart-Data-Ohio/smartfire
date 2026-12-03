@@ -174,12 +174,30 @@ fn dump(conn: &Connection, table: &str) -> Vec<String> {
     out
 }
 
+const SWARM_TABLES: [&str; 14] = [
+    "agent_exposures",
+    "swarm_agent_epochs",
+    "swarm_board_agents",
+    "swarm_boards",
+    "swarm_item_links",
+    "swarm_item_payloads",
+    "swarm_items",
+    "swarm_leases",
+    "swarm_receipts",
+    "swarm_reports",
+    "swarm_review_approvals",
+    "swarm_task_attempts",
+    "swarm_task_events",
+    "swarm_tasks",
+];
+
 fn tables(conn: &Connection) -> Vec<String> {
     // These port-only tables have no table in the frozen Rails schema.
     crate::sql::query_all(
         conn,
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT IN ('ar_internal_metadata', 'board_tags', 'user_blocks', 'workspace_categories', 'workspace_invites', 'channel_webhooks', 'channel_webhook_messages', 'announcement_follows', 'announcement_publications', 'announcement_deliveries', 'soundboard_sounds', 'stickers', 'thread_access_memberships', 'oauth_clients', 'oauth_connections', 'oauth_authorizations', 'oauth_tokens', 'oauth_assertion_jtis', 'bot_avatars', 'mcp_event_subscriptions', 'mcp_event_deliveries', 'user_email_addresses', 'email_address_deactivations', 'slack_workspace_users', 'slack_catalog_scans', 'slack_import_coverages') ORDER BY name",
-        [],
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT IN ('ar_internal_metadata', 'board_tags', 'user_blocks', 'workspace_categories', 'workspace_invites', 'channel_webhooks', 'channel_webhook_messages', 'announcement_follows', 'announcement_publications', 'announcement_deliveries', 'soundboard_sounds', 'stickers', 'thread_access_memberships', 'oauth_clients', 'oauth_connections', 'oauth_authorizations', 'oauth_tokens', 'oauth_assertion_jtis', 'bot_avatars', 'mcp_event_subscriptions', 'mcp_event_deliveries', 'user_email_addresses', 'email_address_deactivations', 'slack_workspace_users', 'slack_catalog_scans', 'slack_import_coverages')
+           AND name NOT IN (SELECT value FROM json_each(?)) ORDER BY name",
+        [serde_json::json!(SWARM_TABLES).to_string()],
         |r| r.get(0),
     )
     .unwrap()
@@ -239,7 +257,7 @@ pub(super) fn assert_frozen_rows(name: &str, actual: &BTreeMap<String, Vec<Strin
 
 /// `fixtures_match_ruby_row_for_row` without the reference: the rows the reference's
 /// `db:fixtures:load` wrote at `FROZEN_FIXTURES_NOW` (pinned Rails, recorded 2026-10-05 when
-/// that test last passed), every table but `ar_internal_metadata`.
+/// that test last passed), for every Rails-era fixture table.
 #[test]
 fn fixtures_match_frozen_rails_rows() {
     let now = crate::Timestamp::parse_db(FROZEN_FIXTURES_NOW).unwrap();
@@ -254,7 +272,10 @@ fn fixtures_match_frozen_rails_rows() {
             "slack_workspace_users",
             "slack_catalog_scans",
             "slack_import_coverages",
-        ] {
+        ]
+        .into_iter()
+        .chain(SWARM_TABLES)
+        {
             let count: i64 =
                 conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))?;
             assert_eq!(count, 0, "{table} has no Rails fixtures");

@@ -3,10 +3,19 @@ use super::integrations as jobs;
 use crate::integrations::webhook;
 use crate::net::Network;
 use crate::{app::App, queue::Registry};
-use campfire_db::models::agent_delivery::{self as domain, AgentEvent, AttemptOutcome};
+use campfire_db::models::{
+    agent_delivery::{self as domain, AgentEvent, AttemptOutcome},
+    agent_event_access::event_scope,
+    swarm::{
+        SwarmError,
+        exposures::{Committed, Disclosure, Exposed, ExposureLog, ExposureSource},
+        items::ItemSource,
+    },
+};
 use campfire_db::{Message, Room, User, Webhook};
 use campfire_jobs::{Execution, JobKind, JobResult, Outcome, RetryPolicy};
 use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 use std::time::{Duration, UNIX_EPOCH};
 
 #[derive(Serialize, Deserialize)]
@@ -108,9 +117,25 @@ pub async fn post_event(app: &App, e: &AgentEvent, net: &Network) -> AttemptOutc
     let storage = app.storage.clone();
     let base = app.config.mail.app_url.clone();
     let event = e.clone();
-    let threads = match app
+    let (threads, managed_denied) = match app
         .db
         .read(move |conn| {
+            let Some(scope) = event_scope(conn, &event)? else {
+                return Ok((Vec::new(), Some(SwarmError::Forbidden)));
+            };
+            if let Some(room_id) = scope.room_id
+                && scope.managed(conn)?
+            {
+                match campfire_db::models::swarm::boards::authorize_worker(
+                    conn,
+                    room_id,
+                    event.agent_id,
+                ) {
+                    Ok(_) => {}
+                    Err(campfire_db::Error::Swarm(error)) => return Ok((Vec::new(), Some(error))),
+                    Err(error) => return Err(error),
+                }
+            }
             let mut ids = Vec::new();
             if let Some(message_id) = event.message_id
                 && let Some(message) = Message::find_by_id(conn, message_id)?
@@ -125,13 +150,23 @@ pub async fn post_event(app: &App, e: &AgentEvent, net: &Network) -> AttemptOutc
             {
                 ids.push(thread_id);
             }
-            Ok(ids)
+            Ok((ids, None))
         })
         .await
     {
-        Ok(ids) => ids,
+        Ok(result) => result,
         Err(error) => return AttemptOutcome::Retry(error.to_string(), None),
     };
+    if let Some(error) = managed_denied {
+        return match error {
+            SwarmError::AgentPaused => AttemptOutcome::Permanent(
+                "Agent::Delivery::UndeliverableWebhook: Agent paused".into(),
+            ),
+            _ => AttemptOutcome::Permanent(
+                "Agent::Delivery::UndeliverableWebhook: Managed board access denied".into(),
+            ),
+        };
+    }
     let access_result =
         if campfire_db::models::agent_delivery::MESSAGE_TYPES.contains(&e.event_type.as_str()) {
             app.agent_repositories
@@ -151,6 +186,31 @@ pub async fn post_event(app: &App, e: &AgentEvent, net: &Network) -> AttemptOutc
         .write(move |tx| {
             if domain::suppress_if_paused(tx, e.id)? {
                 return Ok(None);
+            }
+            let Some(scope) = event_scope(tx.conn(), &e)? else {
+                return Ok(None);
+            };
+            let (room_id, thread_id) = (scope.room_id, scope.thread_id);
+            let managed = scope.managed(tx.conn())?;
+            if managed {
+                match campfire_db::models::swarm::boards::authorize_worker(
+                    tx.conn(),
+                    room_id.expect("managed room"),
+                    id,
+                ) {
+                    Ok(_) => {}
+                    Err(campfire_db::Error::Swarm(SwarmError::AgentPaused)) => {
+                        domain::suppress_if_paused(tx, e.id)?;
+                        return Ok(None);
+                    }
+                    Err(campfire_db::Error::Swarm(_)) => {
+                        return Err(campfire_db::Error::Other(
+                            "Agent::Delivery::UndeliverableWebhook: Managed board access denied"
+                                .into(),
+                        ));
+                    }
+                    Err(error) => return Err(error),
+                }
             }
             let user_id: i64 =
                 tx.conn()
@@ -186,6 +246,20 @@ pub async fn post_event(app: &App, e: &AgentEvent, net: &Network) -> AttemptOutc
                 )?,
                 None => body,
             };
+            let raw = RawValue::from_string(body.clone())
+                .map_err(|error| campfire_db::Error::Other(error.to_string()))?;
+            let disclosures = if managed {
+                vec![Disclosure {
+                    room_id: room_id.expect("managed room"),
+                    thread_id,
+                    source_kind: ItemSource::Event,
+                    source_id: format!("webhook:event:{}", e.id),
+                    body,
+                }]
+            } else {
+                Vec::new()
+            };
+            let exposed = Exposed::new(raw, disclosures);
             let sync = sync_message
                 .map(|message| {
                     Ok::<_, campfire_db::Error>((Room::find(tx.conn(), message.room_id)?, *message))
@@ -196,7 +270,7 @@ pub async fn post_event(app: &App, e: &AgentEvent, net: &Network) -> AttemptOutc
                 &encryption,
                 id,
             )?;
-            Ok(Some((webhook, secret, body, bot, sync)))
+            Ok(Some((webhook, secret, exposed, bot, sync)))
         })
         .await;
     let prepared = match prepared {
@@ -213,20 +287,34 @@ pub async fn post_event(app: &App, e: &AgentEvent, net: &Network) -> AttemptOutc
         }
         Err(error) => return AttemptOutcome::Retry(error.to_string(), None),
     };
-    let (webhook, secret, payload, bot, sync) = prepared;
-    let response =
-        match webhook::post_payload(net, webhook.url.as_deref().unwrap_or(""), payload, |body| {
-            Ok(rails_compat::webhook::smartfire_headers(
-                Some(&secret),
-                body,
-                app.clock.now(),
-            ))
-        })
-        .await
-        {
-            Ok(v) => v,
-            Err(error) => return classify_error(error),
+    let (webhook, secret, exposed, bot, sync) = prepared;
+    let committed =
+        match ExposureLog::commit_batch(&app.db, id, ExposureSource::Webhook, exposed).await {
+            Ok(committed) => committed,
+            Err(campfire_db::Error::Swarm(SwarmError::AgentPaused)) => {
+                return AttemptOutcome::Permanent(
+                    "Agent::Delivery::UndeliverableWebhook: Agent paused".into(),
+                );
+            }
+            Err(campfire_db::Error::Swarm(_)) => {
+                return AttemptOutcome::Permanent(
+                    "Agent::Delivery::UndeliverableWebhook: Managed board access denied".into(),
+                );
+            }
+            Err(error) => return AttemptOutcome::Retry(error.to_string(), None),
         };
+    let response = match post_committed_webhook(
+        net,
+        webhook.url.as_deref().unwrap_or(""),
+        &secret,
+        committed,
+        || app.clock.now(),
+    )
+    .await
+    {
+        Ok(v) => v,
+        Err(outcome) => return outcome,
+    };
     let result = classify_response(
         response.status,
         response
@@ -245,6 +333,26 @@ pub async fn post_event(app: &App, e: &AgentEvent, net: &Network) -> AttemptOutc
         }
     }
     result
+}
+
+async fn post_committed_webhook<F: FnOnce() -> jiff::Timestamp + Send>(
+    net: &Network,
+    url: &str,
+    secret: &str,
+    payload: Committed<Box<RawValue>>,
+    now: F,
+) -> std::result::Result<webhook::Posted, AttemptOutcome> {
+    let body = serde_json::to_string(&payload)
+        .map_err(|error| AttemptOutcome::Retry(error.to_string(), None))?;
+    webhook::post_payload(net, url, body, |body| {
+        Ok(rails_compat::webhook::smartfire_headers(
+            Some(secret),
+            body,
+            now(),
+        ))
+    })
+    .await
+    .map_err(classify_error)
 }
 async fn receive_sync_reply(
     app: &App,

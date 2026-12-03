@@ -285,10 +285,8 @@ impl SyncRenderer for Renderer {
         let Some(app) = self.app.upgrade() else {
             return Ok(None);
         };
-        let Some(viewer) = campfire_db::User::find_by_id(conn, user_id)? else {
-            return Ok(None);
-        };
-        crate::agents::approval_update(conn, &app, approval_id, &viewer, app.db.env().now())
+        let snapshot = campfire_db::Snapshot::begin(conn)?;
+        crate::agents::approval_update(&snapshot, &app, approval_id, user_id, app.db.env().now())
     }
 
     fn poll(

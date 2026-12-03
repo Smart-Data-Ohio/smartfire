@@ -7,7 +7,7 @@ use campfire_db::models::agent_service::ServiceResult;
 use campfire_kit::{Ctx, Result, StatusCode, format};
 use serde_json::{Value, json};
 
-use super::{acknowledge, create_step_service, poll, ruby_i64, text, update_step_service};
+use super::{acknowledge, create_step_service, poll, ruby_i64, swarm, text, update_step_service};
 use crate::app::AppCtx;
 use crate::concerns::agent_api;
 
@@ -40,7 +40,7 @@ pub const PERSONAL_TOOLS: [&str; 24] = [
     "add_step",
     "update_step",
 ];
-pub const PERSONAL_DENIED_TOOLS: [&str; 14] = [
+pub const PERSONAL_DENIED_TOOLS: [&str; 18] = [
     "request_approval",
     "get_approval",
     "list_fizzy_boards",
@@ -55,6 +55,10 @@ pub const PERSONAL_DENIED_TOOLS: [&str; 14] = [
     "register_slash_command",
     "unregister_slash_command",
     "handoff_work",
+    "swarm_claim",
+    "swarm_renew",
+    "swarm_release",
+    "swarm_report",
 ];
 async fn personal(c: &Ctx, agent_id: i64) -> Result<bool> {
     c.app()
@@ -518,6 +522,23 @@ async fn execute(
     if PERSONAL_DENIED_TOOLS.contains(&name) && personal(c, agent_id).await? {
         return Ok(ServiceResult::fail("Not available to personal agents", 403));
     }
+    let swarm_operation = match name {
+        "swarm_claim" => Some((swarm::Operation::Claim, "board_id")),
+        "swarm_renew" => Some((swarm::Operation::Renew, "task_id")),
+        "swarm_release" => Some((swarm::Operation::Release, "task_id")),
+        "swarm_report" => Some((swarm::Operation::Report, "task_id")),
+        _ => None,
+    };
+    if let Some((operation, id_key)) = swarm_operation {
+        let identity = *c
+            .current::<crate::concerns::CurrentAgent>()
+            .expect("authenticated agent");
+        let id = required(&args, id_key)?
+            .as_i64()
+            .filter(|id| *id > 0)
+            .ok_or_else(|| ToolError::Invalid(format!("{id_key} must be a positive integer")))?;
+        return Ok(swarm::execute(c, identity, operation, id, args).await?);
+    }
     let args = super::id_args::normalize_request(c, agent_id, name, args).await?;
     match name {
         "request_approval" => {
@@ -528,11 +549,7 @@ async fn execute(
         }
         "get_approval" => {
             let id = ruby_i64(required(&args, "approval_id")?);
-            Ok(c.app()
-                .db
-                .write(move |tx| campfire_db::models::agent_approvals::show(tx, agent_id, id))
-                .await
-                .map_err(db_error)?)
+            Ok(super::approvals::show_operation(c, agent_id, id).await?)
         }
         "poll_events" => {
             let allowed = c
@@ -564,16 +581,13 @@ async fn execute(
                     anyhow::anyhow!("Ruby to_i unavailable for event cursor"),
                 )));
             }
-            Ok(ServiceResult::ok(
-                poll(
-                    c,
-                    agent_id,
-                    args.get("since").cloned(),
-                    args.get("limit").cloned(),
-                )
-                .await?,
-                200,
-            ))
+            Ok(poll(
+                c,
+                agent_id,
+                args.get("since").cloned(),
+                args.get("limit").cloned(),
+            )
+            .await?)
         }
         "ack_events" => {
             let ids = args
@@ -617,46 +631,56 @@ async fn execute(
         }
         "add_step" => {
             required(&args, "name")?;
-            Ok(c.app()
+            let result = c
+                .app()
                 .db
                 .write(move |tx| create_step_service(tx, agent_id, &args))
-                .await
-                .map_err(db_error)?)
+                .await;
+            Ok(super::commit_operation(c, agent_id, result).await?)
         }
         "update_step" => {
             let id = ruby_i64(required(&args, "step_id")?);
-            Ok(c.app()
+            let result = c
+                .app()
                 .db
                 .write(move |tx| update_step_service(tx, agent_id, id, &args))
-                .await
-                .map_err(db_error)?)
+                .await;
+            Ok(super::commit_operation(c, agent_id, result).await?)
         }
-        "register_slash_command" | "unregister_slash_command" => {
+        "register_slash_command" => {
             let room = ruby_i64(required(&args, "room_id")?);
             let command = text(Some(required(&args, "name")?)).unwrap_or_default();
-            let register = name == "register_slash_command";
+            let description = text(args.get("description"));
+            let takes = text(args.get("takes_arguments"))
+                .as_deref()
+                .and_then(campfire_db::account::cast_boolean);
+            let schema = args.get("option_schema").cloned();
+            let result = c
+                .app()
+                .db
+                .write(move |tx| {
+                    campfire_db::models::agent_slash_command::register_with_schema(
+                        tx,
+                        agent_id,
+                        room,
+                        &command,
+                        description.as_deref(),
+                        takes,
+                        schema,
+                    )
+                })
+                .await;
+            Ok(super::commit_operation(c, agent_id, result).await?)
+        }
+        "unregister_slash_command" => {
+            let room = ruby_i64(required(&args, "room_id")?);
+            let command = text(Some(required(&args, "name")?)).unwrap_or_default();
             Ok(c.app()
                 .db
                 .write(move |tx| {
-                    if register {
-                        let description = text(args.get("description"));
-                        let takes = text(args.get("takes_arguments"))
-                            .as_deref()
-                            .and_then(campfire_db::account::cast_boolean);
-                        campfire_db::models::agent_slash_command::register_with_schema(
-                            tx,
-                            agent_id,
-                            room,
-                            &command,
-                            description.as_deref(),
-                            takes,
-                            args.get("option_schema").cloned(),
-                        )
-                    } else {
-                        campfire_db::models::agent_slash_command::unregister(
-                            tx, agent_id, room, &command,
-                        )
-                    }
+                    campfire_db::models::agent_slash_command::unregister(
+                        tx, agent_id, room, &command,
+                    )
                 })
                 .await
                 .map_err(db_error)?)
@@ -901,6 +925,7 @@ fn status_name(status: u16) -> &'static str {
         401 => "unauthorized",
         403 => "forbidden",
         404 => "not_found",
+        409 => "conflict",
         422 => "unprocessable_entity",
         429 => "too_many_requests",
         502 => "bad_gateway",

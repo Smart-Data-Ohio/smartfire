@@ -1,7 +1,12 @@
 //! AgentStep and Agents::Steps. Parent authorization, progress limits and changes
 //! are shared by REST and MCP; WS11-ui/WS8bm render the parent-change requests.
 use super::agent_payloads::{compact, json_time};
-use super::agent_service::ServiceResult;
+use super::agent_service::{OperationResult, ServiceResult};
+use super::swarm::{
+    boards,
+    exposures::{Disclosure, Exposed},
+    items::ItemSource,
+};
 use crate::sql::{exists, query_one};
 use crate::{ChannelThread, Connection, Errors, Event, Message, Result, Timestamp, Tx};
 use rusqlite::{Row, params};
@@ -243,6 +248,23 @@ impl AgentStep {
             json!({"id":self.id,"message_id":self.message_id,"thread_id":self.channel_thread_id,"name":self.name,"status":self.status,"input_summary":self.input_summary,"output_summary":self.output_summary,"duration_ms":self.duration_ms,"position":self.position,"created_at":json_time(self.created_at),"updated_at":json_time(self.updated_at)}),
         )
     }
+    fn receipt(&self, room: i64, thread: Option<i64>, managed: bool) -> Exposed<Value> {
+        let payload = self.payload();
+        let disclosures = managed
+            .then(|| {
+                Disclosure::json(
+                    room,
+                    thread,
+                    ItemSource::Event,
+                    format!("step:{}", self.id),
+                    &payload,
+                )
+            })
+            .into_iter()
+            .collect();
+        Exposed::new(payload, disclosures)
+    }
+
     fn broadcast_parent(&self, tx: &mut Tx<'_>) -> Result<()> {
         let message = match self.message_id {
             Some(id) if exists(tx.conn(), "SELECT 1 FROM messages WHERE id=?", [id])? => Some(id),
@@ -273,7 +295,7 @@ fn member(conn: &Connection, agent_id: i64, room_id: i64) -> Result<bool> {
         params![agent_id, room_id],
     )
 }
-fn parent_room(conn: &Connection, a: &NewAgentStep) -> Result<Option<i64>> {
+fn parent_scope(conn: &Connection, a: &NewAgentStep) -> Result<Option<(i64, Option<i64>)>> {
     let user = query_one(
         conn,
         "SELECT user_id FROM agents WHERE id=?",
@@ -294,7 +316,7 @@ fn parent_room(conn: &Connection, a: &NewAgentStep) -> Result<Option<i64>> {
         {
             return Ok(None);
         }
-        Ok(Some(message.room_id))
+        Ok(Some((message.room_id, message.thread_id)))
     } else {
         let Some(thread) = a
             .channel_thread_id
@@ -305,7 +327,9 @@ fn parent_room(conn: &Connection, a: &NewAgentStep) -> Result<Option<i64>> {
         else {
             return Ok(None);
         };
-        Ok(thread.readable_by(conn, user_id)?.then_some(thread.room_id))
+        Ok(thread
+            .readable_by(conn, user_id)?
+            .then_some((thread.room_id, Some(thread.id))))
     }
 }
 fn invalid(errors: Errors) -> ServiceResult {
@@ -325,45 +349,42 @@ fn invalid(errors: Errors) -> ServiceResult {
         status: 422,
     }
 }
-pub fn create(tx: &mut Tx<'_>, agent_id: i64, attributes: NewAgentStep) -> Result<ServiceResult> {
-    create_with_input_errors(tx, agent_id, attributes, Errors::default())
-}
-
 /// Extra input errors are applied after parent authorization and before writing.
 pub fn create_with_input_errors(
     tx: &mut Tx<'_>,
     agent_id: i64,
     mut attributes: NewAgentStep,
     input_errors: Errors,
-) -> Result<ServiceResult> {
+) -> OperationResult {
     attributes.agent_id = agent_id;
     if attributes.message_id.is_some() == attributes.channel_thread_id.is_some() {
-        return Ok(ServiceResult::fail(
+        return Ok(Err(ServiceResult::fail(
             "Exactly one of message_id or thread_id is required",
             422,
-        ));
+        )));
     };
     let missing = if attributes.message_id.is_some() {
         "Message not found"
     } else {
         "Work not found"
     };
-    let Some(room) = parent_room(tx.conn(), &attributes)? else {
-        return Ok(ServiceResult::fail(missing, 404));
+    let Some((room, thread)) = parent_scope(tx.conn(), &attributes)? else {
+        return Ok(Err(ServiceResult::fail(missing, 404)));
     };
     if !member(tx.conn(), agent_id, room)? {
-        return Ok(ServiceResult::fail(missing, 404));
+        return Ok(Err(ServiceResult::fail(missing, 404)));
     };
+    let managed = boards::authorize_if_enabled(tx.conn(), room, agent_id)?;
     let capability = if attributes.message_id.is_some() {
         "post_messages"
     } else {
         "manage_threads"
     };
     if !super::agent_access::capability_for_agent(tx.conn(), agent_id, capability, Some(room))? {
-        return Ok(ServiceResult::fail(
+        return Ok(Err(ServiceResult::fail(
             format!("Forbidden: agent lacks {capability} capability"),
             403,
-        ));
+        )));
     };
     if campfire_richtext::ruby::is_blank(&attributes.status) {
         attributes.status = "running".into();
@@ -382,21 +403,12 @@ pub fn create_with_input_errors(
         .unwrap_or(errors.0.len());
     errors.0.splice(position..position, input_errors.0);
     if !errors.is_empty() {
-        return Ok(invalid(errors));
+        return Ok(Err(invalid(errors)));
     };
     let step = AgentStep::create(tx, attributes)?;
     step.broadcast_parent(tx)?;
-    Ok(ServiceResult::ok(step.payload(), 201))
+    Ok(Ok((step.receipt(room, thread, managed), 201)))
 }
-pub fn update(
-    tx: &mut Tx<'_>,
-    agent_id: i64,
-    id: i64,
-    changes: AgentStepChanges,
-) -> Result<ServiceResult> {
-    update_with_input_errors(tx, agent_id, id, changes, Errors::default())
-}
-
 /// Same seam as create, retaining live parent authorization on updates.
 pub fn update_with_input_errors(
     tx: &mut Tx<'_>,
@@ -404,45 +416,44 @@ pub fn update_with_input_errors(
     id: i64,
     changes: AgentStepChanges,
     input_errors: Errors,
-) -> Result<ServiceResult> {
+) -> OperationResult {
     let Some(mut step) = AgentStep::find(tx.conn(), id)?.filter(|s| s.agent_id == agent_id) else {
-        return Ok(ServiceResult::fail("Step not found", 404));
+        return Ok(Err(ServiceResult::fail("Step not found", 404)));
     };
     let capability = if step.message_id.is_some() {
         "post_messages"
     } else {
         "manage_threads"
     };
-    let mut accessible = false;
-    if let Some(room) = parent_room(tx.conn(), &step.attributes())? {
-        let is_work = step.message_id.is_some()
-            || step
-                .channel_thread_id
-                .map(|id| ChannelThread::find_by_id(tx.conn(), id))
-                .transpose()?
-                .flatten()
-                .is_some_and(|t| work(&t));
-        accessible = is_work
-            && member(tx.conn(), agent_id, room)?
-            && super::agent_access::capability_for_agent(
-                tx.conn(),
-                agent_id,
-                capability,
-                Some(room),
-            )?;
-    }
-    if !accessible {
-        return Ok(ServiceResult::fail(
+    let forbidden = || {
+        ServiceResult::fail(
             format!("Forbidden: agent lacks {capability} capability"),
             403,
-        ));
+        )
     };
+    let Some((room, thread)) = parent_scope(tx.conn(), &step.attributes())? else {
+        return Ok(Err(forbidden()));
+    };
+    let is_work = step.message_id.is_some()
+        || step
+            .channel_thread_id
+            .map(|id| ChannelThread::find_by_id(tx.conn(), id))
+            .transpose()?
+            .flatten()
+            .is_some_and(|t| work(&t));
+    if !is_work
+        || !member(tx.conn(), agent_id, room)?
+        || !super::agent_access::capability_for_agent(tx.conn(), agent_id, capability, Some(room))?
+    {
+        return Ok(Err(forbidden()));
+    }
+    let managed = boards::authorize_if_enabled(tx.conn(), room, agent_id)?;
     if let Err(error) = step.update_with_input_errors(tx, changes, input_errors) {
         return match error {
-            crate::Error::RecordInvalid(errors) => Ok(invalid(errors)),
+            crate::Error::RecordInvalid(errors) => Ok(Err(invalid(errors))),
             error => Err(error),
         };
     };
     step.broadcast_parent(tx)?;
-    Ok(ServiceResult::ok(step.payload(), 200))
+    Ok(Ok((step.receipt(room, thread, managed), 200)))
 }

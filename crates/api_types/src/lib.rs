@@ -73,8 +73,10 @@ mod settings;
 mod sidebar;
 mod slack;
 mod stage;
+mod swarm;
 mod switcher;
 mod sync;
+pub use swarm::*;
 mod thread;
 mod user;
 mod webhooks;
@@ -87,9 +89,9 @@ pub use auth::{
     SudoResponse, SudoRetry, SudoState, SudoSubmission, TransferSignIn,
 };
 pub use auth::{FirstRunState, FirstRunSubmission};
-pub use auth::{PasswordResetRequest, PasswordResetState, PasswordResetSubmission};
 pub use auth::{FlashMessage, FlashMessageKind, SignInHelpContact};
 pub use auth::{InviteRefusal, JoinPage, WorkspaceJoin};
+pub use auth::{PasswordResetRequest, PasswordResetState, PasswordResetSubmission};
 pub use auth::{
     TwoFactorRequirement, TwoFactorSetupResponse, TwoFactorSetupState, TwoFactorSetupSubmission,
 };

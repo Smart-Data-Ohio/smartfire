@@ -56,6 +56,7 @@ pub mod slack;
 pub mod soundboard;
 pub mod stage;
 pub mod stickers;
+pub mod swarm;
 pub mod sync;
 pub mod templates;
 #[cfg(feature = "test-support")]
@@ -101,6 +102,22 @@ pub fn routes(app: &AppState) -> Router<Kit> {
         .route(
             "/api/v1/public_pages/{page}",
             get(action(public_pages::show_json)),
+        )
+        .route(
+            "/api/v1/rooms/{room_id}/swarm",
+            get(action(swarm::show_board)).put(unparsed_action(swarm::update_board)),
+        )
+        .route(
+            "/api/v1/rooms/{room_id}/swarm/agents/{agent_id}",
+            post(action(swarm::enroll)).delete(action(swarm::revoke)),
+        )
+        .route(
+            "/api/v1/work/{id}/swarm",
+            get(action(swarm::show_work)).post(unparsed_action(swarm::create_work)),
+        )
+        .route(
+            "/api/v1/work/{id}/swarm/reopen",
+            post(unparsed_action(swarm::reopen_work)),
         )
         .route("/api/v1/me", get(action(endpoints::me)))
         .route(

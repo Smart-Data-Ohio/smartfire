@@ -109,5 +109,27 @@ pub async fn create(c: &mut Ctx) -> Result {
         })
         .await
         .map_err(db_error)?;
-    Ok(render(c, reply))
+    let receipt = match reply {
+        Ok(receipt) => receipt,
+        Err(reply) => return Ok(render(c, reply)),
+    };
+    let result = super::super::agents::commit_read_result(
+        c,
+        receipt.agent_id,
+        receipt.payload,
+        receipt.status,
+    )
+    .await?;
+    let body = if result.is_ok() {
+        result.payload
+    } else {
+        Some(result.failure_body())
+    };
+    Ok(render(
+        c,
+        Reply {
+            status: result.status,
+            body,
+        },
+    ))
 }

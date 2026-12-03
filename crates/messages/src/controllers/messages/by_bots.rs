@@ -8,8 +8,8 @@ use campfire_kit::{Ctx, Param, Response, Result, StatusCode, format, halt, permi
 
 use super::{
     AttachmentPolicy, MessageParams, attachment_assignment, broadcast_create, broadcast_replace,
-    create_message_with_agent_policy, destroy_message, ensure_can_administer, find_paged_messages,
-    present, release_webhooks, set_message, update_message,
+    create_message_with_agent_policy, destroy_bot_message, ensure_can_administer,
+    find_paged_messages, present, release_webhooks, set_message, update_message,
 };
 use crate::app::AppCtx;
 use crate::concerns::{self, Before, before_actions, cast_integer, require_current_user};
@@ -24,23 +24,40 @@ pub async fn index(c: &mut Ctx) -> Result {
     deny_bot_reply_token(c)?;
     let room = set_room(c).await?;
     concerns::ensure_agent_capability(c, "read_messages", room.id).await?;
+    ensure_unmanaged_board(c, room.id).await?;
     let messages = find_paged_messages(c, &room).await?;
-    set_pagination_headers(c, &room, &messages).await?;
     c.respond_to(&[&format::JSON])?;
+    let page_bounds = (messages.first().cloned(), messages.last().cloned());
+    let room_id = room.id;
     let body = present(c, move |presenter| {
+        let _snapshot = campfire_db::Snapshot::begin(presenter.conn)?;
+        match campfire_db::models::swarm::boards::require_unmanaged(presenter.conn, room_id) {
+            Ok(()) => {}
+            Err(campfire_db::Error::Swarm(error)) => return Ok(Err(error)),
+            Err(error) => return Err(error),
+        }
         let messages = messages
             .iter()
             .map(|m| presenter.agent_message_payload(m))
             .collect::<campfire_db::Result<Vec<_>>>()?;
-        Ok(campfire_presentation::helpers::to_rails_json(&messages))
+        Ok(Ok(campfire_presentation::helpers::to_rails_json(&messages)))
     })
     .await?;
-    Ok(c.render(StatusCode::OK, &format::JSON, body))
+    match body {
+        Ok(body) => {
+            set_pagination_headers(c, &room, page_bounds).await?;
+            Ok(c.render(StatusCode::OK, &format::JSON, body))
+        }
+        Err(error) => render_swarm_status(c, error),
+    }
 }
 
 pub async fn create(c: &mut Ctx) -> Result {
     match create_action(c).await {
-        Err(error) => super::render_record_invalid(c, error),
+        Err(error) => match render_swarm_error(c, error) {
+            Err(error) => super::render_record_invalid(c, error),
+            response => response,
+        },
         result => result,
     }
 }
@@ -49,6 +66,7 @@ async fn create_action(c: &mut Ctx) -> Result {
     before_actions(c, before()).await?;
     let room = set_room(c).await?;
     concerns::ensure_agent_capability(c, "post_messages", room.id).await?;
+    ensure_unmanaged_board(c, room.id).await?;
     ensure_body_or_attachment_present(c)?;
     if room.board() {
         return Ok(c.head(StatusCode::UNPROCESSABLE_ENTITY));
@@ -73,6 +91,7 @@ async fn create_action(c: &mut Ctx) -> Result {
         .app()
         .db
         .write(move |tx| {
+            campfire_db::models::swarm::boards::require_unmanaged(tx.conn(), room_id)?;
             campfire_db::models::agent_posting::prepare_for_user_with_lookup(
                 tx,
                 user_id,
@@ -127,11 +146,15 @@ pub async fn update(c: &mut Ctx) -> Result {
     let message = set_message(c, &room).await?;
     ensure_can_manage_bot_message(c, &message)?;
     concerns::ensure_agent_capability(c, "post_messages", room.id).await?;
+    ensure_unmanaged_board(c, room.id).await?;
     // MessagesController#update
     let attributes = message_params(c)?;
     let message = match update_message(c, message, attributes).await {
         Ok(message) => message,
-        Err(error) => return super::render_record_invalid(c, error),
+        Err(error) => match render_swarm_error(c, error) {
+            Err(error) => return super::render_record_invalid(c, error),
+            response => return response,
+        },
     };
     broadcast_replace(c, &room, &message).await?;
     match c.respond_to(&[&format::HTML, &format::JSON])? {
@@ -150,8 +173,46 @@ pub async fn destroy(c: &mut Ctx) -> Result {
     let message = set_message(c, &room).await?;
     ensure_can_manage_bot_message(c, &message)?;
     concerns::ensure_agent_capability(c, "post_messages", room.id).await?;
-    destroy_message(c, &room, &message).await?;
-    Ok(c.head(StatusCode::NO_CONTENT))
+    ensure_unmanaged_board(c, room.id).await?;
+    match destroy_bot_message(c, &room, &message).await {
+        Ok(()) => Ok(c.head(StatusCode::NO_CONTENT)),
+        Err(error) => render_swarm_error(c, error),
+    }
+}
+
+pub(crate) async fn ensure_unmanaged_board(c: &mut Ctx, room_id: i64) -> Result<()> {
+    match c
+        .app()
+        .db
+        .read(move |conn| campfire_db::models::swarm::boards::require_unmanaged(conn, room_id))
+        .await
+    {
+        Ok(()) => Ok(()),
+        Err(campfire_db::Error::Swarm(error)) => halt(render_swarm_status(c, error)?),
+        Err(error) => Err(db_error(error)),
+    }
+}
+
+pub(crate) fn render_swarm_status(
+    c: &mut Ctx,
+    error: campfire_db::models::swarm::SwarmError,
+) -> Result {
+    let status = StatusCode::from_u16(error.status()).map_err(campfire_kit::Error::internal)?;
+    Ok(c.render(
+        status,
+        &format::JSON,
+        serde_json::json!({"error": error.code()}).to_string(),
+    ))
+}
+
+pub(crate) fn render_swarm_error(c: &mut Ctx, error: campfire_kit::Error) -> Result {
+    let campfire_kit::Error::Internal(inner) = error else {
+        return Err(error);
+    };
+    if let Some(campfire_db::Error::Swarm(swarm)) = inner.downcast_ref::<campfire_db::Error>() {
+        return render_swarm_status(c, *swarm);
+    }
+    Err(campfire_kit::Error::Internal(inner))
 }
 
 /// `deny_bot_reply_token`: a short-lived webhook reply token authenticates create only.
@@ -260,9 +321,13 @@ pub(crate) fn is_blank(value: &str) -> bool {
 }
 
 /// `X-Total-Count`, and a `Link` to the next page when there is one.
-async fn set_pagination_headers(c: &mut Ctx, room: &Room, messages: &[Message]) -> Result<()> {
+async fn set_pagination_headers(
+    c: &mut Ctx,
+    room: &Room,
+    (first, last): (Option<Message>, Option<Message>),
+) -> Result<()> {
     let after = c.params.get("after").is_some_and(Param::is_present);
-    let (room_id, first, last) = (room.id, messages.first().cloned(), messages.last().cloned());
+    let room_id = room.id;
     let (count, next_page) = c
         .app()
         .db

@@ -433,12 +433,13 @@ fn review_s1_completion_revocation_after_authorized_request_hides_old_events() {
             room_id: Some(id("watercooler")),
             action: "deploy".into(),
             summary: "An action started before revocation".into(),
+            external_id: Some("before-revocation".into()),
             ..Default::default()
         };
-        assert_eq!(
-            agent_approvals::create(tx, id("bender_agent"), request.clone(), None)?.status,
-            403
-        );
+        assert!(matches!(
+            agent_approvals::create(tx, id("bender_agent"), request.clone(), None)?,
+            Err(denial) if denial.status == 403
+        ));
         let mut grant = AgentGrant::create(
             tx,
             NewGrant {
@@ -450,8 +451,14 @@ fn review_s1_completion_revocation_after_authorized_request_hides_old_events() {
             },
         )?;
         let created = agent_approvals::create(tx, id("bender_agent"), request, None)?;
-        assert_eq!(created.status, 201);
-        let approval_id = created.payload.unwrap()["id"].as_i64().unwrap();
+        assert!(matches!(created, Ok((_, 201))));
+        let approval_id = crate::AgentApproval::find_by_external_id(
+            tx.conn(),
+            id("bender_agent"),
+            "before-revocation",
+        )?
+        .unwrap()
+        .id;
         let event = AgentEvent::create(
             tx,
             NewEvent {

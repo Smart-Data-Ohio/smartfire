@@ -88,7 +88,19 @@ pub(crate) async fn set_room(c: &mut Ctx) -> Result<(campfire_db::Membership, ca
 /// The JSON body as `T`; anything else is a 422.
 pub(crate) async fn body<T: DeserializeOwned>(c: &mut Ctx) -> Result<T> {
     let bytes = c.read_body(BODY_LIMIT).await;
-    serde_json::from_slice(&bytes).map_err(|error| {
+    decode_body(c, &bytes)
+}
+
+pub(crate) async fn body_or_default<T: DeserializeOwned + Default>(c: &mut Ctx) -> Result<T> {
+    let bytes = c.read_body(BODY_LIMIT).await;
+    if bytes.is_empty() {
+        return Ok(T::default());
+    }
+    decode_body(c, &bytes)
+}
+
+fn decode_body<T: DeserializeOwned>(c: &mut Ctx, bytes: &[u8]) -> Result<T> {
+    serde_json::from_slice(bytes).map_err(|error| {
         fail(
             c,
             api::ApiError::Validation {
@@ -528,7 +540,12 @@ async fn create_rooms_read(c: &mut Ctx) -> Result {
         ));
     }
     if unique.is_empty() {
-        return c.json(StatusCode::OK, &api::RoomsRead { room_ids: Vec::new() });
+        return c.json(
+            StatusCode::OK,
+            &api::RoomsRead {
+                room_ids: Vec::new(),
+            },
+        );
     }
     let user_id = concerns::require_current_user(c)?.id;
     let requested = unique.clone();
@@ -550,7 +567,8 @@ async fn create_rooms_read(c: &mut Ctx) -> Result {
                     continue;
                 };
                 membership.read_without_activity(tx)?;
-                let threads = campfire_db::ThreadMembership::read_all_in_room(tx, room.id, user_id)?;
+                let threads =
+                    campfire_db::ThreadMembership::read_all_in_room(tx, room.id, user_id)?;
                 for thread_id in threads {
                     read_threads.push((thread_id, room.id));
                 }

@@ -1005,6 +1005,7 @@ async fn create_message_outcome(
                 return Ok((PostingOutcome::Replay(duplicate), Vec::new()));
             }
             if agent_policy {
+                campfire_db::models::swarm::boards::require_unmanaged(tx.conn(), room_id)?;
                 match campfire_db::models::agent_posting::prepare_for_user_with_lookup(
                     tx,
                     creator_id,
@@ -1225,6 +1226,7 @@ pub(crate) async fn update_message(
         .db
         .write(move |tx| {
             let mut message = message;
+            campfire_db::models::swarm::boards::require_unmanaged(tx.conn(), message.room_id)?;
             if let Some(thread_id) = message.thread_id
                 && !campfire_db::ChannelThread::find(tx.conn(), thread_id)?
                     .readable_by(tx.conn(), actor_id)?
@@ -1261,12 +1263,31 @@ pub(crate) async fn update_message(
 
 /// `@message.destroy` then `@message.broadcast_remove`.
 pub async fn destroy_message(c: &Ctx, room: &Room, message: &Message) -> Result<()> {
+    destroy_message_inner(c, room, message, false).await
+}
+
+pub(crate) async fn destroy_bot_message(c: &Ctx, room: &Room, message: &Message) -> Result<()> {
+    destroy_message_inner(c, room, message, true).await
+}
+
+async fn destroy_message_inner(
+    c: &Ctx,
+    room: &Room,
+    message: &Message,
+    require_unmanaged: bool,
+) -> Result<()> {
     let destroyed = message.clone();
     let actor_id = require_current_user(c)?.id;
     let (replies, thread) = c
         .app()
         .db
         .write(move |tx| {
+            if require_unmanaged {
+                campfire_db::models::swarm::boards::require_unmanaged(
+                    tx.conn(),
+                    destroyed.room_id,
+                )?;
+            }
             if let Some(thread_id) = destroyed.thread_id
                 && !campfire_db::ChannelThread::find(tx.conn(), thread_id)?
                     .readable_by(tx.conn(), actor_id)?

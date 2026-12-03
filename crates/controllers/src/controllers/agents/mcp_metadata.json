@@ -1165,6 +1165,160 @@
         "agents/steps",
         "update"
       ]
+    },
+    {
+      "name": "swarm_claim",
+      "description": "Claim one managed task on a board you are enrolled in. The claim includes the request and fenced lease, or is null if no task is available.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "board_id": {
+            "type": "integer",
+            "description": "Managed board id.",
+            "minimum": 1
+          },
+          "wait_seconds": {
+            "type": "integer",
+            "description": "Seconds to wait for work. Defaults to 0.",
+            "minimum": 0,
+            "maximum": 25
+          }
+        },
+        "required": [
+          "board_id"
+        ]
+      },
+      "throttle": [
+        120,
+        "agents/swarm",
+        "claim"
+      ]
+    },
+    {
+      "name": "swarm_renew",
+      "description": "Extend the current fenced lease up to the task deadline.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "integer",
+            "description": "Managed task id.",
+            "minimum": 1
+          },
+          "fence": {
+            "type": "string",
+            "description": "Opaque fence from the current lease."
+          }
+        },
+        "required": [
+          "task_id",
+          "fence"
+        ]
+      },
+      "throttle": [
+        120,
+        "agents/swarm",
+        "renew"
+      ]
+    },
+    {
+      "name": "swarm_release",
+      "description": "Release a current fenced lease so another worker can claim the task.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "integer",
+            "description": "Managed task id.",
+            "minimum": 1
+          },
+          "fence": {
+            "type": "string",
+            "description": "Opaque fence from the current lease."
+          }
+        },
+        "required": [
+          "task_id",
+          "fence"
+        ]
+      },
+      "throttle": [
+        120,
+        "agents/swarm",
+        "release"
+      ]
+    },
+    {
+      "name": "swarm_report",
+      "description": "Submit a report using the current lease. An identical retry with the same idempotency key returns the original report id.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "integer",
+            "description": "Managed task id.",
+            "minimum": 1
+          },
+          "fence": {
+            "type": "string",
+            "description": "Opaque fence from the current lease."
+          },
+          "kind": {
+            "type": "string",
+            "description": "Report outcome.",
+            "enum": [
+              "done",
+              "partial",
+              "infeasible",
+              "failed",
+              "blocked"
+            ]
+          },
+          "body": {
+            "type": "string",
+            "description": "Report text."
+          },
+          "evidence": {
+            "type": "object",
+            "description": "Evidence required for partial and infeasible reports.",
+            "properties": {
+              "obstacle": {
+                "type": "string",
+                "description": "What prevented completion."
+              },
+              "attempted": {
+                "type": "string",
+                "description": "What you tried."
+              },
+              "alternatives": {
+                "type": "string",
+                "description": "What options remain."
+              }
+            },
+            "required": [
+              "obstacle",
+              "attempted",
+              "alternatives"
+            ]
+          },
+          "idempotency_key": {
+            "type": "string",
+            "description": "Unique key for this report submission."
+          }
+        },
+        "required": [
+          "task_id",
+          "fence",
+          "kind",
+          "body",
+          "idempotency_key"
+        ]
+      },
+      "throttle": [
+        120,
+        "agents/swarm",
+        "report"
+      ]
     }
   ]
 }

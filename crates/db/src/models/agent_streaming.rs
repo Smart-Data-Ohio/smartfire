@@ -123,6 +123,17 @@ fn find_own(tx: &Tx<'_>, agent_id: i64, id: i64, streaming_only: bool) -> Result
             404,
         )));
     }
+    if let Err(error) =
+        super::swarm::boards::authorize_if_enabled(tx.conn(), message.room_id, agent_id)
+    {
+        return match error {
+            Error::Swarm(error) => Ok(PostResult::Denied(ServiceResult::fail(
+                error.code(),
+                error.status(),
+            ))),
+            other => Err(other),
+        };
+    }
     if !agent_access::capability_for_agent(
         tx.conn(),
         agent_id,
