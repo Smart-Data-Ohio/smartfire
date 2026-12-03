@@ -16,7 +16,12 @@ export type PushEnrollmentOutcome =
   | { readonly kind: "enabled"; readonly list: PushSubscriptionList; readonly endpoint: string }
   | { readonly kind: "denied"; readonly permission: "denied" | "default" }
   | { readonly kind: "unsupported" }
-  | { readonly kind: "failed"; readonly message: string };
+  | {
+      readonly kind: "failed";
+      readonly message: string;
+      /** The page didn't know whose account to enable: nothing was asked or changed. */
+      readonly accountUnknown?: true;
+    };
 
 type Worker = Pick<
   ServiceWorker,
@@ -371,20 +376,23 @@ async function replaceSaved(
 }
 
 /**
- * Saves again the subscription of `userId`, who signed out on this browser and is back. The save
- * names `userId`, so a tab still showing them after someone else signed in (a `Conflict`) saves
- * nothing: never enroll this browser for the person signed in now on another's behalf.
+ * Saves again the subscription of `userId`, who signed out on this browser and is back, and
+ * resolves whether it was saved. The save names `userId`, so a tab still showing them after
+ * someone else signed in (a `Conflict`) saves nothing and resolves false: never enroll this
+ * browser for the person signed in now on another's behalf.
  */
 async function restoreSignedOut(
   subscription: Subscription,
   deviceClass: DeviceClass,
   api: PushEnrollmentApi,
   userId: number,
-): Promise<void> {
+): Promise<boolean> {
   try {
     await savePushSubscription(subscription, deviceClass, api, { expectedUserId: userId });
+
+    return true;
   } catch (error) {
-    if (error instanceof ActionError && error.tag === "Conflict") return;
+    if (error instanceof ActionError && error.tag === "Conflict") return false;
 
     throw error;
   }
@@ -691,7 +699,11 @@ async function refreshPushSubscription(
     if (saved === undefined) {
       if (signedOut?.userId === userId && signedOut.endpoint === subscription.endpoint) {
         // The same person signed back in on this browser: its subscription is theirs again.
-        await restoreSignedOut(subscription, browser.deviceClass, api, userId);
+        const restored = await restoreSignedOut(subscription, browser.deviceClass, api, userId);
+
+        // Someone else signed in since this tab read the list: keep the record, so the person
+        // who signed out here is still restored when they sign back in.
+        if (!restored) return true;
       }
 
       clearRecord(SIGNED_OUT_KEY);
@@ -801,7 +813,7 @@ export async function enablePushNotifications(
 ): Promise<PushEnrollmentOutcome> {
   if (browser === null) return { kind: "unsupported" };
 
-  if (userId === null) return { kind: "failed", message: ACCOUNT_UNKNOWN };
+  if (userId === null) return { kind: "failed", message: ACCOUNT_UNKNOWN, accountUnknown: true };
 
   // A sign-out while the permission prompt is open stops this too.
   const epoch = signOutEpoch;

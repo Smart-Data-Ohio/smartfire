@@ -125,16 +125,31 @@ describe("push enrollment state", () => {
     const { result } = renderHook(() => usePushEnrollment(() => undefined));
 
     await waitFor(() => expect(result.current.permission).toBe("default"));
+    await waitFor(() => expect(f.getSubscription).toHaveBeenCalledOnce());
+
+    const inspected = {
+      getRegistration: f.getRegistration.mock.calls.length,
+      getSubscription: f.getSubscription.mock.calls.length,
+      pushPublicKey: vi.mocked(settings.pushPublicKey).mock.calls.length,
+    };
 
     let outcome: PushEnrollmentOutcome | null = null;
 
     await act(async () => {
       outcome = await result.current.enable();
     });
-    expect(outcome).toMatchObject({ kind: "failed" });
+    // Lets a follow-up inspection, if one were started, reach the browser.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
+    expect(outcome).toMatchObject({ kind: "failed", accountUnknown: true });
     expect(f.requestPermission).not.toHaveBeenCalled();
     expect(f.register).not.toHaveBeenCalled();
     expect(settings.createPushSubscription).not.toHaveBeenCalled();
+    // Nothing changed, so it doesn't inspect the browser or the server again either.
+    expect({
+      getRegistration: f.getRegistration.mock.calls.length,
+      getSubscription: f.getSubscription.mock.calls.length,
+      pushPublicKey: vi.mocked(settings.pushPublicKey).mock.calls.length,
+    }).toEqual(inspected);
     expect(result.current.busy).toBe(false);
   });
 

@@ -87,7 +87,8 @@ export function usePushEnrollment(
           setEndpoint(outcome.endpoint);
           setStaleKey(false);
           onEnabled(outcome.list);
-        } else {
+        } else if (outcome.kind !== "failed" || outcome.accountUnknown !== true) {
+          // Not knowing the account changed nothing, so there's nothing new to inspect.
           refresh();
         }
 

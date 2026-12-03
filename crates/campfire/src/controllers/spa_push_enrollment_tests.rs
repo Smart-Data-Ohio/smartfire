@@ -817,15 +817,21 @@ async fn a_list_expecting_someone_else_conflicts_and_without_it_lists_as_before(
         .await;
     assert!(listed(&davids));
 
-    // A stale tab still showing Kevin, or naming no account at all, under David's session.
-    for expected in [KEVIN.to_string(), format!("{DAVID}x"), String::new()] {
-        let reply = spa
-            .send(get(&format!("{PATH}?expectedUserId={expected}")))
-            .await;
+    // A stale tab still showing Kevin, or naming no account at all, under David's session. A bare
+    // key, an array or a hash is present but names no one, so it conflicts rather than lists.
+    for query in [
+        format!("expectedUserId={KEVIN}"),
+        format!("expectedUserId={DAVID}x"),
+        "expectedUserId=".to_string(),
+        "expectedUserId".to_string(),
+        format!("expectedUserId[]={DAVID}"),
+        format!("expectedUserId[a]={DAVID}"),
+    ] {
+        let reply = spa.send(get(&format!("{PATH}?{query}"))).await;
         assert_eq!(
             reply.status,
             StatusCode::CONFLICT,
-            "{expected}: {}",
+            "{query}: {}",
             reply.text()
         );
         let error: api::ApiErrorResponse = parse(&reply);

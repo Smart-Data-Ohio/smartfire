@@ -306,6 +306,7 @@ describe("explicit browser push enrollment", () => {
     const unknown = {
       kind: "failed",
       message: "Couldn't tell who is signed in. Reload the page and try again.",
+      accountUnknown: true,
     };
 
     expect(await enablePushNotifications(f.browser, f.api, null)).toEqual(unknown);
@@ -989,21 +990,35 @@ describe("background refreshes that race other devices and interruptions", () =>
     f.unsubscribe.mockRejectedValue(new Error("unsubscribe failed"));
     await releasePushAfterSignOut(f.subscription, 7);
 
+    const record = localStorage.getItem(SIGNED_OUT);
+
+    expect(record).not.toBeNull();
+
     // Bob signs in just after this older tab, still showing Ada, read her rows: the save is refused.
     f.getSubscription.mockResolvedValue(f.subscription);
     f.pushSubscriptions.mockResolvedValue({ pushSubscriptions: [] });
-    f.createPushSubscription.mockRejectedValue(
+    f.createPushSubscription.mockRejectedValueOnce(
       new ActionError("Conflict", "Signed in as someone else."),
     );
     await expect(tryRefreshPushSubscription(f.browser, f.api)).resolves.toBe(true);
     expect(f.createPushSubscription).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ endpoint: ENDPOINT, expectedUserId: 7 }),
     );
+    // Ada's record survives the refusal, so she is still restored once she is back.
+    expect(localStorage.getItem(SIGNED_OUT)).toBe(record);
+
+    // Ada signs back in: her next refresh saves her subscription again and clears the record.
+    f.createPushSubscription.mockResolvedValueOnce(LIST);
+    await expect(tryRefreshPushSubscription(f.browser, f.api)).resolves.toBe(true);
+    expect(f.createPushSubscription).toHaveBeenCalledTimes(2);
+    expect(f.createPushSubscription).toHaveBeenLastCalledWith(
+      expect.objectContaining({ endpoint: ENDPOINT, expectedUserId: 7 }),
+    );
     expect(localStorage.getItem(SIGNED_OUT)).toBeNull();
 
-    // The record is gone, so nothing tries again for anyone.
+    // The record is gone, so a row removed since stays removed.
     await tryRefreshPushSubscription(f.browser, f.api);
-    expect(f.createPushSubscription).toHaveBeenCalledOnce();
+    expect(f.createPushSubscription).toHaveBeenCalledTimes(2);
   });
 
   it("fails enabling, keeping the old-key subscription, when the saved rows can't be read", async () => {

@@ -1382,17 +1382,25 @@ async fn push_subscription_list(c: &mut Ctx, user_id: i64) -> Result {
     c.json(StatusCode::OK, &list)
 }
 
-/// With `?expectedUserId=` naming anyone but the signed-in person (or not a whole number) it 409s,
-/// so a tab still showing an earlier account learns that before it changes this browser's
-/// subscription. Without it the list is answered as before.
+/// With `?expectedUserId=` naming anyone but the signed-in person (or not a whole number, or not
+/// a single value at all) it 409s, so a tab still showing an earlier account learns that before
+/// it changes this browser's subscription. Without it the list is answered as before.
 async fn index_push_subscriptions(c: &mut Ctx) -> Result {
     let user = human_viewer(c).await?;
-    if c.param_str("expectedUserId")
-        .is_some_and(|expected| expected.parse::<i64>() != Ok(user.id))
+    if c.param("expectedUserId")
+        .is_some_and(|expected| !names_user(expected, user.id))
     {
         return Err(signed_in_as_someone_else(c));
     }
     push_subscription_list(c, user.id).await
+}
+
+/// Whether a query parameter is exactly the whole number `user_id`: a bare key, an array or a
+/// hash names no one.
+fn names_user(param: &Param, user_id: i64) -> bool {
+    param
+        .as_str()
+        .is_some_and(|expected| expected.parse::<i64>() == Ok(user_id))
 }
 
 /// A push change from a tab that expected another account than the session's.
