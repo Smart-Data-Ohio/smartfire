@@ -172,6 +172,7 @@ async fn cutover_d_duplicate_google_account_is_invalid_before_persistence() {
     let duplicate = ConnectionGrant {
         user_id: DAVID,
         email: "other@gmail.test".into(),
+        google_subject: None,
         access_token: None,
         access_token_expires_at: None,
         refresh_token: None,
@@ -194,6 +195,7 @@ async fn cutover_d_duplicate_google_account_is_invalid_before_persistence() {
                 ConnectionGrant {
                     user_id: DAVID,
                     email: "other@gmail.test".into(),
+                    google_subject: None,
                     access_token: None,
                     access_token_expires_at: None,
                     refresh_token: None,
@@ -283,6 +285,7 @@ async fn connect_google(a: &TestApp) {
                 ConnectionGrant {
                     user_id: DAVID,
                     email: "david@gmail.test".into(),
+                    google_subject: Some("sub-david".into()),
                     access_token: Some(format!("access-token-{DAVID}")),
                     refresh_token: Some(format!("refresh-token-{DAVID}")),
                     access_token_expires_at: Some(tx.now().since(SignedDuration::from_hours(1))),

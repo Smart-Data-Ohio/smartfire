@@ -13,6 +13,11 @@ export const ChallengeState = Schema.Struct({
   rememberDevice: Schema.Boolean,
 });
 
+export const Navigate = Schema.Struct({
+  kind: Schema.Literal("navigate"),
+  location: Schema.String,
+});
+
 export const AuthResponse = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("signedIn"), location: Schema.String }),
   Schema.Struct({ kind: Schema.Literal("secondFactorRequired"), challenge: ChallengeState }),

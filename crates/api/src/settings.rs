@@ -101,6 +101,10 @@ pub fn routes() -> Router<Kit> {
             put(unparsed_action(connect_fizzy)).delete(action(disconnect_fizzy)),
         )
         .route(
+            "/api/v1/google/connect",
+            post(unparsed_action(connect_google)),
+        )
+        .route(
             "/api/v1/settings/google_connection",
             axum::routing::delete(action(disconnect_google)),
         )
@@ -230,6 +234,10 @@ endpoint!(
 endpoint!(
     /// `DELETE /api/v1/settings/fizzy_connection`
     disconnect_fizzy => unlink_fizzy
+);
+endpoint!(
+    /// `POST /api/v1/google/connect`
+    connect_google => start_google_connection
 );
 endpoint!(
     /// `DELETE /api/v1/settings/google_connection`
@@ -1529,13 +1537,40 @@ async fn unlink_fizzy(c: &mut Ctx) -> Result {
     integration_reply(c, id, Ok(notice)).await
 }
 
-async fn unlink_google(c: &mut Ctx) -> Result {
+async fn require_google_connection(c: &mut Ctx) -> Result<User> {
     let user = viewer(c).await?;
     google_connections::configured(c).map_err(|error| match error {
         Error::Status(StatusCode::NOT_FOUND) => Error::NotFound,
         error => error,
     })?;
     crate::admin::require_sudo(c).await?;
+    Ok(user)
+}
+
+#[derive(serde::Deserialize)]
+struct GoogleConnect {
+    #[serde(default)]
+    features: Vec<String>,
+}
+
+async fn start_google_connection(c: &mut Ctx) -> Result {
+    require_google_connection(c).await?;
+    let request: GoogleConnect = body(c).await?;
+    let drive = request.features.iter().any(|feature| feature == "drive");
+    let location = google_connections::start_connection(c, drive);
+    c.no_store();
+    c.json(
+        StatusCode::OK,
+        &api::AuthResponse::Navigate {
+            location,
+            push_subscription_removed: None,
+            push_subscription_owner_id: None,
+        },
+    )
+}
+
+async fn unlink_google(c: &mut Ctx) -> Result {
+    let user = require_google_connection(c).await?;
     let id = user.id;
     let notice = google_connections::disconnect_user(c, user).await?;
     integration_reply(c, id, Ok(notice)).await

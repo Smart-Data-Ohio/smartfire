@@ -14,14 +14,26 @@ pub const SERVICE_WORKER_JS: &str = include_str!("../pwa/service_worker.js");
 /// they do not wake the worker during a script swap. After a push sets the badge, it tells open
 /// windows to reconcile against their live sidebar, even if the browser denied the badge update.
 /// Parity tests apply exactly these to the frozen Rails body.
-pub const SERVICE_WORKER_SPA_PATCH: [(&str, &str); 6] = [
+pub const SERVICE_WORKER_SPA_PATCH: [(&str, &str); 7] = [
     (
         "const OFFLINE_URL = \"/offline.html\"\n",
         "const OFFLINE_URL = \"/offline.html\"\n\
          // The SPA worker's build caches outlive a switch to this worker: SPA tabs still open on an\n\
          // older build keep loading its chunks from them. They are read here, never written.\n\
          const SPA_CACHE_PREFIX = \"smartfire-spa-\"\n\
-         const SPA_ASSETS = \"/app/assets/\"\n",
+         const SPA_ASSETS = \"/app/assets/\"\n\
+         const OAUTH_NAVIGATION_PATHS = [\n\
+         \x20 \"/google/callback\",\n\
+         \x20 \"/session/google/callback\",\n\
+         \x20 \"/github/app/callback\",\n\
+         \x20 \"/github/app/connect\",\n\
+         \x20 \"/slack/oauth/callback\",\n\
+         \x20 \"/slack/oauth/start\"\n\
+         ]\n\n\
+         function isOauthNavigation(url) {\n\
+         \x20 const path = url.pathname.replace(/\\.[^/.]+$/, \"\")\n\
+         \x20 return OAUTH_NAVIGATION_PATHS.includes(path) || url.pathname.startsWith(\"/oauth/\")\n\
+         }\n",
     ),
     (
         "keys.filter((key) => key !== STATIC_CACHE)",
@@ -36,6 +48,10 @@ pub const SERVICE_WORKER_SPA_PATCH: [(&str, &str); 6] = [
          \x20 }\n",
     ),
     (
+        "  if (request.mode === \"navigate\") {\n",
+        "  if (request.mode === \"navigate\" && !isOauthNavigation(url)) {\n",
+    ),
+    (
         "self.addEventListener(\"install\", (event) => {\n\
          \x20 event.waitUntil(\n\
          \x20   caches.open(STATIC_CACHE)\n\
@@ -46,16 +62,26 @@ pub const SERVICE_WORKER_SPA_PATCH: [(&str, &str); 6] = [
         "// Pass-through requests reach the network without waking the worker during a script swap.\n\
          async function installNetworkRoute(event) {\n\
          \x20 if (!(\"addRoutes\" in event) || typeof event.addRoutes !== \"function\") return\n\n\
+         \x20 const oauthRoutes = [\n\
+         \x20   ...OAUTH_NAVIGATION_PATHS.map((path) => `${new URL(path, self.location.origin).href}{.:format}?`),\n\
+         \x20   `${new URL(\"/oauth/\", self.location.origin).href}*`\n\
+         \x20 ].map((urlPattern) => ({\n\
+         \x20   condition: { requestMethod: \"GET\", requestMode: \"navigate\", urlPattern },\n\
+         \x20   source: \"network\"\n\
+         \x20 }))\n\n\
          \x20 try {\n\
-         \x20   await event.addRoutes({\n\
-         \x20     condition: { not: { or: [\n\
-         \x20       { requestMethod: \"GET\", requestMode: \"navigate\" },\n\
-         \x20       { requestMethod: \"GET\", urlPattern: new URL(\"/assets/*\", self.location.origin).href },\n\
-         \x20       { requestMethod: \"GET\", urlPattern: new URL(`${SPA_ASSETS}*`, self.location.origin).href },\n\
-         \x20       { requestMethod: \"GET\", urlPattern: new URL(OFFLINE_URL, self.location.origin).href }\n\
-         \x20     ] } },\n\
-         \x20     source: \"network\"\n\
-         \x20   })\n\
+         \x20   await event.addRoutes([\n\
+         \x20     ...oauthRoutes,\n\
+         \x20     {\n\
+         \x20       condition: { not: { or: [\n\
+         \x20         { requestMethod: \"GET\", requestMode: \"navigate\" },\n\
+         \x20         { requestMethod: \"GET\", urlPattern: new URL(\"/assets/*\", self.location.origin).href },\n\
+         \x20         { requestMethod: \"GET\", urlPattern: new URL(`${SPA_ASSETS}*`, self.location.origin).href },\n\
+         \x20         { requestMethod: \"GET\", urlPattern: new URL(OFFLINE_URL, self.location.origin).href }\n\
+         \x20       ] } },\n\
+         \x20       source: \"network\"\n\
+         \x20     }\n\
+         \x20   ])\n\
          \x20 } catch {\n\
          \x20   // Older implementations expose addRoutes but reject not/or; keep the fetch handler.\n\
          \x20 }\n\

@@ -1044,7 +1044,8 @@ pub enum SessionStart {
 
 /// `start_new_session_for(user)`: a new session created after first-run or registration.
 pub async fn start_new_session_for(c: &mut Ctx, user: User) -> Result<Session> {
-    let SessionStart::Started(session) = start_session(c, user, false, None, None).await? else {
+    let SessionStart::Started(session) = start_session(c, user, false, None, None, true).await?
+    else {
         unreachable!("registration has no sign-in proof");
     };
     Ok(*session)
@@ -1053,7 +1054,8 @@ pub async fn start_new_session_for(c: &mut Ctx, user: User) -> Result<Session> {
 /// A verified session for fixture sign-ins.
 #[cfg(feature = "test-support")]
 pub async fn start_new_verified_session_for(c: &mut Ctx, user: User) -> Result<Session> {
-    let SessionStart::Started(session) = start_session(c, user, true, None, None).await? else {
+    let SessionStart::Started(session) = start_session(c, user, true, None, None, true).await?
+    else {
         unreachable!("fixture sign-in has no sign-in proof");
     };
     Ok(*session)
@@ -1065,8 +1067,17 @@ pub async fn start_sign_in_session_for(
     user: User,
     proof: Option<PasswordSignInProof>,
     remembered_token: Option<String>,
+    grant_sudo: bool,
 ) -> Result<SessionStart> {
-    start_session(c, user, remembered_token.is_some(), proof, remembered_token).await
+    start_session(
+        c,
+        user,
+        remembered_token.is_some(),
+        proof,
+        remembered_token,
+        grant_sudo,
+    )
+    .await
 }
 
 async fn start_session(
@@ -1075,6 +1086,7 @@ async fn start_session(
     two_factor_verified: bool,
     proof: Option<PasswordSignInProof>,
     remembered_token: Option<String>,
+    grant_sudo: bool,
 ) -> Result<SessionStart> {
     let existing_device_id = c.cookies.signed("device_id");
     let device_id = existing_device_id.clone().unwrap_or_else(new_device_id);
@@ -1129,11 +1141,36 @@ async fn start_session(
         {
             set_device_cookie(c, device_id)?;
         }
-        session_keys::clear_confirmations(c.session());
-        authenticated_as(c, (**session).clone(), Some(user), true).await?;
-        c.form_authenticity_token();
+        complete_sign_in(c, (**session).clone(), user, grant_sudo).await?;
     }
     Ok(started)
+}
+
+/// Install a new session after all required sign-in checks have passed.
+///
+/// Credentialed sign-ins (password, Google) pass `grant_sudo` and receive a session-bound
+/// post-login sudo window once the session is two-step verified (or the member needs no second
+/// step). A credentialed sign-in by an unenrolled member gets no sudo yet: the window is deferred
+/// to the end of mandatory enrollment (`two_factor::setup_create`). Transfer-link sign-ins pass
+/// `grant_sudo = false` and get neither.
+pub async fn complete_sign_in(
+    c: &mut Ctx,
+    session: Session,
+    user: User,
+    grant_sudo: bool,
+) -> Result<()> {
+    let session_id = session.id;
+    let verified = !user.requires_two_factor() || session.two_factor_verified();
+    authenticated_as(c, session, Some(user), true).await?;
+    let now = c.now();
+    session_keys::clear_confirmations(c.session());
+    match (grant_sudo, verified) {
+        (true, true) => session_keys::mark_sudo_verified_for_session(c.session(), session_id, now),
+        (true, false) => session_keys::defer_sudo_until_enrollment(c.session(), session_id, now),
+        (false, _) => {}
+    }
+    c.form_authenticity_token();
+    Ok(())
 }
 
 /// `ensure_device_cookie`: the browser's `device_id` (new-device sign-in alerts key on it), minted

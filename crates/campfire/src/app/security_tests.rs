@@ -1297,15 +1297,31 @@ async fn agent_bearer_tokens_are_refused_not_sent_to_sign_in() {
 
 #[tokio::test]
 async fn sudo_mode_stashes_the_request_until_confirmed() {
-    use crate::concerns::{require_sudo_mode, session_keys};
+    use crate::concerns::{CurrentSession, require_sudo_mode, sudo};
 
+    async fn install_session(c: &mut campfire_kit::Ctx) {
+        let session = campfire_db::Session {
+            id: 42,
+            user_id: 1,
+            token: "test-session".into(),
+            user_agent: None,
+            ip_address: None,
+            device_id: None,
+            last_active_at: campfire_db::Timestamp::from_jiff(c.now()),
+            two_factor_verified_at: Some(campfire_db::Timestamp::from_jiff(c.now())),
+            created_at: campfire_db::Timestamp::from_jiff(c.now()),
+            updated_at: campfire_db::Timestamp::from_jiff(c.now()),
+        };
+        c.set_current(CurrentSession(session));
+    }
     async fn guarded(c: &mut campfire_kit::Ctx) -> campfire_kit::Result {
+        install_session(c).await;
         require_sudo_mode(c).await?;
         Ok(c.html("done"))
     }
     async fn confirm(c: &mut campfire_kit::Ctx) -> campfire_kit::Result {
-        let now = c.now();
-        session_keys::mark_sudo_verified(c.session(), now);
+        install_session(c).await;
+        sudo::mark_verified(c);
         Ok(c.html("confirmed"))
     }
 
@@ -1354,7 +1370,7 @@ async fn sudo_mode_stashes_the_request_until_confirmed() {
     let stashed = app.session(&cookie);
     assert_eq!(
         stashed["sudo_pending_request"],
-        json!({ "method": "GET", "path": "/danger?x=1", "params": null, "origin": "/rooms/1", "session_id": null })
+        json!({ "method": "GET", "path": "/danger?x=1", "params": null, "origin": "/rooms/1", "session_id": 42 })
     );
 
     let confirmed = send(

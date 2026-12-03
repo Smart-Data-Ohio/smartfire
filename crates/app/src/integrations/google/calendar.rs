@@ -5,7 +5,8 @@ use campfire_db::{
     Timestamp,
     models::{
         google_account::GoogleAccount,
-        google_calendar::{DisconnectCleanupJob, WatchChannelJob},
+        google_calendar::{CleanupOwner, DisconnectCleanupJob, WatchChannelJob},
+        google_connection::CapturedChannel,
         room_delete::RemoteDeleteJob,
     },
 };
@@ -82,8 +83,8 @@ pub async fn usable(app: &App, user_id: i64) -> api::Result<bool> {
         .await?)
 }
 async fn cleanup_job(app: App, job: Cleanup, execution: Execution) -> JobResult {
-    let (ids, blob, id) = job.0.0;
-    finish_cleanup(cleanup(&app, ids, blob, id).await, &execution, id)
+    let (ids, blob, id, owner) = job.0.0;
+    finish_cleanup(cleanup(&app, ids, blob, id, owner).await, &execution, id)
 }
 /// Rails' retry_on block reports exhausted cleanup failures and completes the job.
 pub(crate) fn finish_cleanup(
@@ -131,12 +132,22 @@ pub(crate) fn application_result(result: api::Result<()>, _execution: &Execution
     }
 }
 
+/// Calendar::DisconnectCleanupJob: deletes the disconnected grant's remote copies, then revokes
+/// it, with the credentials it carries and never the ones stored now. `owner` names the member
+/// and the Google account the copies were in. The member may have reconnected since, even while
+/// a token refresh was in flight, so what is live is checked right before each delete is sent
+/// and before the revocation: a copy may have been republished under its deterministic ID, and
+/// the grant may be in use again.
 pub async fn cleanup(
     app: &App,
     ids: Vec<String>,
     blob: Value,
     account_id: Option<i64>,
+    owner: Option<CleanupOwner>,
 ) -> api::Result<()> {
+    let account = account_id
+        .map(|id| id.to_string())
+        .unwrap_or_else(|| "unknown".into());
     let snapshot = if let Some(s) = blob.as_str() {
         calendar_credentials::decrypt_snapshot(&app.secrets, s, app.clock.now())
     } else {
@@ -159,10 +170,13 @@ pub async fn cleanup(
     };
     let Some(snapshot) = snapshot else {
         tracing::warn!(
-            "Calendar::DisconnectCleanupJob skipped cleanup for account {}: credentials expired or unreadable",
-            account_id
-                .map(|id| id.to_string())
-                .unwrap_or_else(|| "unknown".into())
+            "Calendar::DisconnectCleanupJob skipped cleanup for account {account}: credentials expired or unreadable"
+        );
+        return Ok(());
+    };
+    let Some(owner) = cleanup_owner(app, owner, account_id).await? else {
+        tracing::warn!(
+            "Calendar::DisconnectCleanupJob skipped cleanup for account {account}: its owner is unknown"
         );
         return Ok(());
     };
@@ -171,16 +185,20 @@ pub async fn cleanup(
     for id in ids {
         let path = format!("{}/{id}", api::EVENTS);
         match api
-            .request_with(
+            .request_with_unless(
                 &mut credentials,
                 &app.db,
                 &app.secrets,
                 ApiRequest::calendar(Method::DELETE, &path, None),
                 now(app),
+                || republished(app, owner.clone(), id.clone()),
             )
             .await
         {
-            Ok(_) | Err(api::Error::NotFound(_) | api::Error::Unauthorized(_)) => {}
+            Ok(None) => tracing::warn!(
+                "Calendar::DisconnectCleanupJob kept {id}: the member reconnected to its calendar"
+            ),
+            Ok(Some(_)) | Err(api::Error::NotFound(_) | api::Error::Unauthorized(_)) => {}
             Err(e) if e.unavailable() => return Err(e),
             Err(api::Error::Storage(e)) => return Err(e.into()),
             Err(e) => tracing::warn!(
@@ -190,10 +208,14 @@ pub async fn cleanup(
             ),
         }
     }
-    match api
-        .revoke_token(credentials.tokens.refresh_token.as_deref())
-        .await
-    {
+    let refresh_token = credentials.tokens.refresh_token.clone();
+    if grant_in_use(app, owner, refresh_token.clone()).await? {
+        tracing::warn!(
+            "Calendar::DisconnectCleanupJob kept the grant: the member reconnected with it"
+        );
+        return Ok(());
+    }
+    match api.revoke_token(refresh_token.as_deref()).await {
         Ok(true) => {}
         Ok(false) => {
             tracing::warn!("Calendar::DisconnectCleanupJob could not revoke the grant: rejected")
@@ -205,6 +227,91 @@ pub async fn cleanup(
         ),
     }
     Ok(())
+}
+/// Whose calendar the cleanup's copies were in. A job queued before the owner was recorded
+/// names only the account row it was queued for, which identifies the owner while it remains (a
+/// deactivation keeps it). A disconnect deletes that row, and a reconnect's new row could hold
+/// the same calendar and even the same token, so without the row there is no owner to check
+/// against and the cleanup must not run.
+async fn cleanup_owner(
+    app: &App,
+    owner: Option<CleanupOwner>,
+    account_id: Option<i64>,
+) -> api::Result<Option<CleanupOwner>> {
+    if owner.is_some() {
+        return Ok(owner);
+    }
+    let Some(id) = account_id else {
+        return Ok(None);
+    };
+    Ok(app
+        .db
+        .read(move |conn| {
+            Ok(GoogleAccount::find(conn, id)?
+                .as_ref()
+                .map(CleanupOwner::of))
+        })
+        .await?)
+}
+/// Whether `live`, the member's stored grant, addresses the calendar `owner`'s copies were in:
+/// the same Google subject, or any grant when the disconnected one never recorded its subject.
+fn in_calendar(owner: &CleanupOwner, live: &GoogleAccount) -> bool {
+    owner.google_subject.is_none() || live.google_subject == owner.google_subject
+}
+/// Whether the remote copy `google_event_id` may be the member's again: they reconnected to the
+/// calendar it is in, and its ID is derived from the event and member, so a republish reuses it.
+async fn republished(app: &App, owner: CleanupOwner, google_event_id: String) -> api::Result<bool> {
+    Ok(app
+        .db
+        .read_snapshot(move |conn| {
+            let Some(live) = GoogleAccount::for_user(conn, owner.user_id)?
+                .filter(|live| in_calendar(&owner, live))
+            else {
+                return Ok(false);
+            };
+            Ok(live.connected()
+                || conn.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM event_calendar_entries WHERE user_id=? AND google_event_id=?)",
+                    rusqlite::params![owner.user_id, google_event_id],
+                    |r| r.get::<_, bool>(0),
+                )?)
+        })
+        .await?)
+}
+/// Whether revoking `refresh_token` would cut off the member's live connection: it stores the
+/// same token again, or it is to the same Google account, whose grant Google revokes as a whole.
+async fn grant_in_use(
+    app: &App,
+    owner: CleanupOwner,
+    refresh_token: Option<String>,
+) -> api::Result<bool> {
+    let enc = ArEncryption::new(&app.secrets);
+    Ok(app
+        .db
+        .read(move |conn| {
+            Ok(
+                GoogleAccount::for_user(conn, owner.user_id)?.is_some_and(|live| {
+                    live.connected()
+                        && (in_calendar(&owner, &live)
+                            || refresh_token.as_deref().is_some_and(|token| {
+                                live.refresh_token(&enc).ok().flatten().as_deref() == Some(token)
+                            }))
+                }),
+            )
+        })
+        .await?)
+}
+/// Whether `grant`, the account a sync loaded its credentials from, still holds the member's
+/// calendar: a reconnect to another Google account since then makes its copies stale.
+pub(super) fn holds_calendar(
+    conn: &campfire_db::Connection,
+    user_id: i64,
+    grant: Option<&GoogleAccount>,
+) -> campfire_db::Result<bool> {
+    let Some(grant) = grant else {
+        return Ok(false);
+    };
+    Ok(GoogleAccount::for_user(conn, user_id)?.is_some_and(|current| current.same_calendar(grant)))
 }
 async fn remote_job(app: App, job: Remote, execution: Execution) -> JobResult {
     let (user_id, id) = job.0.0;
@@ -433,6 +540,49 @@ pub async fn stop_remote(app: &App, user_id: i64) -> api::Result<Option<i64>> {
         }
     }
     Ok(Some(id))
+}
+
+/// [`stop_remote`] for a committed disconnect: stops the channel it removed, with the grant it
+/// removed. Those credentials are used as they were stored, refreshed with their own refresh
+/// token if expired, and never swapped for a grant a reconnect stored since. Best effort: a
+/// grant that can't be read or used leaves the channel to expire.
+pub async fn stop_channel(app: &App, account: &GoogleAccount, channel: &CapturedChannel) {
+    let Some(resource_id) = channel.resource_id.as_deref().filter(|s| !api::blank(s)) else {
+        return;
+    };
+    let enc = ArEncryption::new(&app.secrets);
+    let tokens = match (account.access_token(&enc), account.refresh_token(&enc)) {
+        (Ok(access_token), Ok(refresh_token)) => Snapshot {
+            access_token,
+            refresh_token,
+            access_token_expires_at: account.access_token_expires_at.map(Timestamp::jiff),
+        },
+        _ => return,
+    };
+    if !account.connected()
+        || !account.calendar()
+        || tokens.refresh_token.as_deref().is_none_or(api::blank)
+    {
+        return;
+    }
+    let payload = json!({"id":channel.channel_id,"resourceId":resource_id});
+    if let Err(e) = app
+        .google
+        .api()
+        .request_with(
+            &mut Credentials::snapshot(tokens),
+            &app.db,
+            &app.secrets,
+            ApiRequest::calendar(Method::POST, "/calendar/v3/channels/stop", Some(&payload)),
+            now(app),
+        )
+        .await
+    {
+        tracing::warn!(
+            "Calendar::PushChannel stop failed after disconnect: {}",
+            e.class()
+        );
+    }
 }
 
 fn summary(e: &api::Error) -> String {

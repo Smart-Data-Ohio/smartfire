@@ -59,6 +59,8 @@ pub struct Env {
     /// In-process tracker for banner-only (`huddle_invitations == false`) DM rings.
     #[doc(hidden)]
     pub huddle_banner_invitations: HuddleBannerInvitations,
+    /// Single-use confirmations issued and not yet spent ([`Tx::spend_confirmation`]).
+    pub pending_confirmations: PendingConfirmations,
     /// Deterministic input providers for cross-runtime fixture comparisons. Production
     /// builds expose no provider; UUIDs remain random and insert_all uses SQLite's clock.
     #[cfg(feature = "test-support")]
@@ -184,6 +186,57 @@ impl HuddleBannerInvitations {
     }
 }
 
+/// Single-use confirmation tokens this process issued and no committed write has spent yet, each
+/// until it expires. A confirmation that lives in the encrypted session cookie can't be spent there
+/// alone: concurrent requests carrying the same cookie each hold their own copy. Only an issued
+/// token spends, so one issued before a restart (or by another process) fails closed and the
+/// member confirms again.
+#[derive(Clone, Default)]
+pub struct PendingConfirmations(Arc<Mutex<std::collections::HashMap<String, Timestamp>>>);
+
+impl PendingConfirmations {
+    fn lock(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, Timestamp>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn issue(&self, token: String, expires_at: Timestamp, now: Timestamp) {
+        let mut pending = self.lock();
+        pending.retain(|_, expires_at| *expires_at > now);
+        if expires_at > now {
+            pending.insert(token, expires_at);
+        }
+    }
+
+    /// Takes `token` if it was issued and is still good at `now`, dropping expired tokens.
+    fn take(&self, token: &str, now: Timestamp) -> Option<Timestamp> {
+        let mut pending = self.lock();
+        pending.retain(|_, expires_at| *expires_at > now);
+        pending.remove(token)
+    }
+}
+
+/// A confirmation taken by a write that has not committed yet: dropped without
+/// [`Self::spent`] (the write rolled back), it goes back to the pending ones.
+struct SpendingConfirmation {
+    pending: PendingConfirmations,
+    token: Option<String>,
+    expires_at: Timestamp,
+}
+
+impl SpendingConfirmation {
+    fn spent(mut self) {
+        self.token = None;
+    }
+}
+
+impl Drop for SpendingConfirmation {
+    fn drop(&mut self) {
+        if let Some(token) = self.token.take() {
+            self.pending.lock().insert(token, self.expires_at);
+        }
+    }
+}
+
 impl Default for Env {
     fn default() -> Self {
         Self {
@@ -196,6 +249,7 @@ impl Default for Env {
             message_reference_syncs: Vec::new(),
             user_deactivation_hooks: Vec::new(),
             huddle_banner_invitations: HuddleBannerInvitations::default(),
+            pending_confirmations: PendingConfirmations::default(),
             #[cfg(feature = "test-support")]
             fixture_inputs: None,
             #[cfg(feature = "test-support")]
@@ -589,6 +643,25 @@ impl<'c> Tx<'c> {
         } else {
             finalize();
         }
+    }
+
+    /// Spends the single-use confirmation `token` with this write. Returns `false` unless the
+    /// token was issued ([`Database::issue_confirmation`]), is unexpired, and no committed write
+    /// (nor an earlier spend in this one) has spent it. A rollback, including a savepoint's,
+    /// leaves the token spendable.
+    pub fn spend_confirmation(&mut self, token: &str) -> bool {
+        let now = self.now();
+        let pending = self.env.pending_confirmations.clone();
+        let Some(expires_at) = pending.take(token, now) else {
+            return false;
+        };
+        let spending = SpendingConfirmation {
+            pending,
+            token: Some(token.to_owned()),
+            expires_at,
+        };
+        self.on_commit_success(move || spending.spent());
+        true
     }
 
     /// Rails registers a record on its first save/destroy, even before it has
@@ -1033,6 +1106,14 @@ impl Database {
 
     pub fn env(&self) -> &Env {
         &self.env
+    }
+
+    /// Issues the single-use confirmation `token`, good until `expires_at`, for one write to
+    /// spend ([`Tx::spend_confirmation`]).
+    pub fn issue_confirmation(&self, token: &str, expires_at: Timestamp) {
+        self.env
+            .pending_confirmations
+            .issue(token.to_owned(), expires_at, self.env.now());
     }
 
     /// Changes before and after every writer job, including its after-commit callbacks.
@@ -2172,6 +2253,135 @@ mod tests {
         })
         .unwrap();
         assert_eq!(*trace.lock().unwrap(), ["outer"]);
+    }
+
+    /// A clock that moves forward a minute on every read and counts the reads.
+    struct TickingClock {
+        start: Timestamp,
+        reads: AtomicU64,
+    }
+
+    impl Clock for TickingClock {
+        fn now(&self) -> Timestamp {
+            let reads = self.reads.fetch_add(1, Ordering::SeqCst);
+            self.start
+                .since(jiff::SignedDuration::from_mins(reads as i64))
+        }
+    }
+
+    fn confirmation_env(start: Timestamp) -> (Env, Arc<TickingClock>) {
+        let clock = Arc::new(TickingClock {
+            start,
+            reads: AtomicU64::new(0),
+        });
+        let env = Env {
+            clock: clock.clone(),
+            ..Env::default()
+        };
+        (env, clock)
+    }
+
+    fn spend(conn: &Connection, env: &Env, token: &'static str) -> bool {
+        run_write(conn, env, move |tx| Ok(tx.spend_confirmation(token))).unwrap()
+    }
+
+    #[test]
+    fn an_issued_confirmation_spends_once() {
+        let conn = Connection::open_in_memory().unwrap();
+        let start = Timestamp::from_second(1_800_000_000);
+        let (env, _) = confirmation_env(start);
+        env.pending_confirmations.issue(
+            "issued".into(),
+            start.since(jiff::SignedDuration::from_mins(10)),
+            start,
+        );
+        assert!(spend(&conn, &env, "issued"));
+        assert!(!spend(&conn, &env, "issued"), "already spent");
+        let twice = run_write(&conn, &env, |tx| {
+            env_issue(tx, "twice");
+            Ok((
+                tx.spend_confirmation("twice"),
+                tx.spend_confirmation("twice"),
+            ))
+        })
+        .unwrap();
+        assert_eq!(twice, (true, false), "one spend per write too");
+    }
+
+    fn env_issue(tx: &Tx<'_>, token: &str) {
+        let now = tx.now();
+        tx.env().pending_confirmations.issue(
+            token.into(),
+            now.since(jiff::SignedDuration::from_mins(10)),
+            now,
+        );
+    }
+
+    #[test]
+    fn a_confirmation_this_process_never_issued_fails_closed() {
+        let conn = Connection::open_in_memory().unwrap();
+        let start = Timestamp::from_second(1_800_000_000);
+        // A restart starts with nothing issued, so a confirmation from before it is refused.
+        let (env, _) = confirmation_env(start);
+        assert!(!spend(&conn, &env, "issued-before-restart"));
+    }
+
+    #[test]
+    fn an_expired_confirmation_is_refused_and_pruned_with_one_clock_reading() {
+        let conn = Connection::open_in_memory().unwrap();
+        let start = Timestamp::from_second(1_800_000_000);
+        let (env, clock) = confirmation_env(start);
+        let ledger = env.pending_confirmations.clone();
+        // Good for 90 seconds past the start: the spend's clock reads one minute later, so one
+        // reading accepts it, while a second reading (two minutes later) would refuse it.
+        let edge = start.since(jiff::SignedDuration::from_secs(90));
+        ledger.issue("edge".into(), edge, start);
+        ledger.issue(
+            "expired".into(),
+            start.since(jiff::SignedDuration::from_secs(30)),
+            start,
+        );
+        clock.reads.store(1, Ordering::SeqCst);
+        let reads = clock.clone();
+        let (spent, readings) = run_write(&conn, &env, move |tx| {
+            let before = reads.reads.load(Ordering::SeqCst);
+            let spent = tx.spend_confirmation("edge");
+            Ok((spent, reads.reads.load(Ordering::SeqCst) - before))
+        })
+        .unwrap();
+        assert!(spent, "accepted at its one reading");
+        assert_eq!(readings, 1, "one clock reading");
+        clock.reads.store(2, Ordering::SeqCst);
+        assert!(!spend(&conn, &env, "expired"));
+        assert!(ledger.lock().is_empty(), "the expired token was pruned");
+    }
+
+    #[test]
+    fn a_rolled_back_write_leaves_its_confirmation_spendable() {
+        let conn = Connection::open_in_memory().unwrap();
+        let start = Timestamp::from_second(1_800_000_000);
+        let (env, _) = confirmation_env(start);
+        env.pending_confirmations.issue(
+            "rollback".into(),
+            start.since(jiff::SignedDuration::from_mins(10)),
+            start,
+        );
+        let failed = run_write(&conn, &env, |tx| -> Result<()> {
+            assert!(tx.spend_confirmation("rollback"));
+            Err(Error::Other("injected rollback".into()))
+        });
+        assert!(failed.is_err());
+        run_write(&conn, &env, |tx| {
+            let nested = tx.savepoint(|tx| -> Result<()> {
+                assert!(tx.spend_confirmation("rollback"));
+                Err(Error::Other("injected savepoint rollback".into()))
+            });
+            assert!(nested.is_err());
+            Ok(())
+        })
+        .unwrap();
+        assert!(spend(&conn, &env, "rollback"), "still issued");
+        assert!(!spend(&conn, &env, "rollback"));
     }
 
     #[test]

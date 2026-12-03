@@ -326,7 +326,7 @@ CREATE INDEX "index_github_repository_subscriptions_on_created_by_id" ON "github
 CREATE INDEX "index_github_subscriptions_on_owner_and_repo" ON "github_repository_subscriptions" ("owner", "repo");
 CREATE UNIQUE INDEX "index_github_subscriptions_on_room_and_repo" ON "github_repository_subscriptions" ("room_id", "owner", "repo");
 CREATE INDEX "index_github_repository_subscriptions_on_room_id" ON "github_repository_subscriptions" ("room_id");
-CREATE TABLE "google_accounts" ("id" integer PRIMARY KEY AUTOINCREMENT NOT NULL, "access_token" varchar, "access_token_expires_at" datetime(6), "created_at" datetime(6) NOT NULL, "disconnected_reason" varchar, "email" varchar NOT NULL, "refresh_token" varchar, "scopes" varchar, "updated_at" datetime(6) NOT NULL, "user_id" integer NOT NULL, CONSTRAINT "fk_rails_2587a26a49"
+CREATE TABLE "google_accounts" ("id" integer PRIMARY KEY AUTOINCREMENT NOT NULL, "access_token" varchar, "access_token_expires_at" datetime(6), "created_at" datetime(6) NOT NULL, "disconnected_reason" varchar, "email" varchar NOT NULL, "refresh_token" varchar, "scopes" varchar, "updated_at" datetime(6) NOT NULL, "user_id" integer NOT NULL, google_subject varchar, CONSTRAINT "fk_rails_2587a26a49"
 FOREIGN KEY ("user_id")
   REFERENCES "users" ("id")
 );

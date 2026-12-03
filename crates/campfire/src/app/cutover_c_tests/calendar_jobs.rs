@@ -137,7 +137,12 @@ async fn cutover_c_cleanup_expired_snapshot_refreshes_before_delete_with_new_acc
     r.answer(200, json!({}));
     enqueue(
         &a,
-        DisconnectCleanupJob((vec!["orphan-id".into()], json!(blob), None)),
+        DisconnectCleanupJob((
+            vec!["orphan-id".into()],
+            json!(blob),
+            None,
+            google::cleanup_owner(DAVID),
+        )),
     )
     .await;
     assert_eq!(attempt(&a, CLEANUP, 1).await, None);
@@ -165,7 +170,12 @@ async fn cutover_c_cleanup_invalid_grant_skips_deletes_but_revokes_snapshot_refr
     r.answer(200, json!({}));
     enqueue(
         &a,
-        DisconnectCleanupJob((vec!["orphan-id".into()], json!(blob), None)),
+        DisconnectCleanupJob((
+            vec!["orphan-id".into()],
+            json!(blob),
+            None,
+            google::cleanup_owner(DAVID),
+        )),
     )
     .await;
     assert_eq!(attempt(&a, CLEANUP, 1).await, None);
@@ -184,7 +194,12 @@ async fn cutover_c_cleanup_refresh_503_retries_without_deletes_or_revoke_then_re
     account(&a, true).await;
     let (blob, _) = snapshot(&a).await;
     delete_account(&a).await;
-    let job = DisconnectCleanupJob((vec!["orphan-id".into()], json!(blob), None));
+    let job = DisconnectCleanupJob((
+        vec!["orphan-id".into()],
+        json!(blob),
+        None,
+        google::cleanup_owner(DAVID),
+    ));
     let args = serde_json::to_value(&job).unwrap();
     r.answer(503, json!({}));
     enqueue(&a, job).await;
@@ -236,7 +251,12 @@ async fn cutover_c_cleanup_revoke_500_keeps_same_durable_retry_payload() {
     delete_account(&a).await;
     r.answer(200, json!({}));
     r.answer(500, json!({}));
-    let job = DisconnectCleanupJob((vec!["orphan-id".into()], json!(blob), None));
+    let job = DisconnectCleanupJob((
+        vec!["orphan-id".into()],
+        json!(blob),
+        None,
+        google::cleanup_owner(DAVID),
+    ));
     let args = serde_json::to_value(&job).unwrap();
     enqueue(&a, job).await;
     assert!(attempt(&a, CLEANUP, 1).await.is_some());
@@ -292,7 +312,12 @@ async fn cutover_c_cleanup_exhausted_retry_logs_error_and_never_revokes() {
     let (blob, _) = snapshot(&a).await;
     delete_account(&a).await;
     r.answer(429, json!({}));
-    let job = DisconnectCleanupJob((vec!["orphan-id".into()], json!(blob), None));
+    let job = DisconnectCleanupJob((
+        vec!["orphan-id".into()],
+        json!(blob),
+        None,
+        google::cleanup_owner(DAVID),
+    ));
     let args = serde_json::to_value(&job).unwrap();
     enqueue(&a, job).await;
     // The original Rails job has an exhausted exception_executions group before perform_now.
@@ -340,7 +365,12 @@ async fn cutover_c_cleanup_unreadable_blob_warns_with_account_and_without_tokens
     let _guard = log_guard(&logs);
     enqueue(
         &a,
-        DisconnectCleanupJob((vec!["orphan-id".into()], json!(blob), Some(account_id))),
+        DisconnectCleanupJob((
+            vec!["orphan-id".into()],
+            json!(blob),
+            Some(account_id),
+            None,
+        )),
     )
     .await;
     assert_eq!(attempt(&a, CLEANUP, 1).await, None);
@@ -367,7 +397,12 @@ async fn cutover_c_cleanup_encrypted_credentials_and_job_logs_never_contain_plai
     let _guard = log_guard(&logs);
     enqueue(
         &a,
-        DisconnectCleanupJob((vec!["orphan-id".into()], json!(blob.clone()), None)),
+        DisconnectCleanupJob((
+            vec!["orphan-id".into()],
+            json!(blob.clone()),
+            None,
+            google::cleanup_owner(DAVID),
+        )),
     )
     .await;
     assert_eq!(attempt(&a, CLEANUP, 1).await, None);

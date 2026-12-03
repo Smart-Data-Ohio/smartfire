@@ -31,7 +31,7 @@ const PASSWORD = "secret123456";
 
 let network: MockNetwork;
 
-/** Where the page went: a classic form posted, a page loaded, a file saved. */
+/** Where the browser navigated or saved a file. */
 let left: string[] = [];
 
 /** Lapses the confirmation on the mock: it isn't fresh, and asks with `methods`. */
@@ -134,7 +134,7 @@ const callers = [
       );
     },
     control: () => screen.findByRole("button", { name: "Enable Drive previews" }),
-    target: "POST /google/connect features[]=drive",
+    target: "GET https://accounts.google.com/o/oauth2/v2/auth?client_id=mock",
   },
   {
     name: "the Drive picker's Enable Drive previews",
@@ -155,7 +155,7 @@ const callers = [
       );
     },
     control: () => screen.findByRole("button", { name: "Enable Drive previews" }),
-    target: "POST /google/connect features[]=drive",
+    target: "GET https://accounts.google.com/o/oauth2/v2/auth?client_id=mock",
   },
   {
     name: "Slack import's Connect Slack",
@@ -216,15 +216,6 @@ beforeEach(async () => {
       addListener: () => undefined,
       removeListener: () => undefined,
     });
-  vi.spyOn(HTMLFormElement.prototype, "submit").mockImplementation(function (
-    this: HTMLFormElement,
-  ) {
-    const fields = [...new FormData(this).entries()].flatMap(([name, value]) =>
-      name === "authenticity_token" ? [] : [`${name}=${String(value)}`],
-    );
-
-    left.push([`POST ${new URL(this.action).pathname}`, ...fields].join(" "));
-  });
   vi.spyOn(pageExit, "assign").mockImplementation((url) => {
     left.push(`GET ${url.replace(window.location.origin, "")}`);
   });
@@ -278,11 +269,15 @@ describe.each(callers)("$name", (caller) => {
   });
 });
 
+const slack = callers[3];
+
+const auditLog = callers[4];
+
 describe("confirming before a full-page action", () => {
   it("says to click again when Google takes the person away", async () => {
     await lapse(["password", "google"]);
-    await callers[0].show();
-    await userEvent.click(await callers[0].control());
+    await slack.show();
+    await userEvent.click(await slack.control());
 
     const dialog = await screen.findByRole("dialog", { name: "Confirm it's you" });
 
@@ -295,9 +290,9 @@ describe("confirming before a full-page action", () => {
 
   it("leaves a click meant for a new tab to the browser", async () => {
     await lapse();
-    await callers[4].show();
+    await auditLog.show();
 
-    const link = await callers[4].control();
+    const link = await auditLog.control();
 
     // The browser opens it; the server's own confirmation page asks there.
     fireEvent.click(link, { ctrlKey: true });
@@ -307,39 +302,39 @@ describe("confirming before a full-page action", () => {
   });
 
   it("goes only once for clicks after it left, while the confirmation is fresh", async () => {
-    await callers[0].show();
+    await slack.show();
 
-    const button = await callers[0].control();
+    const link = await slack.control();
 
-    await userEvent.click(button);
-    await waitFor(() => expect(left).toEqual([callers[0].target]));
+    await userEvent.click(link);
+    await waitFor(() => expect(left).toEqual([slack.target]));
 
-    // The page is on its way to Google: a second click doesn't send the form again.
-    await userEvent.click(button);
+    // The page is on its way to Slack: a second click doesn't navigate again.
+    await userEvent.click(link);
     await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
-    expect(left).toEqual([callers[0].target]);
+    expect(left).toEqual([slack.target]);
 
     // Back from the back-forward cache, it goes again.
     window.dispatchEvent(new Event("pageshow"));
-    await userEvent.click(button);
-    await waitFor(() => expect(left).toEqual([callers[0].target, callers[0].target]));
+    await userEvent.click(link);
+    await waitFor(() => expect(left).toEqual([slack.target, slack.target]));
   });
 
   it("a download lets the link go again after a moment, not at once", async () => {
-    await callers[4].show();
+    await auditLog.show();
 
-    const link = await callers[4].control();
+    const link = await auditLog.control();
 
     await userEvent.click(link);
-    await waitFor(() => expect(left).toEqual([callers[4].target]));
+    await waitFor(() => expect(left).toEqual([auditLog.target]));
     await userEvent.click(link);
     await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
-    expect(left).toEqual([callers[4].target]);
+    expect(left).toEqual([auditLog.target]);
 
     // The page stayed: after the moment, it saves again.
     await act(() => new Promise((resolve) => setTimeout(resolve, 1000)));
     await userEvent.click(link);
-    await waitFor(() => expect(left).toEqual([callers[4].target, callers[4].target]));
+    await waitFor(() => expect(left).toEqual([auditLog.target, auditLog.target]));
   });
 
   it("signed out meanwhile, goes on to sign in instead", async () => {
@@ -347,8 +342,8 @@ describe("confirming before a full-page action", () => {
       kind: "signedOut",
       location: "http://campfire.test/session/new",
     });
-    await callers[0].show();
-    await userEvent.click(await callers[0].control());
+    await slack.show();
+    await userEvent.click(await slack.control());
 
     await waitFor(() => expect(left).toEqual(["GET http://campfire.test/session/new"]));
     expect(toastSnapshot()).toEqual([]);
@@ -356,70 +351,52 @@ describe("confirming before a full-page action", () => {
   });
 
   it("a navigation that never happens lets the controls go again after a moment", async () => {
-    await callers[0].show();
+    await slack.show();
 
-    const button = await callers[0].control();
+    const link = await slack.control();
 
-    await userEvent.click(button);
-    await waitFor(() => expect(left).toEqual([callers[0].target]));
-    await userEvent.click(button);
+    await userEvent.click(link);
+    await waitFor(() => expect(left).toEqual([slack.target]));
+    await userEvent.click(link);
     await pause(50);
-    expect(left).toEqual([callers[0].target]);
+    expect(left).toEqual([slack.target]);
 
     // Still here and showing (a "Leave site?" prompt kept it, or the answer was empty).
     await pause(3100);
-    await userEvent.click(button);
-    await waitFor(() => expect(left).toEqual([callers[0].target, callers[0].target]));
+    await userEvent.click(link);
+    await waitFor(() => expect(left).toEqual([slack.target, slack.target]));
   });
 
   it("while the page unloads, the controls stay quiet", async () => {
-    await callers[0].show();
+    await slack.show();
 
-    const button = await callers[0].control();
+    const link = await slack.control();
 
-    await userEvent.click(button);
-    await waitFor(() => expect(left).toEqual([callers[0].target]));
+    await userEvent.click(link);
+    await waitFor(() => expect(left).toEqual([slack.target]));
     window.dispatchEvent(new Event("pagehide"));
     await pause(3100);
-    await userEvent.click(button);
+    await userEvent.click(link);
     await pause(50);
-    expect(left).toEqual([callers[0].target]);
+    expect(left).toEqual([slack.target]);
   });
 
   it("leaving the screen lets the controls go again at once", async () => {
-    await callers[0].show();
-    await userEvent.click(await callers[0].control());
-    await waitFor(() => expect(left).toEqual([callers[0].target]));
+    await slack.show();
+    await userEvent.click(await slack.control());
+    await waitFor(() => expect(left).toEqual([slack.target]));
 
     // Another screen, then back: a new visit, nothing pending.
     cleanup();
-    await callers[0].show();
-    await userEvent.click(await callers[0].control());
-    await waitFor(() => expect(left).toEqual([callers[0].target, callers[0].target]));
-  });
-
-  it("closing the Drive picker closes the dialog its check opened, and nothing goes", async () => {
-    await lapse();
-    vi.spyOn(actions.drive, "preparePicker").mockRejectedValue(new ActionError("NotFound", "404"));
-    vi.spyOn(actions.drive, "search").mockResolvedValue({ files: [] });
-    await show(<PickerHost />);
-    await userEvent.click(await screen.findByRole("button", { name: "Enable Drive previews" }));
-    await screen.findByRole("dialog", { name: "Confirm it's you" });
-
-    act(() => closePicker());
-
-    await waitFor(() =>
-      expect(screen.queryByRole("dialog", { name: "Confirm it's you" })).toBeNull(),
-    );
-    expect(confirmationGate.snapshot()).toBeNull();
-    expect(left).toEqual([]);
-    expect(toastSnapshot()).toEqual([]);
+    await slack.show();
+    await userEvent.click(await slack.control());
+    await waitFor(() => expect(left).toEqual([slack.target, slack.target]));
   });
 
   it("signed out while the dialog asks, the password goes on to sign in", async () => {
     await lapse();
-    await callers[0].show();
-    await userEvent.click(await callers[0].control());
+    await slack.show();
+    await userEvent.click(await slack.control());
 
     const dialog = await screen.findByRole("dialog", { name: "Confirm it's you" });
 
@@ -440,14 +417,55 @@ describe("confirming before a full-page action", () => {
 
   it("goes only once for a double click", async () => {
     await lapse();
-    await callers[0].show();
+    await slack.show();
 
-    const button = await callers[0].control();
+    const link = await slack.control();
 
-    await userEvent.dblClick(button);
+    await userEvent.dblClick(link);
     await confirmInDialog();
 
-    await waitFor(() => expect(left).toEqual([callers[0].target]));
+    await waitFor(() => expect(left).toEqual([slack.target]));
     expect(confirmationGate.snapshot()).toBeNull();
+  });
+});
+
+describe("Google consent", () => {
+  it("closing the Drive picker closes the dialog its consent request opened, and nothing goes", async () => {
+    await lapse();
+    vi.spyOn(actions.drive, "preparePicker").mockRejectedValue(new ActionError("NotFound", "404"));
+    vi.spyOn(actions.drive, "search").mockResolvedValue({ files: [] });
+    await show(<PickerHost />);
+    await userEvent.click(await screen.findByRole("button", { name: "Enable Drive previews" }));
+    await screen.findByRole("dialog", { name: "Confirm it's you" });
+
+    act(() => closePicker());
+
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Confirm it's you" })).toBeNull(),
+    );
+    expect(confirmationGate.snapshot()).toBeNull();
+    expect(left).toEqual([]);
+    expect(toastSnapshot()).toEqual([]);
+  });
+
+  it("keeps the click guard until navigation settles so a double click doesn't overwrite OAuth state", async () => {
+    const google = callers[0];
+
+    if (google === undefined) throw new Error("missing Google caller");
+
+    await google.show();
+
+    const button = await google.control();
+
+    await userEvent.click(button);
+    await waitFor(() => expect(left).toEqual([google.target]));
+    await userEvent.click(button);
+    await pause(50);
+    expect(left).toEqual([google.target]);
+
+    // Returning via bfcache (`pageshow`) releases the guard immediately.
+    window.dispatchEvent(new Event("pageshow"));
+    await userEvent.click(button);
+    await waitFor(() => expect(left).toEqual([google.target, google.target]));
   });
 });

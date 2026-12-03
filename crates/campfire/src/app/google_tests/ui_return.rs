@@ -66,7 +66,7 @@ async fn google_link_and_reauthentication_return_to_the_spa_with_the_same_flash_
                     "different@smartdata.net",
                 );
                 if outcome == "stale" {
-                    v["auth_time"] = json!(a.booted.app.clock.now().as_second() - 3600);
+                    v["iat"] = json!(a.booted.app.clock.now().as_second() - 3600);
                 }
                 answer(&r, v);
                 callback(&mut b, &q["state"]).await

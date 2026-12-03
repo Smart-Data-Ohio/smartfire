@@ -22,6 +22,7 @@ pub(super) struct Fresh {
     _dir: tempfile::TempDir,
     pub(super) server: FakeServer,
     pub(super) cookie: String,
+    pub(super) session_id: i64,
     pub(super) clock: std::sync::Arc<campfire_kit::FrozenClock>,
 }
 fn cases() -> Value {
@@ -115,6 +116,7 @@ impl Fresh {
             _dir: dir,
             server,
             cookie: format!("session_token={cookie}"),
+            session_id: session.id,
             clock,
         }
     }
@@ -190,7 +192,7 @@ async fn review_required_github_routes_reach_authenticated_handlers() {
     let fresh = Fresh::new(&json!({"private":false})).await;
     let raw_csrf =
         base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, [7u8; 32]);
-    let values = json!({"_csrf_token":raw_csrf,"sudo_verified_at":1767268800});
+    let values = json!({"_csrf_token":raw_csrf,"sudo_verified_at":1767268800,"sudo_verified_session_id":fresh.session_id});
     let raw = campfire_kit::RailsCrypto::new(fresh.app.secrets.clone()).encrypt_cookie(
         "_campfire_session",
         &values,

@@ -173,19 +173,29 @@ impl Api {
         if (200..300).contains(&status) {
             parse(&body, "Calendar")
         } else {
-            let code = serde_json::from_slice::<Value>(&body)
+            let error = serde_json::from_slice::<Value>(&body)
                 .ok()
-                .and_then(|v| v["error"].as_str().map(str::to_owned))
                 .unwrap_or_default();
-            Err(Error::Rejected(
-                format!("Google token exchange failed ({status} {code})")
-                    .split_whitespace()
-                    .collect::<Vec<_>>()
-                    .join(" "),
-            ))
+            let reason = error["error"].as_str().and_then(oauth_error_reason);
+            let reason =
+                reason.map_or_else(|| status.to_string(), |code| format!("{status} {code}"));
+            Err(Error::Rejected(format!(
+                "Google token exchange failed ({reason})"
+            )))
         }
     }
     pub fn email_from_id_token(&self, token: &str, now: Timestamp) -> Result<String> {
+        Ok(self.id_token_claims(token, now)?.0)
+    }
+    /// The connecting account's email and Google subject. A connection without a subject could
+    /// not be told apart from another Google account's, so it is rejected.
+    pub fn identity_from_id_token(&self, token: &str, now: Timestamp) -> Result<(String, String)> {
+        let (email, subject) = self.id_token_claims(token, now)?;
+        let subject =
+            subject.ok_or_else(|| Error::Rejected("Google rejected the connection".into()))?;
+        Ok((email, subject))
+    }
+    fn id_token_claims(&self, token: &str, now: Timestamp) -> Result<(String, Option<String>)> {
         let reject = || Error::Rejected("Google rejected the connection".into());
         let segments = token.trim_end_matches('.').split('.').collect::<Vec<_>>();
         if segments.len() != 3 {
@@ -208,11 +218,13 @@ impl Api {
         {
             return Err(reject());
         }
-        Ok(v["email"]
+        let email = v["email"]
             .as_str()
             .filter(|s| !blank(s))
             .ok_or_else(reject)?
-            .into())
+            .into();
+        let subject = v["sub"].as_str().filter(|s| !blank(s)).map(str::to_owned);
+        Ok((email, subject))
     }
     pub async fn revoke_token(&self, token: Option<&str>) -> Result<bool> {
         let (status, _) = self
@@ -256,13 +268,19 @@ impl Api {
             if let Some(mut account) = credentials.account.clone() {
                 let enc = ArEncryption::new(secrets);
                 let access = access.clone();
-                credentials.account = Some(
-                    db.write(move |tx| {
-                        account.refresh_access(tx, &enc, access.as_deref(), expiry)?;
-                        Ok(account)
+                let (current, account) = db
+                    .write(move |tx| {
+                        let current =
+                            account.refresh_access(tx, &enc, access.as_deref(), expiry)?;
+                        Ok((current, account))
                     })
-                    .await?,
-                );
+                    .await?;
+                if !current {
+                    // Reconnected while this refresh was in flight: its token belongs to the
+                    // replaced grant, so continue with the stored one instead.
+                    return self.reload(credentials, db, secrets, now).await;
+                }
+                credentials.account = Some(account);
             }
             credentials.tokens.access_token = access;
             credentials.tokens.access_token_expires_at = Some(expiry.jiff());
@@ -273,8 +291,15 @@ impl Api {
             .and_then(|v| v["error"].as_str().map(str::to_owned));
         if status == 400 && code.as_deref() == Some("invalid_grant") {
             if let Some(mut account) = credentials.account.clone() {
-                db.write(move |tx| account.mark_disconnected(tx, "Google rejected the connection"))
+                let current = db
+                    .write(move |tx| {
+                        account.mark_disconnected(tx, "Google rejected the connection")
+                    })
                     .await?;
+                if !current {
+                    // Google rejected the replaced grant, not the one stored now.
+                    return self.reload(credentials, db, secrets, now).await;
+                }
             }
             return Err(Error::Unauthorized(
                 "Google rejected the refresh token".into(),
@@ -285,6 +310,47 @@ impl Api {
             500..=599 => Error::Unavailable(format!("Google token refresh failed ({status})")),
             _ => Error::Rejected(format!("Google token refresh failed ({status})")),
         })
+    }
+    /// Swap in the stored grant after a refresh found its own superseded. The stored grant must
+    /// belong to the same Google subject: a request built for one Google account (an event ID,
+    /// a file ID) means something else, or nothing, in another's, so a subject switch abandons
+    /// the request as unavailable rather than letting a 404 read as a deleted event. The stored
+    /// access token must also still be live; otherwise the caller retries with it later.
+    async fn reload(
+        &self,
+        credentials: &mut Credentials,
+        db: &Database,
+        secrets: &Secrets,
+        now: Timestamp,
+    ) -> Result<()> {
+        let (user_id, subject) = credentials
+            .account
+            .as_ref()
+            .map(|account| (account.user_id, account.google_subject.clone()))
+            .expect("only a stored grant can be superseded");
+        let account = db
+            .read(move |c| GoogleAccount::for_user(c, user_id))
+            .await?
+            .filter(GoogleAccount::connected)
+            .ok_or_else(|| Error::Unauthorized("Google rejected the connection".into()))?;
+        if subject.is_none() || account.google_subject != subject {
+            return Err(Error::Unavailable(
+                "Google connection changed to another account during the request".into(),
+            ));
+        }
+        let reloaded = self.credentials_from_account(db, secrets, account).await?;
+        if reloaded.tokens.access_token.as_deref().is_none_or(blank)
+            || reloaded
+                .tokens
+                .access_token_expires_at
+                .is_none_or(|t| t <= now.jiff())
+        {
+            return Err(Error::Unavailable(
+                "Google connection changed during token refresh".into(),
+            ));
+        }
+        *credentials = reloaded;
+        Ok(())
     }
     pub async fn credentials(
         &self,
@@ -317,9 +383,15 @@ impl Api {
             }),
             _ => {
                 let mut account = account;
-                db.write(move |tx| account.mark_disconnected(tx, UNREADABLE_TOKEN_REASON))
+                let current = db
+                    .write(move |tx| account.mark_disconnected(tx, UNREADABLE_TOKEN_REASON))
                     .await?;
-                Err(Error::Unauthorized("Google token could not be read".into()))
+                Err(if current {
+                    Error::Unauthorized("Google token could not be read".into())
+                } else {
+                    // A reconnect replaced the unreadable grant; the stored one was not judged.
+                    Error::Unavailable("Google connection changed during the request".into())
+                })
             }
         }
     }
@@ -346,6 +418,27 @@ impl Api {
         self.exchange(credentials, db, secrets, request, now, false)
             .await
     }
+    /// [`Self::request_with`] for a request that a concurrent change can supersede, such as a
+    /// reconnect that lands while an access token refreshes. `superseded` is asked before the
+    /// request and again after each refresh, right before it is sent; `Ok(None)` means it
+    /// answered yes and nothing was sent.
+    pub async fn request_with_unless<F: Future<Output = Result<bool>>>(
+        &self,
+        credentials: &mut Credentials,
+        db: &Database,
+        secrets: &Secrets,
+        request: ApiRequest<'_>,
+        now: Timestamp,
+        superseded: impl FnMut() -> F,
+    ) -> Result<Option<Value>> {
+        let Some((status, body)) = self
+            .send_fresh(credentials, db, secrets, &request, now, superseded)
+            .await?
+        else {
+            return Ok(None);
+        };
+        classify_status(status, &body, request.drive, false).map(Some)
+    }
     /// A Drive share call. A 403 stays a refusal, and a 5xx stays a service failure; metadata
     /// reads still collapse a 403 into not-found.
     async fn share_request(
@@ -369,6 +462,29 @@ impl Api {
         now: Timestamp,
         share: bool,
     ) -> Result<Value> {
+        let (status, body) = self
+            .send_fresh(credentials, db, secrets, &request, now, || async {
+                Ok(false)
+            })
+            .await?
+            .expect("a request nothing supersedes is always sent");
+        classify_status(status, &body, request.drive, share)
+    }
+    /// Sends `request`, refreshing the access token first when it has expired and once more on a
+    /// 401. `superseded` is asked before the first send and before each send that follows a
+    /// refresh, so a refresh never carries a request past a change that superseded it.
+    async fn send_fresh<F: Future<Output = Result<bool>>>(
+        &self,
+        credentials: &mut Credentials,
+        db: &Database,
+        secrets: &Secrets,
+        request: &ApiRequest<'_>,
+        now: Timestamp,
+        mut superseded: impl FnMut() -> F,
+    ) -> Result<Option<(u16, Vec<u8>)>> {
+        if superseded().await? {
+            return Ok(None);
+        }
         if credentials.tokens.access_token.as_deref().is_none_or(blank)
             || credentials
                 .tokens
@@ -376,13 +492,19 @@ impl Api {
                 .is_none_or(|t| t <= now.jiff())
         {
             self.refresh(credentials, db, secrets, now).await?;
+            if superseded().await? {
+                return Ok(None);
+            }
         }
-        let (mut status, mut body) = self.send(credentials, &request).await?;
-        if status == 401 {
-            self.refresh(credentials, db, secrets, now).await?;
-            (status, body) = self.send(credentials, &request).await?;
+        let (status, body) = self.send(credentials, request).await?;
+        if status != 401 {
+            return Ok(Some((status, body)));
         }
-        classify_status(status, &body, request.drive, share)
+        self.refresh(credentials, db, secrets, now).await?;
+        if superseded().await? {
+            return Ok(None);
+        }
+        self.send(credentials, request).await.map(Some)
     }
     async fn send(
         &self,
@@ -674,6 +796,25 @@ impl Api {
         Ok(json!({"items":items}))
     }
 }
+
+// Log only known OAuth error codes. Provider strings and error descriptions may contain secrets.
+pub fn oauth_error_reason(reason: &str) -> Option<&str> {
+    match reason {
+        "access_denied"
+        | "admin_policy_enforced"
+        | "invalid_client"
+        | "invalid_grant"
+        | "invalid_request"
+        | "invalid_scope"
+        | "org_internal"
+        | "redirect_uri_mismatch"
+        | "server_error"
+        | "temporarily_unavailable"
+        | "unauthorized_client"
+        | "unsupported_grant_type" => Some(reason),
+        _ => None,
+    }
+}
 pub struct Credentials {
     pub tokens: Snapshot,
     account: Option<GoogleAccount>,
@@ -684,6 +825,10 @@ impl Credentials {
             tokens,
             account: None,
         }
+    }
+    /// The stored grant these credentials belong to, if they came from one.
+    pub fn account(&self) -> Option<&GoogleAccount> {
+        self.account.as_ref()
     }
 }
 pub struct ApiRequest<'a> {

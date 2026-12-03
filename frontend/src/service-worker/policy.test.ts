@@ -25,6 +25,27 @@ describe("service worker request policy", () => {
     expect(policy("/account/settings", "GET", "navigate")).toBe("navigation");
   });
 
+  it("leaves OAuth callback navigations to the browser, including their state and code", () => {
+    for (const path of [
+      "/google/callback",
+      "/session/google/callback",
+      "/github/app/callback",
+      "/github/app/connect",
+      "/slack/oauth/callback",
+      "/slack/oauth/start",
+      "/oauth/authorize",
+      "/oauth/providers/callback",
+      "/google/callback.json",
+      "/session/google/callback.json",
+      "/slack/oauth/callback.json",
+    ]) {
+      expect(policy(`${path}?state=fixture&code=fixture`, "GET", "navigate")).toBe("network");
+    }
+
+    expect(policy("/google/callbacks", "GET", "navigate")).toBe("navigation");
+    expect(policy("/google/callback.json/more", "GET", "navigate")).toBe("navigation");
+  });
+
   it("passes foreign origins, writes, shells and private requests through", () => {
     expect(policy("https://elsewhere.test/assets/application-12345678.js")).toBe("network");
     expect(policy("/app/assets/index-abcd1234.js", "POST")).toBe("network");

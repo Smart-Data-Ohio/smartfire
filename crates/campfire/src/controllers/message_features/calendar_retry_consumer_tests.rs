@@ -98,7 +98,10 @@ async fn calendar_retry_recovery_and_exhaustion_match_real_rails_jobs_with_flat_
             let crypto = rails_compat::ar_encryption::ArEncryption::new(&app.booted.app.secrets);
             app.db().write(move|tx|{
                 tx.conn().execute("DELETE FROM event_calendar_entries WHERE id!=?",[entry])?;
-                GoogleAccount::save_connection(tx,&crypto,ConnectionGrant{user_id:DAVID,email:"fixture@calendar.test".into(),access_token:Some(TOKEN.into()),refresh_token:Some("fixture-calendar-refresh".into()),access_token_expires_at:Some(Timestamp::parse_db("2026-03-02 17:00:00").unwrap()),scopes:Some(CALENDAR_SCOPE.into())})?;
+                // The seed's Rails-era grant predates google_subject; naming it the account saved
+                // below makes this a same-account reconnect, which keeps the calendar entries.
+                tx.conn().execute("UPDATE google_accounts SET google_subject='sub-fixture' WHERE user_id=?",[DAVID])?;
+                GoogleAccount::save_connection(tx,&crypto,ConnectionGrant{user_id:DAVID,email:"fixture@calendar.test".into(),google_subject:Some("sub-fixture".into()),access_token:Some(TOKEN.into()),refresh_token:Some("fixture-calendar-refresh".into()),access_token_expires_at:Some(Timestamp::parse_db("2026-03-02 17:00:00").unwrap()),scopes:Some(CALENDAR_SCOPE.into())})?;
                 if remove {tx.conn().execute("UPDATE event_attendances SET response='declined' WHERE event_id=? AND user_id=?",[id,DAVID])?;}
                 tx.conn().execute("DELETE FROM background_jobs",[])?;Ok(())
             }).await.unwrap();

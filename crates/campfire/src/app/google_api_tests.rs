@@ -11,7 +11,10 @@ use crate::{
 };
 use campfire_db::{
     Timestamp,
-    models::google_account::{ConnectionGrant, GoogleAccount},
+    models::{
+        google_account::{ConnectionGrant, GoogleAccount},
+        google_calendar::CleanupOwner,
+    },
 };
 use hyper::Method;
 use rails_compat::ar_encryption::ArEncryption;
@@ -143,6 +146,13 @@ pub async fn install(app: &TestApp, recorded: Arc<Recorded>) {
         .google
         .install_api(Api::new(config(), recorded));
 }
+/// The owner a disconnect records in the cleanup of `user_id`'s [`grant`].
+pub fn cleanup_owner(user_id: i64) -> Option<CleanupOwner> {
+    Some(CleanupOwner {
+        user_id,
+        google_subject: Some("sub-david".into()),
+    })
+}
 pub async fn grant(app: &TestApp, user_id: i64, expires: Timestamp, drive: bool) {
     let enc = ArEncryption::new(&app.booted.app.secrets);
     app.db()
@@ -153,6 +163,7 @@ pub async fn grant(app: &TestApp, user_id: i64, expires: Timestamp, drive: bool)
                 ConnectionGrant {
                     user_id,
                     email: "david@gmail.test".into(),
+                    google_subject: Some("sub-david".into()),
                     access_token: Some("access-token".into()),
                     refresh_token: Some("refresh-token".into()),
                     access_token_expires_at: Some(expires),
@@ -391,4 +402,170 @@ async fn unreadable_access(drive: bool) {
 async fn google_api_unreadable_access_disconnects_before_http() {
     unreadable_access(false).await;
     unreadable_access(true).await;
+}
+
+/// Reconnects the member, as `subject`, while the first token refresh is in flight.
+pub(crate) struct ReconnectMidRefresh {
+    inner: Arc<Recorded>,
+    db: campfire_db::Database,
+    secrets: Arc<rails_compat::Secrets>,
+    expires: Timestamp,
+    subject: &'static str,
+    reconnected: std::sync::atomic::AtomicBool,
+}
+impl ReconnectMidRefresh {
+    pub(crate) fn new(
+        inner: Arc<Recorded>,
+        app: &TestApp,
+        expires: Timestamp,
+        subject: &'static str,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            inner,
+            db: app.db().clone(),
+            secrets: app.booted.app.secrets.clone(),
+            expires,
+            subject,
+            reconnected: false.into(),
+        })
+    }
+}
+impl Client for ReconnectMidRefresh {
+    fn request<'a>(
+        &'a self,
+        host: &'a str,
+        method: Method,
+        target: &'a str,
+        headers: Vec<(String, String)>,
+        body: Vec<u8>,
+    ) -> BoxFuture<'a, Result<(u16, Vec<u8>), Unavailable>> {
+        Box::pin(async move {
+            if target == "/token"
+                && !self
+                    .reconnected
+                    .swap(true, std::sync::atomic::Ordering::SeqCst)
+            {
+                let enc = ArEncryption::new(&self.secrets);
+                let expires = self.expires;
+                let subject = self.subject;
+                self.db
+                    .write(move |tx| {
+                        GoogleAccount::save_connection(
+                            tx,
+                            &enc,
+                            ConnectionGrant {
+                                user_id: DAVID,
+                                email: "david@gmail.test".into(),
+                                google_subject: Some(subject.into()),
+                                access_token: Some("other-access-token".into()),
+                                refresh_token: Some("other-refresh-token".into()),
+                                access_token_expires_at: Some(expires),
+                                scopes: None,
+                            },
+                        )?;
+                        Ok(())
+                    })
+                    .await
+                    .unwrap();
+            }
+            self.inner
+                .request(host, method, target, headers, body)
+                .await
+        })
+    }
+}
+/// A refresh superseded by a same-subject reconnect continues with the new grant; one
+/// superseded by another Google account's grant abandons the request as unavailable, never
+/// sending it with the other account's token, and leaves that grant connected and intact.
+#[tokio::test]
+async fn a_refresh_superseded_by_a_reconnect_adopts_only_the_same_google_subject() {
+    let v = vectors();
+    let now = Timestamp::from_second(v["now"].as_i64().unwrap());
+    for subject in ["sub-david", "sub-other"] {
+        let same_subject = subject == "sub-david";
+        for (status, token_reply) in [
+            (
+                200,
+                json!({"access_token":"late-access-token","expires_in":3600}),
+            ),
+            (400, json!({"error":"invalid_grant"})),
+        ] {
+            let case = format!("{subject} {status}");
+            let a = TestApp::boot().await.expect("default seed required");
+            let r = Recorded::new(vec![]);
+            r.answer_for(Method::POST, "/token", status, token_reply);
+            r.answer(200, json!({"id":"event"}));
+            a.booted.app.google.install_api(Api::new(
+                config(),
+                ReconnectMidRefresh::new(
+                    r.clone(),
+                    &a,
+                    now.since(jiff::SignedDuration::from_hours(1)),
+                    subject,
+                ),
+            ));
+            // The first grant's access token has expired, so the call refreshes it first.
+            grant(
+                &a,
+                DAVID,
+                now.ago(jiff::SignedDuration::from_hours(1)),
+                true,
+            )
+            .await;
+            let result = a
+                .booted
+                .app
+                .google
+                .api()
+                .request(
+                    a.db(),
+                    &a.booted.app.secrets,
+                    DAVID,
+                    ApiRequest::calendar(Method::POST, api::EVENTS, Some(&json!({}))),
+                    now,
+                )
+                .await;
+            let calls = r.calls.lock().unwrap().clone();
+            if same_subject {
+                assert_eq!(result.unwrap(), json!({"id":"event"}), "{case}");
+                assert_eq!(calls.len(), 2, "{case}: {calls:?}");
+                assert_eq!(calls[1]["path"], api::EVENTS);
+                assert_eq!(
+                    calls[1]["access_token"], "other-access-token",
+                    "{case}: never the replaced grant's token"
+                );
+            } else {
+                assert!(
+                    matches!(result, Err(api::Error::Unavailable(_))),
+                    "{case}: {result:?}"
+                );
+                assert_eq!(calls.len(), 1, "{case}: only the refresh: {calls:?}");
+                assert_eq!(calls[0]["path"], "/token");
+            }
+            let account = a
+                .db()
+                .read(|c| GoogleAccount::for_user(c, DAVID))
+                .await
+                .unwrap()
+                .unwrap();
+            let enc = ArEncryption::new(&a.booted.app.secrets);
+            assert!(account.connected(), "{case}");
+            assert_eq!(account.google_subject.as_deref(), Some(subject));
+            assert_eq!(
+                account.access_token(&enc).unwrap().as_deref(),
+                Some("other-access-token"),
+                "{case}"
+            );
+            assert_eq!(
+                account.refresh_token(&enc).unwrap().as_deref(),
+                Some("other-refresh-token"),
+                "{case}"
+            );
+            assert_eq!(
+                account.drive(),
+                same_subject,
+                "{case}: Drive carries over only within one Google subject"
+            );
+        }
+    }
 }

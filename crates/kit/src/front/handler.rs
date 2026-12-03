@@ -524,13 +524,20 @@ impl RequestLog {
                 .to_string()
         };
         let forwarded_for = header("x-forwarded-for");
-        Self {
-            started: Instant::now(),
-            path: request.uri().path().to_string(),
+        let path = request.uri().path().to_string();
+        // OAuth callbacks carry provider diagnostics, state and authorization codes in their
+        // query string; omit the query completely from the request access log.
+        let query = if oauth_callback(&path) {
+            String::new()
+        } else {
             // Thruster logs the raw query; Rails' own request log filters it (`filtered_path`),
             // and here this is the only request log there is.
-            query: crate::param_filter::global()
-                .filtered_query(request.uri().query().unwrap_or("")),
+            crate::param_filter::global().filtered_query(request.uri().query().unwrap_or(""))
+        };
+        Self {
+            started: Instant::now(),
+            path,
+            query,
             method: request.method().to_string(),
             proto: match request.version() {
                 axum::http::Version::HTTP_2 => "HTTP/2.0",
@@ -649,6 +656,72 @@ impl Drop for LoggedBody {
     fn drop(&mut self) {
         if let Some(entry) = self.entry.take() {
             entry.write();
+        }
+    }
+}
+
+/// An OAuth callback path, with or without a Rails `.:format` suffix (`/google/callback.json`).
+fn oauth_callback(path: &str) -> bool {
+    let path = path
+        .rsplit_once('.')
+        .filter(|(_, format)| !format.is_empty() && !format.contains('/'))
+        .map_or(path, |(path, _)| path);
+    matches!(
+        path,
+        "/google/callback"
+            | "/session/google/callback"
+            | "/github/app/callback"
+            | "/slack/oauth/callback"
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+
+    fn test_conn() -> ConnInfo {
+        ConnInfo {
+            remote: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 12345),
+            tls: false,
+        }
+    }
+
+    #[test]
+    fn request_log_omits_query_strings_for_oauth_callbacks() {
+        for path in [
+            "/google/callback",
+            "/session/google/callback",
+            "/github/app/callback",
+            "/slack/oauth/callback",
+            "/google/callback.json",
+            "/session/google/callback.json",
+        ] {
+            let req = Request::builder()
+                .uri(format!(
+                    "{path}?error=access_denied&error_description=provider-secret&state=opaque&code=secret"
+                ))
+                .body(Body::empty())
+                .unwrap();
+            let logged = RequestLog::new(&req, &test_conn());
+            assert_eq!(logged.path, path);
+            assert!(
+                logged.query.is_empty(),
+                "OAuth callback query must not be logged for {path}: {}",
+                logged.query
+            );
+        }
+        let normal = Request::builder()
+            .uri("/rooms/1?filter=open")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(RequestLog::new(&normal, &test_conn()).query, "filter=open");
+        for path in [
+            "/google/callbacks",
+            "/google/callback./x",
+            "/x.json/google/callback.y",
+        ] {
+            assert!(!oauth_callback(path), "{path}");
         }
     }
 }

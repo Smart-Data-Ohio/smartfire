@@ -675,6 +675,7 @@ fn google_id_token() -> String {
         "aud": "test-client-id",
         "exp": 1893456000,
         "email": GOOGLE_EMAIL,
+        "sub": "url-contract-subject",
     });
     format!(
         "{}.{}.{}",

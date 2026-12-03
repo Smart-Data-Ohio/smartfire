@@ -43,6 +43,8 @@ async fn create_test_session(c: &mut campfire_kit::Ctx) -> campfire_kit::Result 
     let password = c.param_str("password").unwrap_or_default().to_owned();
     if let Some((user, _)) = crate::concerns::authenticate_by(c, email, password).await? {
         crate::concerns::start_new_verified_session_for(c, user).await?;
+        // The fixture bridge supplies an existing session for tests of settings and step-up.
+        crate::concerns::session_keys::clear_confirmations(c.session());
         let location = crate::concerns::post_authenticating_url(c).await?;
         c.redirect_to(&location)
     } else {
@@ -147,6 +149,7 @@ pub const RUST_ONLY_COLUMNS: &[(&str, &str)] = &[
     ("agents", "wake_policy"),
     ("agents", "paused_at"),
     ("agents", "paused_by_id"),
+    ("google_accounts", "google_subject"),
 ];
 
 /// Whether `table.column` is in [`RUST_ONLY_COLUMNS`].
@@ -937,6 +940,24 @@ impl Browser<'_> {
             .unwrap();
         session["sudo_verified_at"] =
             serde_json::json!(self.app.booted.app.clock.now().as_second());
+        if let Some(raw_token) = self.cookies.get("session_token") {
+            let decoded = percent_encoding::percent_decode_str(raw_token)
+                .decode_utf8()
+                .unwrap();
+            if let Some(token) = crypto.verify_signed_cookie(
+                "session_token",
+                &decoded,
+                self.app.booted.app.clock.now(),
+            ) && let Some(db_session) = self
+                .app
+                .db()
+                .read(move |conn| campfire_db::Session::find_by_token(conn, &token))
+                .await
+                .unwrap()
+            {
+                session["sudo_verified_session_id"] = serde_json::json!(db_session.id);
+            }
+        }
         let encrypted = crypto.encrypt_cookie(key, &session, None);
         self.cookies
             .insert(key.into(), campfire_kit::cookies::escape(&encrypted));

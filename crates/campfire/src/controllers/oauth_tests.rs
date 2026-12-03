@@ -422,10 +422,15 @@ fn oauth_state_at_return_json_limit(piece: &str) -> String {
 
 #[tokio::test]
 async fn oauth_signed_out_cookie_jar_returns_through_consent_and_password_sudo() {
+    use crate::concerns::session_keys::{SUDO_TIMEOUT, SUDO_VERIFIED_KEY};
+    use crate::controllers::spa::signed_out_contracts_tests::replace_session_value;
+
     let f = fixture(metadata()).await;
     let state = oauth_state_at_return_json_limit("a");
     let start = authorize_with_state(REDIRECT, &state);
     let (mut browser, path) = oauth_signed_out_to_consent(&f, &start, &state).await;
+    let expired_at = f.app.booted.app.clock.now().as_second() - SUDO_TIMEOUT.as_secs();
+    replace_session_value(&f.app, &mut browser, SUDO_VERIFIED_KEY, json!(expired_at));
     let approval = || {
         Req::new(Method::POST, &format!("{path}/approve"))
             .json_body(&json!({"name":"Signed out flow","roomIds":[],"capabilities":[]}))

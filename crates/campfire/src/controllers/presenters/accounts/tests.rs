@@ -318,9 +318,19 @@ impl Browser<'_> {
         .await
     }
 
-    // Rails test helper's grant_sudo_access: authenticate the real encrypted cookie,
-    // preserve its CSRF state, and add the same verified-at epoch value.
-    fn grant_sudo_access(&mut self) {
+    async fn grant_sudo_access(&mut self) {
+        self.set_sudo_verified_at(self.test.booted.app.clock.now().as_second())
+            .await;
+    }
+
+    async fn expire_sudo_access(&mut self) {
+        let now = self.test.booted.app.clock.now().as_second();
+        self.set_sudo_verified_at(now - crate::concerns::session_keys::SUDO_TIMEOUT.as_secs())
+            .await;
+    }
+
+    // Preserve the browser's CSRF state and the signed session.
+    async fn set_sudo_verified_at(&mut self, epoch: i64) {
         use campfire_kit::Crypto;
         let key = campfire_kit::session::SESSION_KEY;
         let crypto = campfire_kit::RailsCrypto::new(self.test.booted.app.secrets.clone());
@@ -329,7 +339,24 @@ impl Browser<'_> {
             .unwrap();
         let now = self.test.booted.app.clock.now();
         let mut data = crypto.decrypt_cookie(key, &raw, now).unwrap();
-        data["sudo_verified_at"] = now.as_second().into();
+        data["sudo_verified_at"] = epoch.into();
+        if let Some(raw_token) = self.cookies.get("session_token") {
+            let decoded = percent_encoding::percent_decode_str(raw_token)
+                .decode_utf8()
+                .unwrap();
+            if let Some(token) = crypto.verify_signed_cookie("session_token", &decoded, now)
+                && let Some(db_session) = self
+                    .test
+                    .booted
+                    .app
+                    .db
+                    .read(move |conn| campfire_db::Session::find_by_token(conn, &token))
+                    .await
+                    .unwrap()
+            {
+                data["sudo_verified_session_id"] = db_session.id.into();
+            }
+        }
         let cookie = crypto.encrypt_cookie(key, &data, None);
         self.cookies
             .insert(key.into(), campfire_kit::cookies::escape(&cookie));
@@ -930,6 +957,7 @@ async fn ws11_key_rotation_requires_sudo_and_shows_the_key_once() {
         .expect("build default parity seed");
     let mut admin = test.browser("198.51.100.113");
     admin.sign_in(&test.label("emails.david")).await;
+    admin.expire_sudo_access().await;
     let bot_id: i64 = test.label("users.bender").parse().unwrap();
     let path = format!("/account/bots/{bot_id}/key");
     let old_key = test.label("bot_keys.bender");
@@ -1032,7 +1060,7 @@ async fn manages_bots() {
     let test = boot_seed("default").await.expect("seed");
     let mut admin = test.browser("198.51.100.13");
     admin.sign_in(&test.label("emails.david")).await;
-    admin.grant_sudo_access();
+    admin.grant_sudo_access().await;
     let created = admin
         .form(
             "post",

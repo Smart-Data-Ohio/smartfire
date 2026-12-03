@@ -1,3 +1,4 @@
+import { OAUTH_NAVIGATION_PATHS } from "./policy.ts";
 import type { WorkerBuild } from "./runtime.ts";
 
 type WorkerRequest =
@@ -9,8 +10,33 @@ export interface NetworkRoute {
   readonly source: "network";
 }
 
+export interface OAuthNetworkRoute {
+  readonly condition: {
+    readonly requestMethod: "GET";
+    readonly requestMode: "navigate";
+    readonly urlPattern: string;
+  };
+  readonly source: "network";
+}
+
+export type StaticRoute = OAuthNetworkRoute | NetworkRoute;
+
 interface RoutingInstallEvent extends Event {
-  addRoutes?(route: NetworkRoute): Promise<void>;
+  addRoutes?(route: StaticRoute | readonly StaticRoute[]): Promise<void>;
+}
+
+/** OAuth start and callback navigations bypass the worker completely so state is never intercepted. */
+export function oauthNetworkRoutes(origin: string): readonly OAuthNetworkRoute[] {
+  const patterns = [
+    // `{.:format}?` also matches the routes' optional Rails format suffix (`.json`).
+    ...OAUTH_NAVIGATION_PATHS.map((path) => `${new URL(path, origin).href}{.:format}?`),
+    `${new URL("/oauth/", origin).href}*`,
+  ];
+
+  return patterns.map((urlPattern) => ({
+    condition: { requestMethod: "GET", requestMode: "navigate", urlPattern },
+    source: "network",
+  }));
 }
 
 /** Pass-through requests reach the network without waking the worker during a script swap. */
@@ -39,6 +65,11 @@ export function networkRoute(origin: string, build: WorkerBuild): NetworkRoute {
   return { condition: { not: { or: handled } }, source: "network" };
 }
 
+/** All static routes in evaluation order: OAuth bypasses first, then the general pass-through. */
+export function staticRoutes(origin: string, build: WorkerBuild): readonly StaticRoute[] {
+  return [...oauthNetworkRoutes(origin), networkRoute(origin, build)];
+}
+
 /** addRoutes must be called synchronously during install, before its first awaited work. */
 export async function installNetworkRoute(
   event: RoutingInstallEvent,
@@ -50,7 +81,7 @@ export async function installNetworkRoute(
   }
 
   try {
-    await event.addRoutes(networkRoute(origin, build));
+    await event.addRoutes(staticRoutes(origin, build));
   } catch {
     // Older implementations expose addRoutes but reject not/or; keep the fetch handler.
   }

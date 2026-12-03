@@ -359,6 +359,9 @@ describe("ApiClient", () => {
         ["/api/v1/boot", null],
         ["/api/v1/rooms/12/read", "new-token"],
       ]);
+      expect(document.querySelector('meta[name="csrf-token"]')?.getAttribute("content")).toBe(
+        "new-token",
+      );
     }).pipe(Effect.provide(layer));
   });
 

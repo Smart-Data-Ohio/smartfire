@@ -1,4 +1,5 @@
 //! Calendar push authentication and durable producer seams (`app/models/calendar/push_channel.rb`).
+use super::google_account::GoogleAccount;
 use crate::{Connection, Event, Job, Result, Tx, User};
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
@@ -31,10 +32,62 @@ pub struct WatchChannelJob(pub (i64,));
 impl Job for WatchChannelJob {
     const CLASS: &'static str = "Calendar::WatchChannelJob";
 }
-#[derive(Debug, Serialize, Deserialize)]
-pub struct DisconnectCleanupJob(pub (Vec<String>, serde_json::Value, Option<i64>));
+/// The remote copies' Google event IDs, the encrypted credential snapshot, the removed account's
+/// id, and whose calendar held the copies. Jobs queued before the owner was recorded have only
+/// the first three.
+#[derive(Debug, Serialize)]
+pub struct DisconnectCleanupJob(
+    pub  (
+        Vec<String>,
+        serde_json::Value,
+        Option<i64>,
+        Option<CleanupOwner>,
+    ),
+);
 impl Job for DisconnectCleanupJob {
     const CLASS: &'static str = "Calendar::DisconnectCleanupJob";
+}
+impl<'de> Deserialize<'de> for DisconnectCleanupJob {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Arguments {
+            Owned(
+                (
+                    Vec<String>,
+                    serde_json::Value,
+                    Option<i64>,
+                    Option<CleanupOwner>,
+                ),
+            ),
+            Legacy((Vec<String>, serde_json::Value, Option<i64>)),
+        }
+        Ok(Self(match Arguments::deserialize(deserializer)? {
+            Arguments::Owned(arguments) => arguments,
+            Arguments::Legacy((ids, credentials, account_id)) => {
+                (ids, credentials, account_id, None)
+            }
+        }))
+    }
+}
+/// The member a disconnect cleanup is for, and the Google account whose calendar held the
+/// remote copies. A reconnect inserts a new account row, so the cleanup finds what is live now
+/// by member, not by the removed row's id.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CleanupOwner {
+    pub user_id: i64,
+    pub google_subject: Option<String>,
+}
+impl CleanupOwner {
+    /// Whose calendar `account`'s remote copies are in.
+    pub fn of(account: &GoogleAccount) -> Self {
+        Self {
+            user_id: account.user_id,
+            google_subject: account.google_subject.clone(),
+        }
+    }
 }
 #[derive(Debug, Serialize, Deserialize)]
 pub struct MeetingRefreshJob {

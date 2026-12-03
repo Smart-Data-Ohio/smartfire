@@ -1445,8 +1445,8 @@ fn a_google_disconnect_tells_each_room_whose_meet_links_it_cleared() {
     let secrets = rails_compat::Secrets::new(&"k".repeat(64));
     let planned = t.write(move |tx| {
         let user = User::find(tx.conn(), id("david"))?;
-        crate::models::google_connection::prepare_disconnect(tx, &user, &secrets)
-            .map(|plan| plan.is_some())
+        crate::models::google_connection::disconnect(tx, &user, &secrets, &Default::default())
+            .map(|disconnected| disconnected.is_some())
     });
     assert!(planned);
     assert_eq!(
@@ -1454,6 +1454,73 @@ fn a_google_disconnect_tells_each_room_whose_meet_links_it_cleared() {
         None
     );
     assert_eq!(rooms_told(&t), [id("designers")]);
+}
+
+// A reconnect as another Google account, or over a legacy grant that never recorded its
+// account, drops the member's calendar copies: they live in a calendar the new grant may not
+// reach, and an inbound sync would read their absence there as declines. The same account
+// keeps them, and other members' copies stay.
+#[test]
+fn a_google_reconnect_keeps_calendar_copies_only_for_the_same_account() {
+    use crate::models::google_account::{ConnectionGrant, GoogleAccount};
+    let t = frozen();
+    let event = create(&t).id;
+    let reconnect = |subject: &'static str, legacy: bool| {
+        t.write(move |tx| {
+            let enc = rails_compat::ar_encryption::ArEncryption::new(&rails_compat::Secrets::new(
+                "FAKE-key",
+            ));
+            if legacy {
+                tx.conn().execute(
+                    "UPDATE google_accounts SET google_subject=NULL WHERE user_id=?",
+                    [id("david")],
+                )?;
+            }
+            for user in [id("david"), id("jason")] {
+                tx.conn().execute(
+                    "INSERT OR IGNORE INTO event_calendar_entries(event_id,user_id,google_event_id,created_at,updated_at) VALUES(?,?,?,?,?)",
+                    params![event, user, format!("copy-{user}"), tx.now(), tx.now()],
+                )?;
+            }
+            GoogleAccount::save_connection(
+                tx,
+                &enc,
+                ConnectionGrant {
+                    user_id: id("david"),
+                    email: "david@example.test".into(),
+                    google_subject: Some(subject.into()),
+                    access_token: Some("FAKE-access".into()),
+                    access_token_expires_at: None,
+                    refresh_token: Some("FAKE-refresh".into()),
+                    scopes: None,
+                },
+            )?;
+            Ok(())
+        });
+        let mut holders = t.read(move |c| {
+            Ok(
+                c.prepare("SELECT user_id FROM event_calendar_entries WHERE event_id=?")?
+                    .query_map([event], |r| r.get::<_, i64>(0))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?,
+            )
+        });
+        holders.sort_unstable();
+        holders
+    };
+    let mut both = vec![id("david"), id("jason")];
+    both.sort_unstable();
+    assert_eq!(reconnect("sub-david", false), both, "the first connect");
+    assert_eq!(reconnect("sub-david", false), both, "the same account");
+    assert_eq!(
+        reconnect("sub-other", false),
+        [id("jason")],
+        "another account"
+    );
+    assert_eq!(
+        reconnect("sub-other", true),
+        [id("jason")],
+        "a legacy grant"
+    );
 }
 
 mod cutover_reference_test;

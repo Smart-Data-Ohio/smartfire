@@ -111,13 +111,14 @@ async fn legacy_secret_rotation_requires_sudo_and_audits_without_plaintext() {
     let id = legacy(&test, Some("https://example.test/receiver")).await;
     let mut admin = test.browser("198.51.100.161");
     admin.sign_in(&test.label("emails.david")).await;
+    admin.expire_sudo_access().await;
     let path = format!("/account/bots/{id}/webhook_secret");
     assert_redirect(
         &admin.form("post", &path, &[]).await,
         "http://campfire.test/app/sudo/new",
     );
     assert!(secret(&test, id).await.is_none());
-    admin.grant_sudo_access();
+    admin.grant_sudo_access().await;
     assert_redirect(
         &admin.form("post", &path, &[]).await,
         &format!("http://campfire.test/account/bots/{id}/edit"),
@@ -150,7 +151,7 @@ async fn legacy_missing_url_redirects_with_exact_alert_and_never_creates_agent()
     let id = legacy(&test, None).await;
     let mut admin = test.browser("198.51.100.162");
     admin.sign_in(&test.label("emails.david")).await;
-    admin.grant_sudo_access();
+    admin.grant_sudo_access().await;
     assert_redirect(
         &admin
             .form("post", &format!("/account/bots/{id}/webhook_secret"), &[])
@@ -206,7 +207,7 @@ async fn audit_failure_preserves_legacy_secret_rotation() {
     test.booted.app.db.write(|tx|{tx.conn().execute_batch("CREATE TRIGGER reject_secret_audit BEFORE INSERT ON audit_logs WHEN NEW.action='agent.webhook_secret.reset' BEGIN SELECT RAISE(ABORT,'test audit rejection'); END;")?;Ok(())}).await.unwrap();
     let mut admin = test.browser("198.51.100.164");
     admin.sign_in(&test.label("emails.david")).await;
-    admin.grant_sudo_access();
+    admin.grant_sudo_access().await;
     assert_eq!(
         admin
             .form("post", &format!("/account/bots/{id}/webhook_secret"), &[])
@@ -286,12 +287,13 @@ async fn agent_secret_rotation_calls_ws11_for_admin_and_owner_without_rotating_l
         let before = agent_secret(&test, bot_id).await;
         let mut browser = test.browser(ip);
         browser.sign_in(&test.label(viewer)).await;
+        browser.expire_sudo_access().await;
         assert_redirect(
             &browser.form("post", &path, &[]).await,
             "http://campfire.test/app/sudo/new",
         );
         assert_eq!(agent_secret(&test, bot_id).await, before);
-        browser.grant_sudo_access();
+        browser.grant_sudo_access().await;
         assert_redirect(
             &browser.form("post", &path, &[]).await,
             &format!("http://campfire.test/account/bots/{bot_id}/edit"),
@@ -332,7 +334,7 @@ async fn agent_secret_rotation_rejects_nonowner_with_sudo_and_preserves_cipherte
     let before = agent_secret(&test, bot_id).await;
     let mut member = test.browser("198.51.100.167");
     member.sign_in(&test.label("emails.kevin")).await;
-    member.grant_sudo_access();
+    member.grant_sudo_access().await;
     assert_eq!(
         member
             .form(
@@ -375,7 +377,7 @@ async fn agent_secret_write_failure_rolls_back_ciphertext_timestamp_and_audit() 
     }).await.unwrap();
     let mut admin = test.browser("198.51.100.168");
     admin.sign_in(&test.label("emails.david")).await;
-    admin.grant_sudo_access();
+    admin.grant_sudo_access().await;
     assert_eq!(
         admin
             .form(
@@ -471,7 +473,7 @@ async fn audit_failure_preserves_key_and_agent_secret_rotations() {
     }).await.unwrap();
     let mut admin = test.browser("198.51.100.170");
     admin.sign_in(&test.label("emails.david")).await;
-    admin.grant_sudo_access();
+    admin.grant_sudo_access().await;
     for (method, action) in [("put", "key"), ("post", "webhook_secret")] {
         assert_eq!(
             admin

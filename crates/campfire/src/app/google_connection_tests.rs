@@ -80,6 +80,24 @@ pub async fn sudo(a: &TestApp, b: &mut Browser<'_>) {
         })
         .unwrap_or(json!({"session_id":"ws14g-connection"}));
     value["sudo_verified_at"] = json!(a.booted.app.clock.now().as_second());
+    if let Some(raw_token) = b
+        .cookie_header()
+        .split(';')
+        .find(|p| p.trim().starts_with("session_token="))
+        .map(|p| p.trim().split_once('=').unwrap().1.to_owned())
+        && let Some(token) = crypto.verify_signed_cookie(
+            "session_token",
+            &rails_compat::cookies::unescape(&raw_token),
+            a.booted.app.clock.now(),
+        )
+        && let Some(db_session) = a
+            .db()
+            .read(move |conn| campfire_db::Session::find_by_token(conn, &token))
+            .await
+            .unwrap()
+    {
+        value["sudo_verified_session_id"] = json!(db_session.id);
+    }
     let cookie = crypto.encrypt_cookie("_campfire_session", &value, None);
     b.absorb_cookie_header(&format!(
         "_campfire_session={}",
@@ -103,7 +121,7 @@ async fn start(a: &TestApp, b: &mut Browser<'_>) -> String {
     q["state"].to_string()
 }
 fn tokens(a: &TestApp, scopes: Option<&str>) -> Value {
-    let claim = json!({"iss":"https://accounts.google.com","aud":"test-client-id","exp":a.booted.app.clock.now().as_second()+3600,"email":"david@gmail.test"});
+    let claim = json!({"iss":"https://accounts.google.com","aud":"test-client-id","exp":a.booted.app.clock.now().as_second()+3600,"email":"david@gmail.test","sub":"google-sub-david"});
     let mut t = json!({"access_token":"new-access-token","refresh_token":"new-refresh-token","expires_in":3600,"id_token":format!("e30.{}.fixture",URL_SAFE_NO_PAD.encode(serde_json::to_vec(&claim).unwrap()))});
     if let Some(s) = scopes {
         t["scope"] = json!(s);
@@ -152,6 +170,132 @@ async fn google_connection_state_is_one_use_and_sudo_guards_writes() {
     ))
     .await;
     assert!(r.calls.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn google_connection_json_start_checks_sign_in_csrf_and_sudo_then_returns_consent_url() {
+    let (a, r) = app().await;
+    let request = |drive: bool| {
+        Req::new(Method::POST, "/api/v1/google/connect")
+            .json_body(&json!({"features": if drive { vec!["drive"] } else { vec![] }}))
+    };
+    let mut anonymous = a.anonymous();
+    assert_eq!(
+        anonymous.write(request(true)).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+    let mut b = a.sign_in(DAVID).await;
+    assert_eq!(
+        b.send(request(true)).await.status,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    let held = b.write(request(true)).await;
+    assert_eq!(held.status, StatusCode::FORBIDDEN, "{}", held.text());
+    assert_eq!(held.json()["error"]["_tag"], "SudoRequired");
+
+    sudo(&a, &mut b).await;
+    for drive in [false, true] {
+        let reply = b.write(request(drive)).await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+        assert_eq!(reply.header("cache-control"), Some("no-store"));
+        let body = reply.json();
+        assert_eq!(body["kind"], "navigate");
+        let url = url::Url::parse(body["location"].as_str().unwrap()).unwrap();
+        assert_eq!(url.host_str(), Some("accounts.google.com"));
+        let query: std::collections::BTreeMap<_, _> = url.query_pairs().collect();
+        assert_eq!(
+            query["redirect_uri"],
+            "http://campfire.test/google/callback"
+        );
+        assert_eq!(query["prompt"], "consent");
+        assert_eq!(query["access_type"], "offline");
+        assert!(query["scope"].contains("/auth/calendar"));
+        assert_eq!(query["scope"].contains("/drive.file"), drive);
+        if drive {
+            r.answer(200, tokens(&a, None));
+            assert_eq!(
+                callback(&mut b, &query["state"]).await.location(),
+                Some("http://campfire.test/app/settings/integrations")
+            );
+            assert_eq!(b.flash()["notice"], "Google Calendar connected.");
+        }
+    }
+}
+
+#[tokio::test]
+async fn google_connection_requires_offline_access_before_persisting_a_new_account() {
+    let (a, r) = app().await;
+    let mut b = a.sign_in(DAVID).await;
+    for refresh in [Value::Null, json!(" ")] {
+        let state = start(&a, &mut b).await;
+        let mut grant = tokens(&a, None);
+        if refresh.is_null() {
+            grant.as_object_mut().unwrap().remove("refresh_token");
+        } else {
+            grant["refresh_token"] = refresh;
+        }
+        r.answer(200, grant);
+        assert_eq!(
+            callback(&mut b, &state).await.location(),
+            Some("http://campfire.test/app/settings/integrations")
+        );
+        assert_eq!(
+            b.flash()["alert"],
+            "Google did not grant offline access. Reconnect Google Calendar and approve access."
+        );
+    }
+    a.db()
+        .read(|conn| {
+            assert!(GoogleAccount::for_user(conn, DAVID)?.is_none());
+            for (table, condition) in [
+                ("audit_logs", "action='google.account.connect'"),
+                (
+                    "ws14g_emitted_jobs",
+                    "job_class='Calendar::WatchChannelJob'",
+                ),
+            ] {
+                let count: i64 = conn.query_row(
+                    &format!("SELECT count(*) FROM {table} WHERE {condition}"),
+                    [],
+                    |row| row.get(0),
+                )?;
+                assert_eq!(count, 0, "{table}");
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn google_connection_callback_logs_status_and_known_oauth_errors_without_provider_strings() {
+    let log = Arc::new(std::sync::Mutex::new(vec![]));
+    let writer = log.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .without_time()
+        .with_ansi(false)
+        .with_writer(move || super::google_tests::LogCapture(writer.clone()))
+        .finish();
+    let _capture = tracing::subscriber::set_default(subscriber);
+    let _other_dispatch = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+    let (a, r) = app().await;
+    let mut b = a.sign_in(DAVID).await;
+    for error in ["invalid_grant", "provider-secret-error"] {
+        let state = start(&a, &mut b).await;
+        r.answer(
+            400,
+            json!({"error":error,"error_description":"provider-secret-description"}),
+        );
+        callback(&mut b, &state).await;
+        assert_eq!(
+            b.flash()["alert"],
+            "Could not connect Google Calendar. Try again."
+        );
+    }
+    let output = String::from_utf8(log.lock().unwrap().clone()).unwrap();
+    assert!(output.contains("Google token exchange failed (400 invalid_grant)"));
+    assert!(output.contains("Google token exchange failed (400)"));
+    assert!(!output.contains("provider-secret"));
 }
 #[tokio::test]
 async fn google_connection_saves_encrypted_grant_audit_and_durable_watch_atomically() {
@@ -595,6 +739,29 @@ async fn google_connection_scope_retention_and_reconnect_clear_disconnected_reas
     let mut t = tokens(&a, None);
     t.as_object_mut().unwrap().remove("refresh_token");
     r.answer(200, t);
+    let reply = callback(&mut b, &state).await;
+    assert_eq!(
+        reply.location(),
+        Some("http://campfire.test/app/settings/integrations")
+    );
+    assert_eq!(
+        b.flash()["alert"],
+        "Google did not grant offline access. Reconnect Google Calendar and approve access."
+    );
+    let account = a
+        .db()
+        .read(|c| GoogleAccount::for_user(c, DAVID))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        account.disconnected_reason.as_deref(),
+        Some("Google rejected the connection")
+    );
+    // Reconnecting a disconnected account with a fresh refresh token clears disconnected_reason.
+    // The rejected grant's scopes (Drive here) don't carry over when Google omits them.
+    let state = start(&a, &mut b).await;
+    r.answer(200, tokens(&a, None));
     callback(&mut b, &state).await;
     let account = a
         .db()
@@ -602,12 +769,48 @@ async fn google_connection_scope_retention_and_reconnect_clear_disconnected_reas
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(account.scopes.as_deref(), Some(scopes.as_str()));
+    assert_eq!(account.scopes, None);
+    assert!(account.calendar() && !account.drive());
     assert_eq!(account.disconnected_reason, None);
     let enc = rails_compat::ar_encryption::ArEncryption::new(&a.booted.app.secrets);
     assert_eq!(
         account.refresh_token(&enc).unwrap().as_deref(),
         Some("new-refresh-token")
+    );
+}
+
+#[tokio::test]
+async fn google_connection_callback_rejects_different_user_or_session_before_token_exchange() {
+    use crate::controllers::presenters::test_support::JASON;
+    let (a, r) = app().await;
+    let mut b = a.sign_in(DAVID).await;
+    let state = start(&a, &mut b).await;
+    // Extract the session cookie containing DAVID's google_oauth_state and replay it as JASON.
+    let session_cookie = b
+        .cookie_header()
+        .split(';')
+        .find(|p| p.trim().starts_with("_campfire_session="))
+        .unwrap()
+        .trim()
+        .to_owned();
+    let mut jason = a.sign_in(JASON).await;
+    jason.absorb_cookie_header(&session_cookie);
+    let reply = callback(&mut jason, &state).await;
+    assert_eq!(
+        reply.location(),
+        Some("http://campfire.test/app/settings/integrations")
+    );
+    assert_eq!(
+        jason.flash()["alert"],
+        "Google connection expired. Try again."
+    );
+    assert!(r.calls.lock().unwrap().is_empty());
+    assert!(
+        a.db()
+            .read(|conn| GoogleAccount::for_user(conn, JASON))
+            .await
+            .unwrap()
+            .is_none()
     );
 }
 
@@ -816,4 +1019,50 @@ async fn google_connection_outcomes_return_to_the_spa_with_their_flash_whatever_
         assert_eq!(connected.email, "david@gmail.test");
         assert!(connected.calendar() && connected.drive());
     }
+}
+
+#[tokio::test]
+async fn google_connection_state_expires_with_the_sign_in_flow() {
+    let (a, r) = app().await;
+    let mut b = a.sign_in(DAVID).await;
+    b.get("/users/me/profile").await;
+    let state = start(&a, &mut b).await;
+    let verifier = rails_compat::app_verifier(&a.booted.app.secrets, "google_oauth_state");
+    let now = a.booted.app.clock.now();
+    let ttl = jiff::SignedDuration::from_secs(crate::integrations::google::sign_in::FLOW_TTL);
+    let raw = verifier.verify(&state, None, now).unwrap();
+    assert!(
+        verifier
+            .verify(&state, None, now + ttl - jiff::SignedDuration::from_secs(1))
+            .is_ok()
+    );
+    assert!(
+        verifier
+            .verify(&state, None, now + ttl + jiff::SignedDuration::from_secs(1))
+            .is_err()
+    );
+
+    // The flow's own state, signed with an expiry already past, is refused like a forged one.
+    let expired = verifier.generate(&raw, None, Some(now - jiff::SignedDuration::from_secs(1)));
+    let reply = callback(&mut b, &expired).await;
+    assert_eq!(
+        reply.location(),
+        Some("http://campfire.test/app/settings/integrations")
+    );
+    assert!(
+        b.boot_flash().await["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("Google connection expired. Try again.")
+    );
+    // A refused callback consumes the flow, so the unexpired state is spent too.
+    callback(&mut b, &state).await;
+    assert!(r.calls.lock().unwrap().is_empty());
+    assert!(
+        a.db()
+            .read(|c| GoogleAccount::for_user(c, DAVID))
+            .await
+            .unwrap()
+            .is_none()
+    );
 }

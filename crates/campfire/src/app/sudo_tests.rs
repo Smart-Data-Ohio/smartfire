@@ -661,13 +661,12 @@ async fn gated_probe(c: &mut Ctx) -> Result {
 }
 
 // The external identity provider is outside this test. The hand-off exercises the production
-// subject/user/fresh-login checks with already-verified claims, not a mocked implementation.
+// subject and user checks with already-verified claims, not a mocked implementation.
 async fn google_callback_probe(c: &mut Ctx) -> Result {
     crate::concerns::before_actions(c, crate::concerns::Before::default()).await?;
     let flow_user = c.param_str("flow_user").unwrap().parse().unwrap();
     let subject = c.param_str("subject").unwrap().to_string();
-    let auth_time = c.param_str("auth_time").and_then(|time| time.parse().ok());
-    crate::controllers::sudos::finish_google(c, flow_user, &subject, auth_time).await
+    crate::controllers::sudos::finish_google(c, flow_user, &subject).await
 }
 
 async fn continuation_probe(c: &mut Ctx) -> Result {
@@ -699,7 +698,7 @@ fn probe_router(a: &TestApp) -> axum::Router {
 async fn probe(
     a: &TestApp,
     path: &str,
-    state: Value,
+    mut state: Value,
 ) -> (StatusCode, axum::http::HeaderMap, String) {
     use axum::{body::Body, http::Request};
     let session = a
@@ -716,6 +715,12 @@ async fn probe(
         })
         .await
         .unwrap();
+    if let Some(map) = state.as_object_mut()
+        && map.contains_key("sudo_verified_at")
+        && !map.contains_key("sudo_verified_session_id")
+    {
+        map.insert("sudo_verified_session_id".into(), json!(session.id));
+    }
     let crypto = RailsCrypto::new(a.booted.app.secrets.clone());
     let cookie = format!(
         "session_token={}; _campfire_session={}",
@@ -766,44 +771,35 @@ async fn sudo_requires_an_integer_timestamp_strictly_within_fifteen_minutes() {
             expected
         );
     }
+    // Fresh sudo_verified_at bound to a different session (or unbound) must be rejected.
+    for bad_session in [json!(999_999_i64), json!(null)] {
+        assert_eq!(
+            probe(
+                &a,
+                "/probe",
+                json!({"session_id": "ws9sudo", "sudo_verified_at": now, "sudo_verified_session_id": bad_session})
+            )
+            .await
+            .0,
+            StatusCode::FOUND
+        );
+    }
 }
 
 #[tokio::test]
-async fn sudo_google_seam_binds_the_member_subject_and_fresh_numeric_auth_time() {
+async fn sudo_google_seam_binds_the_member_and_subject() {
     let a = app().await;
-    let now = crate::controllers::presenters::test_support::SEED_NOW
-        .parse::<jiff::Timestamp>()
-        .unwrap()
-        .as_second();
     a.db().write(|tx| {
         tx.conn().execute("DELETE FROM google_identities WHERE user_id = ?", [DAVID])?;
         tx.conn().execute("INSERT INTO google_identities (user_id, subject, email, created_at, updated_at) VALUES (?, 'ws9-google-subject', 'david@smartdata.net', ?, ?)", rusqlite::params![DAVID, tx.now(), tx.now()])?;
         Ok(())
     }).await.unwrap();
-    for (flow_user, subject, auth_time, expected_path) in [
-        (
-            DAVID,
-            "ws9-google-subject",
-            (now - 329).to_string(),
-            "/account/edit",
-        ),
-        (DAVID, "someone-else", now.to_string(), "/app/sudo/new"),
-        (
-            JASON,
-            "ws9-google-subject",
-            now.to_string(),
-            "/users/me/profile",
-        ),
-        (
-            DAVID,
-            "ws9-google-subject",
-            (now - 330).to_string(),
-            "/app/sudo/new",
-        ),
-        (DAVID, "ws9-google-subject", String::new(), "/app/sudo/new"),
+    for (flow_user, subject, expected_path) in [
+        (DAVID, "ws9-google-subject", "/account/edit"),
+        (DAVID, "someone-else", "/app/sudo/new"),
+        (JASON, "ws9-google-subject", "/users/me/profile"),
     ] {
-        let path =
-            format!("/callback?flow_user={flow_user}&subject={subject}&auth_time={auth_time}");
+        let path = format!("/callback?flow_user={flow_user}&subject={subject}");
         let (status, headers, _) = probe(&a, &path, json!({"session_id":"ws9sudo", "sudo_pending_request":{"method":"GET","path":"/account/edit","params":null,"origin":"/"}})).await;
         assert_eq!(status, StatusCode::FOUND);
         assert_eq!(
@@ -818,7 +814,7 @@ async fn sudo_google_seam_binds_the_member_subject_and_fresh_numeric_auth_time()
     assert_eq!(
         rows.len(),
         2,
-        "stale/bad flows do not audit a confirmed identity"
+        "only the signed-in member can attempt confirmation"
     );
     assert_eq!(rows[0].0, "sudo.confirm.success");
     assert_eq!(

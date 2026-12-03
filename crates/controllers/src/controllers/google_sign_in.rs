@@ -241,9 +241,7 @@ async fn complete_sign_in(c: &mut Ctx, claims: Map<String, Value>) -> Result {
     let return_url = sign_in::safe_return_path(stored.as_ref().and_then(Value::as_str), &host)
         .unwrap_or_else(|| c.url_for("/"));
     if let Some(session) = session {
-        concerns::session_keys::clear_confirmations(c.session());
-        concerns::authenticated_as(c, session, Some(user), true).await?;
-        c.form_authenticity_token();
+        concerns::complete_sign_in(c, session, user, true).await?;
         let return_url = concerns::post_authentication_destination(c, return_url).await?;
         c.redirect_to(&return_url)
     } else {
@@ -339,12 +337,13 @@ async fn step_up(c: &mut Ctx, flow: &Value, purpose: &str) -> Result {
     };
     let subject =
         campfire_richtext::ruby::json_value_to_s(claims.get("sub").unwrap_or(&Value::Null));
-    let auth_time = claims.get("auth_time").and_then(Value::as_f64);
     match purpose {
         "reauth" => {
-            super::two_factor::finish_google_reauthentication(c, user.id, &subject, auth_time).await
+            let flow_session = flow["session_id"].as_i64();
+            super::two_factor::finish_google_reauthentication(c, user.id, flow_session, &subject)
+                .await
         }
-        "sudo" => super::sudos::finish_google(c, user.id, &subject, auth_time).await,
+        "sudo" => super::sudos::finish_google(c, user.id, &subject).await,
         _ => {
             let email = campfire_richtext::ruby::json_value_to_s(
                 claims.get("email").unwrap_or(&Value::Null),
