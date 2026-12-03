@@ -3,7 +3,6 @@ import type { PersonalAgentCreated } from "../../gen/PersonalAgentCreated.ts";
 import type { PersonalAgentList } from "../../gen/PersonalAgentList.ts";
 import { meAgents } from "../../sync/settings.ts";
 import { Button } from "../../ui/button.tsx";
-import { keepDraft } from "../admin/admin-parts.tsx";
 import { leftToConfirm } from "../auth/confirmation.ts";
 import { avatarFields, keptUpload } from "../bot-avatar/avatar-choice.ts";
 import {
@@ -22,6 +21,9 @@ import {
   connectChoices,
   connectsBySignIn,
   expiresAtOf,
+  RESTORED_ROOMS_NOTICE,
+  recoveredImageProblem,
+  restoreRooms,
   STEP_LABELS,
   type Step,
   serializeDraft,
@@ -32,6 +34,7 @@ import {
   withClient,
 } from "./agents-format.ts";
 import { FieldError, fieldsOf, SettingsRadios, toastFailure, useBusy } from "./settings-parts.tsx";
+import { saveWizardDraft } from "./wizard-recovery.ts";
 
 /** Where the wizard waits while a Google confirmation leaves the page (never the token). */
 export const WIZARD_DRAFT_KEY = "smartfire.draft.me-agent";
@@ -47,7 +50,13 @@ const FIELD_STEP = new Map<string, Step>([
 ]);
 
 /** The steps as a list, the current one marked. */
-function StepList({ steps, current }: { readonly steps: readonly Step[]; readonly current: Step }) {
+export function StepList({
+  steps,
+  current,
+}: {
+  readonly steps: readonly Step[];
+  readonly current: Step;
+}) {
   const at = steps.indexOf(current);
 
   return (
@@ -178,9 +187,19 @@ export function AgentWizard({
   readonly onRefused?: () => void;
   readonly onClose: () => void;
 }) {
-  const [step, setStep] = useState<Step>(initialStep);
-  const [draft, setDraft] = useState<WizardDraft>(initial);
-  const [problem, setProblem] = useState<string | null>(null);
+  const restoredProblem =
+    initialStep === "connect" ? recoveredImageProblem(initial, initial) : null;
+
+  const [restored] = useState(() => restoreRooms(initial, list.rooms));
+  const [changedRooms, setChangedRooms] = useState(restored !== initial);
+  const [refreshedRooms, setRefreshedRooms] = useState<PersonalAgentList["rooms"] | null>(null);
+
+  const [step, setStep] = useState<Step>(
+    restoredProblem ? "identity" : changedRooms ? "access" : initialStep,
+  );
+
+  const [draft, setDraft] = useState<WizardDraft>(restored);
+  const [problem, setProblem] = useState(restoredProblem);
   const [pictureUpload] = useState(keptUpload);
   const [fields, setFields] = useState<Readonly<Record<string, readonly string[]>>>({});
   const [created, setCreated] = useState<PersonalAgentCreated | null>(null);
@@ -234,7 +253,7 @@ export function AgentWizard({
             setCreated(answer);
             onCreated(answer);
           },
-          (error: Error) => {
+          async (error: Error) => {
             pictureUpload.settle(error);
 
             const named = fieldsOf(error);
@@ -242,6 +261,21 @@ export function AgentWizard({
 
             if (first !== undefined) {
               setFields(named);
+
+              if (named.roomIds) {
+                try {
+                  const { rooms } = await meAgents.list();
+                  const pruned = restoreRooms(draft, rooms);
+                  setRefreshedRooms(rooms);
+                  setChangedRooms(pruned !== draft);
+                  edit({ roomIds: pruned.roomIds });
+                } catch (reason) {
+                  setProblem(
+                    reason instanceof Error ? reason.message : "Could not refresh available rooms.",
+                  );
+                }
+              }
+
               setStep(FIELD_STEP.get(first) ?? "identity");
 
               return;
@@ -258,7 +292,7 @@ export function AgentWizard({
               return;
             }
 
-            if (leftToConfirm(error)) keepDraft(WIZARD_DRAFT_KEY, serializeDraft(draft));
+            if (leftToConfirm(error)) saveWizardDraft(WIZARD_DRAFT_KEY, serializeDraft(draft));
 
             toastFailure("Couldn't create the agent", error);
           },
@@ -273,7 +307,8 @@ export function AgentWizard({
     const blocked =
       draft.client !== null && !canCreate(list) && !signingIn
         ? "You have as many agents as this workspace allows. Choose an app that signs in."
-        : stepProblem(step, draft);
+        : (stepProblem(step, draft) ??
+          (step === "identity" ? recoveredImageProblem(initial, draft) : null));
 
     if (blocked !== null) {
       setProblem(blocked);
@@ -359,8 +394,9 @@ export function AgentWizard({
         ) : null}
         {step === "access" ? (
           <>
+            {changedRooms && <p className="settings-callout">{RESTORED_ROOMS_NOTICE}</p>}
             <AccessFields
-              rooms={list.rooms}
+              rooms={refreshedRooms ?? list.rooms}
               capabilities={list.capabilities}
               roomIds={draft.roomIds}
               granted={draft.capabilities}

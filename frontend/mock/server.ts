@@ -1431,7 +1431,12 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
     uploads,
   );
 
-  const agents = createAgents(ctx, createRandom(seed * 49_979_687 + 3), () => simulation.paused());
+  const agents = createAgents(
+    ctx,
+    createRandom(seed * 49_979_687 + 3),
+    () => simulation.paused(),
+    admin,
+  );
 
   const approvals = createApprovals(
     ctx,
@@ -1465,7 +1470,7 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
   const workspaceLayout = createWorkspaceLayout(ctx);
   const welcome = createWelcome(ctx, admin, openPreview);
 
-  const meAgents = createMeAgents(ctx, admin, uploads);
+  const meAgents = createMeAgents(ctx, admin, uploads, agents);
   const roomManagement = createRoomManagement(ctx, admin, huddles, meAgents.revokeForMembership);
   const oauth = createOAuth(ctx, admin, meAgents.connections);
 
@@ -1513,6 +1518,7 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
       admin.requireSudo,
       meAgents,
       () => admin.memberAgentPolicy().enabled,
+      agents,
     ).routes,
     ...createSlack(ctx, admin.requireSudo).routes,
     ...createOrganize(ctx, settings).routes,
@@ -1912,6 +1918,7 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
         return {
           status: 200,
           json: agents.setStatus(int("agentId"), {
+            paused: booleanField(body, "paused") ?? undefined,
             ...statusControl(
               query.get("status") ?? stringField(body, "status"),
               booleanField(body, "suspended"),

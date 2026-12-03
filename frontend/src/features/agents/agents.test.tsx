@@ -8,14 +8,16 @@ import {
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { userFixture } from "../../api/testing.ts";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { meFixture, userFixture } from "../../api/testing.ts";
 import type { AgentDirectoryRow } from "../../gen/AgentDirectoryRow.ts";
 import type { AgentProfile } from "../../gen/AgentProfile.ts";
 import type { AgentStep } from "../../gen/AgentStep.ts";
 import type { User } from "../../gen/User.ts";
 import { initialState } from "../../store/state.ts";
 import { mutations, store } from "../../store/store.ts";
+import { bots } from "../../sync/admin.ts";
+import { meAgents } from "../../sync/settings.ts";
 import { AgentBadgeFor } from "../people/agent-badge.tsx";
 import { agentTone, identityOf } from "../people/agent-identity.ts";
 import { filterAgents } from "./agent-directory-page.tsx";
@@ -67,6 +69,7 @@ function row(agentId: number, change: Partial<AgentDirectoryRow> = {}): AgentDir
     status: "idle",
     statusNote: null,
     suspended: false,
+    paused: false,
     createdAt: new Date(NOW - 86_400_000).toISOString(),
     statusChangedAt: null,
     lastSeenAt: null,
@@ -79,9 +82,15 @@ function row(agentId: number, change: Partial<AgentDirectoryRow> = {}): AgentDir
 async function inRouter(children: ReactNode) {
   const rootRoute = createRootRoute({ component: () => children });
 
-  const routes = ["/r/$roomId", "/agents", "/agents/$agentId"].map((path) =>
-    createRoute({ getParentRoute: () => rootRoute, path }),
-  );
+  const routes = [
+    "/r/$roomId",
+    "/agents",
+    "/agents/$agentId",
+    "/admin/bots/$botId",
+    "/admin/bots/$botId/credentials",
+    "/admin/bots/$botId/grants",
+    "/settings/agents",
+  ].map((path) => createRoute({ getParentRoute: () => rootRoute, path }));
 
   const router = createRouter({
     routeTree: rootRoute.addChildren(routes),
@@ -109,7 +118,10 @@ beforeEach(() => {
   };
 });
 
-afterEach(() => store.setState(initialState, true));
+afterEach(() => {
+  vi.restoreAllMocks();
+  store.setState(initialState, true);
+});
 
 describe("the agent badge", () => {
   it("is violet AGENT with its kind for an agent, and nothing for a person", () => {
@@ -294,6 +306,81 @@ describe("the agent profile", () => {
     management: null,
     users: [agent(40, "Atlas", { status: "working" }), userFixture(2, "Priya")],
   };
+
+  it("uses the bot user id for admin controls and shows the pause state", async () => {
+    store.setState({ me: { ...meFixture, user: { ...meFixture.user, role: "administrator" } } });
+    mutations.mergeUsers(profile.users);
+    await inRouter(
+      <AgentProfileContent
+        profile={{
+          ...profile,
+          agent: { ...profile.agent, agentId: 91, paused: true },
+          management: {
+            budgetUsage: [],
+            activitySummary: { delivered: 0, acknowledged: 0, posted: 0, suppressed: 0 },
+          },
+        }}
+        now={NOW}
+      />,
+    );
+    expect(screen.getByText("Paused")).toBeDefined();
+    expect(
+      screen.getByRole("region", { name: "Atlas" }).querySelector(".agent-avatar-working"),
+    ).toBeNull();
+    expect(screen.getByRole("button", { name: "Resume" })).toBeDefined();
+    expect(screen.getByRole("link", { name: "Settings" }).getAttribute("href")).toBe(
+      "/admin/bots/40",
+    );
+    expect(screen.getByRole("link", { name: "Grants" }).getAttribute("href")).toBe(
+      "/admin/bots/40/grants",
+    );
+  });
+
+  it.each([
+    { role: "administrator", kind: "workspace", ownerId: 2, suspended: false, action: "admin" },
+    { role: "member", kind: "personal", ownerId: 1, suspended: false, action: "personal" },
+    { role: "member", kind: "workspace", ownerId: 1, suspended: false, action: null },
+    { role: "member", kind: "personal", ownerId: 2, suspended: false, action: null },
+    { role: "administrator", kind: "workspace", ownerId: 2, suspended: true, action: null },
+  ] as const)(
+    "gates pause for $role managing a $kind agent owned by $ownerId, suspended $suspended",
+    async ({ role, kind, ownerId, suspended, action }) => {
+      store.setState({ me: { ...meFixture, user: { ...meFixture.user, id: 1, role } } });
+      mutations.mergeUsers(profile.users);
+      const admin = vi.spyOn(bots, "setPaused").mockRejectedValue(new Error("Offline"));
+      const personal = vi.spyOn(meAgents, "setPaused").mockRejectedValue(new Error("Offline"));
+      await inRouter(
+        <AgentProfileContent
+          profile={{
+            ...profile,
+            agent: { ...profile.agent, userId: 40, agentId: 91, kind, ownerId, suspended },
+            management: {
+              budgetUsage: [],
+              activitySummary: { delivered: 0, acknowledged: 0, posted: 0, suppressed: 0 },
+            },
+          }}
+          now={NOW}
+        />,
+      );
+      const pause = screen.queryByRole("button", { name: "Pause" });
+
+      if (action === null) {
+        expect(pause).toBeNull();
+
+        return;
+      }
+
+      await userEvent.click(screen.getByRole("button", { name: "Pause" }));
+
+      if (action === "admin") {
+        expect(admin).toHaveBeenCalledWith(40, true);
+        expect(personal).not.toHaveBeenCalled();
+      } else {
+        expect(personal).toHaveBeenCalledWith(91, true);
+        expect(admin).not.toHaveBeenCalled();
+      }
+    },
+  );
 
   it("shows the header, rooms and a note in place of what only managers see", async () => {
     mutations.mergeUsers(profile.users);

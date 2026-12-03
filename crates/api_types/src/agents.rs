@@ -68,6 +68,7 @@ pub struct AgentDirectoryRow {
     /// Up to 200 characters; `null` for none.
     pub status_note: Option<String>,
     pub suspended: bool,
+    pub paused: bool,
     pub created_at: Timestamp,
     /// "since …" beside the status; `null` until the status first changes.
     pub status_changed_at: Option<Timestamp>,
@@ -229,6 +230,7 @@ pub struct AgentStatusChanged {
     pub status_note: Option<String>,
     pub status_changed_at: Option<Timestamp>,
     pub suspended: bool,
+    pub paused: bool,
     /// What the agent says it's doing now (up to 140 characters); `null` when unset or expired.
     ///
     /// Filled only for a recipient who shares a room with the agent, the audience of the

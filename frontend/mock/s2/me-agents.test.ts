@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { notFound } from "../http.ts";
 import { field, intField, type Json, stringField } from "../json.ts";
+import { createRandom } from "../random.ts";
 import { buildWorld } from "../s3/seed.ts";
+import { createAgents } from "../s4/agents.ts";
 import { createRoomManagement } from "../s8/rooms.ts";
 import { ROOM_IDS, VIEWER_ID } from "../seed.ts";
 import { createAdmin } from "./admin.ts";
@@ -217,7 +219,13 @@ describe("personal agents", () => {
 
     const uploads = createUploads(ctx, unused);
     const admin = createAdmin(ctx, uploads, () => {});
-    const agents = createMeAgents(ctx, admin, uploads);
+
+    const agents = createMeAgents(
+      ctx,
+      admin,
+      uploads,
+      createAgents(ctx, createRandom(1), () => true, admin),
+    );
 
     const management = createRoomManagement(
       ctx,

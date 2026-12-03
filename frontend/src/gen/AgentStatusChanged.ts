@@ -15,7 +15,7 @@ import type { AgentStatus } from "./AgentStatus";
  * The client applies it to the agent's [`User::agent`] badge, its directory row and profile,
  * and the members pane.
  */
-export type AgentStatusChanged = { agentId: number, userId: number, status: AgentStatus, statusNote: string | null, statusChangedAt: string | null, suspended: boolean,
+export type AgentStatusChanged = { agentId: number, userId: number, status: AgentStatus, statusNote: string | null, statusChangedAt: string | null, suspended: boolean, paused: boolean,
 /**
  * What the agent says it's doing now (up to 140 characters); `null` when unset or expired.
  *

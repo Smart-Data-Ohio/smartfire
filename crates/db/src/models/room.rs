@@ -219,6 +219,27 @@ impl Room {
         )
     }
 
+    /// Rooms an administrator can select when adding a workspace agent.
+    pub fn workspace_agent_choices(
+        conn: &Connection,
+        admin_id: i64,
+        ids: Option<&[i64]>,
+    ) -> Result<Vec<Self>> {
+        let mut sql = String::from("SELECT * FROM rooms WHERE deleted_at IS NULL AND type != 'Rooms::Direct'
+            AND (type = 'Rooms::Open' OR EXISTS (SELECT 1 FROM memberships WHERE room_id = rooms.id AND user_id = ?1))");
+        if let Some(ids) = ids {
+            sql.push_str(" AND id IN (SELECT value FROM json_each(?2))");
+            query_all(
+                conn,
+                &sql,
+                params![admin_id, serde_json::json!(ids).to_string()],
+                Self::from_row,
+            )
+        } else {
+            query_all(conn, &sql, [admin_id], Self::from_row)
+        }
+    }
+
     /// `Room.opens` / `closeds` / `directs` / `voices` / `boards` (and `where(type:)` for stages)
     pub fn of_type(conn: &Connection, room_type: RoomType) -> Result<Vec<Self>> {
         query_all(

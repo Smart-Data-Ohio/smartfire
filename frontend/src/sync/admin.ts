@@ -36,6 +36,7 @@ import {
   connectGithub,
   createBot,
   createGrant,
+  createWorkspaceAgent,
   credentials,
   disconnectGithub,
   grants,
@@ -48,6 +49,7 @@ import {
   setBotPaused,
   suspendBot,
   updateBot,
+  workspaceSetup,
 } from "../api/bot-endpoints.ts";
 import { oauthClients as listOAuthClients, setOAuthClientBlocked } from "../api/oauth-endpoints.ts";
 import {
@@ -97,6 +99,7 @@ import type { CreateCredential } from "../gen/CreateCredential.ts";
 import type { CreateGrant } from "../gen/CreateGrant.ts";
 import type { CreateIcon } from "../gen/CreateIcon.ts";
 import type { CreateSticker } from "../gen/CreateSticker.ts";
+import type { CreateWorkspaceAgent } from "../gen/CreateWorkspaceAgent.ts";
 import type { CreateWorkspaceInvite } from "../gen/CreateWorkspaceInvite.ts";
 import type { CredentialCreated } from "../gen/CredentialCreated.ts";
 import type { CredentialList } from "../gen/CredentialList.ts";
@@ -254,6 +257,8 @@ export const admin = {
 
 /** The chat bot pages: plain promises over the S7 bot endpoints, failing as `admin`'s do. */
 export const bots = {
+  workspaceSetup: () => runAction(workspaceSetup()),
+  createWorkspace: (body: CreateWorkspaceAgent) => runAction(createWorkspaceAgent(body)),
   list: (): Promise<BotList> => runAction(botList()),
 
   create: (body: CreateBot): Promise<BotKey> => runAction(createBot(body)),

@@ -683,6 +683,18 @@ const agentsRoute = createRoute({
   ),
 });
 
+const agentNewRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "agents/new",
+  validateSearch: (search: { kind?: unknown }): { kind?: "personal" | "workspace" } =>
+    search.kind === "personal" || search.kind === "workspace" ? { kind: search.kind } : {},
+  ...chunked(() =>
+    import("./features/agents/agent-new-page.tsx").then((module) => ({
+      default: module.AgentNewPage,
+    })),
+  ),
+});
+
 /** `/app/agents/$agentId`: an agent's profile (S4). */
 const agentRoute = createRoute({
   getParentRoute: () => shellRoute,
@@ -849,6 +861,7 @@ const routeTree = rootRoute.addChildren([
     scheduledRoute,
     workRoute,
     agentsRoute,
+    agentNewRoute,
     agentRoute.addChildren([agentOverviewRoute, agentApprovalsRoute, agentEventsRoute]),
     searchRoute,
     peopleRoute,

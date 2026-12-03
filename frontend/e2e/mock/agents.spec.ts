@@ -231,3 +231,198 @@ if (SHOTS) {
 function request(page: Page): APIRequestContext {
   return page.request;
 }
+
+test("an administrator adds a workspace agent and manages it from its profile", async ({
+  page,
+  request,
+}) => {
+  const state = await (await request.get("/__mock/state")).json();
+  await request.post("/__mock/viewer-role", {
+    headers: { "X-CSRF-Token": state.csrfToken },
+    data: { role: "administrator" },
+  });
+  await openApp(page, "agents");
+  await page
+    .getByRole("link", { name: "Add agent", exact: true })
+    .and(page.locator("a.button"))
+    .click();
+  await page.getByRole("link", { name: "Workspace agent" }).click();
+  await page.getByRole("radio", { name: "Codex CLI" }).check();
+  await page.getByRole("button", { name: "Next" }).click();
+  await page.getByRole("textbox", { name: "Name", exact: true }).fill("Release helper");
+  await page.getByRole("button", { name: "Next" }).click();
+  await page.getByRole("radio", { name: "Selected rooms" }).check();
+  await page.getByRole("checkbox", { name: /launch-planning/ }).check();
+  await page.getByRole("checkbox", { name: "Also generate legacy bot key" }).check();
+  await page.getByRole("button", { name: "Next" }).click();
+  await page.getByRole("button", { name: "Create agent" }).click();
+  await expect(page.getByRole("heading", { name: "Connect Release helper" })).toBeVisible();
+  await expect(page.locator(".agents-secret")).toContainText("bearer_token_env_var");
+  await page.getByRole("link", { name: "Done" }).click();
+  await expect(page.locator(".agent-hero-name")).toHaveText("Release helper");
+  await page.getByRole("button", { name: "Pause", exact: true }).click();
+  await expect(page.locator(".agent-hero-status")).toHaveText("Paused");
+  await page.getByRole("button", { name: "Resume", exact: true }).click();
+  await expect(page.locator(".agent-hero-status")).toContainText("Idle");
+  await page.getByRole("link", { name: "Credentials", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Revoke Primary token" })).toBeVisible();
+  await page.goBack();
+  const profileUrl = page.url();
+  await page.locator(".agent-hero-actions").getByRole("link", { name: "Settings" }).click();
+  await page.getByRole("button", { name: "Kill switch" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Suspend" }).click();
+  await expect(page.getByText("This agent is suspended.", { exact: false })).toBeVisible();
+  await page.getByRole("link", { name: "Profile", exact: true }).click();
+  await expect(page.locator(".agent-hero-status")).toContainText("Suspended");
+  await expect(page.getByRole("button", { name: "Pause", exact: true })).toHaveCount(0);
+  await page.locator(".agent-hero-actions").getByRole("link", { name: "Settings" }).click();
+  await page.getByRole("button", { name: "Remove this bot" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Remove" }).click();
+  await expect(page).toHaveURL(/\/app\/admin\/bots$/);
+  await page.goto(profileUrl);
+  await expect(page.locator(".agent-hero-name")).toHaveText("Release helper");
+  await expect(page.locator(".agent-hero-actions")).toHaveCount(0);
+  await page
+    .getByRole("list", { name: "Destinations" })
+    .getByRole("link", { name: "Agents" })
+    .click();
+  await directoryReady(page);
+  await expect(rows(page).filter({ hasText: "Release helper" })).toHaveCount(0);
+});
+
+test("a member can connect and resume a personal agent from the hub", async ({ page, request }) => {
+  const state = await (await request.get("/__mock/state")).json();
+  await request.post("/__mock/viewer-role", {
+    headers: { "X-CSRF-Token": state.csrfToken },
+    data: { role: "member" },
+  });
+  await openApp(page, "agents/new?kind=workspace");
+  await page.getByRole("radio", { name: /Claude Code/ }).check();
+  await page.getByRole("button", { name: "Next" }).click();
+  await page.getByRole("textbox", { name: "Name", exact: true }).fill("Member helper");
+  await page.getByRole("button", { name: "Next" }).click();
+  await page.getByRole("button", { name: "Next" }).click();
+  await page.getByRole("button", { name: "Create agent" }).click();
+  await expect(page.getByRole("heading", { name: "Connect Member helper" })).toBeVisible();
+  await page.getByRole("button", { name: "Done" }).click();
+  await expect(page.getByRole("link", { name: "Manage", exact: true })).toHaveAttribute(
+    "href",
+    "/app/settings/agents",
+  );
+  await expect(
+    page.locator(".agent-hero-actions").getByRole("link", { name: "Credentials" }),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: "Pause", exact: true }).click();
+  await expect(page.locator(".agent-hero-status")).toHaveText("Paused");
+  await page.getByRole("button", { name: "Resume", exact: true }).click();
+  await expect(page.locator(".agent-hero-status")).toContainText("Idle");
+});
+
+for (const [path, method] of [
+  ["agents/new?kind=workspace", "password"],
+  ["agents/new?kind=workspace", "totp"],
+  ["agents/new?kind=personal", "password"],
+  ["settings/agents", "totp"],
+] as const) {
+  test(`${path} refreshes selected rooms when one is deleted during ${method} confirmation`, async ({
+    page,
+    request,
+  }) => {
+    const state = await (await request.get("/__mock/state")).json();
+    const headers = { "X-CSRF-Token": state.csrfToken };
+    expect(
+      (
+        await request.post("/__mock/viewer-role", { headers, data: { role: "administrator" } })
+      ).ok(),
+    ).toBeTruthy();
+    expect(
+      (
+        await request.post("/__mock/lapse-sudo", { headers, data: { on: true, methods: [method] } })
+      ).ok(),
+    ).toBeTruthy();
+    const workspace = path === "agents/new?kind=workspace";
+    await openApp(page, path);
+
+    if (path === "settings/agents")
+      await page.getByRole("button", { name: "Connect an agent" }).click();
+    await page.getByRole("radio", { name: workspace ? "Webhook bot" : /Claude Code/ }).check();
+    const next = page.getByRole("button", { name: "Next" });
+    await next.click();
+    await page.getByLabel("Name", { exact: true }).fill("Room helper");
+    await next.click();
+
+    if (workspace) await page.getByRole("radio", { name: "Selected rooms" }).check();
+    await page.getByRole("checkbox", { name: /launch-planning/ }).check();
+    await page.getByRole("checkbox", { name: "general", exact: true }).check();
+    await next.click();
+    await page.getByRole("button", { name: "Create agent" }).click();
+    const dialog = page.getByRole("dialog", { name: "Confirm it's you" });
+    await expect(dialog).toBeVisible();
+    expect(
+      (await request.delete(`/api/v1/rooms/${ROOM_IDS.launchPlanning}`, { headers })).ok(),
+    ).toBeTruthy();
+    const field = dialog.getByLabel(method === "password" ? "Password" : "Authenticator code");
+    await field.fill(method === "password" ? "secret123456" : "123456");
+    await field.press("Enter");
+    await expect(page.getByText(/some selected rooms are no longer available/i)).toBeVisible();
+    await expect(page.getByRole("checkbox", { name: /launch-planning/ })).toHaveCount(0);
+    await expect(page.getByRole("checkbox", { name: "general", exact: true })).toBeChecked();
+    await next.click();
+
+    const posting = page.waitForRequest(
+      (req) =>
+        req.method() === "POST" &&
+        req.url().endsWith(workspace ? "/api/v1/admin/agents" : "/api/v1/me/agents"),
+    );
+
+    await page.getByRole("button", { name: "Create agent" }).click();
+    expect((await posting).postDataJSON()).toMatchObject({
+      name: "Room helper",
+      roomIds: [ROOM_IDS.general],
+    });
+    await expect(page.getByRole("heading", { name: "Connect Room helper" })).toBeVisible();
+  });
+}
+
+test("a Google-confirmed webhook draft requires approval to omit its callback", async ({
+  page,
+  request,
+}) => {
+  const state = await (await request.get("/__mock/state")).json();
+  const headers = { "X-CSRF-Token": state.csrfToken };
+  await request.post("/__mock/viewer-role", { headers, data: { role: "administrator" } });
+  await request.post("/__mock/lapse-sudo", { headers, data: { on: true, methods: ["google"] } });
+  await openApp(page, "agents/new?kind=workspace");
+  await page.getByRole("radio", { name: "Webhook bot" }).check();
+  const next = page.getByRole("button", { name: "Next" });
+  await next.click();
+  await page.getByLabel("Name", { exact: true }).fill("Webhook helper");
+  const url = page.getByLabel("Webhook URL", { exact: true });
+  await url.fill("https://example.test/private-callback");
+  await next.click();
+  await next.click();
+  const create = page.getByRole("button", { name: "Create agent" });
+  await create.click();
+  await page.getByRole("dialog").getByRole("button", { name: "Confirm with Google" }).click();
+  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Webhook helper");
+  await expect(url).toHaveValue("");
+  await next.click();
+  await expect(
+    page.getByText("Re-enter the webhook URL or choose to continue without it."),
+  ).toBeVisible();
+  await page.getByRole("checkbox", { name: "Continue without a webhook URL" }).check();
+  await next.click();
+  await next.click();
+
+  const posting = page.waitForRequest(
+    (req) => req.method() === "POST" && req.url().endsWith("/api/v1/admin/agents"),
+  );
+
+  await create.click();
+  expect((await posting).postDataJSON()).toMatchObject({
+    webhookUrl: null,
+    issueToken: false,
+    expiresAt: null,
+  });
+  await expect(page.getByRole("heading", { name: "Connect Webhook helper" })).toBeFocused();
+});

@@ -521,14 +521,15 @@ export function BotSection() {
       {agent === null ? null : (
         <SettingsGroup title="Agent">
           <div className="settings-actions">
-            <a className="settings-classic-link" href={agent.ledgerUrl}>
+            <Link className="button" to="/agents/$agentId" params={{ agentId: agent.id }}>
+              Profile
+            </Link>
+            <Link className="button" to="/agents/$agentId/events" params={{ agentId: agent.id }}>
               Activity ledger
-              <Icon name="external-link" size={14} />
-            </a>
-            <a className="settings-classic-link" href={agent.approvalsUrl}>
+            </Link>
+            <Link className="button" to="/agents/$agentId/approvals" params={{ agentId: agent.id }}>
               Approval requests
-              <Icon name="external-link" size={14} />
-            </a>
+            </Link>
           </div>
           <div className="settings-actions">
             <Link

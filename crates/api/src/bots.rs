@@ -7,6 +7,8 @@
 //! in the classic order. Only the password confirmation differs, as in [`crate::admin`]: a lapsed
 //! one answers `SudoRequired` with a visit to the asking SPA page stashed for `/sudo`.
 
+mod workspace;
+
 use axum::Router;
 use axum::routing::{get, post, put};
 use campfire_api_types as api;
@@ -34,6 +36,11 @@ use crate::error::{fail, validation};
 /// The bot routes, merged into [`crate::routes`].
 pub fn routes() -> Router<Kit> {
     Router::new()
+        .route("/api/v1/admin/agents/new", get(action(workspace::setup)))
+        .route(
+            "/api/v1/admin/agents",
+            post(unparsed_action(workspace::create)),
+        )
         .route(
             "/api/v1/admin/bots",
             get(action(bots)).post(unparsed_action(create_bot)),

@@ -92,6 +92,10 @@ test("the kill switch asks first and leaves the agent suspended", async ({ page 
 
 test("an administrator pauses an agent, and the list shows it paused", async ({ page }) => {
   await openBots(page);
+  await expect(page.getByRole("link", { name: "Profile Ember", exact: true })).toHaveAttribute(
+    "href",
+    /\/agents\/\d+$/,
+  );
   await page.getByRole("link", { name: "Edit Ember" }).click();
 
   await page.getByRole("button", { name: "Pause", exact: true }).click();

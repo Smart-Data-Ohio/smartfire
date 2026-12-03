@@ -123,6 +123,7 @@ matrix("an agent's token shows once, then rotates and revokes", async ({ page, t
   const card = page.getByRole("article", { name: "Helper" });
 
   await expect(card).toBeVisible();
+  await expect(card.getByRole("link", { name: "Profile Helper", exact: true })).toBeVisible();
   await expect(card.getByText(/^Claude Code · added /)).toBeVisible();
   await expect(card.getByText(`…${secret.slice(-4)}`)).toBeVisible();
   await expect(page.getByText(secret)).toHaveCount(0);

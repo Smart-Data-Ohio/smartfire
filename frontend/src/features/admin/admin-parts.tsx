@@ -82,6 +82,15 @@ export function takeDraft(key: string): string | null {
   }
 }
 
+/** Read a recovery draft during render. Remove it after the wizard mounts. */
+export function peekDraft(key: string): string | null {
+  try {
+    return sessionStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Keeps `draft` under `key` for the page to restore after a Google confirmation's round trip: for
  * a write that carries a credential, so isn't kept itself. Never put the credential in `draft`.

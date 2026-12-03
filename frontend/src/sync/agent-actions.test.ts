@@ -18,6 +18,7 @@ function row(agentId: number): AgentDirectoryRow {
     status: "idle",
     statusNote: null,
     suspended: false,
+    paused: false,
     createdAt: "2026-10-01T00:00:00.000Z",
     statusChangedAt: null,
     lastSeenAt: null,
@@ -148,6 +149,7 @@ describe("agent actions", () => {
               status: "working" as const,
               statusNote: "Live",
               suspended: true,
+              paused: false,
             };
 
             return Effect.succeed(
@@ -181,6 +183,7 @@ describe("agent actions", () => {
                 statusNote: "Live",
                 statusChangedAt: null,
                 suspended: true,
+                paused: false,
                 workingPresence: "Reading logs",
                 workingPresenceExpiresAt: "2026-10-08T16:30:00.000Z",
                 updatedAt: "2026-10-07T16:10:00.000000Z",
@@ -255,6 +258,7 @@ describe("agent actions", () => {
                 statusChangedAt: "2026-10-07T16:10:00.000Z",
                 updatedAt: "2026-10-07T16:10:00.000000Z",
                 suspended: false,
+                paused: false,
                 workingPresence: null,
                 workingPresenceExpiresAt: null,
               },

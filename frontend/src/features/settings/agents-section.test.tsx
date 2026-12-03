@@ -972,6 +972,35 @@ describe("the wizard", () => {
     expect(screen.queryByText(SECRET)).toBeNull();
   });
 
+  it("refreshes a refused room selection and retries with the remaining room", async () => {
+    const initial = list({ agents: [] });
+    await mount(initial);
+
+    const create = vi
+      .spyOn(meAgents, "create")
+      .mockRejectedValueOnce(ROOM_REFUSED)
+      .mockResolvedValueOnce({ agent: AGENT, secret: SECRET });
+
+    fireEvent.click(await screen.findByRole("button", { name: "Connect an agent" }));
+    fireEvent.click(screen.getByRole("radio", { name: /Codex CLI/ }));
+    next();
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Helper" } });
+    next();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Design" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "General" }));
+    next();
+
+    vi.mocked(meAgents.list).mockResolvedValue({ ...initial, rooms: initial.rooms.slice(0, 1) });
+    fireEvent.click(screen.getByRole("button", { name: "Create agent" }));
+    await screen.findByText(/some selected rooms are no longer available/i);
+    expect(screen.queryByRole("checkbox", { name: "Design" })).toBeNull();
+    expect(screen.getByRole("checkbox", { name: "General" })).toHaveProperty("checked", true);
+    next();
+    fireEvent.click(screen.getByRole("button", { name: "Create agent" }));
+    await screen.findByText(SECRET);
+    expect(create).toHaveBeenLastCalledWith({ ...create.mock.calls[0]?.[0], roomIds: [1] });
+  });
+
   it("sends no abilities for an agent with no rooms", async () => {
     await mount(list({ agents: [] }));
 

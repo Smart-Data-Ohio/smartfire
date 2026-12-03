@@ -15,7 +15,7 @@ use subtle::ConstantTimeEq;
 use crate::database::{Snapshot, Tx};
 use crate::error::{OptionalExt, Result};
 use crate::events::Event;
-use crate::models::{Ban, Membership, Message, Session, Webhook};
+use crate::models::{Ban, Membership, Message, OpenRoomGrants, Session, Webhook};
 use crate::sql::{self, CachedStatements, query_all, query_one};
 use crate::time::Timestamp;
 
@@ -633,13 +633,27 @@ impl User {
     /// Bot creation with the same normalized/validated fields as ordinary User creation.
     pub fn create_bot_with_attributes(
         tx: &mut Tx<'_>,
+        attributes: NewUser,
+        webhook_url: Option<&str>,
+    ) -> Result<Self> {
+        Self::create_bot_with_grants(tx, attributes, webhook_url, OpenRoomGrants::AfterCommit)
+    }
+
+    /// Creates a bot and controls when its default open-room memberships are written.
+    pub fn create_bot_with_grants(
+        tx: &mut Tx<'_>,
         mut attributes: NewUser,
         webhook_url: Option<&str>,
+        grants: OpenRoomGrants,
     ) -> Result<Self> {
         let token = generate_bot_token();
         attributes.role = Role::Bot;
         attributes.bot_token_digest = Some(digest_bot_token(&token));
-        let mut user = Self::create(tx, attributes)?;
+        let mut user =
+            Self::create_with_open_room_grant(tx, attributes, grants == OpenRoomGrants::AfterCommit)?;
+        if grants == OpenRoomGrants::InTransaction {
+            grant_membership_to_open_rooms(tx, user.id)?;
+        }
         user.plain_bot_token = Some(token);
         if let Some(url) = webhook_url {
             Webhook::create(tx, user.id, Some(url))?;

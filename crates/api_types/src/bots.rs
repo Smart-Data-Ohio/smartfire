@@ -347,3 +347,74 @@ pub struct CreateGrant {
     pub capability: String,
     pub room_id: Option<i64>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct WorkspaceAgentRoomOption {
+    pub id: i64,
+    pub name: String,
+    pub private: bool,
+    pub open: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct WorkspaceAgentSetup {
+    pub rooms: Vec<WorkspaceAgentRoomOption>,
+    pub capabilities: Vec<String>,
+    pub mcp_url: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CreateWorkspaceAgent {
+    pub name: String,
+    pub icon_name: Option<String>,
+    pub webhook_url: Option<String>,
+    pub avatar: Option<String>,
+    pub bot_avatar: Option<BotAvatarSpec>,
+    pub provider: Option<String>,
+    pub runtime: Option<String>,
+    pub description: Option<String>,
+    #[serde(default)]
+    pub room_ids: Vec<i64>,
+    #[serde(default)]
+    pub capabilities: Vec<String>,
+    #[serde(default)]
+    pub grant_scope: WorkspaceGrantScope,
+    #[serde(default = "issue_by_default")]
+    pub issue_token: bool,
+    pub token_name: Option<String>,
+    pub expires_at: Option<String>,
+    #[serde(default)]
+    pub include_bot_key: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct WorkspaceAgentCreated {
+    pub bot_id: i64,
+    pub agent_id: i64,
+    pub name: String,
+    pub bot_key: Option<BotKey>,
+    pub credential: Option<Credential>,
+    pub secret: Option<String>,
+    pub mcp_url: Option<String>,
+}
+
+fn issue_by_default() -> bool {
+    true
+}
+
+#[derive(Default, Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum WorkspaceGrantScope {
+    #[default]
+    Workspace,
+    Rooms,
+}

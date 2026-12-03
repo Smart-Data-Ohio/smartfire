@@ -1348,3 +1348,440 @@ async fn a_grant_for_a_room_the_bot_is_not_in_is_refused() {
     }
     assert_eq!(dump(&a).await, before, "nothing changed");
 }
+
+const WORKSPACE_AGENTS: &str = "/api/v1/admin/agents";
+
+#[tokio::test]
+async fn workspace_agent_setup_and_creation_require_an_admin_and_only_creation_needs_sudo() {
+    let Some(a) = app().await else { return };
+    let mut member = a.sign_in(KEVIN).await;
+    let setup = "/api/v1/admin/agents/new";
+    member.grant_sudo().await;
+    assert_eq!(member.send(get(setup)).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        write(
+            &mut member,
+            Method::POST,
+            WORKSPACE_AGENTS,
+            json!({"name":"Robot"})
+        )
+        .await
+        .status,
+        StatusCode::FORBIDDEN
+    );
+    let mut admin = a.sign_in(DAVID).await;
+    let response = admin
+        .send(get(setup).header("x-forwarded-host", "untrusted.example"))
+        .await;
+    assert_eq!(response.status, StatusCode::OK);
+    let choices: api::WorkspaceAgentSetup = parse(&response);
+    assert!(choices.mcp_url.is_none());
+    let reply = write(
+        &mut admin,
+        Method::POST,
+        WORKSPACE_AGENTS,
+        json!({"name":"Robot"}),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::FORBIDDEN);
+    assert_eq!(error(&reply)["_tag"], "SudoRequired");
+}
+
+#[tokio::test]
+async fn workspace_agent_validation_rolls_back_the_whole_create() {
+    let Some(a) = app().await else { return };
+    let mut admin = a.sign_in(DAVID).await;
+    admin.grant_sudo().await;
+    let before = dump(&a).await;
+    for (field, value) in [
+        (
+            "avatar",
+            json!({"name":"Robot","avatar":"invalid-signed-id"}),
+        ),
+        (
+            "botAvatar",
+            json!({"name":"Robot","botAvatar":{"type":"cat","color":"#ff8a5c","face":"mouth"}}),
+        ),
+        (
+            "webhookUrl",
+            json!({"name":"Robot","webhookUrl":"https://user@example.test/hook"}),
+        ),
+        ("name", json!({"name":"  "})),
+        (
+            "capabilities",
+            json!({"name":"Robot", "grantScope":"rooms", "roomIds":[HQ], "capabilities":[]}),
+        ),
+        (
+            "capabilities",
+            json!({"name":"Robot", "grantScope":"rooms", "roomIds":[HQ], "capabilities":["react","fizzy"]}),
+        ),
+        ("roomIds", json!({"name":"Robot","roomIds":[-1]})),
+        ("roomIds", json!({"name":"Robot","roomIds":[186869642]})),
+        (
+            "roomIds",
+            json!({"name":"Robot","capabilities":["react"],"grantScope":"rooms"}),
+        ),
+        (
+            "capabilities",
+            json!({"name":"Robot","capabilities":["unknown"]}),
+        ),
+        (
+            "description",
+            json!({"name":"Robot","description":"a".repeat(501)}),
+        ),
+        ("webhookUrl", json!({"name":"Robot","webhookUrl":"invalid"})),
+        (
+            "iconName",
+            json!({"name":"Robot","iconName":"bogus-icon-000"}),
+        ),
+        ("expiresAt", json!({"name":"Robot","expiresAt":"yesterday"})),
+    ] {
+        let reply = write(&mut admin, Method::POST, WORKSPACE_AGENTS, value).await;
+        assert_eq!(
+            reply.status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{field}: {}",
+            reply.text()
+        );
+        assert!(
+            error(&reply)["fields"][field].is_array(),
+            "{field}: {}",
+            reply.text()
+        );
+        assert_eq!(dump(&a).await, before, "rollback for {field}");
+    }
+}
+
+#[tokio::test]
+async fn workspace_agent_room_choices_follow_the_administrators_memberships() {
+    let Some(a) = app().await else { return };
+    let mut admin = a.sign_in(DAVID).await;
+    admin.grant_sudo().await;
+    let private = [ALL_TALK, 699448330, 699448331, 699448332];
+    let path = "/api/v1/admin/agents/new";
+    let joined: api::WorkspaceAgentSetup = parse(&admin.send(get(path)).await);
+    for id in private {
+        assert!(
+            joined
+                .rooms
+                .iter()
+                .any(|room| room.id == id && room.private && !room.open)
+        );
+    }
+    a.db()
+        .write(move |tx| {
+            for id in private.into_iter().chain([HQ]) {
+                tx.conn().execute(
+                    "DELETE FROM memberships WHERE room_id=? AND user_id=?",
+                    (id, DAVID),
+                )?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let choices: api::WorkspaceAgentSetup = parse(&admin.send(get(path)).await);
+    assert!(choices.rooms.iter().any(|room| room.id == HQ && room.open));
+    let before = dump(&a).await;
+    for id in private.into_iter().chain([-1]) {
+        assert!(!choices.rooms.iter().any(|room| room.id == id));
+        let reply = write(
+            &mut admin,
+            Method::POST,
+            WORKSPACE_AGENTS,
+            json!({"name":"Helper","roomIds":[id], "capabilities":["react"]}),
+        )
+        .await;
+        assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(
+            error(&reply)["fields"]["roomIds"],
+            json!(["select an available room"])
+        );
+        assert_eq!(dump(&a).await, before);
+    }
+}
+
+#[tokio::test]
+async fn workspace_agent_demotion_during_body_read_refuses_the_write() {
+    use axum::body::Body;
+    use campfire_db::models::user::Role;
+    use tower::ServiceExt;
+
+    let Some(a) = app().await else { return };
+    let a = std::sync::Arc::new(a);
+    let mut admin = a.sign_in(DAVID).await;
+    admin.grant_sudo().await;
+    let csrf = admin.authenticity_token().await;
+    let pending = a.clone();
+    let (snapshot, after_demotion) = tokio::sync::oneshot::channel();
+    let body = Body::from_stream(futures_util::stream::once(async move {
+        pending
+            .db()
+            .write(|tx| {
+                tx.conn()
+                    .execute("UPDATE users SET role=? WHERE id=?", (Role::Member, DAVID))?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        snapshot.send(dump(&pending).await).unwrap();
+        Ok::<_, std::io::Error>(bytes::Bytes::from_static(
+            br#"{"name":"Robot","capabilities":["react"]}"#,
+        ))
+    }));
+    let request = axum::http::Request::post(WORKSPACE_AGENTS)
+        .header("host", "campfire.test")
+        .header("accept", "application/json")
+        .header("content-type", "application/json")
+        .header("cookie", admin.cookie_header())
+        .header(campfire_kit::csrf::HEADER, csrf)
+        .body(body)
+        .unwrap();
+    let response = a.booted.router.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let before = after_demotion.await.unwrap();
+    let after = dump(&a).await;
+    for (table, rows) in before.as_object().unwrap() {
+        assert!(&after[table] == rows, "{table} changed after demotion");
+    }
+}
+
+#[tokio::test]
+async fn workspace_agent_default_membership_failure_rolls_back_creation() {
+    let Some(a) = app().await else { return };
+    let mut admin = a.sign_in(DAVID).await;
+    admin.grant_sudo().await;
+    a.db()
+        .write(|tx| {
+            tx.conn().execute_batch(
+                "CREATE TEMP TRIGGER fail_membership BEFORE INSERT ON memberships
+                 BEGIN SELECT RAISE(ABORT, 'forced membership failure'); END",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let before = dump(&a).await;
+    let reply = write(
+        &mut admin,
+        Method::POST,
+        WORKSPACE_AGENTS,
+        json!({"name":"Robot","capabilities":["react"]}),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(dump(&a).await, before);
+}
+
+#[tokio::test]
+async fn workspace_agent_creation_grants_selected_rooms_and_issues_secrets_once() {
+    use crate::controllers::presenters::test_support::SEED_NOW;
+    let clock = std::sync::Arc::new(campfire_kit::clock::FrozenClock::new(
+        SEED_NOW.parse().unwrap(),
+    ));
+    let Some(a) = TestApp::boot_seed_with_env(
+        "default",
+        clock,
+        &[("APP_URL", "https://agents.example.test")],
+    )
+    .await
+    else {
+        return;
+    };
+    let a = a.without_job_runner().await;
+    let mut admin = a.sign_in(DAVID).await;
+    admin.grant_sudo().await;
+    const BOARD: i64 = 699448332;
+    a.db()
+        .write(|tx| {
+            tx.conn().execute(
+                "UPDATE rooms SET deleted_at=? WHERE id=699448328",
+                [tx.now()],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let setup: api::WorkspaceAgentSetup = parse(&admin.send(get("/api/v1/admin/agents/new")).await);
+    assert_eq!(
+        setup.mcp_url.as_deref(),
+        Some("https://agents.example.test/agents/mcp")
+    );
+    assert!(
+        setup
+            .rooms
+            .iter()
+            .any(|r| r.id == BOARD && r.private && !r.open)
+    );
+    assert!(
+        setup
+            .rooms
+            .iter()
+            .all(|r| r.id != 699448328 && r.id != 186869642)
+    );
+    assert!(
+        setup
+            .rooms
+            .windows(2)
+            .all(|r| (r[0].name.to_lowercase(), r[0].id) < (r[1].name.to_lowercase(), r[1].id))
+    );
+    let before = dump(&a).await;
+    let refused = write(
+        &mut admin,
+        Method::POST,
+        WORKSPACE_AGENTS,
+        json!({"name":"Deleted room","roomIds":[699448328]}),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(error(&refused)["fields"]["roomIds"].is_array());
+    assert_eq!(dump(&a).await, before);
+
+    let render = super::admin_tests::owned_upload(&a, "agent.png", DAVID).await;
+    let input = json!({
+        "avatar": render,
+        "botAvatar": {"type":"cat","color":"#ff8a5c","face":"mouth","accessory":null},
+        "webhookUrl":"https://example.test/hook",
+        "name": "Robot",
+        "provider": "  vendor ",
+        "description":"  Room assistant  ",
+        "runtime": " ",
+        "roomIds": [BOARD, ALL_TALK, BOARD],
+        "capabilities": ["read_messages", "dm_anyone", "read_messages"],
+        "grantScope": "rooms",
+        "tokenName": " ",
+        "expiresAt": "never"
+    });
+    let reply = write(&mut admin, Method::POST, WORKSPACE_AGENTS, input).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.text());
+    assert_eq!(reply.header("cache-control"), Some("no-store"));
+    let created: api::WorkspaceAgentCreated = parse(&reply);
+    assert!(created.bot_key.is_none());
+    assert_eq!(created.mcp_url, setup.mcp_url);
+    let token = created.secret.unwrap();
+    let credential = created.credential.unwrap();
+    assert_eq!(credential.name, "Primary token");
+    assert!(credential.expires_at.is_none());
+    let bot_id = created.bot_id;
+    let agent_id = created.agent_id;
+    let bot: api::Bot = parse(
+        &admin
+            .send(get(&format!("/api/v1/admin/bots/{bot_id}")))
+            .await,
+    );
+    assert!(bot.avatar_attached);
+    assert_eq!(bot.bot_avatar.unwrap().kind, api::BotAvatarType::Cat);
+    assert_eq!(
+        bot.webhook_url.as_deref(),
+        Some("https://example.test/hook")
+    );
+    a.db()
+        .read(move |conn| {
+            let agent = campfire_db::Agent::find(conn, agent_id)?.unwrap();
+            assert_eq!(agent.provider.as_deref(), Some("vendor"));
+            assert_eq!(agent.description.as_deref(), Some("Room assistant"));
+            assert!(!campfire_db::models::agent_access::capability_for_agent(conn,agent_id,"read_messages",Some(HQ))?);
+            assert!(agent.runtime.is_none());
+            assert_eq!(agent.owner_id, Some(DAVID));
+
+            let grants = campfire_db::AgentGrant::effective_for_agent(conn, agent_id)?;
+            assert_eq!(grants.len(), 3);
+            assert!(grants.iter().any(|g| g.capability == "dm_anyone" && g.room_id.is_none()));
+            let memberships = campfire_db::Membership::for_user(conn, bot_id)?;
+            for room in [BOARD, ALL_TALK] {
+                assert!(grants.iter().any(|g| g.room_id == Some(room) && g.capability == "read_messages"));
+                assert!(memberships.iter().any(|m| m.room_id == room));
+            }
+            let mut expected = vec![
+                ("agent.create", "Agent", agent.id),
+                ("agent.credential.create", "AgentCredential", credential.id),
+            ];
+            expected.extend(grants.iter().map(|g| ("agent.grant.create", "AgentGrant", g.id)));
+            for (action, kind, id) in expected {
+                let count: i64 = conn.query_row(
+                    "SELECT COUNT(*) FROM audit_logs WHERE action=? AND target_type=? AND target_id=? AND actor_id=?",
+                    (action, kind, id, DAVID),
+                    |row| row.get(0),
+                )?;
+                assert_eq!(count, 1, "{action}");
+            }
+            let last_four: String = conn.query_row(
+                "SELECT json_extract(details, '$.last_four') FROM audit_logs WHERE action='agent.credential.create' AND target_type='AgentCredential' AND target_id=?",
+                [credential.id], |row| row.get(0),
+            )?;
+            assert_eq!(last_four, credential.last_four);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let mcp = a
+        .anonymous()
+        .send(
+            Req::new(Method::POST, "/agents/mcp")
+                .header("authorization", &format!("Bearer {token}"))
+                .json_body(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}})),
+        )
+        .await;
+    assert_eq!(mcp.status, StatusCode::OK, "{}", mcp.text());
+    assert!(parse::<Value>(&mcp)["result"]["tools"].is_array());
+    for path in [
+        "/api/v1/agents".into(),
+        format!("/api/v1/agents/{agent_id}"),
+        format!("/api/v1/admin/bots/{bot_id}/credentials"),
+        "/api/v1/admin/agents/new".into(),
+    ] {
+        let reply = admin.send(get(&path)).await;
+        assert_eq!(reply.status, StatusCode::OK);
+        assert!(
+            !reply.text().contains(&token),
+            "credential leaked by {path}"
+        );
+    }
+    let reply = write(
+        &mut admin,
+        Method::POST,
+        WORKSPACE_AGENTS,
+        json!({"name":"Legacy","issueToken":false,"includeBotKey":true}),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::CREATED);
+    let legacy: api::WorkspaceAgentCreated = parse(&reply);
+    assert!(legacy.credential.is_none() && legacy.secret.is_none());
+    let key = legacy.bot_key.unwrap().key;
+    let list = admin
+        .send(get(&format!("/api/v1/admin/bots/{}/grants", legacy.bot_id)))
+        .await;
+    assert!(parse::<api::GrantList>(&list).legacy);
+    assert!(
+        !admin
+            .send(get(&format!("/api/v1/admin/bots/{}", legacy.bot_id)))
+            .await
+            .text()
+            .contains(&key)
+    );
+}
+
+#[tokio::test]
+async fn workspace_agent_global_grants_need_no_selected_room() {
+    let Some(a) = app().await else { return };
+    let mut admin = a.sign_in(DAVID).await;
+    admin.grant_sudo().await;
+    for (scope, capability) in [("rooms", "dm_anyone"), ("workspace", "react")] {
+        let reply = write(
+            &mut admin, Method::POST, WORKSPACE_AGENTS,
+            json!({"name":"Helper","grantScope":scope,"capabilities":[capability],"issueToken":false}),
+        ).await;
+        assert_eq!(reply.status, StatusCode::CREATED);
+        let agent = parse::<api::WorkspaceAgentCreated>(&reply).agent_id;
+        a.db()
+            .read(move |conn| {
+                let grants = campfire_db::AgentGrant::effective_for_agent(conn, agent)?;
+                assert_eq!(grants.len(), 1);
+                assert_eq!(grants[0].capability, capability);
+                assert_eq!(grants[0].room_id, None);
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
+}

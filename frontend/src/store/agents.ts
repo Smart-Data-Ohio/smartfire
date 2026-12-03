@@ -57,7 +57,7 @@ export interface AgentProfileEntry {
 
 type AgentStatusFacts = Pick<
   AgentDirectoryRow,
-  "status" | "statusNote" | "statusChangedAt" | "suspended" | "updatedAt"
+  "status" | "statusNote" | "statusChangedAt" | "suspended" | "paused" | "updatedAt"
 >;
 
 export interface AgentsSlice {
@@ -300,6 +300,7 @@ function statusFacts(row: AgentDirectoryRow | AgentStatusChanged): AgentStatusFa
     statusNote: row.statusNote,
     statusChangedAt: row.statusChangedAt,
     suspended: row.suspended,
+    paused: row.paused,
     updatedAt: row.updatedAt,
   };
 }

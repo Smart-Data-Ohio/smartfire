@@ -91,12 +91,7 @@ pub async fn issue(
                         }, secret)
                     }
                 };
-                let audit = NewAuditLog {
-                    action: "agent.credential.create".into(),
-                    target: Some(target(credential.id, &credential.name, &bot_name)),
-                    changes: Some(serde_json::json!({"name":credential.name,"last_four":credential.token_last_four})),
-                    ..Default::default()
-                };
+                let audit = creation_audit(credential.id, &credential.name, &credential.token_last_four, &bot_name);
                 Ok((secret, audit))
             })
             .await?;
@@ -161,6 +156,15 @@ pub async fn revoke(c: &Ctx, bot: &User, agent_id: i64, id: i64) -> Result<bool>
     }
     Ok(true)
 }
+pub fn creation_audit(id: i64, name: &str, last_four: &str, bot: &str) -> NewAuditLog {
+    NewAuditLog {
+        action: "agent.credential.create".into(),
+        target: Some(target(id, name, bot)),
+        changes: Some(serde_json::json!({"name":name,"last_four":last_four})),
+        ..Default::default()
+    }
+}
+
 fn target(id: i64, name: &str, bot: &str) -> Target {
     Target {
         record_type: "AgentCredential".into(),

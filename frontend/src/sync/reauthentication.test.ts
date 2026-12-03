@@ -935,6 +935,9 @@ describe("the Google round trip", () => {
       // The kept write waits for the page to go; the secret never reaches storage.
       expect(kept.pollUnsafe()).toBeUndefined();
 
+      const draftToken = gate.draftToken("leaving");
+      expect(draftToken).toBeTruthy();
+      expect(gate.draftToken("returned")).toBeNull();
       const stored = sessionStorage.getItem(KEPT_KEY) ?? "";
 
       expect(stored).not.toContain("ghp_secret");
@@ -969,6 +972,7 @@ describe("the Google round trip", () => {
         kept: 0,
         unreachable: null,
       });
+      expect(gate.draftToken("returned")).toBe(draftToken);
       expect(sessionStorage.getItem(KEPT_KEY)).toBeNull();
       // The continuation was read for that attempt, then acknowledged once the replay was done.
       expect(continuations(seen)).toEqual([

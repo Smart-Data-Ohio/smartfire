@@ -8,6 +8,9 @@ import {
   CredentialCreated as CredentialCreatedSchema,
   GrantList as GrantListSchema,
 } from "../../src/api/schema/bots.ts";
+import type { AgentDirectory } from "../../src/gen/AgentDirectory.ts";
+import type { AgentProfile } from "../../src/gen/AgentProfile.ts";
+import type { AgentStatusChanged } from "../../src/gen/AgentStatusChanged.ts";
 import type { Bot } from "../../src/gen/Bot.ts";
 import type { BotChange } from "../../src/gen/BotChange.ts";
 import type { BotKey } from "../../src/gen/BotKey.ts";
@@ -19,11 +22,407 @@ import type { PersonalAgent } from "../../src/gen/PersonalAgent.ts";
 import type { PersonalAgentCreated } from "../../src/gen/PersonalAgentCreated.ts";
 import type { PersonalAgentList } from "../../src/gen/PersonalAgentList.ts";
 import type { PersonalCredentialCreated } from "../../src/gen/PersonalCredentialCreated.ts";
+import type { RoomMutation } from "../../src/gen/RoomMutation.ts";
+import type { WorkspaceAgentCreated } from "../../src/gen/WorkspaceAgentCreated.ts";
+import type { WorkspaceAgentSetup } from "../../src/gen/WorkspaceAgentSetup.ts";
 import { field, type Json } from "../json.ts";
-import { BOT_ID } from "../seed.ts";
+import { AGENT_IDS } from "../s4/agents.ts";
+import { BOT_ID, ROOM_IDS, USER_IDS, VIEWER_ID } from "../seed.ts";
 import { errorOf, expectStatus, get, harness, send } from "./testing.ts";
 
 describe("the mock's bot pages", () => {
+  it("offers invite-only rooms only while the administrator belongs to them", async () => {
+    const { server } = harness();
+    await expectStatus<Json>(server, "POST", "/__mock/viewer-role", { role: "administrator" }, 200);
+    const path = "/api/v1/admin/agents";
+
+    for (const type of ["closed", "board", "voice", "stage"]) {
+      const { room } = await expectStatus<RoomMutation>(
+        server,
+        "POST",
+        "/api/v1/rooms",
+        {
+          type,
+          clientRoomId: `private-${type}`,
+          name: type,
+          userIds: [VIEWER_ID, USER_IDS.maya],
+        },
+        201,
+      );
+
+      expect((await get<WorkspaceAgentSetup>(server, `${path}/new`)).rooms).toContainEqual({
+        id: room.id,
+        name: type,
+        private: true,
+        open: false,
+      });
+      await expectStatus<Json>(server, "DELETE", `/api/v1/rooms/${room.id}/membership`, null, 200);
+      expect(
+        (await get<WorkspaceAgentSetup>(server, `${path}/new`)).rooms.map((r) => r.id),
+      ).not.toContain(room.id);
+
+      const refusal = await expectStatus<Json>(
+        server,
+        "POST",
+        path,
+        { name: "Helper", roomIds: [room.id] },
+        422,
+      );
+
+      expect(refusal).toMatchObject({
+        error: { fields: { roomIds: ["select an available room"] } },
+      });
+    }
+  });
+
+  it("validates workspace setup before creating any bot and restricts admin pause", async () => {
+    const { server } = harness();
+    await expectStatus<Json>(server, "POST", "/__mock/viewer-role", { role: "administrator" }, 200);
+    const before = await get<BotList>(server, "/api/v1/admin/bots");
+    const path = "/api/v1/admin/agents";
+
+    for (const change of [
+      { grantScope: "unknown" },
+      { grantScope: "rooms", roomIds: [ROOM_IDS.general], capabilities: [] },
+      { grantScope: "rooms", roomIds: [ROOM_IDS.general], capabilities: ["fizzy"] },
+      { webhookUrl: "https://user@example.test/hook" },
+      { description: "x".repeat(501) },
+      { expiresAt: "2020-01-01T00:00:00Z" },
+      { expiresAt: "tomorrow" },
+      { capabilities: [7] },
+    ]) {
+      await expectStatus<Json>(server, "POST", path, { name: "Helper", ...change }, 422);
+    }
+
+    expect(await get<BotList>(server, "/api/v1/admin/bots")).toEqual(before);
+
+    const created = await expectStatus<WorkspaceAgentCreated>(
+      server,
+      "POST",
+      path,
+      {
+        name: "Helper",
+        grantScope: "rooms",
+        roomIds: [ROOM_IDS.general],
+        capabilities: ["read_messages"],
+        description: "  A helper  ",
+        provider: " Example ",
+        runtime: "  ",
+        expiresAt: "never",
+      },
+      201,
+    );
+
+    expect(created.credential?.expiresAt).toBeNull();
+    const adminPath = `/api/v1/admin/bots/${created.botId}`;
+    const bot = await get<Bot>(server, adminPath);
+    expect(bot.agent).toMatchObject({
+      provider: "Example",
+      runtime: null,
+      description: "A helper",
+    });
+    expect(await get<GrantList>(server, `${adminPath}/grants`)).toMatchObject({
+      legacy: false,
+      grants: [{ capability: "read_messages", roomName: "general", status: "active" }],
+    });
+    await expectStatus<Json>(server, "POST", "/__mock/viewer-role", { role: "member" }, 200);
+    await expectStatus<Json>(server, "POST", `${adminPath}/pause`, {}, 403);
+  });
+
+  it("opens a classic bot's profile and preserves live status across admin settings edits", async () => {
+    const { server } = harness();
+
+    const key = await expectStatus<BotKey>(
+      server,
+      "POST",
+      "/api/v1/admin/bots",
+      { name: "Build bot", iconName: "rocket" },
+      200,
+    );
+
+    const adminPath = `/api/v1/admin/bots/${key.id}`;
+    const { agent } = await get<Bot>(server, adminPath);
+    const profilePath = `/api/v1/agents/${agent?.id}`;
+    const initial = await get<AgentProfile>(server, profilePath);
+    expect(initial.rooms.length).toBeGreaterThan(0);
+    expect(initial.users.find((u) => u.id === key.id)?.avatarIcon?.name).toBe("rocket");
+    await expectStatus<Json>(
+      server,
+      "POST",
+      "/__mock/agent-status",
+      {
+        agentId: initial.agent.agentId,
+        status: "working",
+        statusNote: "Running tests",
+        paused: true,
+        presence: "Building",
+      },
+      200,
+    );
+    await expectStatus<Json>(
+      server,
+      "PATCH",
+      adminPath,
+      {
+        name: "Release bot",
+        agent: {
+          provider: "Smartfire",
+          runtime: "CI",
+          description: "Builds releases",
+          dailyMessageCap: "20",
+        },
+      },
+      200,
+    );
+    expect((await get<Bot>(server, adminPath)).agent?.paused).toBe(true);
+    const updated = await get<AgentProfile>(server, profilePath);
+    expect(updated).toMatchObject({
+      provider: "Smartfire",
+      runtime: "CI",
+      description: "Builds releases",
+      agent: {
+        status: "working",
+        statusNote: "Running tests",
+        ownerId: initial.agent.ownerId,
+        createdAt: initial.agent.createdAt,
+      },
+    });
+    expect(updated.management?.budgetUsage).toContainEqual({ cap: "messages", limit: 20, used: 0 });
+    expect(updated.users.find((u) => u.id === key.id)).toMatchObject({
+      name: "Release bot",
+      avatarIcon: { name: "rocket" },
+    });
+
+    const event = await expectStatus<AgentStatusChanged>(
+      server,
+      "POST",
+      "/__mock/agent-status",
+      { agentId: initial.agent.agentId },
+      200,
+    );
+
+    expect(event.workingPresence).toBe("Building");
+  });
+
+  it("opens the management routes from every seeded profile, including after reset", async () => {
+    const { server } = harness();
+
+    const verify = async () => {
+      const listed = (await get<BotList>(server, "/api/v1/admin/bots")).bots;
+
+      for (const id of Object.values(AGENT_IDS)) {
+        const profilePath = `/api/v1/agents/${id}`;
+        const before = await get<AgentProfile>(server, profilePath);
+        const { userId, agentId, kind, ownerId, suspended } = before.agent;
+        const path = `/api/v1/admin/bots/${userId}`;
+        const bot = await get<Bot>(server, path);
+        const owner = before.users.find((u) => u.id === ownerId);
+        const summary = listed.find((b) => b.id === userId);
+        expect(summary?.ownership).toBe(
+          owner
+            ? `${kind === "personal" ? "Personal" : "Workspace"} agent · Owned by ${owner.name}`
+            : "no owner recorded",
+        );
+        expect(bot).toMatchObject({
+          id: userId,
+          supportsBotKey: kind === "workspace",
+          agent: {
+            id: agentId,
+            provider: before.provider,
+            runtime: before.runtime,
+            description: before.description,
+            dailyMessageCap: before.management?.budgetUsage[0]?.limit,
+            dailyBoardPostCap: before.management?.budgetUsage[1]?.limit,
+            dailyExternalActionCap: before.management?.budgetUsage[2]?.limit,
+          },
+        });
+        expect((await get<CredentialList>(server, `${path}/credentials`)).botId).toBe(userId);
+        const grants = await get<GrantList>(server, `${path}/grants`);
+        expect(grants.legacy).toBe(before.grants?.legacy);
+        const active = grants.grants.filter((g) => g.status === "active");
+        expect([...new Set(active.map((g) => g.capability))].sort()).toEqual(
+          before.grants?.grants.map((g) => g.capability),
+        );
+
+        if (!suspended) {
+          for (const action of ["pause", "resume"]) {
+            await expectStatus<BotChange>(server, "POST", `${path}/${action}`, null, 200);
+            expect((await get<AgentProfile>(server, profilePath)).agent.paused).toBe(
+              action === "pause",
+            );
+          }
+        }
+
+        await expectStatus<BotChange>(server, "PATCH", path, { name: `${bot.name} Two` }, 200);
+        const renamed = await get<AgentProfile>(server, profilePath);
+        expect(renamed.users.find((u) => u.id === userId)?.name).toBe(`${bot.name} Two`);
+        expect(renamed.rooms.map((r) => r.roomId).sort()).toEqual(
+          before.rooms.map((r) => r.roomId).sort(),
+        );
+        expect(renamed).toMatchObject({
+          provider: before.provider,
+          runtime: before.runtime,
+          description: before.description,
+          grants: before.grants,
+          management: before.management,
+          agent: { ownerId, kind, suspended },
+        });
+      }
+    };
+
+    await verify();
+    server.reset();
+    await verify();
+
+    await expectStatus<Json>(server, "POST", "/__mock/viewer-role", { role: "member" }, 200);
+
+    for (const suffix of ["", "/credentials", "/grants"])
+      await expectStatus<Json>(
+        server,
+        "GET",
+        `/api/v1/admin/bots/${AGENT_IDS.scout}${suffix}`,
+        null,
+        403,
+      );
+    expect((await get<Bot>(server, `/api/v1/admin/bots/${BOT_ID}`)).canAdminister).toBe(false);
+  });
+
+  it("uses the same grant history for Ember's profile and admin Grants page", async () => {
+    const { server } = harness();
+    const path = `/api/v1/admin/bots/${BOT_ID}/grants`;
+
+    const profile = async () =>
+      (await get<AgentProfile>(server, `/api/v1/agents/${BOT_ID}`)).grants;
+
+    const legacy = { legacy: true, grants: [] };
+    expect(await get<GrantList>(server, path)).toMatchObject(legacy);
+    expect(await profile()).toEqual(legacy);
+
+    for (const capability of ["react", "manage_threads"])
+      await expectStatus<GrantList>(server, "POST", path, { capability, roomId: null }, 200);
+
+    const history = await get<GrantList>(server, path);
+    expect(history.legacy).toBe(false);
+    expect((await profile())?.grants.map((g) => g.capability)).toEqual(["manage_threads", "react"]);
+    const added = history.grants.find((g) => g.capability === "manage_threads");
+    await expectStatus<GrantList>(server, "DELETE", `${path}/${added?.id}`, null, 200);
+    expect(await profile()).toEqual({
+      legacy: false,
+      grants: [{ capability: "react", workspaceWide: true, roomCount: 0 }],
+    });
+    server.reset();
+    expect(await profile()).toEqual(legacy);
+    expect(await get<GrantList>(server, path)).toMatchObject(legacy);
+  });
+
+  it.each(["suspend", "remove"])("revokes explicit workspace grants on %s", async (action) => {
+    const { server } = harness();
+    const path = `/api/v1/admin/bots/${AGENT_IDS.atlas}`;
+    const profile = () => get<AgentProfile>(server, `/api/v1/agents/${AGENT_IDS.atlas}`);
+    expect((await profile()).grants?.grants).toHaveLength(3);
+
+    if (action === "remove") {
+      await expectStatus<Json>(server, "DELETE", path, null, 200);
+    } else {
+      await expectStatus<BotChange>(server, "POST", `${path}/kill_switch`, null, 200);
+      const history = await get<GrantList>(server, `${path}/grants`);
+      expect(history.grants).toHaveLength(4);
+      expect(history.grants.every((grant) => grant.status === "revoked")).toBe(true);
+    }
+
+    expect((await profile()).grants).toEqual({ legacy: false, grants: [] });
+  });
+
+  it("removes workspace memberships and keeps the direct conversation on the inactive profile", async () => {
+    const { server } = harness();
+    await expectStatus<Json>(server, "DELETE", `/api/v1/admin/bots/${BOT_ID}`, null, 200);
+    const profile = await get<AgentProfile>(server, `/api/v1/agents/${BOT_ID}`);
+    expect(profile.agent.suspended).toBe(true);
+    expect(profile.rooms.map((room) => room.roomId)).toEqual([ROOM_IDS.dmEmber]);
+    expect(profile.hiddenRoomCount).toBe(0);
+  });
+
+  it("keeps profile grants current across admin grant changes and owner removal", async () => {
+    const { server } = harness();
+    await expectStatus<Json>(server, "POST", "/__mock/viewer-role", { role: "administrator" }, 200);
+
+    const created = await expectStatus<WorkspaceAgentCreated>(
+      server,
+      "POST",
+      "/api/v1/admin/agents",
+      { name: "Helper", capabilities: ["react"] },
+      201,
+    );
+
+    const grants = `/api/v1/admin/bots/${created.botId}/grants`;
+    const profile = () => get<AgentProfile>(server, `/api/v1/agents/${created.agentId}`);
+    expect((await profile()).grants?.grants.map((g) => g.capability)).toEqual(["react"]);
+
+    const updated = await expectStatus<GrantList>(
+      server,
+      "POST",
+      grants,
+      { capability: "read_messages", roomId: null },
+      200,
+    );
+
+    expect((await profile()).grants?.grants.map((g) => g.capability).sort()).toEqual([
+      "react",
+      "read_messages",
+    ]);
+    const added = updated.grants.find((g) => g.capability === "read_messages");
+    await expectStatus<Json>(server, "DELETE", `${grants}/${added?.id}`, null, 200);
+    expect((await profile()).grants?.grants.map((g) => g.capability)).toEqual(["react"]);
+
+    const personal = await expectStatus<PersonalAgentCreated>(
+      server,
+      "POST",
+      "/api/v1/me/agents",
+      { name: "Personal", roomIds: [], capabilities: [] },
+      201,
+    );
+
+    const ownerPath = `/api/v1/me/agents/${personal.agent.id}`;
+    const room = (await get<PersonalAgentList>(server, "/api/v1/me/agents")).rooms[0];
+    expect(room).toBeDefined();
+    await expectStatus<Json>(
+      server,
+      "PATCH",
+      ownerPath,
+      { name: "Private helper", description: "Updated by the owner" },
+      200,
+    );
+    await expectStatus<Json>(
+      server,
+      "PUT",
+      `${ownerPath}/access`,
+      { roomIds: [room?.id ?? 0], capabilities: ["react"] },
+      200,
+    );
+    const updatedProfile = await get<AgentProfile>(server, `/api/v1/agents/${personal.agent.id}`);
+    expect(updatedProfile).toMatchObject({
+      description: "Updated by the owner",
+      rooms: [{ roomId: room?.id }],
+      grants: { grants: [{ capability: "react", roomCount: 1 }] },
+    });
+    expect(updatedProfile.users.find((u) => u.id === personal.agent.userId)?.name).toBe(
+      "Private helper",
+    );
+    await expectStatus<Json>(server, "DELETE", ownerPath, null, 200);
+    const removed = await get<AgentProfile>(server, `/api/v1/agents/${personal.agent.id}`);
+    expect(removed).toMatchObject({
+      rooms: [],
+      hiddenRoomCount: 0,
+      grants: { legacy: false, grants: [] },
+    });
+    expect(removed.users.find((u) => u.id === personal.agent.userId)?.status).toBe("deactivated");
+    expect(
+      (await get<AgentDirectory>(server, "/api/v1/agents")).agents.some(
+        (a) => a.agentId === personal.agent.id,
+      ),
+    ).toBe(false);
+  });
+
   it("shares personal credentials, grants and lifecycle across admin and owner routes", async () => {
     const { server } = harness();
     const choices = await get<PersonalAgentList>(server, "/api/v1/me/agents");
@@ -196,6 +595,27 @@ describe("the mock's bot pages", () => {
       )?.name,
     ).toBe("Owner rename");
 
+    const profile = () => get<AgentProfile>(server, `/api/v1/agents/${created.agent.id}`);
+
+    for (const enabled of [false, true]) {
+      await expectStatus<Json>(
+        server,
+        "PATCH",
+        "/api/v1/admin/workspace",
+        { memberAgentsEnabled: enabled },
+        200,
+      );
+
+      const active = (await get<GrantList>(server, `${adminPath}/grants`)).grants.filter(
+        (g) => g.status === "active",
+      );
+
+      expect(active.map((g) => g.capability)).toEqual(enabled ? ["post_messages"] : []);
+      expect((await profile()).grants?.grants.map((g) => g.capability)).toEqual(
+        active.map((g) => g.capability),
+      );
+    }
+
     const suspended = await expectStatus<BotChange>(
       server,
       "POST",
@@ -212,6 +632,7 @@ describe("the mock's bot pages", () => {
     expect(
       (await get<GrantList>(server, `${adminPath}/grants`)).grants.find((g) => !g.revoked)?.status,
     ).toBe("inactive");
+    expect((await profile()).grants).toEqual({ legacy: false, grants: [] });
     await expectStatus<Json>(server, "DELETE", adminPath, null, 200);
     expect((await send(server, "GET", ownerPath)).status).toBe(404);
     expect((await get<PersonalAgentList>(server, "/api/v1/me/agents")).agents).toEqual([]);
