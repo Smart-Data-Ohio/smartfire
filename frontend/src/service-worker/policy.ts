@@ -1,5 +1,21 @@
 export type RequestPolicy = "precache" | "classic-asset" | "navigation" | "network";
 
+export const OAUTH_NAVIGATION_PATHS = [
+  "/google/callback",
+  "/session/google/callback",
+  "/github/app/callback",
+  "/github/app/connect",
+  "/slack/oauth/callback",
+  "/slack/oauth/start",
+] as const;
+
+const oauthCallbacks: ReadonlySet<string> = new Set(OAUTH_NAVIGATION_PATHS);
+
+/** An OAuth start or callback path, with or without a Rails `.:format` suffix. */
+export function isOauthPath(pathname: string): boolean {
+  return oauthCallbacks.has(pathname.replace(/\.[^/.]+$/u, "")) || pathname.startsWith("/oauth/");
+}
+
 /** Propshaft's classic asset names end in a hexadecimal content fingerprint. */
 export function isClassicAsset(path: string): boolean {
   return /^\/assets\/.+-[a-f0-9]{8,}\.[^/]+$/.test(path);
@@ -24,6 +40,10 @@ export function requestPolicy(
 
   // A navigation always asks the server, even when it names offline.html itself.
   if (request.mode === "navigate") {
+    if (isOauthPath(url.pathname)) {
+      return "network";
+    }
+
     return "navigation";
   }
 

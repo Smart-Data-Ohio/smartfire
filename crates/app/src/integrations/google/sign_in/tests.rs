@@ -66,6 +66,12 @@ fn authorize_and_pkce_match_pinned_rails_bytes() {
         v["signed_state"]
     );
     for purpose in ["sign_in", "link", "reauth", "sudo"] {
+        let expected = v["authorize"][purpose].as_str().unwrap();
+        let expected = if fresh_login(purpose) {
+            expected.replace("prompt=login&max_age=0", "prompt=select_account&max_age=0")
+        } else {
+            expected.to_owned()
+        };
         assert_eq!(
             sign_in.authorize_url(
                 v["redirect_uri"].as_str().unwrap(),
@@ -74,7 +80,7 @@ fn authorize_and_pkce_match_pinned_rails_bytes() {
                 v["challenge"].as_str().unwrap(),
                 purpose
             ),
-            v["authorize"][purpose]
+            expected
         );
     }
 }
@@ -118,8 +124,12 @@ fn new_flow_is_browser_bound_random_and_step_up_is_fresh() {
     let query: Map<_, _> = url::form_urlencoded::parse(url.split_once('?').unwrap().1.as_bytes())
         .map(|(k, v)| (k.into_owned(), Value::String(v.into_owned())))
         .collect();
-    assert_eq!(query["prompt"], "login");
+    assert_eq!(query["prompt"], "select_account");
     assert_eq!(query["max_age"], "0");
+    assert!(
+        !query.contains_key("claims"),
+        "Google ignores the claims parameter"
+    );
     assert_eq!(
         query["code_challenge"],
         pkce_challenge(flow["verifier"].as_str().unwrap())
@@ -288,16 +298,39 @@ async fn security_verified_tokens_match_all_pinned_rails_vectors() {
             }
             continue;
         }
-        let purpose = if case["max_auth_age"].is_null() {
-            "sign_in"
-        } else {
-            "sudo"
-        };
+        // SignIn::verify's step-up policy follows Rails' `auth_time` window when Google sends
+        // one, but accepts a token without it (fresh `iat`, nonce, PKCE and `sub` instead) and
+        // calls a malformed one a bad token rather than a stale sign-in.
+        if !case["max_auth_age"].is_null() {
+            let expected = match case["case"].as_str() {
+                Some("re-auth without auth_time") => None,
+                Some("re-auth with string auth_time") => Some("bad_token"),
+                _ => case["rejected"].as_str(),
+            };
+            for purpose in ["sudo", "reauth"] {
+                let actual = client
+                    .verify(
+                        case["token"].as_str().unwrap(),
+                        case["nonce"].as_str().unwrap(),
+                        purpose,
+                        now.as_second(),
+                    )
+                    .await;
+                let failed = match expected {
+                    None => actual.is_err(),
+                    Some(reason) => !matches!(actual, Err(Error::Rejected(r)) if r == reason),
+                };
+                if failed {
+                    failures.push(format!("{purpose}:{} => {actual:?}", case["case"]));
+                }
+            }
+            continue;
+        }
         let actual = client
             .verify(
                 case["token"].as_str().unwrap(),
                 case["nonce"].as_str().unwrap(),
-                purpose,
+                "sign_in",
                 now.as_second(),
             )
             .await;
@@ -317,8 +350,13 @@ async fn security_verified_tokens_match_all_pinned_rails_vectors() {
         "security vector mismatches: {failures:?}"
     );
     eprintln!(
-        "Google ID-token vectors: {} exercised; 0 skipped; 1 accepted fail-closed RSA exception",
-        g["verify"].as_array().unwrap().len()
+        "Google sign-in ID-token vectors: {} exercised; 1 accepted fail-closed RSA exception",
+        g["verify"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|case| case["max_auth_age"].is_null())
+            .count()
     );
 }
 

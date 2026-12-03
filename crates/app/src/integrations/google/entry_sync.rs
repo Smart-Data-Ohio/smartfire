@@ -86,8 +86,17 @@ pub async fn sync(app: &App, event_id: i64, user_id: i64) -> api::Result<()> {
             }
         };
         match result {
-            Ok(_) => {
-                app.db.write(move |tx| entries::success(tx, &entry)).await?;
+            Ok((_, publisher)) => {
+                app.db
+                    .write(move |tx| {
+                        // A publish through a grant a reconnect replaced landed in the old
+                        // account's calendar, not the one this entry now stands for.
+                        if calendar::holds_calendar(tx.conn(), user_id, publisher.as_ref())? {
+                            entries::success(tx, &entry)?;
+                        }
+                        Ok(())
+                    })
+                    .await?;
             }
             Err(error) => {
                 let retry = error.unavailable();
@@ -160,23 +169,26 @@ fn with_id(payload: &Value, id: &str) -> Value {
     value["id"] = json!(id);
     value
 }
+/// One Calendar API call, with the grant that made it.
 async fn call(
     app: &App,
     user_id: i64,
     method: Method,
     path: &str,
     payload: Option<&Value>,
-) -> api::Result<Value> {
-    app.google
-        .api()
-        .request(
+) -> api::Result<(Value, Option<GoogleAccount>)> {
+    let api = app.google.api();
+    let mut credentials = api.credentials(&app.db, &app.secrets, user_id).await?;
+    let response = api
+        .request_with(
+            &mut credentials,
             &app.db,
             &app.secrets,
-            user_id,
             ApiRequest::calendar(method, path, payload),
             Timestamp::from_jiff(app.clock.now()),
         )
-        .await
+        .await?;
+    Ok((response, credentials.account().cloned()))
 }
 fn summary(error: &api::Error) -> String {
     campfire_richtext::ruby::truncate(

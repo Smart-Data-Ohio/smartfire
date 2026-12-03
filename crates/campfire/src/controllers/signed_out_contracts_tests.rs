@@ -690,6 +690,10 @@ async fn password_success_creates_the_same_session_cookies_and_audit() {
     let reply = password(&mut browser, "david@37signals.com", "secret123456").await;
     assert_eq!(destination(&reply, true), "http://campfire.test/app/");
     assert_eq!(reply.json()["kind"], "signedIn");
+    // An unenrolled member holds no sudo until enrollment completes in this session.
+    let session = browser_session(&app, &browser);
+    assert!(session.get("sudo_verified_at").is_none_or(Value::is_null));
+    assert!(session["post_enrollment_sudo_session_id"]["session_id"].is_i64());
     let cookie = browser.cookie_header();
     let token = cookie
         .split("; ")
@@ -1010,7 +1014,12 @@ async fn challenge_absent_expired_and_deactivated_pending_state_navigates_back_t
     );
 }
 
-fn replace_session_value(app: &TestApp, browser: &mut Browser<'_>, key: &str, value: Value) {
+pub(crate) fn replace_session_value(
+    app: &TestApp,
+    browser: &mut Browser<'_>,
+    key: &str,
+    value: Value,
+) {
     let cookie = browser.cookie_header();
     let raw = cookie
         .split("; ")

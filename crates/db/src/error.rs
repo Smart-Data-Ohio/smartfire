@@ -15,6 +15,8 @@ pub enum Error {
     /// `Google::SignIn::Rejected`: safe stable reason, never raw claims or credentials.
     #[error("Google sign-in rejected ({0})")]
     GoogleSignInRejected(&'static str),
+    #[error("Google did not issue a refresh token")]
+    GoogleRefreshTokenMissing,
     #[error(transparent)]
     Sqlite(#[from] rusqlite::Error),
 

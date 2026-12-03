@@ -49,7 +49,7 @@ async fn admin(test: &Test) -> Browser<'_> {
         .cookies
         .insert("session_token".into(), test.label("session_cookies.david"));
     browser.get("/app/").await;
-    browser.grant_sudo_access();
+    browser.grant_sudo_access().await;
     browser
 }
 async fn link(test: &Test, token: &'static str) -> i64 {

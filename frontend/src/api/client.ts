@@ -131,8 +131,11 @@ export class ApiClient extends Context.Service<
       const reauthentication = yield* Effect.serviceOption(Reauthentication);
       const token = yield* Ref.make(readCsrfMeta());
 
+      const setCsrfToken = (fresh: string) =>
+        Ref.set(token, fresh).pipe(Effect.andThen(Effect.sync(() => writeCsrfMeta(fresh))));
+
       const refreshToken = (auth?: true) =>
-        refreshCsrfToken(http, baseUrl, auth).pipe(Effect.tap((fresh) => Ref.set(token, fresh)));
+        refreshCsrfToken(http, baseUrl, auth).pipe(Effect.tap(setCsrfToken));
 
       const attempt = Effect.fnUntraced(function* <A>(
         request: ApiRequest,
@@ -219,7 +222,7 @@ export class ApiClient extends Context.Service<
         execute: (request, decode) =>
           Effect.map(executeWithStatus(request, decode), (response) => response.body),
         executeWithStatus,
-        setCsrfToken: (fresh) => Ref.set(token, fresh),
+        setCsrfToken,
         csrfToken,
       });
     }),
@@ -262,6 +265,18 @@ function readCsrfMeta(): string | null {
   }
 
   return document.querySelector('meta[name="csrf-token"]')?.getAttribute("content") ?? null;
+}
+
+function writeCsrfMeta(token: string): void {
+  if (!("document" in globalThis)) return;
+
+  const existing = document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]');
+  const meta = existing ?? document.createElement("meta");
+
+  meta.name = "csrf-token";
+  meta.content = token;
+
+  if (existing === null) document.head.append(meta);
 }
 
 function toHttpRequest(

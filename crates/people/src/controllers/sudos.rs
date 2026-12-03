@@ -35,8 +35,7 @@ pub async fn new_json(c: &mut Ctx) -> Result {
     c.params.insert("format", Param::Str("json".into()));
     let result = async {
         before_actions(c, "sudos#new").await?;
-        let now = c.now();
-        if session_keys::sudo_verified(c.session(), now) {
+        if sudo::verified(c) {
             let retry = sudo::retry(c);
             let session = sudo::session_id(c);
             return auth::json(
@@ -71,8 +70,7 @@ pub async fn continue_json(c: &mut Ctx) -> Result {
     c.params.insert("format", Param::Str("json".into()));
     let result = async {
         before_actions(c, "sudos#continue").await?;
-        let now = c.now();
-        if !session_keys::sudo_verified(c.session(), now) {
+        if !sudo::verified(c) {
             return render_new(c, StatusCode::FORBIDDEN).await;
         }
         // The SPA asks by the attempt id it started Google with: only this session's finished
@@ -279,8 +277,7 @@ pub async fn create(c: &mut Ctx) -> Result {
         .await;
     };
     if verified {
-        let now = c.now();
-        session_keys::mark_sudo_verified(c.session(), now);
+        sudo::mark_verified(c);
     }
     let audit = sudo::audit(c)?;
     c.app()
@@ -374,16 +371,10 @@ pub async fn google(c: &mut Ctx) -> Result {
 }
 
 /// WS14 calls this only AFTER consuming/verifying the one-use browser flow and checking the
-/// ID token's signature, audience, issuer, expiry, domain and nonce. `flow_user_id` comes from
-/// that verified server-side flow, never request params. The shared-session user and current
-/// linked subject are checked here, and even a verified token needs a fresh numeric auth_time.
+/// ID token's signature, audience, issuer, expiry, domain, nonce and issuance time.
+/// `flow_user_id` comes from that verified server-side flow, never request params.
 #[allow(dead_code)]
-pub async fn finish_google(
-    c: &mut Ctx,
-    flow_user_id: i64,
-    verified_subject: &str,
-    auth_time: Option<f64>,
-) -> Result {
+pub async fn finish_google(c: &mut Ctx, flow_user_id: i64, verified_subject: &str) -> Result {
     let Some(user_id) = concerns::current_user(c)
         .map(|user| user.id)
         .filter(|id| *id == flow_user_id)
@@ -401,14 +392,10 @@ pub async fn finish_google(
     {
         return redirect_alert(c, SPA_SUDO, "Confirmation expired. Try again.");
     }
-    if !auth_time.is_some_and(|time| time > (c.now().as_second() - 330) as f64) {
-        return redirect_alert(c, SPA_SUDO, "Google confirmation failed. Try again.");
-    }
     let matches = !verified_subject.trim().is_empty()
         && linked_subject(c, user_id).await?.as_deref() == Some(verified_subject);
     if matches {
-        let now = c.now();
-        session_keys::mark_sudo_verified(c.session(), now);
+        sudo::mark_verified(c);
     }
     let audit = sudo::audit(c)?;
     c.app()

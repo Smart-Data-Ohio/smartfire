@@ -58,14 +58,29 @@ Gated actions:
 - custom styles updates;
 - audit log CSV export (browsing stays open).
 
-Confirmation is by password, or by Google re-auth for members with a
-linked Google identity (Google-only members have no password); the
-re-auth forces a fresh Google login and verifies both that the login
-happened within the last 5 minutes and that the Google subject
-matches the linked identity, so an older login or a different Google
-account is rejected. Confirmations are rate-limited and audit-logged
-(`sudo.confirm.success`, `sudo.confirm.failure`); a new sign-in
-always starts unverified.
+Confirmation is by password, authenticator code, or Google step-up for members
+with a linked Google identity (Google-only members have no password). Google
+step-up sends `prompt=select_account` and `max_age=0` and verifies a freshly
+issued signed ID token (`iat` within the last five minutes) bound to the
+single-use nonce, PKCE verifier, and linked, non-blank Google subject. Google's
+OIDC discovery document does not advertise `auth_time` or
+`claims_parameter_supported`, so a token without `auth_time` is accepted on
+that fresh `iat`: Google step-up then proves live possession of the linked
+Google session in this browser rather than fresh password entry at Google.
+When the token does carry `auth_time`, it must fall inside the same five-minute
+window; an older one is rejected as stale and a malformed or future one as a
+bad token. Confirmations are rate-limited, bound to the authenticated database
+session, and audit-logged (`sudo.confirm.success`, `sudo.confirm.failure`).
+Password and Google sign-ins start with a 15-minute sudo window once any
+required two-step challenge or mandatory two-step enrollment completes; an
+unenrolled member gets no sudo until that enrollment finishes, and none from
+the sign-in if enrollment finishes more than 15 minutes after it. Sign-in
+transfer links never grant post-login sudo, before or after enrollment.
+A Google step-up for two-step management carries a single-use token that the
+protected write spends in its own database transaction, so two requests
+carrying the same confirmation cannot both succeed. The server tracks the
+confirmations it issued in memory, so they fail closed across a restart: a
+step-up confirmed before the restart is refused, and the member confirms again.
 
 ### TOTP confirmation
 

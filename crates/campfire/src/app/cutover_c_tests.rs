@@ -244,16 +244,33 @@ async fn cutover_c_sudo_audit_log_read_requires_no_confirmation() {
     );
 }
 #[tokio::test]
-async fn cutover_c_sudo_signing_in_again_drops_previous_confirmation() {
+async fn cutover_c_sudo_signing_in_again_clears_the_held_request_and_defers_sudo_until_enrollment()
+{
+    use crate::controllers::spa::signed_out_contracts_tests::browser_session;
+
     let a = app().await;
     let mut b = a.sign_in(DAVID).await;
+    let held = b.write(Req::new(Method::POST, "/account/join_code")).await;
+    assert_eq!(held.location(), Some("http://campfire.test/app/sudo/new"));
     b.grant_sudo().await;
+    assert!(browser_session(&a, &b)["sudo_pending_request"].is_object());
+
     let r = b
         .password_sign_in("david@37signals.com", "secret123456")
         .await;
     assert_eq!(r.status, 200, "{}", r.text());
-    // Satisfy the second factor on the newly created session, as Rails' helper does;
-    // this never grants sudo access and preserves the actual re-sign-in cookie.
+    let session = browser_session(&a, &b);
+    assert!(session.get("sudo_pending_request").is_none());
+    // An unenrolled member's sign-in proves the password but holds no sudo yet.
+    assert!(
+        session
+            .get("sudo_verified_at")
+            .is_none_or(serde_json::Value::is_null)
+    );
+    assert!(session["post_enrollment_sudo_session_id"]["session_id"].is_i64());
+
+    // Marking the database session verified behind the app's back completes no enrollment,
+    // so the deferred sudo is never granted.
     a.db()
         .write(|tx| {
             let session_id = tx.conn().query_row(
@@ -267,10 +284,7 @@ async fn cutover_c_sudo_signing_in_again_drops_previous_confirmation() {
         .await
         .unwrap();
     let gated = b.write(Req::new(Method::POST, "/account/join_code")).await;
-    assert_eq!(
-        (gated.status.as_u16(), gated.location()),
-        (302, Some("http://campfire.test/app/sudo/new"))
-    );
+    assert_eq!(gated.location(), Some("http://campfire.test/app/sudo/new"));
 }
 #[tokio::test]
 async fn cutover_c_sudo_held_nested_user_role_patch_is_named_for_the_retry() {

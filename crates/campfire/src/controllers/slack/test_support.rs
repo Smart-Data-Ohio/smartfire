@@ -7,9 +7,16 @@ use campfire_kit::Crypto;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 pub(super) fn session(fresh: &Fresh, value: &Value) -> String {
+    let mut value = value.clone();
+    if let Some(map) = value.as_object_mut()
+        && map.contains_key("sudo_verified_at")
+        && !map.contains_key("sudo_verified_session_id")
+    {
+        map.insert("sudo_verified_session_id".into(), json!(fresh.session_id));
+    }
     let raw = campfire_kit::RailsCrypto::new(fresh.app.secrets.clone()).encrypt_cookie(
         "_campfire_session",
-        value,
+        &value,
         None,
     );
     format!(

@@ -1104,6 +1104,14 @@ export function createSettings(
       route("DELETE", /^\/settings\/github_connection$/, () => disconnect("github")),
       route("PUT", /^\/settings\/fizzy_connection$/, ({ body }) => connectFizzy(body)),
       route("DELETE", /^\/settings\/fizzy_connection$/, () => disconnect("fizzy")),
+      route("POST", /^\/google\/connect$/, () => {
+        requireSudo();
+
+        return ok({
+          kind: "navigate",
+          location: "https://accounts.google.com/o/oauth2/v2/auth?client_id=mock",
+        });
+      }),
       route("DELETE", /^\/settings\/google_connection$/, () => disconnectGoogle()),
       route("GET", /^\/settings\/push_subscriptions$/, () => ok(current().push)),
       route("GET", /^\/settings\/push_subscriptions\/key$/, () =>

@@ -188,6 +188,7 @@ async fn setup_contract_each_step_matches_html_rows_sessions_audits_and_private_
         first.json(),
         json!({"kind":"ready","setup":{"secret":secret,"manualKey":key,"otpauthUri":uri,"qrSvg":qr}})
     );
+    // Mandatory 2FA enrollment must complete before the session receives post-login sudo.
     assert!(
         cookie_state(&app, &browser)
             .get("sudo_verified_at")
@@ -213,6 +214,15 @@ async fn setup_contract_each_step_matches_html_rows_sessions_audits_and_private_
     assert_eq!(confirmed.json()["kind"], "recoveryCodes");
     assert_eq!(confirmed.json()["continueUrl"], "http://campfire.test/app/");
     assert_eq!(confirmed.json()["signedOut"], 2);
+    assert_eq!(
+        cookie_state(&app, &browser)["sudo_verified_at"],
+        app.booted.app.clock.now().as_second()
+    );
+    assert!(
+        cookie_state(&app, &browser)["sudo_verified_session_id"]
+            .as_i64()
+            .is_some()
+    );
     let codes: Vec<String> = serde_json::from_value(confirmed.json()["codes"].clone()).unwrap();
     assert_eq!(
         codes,
@@ -646,4 +656,54 @@ async fn setup_contract_retained_paths_negotiate_the_same_json_and_share_body_cs
         );
     }
     assert_eq!(browser.send(req).await.json()["kind"], "recoveryCodes");
+}
+
+/// A transfer link proves no credential, so finishing the mandatory enrollment it led to earns no
+/// sudo window: the member still confirms before a protected change.
+#[tokio::test]
+async fn setup_contract_after_a_transfer_sign_in_grants_no_sudo() {
+    let app = app().await;
+    let token = crate::controllers::presenters::accounts::transfer_id(
+        &app.booted.app.secrets,
+        DAVID,
+        app.booted.app.clock.now(),
+    );
+    let mut browser = app.anonymous();
+    browser.get("/app/session/new").await;
+    let transferred = browser
+        .write(request(
+            Method::PUT,
+            &format!("/api/v1/session/transfers/{token}"),
+            json!({}),
+        ))
+        .await;
+    assert_eq!(transferred.status, StatusCode::OK, "{}", transferred.text());
+    assert_eq!(transferred.json()["kind"], "signedIn");
+    let state = cookie_state(&app, &browser);
+    for key in [
+        "sudo_verified_at",
+        crate::concerns::session_keys::POST_ENROLLMENT_SUDO_SESSION_KEY,
+    ] {
+        assert!(state.get(key).is_none(), "{key}: {state}");
+    }
+
+    assert_eq!(browser.send(show()).await.status, StatusCode::OK);
+    let (_, secret) = setup(&app).await;
+    let code = totp::at(&secret, app.booted.app.clock.now().as_second()).unwrap();
+    let confirmed = browser.write(submission(API, &code)).await;
+    assert_eq!(confirmed.status, StatusCode::OK, "{}", confirmed.text());
+    assert_eq!(confirmed.json()["kind"], "recoveryCodes");
+    assert!(enabled(&app).await);
+    let state = cookie_state(&app, &browser);
+    assert!(state.get("sudo_verified_at").is_none(), "{state}");
+    assert!(state.get("sudo_verified_session_id").is_none(), "{state}");
+
+    let gated = browser
+        .write(
+            Req::new(Method::POST, "/api/v1/admin/workspace/join_code")
+                .header("accept", "application/json"),
+        )
+        .await;
+    assert_eq!(gated.status, StatusCode::FORBIDDEN, "{}", gated.text());
+    assert_eq!(gated.json()["error"]["_tag"], "SudoRequired");
 }

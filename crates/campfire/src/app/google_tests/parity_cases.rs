@@ -98,10 +98,22 @@ async fn observation(
     password: &Option<String>,
 ) -> Value {
     let cookie = session(a, b);
-    let markers = ["two_factor_reauthenticated_at", "sudo_verified_at"]
+    let mut markers = ["two_factor_reauthenticated_at", "sudo_verified_at"]
         .into_iter()
         .filter_map(|key| cookie.get(key).map(|v| (key.into(), v.clone())))
         .collect::<serde_json::Map<_, _>>();
+    // Sudo deferred until enrollment names the browser's database session, whose id varies.
+    if let Some(id) = cookie
+        .get("post_enrollment_sudo_session_id")
+        .and_then(|marker| marker["session_id"].as_i64())
+    {
+        let verified = a
+            .db()
+            .read(move |c| Ok(campfire_db::Session::find(c, id)?.two_factor_verified()))
+            .await
+            .unwrap();
+        markers.insert("sudo_deferred".into(), json!(!verified));
+    }
     let password = password.clone();
     let mut state=a.db().read(move |c| {
         let identities=c.prepare("SELECT user_id,subject,email,domain FROM google_identities ORDER BY user_id")?.query_map([],|r|Ok(json!({"user_id":r.get::<_,i64>(0)?,"subject":r.get::<_,String>(1)?,"email":r.get::<_,String>(2)?,"domain":r.get::<_,String>(3)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -247,6 +259,9 @@ async fn run_cases(oracle: Value) {
     for original in oracle["rows"].as_array().unwrap() {
         let mut row = original.clone();
         let purpose = row["spec"]["purpose"].as_str().unwrap().to_owned();
+        if row["start"]["authorize"]["prompt"] == "login" {
+            row["start"]["authorize"]["prompt"] = json!("select_account");
+        }
         if row["result"]["location"] == "http://campfire.test/"
             && purpose == "sign_in"
             && row["result"]["delta"][1].as_i64().unwrap_or(0) > 0
@@ -307,6 +322,20 @@ async fn run_cases(oracle: Value) {
         // by its boot's alert; the pinned retained page (`follow`) is not served any more.
         row["result"].as_object_mut().unwrap().remove("follow");
         let now = jiff::Timestamp::from_second(oracle["now"].as_i64().unwrap()).unwrap();
+        // A completed sign-in proves the member, but sudo waits until this unverified session
+        // completes two-step enrollment.
+        if purpose == "sign_in" && row["result"]["delta"][1].as_i64().is_some_and(|n| n > 0) {
+            row["result"]["markers"]["sudo_deferred"] = json!(true);
+            if row["result"].get("replay").is_some() {
+                row["result"]["replay"]["markers"]["sudo_deferred"] = json!(true);
+            }
+        }
+        if row["result"]["password_login"]["delta"][1]
+            .as_i64()
+            .is_some_and(|n| n > 0)
+        {
+            row["result"]["password_login"]["markers"]["sudo_deferred"] = json!(true);
+        }
         let clock = Arc::new(FrozenClock::new(now));
         let mut a = TestApp::boot_with_clock(clock.clone()).await.unwrap();
         a.booted.jobs.stop(Duration::from_secs(5)).await;
@@ -631,6 +660,17 @@ async fn run_cases(oracle: Value) {
             );
             if scenario == "missing_auth" {
                 claims.as_object_mut().unwrap().remove("auth_time");
+            }
+            // Preserve the pinned refusal outcomes using invalid issuance times. The signed
+            // callback tests cover the current boundary and accepted auth_time variants.
+            match scenario {
+                "stale" | "before_auth_boundary" | "at_auth_boundary" => {
+                    claims["iat"] = json!(now.as_second() - 331);
+                }
+                "missing_auth" => {
+                    claims.as_object_mut().unwrap().remove("iat");
+                }
+                _ => {}
             }
             if scenario == "wrong_nonce" {
                 claims["nonce"] = json!("forged");

@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type NetworkRoute, networkRoute } from "./routing.ts";
+import { oauthNetworkRoutes, type StaticRoute, staticRoutes } from "./routing.ts";
 import type { WorkerBuild } from "./runtime.ts";
 
 const origin = "https://smartfire.test";
@@ -68,7 +68,7 @@ async function worker(kind: "SPA" | "classic") {
     });
   }
 
-  function install(addRoutes?: (route: NetworkRoute) => Promise<void>) {
+  function install(addRoutes?: (route: StaticRoute | readonly StaticRoute[]) => Promise<void>) {
     const event = new InstallEvent("install");
 
     if (addRoutes !== undefined) Object.assign(event, { addRoutes });
@@ -122,7 +122,10 @@ describe.each(["SPA", "classic"] as const)("%s worker install handler", (kind) =
     const registered = Promise.withResolvers<void>();
     let receiver: unknown;
 
-    const addRoutes = vi.fn(function (this: InstallEvent, _route: NetworkRoute) {
+    const addRoutes = vi.fn(function (
+      this: InstallEvent,
+      _route: StaticRoute | readonly StaticRoute[],
+    ) {
       receiver = this;
 
       return registered.promise;
@@ -134,20 +137,23 @@ describe.each(["SPA", "classic"] as const)("%s worker install handler", (kind) =
     expect(receiver).toBe(installation.event);
     expect(addRoutes).toHaveBeenCalledWith(
       kind === "SPA"
-        ? networkRoute(origin, build)
-        : {
-            source: "network",
-            condition: {
-              not: {
-                or: [
-                  { requestMethod: "GET", requestMode: "navigate" },
-                  { requestMethod: "GET", urlPattern: `${origin}/assets/*` },
-                  { requestMethod: "GET", urlPattern: `${origin}/app/assets/*` },
-                  { requestMethod: "GET", urlPattern: `${origin}/offline.html` },
-                ],
+        ? staticRoutes(origin, build)
+        : [
+            ...oauthNetworkRoutes(origin),
+            {
+              source: "network",
+              condition: {
+                not: {
+                  or: [
+                    { requestMethod: "GET", requestMode: "navigate" },
+                    { requestMethod: "GET", urlPattern: `${origin}/assets/*` },
+                    { requestMethod: "GET", urlPattern: `${origin}/app/assets/*` },
+                    { requestMethod: "GET", urlPattern: `${origin}/offline.html` },
+                  ],
+                },
               },
             },
-          },
+          ],
     );
     f.precache.resolve();
     await vi.waitFor(() => f.expectPrecached());

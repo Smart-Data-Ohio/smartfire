@@ -19,6 +19,7 @@ pub(super) struct Fresh {
     pub router: axum::Router,
     pub server: FakeServer,
     pub cookie: String,
+    pub session_id: i64,
     _dir: tempfile::TempDir,
 }
 impl Fresh {
@@ -73,6 +74,7 @@ impl Fresh {
             router: boot.router,
             server,
             cookie,
+            session_id: session.id,
             _dir: dir,
         }
     }

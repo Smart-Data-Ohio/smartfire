@@ -22,9 +22,10 @@
  */
 import { Effect, Layer, Option, Schema } from "effect";
 import { ApiClient, type ApiRequest } from "../api/client.ts";
-import { ConfirmationCancelled, SudoRequired } from "../api/errors.ts";
+import { type ApiFailure, ConfirmationCancelled, SudoRequired } from "../api/errors.ts";
 import { type ConfirmationTicket, Reauthentication } from "../api/reauthentication.ts";
 import type { SudoResponse, SudoRetry as SudoRetrySchema } from "../api/schema/sudo.ts";
+import { decodeGoogleConnect, GOOGLE_CONNECT_PATH } from "../api/settings-endpoints.ts";
 import {
   acknowledgeSudo,
   readSudo,
@@ -987,8 +988,8 @@ export interface GoogleReturn {
   /** The SPA page to go back to. */
   readonly returnTo: string;
   /**
-   * A page to load in full instead (no hand-off: the server's held request was a page the person
-   * asked for, `GET`, before it asked them to confirm); `null` to go back to `returnTo`.
+   * A page to load in full, from a held GET or the Google connection replay.
+   * `null` returns to `returnTo`.
    */
   readonly follow: string | null;
   /** Writes that went again and landed. */
@@ -1250,6 +1251,7 @@ const resume = Effect.fnUntraced(function* (
   let sentElsewhere = 0;
   let unanswered = 0;
   let failure: string | null = null;
+  let follow: string | null = null;
 
   // Discard, or leaving the page: whatever the replay would send next (a token refresh's retry,
   // say) doesn't go. A request already on its way can't be called back.
@@ -1311,10 +1313,15 @@ const resume = Effect.fnUntraced(function* (
     } else if (claim === "unconfirmed") {
       unanswered += 1;
     } else {
-      const landed = yield* client.execute(write, anyJson).pipe(
+      const send: Effect.Effect<string | null, ApiFailure> =
+        write.method === "POST" && write.root !== true && write.path === GOOGLE_CONNECT_PATH
+          ? client.execute(write, decodeGoogleConnect).pipe(Effect.map(({ location }) => location))
+          : client.execute(write, anyJson).pipe(Effect.as(null));
+
+      const landed = yield* send.pipe(
         Effect.match({
-          onSuccess: () => null,
-          onFailure: (error) => error.message,
+          onSuccess: (location) => ({ kind: "sent", location }) as const,
+          onFailure: (error) => ({ kind: "failed", message: error.message }) as const,
         }),
         Effect.race(stopped),
       );
@@ -1324,11 +1331,12 @@ const resume = Effect.fnUntraced(function* (
       }
 
       // Only a send the server took is marked delivered; a refused one reads as unconfirmed.
-      if (landed === null) {
+      if (landed.kind === "sent") {
         gate.markDelivered(handoff.id, index);
         replayed += 1;
+        follow = landed.location ?? follow;
       } else {
-        failure ??= landed;
+        failure ??= landed.message;
       }
     }
   }
@@ -1346,6 +1354,7 @@ const resume = Effect.fnUntraced(function* (
     ...outcome,
     confirmed,
     replayed,
+    follow,
     elsewhere: sentElsewhere,
     unconfirmed: unanswered,
     failure,

@@ -2,7 +2,14 @@
 
 import { URLPattern } from "node:url";
 import { describe, expect, it } from "vitest";
-import { installNetworkRoute, type NetworkRoute, networkRoute } from "./routing.ts";
+import {
+  installNetworkRoute,
+  type NetworkRoute,
+  networkRoute,
+  oauthNetworkRoutes,
+  type StaticRoute,
+  staticRoutes,
+} from "./routing.ts";
 import type { WorkerBuild } from "./runtime.ts";
 
 const origin = "https://smartfire.test";
@@ -35,6 +42,41 @@ describe("service worker static network route", () => {
 
     for (const condition of route.condition.not.or) {
       expect(condition.requestMethod).toBe("GET");
+    }
+  });
+
+  it("bypasses registered OAuth start and callback navigations ahead of the general route", () => {
+    const routes = oauthNetworkRoutes(origin);
+
+    for (const path of [
+      "/google/callback?state=1&code=2",
+      "/session/google/callback?state=1&code=2",
+      "/github/app/callback?state=1&code=2",
+      "/github/app/connect",
+      "/slack/oauth/callback?state=1&code=2",
+      "/slack/oauth/start",
+      "/oauth/authorize?client_id=1",
+      "/google/callback.json?state=1&code=2",
+      "/session/google/callback.json?state=1&code=2",
+    ]) {
+      const url = `${origin}${path}`;
+
+      expect(
+        routes.some(
+          (rule) =>
+            rule.source === "network" &&
+            rule.condition.requestMethod === "GET" &&
+            rule.condition.requestMode === "navigate" &&
+            new URLPattern(rule.condition.urlPattern).test(url),
+        ),
+      ).toBe(true);
+    }
+
+    for (const path of ["/app/r/1", "/google/callbacks", "/google/callback.json/more"]) {
+      expect(
+        routes.some((rule) => new URLPattern(rule.condition.urlPattern).test(`${origin}${path}`)),
+        path,
+      ).toBe(false);
     }
   });
 
@@ -113,10 +155,11 @@ describe("installing the optional network route", () => {
     const registered = Promise.withResolvers<void>();
 
     const event = new (class extends Event {
-      readonly routes: NetworkRoute[] = [];
+      readonly routes: StaticRoute[] = [];
 
-      addRoutes(route: NetworkRoute): Promise<void> {
-        this.routes.push(route);
+      addRoutes(route: StaticRoute | readonly StaticRoute[]): Promise<void> {
+        if ("source" in route) this.routes.push(route);
+        else this.routes.push(...route);
 
         return registered.promise;
       }
@@ -128,7 +171,7 @@ describe("installing the optional network route", () => {
       finished = true;
     });
 
-    expect(event.routes).toEqual([networkRoute(origin, build)]);
+    expect(event.routes).toEqual(staticRoutes(origin, build));
     await Promise.resolve();
     expect(finished).toBe(false);
     registered.resolve();

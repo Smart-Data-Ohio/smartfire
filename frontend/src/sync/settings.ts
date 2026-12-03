@@ -29,6 +29,7 @@ import { approveOAuth, denyOAuth, oauthConsent } from "../api/oauth-endpoints.ts
 import { personalAppearance } from "../api/schema/appearance.ts";
 import {
   accountSettings,
+  connectGoogle,
   connectService,
   createPushSubscription,
   disableTwoFactor,
@@ -201,6 +202,8 @@ async function settingsSnapshot(run: () => Promise<Settings>): Promise<Settings>
 
 export const settings = {
   load: (): Promise<Settings> => settingsSnapshot(() => runAction(loadSettings())),
+
+  connectGoogle: (drive: boolean, signal: AbortSignal) => runAction(connectGoogle(drive), signal),
 
   updateProfile: (change: Partial<UpdateProfile>): Promise<Settings> =>
     write(settingsSnapshot(() => runAction(updateProfile({ ...UNCHANGED.profile, ...change })))),

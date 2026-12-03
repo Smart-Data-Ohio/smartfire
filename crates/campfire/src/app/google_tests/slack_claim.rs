@@ -508,6 +508,14 @@ async fn google_callback_slack_opt_in_claim_matches_rails_over_real_http() {
     let mut differences = Vec::new();
     for row in expected["rows"].as_array().unwrap() {
         let name = row["name"].as_str().unwrap();
+        if name == "slack-needs-sudo" {
+            use crate::concerns::session_keys::{SUDO_TIMEOUT, SUDO_VERIFIED_KEY};
+            use crate::controllers::spa::signed_out_contracts_tests::replace_session_value;
+
+            // Keep the pinned HTTP and audit clock while making the sign-in's sudo expire.
+            let expired_at = a.booted.app.clock.now().as_second() - SUDO_TIMEOUT.as_secs();
+            replace_session_value(&a, &mut b, SUDO_VERIFIED_KEY, json!(expired_at));
+        }
         match name {
             "preview-needs-opt-in" | "preview-csrf" | "preview-start" => {
                 let reply = send_json(
@@ -807,6 +815,17 @@ async fn google_callback_slack_opt_in_claim_matches_rails_over_real_http() {
         };
         // SPA cutover: redirects to retained auth pages now go to the SPA's pages.
         spa_auth_locations(&mut expected_location);
+        if name == "google-sudo-start" {
+            let original = expected_location
+                .as_str()
+                .unwrap()
+                .strip_suffix("&prompt=login&max_age=0")
+                .unwrap();
+            let mut url = url::Url::parse(original).unwrap();
+            url.query_pairs_mut()
+                .extend_pairs([("prompt", "select_account"), ("max_age", "0")]);
+            expected_location = json!(url.as_str());
+        }
         // SPA cutover: a JSON-started sudo confirmation returns to the SPA, which resumes the
         // pending request (checked through the continue API below).
         if name == "google-sudo-confirm" {

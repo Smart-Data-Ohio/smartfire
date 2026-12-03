@@ -4,10 +4,9 @@ use campfire_db::{Connection, TwoFactorCredential, Tx};
 use campfire_kit::{Ctx, Response, Result};
 use std::sync::{Arc, RwLock};
 
-/// WS14 installs its browser-bound GoogleSignInFlow adapter. `start` must stash a one-use
-/// state/nonce/PKCE flow with purpose="sudo" and this user_id, and request prompt=login,
-/// max_age=0. The callback must verify/consume that flow and verify the ID token before calling
-/// `sudos::finish_google` with its verified subject and auth_time. No token is accepted here.
+/// Starts a single-use, browser-bound Google flow for this user's sudo confirmation.
+/// The callback verifies the flow and freshly issued ID token before passing its subject
+/// to `sudos::finish_google`.
 pub trait GoogleSudo: Send + Sync {
     fn configured(&self) -> bool;
     fn start(&self, c: &mut Ctx, user_id: i64) -> Result<Response>;

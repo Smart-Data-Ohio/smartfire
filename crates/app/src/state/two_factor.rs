@@ -1,9 +1,9 @@
 //! WS14's live OAuth adapter plugs into this self-service seam separately from sudo.
 use campfire_kit::{Ctx, Response, Result};
 use std::sync::{Arc, RwLock};
-/// Create a one-use browser-bound state/nonce/PKCE flow with purpose="reauth", this user_id,
-/// prompt=login and max_age=0. Verify and consume the flow and ID token before calling
-/// `controllers::two_factor::finish_google_reauthentication`; request params are never proof.
+/// Starts a single-use, browser-bound Google flow for this user's 2FA reauthentication.
+/// The callback verifies the flow and freshly issued ID token before passing its subject
+/// to `controllers::two_factor::finish_google_reauthentication`.
 pub trait GoogleReauthentication: Send + Sync {
     fn configured(&self) -> bool;
     fn start(&self, c: &mut Ctx, user_id: i64) -> Result<Response>;

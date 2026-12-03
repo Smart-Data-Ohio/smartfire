@@ -1,14 +1,13 @@
 import { type KeyboardEvent, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { DriveFile } from "../../gen/DriveFile.ts";
 import type { DriveShare } from "../../gen/DriveShare.ts";
-import { postClassicForm } from "../../lib/classic-form.ts";
 import { ActionError } from "../../sync/run.ts";
 import { actions } from "../../sync/runtime.ts";
 import { Button } from "../../ui/button.tsx";
 import { Checkbox } from "../../ui/checkbox.tsx";
 import { Dialog } from "../../ui/dialog.tsx";
 import { toast } from "../../ui/toast-store.ts";
-import { useConfirmFirst } from "../auth/confirm-first.ts";
+import { useConnectGoogle } from "../auth/connect-google.ts";
 import { BrandMark } from "../cards/brand-marks.tsx";
 import { useLoad } from "../events/use-load.ts";
 import {
@@ -55,7 +54,7 @@ function pickOf(file: DriveFile): DrivePick | null {
 
 /**
  * Search Drive from the composer, then attach the file or grant the room view access first.
- * Not connected uses the same `POST /google/connect` link as settings ("Enable Drive previews").
+ * The disconnected state starts the same Google consent flow as integration settings.
  */
 export function DrivePicker({
   roomId,
@@ -71,8 +70,7 @@ export function DrivePicker({
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState<ActionError | null>(null);
   const [review, setReview] = useState<DrivePick | null>(null);
-  // Closing the picker stops a confirmation it started.
-  const { confirmThen } = useConfirmFirst(open);
+  const connectGoogle = useConnectGoogle(open);
 
   const recipientLoad = useLoad(review === null ? "" : `${roomId}:${review.id}`, () =>
     review === null
@@ -432,14 +430,7 @@ export function DrivePicker({
           {disconnected ? (
             <div className="drive-picker-disconnected">
               <p>Google Drive isn't connected.</p>
-              <Button
-                type="button"
-                onClick={() =>
-                  void confirmThen(() =>
-                    postClassicForm("/google/connect", [["features[]", "drive"]]),
-                  )
-                }
-              >
+              <Button type="button" onClick={() => connectGoogle(true)}>
                 Enable Drive previews
               </Button>
             </div>

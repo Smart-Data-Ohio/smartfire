@@ -219,7 +219,8 @@ type AppServices = ManagedRuntime.ManagedRuntime.Services<typeof runtime>;
 /** Runs an action; failures reject with an `ActionError` whose message is fit to show. */
 export const runAction = <A, E extends ActionFailure>(
   effect: Effect.Effect<A, E, AppServices>,
-): Promise<A> => runtime.runPromise(asAction(effect));
+  signal?: AbortSignal,
+): Promise<A> => runtime.runPromise(asAction(effect), { signal });
 
 /** Message actions (S2). Each lands the server's reply in the store; failures reject. */
 const messages = {

@@ -165,11 +165,11 @@ for (const theme of THEMES) {
         });
       }
 
-      test("a full-page action asks in place first, then goes", async ({ page, request }) => {
-        const connects: string[] = [];
-
-        await page.route("**/google/connect", async (route) => {
-          connects.push(route.request().postData() ?? "");
+      test("Google consent asks in place, then opens after password confirmation", async ({
+        page,
+        request,
+      }) => {
+        await page.route("https://accounts.google.com/**", async (route) => {
           await route.fulfill({ status: 200, contentType: "text/html", body: "<p>Google</p>" });
         });
         await sudo(request, true, null, ["password", "google"]);
@@ -181,24 +181,18 @@ for (const theme of THEMES) {
         const dialog = page.getByRole("dialog", { name: "Confirm it's you" });
 
         await expect(dialog).toBeVisible();
-        await expect(
-          dialog.getByText(/When you're back, click what you were doing again to finish\./),
-        ).toBeVisible();
         await expectNoHorizontalOverflow(page);
         await shot(page, "sudo-preflight-asked", theme);
-        expect(connects).toEqual([]);
 
         await dialog.getByLabel("Password").fill(PASSWORD);
         await dialog.getByLabel("Password").press("Enter");
         await expect(page.getByText("Google", { exact: true })).toBeVisible();
-        expect(connects).toHaveLength(1);
-        expect(connects[0]).toContain("features%5B%5D=drive");
       });
 
-      test("a full-page action confirmed with Google asks for the click again", async ({
-        page,
-        request,
-      }) => {
+      test("Google consent opens after the Google sudo round trip", async ({ page, request }) => {
+        await page.route("https://accounts.google.com/**", async (route) => {
+          await route.fulfill({ status: 200, contentType: "text/html", body: "<p>Google</p>" });
+        });
         await sudo(request, true, null, ["password", "google"]);
         await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
         await page.goto("/app/settings/integrations");
@@ -209,9 +203,8 @@ for (const theme of THEMES) {
           .getByRole("button", { name: "Confirm with Google" })
           .click();
 
-        await expect(page).toHaveURL(/\/app\/settings\/integrations$/);
-        await expect(page.getByText("Try that again.")).toBeVisible();
-        await shot(page, "sudo-preflight-google-back", theme);
+        await page.waitForURL("https://accounts.google.com/**", { timeout: 30_000 });
+        await expect(page.getByText("Google", { exact: true })).toBeVisible();
       });
     });
   }

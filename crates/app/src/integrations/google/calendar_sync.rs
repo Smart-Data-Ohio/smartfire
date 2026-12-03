@@ -64,11 +64,21 @@ pub async fn inbound(app: &App, user_id: i64) -> api::Result<()> {
     let api = app.google.api();
     let mut credentials = api.credentials(&app.db, &app.secrets, user_id).await?;
     let at = now(app);
+    let grant = credentials.account().cloned();
     // find_each ignores the relation's event_id order and batches by entry primary key.
     let entries = app
         .db
-        .read(move |c| google_entry::inbound_entries(c, user_id, at))
-        .await?;
+        .read_snapshot(move |c| {
+            // Entries are copies in one Google account's calendar; another's grant can't see them.
+            if !calendar::holds_calendar(c, user_id, grant.as_ref())? {
+                return Ok(None);
+            }
+            google_entry::inbound_entries(c, user_id, at).map(Some)
+        })
+        .await?
+        .ok_or_else(|| {
+            api::Error::Unavailable("Google connection changed to another account".into())
+        })?;
     for (entry, room_id) in entries {
         let eligible = user.is_active()
             && !user.is_bot()
@@ -142,10 +152,23 @@ pub async fn inbound(app: &App, user_id: i64) -> api::Result<()> {
             }
         };
         if declined && matches!(local.as_deref(), Some("going" | "maybe")) {
+            let grant = credentials.account().cloned();
+            let entry_id = entry.id;
             // The owner validates and copies head responses to followers. Callback queue
             // rows share this writer; publication only happens after its COMMIT.
             app.db
-                .write(move |tx| CalendarEvent::respond(tx, event_id, user_id, "declined", false))
+                .write(move |tx| {
+                    // A reconnect to another Google account since the lookup dropped the entry:
+                    // the answer is about a calendar the member no longer syncs. Only a published
+                    // copy's absence is an answer at all.
+                    let current = google_entry::find(tx.conn(), event_id, user_id)?
+                        .is_some_and(|entry| entry.id == entry_id && entry.synced_at.is_some())
+                        && calendar::holds_calendar(tx.conn(), user_id, grant.as_ref())?;
+                    if current {
+                        CalendarEvent::respond(tx, event_id, user_id, "declined", false)?;
+                    }
+                    Ok(())
+                })
                 .await?;
         }
     }
@@ -218,8 +241,16 @@ pub async fn meet(app: &App, event_id: i64) -> api::Result<()> {
         .filter(|v| !ruby_blank(v))
     {
         let link = campfire_richtext::ruby::json_value_to_s(link);
+        let host = credentials.account().cloned();
         app.db
-            .write(move |tx| CalendarEvent::save_meet_link(tx, event_id, Some(link)))
+            .write(move |tx| {
+                // A Meet created through a grant a reconnect to another Google account replaced
+                // is hosted by the account the organizer left.
+                if calendar::holds_calendar(tx.conn(), user_id, host.as_ref())? {
+                    CalendarEvent::save_meet_link(tx, event_id, Some(link))?;
+                }
+                Ok(())
+            })
             .await?;
     } else if response.as_object().is_some() {
         let conference = response.get("conferenceData").unwrap_or(&Value::Null);

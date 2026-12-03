@@ -8,7 +8,7 @@ async fn demoted_administrator_keeps_owner_reads_but_loses_credential_and_grant_
     let david: i64 = test.label("users.david").parse().unwrap();
     let mut viewer = test.browser("198.51.100.158");
     viewer.sign_in(&test.label("emails.david")).await;
-    viewer.grant_sudo_access();
+    viewer.grant_sudo_access().await;
     test.booted
         .app
         .db
@@ -95,13 +95,14 @@ async fn credentials_create_requires_sudo_and_reveals_digest_backed_secret_once(
     let test = boot_seed("default").await.expect("default seed");
     let mut admin = test.browser("198.51.100.222");
     admin.sign_in(&test.label("emails.david")).await;
+    admin.expire_sudo_access().await;
     let path = format!("/account/bots/{}/credentials", test.label("users.bender"));
     let fields = [("agent_credential[name]", "CI runner")];
     assert_redirect(
         &admin.form("post", &path, &fields).await,
         "http://campfire.test/app/sudo/new",
     );
-    admin.grant_sudo_access();
+    admin.grant_sudo_access().await;
     let response = admin.form("post", &path, &fields).await;
     assert_eq!(response.status, StatusCode::CREATED);
     let payload: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
@@ -124,6 +125,7 @@ async fn credentials_owner_lists_and_revokes_but_cannot_issue() {
     let credential_id:i64=test.booted.app.db.read(move |conn| Ok(conn.query_row("SELECT c.id FROM agent_credentials c JOIN agents a ON a.id=c.agent_id WHERE a.user_id=? LIMIT 1",[id],|r|r.get(0))?)).await.unwrap();
     let mut viewer = test.browser("198.51.100.223");
     viewer.sign_in(&test.label("emails.kevin")).await;
+    viewer.expire_sudo_access().await;
     let path = format!("/account/bots/{id}/credentials");
     let index = viewer
         .get(&path.replacen("/account/bots", "/api/v1/admin/bots", 1))
@@ -142,7 +144,7 @@ async fn credentials_owner_lists_and_revokes_but_cannot_issue() {
         &viewer.form("delete", &revoke, &[]).await,
         "http://campfire.test/app/sudo/new",
     );
-    viewer.grant_sudo_access();
+    viewer.grant_sudo_access().await;
     for _ in 0..2 {
         assert_redirect(
             &viewer.form("delete", &revoke, &[]).await,
@@ -157,7 +159,7 @@ async fn credentials_invalid_name_and_nonowner_do_not_write() {
     let path = format!("/account/bots/{}/credentials", test.label("users.bender"));
     let mut admin = test.browser("198.51.100.224");
     admin.sign_in(&test.label("emails.david")).await;
-    admin.grant_sudo_access();
+    admin.grant_sudo_access().await;
     let response = admin
         .form("post", &path, &[("agent_credential[name]", "")])
         .await;
@@ -257,6 +259,7 @@ async fn grants_create_is_idempotent_and_revocation_disables_legacy_fallback() {
     let id: i64 = test.label("users.bender").parse().unwrap();
     let mut admin = test.browser("198.51.100.228");
     admin.sign_in(&test.label("emails.david")).await;
+    admin.expire_sudo_access().await;
     let path = format!("/account/bots/{id}/grants");
 
     let fields = [
@@ -267,7 +270,7 @@ async fn grants_create_is_idempotent_and_revocation_disables_legacy_fallback() {
         &admin.form("post", &path, &fields).await,
         "http://campfire.test/app/sudo/new",
     );
-    admin.grant_sudo_access();
+    admin.grant_sudo_access().await;
     for _ in 0..2 {
         assert_redirect(
             &admin.form("post", &path, &fields).await,
@@ -344,7 +347,7 @@ async fn grants_owner_views_and_revokes_but_cannot_widen() {
     let path = format!("/account/bots/{id}/grants");
     let mut viewer = test.browser("198.51.100.229");
     viewer.sign_in(&test.label("emails.kevin")).await;
-    viewer.grant_sudo_access();
+    viewer.grant_sudo_access().await;
     let page = viewer
         .get(&path.replacen("/account/bots", "/api/v1/admin/bots", 1))
         .await;
@@ -381,7 +384,7 @@ async fn grants_invalid_scope_capability_and_missing_room_render_errors() {
     let path = format!("/account/bots/{}/grants", test.label("users.bender"));
     let mut admin = test.browser("198.51.100.230");
     admin.sign_in(&test.label("emails.david")).await;
-    admin.grant_sudo_access();
+    admin.grant_sudo_access().await;
     for (capability, room, _expected) in [
         (
             "dm_anyone",
@@ -441,7 +444,7 @@ async fn credential_local_expiry_uses_the_viewer_time_zone() {
         .unwrap();
     let mut admin = test.browser("198.51.100.231");
     admin.sign_in(&test.label("emails.david")).await;
-    admin.grant_sudo_access();
+    admin.grant_sudo_access().await;
     let path = format!("/account/bots/{}/credentials", test.label("users.bender"));
     assert_eq!(
         admin
@@ -486,7 +489,7 @@ async fn credential_string_expiry_matches_pinned_rails_in_both_viewer_zones() {
     let viewer: i64 = test.label("users.david").parse().unwrap();
     let mut admin = test.browser("198.51.100.232");
     admin.sign_in(&test.label("emails.david")).await;
-    admin.grant_sudo_access();
+    admin.grant_sudo_access().await;
     let path = format!("/account/bots/{}/credentials", test.label("users.bender"));
     let mut checked = 0;
     for (index, row) in corpus["expiry"].as_array().unwrap().iter().enumerate() {
@@ -554,7 +557,7 @@ async fn concurrent_grant_creation_writes_one_grant_and_audit() {
     let test = boot_seed("default").await.expect("default seed");
     let mut first = test.browser("198.51.100.232");
     first.sign_in(&test.label("emails.david")).await;
-    first.grant_sudo_access();
+    first.grant_sudo_access().await;
     let mut second = test.browser("198.51.100.233");
     // This test needs two verified sessions, not a replay of one frozen TOTP.
     // Use Rails' committed seed device for the second browser's real password login.
@@ -563,7 +566,7 @@ async fn concurrent_grant_creation_writes_one_grant_and_audit() {
         test.label("two_factor_cookies.david"),
     );
     second.sign_in(&test.label("emails.david")).await;
-    second.grant_sudo_access();
+    second.grant_sudo_access().await;
     let path = format!("/account/bots/{}/grants", test.label("users.bender"));
     let fields = [
         ("agent_grant[capability]", "react"),
@@ -605,7 +608,7 @@ async fn credential_owner_with_sudo_still_cannot_issue() {
     owner(&test, id).await;
     let mut viewer = test.browser("198.51.100.234");
     viewer.sign_in(&test.label("emails.kevin")).await;
-    viewer.grant_sudo_access();
+    viewer.grant_sudo_access().await;
     assert_eq!(
         viewer
             .form(
@@ -671,7 +674,7 @@ async fn credential_and_grant_revocation_are_scoped_to_requested_bot() {
         .unwrap();
     let mut admin = test.browser("198.51.100.235");
     admin.sign_in(&test.label("emails.david")).await;
-    admin.grant_sudo_access();
+    admin.grant_sudo_access().await;
     for (kind, id) in [("credentials", credential_id), ("grants", grant_id)] {
         assert_eq!(
             admin
@@ -714,7 +717,7 @@ async fn failed_creation_writes_roll_back_credential_and_grant() {
     test.booted.app.db.write(|tx| {tx.conn().execute_batch("CREATE TRIGGER reject_management_credential BEFORE INSERT ON agent_credentials BEGIN SELECT RAISE(FAIL,'credential rejected'); END; CREATE TRIGGER reject_management_grant BEFORE INSERT ON agent_grants BEGIN SELECT RAISE(FAIL,'grant rejected'); END;")?;Ok(())}).await.unwrap();
     let mut admin = test.browser("198.51.100.236");
     admin.sign_in(&test.label("emails.david")).await;
-    admin.grant_sudo_access();
+    admin.grant_sudo_access().await;
     let path = format!("/account/bots/{}", test.label("users.bender"));
     assert_eq!(
         admin
