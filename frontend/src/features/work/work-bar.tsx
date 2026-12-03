@@ -22,7 +22,6 @@ import { Dialog } from "../../ui/dialog.tsx";
 import { Menu, MenuGroup, MenuItem, MenuRadioItem, MenuSeparator } from "../../ui/menu.tsx";
 import { toast } from "../../ui/toast-store.ts";
 import { PostLinks } from "../boards/post-links.tsx";
-import { SwarmTaskBadge } from "../boards/swarm-board.tsx";
 import { useAnnouncer } from "../destinations/live-region.tsx";
 import { isAgent, UNKNOWN_NAME } from "../people/people.ts";
 import { UserAvatar } from "../people/user-avatar.tsx";
@@ -30,7 +29,6 @@ import { threadTitle } from "../threads/thread-format.ts";
 import { handoffRefusal } from "./handoff-access.ts";
 import { HandoffDialog, useHandoffRoute } from "./handoff-dialog.tsx";
 import { useLinksRoute } from "./links-route.ts";
-import { SwarmWorkPanel, useSwarmWork } from "./swarm-work.tsx";
 import { WorkHistory, WorkResult, WorkStepsSection } from "./work-details.tsx";
 import { WorkLinks, WorkOwner, WorkStatusPill } from "./work-facts.tsx";
 import { UNASSIGNED, WORK_STATUS_LABEL, WORK_STATUSES, workStatusLabel } from "./work-format.ts";
@@ -275,15 +273,12 @@ export function WorkBar({ threadId }: { readonly threadId: number }) {
   const { open: handingOff, openHandoff, closeHandoff } = useHandoffRoute(threadId);
   const { open: editingLinks, roomId, openLinks } = useLinksRoute(threadId);
   const { announce, region } = useAnnouncer();
-  const { work: swarm, reload: reloadSwarm } = useSwarmWork(threadId);
-  const managed = swarm !== null && swarm.task !== null;
 
   if (facts === null || permissions === null) {
     return null;
   }
 
   const canHandOff =
-    !managed &&
     work !== undefined &&
     handoffRefusal({
       tracked: true,
@@ -297,10 +292,9 @@ export function WorkBar({ threadId }: { readonly threadId: number }) {
         <StatusControl
           threadId={threadId}
           facts={facts}
-          permissions={managed ? { ...permissions, canUpdateWorkStatus: false } : permissions}
+          permissions={permissions}
           onStop={() => setStopping(true)}
         />
-        {swarm?.task ? <SwarmTaskBadge task={swarm.task} /> : null}
         <OwnerControl threadId={threadId} facts={facts} work={work} permissions={permissions} />
         <div className="work-bar-links-slot">
           <WorkLinks links={facts.links} runUrl={facts.runUrl} label={`Links for ${name}`} />
@@ -323,9 +317,6 @@ export function WorkBar({ threadId }: { readonly threadId: number }) {
           />
         </div>
       ) : null}
-      {swarm === null ? null : (
-        <SwarmWorkPanel key={threadId} threadId={threadId} work={swarm} reload={reloadSwarm} />
-      )}
       {work === undefined ? null : (
         <div className="work-bar-details">
           <Accordion title="Result, steps and history">

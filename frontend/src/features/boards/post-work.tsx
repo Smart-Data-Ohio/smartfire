@@ -24,6 +24,7 @@ import { timeAgo } from "../threads/thread-format.ts";
 import { useNow } from "../threads/use-now.ts";
 import { handoffRefusal } from "../work/handoff-access.ts";
 import { HandoffDialog, useHandoffRoute } from "../work/handoff-dialog.tsx";
+import { SwarmWorkPanel, useSwarmWork } from "../work/swarm-work.tsx";
 import {
   parseTags,
   safeHttpsUrl,
@@ -35,6 +36,7 @@ import {
 import { OwnerLine, StatusChip, TagList, UserFace } from "./board-parts.tsx";
 import { EMPTY_CATALOG, postTagsProblem } from "./board-tags.ts";
 import { PostLinks } from "./post-links.tsx";
+import { SwarmTaskBadge } from "./swarm-board.tsx";
 
 const RESULT_MAX = 20_000;
 
@@ -594,6 +596,8 @@ export function PostWork({ threadId }: { readonly threadId: number }) {
   const work = useStore((state) => state.threads[threadId]?.work ?? null);
   const roomId = useStore((state) => state.threads[threadId]?.roomId ?? null);
   const detail = useStore((state) => state.threadPanes[threadId]?.work ?? null);
+  const { work: swarm, reload: reloadSwarm } = useSwarmWork(threadId);
+  const task = swarm?.task ?? null;
 
   const permissions: ThreadPermissions | null = useStore(
     (state) => state.threadPanes[threadId]?.permissions ?? null,
@@ -612,9 +616,14 @@ export function PostWork({ threadId }: { readonly threadId: number }) {
           <StatusFact
             threadId={threadId}
             status={work.status}
-            editable={permissions?.canUpdateWorkStatus === true}
+            editable={task === null && permissions?.canUpdateWorkStatus === true}
           />
         </Fact>
+        {task === null ? null : (
+          <Fact label="Execution">
+            <SwarmTaskBadge task={task} />
+          </Fact>
+        )}
         <Fact label="Owner">
           <OwnerFact
             threadId={threadId}
@@ -639,6 +648,9 @@ export function PostWork({ threadId }: { readonly threadId: number }) {
           </Fact>
         )}
       </dl>
+      {swarm === null ? null : (
+        <SwarmWorkPanel key={threadId} threadId={threadId} work={swarm} reload={reloadSwarm} />
+      )}
       {roomId === null ? null : (
         <PostLinks
           // Another post's links start afresh: no busy change or draft carries over.
@@ -656,7 +668,7 @@ export function PostWork({ threadId }: { readonly threadId: number }) {
       />
       <Steps steps={detail?.steps ?? []} />
       <History history={detail?.history ?? []} />
-      {permissions?.canManageWork === true ? (
+      {task === null && permissions?.canManageWork === true ? (
         <PostWorkActions threadId={threadId} detail={detail} />
       ) : null}
     </div>

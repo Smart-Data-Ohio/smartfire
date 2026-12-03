@@ -9,8 +9,11 @@ import {
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { SwarmWork } from "../../gen/SwarmWork.ts";
 import { mutations } from "../../store/store.ts";
+import { actions } from "../../sync/runtime.ts";
+import { BOARD, boardDetail, boardThread } from "../../test/board-fixtures.ts";
 import { removeToast, toastSnapshot } from "../../ui/toast-store.ts";
 import { PostWork } from "../boards/post-work.tsx";
 import { NO_RECEIVER_HANDOFF } from "./handoff-access.ts";
@@ -83,6 +86,7 @@ afterEach(() => {
     removeToast(record.id);
   }
 
+  vi.restoreAllMocks();
   mutations.reset();
 });
 
@@ -179,5 +183,60 @@ describe("a handoff with no eligible receiver", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     await waitFor(() => expect(router.history.location.pathname).toBe(`/r/4/t/${THREAD}`));
     expect(router.history.length).toBe(1);
+  });
+});
+
+describe("managed board post", () => {
+  it("lets a board manager opt in and read evidence in the post's Work pane", async () => {
+    const open: SwarmWork = { enabled: true, canManage: true, task: null, reports: [] };
+
+    const review: SwarmWork = {
+      ...open,
+      task: {
+        taskId: THREAD,
+        phase: "review",
+        attempt: 1,
+        stakes: "normal",
+        deadlineMs: Date.UTC(2026, 11, 3),
+        lease: null,
+        approvalId: 71,
+      },
+      reports: [
+        {
+          id: 64,
+          attempt: 1,
+          kind: "infeasible",
+          body: "The brief could not be completed.",
+          evidence: {
+            obstacle: "The input is missing.",
+            attempted: "Checked the brief.",
+            alternatives: "Ask a board manager.",
+          },
+          submittedMs: Date.UTC(2026, 11, 2),
+        },
+      ],
+    };
+
+    const read = vi.spyOn(actions.swarm, "work").mockResolvedValue(open);
+
+    const create = vi.spyOn(actions.swarm, "create").mockImplementation(async () => {
+      read.mockResolvedValue(review);
+
+      return review;
+    });
+
+    mutations.loadThreadDetail(boardDetail(boardThread(THREAD)));
+    await mount(`/r/${BOARD}/t/${THREAD}`, <PostWork threadId={THREAD} />);
+
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Managed execution" }));
+    await user.click(screen.getByRole("button", { name: "Manage this post" }));
+    expect(create).toHaveBeenCalledWith(THREAD, { stakes: "normal" });
+    await user.click(await screen.findByRole("button", { name: "Infeasible · Attempt 1" }));
+    expect(await screen.findByText("The input is missing.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Approve report" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Reopen task" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Status: Planned" })).toBeNull();
   });
 });

@@ -38,17 +38,13 @@ function Report({ report }: { readonly report: SwarmReport }) {
 }
 
 export function useSwarmWork(threadId: number) {
-  const isBoard = useStore((state) => {
+  const roomId = useStore((state) => {
     const thread = state.threads[threadId];
 
-    return (
-      thread?.visibility === "public" &&
-      state.rooms[thread.roomId]?.detail?.room.kind === "board" &&
-      thread.parentMessageId === null
-    );
+    return thread?.visibility === "public" && thread.parentMessageId === null
+      ? thread.roomId
+      : null;
   });
-
-  const thread = useStore((state) => state.threads[threadId]);
 
   const [snapshot, setSnapshot] = useState<{
     readonly threadId: number;
@@ -58,12 +54,12 @@ export function useSwarmWork(threadId: number) {
   const [refresh, setRefresh] = useState(0);
 
   const signal = useStore((state) =>
-    thread === undefined ? 0 : (state.boardAutomationsChanged[thread.roomId] ?? 0),
+    roomId === null ? 0 : (state.boardAutomationsChanged[roomId] ?? 0),
   );
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: a manual refresh or a board change reloads the snapshot
   useEffect(() => {
-    if (!isBoard) return;
+    if (roomId === null) return;
 
     const lifetime = new AbortController();
 
@@ -85,10 +81,10 @@ export function useSwarmWork(threadId: number) {
       lifetime.abort();
       window.clearInterval(tick);
     };
-  }, [isBoard, refresh, signal, threadId]);
+  }, [refresh, roomId, signal, threadId]);
 
   return {
-    work: isBoard && snapshot?.threadId === threadId ? snapshot.work : null,
+    work: roomId !== null && snapshot?.threadId === threadId ? snapshot.work : null,
     reload: () => setRefresh((previous) => previous + 1),
   };
 }
