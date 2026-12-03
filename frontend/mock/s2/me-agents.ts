@@ -539,6 +539,8 @@ export function createMeAgents(
           agent.agent.caps[0] = cap;
         }
 
+        directory.saveBot(agent, agent.roomIds);
+
         return ok(present(agent));
       }),
       route("POST", /^\/me\/agents\/(\d+)\/(?:pause|resume)$/, ({ ids, path }) => {
@@ -560,6 +562,7 @@ export function createMeAgents(
         const agent = find(ids[0]);
         enabled();
         replaceAccess(agent, access(body));
+        directory.saveBot(agent, agent.roomIds);
 
         return ok(present(agent));
       }),

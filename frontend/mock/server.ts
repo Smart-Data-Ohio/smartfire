@@ -1431,7 +1431,12 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
     uploads,
   );
 
-  const agents = createAgents(ctx, createRandom(seed * 49_979_687 + 3), () => simulation.paused());
+  const agents = createAgents(
+    ctx,
+    createRandom(seed * 49_979_687 + 3),
+    () => simulation.paused(),
+    admin.uploadedIcons,
+  );
 
   const approvals = createApprovals(
     ctx,

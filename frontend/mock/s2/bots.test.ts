@@ -10,6 +10,7 @@ import {
 } from "../../src/api/schema/bots.ts";
 import type { AgentDirectory } from "../../src/gen/AgentDirectory.ts";
 import type { AgentProfile } from "../../src/gen/AgentProfile.ts";
+import type { AgentStatusChanged } from "../../src/gen/AgentStatusChanged.ts";
 import type { Bot } from "../../src/gen/Bot.ts";
 import type { BotChange } from "../../src/gen/BotChange.ts";
 import type { BotKey } from "../../src/gen/BotKey.ts";
@@ -67,6 +68,79 @@ describe("the mock's bot pages", () => {
     await expectStatus<Json>(server, "POST", `${adminPath}/pause`, {}, 403);
   });
 
+  it("opens a classic bot's profile and preserves live status across admin settings edits", async () => {
+    const { server } = harness();
+
+    const key = await expectStatus<BotKey>(
+      server,
+      "POST",
+      "/api/v1/admin/bots",
+      { name: "Build bot", iconName: "rocket" },
+      200,
+    );
+
+    const adminPath = `/api/v1/admin/bots/${key.id}`;
+    const { agent } = await get<Bot>(server, adminPath);
+    const profilePath = `/api/v1/agents/${agent?.id}`;
+    const initial = await get<AgentProfile>(server, profilePath);
+    expect(initial.rooms.length).toBeGreaterThan(0);
+    expect(initial.users.find((u) => u.id === key.id)?.avatarIcon?.name).toBe("rocket");
+    await expectStatus<Json>(
+      server,
+      "POST",
+      "/__mock/agent-status",
+      {
+        agentId: initial.agent.agentId,
+        status: "working",
+        statusNote: "Running tests",
+        presence: "Building",
+      },
+      200,
+    );
+    await expectStatus<Json>(
+      server,
+      "PATCH",
+      adminPath,
+      {
+        name: "Release bot",
+        agent: {
+          provider: "Smartfire",
+          runtime: "CI",
+          description: "Builds releases",
+          dailyMessageCap: "20",
+        },
+      },
+      200,
+    );
+    const updated = await get<AgentProfile>(server, profilePath);
+    expect(updated).toMatchObject({
+      provider: "Smartfire",
+      runtime: "CI",
+      description: "Builds releases",
+      agent: {
+        status: "working",
+        statusNote: "Running tests",
+        ownerId: initial.agent.ownerId,
+        createdAt: initial.agent.createdAt,
+      },
+    });
+    expect(updated.management?.budgetUsage).toContainEqual({ cap: "messages", limit: 20, used: 0 });
+    expect(updated.users.find((u) => u.id === key.id)).toMatchObject({
+      name: "Release bot",
+      avatarIcon: { name: "rocket" },
+    });
+
+    const event = await expectStatus<AgentStatusChanged>(
+      server,
+      "POST",
+      "/__mock/agent-status",
+      { agentId: initial.agent.agentId },
+      200,
+    );
+
+    expect(event.workingPresence).toBe("Building");
+  });
+
   it("keeps profile grants current across admin grant changes and owner removal", async () => {
     const { server } = harness();
     await expectStatus<Json>(server, "POST", "/__mock/viewer-role", { role: "administrator" }, 200);
@@ -107,7 +181,33 @@ describe("the mock's bot pages", () => {
       201,
     );
 
-    await expectStatus<Json>(server, "DELETE", `/api/v1/me/agents/${personal.agent.id}`, null, 200);
+    const ownerPath = `/api/v1/me/agents/${personal.agent.id}`;
+    const room = (await get<PersonalAgentList>(server, "/api/v1/me/agents")).rooms[0];
+    expect(room).toBeDefined();
+    await expectStatus<Json>(
+      server,
+      "PATCH",
+      ownerPath,
+      { name: "Private helper", description: "Updated by the owner" },
+      200,
+    );
+    await expectStatus<Json>(
+      server,
+      "PUT",
+      `${ownerPath}/access`,
+      { roomIds: [room?.id ?? 0], capabilities: ["react"] },
+      200,
+    );
+    const updatedProfile = await get<AgentProfile>(server, `/api/v1/agents/${personal.agent.id}`);
+    expect(updatedProfile).toMatchObject({
+      description: "Updated by the owner",
+      rooms: [{ roomId: room?.id }],
+      grants: { grants: [{ capability: "react", roomCount: 1 }] },
+    });
+    expect(updatedProfile.users.find((u) => u.id === personal.agent.userId)?.name).toBe(
+      "Private helper",
+    );
+    await expectStatus<Json>(server, "DELETE", ownerPath, null, 200);
     const removed = await get<AgentProfile>(server, `/api/v1/agents/${personal.agent.id}`);
     expect(removed.users.find((u) => u.id === personal.agent.userId)?.status).toBe("deactivated");
     expect(

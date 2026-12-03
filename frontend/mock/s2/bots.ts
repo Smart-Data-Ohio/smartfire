@@ -282,6 +282,10 @@ export function createBots(
   const ensureAgent = (record: BotRecord): AgentRecord => {
     if (record.agent === null) {
       record.agent = agentRecord(record.id + 1000);
+      directory.saveBot(
+        record,
+        rooms(record).map((room) => room.id),
+      );
     }
 
     return record.agent;
@@ -289,7 +293,7 @@ export function createBots(
 
   const blank = (value: string | null) => value === null || value.trim() === "";
 
-  const createRecord = (body: Json | undefined) => {
+  const createRecord = (body: Json | undefined, roomIds: readonly number[] = []) => {
     requireSudo();
 
     const name = stringField(body, "name") ?? "";
@@ -319,26 +323,10 @@ export function createBots(
 
     held.bots.set(id, record);
     held.nextId += 1;
-    // The server makes the bot a user: it can post, and the directory draws its avatar.
-    ctx.world().users.set(id, {
-      id,
-      name: record.name,
-      role: "bot",
-      status: "active",
-      bio: null,
-      avatarUrl: record.avatarUrl,
-      hasAvatar: record.avatarAttached,
-      customStatus: null,
-      avatarIcon: null,
-      agent: null,
-      botAvatar: record.botAvatar,
-      createdAt: timestamp(ctx.now()),
-      updatedAt: rowTimestamp(ctx.now()),
-      accountName: record.name,
-      pronouns: null,
-      bannerUrl: null,
-      bannerStillUrl: null,
-    });
+
+    for (const { room, memberIds } of ctx.world().rooms.values()) {
+      if (room.kind === "open" || roomIds.includes(room.id)) memberIds.push(record.id);
+    }
 
     return record;
   };
@@ -410,7 +398,7 @@ export function createBots(
 
     record.botAvatar = applied(record.botAvatar, picked);
 
-    if (avatar !== null || picked.kind !== "keep") showPicture(record);
+    if (!record.agent && (avatar !== null || picked.kind !== "keep")) showPicture(record);
 
     if (record.agent !== null && agent !== undefined && agent !== null) {
       const text = (key: string, fallback: string | null) => {
@@ -424,6 +412,8 @@ export function createBots(
       record.agent.description = text("description", record.agent.description);
       record.agent.caps = caps;
     }
+
+    directory.saveBot(record);
 
     return changed(record);
   };
@@ -669,15 +659,16 @@ export function createBots(
     )
       throw invalid({ expiresAt: ["must be a future timestamp or never"] });
 
-    const record = createRecord(body);
+    const record = createRecord(
+      body,
+      selected.map((room) => room.id),
+    );
+
     record.webhookUrl = webhook;
     const agent = ensureAgent(record);
     agent.provider = stringField(body, "provider")?.trim() || null;
     agent.runtime = stringField(body, "runtime")?.trim() || null;
     agent.description = description;
-    const joined = options.rooms.filter((r) => r.open || selected.includes(r));
-
-    for (const room of joined) ctx.world().rooms.get(room.id)?.memberIds.push(record.id);
 
     for (const capability of capabilities) {
       const scopes = scoped && capability !== "dm_anyone" ? selected.map((r) => r.id) : [null];
@@ -700,7 +691,7 @@ export function createBots(
 
     directory.saveBot(
       record,
-      joined.map((room) => room.id),
+      rooms(record).map((room) => room.id),
     );
 
     return ok(
@@ -732,7 +723,15 @@ export function createBots(
           ].sort((a, b) => a.name.localeCompare(b.name)),
         }),
       ),
-      route("POST", /^\/admin\/bots$/, ({ body }) => ok(keyOf(createRecord(body)))),
+      route("POST", /^\/admin\/bots$/, ({ body }) => {
+        const record = createRecord(body);
+        directory.saveBot(
+          record,
+          rooms(record).map((room) => room.id),
+        );
+
+        return ok(keyOf(record));
+      }),
       route("GET", /^\/admin\/bots\/(\d+)$/, (request) => {
         const id = ids(request)[0];
 

@@ -26,6 +26,7 @@ import type { Random } from "../random.ts";
 import type { AgentRecord as BotAgentRecord, BotRecord } from "../s2/bot-record.ts";
 import { WORKSPACE_CAPABILITIES } from "../s2/bot-record.ts";
 import { firstId, type Route, route, type S2Context } from "../s2/context.ts";
+import { lookupIcon } from "../s2/emoji.ts";
 import { iso, touched } from "../s2/model.ts";
 import { BOT_ID, ROOM_IDS, rowTimestamp, touchedRow, USER_IDS, VIEWER_ID } from "../seed.ts";
 import { validation } from "./http.ts";
@@ -374,7 +375,7 @@ export interface Agents {
   readonly routes: readonly Route[];
   /** Seeds the agents (and their bot users and message steps) into the current world. */
   seed(): void;
-  saveBot(bot: BotRecord, roomIds: readonly number[]): void;
+  saveBot(bot: BotRecord, roomIds?: readonly number[]): void;
   deactivateBot(bot: BotRecord): void;
   trackGrants(bot: BotRecord): void;
   /** Changes an agent's status and publishes `agent.status`. */
@@ -394,7 +395,12 @@ export interface Agents {
 }
 
 /** Creates the agents module over the server's context; its simulation idles while `paused`. */
-export function createAgents(ctx: S2Context, random: Random, paused: () => boolean): Agents {
+export function createAgents(
+  ctx: S2Context,
+  random: Random,
+  paused: () => boolean,
+  uploadedIcons: () => readonly Icon[] = () => [],
+): Agents {
   let records = new Map<number, AgentRecord>();
   let nextStepId = FIRST_STEP_ID;
   const timers = new Set<number>();
@@ -862,7 +868,7 @@ export function createAgents(ctx: S2Context, random: Random, paused: () => boole
       const now = ctx.now();
       const previous = records.get(agent.id);
 
-      const row: AgentDirectoryRow = {
+      const row: AgentDirectoryRow = previous?.row ?? {
         agentId: agent.id,
         userId: bot.id,
         kind: bot.kind,
@@ -871,41 +877,37 @@ export function createAgents(ctx: S2Context, random: Random, paused: () => boole
         statusNote: null,
         suspended: agent.suspended,
         paused: agent.pausedAt !== null && !agent.suspended,
-        createdAt: previous?.row.createdAt ?? iso(now),
-        updatedAt: touchedRow(now, previous?.row.updatedAt ?? rowTimestamp(now)),
+        createdAt: iso(now),
+        updatedAt: rowTimestamp(now),
         lastSeenAt: null,
         statusChangedAt: null,
       };
 
+      const updatedAt = touchedRow(now, row.updatedAt);
       records.set(agent.id, {
-        row,
+        row: { ...row, updatedAt },
         bot,
-        presence: null,
+        presence: previous?.presence ?? null,
         seed: {
+          hiddenRoomCount: 0,
+          grants: { legacy: false, grants: [] },
+          activity: [0, 0, 0, 0],
+          ...previous?.seed,
+          budget: (["messages", "board_posts", "external_actions"] as const).map((cap, i) => ({
+            cap,
+            limit: agent.caps[i] ?? null,
+            used: previous?.seed.budget.find((entry) => entry.cap === cap)?.used ?? 0,
+          })),
           provider: agent.provider,
           runtime: agent.runtime,
           description: agent.description,
-          roomIds,
-          hiddenRoomCount: 0,
-          grants: { legacy: false, grants: [] },
-          budget: [],
-          activity: [0, 0, 0, 0],
+          roomIds: roomIds ?? previous?.seed.roomIds ?? [],
         },
       });
-      ctx.world().users.set(bot.id, {
-        id: bot.id,
-        name: bot.name,
-        accountName: bot.name,
-        avatarUrl: bot.avatarUrl,
-        botAvatar: bot.botAvatar,
-        hasAvatar: bot.avatarAttached,
-        avatarIcon: null,
-        agent: {
-          agentId: agent.id,
-          kind: bot.kind,
-          suspended: agent.suspended,
-          status: row.status,
-        },
+      const users = ctx.world().users;
+      const held = users.get(bot.id);
+
+      const user: User = {
         role: "bot",
         status: "active",
         bio: null,
@@ -914,8 +916,27 @@ export function createAgents(ctx: S2Context, random: Random, paused: () => boole
         bannerStillUrl: null,
         customStatus: null,
         createdAt: row.createdAt,
-        updatedAt: row.updatedAt,
-      });
+        ...held,
+        id: bot.id,
+        name: bot.name,
+        accountName: bot.name,
+        avatarUrl: bot.avatarUrl,
+        botAvatar: bot.botAvatar,
+        hasAvatar: bot.avatarAttached,
+        avatarIcon:
+          bot.avatarAttached || !bot.iconName ? null : lookupIcon(bot.iconName, uploadedIcons()),
+        agent: {
+          agentId: agent.id,
+          kind: bot.kind,
+          suspended: row.suspended,
+          status: row.status,
+        },
+        updatedAt: touchedRow(now, held?.updatedAt ?? row.updatedAt),
+      };
+
+      users.set(bot.id, user);
+
+      if (previous || held) ctx.publish([{ topic: "user", type: "user.updated", data: user }]);
     },
     trackGrants(bot) {
       const record = bot.agent && records.get(bot.agent.id);
