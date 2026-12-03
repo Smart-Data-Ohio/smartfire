@@ -1,5 +1,7 @@
+import { Schema } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { addressBar } from "../api/client.ts";
+import { AuthResponse } from "../api/schema/auth.ts";
 import { meFixture } from "../api/testing.ts";
 import type { CreatePushSubscription } from "../gen/CreatePushSubscription.ts";
 import type { PushSubscriptionList } from "../gen/PushSubscriptionList.ts";
@@ -228,11 +230,13 @@ describe("explicit browser push enrollment", () => {
 
     expect(options?.userVisibleOnly).toBe(true);
     expect(options?.applicationServerKey).toEqual(applicationServerKey(PUBLIC_KEY));
+    // It names the person this tab shows, so nobody else can be enrolled in their place.
     expect(f.createPushSubscription).toHaveBeenCalledWith({
       endpoint: ENDPOINT,
       p256dhKey: "p256",
       authKey: "auth",
       deviceClass: "mobile",
+      expectedUserId: meFixture.user.id,
     });
   });
 
@@ -850,7 +854,7 @@ describe("background refreshes that race other devices and interruptions", () =>
   it("forgets the signed-out account once this browser unsubscribed cleanly", async () => {
     const f = fixture("granted");
 
-    await releasePushAfterSignOut(f.subscription, true, 7);
+    await releasePushAfterSignOut(f.subscription, 7);
     expect(f.unsubscribe).toHaveBeenCalledOnce();
     expect(localStorage.getItem(SIGNED_OUT)).toBeNull();
   });
@@ -859,7 +863,7 @@ describe("background refreshes that race other devices and interruptions", () =>
     const f = fixture("granted");
 
     f.unsubscribe.mockRejectedValue(new Error("unsubscribe failed"));
-    await releasePushAfterSignOut(f.subscription, true, 7);
+    await releasePushAfterSignOut(f.subscription, 7);
     expect(JSON.parse(localStorage.getItem(SIGNED_OUT) ?? "null")).toEqual({
       userId: 7,
       endpoint: ENDPOINT,
@@ -889,7 +893,7 @@ describe("background refreshes that race other devices and interruptions", () =>
     // Another device removed this one; signing out here then removed no row.
     localStorage.setItem(SIGNED_OUT, JSON.stringify({ userId: 7, endpoint: ENDPOINT }));
     f.unsubscribe.mockRejectedValue(new Error("unsubscribe failed"));
-    await releasePushAfterSignOut(f.subscription, false, 7);
+    await releasePushAfterSignOut(f.subscription, null);
     expect(f.unsubscribe).toHaveBeenCalledOnce();
     expect(localStorage.getItem(SIGNED_OUT)).toBeNull();
 
@@ -905,7 +909,7 @@ describe("background refreshes that race other devices and interruptions", () =>
     const f = fixture("granted");
 
     f.unsubscribe.mockRejectedValue(new Error("unsubscribe failed"));
-    await releasePushAfterSignOut(f.subscription, true, 7);
+    await releasePushAfterSignOut(f.subscription, 7);
     mutations.setMe({ ...meFixture, user: { ...meFixture.user, id: 7 } });
     f.getSubscription.mockResolvedValue(f.subscription);
     f.pushSubscriptions.mockResolvedValue({ pushSubscriptions: [] });
@@ -940,7 +944,7 @@ describe("background refreshes that race other devices and interruptions", () =>
     const f = fixture("granted");
 
     f.unsubscribe.mockRejectedValue(new Error("unsubscribe failed"));
-    await releasePushAfterSignOut(f.subscription, true, 7);
+    await releasePushAfterSignOut(f.subscription, 7);
     mutations.setMe({ ...meFixture, user: { ...meFixture.user, id: 8 } });
     f.getSubscription.mockResolvedValue(f.subscription);
     f.pushSubscriptions.mockResolvedValue({ pushSubscriptions: [] });
@@ -959,7 +963,7 @@ describe("background refreshes that race other devices and interruptions", () =>
 
     // Ada (7) signed out here but the browser kept the subscription.
     f.unsubscribe.mockRejectedValue(new Error("unsubscribe failed"));
-    await releasePushAfterSignOut(f.subscription, true, 7);
+    await releasePushAfterSignOut(f.subscription, 7);
 
     // Bob then signed in; this older tab's store still holds Ada, but the session is Bob's.
     f.getSubscription.mockResolvedValue(f.subscription);
@@ -1008,11 +1012,14 @@ describe("signing this browser out", () => {
     document.getElementById("boot")?.remove();
   });
 
-  const signedOut = (pushSubscriptionRemoved: boolean): SignOutAnswer => ({
-    kind: "navigate",
-    location: "/session/new",
-    pushSubscriptionRemoved,
-  });
+  /** The server's answer, decoded as the app decodes it; `ownerId` is whose row it removed. */
+  const signedOut = (pushSubscriptionRemoved: boolean, ownerId?: number): SignOutAnswer => {
+    const wire = { kind: "navigate", location: "/session/new", pushSubscriptionRemoved };
+
+    return Schema.decodeUnknownSync(AuthResponse)(
+      ownerId === undefined ? wire : { ...wire, pushSubscriptionOwnerId: ownerId },
+    );
+  };
 
   /** Lets every pending promise and timer callback run. */
   const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
@@ -1022,7 +1029,7 @@ describe("signing this browser out", () => {
     const runSignOut = vi.fn(async (_endpoint: string | null) => signedOut(true));
 
     f.getSubscription.mockResolvedValue(f.subscription);
-    await expect(signOutWithPushCleanup(runSignOut, 7, f.browser)).resolves.toEqual({
+    await expect(signOutWithPushCleanup(runSignOut, f.browser)).resolves.toEqual({
       location: "/session/new",
     });
     expect(runSignOut).toHaveBeenCalledExactlyOnceWith(ENDPOINT);
@@ -1038,7 +1045,7 @@ describe("signing this browser out", () => {
     };
 
     f.getSubscription.mockResolvedValue(f.subscription);
-    await expect(signOutWithPushCleanup(async () => refusal, 7, f.browser)).rejects.toMatchObject({
+    await expect(signOutWithPushCleanup(async () => refusal, f.browser)).rejects.toMatchObject({
       tag: "Refused",
       message: "Too many requests. Try again later.",
     });
@@ -1051,13 +1058,9 @@ describe("signing this browser out", () => {
 
     f.getSubscription.mockResolvedValue(f.subscription);
     await expect(
-      signOutWithPushCleanup(
-        async () => {
-          throw new ActionError("Unauthorized", "Signed out");
-        },
-        7,
-        f.browser,
-      ),
+      signOutWithPushCleanup(async () => {
+        throw new ActionError("Unauthorized", "Signed out");
+      }, f.browser),
     ).resolves.toEqual({ location: null });
     expect(f.unsubscribe).toHaveBeenCalledOnce();
   });
@@ -1115,7 +1118,7 @@ describe("signing this browser out", () => {
 
       rows = rows.filter((row) => row.endpoint !== endpoint);
 
-      return signedOut(rows.length < before);
+      return signedOut(rows.length < before, meFixture.user.id);
     });
 
     // The rotation has swapped the browser's subscription and is saving the new one...
@@ -1125,7 +1128,7 @@ describe("signing this browser out", () => {
     await vi.waitFor(() => expect(f.createPushSubscription).toHaveBeenCalledOnce());
 
     // ...when this browser signs out: it waits for the rotation rather than send the old endpoint.
-    const leaving = signOutWithPushCleanup(runSignOut, meFixture.user.id, f.browser);
+    const leaving = signOutWithPushCleanup(runSignOut, f.browser);
 
     await settle();
     expect(runSignOut).not.toHaveBeenCalled();
@@ -1147,7 +1150,7 @@ describe("signing this browser out", () => {
     mutations.setMe(meFixture);
     f.getSubscription.mockResolvedValue(f.subscription);
 
-    const leaving = signOutWithPushCleanup(() => answered.promise, 7, f.browser);
+    const leaving = signOutWithPushCleanup(() => answered.promise, f.browser);
     const refreshed = tryRefreshPushSubscription(f.browser, f.api);
 
     await settle();
@@ -1166,7 +1169,7 @@ describe("signing this browser out", () => {
 
     const enabling = enablePushNotifications(f.browser, f.api);
 
-    await signOutWithPushCleanup(async () => signedOut(true), 7, f.browser);
+    await signOutWithPushCleanup(async () => signedOut(true), f.browser);
     answered.resolve("granted");
     await expect(enabling).resolves.toEqual({
       kind: "failed",
@@ -1186,56 +1189,140 @@ describe("signing this browser out", () => {
     };
 
     f.getSubscription.mockResolvedValueOnce(f.subscription).mockResolvedValue(other);
-    await signOutWithPushCleanup(async () => signedOut(true), 7, f.browser);
+    await signOutWithPushCleanup(async () => signedOut(true), f.browser);
     expect(f.unsubscribe).toHaveBeenCalledOnce();
     expect(other.unsubscribe).toHaveBeenCalledOnce();
   });
 
-  it("remembers the account from the page's boot data on a cold load outside the shell", async () => {
+  it("remembers the account whose row the server removed, not the one a stale tab shows", async () => {
     const f = fixture("granted");
-    const boot = document.createElement("script");
+    const [ada, bob] = [7, 8];
 
-    boot.type = "application/json";
-    boot.id = "boot";
-    boot.textContent = JSON.stringify({
-      user: { id: 7, name: "Ada Lovelace", avatarUrl: "/users/7/avatar" },
-      account: {
-        name: "Smart Data",
-        logoUrl: null,
-        logoStillUrl: null,
-        bannerUrl: null,
-        bannerStillUrl: null,
-        uploadLimitBytes: 1024,
-      },
-      theme: "system",
-      textSize: "default",
-      customStyles: null,
-      cableUrl: "/cable",
-      version: "test",
-      revision: null,
-      appearancePreferences: null,
-      serviceWorkerUrl: null,
+    // This tab still shows Ada, but the browser's session is Bob's: signing out removed his row.
+    mutations.setMe({ ...meFixture, user: { ...meFixture.user, id: ada } });
+    f.getSubscription.mockResolvedValue(f.subscription);
+    f.unsubscribe.mockRejectedValue(new Error("unsubscribe failed"));
+    await signOutWithPushCleanup(async () => signedOut(true, bob), f.browser);
+    expect(f.unsubscribe).toHaveBeenCalledOnce();
+    expect(JSON.parse(localStorage.getItem(SIGNED_OUT) ?? "null")).toEqual({
+      userId: bob,
+      endpoint: ENDPOINT,
     });
-    document.body.append(boot);
+
+    // Ada signs in here: the subscription was never hers, so nothing is saved for her.
+    f.pushSubscriptions.mockResolvedValue({ pushSubscriptions: [] });
+    await expect(tryRefreshPushSubscription(f.browser, f.api)).resolves.toBe(true);
+    expect(f.createPushSubscription).not.toHaveBeenCalled();
+    expect(localStorage.getItem(SIGNED_OUT)).toBeNull();
+  });
+
+  it("saves again for the account the server named, even on a page that knows nobody", async () => {
+    const f = fixture("granted");
 
     // The two-step setup screen loads without the shell: the store knows nobody.
     mutations.reset();
     f.getSubscription.mockResolvedValue(f.subscription);
     f.unsubscribe.mockRejectedValue(new Error("unsubscribe failed"));
-    await signOutWithPushCleanup(async () => signedOut(true), undefined, f.browser);
+    await signOutWithPushCleanup(async () => signedOut(true, 7), f.browser);
     expect(JSON.parse(localStorage.getItem(SIGNED_OUT) ?? "null")).toEqual({
       userId: 7,
       endpoint: ENDPOINT,
     });
 
-    // The same account signs back in: its subscription is saved again.
-    boot.remove();
+    // The same account signs back in: its subscription is saved again, for it alone.
     mutations.setMe({ ...meFixture, user: { ...meFixture.user, id: 7 } });
     f.pushSubscriptions.mockResolvedValue({ pushSubscriptions: [] });
     await expect(tryRefreshPushSubscription(f.browser, f.api)).resolves.toBe(true);
     expect(f.createPushSubscription).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ endpoint: ENDPOINT }),
+      expect.objectContaining({ endpoint: ENDPOINT, expectedUserId: 7 }),
     );
+  });
+
+  it("remembers nobody when the server removed a row without saying whose", async () => {
+    const f = fixture("granted");
+
+    // An older server: `pushSubscriptionRemoved` alone, so the tab's own account is no proof.
+    mutations.setMe(meFixture);
+    f.getSubscription.mockResolvedValue(f.subscription);
+    f.unsubscribe.mockRejectedValue(new Error("unsubscribe failed"));
+    await signOutWithPushCleanup(async () => signedOut(true), f.browser);
+    expect(f.unsubscribe).toHaveBeenCalledOnce();
+    expect(localStorage.getItem(SIGNED_OUT)).toBeNull();
+
+    f.pushSubscriptions.mockResolvedValue({ pushSubscriptions: [] });
+    await expect(tryRefreshPushSubscription(f.browser, f.api)).resolves.toBe(true);
+    expect(f.createPushSubscription).not.toHaveBeenCalled();
+  });
+
+  /**
+   * The server's session belongs to `session.owner`; a save naming anyone else is refused as the
+   * server refuses it, creating nothing.
+   */
+  function serverSession(f: ReturnType<typeof fixture>, owner: number) {
+    const saved: number[] = [];
+    const session = { owner, saved };
+
+    f.createPushSubscription.mockImplementation(async (body) => {
+      if (body.expectedUserId !== undefined && body.expectedUserId !== session.owner)
+        throw new ActionError("Conflict", "Signed in as someone else.");
+      session.saved.push(session.owner);
+
+      return LIST;
+    });
+
+    return session;
+  }
+
+  it("enrolls nobody when another account signs in while the permission prompt is open", async () => {
+    const f = fixture("default");
+    const [ada, bob] = [7, 8];
+    const answered = Promise.withResolvers<NotificationPermission>();
+    const session = serverSession(f, ada);
+
+    mutations.setMe({ ...meFixture, user: { ...meFixture.user, id: ada } });
+    f.requestPermission.mockReturnValue(answered.promise);
+
+    const enabling = enablePushNotifications(f.browser, f.api);
+
+    // Another tab signs Ada out and Bob in; this tab still shows Ada.
+    session.owner = bob;
+    answered.resolve("granted");
+    await expect(enabling).resolves.toEqual({
+      kind: "failed",
+      message: "Someone else signed in on this browser. Reload the page to continue.",
+    });
+    expect(f.createPushSubscription).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ endpoint: ENDPOINT, expectedUserId: ada }),
+    );
+    expect(session.saved).toEqual([]);
+    // The subscription made for this attempt belongs to no saved row, so it goes.
+    expect(f.subscribe).toHaveBeenCalledOnce();
+    expect(f.unsubscribe).toHaveBeenCalledOnce();
+  });
+
+  it("leaves a subscription the browser already held when the account changed", async () => {
+    const f = fixture("granted");
+    const session = serverSession(f, 8);
+
+    mutations.setMe(meFixture);
+    f.getSubscription.mockResolvedValue(f.subscription);
+    expect((await enablePushNotifications(f.browser, f.api)).kind).toBe("failed");
+    expect(session.saved).toEqual([]);
+    expect(f.subscribe).not.toHaveBeenCalled();
+    expect(f.unsubscribe).not.toHaveBeenCalled();
+  });
+
+  it("enables for the same account that started enabling", async () => {
+    const f = fixture("default");
+    const session = serverSession(f, meFixture.user.id);
+
+    mutations.setMe(meFixture);
+    expect((await enablePushNotifications(f.browser, f.api)).kind).toBe("enabled");
+    expect(session.saved).toEqual([meFixture.user.id]);
+    expect(f.createPushSubscription).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ expectedUserId: meFixture.user.id }),
+    );
+    expect(f.unsubscribe).not.toHaveBeenCalled();
   });
 });
 

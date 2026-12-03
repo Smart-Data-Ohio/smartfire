@@ -86,6 +86,7 @@ async fn create_response(c: &mut Ctx, mode: ResponseMode) -> Result {
         &campfire_api_types::AuthResponse::Navigate {
             location,
             push_subscription_removed: None,
+            push_subscription_owner_id: None,
         },
     )
 }

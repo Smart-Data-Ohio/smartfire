@@ -5,6 +5,7 @@ import type { FirstRunState as WireFirstRun } from "../../gen/FirstRunState.ts";
 import type { JoinPage as WireJoinPage } from "../../gen/JoinPage.ts";
 import type { PasswordResetState as WirePasswordReset } from "../../gen/PasswordResetState.ts";
 import type { SignedOutBoot as WireBoot } from "../../gen/SignedOutBoot.ts";
+import { UserId } from "./ids.ts";
 import type { Assert, Pinned } from "./pin.ts";
 
 export const ChallengeState = Schema.Struct({
@@ -20,6 +21,8 @@ export const AuthResponse = Schema.Union([
     location: Schema.String,
     /** Signing out with a push endpoint: whether the server removed this person's row for it. */
     pushSubscriptionRemoved: Schema.optionalKey(Schema.Boolean),
+    /** With `pushSubscriptionRemoved: true`: whose row it was (the session's owner). */
+    pushSubscriptionOwnerId: Schema.optionalKey(UserId),
   }),
   Schema.Struct({
     kind: Schema.Literal("error"),

@@ -256,6 +256,12 @@ pub enum AuthResponse {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         push_subscription_removed: Option<bool>,
+        /// With `pushSubscriptionRemoved: true`: the person whose saved subscription was
+        /// removed, who is whoever the session belonged to, not necessarily the person the
+        /// signing-out tab was showing.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        push_subscription_owner_id: Option<i64>,
     },
     Error {
         field_errors: BTreeMap<String, Vec<String>>,
@@ -477,6 +483,7 @@ mod tests {
             &AuthResponse::Navigate {
                 location: "/session/new".into(),
                 push_subscription_removed: None,
+                push_subscription_owner_id: None,
             },
             json!({"kind":"navigate","location":"/session/new"}),
         );
@@ -484,8 +491,17 @@ mod tests {
             &AuthResponse::Navigate {
                 location: "/".into(),
                 push_subscription_removed: Some(false),
+                push_subscription_owner_id: None,
             },
             json!({"kind":"navigate","location":"/","pushSubscriptionRemoved":false}),
+        );
+        assert_wire(
+            &AuthResponse::Navigate {
+                location: "/".into(),
+                push_subscription_removed: Some(true),
+                push_subscription_owner_id: Some(149087659),
+            },
+            json!({"kind":"navigate","location":"/","pushSubscriptionRemoved":true,"pushSubscriptionOwnerId":149087659}),
         );
         assert_wire(
             &AuthResponse::SecondFactorRequired {

@@ -18,6 +18,14 @@ const challenge = {
   challenge: { methods: ["totp", "recoveryCode"], rememberDevice: true },
 };
 
+/** Signing out names whose saved push subscription it removed: the session's owner. */
+const signedOut = {
+  kind: "navigate",
+  location: "http://campfire.test/",
+  pushSubscriptionRemoved: true,
+  pushSubscriptionOwnerId: 8,
+};
+
 describe("signed-out auth contracts", () => {
   it.effect("uses typed JSON requests and decodes each next action", () =>
     Effect.gen(function* () {
@@ -30,7 +38,7 @@ describe("signed-out auth contracts", () => {
       yield* fake.reply("GET /two_factor/challenge", challenge);
       yield* fake.reply("POST /two_factor/challenge", signedIn);
       yield* fake.reply("PUT /session/transfers/a%2Fb%3Ftoken", challenge);
-      yield* fake.reply("DELETE /session", { kind: "navigate", location: "http://campfire.test/" });
+      yield* fake.reply("DELETE /session", signedOut);
       expect(
         yield* passwordSignIn({ emailAddress: "ada@example.com", password: "secret" }),
       ).toEqual(signedIn);
@@ -38,7 +46,7 @@ describe("signed-out auth contracts", () => {
       expect(yield* readChallenge()).toEqual(challenge);
       expect(yield* submitChallenge({ code: "123456", rememberDevice: true })).toEqual(signedIn);
       expect(yield* consumeTransfer("a/b?token")).toEqual(challenge);
-      expect((yield* signOut({ pushSubscriptionEndpoint: null })).kind).toBe("navigate");
+      expect(yield* signOut({ pushSubscriptionEndpoint: null })).toEqual(signedOut);
       expect(yield* fake.requests).toMatchObject([
         {
           method: "POST",

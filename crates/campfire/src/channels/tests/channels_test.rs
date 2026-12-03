@@ -238,6 +238,42 @@ async fn presence_refreshes_after_a_lapse_count_every_window_still_showing_the_r
     assert!(membership.is_connected(app.clock.now()));
 }
 
+/// A refresh after the membership went (removed with its room) lets go of the window's count, as
+/// leaving the room does, instead of keeping it until the subscription ends.
+#[tokio::test]
+async fn presence_refresh_forgets_the_count_of_a_membership_that_is_gone() {
+    let app = start().await;
+    let presence = room_identifier("PresenceChannel", id("designers"));
+    let mut client = app.connect("david").await;
+    client.confirm(&presence).await;
+    let (room_id, user_id) = (id("designers"), id("david"));
+    let counted =
+        || (1..=64).any(|connection| app.db.room_counts().holds(user_id, room_id, connection));
+    assert!(counted());
+
+    // The bare row, before `Membership#destroy`'s reconnect would end the subscription.
+    let membership_id = app.membership("designers", "david").await.unwrap().id;
+    app.db
+        .write(move |tx| {
+            tx.conn().execute(
+                r#"DELETE FROM "memberships" WHERE "id" = ?"#,
+                [membership_id],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    client
+        .perform(&presence, json!({ "action": "refresh" }))
+        .await;
+
+    eventually(
+        "the refresh to forget the gone membership's count",
+        || async { !counted() },
+    )
+    .await;
+}
+
 #[tokio::test]
 async fn presence_rejects_rooms_the_user_is_not_in_without_touching_memberships() {
     let app = start().await;

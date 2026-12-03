@@ -475,23 +475,23 @@ async function rotate(
 }
 
 /**
- * After this browser signed out on the server, unsubscribes. When the server removed the
- * account's saved subscription with the session (`removedWithSession`), it first remembers
- * which account that was; only a failed unsubscribe leaves the record, so that account (and no
- * other) signing back in here saves that subscription again. A device the server no longer
- * listed, removed from another one, is never remembered: it stays removed.
+ * After this browser signed out on the server, unsubscribes. When the server removed a saved
+ * subscription with the session, `removedFor` is the account it named as that row's owner, and
+ * this first remembers it; only a failed unsubscribe leaves the record, so that account (and no
+ * other) signing back in here saves that subscription again. Nothing is remembered without the
+ * server's word on whose row it was, nor for a device the server no longer listed (removed from
+ * another one): it stays removed.
  */
 export async function releasePushAfterSignOut(
   subscription: Pick<PushSubscription, "endpoint" | "unsubscribe"> | null,
-  removedWithSession: boolean,
-  userId: number | null = signedInUserId(),
+  removedFor: number | null,
 ): Promise<void> {
   clearRecord(SIGNED_OUT_KEY);
 
   if (subscription === null) return;
 
-  if (removedWithSession && userId !== null)
-    writeRecord(SIGNED_OUT_KEY, { userId, endpoint: subscription.endpoint });
+  if (removedFor !== null)
+    writeRecord(SIGNED_OUT_KEY, { userId: removedFor, endpoint: subscription.endpoint });
 
   if (await subscription.unsubscribe().catch(() => false)) clearRecord(SIGNED_OUT_KEY);
 }
@@ -502,6 +502,17 @@ export type SignOutAnswer = typeof AuthResponse.Type;
 /** A sign-out the server confirmed: where it sends the browser next, when it said. */
 export interface SignedOutHere {
   readonly location: string | null;
+}
+
+/**
+ * The account whose saved subscription signing out removed, as the server named it: the
+ * session's owner, who isn't always the person this tab shows. Null when it removed none, or
+ * when the server (an older release) didn't say whose it was.
+ */
+function removedFor(answer: SignOutAnswer | null): number | null {
+  if (answer?.kind !== "navigate" || answer.pushSubscriptionRemoved !== true) return null;
+
+  return answer.pushSubscriptionOwnerId ?? null;
 }
 
 /** Said when the server refused a sign-out without a reason. */
@@ -525,11 +536,11 @@ function signOutRefusal(answer: SignOutAnswer): ActionError {
  *
  * Only a `navigate` answer (or `Unauthorized`: already signed out) counts as signed out. Any
  * other answer means the server kept the session: this rejects with its message and leaves the
- * subscription alone. `userId` is remembered with a subscription the browser fails to drop.
+ * subscription alone. A subscription the browser fails to drop is remembered for the account the
+ * server says it removed the row of, never for the one this tab happens to show.
  */
 export async function signOutWithPushCleanup(
   runSignOut: (endpoint: string | null) => Promise<SignOutAnswer>,
-  userId: number | null = signedInUserId(),
   browser = pushBrowser(),
 ): Promise<SignedOutHere> {
   return withPushLock(async () => {
@@ -548,11 +559,7 @@ export async function signOutWithPushCleanup(
 
     signOutEpoch += 1;
 
-    await releasePushAfterSignOut(
-      subscription,
-      answer?.pushSubscriptionRemoved === true,
-      userId,
-    ).catch(() => undefined);
+    await releasePushAfterSignOut(subscription, removedFor(answer)).catch(() => undefined);
 
     // Defensive: a subscription some other path made meanwhile belongs to nobody now.
     const after = await current();
@@ -731,13 +738,19 @@ export function keepPushSubscriptionFresh(
   return () => page.removeEventListener("visibilitychange", shown);
 }
 
+/** Said when the browser's session changed hands while enabling waited. */
+const SIGNED_IN_ELSEWHERE = "Someone else signed in on this browser. Reload the page to continue.";
+
 /**
  * Call directly in the click handler. The permission request runs before the first await,
- * preserving browser user activation; mounting or inspecting state never prompts.
+ * preserving browser user activation; mounting or inspecting state never prompts. The save names
+ * `userId`, the person this tab shows, so a switch of account in another tab while the prompt is
+ * open enrolls nobody.
  */
 export async function enablePushNotifications(
   browser = pushBrowser(),
   api: PushEnrollmentApi = settings,
+  userId: number | null = signedInUserId(),
 ): Promise<PushEnrollmentOutcome> {
   if (browser === null) return { kind: "unsupported" };
 
@@ -752,7 +765,7 @@ export async function enablePushNotifications(
 
     return await withPushLock(() =>
       signOutEpoch === epoch
-        ? subscribeAndSave(browser, api)
+        ? subscribeAndSave(browser, api, userId)
         : Promise.resolve<PushEnrollmentOutcome>({
             kind: "failed",
             message: "This browser signed out.",
@@ -766,10 +779,35 @@ export async function enablePushNotifications(
   }
 }
 
+/**
+ * Saves `subscription` for `userId` when known. Null when someone else is signed in now (a
+ * `Conflict`): nothing was saved.
+ */
+async function saveFor(
+  subscription: Subscription,
+  deviceClass: DeviceClass,
+  api: PushEnrollmentApi,
+  userId: number | null,
+): Promise<PushSubscriptionList | null> {
+  try {
+    return await savePushSubscription(
+      subscription,
+      deviceClass,
+      api,
+      userId === null ? {} : { expectedUserId: userId },
+    );
+  } catch (error) {
+    if (error instanceof ActionError && error.tag === "Conflict") return null;
+
+    throw error;
+  }
+}
+
 /** The rest of enabling, once permission is granted: runs under the enrollment lock. */
 async function subscribeAndSave(
   browser: PushBrowser,
   api: PushEnrollmentApi,
+  userId: number | null,
 ): Promise<PushEnrollmentOutcome> {
   const { publicKey } = await api.pushPublicKey();
 
@@ -799,6 +837,8 @@ async function subscribeAndSave(
     existing = null;
   }
 
+  const created = existing === null;
+
   const subscription =
     existing ??
     (await registration.pushManager.subscribe({
@@ -806,7 +846,17 @@ async function subscribeAndSave(
       applicationServerKey: key,
     }));
 
-  let list = await savePushSubscription(subscription, browser.deviceClass, api);
+  const listed = await saveFor(subscription, browser.deviceClass, api, userId);
+
+  if (listed === null) {
+    // No saved row names a subscription made just now, so it goes; one the browser already held
+    // stays for its owner. A pending rotation's record stays too, for that account's refresh.
+    if (created) await subscription.unsubscribe().catch(() => false);
+
+    return { kind: "failed", message: SIGNED_IN_ELSEWHERE };
+  }
+
+  let list = listed;
 
   // A rotation an earlier page load left halfway already unsubscribed its endpoint.
   replaced ??= pendingRotation()?.oldEndpoint ?? null;

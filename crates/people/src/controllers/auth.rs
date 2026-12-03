@@ -3,6 +3,7 @@ use campfire_api_types::{AuthResponse, ChallengeMethod, ChallengeState};
 use campfire_kit::{Ctx, Error, Result, StatusCode};
 use serde::{Serialize, de::DeserializeOwned};
 
+use super::sessions::PushRelease;
 use crate::concerns::{self, Before, MatchedRoute};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -75,6 +76,7 @@ pub fn complete(c: &mut Ctx, result: Result) -> Result {
                     &AuthResponse::Navigate {
                         location: location.into(),
                         push_subscription_removed: None,
+                        push_subscription_owner_id: None,
                     },
                 );
             }
@@ -130,31 +132,20 @@ pub async fn body_or_default<T: DeserializeOwned + Default>(c: &mut Ctx) -> Resu
 
 impl ResponseMode {
     pub fn navigate(self, c: &mut Ctx, location: &str) -> Result {
-        self.redirect(c, location, false, None)
+        self.redirect(c, location, false, PushRelease::NotNamed)
     }
 
     /// [`Self::navigate`] after signing out, saying whether this browser's push subscription
-    /// was removed with the session (`None` when the sign-out named none).
-    pub fn signed_out(
-        self,
-        c: &mut Ctx,
-        location: &str,
-        push_subscription_removed: Option<bool>,
-    ) -> Result {
-        self.redirect(c, location, false, push_subscription_removed)
+    /// was removed with the session, and whose it was (nothing when the sign-out named none).
+    pub fn signed_out(self, c: &mut Ctx, location: &str, push: PushRelease) -> Result {
+        self.redirect(c, location, false, push)
     }
 
     pub fn signed_in(self, c: &mut Ctx, location: &str) -> Result {
-        self.redirect(c, location, true, None)
+        self.redirect(c, location, true, PushRelease::NotNamed)
     }
 
-    fn redirect(
-        self,
-        c: &mut Ctx,
-        location: &str,
-        signed_in: bool,
-        push_subscription_removed: Option<bool>,
-    ) -> Result {
+    fn redirect(self, c: &mut Ctx, location: &str, signed_in: bool, push: PushRelease) -> Result {
         // Validate with the retained redirect implementation before exposing a navigation URL.
         let redirect = c.redirect_to(location)?;
         if self == Self::Html {
@@ -167,9 +158,15 @@ impl ResponseMode {
         let response = if signed_in {
             AuthResponse::SignedIn { location }
         } else {
+            let (push_subscription_removed, push_subscription_owner_id) = match push {
+                PushRelease::NotNamed => (None, None),
+                PushRelease::NotFound => (Some(false), None),
+                PushRelease::Removed { owner_id } => (Some(true), Some(owner_id)),
+            };
             AuthResponse::Navigate {
                 location,
                 push_subscription_removed,
+                push_subscription_owner_id,
             }
         };
         json(c, StatusCode::OK, &response)

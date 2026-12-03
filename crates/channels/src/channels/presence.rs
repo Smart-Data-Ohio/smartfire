@@ -68,8 +68,7 @@ impl PresenceChannel {
             })
             .await?;
         if !found {
-            let (room_id, _) = self.ids(sub)?;
-            self.room_counts.forget(self.connection, Some(room_id));
+            self.forget_room(sub)?;
         }
         Ok(())
     }
@@ -79,11 +78,22 @@ impl PresenceChannel {
     /// doesn't take the room away while this window still shows it.
     async fn refresh(&self, sub: &Subscription<CableUser>) -> ChannelResult {
         let (counts, connection) = (self.room_counts.clone(), self.connection);
-        self.with_membership(sub, move |membership, tx| {
-            counts.count(tx, membership, connection, false)
-        })
-        .await
-        .map(|_| ())
+        let found = self
+            .with_membership(sub, move |membership, tx| {
+                counts.count(tx, membership, connection, false)
+            })
+            .await?;
+        if !found {
+            self.forget_room(sub)?;
+        }
+        Ok(())
+    }
+
+    /// Drops this subscription's count in a membership that's gone, as `absent` does.
+    fn forget_room(&self, sub: &Subscription<CableUser>) -> ChannelResult {
+        let (room_id, _) = self.ids(sub)?;
+        self.room_counts.forget(self.connection, Some(room_id));
+        Ok(())
     }
 
     /// `@room.memberships.find_by(user: current_user)`, which is nil (and so raises
