@@ -182,6 +182,7 @@ describe("explicit browser push enrollment", () => {
       authKey: "auth",
       deviceClass: "mobile",
       replaceSubscriptionId: 1,
+      expectedUserId: meFixture.user.id,
     });
     expect(f.requestPermission).not.toHaveBeenCalled();
     expect(f.register).not.toHaveBeenCalled();
@@ -602,10 +603,11 @@ describe("explicit browser push enrollment", () => {
       authKey: "auth-new",
       deviceClass: "mobile",
       replaceSubscriptionId: 1,
+      expectedUserId: meFixture.user.id,
     });
     expect(f.removePushSubscription).not.toHaveBeenCalled();
     expect(f.requestPermission).not.toHaveBeenCalled();
-    expect(localStorage.getItem("smartfire.push.rotation")).toBeNull();
+    expect(localStorage.getItem(`smartfire.push.rotation.${meFixture.user.id}`)).toBeNull();
   });
 
   it("re-saves a saved subscription made for the current key without replacing it", async () => {
@@ -728,7 +730,7 @@ describe("explicit browser push enrollment", () => {
 
 describe("background refreshes that race other devices and interruptions", () => {
   const NEW_ENDPOINT = "https://fcm.googleapis.com/fcm/send/renewed";
-  const ROTATION = "smartfire.push.rotation";
+  const ROTATION = `smartfire.push.rotation.${meFixture.user.id}`;
   const SIGNED_OUT = "smartfire.push.signedOut";
 
   beforeEach(() => mutations.setMe(meFixture));
@@ -819,6 +821,7 @@ describe("background refreshes that race other devices and interruptions", () =>
       authKey: "auth-new",
       deviceClass: "mobile",
       replaceSubscriptionId: 1,
+      expectedUserId: meFixture.user.id,
     });
     expect(f.removePushSubscription).not.toHaveBeenCalled();
     expect(localStorage.getItem(ROTATION)).toBeNull();
@@ -986,7 +989,7 @@ describe("background refreshes that race other devices and interruptions", () =>
     f.unsubscribe.mockRejectedValue(new Error("unsubscribe failed"));
     await releasePushAfterSignOut(f.subscription, 7);
 
-    // Bob then signed in; this older tab's store still holds Ada, but the session is Bob's.
+    // Bob signs in just after this older tab, still showing Ada, read her rows: the save is refused.
     f.getSubscription.mockResolvedValue(f.subscription);
     f.pushSubscriptions.mockResolvedValue({ pushSubscriptions: [] });
     f.createPushSubscription.mockRejectedValue(
@@ -1024,7 +1027,7 @@ describe("background refreshes that race other devices and interruptions", () =>
 
 describe("signing this browser out", () => {
   const NEW_ENDPOINT = "https://fcm.googleapis.com/fcm/send/renewed";
-  const ROTATION = "smartfire.push.rotation";
+  const ROTATION = `smartfire.push.rotation.${meFixture.user.id}`;
   const SIGNED_OUT = "smartfire.push.signedOut";
 
   afterEach(() => {
@@ -1277,10 +1280,14 @@ describe("signing this browser out", () => {
   });
 
   /**
-   * The server's session belongs to `session.owner`; a list or save naming anyone else is refused
-   * as the server refuses it, creating nothing.
+   * The server's session belongs to `session.owner`, whose saved rows `rowsOf` gives; a list or
+   * save naming anyone else is refused as the server refuses it, creating nothing.
    */
-  function serverSession(f: ReturnType<typeof fixture>, owner: number) {
+  function serverSession(
+    f: ReturnType<typeof fixture>,
+    owner: number,
+    rowsOf: (owner: number) => PushSubscriptionList = () => LIST,
+  ) {
     const saved: number[] = [];
     const session = { owner, saved };
 
@@ -1292,13 +1299,13 @@ describe("signing this browser out", () => {
     f.pushSubscriptions.mockImplementation(async (expectedUserId) => {
       expecting(expectedUserId);
 
-      return LIST;
+      return rowsOf(session.owner);
     });
     f.createPushSubscription.mockImplementation(async (body) => {
       expecting(body.expectedUserId);
       session.saved.push(session.owner);
 
-      return LIST;
+      return rowsOf(session.owner);
     });
 
     return session;
@@ -1413,6 +1420,78 @@ describe("signing this browser out", () => {
     );
     expect(session.saved).toEqual([ada]);
     expect(localStorage.getItem(ROTATION)).toBeNull();
+  });
+
+  it("keeps an account's pending rotation through another account's refreshes", async () => {
+    const f = fixture("granted");
+    const [ada, bob] = [7, 8];
+    const { stale, renewed } = oldKeySubscription(f);
+    const adaRotation = `smartfire.push.rotation.${ada}`;
+    const rotation = JSON.stringify({ oldId: 1, oldEndpoint: ENDPOINT });
+
+    // Row 1, this browser's old-key subscription, is Ada's; Bob has no rows.
+    const session = serverSession(f, bob, (owner) =>
+      owner === ada ? LIST : { pushSubscriptions: [] },
+    );
+
+    // Ada's rotation stopped before it unsubscribed; then Bob signed in here.
+    localStorage.setItem(adaRotation, rotation);
+
+    // Bob's tab: his rows lack Ada's row 1, which is no reason to drop her rotation.
+    mutations.setMe({ ...meFixture, user: { ...meFixture.user, id: bob } });
+    await expect(tryRefreshPushSubscription(f.browser, f.api)).resolves.toBe(true);
+    expect(f.pushSubscriptions).toHaveBeenLastCalledWith(bob);
+    expect(localStorage.getItem(adaRotation)).toBe(rotation);
+
+    // A tab still showing Ada, under Bob's session: the list is refused and nothing changes.
+    mutations.setMe({ ...meFixture, user: { ...meFixture.user, id: ada } });
+    await expect(tryRefreshPushSubscription(f.browser, f.api)).resolves.toBe(true);
+    expect(f.pushSubscriptions).toHaveBeenLastCalledWith(ada);
+    expect(f.pushPublicKey).not.toHaveBeenCalled();
+    expect(stale.unsubscribe).not.toHaveBeenCalled();
+    expect(f.subscribe).not.toHaveBeenCalled();
+    expect(f.createPushSubscription).not.toHaveBeenCalled();
+    expect(localStorage.getItem(adaRotation)).toBe(rotation);
+
+    // Ada signs back in: her refresh finishes the rotation, replacing her row 1.
+    session.owner = ada;
+    await expect(tryRefreshPushSubscription(f.browser, f.api)).resolves.toBe(true);
+    expect(stale.unsubscribe).toHaveBeenCalledOnce();
+    expect(f.createPushSubscription).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        endpoint: renewed.endpoint,
+        replaceSubscriptionId: 1,
+        expectedUserId: ada,
+      }),
+    );
+    expect(session.saved).toEqual([ada]);
+    expect(localStorage.getItem(adaRotation)).toBeNull();
+  });
+
+  it("keeps a signed-out record from a tab still showing that account under another's session", async () => {
+    const f = fixture("granted");
+    const [ada, bob] = [7, 8];
+    // Ada's sign-out removed her row; this browser kept its subscription.
+    const session = serverSession(f, bob, () => ({ pushSubscriptions: [] }));
+    const signedOutRecord = JSON.stringify({ userId: ada, endpoint: ENDPOINT });
+
+    mutations.setMe({ ...meFixture, user: { ...meFixture.user, id: ada } });
+    localStorage.setItem(SIGNED_OUT, signedOutRecord);
+    f.getSubscription.mockResolvedValue(f.subscription);
+    await expect(tryRefreshPushSubscription(f.browser, f.api)).resolves.toBe(true);
+    expect(f.pushSubscriptions).toHaveBeenCalledExactlyOnceWith(ada);
+    expect(f.createPushSubscription).not.toHaveBeenCalled();
+    expect(f.unsubscribe).not.toHaveBeenCalled();
+    expect(localStorage.getItem(SIGNED_OUT)).toBe(signedOutRecord);
+
+    // Ada signs back in: her subscription is saved for her again.
+    session.owner = ada;
+    await expect(tryRefreshPushSubscription(f.browser, f.api)).resolves.toBe(true);
+    expect(f.createPushSubscription).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ endpoint: ENDPOINT, expectedUserId: ada }),
+    );
+    expect(session.saved).toEqual([ada]);
+    expect(localStorage.getItem(SIGNED_OUT)).toBeNull();
   });
 
   it("enrolls nobody when another account signs in while the permission prompt is open", async () => {
