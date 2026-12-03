@@ -6,11 +6,18 @@ import {
 } from "@tanstack/react-router";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { sidebarRowFixture } from "../../api/testing.ts";
+import type { RoomKind } from "../../store/model.ts";
 import { initialState } from "../../store/state.ts";
 import { store } from "../../store/store.ts";
 import { actions } from "../../sync/runtime.ts";
 import { NewThreadPane } from "./new-thread-pane.tsx";
 import { messageFixture } from "./test-fixtures.ts";
+
+/** Room 4 in the sidebar as a `kind` room, which is all the pane knows of it. */
+function sidebarWithRoom(kind: RoomKind) {
+  return { ...initialState.sidebar, rows: { 4: sidebarRowFixture(4, "general", kind) } };
+}
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -154,7 +161,7 @@ it("holds file adds while the new thread is being created, then adds again after
 });
 
 it("starts a private thread once the Private switch is on, and says who will see it", async () => {
-  store.setState({ messages: { 1: messageFixture(1) } });
+  store.setState({ messages: { 1: messageFixture(1) }, sidebar: sidebarWithRoom("open") });
   const create = vi.spyOn(actions.threads, "create").mockRejectedValue(new Error("Keep the draft"));
   vi.spyOn(actions, "noteActivity").mockImplementation(() => undefined);
   vi.spyOn(actions, "setTyping").mockImplementation(() => undefined);
@@ -246,4 +253,43 @@ it("starts a public thread by default", async () => {
       expect.objectContaining({ visibility: "public" }),
     ),
   );
+});
+
+it("offers the Private switch only once the room is known not to be a direct message", async () => {
+  store.setState({ messages: { 1: messageFixture(1) } });
+  vi.spyOn(actions, "noteActivity").mockImplementation(() => undefined);
+  vi.spyOn(actions, "setTyping").mockImplementation(() => undefined);
+  vi.stubGlobal("matchMedia", (query: string) =>
+    Object.assign(new EventTarget(), { matches: false, media: query, onchange: null }),
+  );
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+
+  const root = createRootRoute({ component: () => <NewThreadPane roomId={4} parentId={1} /> });
+
+  const router = createRouter({
+    routeTree: root,
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+  });
+
+  render(<RouterProvider router={router} />);
+  await act(() => router.load());
+
+  // Nothing says what the room is yet: no switch to flash away.
+  expect(screen.getByRole("textbox", { name: "Thread name (optional)" })).toBeTruthy();
+  expect(screen.queryByRole("switch", { name: /Private thread/ })).toBeNull();
+
+  act(() => store.setState({ sidebar: sidebarWithRoom("direct") }));
+
+  expect(screen.queryByRole("switch", { name: /Private thread/ })).toBeNull();
+
+  act(() => store.setState({ sidebar: sidebarWithRoom("open") }));
+
+  expect(screen.getByRole("switch", { name: /Private thread/ })).toBeTruthy();
 });

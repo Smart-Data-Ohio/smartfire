@@ -28,6 +28,7 @@ import {
 } from "./cards.ts";
 import { isRemovedThread, updateConversationRoom } from "./conversations.ts";
 import { setHuddlePresence, setStage } from "./huddles.ts";
+import { noteMembershipChanges } from "./membership-changes.ts";
 import { mergeSavedMarks, setPinState, setReactions } from "./message-extras.ts";
 import type {
   ConnectionStatus,
@@ -64,7 +65,13 @@ import { applySavedChange, dropSavedForMessage } from "./saved-list.ts";
 import { applyScheduled, removeScheduled } from "./scheduled.ts";
 import { compareSnapshots } from "./snapshot-order.ts";
 import { emptyTimeline, type State, TOMBSTONE_TTL_MS, TYPING_TTL_MS } from "./state.ts";
-import { regainThread, removeThread, setThreadIndicator, setThreadUnread } from "./threads.ts";
+import {
+  receiveThreadUnread,
+  regainThread,
+  removeThread,
+  setThreadIndicator,
+  setThreadUnread,
+} from "./threads.ts";
 import { receiveWorkThread } from "./work.ts";
 import { setWorkspaceBranding, setWorkspaceStyles } from "./workspace.ts";
 
@@ -384,7 +391,7 @@ export function markRoomsRead(state: State, roomIds: readonly number[]): State {
     };
   }
 
-  let threadsChanged = false;
+  const readThreads: number[] = [];
   const threadMemberships = { ...state.threadMemberships };
 
   for (const [id, membership] of Object.entries(state.threadMemberships)) {
@@ -396,19 +403,19 @@ export function markRoomsRead(state: State, roomIds: readonly number[]): State {
       thread !== undefined &&
       targetRooms.has(thread.roomId)
     ) {
-      threadsChanged = true;
+      readThreads.push(Number(id));
       threadMemberships[Number(id)] = { ...membership, unreadAt: null };
     }
   }
 
-  if (!rowsChanged && !threadsChanged) {
+  if (!rowsChanged && readThreads.length === 0) {
     return state;
   }
 
   return {
-    ...state,
+    ...noteMembershipChanges(state, readThreads),
     sidebar: rowsChanged ? { ...state.sidebar, rows } : state.sidebar,
-    threadMemberships: threadsChanged ? threadMemberships : state.threadMemberships,
+    threadMemberships: readThreads.length > 0 ? threadMemberships : state.threadMemberships,
   };
 }
 
@@ -439,24 +446,24 @@ export function rollbackRoomsRead(state: State, rollback: RoomReadRollback): Sta
     }
   }
 
-  let threadsChanged = false;
+  const restored: number[] = [];
   const threadMemberships = { ...state.threadMemberships };
 
   for (const [threadId, entry] of rollback.threadMemberships) {
     if (threadMemberships[threadId] === entry.optimistic) {
       threadMemberships[threadId] = entry.before;
-      threadsChanged = true;
+      restored.push(threadId);
     }
   }
 
-  if (!rowsChanged && !threadsChanged) {
+  if (!rowsChanged && restored.length === 0) {
     return state;
   }
 
   return {
-    ...state,
+    ...noteMembershipChanges(state, restored),
     sidebar: rowsChanged ? { ...state.sidebar, rows } : state.sidebar,
-    threadMemberships: threadsChanged ? threadMemberships : state.threadMemberships,
+    threadMemberships: restored.length > 0 ? threadMemberships : state.threadMemberships,
   };
 }
 
@@ -1519,7 +1526,12 @@ export function applyEvents(
       case "thread.unread":
         next = event.data.refreshOnly
           ? next
-          : setThreadUnread(next, event.data.threadId, new Date(now).toISOString());
+          : receiveThreadUnread(
+              next,
+              event.data.threadId,
+              event.data.roomId,
+              new Date(now).toISOString(),
+            );
         break;
       case "thread.read":
         next = setThreadUnread(next, event.data.threadId, null);

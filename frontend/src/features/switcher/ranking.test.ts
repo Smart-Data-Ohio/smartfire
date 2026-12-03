@@ -90,7 +90,9 @@ const CATALOGUE: RemoteCatalogue = {
     { userId: 2, directRoomId: 9 },
     { userId: 5, directRoomId: null },
   ],
-  threads: [{ threadId: 70, name: "Launch checklist", roomId: 1, roomName: "general" }],
+  threads: [
+    { threadId: 70, name: "Launch checklist", roomId: 1, roomKind: "open", roomName: "general" },
+  ],
 };
 
 describe("matchScore", () => {
@@ -305,7 +307,27 @@ describe("mergeItems", () => {
       label: "Launch checklist",
       detail: "general",
       roomId: 1,
+      roomKind: "open",
     });
+  });
+
+  it("gives a thread its room's kind, even for a room the catalogue doesn't list", () => {
+    const threads = remoteItems({
+      ...CATALOGUE,
+      threads: [
+        { threadId: 71, name: "Weekend", roomId: 9, roomKind: "direct", roomName: "Maya Chen" },
+        // A hidden (legacy invisible) DM: its threads are listed, the room isn't.
+        { threadId: 72, name: "Hidden", roomId: 99, roomKind: "direct", roomName: "Ben Ito" },
+        { threadId: 73, name: "Elsewhere", roomId: 98, roomKind: "open", roomName: "elsewhere" },
+      ],
+    });
+
+    expect(threads.find((item) => item.key === "thread:71")).toMatchObject({
+      detail: "Maya Chen",
+      roomKind: "direct",
+    });
+    expect(threads.find((item) => item.key === "thread:72")?.roomKind).toBe("direct");
+    expect(threads.find((item) => item.key === "thread:73")?.roomKind).toBe("open");
   });
 
   it("drops a person whose name isn't known yet", () => {
@@ -424,7 +446,9 @@ describe("joinableSection", () => {
     const threads = remoteItems({
       rooms: [],
       people: [],
-      threads: [{ threadId: 5, name: "Offsite plan", roomId: 90, roomName: "campfire" }],
+      threads: [
+        { threadId: 5, name: "Offsite plan", roomId: 90, roomKind: "open", roomName: "campfire" },
+      ],
     });
 
     expect(

@@ -267,6 +267,7 @@ export const mutations = {
           })),
         },
         generation,
+        read,
       );
     }),
   addBoardPost: (thread: Thread) => apply((state) => boards.addBoardPost(state, thread)),
@@ -590,11 +591,11 @@ export const mutations = {
   upsertThread: (thread: Thread) => apply((state) => work.receiveWorkThread(state, thread)),
   /**
    * A private thread the viewer was added back to, its pane closed: the record and the parent's
-   * reply summary come back (`since` as for `loadThreadDetail`), and no pane is made for it.
+   * reply summary come back (`read` captured when it was asked for), and no pane is made for it.
    */
-  regainedThread: (detail: ThreadDetail, since: number) =>
+  regainedThread: (detail: ThreadDetail, read: work.WorkRead) =>
     apply((state) => {
-      const next = work.loadWorkThreadDetail(state, detail, undefined, since);
+      const next = work.loadWorkThreadDetail(state, detail, read);
       const threadId = detail.thread.id;
 
       if (state.threadPanes[threadId] !== undefined || next.threadPanes[threadId] === undefined) {
@@ -607,6 +608,15 @@ export const mutations = {
     }),
   setThreadMembership: (threadId: number, membership: ThreadMembership | null) =>
     apply((state) => threads.setThreadMembership(state, threadId, membership)),
+  /** `read`: captured when the check was sent. */
+  reconcileThreadMembership: (
+    threadId: number,
+    membership: ThreadMembership | null,
+    read: work.WorkRead,
+  ) =>
+    apply((state) =>
+      threads.reconcileThreadMembership(state, threadId, membership, read.since, read),
+    ),
   setThreadListLoading: (roomId: number, filter: ThreadFilter) =>
     apply((state) => threads.setThreadListLoading(state, roomId, filter)),
   setThreadListFailed: (roomId: number, filter: ThreadFilter) =>
@@ -634,7 +644,14 @@ export const mutations = {
           return { ...summary, thread: next.threads[summary.thread.id] ?? summary.thread };
         });
 
-      return threads.loadThreadList(next, roomId, filter, { ...list, threads: summaries }, since);
+      return threads.loadThreadList(
+        next,
+        roomId,
+        filter,
+        { ...list, threads: summaries },
+        since,
+        read,
+      );
     }),
   setHuddlePresence: (presence: HuddlePresence) =>
     apply((state) => huddles.setHuddlePresence(state, presence)),

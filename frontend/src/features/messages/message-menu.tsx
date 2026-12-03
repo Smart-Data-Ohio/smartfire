@@ -64,7 +64,7 @@ export function menuSections(context: MenuContext): readonly (readonly MenuEntry
   const destroy: MenuEntry[] = [];
 
   if (permissions.reply) {
-    respond.push(entry("reply", "Reply", "corner-up-left", shortcutKeys("message-reply")));
+    respond.push(entry("reply", "Quote", "quote", shortcutKeys("message-reply")));
   }
 
   if (permissions.thread && !inThread) {

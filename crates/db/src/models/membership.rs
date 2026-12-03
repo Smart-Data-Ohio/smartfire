@@ -727,7 +727,9 @@ impl Membership {
         self.closed_at.is_some()
     }
 
-    pub fn close_direct(&mut self, tx: &mut Tx<'_>) -> Result<()> {
+    /// Close a direct conversation: it and its threads are read, Activity included. Returns the
+    /// readable threads, whose `thread.read` the caller publishes.
+    pub fn close_direct(&mut self, tx: &mut Tx<'_>) -> Result<Vec<i64>> {
         self.reload(tx.conn())?;
         if !self.closed() {
             tx.conn().execute_cached(
@@ -735,8 +737,11 @@ impl Membership {
                 params![tx.now(), self.id],
             )?;
         }
-        self.read(tx)?;
-        self.reload(tx.conn())
+        self.read_without_activity(tx)?;
+        let threads = super::ThreadMembership::read_all_in_room(tx, self.room_id, self.user_id)?;
+        crate::ActivityItem::mark_rooms_messages_read(tx, self.user_id, &[self.room_id])?;
+        self.reload(tx.conn())?;
+        Ok(threads)
     }
 
     pub fn reopen_direct(&mut self, tx: &Tx<'_>) -> Result<()> {

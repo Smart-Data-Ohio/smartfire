@@ -218,8 +218,25 @@ export function createDirects(ctx: S2Context): Directs {
     record.closed = true;
     record.membership = { ...record.membership, unreadAt: null };
     record.mentionCount = 0;
+
+    // Closing reads the conversation's threads too.
+    const readThreads = [...ctx.world().threads.values()].filter(
+      (thread) => thread.roomId === roomId && thread.viewerMembership?.unreadAt != null,
+    );
+
+    for (const thread of readThreads) {
+      if (thread.viewerMembership != null) {
+        thread.viewerMembership = { ...thread.viewerMembership, unreadAt: null };
+      }
+    }
+
     ctx.publish([
       { topic: "user", type: "room.read", data: { roomId } },
+      ...readThreads.map((thread) => ({
+        topic: "user",
+        type: "thread.read" as const,
+        data: { threadId: thread.id, roomId },
+      })),
       { topic: "user", type: "sidebar.row.removed", data: { roomId } },
     ]);
 
@@ -228,9 +245,16 @@ export function createDirects(ctx: S2Context): Directs {
 
   const reopen = (roomId: number): MockResponse => {
     const record = directOr404(roomId);
+    const hidden = record.membership.involvement === "invisible";
 
-    if (record.closed === true) {
+    if (record.closed === true || hidden) {
       record.closed = false;
+
+      // A legacy hidden DM comes back following everything, as the server restores it.
+      if (hidden) {
+        record.membership = { ...record.membership, involvement: "everything" };
+      }
+
       upserted(record);
     }
 

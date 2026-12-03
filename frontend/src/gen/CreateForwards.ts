@@ -7,7 +7,7 @@ import type { ForwardTarget } from "./ForwardTarget";
  * body, the attachment and the note, published as `message.created` there.
  *
  * 422 when: not 1 to 5 destinations, a room isn't the viewer's or is a board, a thread doesn't
- * belong to its room, is in a direct room or is locked, a destination repeats, or the note is
+ * belong to its room or is locked, a destination repeats, or the note is
  * over 50 000 characters.
  */
 export type CreateForwards = {

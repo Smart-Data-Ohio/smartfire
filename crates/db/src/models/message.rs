@@ -946,14 +946,10 @@ impl Message {
             Some(thread_id) => ChannelThread::find_by_id(conn, thread_id)?,
             None => None,
         };
-        if let Some(thread) = &thread {
-            let direct = Room::find_by_id(conn, thread.room_id)?.is_some_and(|room| room.direct());
-            if thread.room_id != attributes.room_id || direct {
-                errors.add(
-                    "thread",
-                    "must belong to the message room and cannot be a direct room thread",
-                );
-            }
+        if let Some(thread) = &thread
+            && thread.room_id != attributes.room_id
+        {
+            errors.add("thread", "must belong to the message room");
         }
         if let Some(source) = attributes
             .reply_to_message_id

@@ -1588,7 +1588,7 @@ pub fn thread_status(
 }
 
 /// `message_forwards#destinations`: the viewer's rooms except boards, sorted by lowercased name,
-/// with each non-direct room's unlocked threads. A direct room is named by its other members.
+/// with each room's unlocked threads. A direct room is named by its other members.
 pub fn forward_destinations(
     conn: &Connection,
     viewer: &User,
@@ -1636,19 +1636,15 @@ pub fn forward_destinations(
             } else {
                 room.name.clone().unwrap_or_default()
             };
-            let threads = if room.direct() {
-                Vec::new()
-            } else {
-                threads
-                    .iter()
-                    .filter(|thread| thread.room_id == room.id && thread.locked_at.is_none())
-                    .map(|thread| api::ForwardThread {
-                        id: thread.id,
-                        name: thread.name.clone(),
-                        status: thread_status(thread.status_in_room(room, now)),
-                    })
-                    .collect()
-            };
+            let threads = threads
+                .iter()
+                .filter(|thread| thread.room_id == room.id && thread.locked_at.is_none())
+                .map(|thread| api::ForwardThread {
+                    id: thread.id,
+                    name: thread.name.clone(),
+                    status: thread_status(thread.status_in_room(room, now)),
+                })
+                .collect();
             api::ForwardDestination {
                 room_id: room.id,
                 name,

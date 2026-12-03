@@ -134,7 +134,6 @@ pub enum ThreadFilter {
 
 /// `GET /api/v1/rooms/:id/threads?state=active|closed|locked|all` (`channel_threads#index`):
 /// the room's threads, most recently active first (`last_activity_at DESC, id DESC`). No paging.
-/// Direct rooms have none.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -145,7 +144,7 @@ pub struct ThreadList {
 }
 
 /// What the viewer may do to a thread (`thread_with_facts`' permissions). A moderator is an
-/// administrator or the room's creator.
+/// administrator or the room's creator; in a direct room, the thread's creator instead.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -200,16 +199,18 @@ pub struct ThreadDetail {
 /// (`channel_threads#create`). The creator joins it.
 ///
 /// Idempotent on `message.clientMessageId`: a retry returns the thread already made (200 instead
-/// of 201). A message that already has a thread is a 409 (open that one instead); a direct or
-/// board room is a 403 (a board takes posts, which come with S6), and a parent off the room's
-/// root timeline is a 404. A `clientMessageId` that an earlier message outside a thread already
-/// used is a 422 on `clientMessageId`.
+/// of 201). A message that already has a thread is a 409 (open that one instead); a board room
+/// is a 403 (a board takes posts, which come with S6), and a parent off the room's root
+/// timeline is a 404. In a direct room every thread is public (a private one is a 422 on
+/// `visibility`), and its human members join it involved in everything. A `clientMessageId`
+/// that an earlier message outside a thread already used is a 422 on `clientMessageId`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct CreateThread {
     pub parent_message_id: i64,
-    /// Omit to create a public thread. Visibility is fixed at creation.
+    /// Omit to create a public thread. Visibility is fixed at creation. A direct room's threads
+    /// can't be private: it's already private to its members (`private` there is a 422).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub visibility: Option<ThreadVisibility>,
@@ -250,7 +251,8 @@ pub struct UpdateThread {
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct JoinThread {
-    /// `null` joins with the default (`mentions`) or keeps the current one.
+    /// `null` joins with the default (`everything` for an active person in a direct room, else
+    /// `mentions`) or keeps the current one.
     pub involvement: Option<ThreadInvolvement>,
 }
 

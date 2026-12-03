@@ -218,7 +218,12 @@ export function createPanes(ctx: S2Context): Panes {
           record.memberIds.includes(userId),
       )?.room.id ?? null;
 
-    const roomIds = new Set(mine.map((record) => record.room.id));
+    // Threads come from every room the viewer is in, hidden ones (`invisible`) included.
+    const roomIds = new Set(
+      [...world.rooms.values()].flatMap((record) =>
+        record.memberIds.includes(VIEWER_ID) ? [record.room.id] : [],
+      ),
+    );
 
     const threads = [...world.threads.values()]
       .filter((thread) => roomIds.has(thread.roomId) && canAccessThread(world, thread))
@@ -236,12 +241,17 @@ export function createPanes(ctx: S2Context): Panes {
         favorite: record.membership.favoritePosition !== null,
       })),
       people: people.map((user) => ({ userId: user.id, directRoomId: directWith(user.id) })),
-      threads: threads.map((thread) => ({
-        threadId: thread.id,
-        name: thread.name,
-        roomId: thread.roomId,
-        roomName: world.rooms.get(thread.roomId)?.room.name ?? null,
-      })),
+      threads: threads.map((thread) => {
+        const room = world.rooms.get(thread.roomId);
+
+        return {
+          threadId: thread.id,
+          name: thread.name,
+          roomId: thread.roomId,
+          roomKind: room?.room.kind ?? "open",
+          roomName: room === undefined ? null : switcherName(room),
+        };
+      }),
       users: people,
     };
   };

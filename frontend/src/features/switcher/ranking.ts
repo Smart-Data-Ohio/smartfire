@@ -64,6 +64,7 @@ export interface RemoteCatalogue {
     readonly threadId: number;
     readonly name: string;
     readonly roomId: number;
+    readonly roomKind: RoomKind;
     readonly roomName: string | null;
   }[];
 }
@@ -219,6 +220,7 @@ export function remoteItems(catalogue: RemoteCatalogue): SwitcherItem[] {
     };
   });
 
+  // A thread carries its room's kind: `rooms` may not list its room (a hidden direct room).
   const threads = catalogue.threads.map(
     (thread): SwitcherItem => ({
       ...BLANK,
@@ -227,6 +229,7 @@ export function remoteItems(catalogue: RemoteCatalogue): SwitcherItem[] {
       label: thread.name,
       detail: thread.roomName ?? roomNames.get(thread.roomId) ?? null,
       roomId: thread.roomId,
+      roomKind: thread.roomKind,
       threadId: thread.threadId,
     }),
   );

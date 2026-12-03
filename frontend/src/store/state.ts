@@ -93,6 +93,22 @@ export interface State {
   readonly threads: Readonly<Record<number, Thread>>;
   /** The viewer's membership per thread: absent until known, `null` when not a member. */
   readonly threadMemberships: Readonly<Record<number, ThreadMembership | null>>;
+  /**
+   * Counts changes to memberships made here (reads, unreads, follows, leaves, removals), not
+   * replies: a request's mark (`WorkRead.mark`) is the count at send.
+   */
+  readonly membershipClock: number;
+  /**
+   * Per thread, the `membershipClock` its membership last changed here at, even when the store
+   * held none: a reply to a request sent before then is older than what the store knows, so it
+   * doesn't replace it (see `membershipChangedSince`).
+   */
+  readonly membershipChanges: Readonly<Record<number, number>>;
+  /**
+   * Per thread, the send order (`WorkRead.at`) of the request whose reply installed the held
+   * membership: a reply to a request sent before it doesn't replace it (see `membershipCurrent`).
+   */
+  readonly membershipReadAt: Readonly<Record<number, number>>;
   readonly threadPanes: Readonly<Record<number, ThreadPaneState>>;
   /** Each open thread's loaded window of replies (the unread fields stay unused). */
   readonly threadTimelines: Readonly<Record<number, Timeline>>;
@@ -214,6 +230,9 @@ export const initialState: State = {
   saved: {},
   threads: {},
   threadMemberships: {},
+  membershipClock: 0,
+  membershipChanges: {},
+  membershipReadAt: {},
   threadPanes: {},
   threadTimelines: {},
   boards: {},

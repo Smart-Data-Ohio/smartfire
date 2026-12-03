@@ -244,8 +244,8 @@ pub async fn destinations(c: &mut Ctx) -> Result {
                 let name = campfire_presentation::helpers::to_sentence(direct_names.get(&room.id).map_or(&[], Vec::as_slice), " and ");
                 if name.is_empty() {viewer.display_name().to_owned()} else {name}
             } else {room.name.clone().unwrap_or_default()};
-            let threads = if room.direct() {Vec::new()} else {threads.iter().filter(|thread| thread.room_id == room.id && thread.locked_at.is_none())
-                .map(|thread| json!({"id": thread.id, "name": thread.name, "status": thread.status_in_room(room, now).name()})).collect()};
+            let threads = threads.iter().filter(|thread| thread.room_id == room.id && thread.locked_at.is_none())
+                .map(|thread| json!({"id": thread.id, "name": thread.name, "status": thread.status_in_room(room, now).name()})).collect::<Vec<_>>();
             Ok(json!({"room_id": room.id, "name": name, "direct": room.direct(), "threads": threads}))
         }).collect::<campfire_db::Result<Vec<_>>>()?;
         Ok(json!({"destinations": rows}))

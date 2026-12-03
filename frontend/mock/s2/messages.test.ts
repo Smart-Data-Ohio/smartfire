@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { ForwardDestinationList } from "../../src/gen/ForwardDestinationList.ts";
 import type { ForwardResult } from "../../src/gen/ForwardResult.ts";
 import type { MessageDTO } from "../../src/gen/MessageDTO.ts";
+import type { MessagePage } from "../../src/gen/MessagePage.ts";
 import type { MessageReactions } from "../../src/gen/MessageReactions.ts";
 import type { MessageRead } from "../../src/gen/MessageRead.ts";
 import type { MessageSource } from "../../src/gen/MessageSource.ts";
@@ -9,6 +10,7 @@ import type { PinList } from "../../src/gen/PinList.ts";
 import type { PinState } from "../../src/gen/PinState.ts";
 import type { RoomDetail } from "../../src/gen/RoomDetail.ts";
 import type { SavedItem } from "../../src/gen/SavedItem.ts";
+import type { ThreadCreated } from "../../src/gen/ThreadCreated.ts";
 import { SEED_IDS } from "../server.ts";
 import { MAX_PINS_PER_ROOM } from "./model.ts";
 import { collect, errorOf, expectStatus, get, harness, messageBody, NOW, send } from "./testing.ts";
@@ -365,6 +367,36 @@ describe("forwards", () => {
       threads.generalClosed,
     ]);
     expect(maya).toMatchObject({ direct: true, threads: [], name: "Maya Okafor" });
+  });
+
+  it("forwards into a direct message's thread", async () => {
+    const { server } = harness();
+    const page = await get<MessagePage>(server, `/api/v1/rooms/${rooms.dmMaya}/messages`);
+    const parentId = page.messages.find((message) => !message.systemNote)?.id ?? 0;
+
+    const created = await expectStatus<ThreadCreated>(
+      server,
+      "POST",
+      `/api/v1/rooms/${rooms.dmMaya}/threads`,
+      { parentMessageId: parentId, name: "Plans", message: messageBody("dm-fwd", "Here") },
+      201,
+    );
+
+    const threadId = created.detail.thread.id;
+    const list = await get<ForwardDestinationList>(server, "/api/v1/forward_destinations");
+    const maya = list.destinations.find((destination) => destination.roomId === rooms.dmMaya);
+
+    expect(maya?.threads.map((thread) => thread.id)).toEqual([threadId]);
+
+    const result = await expectStatus<ForwardResult>(
+      server,
+      "POST",
+      `/api/v1/messages/${messages.generalChart}/forwards`,
+      { note: null, destinations: [{ roomId: rooms.dmMaya, threadId }] },
+      201,
+    );
+
+    expect(result.forwards[0]).toMatchObject({ roomId: rooms.dmMaya, threadId });
   });
 
   it("forwards to a room and a thread with a note", async () => {

@@ -7,8 +7,9 @@
  */
 import { Effect, Predicate, Result } from "effect";
 import { thread, threadMessages } from "../api/thread-endpoints.ts";
-import { mutations } from "../store/store.ts";
-import { paneProblem, refetchThread, settled } from "./settle.ts";
+import { mutations, store } from "../store/store.ts";
+import { paneProblem, refetchThread, type SettleOutcome, settled } from "./settle.ts";
+import { reconcileMembership } from "./thread-membership-sync.ts";
 
 interface Load {
   readonly ticket: number;
@@ -72,8 +73,29 @@ export const loadThreadHeader = (threadId: number, ticket: number) =>
           mutations.mergeWorkFacts(answer.thread, read);
         }
       },
-    ),
+    ).pipe(Effect.tap(({ outcome }) => askForUnplacedMembership(threadId, ticket, outcome))),
   );
+
+/**
+ * A change here while the header was on its way (a `thread.read` in another tab) keeps its
+ * membership out. When the store held none, the ready pane would still not know whether the viewer
+ * follows the thread, so the membership is asked for once more.
+ */
+function askForUnplacedMembership(threadId: number, ticket: number, outcome: SettleOutcome) {
+  const state = store.getState();
+
+  const unplaced =
+    outcome === "installed" &&
+    isLatestThreadLoad(threadId, ticket) &&
+    state.removedThreads[threadId] === undefined &&
+    state.threadMemberships[threadId] === undefined;
+
+  return unplaced
+    ? reconcileMembership(threadId).pipe(
+        Effect.catch((error) => Effect.logDebug("thread membership check failed", error.message)),
+      )
+    : Effect.void;
+}
 
 /**
  * The permalink's `around` page was a 404 while the thread's header resolved. That may mean the

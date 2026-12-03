@@ -184,7 +184,8 @@ impl ThreadMembership {
     }
 
     /// `ThreadMembership.join!(thread, user)`: the user must be a member of the thread's room
-    /// (`find_by!`, so `RecordNotFound` otherwise); then `find_or_create_by!`.
+    /// (`find_by!`, so `RecordNotFound` otherwise); then `find_or_create_by!`. A person joining a
+    /// direct room's thread is involved in everything, like the members enrolled when it started.
     pub fn join(tx: &mut Tx<'_>, thread_id: i64, user_id: i64) -> Result<Self> {
         let thread = ChannelThread::find(tx.conn(), thread_id)?;
         Membership::find_by_room_and_user(tx.conn(), thread.room_id, user_id)?
@@ -197,7 +198,21 @@ impl ThreadMembership {
         if let Some(existing) = Self::find_by_thread_and_user(tx.conn(), thread_id, user_id)? {
             return Ok(existing);
         }
-        Self::create(tx, thread_id, user_id, ThreadInvolvement::Mentions)
+        let involvement = if Self::direct_human(tx.conn(), &thread, user_id)? {
+            ThreadInvolvement::Everything
+        } else {
+            ThreadInvolvement::Mentions
+        };
+        Self::create(tx, thread_id, user_id, involvement)
+    }
+
+    /// Whether `user_id` is an active human in the thread's room and that room is direct.
+    fn direct_human(conn: &Connection, thread: &ChannelThread, user_id: i64) -> Result<bool> {
+        if !super::room::Room::find(conn, thread.room_id)?.direct() {
+            return Ok(false);
+        }
+        let user = super::user::User::find(conn, user_id)?;
+        Ok(user.is_active() && !user.is_bot())
     }
 
     /// `ThreadMembership.create!(thread:, user:, involvement:)`: `joined_at` defaults to now.

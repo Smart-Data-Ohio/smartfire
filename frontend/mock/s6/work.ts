@@ -78,10 +78,10 @@ export function threadPermissions(
     viewer.role !== "bot" &&
     (world.rooms.get(thread.roomId)?.memberIds.includes(VIEWER_ID) ?? false);
 
-  const moderator =
-    active &&
-    (viewer?.role === "administrator" ||
-      world.rooms.get(thread.roomId)?.room.creatorId === VIEWER_ID);
+  const room = world.rooms.get(thread.roomId)?.room;
+  // Neither person in a conversation moderates the other's threads: a direct room's starter does.
+  const moderatorId = room?.kind === "direct" ? thread.creatorId : room?.creatorId;
+  const moderator = active && (viewer?.role === "administrator" || moderatorId === VIEWER_ID);
 
   const settings = active && (moderator || thread.creatorId === VIEWER_ID);
   const tracked = isTracked(thread);

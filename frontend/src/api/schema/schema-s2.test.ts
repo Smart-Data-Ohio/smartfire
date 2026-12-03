@@ -341,7 +341,9 @@ describe("S2 DTO schemas", () => {
         },
       ],
       people: [{ userId: 8, directRoomId: 9 }],
-      threads: [{ threadId: 88, name: "Hello there", roomId: 12, roomName: "general" }],
+      threads: [
+        { threadId: 88, name: "Hello there", roomId: 12, roomKind: "open", roomName: "general" },
+      ],
       users: [],
     });
   });

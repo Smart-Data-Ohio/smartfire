@@ -495,12 +495,6 @@ async fn forwards_list_destinations_copy_and_publish() {
         list.destinations.iter().all(|room| room.room_id != BOARD),
         "boards are left out"
     );
-    assert!(
-        list.destinations
-            .iter()
-            .filter(|room| room.direct)
-            .all(|room| room.threads.is_empty())
-    );
     let designers = list
         .destinations
         .iter()

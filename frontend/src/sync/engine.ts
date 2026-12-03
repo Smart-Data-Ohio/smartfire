@@ -70,6 +70,7 @@ import {
   openAtNewest,
   pendingThreadFocus,
 } from "./thread-loads.ts";
+import { reconcileMembership, unreadsToReconcile } from "./thread-membership-sync.ts";
 import { Topics } from "./topics.ts";
 import { refresh as refreshWork } from "./work-actions.ts";
 
@@ -866,13 +867,13 @@ export class Engine extends Context.Service<
               scope,
             );
           } else {
-            const since = store.getState().removalCount;
+            const read = captureWorkRead(store.getState());
 
             yield* Effect.forkIn(
               refetchThread(threadId).pipe(
                 Effect.tap((detail) =>
                   Effect.sync(() => {
-                    if (detail !== null) mutations.regainedThread(detail, since);
+                    if (detail !== null) mutations.regainedThread(detail, read);
                   }),
                 ),
                 Effect.catch((error) =>
@@ -982,6 +983,27 @@ export class Engine extends Context.Service<
         }
 
         yield* followThreadAccess(before, fresh, open, scope);
+
+        const unplaced = unreadsToReconcile(before, store.getState(), fresh);
+
+        if (unplaced.length > 0) {
+          yield* Effect.forkIn(
+            Effect.forEach(
+              unplaced,
+              (threadId) =>
+                reconcileMembership(threadId).pipe(
+                  Effect.catch((error) =>
+                    Effect.logWarning(
+                      `sync: thread ${threadId} membership check failed`,
+                      error.message,
+                    ),
+                  ),
+                ),
+              { concurrency: 4, discard: true },
+            ).pipe(Effect.provideContext(api)),
+            scope,
+          );
+        }
 
         const refreshes = roomRefreshIds(fresh)
           .map((roomId) => ({

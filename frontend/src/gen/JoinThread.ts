@@ -8,6 +8,7 @@ import type { ThreadInvolvement } from "./ThreadInvolvement";
  */
 export type JoinThread = {
 /**
- * `null` joins with the default (`mentions`) or keeps the current one.
+ * `null` joins with the default (`everything` for an active person in a direct room, else
+ * `mentions`) or keeps the current one.
  */
 involvement: ThreadInvolvement | null, };

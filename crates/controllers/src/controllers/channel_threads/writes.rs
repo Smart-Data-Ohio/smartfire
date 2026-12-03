@@ -38,13 +38,6 @@ async fn alive_room(c: &mut Ctx) -> Result<Room> {
 pub async fn create(c: &mut Ctx) -> Result {
     before_actions(c, Before::default()).await?;
     let room = alive_room(c).await?;
-    if room.direct() {
-        return render_error(
-            c,
-            StatusCode::FORBIDDEN,
-            "Direct rooms cannot contain channel threads",
-        );
-    }
     if room.board() {
         return create_board(c, room).await;
     }
@@ -325,6 +318,9 @@ async fn create_channel(c: &mut Ctx, room: Room) -> Result {
 }
 
 pub async fn update(c: &mut Ctx) -> Result {
+    before_actions(c, Before::default()).await?;
+    // After the thread's lookup, so someone who can't see it gets a 404, as in `/api/v1`.
+    let (room, thread) = scope(c).await?;
     if source(c)?.contains_key("visibility") {
         return render_error(
             c,
@@ -332,8 +328,6 @@ pub async fn update(c: &mut Ctx) -> Result {
             "Thread visibility cannot be changed",
         );
     }
-    before_actions(c, Before::default()).await?;
-    let (room, thread) = scope(c).await?;
     let attributes = permitted(
         c,
         &[

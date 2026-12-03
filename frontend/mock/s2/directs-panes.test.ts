@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { DirectCandidateList } from "../../src/gen/DirectCandidateList.ts";
 import type { FileList } from "../../src/gen/FileList.ts";
+import type { Me } from "../../src/gen/Me.ts";
 import type { MemberList } from "../../src/gen/MemberList.ts";
 import type { MessagePage } from "../../src/gen/MessagePage.ts";
 import type { RoomDetail } from "../../src/gen/RoomDetail.ts";
@@ -8,6 +9,7 @@ import type { Sidebar } from "../../src/gen/Sidebar.ts";
 import type { SidebarRow } from "../../src/gen/SidebarRow.ts";
 import type { StarState } from "../../src/gen/StarState.ts";
 import type { Switcher } from "../../src/gen/Switcher.ts";
+import type { ThreadCreated } from "../../src/gen/ThreadCreated.ts";
 import { SEED_IDS } from "../server.ts";
 import { collect, expectStatus, get, harness, messageBody, send } from "./testing.ts";
 
@@ -576,5 +578,40 @@ describe("switcher", () => {
     expect(switcher.threads.map((thread) => thread.threadId).sort((a, b) => a - b)).toEqual([
       1, 4, 5, 6, 901, 9001, 9002, 9004, 9005, 9006, 9008, 9009, 9010, 9011, 9012,
     ]);
+  });
+
+  it("names a direct room's thread by its other members, a note to self's by the viewer", async () => {
+    const { server } = harness();
+
+    const notes = await expectStatus<SidebarRow>(
+      server,
+      "POST",
+      "/api/v1/directs",
+      { userIds: [] },
+      201,
+    );
+
+    const roomNames = new Map<number, string | null>();
+
+    for (const roomId of [rooms.dmMaya, rooms.groupDm, notes.room.id]) {
+      const parent = server.post(roomId, viewer, "Worth a thread");
+
+      const created = await expectStatus<ThreadCreated>(
+        server,
+        "POST",
+        `/api/v1/rooms/${roomId}/threads`,
+        { parentMessageId: parent.id, name: null, message: messageBody(`dm-${roomId}`, "Yes") },
+        201,
+      );
+
+      const switcher = await get<Switcher>(server, "/api/v1/switcher");
+      const listed = switcher.threads.find((row) => row.threadId === created.detail.thread.id);
+
+      roomNames.set(roomId, listed?.roomName ?? null);
+    }
+
+    expect(roomNames.get(rooms.dmMaya)).toBe("Maya Okafor");
+    expect(roomNames.get(rooms.groupDm)).toBe("Jonah Lindqvist and Priya Raman");
+    expect(roomNames.get(notes.room.id)).toBe((await get<Me>(server, "/api/v1/me")).user.name);
   });
 });

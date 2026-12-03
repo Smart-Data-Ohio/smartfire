@@ -261,18 +261,26 @@ async fn post_close_direct(c: &mut Ctx) -> Result {
             if Room::is_note_to_self_of(tx.conn(), room_id, viewer)? {
                 return Ok(None);
             }
-            membership.close_direct(tx)?;
-            Ok(Some(membership))
+            let threads = membership.close_direct(tx)?;
+            Ok(Some((membership, threads)))
         })
         .await
         .map_err(db_error)?;
-    let Some(membership) = closed else {
+    let Some((membership, threads)) = closed else {
         return Err(fail(
             c,
             validation("roomId", "can't close your note to self"),
         ));
     };
     campfire_app::cable::sync::room_read(&c.app().cable, membership.user_id, room.id);
+    for thread_id in threads {
+        campfire_app::cable::sync::thread_read(
+            &c.app().cable,
+            membership.user_id,
+            thread_id,
+            room.id,
+        );
+    }
     c.app().broadcasts.involvement_change(&room, &membership);
     Ok(c.head(StatusCode::NO_CONTENT))
 }
@@ -609,6 +617,7 @@ async fn show_switcher(c: &mut Ctx) -> Result {
                         thread_id: thread.id,
                         name: thread.name,
                         room_id: thread.room_id,
+                        room_kind: dto::room_kind(thread.room_type),
                         room_name: thread.room_name,
                     })
                     .collect(),

@@ -270,9 +270,7 @@ export function DetailsPane({ roomId }: { readonly roomId: number }) {
               onClick={() => push("members")}
             />
           )}
-          {isDirect ? null : (
-            <PaneRow icon="thread" label="Threads" onClick={() => push("threads")} />
-          )}
+          <PaneRow icon="thread" label="Threads" onClick={() => push("threads")} />
           <PaneRow
             icon="pin"
             label="Pinned messages"

@@ -459,7 +459,56 @@ impl ChannelThread {
         if thread.visibility == ThreadVisibility::Private {
             thread.add_access_member(tx, thread.creator_id, thread.creator_id)?;
         }
+        Self::involve_direct_members(tx, &thread, &room)?;
         Ok(thread)
+    }
+
+    /// A public thread in a direct room follows the room's own default (`everything`): every
+    /// active human member of the conversation joins it involved in everything, so a reply
+    /// reaches the other people in the DM as unread, Activity and push without an `@`-mention.
+    /// Members who already joined keep their chosen involvement.
+    fn involve_direct_members(tx: &mut Tx<'_>, thread: &ChannelThread, room: &Room) -> Result<()> {
+        if !room.direct() || thread.visibility != ThreadVisibility::Public {
+            return Ok(());
+        }
+        Self::enroll_direct_members(tx, room.id, Some(thread.id), None)
+    }
+
+    /// People added to a group conversation join each of its existing threads involved in
+    /// everything, as its members did when the thread started. Bots and inactive users don't.
+    pub(crate) fn involve_new_direct_members(
+        tx: &mut Tx<'_>,
+        room: &Room,
+        user_ids: &[i64],
+    ) -> Result<()> {
+        if !room.direct() || user_ids.is_empty() {
+            return Ok(());
+        }
+        Self::enroll_direct_members(tx, room.id, None, Some(user_ids))
+    }
+
+    /// Insert `Everything` thread memberships for the direct room's active human members (or only
+    /// `user_ids`) in its public threads (or only `thread_id`), keeping existing memberships.
+    fn enroll_direct_members(
+        tx: &mut Tx<'_>,
+        room_id: i64,
+        thread_id: Option<i64>,
+        user_ids: Option<&[i64]>,
+    ) -> Result<()> {
+        let now = tx.now();
+        let user_ids = user_ids.map(|ids| serde_json::json!(ids).to_string());
+        tx.conn().execute_cached(
+            r#"INSERT INTO "thread_memberships" ("created_at", "involvement", "joined_at", "thread_id", "updated_at", "user_id") SELECT ?1, ?2, ?1, "channel_threads"."id", ?1, "memberships"."user_id" FROM "memberships" INNER JOIN "users" ON "users"."id" = "memberships"."user_id" INNER JOIN "channel_threads" ON "channel_threads"."room_id" = "memberships"."room_id" WHERE "memberships"."room_id" = ?3 AND "channel_threads"."visibility" = ?4 AND (?5 IS NULL OR "channel_threads"."id" = ?5) AND (?6 IS NULL OR "memberships"."user_id" IN (SELECT "value" FROM json_each(?6))) AND "users"."status" = 0 AND "users"."role" NOT IN (2, 3) AND NOT EXISTS (SELECT 1 FROM "thread_memberships" AS "existing" WHERE "existing"."thread_id" = "channel_threads"."id" AND "existing"."user_id" = "memberships"."user_id") ORDER BY "channel_threads"."id", "memberships"."id""#,
+            params![
+                now,
+                ThreadInvolvement::Everything,
+                room_id,
+                ThreadVisibility::Public,
+                thread_id,
+                user_ids
+            ],
+        )?;
+        Ok(())
     }
 
     /// The validations of `app/models/channel_thread.rb`, including new owner eligibility.
@@ -520,9 +569,9 @@ impl ChannelThread {
         if owner_changed {
             errors.0.extend(self.validate_work_owner(conn)?.0);
         }
-        // room_cannot_be_direct
-        if room.direct() {
-            errors.add("room", "can't be a direct room");
+        // A direct conversation is already private to its members.
+        if room.direct() && self.visibility == ThreadVisibility::Private {
+            errors.add("visibility", "can't be private in a direct room");
         }
         // parent_message_belongs_to_room
         if let Some(parent_id) = self.parent_message_id
@@ -1223,13 +1272,20 @@ impl ChannelThread {
         )
     }
 
-    /// `manageable_by?(user)`: an administrator or the room's creator.
+    /// `manageable_by?(user)`: an administrator or the room's creator. A direct room's creator
+    /// only sent its first message, so there it's the thread's creator instead: neither person in
+    /// a conversation moderates the other's threads.
     pub fn manageable_by(&self, conn: &Connection, user: &User) -> Result<bool> {
         Ok(user.is_administrator() || self.manageable_in_room(&self.room(conn)?, user))
     }
 
     pub fn manageable_in_room(&self, room: &Room, user: &User) -> bool {
-        user.is_administrator() || user.id == room.creator_id
+        let moderator_id = if room.direct() {
+            self.creator_id
+        } else {
+            room.creator_id
+        };
+        user.is_administrator() || user.id == moderator_id
     }
     pub fn settings_manageable_in_room(&self, room: &Room, user: &User) -> bool {
         self.manageable_in_room(room, user) || user.id == self.creator_id
@@ -1483,13 +1539,14 @@ impl ThreadPolicy {
     fn push(&self, candidate: &ThreadPushCandidate) -> bool {
         crate::NotificationPolicy {
             room_id: Some(self.room_id),
-            room_mute_scope: candidate.room_membership.as_ref().map(|m| {
-                crate::RoomMuteScope {
+            room_mute_scope: candidate
+                .room_membership
+                .as_ref()
+                .map(|m| crate::RoomMuteScope {
                     favorited: m.favorited(),
                     room_category_id: m.room_category_id,
                     workspace_category_id: self.workspace_category_id,
-                }
-            }),
+                }),
             recipient: self.users.get(&candidate.recipient.id),
             kind: crate::NotificationKind::ThreadMessage,
             room_involvement: candidate.room_membership.as_ref().map(|m| m.involvement),
