@@ -590,13 +590,13 @@ async fn decide_approval(c: &mut Ctx) -> Result {
             status, message, ..
         } => Err(fail(
             c,
-            if status == StatusCode::FORBIDDEN {
-                api::ApiError::Forbidden { message }
-            } else {
-                api::ApiError::Validation {
+            match status {
+                StatusCode::FORBIDDEN => api::ApiError::Forbidden { message },
+                StatusCode::CONFLICT => api::ApiError::Conflict { message },
+                _ => api::ApiError::Validation {
                     message: message.clone(),
                     fields: [("base".to_string(), vec![message])].into(),
-                }
+                },
             },
         )),
         Decided::Applied { approval, .. } => {

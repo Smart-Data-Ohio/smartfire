@@ -1069,6 +1069,7 @@ type QueryLog = Arc<Mutex<Vec<String>>>;
 #[derive(Clone)]
 pub struct Database {
     writer_generation: Arc<AtomicU64>,
+    exposure_committer: Arc<crate::models::swarm::exposures::ExposureCommitter>,
     writer: mpsc::Sender<Job>,
     readers: Arc<ReaderPool>,
     #[cfg(feature = "test-support")]
@@ -1133,6 +1134,7 @@ impl Database {
         Ok(Self {
             writer: sender,
             writer_generation,
+            exposure_committer: Arc::default(),
             readers: Arc::new(ReaderPool::new(readers)),
             #[cfg(feature = "test-support")]
             writer_query_log,
@@ -1150,6 +1152,10 @@ impl Database {
 
     pub fn env(&self) -> &Env {
         &self.env
+    }
+
+    pub(crate) fn exposure_committer(&self) -> &crate::models::swarm::exposures::ExposureCommitter {
+        &self.exposure_committer
     }
 
     /// Issues the single-use confirmation `token`, good until `expires_at`, for one write to

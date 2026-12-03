@@ -431,3 +431,105 @@ fn revoking_and_restoring_a_required_read_grant_fences_the_prior_claim() {
         .unwrap();
     assert_eq!(wire_claim(&db, second)["generation"], 2);
 }
+
+#[test]
+fn idle_expiry_uses_current_indexes_at_every_history_size() {
+    let (_dir, db) = fixture();
+    db.write_durable_blocking(|tx| {
+        let conn = tx.conn();
+        let now = now_ms(tx.now());
+        let steps = |sql: &str| -> crate::Result<i32> {
+            let mut stmt = conn.prepare(sql)?;
+            assert!(!stmt.exists(params![now, 200])?);
+            Ok(stmt.get_status(rusqlite::StatementStatus::VmStep))
+        };
+        let baseline = (steps(leases::DUE_TASKS)?, steps(leases::DUE_LEASES)?);
+        assert!(leases::due_expiry(conn, now)?.is_empty());
+        for (first, last) in [(2, 1_001), (1_002, 10_001)] {
+            conn.execute(
+                "WITH RECURSIVE history(n) AS (SELECT ?1 UNION ALL SELECT n+1 FROM history WHERE n<?2)
+                 INSERT INTO swarm_task_attempts(task_id,attempt,opened_ms,deadline_ms,request_item_id,reason)
+                 SELECT t.thread_id,n,1,2,t.request_item_id,'reopen' FROM history,swarm_tasks t WHERE t.thread_id=?3",
+                params![first, last, TASK],
+            )?;
+            assert_eq!((steps(leases::DUE_TASKS)?, steps(leases::DUE_LEASES)?), baseline);
+        }
+        for (sql, index) in [
+            (leases::DUE_TASKS, "index_swarm_tasks_deadline"),
+            (leases::DUE_LEASES, "index_swarm_leases_expiry"),
+        ] {
+            let plan = crate::sql::query_all(conn, &format!("EXPLAIN QUERY PLAN {sql}"), params![now, 200], |row| row.get::<_, String>(3))?;
+            assert!(plan.iter().any(|line| line.contains("SEARCH") && line.contains(index)), "{plan:?}");
+        }
+        Ok(())
+    }).unwrap();
+}
+
+#[tokio::test]
+async fn concurrent_exposures_share_a_durable_commit_and_isolate_a_denied_admission() {
+    let (_dir, db) = tokio::task::spawn_blocking(fixture).await.unwrap();
+    let request = |agent, suffix: &'static str, include_denied| {
+        let entry = |room, thread, source_id: String| Disclosure {
+            room_id: room,
+            thread_id: thread,
+            source_kind: ItemSource::Message,
+            source_id,
+            body: suffix.into(),
+        };
+        let mut disclosures = vec![entry(ROOM, Some(TASK), suffix.into())];
+        if include_denied {
+            disclosures.push(entry(9999, None, format!("{suffix}-denied")));
+        }
+        ExposureLog::commit_batch(
+            &db,
+            agent,
+            ExposureSource::Read,
+            Exposed::new(suffix, disclosures),
+        )
+    };
+    let before = db.write_generation();
+    let (first, denied, last) = tokio::join!(
+        request(1, "one", false),
+        request(1, "two", true),
+        request(2, "three", false)
+    );
+    assert_eq!(serde_json::to_value(first.unwrap()).unwrap(), "one");
+    assert!(matches!(denied, Err(Error::Swarm(SwarmError::Forbidden))));
+    assert_eq!(serde_json::to_value(last.unwrap()).unwrap(), "three");
+    assert_eq!(db.write_generation() - before, 2, "one writer transaction");
+    db.read(|conn| {
+        let items = crate::sql::query_all(conn,
+            "SELECT i.source_id FROM agent_exposures e JOIN swarm_items i ON i.id=e.source_id ORDER BY e.agent_id",
+            [], |r| r.get::<_, String>(0))?;
+        assert_eq!(items, ["one", "three"]);
+        assert!(!crate::sql::exists(conn, "SELECT 1 FROM swarm_items WHERE source_id='two'", [])?);
+        Ok(())
+    }).await.unwrap();
+
+    db.write(|tx| {
+        tx.conn().execute_batch(
+            "CREATE TRIGGER abort_admission BEFORE INSERT ON agent_exposures WHEN NEW.agent_id=2
+             BEGIN SELECT RAISE(ABORT, 'simulated exposure storage failure'); END;",
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let (first, failed) = tokio::join!(
+        request(1, "rolled back", false),
+        request(2, "failed", false)
+    );
+    assert!(first.is_err());
+    assert!(failed.is_err());
+    db.read(|conn| {
+        let count: i64 =
+            conn.query_row("SELECT count(*) FROM agent_exposures", [], |row| row.get(0))?;
+        assert_eq!(
+            count, 2,
+            "shared write failure rolled back the prior admission"
+        );
+        Ok(())
+    })
+    .await
+    .unwrap();
+}

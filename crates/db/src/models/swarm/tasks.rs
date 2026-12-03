@@ -18,6 +18,8 @@ pub struct TaskSummary {
     pub deadline_ms: i64,
     pub lease: Option<LeaseSummary>,
     pub approval_id: Option<i64>,
+    pub hold_reason: Option<String>,
+    pub started: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -47,7 +49,7 @@ pub struct ReportSummary {
 const SUMMARY: &str = "
     SELECT t.thread_id,t.phase,t.attempt,t.stakes,a.deadline_ms,
       CASE WHEN ap.status='pending' AND ap.expires_at>?2 THEN t.active_approval_id END,
-      l.agent_id, COALESCE(u.name,'Deleted agent'), l.until_ms
+      l.agent_id, COALESCE(u.name,'Deleted agent'), l.until_ms, t.hold_reason, t.started_ms IS NOT NULL
     FROM swarm_tasks t
     JOIN channel_threads ct ON ct.id=t.thread_id
     JOIN swarm_boards b ON b.room_id=t.board_id
@@ -78,6 +80,8 @@ fn summary(row: &Row<'_>) -> rusqlite::Result<TaskSummary> {
         deadline_ms: row.get(4)?,
         approval_id: row.get(5)?,
         lease,
+        hold_reason: row.get(9)?,
+        started: row.get(10)?,
     })
 }
 
@@ -194,12 +198,13 @@ pub fn create(
     let deadline = attempt_deadline(now, deadline)?;
     let item = request(tx, &thread, user_id, 1)?;
     tx.conn().execute(
-        "INSERT INTO swarm_tasks(thread_id,board_id,request_item_id,stakes) VALUES (?,?,?,?)",
+        "INSERT INTO swarm_tasks(thread_id,board_id,request_item_id,stakes,current_deadline_ms) VALUES (?,?,?,?,?)",
         params![
             task_id,
             thread.room_id,
             item,
-            stakes.unwrap_or(Stakes::Normal).as_str()
+            stakes.unwrap_or(Stakes::Normal).as_str(),
+            deadline
         ],
     )?;
     open_attempt(tx, task_id, 1, now, deadline, item, user_id)?;
@@ -215,9 +220,18 @@ pub fn create(
     project(tx, task_id)
 }
 
-pub fn reopen(tx: &mut Tx<'_>, task_id: i64, user_id: i64, deadline: Option<i64>) -> Result<()> {
+pub fn reopen(
+    tx: &mut Tx<'_>,
+    task_id: i64,
+    user_id: i64,
+    expected_attempt: i64,
+    deadline: Option<i64>,
+) -> Result<()> {
     let thread = eligible_post(tx.conn(), task_id, user_id)?;
     let state = state(tx.conn(), task_id)?;
+    if state.attempt != expected_attempt {
+        return Err(SwarmError::Conflict.into());
+    }
     reopen_checked(tx, &thread, state, user_id, deadline)
 }
 
@@ -241,8 +255,9 @@ fn reopen_checked(
     open_attempt(tx, task_id, attempt, now, deadline, request_id, user_id)?;
     tx.conn().execute(
         "UPDATE swarm_tasks SET phase=?2,attempt=?3,started_ms=NULL,hold_reason=NULL,
-           current_report_id=NULL,active_approval_id=NULL,revision=revision+1 WHERE thread_id=?1",
-        params![task_id, phase.as_str(), attempt],
+           current_report_id=NULL,active_approval_id=NULL,current_deadline_ms=?4,
+           revision=revision+1 WHERE thread_id=?1",
+        params![task_id, phase.as_str(), attempt, deadline],
     )?;
     record(
         tx,

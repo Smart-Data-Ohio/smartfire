@@ -281,12 +281,41 @@ impl AgentGrant {
         Ok(count)
     }
     pub fn revoke_for_user(tx: &Tx<'_>, user_id: i64) -> Result<usize> {
-        Ok(tx.conn().execute("UPDATE agent_grants SET revoked_at=?,updated_at=? WHERE agent_id IN (SELECT id FROM agents WHERE user_id=?) AND revoked_at IS NULL",params![tx.now(),tx.now(),user_id])?)
+        Self::revoke_many(
+            tx,
+            "UPDATE agent_grants SET revoked_at=?1,updated_at=?1
+             WHERE agent_id IN (SELECT id FROM agents WHERE user_id=?2)
+               AND revoked_at IS NULL RETURNING agent_id",
+            params![tx.now(), user_id],
+        )
     }
+
     pub fn revoke_for_membership(tx: &Tx<'_>, user_id: i64, room_id: i64) -> Result<usize> {
-        Ok(tx.conn().execute("UPDATE agent_grants SET revoked_at=?,updated_at=? WHERE agent_id IN (SELECT id FROM agents WHERE user_id=? OR (kind='personal' AND owner_id=?)) AND room_id=? AND revoked_at IS NULL",params![tx.now(),tx.now(),user_id,user_id,room_id])?)
+        Self::revoke_many(tx,
+            "UPDATE agent_grants SET revoked_at=?1,updated_at=?1
+             WHERE agent_id IN (SELECT id FROM agents WHERE user_id=?2 OR (kind='personal' AND owner_id=?2))
+               AND room_id=?3 AND revoked_at IS NULL RETURNING agent_id",
+            params![tx.now(), user_id, room_id],
+        )
     }
+
     pub fn revoke_for_room(tx: &Tx<'_>, room_id: i64) -> Result<usize> {
-        Ok(tx.conn().execute("UPDATE agent_grants SET revoked_at=?,updated_at=? WHERE room_id=? AND revoked_at IS NULL",params![tx.now(),tx.now(),room_id])?)
+        Self::revoke_many(
+            tx,
+            "UPDATE agent_grants SET revoked_at=?1,updated_at=?1
+             WHERE room_id=?2 AND revoked_at IS NULL RETURNING agent_id",
+            params![tx.now(), room_id],
+        )
+    }
+
+    fn revoke_many(tx: &Tx<'_>, sql: &str, params: impl rusqlite::Params) -> Result<usize> {
+        let mut agents = query_all(tx.conn(), sql, params, |row| row.get(0))?;
+        let count = agents.len();
+        agents.sort_unstable();
+        agents.dedup();
+        for agent in agents {
+            super::swarm::leases::fence_ineligible_worker(tx, agent)?;
+        }
+        Ok(count)
     }
 }

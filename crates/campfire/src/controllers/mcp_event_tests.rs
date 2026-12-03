@@ -2369,3 +2369,89 @@ async fn swarm_mcp_event_delivery_admits_exact_snapshot_and_fails_closed() {
         .unwrap();
     assert_eq!(unmanaged_items, 0);
 }
+
+#[tokio::test]
+async fn swarm_hard_deleted_board_suppresses_review_in_poll_and_both_webhooks() {
+    use super::agent_swarm_tests::{enroll, pending_review};
+    use campfire_db::{AgentGrant, NewGrant};
+
+    let (app, server, _) = setup().await;
+    let board = enroll(&app).await;
+    let (_, approval) = pending_review(&app, board, DAVID).await;
+    // The MCP protocol advertises message subscriptions today. Seed a reserved
+    // review delivery directly to exercise the worker that would send a queued row.
+    let subscription = subscribe(&app, "mention").await;
+    app.db().write(move |tx| {
+        AgentGrant::create(tx, NewGrant {
+            agent_id: AGENT, capability: "external_action".into(), granted_by_id: DAVID,
+            ..Default::default()
+        })?;
+        tx.conn().execute("DELETE FROM webhooks WHERE user_id=?", [BENDER])?;
+        tx.conn().execute(
+            "INSERT INTO webhooks(user_id,url,created_at,updated_at) VALUES(?,'http://events.example:8080/hook',?,?)",
+            rusqlite::params![BENDER, tx.now(), tx.now()],
+        )?;
+        tx.conn().execute("UPDATE mcp_event_subscriptions SET name='approval_decided' WHERE id=?", [subscription])?;
+        Ok(())
+    }).await.unwrap();
+
+    let mut manager = app.sign_in(DAVID).await;
+    let reply = manager
+        .write(
+            Req::new(
+                Method::PATCH,
+                &format!("/api/v1/agent_approvals/{approval}"),
+            )
+            .json_body(&json!({"decision":"approved","note":"Private decision note"})),
+        )
+        .await;
+    assert_eq!(reply.status.as_u16(), 200, "{}", reply.text());
+    let before_poll = rpc(
+        &app,
+        "tools/call",
+        json!({"name":"poll_events","arguments":{"since":0}}),
+    )
+    .await;
+    assert!(
+        before_poll.to_string().contains("Private decision note"),
+        "{before_poll}"
+    );
+
+    let event = app.db().write(move |tx| {
+        let id = tx.conn().query_row("SELECT id FROM agent_events WHERE agent_approval_id=? AND event_type='approval_decided'", [approval], |r|r.get::<_,i64>(0))?;
+        let event = ledger::AgentEvent::find(tx.conn(), id)?.unwrap();
+        assert_eq!(event.webhook_status, "pending");
+        domain::fan_out(tx, &event)?;
+        Room::find(tx.conn(), board)?.destroy(tx)?;
+        assert!(campfire_db::Room::find_by_id(tx.conn(), board)?.is_none());
+        assert_eq!(campfire_db::AgentApproval::find(tx.conn(), approval)?.unwrap().room_id, None);
+        let mut claimed = ledger::claim_webhook(tx, &ledger::EventWebhookJob {event_id:id, attempt: Some(0)})?.unwrap();
+        assert_eq!(claimed.room_id.take(), None);
+        Ok(claimed)
+    }).await.unwrap();
+    let after_poll = rpc(
+        &app,
+        "tools/call",
+        json!({"name":"poll_events","arguments":{"since":0}}),
+    )
+    .await;
+    assert_eq!(after_poll["result"]["isError"], false, "{after_poll}");
+    assert!(
+        !after_poll.to_string().contains("Private decision note"),
+        "{after_poll}"
+    );
+    let calls = server.received().len();
+    let classic = campfire_channels::jobs::agent_jobs::post_event(
+        &app.booted.app,
+        &event,
+        &app.booted.app.subscription_network,
+    )
+    .await;
+    assert!(matches!(classic, ledger::AttemptOutcome::Permanent(_)));
+
+    let pending = jobs(&app).await;
+    assert_eq!(pending.len(), 1);
+    deliver(&app, pending[0].clone()).await;
+    assert_eq!(status(&app).await[0], "suppressed");
+    assert_eq!(server.received().len(), calls);
+}

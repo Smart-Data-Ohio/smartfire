@@ -549,11 +549,7 @@ async fn execute(
         }
         "get_approval" => {
             let id = ruby_i64(required(&args, "approval_id")?);
-            Ok(c.app()
-                .db
-                .write(move |tx| campfire_db::models::agent_approvals::show(tx, agent_id, id))
-                .await
-                .map_err(db_error)?)
+            Ok(super::approvals::show_operation(c, agent_id, id).await?)
         }
         "poll_events" => {
             let allowed = c
@@ -585,16 +581,13 @@ async fn execute(
                     anyhow::anyhow!("Ruby to_i unavailable for event cursor"),
                 )));
             }
-            Ok(ServiceResult::ok(
-                poll(
-                    c,
-                    agent_id,
-                    args.get("since").cloned(),
-                    args.get("limit").cloned(),
-                )
-                .await?,
-                200,
-            ))
+            Ok(poll(
+                c,
+                agent_id,
+                args.get("since").cloned(),
+                args.get("limit").cloned(),
+            )
+            .await?)
         }
         "ack_events" => {
             let ids = args

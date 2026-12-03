@@ -4,9 +4,10 @@ use crate::integrations::webhook;
 use crate::net::Network;
 use crate::{app::App, queue::Registry};
 use campfire_db::models::{
-    agent_delivery::{self as domain, AgentEvent, AttemptOutcome, MESSAGE_TYPES, ruby_i64},
+    agent_delivery::{self as domain, AgentEvent, AttemptOutcome},
+    agent_event_access::event_scope,
     swarm::{
-        SwarmError, boards,
+        SwarmError,
         exposures::{Committed, Disclosure, Exposed, ExposureLog, ExposureSource},
         items::ItemSource,
     },
@@ -107,54 +108,6 @@ pub async fn post_with_network(
         .await?;
     Ok(())
 }
-pub(super) fn event_scope(
-    conn: &campfire_db::Connection,
-    event: &AgentEvent,
-) -> campfire_db::Result<(Option<i64>, Option<i64>)> {
-    use rusqlite::OptionalExtension;
-    let metadata_thread = event
-        .metadata
-        .get("thread_id")
-        .filter(|v| !v.is_null())
-        .map(ruby_i64)
-        .filter(|&id| id > 0);
-    if matches!(
-        event.event_type.as_str(),
-        "approval_decided" | "github_action_completed" | "fizzy_action_completed"
-    ) {
-        let approval_id = event.agent_approval_id.or_else(|| {
-            event
-                .metadata
-                .get("approval_id")
-                .filter(|v| !v.is_null())
-                .map(ruby_i64)
-                .filter(|&id| id > 0)
-        });
-        let room_id = match approval_id {
-            Some(id) => conn
-                .query_row(
-                    "SELECT room_id FROM agent_approvals WHERE id=? AND agent_id=?",
-                    rusqlite::params![id, event.agent_id],
-                    |row| row.get::<_, Option<i64>>(0),
-                )
-                .optional()?
-                .flatten()
-                .or(event.room_id),
-            None => event.room_id,
-        };
-        return Ok((room_id, metadata_thread));
-    }
-    if MESSAGE_TYPES.contains(&event.event_type.as_str()) {
-        if let Some(message_id) = event.message_id
-            && let Some(message) = Message::find_by_id(conn, message_id)?
-        {
-            return Ok((Some(message.room_id), message.thread_id.or(metadata_thread)));
-        }
-        return Ok((event.room_id, metadata_thread));
-    }
-    Ok((event.room_id, metadata_thread))
-}
-
 pub async fn post_event(app: &App, e: &AgentEvent, net: &Network) -> AttemptOutcome {
     let id = e.agent_id;
     let event_id = e.id;
@@ -167,11 +120,17 @@ pub async fn post_event(app: &App, e: &AgentEvent, net: &Network) -> AttemptOutc
     let (threads, managed_denied) = match app
         .db
         .read(move |conn| {
-            let (room_id, _) = event_scope(conn, &event)?;
-            if let Some(room_id) = room_id
-                && boards::is_enabled(conn, room_id)?
+            let Some(scope) = event_scope(conn, &event)? else {
+                return Ok((Vec::new(), Some(SwarmError::Forbidden)));
+            };
+            if let Some(room_id) = scope.room_id
+                && scope.managed(conn)?
             {
-                match boards::authorize_worker(conn, room_id, event.agent_id) {
+                match campfire_db::models::swarm::boards::authorize_worker(
+                    conn,
+                    room_id,
+                    event.agent_id,
+                ) {
                     Ok(_) => {}
                     Err(campfire_db::Error::Swarm(error)) => return Ok((Vec::new(), Some(error))),
                     Err(error) => return Err(error),
@@ -228,13 +187,17 @@ pub async fn post_event(app: &App, e: &AgentEvent, net: &Network) -> AttemptOutc
             if domain::suppress_if_paused(tx, e.id)? {
                 return Ok(None);
             }
-            let (room_id, thread_id) = event_scope(tx.conn(), &e)?;
-            let managed = room_id
-                .map(|room| boards::is_enabled(tx.conn(), room))
-                .transpose()?
-                .unwrap_or(false);
+            let Some(scope) = event_scope(tx.conn(), &e)? else {
+                return Ok(None);
+            };
+            let (room_id, thread_id) = (scope.room_id, scope.thread_id);
+            let managed = scope.managed(tx.conn())?;
             if managed {
-                match boards::authorize_worker(tx.conn(), room_id.expect("managed room"), id) {
+                match campfire_db::models::swarm::boards::authorize_worker(
+                    tx.conn(),
+                    room_id.expect("managed room"),
+                    id,
+                ) {
                     Ok(_) => {}
                     Err(campfire_db::Error::Swarm(SwarmError::AgentPaused)) => {
                         domain::suppress_if_paused(tx, e.id)?;

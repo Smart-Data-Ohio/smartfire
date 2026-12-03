@@ -168,13 +168,14 @@ BEGIN SELECT RAISE(ABORT, 'swarm_item_payloads only allows one-way redaction'); 
 CREATE TRIGGER swarm_item_payloads_no_delete BEFORE DELETE ON swarm_item_payloads
 BEGIN SELECT RAISE(ABORT, 'swarm_item_payloads cannot be deleted; redact instead'); END;
 
--- Fix 1: Authoritative deadline lives ONLY on swarm_task_attempts; composite keys bind task, attempt, lease, and report.
+-- Keep the current attempt deadline indexed without indexing historical attempts.
 CREATE TABLE swarm_tasks (
   thread_id INTEGER PRIMARY KEY,
   board_id INTEGER NOT NULL REFERENCES swarm_boards(room_id) ON DELETE RESTRICT,
   parent_id INTEGER,
   request_item_id INTEGER NOT NULL UNIQUE REFERENCES swarm_items(id) ON DELETE RESTRICT,
   attempt INTEGER NOT NULL DEFAULT 1 CHECK (attempt >= 1),
+  current_deadline_ms INTEGER NOT NULL,
   phase TEXT NOT NULL DEFAULT 'open' CHECK (phase IN ('open','verifying','review','closed','expired')),
   stakes TEXT NOT NULL DEFAULT 'normal' CHECK (stakes IN ('low','normal','high')),
   pool INTEGER NOT NULL DEFAULT 1 CHECK (pool IN (0, 1)),
@@ -186,7 +187,7 @@ CREATE TABLE swarm_tasks (
   active_approval_id INTEGER UNIQUE,
   UNIQUE (board_id, thread_id),
   FOREIGN KEY (board_id, parent_id) REFERENCES swarm_tasks(board_id, thread_id) ON DELETE RESTRICT,
-  FOREIGN KEY (thread_id, attempt) REFERENCES swarm_task_attempts(task_id, attempt) DEFERRABLE INITIALLY DEFERRED,
+  FOREIGN KEY (thread_id, attempt, current_deadline_ms) REFERENCES swarm_task_attempts(task_id, attempt, deadline_ms) DEFERRABLE INITIALLY DEFERRED,
   FOREIGN KEY (thread_id, attempt, current_report_id) REFERENCES swarm_reports(task_id, attempt, id) DEFERRABLE INITIALLY DEFERRED,
   CHECK (parent_id IS NULL OR parent_id <> thread_id),
   CHECK (hold_reason IS NULL OR phase = 'open'),
@@ -194,6 +195,9 @@ CREATE TABLE swarm_tasks (
 ) STRICT;
 CREATE INDEX index_swarm_tasks_open
   ON swarm_tasks(board_id, thread_id) WHERE phase = 'open' AND hold_reason IS NULL AND retired_ms IS NULL;
+
+CREATE INDEX index_swarm_tasks_deadline
+  ON swarm_tasks(current_deadline_ms, thread_id) WHERE phase = 'open' AND retired_ms IS NULL;
 
 CREATE TABLE swarm_task_attempts (
   task_id INTEGER NOT NULL REFERENCES swarm_tasks(thread_id) ON DELETE RESTRICT,
@@ -203,9 +207,9 @@ CREATE TABLE swarm_task_attempts (
   request_item_id INTEGER NOT NULL REFERENCES swarm_items(id) ON DELETE RESTRICT,
   opened_by_user_id INTEGER,
   reason TEXT NOT NULL CHECK (reason IN ('initial','reopen')),
-  PRIMARY KEY (task_id, attempt)
+  PRIMARY KEY (task_id, attempt),
+  UNIQUE (task_id, attempt, deadline_ms)
 ) STRICT;
-CREATE INDEX index_swarm_task_attempts_deadline ON swarm_task_attempts(deadline_ms, task_id);
 
 CREATE TABLE swarm_leases (
   task_id INTEGER NOT NULL,
@@ -330,4 +334,14 @@ BEGIN
     end_reason='authority_lost'
   WHERE ended_ms IS NULL AND agent_id=(SELECT id FROM agents WHERE user_id=OLD.user_id)
     AND task_id IN (SELECT thread_id FROM swarm_tasks WHERE board_id=OLD.room_id);
+END;
+
+CREATE TRIGGER swarm_user_authority_lost
+AFTER UPDATE OF status ON users
+WHEN OLD.status=0 AND NEW.status!=0
+BEGIN
+  UPDATE swarm_leases
+  SET ended_ms=MAX(started_ms,CAST(unixepoch('subsec')*1000 AS INTEGER)),
+    end_reason='authority_lost'
+  WHERE ended_ms IS NULL AND agent_id IN (SELECT id FROM agents WHERE user_id=NEW.id);
 END;

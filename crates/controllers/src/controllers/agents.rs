@@ -1,7 +1,7 @@
 //! Thin JSON adapters for WS11's shared services. Rails agents/* controllers are
 //! the reference; the MCP adapter uses the same operations and minute buckets.
 use campfire_db::models::{
-    agent_delivery::{AgentEvent, MESSAGE_TYPES},
+    agent_delivery::AgentEvent,
     agent_event_access, agent_event_polling,
     agent_payloads::RepositoryAccess,
     agent_service::ServiceResult,
@@ -170,12 +170,52 @@ pub async fn poll(
     agent_id: i64,
     since: Option<Value>,
     limit: Option<Value>,
-) -> Result<Value> {
-    let committed = EventPolling::for_request(c)?
-        .page(agent_id, since, limit, ExposureSource::Poll)
-        .await
-        .map_err(PageError::into_kit)?;
-    serialize_committed_value(committed)
+) -> Result<ServiceResult> {
+    mcp_poll_result(
+        EventPolling::for_request(c)?
+            .page(agent_id, since, limit, ExposureSource::Poll)
+            .await,
+    )
+}
+
+fn mcp_poll_result(
+    page: std::result::Result<Committed<Value>, PageError>,
+) -> Result<ServiceResult> {
+    match page {
+        Ok(committed) => committed_service_result(committed, 200),
+        Err(PageError::Swarm(error)) => Ok(ServiceResult::fail(error.code(), error.status())),
+        Err(PageError::Kit(error)) => Err(error),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn swarm_mcp_poll_preserves_exposure_admission_denials() {
+    for error in [
+        SwarmError::Forbidden,
+        SwarmError::AgentPaused,
+        SwarmError::Conflict,
+    ] {
+        let result = mcp_poll_result(Err(PageError::Swarm(error))).unwrap();
+        assert_eq!(result.error.as_deref(), Some(error.code()));
+        assert_eq!(result.status, error.status());
+        assert!(result.payload.is_none());
+    }
+}
+
+async fn commit_operation(
+    c: &Ctx,
+    agent_id: i64,
+    result: campfire_db::Result<std::result::Result<(Exposed<Value>, u16), ServiceResult>>,
+) -> Result<ServiceResult> {
+    match result {
+        Ok(Ok((exposed, status))) => commit_read_result(c, agent_id, exposed, status).await,
+        Ok(Err(denial)) => Ok(denial),
+        Err(campfire_db::Error::Swarm(error)) => {
+            Ok(ServiceResult::fail(error.code(), error.status()))
+        }
+        Err(error) => Err(db_error(error)),
+    }
 }
 
 pub(super) async fn commit_read_result<T: Serialize + Send + 'static>(
@@ -266,54 +306,6 @@ struct ScannedPollPage {
     any_managed: bool,
 }
 
-fn event_scope(
-    conn: &campfire_db::Connection,
-    event: &AgentEvent,
-) -> campfire_db::Result<(Option<i64>, Option<i64>)> {
-    use rusqlite::OptionalExtension;
-    let metadata_thread = event
-        .metadata
-        .get("thread_id")
-        .filter(|v| !v.is_null())
-        .map(ruby_i64)
-        .filter(|&id| id > 0);
-    if matches!(
-        event.event_type.as_str(),
-        "approval_decided" | "github_action_completed" | "fizzy_action_completed"
-    ) {
-        let approval_id = event.agent_approval_id.or_else(|| {
-            event
-                .metadata
-                .get("approval_id")
-                .filter(|v| !v.is_null())
-                .map(ruby_i64)
-                .filter(|&id| id > 0)
-        });
-        let room_id = match approval_id {
-            Some(id) => conn
-                .query_row(
-                    "SELECT room_id FROM agent_approvals WHERE id=? AND agent_id=?",
-                    rusqlite::params![id, event.agent_id],
-                    |row| row.get::<_, Option<i64>>(0),
-                )
-                .optional()?
-                .flatten()
-                .or(event.room_id),
-            None => event.room_id,
-        };
-        return Ok((room_id, metadata_thread));
-    }
-    if MESSAGE_TYPES.contains(&event.event_type.as_str()) {
-        if let Some(message_id) = event.message_id
-            && let Some(message) = campfire_db::Message::find_by_id(conn, message_id)?
-        {
-            return Ok((Some(message.room_id), message.thread_id.or(metadata_thread)));
-        }
-        return Ok((event.room_id, metadata_thread));
-    }
-    Ok((event.room_id, metadata_thread))
-}
-
 fn scan_poll_page(
     conn: &campfire_db::Connection,
     agent_id: i64,
@@ -336,8 +328,24 @@ fn scan_poll_page(
         let exhausted = batch.len() < fetch_limit as usize;
         for event in batch {
             scan_since = event.id;
-            let (room_id, thread_id) = event_scope(conn, &event)?;
-            match room_policy(conn, &mut policies, room_id, agent_id)? {
+            let Some(scope) = agent_event_access::event_scope(conn, &event)? else {
+                any_managed = true;
+                next_since = event.id;
+                continue;
+            };
+            let (room_id, thread_id) = (scope.room_id, scope.thread_id);
+            let policy = if scope.swarm_review {
+                match boards::authorize_worker(conn, room_id.expect("scoped review"), agent_id) {
+                    Ok(_) => RoomPolicy::ManagedAllowed,
+                    Err(campfire_db::Error::Swarm(SwarmError::Forbidden)) => {
+                        RoomPolicy::ManagedDenied
+                    }
+                    Err(error) => return Err(error),
+                }
+            } else {
+                room_policy(conn, &mut policies, room_id, agent_id)?
+            };
+            match policy {
                 RoomPolicy::Unmanaged => {
                     next_since = event.id;
                     entries.push(PollEntry {

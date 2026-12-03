@@ -811,7 +811,8 @@ export const actions = {
       runAction(swarmApi.enroll(roomId, agentId, enrolled)),
     work: (taskId: number, signal?: AbortSignal) => runAction(swarmApi.work(taskId), signal),
     create: (taskId: number, input: CreateSwarmTask) => runAction(swarmApi.create(taskId, input)),
-    reopen: (taskId: number) => runAction(swarmApi.reopen(taskId)),
+    reopen: (taskId: number, expectedAttempt: number) =>
+      runAction(swarmApi.reopen(taskId, { expectedAttempt })),
   },
   chatSounds: { listen: listenForChatSounds, play: playChatSound },
   messageChimes: { follow: followMessageChimes, view: holdChimeView },

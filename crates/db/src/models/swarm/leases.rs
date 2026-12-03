@@ -6,6 +6,7 @@ use crate::sql::{exists, query_all, query_one};
 use crate::{Connection, Error, Result, Tx};
 use rusqlite::params;
 use serde::Serialize;
+use std::sync::LazyLock;
 
 const LEASE_MS: i64 = 60_000;
 const SWEEP_BATCH: usize = 200;
@@ -40,12 +41,9 @@ const CLAIMABLE: &str = "
       )";
 
 pub fn readiness(conn: &Connection, board_id: i64, agent_id: i64, now: i64) -> Result<(i64, bool)> {
+    static SQL: LazyLock<String> = LazyLock::new(|| format!("SELECT 1 {CLAIMABLE} LIMIT 1"));
     let generation = boards::authorize_worker(conn, board_id, agent_id)?;
-    let ready = exists(
-        conn,
-        &format!("SELECT 1 {CLAIMABLE} LIMIT 1"),
-        params![board_id, now, agent_id],
-    )?;
+    let ready = exists(conn, &SQL, params![board_id, now, agent_id])?;
     Ok((generation, ready))
 }
 
@@ -339,46 +337,78 @@ pub(crate) fn retire(tx: &mut Tx<'_>, task_id: i64) -> Result<()> {
     Ok(())
 }
 
-pub fn sweep(tx: &mut Tx<'_>) -> Result<usize> {
+pub(super) const DUE_TASKS: &str = "SELECT thread_id,attempt FROM swarm_tasks
+    WHERE phase='open' AND retired_ms IS NULL AND current_deadline_ms<=?1
+    ORDER BY current_deadline_ms,thread_id LIMIT ?2";
+
+pub(super) const DUE_LEASES: &str = "SELECT task_id,generation FROM swarm_leases
+    WHERE ended_ms IS NULL AND until_ms<=?1 ORDER BY until_ms,task_id LIMIT ?2";
+
+pub struct DueExpiry {
+    tasks: Vec<(i64, i64)>,
+    leases: Vec<(i64, i64)>,
+}
+
+impl DueExpiry {
+    pub fn is_empty(&self) -> bool {
+        self.tasks.is_empty() && self.leases.is_empty()
+    }
+}
+
+pub fn due_expiry(conn: &Connection, now: i64) -> Result<DueExpiry> {
+    let key = |r: &rusqlite::Row<'_>| Ok((r.get(0)?, r.get(1)?));
+    let tasks = query_all(conn, DUE_TASKS, params![now, SWEEP_BATCH], key)?;
+    let leases = query_all(
+        conn,
+        DUE_LEASES,
+        params![now, SWEEP_BATCH - tasks.len()],
+        key,
+    )?;
+    Ok(DueExpiry { tasks, leases })
+}
+
+pub fn sweep(tx: &mut Tx<'_>, due: DueExpiry) -> Result<std::collections::BTreeSet<i64>> {
     let now = now_ms(tx.now());
-    let expiring = query_all(
-        tx.conn(),
-        "SELECT t.thread_id,t.attempt
-         FROM swarm_task_attempts a JOIN swarm_tasks t ON t.thread_id=a.task_id AND t.attempt=a.attempt
-         JOIN channel_threads ct ON ct.id=t.thread_id
-         WHERE a.deadline_ms<=?1 AND t.phase='open' AND t.retired_ms IS NULL
-         ORDER BY a.deadline_ms,t.thread_id LIMIT ?2",
-        params![now, SWEEP_BATCH],
-        |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
-    )?;
-    for &(task, attempt) in &expiring {
+    let conn = tx.conn();
+    let mut boards = std::collections::BTreeSet::new();
+    for (task, attempt) in due.tasks {
         let phase = Phase::Open.transition(Transition::Deadline)?;
-        end_task(tx, task, "expired")?;
-        tx.conn().execute(
-            "UPDATE swarm_tasks SET phase=?2,hold_reason=NULL,revision=revision+1 WHERE thread_id=?1",
-            params![task, phase.as_str()],
+        let board = query_one(
+            conn,
+            "UPDATE swarm_tasks SET phase=?4,hold_reason=NULL,revision=revision+1
+             WHERE thread_id=?1 AND attempt=?2 AND current_deadline_ms<=?3
+               AND phase='open' AND retired_ms IS NULL RETURNING board_id",
+            params![task, attempt, now, phase.as_str()],
+            |r| r.get(0),
         )?;
-        tasks::project(tx, task)?;
-        tasks::record(
-            tx,
-            task,
-            attempt,
-            "deadline",
-            Actor::System,
-            Some(Phase::Open),
-            Some(phase),
+        if let Some(board) = board {
+            boards.insert(board);
+            end_task(tx, task, "expired")?;
+            tasks::project(tx, task)?;
+            tasks::record(
+                tx,
+                task,
+                attempt,
+                "deadline",
+                Actor::System,
+                Some(Phase::Open),
+                Some(phase),
+            )?;
+        }
+    }
+    for (task, generation) in due.leases {
+        let expired = query_one(
+            conn,
+            "UPDATE swarm_leases SET ended_ms=MAX(started_ms,?3),end_reason='expired'
+             WHERE task_id=?1 AND generation=?2 AND ended_ms IS NULL AND until_ms<=?3
+             RETURNING attempt,(SELECT board_id FROM swarm_tasks WHERE thread_id=?1)",
+            params![task, generation, now],
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
+        if let Some((attempt, board)) = expired {
+            boards.insert(board);
+            tasks::record(tx, task, attempt, "lease_expire", Actor::System, None, None)?;
+        }
     }
-    let expired_leases = query_all(
-        tx.conn(),
-        "SELECT task_id,attempt FROM swarm_leases WHERE ended_ms IS NULL AND until_ms<=?1
-         ORDER BY until_ms,task_id LIMIT ?2",
-        params![now, SWEEP_BATCH - expiring.len()],
-        |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
-    )?;
-    for &(task, attempt) in &expired_leases {
-        end_task(tx, task, "expired")?;
-        tasks::record(tx, task, attempt, "lease_expire", Actor::System, None, None)?;
-    }
-    Ok(expiring.len() + expired_leases.len())
+    Ok(boards)
 }

@@ -698,3 +698,62 @@ async fn swarm_managed_sse_admits_exact_snapshot_and_fails_closed() {
         .unwrap();
     assert_eq!(unmanaged_exposures, 0);
 }
+
+#[tokio::test]
+async fn swarm_sse_suppresses_review_after_hard_board_deletion() {
+    use super::agent_swarm_tests::{enroll, pending_review};
+    use campfire_db::{AgentGrant, NewGrant};
+    use campfire_kit::Method;
+    use serde_json::json;
+
+    let app = setup().await;
+    let board = enroll(&app).await;
+    let (_, approval) = pending_review(&app, board, DAVID).await;
+    app.db()
+        .write(|tx| {
+            for capability in ["read_messages", "external_action"] {
+                AgentGrant::create(
+                    tx,
+                    NewGrant {
+                        agent_id: AGENT,
+                        capability: capability.into(),
+                        granted_by_id: DAVID,
+                        ..Default::default()
+                    },
+                )?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let mut manager = app.sign_in(DAVID).await;
+    let reply = manager
+        .write(
+            Req::new(
+                Method::PATCH,
+                &format!("/api/v1/agent_approvals/{approval}"),
+            )
+            .json_body(&json!({"decision":"approved","note":"SSE review note"})),
+        )
+        .await;
+    assert_eq!(reply.status.as_u16(), 200, "{}", reply.text());
+    let mut live = stream(&app, "?since=0", None).await;
+    assert!(
+        event(&mut live)
+            .await
+            .to_string()
+            .contains("SSE review note")
+    );
+    drop(live);
+    app.db()
+        .write(move |tx| Room::find(tx.conn(), board)?.destroy(tx))
+        .await
+        .unwrap();
+
+    let mut gone = stream(&app, "?since=0", None).await;
+    assert_eq!(frame(&mut gone).await.as_deref(), Some("retry: 1000\n\n"));
+    // A subsequently created ordinary event proves the replay progressed past the old review.
+    let ordinary = mention(&app).await;
+    let next = event(&mut gone).await;
+    assert_eq!(next["id"], ordinary, "{next}");
+}

@@ -29,11 +29,10 @@ fn id(c: &Ctx, field: &str) -> Result<i64> {
 }
 
 fn board_can_manage(conn: &Connection, room: i64, viewer: i64) -> campfire_db::Result<bool> {
-    let manager = boards::can_manage(conn, room, viewer)?;
-    if !manager && !Room::find_for_user(conn, viewer, room)?.is_some_and(|r| r.board()) {
+    if !Room::find_for_user(conn, viewer, room)?.is_some_and(|r| r.board()) {
         return Err(campfire_db::Error::RecordNotFound("Board"));
     }
-    Ok(manager)
+    boards::can_manage(conn, room, viewer)
 }
 
 fn work_thread(
@@ -89,6 +88,8 @@ fn task(summary: tasks::TaskSummary) -> api::SwarmTask {
             until_ms: lease.until_ms,
         }),
         approval_id: summary.approval_id,
+        hold_reason: summary.hold_reason,
+        started: summary.started,
     }
 }
 
@@ -168,7 +169,7 @@ async fn write_board(
         .write_durable(change)
         .await
         .map_err(|error| broker_error(c, error))?;
-    c.app().work_wake.wake();
+    c.app().work_wake.wake(room);
     c.app().broadcasts.board_automations_changed(room);
     render_board(c, room, viewer).await
 }
@@ -251,7 +252,7 @@ async fn write_work(
         })
         .await
         .map_err(|error| broker_error(c, error))?;
-    c.app().work_wake.wake();
+    c.app().work_wake.wake(room);
     c.app().broadcasts.board_automations_changed(room);
     render_work(c, id, viewer, status).await
 }
@@ -269,9 +270,9 @@ async fn post_work(c: &mut Ctx) -> Result {
 async fn post_reopen(c: &mut Ctx) -> Result {
     let viewer = viewer(c).await?.id;
     let id = id(c, "id")?;
-    let input: api::ReopenSwarmTask = body_or_default(c).await?;
+    let input: api::ReopenSwarmTask = body(c).await?;
     write_work(c, id, viewer, StatusCode::OK, move |tx| {
-        tasks::reopen(tx, id, viewer, input.deadline_ms)
+        tasks::reopen(tx, id, viewer, input.expected_attempt, input.deadline_ms)
     })
     .await
 }

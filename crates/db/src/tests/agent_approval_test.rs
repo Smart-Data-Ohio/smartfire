@@ -536,16 +536,49 @@ fn ws11_approval_rollback_keeps_pending_inbox_and_emits_no_decision_job() {
     });
 }
 
+fn admitted_approval_read(
+    db: &crate::Database,
+    result: std::result::Result<
+        (crate::models::swarm::exposures::Exposed<Value>, u16),
+        crate::models::agent_service::ServiceResult,
+    >,
+) -> crate::models::agent_service::ServiceResult {
+    use crate::models::swarm::exposures::{ExposureLog, ExposureSource};
+    match result {
+        Ok((exposed, status)) => {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_time()
+                .build()
+                .unwrap();
+            let committed = runtime
+                .block_on(ExposureLog::commit_batch(
+                    db,
+                    id("bender_agent"),
+                    ExposureSource::Read,
+                    exposed,
+                ))
+                .unwrap();
+            crate::models::agent_service::ServiceResult::ok(
+                serde_json::to_value(committed).unwrap(),
+                status,
+            )
+        }
+        Err(denial) => denial,
+    }
+}
+
 #[test]
 fn ws11_approvals_service_replay_grants_budgets_and_payloads_match_rails() {
     use crate::models::agent_approvals::{self as service, ApprovalRequest};
     use crate::{AgentGrant, NewGrant};
     let t = setup();
-    t.write(|tx| {
-        let gold: Value = serde_json::from_str(include_str!(
-            "../../../../vectors/agents_approvals_service_contract.json"
-        ))
-        .unwrap();
+    let gold: Value = serde_json::from_str(include_str!(
+        "../../../../vectors/agents_approvals_service_contract.json"
+    ))
+    .unwrap();
+    let expected = gold.clone();
+    let reads = t.write(move |tx| {
+        let mut reads = Vec::new();
         let agent = id("bender_agent");
         tx.conn().execute(
             "UPDATE sqlite_sequence SET seq=900030000 WHERE name='agent_approvals'",
@@ -567,7 +600,7 @@ fn ws11_approvals_service_replay_grants_budgets_and_payloads_match_rails() {
         let check = |key: &str, result: crate::models::agent_service::ServiceResult| {
             assert_eq!(
                 json!({"status":result.status,"error":result.error,"payload":result.payload}),
-                gold["results"][key],
+                expected["results"][key],
                 "{key}"
             );
         };
@@ -584,7 +617,7 @@ fn ws11_approvals_service_replay_grants_budgets_and_payloads_match_rails() {
                 None,
             )?,
         );
-        check("show_missing", service::show(tx, agent, 0)?);
+        reads.push(("show_missing", service::show(tx, agent, 0)?));
         let mut grant = AgentGrant::create(
             tx,
             NewGrant {
@@ -642,7 +675,7 @@ fn ws11_approvals_service_replay_grants_budgets_and_payloads_match_rails() {
                 None,
             )?,
         );
-        check("show", service::show(tx, agent, approval_id)?);
+        reads.push(("show", service::show(tx, agent, approval_id)?));
         check("cancel", service::cancel(tx, agent, approval_id)?);
         check("cancel_again", service::cancel(tx, agent, approval_id)?);
         tx.conn().execute(
@@ -672,16 +705,24 @@ fn ws11_approvals_service_replay_grants_budgets_and_payloads_match_rails() {
             },
         )?;
         for status in ["pending", "expired", "unknown"] {
-            check(
+            reads.push((
                 if status == "unknown" { "all" } else { status },
                 service::list(tx, agent, Some(status))?,
-            );
+            ));
         }
         grant.revoke(tx)?;
-        check("revoked_show", service::show(tx, agent, approval_id)?);
-        check("revoked_list", service::list(tx, agent, None)?);
-        Ok(())
+        reads.push(("revoked_show", service::show(tx, agent, approval_id)?));
+        reads.push(("revoked_list", service::list(tx, agent, None)?));
+        Ok(reads)
     });
+    for (key, read) in reads {
+        let result = admitted_approval_read(&t.db, read);
+        assert_eq!(
+            json!({"status":result.status,"error":result.error,"payload":result.payload}),
+            gold["results"][key],
+            "{key}"
+        );
+    }
 }
 
 #[test]
@@ -689,7 +730,7 @@ fn ws11_approvals_effective_filter_precedes_limit_and_scoped_grant_show() {
     use crate::models::agent_approvals as service;
     use crate::{AgentGrant, NewGrant, Room};
     let t = setup();
-    t.write(|tx| {
+    let (fresh, pending, expired, shown, unscoped, archived) = t.write(|tx| {
         let agent = id("bender_agent");
         let room = id("watercooler");
         Room::find(tx.conn(), room)?.grant_to(tx, &[id("bender")])?;
@@ -717,29 +758,24 @@ fn ws11_approvals_effective_filter_precedes_limit_and_scoped_grant_show() {
                 params![tx.now(), expired.id],
             )?;
         }
-        let result = service::list(tx, agent, Some("pending"))?;
-        assert_eq!(
-            result.payload.as_ref().unwrap().as_array().unwrap().len(),
-            1
-        );
-        assert_eq!(result.payload.unwrap()[0]["id"], fresh.id);
-        assert_eq!(
-            service::list(tx, agent, Some("expired"))?
-                .payload
-                .unwrap()
-                .as_array()
-                .unwrap()
-                .len(),
-            100
-        );
-        assert_eq!(service::show(tx, agent, fresh.id)?.status, 200);
+        let pending = service::list(tx, agent, Some("pending"))?;
+        let expired = service::list(tx, agent, Some("expired"))?;
+        let shown = service::show(tx, agent, fresh.id)?;
         let workspace = AgentApproval::create(tx, base())?;
-        assert_eq!(service::show(tx, agent, workspace.id)?.status, 403);
+        let unscoped = service::show(tx, agent, workspace.id)?;
         tx.conn().execute(
             "UPDATE rooms SET deleted_at=? WHERE id=?",
             params![tx.now(), room],
         )?;
-        assert_eq!(service::show(tx, agent, fresh.id)?.status, 403);
-        Ok(())
+        let archived = service::show(tx, agent, fresh.id)?;
+        Ok((fresh.id, pending, expired, shown, unscoped, archived))
     });
+    let pending = admitted_approval_read(&t.db, pending).payload.unwrap();
+    assert_eq!(pending.as_array().unwrap().len(), 1);
+    assert_eq!(pending[0]["id"], fresh);
+    let expired = admitted_approval_read(&t.db, expired).payload.unwrap();
+    assert_eq!(expired.as_array().unwrap().len(), 100);
+    assert_eq!(admitted_approval_read(&t.db, shown).status, 200);
+    assert_eq!(admitted_approval_read(&t.db, unscoped).status, 403);
+    assert_eq!(admitted_approval_read(&t.db, archived).status, 403);
 }

@@ -20,21 +20,28 @@ pub async fn index(c: &mut Ctx) -> Result {
         .app()
         .db
         .write(move |tx| agent_approvals::list(tx, identity.agent_id, status.as_deref()))
-        .await
-        .map_err(db_error)?;
-    render_result(c, result)
+        .await;
+    render_result(
+        c,
+        super::commit_operation(c, identity.agent_id, result).await?,
+    )
 }
 pub async fn show(c: &mut Ctx) -> Result {
     let identity = before(c, 120, "show").await?;
     let id = id(c, "id");
+    let result = show_operation(c, identity.agent_id, id).await?;
+    render_result(c, result)
+}
+
+pub(super) async fn show_operation(c: &Ctx, agent_id: i64, id: i64) -> Result<ServiceResult> {
     let result = c
         .app()
         .db
-        .write(move |tx| agent_approvals::show(tx, identity.agent_id, id))
-        .await
-        .map_err(db_error)?;
-    render_result(c, result)
+        .write(move |tx| agent_approvals::show(tx, agent_id, id))
+        .await;
+    super::commit_operation(c, agent_id, result).await
 }
+
 pub async fn destroy(c: &mut Ctx) -> Result {
     let identity = before(c, 60, "destroy").await?;
     let id = id(c, "id");

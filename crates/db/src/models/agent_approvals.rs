@@ -4,9 +4,15 @@ use super::agent_access::{capability_for_agent, has_capability_anywhere};
 use super::agent_approval::STATUSES;
 use super::agent_posting::{Cap, check_budget};
 use super::agent_service::ServiceResult;
-use crate::sql::{exists, query_all};
-use crate::{AgentApproval, NewApproval, Result, Timestamp, Tx};
+use super::swarm::{
+    SwarmError, approvals, boards,
+    exposures::{Disclosure, Exposed},
+    items::ItemSource,
+};
+use crate::sql::exists;
+use crate::{AgentApproval, Connection, NewApproval, Result, Timestamp, Tx};
 use rusqlite::params;
+use serde_json::Value;
 
 #[derive(Debug, Default, Clone)]
 pub struct ApprovalRequest {
@@ -29,46 +35,113 @@ fn resolved_room(tx: &Tx<'_>, room_id: Option<i64>) -> Result<Option<i64>> {
         _ => None,
     })
 }
-pub fn list(tx: &mut Tx<'_>, agent_id: i64, status: Option<&str>) -> Result<ServiceResult> {
-    if !has_capability_anywhere(tx.conn(), agent_id, "external_action")? {
-        return Ok(forbidden());
+pub type ReadResult = Result<std::result::Result<(Exposed<Value>, u16), ServiceResult>>;
+
+enum ApprovalScope {
+    Unmanaged,
+    Denied,
+    Managed { board: i64, thread: Option<i64> },
+}
+
+fn scope(conn: &Connection, approval: &AgentApproval) -> Result<ApprovalScope> {
+    let (board, thread, review) = if approval.action.starts_with("swarm.") {
+        let Some((board, thread)) = approvals::review_scope(conn, approval.id, approval.agent_id)?
+        else {
+            return Ok(ApprovalScope::Denied);
+        };
+        (board, Some(thread), true)
+    } else if let Some(board) = approval.room_id {
+        (board, None, false)
+    } else {
+        return Ok(ApprovalScope::Unmanaged);
     };
-    let status = status.filter(|s| STATUSES.contains(s));
-    let mut approvals = query_all(
-        tx.conn(),
-        "SELECT * FROM agent_approvals WHERE agent_id=?1 AND
-        (?3 IS NULL OR (?3='pending' AND status='pending' AND expires_at>?2)
-         OR (?3='expired' AND (status='expired' OR (status='pending' AND expires_at<=?2)))
-         OR (?3 NOT IN ('pending','expired') AND status=?3)) ORDER BY id DESC LIMIT 100",
-        params![agent_id, tx.now(), status],
-        AgentApproval::from_row,
-    )?;
-    let mut payloads = vec![];
-    for approval in &mut approvals {
-        approval.expire_if_due(tx)?;
-        payloads.push(approval.payload(tx.conn(), tx.now())?);
+    let allowed = if review {
+        boards::authorize_worker(conn, board, approval.agent_id).map(|_| true)
+    } else {
+        boards::authorize_if_enabled(conn, board, approval.agent_id)
+    };
+    match allowed {
+        Ok(true) => Ok(ApprovalScope::Managed { board, thread }),
+        Ok(false) => Ok(ApprovalScope::Unmanaged),
+        Err(crate::Error::Swarm(SwarmError::Forbidden)) => Ok(ApprovalScope::Denied),
+        Err(error) => Err(error),
     }
-    Ok(ServiceResult::ok(payloads.into(), 200))
 }
-pub fn show(tx: &mut Tx<'_>, agent_id: i64, id: i64) -> Result<ServiceResult> {
-    let Some(mut approval) = AgentApproval::find(tx.conn(), id)?.filter(|a| a.agent_id == agent_id)
+
+pub fn list(tx: &mut Tx<'_>, agent_id: i64, status: Option<&str>) -> ReadResult {
+    if !has_capability_anywhere(tx.conn(), agent_id, "external_action")? {
+        return Ok(Err(forbidden()));
+    }
+    let status = status.filter(|s| STATUSES.contains(s));
+    let mut approvals = Vec::new();
+    {
+        let mut stmt = tx.conn().prepare_cached(
+            "SELECT * FROM agent_approvals WHERE agent_id=?1 AND
+            (?3 IS NULL OR (?3='pending' AND status='pending' AND expires_at>?2)
+             OR (?3='expired' AND (status='expired' OR (status='pending' AND expires_at<=?2)))
+             OR (?3 NOT IN ('pending','expired') AND status=?3)) ORDER BY id DESC",
+        )?;
+        let rows = stmt.query_map(params![agent_id, tx.now(), status], AgentApproval::from_row)?;
+        for approval in rows {
+            let approval = approval?;
+            let scope = scope(tx.conn(), &approval)?;
+            if !matches!(scope, ApprovalScope::Denied) {
+                approvals.push((approval, scope));
+                if approvals.len() == 100 {
+                    break;
+                }
+            }
+        }
+    }
+    let mut disclosures = Vec::new();
+    let mut payloads = Vec::new();
+    for (approval, scope) in approvals {
+        payloads.push(approval_payload(tx, approval, scope, &mut disclosures)?);
+    }
+    Ok(Ok((Exposed::new(payloads.into(), disclosures), 200)))
+}
+
+pub fn show(tx: &mut Tx<'_>, agent_id: i64, id: i64) -> ReadResult {
+    let Some(approval) = AgentApproval::find(tx.conn(), id)?.filter(|a| a.agent_id == agent_id)
     else {
-        return Ok(missing());
+        return Ok(Err(missing()));
     };
-    if !capability_for_agent(
-        tx.conn(),
-        agent_id,
-        "external_action",
-        resolved_room(tx, approval.room_id)?,
-    )? {
-        return Ok(forbidden());
+    let scope = scope(tx.conn(), &approval)?;
+    if matches!(scope, ApprovalScope::Denied) {
+        return Ok(Err(missing()));
+    }
+    let room_id = match scope {
+        ApprovalScope::Managed { board, .. } => Some(board),
+        _ => resolved_room(tx, approval.room_id)?,
     };
-    approval.expire_if_due(tx)?;
-    Ok(ServiceResult::ok(
-        approval.payload(tx.conn(), tx.now())?,
-        200,
-    ))
+    if !capability_for_agent(tx.conn(), agent_id, "external_action", room_id)? {
+        return Ok(Err(forbidden()));
+    }
+    let mut disclosures = Vec::new();
+    let value = approval_payload(tx, approval, scope, &mut disclosures)?;
+    Ok(Ok((Exposed::new(value, disclosures), 200)))
 }
+
+fn approval_payload(
+    tx: &mut Tx<'_>,
+    mut approval: AgentApproval,
+    scope: ApprovalScope,
+    disclosures: &mut Vec<Disclosure>,
+) -> Result<Value> {
+    approval.expire_if_due(tx)?;
+    let value = approval.payload(tx.conn(), tx.now())?;
+    if let ApprovalScope::Managed { board, thread } = scope {
+        disclosures.push(Disclosure::json(
+            board,
+            thread,
+            ItemSource::Event,
+            format!("approval:{}", approval.id),
+            &value,
+        ));
+    }
+    Ok(value)
+}
+
 pub fn create(
     tx: &mut Tx<'_>,
     agent_id: i64,

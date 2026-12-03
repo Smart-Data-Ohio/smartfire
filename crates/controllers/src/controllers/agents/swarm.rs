@@ -9,7 +9,8 @@ use campfire_db::{
         swarm::{
             Committed, SwarmError, boards,
             domain::{Evidence, ReportKind},
-            exposures::{ExposureLog, ExposureSource},
+            exposures::{Disclosure, Exposed, ExposureLog, ExposureSource},
+            items::ItemSource,
             leases::{self, Claim},
             now_ms,
             reports::{self, ReportSubmission},
@@ -144,12 +145,31 @@ pub(super) async fn execute(
                     let now = Timestamp::from_jiff(clock.now());
                     worker.verify(conn, now, &origin)?;
                     boards::authorize_worker(conn, id, agent_id)?;
-                    Ok(Tasks {
-                        tasks: tasks::list(conn, id, now_ms(now))?,
-                    })
+                    let tasks = tasks::list(conn, id, now_ms(now))?;
+                    let disclosures = tasks
+                        .iter()
+                        .map(|task| {
+                            let body = serde_json::to_string(task)
+                                .map_err(|e| campfire_db::Error::Other(e.to_string()))?;
+                            Ok(Disclosure {
+                                room_id: id,
+                                thread_id: Some(task.task_id),
+                                source_kind: ItemSource::Thread,
+                                source_id: format!("managed:task:{}", task.task_id),
+                                body,
+                            })
+                        })
+                        .collect::<campfire_db::Result<_>>()?;
+                    Ok(Exposed::new(Tasks { tasks }, disclosures))
                 })
                 .await;
-            response(result)
+            let committed = match result {
+                Ok(exposed) => {
+                    ExposureLog::commit_batch(db, agent_id, ExposureSource::Read, exposed).await
+                }
+                Err(error) => Err(error),
+            };
+            response(committed)
         }
         Operation::Claim => {
             let seconds = match wait_seconds(&args) {
@@ -171,26 +191,26 @@ pub(super) async fn execute(
             };
             let fence = fence.to_owned();
             let key = signing_key(app);
-            if matches!(operation, Operation::Renew) {
-                response(
-                    db.write_durable(move |tx| {
-                        worker.verify(tx.conn(), tx.now(), &tx.env().default_url_origin)?;
-                        leases::renew(tx, id, agent_id, &fence, &key)
-                    })
-                    .await,
-                )
-            } else {
-                let result = db
-                    .write_durable(move |tx| {
-                        worker.verify(tx.conn(), tx.now(), &tx.env().default_url_origin)?;
-                        leases::release(tx, id, agent_id, &fence, &key)
-                    })
-                    .await;
-                if result.is_ok() {
-                    app.work_wake.wake();
+            let result = db
+                .write_durable(move |tx| {
+                    worker.verify(tx.conn(), tx.now(), &tx.env().default_url_origin)?;
+                    let payload = if matches!(operation, Operation::Renew) {
+                        serde_json::to_value(leases::renew(tx, id, agent_id, &fence, &key)?)
+                            .map_err(|e| campfire_db::Error::Other(e.to_string()))?
+                    } else {
+                        leases::release(tx, id, agent_id, &fence, &key)?;
+                        json!({"released": true})
+                    };
+                    Ok((tasks::board_for_task(tx.conn(), id)?, payload))
+                })
+                .await;
+            response(result.map(|(board, payload)| {
+                if matches!(operation, Operation::Release) {
+                    app.work_wake.wake(board);
                 }
-                response(result.map(|()| json!({"released": true})))
-            }
+                app.broadcasts.board_automations_changed(board);
+                payload
+            }))
         }
         Operation::Report => {
             let submission = match report_submission(c, args) {
@@ -201,13 +221,22 @@ pub(super) async fn execute(
             let result = db
                 .write_durable(move |tx| {
                     worker.verify(tx.conn(), tx.now(), &tx.env().default_url_origin)?;
-                    reports::submit(tx, id, agent_id, &key, &submission)
+                    let receipt = reports::submit(tx, id, agent_id, &key, &submission)?;
+                    let board = match tasks::board_for_task(tx.conn(), id) {
+                        Ok(board) => Some(board),
+                        Err(campfire_db::Error::RecordNotFound(_)) => None,
+                        Err(error) => return Err(error),
+                    };
+                    Ok((board, receipt))
                 })
                 .await;
-            if result.is_ok() {
-                app.work_wake.wake();
-            }
-            response(result)
+            response(result.map(|(board, receipt)| {
+                if let Some(board) = board {
+                    app.work_wake.wake(board);
+                    app.broadcasts.board_automations_changed(board);
+                }
+                receipt
+            }))
         }
     }
 }
@@ -258,7 +287,7 @@ async fn claim_available(
     board_id: i64,
     deadline: Instant,
 ) -> campfire_db::Result<Option<Committed<Claim>>> {
-    let mut wake = app.work_wake.subscribe();
+    let mut wake = app.work_wake.subscribe(board_id);
     let mut enrollment = None;
     let agent_id = worker.identity.agent_id;
     loop {
@@ -266,9 +295,12 @@ async fn claim_available(
         let reader = worker.clone();
         let clock = app.clock.clone();
         let origin = app.db.env().default_url_origin.clone();
+        let permit = app.work_wake.check_permit().await;
         let (generation, ready) = app
             .db
             .read_snapshot(move |conn| {
+                // The blocking read can outlive a cancelled request.
+                let _permit = permit;
                 let now = Timestamp::from_jiff(clock.now());
                 reader.verify(conn, now, &origin)?;
                 leases::readiness(conn, board_id, agent_id, now_ms(now))
@@ -292,6 +324,7 @@ async fn claim_available(
                 })
                 .await?;
             if let Some(exposed) = result {
+                app.broadcasts.board_automations_changed(board_id);
                 return ExposureLog::commit_batch(
                     &app.db,
                     agent_id,

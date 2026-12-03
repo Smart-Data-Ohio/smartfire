@@ -305,7 +305,7 @@ async fn start(
             .await
             .map_err(db_error)?;
         if let Some(result) = early {
-            return present_post(c, result, 201, false).await;
+            return present_post(c, agent_id, result, 201, false).await;
         }
     }
     let attachment = match assignment {
@@ -405,7 +405,7 @@ async fn start(
             .await
             .map_err(db_error)?;
     }
-    present_post(c, outcome, 201, streaming).await
+    present_post(c, agent_id, outcome, 201, streaming).await
 }
 fn reply_not_found() -> agent_posting::PostResult {
     agent_posting::PostResult::Denied(ServiceResult::fail("Reply target not found", 404))
@@ -417,8 +417,17 @@ fn post_permission(
 ) -> campfire_db::Result<Option<agent_posting::PostResult>> {
     let agent =
         Agent::find(tx.conn(), agent_id)?.ok_or(campfire_db::Error::RecordNotFound("Agent"))?;
+    let managed_denial = match boards::authorize_if_enabled(tx.conn(), room_id, agent_id) {
+        Ok(_) => None,
+        Err(campfire_db::Error::Swarm(error)) => {
+            Some(ServiceResult::fail(error.code(), error.status()))
+        }
+        Err(error) => return Err(error),
+    };
     let denial = if Room::find_for_user(tx.conn(), agent.user_id, room_id)?.is_none() {
         Some(ServiceResult::fail("Room not found", 404))
+    } else if managed_denial.is_some() {
+        managed_denial
     } else if !agent_access::capability_for_agent(
         tx.conn(),
         agent_id,
@@ -436,6 +445,7 @@ fn post_permission(
 }
 async fn present_post(
     c: &Ctx,
+    agent_id: i64,
     outcome: agent_posting::PostResult,
     status: u16,
     streaming: bool,
@@ -443,16 +453,37 @@ async fn present_post(
     match outcome {
         agent_posting::PostResult::Denied(result) => Ok(result),
         agent_posting::PostResult::Posted(message) => {
-            messages::present(c, move |p| {
+            let outcome = messages::present(c, move |p| {
                 let _snapshot = campfire_db::Snapshot::begin(p.conn)?;
+                let managed = match boards::authorize_if_enabled(p.conn, message.room_id, agent_id)
+                {
+                    Ok(managed) => managed,
+                    Err(campfire_db::Error::Swarm(error)) => {
+                        return Ok(Err(ServiceResult::fail(error.code(), error.status())));
+                    }
+                    Err(error) => return Err(error),
+                };
                 let mut payload = p.agent_message_payload(&message)?;
                 payload["thread_id"] = json!(message.thread_id);
                 if streaming {
                     payload["streaming"] = json!(message.streaming);
                 }
-                Ok(ServiceResult::ok(payload, status))
+                let disclosures = managed
+                    .then(|| {
+                        Disclosure::json(
+                            message.room_id,
+                            message.thread_id,
+                            ItemSource::Message,
+                            format!("post:message:{}", message.id),
+                            &payload,
+                        )
+                    })
+                    .into_iter()
+                    .collect();
+                Ok(Ok((Exposed::new(payload, disclosures), status)))
             })
-            .await
+            .await?;
+            super::commit_operation(c, agent_id, Ok(outcome)).await
         }
     }
 }
@@ -501,6 +532,17 @@ pub async fn stream(
         .app()
         .db
         .write(move |tx| {
+            if let Some(message) = campfire_db::Message::find_by_id(tx.conn(), id)?
+                && let Err(error) =
+                    boards::authorize_if_enabled(tx.conn(), message.room_id, agent_id)
+            {
+                return match error {
+                    campfire_db::Error::Swarm(error) => Ok(agent_posting::PostResult::Denied(
+                        ServiceResult::fail(error.code(), error.status()),
+                    )),
+                    other => Err(other),
+                };
+            }
             if finalize {
                 agent_streaming::finalize(tx, agent_id, id)
             } else {
@@ -509,5 +551,5 @@ pub async fn stream(
         })
         .await
         .map_err(db_error)?;
-    present_post(c, outcome, 200, true).await
+    present_post(c, agent_id, outcome, 200, true).await
 }

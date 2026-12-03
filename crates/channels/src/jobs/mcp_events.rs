@@ -4,6 +4,7 @@ use campfire_db::{
     Timestamp,
     models::{
         agent_delivery::AgentEvent,
+        agent_event_access::event_scope,
         mcp_events::{self as domain, Category, DeliveryJob, DeliveryOutcome, Subscription},
         swarm::{
             SwarmError, boards,
@@ -47,12 +48,20 @@ pub async fn post_with_network(app: &App, job: DeliveryJob, net: &Network) -> an
             let Some(event) = AgentEvent::find(conn, event_id)? else {
                 return Ok((None, false));
             };
-            let (room_id, _) = super::agent_jobs::event_scope(conn, &event)?;
-            let allowed = match room_id {
-                Some(id) if boards::is_enabled(conn, id)? => {
-                    boards::authorize_worker(conn, id, event.agent_id).is_ok()
+            let allowed = match event_scope(conn, &event)? {
+                Some(scope) if scope.managed(conn)? => {
+                    match boards::authorize_worker(
+                        conn,
+                        scope.room_id.expect("managed room"),
+                        event.agent_id,
+                    ) {
+                        Ok(_) => true,
+                        Err(campfire_db::Error::Swarm(_)) => false,
+                        Err(error) => return Err(error),
+                    }
                 }
-                _ => true,
+                Some(_) => true,
+                None => false,
             };
             Ok((Some(event), allowed))
         })
@@ -79,9 +88,13 @@ pub async fn post_with_network(app: &App, job: DeliveryJob, net: &Network) -> an
         }
         if !campfire_db::models::agent_event_access::delivery_authorized(tx.conn(),d.event_id)? {domain::suppress(tx,&d)?;return Ok(None)}
         let Some(event)=AgentEvent::find(tx.conn(),d.event_id)? else {domain::suppress(tx,&d)?;return Ok(None)};
-        let (room_id, thread_id) = super::agent_jobs::event_scope(tx.conn(), &event)?;
+        let Some(scope) = event_scope(tx.conn(), &event)? else {
+            domain::suppress(tx, &d)?;
+            return Ok(None);
+        };
+        let (room_id, thread_id) = (scope.room_id, scope.thread_id);
         let managed = match room_id {
-            Some(id) if boards::is_enabled(tx.conn(), id)? => {
+            Some(id) if scope.managed(tx.conn())? => {
                 match boards::authorize_worker(tx.conn(), id, s.agent_id) {
                     Ok(_) => true,
                     Err(campfire_db::Error::Swarm(

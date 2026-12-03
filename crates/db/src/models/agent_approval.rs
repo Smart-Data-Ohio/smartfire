@@ -205,7 +205,8 @@ impl AgentApproval {
                  OR (?2='expired' AND (a.status='expired' OR (a.status='pending' AND a.expires_at<=?3)))
                  OR (?2 NOT IN ('pending','expired') AND a.status=?2))
                AND ((a.action='swarm.review_report' AND EXISTS (
-                 SELECT 1 FROM rooms r WHERE r.id=a.room_id AND r.type='Rooms::Board'
+                 SELECT 1 FROM rooms r JOIN memberships m ON m.room_id=r.id AND m.user_id=actor.id
+                 WHERE r.id=a.room_id AND r.type='Rooms::Board'
                    AND r.deleted_at IS NULL AND (r.creator_id=actor.id OR actor.role=1)
                )) OR (a.action!='swarm.review_report' AND EXISTS (
                  SELECT 1 FROM agents ag JOIN users bot ON bot.id=ag.user_id
@@ -225,6 +226,7 @@ impl AgentApproval {
             conn,
             "SELECT 1 FROM agent_approvals a JOIN rooms r ON r.id=a.room_id
              JOIN users actor ON actor.id=?2
+             JOIN memberships m ON m.room_id=r.id AND m.user_id=actor.id
              WHERE a.agent_id=?1 AND a.action='swarm.review_report' AND r.type='Rooms::Board'
                AND r.deleted_at IS NULL AND actor.status=0 AND actor.role!=2
                AND (r.creator_id=actor.id OR actor.role=1)",

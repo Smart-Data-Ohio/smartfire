@@ -3,10 +3,28 @@ use super::tasks::{self, Actor};
 use super::{SwarmError, boards, now_ms};
 use crate::models::agent_approval::{ApprovalChange, NewApproval};
 use crate::sql::query_one;
-use crate::{ActivityItem, AgentApproval, Result, Tx, User};
+use crate::{ActivityItem, AgentApproval, Connection, Result, Tx, User};
 use rusqlite::params;
 
 pub const REVIEW_ACTION: &str = "swarm.review_report";
+
+pub(crate) fn review_scope(
+    conn: &Connection,
+    approval_id: i64,
+    agent_id: i64,
+) -> Result<Option<(i64, i64)>> {
+    query_one(
+        conn,
+        "SELECT t.board_id,t.thread_id FROM agent_approvals a
+         JOIN swarm_review_approvals review ON review.approval_id=a.id
+         JOIN swarm_reports report ON report.id=review.report_id
+         JOIN swarm_tasks t ON t.thread_id=report.task_id
+         JOIN rooms r ON r.id=t.board_id AND r.type='Rooms::Board' AND r.deleted_at IS NULL
+         WHERE a.id=?1 AND a.agent_id=?2 AND a.action=?3",
+        params![approval_id, agent_id, REVIEW_ACTION],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+}
 
 pub(super) fn request(
     tx: &mut Tx<'_>,
@@ -55,7 +73,7 @@ pub(crate) fn decide_report(
     let task = tasks::state(tx.conn(), task_id)?;
     boards::require_manager(tx.conn(), task.board_id, by.id)?;
     if decision == "denied" {
-        return tasks::reopen(tx, task_id, by.id, None);
+        return tasks::reopen(tx, task_id, by.id, task.attempt, None);
     }
     let phase = task.phase.transition(Transition::Approve)?;
     tx.conn().execute(

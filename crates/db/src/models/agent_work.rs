@@ -117,6 +117,7 @@ pub fn create_board_post(
     room: &Room,
     input: BoardPostInput,
 ) -> Result<Outcome<ChannelThread>> {
+    super::swarm::boards::authorize_if_enabled(tx.conn(), room.id, agent.id)?;
     if let Some(payload) =
         agent_posting::check_budget(tx, agent.id, agent_posting::Cap::BoardPosts)?
     {
@@ -180,47 +181,65 @@ pub fn list_work(conn: &Connection, agent: &Agent) -> Result<Outcome<Vec<Channel
     }
     Ok(Outcome::ok(visible, 200))
 }
-fn find_owned(conn: &Connection, agent: &Agent, id: i64) -> Result<Option<ChannelThread>> {
-    let thread = query_one(
+struct OwnedWork {
+    thread: ChannelThread,
+    managed_board: bool,
+    managed_task: bool,
+}
+
+fn find_owned(conn: &Connection, agent: &Agent, id: i64) -> Result<Option<OwnedWork>> {
+    let work = query_one(
         conn,
-        "SELECT * FROM channel_threads WHERE id=? AND work_status IS NOT NULL AND work_owner_id=? AND EXISTS(SELECT 1 FROM memberships WHERE room_id=channel_threads.room_id AND user_id=?)",
+        "SELECT t.*,
+         EXISTS(SELECT 1 FROM swarm_boards b WHERE b.room_id=t.room_id AND b.enabled=1) AS managed_board,
+         EXISTS(SELECT 1 FROM swarm_tasks w WHERE w.thread_id=t.id AND w.retired_ms IS NULL) AS managed_task
+         FROM channel_threads t WHERE t.id=? AND t.work_status IS NOT NULL AND t.work_owner_id=?
+           AND EXISTS(SELECT 1 FROM memberships WHERE room_id=t.room_id AND user_id=?)",
         params![id, agent.user_id, agent.user_id],
-        ChannelThread::from_row,
+        |row| Ok(OwnedWork {
+            thread: ChannelThread::from_row(row)?,
+            managed_board: row.get("managed_board")?,
+            managed_task: row.get("managed_task")?,
+        }),
     )?;
-    let Some(thread) = thread else {
+    let Some(work) = work else {
         return Ok(None);
     };
-    if !thread.readable_by(conn, agent.user_id)? {
+    if !work.thread.readable_by(conn, agent.user_id)? {
         return Ok(None);
     }
-    if !current_capability(conn, agent, "read_messages", thread.room_id)? {
+    if !current_capability(conn, agent, "read_messages", work.thread.room_id)? {
         return Ok(None);
     }
-    Ok(Some(thread))
+    Ok(Some(work))
 }
 pub fn show_work(conn: &Connection, agent: &Agent, id: i64) -> Result<Outcome<ChannelThread>> {
     Ok(match find_owned(conn, agent, id)? {
-        Some(thread) => Outcome::ok(thread, 200),
+        Some(work) => Outcome::ok(work.thread, 200),
         None => Outcome::fail("Work not found", 404),
     })
 }
-fn writable(conn: &Connection, agent: &Agent, id: i64) -> Result<Outcome<ChannelThread>> {
-    let Some(thread) = find_owned(conn, agent, id)? else {
+fn writable(conn: &Connection, agent: &Agent, id: i64) -> Result<Outcome<OwnedWork>> {
+    let Some(work) = find_owned(conn, agent, id)? else {
         return Ok(Outcome::fail("Work not found", 404));
     };
-    if !current_capability(conn, agent, "manage_threads", thread.room_id)? {
+    let room = work.thread.room_id;
+    if work.managed_board {
+        super::swarm::boards::authorize_worker(conn, room, agent.id)?;
+    }
+    if !current_capability(conn, agent, "manage_threads", room)? {
         return Ok(Outcome::fail(
             "Forbidden: agent lacks manage_threads capability",
             403,
         ));
     }
-    if super::swarm::tasks::is_managed(conn, id)? {
+    if work.managed_task {
         return Ok(Outcome::fail(
             "Use the managed task lease and report endpoints",
             409,
         ));
     }
-    Ok(Outcome::ok(thread, 200))
+    Ok(Outcome::ok(work, 200))
 }
 pub fn update_work(
     tx: &mut Tx<'_>,
@@ -229,8 +248,8 @@ pub fn update_work(
     changes: AgentWorkChanges,
 ) -> Result<Outcome<ChannelThread>> {
     let mut thread = match writable(tx.conn(), agent, id)? {
-        Outcome::Success { payload, .. } => payload,
-        denial => return Ok(denial),
+        Outcome::Success { payload, .. } => payload.thread,
+        Outcome::Denied(denial) => return Ok(Outcome::Denied(denial)),
     };
     match thread.update_work_by_agent(tx, agent, changes) {
         Ok(()) => Ok(Outcome::ok(thread, 200)),
@@ -246,8 +265,8 @@ pub fn set_result(
     markdown: Option<&Value>,
 ) -> Result<Outcome<ChannelThread>> {
     let mut thread = match writable(tx.conn(), agent, id)? {
-        Outcome::Success { payload, .. } => payload,
-        denial => return Ok(denial),
+        Outcome::Success { payload, .. } => payload.thread,
+        Outcome::Denied(denial) => return Ok(Outcome::Denied(denial)),
     };
     let Some(markdown) = markdown else {
         return Ok(Outcome::fail("Markdown can't be blank", 422));
@@ -271,7 +290,11 @@ pub fn handoff_work(
     {
         return Ok(Outcome::fail("Not available to personal agents", 403));
     }
-    let mut thread = match writable(tx.conn(), agent, id)? {
+    let OwnedWork {
+        mut thread,
+        managed_board,
+        ..
+    } = match writable(tx.conn(), agent, id)? {
         Outcome::Success { payload, .. } => payload,
         Outcome::Denied(denial) => return Ok(Outcome::Denied(denial)),
     };
@@ -280,6 +303,9 @@ pub fn handoff_work(
         return Ok(Outcome::fail(error, 422));
     }
     let receiver = receiver.expect("receiver policy requires an Agent");
+    if managed_board {
+        super::swarm::boards::authorize_worker(tx.conn(), thread.room_id, receiver.id)?;
+    }
     let sender = User::find(tx.conn(), agent.user_id)?;
     // The service uses `links || []` / `open_questions || []` before the model's
     // Array(value) normalization. Ruby treats an explicit false as absent here.

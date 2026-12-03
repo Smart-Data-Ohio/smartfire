@@ -13,6 +13,14 @@ pub fn is_enabled(conn: &Connection, board_id: i64) -> Result<bool> {
     )
 }
 
+pub fn authorize_if_enabled(conn: &Connection, board_id: i64, agent_id: i64) -> Result<bool> {
+    let enabled = is_enabled(conn, board_id)?;
+    if enabled {
+        authorize_worker(conn, board_id, agent_id)?;
+    }
+    Ok(enabled)
+}
+
 pub fn require_unmanaged(conn: &Connection, board_id: i64) -> Result<()> {
     if is_enabled(conn, board_id)? {
         return Err(SwarmError::Forbidden.into());
@@ -24,6 +32,7 @@ pub fn can_manage(conn: &Connection, board_id: i64, user_id: i64) -> Result<bool
     exists(
         conn,
         "SELECT 1 FROM rooms r JOIN users u ON u.id=?2
+         JOIN memberships m ON m.room_id=r.id AND m.user_id=u.id
          WHERE r.id=?1 AND r.type='Rooms::Board' AND r.deleted_at IS NULL
            AND u.status=0 AND u.role!=2 AND (u.role=1 OR r.creator_id=u.id)",
         params![board_id, user_id],
@@ -40,7 +49,8 @@ pub(super) fn require_manager(conn: &Connection, board_id: i64, user_id: i64) ->
 pub(crate) fn manager_ids(conn: &Connection, board_id: i64) -> Result<Vec<i64>> {
     query_all(
         conn,
-        "SELECT u.id FROM rooms r JOIN users u ON (u.role=1 OR r.creator_id=u.id)
+        "SELECT u.id FROM rooms r JOIN memberships m ON m.room_id=r.id
+         JOIN users u ON u.id=m.user_id AND (u.role=1 OR r.creator_id=u.id)
          WHERE r.id=? AND r.type='Rooms::Board' AND r.deleted_at IS NULL
            AND u.status=0 AND u.role!=2 ORDER BY u.id",
         [board_id],

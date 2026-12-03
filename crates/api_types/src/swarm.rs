@@ -59,6 +59,8 @@ pub struct SwarmTask {
     pub deadline_ms: i64,
     pub lease: Option<SwarmLease>,
     pub approval_id: Option<i64>,
+    pub hold_reason: Option<String>,
+    pub started: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -120,10 +122,11 @@ pub struct CreateSwarmTask {
     pub deadline_ms: Option<i64>,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct ReopenSwarmTask {
+    pub expected_attempt: i64,
     #[serde(default, alias = "deadline_ms")]
     #[ts(optional)]
     pub deadline_ms: Option<i64>,

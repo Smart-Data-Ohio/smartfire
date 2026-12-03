@@ -41,9 +41,12 @@ export function useSwarmWork(threadId: number) {
   const roomId = useStore((state) => {
     const thread = state.threads[threadId];
 
-    return thread?.visibility === "public" && thread.parentMessageId === null
-      ? thread.roomId
-      : null;
+    if (thread?.visibility !== "public" || thread.parentMessageId !== null) return null;
+
+    const room =
+      state.rooms[thread.roomId]?.detail?.room ?? state.sidebar.rows[thread.roomId]?.room;
+
+    return room?.kind === "board" ? thread.roomId : null;
   });
 
   const [snapshot, setSnapshot] = useState<{
@@ -101,6 +104,7 @@ export function SwarmWorkPanel({
   const [stakes, setStakes] = useState<SwarmStakes>("normal");
   const [pending, setPending] = useState(false);
   const task = work.task;
+  const canReopen = task !== null && (task.attempt > 1 || task.phase !== "open" || task.started);
 
   const change = async (operation: () => Promise<SwarmWork | AgentApproval>) => {
     setPending(true);
@@ -151,7 +155,15 @@ export function SwarmWorkPanel({
         </div>
       ) : (
         <>
-          <p>Attempt {task.attempt}</p>
+          <p>
+            Attempt {task.attempt}
+            {task.holdReason === null ? null : (
+              <>
+                {" "}
+                · <span className="board-meta-item">Blocked</span>
+              </>
+            )}
+          </p>
           {!work.enabled ? <p>Managed execution is off for this board.</p> : null}
           {work.reports.map((report) => (
             <Report key={report.id} report={report} />
@@ -174,21 +186,23 @@ export function SwarmWorkPanel({
                   Approve report
                 </Button>
               ) : null}
-              <Button
-                variant="secondary"
-                size="sm"
-                disabled={pending}
-                onClick={() => {
-                  const approvalId = task.approvalId;
-                  void change(() =>
-                    approvalId === null
-                      ? actions.swarm.reopen(threadId)
-                      : actions.approvals.decide(approvalId, "denied", null),
-                  );
-                }}
-              >
-                Reopen task
-              </Button>
+              {canReopen ? (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={pending}
+                  onClick={() => {
+                    const approvalId = task.approvalId;
+                    void change(() =>
+                      approvalId === null
+                        ? actions.swarm.reopen(threadId, task.attempt)
+                        : actions.approvals.decide(approvalId, "denied", null),
+                    );
+                  }}
+                >
+                  Reopen task
+                </Button>
+              ) : null}
             </div>
           ) : null}
         </>

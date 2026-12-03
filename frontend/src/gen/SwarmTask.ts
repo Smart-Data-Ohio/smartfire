@@ -3,4 +3,4 @@ import type { SwarmLease } from "./SwarmLease";
 import type { SwarmPhase } from "./SwarmPhase";
 import type { SwarmStakes } from "./SwarmStakes";
 
-export type SwarmTask = { taskId: number, phase: SwarmPhase, attempt: number, stakes: SwarmStakes, deadlineMs: number, lease: SwarmLease | null, approvalId: number | null, };
+export type SwarmTask = { taskId: number, phase: SwarmPhase, attempt: number, stakes: SwarmStakes, deadlineMs: number, lease: SwarmLease | null, approvalId: number | null, holdReason: string | null, started: boolean, };

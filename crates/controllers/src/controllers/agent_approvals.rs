@@ -222,14 +222,26 @@ pub async fn decide(
         });
         Ok((result, approval, payload, audit))
     };
-    let (decision_result, approval, payload, audit) = if managed {
+    let result = if managed {
         c.app().db.write_durable(apply_decision).await
     } else {
         c.app().db.write(apply_decision).await
-    }
-    .map_err(Error::internal)?;
-    if managed && decision_result == ApprovalDecision::Applied {
-        c.app().work_wake.wake();
+    };
+    let (decision_result, approval, payload, audit) = match result {
+        Ok(result) => result,
+        Err(campfire_db::Error::Swarm(error)) => {
+            let status = StatusCode::from_u16(error.status()).expect("valid Swarm error status");
+            let message = error.to_string();
+            return refused(status, &message, &message);
+        }
+        Err(error) => return Err(Error::internal(error)),
+    };
+    if managed
+        && decision_result == ApprovalDecision::Applied
+        && let Some(room) = approval.room_id
+    {
+        c.app().work_wake.wake(room);
+        c.app().broadcasts.board_automations_changed(room);
     }
     // Rails commits decide! (including inbox/ledger callbacks) before the
     // independent audit insert. An audit failure returns 500 with that decision

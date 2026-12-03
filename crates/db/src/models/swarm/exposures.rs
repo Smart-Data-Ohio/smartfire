@@ -18,6 +18,24 @@ pub struct Disclosure {
     pub body: String,
 }
 
+impl Disclosure {
+    pub fn json(
+        room_id: i64,
+        thread_id: Option<i64>,
+        source_kind: ItemSource,
+        source_id: String,
+        value: &serde_json::Value,
+    ) -> Self {
+        Self {
+            room_id,
+            thread_id,
+            source_kind,
+            source_id,
+            body: value.to_string(),
+        }
+    }
+}
+
 pub struct Exposed<T> {
     value: T,
     disclosures: Vec<Disclosure>,
@@ -85,63 +103,9 @@ impl ExposureLog {
             ));
         }
         if !disclosures.is_empty() {
-            db.write_durable(move |tx| {
-                let mut epoch = None;
-                let mut authorized_rooms = std::collections::HashSet::new();
-                let mut authorized_threads = std::collections::HashSet::new();
-                let user_id = query_one(
-                    tx.conn(),
-                    "SELECT user_id FROM agents WHERE id=?",
-                    [agent_id],
-                    |row| row.get(0),
-                )?
-                .ok_or(SwarmError::Forbidden)?;
-                let occurrence = uuid::Uuid::new_v4();
-                for disclosure in disclosures {
-                    if authorized_rooms.insert(disclosure.room_id) {
-                        boards::authorize_worker(tx.conn(), disclosure.room_id, agent_id)?;
-                    }
-                    if let Some(thread_id) = disclosure.thread_id
-                        && authorized_threads.insert((disclosure.room_id, thread_id))
-                    {
-                        match crate::ChannelThread::find_by_id(tx.conn(), thread_id)? {
-                            Some(thread)
-                                if thread.room_id == disclosure.room_id
-                                    && thread.readable_by(tx.conn(), user_id)? => {}
-                            None if matches!(disclosure.source_kind, ItemSource::Event) => {}
-                            _ => return Err(SwarmError::Forbidden.into()),
-                        }
-                    }
-                    let epoch = match epoch {
-                        Some(value) => value,
-                        None => {
-                            let value = active_epoch(tx, agent_id)?;
-                            epoch = Some(value);
-                            value
-                        }
-                    };
-                    let item = items::admit(
-                        tx,
-                        &NewItem {
-                            room_id: disclosure.room_id,
-                            thread_id: disclosure.thread_id,
-                            task: None,
-                            kind: match disclosure.source_kind {
-                                ItemSource::Message => "message",
-                                ItemSource::Thread => "board_revision",
-                                _ => "system",
-                            },
-                            origin: ItemOrigin::Snapshot,
-                            source: disclosure.source_kind,
-                            source_id: &disclosure.source_id,
-                            body: &disclosure.body,
-                        },
-                    )?;
-                    append(tx, agent_id, epoch, source, occurrence.as_bytes(), item)?;
-                }
-                Ok(())
-            })
-            .await?;
+            db.exposure_committer()
+                .submit(db, agent_id, source, disclosures)
+                .await?;
         }
         Ok(Committed(value))
     }
@@ -181,6 +145,174 @@ impl ExposureLog {
             pending_commit: Some(committed),
         })
     }
+}
+
+const MAX_GROUP: usize = 64;
+
+#[derive(Default)]
+pub(crate) struct ExposureCommitter {
+    pending: std::sync::Mutex<Pending>,
+}
+
+#[derive(Default)]
+struct Pending {
+    queue: std::collections::VecDeque<Admission>,
+    running: bool,
+}
+
+struct Admission {
+    agent_id: i64,
+    source: ExposureSource,
+    disclosures: Vec<Disclosure>,
+    reply: tokio::sync::oneshot::Sender<Result<()>>,
+}
+
+impl ExposureCommitter {
+    async fn submit(
+        &self,
+        db: &Database,
+        agent_id: i64,
+        source: ExposureSource,
+        disclosures: Vec<Disclosure>,
+    ) -> Result<()> {
+        let (reply, result) = tokio::sync::oneshot::channel();
+        {
+            let mut pending = self.pending.lock().unwrap();
+            pending.queue.push_back(Admission {
+                agent_id,
+                source,
+                disclosures,
+                reply,
+            });
+            if !pending.running {
+                pending.running = true;
+                tokio::spawn(Self::run(db.clone()));
+            }
+        }
+        result.await.map_err(|_| crate::Error::WriterGone)?
+    }
+
+    async fn run(db: Database) {
+        // Give simultaneous callers a short window to join the first transaction.
+        tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+        loop {
+            let group: Vec<_> = {
+                let mut pending = db.exposure_committer().pending.lock().unwrap();
+                if pending.queue.is_empty() {
+                    pending.running = false;
+                    return;
+                }
+                let len = pending.queue.len().min(MAX_GROUP);
+                pending.queue.drain(..len).collect()
+            };
+            let (mut inputs, mut replies) = (
+                Vec::with_capacity(group.len()),
+                Vec::with_capacity(group.len()),
+            );
+            for Admission {
+                agent_id,
+                source,
+                disclosures,
+                reply,
+            } in group
+            {
+                inputs.push((agent_id, source, disclosures));
+                replies.push(reply);
+            }
+            let results = db
+                .write_durable(move |tx| {
+                    let mut results = Vec::with_capacity(inputs.len());
+                    for (agent_id, source, disclosures) in inputs {
+                        let result =
+                            tx.savepoint(|tx| admit_disclosures(tx, agent_id, source, disclosures));
+                        match result {
+                            Ok(()) | Err(crate::Error::Swarm(_)) => results.push(result),
+                            Err(error) => return Err(error),
+                        }
+                    }
+                    Ok(results)
+                })
+                .await;
+            match results {
+                Ok(results) => {
+                    for (reply, result) in replies.into_iter().zip(results) {
+                        let _ = reply.send(result);
+                    }
+                }
+                Err(error) => {
+                    let message = error.to_string();
+                    for reply in replies {
+                        let _ = reply.send(Err(crate::Error::Other(message.clone())));
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn admit_disclosures(
+    tx: &mut Tx<'_>,
+    agent_id: i64,
+    source: ExposureSource,
+    disclosures: Vec<Disclosure>,
+) -> Result<()> {
+    let mut epoch = None;
+    let mut authorized_rooms = std::collections::HashSet::new();
+    let mut authorized_threads = std::collections::HashSet::new();
+    let user_id = query_one(
+        tx.conn(),
+        "SELECT user_id FROM agents WHERE id=?",
+        [agent_id],
+        |row| row.get(0),
+    )?
+    .ok_or(SwarmError::Forbidden)?;
+    let occurrence = uuid::Uuid::new_v4();
+    for disclosure in disclosures {
+        if authorized_rooms.insert(disclosure.room_id) {
+            boards::authorize_worker(tx.conn(), disclosure.room_id, agent_id)?;
+        }
+        if let Some(thread_id) = disclosure.thread_id
+            && !authorized_threads.contains(&(disclosure.room_id, thread_id))
+        {
+            match crate::ChannelThread::find_by_id(tx.conn(), thread_id)? {
+                Some(thread)
+                    if thread.room_id == disclosure.room_id
+                        && thread.readable_by(tx.conn(), user_id)? =>
+                {
+                    authorized_threads.insert((disclosure.room_id, thread_id));
+                }
+                None if matches!(disclosure.source_kind, ItemSource::Event) => {}
+                _ => return Err(SwarmError::Forbidden.into()),
+            }
+        }
+        let epoch = match epoch {
+            Some(value) => value,
+            None => {
+                let value = active_epoch(tx, agent_id)?;
+                epoch = Some(value);
+                value
+            }
+        };
+        let item = items::admit(
+            tx,
+            &NewItem {
+                room_id: disclosure.room_id,
+                thread_id: disclosure.thread_id,
+                task: None,
+                kind: match disclosure.source_kind {
+                    ItemSource::Message => "message",
+                    ItemSource::Thread => "board_revision",
+                    _ => "system",
+                },
+                origin: ItemOrigin::Snapshot,
+                source: disclosure.source_kind,
+                source_id: &disclosure.source_id,
+                body: &disclosure.body,
+            },
+        )?;
+        append(tx, agent_id, epoch, source, occurrence.as_bytes(), item)?;
+    }
+    Ok(())
 }
 
 pub(super) fn active_epoch(tx: &Tx<'_>, agent_id: i64) -> Result<i64> {

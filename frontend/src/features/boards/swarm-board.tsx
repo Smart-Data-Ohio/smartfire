@@ -19,7 +19,7 @@ const PHASE_LABELS = {
 export function SwarmTaskBadge({ task }: { readonly task: SwarmTask }) {
   return (
     <span className="board-meta-item">
-      {PHASE_LABELS[task.phase]}
+      {task.holdReason === null ? PHASE_LABELS[task.phase] : "Blocked"}
       {task.lease ? (
         <>
           {" · "}
@@ -56,6 +56,8 @@ export function useSwarmBoard(roomId: number, live = false) {
   const [error, setError] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
   const signal = useStore((state) => state.boardAutomationsChanged[roomId] ?? 0);
+  const settings = snapshot?.roomId === roomId ? snapshot.settings : null;
+  const poll = live && settings !== null && (settings.enabled || settings.tasks.length > 0);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: a manual refresh or a board change reloads the snapshot
   useEffect(() => {
@@ -76,7 +78,7 @@ export function useSwarmBoard(roomId: number, live = false) {
 
     void load();
 
-    const tick = live
+    const tick = poll
       ? window.setInterval(() => {
           if (!document.hidden) void load();
         }, 5_000)
@@ -86,10 +88,10 @@ export function useSwarmBoard(roomId: number, live = false) {
       lifetime.abort();
       window.clearInterval(tick);
     };
-  }, [live, refresh, roomId, signal]);
+  }, [poll, refresh, roomId, signal]);
 
   return {
-    settings: snapshot?.roomId === roomId ? snapshot.settings : null,
+    settings,
     error,
     reload: () => setRefresh((previous) => previous + 1),
   };

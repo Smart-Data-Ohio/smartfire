@@ -280,13 +280,22 @@ pub fn periodic(intervals: PeriodicIntervals) -> Periodic<App> {
         "swarm expiry sweep",
         Duration::from_secs(5),
         |app: App| async move {
-            if app
+            use campfire_db::models::swarm::{leases, now_ms};
+
+            let now = now_ms(app.db.env().now());
+            let due = app
                 .db
-                .write_durable(campfire_db::models::swarm::leases::sweep)
-                .await?
-                != 0
-            {
-                app.work_wake.wake();
+                .read_snapshot(move |conn| leases::due_expiry(conn, now))
+                .await?;
+            if !due.is_empty() {
+                let boards = app
+                    .db
+                    .write_durable(move |tx| leases::sweep(tx, due))
+                    .await?;
+                for room in boards {
+                    app.work_wake.wake(room);
+                    app.broadcasts.board_automations_changed(room);
+                }
             }
             Ok(())
         },

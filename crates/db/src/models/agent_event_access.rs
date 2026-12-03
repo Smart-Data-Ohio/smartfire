@@ -1,10 +1,79 @@
 //! Live event authorization shared by polling, acknowledgment and every delivery attempt.
-use super::agent_delivery::AgentEvent;
-use crate::sql::{exists, query_all};
+use super::agent_delivery::{AgentEvent, MESSAGE_TYPES, ruby_i64};
+use super::swarm::{approvals, boards};
+use crate::sql::{exists, query_all, query_one};
 use crate::{Connection, Result, Tx};
 use rusqlite::params;
 
 use super::agent_delivery::DELIVERABLE_TYPES;
+
+pub struct EventScope {
+    pub room_id: Option<i64>,
+    pub thread_id: Option<i64>,
+    pub swarm_review: bool,
+}
+
+impl EventScope {
+    pub fn managed(&self, conn: &Connection) -> Result<bool> {
+        if self.swarm_review {
+            return Ok(true);
+        }
+        self.room_id
+            .map(|room| boards::is_enabled(conn, room))
+            .transpose()
+            .map(|managed| managed.unwrap_or(false))
+    }
+}
+
+/// Missing reserved scope suppresses an event even when legacy room IDs were cleared.
+pub fn event_scope(conn: &Connection, event: &AgentEvent) -> Result<Option<EventScope>> {
+    let metadata_id = |name| {
+        event
+            .metadata
+            .get(name)
+            .filter(|v| !v.is_null())
+            .map(ruby_i64)
+            .filter(|&id| id > 0)
+    };
+    let mut scope = EventScope {
+        room_id: event.room_id,
+        thread_id: metadata_id("thread_id"),
+        swarm_review: false,
+    };
+    if matches!(
+        event.event_type.as_str(),
+        "approval_decided" | "github_action_completed" | "fizzy_action_completed"
+    ) && let Some(id) = event
+        .agent_approval_id
+        .or_else(|| metadata_id("approval_id"))
+        && let Some((room_id, action)) = query_one(
+            conn,
+            "SELECT room_id,action FROM agent_approvals WHERE id=?1 AND agent_id=?2",
+            params![id, event.agent_id],
+            |row| Ok((row.get::<_, Option<i64>>(0)?, row.get::<_, String>(1)?)),
+        )?
+    {
+        if action.starts_with("swarm.") {
+            return Ok(
+                approvals::review_scope(conn, id, event.agent_id)?.map(|(room, thread)| {
+                    EventScope {
+                        room_id: Some(room),
+                        thread_id: Some(thread),
+                        swarm_review: true,
+                    }
+                }),
+            );
+        }
+        scope.room_id = room_id.or(scope.room_id);
+    } else if MESSAGE_TYPES.contains(&event.event_type.as_str())
+        && let Some(id) = event.message_id
+        && let Some(message) = crate::Message::find_by_id(conn, id)?
+    {
+        scope.room_id = Some(message.room_id);
+        scope.thread_id = message.thread_id.or(scope.thread_id);
+    }
+    Ok(Some(scope))
+}
 
 /// Filter access in SQL before applying the page limit. A revoked row cannot hide a
 /// newer readable event, and multiple matching grants cannot duplicate a row.
@@ -119,7 +188,21 @@ pub fn acknowledge(tx: &Tx<'_>, agent_id: i64, id: i64) -> Result<Acknowledgment
     }) else {
         return Ok(Acknowledgment::NotFound);
     };
-    if !delivery_authorized(tx.conn(), event.id)? {
+    let scope = event_scope(tx.conn(), &event)?;
+    let permitted = match scope {
+        Some(scope) if scope.swarm_review => match boards::authorize_worker(
+            tx.conn(),
+            scope.room_id.expect("scoped review"),
+            agent_id,
+        ) {
+            Ok(_) => true,
+            Err(crate::Error::Swarm(_)) => false,
+            Err(error) => return Err(error),
+        },
+        Some(_) => true,
+        None => false,
+    };
+    if !permitted || !delivery_authorized(tx.conn(), event.id)? {
         return Ok(Acknowledgment::Forbidden);
     }
     if event.outcome.as_deref() != Some("acknowledged") {

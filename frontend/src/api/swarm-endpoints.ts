@@ -1,5 +1,6 @@
 import { Effect, Schema } from "effect";
 import type { CreateSwarmTask } from "../gen/CreateSwarmTask.ts";
+import type { ReopenSwarmTask } from "../gen/ReopenSwarmTask.ts";
 import type { SwarmBoard } from "../gen/SwarmBoard.ts";
 import type { SwarmWork } from "../gen/SwarmWork.ts";
 import { call, get } from "./call.ts";
@@ -22,6 +23,8 @@ const task = Schema.Struct({
   deadlineMs: Schema.Int,
   lease: Schema.NullOr(lease),
   approvalId: Schema.NullOr(Schema.Int),
+  holdReason: Schema.NullOr(Schema.String),
+  started: Schema.Boolean,
 });
 
 const evidence = Schema.Struct({
@@ -95,6 +98,9 @@ export const create = Effect.fn("api.swarm.create")(function* (
   return yield* call({ method: "POST", path: `/work/${taskId}/swarm`, body }, workWire);
 });
 
-export const reopen = Effect.fn("api.swarm.reopen")(function* (taskId: number) {
-  return yield* call({ method: "POST", path: `/work/${taskId}/swarm/reopen`, body: {} }, workWire);
+export const reopen = Effect.fn("api.swarm.reopen")(function* (
+  taskId: number,
+  body: ReopenSwarmTask,
+) {
+  return yield* call({ method: "POST", path: `/work/${taskId}/swarm/reopen`, body }, workWire);
 });

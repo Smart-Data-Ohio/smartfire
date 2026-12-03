@@ -10,6 +10,7 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { sidebarFixture, sidebarRowFixture } from "../../api/testing.ts";
 import type { SwarmWork } from "../../gen/SwarmWork.ts";
 import { mutations } from "../../store/store.ts";
 import { actions } from "../../sync/runtime.ts";
@@ -200,6 +201,8 @@ describe("managed board post", () => {
         deadlineMs: Date.UTC(2026, 11, 3),
         lease: null,
         approvalId: 71,
+        holdReason: null,
+        started: true,
       },
       reports: [
         {
@@ -225,6 +228,7 @@ describe("managed board post", () => {
       return review;
     });
 
+    mutations.loadSidebar(sidebarFixture([sidebarRowFixture(BOARD, "Board", "board")]), 0);
     mutations.loadThreadDetail(boardDetail(boardThread(THREAD)));
     await mount(`/r/${BOARD}/t/${THREAD}`, <PostWork threadId={THREAD} />);
 
