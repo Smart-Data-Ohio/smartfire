@@ -8,6 +8,8 @@ import {
   CredentialCreated as CredentialCreatedSchema,
   GrantList as GrantListSchema,
 } from "../../src/api/schema/bots.ts";
+import type { AgentDirectory } from "../../src/gen/AgentDirectory.ts";
+import type { AgentProfile } from "../../src/gen/AgentProfile.ts";
 import type { Bot } from "../../src/gen/Bot.ts";
 import type { BotChange } from "../../src/gen/BotChange.ts";
 import type { BotKey } from "../../src/gen/BotKey.ts";
@@ -63,6 +65,56 @@ describe("the mock's bot pages", () => {
     expect(bot.agent).toMatchObject({ provider: "Example", runtime: null });
     await expectStatus<Json>(server, "POST", "/__mock/viewer-role", { role: "member" }, 200);
     await expectStatus<Json>(server, "POST", `${adminPath}/pause`, {}, 403);
+  });
+
+  it("keeps profile grants current across admin grant changes and owner removal", async () => {
+    const { server } = harness();
+    await expectStatus<Json>(server, "POST", "/__mock/viewer-role", { role: "administrator" }, 200);
+
+    const created = await expectStatus<WorkspaceAgentCreated>(
+      server,
+      "POST",
+      "/api/v1/admin/agents",
+      { name: "Helper", capabilities: ["react"] },
+      201,
+    );
+
+    const grants = `/api/v1/admin/bots/${created.botId}/grants`;
+    const profile = () => get<AgentProfile>(server, `/api/v1/agents/${created.agentId}`);
+    expect((await profile()).grants?.grants.map((g) => g.capability)).toEqual(["react"]);
+
+    const updated = await expectStatus<GrantList>(
+      server,
+      "POST",
+      grants,
+      { capability: "read_messages", roomId: null },
+      200,
+    );
+
+    expect((await profile()).grants?.grants.map((g) => g.capability).sort()).toEqual([
+      "react",
+      "read_messages",
+    ]);
+    const added = updated.grants.find((g) => g.capability === "read_messages");
+    await expectStatus<Json>(server, "DELETE", `${grants}/${added?.id}`, null, 200);
+    expect((await profile()).grants?.grants.map((g) => g.capability)).toEqual(["react"]);
+
+    const personal = await expectStatus<PersonalAgentCreated>(
+      server,
+      "POST",
+      "/api/v1/me/agents",
+      { name: "Personal", roomIds: [], capabilities: [] },
+      201,
+    );
+
+    await expectStatus<Json>(server, "DELETE", `/api/v1/me/agents/${personal.agent.id}`, null, 200);
+    const removed = await get<AgentProfile>(server, `/api/v1/agents/${personal.agent.id}`);
+    expect(removed.users.find((u) => u.id === personal.agent.userId)?.status).toBe("deactivated");
+    expect(
+      (await get<AgentDirectory>(server, "/api/v1/agents")).agents.some(
+        (a) => a.agentId === personal.agent.id,
+      ),
+    ).toBe(false);
   });
 
   it("shares personal credentials, grants and lifecycle across admin and owner routes", async () => {

@@ -14,7 +14,7 @@ import type { GrantList } from "../../src/gen/GrantList.ts";
 import { forbidden, HttpError, notFound, ok } from "../http.ts";
 import { field, intField, type Json, stringArrayField, stringField } from "../json.ts";
 import { type Agents, viewerIsAdmin } from "../s4/agents.ts";
-import { BOT_ID, rowTimestamp, timestamp, touchedRow, VIEWER_ID, type World } from "../seed.ts";
+import { BOT_ID, rowTimestamp, timestamp, VIEWER_ID, type World } from "../seed.ts";
 import { applied, botAvatarChange } from "./bot-avatar.ts";
 import {
   type AgentRecord,
@@ -559,6 +559,8 @@ export function createBots(
       agent.everGranted = true;
     }
 
+    directory.trackGrants(record);
+
     return ok(grantList(record, agent));
   };
 
@@ -574,6 +576,8 @@ export function createBots(
     if (found === undefined) throw notFound();
 
     found.revoked = true;
+
+    directory.trackGrants(record);
 
     return ok(grantList(record, agent));
   };
@@ -738,22 +742,7 @@ export function createBots(
       route("DELETE", /^\/admin\/bots\/(\d+)$/, (request) => {
         const record = botOr404(ids(request)[0]);
 
-        record.removed = true;
-
-        if (record.agent !== null) suspendAgent(record.agent);
-        const users = ctx.world().users;
-        const user = users.get(record.id);
-
-        if (user) {
-          const next = {
-            ...user,
-            status: "deactivated" as const,
-            updatedAt: touchedRow(ctx.now(), user.updatedAt),
-          };
-
-          users.set(user.id, next);
-          ctx.publish([{ topic: "user", type: "user.updated", data: next }]);
-        }
+        directory.deactivateBot(record);
 
         return ok({ id: record.id });
       }),

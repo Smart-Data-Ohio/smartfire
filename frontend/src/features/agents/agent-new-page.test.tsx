@@ -122,6 +122,51 @@ it("returns a member who reached the limit during confirmation to the available 
   expect(screen.queryByRole("button", { name: "Create agent" })).toBeNull();
 });
 
+it.each(["personal", "workspace"] as const)(
+  "removes unavailable rooms from a restored %s draft before issuing credentials",
+  async (kind) => {
+    const rooms = [{ id: 1, name: "Design", open: true, private: false }];
+    const options = { rooms, capabilities: ["react"], mcpUrl: null };
+    vi.spyOn(bots, "workspaceSetup").mockResolvedValue(options);
+    vi.spyOn(meAgents, "list").mockResolvedValue({
+      ...options,
+      agents: [],
+      enabled: true,
+      limit: 2,
+      oauthAvailable: false,
+    });
+    vi.spyOn(avatarUploads, "render").mockResolvedValue(new File(["png"], "avatar.png"));
+    vi.spyOn(avatarUploads, "upload").mockResolvedValue("signed-avatar");
+
+    const create =
+      kind === "personal" ? vi.spyOn(meAgents, "create") : vi.spyOn(bots, "createWorkspace");
+
+    create.mockRejectedValue(new Error("Offline"));
+
+    const draft = serializeDraft({
+      ...emptyDraft(["react"]),
+      client: "codex",
+      name: "Helper",
+      roomIds: [1, 3],
+    });
+
+    if (kind === "personal") sessionStorage.setItem(WIZARD_DRAFT_KEY, draft);
+    else
+      sessionStorage.setItem(
+        "smartfire.draft.workspace-agent",
+        new URLSearchParams({ wizard: draft, scope: "rooms" }).toString(),
+      );
+    await mount(kind === "workspace", `?kind=${kind}`);
+    expect(await screen.findByText(/some selected rooms are no longer available/i)).toBeTruthy();
+    expect(screen.getByRole("checkbox", { name: /Design/ })).toHaveProperty("checked", true);
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create agent" }));
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith(expect.objectContaining({ roomIds: [1] })),
+    );
+  },
+);
+
 it("recovers an uploaded personal avatar at Identity and asks the member to choose the image again", async () => {
   vi.spyOn(meAgents, "list").mockResolvedValue({
     agents: [],

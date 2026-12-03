@@ -552,8 +552,7 @@ export function createMeAgents(
       }),
       route("DELETE", /^\/me\/agents\/(\d+)$/, ({ ids }) => {
         const agent = find(ids[0]);
-        current().delete(agent.agent.id);
-        directory.removeBot(agent.agent.id);
+        directory.deactivateBot(agent);
 
         return ok({ id: agent.id });
       }),

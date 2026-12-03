@@ -22,7 +22,9 @@ import {
   connectChoices,
   connectsBySignIn,
   expiresAtOf,
+  RESTORED_ROOMS_NOTICE,
   recoveredImageProblem,
+  restoreRooms,
   STEP_LABELS,
   type Step,
   serializeDraft,
@@ -188,8 +190,14 @@ export function AgentWizard({
   const restoredProblem =
     initialStep === "connect" ? recoveredImageProblem(initial, initial) : null;
 
-  const [step, setStep] = useState<Step>(restoredProblem ? "identity" : initialStep);
-  const [draft, setDraft] = useState<WizardDraft>(initial);
+  const [restored] = useState(() => restoreRooms(initial, list.rooms));
+  const changedRooms = restored !== initial;
+
+  const [step, setStep] = useState<Step>(
+    restoredProblem ? "identity" : changedRooms ? "access" : initialStep,
+  );
+
+  const [draft, setDraft] = useState<WizardDraft>(restored);
   const [problem, setProblem] = useState(restoredProblem);
   const [pictureUpload] = useState(keptUpload);
   const [fields, setFields] = useState<Readonly<Record<string, readonly string[]>>>({});
@@ -370,6 +378,7 @@ export function AgentWizard({
         ) : null}
         {step === "access" ? (
           <>
+            {changedRooms && <p className="settings-callout">{RESTORED_ROOMS_NOTICE}</p>}
             <AccessFields
               rooms={list.rooms}
               capabilities={list.capabilities}

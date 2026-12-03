@@ -492,6 +492,16 @@ export const TOKEN_STATE: Readonly<Record<PersonalAgentCredential["state"], stri
   revoked: "Revoked",
 };
 
+export const RESTORED_ROOMS_NOTICE =
+  "Some selected rooms are no longer available. Review the rooms this agent can access.";
+
+export function restoreRooms(draft: WizardDraft, rooms: readonly { id: number }[]): WizardDraft {
+  const available = new Set(rooms.map((room) => room.id));
+  const roomIds = draft.roomIds.filter((id) => available.has(id));
+
+  return roomIds.length === draft.roomIds.length ? draft : { ...draft, roomIds };
+}
+
 export function recoveredImageProblem(initial: WizardDraft, current: WizardDraft): string | null {
   return initial.avatar.kind === "upload" &&
     current.avatar.kind === "upload" &&

@@ -16,7 +16,9 @@ import {
   emptyDraft,
   expiresAtOf,
   parseDraft,
+  RESTORED_ROOMS_NOTICE,
   recoveredImageProblem,
+  restoreRooms,
   STEPS,
   type Step,
   serializeDraft,
@@ -37,12 +39,19 @@ const ACCESS_FIELDS = ["roomIds", "capabilities", "expiresAt"];
 
 const STORAGE = "smartfire.draft.workspace-agent";
 
-function readDraft() {
+function readDraft(rooms: WorkspaceAgentSetup["rooms"]) {
   const saved = new URLSearchParams(peekDraft(STORAGE) ?? "");
   const parsed = parseDraft(saved.get("wizard") ?? "");
 
+  const wizard = parsed
+    ? restoreRooms(parsed, rooms)
+    : emptyDraft(["read_messages", "post_messages", "react"]);
+
+  const changedRooms = parsed !== null && wizard !== parsed && saved.get("scope") === "rooms";
+
   return {
-    wizard: parsed ?? emptyDraft(["read_messages", "post_messages", "react"]),
+    wizard,
+    changedRooms,
     webhook: saved.has("webhook"),
     description: saved.get("description") ?? "",
     scope: saved.get("scope") === "rooms" ? ("rooms" as const) : ("workspace" as const),
@@ -52,12 +61,14 @@ function readDraft() {
         ? ("client" as const)
         : saved.has("reenterIdentity")
           ? ("identity" as const)
-          : ("connect" as const),
+          : changedRooms
+            ? ("access" as const)
+            : ("connect" as const),
   };
 }
 
 export function WorkspaceWizard({ setup }: { readonly setup: WorkspaceAgentSetup }) {
-  const [initial] = useState(readDraft);
+  const [initial] = useState(() => readDraft(setup.rooms));
   useEffect(() => {
     takeDraft(STORAGE);
   }, []);
@@ -270,6 +281,7 @@ export function WorkspaceWizard({ setup }: { readonly setup: WorkspaceAgentSetup
           )}
           {step === "access" && (
             <>
+              {initial.changedRooms && <p className="settings-callout">{RESTORED_ROOMS_NOTICE}</p>}
               <SettingsRadios
                 label="Room scope"
                 value={scope}
