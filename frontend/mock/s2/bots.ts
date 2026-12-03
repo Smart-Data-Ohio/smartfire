@@ -153,7 +153,7 @@ export function createBots(
           ? bot.agent.ownerId !== null &&
             bot.roomIds.includes(record.room.id) &&
             record.memberIds.includes(bot.agent.ownerId)
-          : record.memberIds.includes(bot.id);
+          : record.memberIds.includes(bot.id) || bot.seedRoomIds?.includes(record.room.id);
 
       if (!member || record.room.kind === "direct") return [];
 

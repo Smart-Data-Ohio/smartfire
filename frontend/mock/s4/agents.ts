@@ -327,6 +327,7 @@ function seededBot(seed: AgentSeed, user: User, grantedBy: string): BotRecord {
     ...common,
     kind: "workspace",
     key: `${seed.id}-mockkey`,
+    seedRoomIds: seed.roomIds,
     webhookUrl: seed.id === BOT_ID ? "https://agents.example/smartfire" : null,
     signingSecret: seed.id === BOT_ID ? "whsec_mock_signing_secret" : null,
   };
@@ -583,12 +584,6 @@ export function createAgents(
       world.users.set(each.id, user);
       const bot = seededBot(each, user, world.users.get(VIEWER_ID)?.name ?? "You");
 
-      for (const roomId of each.roomIds) {
-        const room = world.rooms.get(roomId);
-
-        if (room && !room.memberIds.includes(user.id)) room.memberIds.push(user.id);
-      }
-
       const minutesAgo = (minutes: number | null) =>
         minutes === null ? null : iso(now - minutes * MINUTE);
 
@@ -736,7 +731,13 @@ export function createAgents(
     const statusMoved = status !== record.row.status || statusNote !== record.row.statusNote;
     const suspended = change.suspended ?? record.row.suspended;
 
-    if (record.bot.agent) record.bot.agent.suspended = suspended;
+    if (record.bot.agent) {
+      record.bot.agent.suspended = suspended;
+
+      if (suspended && !record.row.suspended && record.bot.kind === "workspace") {
+        for (const grant of record.bot.agent.grants) grant.revoked = true;
+      }
+    }
 
     const presence =
       change.presence === undefined

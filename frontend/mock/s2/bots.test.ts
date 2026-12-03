@@ -253,6 +253,24 @@ describe("the mock's bot pages", () => {
     expect(await get<GrantList>(server, path)).toMatchObject(legacy);
   });
 
+  it.each(["suspend", "remove"])("revokes explicit workspace grants on %s", async (action) => {
+    const { server } = harness();
+    const path = `/api/v1/admin/bots/${AGENT_IDS.atlas}`;
+    const profile = () => get<AgentProfile>(server, `/api/v1/agents/${AGENT_IDS.atlas}`);
+    expect((await profile()).grants?.grants).toHaveLength(3);
+
+    if (action === "remove") {
+      await expectStatus<Json>(server, "DELETE", path, null, 200);
+    } else {
+      await expectStatus<BotChange>(server, "POST", `${path}/kill_switch`, null, 200);
+      const history = await get<GrantList>(server, `${path}/grants`);
+      expect(history.grants).toHaveLength(4);
+      expect(history.grants.every((grant) => grant.status === "revoked")).toBe(true);
+    }
+
+    expect((await profile()).grants).toEqual({ legacy: false, grants: [] });
+  });
+
   it("removes workspace memberships and keeps the direct conversation on the inactive profile", async () => {
     const { server } = harness();
     await expectStatus<Json>(server, "DELETE", `/api/v1/admin/bots/${BOT_ID}`, null, 200);

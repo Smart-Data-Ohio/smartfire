@@ -54,6 +54,8 @@ export type BotRecord =
       kind: "workspace";
       webhookUrl: string | null;
       key: string;
+      /** Directory fixture memberships, alongside those in the seeded chat history. */
+      seedRoomIds?: readonly number[];
       agent: AgentRecord | null;
     });
 
