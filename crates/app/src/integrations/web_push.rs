@@ -32,10 +32,15 @@ const TIMEOUTS: Timeouts = Timeouts {
     read: Duration::from_secs(10),
     write: http::NET_HTTP_DEFAULT_TIMEOUT,
 };
-/// For a whole delivery, however the push service trickles its reply.
+/// For a whole delivery, from resolving the push service's host to its last reply byte.
 const DELIVERY_DEADLINE: Duration = Duration::from_secs(30);
 /// `Rails.application.routes.url_helpers.account_logo_path`
 const ICON_PATH: &str = "/account/logo";
+/// The most of a refusal's body read for its reason code; a longer body is left unread.
+const BODY_READ_LIMIT: usize = 8 * 1024;
+/// How long a refusal's body may take to arrive. The status alone decides what happens to the
+/// subscription, so a slow body must never turn a 410 into a timeout.
+const REFUSAL_BODY_WAIT: Duration = Duration::from_secs(2);
 
 /// `Push::Subscription#notification(title:, body:, path:)`: built on the enqueuing side, with
 /// the badge counted there. The endpoint is resolved only when it's delivered.
@@ -92,29 +97,41 @@ impl Notification {
         net: &Network,
         vapid: &VapidConfig,
     ) -> Result<Option<u16>, DeliveryError> {
-        let Some(endpoint_ip) = self.resolved_endpoint_ip(net).await else {
+        let Some(host) = self
+            .subscription
+            .resolved_endpoint_ip(&|host| Some(host.to_string()))
+        else {
             return Ok(None);
         };
-        let endpoint = self.subscription.endpoint.as_deref().unwrap_or_default();
+        // One deadline covers the lookup and the exchange, so a stalled resolver can't add to it.
+        let deadline = tokio::time::Instant::now() + DELIVERY_DEADLINE;
+        let lookup =
+            tokio::time::timeout_at(deadline, guard::resolve(net.resolver.as_ref(), &host))
+                .await
+                .map_err(|_| HttpError::OpenTimeout)?;
+        let endpoint_ip = match lookup {
+            Ok(ip) => ip,
+            Err(error) => {
+                tracing::warn!(
+                    %error,
+                    host,
+                    subscription_id = self.subscription.id,
+                    "web push: the push service's host has no public address; not delivered"
+                );
+                return Ok(None);
+            }
+        };
         payload_send(
             net,
             vapid,
-            endpoint,
             endpoint_ip,
             &self.subscription,
             self.encoded_message().as_bytes(),
             unix_now(),
+            deadline,
         )
         .await
         .map(Some)
-    }
-
-    /// `Push::Subscription#resolved_endpoint_ip`
-    async fn resolved_endpoint_ip(&self, net: &Network) -> Option<std::net::IpAddr> {
-        let host = self
-            .subscription
-            .resolved_endpoint_ip(&|host| Some(host.to_string()))?;
-        guard::resolve(net.resolver.as_ref(), &host).await.ok()
     }
 }
 
@@ -123,19 +140,23 @@ impl Notification {
 pub enum DeliveryError {
     /// `WebPush::ExpiredSubscription` (410) and `WebPush::InvalidSubscription` (404): the push
     /// service doesn't know the subscription (any more).
-    #[error("{kind}: host: {host}, status: {status}")]
+    #[error("{kind}: host: {host}, status: {status}{}", reason_suffix(*.reason))]
     SubscriptionGone {
         kind: &'static str,
         host: String,
         status: u16,
+        /// The push service's error code, when its reply named a known one.
+        reason: Option<&'static str>,
     },
     /// The gem's other `ResponseError`s: 401/403 and 400 "UnauthorizedRegistration"
     /// (`Unauthorized`), 413, 429, 5xx, and any other non-2xx.
-    #[error("{kind}: host: {host}, status: {status}")]
+    #[error("{kind}: host: {host}, status: {status}{}", reason_suffix(*.reason))]
     Response {
         kind: &'static str,
         host: String,
         status: u16,
+        /// The push service's error code, when its reply named a known one.
+        reason: Option<&'static str>,
     },
     /// `OpenSSL::PKey::EC::Point::Error`: the subscription's key isn't a P-256 point.
     #[error("{0}")]
@@ -150,6 +171,10 @@ pub enum DeliveryError {
     /// Connection failures and timeouts.
     #[error("{0}")]
     Http(HttpError),
+}
+
+fn reason_suffix(reason: Option<&str>) -> String {
+    reason.map_or_else(String::new, |reason| format!(", reason: {reason}"))
 }
 
 impl DeliveryError {
@@ -203,12 +228,13 @@ impl From<HttpError> for DeliveryError {
 async fn payload_send(
     net: &Network,
     vapid: &VapidConfig,
-    endpoint: &str,
     endpoint_ip: std::net::IpAddr,
     subscription: &PushSubscription,
     message: &[u8],
     now: i64,
+    deadline: tokio::time::Instant,
 ) -> Result<u16, DeliveryError> {
+    let endpoint = subscription.endpoint.as_deref().unwrap_or_default();
     let uri = campfire_richtext::uri::parse(endpoint)
         .map_err(|_| DeliveryError::Argument(format!("bad URI(is not URI?): {endpoint:?}")))?;
     let host = uri.host.clone().unwrap_or_default();
@@ -248,22 +274,168 @@ async fn payload_send(
         http::Request::net_http(hyper::Method::POST, http::request_uri(&uri), None, headers)
             .transport(true, &endpoint);
     request.body = payload;
-    let response = tokio::time::timeout(
-        DELIVERY_DEADLINE,
-        http::exchange(net, &endpoint, request, &TIMEOUTS),
-    )
-    .await
-    .map_err(|_| HttpError::ReadTimeout)??;
-    verify_response(response.status, &response.reason, &host)
+    let response =
+        tokio::time::timeout_at(deadline, http::exchange(net, &endpoint, request, &TIMEOUTS))
+            .await
+            .map_err(|_| HttpError::ReadTimeout)??;
+    let (status, reason) = (response.status, response.reason.clone());
+    let code = if (200..=299).contains(&status) {
+        None
+    } else {
+        let wait_until = deadline.min(tokio::time::Instant::now() + REFUSAL_BODY_WAIT);
+        tokio::time::timeout_at(wait_until, refusal_reason(response))
+            .await
+            .unwrap_or(None)
+    };
+    verify_response(status, &reason, &host, code)
+}
+
+/// The push service's error code from a refusal's body, if it names one we know. Only these
+/// fixed codes reach the log: a reply's free text can echo the endpoint or our credentials.
+async fn refusal_reason(response: http::Response) -> Option<&'static str> {
+    match response.read_body(BODY_READ_LIMIT).await {
+        Ok(http::Body::Complete(bytes)) => known_refusal_reason(&bytes),
+        Ok(http::Body::TooLarge) | Err(_) => None,
+    }
+}
+
+/// Error codes push services put in a refusal: APNs' `reason`, FCM's `status` and `errorCode`,
+/// and autopush's `errno` (as `errno <n>`).
+const KNOWN_REFUSAL_REASONS: &[&str] = &[
+    // APNs (Safari and iOS web push)
+    "BadCollapseId",
+    "BadDeviceToken",
+    "BadExpirationDate",
+    "BadJwtToken",
+    "BadMessageId",
+    "BadPath",
+    "BadPriority",
+    "BadTopic",
+    "BadWebPushTopic",
+    "BadWebPushUrgency",
+    "DeviceTokenNotForTopic",
+    "ExpiredProviderToken",
+    "ExpiredToken",
+    "Forbidden",
+    "IdleTimeout",
+    "InternalServerError",
+    "InvalidProviderToken",
+    "MissingProviderToken",
+    "MissingTopic",
+    "PayloadEmpty",
+    "PayloadTooLarge",
+    "ServiceUnavailable",
+    "Shutdown",
+    "TooManyProviderTokenUpdates",
+    "TooManyRequests",
+    "TopicDisallowed",
+    "Unregistered",
+    // FCM
+    "INTERNAL",
+    "INVALID_ARGUMENT",
+    "NOT_FOUND",
+    "PERMISSION_DENIED",
+    "QUOTA_EXCEEDED",
+    "RESOURCE_EXHAUSTED",
+    "SENDER_ID_MISMATCH",
+    "THIRD_PARTY_AUTH_ERROR",
+    "UNAUTHENTICATED",
+    "UNAVAILABLE",
+    "UNREGISTERED",
+    "InvalidRegistration",
+    "NotRegistered",
+    "MismatchSenderId",
+    "MessageTooBig",
+    "UnauthorizedRegistration",
+    // Mozilla autopush `errno`
+    "errno 102",
+    "errno 103",
+    "errno 104",
+    "errno 105",
+    "errno 106",
+    "errno 107",
+    "errno 108",
+    "errno 109",
+    "errno 110",
+    "errno 111",
+    "errno 112",
+    "errno 113",
+    "errno 114",
+    "errno 115",
+    "errno 116",
+    "errno 117",
+    "errno 118",
+    "errno 119",
+    "errno 120",
+    "errno 121",
+    "errno 122",
+    "errno 123",
+    "errno 124",
+    "errno 125",
+    "errno 126",
+    "errno 127",
+    "errno 128",
+    "errno 129",
+    "errno 201",
+    "errno 202",
+    "errno 203",
+    "errno 999",
+];
+
+fn text(value: Option<&serde_json::Value>) -> Option<&str> {
+    value.and_then(serde_json::Value::as_str)
+}
+
+/// The first known code in a refusal body: a JSON reply's `reason`, `error.details[].errorCode`,
+/// `error.status`, `error` or `errno`, or a body that is just a known code.
+fn known_refusal_reason(body: &[u8]) -> Option<&'static str> {
+    let known = |candidate: &str| {
+        KNOWN_REFUSAL_REASONS
+            .iter()
+            .copied()
+            .find(|code| *code == candidate)
+    };
+    let Ok(json) = serde_json::from_slice::<serde_json::Value>(body) else {
+        return std::str::from_utf8(body)
+            .ok()
+            .and_then(|text| known(text.trim()));
+    };
+    let error = json.get("error");
+    let error_codes = error
+        .and_then(|error| error.get("details"))
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|detail| text(detail.get("errorCode")));
+    let errno = json
+        .get("errno")
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|errno| known(&format!("errno {errno}")));
+    [text(json.get("reason"))]
+        .into_iter()
+        .chain(error_codes)
+        .chain([
+            text(error.and_then(|error| error.get("status"))),
+            text(error),
+        ])
+        .flatten()
+        .find_map(known)
+        .or(errno)
 }
 
 /// `WebPush::Request#verify_response`
-fn verify_response(status: u16, reason: &str, host: &str) -> Result<u16, DeliveryError> {
+fn verify_response(
+    status: u16,
+    reason: &str,
+    host: &str,
+    refusal_reason: Option<&'static str>,
+) -> Result<u16, DeliveryError> {
     let error = |kind| {
         Err(DeliveryError::Response {
             kind,
             host: host.to_string(),
             status,
+            reason: refusal_reason,
         })
     };
     let gone = |kind| {
@@ -271,6 +443,7 @@ fn verify_response(status: u16, reason: &str, host: &str) -> Result<u16, Deliver
             kind,
             host: host.to_string(),
             status,
+            reason: refusal_reason,
         })
     };
     match status {

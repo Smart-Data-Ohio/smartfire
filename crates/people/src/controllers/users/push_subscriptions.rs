@@ -105,6 +105,72 @@ pub async fn enroll_for_device(
     }
 }
 
+/// Saves this browser's subscription in place of the user's saved row `replaced_id` (a
+/// background refresh or a key rotation), in one write: 404 when that row is gone (removed from
+/// another device), creating nothing, so a refresh never brings a removed device back; 422 when
+/// the endpoint fails validation; otherwise the matching row is touched, or a new one inserted,
+/// and the replaced row goes when it isn't the one kept.
+pub async fn replace_for_device(
+    c: &mut Ctx,
+    user_id: i64,
+    device_class: Option<DeviceClass>,
+    replaced_id: i64,
+) -> Result {
+    let params = push_subscription_params(c)?;
+    let network = c.app().subscription_network.clone();
+    let value = |key: &str| params.get(key).and_then(|p| p.to_s());
+    let mut subscription = PushSubscription::new(
+        user_id,
+        value("endpoint").as_deref(),
+        value("p256dh_key").as_deref(),
+        value("auth_key").as_deref(),
+        c.request.user_agent(),
+    );
+    subscription.device_class = device_class;
+    let resolved = resolve_endpoint(&subscription, &network).await;
+    let result = c
+        .app()
+        .db
+        .write(move |tx| {
+            let replaced = match PushSubscription::find(tx.conn(), replaced_id) {
+                Ok(saved) if saved.user_id == user_id => saved,
+                Ok(_) | Err(campfire_db::Error::RecordNotFound(_)) => return Ok(Replaced::Gone),
+                Err(error) => return Err(error),
+            };
+            let resolve = |host: &str| resolved.get(host).cloned().flatten();
+            if !subscription.validate(&resolve).is_empty() {
+                return Ok(Replaced::Refused);
+            }
+            let kept = match find_by(tx.conn(), user_id, &params)? {
+                Some(saved) => {
+                    saved.touch_for_device(tx, device_class)?;
+                    saved.id
+                }
+                None => PushSubscription::create(tx, &subscription, &resolve)?.id,
+            };
+            if kept != replaced.id {
+                replaced.destroy(tx)?;
+            }
+            Ok(Replaced::Saved)
+        })
+        .await;
+    match result {
+        Ok(Replaced::Saved) => Ok(c.head(StatusCode::OK)),
+        Ok(Replaced::Gone) => Ok(c.head(StatusCode::NOT_FOUND)),
+        Ok(Replaced::Refused) | Err(campfire_db::Error::RecordInvalid(_)) => {
+            Ok(c.head(StatusCode::UNPROCESSABLE_ENTITY))
+        }
+        Err(error) => Err(Error::internal(error)),
+    }
+}
+
+/// How a replacing save ended.
+enum Replaced {
+    Saved,
+    Gone,
+    Refused,
+}
+
 /// How a new enrollment's write ended: its own row, or the row an overlapping request saved
 /// first (touched when this request's endpoint still validates, refused when it doesn't).
 #[derive(Debug, Clone, Copy)]

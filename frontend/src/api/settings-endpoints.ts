@@ -139,9 +139,17 @@ export const revokeOtherSessions = Effect.fn("api.revokeOtherSessions")(function
 
 const pushReply = wire<PushSubscriptionList>(PushSubscriptionListSchema);
 
-/** `GET /settings/push_subscriptions`: the devices that get push notifications. */
-export const pushSubscriptions = Effect.fn("api.pushSubscriptions")(function* () {
-  return yield* call(get("/settings/push_subscriptions"), pushReply);
+/**
+ * `GET /settings/push_subscriptions`: the devices that get push notifications. With
+ * `expectedUserId` it answers `Conflict` when someone else is signed in.
+ */
+export const pushSubscriptions = Effect.fn("api.pushSubscriptions")(function* (
+  expectedUserId?: number,
+) {
+  const query =
+    expectedUserId === undefined ? undefined : { expectedUserId: String(expectedUserId) };
+
+  return yield* call(get("/settings/push_subscriptions", query), pushReply);
 });
 
 /** `GET /settings/push_subscriptions/key`: the configured public VAPID key. */

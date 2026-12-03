@@ -661,3 +661,244 @@ async fn push_device_class_refresh_reclassifies_existing_subscription_and_skips_
     assert_ne!(saved[0].updated_at, saved[1].updated_at);
     assert_eq!(saved[1].updated_at, saved[2].updated_at);
 }
+
+/// David's saved subscriptions: `(id, endpoint, p256dh_key)`.
+async fn davids_subscriptions(app: &TestApp) -> Vec<(i64, String, String)> {
+    app.db()
+        .read(|conn| campfire_db::PushSubscription::for_user(conn, DAVID))
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|row| {
+            (
+                row.id,
+                row.endpoint.unwrap_or_default(),
+                row.p256dh_key.unwrap_or_default(),
+            )
+        })
+        .collect()
+}
+
+/// Signs David in with none of his seeded subscriptions saved.
+async fn without_davids_subscriptions(app: &TestApp) {
+    app.db()
+        .write(|tx| {
+            tx.conn()
+                .execute("DELETE FROM push_subscriptions WHERE user_id=?", [DAVID])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+fn replacing(endpoint: &str, p256dh: &str, replaced: i64) -> Value {
+    let mut body = body(endpoint, p256dh, "auth");
+    body["replaceSubscriptionId"] = json!(replaced);
+    body
+}
+
+#[tokio::test]
+async fn a_refresh_after_the_device_was_removed_elsewhere_is_not_found_and_saves_nothing() {
+    let Some((app, _, _)) = app(&[]).await else {
+        return;
+    };
+    without_davids_subscriptions(&app).await;
+    let mut spa = app.sign_in(DAVID).await;
+    create(&mut spa, false, ENDPOINT, "p256", "auth").await;
+    let [(id, ..)] = davids_subscriptions(&app).await[..] else {
+        panic!("one subscription");
+    };
+    // Removed from another device between this browser's GET and its refresh.
+    let removed = spa
+        .write(Req::new(Method::DELETE, &format!("{PATH}/{id}")))
+        .await;
+    assert_eq!(removed.status, StatusCode::OK);
+
+    for endpoint in [ENDPOINT, "https://fcm.googleapis.com/fcm/send/rotated"] {
+        let reply = spa
+            .write(json_body(
+                Method::POST,
+                PATH,
+                replacing(endpoint, "p256", id),
+            ))
+            .await;
+        assert_eq!(reply.status, StatusCode::NOT_FOUND, "{}", reply.text());
+        let error: api::ApiErrorResponse = parse(&reply);
+        assert!(matches!(error.error, api::ApiError::NotFound { .. }));
+        assert!(
+            davids_subscriptions(&app).await.is_empty(),
+            "nothing resurrected"
+        );
+    }
+
+    // Someone else's subscription can't be replaced either.
+    let mut kevin = app.sign_in(KEVIN).await;
+    create(&mut kevin, false, ENDPOINT, "kevin", "auth").await;
+    let kevins = app
+        .db()
+        .read(|conn| campfire_db::PushSubscription::for_user(conn, KEVIN))
+        .await
+        .unwrap()[0]
+        .id;
+    let reply = spa
+        .write(json_body(
+            Method::POST,
+            PATH,
+            replacing(ENDPOINT, "p256", kevins),
+        ))
+        .await;
+    assert_eq!(reply.status, StatusCode::NOT_FOUND);
+    assert!(davids_subscriptions(&app).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_save_expecting_someone_else_conflicts_and_saves_nothing() {
+    let Some((app, _, _)) = app(&[]).await else {
+        return;
+    };
+    without_davids_subscriptions(&app).await;
+    let mut spa = app.sign_in(DAVID).await;
+    let expecting = |user: i64| {
+        let mut body = body(ENDPOINT, "p256", "auth");
+        body["expectedUserId"] = json!(user);
+        body
+    };
+
+    // A stale tab still showing Kevin, under David's session.
+    let reply = spa
+        .write(json_body(Method::POST, PATH, expecting(KEVIN)))
+        .await;
+    assert_eq!(reply.status, StatusCode::CONFLICT, "{}", reply.text());
+    let error: api::ApiErrorResponse = parse(&reply);
+    assert!(matches!(error.error, api::ApiError::Conflict { .. }));
+    let saved = app
+        .db()
+        .read(|conn| {
+            conn.query_row(
+                "SELECT COUNT(*) FROM push_subscriptions WHERE endpoint=?",
+                [ENDPOINT],
+                |row| row.get::<_, i64>(0),
+            )
+            .map_err(Into::into)
+        })
+        .await
+        .unwrap();
+    assert_eq!(saved, 0, "no one enrolled");
+
+    let reply = spa
+        .write(json_body(Method::POST, PATH, expecting(DAVID)))
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+    let [(_, endpoint, _)] = &davids_subscriptions(&app).await[..] else {
+        panic!("one subscription");
+    };
+    assert_eq!(endpoint, ENDPOINT);
+}
+
+#[tokio::test]
+async fn a_list_expecting_someone_else_conflicts_and_without_it_lists_as_before() {
+    let Some((app, _, _)) = app(&[]).await else {
+        return;
+    };
+    let mut spa = app.sign_in(DAVID).await;
+    let reply = create(&mut spa, false, ENDPOINT, "p256", "auth").await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+    let listed = |reply: &Reply| {
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+        let list: api::PushSubscriptionList = parse(reply);
+        list.push_subscriptions
+            .iter()
+            .any(|subscription| subscription.endpoint == ENDPOINT)
+    };
+
+    assert!(listed(&spa.send(get(PATH)).await));
+    let davids = spa
+        .send(get(&format!("{PATH}?expectedUserId={DAVID}")))
+        .await;
+    assert!(listed(&davids));
+
+    // A stale tab still showing Kevin, or naming no account at all, under David's session. A bare
+    // key, an array or a hash is present but names no one, so it conflicts rather than lists.
+    for query in [
+        format!("expectedUserId={KEVIN}"),
+        format!("expectedUserId={DAVID}x"),
+        "expectedUserId=".to_string(),
+        "expectedUserId".to_string(),
+        format!("expectedUserId[]={DAVID}"),
+        format!("expectedUserId[a]={DAVID}"),
+    ] {
+        let reply = spa.send(get(&format!("{PATH}?{query}"))).await;
+        assert_eq!(
+            reply.status,
+            StatusCode::CONFLICT,
+            "{query}: {}",
+            reply.text()
+        );
+        let error: api::ApiErrorResponse = parse(&reply);
+        assert!(matches!(error.error, api::ApiError::Conflict { .. }));
+    }
+}
+
+#[tokio::test]
+async fn a_replacing_save_swaps_the_saved_row_in_one_write() {
+    let Some((app, _, _)) = app(&[]).await else {
+        return;
+    };
+    without_davids_subscriptions(&app).await;
+    let mut spa = app.sign_in(DAVID).await;
+    create(&mut spa, false, ENDPOINT, "p256", "auth").await;
+    let [(old, ..)] = davids_subscriptions(&app).await[..] else {
+        panic!("one subscription");
+    };
+
+    // The same subscription refreshed: the row is touched, not replaced.
+    let reply = spa
+        .write(json_body(
+            Method::POST,
+            PATH,
+            replacing(ENDPOINT, "p256", old),
+        ))
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+    assert_eq!(
+        davids_subscriptions(&app).await,
+        [(old, ENDPOINT.to_string(), "p256".to_string())]
+    );
+
+    // A new application server key: a new endpoint replaces the old row.
+    let rotated = "https://fcm.googleapis.com/fcm/send/rotated";
+    let reply = spa
+        .write(json_body(
+            Method::POST,
+            PATH,
+            replacing(rotated, "fresh", old),
+        ))
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+    let list: api::PushSubscriptionList = parse(&reply);
+    let saved = davids_subscriptions(&app).await;
+    assert_eq!(saved.len(), 1, "{saved:?}");
+    assert_ne!(saved[0].0, old);
+    assert_eq!(
+        (saved[0].1.as_str(), saved[0].2.as_str()),
+        (rotated, "fresh")
+    );
+    assert_eq!(
+        list.push_subscriptions
+            .iter()
+            .map(|row| row.id)
+            .collect::<Vec<_>>(),
+        [saved[0].0]
+    );
+
+    // A refused endpoint keeps the row it would have replaced.
+    let reply = spa
+        .write(json_body(
+            Method::POST,
+            PATH,
+            replacing("https://example.com/not-a-push-service", "p256", saved[0].0),
+        ))
+        .await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(davids_subscriptions(&app).await, saved);
+}

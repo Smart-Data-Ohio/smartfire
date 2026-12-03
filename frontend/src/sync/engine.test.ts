@@ -1247,6 +1247,9 @@ describe("resuming", () => {
             resume: { epoch: "e1", seq: 12 },
             topics: [],
             deviceClass: "desktop",
+            // Opening the app moments ago counts as using it.
+            active: true,
+            activeAgeSecs: 0,
           },
         ]);
 

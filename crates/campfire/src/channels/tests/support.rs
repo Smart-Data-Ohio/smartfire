@@ -383,6 +383,24 @@ async fn lease_inspection_retains_its_snapshot_during_unsubscribe() {
     assert!(app.leases().await.is_empty());
 }
 
+/// A classic app socket (`/cable`) on the app served at `addr`, signed in with `cookie`, past its
+/// welcome.
+pub async fn classic_cable(addr: std::net::SocketAddr, cookie: &str) -> Client {
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    let mut request = format!("ws://{addr}/cable").into_client_request().unwrap();
+    let headers = request.headers_mut();
+    headers.insert("origin", format!("http://{addr}").parse().unwrap());
+    headers.insert("cookie", cookie.parse().unwrap());
+    headers.insert(
+        "sec-websocket-protocol",
+        "actioncable-v1-json".parse().unwrap(),
+    );
+    let (socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+    let mut client = Client { socket };
+    assert_eq!(client.next_text().await, r#"{"type":"welcome"}"#);
+    client
+}
+
 pub fn identifier(value: Value) -> String {
     value.to_string()
 }

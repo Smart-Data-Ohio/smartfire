@@ -7,7 +7,7 @@ import { Icon, type IconName } from "../../ui/icons/icon.tsx";
 import { toast } from "../../ui/toast-store.ts";
 import { PaneEmpty, PaneError, PaneListSkeleton } from "../panes/pane-states.tsx";
 import { deviceName } from "./settings-format.ts";
-import { SettingsGroup, SettingsPage, toastFailure } from "./settings-parts.tsx";
+import { SettingsGroup, SettingsPage, toastFailure, useSettings } from "./settings-parts.tsx";
 import { type PushEnrollment, usePushEnrollment } from "./use-push-enrollment.ts";
 
 type Load =
@@ -20,6 +20,8 @@ type Load =
  * a way to stop one.
  */
 export function DevicesSection() {
+  // The account Settings loaded: enabling names it, so it can't enroll whoever signs in meanwhile.
+  const { userId } = useSettings().settings.profile;
   const [load, setLoad] = useState<Load>({ status: "loading" });
   const [busy, setBusy] = useState<number | null>(null);
   const listRevision = useRef(0);
@@ -49,7 +51,7 @@ export function DevicesSection() {
     setLoad({ status: "ready", list });
   }, []);
 
-  const enrollment = usePushEnrollment(replaceList);
+  const enrollment = usePushEnrollment(replaceList, userId);
 
   const reload = () => {
     setLoad({ status: "loading" });
@@ -201,6 +203,29 @@ function browserState(enrollment: PushEnrollment, saved: boolean | null): Browse
     };
   }
 
+  // The browser subscribed but Smartfire has no record of it (the save never landed, or the
+  // device was removed elsewhere): nothing arrives until it's saved, whatever key it was made for.
+  if (enrollment.permission === "granted" && enrollment.subscribed && saved === false) {
+    return {
+      key: "unsaved",
+      icon: "bell-off",
+      title: "Notifications aren't set up yet",
+      text: "This browser agreed to notifications, but Smartfire couldn't save it. Try again to finish.",
+      action: "Finish setting up",
+    };
+  }
+
+  // Saved, but made for a server key Smartfire replaced: the push service refuses its pushes.
+  if (enrollment.permission === "granted" && enrollment.subscribed && enrollment.staleKey) {
+    return {
+      key: "unsaved",
+      icon: "bell-off",
+      title: "Notifications need setting up again",
+      text: "Smartfire changed how it sends notifications, so this browser stopped getting them. Set it up again to finish.",
+      action: "Finish setting up",
+    };
+  }
+
   if (enrollment.permission === "granted" && enrollment.subscribed && saved === true) {
     return {
       key: "on",
@@ -218,17 +243,6 @@ function browserState(enrollment: PushEnrollment, saved: boolean | null): Browse
       title: "Notifications",
       text: "Checking whether this browser is set up…",
       action: null,
-    };
-  }
-
-  // The browser subscribed but the save never reached Smartfire: nothing arrives until it does.
-  if (enrollment.permission === "granted" && enrollment.subscribed) {
-    return {
-      key: "unsaved",
-      icon: "bell-off",
-      title: "Notifications aren't set up yet",
-      text: "This browser agreed to notifications, but Smartfire couldn't save it. Try again to finish.",
-      action: "Finish setting up",
     };
   }
 

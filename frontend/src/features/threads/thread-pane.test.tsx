@@ -590,3 +590,49 @@ describe("ThreadPane, private", () => {
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   });
 });
+
+describe("ThreadPane, reading on arrival", () => {
+  it("leaves a reply unread in an unattended window until the person is back", async () => {
+    let recentlyActive = false;
+    let resume: () => void = () => undefined;
+    const markRead = vi.spyOn(actions.threads, "markRead").mockResolvedValue(undefined);
+
+    vi.spyOn(actions, "isRecentlyActive").mockImplementation(() => recentlyActive);
+    vi.spyOn(actions, "onActive").mockImplementation((listener) => {
+      resume = listener;
+
+      return () => undefined;
+    });
+    stubPane();
+    readyPane(9, false);
+    store.setState({
+      threadMemberships: { 9: membershipFixture(9, { unreadAt: "2026-10-06T11:00:00.000Z" }) },
+    });
+    await mount("/app/r/4/t/9");
+
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(markRead).not.toHaveBeenCalled();
+
+    recentlyActive = true;
+    await act(async () => {
+      resume();
+    });
+    expect(markRead).toHaveBeenCalledWith(9);
+  });
+
+  it("reads a reply on arrival while the person is using the window", async () => {
+    const markRead = vi.spyOn(actions.threads, "markRead").mockResolvedValue(undefined);
+
+    vi.spyOn(actions, "isRecentlyActive").mockReturnValue(true);
+    stubPane();
+    readyPane(9, false);
+    store.setState({
+      threadMemberships: { 9: membershipFixture(9, { unreadAt: "2026-10-06T11:00:00.000Z" }) },
+    });
+    await mount("/app/r/4/t/9");
+
+    expect(markRead).toHaveBeenCalledWith(9);
+  });
+});

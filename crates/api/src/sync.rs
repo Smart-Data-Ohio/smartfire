@@ -3,7 +3,7 @@
 //! `WorkspacePresenceChannel`), and how the broadcast points render their JSON twins
 //! ([`Renderer`]).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 #[cfg(feature = "test-support")]
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
@@ -13,8 +13,11 @@ use campfire_app::app::AppState;
 use campfire_app::cable::sync::{self as twins, SyncRenderer};
 use campfire_app::cable::{CableUser, room_gid, thread_gid};
 use campfire_cable::sync::{SyncHandler, SyncSession};
-use campfire_db::{Connection, Membership, Message, Room, WorkspacePresenceLease};
+use campfire_db::{
+    Connection, Membership, Message, Room, RoomCounts, Timestamp, WorkspacePresenceLease,
+};
 use campfire_runtime::concerns::expire_idle_timed_out_session;
+use jiff::SignedDuration;
 
 use crate::dto;
 
@@ -378,12 +381,15 @@ impl twins::Reader for PooledReader<'_> {
 /// Opens a [`Session`] per connection.
 pub struct Handler {
     app: Weak<AppState>,
+    /// The database's, shared with the classic `PresenceChannel`.
+    room_counts: Arc<RoomCounts>,
 }
 
 impl Handler {
     pub fn new(app: &Arc<AppState>) -> Self {
         Self {
             app: Arc::downgrade(app),
+            room_counts: app.db.room_counts().clone(),
         }
     }
 }
@@ -398,16 +404,25 @@ impl SyncHandler<CableUser> for Handler {
         &self,
         user: Arc<CableUser>,
         device_class: Option<api::DeviceClass>,
+        active: Option<bool>,
+        active_age_secs: Option<u32>,
     ) -> Box<dyn SyncSession> {
         let mut session = Session {
             app: self.app.clone(),
             user,
+            connection: self.room_counts.next_connection(),
+            room_counts: self.room_counts.clone(),
             lease: None,
             device_class: device_class.map(dto::device_class),
-            present: BTreeSet::new(),
+            present: BTreeMap::new(),
+            room_connections_active: false,
         };
         if let Some(app) = session.app.upgrade() {
-            session.establish(&app).await;
+            let active_age = SignedDuration::from_secs(active_age_secs.unwrap_or(0).into());
+            session
+                .establish(&app, active.unwrap_or(true), active_age, None)
+                .await;
+            session.room_connections_active = session.lease_active(&app);
         }
         Box::new(session)
     }
@@ -417,9 +432,40 @@ impl SyncHandler<CableUser> for Handler {
 pub struct Session {
     app: Weak<AppState>,
     user: Arc<CableUser>,
+    /// This connection's number in `room_counts`.
+    connection: u64,
+    room_counts: Arc<RoomCounts>,
     lease: Option<WorkspacePresenceLease>,
     device_class: Option<campfire_db::DeviceClass>,
-    present: BTreeSet<i64>,
+    /// The rooms the person is looking at (at most [`MAX_PRESENT_ROOMS`], each one they're a
+    /// member of), and whether this connection may hold a count in each one's membership
+    /// connections (`room_counts` says whether it does).
+    present: BTreeMap<i64, bool>,
+    /// Whether this connection holds a membership connection in each room in `present`. Only an
+    /// active tab does: an idle one looks at its rooms without reading them, so their messages
+    /// still mark them unread and push to the person's phone.
+    room_connections_active: bool,
+}
+
+impl Drop for Session {
+    /// A connection that ended holds no counts, even one whose release didn't go through.
+    fn drop(&mut self) {
+        self.room_counts.forget(self.connection, None);
+    }
+}
+
+/// How many rooms one connection may report looking at. The app shows one at a time; the cap
+/// bounds what a client can make the server remember.
+const MAX_PRESENT_ROOMS: usize = 64;
+
+/// The outcome of applying a change to the person's membership in a room.
+enum MembershipChange {
+    /// Saved.
+    Applied,
+    /// The person isn't a member of the room.
+    NotMember,
+    /// The write failed (and was logged).
+    Failed,
 }
 
 /// A conversation topic: `room:<id>` or `thread:<id>`.
@@ -466,8 +512,16 @@ impl Conversation {
 }
 
 impl Session {
-    /// `WorkspacePresenceChannel#subscribed`: a lease for this connection.
-    async fn establish(&mut self, app: &AppState) {
+    /// `WorkspacePresenceChannel#subscribed`: a lease for this connection, idle from the start
+    /// unless the tab reported input (`active_age` ago), or `previous_active_at`, a pruned
+    /// lease's input time, is still recent.
+    async fn establish(
+        &mut self,
+        app: &AppState,
+        active: bool,
+        active_age: SignedDuration,
+        previous_active_at: Option<Timestamp>,
+    ) {
         let (user_id, session_id) = (self.user.id, self.user.session_id);
         let user = self.user.clone();
         let presence_app = self.app.clone();
@@ -475,11 +529,14 @@ impl Session {
         match app
             .db
             .write(move |tx| {
-                let lease = WorkspacePresenceLease::establish_for_device(
+                let lease = WorkspacePresenceLease::reestablish_for_device(
                     tx,
                     user_id,
                     session_id,
                     device_class,
+                    active,
+                    active_age,
+                    previous_active_at,
                 )?;
                 if lease.is_some() {
                     publish_presence_after_commit(tx, presence_app, &user);
@@ -493,7 +550,119 @@ impl Session {
         }
     }
 
-    /// Applies `change` to the person's membership in `room_id`; false when there's none.
+    /// Whether the person used this tab within `IDLE_AFTER`.
+    fn lease_active(&self, app: &AppState) -> bool {
+        let now = app.db.env().now();
+        self.lease
+            .as_ref()
+            .is_some_and(|lease| lease.is_active(now))
+    }
+
+    /// Brings the open rooms' membership connections in line with the tab's activity: a tab
+    /// that went idle releases them, one used again takes them back without reading the rooms
+    /// (the app marks them read once the person is looking), and an active one renews them. A
+    /// room the person is no longer a member of is forgotten, by an idle tab too, so it doesn't
+    /// take one of the [`MAX_PRESENT_ROOMS`].
+    async fn sync_room_connections(&mut self, app: &AppState) {
+        let active = self.lease_active(app);
+        self.room_connections_active = active;
+        let rooms: Vec<_> = self
+            .present
+            .iter()
+            .map(|(&id, &counted)| (id, counted))
+            .collect();
+        for (room_id, counted) in rooms {
+            let change = match (active, counted) {
+                (true, _) => self.count_room(app, room_id, false).await,
+                (false, true) => self.release_room(app, room_id).await,
+                (false, false) => continue,
+            };
+            match change {
+                MembershipChange::NotMember => self.forget_room(room_id),
+                MembershipChange::Applied => {
+                    self.present.insert(room_id, active);
+                }
+                // Unchanged, as `room_counts` is: the next heartbeat tries again.
+                MembershipChange::Failed => {}
+            }
+        }
+        if !active {
+            self.forget_departed_rooms(app).await;
+        }
+    }
+
+    /// Counts this connection in the room's membership connections, or renews the count it
+    /// already holds. With `read`, as `PresenceChannel#subscribed` does, it also reads the room.
+    /// A count that lapsed (nobody renewed the room within `CONNECTION_TTL`) is reset: the
+    /// connection then holds the only one.
+    async fn count_room(&self, app: &AppState, room_id: i64, read: bool) -> MembershipChange {
+        let (counts, connection) = (self.room_counts.clone(), self.connection);
+        self.with_membership(app, room_id, move |membership, tx| {
+            counts.count(tx, membership, connection, read)
+        })
+        .await
+    }
+
+    /// Takes this connection's count out of the room's membership connections, when it still
+    /// holds one: a count that lapsed and was reset by another tab belongs to that tab.
+    async fn release_room(&self, app: &AppState, room_id: i64) -> MembershipChange {
+        let (counts, connection) = (self.room_counts.clone(), self.connection);
+        self.with_membership(app, room_id, move |membership, tx| {
+            counts.release(tx, membership, connection)
+        })
+        .await
+    }
+
+    /// Forgets a room the person is no longer a member of.
+    fn forget_room(&mut self, room_id: i64) {
+        self.present.remove(&room_id);
+        self.room_counts.forget(self.connection, Some(room_id));
+    }
+
+    /// Forgets the open rooms the person has left, in one read.
+    async fn forget_departed_rooms(&mut self, app: &AppState) {
+        if self.present.is_empty() {
+            return;
+        }
+        let (user_id, rooms) = (
+            self.user.id,
+            self.present.keys().copied().collect::<Vec<_>>(),
+        );
+        let departed = app
+            .db
+            .read(move |conn| {
+                let mut departed = Vec::new();
+                for room_id in rooms {
+                    if Membership::find_by_room_and_user(conn, room_id, user_id)?.is_none() {
+                        departed.push(room_id);
+                    }
+                }
+                Ok(departed)
+            })
+            .await;
+        match departed {
+            Ok(departed) => departed
+                .into_iter()
+                .for_each(|room_id| self.forget_room(room_id)),
+            Err(error) => {
+                tracing::warn!(%error, user_id, "sync: open rooms' memberships not read")
+            }
+        }
+    }
+
+    /// Whether the person is a member of `room_id`, read without changing anything.
+    async fn is_member(&self, app: &AppState, room_id: i64) -> bool {
+        let user_id = self.user.id;
+        app.db
+            .read(move |conn| Membership::find_by_room_and_user(conn, room_id, user_id))
+            .await
+            .inspect_err(
+                |error| tracing::warn!(%error, room_id, user_id, "sync: membership not read"),
+            )
+            .is_ok_and(|membership| membership.is_some())
+    }
+
+    /// Applies `change` to the person's membership in `room_id`.
     async fn with_membership(
         &self,
         app: &AppState,
@@ -501,20 +670,23 @@ impl Session {
         change: impl FnOnce(&mut Membership, &mut campfire_db::Tx<'_>) -> campfire_db::Result<()>
         + Send
         + 'static,
-    ) -> bool {
+    ) -> MembershipChange {
         let user_id = self.user.id;
         let result = app
             .db
             .write(move |tx| {
-                match Membership::find_by_room_and_user(tx.conn(), room_id, user_id)? {
-                    Some(mut membership) => change(&mut membership, tx).map(|()| true),
-                    None => Ok(false),
-                }
+                let Some(mut membership) =
+                    Membership::find_by_room_and_user(tx.conn(), room_id, user_id)?
+                else {
+                    return Ok(MembershipChange::NotMember);
+                };
+                change(&mut membership, tx)?;
+                Ok(MembershipChange::Applied)
             })
             .await;
         result.unwrap_or_else(|error| {
             tracing::warn!(%error, room_id, user_id, "sync: membership presence not saved");
-            false
+            MembershipChange::Failed
         })
     }
 }
@@ -821,19 +993,34 @@ impl SyncSession for Session {
         twins::typing(&app.cable, topic, self.user.id, on);
     }
 
-    /// `PresenceChannel#subscribed`: the person is in the room, which they've now read.
+    /// `PresenceChannel#subscribed`: the person is in the room, which they've now read. An idle
+    /// tab only notes the room; it connects (without reading it) once the person is back.
     async fn present(&mut self, room_id: i64) {
         let Some(app) = self.app.upgrade() else {
             return;
         };
-        if self.present.contains(&room_id) {
+        if self.present.contains_key(&room_id) {
             return;
         }
-        if self
-            .with_membership(&app, room_id, |membership, tx| membership.present(tx))
-            .await
-        {
-            self.present.insert(room_id);
+        if self.present.len() >= MAX_PRESENT_ROOMS {
+            tracing::debug!(
+                room_id,
+                user_id = self.user.id,
+                "sync: too many rooms present"
+            );
+            return;
+        }
+        if self.room_connections_active != self.lease_active(&app) {
+            self.sync_room_connections(&app).await;
+        }
+        if !self.room_connections_active {
+            if self.is_member(&app, room_id).await {
+                self.present.insert(room_id, false);
+            }
+            return;
+        }
+        if let MembershipChange::Applied = self.count_room(&app, room_id, true).await {
+            self.present.insert(room_id, true);
             campfire_app::cable::broadcasts::read_room(&app.cable, self.user.id, room_id);
             app.broadcasts.sync_read_row(self.user.id, room_id);
         }
@@ -844,9 +1031,11 @@ impl SyncSession for Session {
         let Some(app) = self.app.upgrade() else {
             return;
         };
-        if self.present.remove(&room_id) {
-            self.with_membership(&app, room_id, |membership, tx| membership.disconnected(tx))
-                .await;
+        if self.present.remove(&room_id) == Some(true)
+            && let MembershipChange::NotMember = self.release_room(&app, room_id).await
+        {
+            // No membership left to count in: drop the hold now rather than at close.
+            self.room_counts.forget(self.connection, Some(room_id));
         }
     }
 
@@ -888,17 +1077,18 @@ impl SyncSession for Session {
         match result {
             Ok(None) => return false,
             Ok(Some((lease, true))) => self.lease = lease,
-            Ok(Some((_, false))) => self.establish(&app).await,
+            Ok(Some((_, false))) => {
+                let previous_active_at = self.lease.as_ref().and_then(|lease| lease.last_active_at);
+                self.establish(&app, active, SignedDuration::ZERO, previous_active_at)
+                    .await;
+            }
             Err(error) => {
                 tracing::warn!(%error, user_id = self.user.id, "sync: heartbeat not saved")
             }
         }
-        for room_id in self.present.clone() {
-            self.with_membership(&app, room_id, |membership, tx| {
-                membership.refresh_connection(tx)
-            })
-            .await;
-        }
+        // A window left open and unattended past `IDLE_AFTER` stops counting as looking at its
+        // rooms, so their messages push to the person's phone and mark them unread.
+        self.sync_room_connections(&app).await;
         true
     }
 
@@ -906,9 +1096,10 @@ impl SyncSession for Session {
         let Some(app) = self.app.upgrade() else {
             return;
         };
-        for room_id in std::mem::take(&mut self.present) {
-            self.with_membership(&app, room_id, |membership, tx| membership.disconnected(tx))
-                .await;
+        for (room_id, counted) in std::mem::take(&mut self.present) {
+            if counted {
+                self.release_room(&app, room_id).await;
+            }
         }
         if let Some(mut lease) = self.lease.take() {
             let user = self.user.clone();

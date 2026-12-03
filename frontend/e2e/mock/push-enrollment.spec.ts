@@ -256,7 +256,13 @@ test("a delayed initial device read cannot overwrite successful enrollment", asy
   const captured = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
 
-  await page.route("**/api/v1/settings/push_subscriptions", async (route) => {
+  // Holds only the Devices section's own read. The startup refresh and enabling name the account
+  // they expect (`?expectedUserId=`), and pass through.
+  const sectionRead = (url: URL) =>
+    url.pathname === "/api/v1/settings/push_subscriptions" &&
+    !url.searchParams.has("expectedUserId");
+
+  await page.route(sectionRead, async (route) => {
     if (route.request().method() !== "GET") {
       await route.continue();
 

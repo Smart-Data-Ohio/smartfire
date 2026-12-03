@@ -91,8 +91,17 @@ struct PushService {
 }
 
 async fn push_service(status: u16, reason: &str) -> PushService {
-    let mut route = Route::new("POST", "*", "", status);
+    push_service_replying(status, reason, Vec::new()).await
+}
+
+async fn push_service_replying(status: u16, reason: &str, body: Vec<u8>) -> PushService {
+    let mut route = Route::new("POST", "*", "", status).body(body);
     route.reason = reason.into();
+    push_service_with(route).await
+}
+
+/// A push service answering every subscription path with `route`.
+async fn push_service_with(route: Route) -> PushService {
     let routes = [
         "/fcm/send/abc",
         "/fcm/send/123",
@@ -424,6 +433,157 @@ async fn raises_what_the_gem_raises() {
             "{status} {reason}"
         );
     }
+}
+
+async fn refusal(service: &PushService) -> DeliveryError {
+    let subscription = Receiver::new().subscription(1, "https://fcm.googleapis.com/fcm/send/abc");
+    notification(subscription)
+        .deliver(&service.net, &vapid())
+        .await
+        .unwrap_err()
+}
+
+#[tokio::test]
+async fn a_refusal_names_only_a_known_push_service_reason() {
+    let sensitive = [
+        "https://fcm.googleapis.com/fcm/send/abc",
+        "fcm/send",
+        "vapid t=",
+        "secret-token",
+        "Requested entity",
+        "please",
+    ];
+    for (status, reply, expected) in [
+        (
+            400,
+            br#"{"reason": "BadDeviceToken"}"#.to_vec(),
+            "WebPush::ResponseError: host: fcm.googleapis.com, status: 400, reason: BadDeviceToken",
+        ),
+        (
+            404,
+            br#"{"error": {"code": 404, "message": "Requested entity https://fcm.googleapis.com/fcm/send/abc vapid t=secret-token", "status": "NOT_FOUND", "details": [{"@type": "type.googleapis.com/google.firebase.fcm.v1.FcmError", "errorCode": "UNREGISTERED"}]}}"#.to_vec(),
+            "WebPush::InvalidSubscription: host: fcm.googleapis.com, status: 404, reason: UNREGISTERED",
+        ),
+        (
+            400,
+            br#"{"error": {"code": 400, "message": "secret-token", "status": "INVALID_ARGUMENT"}}"#.to_vec(),
+            "WebPush::ResponseError: host: fcm.googleapis.com, status: 400, reason: INVALID_ARGUMENT",
+        ),
+        (
+            410,
+            br#"{"code": 410, "errno": 103, "error": "Gone", "message": "https://fcm.googleapis.com/fcm/send/abc", "more_info": "please"}"#.to_vec(),
+            "WebPush::ExpiredSubscription: host: fcm.googleapis.com, status: 410, reason: errno 103",
+        ),
+        (
+            400,
+            b"  UnauthorizedRegistration\n".to_vec(),
+            "WebPush::ResponseError: host: fcm.googleapis.com, status: 400, reason: UnauthorizedRegistration",
+        ),
+        (
+            400,
+            br#"{"reason": "secret-token https://fcm.googleapis.com/fcm/send/abc"}"#.to_vec(),
+            "WebPush::ResponseError: host: fcm.googleapis.com, status: 400",
+        ),
+        (
+            500,
+            b"please retry: vapid t=secret-token for https://fcm.googleapis.com/fcm/send/abc".to_vec(),
+            "WebPush::PushServiceError: host: fcm.googleapis.com, status: 500",
+        ),
+        (
+            400,
+            "\u{e9}t\u{e9} \u{1F525} BadDeviceToken".as_bytes().to_vec(),
+            "WebPush::ResponseError: host: fcm.googleapis.com, status: 400",
+        ),
+    ] {
+        let service = push_service_replying(status, "Refused", reply).await;
+        let error = refusal(&service).await;
+        let message = error.to_string();
+        assert_eq!(message, expected);
+        for text in sensitive {
+            assert!(!message.contains(text), "{message:?} leaks {text:?}");
+        }
+    }
+
+    let service = push_service(403, "Forbidden").await;
+    assert_eq!(
+        refusal(&service).await.to_string(),
+        "WebPush::Unauthorized: host: fcm.googleapis.com, status: 403"
+    );
+}
+
+#[tokio::test]
+async fn an_oversized_refusal_body_is_left_unread_and_keeps_its_status() {
+    let reply = "\u{e9}\u{1F525}secret-token ".repeat(2000).into_bytes();
+    assert!(reply.len() > 8 * 1024);
+    let service = push_service_replying(410, "Gone", reply).await;
+    let error = refusal(&service).await;
+    assert_eq!(
+        (error.class_name(), error.invalidates_subscription()),
+        ("WebPush::ExpiredSubscription", true)
+    );
+    assert_eq!(
+        error.to_string(),
+        "WebPush::ExpiredSubscription: host: fcm.googleapis.com, status: 410"
+    );
+}
+
+#[tokio::test]
+async fn a_stalled_refusal_body_still_reports_the_gone_status() {
+    let mut route = Route::new("POST", "*", "/fcm/send/abc", 410)
+        .header("Content-Length", "4096")
+        .body(br#"{"reason": "Unreg"#.to_vec());
+    route.reason = "Gone".into();
+    route.hold_open = Duration::from_secs(60);
+    let service = push_service_with(route).await;
+    let started = std::time::Instant::now();
+    let error = refusal(&service).await;
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "waited {:?} for the body",
+        started.elapsed()
+    );
+    assert_eq!(
+        (error.class_name(), error.invalidates_subscription()),
+        ("WebPush::ExpiredSubscription", true)
+    );
+    assert_eq!(
+        error.to_string(),
+        "WebPush::ExpiredSubscription: host: fcm.googleapis.com, status: 410"
+    );
+}
+
+/// A resolver that never answers.
+struct StalledResolver;
+
+impl campfire_app::net::Resolver for StalledResolver {
+    fn lookup<'a>(
+        &'a self,
+        _: &'a str,
+    ) -> campfire_app::net::BoxFuture<'a, std::io::Result<Vec<std::net::IpAddr>>> {
+        Box::pin(std::future::pending())
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_delivery_deadline_covers_a_stalled_lookup() {
+    let service = push_service(201, "Created").await;
+    let mut net = service.net.clone();
+    net.resolver = Arc::new(StalledResolver);
+    let subscription = Receiver::new().subscription(1, "https://fcm.googleapis.com/fcm/send/abc");
+    let started = tokio::time::Instant::now();
+    let error = notification(subscription)
+        .deliver(&net, &vapid())
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            error,
+            DeliveryError::Http(campfire_app::net::http::HttpError::OpenTimeout)
+        ),
+        "{error:?}"
+    );
+    assert_eq!(started.elapsed(), Duration::from_secs(30));
+    assert!(service.dialer.dialed.lock().unwrap().is_empty());
 }
 
 #[tokio::test]

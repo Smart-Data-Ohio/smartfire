@@ -1217,16 +1217,24 @@ export class Engine extends Context.Service<
 
       const greet = (sender: SyncSender) =>
         Effect.gen(function* () {
-          const hello: ClientFrame = {
+          const resume = yield* cursor.get;
+          const subscribed = [...(yield* topics.subscribed)];
+          const { active, activeAgeSecs } = yield* presence.helloActive;
+
+          const hello: Extract<ClientFrame, { t: "hello" }> = {
             t: "hello",
             v: 1,
-            resume: yield* cursor.get,
-            topics: [...(yield* topics.subscribed)],
+            resume,
+            topics: subscribed,
             deviceClass: browserDeviceClass(),
+            active,
           };
 
+          if (activeAgeSecs !== undefined) hello.activeAgeSecs = activeAgeSecs;
+
           yield* sender.send(hello);
-          yield* presence.greet(sender);
+          // The `hello` decides: input arriving since must not read rooms an idle hello held back.
+          yield* presence.greet(sender, active);
         });
 
       /**

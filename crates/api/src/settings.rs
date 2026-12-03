@@ -1016,11 +1016,16 @@ async fn save_notifications(c: &mut Ctx) -> Result {
                     if !clearing_existing {
                         campfire_db::WorkspaceCategory::find(tx.conn(), change.category_id)?;
                         if !viewer_is_admin {
-                            let visible = campfire_db::WorkspaceCategory::visible_rooms(tx.conn(), id)?
-                                .into_iter()
-                                .any(|room| room.workspace_category_id == Some(change.category_id));
+                            let visible =
+                                campfire_db::WorkspaceCategory::visible_rooms(tx.conn(), id)?
+                                    .into_iter()
+                                    .any(|room| {
+                                        room.workspace_category_id == Some(change.category_id)
+                                    });
                             if !visible {
-                                return Err(campfire_db::Error::RecordNotFound("WorkspaceCategory"));
+                                return Err(campfire_db::Error::RecordNotFound(
+                                    "WorkspaceCategory",
+                                ));
                             }
                         }
                     }
@@ -1088,9 +1093,7 @@ fn apply_mute_duration(
     } else {
         mutes.insert(
             target_id,
-            seconds.map(|seconds| {
-                now.since(jiff::SignedDuration::from_secs(seconds)).jiff()
-            }),
+            seconds.map(|seconds| now.since(jiff::SignedDuration::from_secs(seconds)).jiff()),
         );
     }
 }
@@ -1379,9 +1382,35 @@ async fn push_subscription_list(c: &mut Ctx, user_id: i64) -> Result {
     c.json(StatusCode::OK, &list)
 }
 
+/// With `?expectedUserId=` naming anyone but the signed-in person (or not a whole number, or not
+/// a single value at all) it 409s, so a tab still showing an earlier account learns that before
+/// it changes this browser's subscription. Without it the list is answered as before.
 async fn index_push_subscriptions(c: &mut Ctx) -> Result {
     let user = human_viewer(c).await?;
+    if c.param("expectedUserId")
+        .is_some_and(|expected| !names_user(expected, user.id))
+    {
+        return Err(signed_in_as_someone_else(c));
+    }
     push_subscription_list(c, user.id).await
+}
+
+/// Whether a query parameter is exactly the whole number `user_id`: a bare key, an array or a
+/// hash names no one.
+fn names_user(param: &Param, user_id: i64) -> bool {
+    param
+        .as_str()
+        .is_some_and(|expected| expected.parse::<i64>() == Ok(user_id))
+}
+
+/// A push change from a tab that expected another account than the session's.
+fn signed_in_as_someone_else(c: &mut Ctx) -> Error {
+    fail(
+        c,
+        api::ApiError::Conflict {
+            message: "Signed in as someone else.".into(),
+        },
+    )
 }
 
 async fn show_push_public_key(c: &mut Ctx) -> Result {
@@ -1395,11 +1424,16 @@ async fn show_push_public_key(c: &mut Ctx) -> Result {
 }
 
 /// Run the classic controller: exact-key matches are revalidated and touched, and a changed
-/// key creates a distinct row. Its DNS guard, user agent, timestamps and lack of side effects
-/// remain the classic ones.
+/// key creates a distinct row. With `replaceSubscriptionId` the save instead replaces that
+/// saved row, and 404s without saving once it's gone. An `expectedUserId` naming someone other
+/// than the signed-in person 409s before anything is saved. Its DNS guard, user agent, timestamps
+/// and lack of side effects remain the classic ones.
 async fn enroll_push_subscription(c: &mut Ctx) -> Result {
     let user = human_viewer(c).await?;
     let input: api::CreatePushSubscription = body(c).await?;
+    if input.expected_user_id.is_some_and(|id| id != user.id) {
+        return Err(signed_in_as_someone_else(c));
+    }
     let device_class = input.device_class.map(crate::dto::device_class);
     let params = [
         ("endpoint".into(), Param::Str(input.endpoint)),
@@ -1409,7 +1443,15 @@ async fn enroll_push_subscription(c: &mut Ctx) -> Result {
     .into_iter()
     .collect();
     c.params.insert("push_subscription", Param::Hash(params));
-    let response = push_subscriptions::enroll_for_device(c, user.id, device_class).await?;
+    let response = match input.replace_subscription_id {
+        Some(replaced_id) => {
+            push_subscriptions::replace_for_device(c, user.id, device_class, replaced_id).await?
+        }
+        None => push_subscriptions::enroll_for_device(c, user.id, device_class).await?,
+    };
+    if response.status == StatusCode::NOT_FOUND {
+        return Err(fail(c, not_found()));
+    }
     if response.status == StatusCode::UNPROCESSABLE_ENTITY {
         return Err(fail(
             c,

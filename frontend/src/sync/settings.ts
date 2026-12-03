@@ -6,6 +6,7 @@
  */
 
 import { Effect } from "effect";
+import { signOut } from "../api/auth-endpoints.ts";
 import {
   addEmailAddress,
   emailAddresses,
@@ -97,6 +98,7 @@ import { serverNow } from "../store/server-clock.ts";
 import type { State } from "../store/state.ts";
 import { mutations, sidebarRowClock, store } from "../store/store.ts";
 import { loadUnreadCount } from "./activity-actions.ts";
+import { type SignedOutHere, signOutWithPushCleanup } from "./push-enrollment.ts";
 import { runAction } from "./runtime.ts";
 import { applySettingsSnapshot, beginSettingsEpoch, settingsEpoch } from "./settings-snapshot.ts";
 import { onResync } from "./signals.ts";
@@ -106,6 +108,7 @@ export {
   inspectPush,
   type PushEnrollmentOutcome,
   type PushPermission,
+  type SignedOutHere,
   unsubscribePushEndpoint,
 } from "./push-enrollment.ts";
 
@@ -255,9 +258,19 @@ export const settings = {
   revokeSession: (sessionId: number, endpoint: string | null = null): Promise<SessionList> =>
     runAction(revokeSession(sessionId, endpoint)),
 
+  /**
+   * Signs this browser out and drops its push subscription with it, on the server and then in
+   * the browser. Rejects, changing nothing locally, when the server keeps the session.
+   */
+  signOutHere: (): Promise<SignedOutHere> =>
+    signOutWithPushCleanup((endpoint) =>
+      runAction(signOut({ pushSubscriptionEndpoint: endpoint })),
+    ),
+
   revokeOtherSessions: (): Promise<SessionList> => runAction(revokeOtherSessions()),
 
-  pushSubscriptions: (): Promise<PushSubscriptionList> => runAction(pushSubscriptions()),
+  pushSubscriptions: (expectedUserId?: number): Promise<PushSubscriptionList> =>
+    runAction(pushSubscriptions(expectedUserId)),
 
   pushPublicKey: (): Promise<PushPublicKey> => runAction(pushPublicKey()),
 

@@ -28,6 +28,16 @@ pub enum ClientFrame {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         device_class: Option<crate::DeviceClass>,
+        /// Whether the person used this tab recently. Absent (older clients) counts as active;
+        /// false opens an idle lease that doesn't hold back the person's mobile pushes.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        active: Option<bool>,
+        /// Seconds since the person last used this tab, when `active`: a reconnect near the
+        /// idle cutoff keeps its input time instead of restarting it. Absent counts as zero.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        active_age_secs: Option<u32>,
     },
     Sub {
         topics: Vec<String>,

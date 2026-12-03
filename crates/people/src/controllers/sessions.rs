@@ -117,10 +117,10 @@ async fn destroy_response(c: &mut Ctx, mode: ResponseMode) -> Result {
             );
         }
     }
-    remove_push_subscription(c).await?;
+    let push = remove_push_subscription(c).await?;
     concerns::terminate_current_session(c).await?;
     let root = c.url_for(&campfire_routes::root());
-    mode.navigate(c, &root)
+    mode.signed_out(c, &root, push)
 }
 
 /// `redirect_to first_run_url if User.none?`
@@ -173,22 +173,39 @@ pub async fn record_sign_in_failure(c: &Ctx, method: &'static str, email: String
         .map_err(Error::internal)
 }
 
-/// `Push::Subscription.destroy_by(endpoint: params[:push_subscription_endpoint], user_id: Current.user.id)`
-pub(crate) async fn remove_push_subscription(c: &mut Ctx) -> Result<()> {
+/// What signing out did with the push subscription endpoint the request named.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PushRelease {
+    /// The request named no endpoint.
+    NotNamed,
+    /// The signed-in person had no saved subscription to it (removed elsewhere already).
+    NotFound,
+    /// Removed the saved subscription of `owner_id`, the person the session belonged to.
+    Removed { owner_id: i64 },
+}
+
+/// `Push::Subscription.destroy_by(endpoint: params[:push_subscription_endpoint], user_id: Current.user.id)`.
+pub(crate) async fn remove_push_subscription(c: &mut Ctx) -> Result<PushRelease> {
     let Some(endpoint) = c
         .param_str("push_subscription_endpoint")
         .map(str::to_string)
     else {
-        return Ok(());
+        return Ok(PushRelease::NotNamed);
     };
     let Some(user_id) = current_user(c).map(|user| user.id) else {
-        return Ok(());
+        return Ok(PushRelease::NotFound);
     };
-    c.app()
+    let removed = c
+        .app()
         .db
         .write(move |tx| PushSubscription::destroy_by_endpoint(tx, user_id, &endpoint))
         .await
-        .map_err(Error::internal)
+        .map_err(Error::internal)?;
+    Ok(if removed {
+        PushRelease::Removed { owner_id: user_id }
+    } else {
+        PushRelease::NotFound
+    })
 }
 
 // --- Rate limiting ---------------------------------------------------------------------------------

@@ -1413,6 +1413,104 @@ async fn google_start_shares_the_authorization_url_flow_cookie_and_return_path()
 }
 
 #[tokio::test]
+async fn json_sign_out_reports_whether_it_removed_the_push_subscription() {
+    const ENDPOINT: &str = "https://fcm.googleapis.com/reported-logout";
+    let app = app().await;
+    app.db()
+        .write(|tx| {
+            let subscription = campfire_db::PushSubscription::new(
+                DAVID,
+                Some(ENDPOINT),
+                Some("p256dh"),
+                Some("auth"),
+                None,
+            );
+            campfire_db::PushSubscription::create(tx, &subscription, &|_| {
+                Some("198.51.100.1".into())
+            })?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let sign_out = || {
+        json_request(
+            Method::DELETE,
+            "/api/v1/session",
+            json!({"pushSubscriptionEndpoint": ENDPOINT}),
+        )
+    };
+
+    let removed = app.sign_in(DAVID).await.write(sign_out()).await;
+    // Removed elsewhere already (another session's sign-out, Settings, or a gone endpoint).
+    let already_gone = app.sign_in(DAVID).await.write(sign_out()).await;
+
+    assert_eq!(
+        removed.json(),
+        json!({"kind":"navigate","location":"http://campfire.test/","pushSubscriptionRemoved":true,"pushSubscriptionOwnerId":DAVID})
+    );
+    assert_eq!(
+        already_gone.json(),
+        json!({"kind":"navigate","location":"http://campfire.test/","pushSubscriptionRemoved":false})
+    );
+}
+
+/// A tab still showing David signs out while the cookie is Jason's: the answer names Jason, whose
+/// row went, so the tab can't remember the subscription for David.
+#[tokio::test]
+async fn json_sign_out_names_the_session_owner_whose_push_subscription_it_removed() {
+    use crate::controllers::presenters::test_support::JASON;
+    const ENDPOINT: &str = "https://fcm.googleapis.com/shared-browser";
+    let app = app().await;
+    app.db()
+        .write(|tx| {
+            for user_id in [DAVID, JASON] {
+                let subscription = campfire_db::PushSubscription::new(
+                    user_id,
+                    Some(ENDPOINT),
+                    Some("p256dh"),
+                    Some("auth"),
+                    None,
+                );
+                campfire_db::PushSubscription::create(tx, &subscription, &|_| {
+                    Some("198.51.100.1".into())
+                })?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let reply = app
+        .sign_in(JASON)
+        .await
+        .write(json_request(
+            Method::DELETE,
+            "/api/v1/session",
+            json!({"pushSubscriptionEndpoint": ENDPOINT}),
+        ))
+        .await;
+
+    assert_eq!(
+        reply.json(),
+        json!({"kind":"navigate","location":"http://campfire.test/","pushSubscriptionRemoved":true,"pushSubscriptionOwnerId":JASON})
+    );
+    let owners = app
+        .db()
+        .read(|conn| {
+            Ok(
+                campfire_db::PushSubscription::for_users(conn, &[DAVID, JASON])?
+                    .into_iter()
+                    .filter(|subscription| subscription.endpoint.as_deref() == Some(ENDPOINT))
+                    .map(|subscription| subscription.user_id)
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .await
+        .unwrap();
+    assert_eq!(owners, vec![DAVID], "only the session owner's row goes");
+}
+
+#[tokio::test]
 async fn google_unconfigured_and_authenticated_and_signed_out_logout_answer_json_next_actions() {
     let app = app().await;
     let mut browser = app.anonymous();

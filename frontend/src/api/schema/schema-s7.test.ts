@@ -117,6 +117,12 @@ describe("S7 settings schemas", () => {
       p256dhKey: "p256",
       authKey: "auth",
     });
+    roundTrips(CreatePushSubscription, {
+      endpoint: "https://fcm.googleapis.com/push",
+      p256dhKey: "p256",
+      authKey: "auth",
+      expectedUserId: 7,
+    });
     expect(() =>
       Schema.decodeUnknownSync(CreatePushSubscription)({
         endpoint: "https://fcm.googleapis.com/push",
