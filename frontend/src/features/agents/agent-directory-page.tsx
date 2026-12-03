@@ -91,7 +91,7 @@ function DirectoryRow({ row, now }: { readonly row: AgentDirectoryRow; readonly 
         className="agent-row-open"
         preload={false}
       >
-        <UserAvatar userId={row.userId} size={36} presence decorative />
+        <UserAvatar userId={row.userId} size={36} presence={!row.paused} decorative />
         <span className="agent-row-main">
           <span className="agent-row-title">
             <span className="agent-row-name">{name}</span>

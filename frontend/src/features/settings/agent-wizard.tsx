@@ -22,6 +22,7 @@ import {
   connectChoices,
   connectsBySignIn,
   expiresAtOf,
+  recoveredImageProblem,
   STEP_LABELS,
   type Step,
   serializeDraft,
@@ -184,9 +185,12 @@ export function AgentWizard({
   readonly onRefused?: () => void;
   readonly onClose: () => void;
 }) {
-  const [step, setStep] = useState<Step>(initialStep);
+  const restoredProblem =
+    initialStep === "connect" ? recoveredImageProblem(initial, initial) : null;
+
+  const [step, setStep] = useState<Step>(restoredProblem ? "identity" : initialStep);
   const [draft, setDraft] = useState<WizardDraft>(initial);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState(restoredProblem);
   const [pictureUpload] = useState(keptUpload);
   const [fields, setFields] = useState<Readonly<Record<string, readonly string[]>>>({});
   const [created, setCreated] = useState<PersonalAgentCreated | null>(null);
@@ -279,7 +283,8 @@ export function AgentWizard({
     const blocked =
       draft.client !== null && !canCreate(list) && !signingIn
         ? "You have as many agents as this workspace allows. Choose an app that signs in."
-        : stepProblem(step, draft);
+        : (stepProblem(step, draft) ??
+          (step === "identity" ? recoveredImageProblem(initial, draft) : null));
 
     if (blocked !== null) {
       setProblem(blocked);

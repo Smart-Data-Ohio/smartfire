@@ -492,11 +492,20 @@ export const TOKEN_STATE: Readonly<Record<PersonalAgentCredential["state"], stri
   revoked: "Revoked",
 };
 
+export function recoveredImageProblem(initial: WizardDraft, current: WizardDraft): string | null {
+  return initial.avatar.kind === "upload" &&
+    current.avatar.kind === "upload" &&
+    current.avatar.file === null
+    ? "Choose your image again after confirmation, or pick a bot avatar."
+    : null;
+}
+
 /** A draft as text for session storage: what was chosen, never a token. */
 export function serializeDraft(draft: WizardDraft): string {
   return new URLSearchParams({
     client: draft.client ?? "",
     name: draft.name,
+    reselectImage: draft.avatar.kind === "upload" && draft.avatar.file !== null ? "1" : "",
     botAvatar: draft.avatar.kind === "bot" ? JSON.stringify(draft.avatar.spec) : "",
     roomIds: draft.roomIds.join(","),
     capabilities: draft.capabilities.join(","),
@@ -525,7 +534,10 @@ export function parseDraft(text: string): WizardDraft | null {
   return {
     client: client.value,
     name: fields.get("name") ?? "",
-    avatar: { kind: "bot", spec: spec ?? randomSpec() },
+    avatar:
+      fields.get("reselectImage") === "1"
+        ? { kind: "upload", file: null }
+        : { kind: "bot", spec: spec ?? randomSpec() },
     roomIds: items(fields.get("roomIds"))
       .map(Number)
       .filter((id) => Number.isSafeInteger(id) && id > 0),

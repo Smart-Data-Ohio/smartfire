@@ -14,6 +14,8 @@ import { bots } from "../../sync/admin.ts";
 import { ActionError } from "../../sync/run.ts";
 import { meAgents } from "../../sync/settings.ts";
 import { avatarUploads } from "../bot-avatar/avatar-choice.ts";
+import { WIZARD_DRAFT_KEY } from "../settings/agent-wizard.tsx";
+import { emptyDraft, serializeDraft } from "../settings/agents-format.ts";
 import { AgentNewPage } from "./agent-new-page.tsx";
 
 async function mount(admin: boolean, search = "") {
@@ -77,6 +79,77 @@ it.each([
   },
 );
 
+it("returns a member who reached the limit during confirmation to the available sign-in clients", async () => {
+  vi.spyOn(meAgents, "list").mockResolvedValue({
+    agents: [
+      {
+        id: 8,
+        userId: 29,
+        name: "Existing",
+        iconName: null,
+        iconUrl: null,
+        botAvatar: null,
+        avatarUrl: null,
+        provider: null,
+        runtime: null,
+        description: null,
+        dailyMessageCap: null,
+        suspended: false,
+        wakePolicy: "owner",
+        pausedAt: null,
+        pausedBy: null,
+        roomIds: [],
+        capabilities: [],
+        lastUsedAt: null,
+        createdAt: "2026-10-13T12:00:00Z",
+        credentials: [],
+      },
+    ],
+    enabled: true,
+    limit: 1,
+    capabilities: [],
+    rooms: [],
+    mcpUrl: null,
+    oauthAvailable: true,
+  });
+  sessionStorage.setItem(
+    WIZARD_DRAFT_KEY,
+    serializeDraft({ ...emptyDraft([]), client: "cursor", name: "Second agent" }),
+  );
+  await mount(false);
+  expect(await screen.findByRole("radio", { name: /Claude Code/i })).toBeTruthy();
+  expect(screen.queryByRole("radio", { name: /Cursor/i })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Create agent" })).toBeNull();
+});
+
+it("recovers an uploaded personal avatar at Identity and asks the member to choose the image again", async () => {
+  vi.spyOn(meAgents, "list").mockResolvedValue({
+    agents: [],
+    enabled: true,
+    limit: 2,
+    capabilities: [],
+    rooms: [],
+    mcpUrl: null,
+    oauthAvailable: false,
+  });
+
+  const draft = serializeDraft({
+    ...emptyDraft([]),
+    client: "codex",
+    name: "Helper",
+    avatar: { kind: "upload", file: new File(["private image data"], "private-photo.png") },
+  });
+
+  expect(draft).not.toContain("private");
+  sessionStorage.setItem(WIZARD_DRAFT_KEY, draft);
+  await mount(false);
+  expect(await screen.findByLabelText("Name")).toHaveProperty("value", "Helper");
+  expect(screen.getByRole("radio", { name: "Upload an image" })).toHaveProperty("checked", true);
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  expect(screen.getByText(/choose your image again/i)).toBeTruthy();
+  expect(screen.getByLabelText("Name")).toBeTruthy();
+});
+
 it("restores webhook setup after Google confirmation without storing its URL or returned key", async () => {
   window.matchMedia = (query) =>
     Object.assign(new EventTarget(), {
@@ -97,6 +170,11 @@ it("restores webhook setup after Google confirmation without storing its URL or 
   const create = vi
     .spyOn(bots, "createWorkspace")
     .mockRejectedValueOnce(new ActionError("SudoRequired", "Confirm with Google"))
+    .mockRejectedValueOnce(
+      new ActionError("Validation", "Validation failed", {
+        webhookUrl: ["must be an HTTP or HTTPS URL"],
+      }),
+    )
     .mockResolvedValueOnce({
       agentId: 82,
       botId: 91,
@@ -132,13 +210,21 @@ it("restores webhook setup after Google confirmation without storing its URL or 
   next();
   next();
   fireEvent.click(screen.getByRole("button", { name: "Create agent" }));
+  expect(await screen.findByText("must be an HTTP or HTTPS URL")).toBeTruthy();
+  expect(screen.getByLabelText("Webhook URL").getAttribute("aria-invalid")).toBe("true");
+  fireEvent.change(screen.getByLabelText("Webhook URL"), {
+    target: { value: "https://correct.example/hooks" },
+  });
+  next();
+  next();
+  fireEvent.click(screen.getByRole("button", { name: "Create agent" }));
   expect(await screen.findByText("one-time-key")).toBeTruthy();
   expect(create).toHaveBeenLastCalledWith(
     expect.objectContaining({
       issueToken: false,
       includeBotKey: true,
       runtime: "webhook",
-      webhookUrl: "https://example.test/private-key",
+      webhookUrl: "https://correct.example/hooks",
     }),
   );
   expect(sessionStorage.getItem("smartfire.draft.workspace-agent")).toBeNull();

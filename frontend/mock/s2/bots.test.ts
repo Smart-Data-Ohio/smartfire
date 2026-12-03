@@ -19,11 +19,52 @@ import type { PersonalAgent } from "../../src/gen/PersonalAgent.ts";
 import type { PersonalAgentCreated } from "../../src/gen/PersonalAgentCreated.ts";
 import type { PersonalAgentList } from "../../src/gen/PersonalAgentList.ts";
 import type { PersonalCredentialCreated } from "../../src/gen/PersonalCredentialCreated.ts";
+import type { WorkspaceAgentCreated } from "../../src/gen/WorkspaceAgentCreated.ts";
 import { field, type Json } from "../json.ts";
 import { BOT_ID } from "../seed.ts";
 import { errorOf, expectStatus, get, harness, send } from "./testing.ts";
 
 describe("the mock's bot pages", () => {
+  it("validates workspace setup before creating any bot and restricts admin pause", async () => {
+    const { server } = harness();
+    await expectStatus<Json>(server, "POST", "/__mock/viewer-role", { role: "administrator" }, 200);
+    const before = await get<BotList>(server, "/api/v1/admin/bots");
+    const path = "/api/v1/admin/agents";
+
+    for (const change of [
+      { grantScope: "unknown" },
+      { webhookUrl: "https://user@example.test/hook" },
+      { description: "x".repeat(501) },
+      { expiresAt: "2020-01-01T00:00:00Z" },
+      { expiresAt: "tomorrow" },
+      { capabilities: [7] },
+    ]) {
+      await expectStatus<Json>(server, "POST", path, { name: "Helper", ...change }, 422);
+    }
+
+    expect(await get<BotList>(server, "/api/v1/admin/bots")).toEqual(before);
+
+    const created = await expectStatus<WorkspaceAgentCreated>(
+      server,
+      "POST",
+      path,
+      {
+        name: "Helper",
+        provider: " Example ",
+        runtime: "  ",
+        expiresAt: "never",
+      },
+      201,
+    );
+
+    expect(created.credential?.expiresAt).toBeNull();
+    const adminPath = `/api/v1/admin/bots/${created.botId}`;
+    const bot = await get<Bot>(server, adminPath);
+    expect(bot.agent).toMatchObject({ provider: "Example", runtime: null });
+    await expectStatus<Json>(server, "POST", "/__mock/viewer-role", { role: "member" }, 200);
+    await expectStatus<Json>(server, "POST", `${adminPath}/pause`, {}, 403);
+  });
+
   it("shares personal credentials, grants and lifecycle across admin and owner routes", async () => {
     const { server } = harness();
     const choices = await get<PersonalAgentList>(server, "/api/v1/me/agents");

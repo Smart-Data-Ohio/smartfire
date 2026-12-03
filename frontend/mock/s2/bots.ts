@@ -14,7 +14,7 @@ import type { GrantList } from "../../src/gen/GrantList.ts";
 import { forbidden, HttpError, notFound, ok } from "../http.ts";
 import { field, intField, type Json, stringArrayField, stringField } from "../json.ts";
 import { type Agents, viewerIsAdmin } from "../s4/agents.ts";
-import { BOT_ID, rowTimestamp, timestamp, VIEWER_ID, type World } from "../seed.ts";
+import { BOT_ID, rowTimestamp, timestamp, touchedRow, VIEWER_ID, type World } from "../seed.ts";
 import { applied, botAvatarChange } from "./bot-avatar.ts";
 import {
   type AgentRecord,
@@ -267,6 +267,12 @@ export function createBots(
 
     users.set(record.id, next);
     ctx.publish([{ topic: "user", type: "user.updated", data: next }]);
+  };
+
+  const suspendAgent = (agent: AgentRecord) => {
+    agent.suspended = true;
+
+    if (directory.record(agent.id)) directory.setStatus(agent.id, { suspended: true });
   };
 
   const changed = (record: BotRecord, notice: string | null = null) =>
@@ -597,31 +603,74 @@ export function createBots(
                 },
               ],
         )
-        .sort((a, b) => a.name.localeCompare(b.name) || a.id - b.id),
+        .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()) || a.id - b.id),
     };
   };
 
   const createWorkspace = (body: Json | undefined) => {
     const options = setup();
     requireSudo();
-    const ids = field(body, "roomIds") ?? [];
+    const rawIds = field(body, "roomIds");
+    const ids = rawIds === undefined ? [] : rawIds;
 
     if (!Array.isArray(ids) || ids.some((id) => !options.rooms.some((r) => r.id === id)))
       throw invalid({ roomIds: ["select an available room"] });
     const selected = options.rooms.filter((r) => ids.includes(r.id));
-    const capabilities = [...new Set(stringArrayField(body, "capabilities") ?? [])];
 
-    if (capabilities.some((c) => !CAPABILITIES.includes(c)))
+    const requested =
+      field(body, "capabilities") === undefined ? [] : stringArrayField(body, "capabilities");
+
+    if (!requested || requested.some((c) => !CAPABILITIES.includes(c)))
       throw invalid({ capabilities: ["contains an unknown capability"] });
-    const scoped = stringField(body, "grantScope") === "rooms";
+    const capabilities = [...new Set(requested)];
+    const scope = field(body, "grantScope");
+
+    if (scope !== undefined && scope !== "rooms" && scope !== "workspace")
+      throw invalid({ grantScope: ["select a valid scope"] });
+    const scoped = scope === "rooms";
 
     if (scoped && !selected.length && capabilities.some((c) => c !== "dm_anyone"))
       throw invalid({ roomIds: ["select at least one room"] });
+    const description = stringField(body, "description");
+
+    if (description && Array.from(description).length > 500)
+      throw invalid({ description: ["is too long (maximum is 500 characters)"] });
+
+    const webhook = stringField(body, "webhookUrl")?.trim() || null;
+
+    if (webhook) {
+      const url = URL.parse(webhook);
+
+      if (
+        !url ||
+        !/^https?:\/\//i.test(webhook) ||
+        !url.hostname ||
+        /^[^/]+:\/\/[^/?#]*@/.test(webhook)
+      )
+        throw invalid({ webhookUrl: ["must be an HTTP or HTTPS URL"] });
+    }
+
+    const expiry = stringField(body, "expiresAt");
+
+    let expires: number | null = ctx.now() + 90 * 86400000;
+
+    if (expiry === "never") expires = null;
+    else if (expiry !== null) expires = Date.parse(expiry);
+
+    if (
+      expires !== null &&
+      (!Number.isFinite(expires) ||
+        expires <= ctx.now() ||
+        (expiry !== null && !/(Z|[+-]\d{2}:?\d{2})$/i.test(expiry)))
+    )
+      throw invalid({ expiresAt: ["must be a future timestamp or never"] });
+
     const record = createRecord(body);
+    record.webhookUrl = webhook;
     const agent = ensureAgent(record);
-    agent.provider = stringField(body, "provider");
-    agent.runtime = stringField(body, "runtime");
-    agent.description = stringField(body, "description");
+    agent.provider = stringField(body, "provider")?.trim() || null;
+    agent.runtime = stringField(body, "runtime")?.trim() || null;
+    agent.description = description;
     const joined = options.rooms.filter((r) => r.open || selected.includes(r));
 
     for (const room of joined) ctx.world().rooms.get(room.id)?.memberIds.push(record.id);
@@ -642,11 +691,7 @@ export function createBots(
       secret = stringField(issued.json, "secret");
       const token = agent.credentials[0];
 
-      if (token) {
-        const expiry = stringField(body, "expiresAt");
-        token.expiresAt =
-          expiry === "never" ? null : (expiry ?? timestamp(ctx.now() + 90 * 86400000));
-      }
+      if (token) token.expiresAt = expires === null ? null : timestamp(expires);
     }
 
     directory.saveBot(
@@ -695,7 +740,20 @@ export function createBots(
 
         record.removed = true;
 
-        if (record.agent !== null) record.agent.suspended = true;
+        if (record.agent !== null) suspendAgent(record.agent);
+        const users = ctx.world().users;
+        const user = users.get(record.id);
+
+        if (user) {
+          const next = {
+            ...user,
+            status: "deactivated" as const,
+            updatedAt: touchedRow(ctx.now(), user.updatedAt),
+          };
+
+          users.set(user.id, next);
+          ctx.publish([{ topic: "user", type: "user.updated", data: next }]);
+        }
 
         return ok({ id: record.id });
       }),
@@ -704,11 +762,12 @@ export function createBots(
 
         if (record.agent === null) throw notFound();
 
-        record.agent.suspended = true;
+        suspendAgent(record.agent);
 
         return changed(record, "Agent suspended; 0 approvals cancelled.");
       }),
       route("POST", /^\/admin\/bots\/(\d+)\/(?:pause|resume)$/, (request) => {
+        if (!viewerIsAdmin(ctx)) throw forbidden();
         const record = botOr404(ids(request)[0]);
 
         if (record.agent === null) throw notFound();

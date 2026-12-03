@@ -1,9 +1,13 @@
 //! Administrator onboarding. Memberships, grants and one-time credentials commit with the bot.
 use super::*;
 use crate::me_agents::{audit, avatar_input, expiry};
-use campfire_db::models::{agent_access, audit_log::Context};
+use campfire_db::models::{
+    agent_access,
+    audit_log::{AuditLog, Context},
+};
 use campfire_db::{
-    Agent, AgentCredential, AgentGrant, AgentKind, NewAgent, NewGrant, NewUser, Room, RoomType,
+    Agent, AgentCredential, AgentGrant, AgentKind, NewAgent, NewGrant, NewUser, OpenRoomGrants,
+    Room, RoomType,
 };
 use campfire_runtime::presenters::attachments::{self, Record};
 
@@ -58,29 +62,29 @@ fn trimmed(value: Option<&str>) -> Option<&str> {
 
 fn grant(
     tx: &campfire_db::Tx<'_>,
-    agent: &Agent,
+    agent_id: i64,
+    bot_name: &str,
     admin: i64,
     capability: &str,
-    room_id: Option<i64>,
+    room: Option<&Room>,
     context: &Context,
 ) -> campfire_db::Result<()> {
     let row = AgentGrant::create(
         tx,
         NewGrant {
-            agent_id: agent.id,
+            agent_id,
             granted_by_id: admin,
             capability: capability.into(),
-            room_id,
+            room_id: room.map(|r| r.id),
             revoked_at: None,
         },
     )?;
-    audit(
+    AuditLog::record(
         tx,
-        agent,
-        "agent.grant.create",
-        json!({"id": row.id, "capability": capability, "room_id": room_id}),
+        grants::creation_audit(&row, bot_name, room.and_then(|r| r.name.as_deref())),
         context,
-    )
+    )?;
+    Ok(())
 }
 
 async fn create_workspace(c: &mut Ctx) -> Result {
@@ -99,6 +103,11 @@ async fn create_workspace(c: &mut Ctx) -> Result {
         .app()
         .db
         .write(move |tx| {
+            let Some(admin) = User::find_by_id(tx.conn(), admin.id)?
+                .filter(|actor| actor.is_active() && actor.is_administrator())
+            else {
+                return Ok(None);
+            };
             if input.name.trim().is_empty() {
                 return Err(invalid("name", "can't be blank"));
             }
@@ -129,7 +138,7 @@ async fn create_workspace(c: &mut Ctx) -> Result {
             if scoped && rooms.is_empty() && input.capabilities.iter().any(|c| c != "dm_anyone") {
                 return Err(invalid("room_ids", "select at least one room"));
             }
-            let bot = User::create_bot_with_attributes(
+            let bot = User::create_bot_with_grants(
                 tx,
                 NewUser {
                     name: input.name.trim().into(),
@@ -137,6 +146,7 @@ async fn create_workspace(c: &mut Ctx) -> Result {
                     ..Default::default()
                 },
                 webhook_url,
+                OpenRoomGrants::InTransaction,
             )?;
             attachments::assign(tx, Record::user(bot.id), "avatar", avatar)?;
             picture.apply(tx, bot.id)?;
@@ -165,10 +175,20 @@ async fn create_workspace(c: &mut Ctx) -> Result {
             for capability in &input.capabilities {
                 if scoped && capability != "dm_anyone" {
                     for room in &rooms {
-                        grant(tx, &agent, admin.id, capability, Some(room.id), &context)?;
+                        grant(
+                            tx,
+                            agent.id,
+                            &bot.name,
+                            admin.id,
+                            capability,
+                            Some(room),
+                            &context,
+                        )?;
                     }
                 } else {
-                    grant(tx, &agent, admin.id, capability, None, &context)?;
+                    grant(
+                        tx, agent.id, &bot.name, admin.id, capability, None, &context,
+                    )?;
                 }
             }
             let (credential, secret) = if input.issue_token {
@@ -179,11 +199,9 @@ async fn create_workspace(c: &mut Ctx) -> Result {
                     admin.id,
                     expires_at,
                 )?;
-                audit(
+                AuditLog::record(
                     tx,
-                    &agent,
-                    "agent.credential.create",
-                    json!({"id":row.id,"name":row.name}),
+                    credentials::creation_audit(row.id, &row.name, &row.token_last_four, &bot.name),
                     &context,
                 )?;
                 (
@@ -206,7 +224,9 @@ async fn create_workspace(c: &mut Ctx) -> Result {
                 let key = bot.bot_key();
                 let url = format!(
                     "{}{}",
-                    origin.as_deref().unwrap_or("https://your-smartfire-host.invalid"),
+                    origin
+                        .as_deref()
+                        .unwrap_or("https://your-smartfire-host.invalid"),
                     campfire_routes::room_bot_messages("ROOM_ID", &key)
                 );
                 api::BotKey {
@@ -216,7 +236,7 @@ async fn create_workspace(c: &mut Ctx) -> Result {
                     key,
                 }
             });
-            Ok(api::WorkspaceAgentCreated {
+            Ok(Some(api::WorkspaceAgentCreated {
                 bot_id: bot.id,
                 agent_id: agent.id,
                 name: bot.name,
@@ -224,9 +244,17 @@ async fn create_workspace(c: &mut Ctx) -> Result {
                 credential,
                 secret,
                 mcp_url: origin.map(|o| format!("{o}/agents/mcp")),
-            })
+            }))
         })
         .await
-        .map_err(Error::internal)?;
+        .map_err(Error::internal)?
+        .ok_or_else(|| {
+            fail(
+                c,
+                api::ApiError::Forbidden {
+                    message: "Forbidden".into(),
+                },
+            )
+        })?;
     c.json(StatusCode::CREATED, &response)
 }

@@ -623,7 +623,7 @@ async fn agent_status_revisions_cover_each_change_and_change_back_on_every_read(
         parse(&david.send(get(&format!("/api/v1/agents/{AGENT}"))).await);
     let mut previous = revision(&initial.agent.updated_at);
 
-    for change in 0..13 {
+    for change in 0..15 {
         clock.advance(jiff::SignedDuration::from_millis(10));
         // Each covered fact is changed alone, including presence replacement and renewing the
         // same text. The final state restores the original status facts.
@@ -641,7 +641,9 @@ async fn agent_status_revisions_cover_each_change_and_change_back_on_every_read(
                     6 | 8 | 9 => agent.assign_working_presence(Some("Reviewing"), tx.now()),
                     7 => agent.assign_working_presence(Some("Deploying"), tx.now()),
                     11 => agent.paused_at = Some(tx.now()),
-                    12 => agent.paused_at = None,
+                    12 => agent.suspended_at = Some(tx.now()),
+                    13 => agent.suspended_at = None,
+                    14 => agent.paused_at = None,
                     10 => {
                         agent.clear_working_presence(tx)?;
                         return Ok(agent);
@@ -671,10 +673,8 @@ async fn agent_status_revisions_cover_each_change_and_change_back_on_every_read(
             .unwrap();
         assert_eq!(row.updated_at, profile.agent.updated_at, "change {change}");
         assert_eq!(changed.updated_at, row.updated_at, "change {change}");
-        assert_eq!(
-            (changed.paused, row.paused, profile.agent.paused),
-            (change == 11, change == 11, change == 11)
-        );
+        let paused = matches!(change, 11 | 13);
+        assert_eq!((changed.paused, row.paused, profile.agent.paused), (paused, paused, paused));
         assert_eq!(
             revision(&row.updated_at),
             written.updated_at.jiff(),

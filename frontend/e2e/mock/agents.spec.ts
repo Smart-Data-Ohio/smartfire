@@ -266,6 +266,28 @@ test("an administrator adds a workspace agent and manages it from its profile", 
   await expect(page.locator(".agent-hero-status")).toContainText("Idle");
   await page.getByRole("link", { name: "Credentials", exact: true }).click();
   await expect(page.getByRole("button", { name: "Revoke Primary token" })).toBeVisible();
+  await page.goBack();
+  const profileUrl = page.url();
+  await page.locator(".agent-hero-actions").getByRole("link", { name: "Settings" }).click();
+  await page.getByRole("button", { name: "Kill switch" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Suspend" }).click();
+  await expect(page.getByText("This agent is suspended.", { exact: false })).toBeVisible();
+  await page.getByRole("link", { name: "Profile", exact: true }).click();
+  await expect(page.locator(".agent-hero-status")).toContainText("Suspended");
+  await expect(page.getByRole("button", { name: "Pause", exact: true })).toHaveCount(0);
+  await page.locator(".agent-hero-actions").getByRole("link", { name: "Settings" }).click();
+  await page.getByRole("button", { name: "Remove this bot" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Remove" }).click();
+  await expect(page).toHaveURL(/\/app\/admin\/bots$/);
+  await page.goto(profileUrl);
+  await expect(page.locator(".agent-hero-name")).toHaveText("Release helper");
+  await expect(page.locator(".agent-hero-actions")).toHaveCount(0);
+  await page
+    .getByRole("list", { name: "Destinations" })
+    .getByRole("link", { name: "Agents" })
+    .click();
+  await directoryReady(page);
+  await expect(rows(page).filter({ hasText: "Release helper" })).toHaveCount(0);
 });
 
 test("a member can connect and resume a personal agent from the hub", async ({ page, request }) => {

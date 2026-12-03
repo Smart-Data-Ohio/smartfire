@@ -9,7 +9,7 @@ import { peekDraft, takeDraft } from "../admin/admin-parts.tsx";
 import { PageFrame } from "../destinations/page-frame.tsx";
 import { PaneError, PaneListSkeleton } from "../panes/pane-states.tsx";
 import { AgentWizard, WIZARD_DRAFT_KEY } from "../settings/agent-wizard.tsx";
-import { canConnect, emptyDraft, parseDraft } from "../settings/agents-format.ts";
+import { canConnect, canCreate, emptyDraft, parseDraft } from "../settings/agents-format.ts";
 import { WorkspaceWizard } from "./workspace-wizard.tsx";
 import "../settings/settings.css";
 import "./agents.css";
@@ -52,7 +52,11 @@ function PersonalWizard({
 }) {
   const navigate = useNavigate();
   const created = useRef<number | null>(null);
-  const [restored] = useState(() => parseDraft(peekDraft(WIZARD_DRAFT_KEY) ?? ""));
+
+  const [restored] = useState(() =>
+    canCreate(list) ? parseDraft(peekDraft(WIZARD_DRAFT_KEY) ?? "") : null,
+  );
+
   const [initial] = useState(() => restored ?? emptyDraft(list.capabilities, list.oauthAvailable));
 
   useEffect(() => {

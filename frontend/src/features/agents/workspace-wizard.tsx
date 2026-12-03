@@ -16,19 +16,24 @@ import {
   emptyDraft,
   expiresAtOf,
   parseDraft,
+  recoveredImageProblem,
   STEPS,
   type Step,
   serializeDraft,
   toggled,
   type WizardDraft,
 } from "../settings/agents-format.ts";
-import { FieldError, SettingsRadios } from "../settings/settings-parts.tsx";
+import { FieldError, fieldsOf, SettingsRadios } from "../settings/settings-parts.tsx";
 import { capabilityLabel } from "./agent-format.ts";
 
 const CLIENTS = [
   ...clientChoices(false),
   { value: "webhook", label: "Webhook bot", provider: null },
 ] as const;
+
+const IDENTITY_FIELDS = ["name", "description", "webhookUrl", "avatar", "botAvatar", "iconName"];
+
+const ACCESS_FIELDS = ["roomIds", "capabilities", "expiresAt"];
 
 const STORAGE = "smartfire.draft.workspace-agent";
 
@@ -63,7 +68,11 @@ export function WorkspaceWizard({ setup }: { readonly setup: WorkspaceAgentSetup
   const [legacy, setLegacy] = useState(initial.legacy);
   const [description, setDescription] = useState(initial.description);
   const [url, setUrl] = useState("");
+
   const [problem, setProblem] = useState<string>();
+  const [fields, setFields] = useState<ReturnType<typeof fieldsOf>>({});
+  const fieldError = (field: string) => fields[field]?.join(" and ");
+
   const [created, setCreated] = useState<WorkspaceAgentCreated | null>(null);
   const [saving, setSaving] = useState(false);
   const [upload] = useState(keptUpload);
@@ -75,6 +84,7 @@ export function WorkspaceWizard({ setup }: { readonly setup: WorkspaceAgentSetup
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setProblem(undefined);
+    setFields({});
 
     if (saving) return;
 
@@ -95,10 +105,16 @@ export function WorkspaceWizard({ setup }: { readonly setup: WorkspaceAgentSetup
       return;
     }
 
-    if (step === "identity" && !draft.name.trim()) {
-      setProblem("Give the agent a name.");
+    if (step === "identity") {
+      const invalid = draft.name.trim()
+        ? recoveredImageProblem(initial.wizard, draft)
+        : "Give the agent a name.";
 
-      return;
+      if (invalid) {
+        setProblem(invalid);
+
+        return;
+      }
     }
 
     if (step !== "connect") {
@@ -135,6 +151,21 @@ export function WorkspaceWizard({ setup }: { readonly setup: WorkspaceAgentSetup
       const error = reason instanceof Error ? reason : new Error(String(reason));
       upload.settle(error);
 
+      const named = fieldsOf(error);
+
+      const refused = IDENTITY_FIELDS.some((key) => named[key])
+        ? "identity"
+        : ACCESS_FIELDS.some((key) => named[key])
+          ? "access"
+          : null;
+
+      if (refused) {
+        setFields(named);
+        setStep(refused);
+
+        return;
+      }
+
       if (leftToConfirm(error)) {
         const saved = new URLSearchParams({ wizard: serializeDraft(draft), scope, description });
 
@@ -143,7 +174,7 @@ export function WorkspaceWizard({ setup }: { readonly setup: WorkspaceAgentSetup
         if (legacy) saved.set("legacy", "1");
 
         // Uploads and webhook URLs can carry credentials. Ask for them again after confirmation.
-        if (url || draft.avatar.kind === "upload") saved.set("reenterIdentity", "1");
+        if (url.trim() || draft.avatar.kind === "upload") saved.set("reenterIdentity", "1");
         keepDraft(STORAGE, saved.toString());
       }
 
@@ -188,7 +219,7 @@ export function WorkspaceWizard({ setup }: { readonly setup: WorkspaceAgentSetup
           </Link>
         </>
       ) : (
-        <form className="settings-form" onSubmit={(event) => void submit(event)}>
+        <form className="settings-form" noValidate onSubmit={(event) => void submit(event)}>
           {step === "client" && (
             <SettingsRadios
               label="Where will you use it?"
@@ -214,10 +245,15 @@ export function WorkspaceWizard({ setup }: { readonly setup: WorkspaceAgentSetup
               <IdentityFields
                 name={draft.name}
                 avatar={draft.avatar}
+                error={fieldError("name")}
                 onName={(name) => edit({ name })}
                 onAvatar={(avatar) => edit({ avatar })}
               />
+              <FieldError
+                message={fieldError("avatar") ?? fieldError("botAvatar") ?? fieldError("iconName")}
+              />
               <TextField
+                error={fieldError("description")}
                 label="Description"
                 value={description}
                 maxLength={500}
@@ -225,6 +261,7 @@ export function WorkspaceWizard({ setup }: { readonly setup: WorkspaceAgentSetup
               />
               <TextField
                 label="Webhook URL"
+                error={fieldError("webhookUrl")}
                 type="url"
                 value={url}
                 onChange={(event) => setUrl(event.target.value)}
@@ -245,6 +282,7 @@ export function WorkspaceWizard({ setup }: { readonly setup: WorkspaceAgentSetup
               {scope === "rooms" && (
                 <fieldset>
                   <legend>Rooms</legend>
+                  {setup.rooms.length === 0 && <p>No rooms are available to select.</p>}
                   {setup.rooms.map((room) => (
                     <label className="settings-radio" key={room.id}>
                       <input
@@ -260,6 +298,7 @@ export function WorkspaceWizard({ setup }: { readonly setup: WorkspaceAgentSetup
                   ))}
                 </fieldset>
               )}
+              <FieldError message={fieldError("roomIds")} />
               <fieldset>
                 <legend>Capabilities</legend>
                 {setup.capabilities.map((cap) => (
@@ -275,13 +314,16 @@ export function WorkspaceWizard({ setup }: { readonly setup: WorkspaceAgentSetup
                   </label>
                 ))}
               </fieldset>
+              <FieldError message={fieldError("capabilities")} />
               <p className="settings-hint">
-                Direct messaging applies workspace-wide. Leave all capabilities unchecked to use
-                legacy access.
+                Direct messaging applies workspace-wide. With all capabilities unchecked, legacy
+                access lets the agent read, post, and react in every open room and any other room it
+                joins.
               </p>
               {!webhook && (
                 <>
                   <ExpiryField value={draft.expiry} onChange={(expiry) => edit({ expiry })} />
+                  <FieldError message={fieldError("expiresAt")} />
                   <label>
                     <input
                       type="checkbox"
@@ -296,7 +338,8 @@ export function WorkspaceWizard({ setup }: { readonly setup: WorkspaceAgentSetup
           )}
           {step === "connect" && (
             <p>
-              Create {draft.name} and show its {webhook ? "bot key" : "token"}.
+              Create {draft.name} and show its{" "}
+              {webhook ? "bot key" : legacy ? "token and bot key" : "token"}.
             </p>
           )}
           <FieldError message={problem} />
