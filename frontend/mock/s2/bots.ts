@@ -14,7 +14,7 @@ import type { GrantList } from "../../src/gen/GrantList.ts";
 import { forbidden, HttpError, notFound, ok } from "../http.ts";
 import { field, intField, type Json, stringArrayField, stringField } from "../json.ts";
 import { type Agents, viewerIsAdmin } from "../s4/agents.ts";
-import { BOT_ID, rowTimestamp, timestamp, VIEWER_ID, type World } from "../seed.ts";
+import { rowTimestamp, timestamp, VIEWER_ID, type World } from "../seed.ts";
 import { applied, botAvatarChange } from "./bot-avatar.ts";
 import {
   type AgentRecord,
@@ -60,10 +60,8 @@ const refusedField = (key: string, message: string): HttpError =>
 const refusal = (message: string): HttpError =>
   new HttpError(422, { _tag: VALIDATION, message, fields: {} });
 
-function initialState(world: World, now: number, ember: BotRecord | undefined): State {
-  const bots = new Map<number, BotRecord>();
-
-  if (ember) bots.set(ember.id, ember);
+function initialState(world: World, now: number, seeded: BotRecord[]): State {
+  const bots = new Map(seeded.map((bot) => [bot.id, bot]));
 
   bots.set(LEGACY_ID, {
     kind: "workspace",
@@ -128,7 +126,7 @@ export function createBots(
     const world = ctx.world();
 
     if (state === null || stateWorld !== world) {
-      state = initialState(world, ctx.now(), directory.bot(BOT_ID));
+      state = initialState(world, ctx.now(), directory.seededBots());
       stateWorld = world;
     }
 
@@ -143,6 +141,8 @@ export function createBots(
 
     if (found === undefined || found.removed) throw notFound();
 
+    if (!viewerIsAdmin(ctx) && found.agent?.ownerId !== VIEWER_ID) throw forbidden();
+
     return found;
   };
 
@@ -150,7 +150,9 @@ export function createBots(
     [...ctx.world().rooms.values()].flatMap((record) => {
       const member =
         bot.kind === "personal"
-          ? bot.roomIds.includes(record.room.id) && record.memberIds.includes(VIEWER_ID)
+          ? bot.agent.ownerId !== null &&
+            bot.roomIds.includes(record.room.id) &&
+            record.memberIds.includes(bot.agent.ownerId)
           : record.memberIds.includes(bot.id);
 
       if (!member || record.room.kind === "direct") return [];
@@ -167,18 +169,22 @@ export function createBots(
       ];
     });
 
+  const ownership = (record: BotRecord) => {
+    const ownerId = record.agent?.ownerId;
+    const owner = ownerId == null ? null : ctx.world().users.get(ownerId);
+
+    if (!owner) return "no owner recorded";
+
+    return `${record.kind === "personal" ? "Personal" : "Workspace"} agent · Owned by ${owner.name}`;
+  };
+
   const summary = (record: BotRecord): BotSummary => ({
     id: record.id,
     name: record.name,
     avatarUrl: record.avatarUrl,
     icon: null,
     botAvatar: record.botAvatar,
-    ownership:
-      record.kind === "personal"
-        ? `Personal agent · Owned by ${viewerName()}`
-        : record.agent === null
-          ? "no owner recorded"
-          : `Workspace agent · Owned by ${viewerName()}`,
+    ownership: ownership(record),
     paused: record.agent !== null && !record.agent.suspended && record.agent.pausedAt !== null,
     supportsBotKey: record.kind === "workspace",
     rooms: record.kind === "personal" ? [] : rooms(record),
@@ -214,7 +220,7 @@ export function createBots(
       record.iconName === null ? null : { kind: "emoji", title: record.iconName, character: "🤖" },
     botAvatar: record.botAvatar,
     webhookUrl: record.webhookUrl,
-    canAdminister: true,
+    canAdminister: viewerIsAdmin(ctx),
     supportsBotKey: record.kind === "workspace",
     agent: record.agent === null ? null : agentOf(record.agent),
     signingSecret: record.signingSecret,

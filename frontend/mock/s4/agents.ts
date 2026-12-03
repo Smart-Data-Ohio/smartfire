@@ -9,6 +9,7 @@
  */
 
 import type { AgentBudgetUsage } from "../../src/gen/AgentBudgetUsage.ts";
+import type { AgentCapability } from "../../src/gen/AgentCapability.ts";
 import type { AgentDirectory } from "../../src/gen/AgentDirectory.ts";
 import type { AgentDirectoryRow } from "../../src/gen/AgentDirectoryRow.ts";
 import type { AgentGrants } from "../../src/gen/AgentGrants.ts";
@@ -24,7 +25,12 @@ import type { User } from "../../src/gen/User.ts";
 import { notFound, ok } from "../http.ts";
 import type { Random } from "../random.ts";
 import type { AdminModule } from "../s2/admin.ts";
-import { type BotRecord, emberBot, grantStatus, WORKSPACE_CAPABILITIES } from "../s2/bot-record.ts";
+import {
+  agentRecord,
+  type BotRecord,
+  grantStatus,
+  WORKSPACE_CAPABILITIES,
+} from "../s2/bot-record.ts";
 import { firstId, type Route, route, type S2Context } from "../s2/context.ts";
 import { lookupIcon } from "../s2/emoji.ts";
 import { iso, touched } from "../s2/model.ts";
@@ -105,7 +111,7 @@ interface AgentSeed {
   readonly bio: string;
   readonly roomIds: readonly number[];
   readonly hiddenRoomCount: number;
-  readonly grants: AgentGrants | null;
+  readonly grants: readonly (readonly [AgentCapability, number | null])[];
   readonly budget: readonly AgentBudgetUsage[];
   readonly activity: readonly [number, number, number, number];
   readonly createdDaysAgo: number;
@@ -133,7 +139,7 @@ const SEEDS: readonly AgentSeed[] = [
     bio: "The team's AI agent. Mention @Ember in any room or send a direct message.",
     roomIds: [ROOM_IDS.general, ROOM_IDS.engineering, ROOM_IDS.design, ROOM_IDS.dmEmber],
     hiddenRoomCount: 2,
-    grants: null,
+    grants: [],
     budget: [
       { cap: "messages", used: 38, limit: 200 },
       { cap: "board_posts", used: 4, limit: 5 },
@@ -166,15 +172,13 @@ const SEEDS: readonly AgentSeed[] = [
     runtime: "codex",
     description: "Theo's research agent: triages new issues and reads up on dependencies.",
     bio: "Theo's research agent.",
-    roomIds: [ROOM_IDS.engineering],
+    roomIds: [ROOM_IDS.engineering, ROOM_IDS.design],
     hiddenRoomCount: 1,
-    grants: {
-      legacy: false,
-      grants: [
-        { capability: "external_action", workspaceWide: false, roomCount: 1 },
-        { capability: "read_messages", workspaceWide: false, roomCount: 2 },
-      ],
-    },
+    grants: [
+      ["external_action", ROOM_IDS.engineering],
+      ["read_messages", ROOM_IDS.engineering],
+      ["read_messages", ROOM_IDS.design],
+    ],
     budget: [
       { cap: "messages", used: 12, limit: 50 },
       { cap: "board_posts", used: 0, limit: null },
@@ -201,7 +205,7 @@ const SEEDS: readonly AgentSeed[] = [
     bio: "Release notes, on every tag.",
     roomIds: [ROOM_IDS.announcements],
     hiddenRoomCount: 0,
-    grants: { legacy: true, grants: [] },
+    grants: [],
     budget: [
       { cap: "messages", used: 0, limit: 20 },
       { cap: "board_posts", used: 0, limit: null },
@@ -228,7 +232,7 @@ const SEEDS: readonly AgentSeed[] = [
     bio: "Maya's writing assistant.",
     roomIds: [ROOM_IDS.design],
     hiddenRoomCount: 0,
-    grants: { legacy: false, grants: [] },
+    grants: [],
     budget: [
       { cap: "messages", used: 0, limit: 40 },
       { cap: "board_posts", used: 0, limit: 5 },
@@ -255,14 +259,12 @@ const SEEDS: readonly AgentSeed[] = [
     bio: "The release runner.",
     roomIds: [ROOM_IDS.engineering, ROOM_IDS.launchPlanning],
     hiddenRoomCount: 0,
-    grants: {
-      legacy: false,
-      grants: [
-        { capability: "external_action", workspaceWide: true, roomCount: 0 },
-        { capability: "manage_threads", workspaceWide: false, roomCount: 1 },
-        { capability: "post_messages", workspaceWide: false, roomCount: 2 },
-      ],
-    },
+    grants: [
+      ["external_action", null],
+      ["manage_threads", ROOM_IDS.engineering],
+      ["post_messages", ROOM_IDS.engineering],
+      ["post_messages", ROOM_IDS.launchPlanning],
+    ],
     budget: [
       { cap: "messages", used: 9, limit: 100 },
       { cap: "board_posts", used: 1, limit: 10 },
@@ -276,20 +278,64 @@ const SEEDS: readonly AgentSeed[] = [
   },
 ];
 
+function seededBot(seed: AgentSeed, user: User, grantedBy: string): BotRecord {
+  const agent = agentRecord(seed.id, seed.ownerId);
+  agent.provider = seed.provider;
+  agent.runtime = seed.runtime;
+  agent.description = seed.description;
+  agent.suspended = seed.suspended;
+
+  const limit = (cap: AgentBudgetUsage["cap"]) =>
+    seed.budget.find((entry) => entry.cap === cap)?.limit ?? null;
+
+  agent.caps = [limit("messages"), limit("board_posts"), limit("external_actions")];
+  agent.grants = seed.grants.map(([capability, roomId], i) => ({
+    id: i + 1,
+    capability,
+    roomId,
+    revoked: false,
+    grantedBy,
+    createdAt: user.createdAt,
+  }));
+  agent.everGranted = agent.grants.length > 0;
+
+  const common = {
+    id: seed.id,
+    agent,
+    name: user.name,
+    avatarUrl: user.avatarUrl,
+    avatarAttached: user.hasAvatar,
+    iconName: seed.avatarIcon?.name ?? null,
+    botAvatar: user.botAvatar,
+    github: null,
+    removed: false,
+  };
+
+  if (seed.kind === "personal")
+    return {
+      ...common,
+      kind: "personal",
+      roomIds: [...seed.roomIds],
+      createdAt: user.createdAt,
+      lastUsedAt: null,
+      key: null,
+      webhookUrl: null,
+      signingSecret: null,
+    };
+
+  return {
+    ...common,
+    kind: "workspace",
+    key: `${seed.id}-mockkey`,
+    webhookUrl: seed.id === BOT_ID ? "https://agents.example/smartfire" : null,
+    signingSecret: seed.id === BOT_ID ? "whsec_mock_signing_secret" : null,
+  };
+}
+
 /** One agent as the mock holds it. */
 interface AgentRecord {
-  bot?: BotRecord;
-  readonly seed: Pick<
-    AgentSeed,
-    | "provider"
-    | "runtime"
-    | "description"
-    | "roomIds"
-    | "hiddenRoomCount"
-    | "grants"
-    | "budget"
-    | "activity"
-  >;
+  bot: BotRecord;
+  readonly seed: Pick<AgentSeed, "roomIds" | "hiddenRoomCount" | "budget" | "activity">;
   row: AgentDirectoryRow;
   presence: { readonly text: string; readonly expiresAt: string } | null;
 }
@@ -356,7 +402,7 @@ export interface Agents {
   seed(): void;
   saveBot(bot: BotRecord, roomIds?: readonly number[]): void;
   deactivateBot(bot: BotRecord): void;
-  bot(agentId: number): BotRecord | undefined;
+  seededBots(): BotRecord[];
   /** Changes an agent's status and publishes `agent.status`. */
   setStatus(agentId: number, change: StatusChange): AgentStatusChanged;
   /**
@@ -535,12 +581,19 @@ export function createAgents(
     for (const each of SEEDS) {
       const user = seedUser(each, now);
       world.users.set(each.id, user);
+      const bot = seededBot(each, user, world.users.get(VIEWER_ID)?.name ?? "You");
+
+      for (const roomId of each.roomIds) {
+        const room = world.rooms.get(roomId);
+
+        if (room && !room.memberIds.includes(user.id)) room.memberIds.push(user.id);
+      }
 
       const minutesAgo = (minutes: number | null) =>
         minutes === null ? null : iso(now - minutes * MINUTE);
 
       records.set(each.id, {
-        ...(each.id === BOT_ID && { bot: emberBot(user) }),
+        bot,
         seed: each,
         row: {
           agentId: each.id,
@@ -604,15 +657,9 @@ export function createAgents(
   /** Administrators and the owner see grants and management. */
   const manages = (record: AgentRecord) => viewerManages(ctx, record.row);
 
-  const grantSummary = ({ bot, row, seed }: AgentRecord): AgentGrants | null => {
+  const grantSummary = ({ bot }: AgentRecord): AgentGrants | null => {
+    if (!bot.agent) return null;
     const enabled = admin.memberAgentPolicy().enabled;
-
-    if (!bot?.agent) {
-      if (row.kind === "personal" && (row.suspended || !enabled))
-        return { legacy: false, grants: [] };
-
-      return seed.grants;
-    }
 
     const effective = bot.agent.grants.filter(
       (grant) => grantStatus(bot, grant, ctx.world(), enabled) === "active",
@@ -627,18 +674,18 @@ export function createAgents(
         : [];
     });
 
-    return { legacy: row.kind === "workspace" && !bot.agent.everGranted, grants };
+    return { legacy: bot.kind === "workspace" && !bot.agent.everGranted, grants };
   };
 
   const profile = (agentId: number): AgentProfile => {
     const record = recordOr404(agentId);
     const { seed: each, bot } = record;
 
-    const roomsJoined = bot?.removed
+    const roomsJoined = bot.removed
       ? [...ctx.world().rooms.values()].flatMap((room) =>
           room.memberIds.includes(bot.id) ? [room.room.id] : [],
         )
-      : bot?.kind === "personal"
+      : bot.kind === "personal"
         ? bot.roomIds
         : each.roomIds;
 
@@ -660,12 +707,12 @@ export function createAgents(
 
     return {
       agent: record.row,
-      provider: each.provider,
-      runtime: each.runtime,
-      description: each.description,
+      provider: bot.agent?.provider ?? null,
+      runtime: bot.agent?.runtime ?? null,
+      description: bot.agent?.description ?? null,
       rooms,
       hiddenRoomCount:
-        (bot?.removed ? 0 : each.hiddenRoomCount) + (roomsJoined.length - visible.length),
+        (bot.removed ? 0 : each.hiddenRoomCount) + (roomsJoined.length - visible.length),
       grants: manages(record) ? grantSummary(record) : null,
       management: manages(record)
         ? {
@@ -689,7 +736,7 @@ export function createAgents(
     const statusMoved = status !== record.row.status || statusNote !== record.row.statusNote;
     const suspended = change.suspended ?? record.row.suspended;
 
-    if (record.bot?.agent) record.bot.agent.suspended = suspended;
+    if (record.bot.agent) record.bot.agent.suspended = suspended;
 
     const presence =
       change.presence === undefined
@@ -885,7 +932,7 @@ export function createAgents(
         agentId: agent.id,
         userId: bot.id,
         kind: bot.kind,
-        ownerId: VIEWER_ID,
+        ownerId: agent.ownerId,
         status: "idle",
         statusNote: null,
         suspended: agent.suspended,
@@ -903,7 +950,6 @@ export function createAgents(
         presence: previous?.presence ?? null,
         seed: {
           hiddenRoomCount: 0,
-          grants: null,
           activity: [0, 0, 0, 0],
           ...previous?.seed,
           budget: (["messages", "board_posts", "external_actions"] as const).map((cap, i) => ({
@@ -911,9 +957,6 @@ export function createAgents(
             limit: agent.caps[i] ?? null,
             used: previous?.seed.budget.find((entry) => entry.cap === cap)?.used ?? 0,
           })),
-          provider: agent.provider,
-          runtime: agent.runtime,
-          description: agent.description,
           roomIds: roomIds ?? previous?.seed.roomIds ?? [],
         },
       });
@@ -953,7 +996,7 @@ export function createAgents(
 
       if (previous || held) ctx.publish([{ topic: "user", type: "user.updated", data: user }]);
     },
-    bot: (agentId) => records.get(agentId)?.bot,
+    seededBots: () => SEEDS.map((seed) => recordOr404(seed.id).bot),
     deactivateBot(bot) {
       bot.removed = true;
 

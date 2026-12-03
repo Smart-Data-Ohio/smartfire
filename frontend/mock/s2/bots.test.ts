@@ -24,6 +24,7 @@ import type { PersonalAgentList } from "../../src/gen/PersonalAgentList.ts";
 import type { PersonalCredentialCreated } from "../../src/gen/PersonalCredentialCreated.ts";
 import type { WorkspaceAgentCreated } from "../../src/gen/WorkspaceAgentCreated.ts";
 import { field, type Json } from "../json.ts";
+import { AGENT_IDS } from "../s4/agents.ts";
 import { BOT_ID, ROOM_IDS } from "../seed.ts";
 import { errorOf, expectStatus, get, harness, send } from "./testing.ts";
 
@@ -139,6 +140,89 @@ describe("the mock's bot pages", () => {
     );
 
     expect(event.workingPresence).toBe("Building");
+  });
+
+  it("opens the management routes from every seeded profile, including after reset", async () => {
+    const { server } = harness();
+
+    const verify = async () => {
+      const listed = (await get<BotList>(server, "/api/v1/admin/bots")).bots;
+
+      for (const id of Object.values(AGENT_IDS)) {
+        const profilePath = `/api/v1/agents/${id}`;
+        const before = await get<AgentProfile>(server, profilePath);
+        const { userId, agentId, kind, ownerId, suspended } = before.agent;
+        const path = `/api/v1/admin/bots/${userId}`;
+        const bot = await get<Bot>(server, path);
+        const owner = before.users.find((u) => u.id === ownerId);
+        const summary = listed.find((b) => b.id === userId);
+        expect(summary?.ownership).toBe(
+          owner
+            ? `${kind === "personal" ? "Personal" : "Workspace"} agent · Owned by ${owner.name}`
+            : "no owner recorded",
+        );
+        expect(bot).toMatchObject({
+          id: userId,
+          supportsBotKey: kind === "workspace",
+          agent: {
+            id: agentId,
+            provider: before.provider,
+            runtime: before.runtime,
+            description: before.description,
+            dailyMessageCap: before.management?.budgetUsage[0]?.limit,
+            dailyBoardPostCap: before.management?.budgetUsage[1]?.limit,
+            dailyExternalActionCap: before.management?.budgetUsage[2]?.limit,
+          },
+        });
+        expect((await get<CredentialList>(server, `${path}/credentials`)).botId).toBe(userId);
+        const grants = await get<GrantList>(server, `${path}/grants`);
+        expect(grants.legacy).toBe(before.grants?.legacy);
+        const active = grants.grants.filter((g) => g.status === "active");
+        expect([...new Set(active.map((g) => g.capability))].sort()).toEqual(
+          before.grants?.grants.map((g) => g.capability),
+        );
+
+        if (!suspended) {
+          for (const action of ["pause", "resume"]) {
+            await expectStatus<BotChange>(server, "POST", `${path}/${action}`, null, 200);
+            expect((await get<AgentProfile>(server, profilePath)).agent.paused).toBe(
+              action === "pause",
+            );
+          }
+        }
+
+        await expectStatus<BotChange>(server, "PATCH", path, { name: `${bot.name} Two` }, 200);
+        const renamed = await get<AgentProfile>(server, profilePath);
+        expect(renamed.users.find((u) => u.id === userId)?.name).toBe(`${bot.name} Two`);
+        expect(renamed.rooms.map((r) => r.roomId).sort()).toEqual(
+          before.rooms.map((r) => r.roomId).sort(),
+        );
+        expect(renamed).toMatchObject({
+          provider: before.provider,
+          runtime: before.runtime,
+          description: before.description,
+          grants: before.grants,
+          management: before.management,
+          agent: { ownerId, kind, suspended },
+        });
+      }
+    };
+
+    await verify();
+    server.reset();
+    await verify();
+
+    await expectStatus<Json>(server, "POST", "/__mock/viewer-role", { role: "member" }, 200);
+
+    for (const suffix of ["", "/credentials", "/grants"])
+      await expectStatus<Json>(
+        server,
+        "GET",
+        `/api/v1/admin/bots/${AGENT_IDS.scout}${suffix}`,
+        null,
+        403,
+      );
+    expect((await get<Bot>(server, `/api/v1/admin/bots/${BOT_ID}`)).canAdminister).toBe(false);
   });
 
   it("uses the same grant history for Ember's profile and admin Grants page", async () => {
