@@ -504,6 +504,37 @@ async fn swarm_board_creator_can_review_in_activity_and_both_human_endpoints() {
             inbox.text()
         );
 
+        let forbidden_cancel = app
+            .anonymous()
+            .send(request(
+                Method::DELETE,
+                &format!("/agents/approvals/{approval}"),
+                Value::Null,
+            ))
+            .await;
+        assert_eq!(
+            forbidden_cancel.status.as_u16(),
+            403,
+            "{}",
+            forbidden_cancel.text()
+        );
+        let grant_id = app
+            .db()
+            .write(move |tx| {
+                let grant = AgentGrant::create(
+                    tx,
+                    NewGrant {
+                        agent_id: AGENT,
+                        room_id: Some(board),
+                        capability: "external_action".into(),
+                        granted_by_id: DAVID,
+                        ..Default::default()
+                    },
+                )?;
+                Ok(grant.id)
+            })
+            .await
+            .unwrap();
         let cancelled = app
             .anonymous()
             .send(request(
@@ -513,6 +544,14 @@ async fn swarm_board_creator_can_review_in_activity_and_both_human_endpoints() {
             ))
             .await;
         assert_eq!(cancelled.status.as_u16(), 422, "{}", cancelled.text());
+        app.db()
+            .write(move |tx| {
+                let mut grant = AgentGrant::find(tx.conn(), grant_id)?.unwrap();
+                grant.revoke(tx)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
         let req = if classic {
             Req::new(Method::PATCH, &format!("/agent_approvals/{approval}.json"))
                 .json_body(&json!({"decision":decision}))

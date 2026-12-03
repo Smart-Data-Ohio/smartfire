@@ -290,14 +290,14 @@ pub fn cancel(tx: &mut Tx<'_>, agent_id: i64, id: i64) -> ReadResult {
         ApprovalScope::Managed { board, .. } => Some(board),
         ApprovalScope::Unmanaged => resolved_room(tx, approval.room_id)?,
     };
+    if !capability_for_agent(tx.conn(), agent_id, "external_action", room_id)? {
+        return Ok(Err(forbidden()));
+    }
     if approval.swarm_review() {
         return Ok(Err(ServiceResult::fail(
             "Only a board manager can resolve a task review",
             422,
         )));
-    }
-    if !capability_for_agent(tx.conn(), agent_id, "external_action", room_id)? {
-        return Ok(Err(forbidden()));
     }
     let errors = approval.cancel_by_agent(tx)?;
     if !errors.is_empty() {
