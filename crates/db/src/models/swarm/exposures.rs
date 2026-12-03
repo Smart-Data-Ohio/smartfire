@@ -126,22 +126,78 @@ impl ExposureLog {
         item_id: i64,
         value: T,
     ) -> Result<Exposed<T>> {
+        Self::admit_item(
+            tx,
+            agent_id,
+            epoch,
+            occurrence,
+            item_id,
+            ExposureSource::Claim,
+            value,
+        )
+    }
+
+    pub(super) fn admit_act<T: Serialize>(
+        tx: &mut Tx<'_>,
+        agent_id: i64,
+        epoch: i64,
+        source_item_id: i64,
+        value: T,
+    ) -> Result<Exposed<T>> {
+        let (room_id, thread_id, task) = tx.conn().query_row(
+            "SELECT room_id,thread_id,task_id,attempt FROM swarm_items WHERE id=?",
+            [source_item_id],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get::<_, Option<i64>>(2)?.zip(row.get(3)?),
+                ))
+            },
+        )?;
+        let item_id = items::admit(
+            tx,
+            &NewItem {
+                room_id,
+                thread_id,
+                task,
+                kind: "system",
+                origin: ItemOrigin::Snapshot,
+                source: ItemSource::Act,
+                source_id: &format!("swarm-response:{source_item_id}"),
+                body: &serde_json::to_string(&value)
+                    .map_err(|error| crate::Error::Other(error.to_string()))?,
+            },
+        )?;
+        Self::admit_item(
+            tx,
+            agent_id,
+            epoch,
+            uuid::Uuid::new_v4().as_bytes(),
+            item_id,
+            ExposureSource::Read,
+            value,
+        )
+    }
+
+    fn admit_item<T>(
+        tx: &mut Tx<'_>,
+        agent_id: i64,
+        epoch: i64,
+        occurrence: &[u8],
+        item_id: i64,
+        source: ExposureSource,
+        value: T,
+    ) -> Result<Exposed<T>> {
         let synchronous: i64 = tx
             .conn()
             .pragma_query_value(None, "synchronous", |row| row.get(0))?;
         if synchronous != 2 {
             return Err(crate::Error::Other(
-                "Claim exposure requires a durable transaction".into(),
+                "Item exposure requires a durable transaction".into(),
             ));
         }
-        append(
-            tx,
-            agent_id,
-            epoch,
-            ExposureSource::Claim,
-            occurrence,
-            item_id,
-        )?;
+        append(tx, agent_id, epoch, source, occurrence, item_id)?;
         let committed = Arc::new(AtomicBool::new(false));
         let on_commit = committed.clone();
         tx.on_commit_success(move || on_commit.store(true, Ordering::Release));

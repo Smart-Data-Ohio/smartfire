@@ -48,7 +48,7 @@ pub async fn index(c: &mut Ctx) -> Result {
             set_pagination_headers(c, &room, page_bounds).await?;
             Ok(c.render(StatusCode::OK, &format::JSON, body))
         }
-        Err(error) => render_swarm_status(c, error),
+        Err(error) => render_swarm_status(c, &error),
     }
 }
 
@@ -188,14 +188,14 @@ pub(crate) async fn ensure_unmanaged_board(c: &mut Ctx, room_id: i64) -> Result<
         .await
     {
         Ok(()) => Ok(()),
-        Err(campfire_db::Error::Swarm(error)) => halt(render_swarm_status(c, error)?),
+        Err(campfire_db::Error::Swarm(error)) => halt(render_swarm_status(c, &error)?),
         Err(error) => Err(db_error(error)),
     }
 }
 
 pub(crate) fn render_swarm_status(
     c: &mut Ctx,
-    error: campfire_db::models::swarm::SwarmError,
+    error: &campfire_db::models::swarm::SwarmError,
 ) -> Result {
     let status = StatusCode::from_u16(error.status()).map_err(campfire_kit::Error::internal)?;
     Ok(c.render(
@@ -210,7 +210,7 @@ pub(crate) fn render_swarm_error(c: &mut Ctx, error: campfire_kit::Error) -> Res
         return Err(error);
     };
     if let Some(campfire_db::Error::Swarm(swarm)) = inner.downcast_ref::<campfire_db::Error>() {
-        return render_swarm_status(c, *swarm);
+        return render_swarm_status(c, swarm);
     }
     Err(campfire_kit::Error::Internal(inner))
 }

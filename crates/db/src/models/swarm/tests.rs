@@ -533,3 +533,186 @@ async fn concurrent_exposures_share_a_durable_commit_and_isolate_a_denied_admiss
     .await
     .unwrap();
 }
+
+fn managed_post(tx: &mut crate::Tx<'_>, id: i64) -> crate::Result<()> {
+    tx.conn().execute(
+        "INSERT INTO channel_threads(id,room_id,creator_id,name,work_status,last_activity_at,created_at,updated_at)
+         VALUES (?1,?2,1,'Work','planned',?3,?3,?3)",
+        params![id, ROOM, tx.now()],
+    )?;
+    tasks::create(tx, id, 1, None, None)
+}
+
+#[test]
+fn dependency_replacement_accepts_a_diamond_and_rolls_back_a_three_node_cycle() {
+    use super::dependencies::replace;
+    let (_dir, db) = fixture();
+    db.write_durable_blocking(|tx| {
+        for id in 101..=104 {
+            managed_post(tx, id)?;
+        }
+        replace(tx, TASK, 1, &[101, 102])?;
+        replace(tx, 101, 1, &[103])?;
+        replace(tx, 102, 1, &[103])?;
+        replace(tx, 103, 1, &[104])?;
+        Ok(())
+    })
+    .unwrap();
+
+    let error = db
+        .write_durable_blocking(|tx| replace(tx, 103, 1, &[104, TASK]))
+        .unwrap_err();
+    assert!(
+        matches!(error, Error::Swarm(SwarmError::Cycle(path)) if path == [103, TASK, 101, 103])
+    );
+    db.read_blocking(|conn| {
+        let task = tasks::detail(conn, 103, i64::MAX / 1000)?.unwrap().task;
+        assert_eq!(task.blocked_by.len(), 1);
+        assert_eq!(task.blocked_by[0].thread_id, 104);
+        assert_eq!(
+            conn.query_row(
+                "SELECT count(*) FROM swarm_task_events WHERE task_id=103 AND kind='edges'",
+                [],
+                |r| r.get::<_, i64>(0),
+            )?,
+            1
+        );
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn dependency_insert_trigger_bounds_traversal_and_both_degrees() {
+    let (_dir, db) = fixture();
+    db.write_durable_blocking(|tx| {
+        for id in (1000..=1512).chain(2000..=2130) {
+            managed_post(tx, id)?;
+        }
+        let edge = |task, requires| {
+            tx.conn().execute(
+                "INSERT INTO swarm_dependencies VALUES (?,?,?,1,0)",
+                params![ROOM, task, requires],
+            )
+        };
+        let rejected = |result: rusqlite::Result<usize>| {
+            assert!(
+                result
+                    .unwrap_err()
+                    .to_string()
+                    .contains("Dependency rejected"),
+                "the guard trigger must reject the edge"
+            );
+        };
+        for id in 1000..1512 {
+            edge(id, id + 1)?;
+        }
+        rejected(edge(TASK, 1000));
+        edge(TASK, 1001)?;
+        for id in 2000..2063 {
+            edge(TASK, id)?;
+        }
+        rejected(edge(TASK, 2063));
+        for id in 2001..=2127 {
+            edge(id, 2000)?;
+        }
+        rejected(edge(2128, 2000));
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn only_done_settlement_unblocks_a_dependant_and_reopen_fences_it() {
+    use super::dependencies::replace;
+    let (_dir, db) = fixture();
+    db.write_durable_blocking(|tx| {
+        managed_post(tx, 101)?;
+        replace(tx, 101, 1, &[TASK])
+    })
+    .unwrap();
+
+    for (kind, expected) in [
+        (ReportKind::Infeasible, "blocked"),
+        (ReportKind::Done, "planned"),
+    ] {
+        let claim = db
+            .write_durable_blocking(|tx| leases::claim(tx, ROOM, 1, KEY))
+            .unwrap()
+            .unwrap();
+        let claim = wire_claim(&db, claim);
+        assert_eq!(claim["task_id"], TASK);
+        let fence = claim["fence"].as_str().unwrap().to_owned();
+
+        db.write_durable_blocking(move |tx| {
+            let report = ReportSubmission {
+                fence,
+                kind,
+                body: "Result".into(),
+                evidence: (kind == ReportKind::Infeasible).then(|| Evidence {
+                    obstacle: "Input unavailable".into(),
+                    attempted: "Read the brief".into(),
+                    alternatives: "Ask the manager".into(),
+                }),
+                idempotency_key: kind.as_str().into(),
+            };
+            reports::submit(tx, TASK, 1, KEY, &report)?;
+            let task = tasks::state(tx.conn(), TASK)?;
+            if let Some(id) = task.approval_id {
+                let manager = crate::User::find(tx.conn(), 1)?;
+                let mut approval = crate::AgentApproval::find(tx.conn(), id)?.unwrap();
+                assert!(approval.decide(tx, "approved", &manager, None)?.is_empty());
+            }
+            assert_eq!(
+                tasks::state(tx.conn(), TASK)?.phase,
+                super::domain::Phase::Closed
+            );
+            assert_eq!(
+                crate::ChannelThread::find(tx.conn(), 101)?
+                    .work_status
+                    .as_deref(),
+                Some(expected)
+            );
+            assert_eq!(
+                leases::readiness(tx.conn(), ROOM, 2, now_ms(tx.now()))?.1,
+                kind == ReportKind::Done
+            );
+            if kind == ReportKind::Infeasible {
+                tasks::reopen(tx, TASK, 1, task.attempt, None)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    let claim = db
+        .write_durable_blocking(|tx| leases::claim(tx, ROOM, 2, KEY))
+        .unwrap()
+        .unwrap();
+    let claim = wire_claim(&db, claim);
+    assert_eq!(claim["task_id"], 101);
+    let fence = claim["fence"].as_str().unwrap().to_owned();
+    db.write_durable_blocking(move |tx| {
+        tasks::reopen(tx, TASK, 1, 2, None)?;
+        assert!(matches!(
+            leases::renew(tx, 101, 2, &fence, KEY),
+            Err(Error::Swarm(SwarmError::LeaseLost))
+        ));
+        assert_eq!(
+            crate::ChannelThread::find(tx.conn(), 101)?
+                .work_status
+                .as_deref(),
+            Some("blocked")
+        );
+        assert_eq!(
+            tx.conn().query_row(
+                "SELECT end_reason FROM swarm_leases WHERE task_id=101",
+                [],
+                |row| row.get::<_, String>(0),
+            )?,
+            "authority_lost"
+        );
+        Ok(())
+    })
+    .unwrap();
+}

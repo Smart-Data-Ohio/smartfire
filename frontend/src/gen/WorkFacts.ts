@@ -53,6 +53,10 @@ tags: Array<string>,
  */
 messageCount: number,
 /**
+ * Present for managed board tasks.
+ */
+unresolvedBlockerCount?: number,
+/**
  * The server's revision of these facts: the thread's `updated_at`, which every change to
  * the status, owner, run URL, result or tracking moves (and other thread changes too).
  * Tags, message counts, links, the owner's own profile and `ownerActive` can change without

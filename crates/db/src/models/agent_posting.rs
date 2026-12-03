@@ -8,7 +8,10 @@ use serde_json::{Value, json};
 
 use crate::slash_commands::time_parser;
 use crate::sql::{CachedStatements, query_all, query_one};
-use crate::{ActivityItem, Connection, Error, Message, NewMessage, Result, Timestamp, Tx, User};
+use crate::{
+    ActivityItem, ChannelThread, Connection, Error, Message, NewMessage, Result, Timestamp, Tx,
+    User,
+};
 
 #[derive(Debug)]
 pub enum PostingOutcome {
@@ -428,7 +431,7 @@ pub fn save_service_with_preparation(
     prepare_attachment: impl FnOnce(&mut Tx<'_>, &mut NewMessage) -> Result<()>,
 ) -> Result<PostResult> {
     use super::agent_service::invalid;
-    let thread = match check_service(tx, agent_id, &a, &drive)? {
+    let mut thread = match check_service(tx, agent_id, &a, &drive)? {
         PostCheck::Allowed(thread) => thread,
         PostCheck::Finished(result) => return Ok(result),
     };
@@ -445,17 +448,30 @@ pub fn save_service_with_preparation(
             })?;
     let message = match tx.savepoint(|tx| {
         prepare_attachment(tx, &mut a)?;
-        if let Some(mut thread) = thread {
-            thread.post_message(tx, a.creator_id, a)
-        } else {
-            Message::create(tx, a)
-        }
+        save_talk(tx, agent_id, thread.as_deref_mut(), a)
     }) {
         Ok(message) => message,
         Err(Error::RecordInvalid(errors)) => return Ok(PostResult::Denied(invalid(errors))),
         Err(error) => return Err(error),
     };
     Ok(PostResult::Posted(Box::new(message)))
+}
+
+// The caller's savepoint rolls back the message and its callbacks if talk is held.
+pub(super) fn save_talk(
+    tx: &mut Tx<'_>,
+    agent_id: i64,
+    thread: Option<&mut ChannelThread>,
+    attributes: NewMessage,
+) -> Result<Message> {
+    let message = match thread {
+        Some(thread) => thread.post_message(tx, attributes.creator_id, attributes)?,
+        None => Message::create(tx, attributes)?,
+    };
+    if let Some(task_id) = message.thread_id {
+        super::swarm::budgets::record_talk(tx, task_id, agent_id)?;
+    }
+    Ok(message)
 }
 
 pub fn broadcast_stream_start(tx: &mut Tx<'_>, message: &Message) -> Result<()> {

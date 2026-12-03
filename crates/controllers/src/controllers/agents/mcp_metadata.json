@@ -1319,6 +1319,166 @@
         "agents/swarm",
         "report"
       ]
+    },
+    {
+      "name": "swarm_request",
+      "description": "Delegate a child task using the parent's current lease and remaining budget.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "integer",
+            "description": "Managed task id.",
+            "minimum": 1
+          },
+          "fence": {
+            "type": "string",
+            "description": "Opaque fence from the current lease."
+          },
+          "attempt": {
+            "type": "integer",
+            "description": "Current attempt from the lease.",
+            "minimum": 1
+          },
+          "generation": {
+            "type": "integer",
+            "description": "Current generation from the lease.",
+            "minimum": 1
+          },
+          "idempotency_key": {
+            "type": "string",
+            "description": "Unique key for this submission. Reuse it when retrying the same submission."
+          },
+          "title": {
+            "type": "string",
+            "description": "Title of the child work item."
+          },
+          "body": {
+            "type": "string",
+            "description": "Instructions for the child task."
+          },
+          "budget": {
+            "type": "object",
+            "description": "Budget to reserve for the child. The request also spends one parent message and one parent hop.",
+            "properties": {
+              "tokens": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "description": "Child token allowance. Omit for an unmetered child if the parent is unmetered.",
+                "minimum": 0
+              },
+              "wall_secs": {
+                "type": "integer",
+                "description": "Child wall-clock allowance in seconds.",
+                "minimum": 1
+              },
+              "messages": {
+                "type": "integer",
+                "description": "Child message allowance.",
+                "minimum": 0
+              },
+              "hops": {
+                "type": "integer",
+                "description": "Child delegation hop allowance.",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "wall_secs",
+              "messages",
+              "hops"
+            ]
+          },
+          "requires_ids": {
+            "type": "array",
+            "description": "Same-board tasks that must finish before the child can be claimed.",
+            "maxItems": 64,
+            "items": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "block_parent": {
+            "type": "boolean",
+            "description": "Make the child a prerequisite of the parent."
+          }
+        },
+        "required": [
+          "task_id",
+          "fence",
+          "idempotency_key",
+          "title",
+          "body",
+          "budget"
+        ]
+      },
+      "throttle": [
+        120,
+        "agents/swarm",
+        "request"
+      ]
+    },
+    {
+      "name": "swarm_usage",
+      "description": "Record runner-attested consumption against the current lease's remaining budget.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "integer",
+            "description": "Managed task id.",
+            "minimum": 1
+          },
+          "fence": {
+            "type": "string",
+            "description": "Opaque fence from the current lease."
+          },
+          "attempt": {
+            "type": "integer",
+            "description": "Current attempt from the lease.",
+            "minimum": 1
+          },
+          "generation": {
+            "type": "integer",
+            "description": "Current generation from the lease.",
+            "minimum": 1
+          },
+          "idempotency_key": {
+            "type": "string",
+            "description": "Unique key for this submission. Reuse it when retrying the same submission."
+          },
+          "tokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Tokens consumed. Omit when the task is unmetered.",
+            "minimum": 0
+          },
+          "wall_secs": {
+            "type": "integer",
+            "description": "Wall-clock seconds consumed. Defaults to zero.",
+            "minimum": 0
+          },
+          "messages": {
+            "type": "integer",
+            "description": "Messages consumed. Defaults to zero.",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "task_id",
+          "fence",
+          "idempotency_key"
+        ]
+      },
+      "throttle": [
+        120,
+        "agents/swarm",
+        "usage"
+      ]
     }
   ]
 }

@@ -61,6 +61,82 @@ pub struct SwarmTask {
     pub approval_id: Option<i64>,
     pub hold_reason: Option<String>,
     pub started: bool,
+    pub name: String,
+    pub parent_task_id: Option<i64>,
+    pub child_task_ids: Vec<i64>,
+    pub blocked_by: Vec<SwarmDependency>,
+    pub blocks: Vec<i64>,
+    pub unresolved_blocker_count: usize,
+    pub budget: Option<SwarmBudget>,
+    pub bureaucracy: SwarmBureaucracy,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SwarmDependency {
+    pub thread_id: i64,
+    pub name: String,
+    pub phase: SwarmPhase,
+    pub report_kind: Option<SwarmReportKind>,
+    pub satisfied: bool,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum SwarmTokenMeter {
+    RunnerAttested,
+    Unmetered,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SwarmBudget {
+    pub tokens: Option<i64>,
+    pub tokens_left: Option<i64>,
+    pub wall_secs: i64,
+    pub wall_secs_left: i64,
+    pub messages: i64,
+    pub messages_left: i64,
+    pub hops: i64,
+    pub hops_left: i64,
+    pub token_meter: SwarmTokenMeter,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SwarmBureaucracy {
+    pub talk_count: i64,
+    pub output_count: i64,
+    pub talk_limit: i64,
+    pub held: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SwarmBudgetInput {
+    pub tokens: Option<i64>,
+    pub wall_secs: i64,
+    pub messages: i64,
+    pub hops: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct UpdateSwarmTask {
+    pub budget: SwarmBudgetInput,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ReplaceSwarmDependencies {
+    pub requires_ids: Vec<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -120,6 +196,9 @@ pub struct CreateSwarmTask {
     #[serde(default, alias = "deadline_ms")]
     #[ts(optional)]
     pub deadline_ms: Option<i64>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub budget: Option<SwarmBudgetInput>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -130,4 +209,7 @@ pub struct ReopenSwarmTask {
     #[serde(default, alias = "deadline_ms")]
     #[ts(optional)]
     pub deadline_ms: Option<i64>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub budget: Option<SwarmBudgetInput>,
 }

@@ -229,6 +229,7 @@ impl ChannelThread {
         &mut self,
         tx: &mut Tx<'_>,
         status: &str,
+        dependencies_changed: bool,
     ) -> Result<()> {
         if self.work_status.as_deref() != Some(status) {
             let before = self.clone();
@@ -236,6 +237,13 @@ impl ChannelThread {
             changed.work_status = Some(status.into());
             self.save(tx, changed)?;
             WorkThreadEvent::create_for_change(tx, &before, self, None, None)?;
+        } else if dependencies_changed {
+            let revision = tx.revision_after(self.updated_at);
+            tx.conn().execute(
+                "UPDATE channel_threads SET updated_at=? WHERE id=?",
+                rusqlite::params![revision, self.id],
+            )?;
+            super::ThreadWorkChange::emit(tx, self.id);
         }
         Ok(())
     }

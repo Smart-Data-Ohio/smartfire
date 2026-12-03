@@ -80,6 +80,7 @@ import type { SavedStatus } from "../gen/SavedStatus.ts";
 import type { ScheduledMessage } from "../gen/ScheduledMessage.ts";
 import type { SubscribeGithubRepository } from "../gen/SubscribeGithubRepository.ts";
 import type { SudoSubmission } from "../gen/SudoSubmission.ts";
+import type { SwarmBudgetInput } from "../gen/SwarmBudgetInput.ts";
 import type { ThreadAccessMembers } from "../gen/ThreadAccessMembers.ts";
 import type { ThreadDetail } from "../gen/ThreadDetail.ts";
 import type { ThreadFilter } from "../gen/ThreadFilter.ts";
@@ -813,6 +814,11 @@ export const actions = {
     create: (taskId: number, input: CreateSwarmTask) => runAction(swarmApi.create(taskId, input)),
     reopen: (taskId: number, expectedAttempt: number) =>
       runAction(swarmApi.reopen(taskId, { expectedAttempt })),
+    replaceDependencies: (taskId: number, requiresIds: number[]) =>
+      runAction(swarmApi.replaceDependencies(taskId, { requiresIds })),
+    updateBudget: (taskId: number, budget: SwarmBudgetInput) =>
+      runAction(swarmApi.updateBudget(taskId, budget)),
+    clearHold: (taskId: number) => runAction(swarmApi.clearHold(taskId)),
   },
   chatSounds: { listen: listenForChatSounds, play: playChatSound },
   messageChimes: { follow: followMessageChimes, view: holdChimeView },

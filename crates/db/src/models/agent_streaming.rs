@@ -1,4 +1,5 @@
 //! Agents::Streaming and Message::StreamTrailingBroadcastJob's domain half.
+use super::swarm::SwarmError;
 use super::{
     agent_access,
     agent_posting::{self, PostResult, PostingCheck},
@@ -31,7 +32,7 @@ pub fn stamp(time: Timestamp) -> String {
 }
 
 pub fn start(tx: &mut Tx<'_>, agent_id: i64, mut a: NewMessage) -> Result<PostResult> {
-    let thread = if let Some(id) = a.thread_id {
+    let mut thread = if let Some(id) = a.thread_id {
         let Some(thread) =
             ChannelThread::find_by_id(tx.conn(), id)?.filter(|t| t.room_id == a.room_id)
         else {
@@ -80,17 +81,12 @@ pub fn start(tx: &mut Tx<'_>, agent_id: i64, mut a: NewMessage) -> Result<PostRe
             })?;
     a.streaming = true;
     a.drive_file_ids.clear();
-    let message = match tx.savepoint(|tx| {
-        if let Some(mut thread) = thread {
-            thread.post_message(tx, a.creator_id, a)
-        } else {
-            Message::create(tx, a)
-        }
-    }) {
-        Ok(m) => m,
-        Err(Error::RecordInvalid(e)) => return Ok(PostResult::Denied(invalid(e))),
-        Err(e) => return Err(e),
-    };
+    let message =
+        match tx.savepoint(|tx| agent_posting::save_talk(tx, agent_id, thread.as_mut(), a)) {
+            Ok(m) => m,
+            Err(Error::RecordInvalid(e)) => return Ok(PostResult::Denied(invalid(e))),
+            Err(e) => return Err(e),
+        };
     agent_posting::broadcast_stream_start(tx, &message)?;
     Ok(PostResult::Posted(Box::new(message)))
 }
@@ -181,6 +177,21 @@ pub fn update(
         return Ok(PostResult::Denied(ServiceResult::fail(
             "append or markdown_source is required",
             422,
+        )));
+    }
+    if let Some(task_id) = message.thread_id
+        && exists(
+            tx.conn(),
+            "SELECT 1 FROM swarm_tasks t JOIN swarm_boards b ON b.room_id=t.board_id
+             WHERE t.thread_id=? AND t.retired_ms IS NULL AND t.hold_reason='bureaucracy'
+               AND b.enabled=1",
+            [task_id],
+        )?
+    {
+        let hold = SwarmError::BureaucracyHold;
+        return Ok(PostResult::Denied(ServiceResult::fail(
+            hold.code(),
+            hold.status(),
         )));
     }
     let source = append.map_or_else(

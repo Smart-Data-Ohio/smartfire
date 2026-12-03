@@ -768,3 +768,22 @@
   align-items: center;
   gap: 0.5rem;
 }
+
+.work-swarm-fields {
+  display: grid;
+  gap: 0.5rem;
+  justify-items: start;
+  margin-block: 0.5rem;
+}
+
+.work-swarm-fields input[type="number"],
+.work-swarm-actions input[type="number"] {
+  inline-size: 7ch;
+}
+
+.work-swarm-meter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}

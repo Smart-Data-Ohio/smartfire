@@ -196,9 +196,10 @@ fn swarm_mcp_poll_preserves_exposure_admission_denials() {
         SwarmError::AgentPaused,
         SwarmError::Conflict,
     ] {
+        let (code, status) = (error.code(), error.status());
         let result = mcp_poll_result(Err(PageError::Swarm(error))).unwrap();
-        assert_eq!(result.error.as_deref(), Some(error.code()));
-        assert_eq!(result.status, error.status());
+        assert_eq!(result.error.as_deref(), Some(code));
+        assert_eq!(result.status, status);
         assert!(result.payload.is_none());
     }
 }

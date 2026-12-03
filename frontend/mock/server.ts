@@ -1448,7 +1448,7 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
     (roomId, id, decision) => swarm.decide(roomId, id, decision),
   );
 
-  const swarm = createSwarm(ctx, agents, approvals);
+  const swarm = createSwarm(ctx, agents, approvals, threads);
 
   const ledger = createLedger(ctx, agents);
 
@@ -1753,6 +1753,10 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
     switch (action) {
       case "swarm-claim":
         swarm.claim(int("taskId"), int("agentId"));
+
+        return ok;
+      case "swarm-talk":
+        swarm.talk(int("taskId"), int("agentId"));
 
         return ok;
       case "swarm-report":
