@@ -111,11 +111,7 @@ test("a signed-out member connects a CIMD client with PKCE and uses MCP", async 
   await page.getByRole("checkbox", { name: "HQ", exact: true }).check();
   await page.getByRole("button", { name: "Approve", exact: true }).click();
 
-  const confirmation = page.getByRole("dialog", { name: "Confirm it's you" });
-
-  await expect(confirmation).toBeVisible();
-  await confirmation.getByLabel("Password", { exact: true }).fill(password);
-  await confirmation.getByLabel("Password", { exact: true }).press("Enter");
+  // Signing in with password and two-step verification already opens a fresh confirmation window.
   await expect(page.getByRole("heading", { name: "Client connected and read HQ" })).toBeVisible();
   expect(new URL(page.url()).origin + new URL(page.url()).pathname).toBe(callback);
 });
