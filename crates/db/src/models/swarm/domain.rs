@@ -2,7 +2,7 @@ use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SwarmError {
     #[error("Managed board access denied")]
     Forbidden,
@@ -14,24 +14,35 @@ pub enum SwarmError {
     Conflict,
     #[error("{0}")]
     Invalid(&'static str),
+    #[error("These dependencies form a cycle")]
+    Cycle(Vec<i64>),
+    #[error("The remaining task budget is insufficient")]
+    BudgetExhausted,
+    #[error("This task is on a bureaucracy hold")]
+    BureaucracyHold,
 }
 
 impl SwarmError {
-    pub fn code(self) -> &'static str {
+    pub fn code(&self) -> &'static str {
         match self {
             Self::Forbidden => "forbidden",
             Self::AgentPaused => "agent_paused",
             Self::LeaseLost => "lease_lost",
             Self::Conflict => "conflict",
             Self::Invalid(_) => "invalid",
+            Self::Cycle(_) => "dependency_cycle",
+            Self::BudgetExhausted => "budget_exhausted",
+            Self::BureaucracyHold => "bureaucracy_hold",
         }
     }
 
-    pub fn status(self) -> u16 {
+    pub fn status(&self) -> u16 {
         match self {
             Self::Forbidden | Self::AgentPaused => 403,
             Self::LeaseLost | Self::Conflict => 409,
-            Self::Invalid(_) => 422,
+            Self::Invalid(_) | Self::Cycle(_) | Self::BudgetExhausted | Self::BureaucracyHold => {
+                422
+            }
         }
     }
 }

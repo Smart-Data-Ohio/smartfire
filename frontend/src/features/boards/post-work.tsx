@@ -648,8 +648,14 @@ export function PostWork({ threadId }: { readonly threadId: number }) {
           </Fact>
         )}
       </dl>
-      {swarm === null ? null : (
-        <SwarmWorkPanel key={threadId} threadId={threadId} work={swarm} reload={reloadSwarm} />
+      {swarm === null || roomId === null ? null : (
+        <SwarmWorkPanel
+          key={`swarm-${threadId}`}
+          roomId={roomId}
+          threadId={threadId}
+          work={swarm}
+          reload={reloadSwarm}
+        />
       )}
       {roomId === null ? null : (
         <PostLinks

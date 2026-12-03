@@ -236,6 +236,8 @@ pub fn facts(
         grouped_tags.entry(id).or_default().push(name);
     }
     let mut message_counts = ChannelThread::board_reply_counts(conn, &ids)?;
+    let mut blockers =
+        campfire_db::models::swarm::dependencies::unresolved_for_threads(conn, &ids)?;
     let rows = WorkThreadLink::for_threads(conn, &ids)?;
     let sources = WorkLinkSources::load(conn, &rows)?;
     let mut grouped: HashMap<i64, Vec<WorkThreadLink>> = HashMap::new();
@@ -262,6 +264,7 @@ pub fn facts(
                 links,
                 tags: grouped_tags.remove(&thread.id).unwrap_or_default(),
                 message_count: message_counts.remove(&thread.id).unwrap_or_default(),
+                unresolved_blocker_count: blockers.remove(&thread.id),
                 // Owner/link rows can disappear without touching the thread; taking their
                 // live timestamps would make this revision go backwards after a deletion.
                 updated_at: dto::row_version(thread.updated_at),

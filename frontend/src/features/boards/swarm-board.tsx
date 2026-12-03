@@ -44,7 +44,19 @@ export function useBoardSwarmTask(taskId: number) {
 export function BoardSwarmBadge({ taskId }: { readonly taskId: number }) {
   const task = useBoardSwarmTask(taskId);
 
-  return task === undefined ? null : <SwarmTaskBadge task={task} />;
+  const projected = useStore((state) => state.threads[taskId]?.work?.unresolvedBlockerCount);
+  const count = projected ?? task?.unresolvedBlockerCount ?? 0;
+
+  return (
+    <>
+      {task === undefined ? null : <SwarmTaskBadge task={task} />}
+      {count > 0 ? (
+        <span className="board-status" data-status="blocked">
+          Blocked by {count}
+        </span>
+      ) : null}
+    </>
+  );
 }
 
 export function useSwarmBoard(roomId: number, live = false) {

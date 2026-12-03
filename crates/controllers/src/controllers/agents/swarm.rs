@@ -7,7 +7,10 @@ use campfire_db::{
         agent_access,
         agent_service::ServiceResult,
         swarm::{
-            Committed, SwarmError, boards,
+            Committed, SwarmError,
+            acts::{self, RequestSubmission},
+            boards,
+            budgets::{self, UsageSubmission},
             domain::{Evidence, ReportKind},
             exposures::{Disclosure, Exposed, ExposureLog, ExposureSource},
             items::ItemSource,
@@ -39,6 +42,8 @@ pub(super) enum Operation {
     Renew,
     Release,
     Report,
+    Request,
+    Usage,
 }
 
 impl Operation {
@@ -49,6 +54,8 @@ impl Operation {
             Self::Renew => "renew",
             Self::Release => "release",
             Self::Report => "report",
+            Self::Request => "request",
+            Self::Usage => "usage",
         }
     }
 }
@@ -71,6 +78,14 @@ pub async fn release(c: &mut Ctx) -> Result {
 
 pub async fn report(c: &mut Ctx) -> Result {
     rest(c, Operation::Report).await
+}
+
+pub async fn request(c: &mut Ctx) -> Result {
+    rest(c, Operation::Request).await
+}
+
+pub async fn usage(c: &mut Ctx) -> Result {
+    rest(c, Operation::Usage).await
 }
 
 async fn rest(c: &mut Ctx, operation: Operation) -> Result {
@@ -194,23 +209,87 @@ pub(super) async fn execute(
             let result = db
                 .write_durable(move |tx| {
                     worker.verify(tx.conn(), tx.now(), &tx.env().default_url_origin)?;
-                    let payload = if matches!(operation, Operation::Renew) {
-                        serde_json::to_value(leases::renew(tx, id, agent_id, &fence, &key)?)
-                            .map_err(|e| campfire_db::Error::Other(e.to_string()))?
+                    let (payload, recorded) = if matches!(operation, Operation::Renew) {
+                        let lease = leases::renew(tx, id, agent_id, &fence, &key)?;
+                        let recorded = json!({
+                            "task_id": lease.task_id,
+                            "attempt": lease.attempt,
+                            "generation": lease.generation,
+                            "until_ms": lease.until_ms,
+                            "deadline_ms": lease.deadline_ms,
+                        });
+                        let payload = serde_json::to_value(lease)
+                            .map_err(|error| campfire_db::Error::Other(error.to_string()))?;
+                        (payload, Some(recorded))
                     } else {
                         leases::release(tx, id, agent_id, &fence, &key)?;
-                        json!({"released": true})
+                        (json!({"released": true}), None)
                     };
-                    Ok((tasks::board_for_task(tx.conn(), id)?, payload))
+                    let board = tasks::board_for_task(tx.conn(), id)?;
+                    let disclosures = recorded
+                        .into_iter()
+                        .map(|recorded| {
+                            Disclosure::json(
+                                board,
+                                Some(id),
+                                ItemSource::Act,
+                                format!("swarm-renew:{id}"),
+                                &recorded,
+                            )
+                        })
+                        .collect();
+                    Ok((board, Exposed::new(payload, disclosures)))
                 })
                 .await;
-            response(result.map(|(board, payload)| {
-                if matches!(operation, Operation::Release) {
-                    app.work_wake.wake(board);
+            match result {
+                Ok((board, exposed)) => {
+                    if matches!(operation, Operation::Release) {
+                        app.work_wake.wake(board);
+                    }
+                    app.broadcasts.board_automations_changed(board);
+                    super::commit_read_result(c, agent_id, exposed, 200).await
                 }
-                app.broadcasts.board_automations_changed(board);
-                payload
-            }))
+                Err(error) => response::<Value>(Err(error)),
+            }
+        }
+        Operation::Request | Operation::Usage => {
+            let act = match Act::parse(c, operation, args) {
+                Ok(act) => act,
+                Err(error) => return response::<Value>(Err(error.into())),
+            };
+            let key = signing_key(app);
+            let work_wake = app.work_wake.clone();
+            let broadcasts = app.broadcasts.clone();
+            let result = db
+                .write_durable(move |tx| {
+                    worker.verify(tx.conn(), tx.now(), &tx.env().default_url_origin)?;
+                    let (exposed, status) = match act {
+                        Act::Request(submission) => {
+                            match acts::request(tx, id, agent_id, &key, &submission)? {
+                                Ok(accepted) => accepted,
+                                Err(denial) => return Ok(Err(denial)),
+                            }
+                        }
+                        Act::Usage(submission) => (
+                            budgets::record_usage(tx, id, agent_id, &key, &submission)?,
+                            200,
+                        ),
+                    };
+                    let board = tasks::board_for_task(tx.conn(), id)?;
+                    tx.on_commit_success(move || {
+                        work_wake.wake(board);
+                        broadcasts.board_automations_changed(board);
+                    });
+                    Ok(Ok((exposed, status)))
+                })
+                .await;
+            match result {
+                Ok(Ok((exposed, status))) => {
+                    super::commit_read_result(c, agent_id, exposed, status).await
+                }
+                Ok(Err(denial)) => Ok(denial),
+                Err(error) => response::<Value>(Err(error)),
+            }
         }
         Operation::Report => {
             let submission = match report_submission(c, args) {
@@ -218,25 +297,24 @@ pub(super) async fn execute(
                 Err(error) => return response::<Value>(Err(error.into())),
             };
             let key = signing_key(app);
+            let work_wake = app.work_wake.clone();
+            let broadcasts = app.broadcasts.clone();
             let result = db
                 .write_durable(move |tx| {
                     worker.verify(tx.conn(), tx.now(), &tx.env().default_url_origin)?;
-                    let receipt = reports::submit(tx, id, agent_id, &key, &submission)?;
-                    let board = match tasks::board_for_task(tx.conn(), id) {
-                        Ok(board) => Some(board),
-                        Err(campfire_db::Error::RecordNotFound(_)) => None,
-                        Err(error) => return Err(error),
-                    };
-                    Ok((board, receipt))
+                    let exposed = reports::submit_exposed(tx, id, agent_id, &key, &submission)?;
+                    let board = tasks::board_for_task(tx.conn(), id)?;
+                    tx.on_commit_success(move || {
+                        work_wake.wake(board);
+                        broadcasts.board_automations_changed(board);
+                    });
+                    Ok(exposed)
                 })
                 .await;
-            response(result.map(|(board, receipt)| {
-                if let Some(board) = board {
-                    app.work_wake.wake(board);
-                    app.broadcasts.board_automations_changed(board);
-                }
-                receipt
-            }))
+            match result {
+                Ok(exposed) => super::commit_read_result(c, agent_id, exposed, 200).await,
+                Err(error) => response::<Value>(Err(error)),
+            }
         }
     }
 }
@@ -357,6 +435,47 @@ struct ReportArgs {
 fn report_submission(c: &Ctx, args: Value) -> std::result::Result<ReportSubmission, SwarmError> {
     let args: ReportArgs =
         serde_json::from_value(args).map_err(|_| SwarmError::Invalid("report"))?;
+    let key = idempotency_key(c, args.idempotency_key.as_deref())?;
+    Ok(ReportSubmission {
+        fence: args.fence,
+        kind: args.kind,
+        body: args.body,
+        evidence: args.evidence,
+        idempotency_key: key,
+    })
+}
+
+enum Act {
+    Request(RequestSubmission),
+    Usage(UsageSubmission),
+}
+
+impl Act {
+    fn parse(
+        c: &Ctx,
+        operation: Operation,
+        mut args: Value,
+    ) -> std::result::Result<Self, SwarmError> {
+        let fields = args
+            .as_object_mut()
+            .ok_or(SwarmError::Invalid(operation.action_name()))?;
+        let body = fields
+            .get("idempotency_key")
+            .filter(|value| !value.is_null())
+            .map(|value| value.as_str().ok_or(SwarmError::Invalid("idempotency_key")))
+            .transpose()?;
+        let key = idempotency_key(c, body)?;
+        fields.insert("idempotency_key".into(), Value::String(key));
+        match operation {
+            Operation::Request => serde_json::from_value(args).map(Self::Request),
+            Operation::Usage => serde_json::from_value(args).map(Self::Usage),
+            _ => unreachable!("only request and usage are parsed here"),
+        }
+        .map_err(|_| SwarmError::Invalid(operation.action_name()))
+    }
+}
+
+fn idempotency_key(c: &Ctx, body: Option<&str>) -> std::result::Result<String, SwarmError> {
     let mut keys = c.request.headers.get_all("idempotency-key").iter();
     let header = keys
         .next()
@@ -365,20 +484,12 @@ fn report_submission(c: &Ctx, args: Value) -> std::result::Result<ReportSubmissi
                 .map_err(|_| SwarmError::Invalid("idempotency_key"))
         })
         .transpose()?;
-    if keys.next().is_some()
-        || matches!((header, args.idempotency_key.as_deref()), (Some(a), Some(b)) if a != b)
-    {
+    if keys.next().is_some() || matches!((header, body), (Some(a), Some(b)) if a != b) {
         return Err(SwarmError::Invalid("idempotency_key"));
     }
-    let key = header
-        .or(args.idempotency_key.as_deref())
+    header
+        .or(body)
         .filter(|key| !key.trim().is_empty())
-        .ok_or(SwarmError::Invalid("idempotency_key"))?;
-    Ok(ReportSubmission {
-        fence: args.fence,
-        kind: args.kind,
-        body: args.body,
-        evidence: args.evidence,
-        idempotency_key: key.to_owned(),
-    })
+        .map(str::to_owned)
+        .ok_or(SwarmError::Invalid("idempotency_key"))
 }

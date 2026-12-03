@@ -186,9 +186,20 @@ pub async fn decide(
         user_agent: c.request.user_agent().map(str::to_owned),
     };
     let managed = approval.swarm_review();
+    let work_wake = c.app().work_wake.clone();
+    let broadcasts = c.app().broadcasts.clone();
     let apply_decision = move |tx: &mut campfire_db::Tx<'_>| {
         let mut approval = approval;
         let result = approval.decide_authorized(tx, &decision, &actor, note.as_deref())?;
+        if managed
+            && result == ApprovalDecision::Applied
+            && let Some(room) = approval.room_id
+        {
+            tx.on_commit_success(move || {
+                work_wake.wake(room);
+                broadcasts.board_automations_changed(room);
+            });
+        }
         let audit = if result == ApprovalDecision::Applied {
             let mut changes = json!({"decision": campfire_db::models::audit_log::pair(json!("pending"), json!(approval.status))});
             if let Some(note) = &approval.decision_note {
@@ -236,13 +247,6 @@ pub async fn decide(
         }
         Err(error) => return Err(Error::internal(error)),
     };
-    if managed
-        && decision_result == ApprovalDecision::Applied
-        && let Some(room) = approval.room_id
-    {
-        c.app().work_wake.wake(room);
-        c.app().broadcasts.board_automations_changed(room);
-    }
     // Rails commits decide! (including inbox/ledger callbacks) before the
     // independent audit insert. An audit failure returns 500 with that decision
     // preserved; it must not roll the owner mutation back.

@@ -40,7 +40,7 @@ pub async fn create(c: &mut Ctx) -> Result {
         .await
     {
         Ok(boost) => boost,
-        Err(campfire_db::Error::Swarm(error)) => return render_swarm_status(c, error),
+        Err(campfire_db::Error::Swarm(error)) => return render_swarm_status(c, &error),
         Err(campfire_db::Error::RecordInvalid(errors)) => {
             return Ok(c.render(
                 StatusCode::UNPROCESSABLE_ENTITY,

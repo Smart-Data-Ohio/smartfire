@@ -113,11 +113,21 @@ pub fn routes(app: &AppState) -> Router<Kit> {
         )
         .route(
             "/api/v1/work/{id}/swarm",
-            get(action(swarm::show_work)).post(unparsed_action(swarm::create_work)),
+            get(action(swarm::show_work))
+                .post(unparsed_action(swarm::create_work))
+                .patch(unparsed_action(swarm::update_work)),
         )
         .route(
             "/api/v1/work/{id}/swarm/reopen",
             post(unparsed_action(swarm::reopen_work)),
+        )
+        .route(
+            "/api/v1/work/{id}/swarm/clear_hold",
+            post(action(swarm::clear_hold)),
+        )
+        .route(
+            "/api/v1/work/{id}/dependencies",
+            put(unparsed_action(swarm::replace_dependencies)),
         )
         .route("/api/v1/me", get(action(endpoints::me)))
         .route(

@@ -8,6 +8,14 @@ import { actions } from "../../sync/runtime.ts";
 import { Accordion } from "../../ui/accordion.tsx";
 import { Button } from "../../ui/button.tsx";
 import { toast } from "../../ui/toast-store.ts";
+import {
+  BudgetEditor,
+  BudgetFields,
+  BudgetMeters,
+  parseBudget,
+  SwarmRelationships,
+  useBudgetDraft,
+} from "./swarm-controls.tsx";
 
 const REPORT_LABELS = {
   done: "Done",
@@ -103,16 +111,21 @@ export function useSwarmWork(threadId: number) {
 }
 
 export function SwarmWorkPanel({
+  roomId,
   threadId,
   work,
   reload,
 }: {
+  readonly roomId: number;
   readonly threadId: number;
   readonly work: SwarmWork;
   readonly reload: () => void;
 }) {
   const [stakes, setStakes] = useState<SwarmStakes>("normal");
   const [pending, setPending] = useState(false);
+  const [customBudget, setCustomBudget] = useState(false);
+  const [draft, setDraft] = useBudgetDraft();
+  const budget = customBudget ? parseBudget(draft) : null;
   const task = work.task;
   const canReopen = task !== null && (task.attempt > 1 || task.phase !== "open" || task.started);
 
@@ -154,11 +167,24 @@ export function SwarmWorkPanel({
               <option value="high">High</option>
             </select>
           </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={customBudget}
+              onChange={(event) => setCustomBudget(event.target.checked)}
+            />
+            Set a budget
+          </label>
+          {customBudget ? <BudgetFields value={draft} onChange={setDraft} /> : null}
           <Button
             variant="secondary"
             size="sm"
-            disabled={pending}
-            onClick={() => void change(() => actions.swarm.create(threadId, { stakes }))}
+            disabled={pending || (customBudget && budget === null)}
+            onClick={() =>
+              void change(() =>
+                actions.swarm.create(threadId, budget === null ? { stakes } : { stakes, budget }),
+              )
+            }
           >
             Manage this post
           </Button>
@@ -175,6 +201,37 @@ export function SwarmWorkPanel({
             )}
           </p>
           {!work.enabled ? <p>Managed execution is off for this board.</p> : null}
+          {task.bureaucracy.held ? (
+            <div className="work-swarm-fields" role="status">
+              <strong>Bureaucracy hold</strong>
+              <span>This task reached its talk limit. The worker can still submit a report.</span>
+              {work.canManage && work.enabled ? (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={pending}
+                  onClick={() => void change(() => actions.swarm.clearHold(threadId))}
+                >
+                  Clear hold
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
+          <SwarmRelationships
+            roomId={roomId}
+            task={task}
+            canEdit={work.enabled && work.canManage && task.phase !== "closed"}
+            reload={reload}
+          />
+          {task.budget === null ? null : <BudgetMeters budget={task.budget} />}
+          {work.enabled && work.canManage && task.phase === "open" ? (
+            <BudgetEditor
+              key={task.attempt}
+              budget={task.budget}
+              pending={pending}
+              save={(budget) => void change(() => actions.swarm.updateBudget(threadId, budget))}
+            />
+          ) : null}
           {work.reports.map((report) => (
             <Report key={report.id} report={report} />
           ))}

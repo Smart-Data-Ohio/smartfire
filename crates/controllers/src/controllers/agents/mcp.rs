@@ -40,7 +40,7 @@ pub const PERSONAL_TOOLS: [&str; 24] = [
     "add_step",
     "update_step",
 ];
-pub const PERSONAL_DENIED_TOOLS: [&str; 18] = [
+pub const PERSONAL_DENIED_TOOLS: [&str; 20] = [
     "request_approval",
     "get_approval",
     "list_fizzy_boards",
@@ -59,6 +59,8 @@ pub const PERSONAL_DENIED_TOOLS: [&str; 18] = [
     "swarm_renew",
     "swarm_release",
     "swarm_report",
+    "swarm_request",
+    "swarm_usage",
 ];
 async fn personal(c: &Ctx, agent_id: i64) -> Result<bool> {
     c.app()
@@ -527,6 +529,8 @@ async fn execute(
         "swarm_renew" => Some((swarm::Operation::Renew, "task_id")),
         "swarm_release" => Some((swarm::Operation::Release, "task_id")),
         "swarm_report" => Some((swarm::Operation::Report, "task_id")),
+        "swarm_request" => Some((swarm::Operation::Request, "task_id")),
+        "swarm_usage" => Some((swarm::Operation::Usage, "task_id")),
         _ => None,
     };
     if let Some((operation, id_key)) = swarm_operation {

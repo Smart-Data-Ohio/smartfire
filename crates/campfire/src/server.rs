@@ -416,6 +416,14 @@ fn router(app: &App, kit: Kit) -> Router {
             axum::routing::post(campfire_kit::action(controllers::agents::swarm::report)),
         )
         .route(
+            "/agents/tasks/{id}/request",
+            axum::routing::post(campfire_kit::action(controllers::agents::swarm::request)),
+        )
+        .route(
+            "/agents/tasks/{id}/usage",
+            axum::routing::post(campfire_kit::action(controllers::agents::swarm::usage)),
+        )
+        .route(
             "/agents/mcp.{format}",
             axum::routing::any(campfire_kit::unparsed_action(controllers::dispatch)),
         )

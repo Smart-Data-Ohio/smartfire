@@ -203,6 +203,14 @@ describe("managed board post", () => {
         approvalId: 71,
         holdReason: null,
         started: true,
+        name: "Managed post",
+        parentTaskId: null,
+        childTaskIds: [],
+        blockedBy: [],
+        blocks: [],
+        unresolvedBlockerCount: 0,
+        budget: null,
+        bureaucracy: { talkCount: 0, outputCount: 0, talkLimit: 6, held: false },
       },
       reports: [
         {

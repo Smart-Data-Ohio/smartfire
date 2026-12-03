@@ -1,6 +1,8 @@
 use campfire_api_types as api;
 use campfire_app::app::AppCtx;
-use campfire_db::models::swarm::{SwarmError, boards, domain, now_ms, tasks};
+use campfire_db::models::swarm::{
+    SwarmError, boards, budgets, dependencies, domain, now_ms, tasks,
+};
 use campfire_db::{ChannelThread, Connection, Room, Tx, User};
 use campfire_kit::{Ctx, Error, Result, StatusCode};
 use campfire_runtime::{concerns, context::db_error};
@@ -16,6 +18,9 @@ endpoint!(revoke => delete_agent);
 endpoint!(show_work => get_work);
 endpoint!(create_work => post_work);
 endpoint!(reopen_work => post_reopen);
+endpoint!(update_work => patch_work);
+endpoint!(replace_dependencies => put_dependencies);
+endpoint!(clear_hold => post_clear_hold);
 
 async fn viewer(c: &mut Ctx) -> Result<User> {
     before_actions(c).await?;
@@ -65,16 +70,39 @@ fn stakes(value: api::SwarmStakes) -> domain::Stakes {
     }
 }
 
+fn phase(value: domain::Phase) -> api::SwarmPhase {
+    match value {
+        domain::Phase::Open => api::SwarmPhase::Open,
+        domain::Phase::Verifying => api::SwarmPhase::Verifying,
+        domain::Phase::Review => api::SwarmPhase::Review,
+        domain::Phase::Closed => api::SwarmPhase::Closed,
+        domain::Phase::Expired => api::SwarmPhase::Expired,
+    }
+}
+
+fn report_kind(value: domain::ReportKind) -> api::SwarmReportKind {
+    match value {
+        domain::ReportKind::Done => api::SwarmReportKind::Done,
+        domain::ReportKind::Partial => api::SwarmReportKind::Partial,
+        domain::ReportKind::Infeasible => api::SwarmReportKind::Infeasible,
+        domain::ReportKind::Failed => api::SwarmReportKind::Failed,
+        domain::ReportKind::Blocked => api::SwarmReportKind::Blocked,
+    }
+}
+
+fn budget_input(input: api::SwarmBudgetInput) -> budgets::BudgetInput {
+    budgets::BudgetInput {
+        tokens: input.tokens,
+        wall_secs: input.wall_secs,
+        messages: input.messages,
+        hops: input.hops,
+    }
+}
+
 fn task(summary: tasks::TaskSummary) -> api::SwarmTask {
     api::SwarmTask {
         task_id: summary.task_id,
-        phase: match summary.phase {
-            domain::Phase::Open => api::SwarmPhase::Open,
-            domain::Phase::Verifying => api::SwarmPhase::Verifying,
-            domain::Phase::Review => api::SwarmPhase::Review,
-            domain::Phase::Closed => api::SwarmPhase::Closed,
-            domain::Phase::Expired => api::SwarmPhase::Expired,
-        },
+        phase: phase(summary.phase),
         attempt: summary.attempt,
         stakes: match summary.stakes {
             domain::Stakes::Low => api::SwarmStakes::Low,
@@ -90,6 +118,43 @@ fn task(summary: tasks::TaskSummary) -> api::SwarmTask {
         approval_id: summary.approval_id,
         hold_reason: summary.hold_reason,
         started: summary.started,
+        name: summary.name,
+        parent_task_id: summary.parent_task_id,
+        child_task_ids: summary.child_task_ids,
+        blocked_by: summary
+            .blocked_by
+            .into_iter()
+            .map(|edge| api::SwarmDependency {
+                thread_id: edge.thread_id,
+                name: edge.name,
+                phase: phase(edge.phase),
+                report_kind: edge.report_kind.map(report_kind),
+                satisfied: edge.satisfied,
+            })
+            .collect(),
+        blocks: summary.blocks,
+        unresolved_blocker_count: summary.unresolved_blocker_count,
+        budget: summary.budget.map(|budget| api::SwarmBudget {
+            tokens: budget.tokens,
+            tokens_left: budget.tokens_left,
+            wall_secs: budget.wall_secs,
+            wall_secs_left: budget.wall_secs_left,
+            messages: budget.messages,
+            messages_left: budget.messages_left,
+            hops: budget.hops,
+            hops_left: budget.hops_left,
+            token_meter: if budget.tokens.is_some() {
+                api::SwarmTokenMeter::RunnerAttested
+            } else {
+                api::SwarmTokenMeter::Unmetered
+            },
+        }),
+        bureaucracy: api::SwarmBureaucracy {
+            talk_count: summary.bureaucracy.talk_count,
+            output_count: summary.bureaucracy.output_count,
+            talk_limit: summary.bureaucracy.talk_limit,
+            held: summary.bureaucracy.held,
+        },
     }
 }
 
@@ -97,13 +162,7 @@ fn report(summary: tasks::ReportSummary) -> api::SwarmReport {
     api::SwarmReport {
         id: summary.id,
         attempt: summary.attempt,
-        kind: match summary.kind {
-            domain::ReportKind::Done => api::SwarmReportKind::Done,
-            domain::ReportKind::Partial => api::SwarmReportKind::Partial,
-            domain::ReportKind::Infeasible => api::SwarmReportKind::Infeasible,
-            domain::ReportKind::Failed => api::SwarmReportKind::Failed,
-            domain::ReportKind::Blocked => api::SwarmReportKind::Blocked,
-        },
+        kind: report_kind(summary.kind),
         body: summary.body,
         evidence: summary.evidence.map(|e| api::SwarmEvidence {
             obstacle: e.obstacle,
@@ -119,12 +178,29 @@ fn broker_error(c: &mut Ctx, error: campfire_db::Error) -> Error {
         return db_error(error);
     };
     let message = error.to_string();
+    if let SwarmError::Cycle(path) = &error {
+        let body = serde_json::json!({
+            "error": {
+                "_tag": "Validation",
+                "message": message,
+                "fields": { "cyclePath": path.iter().map(i64::to_string).collect::<Vec<_>>() }
+            },
+            "cyclePath": path
+        });
+        return match c.json(StatusCode::UNPROCESSABLE_ENTITY, &body) {
+            Ok(response) => Error::Halt(Box::new(response)),
+            Err(error) => error,
+        };
+    }
     fail(
         c,
         match error {
             SwarmError::Forbidden | SwarmError::AgentPaused => api::ApiError::Forbidden { message },
             SwarmError::Conflict | SwarmError::LeaseLost => api::ApiError::Conflict { message },
-            SwarmError::Invalid(_) => api::ApiError::Validation {
+            SwarmError::Invalid(_)
+            | SwarmError::Cycle(_)
+            | SwarmError::BudgetExhausted
+            | SwarmError::BureaucracyHold => api::ApiError::Validation {
                 message,
                 fields: Default::default(),
             },
@@ -242,18 +318,21 @@ async fn write_work(
     status: StatusCode,
     change: impl FnOnce(&mut Tx<'_>) -> campfire_db::Result<()> + Send + 'static,
 ) -> Result {
-    let room = c
-        .app()
+    let work_wake = c.app().work_wake.clone();
+    let broadcasts = c.app().broadcasts.clone();
+    c.app()
         .db
         .write_durable(move |tx| {
             let (thread, _) = work_thread(tx.conn(), id, viewer)?;
             change(tx)?;
-            Ok(thread.room_id)
+            tx.on_commit_success(move || {
+                work_wake.wake(thread.room_id);
+                broadcasts.board_automations_changed(thread.room_id);
+            });
+            Ok(())
         })
         .await
         .map_err(|error| broker_error(c, error))?;
-    c.app().work_wake.wake(room);
-    c.app().broadcasts.board_automations_changed(room);
     render_work(c, id, viewer, status).await
 }
 
@@ -262,7 +341,14 @@ async fn post_work(c: &mut Ctx) -> Result {
     let id = id(c, "id")?;
     let input: api::CreateSwarmTask = body_or_default(c).await?;
     write_work(c, id, viewer, StatusCode::CREATED, move |tx| {
-        tasks::create(tx, id, viewer, input.stakes.map(stakes), input.deadline_ms)
+        tasks::create_with_budget(
+            tx,
+            id,
+            viewer,
+            input.stakes.map(stakes),
+            input.deadline_ms,
+            input.budget.map(budget_input),
+        )
     })
     .await
 }
@@ -272,7 +358,43 @@ async fn post_reopen(c: &mut Ctx) -> Result {
     let id = id(c, "id")?;
     let input: api::ReopenSwarmTask = body(c).await?;
     write_work(c, id, viewer, StatusCode::OK, move |tx| {
-        tasks::reopen(tx, id, viewer, input.expected_attempt, input.deadline_ms)
+        tasks::reopen_with_budget(
+            tx,
+            id,
+            viewer,
+            input.expected_attempt,
+            input.deadline_ms,
+            input.budget.map(budget_input),
+        )
+    })
+    .await
+}
+
+async fn patch_work(c: &mut Ctx) -> Result {
+    let viewer = viewer(c).await?.id;
+    let id = id(c, "id")?;
+    let input: api::UpdateSwarmTask = body(c).await?;
+    write_work(c, id, viewer, StatusCode::OK, move |tx| {
+        budgets::update(tx, id, viewer, budget_input(input.budget))
+    })
+    .await
+}
+
+async fn put_dependencies(c: &mut Ctx) -> Result {
+    let viewer = viewer(c).await?.id;
+    let id = id(c, "id")?;
+    let input: api::ReplaceSwarmDependencies = body(c).await?;
+    write_work(c, id, viewer, StatusCode::OK, move |tx| {
+        dependencies::replace(tx, id, viewer, &input.requires_ids)
+    })
+    .await
+}
+
+async fn post_clear_hold(c: &mut Ctx) -> Result {
+    let viewer = viewer(c).await?.id;
+    let id = id(c, "id")?;
+    write_work(c, id, viewer, StatusCode::OK, move |tx| {
+        budgets::clear_hold(tx, id, viewer)
     })
     .await
 }

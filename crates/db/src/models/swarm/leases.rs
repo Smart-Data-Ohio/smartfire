@@ -33,6 +33,10 @@ const CLAIMABLE: &str = "
     JOIN channel_threads ct ON ct.id=t.thread_id
     JOIN swarm_item_payloads p ON p.item_id=a.request_item_id
     WHERE t.board_id=?1 AND a.deadline_ms>?2 AND t.phase='open' AND t.retired_ms IS NULL
+      AND NOT EXISTS (
+        SELECT 1 FROM swarm_dependency_states d
+        WHERE d.board_id=t.board_id AND d.task_id=t.thread_id AND NOT d.satisfied
+      )
       AND t.hold_reason IS NULL AND ct.closed_at IS NULL AND ct.locked_at IS NULL
       AND ct.visibility='public' AND p.body IS NOT NULL
       AND (t.pool=1 OR ct.work_owner_id=(SELECT user_id FROM agents WHERE id=?3))
@@ -175,7 +179,8 @@ pub(super) fn verify(
          JOIN channel_threads ct ON ct.id=t.thread_id
          JOIN swarm_agent_epochs e ON e.agent_id=l.agent_id AND e.epoch=l.epoch AND e.sealed_ms IS NULL
          WHERE l.task_id=?1 AND l.agent_id=?2 AND l.ended_ms IS NULL AND l.until_ms>?3
-           AND a.deadline_ms>?3 AND t.phase='open' AND t.retired_ms IS NULL AND t.hold_reason IS NULL
+           AND a.deadline_ms>?3 AND t.phase='open' AND t.retired_ms IS NULL
+           AND (t.hold_reason IS NULL OR t.hold_reason='bureaucracy')
            AND ct.closed_at IS NULL AND ct.locked_at IS NULL",
         params![task_id, agent_id, now],
         |r| Ok((r.get::<_, i64>(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)),
@@ -320,19 +325,20 @@ pub(crate) fn fence_ineligible_thread(tx: &Tx<'_>, task_id: i64) -> Result<()> {
 }
 
 pub(crate) fn retire(tx: &mut Tx<'_>, task_id: i64) -> Result<()> {
-    if let Some((attempt, approval_id)) = query_one(
+    if let Some((attempt, approval_id, board_id)) = query_one(
         tx.conn(),
         "UPDATE swarm_tasks SET retired_ms=?2,revision=revision+1,active_approval_id=NULL
          WHERE thread_id=?1 AND retired_ms IS NULL RETURNING attempt,
-           (SELECT approval_id FROM swarm_review_approvals x WHERE x.report_id=swarm_tasks.current_report_id)",
+           (SELECT approval_id FROM swarm_review_approvals x WHERE x.report_id=swarm_tasks.current_report_id),board_id",
         params![task_id, now_ms(tx.now())],
-        |r| Ok((r.get(0)?, r.get::<_, Option<i64>>(1)?)),
+        |r| Ok((r.get(0)?, r.get::<_, Option<i64>>(1)?, r.get(2)?)),
     )? {
         end_task(tx, task_id, "retired")?;
         if let Some(id) = approval_id {
             super::approvals::cancel_pending(tx, id)?;
         }
         tasks::record(tx, task_id, attempt, "retire", Actor::System, None, None)?;
+        super::dependencies::reproject_dependants(tx, board_id, task_id)?;
     }
     Ok(())
 }

@@ -1,9 +1,9 @@
 use super::domain::{Phase, Transition};
 use super::tasks::{self, Actor};
-use super::{SwarmError, boards, now_ms};
+use super::{SwarmError, boards, dependencies, now_ms};
 use crate::models::agent_approval::{ApprovalChange, NewApproval};
 use crate::sql::query_one;
-use crate::{ActivityItem, AgentApproval, Connection, Result, Tx, User};
+use crate::{ActivityItem, AgentApproval, Connection, Error, Result, Tx, User};
 use rusqlite::params;
 
 pub const REVIEW_ACTION: &str = "swarm.review_report";
@@ -72,12 +72,18 @@ pub(crate) fn decide_report(
     )?.ok_or(SwarmError::Conflict)?;
     let task = tasks::state(tx.conn(), task_id)?;
     boards::require_manager(tx.conn(), task.board_id, by.id)?;
-    if decision == "denied" {
-        return tasks::reopen(tx, task_id, by.id, task.attempt, None);
-    }
-    let phase = task.phase.transition(Transition::Approve)?;
+    let phase = if decision == "denied" {
+        match tx.savepoint(|tx| tasks::reopen(tx, task_id, by.id, task.attempt, None)) {
+            Err(Error::Swarm(SwarmError::BudgetExhausted)) => Phase::Expired,
+            result => return result,
+        }
+    } else {
+        task.phase.transition(Transition::Approve)?
+    };
     tx.conn().execute(
-        "UPDATE swarm_tasks SET phase=?2,active_approval_id=NULL,revision=revision+1 WHERE thread_id=?1",
+        "UPDATE swarm_tasks SET phase=?2,active_approval_id=NULL,revision=revision+1,
+         current_report_id=CASE WHEN ?2='expired' THEN NULL ELSE current_report_id END
+         WHERE thread_id=?1",
         params![task_id, phase.as_str()],
     )?;
     tasks::record(
@@ -89,7 +95,8 @@ pub(crate) fn decide_report(
         Some(Phase::Review),
         Some(phase),
     )?;
-    tasks::project(tx, task_id)
+    tasks::project(tx, task_id)?;
+    dependencies::reproject_dependants(tx, task.board_id, task_id)
 }
 
 pub(super) fn cancel_pending(tx: &mut Tx<'_>, id: i64) -> Result<()> {

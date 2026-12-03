@@ -8,7 +8,7 @@ use campfire_db::models::{
     agent_service::ServiceResult,
     agent_streaming, audit_log,
     swarm::{
-        boards,
+        SwarmError, boards,
         exposures::{Disclosure, Exposed},
         items::ItemSource,
     },
@@ -362,6 +362,12 @@ async fn start(
             };
             let mut result = match result {
                 Err(campfire_db::Error::RecordNotFound(_)) => reply_not_found(),
+                Err(campfire_db::Error::Swarm(error @ SwarmError::BureaucracyHold)) => {
+                    agent_posting::PostResult::Denied(ServiceResult::fail(
+                        error.code(),
+                        error.status(),
+                    ))
+                }
                 result => result?,
             };
             if matches!(result, agent_posting::PostResult::Denied(_)) {

@@ -2,7 +2,12 @@ use std::{sync::Arc, time::Duration};
 
 use campfire_db::{
     AgentGrant, ChannelThread, NewChannelThread, NewGrant, Room, RoomType,
-    models::swarm::{boards, domain::Stakes, now_ms, tasks},
+    models::swarm::{
+        boards,
+        budgets::{self, BudgetInput},
+        domain::Stakes,
+        now_ms, tasks,
+    },
 };
 use campfire_kit::{FrozenClock, Method};
 use rusqlite::params;
@@ -26,14 +31,8 @@ pub(super) async fn enroll(app: &TestApp) -> i64 {
 async fn enroll_named(app: &TestApp, name: &'static str) -> i64 {
     app.db()
         .write_durable(move |tx| {
-            let board = Room::create_for(
-                tx,
-                RoomType::Board,
-                Some(name),
-                DAVID,
-                &[DAVID, BENDER],
-            )?
-            .id;
+            let board =
+                Room::create_for(tx, RoomType::Board, Some(name), DAVID, &[DAVID, BENDER])?.id;
             AgentGrant::create(
                 tx,
                 NewGrant {
@@ -57,6 +56,16 @@ async fn add_task(app: &TestApp, board: i64) -> i64 {
 }
 
 async fn add_task_as(app: &TestApp, board: i64, manager: i64, stakes: Option<Stakes>) -> i64 {
+    add_task_with_budget(app, board, manager, stakes, None).await
+}
+
+async fn add_task_with_budget(
+    app: &TestApp,
+    board: i64,
+    manager: i64,
+    stakes: Option<Stakes>,
+    budget: Option<BudgetInput>,
+) -> i64 {
     app.db()
         .write_durable(move |tx| {
             let task = ChannelThread::create_board_post(
@@ -72,7 +81,7 @@ async fn add_task_as(app: &TestApp, board: i64, manager: i64, stakes: Option<Sta
             )?
             .id;
             let deadline = now_ms(tx.now()) + 120_000;
-            tasks::create(tx, task, manager, stakes, Some(deadline))?;
+            tasks::create_with_budget(tx, task, manager, stakes, Some(deadline), budget)?;
             Ok(task)
         })
         .await
@@ -229,6 +238,448 @@ async fn swarm_report_replays_across_transports_and_rejects_conflicting_retry() 
     assert_eq!(conflict.json()["error"], "conflict");
 }
 
+async fn metered_task(app: &TestApp, board: i64) -> (i64, Value) {
+    grant_board_capabilities(app, board, &["post_messages", "manage_threads"]).await;
+    let task = add_task_with_budget(
+        app,
+        board,
+        DAVID,
+        None,
+        Some(BudgetInput {
+            tokens: Some(100),
+            wall_secs: 90,
+            messages: 8,
+            hops: 4,
+        }),
+    )
+    .await;
+    let lease = claim(app, board).await;
+    assert_eq!(lease["task_id"], task);
+    (task, lease)
+}
+
+fn delegate_args(lease: &Value) -> Value {
+    json!({
+        "task_id": lease["task_id"],
+        "fence": lease["fence"],
+        "attempt": lease["attempt"],
+        "generation": lease["generation"],
+        "idempotency_key": "delegate-1",
+        "title": "Child analysis",
+        "body": "Summarize the child evidence.",
+        "budget": {"tokens": 70, "wall_secs": 20, "messages": 2, "hops": 1},
+    })
+}
+
+fn usage_args(lease: &Value) -> Value {
+    json!({
+        "task_id": lease["task_id"],
+        "fence": lease["fence"],
+        "attempt": lease["attempt"],
+        "generation": lease["generation"],
+        "idempotency_key": "usage-1",
+        "tokens": 10,
+        "wall_secs": 5,
+        "messages": 1,
+    })
+}
+
+#[tokio::test]
+async fn swarm_request_and_usage_replay_across_transports_with_durable_exposures() {
+    let (app, board) = managed_board().await;
+    let (task, lease) = metered_task(&app, board).await;
+    let request_path = format!("/agents/tasks/{task}/request");
+    let usage_path = format!("/agents/tasks/{task}/usage");
+    let mut delegate = delegate_args(&lease);
+    let key = delegate
+        .as_object_mut()
+        .unwrap()
+        .remove("idempotency_key")
+        .unwrap();
+    let delegate_key = key.as_str().unwrap();
+    let created = app
+        .anonymous()
+        .send(
+            request(Method::POST, &request_path, delegate.clone())
+                .header("idempotency-key", delegate_key),
+        )
+        .await;
+    assert_eq!(created.status.as_u16(), 200, "{}", created.text());
+    let child = created.json();
+    assert_eq!(child["parent_budget"]["tokensLeft"], 30);
+
+    delegate["idempotency_key"] = key;
+    let replay = tool(&app, "swarm_request", delegate.clone()).await;
+    assert_eq!(replay["isError"], false, "{replay}");
+    assert_eq!(replay["structuredContent"], child);
+    delegate["body"] = json!("Different instructions.");
+    let conflict = post(&app, &request_path, delegate).await;
+    assert_eq!(conflict.status.as_u16(), 409, "{}", conflict.text());
+
+    let mut usage = usage_args(&lease);
+    let recorded = tool(&app, "swarm_usage", usage.clone()).await;
+    assert_eq!(recorded["isError"], false, "{recorded}");
+    let receipt = &recorded["structuredContent"];
+    assert_eq!(receipt["budget"]["tokensLeft"], 20);
+    let replay = post(&app, &usage_path, usage.clone()).await;
+    assert_eq!(replay.status.as_u16(), 200, "{}", replay.text());
+    assert_eq!(&replay.json(), receipt);
+    let mut too_much = usage.clone();
+    too_much["idempotency_key"] = json!("usage-over-budget");
+    too_much["tokens"] = json!(21);
+    let exhausted = post(&app, &usage_path, too_much).await;
+    assert_eq!(exhausted.status.as_u16(), 422, "{}", exhausted.text());
+    assert_eq!(exhausted.json()["error"], "budget_exhausted");
+
+    usage["tokens"] = json!(11);
+    let conflict = tool(&app, "swarm_usage", usage).await;
+    assert_eq!(
+        conflict["structuredContent"]["error"], "conflict",
+        "{conflict}"
+    );
+
+    let child_id = child["child_task_id"].as_i64().unwrap();
+    let child_item = child["item_id"].as_i64().unwrap();
+    let usage_item = receipt["item_id"].as_i64().unwrap();
+    let receipt = receipt.clone();
+
+    let released = post(
+        &app,
+        &format!("/agents/tasks/{task}/lease/release"),
+        json!({"fence":lease["fence"]}),
+    )
+    .await;
+    assert_eq!(released.status.as_u16(), 200, "{}", released.text());
+    let next_lease = claim(&app, board).await;
+    assert!(next_lease["generation"].as_i64() > lease["generation"].as_i64());
+    let replay = post(&app, &usage_path, usage_args(&lease)).await;
+    assert_eq!(replay.status.as_u16(), 200, "{}", replay.text());
+    assert_eq!(replay.json(), receipt);
+    let mut stale_usage = usage_args(&lease);
+    stale_usage["idempotency_key"] = json!("stale-usage");
+    let denied = post(&app, &usage_path, stale_usage).await;
+    assert_eq!(denied.status.as_u16(), 409, "{}", denied.text());
+
+    app.db()
+        .read(move |conn| {
+            for (item, thread, expected, count) in [
+                (child_item, child_id, child, 2),
+                (usage_item, task, receipt, 3),
+            ] {
+                let (exposures, body): (i64, String) = conn.query_row(
+                    "SELECT count(*),p.body FROM agent_exposures e
+                 JOIN swarm_items i ON i.id=e.source_id
+                 JOIN swarm_item_payloads p ON p.item_id=i.id
+                 WHERE e.agent_id=? AND e.source_kind='read' AND i.source_id=? AND i.thread_id=?",
+                    params![AGENT, format!("swarm-response:{item}"), thread],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )?;
+                assert_eq!(exposures, count);
+                assert_eq!(serde_json::from_str::<Value>(&body).unwrap(), expected);
+            }
+            let budget = budgets::read(conn, task, 1)?.unwrap();
+            assert_eq!(
+                (
+                    budget.tokens_left,
+                    budget.wall_secs_left,
+                    budget.messages_left,
+                    budget.hops_left
+                ),
+                (Some(20), 65, 4, 2)
+            );
+            let children: i64 = conn.query_row(
+                "SELECT count(*) FROM swarm_tasks WHERE parent_id=?",
+                [task],
+                |row| row.get(0),
+            )?;
+            assert_eq!(children, 1);
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn swarm_concurrent_requests_cannot_double_spend_and_wake_the_board() {
+    let (app, board) = managed_board().await;
+    let (task, lease) = metered_task(&app, board).await;
+    let path = format!("/agents/tasks/{task}/request");
+    let mut unmetered = delegate_args(&lease);
+    unmetered["budget"]["tokens"] = Value::Null;
+    let denied = post(&app, &path, unmetered).await;
+    assert_eq!(denied.status.as_u16(), 422, "{}", denied.text());
+
+    let wake = app.booted.app.work_wake.subscribe(board);
+    let first = delegate_args(&lease);
+    let mut second = first.clone();
+    second["idempotency_key"] = json!("delegate-2");
+    let (first, second) = tokio::join!(post(&app, &path, first), post(&app, &path, second));
+    let (accepted, rejected) = if first.status.as_u16() == 200 {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    assert_eq!(accepted.status.as_u16(), 200, "{}", accepted.text());
+    assert_eq!(rejected.status.as_u16(), 422, "{}", rejected.text());
+    assert_eq!(rejected.json()["error"], "budget_exhausted");
+    assert!(wake.has_changed());
+    assert_eq!(
+        claim(&app, board).await["task_id"],
+        accepted.json()["child_task_id"]
+    );
+}
+
+#[tokio::test]
+async fn swarm_request_and_usage_recheck_board_access_before_replay() {
+    let (app, board) = managed_board().await;
+    let (task, lease) = metered_task(&app, board).await;
+    let inputs = [
+        ("request", delegate_args(&lease)),
+        ("usage", usage_args(&lease)),
+    ];
+    for (op, input) in &inputs {
+        let accepted = post(&app, &format!("/agents/tasks/{task}/{op}"), input.clone()).await;
+        assert_eq!(accepted.status.as_u16(), 200, "{}", accepted.text());
+    }
+
+    set_board_enrollment(&app, board, false).await;
+    for (op, input) in &inputs {
+        let path = format!("/agents/tasks/{task}/{op}");
+        let name = format!("swarm_{op}");
+        for input in [input.clone(), {
+            let mut fresh = input.clone();
+            fresh["idempotency_key"] = json!("new-key");
+            fresh
+        }] {
+            let denied = post(&app, &path, input.clone()).await;
+            assert_eq!(denied.status.as_u16(), 403, "{}", denied.text());
+            assert_eq!(denied.json()["error"], "forbidden");
+            let denied = tool(&app, &name, input).await;
+            assert_eq!(
+                denied["structuredContent"]["error"], "forbidden",
+                "{denied}"
+            );
+        }
+    }
+
+    set_board_enrollment(&app, board, true).await;
+    let before = app
+        .db()
+        .write_durable(|tx| {
+            tx.conn().execute(
+                "UPDATE agent_credentials SET revoked_at=? WHERE agent_id=?",
+                params![tx.now(), AGENT],
+            )?;
+            Ok(tx
+                .conn()
+                .query_row("SELECT count(*) FROM agent_exposures", [], |row| {
+                    row.get::<_, i64>(0)
+                })?)
+        })
+        .await
+        .unwrap();
+    for (op, input) in inputs {
+        let denied = post(&app, &format!("/agents/tasks/{task}/{op}"), input.clone()).await;
+        assert_eq!(denied.status.as_u16(), 401, "{}", denied.text());
+        let denied = post(
+            &app,
+            "/agents/mcp",
+            json!({
+                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": {"name": format!("swarm_{op}"), "arguments": input},
+            }),
+        )
+        .await;
+        assert_eq!(denied.status.as_u16(), 401, "{}", denied.text());
+    }
+    let after: i64 = app
+        .db()
+        .read(|conn| {
+            Ok(conn.query_row("SELECT count(*) FROM agent_exposures", [], |row| row.get(0))?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(after, before);
+}
+
+#[tokio::test]
+async fn swarm_bureaucracy_counts_saved_talk_and_step_output_once_and_allows_reports() {
+    let (app, board) = managed_board().await;
+    grant_board_capabilities(&app, board, &["post_messages"]).await;
+    let task = add_task(&app, board).await;
+    let lease = claim(&app, board).await;
+    app.db()
+        .write(move |tx| {
+            tx.conn().execute(
+                "INSERT INTO swarm_output_counters(task_id,attempt,talk_limit) VALUES (?,1,1)
+             ON CONFLICT(task_id,attempt) DO UPDATE SET talk_limit=1",
+                [task],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let path = format!("/rooms/{board}/agents/messages");
+    let talk = json!({"thread_id":task,"message":{"markdown_source":"Starting work.","client_message_id":"talk-1"}});
+    let first = post(&app, &path, talk.clone()).await;
+    assert_eq!(first.status.as_u16(), 201, "{}", first.text());
+    let message = first.json()["id"].clone();
+    let replay = post(&app, &path, talk.clone()).await;
+    assert_eq!(replay.status.as_u16(), 201, "{}", replay.text());
+    assert_eq!(replay.json()["id"], message);
+
+    let step = tool(
+        &app,
+        "add_step",
+        json!({"message_id":message,"name":"Read source"}),
+    )
+    .await;
+    assert_eq!(step["isError"], false, "{step}");
+    let step = &step["structuredContent"]["id"];
+    let progress = json!({"step_id":step,"status":"done","output_summary":"Source verified."});
+    for _ in 0..2 {
+        let done = tool(&app, "update_step", progress.clone()).await;
+        assert_eq!(done["isError"], false, "{done}");
+    }
+
+    let stream = json!({"room_id":board,"thread_id":task,"markdown_source":"Gathering results.","client_message_id":"talk-2"});
+    let streamed = tool(&app, "start_stream", stream.clone()).await;
+    assert_eq!(streamed["isError"], false, "{streamed}");
+    let message_id = &streamed["structuredContent"]["id"];
+    let replay = tool(&app, "start_stream", stream.clone()).await;
+    assert_eq!(replay["structuredContent"]["id"], *message_id);
+    let appended = tool(
+        &app,
+        "append_stream",
+        json!({"message_id":message_id,"append":" Almost done."}),
+    )
+    .await;
+    assert_eq!(appended["isError"], false, "{appended}");
+    let crossing = tool(
+        &app,
+        "post_message",
+        json!({"room_id":board,"thread_id":task,"body":"Checking results."}),
+    )
+    .await;
+    assert_eq!(crossing["isError"], false, "{crossing}");
+    let denied = post(
+        &app,
+        &path,
+        json!({"thread_id":task,"message":{"markdown_source":"More talk."}}),
+    )
+    .await;
+    assert_eq!(denied.status.as_u16(), 422, "{}", denied.text());
+    assert_eq!(denied.json()["error"], "bureaucracy_hold");
+
+    for change in [
+        json!({"message_id":message_id,"append":" No new talk."}),
+        json!({"message_id":message_id,"markdown_source":"No replacement text."}),
+    ] {
+        let denied = tool(&app, "append_stream", change).await;
+        assert_eq!(
+            denied["structuredContent"]["error"], "bureaucracy_hold",
+            "{denied}"
+        );
+    }
+    let finalized = tool(&app, "finalize_stream", json!({"message_id":message_id})).await;
+    assert_eq!(finalized["isError"], false, "{finalized}");
+    let stream_id = message_id.as_i64().unwrap();
+    let mut second_stream = stream;
+    second_stream["client_message_id"] = json!("denied-stream");
+    let denied = tool(&app, "start_stream", second_stream).await;
+    assert_eq!(
+        denied["structuredContent"]["error"], "bureaucracy_hold",
+        "{denied}"
+    );
+    let replay = post(&app, &path, talk).await;
+    assert_eq!(replay.status.as_u16(), 201, "{}", replay.text());
+    assert_eq!(replay.json()["id"], message);
+    app.db()
+        .read(move |conn| {
+            let bureaucracy = budgets::bureaucracy(conn, task, 1)?;
+            assert_eq!(
+                (
+                    bureaucracy.talk_count,
+                    bureaucracy.output_count,
+                    bureaucracy.held
+                ),
+                (3, 1, true)
+            );
+            assert_eq!(
+                ChannelThread::find(conn, task)?.work_status.as_deref(),
+                Some("blocked")
+            );
+            let stream = campfire_db::Message::find(conn, stream_id)?;
+            assert_eq!(
+                stream.markdown_source.as_deref(),
+                Some("Gathering results. Almost done.")
+            );
+            assert!(!stream.streaming);
+            let posted: i64 = conn.query_row(
+                "SELECT count(*) FROM messages WHERE thread_id=? AND creator_id=?",
+                params![task, BENDER],
+                |row| row.get(0),
+            )?;
+            assert_eq!(posted, 3);
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let mut manager = app.sign_in(DAVID).await;
+    let wake = app.booted.app.work_wake.subscribe(board);
+    let cleared = manager
+        .write(Req::new(
+            Method::POST,
+            &format!("/api/v1/work/{task}/swarm/clear_hold"),
+        ))
+        .await;
+    assert_eq!(cleared.status.as_u16(), 200, "{}", cleared.text());
+    assert_eq!(cleared.json()["task"]["bureaucracy"]["held"], false);
+    assert_eq!(cleared.json()["task"]["bureaucracy"]["talkCount"], 0);
+    assert!(wake.has_changed());
+    app.db().read(move |conn| {
+        let (user, cleared): (Option<i64>, Option<i64>) = conn.query_row(
+            "SELECT cleared_by_user_id,cleared_ms FROM swarm_output_counters WHERE task_id=? AND attempt=1",
+            [task], |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        assert_eq!(user, Some(DAVID));
+        assert!(cleared.is_some());
+        assert_eq!(ChannelThread::find(conn, task)?.work_status.as_deref(), Some("in_progress"));
+        Ok(())
+    }).await.unwrap();
+
+    for text in ["Starting again.", "Another progress update."] {
+        let message = post(
+            &app,
+            &path,
+            json!({"thread_id":task,"message":{"markdown_source":text}}),
+        )
+        .await;
+        assert_eq!(message.status.as_u16(), 201, "{}", message.text());
+    }
+    let status = manager.get(&format!("/api/v1/work/{task}/swarm")).await;
+    assert_eq!(status.json()["task"]["bureaucracy"]["held"], true);
+
+    let report = post(&app, &format!("/agents/tasks/{task}/report"), json!({
+        "fence":lease["fence"],"idempotency_key":"held-report","kind":"done","body":"Verified the source and findings.",
+    })).await;
+    assert_eq!(report.status.as_u16(), 200, "{}", report.text());
+    app.db()
+        .read(move |conn| {
+            let bureaucracy = budgets::bureaucracy(conn, task, 1)?;
+            assert!(!bureaucracy.held);
+            assert_eq!(
+                ChannelThread::find(conn, task)?.work_status.as_deref(),
+                Some("done")
+            );
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
 async fn wait_for_subscriber(app: &TestApp) {
     tokio::time::timeout(Duration::from_secs(3), async {
         while app.booted.app.work_wake.waiter_count() == 0 {
@@ -291,6 +742,8 @@ async fn swarm_claim_wakes_for_new_work_and_lists_only_to_enrolled_workers() {
         "swarm_renew",
         "swarm_release",
         "swarm_report",
+        "swarm_request",
+        "swarm_usage",
     ] {
         assert!(tools.iter().any(|tool| tool["name"] == name), "{name}");
     }
@@ -651,8 +1104,7 @@ async fn swarm_removed_managers_cannot_access_board_work_reviews_or_inbox() {
     let before = admin.get(&history).await;
     assert_eq!(before.status.as_u16(), 200, "{}", before.text());
     assert!(before.text().contains("Private review board"));
-    let hold =
-        campfire_api::test_hooks::hold_before_approval_page_snapshot(app.db().path(), AGENT);
+    let hold = campfire_api::test_hooks::hold_before_approval_page_snapshot(app.db().path(), AGENT);
     let (during_revocation, ()) = tokio::join!(admin.get(&history), async {
         hold.reached.wait().await;
         app.db()
@@ -1729,4 +2181,281 @@ async fn swarm_mcp_stream_arrays_select_the_agents_own_candidate() {
         })
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn swarm_done_report_and_approval_wake_after_projecting_dependants() {
+    for stakes in [Stakes::Normal, Stakes::High] {
+        let (app, board) = managed_board().await;
+        let predecessor = add_task_as(&app, board, DAVID, Some(stakes)).await;
+        let dependant = add_task(&app, board).await;
+        let mut manager = app.sign_in(DAVID).await;
+        let edges = manager
+            .write(
+                Req::new(
+                    Method::PUT,
+                    &format!("/api/v1/work/{dependant}/dependencies"),
+                )
+                .json_body(&json!({"requiresIds":[predecessor]})),
+            )
+            .await;
+        assert_eq!(edges.status.as_u16(), 200, "{}", edges.text());
+        assert_eq!(edges.json()["task"]["unresolvedBlockerCount"], 1);
+        let cycle = manager
+            .write(
+                Req::new(
+                    Method::PUT,
+                    &format!("/api/v1/work/{predecessor}/dependencies"),
+                )
+                .json_body(&json!({"requiresIds":[dependant]})),
+            )
+            .await;
+        assert_eq!(cycle.status.as_u16(), 422, "{}", cycle.text());
+        assert_eq!(
+            cycle.json()["cyclePath"],
+            json!([predecessor, dependant, predecessor])
+        );
+        let lease = claim(&app, board).await;
+        assert_eq!(lease["task_id"], predecessor);
+        assert!(claim(&app, board).await.is_null());
+
+        let mut wake = app.booted.app.work_wake.subscribe(board);
+        let report = post(
+            &app,
+            &format!("/agents/tasks/{predecessor}/report"),
+            json!({
+                "idempotency_key":"predecessor-done","fence":lease["fence"],
+                "kind":"done","body":"Completed."
+            }),
+        )
+        .await;
+        assert_eq!(report.status.as_u16(), 200, "{}", report.text());
+        if stakes == Stakes::High {
+            assert!(claim(&app, board).await.is_null());
+            let detail = manager
+                .get(&format!("/api/v1/work/{predecessor}/swarm"))
+                .await;
+            let approval = detail.json()["task"]["approvalId"].as_i64().unwrap();
+            wake = app.booted.app.work_wake.subscribe(board);
+            let approved = manager
+                .write(
+                    Req::new(
+                        Method::PATCH,
+                        &format!("/api/v1/agent_approvals/{approval}"),
+                    )
+                    .json_body(&json!({"decision":"approved"})),
+                )
+                .await;
+            assert_eq!(approved.status.as_u16(), 200, "{}", approved.text());
+        }
+        assert!(wake.has_changed());
+
+        let detail = manager
+            .get(&format!("/api/v1/work/{dependant}/swarm"))
+            .await;
+        assert_eq!(detail.json()["task"]["unresolvedBlockerCount"], 0);
+        assert_eq!(detail.json()["task"]["blockedBy"][0]["satisfied"], true);
+        assert_eq!(claim(&app, board).await["task_id"], dependant);
+    }
+}
+
+#[tokio::test]
+async fn swarm_delegated_reopen_keeps_provenance_remaining_time_and_budget() {
+    for deny_review in [false, true] {
+        let (app, board) = managed_board().await;
+        grant_board_capabilities(&app, board, &["post_messages", "manage_threads"]).await;
+        let parent = add_task_as(&app, board, DAVID, Some(Stakes::High)).await;
+        let lease = claim(&app, board).await;
+        let mut input = delegate_args(&lease);
+        input["block_parent"] = json!(true);
+        let created = post(&app, &format!("/agents/tasks/{parent}/request"), input).await;
+        assert_eq!(created.status.as_u16(), 200, "{}", created.text());
+        let created = created.json();
+        let child = created["child_task_id"].as_i64().unwrap();
+        let item = created["item_id"].as_i64().unwrap();
+        let deadline = created["deadline_ms"].as_i64().unwrap();
+        let lease = claim(&app, board).await;
+        assert_eq!(lease["task_id"], child);
+        let usage = post(
+            &app,
+            &format!("/agents/tasks/{child}/usage"),
+            usage_args(&lease),
+        )
+        .await;
+        assert_eq!(usage.status.as_u16(), 200, "{}", usage.text());
+
+        let mut manager = app.sign_in(DAVID).await;
+        let updated = if deny_review {
+            let report = post(&app, &format!("/agents/tasks/{child}/report"), json!({
+                "idempotency_key":"child-done","fence":lease["fence"],"kind":"done","body":"Found it."
+            })).await;
+            assert_eq!(report.status.as_u16(), 200, "{}", report.text());
+            let detail = manager.get(&format!("/api/v1/work/{child}/swarm")).await;
+            let approval = detail.json()["task"]["approvalId"].as_i64().unwrap();
+            let denied = manager
+                .write(
+                    Req::new(
+                        Method::PATCH,
+                        &format!("/api/v1/agent_approvals/{approval}"),
+                    )
+                    .json_body(&json!({"decision":"denied"})),
+                )
+                .await;
+            assert_eq!(denied.status.as_u16(), 200, "{}", denied.text());
+            manager.get(&format!("/api/v1/work/{child}/swarm")).await
+        } else {
+            manager
+                .write(
+                    Req::new(Method::POST, &format!("/api/v1/work/{child}/swarm/reopen"))
+                        .json_body(&json!({"expectedAttempt":1,"deadlineMs":deadline+120_000})),
+                )
+                .await
+        };
+        assert_eq!(updated.status.as_u16(), 200, "{}", updated.text());
+        let task = &updated.json()["task"];
+        assert_eq!(task["attempt"], 2);
+        assert!(task["deadlineMs"].as_i64().unwrap() <= deadline - 5000);
+        assert_eq!(task["budget"]["wallSecsLeft"], 15);
+        assert_eq!(task["budget"]["messagesLeft"], 1);
+        app.db()
+            .read(move |conn| {
+                let (item_id, origin, author): (i64, String, i64) = conn.query_row(
+                    "SELECT a.request_item_id,i.origin,i.agent_id FROM swarm_task_attempts a
+                 JOIN swarm_items i ON i.id=a.request_item_id WHERE a.task_id=? AND a.attempt=2",
+                    [child],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )?;
+                assert_eq!((item_id, origin.as_str(), author), (item, "managed", AGENT));
+                assert_eq!(budgets::read(conn, child, 1)?.unwrap().wall_secs_left, 0);
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn swarm_delegation_checks_board_post_cap_and_rejects_oversized_briefs_atomically() {
+    let (app, board) = managed_board().await;
+    let (task, lease) = metered_task(&app, board).await;
+    let path = format!("/agents/tasks/{task}/request");
+    let mut invalid = delegate_args(&lease);
+    invalid["body"] = json!("x".repeat(50_001));
+    let denied = post(&app, &path, invalid).await;
+    assert_eq!(denied.status.as_u16(), 422, "{}", denied.text());
+
+    app.db()
+        .write_durable(|tx| {
+            tx.conn().execute(
+                "UPDATE agents SET daily_board_post_cap=0 WHERE id=?",
+                [AGENT],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        let denied = post(&app, &path, delegate_args(&lease)).await;
+        assert_eq!(denied.status.as_u16(), 429, "{}", denied.text());
+        assert_eq!(denied.json()["cap"], "board_posts");
+    }
+    app.db()
+        .read(move |conn| {
+            assert_eq!(
+                budgets::read(conn, task, 1)?.unwrap().tokens_left,
+                Some(100)
+            );
+            let count: i64 = conn.query_row(
+                "SELECT count(*) FROM swarm_tasks WHERE parent_id=?",
+                [task],
+                |r| r.get(0),
+            )?;
+            assert_eq!(count, 0);
+            let notices: i64 = conn.query_row(
+                "SELECT count(*) FROM agent_budget_notices WHERE agent_id=? AND cap='board_posts'",
+                [AGENT],
+                |r| r.get(0),
+            )?;
+            assert_eq!(notices, 1);
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn swarm_denies_a_delegated_report_after_the_reservation_expires() {
+    let clock = Arc::new(FrozenClock::new(SEED_NOW.parse().unwrap()));
+    let app = TestApp::boot_with_clock(clock.clone())
+        .await
+        .expect("the frozen default seed")
+        .without_job_runner()
+        .await;
+    initialize(&app).await;
+    let board = enroll(&app).await;
+    grant_board_capabilities(&app, board, &["post_messages", "manage_threads"]).await;
+    let parent = add_task_as(&app, board, DAVID, Some(Stakes::High)).await;
+    let lease = claim(&app, board).await;
+    let mut input = delegate_args(&lease);
+    input["block_parent"] = json!(true);
+    let created = post(&app, &format!("/agents/tasks/{parent}/request"), input).await;
+    assert_eq!(created.status.as_u16(), 200, "{}", created.text());
+    let child = created.json()["child_task_id"].as_i64().unwrap();
+    let lease = claim(&app, board).await;
+    assert_eq!(lease["task_id"], child);
+    let report = post(&app, &format!("/agents/tasks/{child}/report"), json!({
+        "fence":lease["fence"],"idempotency_key":"child-review","kind":"done","body":"For review."
+    })).await;
+    assert_eq!(report.status.as_u16(), 200, "{}", report.text());
+
+    clock.advance(jiff::SignedDuration::from_secs(21));
+    let mut manager = app.sign_in(DAVID).await;
+    let work = format!("/api/v1/work/{child}/swarm");
+    let review = manager.get(&work).await;
+    let approval = review.json()["task"]["approvalId"].as_i64().unwrap();
+    let result = manager
+        .write(
+            Req::new(
+                Method::PATCH,
+                &format!("/api/v1/agent_approvals/{approval}"),
+            )
+            .json_body(&json!({"decision":"denied"})),
+        )
+        .await;
+    assert_eq!(result.status.as_u16(), 200, "{}", result.text());
+    assert_eq!(result.json()["status"], "denied");
+    let result = manager.get(&work).await.json();
+    assert_eq!(result["task"]["phase"], "expired");
+    assert_eq!(result["task"]["attempt"], 1);
+    assert!(result["task"]["approvalId"].is_null());
+    assert_eq!(result["reports"][0]["kind"], "done");
+    assert!(claim(&app, board).await.is_null());
+}
+
+#[tokio::test]
+async fn swarm_wakes_after_a_committed_delegation_despite_a_board_callback_error() {
+    let (app, board) = managed_board().await;
+    let (task, lease) = metered_task(&app, board).await;
+    let path = format!("/agents/tasks/{task}/request");
+    let wake = app.booted.app.work_wake.subscribe(board);
+    let mut cyclic = delegate_args(&lease);
+    cyclic["requires_ids"] = json!([task]);
+    cyclic["block_parent"] = json!(true);
+    assert_eq!(post(&app, &path, cyclic).await.status.as_u16(), 422);
+    assert!(!wake.has_changed());
+
+    app.db().write_durable(move |tx| {
+        tx.conn().execute_batch(&format!(
+            "CREATE TRIGGER test_swarm_board_callback_failure BEFORE UPDATE OF unread_at ON memberships
+             WHEN OLD.room_id={board}
+             BEGIN SELECT RAISE(ABORT, 'test board callback failure'); END;"
+        ))?;
+        Ok(())
+    }).await.unwrap();
+    let first = post(&app, &path, delegate_args(&lease)).await;
+    assert_eq!(first.status.as_u16(), 500, "{}", first.text());
+    assert!(wake.has_changed());
+    let retry = post(&app, &path, delegate_args(&lease)).await;
+    assert_eq!(retry.status.as_u16(), 200, "{}", retry.text());
+    assert_eq!(retry.json()["parent_budget"]["tokensLeft"], 30);
 }

@@ -1,8 +1,9 @@
 use super::domain::{Evidence, Phase, ReportKind, Transition};
+use super::exposures::{Exposed, ExposureLog, active_epoch};
 use super::items::{self, ItemOrigin, ItemSource, NewItem};
 use super::receipts::ReportReceipt;
 use super::tasks::{self, Actor};
-use super::{SwarmError, approvals, leases, now_ms};
+use super::{SwarmError, approvals, boards, budgets, dependencies, leases, now_ms};
 use crate::{Error, Result, Tx};
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
@@ -48,6 +49,23 @@ fn json_error(error: serde_json::Error) -> Error {
     Error::Other(format!("Invalid stored swarm report: {error}"))
 }
 
+pub fn submit_exposed(
+    tx: &mut Tx<'_>,
+    task_id: i64,
+    agent_id: i64,
+    secret: &[u8],
+    submission: &ReportSubmission,
+) -> Result<Exposed<ReportAccepted>> {
+    let accepted = submit(tx, task_id, agent_id, secret, submission)?;
+    let item_id = tx.conn().query_row(
+        "SELECT item_id FROM swarm_reports WHERE id=? AND task_id=?",
+        params![accepted.report_id, task_id],
+        |row| row.get(0),
+    )?;
+    let epoch = active_epoch(tx, agent_id)?;
+    ExposureLog::admit_act(tx, agent_id, epoch, item_id, accepted)
+}
+
 pub fn submit(
     tx: &mut Tx<'_>,
     task_id: i64,
@@ -70,6 +88,11 @@ pub fn submit(
         digest: Sha256::digest(digest).into(),
     };
     if let Some(report_id) = receipt.replay(tx)? {
+        boards::authorize_worker(
+            tx.conn(),
+            tasks::board_for_task(tx.conn(), task_id)?,
+            agent_id,
+        )?;
         return Ok(ReportAccepted { report_id });
     }
     let live = leases::verify(tx, task_id, agent_id, &submission.fence, secret)?;
@@ -152,7 +175,15 @@ pub fn submit(
         Some(task.phase),
         Some(phase),
     )?;
+    budgets::record_output(tx, task_id, live.attempt)?;
+    conn.execute(
+        "UPDATE swarm_output_counters SET held_ms=NULL WHERE task_id=? AND attempt=? AND held_ms IS NOT NULL",
+        params![task_id, live.attempt],
+    )?;
     tasks::project(tx, task_id)?;
+    if phase == Phase::Closed && submission.kind == ReportKind::Done {
+        dependencies::reproject_dependants(tx, task.board_id, task_id)?;
+    }
     receipt.store(
         tx,
         AcceptedRecord {

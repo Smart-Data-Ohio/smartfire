@@ -1,6 +1,9 @@
 //! Managed board execution and the agent exposure ledger.
+pub mod acts;
 pub mod approvals;
 pub mod boards;
+pub mod budgets;
+pub mod dependencies;
 pub mod domain;
 pub mod exposures;
 pub mod items;

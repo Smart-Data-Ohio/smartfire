@@ -3,10 +3,12 @@
 use super::agent_payloads::{compact, json_time};
 use super::agent_service::{OperationResult, ServiceResult};
 use super::swarm::{
-    boards,
+    boards, budgets,
     exposures::{Disclosure, Exposed},
     items::ItemSource,
+    now_ms,
 };
+use crate::models::channel_thread::ThreadWorkChange;
 use crate::sql::{exists, query_one};
 use crate::{ChannelThread, Connection, Errors, Event, Message, Result, Timestamp, Tx};
 use rusqlite::{Row, params};
@@ -406,6 +408,12 @@ pub fn create_with_input_errors(
         return Ok(Err(invalid(errors)));
     };
     let step = AgentStep::create(tx, attributes)?;
+    if managed
+        && let Some(task) = thread
+        && (step.output_summary.is_some() || step.status == "done")
+    {
+        record_managed_output(tx, task, agent_id)?;
+    }
     step.broadcast_parent(tx)?;
     Ok(Ok((step.receipt(room, thread, managed), 201)))
 }
@@ -448,12 +456,44 @@ pub fn update_with_input_errors(
         return Ok(Err(forbidden()));
     }
     let managed = boards::authorize_if_enabled(tx.conn(), room, agent_id)?;
+    let previous_output = step.output_summary.clone();
+    let was_done = step.status == "done";
     if let Err(error) = step.update_with_input_errors(tx, changes, input_errors) {
         return match error {
             crate::Error::RecordInvalid(errors) => Ok(Err(invalid(errors))),
             error => Err(error),
         };
     };
+    if managed && let Some(task) = thread {
+        let output = step.output_summary.as_deref().map(str::trim);
+        let previous_output = previous_output.as_deref().map(str::trim);
+        if (!was_done && step.status == "done")
+            || (output != previous_output && output.is_some_and(|text| !text.is_empty()))
+        {
+            record_managed_output(tx, task, agent_id)?;
+        }
+    }
     step.broadcast_parent(tx)?;
     Ok(Ok((step.receipt(room, thread, managed), 200)))
+}
+
+fn record_managed_output(tx: &mut Tx<'_>, task_id: i64, agent_id: i64) -> Result<()> {
+    let attempt = query_one(
+        tx.conn(),
+        "SELECT t.attempt FROM swarm_tasks t
+         JOIN swarm_leases l ON l.task_id=t.thread_id AND l.attempt=t.attempt
+         JOIN swarm_agent_epochs e ON e.agent_id=l.agent_id AND e.epoch=l.epoch
+         JOIN swarm_board_agents a ON a.board_id=t.board_id AND a.agent_id=l.agent_id
+         WHERE t.thread_id=?1 AND t.phase='open' AND t.retired_ms IS NULL
+           AND l.agent_id=?2 AND l.ended_ms IS NULL AND l.until_ms>?3
+           AND e.sealed_ms IS NULL AND a.revoked_ms IS NULL
+           AND a.auth_generation=l.enrollment_generation",
+        params![task_id, agent_id, now_ms(tx.now())],
+        |row| row.get(0),
+    )?;
+    if let Some(attempt) = attempt {
+        budgets::record_output(tx, task_id, attempt)?;
+        ThreadWorkChange::emit(tx, task_id);
+    }
+    Ok(())
 }
