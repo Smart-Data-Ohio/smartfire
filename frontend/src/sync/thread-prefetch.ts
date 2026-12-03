@@ -16,16 +16,20 @@ import { captureWorkRead } from "../store/work.ts";
 
 /**
  * Adds what the store doesn't know yet: thread records it lacks (a held record may be newer) and
- * memberships it has never seen (a held one came from the pane or an event, so it's fresher).
- * `since` is the `removalCount` when the list was asked for, so a thread removed since stays out;
- * `read` is when it was asked for, so a membership that changed since (a `thread.read` for one the
- * store didn't hold) stays out too, as the list's is older (see `installMemberships`).
+ * memberships it didn't hold when the list was asked for (`held`: those came from the pane or an
+ * event, so they're fresher). `since` is the `removalCount` when the list was asked for, so a
+ * thread removed since stays out; `read` is when it was asked for, so a membership that changed
+ * since (a `thread.read` for one the store didn't hold) stays out too, as the list's is older, and
+ * so does one from a reply asked for later (see `installMemberships`). Judging by what was held
+ * when asked, not when landing, a reply asked for earlier that landed first doesn't keep the
+ * list's newer membership out.
  */
 export function mergeThreadSummaries(
   state: State,
   list: ThreadList,
   since: number,
   read: MembershipRead,
+  held: State["threadMemberships"],
 ): State {
   const known = list.threads.filter(
     ({ thread }) =>
@@ -37,7 +41,7 @@ export function mergeThreadSummaries(
   const installed = installMemberships(
     state,
     known
-      .filter(({ thread }) => !(thread.id in state.threadMemberships))
+      .filter(({ thread }) => !(thread.id in held))
       .map(({ thread, membership }) => [thread.id, membership] as const),
     read,
   );
@@ -60,12 +64,16 @@ export function mergeThreadSummaries(
 export const prefetchMemberships = Effect.fn("threads.prefetchMemberships")(function* (
   roomId: number,
 ) {
-  const read = captureWorkRead(store.getState());
+  const asked = store.getState();
+  const read = captureWorkRead(asked);
 
   yield* api.threads(roomId, "active").pipe(
     Effect.tap((list) =>
       Effect.sync(() =>
-        store.setState((state) => mergeThreadSummaries(state, list, read.since, read), true),
+        store.setState(
+          (state) => mergeThreadSummaries(state, list, read.since, read, asked.threadMemberships),
+          true,
+        ),
       ),
     ),
     Effect.catch((error) => Effect.logDebug("thread prefetch failed", error.message)),

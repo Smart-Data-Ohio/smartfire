@@ -12,7 +12,13 @@ import { mergeThreadSummaries, prefetchMemberships } from "./thread-prefetch.ts"
 
 /** The list landing on `state` with nothing in between since it was asked for. */
 const merge = (state: State, list: ThreadList) =>
-  mergeThreadSummaries(state, list, state.removalCount, captureWorkRead(state));
+  mergeThreadSummaries(
+    state,
+    list,
+    state.removalCount,
+    captureWorkRead(state),
+    state.threadMemberships,
+  );
 
 describe("mergeThreadSummaries", () => {
   const list: ThreadList = {
@@ -90,7 +96,13 @@ describe("mergeThreadSummaries", () => {
       Date.UTC(2026, 9, 6, 11),
     );
 
-    const next = mergeThreadSummaries(removed, list, read.since, read);
+    const next = mergeThreadSummaries(
+      removed,
+      list,
+      read.since,
+      read,
+      initialState.threadMemberships,
+    );
 
     expect(next.threads[1]).toBeUndefined();
     expect(1 in next.threadMemberships).toBe(false);
@@ -113,7 +125,13 @@ describe("mergeThreadSummaries", () => {
       Date.UTC(2026, 9, 6, 11),
     );
 
-    const next = mergeThreadSummaries(read, list, asked.since, asked);
+    const next = mergeThreadSummaries(
+      read,
+      list,
+      asked.since,
+      asked,
+      initialState.threadMemberships,
+    );
 
     expect(next.threadMemberships[1]?.unreadAt ?? null).toBeNull();
     expect(next.threadMemberships[2]).toBeNull();

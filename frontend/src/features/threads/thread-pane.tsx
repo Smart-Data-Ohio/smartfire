@@ -113,13 +113,20 @@ function ThreadSubtitle({
   );
 }
 
-/** Follow (every reply notifies) or unfollow (mentions only). */
+/**
+ * Follow (every reply notifies) or unfollow (mentions only). Hidden while the viewer's membership
+ * is unknown (a `thread.read` kept the pane's detail from placing it, and it's being asked for
+ * again): "Follow" could be offered for a thread the viewer already follows.
+ */
 function FollowButton({ threadId }: { readonly threadId: number }) {
-  const following = useStore(
-    (state) => state.threadMemberships[threadId]?.involvement === "everything",
-  );
-
+  const membership = useStore((state) => state.threadMemberships[threadId]);
   const [busy, setBusy] = useState(false);
+
+  if (membership === undefined) {
+    return null;
+  }
+
+  const following = membership?.involvement === "everything";
 
   const toggle = () => {
     setBusy(true);

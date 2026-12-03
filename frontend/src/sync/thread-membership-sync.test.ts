@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import { Deferred, Effect, Fiber, Queue } from "effect";
+import { NotFound, ServerError } from "../api/errors.ts";
 import { FakeApi } from "../api/testing.ts";
 import { membershipFixture, threadFixture } from "../features/threads/test-fixtures.ts";
 import { threadDetailFixture } from "../features/work/test-fixtures.ts";
@@ -481,23 +482,63 @@ describe("overlapping replies, nothing changed here between them", () => {
     }).pipe(Effect.provide(FakeApi.layerClient)),
   );
 
-  it.effect("keep the pane's detail over the room's prefetch landing first", () =>
-    Effect.gen(function* () {
-      const server = yield* heldReplies;
-      const prefetch = yield* Effect.forkChild(prefetchMemberships(ROOM));
-      const older = yield* server.nextList;
-      const loading = yield* openPane();
-      const newer = yield* server.nextDetail;
+  it.effect.each(["prefetch first", "detail first"])(
+    "keep a newer detail's membership over an older room prefetch landing %s",
+    (order) =>
+      Effect.gen(function* () {
+        const server = yield* heldReplies;
+        const prefetch = yield* Effect.forkChild(prefetchMemberships(ROOM));
+        const older = yield* server.nextList;
+        const loading = yield* openPane();
+        const newer = yield* server.nextDetail;
 
-      yield* answerWith(older.answer, mentioned);
-      yield* Fiber.join(prefetch);
-      expect(held()).toEqual(mentioned);
+        if (order === "prefetch first") {
+          yield* answerWith(older.answer, mentioned);
+          yield* Fiber.join(prefetch);
+          expect(held()).toEqual(mentioned);
+          yield* answerWith(newer, following);
+          yield* Fiber.join(loading);
+        } else {
+          yield* answerWith(newer, following);
+          yield* Fiber.join(loading);
+          yield* answerWith(older.answer, mentioned);
+          yield* Fiber.join(prefetch);
+        }
 
-      yield* answerWith(newer, following);
-      yield* Fiber.join(loading);
+        expect(held()).toEqual(following);
+        expect(yield* server.requests).toHaveLength(2);
+      }).pipe(Effect.provide(FakeApi.layerClient)),
+  );
 
-      expect(held()).toEqual(following);
-    }).pipe(Effect.provide(FakeApi.layerClient)),
+  // The prefetch fills in only what the store didn't hold when it was asked for; a detail asked
+  // for earlier that lands first doesn't count as held, or the arrival order would decide.
+  it.effect.each(["prefetch first", "detail first"])(
+    "take a newer room prefetch's membership over an older detail landing %s",
+    (order) =>
+      Effect.gen(function* () {
+        const server = yield* heldReplies;
+        const loading = yield* openPane();
+        const older = yield* server.nextDetail;
+        const prefetch = yield* Effect.forkChild(prefetchMemberships(ROOM));
+        const newer = yield* server.nextList;
+
+        if (order === "prefetch first") {
+          yield* answerWith(newer.answer, following);
+          yield* Fiber.join(prefetch);
+          yield* answerWith(older, mentioned);
+          yield* Fiber.join(loading);
+        } else {
+          yield* answerWith(older, mentioned);
+          yield* Fiber.join(loading);
+          expect(held()).toEqual(mentioned);
+          yield* answerWith(newer.answer, following);
+          yield* Fiber.join(prefetch);
+        }
+
+        expect(held()).toEqual(following);
+        expect(store.getState().threadPanes[THREAD]?.status).toBe("ready");
+        expect(yield* server.requests).toHaveLength(2);
+      }).pipe(Effect.provide(FakeApi.layerClient)),
   );
 
   it.effect("don't make a membership check ask again when the pane's detail lands first", () =>
@@ -567,6 +608,30 @@ describe("a thread.read during the first load of a thread's detail", () => {
     }).pipe(Effect.provide(FakeApi.layerClient)),
   );
 
+  it.effect.each(["a server error", "a 404"])(
+    "leaves the pane ready and the membership unknown when asking again meets %s",
+    (failure) =>
+      Effect.gen(function* () {
+        const fake = yield* FakeApi;
+        const server = yield* heldReplies;
+        const loading = yield* openPane();
+        const first = yield* server.nextDetail;
+
+        yield* fake.route(`GET /threads/${THREAD}`, () =>
+          failure === "a 404"
+            ? Effect.fail(new NotFound({ message: "Not found" }))
+            : Effect.fail(new ServerError({ status: 503, message: "Unavailable" })),
+        );
+        mutations.applyEvents([threadRead], NOW);
+        yield* answerWith(first, member());
+        yield* Fiber.join(loading);
+
+        expect(store.getState().threadPanes[THREAD]?.status).toBe("ready");
+        expect(THREAD in store.getState().threadMemberships).toBe(false);
+        expect(yield* server.requests).toHaveLength(2);
+      }).pipe(Effect.provide(FakeApi.layerClient)),
+  );
+
   it.effect("stops at a not-a-member answer", () =>
     Effect.gen(function* () {
       const server = yield* heldReplies;
@@ -582,6 +647,28 @@ describe("a thread.read during the first load of a thread's detail", () => {
       expect(yield* server.requests).toHaveLength(2);
     }).pipe(Effect.provide(FakeApi.layerClient)),
   );
+});
+
+describe("losing access to a private thread", () => {
+  afterEach(() => mutations.reset());
+
+  it("forgets its membership and which reply installed it", () => {
+    const read = captureWorkRead(store.getState());
+
+    mutations.loadThreadDetail(detail(member()), read.since, read);
+    expect(store.getState().membershipReadAt[THREAD]).toBe(read.at);
+
+    mutations.applyEvents(
+      [{ seq: 4, topic: "user", type: "thread.removed", data: { threadId: THREAD, roomId: ROOM } }],
+      NOW,
+    );
+
+    const state = store.getState();
+
+    expect(THREAD in state.threadMemberships).toBe(false);
+    expect(THREAD in state.membershipReadAt).toBe(false);
+    expect(state.membershipChanges[THREAD]).toBeGreaterThan(read.mark);
+  });
 });
 
 describe("replies installed without a pane", () => {

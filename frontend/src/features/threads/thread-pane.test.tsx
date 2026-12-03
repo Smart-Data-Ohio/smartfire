@@ -20,7 +20,7 @@ import { THREAD_ACCESS_LOST } from "../../store/threads.ts";
 import { panes } from "../../sync/panes.ts";
 import { ActionError } from "../../sync/run.ts";
 import { actions } from "../../sync/runtime.ts";
-import { threadFixture } from "./test-fixtures.ts";
+import { membershipFixture, threadFixture } from "./test-fixtures.ts";
 import { ThreadPane } from "./thread-pane.tsx";
 
 /** The thread route. A thread that belongs to another room leaves this component. */
@@ -255,6 +255,32 @@ describe("ThreadPane", () => {
     await user.click(screen.getByRole("button", { name: "Thread actions" }));
 
     expect(screen.queryByRole("menuitem", { name: /Auto-archive after/ })).toBeNull();
+  });
+
+  it("offers Follow only once it knows whether the viewer follows the thread", async () => {
+    stubPane();
+    readyPane(9, false);
+
+    await mount("/app/r/4/t/9");
+
+    // Unknown (asked for again after a thread.read kept the detail's out): no guess either way.
+    expect(screen.queryByRole("button", { name: /^Follow/ })).toBeNull();
+
+    act(() => {
+      store.setState({ threadMemberships: { 9: null } });
+    });
+    expect(screen.getByRole("button", { name: "Follow" }).getAttribute("aria-pressed")).toBe(
+      "false",
+    );
+
+    act(() => {
+      store.setState({
+        threadMemberships: { 9: membershipFixture(9, { involvement: "everything" }) },
+      });
+    });
+    expect(screen.getByRole("button", { name: "Following" }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
   });
 });
 
