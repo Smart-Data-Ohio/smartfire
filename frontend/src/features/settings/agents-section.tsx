@@ -91,6 +91,7 @@ import {
   toastFailure,
   useBusy,
 } from "./settings-parts.tsx";
+import { readWizardDraft } from "./wizard-recovery.ts";
 
 /** Whether this section's own first load is back; the list itself is `agentCache`'s. */
 type Load =
@@ -972,7 +973,8 @@ function SecretDialog({
 
 /** The wizard's draft kept across a Google confirmation, once; `null` when there's none. */
 function keptWizardDraft(): WizardDraft | null {
-  const kept = takeDraft(WIZARD_DRAFT_KEY);
+  const kept = readWizardDraft(WIZARD_DRAFT_KEY);
+  takeDraft(WIZARD_DRAFT_KEY);
 
   return kept === null ? null : parseDraft(kept);
 }

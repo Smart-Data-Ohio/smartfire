@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Effect, Schema, SchemaGetter } from "effect";
 import type { AgentActivitySummary as GeneratedAgentActivitySummary } from "../../gen/AgentActivitySummary.ts";
 import type { AgentApproval as GeneratedAgentApproval } from "../../gen/AgentApproval.ts";
 import type { AgentApprovalPage as GeneratedAgentApprovalPage } from "../../gen/AgentApprovalPage.ts";
@@ -43,6 +43,14 @@ import { User } from "./user.ts";
 
 export { AgentBadge, AgentKind, AgentStatus } from "./agent-identity.ts";
 
+// Older servers omit paused. Writers still emit the boolean required by the current wire type.
+const Paused = Schema.Boolean.pipe(
+  Schema.decodeTo(Schema.Boolean, {
+    decode: SchemaGetter.withDefault(Effect.succeed(false)),
+    encode: SchemaGetter.passthrough(),
+  }),
+);
+
 /** One agent in the directory. `ownerId` is `null` when no owner is recorded. */
 export const AgentDirectoryRow = Schema.Struct({
   agentId: AgentId,
@@ -52,7 +60,7 @@ export const AgentDirectoryRow = Schema.Struct({
   status: AgentStatus,
   statusNote: Schema.NullOr(Schema.String),
   suspended: Schema.Boolean,
-  paused: Schema.Boolean,
+  paused: Paused,
   createdAt: Timestamp,
   statusChangedAt: Schema.NullOr(Timestamp),
   lastSeenAt: Schema.NullOr(Timestamp),
@@ -183,7 +191,7 @@ export const AgentStatusChanged = Schema.Struct({
   statusNote: Schema.NullOr(Schema.String),
   statusChangedAt: Schema.NullOr(Timestamp),
   suspended: Schema.Boolean,
-  paused: Schema.Boolean,
+  paused: Paused,
   workingPresence: Schema.NullOr(Schema.String),
   workingPresenceExpiresAt: Schema.NullOr(Timestamp),
   updatedAt: RowTimestamp,

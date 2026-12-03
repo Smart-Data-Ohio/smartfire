@@ -46,7 +46,7 @@ function BotRow({
       </span>
       {agentId === undefined ? null : (
         <Link className="button" to="/agents/$agentId" params={{ agentId }}>
-          Profile
+          Profile<span className="visually-hidden"> {bot.name}</span>
         </Link>
       )}
       <Link
@@ -86,9 +86,14 @@ function BotRow({
  * room as the bot. A bot's page edits it; New bot makes one.
  */
 export function BotsSection() {
+  const { workspace } = useAdmin();
+
+  return workspace.canAdminister ? <AdminBotList /> : <AdministratorsOnly />;
+}
+
+function AdminBotList() {
   const directory = useAgentDirectory();
   const profileIds = new Map(directory.rows.map((row) => [row.userId, row.agentId]));
-  const { workspace } = useAdmin();
   const [load, setLoad] = useState<Load>({ status: "loading" });
 
   const fetchBots = useCallback(() => {
@@ -98,13 +103,7 @@ export function BotsSection() {
     );
   }, []);
 
-  useEffect(() => {
-    if (workspace.canAdminister) fetchBots();
-  }, [fetchBots, workspace.canAdminister]);
-
-  if (!workspace.canAdminister) {
-    return <AdministratorsOnly />;
-  }
+  useEffect(fetchBots, [fetchBots]);
 
   const reload = () => {
     setLoad({ status: "loading" });

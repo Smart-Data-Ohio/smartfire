@@ -1407,6 +1407,14 @@ async fn workspace_agent_validation_rolls_back_the_whole_create() {
             json!({"name":"Robot","webhookUrl":"https://user@example.test/hook"}),
         ),
         ("name", json!({"name":"  "})),
+        (
+            "capabilities",
+            json!({"name":"Robot", "grantScope":"rooms", "roomIds":[HQ], "capabilities":[]}),
+        ),
+        (
+            "capabilities",
+            json!({"name":"Robot", "grantScope":"rooms", "roomIds":[HQ], "capabilities":["react","fizzy"]}),
+        ),
         ("roomIds", json!({"name":"Robot","roomIds":[-1]})),
         ("roomIds", json!({"name":"Robot","roomIds":[186869642]})),
         (
@@ -1441,6 +1449,55 @@ async fn workspace_agent_validation_rolls_back_the_whole_create() {
             reply.text()
         );
         assert_eq!(dump(&a).await, before, "rollback for {field}");
+    }
+}
+
+#[tokio::test]
+async fn workspace_agent_room_choices_follow_the_administrators_memberships() {
+    let Some(a) = app().await else { return };
+    let mut admin = a.sign_in(DAVID).await;
+    admin.grant_sudo().await;
+    let private = [ALL_TALK, 699448330, 699448331, 699448332];
+    let path = "/api/v1/admin/agents/new";
+    let joined: api::WorkspaceAgentSetup = parse(&admin.send(get(path)).await);
+    for id in private {
+        assert!(
+            joined
+                .rooms
+                .iter()
+                .any(|room| room.id == id && room.private && !room.open)
+        );
+    }
+    a.db()
+        .write(move |tx| {
+            for id in private.into_iter().chain([HQ]) {
+                tx.conn().execute(
+                    "DELETE FROM memberships WHERE room_id=? AND user_id=?",
+                    (id, DAVID),
+                )?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let choices: api::WorkspaceAgentSetup = parse(&admin.send(get(path)).await);
+    assert!(choices.rooms.iter().any(|room| room.id == HQ && room.open));
+    let before = dump(&a).await;
+    for id in private.into_iter().chain([-1]) {
+        assert!(!choices.rooms.iter().any(|room| room.id == id));
+        let reply = write(
+            &mut admin,
+            Method::POST,
+            WORKSPACE_AGENTS,
+            json!({"name":"Helper","roomIds":[id], "capabilities":["react"]}),
+        )
+        .await;
+        assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(
+            error(&reply)["fields"]["roomIds"],
+            json!(["select an available room"])
+        );
+        assert_eq!(dump(&a).await, before);
     }
 }
 
@@ -1587,6 +1644,7 @@ async fn workspace_agent_creation_grants_selected_rooms_and_issues_secrets_once(
         "webhookUrl":"https://example.test/hook",
         "name": "Robot",
         "provider": "  vendor ",
+        "description":"  Room assistant  ",
         "runtime": " ",
         "roomIds": [BOARD, ALL_TALK, BOARD],
         "capabilities": ["read_messages", "dm_anyone", "read_messages"],
@@ -1621,6 +1679,8 @@ async fn workspace_agent_creation_grants_selected_rooms_and_issues_secrets_once(
         .read(move |conn| {
             let agent = campfire_db::Agent::find(conn, agent_id)?.unwrap();
             assert_eq!(agent.provider.as_deref(), Some("vendor"));
+            assert_eq!(agent.description.as_deref(), Some("Room assistant"));
+            assert!(!campfire_db::models::agent_access::capability_for_agent(conn,agent_id,"read_messages",Some(HQ))?);
             assert!(agent.runtime.is_none());
             assert_eq!(agent.owner_id, Some(DAVID));
 

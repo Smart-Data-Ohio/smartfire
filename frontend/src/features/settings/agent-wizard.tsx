@@ -3,7 +3,6 @@ import type { PersonalAgentCreated } from "../../gen/PersonalAgentCreated.ts";
 import type { PersonalAgentList } from "../../gen/PersonalAgentList.ts";
 import { meAgents } from "../../sync/settings.ts";
 import { Button } from "../../ui/button.tsx";
-import { keepDraft } from "../admin/admin-parts.tsx";
 import { leftToConfirm } from "../auth/confirmation.ts";
 import { avatarFields, keptUpload } from "../bot-avatar/avatar-choice.ts";
 import {
@@ -35,6 +34,7 @@ import {
   withClient,
 } from "./agents-format.ts";
 import { FieldError, fieldsOf, SettingsRadios, toastFailure, useBusy } from "./settings-parts.tsx";
+import { saveWizardDraft } from "./wizard-recovery.ts";
 
 /** Where the wizard waits while a Google confirmation leaves the page (never the token). */
 export const WIZARD_DRAFT_KEY = "smartfire.draft.me-agent";
@@ -276,7 +276,7 @@ export function AgentWizard({
               return;
             }
 
-            if (leftToConfirm(error)) keepDraft(WIZARD_DRAFT_KEY, serializeDraft(draft));
+            if (leftToConfirm(error)) saveWizardDraft(WIZARD_DRAFT_KEY, serializeDraft(draft));
 
             toastFailure("Couldn't create the agent", error);
           },

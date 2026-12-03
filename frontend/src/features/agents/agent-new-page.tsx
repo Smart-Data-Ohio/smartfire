@@ -5,11 +5,12 @@ import type { WorkspaceAgentSetup } from "../../gen/WorkspaceAgentSetup.ts";
 import { useStore } from "../../store/store.ts";
 import { bots } from "../../sync/admin.ts";
 import { meAgents } from "../../sync/settings.ts";
-import { peekDraft, takeDraft } from "../admin/admin-parts.tsx";
+import { takeDraft } from "../admin/admin-parts.tsx";
 import { PageFrame } from "../destinations/page-frame.tsx";
 import { PaneError, PaneListSkeleton } from "../panes/pane-states.tsx";
 import { AgentWizard, WIZARD_DRAFT_KEY } from "../settings/agent-wizard.tsx";
 import { canConnect, canCreate, emptyDraft, parseDraft } from "../settings/agents-format.ts";
+import { readWizardDraft } from "../settings/wizard-recovery.ts";
 import { WorkspaceWizard } from "./workspace-wizard.tsx";
 import "../settings/settings.css";
 import "./agents.css";
@@ -54,7 +55,7 @@ function PersonalWizard({
   const created = useRef<number | null>(null);
 
   const [restored] = useState(() =>
-    canCreate(list) ? parseDraft(peekDraft(WIZARD_DRAFT_KEY) ?? "") : null,
+    canCreate(list) ? parseDraft(readWizardDraft(WIZARD_DRAFT_KEY) ?? "") : null,
   );
 
   const [initial] = useState(() => restored ?? emptyDraft(list.capabilities, list.oauthAvailable));
@@ -115,7 +116,7 @@ function WorkspaceSetup() {
 
 export function AgentNewPage() {
   const { kind } = useSearch({ from: "/shell/agents/new" });
-  const role = useStore((state) => state.me?.user.role);
+  const viewer = useStore((state) => state.me?.user);
 
   return (
     <PageFrame
@@ -125,12 +126,12 @@ export function AgentNewPage() {
     >
       <div className="agents-scroll">
         <div className="settings-page">
-          {role === undefined ? (
+          {viewer === undefined ? (
             <PaneListSkeleton rows={3} />
-          ) : role !== "administrator" || kind === "personal" ? (
-            <PersonalSetup />
+          ) : viewer.role !== "administrator" || kind === "personal" ? (
+            <PersonalSetup key={viewer.id} />
           ) : kind === "workspace" ? (
-            <WorkspaceSetup />
+            <WorkspaceSetup key={viewer.id} />
           ) : (
             <div className="settings-actions">
               <Link className="button" to="/agents/new" search={{ kind: "personal" }}>

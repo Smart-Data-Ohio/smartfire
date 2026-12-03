@@ -7,7 +7,7 @@ use campfire_db::models::{
 };
 use campfire_db::{
     Agent, AgentCredential, AgentGrant, AgentKind, NewAgent, NewGrant, NewUser, OpenRoomGrants,
-    Room, RoomType,
+    Room,
 };
 use campfire_runtime::presenters::attachments::{self, Record};
 
@@ -15,17 +15,17 @@ endpoint!(setup => workspace_setup);
 endpoint!(create => create_workspace);
 
 async fn workspace_setup(c: &mut Ctx) -> Result {
-    administrator(c).await?;
+    let admin = administrator(c).await?;
     let rooms = c
         .app()
         .db
-        .read(|conn| {
-            let mut options: Vec<_> = Room::alive_without_directs(conn)?
+        .read(move |conn| {
+            let mut options: Vec<_> = Room::workspace_agent_choices(conn, admin.id, None)?
                 .into_iter()
                 .map(|r| api::WorkspaceAgentRoomOption {
                     id: r.id,
                     open: r.open(),
-                    private: matches!(r.room_type, RoomType::Closed | RoomType::Board),
+                    private: !r.open(),
                     name: r.name.unwrap_or_default(),
                 })
                 .collect();
@@ -121,10 +121,8 @@ async fn create_workspace(c: &mut Ctx) -> Result {
             {
                 return Err(invalid("webhook_url", "must be an HTTP or HTTPS URL"));
             }
-            let rooms = Room::for_ids(tx.conn(), &input.room_ids)?;
-            if rooms.len() != input.room_ids.len()
-                || rooms.iter().any(|r| r.direct() || r.deleted_at.is_some())
-            {
+            let rooms = Room::workspace_agent_choices(tx.conn(), admin.id, Some(&input.room_ids))?;
+            if rooms.len() != input.room_ids.len() {
                 return Err(invalid("room_ids", "select an available room"));
             }
             if input
@@ -135,6 +133,15 @@ async fn create_workspace(c: &mut Ctx) -> Result {
                 return Err(invalid("capabilities", "contains an unknown capability"));
             }
             let scoped = input.grant_scope == api::WorkspaceGrantScope::Rooms;
+            if scoped && input.capabilities.is_empty() {
+                return Err(invalid("capabilities", "select at least one capability"));
+            }
+            if scoped && input.capabilities.iter().any(|c| c == "fizzy") {
+                return Err(invalid(
+                    "capabilities",
+                    "Fizzy requires workspace-wide access",
+                ));
+            }
             if scoped && rooms.is_empty() && input.capabilities.iter().any(|c| c != "dm_anyone") {
                 return Err(invalid("room_ids", "select at least one room"));
             }
@@ -158,7 +165,7 @@ async fn create_workspace(c: &mut Ctx) -> Result {
                     kind: AgentKind::Workspace,
                     provider: trimmed(input.provider.as_deref()).map(str::to_owned),
                     runtime: trimmed(input.runtime.as_deref()).map(str::to_owned),
-                    description: input.description,
+                    description: trimmed(input.description.as_deref()).map(str::to_owned),
                     ..Default::default()
                 },
             )?;

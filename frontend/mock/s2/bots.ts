@@ -558,15 +558,15 @@ export function createBots(
       capabilities: [...CAPABILITIES],
       mcpUrl: `${ORIGIN}/agents/mcp`,
       rooms: [...ctx.world().rooms.values()]
-        .flatMap(({ room }) =>
-          room.kind === "direct"
+        .flatMap(({ room, memberIds }) =>
+          room.kind === "direct" || (room.kind !== "open" && !memberIds.includes(VIEWER_ID))
             ? []
             : [
                 {
                   id: room.id,
                   name: room.name ?? "",
                   open: room.kind === "open",
-                  private: room.kind === "closed" || room.kind === "board",
+                  private: room.kind !== "open",
                 },
               ],
         )
@@ -596,9 +596,15 @@ export function createBots(
       throw invalid({ grantScope: ["select a valid scope"] });
     const scoped = scope === "rooms";
 
+    if (scoped && !capabilities.length)
+      throw invalid({ capabilities: ["select at least one capability"] });
+
+    if (scoped && capabilities.includes("fizzy"))
+      throw invalid({ capabilities: ["Fizzy requires workspace-wide access"] });
+
     if (scoped && !selected.length && capabilities.some((c) => c !== "dm_anyone"))
       throw invalid({ roomIds: ["select at least one room"] });
-    const description = stringField(body, "description");
+    const description = stringField(body, "description")?.trim() || null;
 
     if (description && Array.from(description).length > 500)
       throw invalid({ description: ["is too long (maximum is 500 characters)"] });

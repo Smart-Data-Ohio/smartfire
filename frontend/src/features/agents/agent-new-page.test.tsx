@@ -12,15 +12,36 @@ import { meFixture } from "../../api/testing.ts";
 import { store } from "../../store/store.ts";
 import { bots } from "../../sync/admin.ts";
 import { ActionError } from "../../sync/run.ts";
+import { confirmationGate } from "../../sync/runtime.ts";
 import { meAgents } from "../../sync/settings.ts";
 import { avatarUploads } from "../bot-avatar/avatar-choice.ts";
 import { WIZARD_DRAFT_KEY } from "../settings/agent-wizard.tsx";
 import { emptyDraft, serializeDraft } from "../settings/agents-format.ts";
+import { saveWizardDraft } from "../settings/wizard-recovery.ts";
 import { AgentNewPage } from "./agent-new-page.tsx";
 
-async function mount(admin: boolean, search = "") {
+function leaveForGoogle() {
+  store.setState({ me: meFixture });
+  confirmationGate.leave("/app/agents/new", crypto.randomUUID(), 1);
+  const { handoff } = confirmationGate.handoff();
+
+  if (!handoff) throw new Error("Missing Google handoff");
+
+  return handoff;
+}
+
+function restoredDraft(key: string, value: string) {
+  const handoff = leaveForGoogle();
+  saveWizardDraft(key, value);
+  confirmationGate.confirmDraft(handoff);
+}
+
+async function mount(admin: boolean, search = "", viewerId = meFixture.user.id) {
   store.setState({
-    me: { ...meFixture, user: { ...meFixture.user, role: admin ? "administrator" : "member" } },
+    me: {
+      ...meFixture,
+      user: { ...meFixture.user, id: viewerId, role: admin ? "administrator" : "member" },
+    },
   });
   const root = createRootRoute({ component: Outlet });
   const shell = createRoute({ getParentRoute: () => root, id: "shell", component: Outlet });
@@ -150,9 +171,9 @@ it.each(["personal", "workspace"] as const)(
       roomIds: [1, 3],
     });
 
-    if (kind === "personal") sessionStorage.setItem(WIZARD_DRAFT_KEY, draft);
+    if (kind === "personal") restoredDraft(WIZARD_DRAFT_KEY, draft);
     else
-      sessionStorage.setItem(
+      restoredDraft(
         "smartfire.draft.workspace-agent",
         new URLSearchParams({ wizard: draft, scope: "rooms" }).toString(),
       );
@@ -186,7 +207,7 @@ it("recovers an uploaded personal avatar at Identity and asks the member to choo
   });
 
   expect(draft).not.toContain("private");
-  sessionStorage.setItem(WIZARD_DRAFT_KEY, draft);
+  restoredDraft(WIZARD_DRAFT_KEY, draft);
   await mount(false);
   expect(await screen.findByLabelText("Name")).toHaveProperty("value", "Helper");
   expect(screen.getByRole("radio", { name: "Upload an image" })).toHaveProperty("checked", true);
@@ -231,6 +252,7 @@ it("restores webhook setup after Google confirmation without storing its URL or 
     });
 
   const next = () => fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  const handoff = leaveForGoogle();
   await mount(true, "?kind=workspace");
   fireEvent.click(await screen.findByRole("radio", { name: "Webhook bot" }));
   next();
@@ -246,9 +268,19 @@ it("restores webhook setup after Google confirmation without storing its URL or 
   );
   expect(sessionStorage.getItem("smartfire.draft.workspace-agent")).not.toContain("private-key");
   cleanup();
+  confirmationGate.confirmDraft(handoff);
   await mount(true, "?kind=workspace");
   expect(await screen.findByLabelText("Name")).toHaveProperty("value", "Hooks");
   expect(screen.getByLabelText("Webhook URL")).toHaveProperty("value", "");
+  next();
+  expect(
+    screen.getByText("Re-enter the webhook URL or choose to continue without it."),
+  ).toBeTruthy();
+  expect(create).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole("checkbox", { name: "Continue without a webhook URL" }));
+  next();
+  expect(screen.getByRole("heading", { name: "Access" })).toBe(document.activeElement);
+  fireEvent.click(screen.getByRole("button", { name: "Back" }));
   fireEvent.change(screen.getByLabelText("Webhook URL"), {
     target: { value: "https://example.test/private-key" },
   });
@@ -264,13 +296,70 @@ it("restores webhook setup after Google confirmation without storing its URL or 
   next();
   fireEvent.click(screen.getByRole("button", { name: "Create agent" }));
   expect(await screen.findByText("one-time-key")).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Connect Hooks" })).toBe(document.activeElement);
+  expect(screen.getByRole("note").textContent).toMatch(/bot key now/i);
   expect(create).toHaveBeenLastCalledWith(
     expect.objectContaining({
       issueToken: false,
+      expiresAt: null,
       includeBotKey: true,
       runtime: "webhook",
       webhookUrl: "https://correct.example/hooks",
     }),
   );
   expect(sessionStorage.getItem("smartfire.draft.workspace-agent")).toBeNull();
+});
+
+it.each(["viewer", "expiry", "attempt"])(
+  "clears a workspace draft when its %s differs",
+  async (mismatch) => {
+    vi.spyOn(bots, "workspaceSetup").mockResolvedValue({
+      rooms: [],
+      capabilities: [],
+      mcpUrl: null,
+    });
+    const key = "smartfire.draft.workspace-agent";
+    const handoff = leaveForGoogle();
+    const wizard = serializeDraft({ ...emptyDraft([]), client: "codex", name: "Private project" });
+    saveWizardDraft(key, new URLSearchParams({ wizard }).toString());
+    confirmationGate.confirmDraft({
+      ...handoff,
+      id: mismatch === "attempt" ? "another-handoff" : handoff.id,
+      expiresAt: mismatch === "expiry" ? Date.now() - 1 : handoff.expiresAt,
+    });
+    await mount(
+      true,
+      "?kind=workspace",
+      mismatch === "viewer" ? meFixture.user.id + 1 : meFixture.user.id,
+    );
+    expect(await screen.findByRole("heading", { name: "Client" })).toBeTruthy();
+    expect(screen.queryByText(/Private project/)).toBeNull();
+    expect(sessionStorage.getItem(key)).toBeNull();
+  },
+);
+
+it("clears Fizzy when switching to selected rooms and requires a remaining capability", async () => {
+  vi.spyOn(bots, "workspaceSetup").mockResolvedValue({
+    rooms: [{ id: 1, name: "Design", private: false, open: true }],
+    capabilities: ["react", "read_messages", "post_messages", "fizzy"],
+    mcpUrl: null,
+  });
+  const next = () => fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  await mount(true, "?kind=workspace");
+  fireEvent.click(await screen.findByRole("radio", { name: "Webhook bot" }));
+  next();
+  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Helper" } });
+  next();
+
+  for (const name of ["Read messages", "Post messages", "React", "Fizzy"])
+    fireEvent.click(screen.getByRole("checkbox", { name }));
+  fireEvent.click(screen.getByRole("radio", { name: "Selected rooms" }));
+  expect(screen.queryByRole("checkbox", { name: "Fizzy" })).toBeNull();
+  fireEvent.click(screen.getByRole("checkbox", { name: "Design" }));
+  next();
+  expect(screen.getByText(/Select at least one capability/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Create agent" })).toBeNull();
+  fireEvent.click(screen.getByRole("checkbox", { name: "React" }));
+  next();
+  expect(screen.getByRole("heading", { name: "Connect" })).toBe(document.activeElement);
 });

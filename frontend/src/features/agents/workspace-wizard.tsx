@@ -1,12 +1,12 @@
 import { Link } from "@tanstack/react-router";
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import type { WorkspaceAgentCreated } from "../../gen/WorkspaceAgentCreated.ts";
 import type { WorkspaceAgentSetup } from "../../gen/WorkspaceAgentSetup.ts";
 import type { WorkspaceGrantScope } from "../../gen/WorkspaceGrantScope.ts";
 import { bots } from "../../sync/admin.ts";
 import { Button } from "../../ui/button.tsx";
 import { TextField } from "../../ui/text-field.tsx";
-import { keepDraft, peekDraft, takeDraft } from "../admin/admin-parts.tsx";
+import { takeDraft } from "../admin/admin-parts.tsx";
 import { leftToConfirm, stoppedAtConfirmation } from "../auth/confirmation.ts";
 import { avatarFields, keptUpload } from "../bot-avatar/avatar-choice.ts";
 import { CodeBlock, ExpiryField, IdentityFields, SecretBlock } from "../settings/agent-parts.tsx";
@@ -19,6 +19,7 @@ import {
   RESTORED_ROOMS_NOTICE,
   recoveredImageProblem,
   restoreRooms,
+  STEP_LABELS,
   STEPS,
   type Step,
   serializeDraft,
@@ -26,6 +27,7 @@ import {
   type WizardDraft,
 } from "../settings/agents-format.ts";
 import { FieldError, fieldsOf, SettingsRadios } from "../settings/settings-parts.tsx";
+import { readWizardDraft, saveWizardDraft } from "../settings/wizard-recovery.ts";
 import { capabilityLabel } from "./agent-format.ts";
 
 const CLIENTS = [
@@ -40,7 +42,7 @@ const ACCESS_FIELDS = ["roomIds", "capabilities", "expiresAt"];
 const STORAGE = "smartfire.draft.workspace-agent";
 
 function readDraft(rooms: WorkspaceAgentSetup["rooms"]) {
-  const saved = new URLSearchParams(peekDraft(STORAGE) ?? "");
+  const saved = new URLSearchParams(readWizardDraft(STORAGE) ?? "");
   const parsed = parseDraft(saved.get("wizard") ?? "");
 
   const wizard = parsed
@@ -52,6 +54,7 @@ function readDraft(rooms: WorkspaceAgentSetup["rooms"]) {
   return {
     wizard,
     changedRooms,
+    hadWebhookUrl: saved.has("hadWebhookUrl"),
     webhook: saved.has("webhook"),
     description: saved.get("description") ?? "",
     scope: saved.get("scope") === "rooms" ? ("rooms" as const) : ("workspace" as const),
@@ -67,7 +70,8 @@ function readDraft(rooms: WorkspaceAgentSetup["rooms"]) {
   };
 }
 
-export function WorkspaceWizard({ setup }: { readonly setup: WorkspaceAgentSetup }) {
+export function WorkspaceWizard({ setup: initialSetup }: { readonly setup: WorkspaceAgentSetup }) {
+  const [setup, setSetup] = useState(initialSetup);
   const [initial] = useState(() => readDraft(setup.rooms));
   useEffect(() => {
     takeDraft(STORAGE);
@@ -79,12 +83,21 @@ export function WorkspaceWizard({ setup }: { readonly setup: WorkspaceAgentSetup
   const [legacy, setLegacy] = useState(initial.legacy);
   const [description, setDescription] = useState(initial.description);
   const [url, setUrl] = useState("");
+  const [omitWebhook, setOmitWebhook] = useState(false);
+  const [changedRooms, setChangedRooms] = useState(initial.changedRooms);
 
   const [problem, setProblem] = useState<string>();
   const [fields, setFields] = useState<ReturnType<typeof fieldsOf>>({});
   const fieldError = (field: string) => fields[field]?.join(" and ");
 
   const [created, setCreated] = useState<WorkspaceAgentCreated | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const view = created ? "created" : step;
+  const previousView = useRef(view);
+  useEffect(() => {
+    if (previousView.current !== view) heading.current?.focus();
+    previousView.current = view;
+  }, [view]);
   const [saving, setSaving] = useState(false);
   const [upload] = useState(keptUpload);
   const edit = (patch: Partial<WizardDraft>) => setDraft((current) => ({ ...current, ...patch }));
@@ -106,11 +119,35 @@ export function WorkspaceWizard({ setup }: { readonly setup: WorkspaceAgentSetup
     }
 
     if (
-      step === "access" &&
+      (step === "access" || step === "connect") &&
+      scope === "rooms" &&
+      !draft.capabilities.length
+    ) {
+      setStep("access");
+      setProblem("Select at least one capability for the selected rooms.");
+
+      return;
+    }
+
+    if (
+      (step === "identity" || step === "connect") &&
+      initial.hadWebhookUrl &&
+      !url.trim() &&
+      !omitWebhook
+    ) {
+      setStep("identity");
+      setProblem("Re-enter the webhook URL or choose to continue without it.");
+
+      return;
+    }
+
+    if (
+      (step === "access" || step === "connect") &&
       scope === "rooms" &&
       roomIds.length === 0 &&
       draft.capabilities.some((c) => c !== "dm_anyone")
     ) {
+      setStep("access");
       setProblem("Select at least one room.");
 
       return;
@@ -151,7 +188,7 @@ export function WorkspaceWizard({ setup }: { readonly setup: WorkspaceAgentSetup
         capabilities: [...draft.capabilities],
         grantScope: scope,
         issueToken: !webhook,
-        expiresAt: expiresAtOf(draft.expiry),
+        expiresAt: webhook ? null : expiresAtOf(draft.expiry),
         tokenName: null,
         includeBotKey: webhook || legacy,
       });
@@ -174,6 +211,21 @@ export function WorkspaceWizard({ setup }: { readonly setup: WorkspaceAgentSetup
         setFields(named);
         setStep(refused);
 
+        if (named.roomIds) {
+          try {
+            const fresh = await bots.workspaceSetup();
+            setSetup(fresh);
+            setDraft((current) => restoreRooms(current, fresh.rooms));
+            setChangedRooms(restoreRooms(draft, fresh.rooms) !== draft);
+          } catch (refreshError) {
+            setProblem(
+              refreshError instanceof Error
+                ? refreshError.message
+                : "Could not refresh available rooms.",
+            );
+          }
+        }
+
         return;
       }
 
@@ -186,7 +238,9 @@ export function WorkspaceWizard({ setup }: { readonly setup: WorkspaceAgentSetup
 
         // Uploads and webhook URLs can carry credentials. Ask for them again after confirmation.
         if (url.trim() || draft.avatar.kind === "upload") saved.set("reenterIdentity", "1");
-        keepDraft(STORAGE, saved.toString());
+
+        if (url.trim()) saved.set("hadWebhookUrl", "1");
+        saveWizardDraft(STORAGE, saved.toString());
       }
 
       if (!stoppedAtConfirmation(error)) setProblem(error.message);
@@ -196,11 +250,18 @@ export function WorkspaceWizard({ setup }: { readonly setup: WorkspaceAgentSetup
   };
 
   return (
-    <section className="agents-wizard">
+    <section className="agents-wizard" aria-labelledby="workspace-wizard-title">
       <StepList steps={STEPS} current={step} />
+      <h2 key={view} id="workspace-wizard-title" ref={heading} tabIndex={-1} className="text-title">
+        {created ? `Connect ${created.name}` : STEP_LABELS[step]}
+      </h2>
       {created ? (
         <>
-          <h2 className="text-title">Connect {created.name}</h2>
+          {created.botKey && !created.secret && (
+            <p className="agents-secret-warning" role="note">
+              Copy the bot key now. It won't be shown again.
+            </p>
+          )}
           {created.secret && (
             <SecretBlock
               secret={created.secret}
@@ -249,8 +310,11 @@ export function WorkspaceWizard({ setup }: { readonly setup: WorkspaceAgentSetup
             <>
               {initial.step === "identity" && (
                 <p className="settings-hint">
-                  Confirmation restored your draft. Re-enter your webhook URL or select your
-                  uploaded picture again.
+                  Confirmation restored your draft.
+                  {initial.hadWebhookUrl &&
+                    " Re-enter your webhook URL or choose to continue without it."}
+                  {initial.wizard.avatar.kind === "upload" &&
+                    " Select your uploaded picture again or choose a bot avatar."}
                 </p>
               )}
               <IdentityFields
@@ -275,13 +339,26 @@ export function WorkspaceWizard({ setup }: { readonly setup: WorkspaceAgentSetup
                 error={fieldError("webhookUrl")}
                 type="url"
                 value={url}
-                onChange={(event) => setUrl(event.target.value)}
+                onChange={(event) => {
+                  setUrl(event.target.value);
+                  setOmitWebhook(false);
+                }}
               />
+              {initial.hadWebhookUrl && !url.trim() && (
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={omitWebhook}
+                    onChange={(event) => setOmitWebhook(event.target.checked)}
+                  />{" "}
+                  Continue without a webhook URL
+                </label>
+              )}
             </>
           )}
           {step === "access" && (
             <>
-              {initial.changedRooms && <p className="settings-callout">{RESTORED_ROOMS_NOTICE}</p>}
+              {changedRooms && <p className="settings-callout">{RESTORED_ROOMS_NOTICE}</p>}
               <SettingsRadios
                 label="Room scope"
                 value={scope}
@@ -289,7 +366,12 @@ export function WorkspaceWizard({ setup }: { readonly setup: WorkspaceAgentSetup
                   { value: "workspace", label: "All open rooms (workspace-wide)" },
                   { value: "rooms", label: "Selected rooms" },
                 ]}
-                onChange={setScope}
+                onChange={(next) => {
+                  setScope(next);
+
+                  if (next === "rooms")
+                    edit({ capabilities: draft.capabilities.filter((c) => c !== "fizzy") });
+                }}
               />
               {scope === "rooms" && (
                 <fieldset>
@@ -313,24 +395,26 @@ export function WorkspaceWizard({ setup }: { readonly setup: WorkspaceAgentSetup
               <FieldError message={fieldError("roomIds")} />
               <fieldset>
                 <legend>Capabilities</legend>
-                {setup.capabilities.map((cap) => (
-                  <label className="settings-radio" key={cap}>
-                    <input
-                      type="checkbox"
-                      checked={draft.capabilities.includes(cap)}
-                      onChange={(e) =>
-                        edit({ capabilities: toggled(draft.capabilities, cap, e.target.checked) })
-                      }
-                    />
-                    {capabilityLabel(cap)}
-                  </label>
-                ))}
+                {setup.capabilities
+                  .filter((cap) => scope !== "rooms" || cap !== "fizzy")
+                  .map((cap) => (
+                    <label className="settings-radio" key={cap}>
+                      <input
+                        type="checkbox"
+                        checked={draft.capabilities.includes(cap)}
+                        onChange={(e) =>
+                          edit({ capabilities: toggled(draft.capabilities, cap, e.target.checked) })
+                        }
+                      />
+                      {capabilityLabel(cap)}
+                    </label>
+                  ))}
               </fieldset>
               <FieldError message={fieldError("capabilities")} />
               <p className="settings-hint">
-                Direct messaging applies workspace-wide. With all capabilities unchecked, legacy
-                access lets the agent read, post, and react in every open room and any other room it
-                joins.
+                Direct messaging applies workspace-wide. Fizzy requires workspace-wide access.
+                {scope === "workspace" &&
+                  " With all capabilities unchecked, legacy access lets the agent read, post, and react in every open room and any other room it joins."}
               </p>
               {!webhook && (
                 <>

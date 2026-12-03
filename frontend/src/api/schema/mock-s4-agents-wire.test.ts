@@ -5,7 +5,7 @@ import { AGENT_IDS } from "../../../mock/s4/agents.ts";
 import { manualScheduler } from "../../../mock/scheduler.ts";
 import { ROOM_IDS } from "../../../mock/seed.ts";
 import { createMockServer, type MockServer } from "../../../mock/server.ts";
-import { AgentDirectory, AgentProfile } from "./agents.ts";
+import { AgentDirectory, AgentDirectoryRow, AgentProfile, AgentStatusChanged } from "./agents.ts";
 import { MessagePage } from "./message.ts";
 import { SyncEvent } from "./sync.ts";
 
@@ -45,6 +45,26 @@ describe("the S4 agent mock against the pinned wire schemas", () => {
     const missing = await mock.handle({ method: "GET", path: "/api/v1/agents/999" });
 
     expect(missing.status).toBe(404);
+    mock.dispose();
+  });
+
+  it("defaults paused to false for older rows and status events", async () => {
+    const mock = server();
+    const { json } = await mock.handle({ method: "GET", path: "/api/v1/agents" });
+
+    const { agents } = Schema.decodeUnknownSync(
+      Schema.Struct({ agents: Schema.Array(Schema.Record(Schema.String, Schema.Json)) }),
+    )(json);
+
+    const { paused: _paused, ...row } = agents[0] ?? {};
+    expect(Schema.decodeUnknownSync(AgentDirectoryRow)(row).paused).toBe(false);
+    expect(
+      Schema.decodeUnknownSync(AgentStatusChanged)({
+        ...row,
+        workingPresence: null,
+        workingPresenceExpiresAt: null,
+      }).paused,
+    ).toBe(false);
     mock.dispose();
   });
 

@@ -267,6 +267,7 @@ export function makeConfirmationGate({
   };
 
   let confirmations = 0;
+  let confirmedDraft: Pick<Handoff, "id" | "user" | "expiresAt"> | null = null;
   // Writes a return that couldn't finish reported lost, for the one that does to say.
   let lost = 0;
   const listeners = new Set<() => void>();
@@ -425,6 +426,19 @@ export function makeConfirmationGate({
      */
     exclusive: (id: string, signal?: AbortSignal): Promise<(() => void) | null> =>
       lock(`smartfire:confirmation:${id}`, signal),
+
+    // The handoff id survives a retry. Only a matching Google return unlocks its form draft.
+    draftToken(phase: "leaving" | "returned"): string | null {
+      const binding = phase === "leaving" ? readHandoff() : confirmedDraft;
+
+      return binding !== null && binding.user === viewer() && now() < binding.expiresAt
+        ? binding.id
+        : null;
+    },
+
+    confirmDraft({ id, user, expiresAt }: Handoff): void {
+      confirmedDraft = { id, user, expiresAt };
+    },
 
     /** How many writes this person's stored hand-off keeps, and their page; reads only. */
     kept(): { readonly writes: number; readonly returnTo: string } | null {
@@ -589,6 +603,7 @@ export function makeConfirmationGate({
      * dialog closes, for the page to go on to sign in.
      */
     signedOut(): void {
+      confirmedDraft = null;
       settleAll(() => cancelled("You were signed out."));
     },
 
@@ -603,6 +618,8 @@ export function makeConfirmationGate({
      * storage to keep it in, nothing is kept and every write fails so.
      */
     leave(returnTo: string, attempt: string, session: number | null): void {
+      confirmedDraft = null;
+
       const keep = waiting.flatMap((entry) =>
         entry.request !== null && keepable(entry.request) ? [entry.request] : [],
       );
@@ -1346,6 +1363,8 @@ const resume = Effect.fnUntraced(function* (
   if (handoff.writes.length === 0 || gate.nextKept(handoff.id) !== null) {
     gate.forget();
   }
+
+  gate.confirmDraft(handoff);
 
   // Done with the attempt: the server stops answering for it. If this doesn't arrive, it expires.
   yield* acknowledgeSudo(handoff.attempt).pipe(Effect.ignore);

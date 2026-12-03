@@ -13,6 +13,7 @@ import type { BotChange } from "../../gen/BotChange.ts";
 import type { Workspace } from "../../gen/Workspace.ts";
 import { bots, oauthClients } from "../../sync/admin.ts";
 import { ActionError } from "../../sync/run.ts";
+import { actions } from "../../sync/runtime.ts";
 import { toastSnapshot } from "../../ui/toast-store.ts";
 import { AdminContext } from "./admin-parts.tsx";
 import { BotSection } from "./bot-section.tsx";
@@ -74,9 +75,13 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function renderSection(ui: ReactNode, detail = false) {
+async function renderSection(ui: ReactNode, detail = false, canAdminister = true) {
   const root = createRootRoute({
-    component: () => <AdminContext value={{ workspace, replace: () => {} }}>{ui}</AdminContext>,
+    component: () => (
+      <AdminContext value={{ workspace: { ...workspace, canAdminister }, replace: () => {} }}>
+        {ui}
+      </AdminContext>
+    ),
   });
 
   const section = createRoute({
@@ -189,6 +194,14 @@ it("offers the owner no pause on the bot page: theirs is in Settings → Agents"
 
   expect(await screen.findByRole("button", { name: "Kill switch" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Pause" })).toBeNull();
+});
+
+it("skips directory and bot reads for a non-administrator", async () => {
+  const directory = vi.spyOn(actions.agents, "loadDirectory");
+  const list = vi.spyOn(bots, "list");
+  await renderSection(<BotsSection />, false, false);
+  expect(directory).not.toHaveBeenCalled();
+  expect(list).not.toHaveBeenCalled();
 });
 
 it("marks a paused agent on the bot list", async () => {

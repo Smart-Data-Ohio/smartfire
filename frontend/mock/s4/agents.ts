@@ -29,6 +29,7 @@ import {
   agentRecord,
   type BotRecord,
   grantStatus,
+  setPaused,
   WORKSPACE_CAPABILITIES,
 } from "../s2/bot-record.ts";
 import { firstId, type Route, route, type S2Context } from "../s2/context.ts";
@@ -732,7 +733,11 @@ export function createAgents(
     const suspended = change.suspended ?? record.row.suspended;
 
     if (record.bot.agent) {
-      record.bot.agent.suspended = suspended;
+      const agent = record.bot.agent;
+      agent.suspended = suspended;
+
+      if (change.paused !== undefined)
+        setPaused(agent, change.paused, ctx.world().users.get(VIEWER_ID)?.name ?? "You", iso(now));
 
       if (suspended && !record.row.suspended && record.bot.kind === "workspace") {
         for (const grant of record.bot.agent.grants) grant.revoked = true;
@@ -750,7 +755,11 @@ export function createAgents(
       presence?.text !== record.presence?.text ||
       presence?.expiresAt !== record.presence?.expiresAt;
 
-    const pausedNow = !suspended && (change.paused ?? record.row.paused);
+    const pausedNow =
+      !suspended &&
+      (record.bot.agent
+        ? record.bot.agent.pausedAt !== null
+        : (change.paused ?? record.row.paused));
 
     const changed =
       pausedNow !== record.row.paused ||

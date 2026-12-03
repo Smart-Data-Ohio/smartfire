@@ -22,13 +22,59 @@ import type { PersonalAgent } from "../../src/gen/PersonalAgent.ts";
 import type { PersonalAgentCreated } from "../../src/gen/PersonalAgentCreated.ts";
 import type { PersonalAgentList } from "../../src/gen/PersonalAgentList.ts";
 import type { PersonalCredentialCreated } from "../../src/gen/PersonalCredentialCreated.ts";
+import type { RoomMutation } from "../../src/gen/RoomMutation.ts";
 import type { WorkspaceAgentCreated } from "../../src/gen/WorkspaceAgentCreated.ts";
+import type { WorkspaceAgentSetup } from "../../src/gen/WorkspaceAgentSetup.ts";
 import { field, type Json } from "../json.ts";
 import { AGENT_IDS } from "../s4/agents.ts";
-import { BOT_ID, ROOM_IDS } from "../seed.ts";
+import { BOT_ID, ROOM_IDS, USER_IDS, VIEWER_ID } from "../seed.ts";
 import { errorOf, expectStatus, get, harness, send } from "./testing.ts";
 
 describe("the mock's bot pages", () => {
+  it("offers invite-only rooms only while the administrator belongs to them", async () => {
+    const { server } = harness();
+    await expectStatus<Json>(server, "POST", "/__mock/viewer-role", { role: "administrator" }, 200);
+    const path = "/api/v1/admin/agents";
+
+    for (const type of ["closed", "board", "voice", "stage"]) {
+      const { room } = await expectStatus<RoomMutation>(
+        server,
+        "POST",
+        "/api/v1/rooms",
+        {
+          type,
+          clientRoomId: `private-${type}`,
+          name: type,
+          userIds: [VIEWER_ID, USER_IDS.maya],
+        },
+        201,
+      );
+
+      expect((await get<WorkspaceAgentSetup>(server, `${path}/new`)).rooms).toContainEqual({
+        id: room.id,
+        name: type,
+        private: true,
+        open: false,
+      });
+      await expectStatus<Json>(server, "DELETE", `/api/v1/rooms/${room.id}/membership`, null, 200);
+      expect(
+        (await get<WorkspaceAgentSetup>(server, `${path}/new`)).rooms.map((r) => r.id),
+      ).not.toContain(room.id);
+
+      const refusal = await expectStatus<Json>(
+        server,
+        "POST",
+        path,
+        { name: "Helper", roomIds: [room.id] },
+        422,
+      );
+
+      expect(refusal).toMatchObject({
+        error: { fields: { roomIds: ["select an available room"] } },
+      });
+    }
+  });
+
   it("validates workspace setup before creating any bot and restricts admin pause", async () => {
     const { server } = harness();
     await expectStatus<Json>(server, "POST", "/__mock/viewer-role", { role: "administrator" }, 200);
@@ -37,6 +83,8 @@ describe("the mock's bot pages", () => {
 
     for (const change of [
       { grantScope: "unknown" },
+      { grantScope: "rooms", roomIds: [ROOM_IDS.general], capabilities: [] },
+      { grantScope: "rooms", roomIds: [ROOM_IDS.general], capabilities: ["fizzy"] },
       { webhookUrl: "https://user@example.test/hook" },
       { description: "x".repeat(501) },
       { expiresAt: "2020-01-01T00:00:00Z" },
@@ -54,6 +102,10 @@ describe("the mock's bot pages", () => {
       path,
       {
         name: "Helper",
+        grantScope: "rooms",
+        roomIds: [ROOM_IDS.general],
+        capabilities: ["read_messages"],
+        description: "  A helper  ",
         provider: " Example ",
         runtime: "  ",
         expiresAt: "never",
@@ -64,7 +116,15 @@ describe("the mock's bot pages", () => {
     expect(created.credential?.expiresAt).toBeNull();
     const adminPath = `/api/v1/admin/bots/${created.botId}`;
     const bot = await get<Bot>(server, adminPath);
-    expect(bot.agent).toMatchObject({ provider: "Example", runtime: null });
+    expect(bot.agent).toMatchObject({
+      provider: "Example",
+      runtime: null,
+      description: "A helper",
+    });
+    expect(await get<GrantList>(server, `${adminPath}/grants`)).toMatchObject({
+      legacy: false,
+      grants: [{ capability: "read_messages", roomName: "general", status: "active" }],
+    });
     await expectStatus<Json>(server, "POST", "/__mock/viewer-role", { role: "member" }, 200);
     await expectStatus<Json>(server, "POST", `${adminPath}/pause`, {}, 403);
   });
@@ -94,6 +154,7 @@ describe("the mock's bot pages", () => {
         agentId: initial.agent.agentId,
         status: "working",
         statusNote: "Running tests",
+        paused: true,
         presence: "Building",
       },
       200,
@@ -113,6 +174,7 @@ describe("the mock's bot pages", () => {
       },
       200,
     );
+    expect((await get<Bot>(server, adminPath)).agent?.paused).toBe(true);
     const updated = await get<AgentProfile>(server, profilePath);
     expect(updated).toMatchObject({
       provider: "Smartfire",
