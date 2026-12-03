@@ -174,15 +174,19 @@ fn dump(conn: &Connection, table: &str) -> Vec<String> {
     out
 }
 
-const SWARM_TABLES: [&str; 14] = [
+const SWARM_TABLES: [&str; 18] = [
     "agent_exposures",
     "swarm_agent_epochs",
     "swarm_board_agents",
     "swarm_boards",
+    "swarm_budget_entries",
+    "swarm_budgets",
+    "swarm_dependencies",
     "swarm_item_links",
     "swarm_item_payloads",
     "swarm_items",
     "swarm_leases",
+    "swarm_output_counters",
     "swarm_receipts",
     "swarm_reports",
     "swarm_review_approvals",
