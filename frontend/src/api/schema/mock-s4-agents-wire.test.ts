@@ -75,7 +75,23 @@ describe("the S4 agent mock against the pinned wire schemas", () => {
       status: "working",
       presence: "Reading the deploy log",
     });
-    await control(mock, "agent-status", { agentId: AGENT_IDS.quill, suspended: false });
+    await control(mock, "agent-status", {
+      agentId: AGENT_IDS.quill,
+      suspended: false,
+      paused: true,
+    });
+
+    const profile = Schema.decodeUnknownSync(AgentProfile)(
+      (await mock.handle({ method: "GET", path: `/api/v1/agents/${AGENT_IDS.quill}` })).json,
+    );
+
+    expect(profile.agent.paused).toBe(true);
+    expect(frames).toContainEqual(
+      expect.objectContaining({
+        type: "agent.status",
+        data: expect.objectContaining({ paused: true }),
+      }),
+    );
 
     for (const stage of [0, 1, 2, 3]) {
       await control(mock, "agent-steps", { roomId: ROOM_IDS.dmEmber, stage });

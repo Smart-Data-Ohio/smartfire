@@ -4,6 +4,7 @@ import type { BotList } from "../../gen/BotList.ts";
 import type { BotSummary } from "../../gen/BotSummary.ts";
 import { bots } from "../../sync/admin.ts";
 import { Icon } from "../../ui/icons/icon.tsx";
+import { useAgentDirectory } from "../agents/agent-hooks.ts";
 import { PaneError, PaneListSkeleton } from "../panes/pane-states.tsx";
 import { SettingsGroup, SettingsPage } from "../settings/settings-parts.tsx";
 import { AdministratorsOnly, useAdmin } from "./admin-parts.tsx";
@@ -16,7 +17,13 @@ type Load =
   | { readonly status: "ready"; readonly list: BotList };
 
 /** One bot: its picture, name and owner, the way to its page, and the commands that post as it. */
-function BotRow({ bot }: { readonly bot: BotSummary }) {
+function BotRow({
+  bot,
+  agentId,
+}: {
+  readonly bot: BotSummary;
+  readonly agentId: number | undefined;
+}) {
   return (
     <li className="settings-list-row admin-bot-row">
       <BotPicture
@@ -37,6 +44,11 @@ function BotRow({ bot }: { readonly bot: BotSummary }) {
         </strong>
         <span className="text-faint">{bot.ownership}</span>
       </span>
+      {agentId === undefined ? null : (
+        <Link className="button" to="/agents/$agentId" params={{ agentId }}>
+          Profile
+        </Link>
+      )}
       <Link
         to="/admin/bots/$botId"
         params={{ botId: `${bot.id}` }}
@@ -74,6 +86,8 @@ function BotRow({ bot }: { readonly bot: BotSummary }) {
  * room as the bot. A bot's page edits it; New bot makes one.
  */
 export function BotsSection() {
+  const directory = useAgentDirectory();
+  const profileIds = new Map(directory.rows.map((row) => [row.userId, row.agentId]));
   const { workspace } = useAdmin();
   const [load, setLoad] = useState<Load>({ status: "loading" });
 
@@ -117,7 +131,7 @@ export function BotsSection() {
         {load.status === "ready" && load.list.bots.length > 0 ? (
           <ul className="settings-list">
             {load.list.bots.map((bot) => (
-              <BotRow key={bot.id} bot={bot} />
+              <BotRow key={bot.id} bot={bot} agentId={profileIds.get(bot.id)} />
             ))}
           </ul>
         ) : null}

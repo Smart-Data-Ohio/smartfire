@@ -324,3 +324,20 @@ fn credentials_and_grants() {
         json!({"capability": "react", "roomId": null}),
     );
 }
+
+#[test]
+fn workspace_agent_creation_defaults_and_scope() {
+    let defaults: CreateWorkspaceAgent = serde_json::from_value(json!({"name":"Robot"})).unwrap();
+    assert!(defaults.issue_token);
+    assert!(!defaults.include_bot_key);
+    assert!(defaults.room_ids.is_empty() && defaults.capabilities.is_empty());
+    assert_eq!(defaults.grant_scope, WorkspaceGrantScope::Workspace);
+    let selected: CreateWorkspaceAgent = serde_json::from_value(json!({"name":"Robot","grantScope":"rooms","issueToken":false,"roomIds":[71],"includeBotKey":true})).unwrap();
+    assert_eq!(selected.grant_scope, WorkspaceGrantScope::Rooms);
+    assert_eq!(selected.room_ids, [71]);
+    assert!(!selected.issue_token && selected.include_bot_key);
+    assert!(
+        serde_json::from_value::<CreateWorkspaceAgent>(json!({"name":"Robot","grantScope":"room"}))
+            .is_err()
+    );
+}

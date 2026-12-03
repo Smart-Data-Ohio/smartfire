@@ -85,7 +85,12 @@ async function renderSection(ui: ReactNode, detail = false) {
   });
 
   const router = createRouter({
-    routeTree: root.addChildren([section]),
+    routeTree: root.addChildren([
+      section,
+      ...["agents/$agentId", "agents/$agentId/events", "agents/$agentId/approvals"].map((path) =>
+        createRoute({ getParentRoute: () => root, path }),
+      ),
+    ]),
     basepath: "/app",
     history: createMemoryHistory({
       initialEntries: [detail ? "/app/admin/bots/9" : "/app/admin/bots"],
@@ -102,6 +107,10 @@ it("keeps personal-agent management without offering an unavailable bot key", as
   await renderSection(<BotSection />, true);
   expect(await screen.findByRole("link", { name: "Credentials" })).toBeTruthy();
   expect(screen.getByRole("link", { name: "Grants" })).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Activity ledger" }).getAttribute("href")).toBe(
+    "/app/agents/11/events",
+  );
+  expect(screen.getByRole("link", { name: "Profile" }).getAttribute("href")).toBe("/app/agents/11");
   expect(screen.getByRole("button", { name: "Kill switch" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Remove this bot" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Generate a new key" })).toBeNull();

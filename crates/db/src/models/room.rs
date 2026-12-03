@@ -219,6 +219,16 @@ impl Room {
         )
     }
 
+    /// Rooms an administrator can select when adding a workspace agent.
+    pub fn alive_without_directs(conn: &Connection) -> Result<Vec<Self>> {
+        query_all(
+            conn,
+            "SELECT * FROM rooms WHERE deleted_at IS NULL AND type != ?",
+            [RoomType::Direct],
+            Self::from_row,
+        )
+    }
+
     /// `Room.opens` / `closeds` / `directs` / `voices` / `boards` (and `where(type:)` for stages)
     pub fn of_type(conn: &Connection, room_type: RoomType) -> Result<Vec<Self>> {
         query_all(

@@ -232,6 +232,7 @@ impl SyncRenderer for Renderer {
             status_note: agent.status_note.clone(),
             status_changed_at: agent.status_changed_at.map(dto::time),
             updated_at: dto::row_version(agent.updated_at),
+            paused: agent.paused(),
             suspended: agent.suspended_at.is_some(),
             working_presence_expires_at: working_presence
                 .as_ref()

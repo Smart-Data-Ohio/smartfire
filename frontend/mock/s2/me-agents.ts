@@ -6,6 +6,7 @@ import type { PersonalAgentCredential } from "../../src/gen/PersonalAgentCredent
 import type { PersonalAgentList } from "../../src/gen/PersonalAgentList.ts";
 import { forbidden, notFound, ok, validation } from "../http.ts";
 import { field, isNumber, type Json, stringArrayField, stringField } from "../json.ts";
+import type { Agents } from "../s4/agents.ts";
 import { timestamp, VIEWER_ID, type World } from "../seed.ts";
 import type { AdminModule } from "./admin.ts";
 import { applied, type BotAvatarChange, botAvatarChange } from "./bot-avatar.ts";
@@ -69,7 +70,12 @@ export interface AgentConnections {
   readonly hiddenRooms: () => OAuthAgentHiddenRooms[];
 }
 
-export function createMeAgents(ctx: S2Context, admin: AdminModule, uploads: Uploads) {
+export function createMeAgents(
+  ctx: S2Context,
+  admin: AdminModule,
+  uploads: Uploads,
+  directory: Agents,
+) {
   let world: World | null = null;
   const agents = new Map<number, PersonalBotRecord>();
   let nextId = 10000;
@@ -374,6 +380,7 @@ export function createMeAgents(ctx: S2Context, admin: AdminModule, uploads: Uplo
       });
 
       agents.set(agent.agent.id, agent);
+      directory.saveBot(agent, agent.roomIds);
 
       return { agentId: agent.agent.id, credentialId: credential.id };
     },
@@ -479,6 +486,7 @@ export function createMeAgents(ctx: S2Context, admin: AdminModule, uploads: Uplo
         });
 
         agents.set(agent.agent.id, agent);
+        directory.saveBot(agent, agent.roomIds);
 
         return {
           status: 201,
@@ -538,12 +546,14 @@ export function createMeAgents(ctx: S2Context, admin: AdminModule, uploads: Uplo
         const viewer = ctx.world().users.get(VIEWER_ID)?.name ?? "You";
 
         setPaused(agent.agent, path.endsWith("/pause"), viewer, timestamp(ctx.now()));
+        directory.setStatus(agent.agent.id, { paused: agent.agent.pausedAt !== null });
 
         return ok(present(agent));
       }),
       route("DELETE", /^\/me\/agents\/(\d+)$/, ({ ids }) => {
         const agent = find(ids[0]);
         current().delete(agent.agent.id);
+        directory.removeBot(agent.agent.id);
 
         return ok({ id: agent.id });
       }),

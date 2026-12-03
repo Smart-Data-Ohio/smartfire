@@ -47,7 +47,13 @@ const FIELD_STEP = new Map<string, Step>([
 ]);
 
 /** The steps as a list, the current one marked. */
-function StepList({ steps, current }: { readonly steps: readonly Step[]; readonly current: Step }) {
+export function StepList({
+  steps,
+  current,
+}: {
+  readonly steps: readonly Step[];
+  readonly current: Step;
+}) {
   const at = steps.indexOf(current);
 
   return (

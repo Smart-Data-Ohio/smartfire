@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { type ReactNode, useRef } from "react";
 import { Button } from "../../ui/button.tsx";
 import { IconButton } from "../../ui/icon-button.tsx";
 import { Icon, type IconName } from "../../ui/icons/icon.tsx";
@@ -9,10 +9,12 @@ export function PaneEmpty({
   icon,
   title,
   text,
+  children,
 }: {
   readonly icon: IconName;
   readonly title: string;
   readonly text: string;
+  readonly children?: ReactNode;
 }) {
   return (
     <div className="pane-empty enter-fade">
@@ -21,6 +23,7 @@ export function PaneEmpty({
       </span>
       <p className="pane-empty-title">{title}</p>
       <p className="pane-empty-text">{text}</p>
+      {children}
     </div>
   );
 }

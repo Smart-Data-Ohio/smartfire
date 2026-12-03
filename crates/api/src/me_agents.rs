@@ -308,7 +308,7 @@ pub(crate) fn audit(
     )?;
     Ok(())
 }
-fn expiry(c: &mut Ctx, value: Option<&str>) -> Result<Option<Timestamp>> {
+pub(crate) fn expiry(c: &mut Ctx, value: Option<&str>) -> Result<Option<Timestamp>> {
     let now = Timestamp::from_jiff(c.now());
     match value {
         None => Ok(Some(now.since(jiff::SignedDuration::from_hours(90 * 24)))),

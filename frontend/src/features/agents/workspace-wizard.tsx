@@ -1,0 +1,324 @@
+import { Link } from "@tanstack/react-router";
+import { type FormEvent, useEffect, useState } from "react";
+import type { WorkspaceAgentCreated } from "../../gen/WorkspaceAgentCreated.ts";
+import type { WorkspaceAgentSetup } from "../../gen/WorkspaceAgentSetup.ts";
+import type { WorkspaceGrantScope } from "../../gen/WorkspaceGrantScope.ts";
+import { bots } from "../../sync/admin.ts";
+import { Button } from "../../ui/button.tsx";
+import { TextField } from "../../ui/text-field.tsx";
+import { keepDraft, peekDraft, takeDraft } from "../admin/admin-parts.tsx";
+import { leftToConfirm, stoppedAtConfirmation } from "../auth/confirmation.ts";
+import { avatarFields, keptUpload } from "../bot-avatar/avatar-choice.ts";
+import { CodeBlock, ExpiryField, IdentityFields, SecretBlock } from "../settings/agent-parts.tsx";
+import { StepList } from "../settings/agent-wizard.tsx";
+import {
+  clientChoices,
+  emptyDraft,
+  expiresAtOf,
+  parseDraft,
+  STEPS,
+  type Step,
+  serializeDraft,
+  toggled,
+  type WizardDraft,
+} from "../settings/agents-format.ts";
+import { FieldError, SettingsRadios } from "../settings/settings-parts.tsx";
+import { capabilityLabel } from "./agent-format.ts";
+
+const CLIENTS = [
+  ...clientChoices(false),
+  { value: "webhook", label: "Webhook bot", provider: null },
+] as const;
+
+const STORAGE = "smartfire.draft.workspace-agent";
+
+function readDraft() {
+  const saved = new URLSearchParams(peekDraft(STORAGE) ?? "");
+  const parsed = parseDraft(saved.get("wizard") ?? "");
+
+  return {
+    wizard: parsed ?? emptyDraft(["read_messages", "post_messages", "react"]),
+    webhook: saved.has("webhook"),
+    description: saved.get("description") ?? "",
+    scope: saved.get("scope") === "rooms" ? ("rooms" as const) : ("workspace" as const),
+    legacy: saved.has("legacy"),
+    step:
+      parsed === null
+        ? ("client" as const)
+        : saved.has("reenterIdentity")
+          ? ("identity" as const)
+          : ("connect" as const),
+  };
+}
+
+export function WorkspaceWizard({ setup }: { readonly setup: WorkspaceAgentSetup }) {
+  const [initial] = useState(readDraft);
+  useEffect(() => {
+    takeDraft(STORAGE);
+  }, []);
+  const [step, setStep] = useState<Step>(initial.step);
+  const [draft, setDraft] = useState(initial.wizard);
+  const [scope, setScope] = useState<WorkspaceGrantScope>(initial.scope);
+  const [webhook, setWebhook] = useState(initial.webhook);
+  const [legacy, setLegacy] = useState(initial.legacy);
+  const [description, setDescription] = useState(initial.description);
+  const [url, setUrl] = useState("");
+  const [problem, setProblem] = useState<string>();
+  const [created, setCreated] = useState<WorkspaceAgentCreated | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [upload] = useState(keptUpload);
+  const edit = (patch: Partial<WizardDraft>) => setDraft((current) => ({ ...current, ...patch }));
+  const client = webhook ? "webhook" : draft.client;
+  const choice = CLIENTS.find((c) => c.value === client);
+  const roomIds = scope === "rooms" ? [...draft.roomIds] : [];
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    setProblem(undefined);
+
+    if (saving) return;
+
+    if (step === "client" && !choice) {
+      setProblem("Choose a client.");
+
+      return;
+    }
+
+    if (
+      step === "access" &&
+      scope === "rooms" &&
+      roomIds.length === 0 &&
+      draft.capabilities.some((c) => c !== "dm_anyone")
+    ) {
+      setProblem("Select at least one room.");
+
+      return;
+    }
+
+    if (step === "identity" && !draft.name.trim()) {
+      setProblem("Give the agent a name.");
+
+      return;
+    }
+
+    if (step !== "connect") {
+      setStep(STEPS[STEPS.indexOf(step) + 1] ?? "connect");
+
+      return;
+    }
+
+    setSaving(true);
+
+    try {
+      const picture = await avatarFields(draft.avatar, null, upload);
+
+      const answer = await bots.createWorkspace({
+        name: draft.name.trim(),
+        ...picture,
+        iconName: null,
+        webhookUrl: url.trim() || null,
+        description: description.trim() || null,
+        provider: choice?.provider ?? null,
+        runtime: client,
+        roomIds,
+        capabilities: [...draft.capabilities],
+        grantScope: scope,
+        issueToken: !webhook,
+        expiresAt: expiresAtOf(draft.expiry),
+        tokenName: null,
+        includeBotKey: webhook || legacy,
+      });
+
+      upload.settle(null);
+      setCreated(answer);
+    } catch (reason) {
+      const error = reason instanceof Error ? reason : new Error(String(reason));
+      upload.settle(error);
+
+      if (leftToConfirm(error)) {
+        const saved = new URLSearchParams({ wizard: serializeDraft(draft), scope, description });
+
+        if (webhook) saved.set("webhook", "1");
+
+        if (legacy) saved.set("legacy", "1");
+
+        // Uploads and webhook URLs can carry credentials. Ask for them again after confirmation.
+        if (url || draft.avatar.kind === "upload") saved.set("reenterIdentity", "1");
+        keepDraft(STORAGE, saved.toString());
+      }
+
+      if (!stoppedAtConfirmation(error)) setProblem(error.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <section className="agents-wizard">
+      <StepList steps={STEPS} current={step} />
+      {created ? (
+        <>
+          <h2 className="text-title">Connect {created.name}</h2>
+          {created.secret && (
+            <SecretBlock
+              secret={created.secret}
+              client={draft.client}
+              mcpUrl={created.mcpUrl}
+              agentName={created.name}
+            />
+          )}
+          {created.botKey && (
+            <details open={webhook}>
+              <summary>Legacy bot key</summary>
+              <CodeBlock label="Bot key" code={created.botKey.key} what="Key" />
+              <CodeBlock
+                label="Example command"
+                code={created.botKey.exampleCommand}
+                what="Command"
+              />
+            </details>
+          )}
+          <Link
+            to="/agents/$agentId"
+            params={{ agentId: created.agentId }}
+            className="button"
+            data-variant="primary"
+          >
+            Done
+          </Link>
+        </>
+      ) : (
+        <form className="settings-form" onSubmit={(event) => void submit(event)}>
+          {step === "client" && (
+            <SettingsRadios
+              label="Where will you use it?"
+              choices={CLIENTS}
+              value={client ?? ""}
+              onChange={(value) => {
+                const selected = CLIENTS.find((c) => c.value === value);
+
+                if (!selected) return;
+                setWebhook(selected.value === "webhook");
+                edit({ client: selected.value === "webhook" ? "other" : selected.value });
+              }}
+            />
+          )}
+          {step === "identity" && (
+            <>
+              {initial.step === "identity" && (
+                <p className="settings-hint">
+                  Confirmation restored your draft. Re-enter your webhook URL or select your
+                  uploaded picture again.
+                </p>
+              )}
+              <IdentityFields
+                name={draft.name}
+                avatar={draft.avatar}
+                onName={(name) => edit({ name })}
+                onAvatar={(avatar) => edit({ avatar })}
+              />
+              <TextField
+                label="Description"
+                value={description}
+                maxLength={500}
+                onChange={(event) => setDescription(event.target.value)}
+              />
+              <TextField
+                label="Webhook URL"
+                type="url"
+                value={url}
+                onChange={(event) => setUrl(event.target.value)}
+              />
+            </>
+          )}
+          {step === "access" && (
+            <>
+              <SettingsRadios
+                label="Room scope"
+                value={scope}
+                choices={[
+                  { value: "workspace", label: "All open rooms (workspace-wide)" },
+                  { value: "rooms", label: "Selected rooms" },
+                ]}
+                onChange={setScope}
+              />
+              {scope === "rooms" && (
+                <fieldset>
+                  <legend>Rooms</legend>
+                  {setup.rooms.map((room) => (
+                    <label className="settings-radio" key={room.id}>
+                      <input
+                        type="checkbox"
+                        checked={draft.roomIds.includes(room.id)}
+                        onChange={(e) =>
+                          edit({ roomIds: toggled(draft.roomIds, room.id, e.target.checked) })
+                        }
+                      />
+                      {room.name}
+                      {room.private ? " (private)" : ""}
+                    </label>
+                  ))}
+                </fieldset>
+              )}
+              <fieldset>
+                <legend>Capabilities</legend>
+                {setup.capabilities.map((cap) => (
+                  <label className="settings-radio" key={cap}>
+                    <input
+                      type="checkbox"
+                      checked={draft.capabilities.includes(cap)}
+                      onChange={(e) =>
+                        edit({ capabilities: toggled(draft.capabilities, cap, e.target.checked) })
+                      }
+                    />
+                    {capabilityLabel(cap)}
+                  </label>
+                ))}
+              </fieldset>
+              <p className="settings-hint">
+                Direct messaging applies workspace-wide. Leave all capabilities unchecked to use
+                legacy access.
+              </p>
+              {!webhook && (
+                <>
+                  <ExpiryField value={draft.expiry} onChange={(expiry) => edit({ expiry })} />
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={legacy}
+                      onChange={(event) => setLegacy(event.target.checked)}
+                    />{" "}
+                    Also generate legacy bot key
+                  </label>
+                </>
+              )}
+            </>
+          )}
+          {step === "connect" && (
+            <p>
+              Create {draft.name} and show its {webhook ? "bot key" : "token"}.
+            </p>
+          )}
+          <FieldError message={problem} />
+          <div className="settings-actions">
+            {step !== "client" && (
+              <Button
+                variant="secondary"
+                disabled={saving}
+                onClick={() => {
+                  setProblem(undefined);
+                  setStep(STEPS[STEPS.indexOf(step) - 1] ?? "client");
+                }}
+              >
+                Back
+              </Button>
+            )}
+            <Button type="submit" variant="primary" disabled={saving} loading={saving}>
+              {step === "connect" ? "Create agent" : "Next"}
+            </Button>
+          </div>
+        </form>
+      )}
+    </section>
+  );
+}

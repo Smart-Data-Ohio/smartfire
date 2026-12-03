@@ -11,8 +11,9 @@ import type { BotRoom } from "../../src/gen/BotRoom.ts";
 import type { BotSummary } from "../../src/gen/BotSummary.ts";
 import type { CredentialList } from "../../src/gen/CredentialList.ts";
 import type { GrantList } from "../../src/gen/GrantList.ts";
-import { HttpError, notFound, ok } from "../http.ts";
-import { field, intField, type Json, stringField } from "../json.ts";
+import { forbidden, HttpError, notFound, ok } from "../http.ts";
+import { field, intField, type Json, stringArrayField, stringField } from "../json.ts";
+import { type Agents, viewerIsAdmin } from "../s4/agents.ts";
 import { BOT_ID, rowTimestamp, timestamp, VIEWER_ID, type World } from "../seed.ts";
 import { applied, botAvatarChange } from "./bot-avatar.ts";
 import {
@@ -21,21 +22,14 @@ import {
   type BotRecord,
   PERSONAL_CAPABILITIES,
   setPaused,
+  WORKSPACE_CAPABILITIES,
 } from "./bot-record.ts";
 import { type Route, route, type S2Context } from "./context.ts";
 import type { createMeAgents } from "./me-agents.ts";
 import type { Uploads } from "./uploads.ts";
 
 /** The capabilities a grant can give, in the classic order. */
-const CAPABILITIES = [
-  "read_messages",
-  "post_messages",
-  "react",
-  "manage_threads",
-  "external_action",
-  "fizzy",
-  "dm_anyone",
-];
+const CAPABILITIES: readonly string[] = WORKSPACE_CAPABILITIES;
 
 const ORIGIN = "http://127.0.0.1";
 
@@ -83,7 +77,7 @@ function initialState(world: World, now: number): State {
       key: `${BOT_ID}-mockkey`,
       github: null,
       agent: {
-        ...agentRecord(1),
+        ...agentRecord(BOT_ID),
         provider: "Anthropic",
         runtime: "Claude",
         description: "Answers questions about the team's work.",
@@ -147,6 +141,7 @@ export function createBots(
   requireSudo: () => void,
   personalAgents: Pick<ReturnType<typeof createMeAgents>, "records" | "credentialId">,
   personalEnabled: () => boolean,
+  directory: Agents,
 ): BotsModule {
   let state: State | null = null;
   let stateWorld: World | null = null;
@@ -288,7 +283,7 @@ export function createBots(
 
   const blank = (value: string | null) => value === null || value.trim() === "";
 
-  const create = (body: Json | undefined) => {
+  const createRecord = (body: Json | undefined) => {
     requireSudo();
 
     const name = stringField(body, "name") ?? "";
@@ -339,7 +334,7 @@ export function createBots(
       bannerStillUrl: null,
     });
 
-    return ok(keyOf(record));
+    return record;
   };
 
   const cap = (value: string | null, field: string, errors: Record<string, string[]>) => {
@@ -465,7 +460,7 @@ export function createBots(
             ? "inactive"
             : "active",
       })),
-    capabilities: CAPABILITIES,
+    capabilities: [...CAPABILITIES],
     rooms: rooms(record).map((room) => ({ id: room.id, name: room.name })),
   });
 
@@ -583,8 +578,100 @@ export function createBots(
     return [first, second] as const;
   };
 
+  const setup = () => {
+    if (!viewerIsAdmin(ctx)) throw forbidden();
+
+    return {
+      capabilities: [...CAPABILITIES],
+      mcpUrl: `${ORIGIN}/agents/mcp`,
+      rooms: [...ctx.world().rooms.values()]
+        .flatMap(({ room }) =>
+          room.kind === "direct"
+            ? []
+            : [
+                {
+                  id: room.id,
+                  name: room.name ?? "",
+                  open: room.kind === "open",
+                  private: room.kind === "closed" || room.kind === "board",
+                },
+              ],
+        )
+        .sort((a, b) => a.name.localeCompare(b.name) || a.id - b.id),
+    };
+  };
+
+  const createWorkspace = (body: Json | undefined) => {
+    const options = setup();
+    requireSudo();
+    const ids = field(body, "roomIds") ?? [];
+
+    if (!Array.isArray(ids) || ids.some((id) => !options.rooms.some((r) => r.id === id)))
+      throw invalid({ roomIds: ["select an available room"] });
+    const selected = options.rooms.filter((r) => ids.includes(r.id));
+    const capabilities = [...new Set(stringArrayField(body, "capabilities") ?? [])];
+
+    if (capabilities.some((c) => !CAPABILITIES.includes(c)))
+      throw invalid({ capabilities: ["contains an unknown capability"] });
+    const scoped = stringField(body, "grantScope") === "rooms";
+
+    if (scoped && !selected.length && capabilities.some((c) => c !== "dm_anyone"))
+      throw invalid({ roomIds: ["select at least one room"] });
+    const record = createRecord(body);
+    const agent = ensureAgent(record);
+    agent.provider = stringField(body, "provider");
+    agent.runtime = stringField(body, "runtime");
+    agent.description = stringField(body, "description");
+    const joined = options.rooms.filter((r) => r.open || selected.includes(r));
+
+    for (const room of joined) ctx.world().rooms.get(room.id)?.memberIds.push(record.id);
+
+    for (const capability of capabilities) {
+      const scopes = scoped && capability !== "dm_anyone" ? selected.map((r) => r.id) : [null];
+
+      for (const roomId of scopes) grant(record.id, { capability, roomId });
+    }
+
+    let secret: string | null = null;
+
+    if (field(body, "issueToken") !== false) {
+      const issued = issue(record.id, {
+        name: stringField(body, "tokenName")?.trim() || "Primary token",
+      });
+
+      secret = stringField(issued.json, "secret");
+      const token = agent.credentials[0];
+
+      if (token) {
+        const expiry = stringField(body, "expiresAt");
+        token.expiresAt =
+          expiry === "never" ? null : (expiry ?? timestamp(ctx.now() + 90 * 86400000));
+      }
+    }
+
+    directory.saveBot(
+      record,
+      joined.map((room) => room.id),
+    );
+
+    return ok(
+      {
+        botId: record.id,
+        agentId: agent.id,
+        name: record.name,
+        botKey: field(body, "includeBotKey") === true ? keyOf(record) : null,
+        secret,
+        credential: credentialList(record, agent).credentials[0] ?? null,
+        mcpUrl: options.mcpUrl,
+      },
+      201,
+    );
+  };
+
   return {
     routes: [
+      route("GET", /^\/admin\/agents\/new$/, () => ok(setup())),
+      route("POST", /^\/admin\/agents$/, ({ body }) => createWorkspace(body)),
       route("GET", /^\/admin\/bots$/, () =>
         ok({
           bots: [
@@ -596,7 +683,7 @@ export function createBots(
           ].sort((a, b) => a.name.localeCompare(b.name)),
         }),
       ),
-      route("POST", /^\/admin\/bots$/, ({ body }) => create(body)),
+      route("POST", /^\/admin\/bots$/, ({ body }) => ok(keyOf(createRecord(body)))),
       route("GET", /^\/admin\/bots\/(\d+)$/, (request) => {
         const id = ids(request)[0];
 
@@ -632,6 +719,9 @@ export function createBots(
           viewerName(),
           timestamp(ctx.now()),
         );
+
+        if (directory.record(record.agent.id))
+          directory.setStatus(record.agent.id, { paused: record.agent.pausedAt !== null });
 
         return changed(record);
       }),

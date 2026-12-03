@@ -7,6 +7,7 @@
  *
  * The mock reuses each bot user's id as its agent id, as the S2 seed does for Ember.
  */
+
 import type { AgentBudgetUsage } from "../../src/gen/AgentBudgetUsage.ts";
 import type { AgentDirectory } from "../../src/gen/AgentDirectory.ts";
 import type { AgentDirectoryRow } from "../../src/gen/AgentDirectoryRow.ts";
@@ -22,6 +23,8 @@ import type { MessageDTO } from "../../src/gen/MessageDTO.ts";
 import type { User } from "../../src/gen/User.ts";
 import { notFound, ok } from "../http.ts";
 import type { Random } from "../random.ts";
+import type { BotRecord } from "../s2/bot-record.ts";
+import { WORKSPACE_CAPABILITIES } from "../s2/bot-record.ts";
 import { firstId, type Route, route, type S2Context } from "../s2/context.ts";
 import { iso, touched } from "../s2/model.ts";
 import { BOT_ID, ROOM_IDS, rowTimestamp, touchedRow, USER_IDS, VIEWER_ID } from "../seed.ts";
@@ -282,7 +285,17 @@ const SEEDS: readonly AgentSeed[] = [
 
 /** One agent as the mock holds it. */
 interface AgentRecord {
-  readonly seed: AgentSeed;
+  readonly seed: Pick<
+    AgentSeed,
+    | "provider"
+    | "runtime"
+    | "description"
+    | "roomIds"
+    | "hiddenRoomCount"
+    | "grants"
+    | "budget"
+    | "activity"
+  >;
   row: AgentDirectoryRow;
   presence: { readonly text: string; readonly expiresAt: string } | null;
 }
@@ -293,6 +306,7 @@ export interface StatusChange {
   readonly status?: AgentStatus | undefined;
   readonly statusNote?: string | null | undefined;
   readonly suspended?: boolean | undefined;
+  readonly paused?: boolean | undefined;
   /** What it's doing now; `null` clears it, absent keeps it. */
   readonly presence?: string | null | undefined;
 }
@@ -346,6 +360,8 @@ export interface Agents {
   readonly routes: readonly Route[];
   /** Seeds the agents (and their bot users and message steps) into the current world. */
   seed(): void;
+  saveBot(bot: BotRecord, roomIds: readonly number[]): void;
+  removeBot(agentId: number): void;
   /** Changes an agent's status and publishes `agent.status`. */
   setStatus(agentId: number, change: StatusChange): AgentStatusChanged;
   /**
@@ -532,6 +548,7 @@ export function createAgents(ctx: S2Context, random: Random, paused: () => boole
           status: each.status,
           statusNote: each.statusNote,
           suspended: each.suspended,
+          paused: false,
           createdAt: iso(now - each.createdDaysAgo * DAY),
           statusChangedAt: minutesAgo(each.statusChangedMinutesAgo),
           lastSeenAt: minutesAgo(each.lastSeenMinutesAgo),
@@ -646,13 +663,20 @@ export function createAgents(ctx: S2Context, random: Random, paused: () => boole
       presence?.text !== record.presence?.text ||
       presence?.expiresAt !== record.presence?.expiresAt;
 
-    const changed = statusMoved || suspended !== record.row.suspended || presenceMoved;
+    const pausedNow = !suspended && (change.paused ?? record.row.paused);
+
+    const changed =
+      pausedNow !== record.row.paused ||
+      statusMoved ||
+      suspended !== record.row.suspended ||
+      presenceMoved;
 
     record.row = {
       ...record.row,
       status,
       statusNote,
       suspended,
+      paused: pausedNow,
       statusChangedAt: statusMoved ? iso(now) : record.row.statusChangedAt,
       lastSeenAt: iso(now),
       updatedAt: changed ? touchedRow(now, record.row.updatedAt) : record.row.updatedAt,
@@ -682,6 +706,7 @@ export function createAgents(ctx: S2Context, random: Random, paused: () => boole
       statusNote: record.row.statusNote,
       statusChangedAt: record.row.statusChangedAt,
       suspended: record.row.suspended,
+      paused: record.row.paused,
       workingPresence: live ? (record.presence?.text ?? null) : null,
       workingPresenceExpiresAt: live ? (record.presence?.expiresAt ?? null) : null,
       updatedAt: record.row.updatedAt,
@@ -810,6 +835,79 @@ export function createAgents(ctx: S2Context, random: Random, paused: () => boole
       route("GET", /^\/agents\/(\d+)$/, (request) => ok(profile(firstId(request)))),
     ],
     seed,
+    saveBot(bot, roomIds) {
+      const agent = bot.agent;
+
+      if (!agent) return;
+      const now = ctx.now();
+      const previous = records.get(agent.id);
+
+      const row: AgentDirectoryRow = {
+        agentId: agent.id,
+        userId: bot.id,
+        kind: bot.kind,
+        ownerId: VIEWER_ID,
+        status: "idle",
+        statusNote: null,
+        suspended: agent.suspended,
+        paused: agent.pausedAt !== null && !agent.suspended,
+        createdAt: previous?.row.createdAt ?? iso(now),
+        updatedAt: touchedRow(now, previous?.row.updatedAt ?? rowTimestamp(now)),
+        lastSeenAt: null,
+        statusChangedAt: null,
+      };
+
+      const grants = WORKSPACE_CAPABILITIES.flatMap((capability) => {
+        const active = agent.grants.filter((g) => !g.revoked && g.capability === capability);
+        const workspaceWide = active.some((g) => g.roomId === null);
+
+        return active.length
+          ? [{ capability, workspaceWide, roomCount: workspaceWide ? 0 : active.length }]
+          : [];
+      });
+
+      records.set(agent.id, {
+        row,
+        presence: null,
+        seed: {
+          provider: agent.provider,
+          runtime: agent.runtime,
+          description: agent.description,
+          roomIds,
+          hiddenRoomCount: 0,
+          grants: { legacy: bot.kind === "workspace" && !agent.everGranted, grants },
+          budget: [],
+          activity: [0, 0, 0, 0],
+        },
+      });
+      ctx.world().users.set(bot.id, {
+        id: bot.id,
+        name: bot.name,
+        accountName: bot.name,
+        avatarUrl: bot.avatarUrl,
+        botAvatar: bot.botAvatar,
+        hasAvatar: bot.avatarAttached,
+        avatarIcon: null,
+        agent: {
+          agentId: agent.id,
+          kind: bot.kind,
+          suspended: agent.suspended,
+          status: row.status,
+        },
+        role: "bot",
+        status: "active",
+        bio: null,
+        pronouns: null,
+        bannerUrl: null,
+        bannerStillUrl: null,
+        customStatus: null,
+        createdAt: row.createdAt,
+        updatedAt: row.updatedAt,
+      });
+    },
+    removeBot(agentId) {
+      records.delete(agentId);
+    },
     setStatus,
     setSteps,
     latestBy,

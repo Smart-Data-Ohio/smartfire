@@ -14,10 +14,13 @@ import type { BotRemoved } from "../gen/BotRemoved.ts";
 import type { CreateBot } from "../gen/CreateBot.ts";
 import type { CreateCredential } from "../gen/CreateCredential.ts";
 import type { CreateGrant } from "../gen/CreateGrant.ts";
+import type { CreateWorkspaceAgent } from "../gen/CreateWorkspaceAgent.ts";
 import type { CredentialCreated } from "../gen/CredentialCreated.ts";
 import type { CredentialList } from "../gen/CredentialList.ts";
 import type { GrantList } from "../gen/GrantList.ts";
 import type { UpdateBot } from "../gen/UpdateBot.ts";
+import type { WorkspaceAgentCreated } from "../gen/WorkspaceAgentCreated.ts";
+import type { WorkspaceAgentSetup } from "../gen/WorkspaceAgentSetup.ts";
 import { call, get } from "./call.ts";
 import {
   BotChange as BotChangeSchema,
@@ -28,8 +31,23 @@ import {
   CredentialCreated as CredentialCreatedSchema,
   CredentialList as CredentialListSchema,
   GrantList as GrantListSchema,
+  WorkspaceAgentCreated as WorkspaceCreatedSchema,
+  WorkspaceAgentSetup as WorkspaceSetupSchema,
 } from "./schema/bots.ts";
 import { wire } from "./wire.ts";
+
+export const workspaceSetup = Effect.fn("api.workspaceSetup")(function* () {
+  return yield* call(get("/admin/agents/new"), wire<WorkspaceAgentSetup>(WorkspaceSetupSchema));
+});
+
+export const createWorkspaceAgent = Effect.fn("api.createWorkspaceAgent")(function* (
+  body: CreateWorkspaceAgent,
+) {
+  return yield* call(
+    { method: "POST", path: "/admin/agents", body, secret: true },
+    wire<WorkspaceAgentCreated>(WorkspaceCreatedSchema),
+  );
+});
 
 const keyReply = wire<BotKey>(BotKeySchema);
 

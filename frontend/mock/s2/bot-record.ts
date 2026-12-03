@@ -82,3 +82,13 @@ export function setPaused(agent: AgentRecord, paused: boolean, by: string, at: s
   agent.pausedAt = paused ? at : null;
   agent.pausedBy = paused ? by : null;
 }
+
+export const WORKSPACE_CAPABILITIES = [
+  "read_messages",
+  "post_messages",
+  "react",
+  "manage_threads",
+  "external_action",
+  "fizzy",
+  "dm_anyone",
+] as const;

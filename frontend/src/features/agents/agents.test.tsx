@@ -9,7 +9,7 @@ import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { userFixture } from "../../api/testing.ts";
+import { meFixture, userFixture } from "../../api/testing.ts";
 import type { AgentDirectoryRow } from "../../gen/AgentDirectoryRow.ts";
 import type { AgentProfile } from "../../gen/AgentProfile.ts";
 import type { AgentStep } from "../../gen/AgentStep.ts";
@@ -67,6 +67,7 @@ function row(agentId: number, change: Partial<AgentDirectoryRow> = {}): AgentDir
     status: "idle",
     statusNote: null,
     suspended: false,
+    paused: false,
     createdAt: new Date(NOW - 86_400_000).toISOString(),
     statusChangedAt: null,
     lastSeenAt: null,
@@ -79,9 +80,15 @@ function row(agentId: number, change: Partial<AgentDirectoryRow> = {}): AgentDir
 async function inRouter(children: ReactNode) {
   const rootRoute = createRootRoute({ component: () => children });
 
-  const routes = ["/r/$roomId", "/agents", "/agents/$agentId"].map((path) =>
-    createRoute({ getParentRoute: () => rootRoute, path }),
-  );
+  const routes = [
+    "/r/$roomId",
+    "/agents",
+    "/agents/$agentId",
+    "/admin/bots/$botId",
+    "/admin/bots/$botId/credentials",
+    "/admin/bots/$botId/grants",
+    "/settings/agents",
+  ].map((path) => createRoute({ getParentRoute: () => rootRoute, path }));
 
   const router = createRouter({
     routeTree: rootRoute.addChildren(routes),
@@ -294,6 +301,32 @@ describe("the agent profile", () => {
     management: null,
     users: [agent(40, "Atlas", { status: "working" }), userFixture(2, "Priya")],
   };
+
+  it("uses the bot user id for admin controls and shows the pause state", async () => {
+    store.setState({ me: { ...meFixture, user: { ...meFixture.user, role: "administrator" } } });
+    mutations.mergeUsers(profile.users);
+    await inRouter(
+      <AgentProfileContent
+        profile={{
+          ...profile,
+          agent: { ...profile.agent, agentId: 91, paused: true },
+          management: {
+            budgetUsage: [],
+            activitySummary: { delivered: 0, acknowledged: 0, posted: 0, suppressed: 0 },
+          },
+        }}
+        now={NOW}
+      />,
+    );
+    expect(screen.getByText("Paused")).toBeDefined();
+    expect(screen.getByRole("button", { name: "Resume" })).toBeDefined();
+    expect(screen.getByRole("link", { name: "Settings" }).getAttribute("href")).toBe(
+      "/admin/bots/40",
+    );
+    expect(screen.getByRole("link", { name: "Grants" }).getAttribute("href")).toBe(
+      "/admin/bots/40/grants",
+    );
+  });
 
   it("shows the header, rooms and a note in place of what only managers see", async () => {
     mutations.mergeUsers(profile.users);
