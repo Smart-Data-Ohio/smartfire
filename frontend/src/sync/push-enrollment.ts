@@ -54,7 +54,8 @@ export interface PushBrowser {
 
 export interface PushEnrollmentApi {
   pushPublicKey(): Promise<PushPublicKey>;
-  pushSubscriptions(): Promise<PushSubscriptionList>;
+  /** With `expectedUserId`, rejects with a `Conflict` when someone else is signed in. */
+  pushSubscriptions(expectedUserId?: number): Promise<PushSubscriptionList>;
   createPushSubscription(body: CreatePushSubscription): Promise<PushSubscriptionList>;
   removePushSubscription(subscriptionId: number): Promise<PushSubscriptionList>;
 }
@@ -476,7 +477,7 @@ async function rotate(
 
 /**
  * After this browser signed out on the server, unsubscribes. When the server removed a saved
- * subscription with the session, `removedFor` is the account it named as that row's owner, and
+ * subscription with the session, `ownerId` is the account it named as that row's owner, and
  * this first remembers it; only a failed unsubscribe leaves the record, so that account (and no
  * other) signing back in here saves that subscription again. Nothing is remembered without the
  * server's word on whose row it was, nor for a device the server no longer listed (removed from
@@ -484,14 +485,14 @@ async function rotate(
  */
 export async function releasePushAfterSignOut(
   subscription: Pick<PushSubscription, "endpoint" | "unsubscribe"> | null,
-  removedFor: number | null,
+  ownerId: number | null,
 ): Promise<void> {
   clearRecord(SIGNED_OUT_KEY);
 
   if (subscription === null) return;
 
-  if (removedFor !== null)
-    writeRecord(SIGNED_OUT_KEY, { userId: removedFor, endpoint: subscription.endpoint });
+  if (ownerId !== null)
+    writeRecord(SIGNED_OUT_KEY, { userId: ownerId, endpoint: subscription.endpoint });
 
   if (await subscription.unsubscribe().catch(() => false)) clearRecord(SIGNED_OUT_KEY);
 }
@@ -741,11 +742,15 @@ export function keepPushSubscriptionFresh(
 /** Said when the browser's session changed hands while enabling waited. */
 const SIGNED_IN_ELSEWHERE = "Someone else signed in on this browser. Reload the page to continue.";
 
+/** Said when the page doesn't know yet whose account it would enable push for. */
+const ACCOUNT_UNKNOWN = "Couldn't tell who is signed in. Reload the page and try again.";
+
 /**
  * Call directly in the click handler. The permission request runs before the first await,
- * preserving browser user activation; mounting or inspecting state never prompts. The save names
- * `userId`, the person this tab shows, so a switch of account in another tab while the prompt is
- * open enrolls nobody.
+ * preserving browser user activation; mounting or inspecting state never prompts. `userId` is the
+ * person this tab shows, captured at the click: every server read and save names it, so a switch
+ * of account in another tab while the prompt is open changes and enrolls nothing. Without it this
+ * fails before prompting rather than enroll whoever is signed in by the time it saves.
  */
 export async function enablePushNotifications(
   browser = pushBrowser(),
@@ -753,6 +758,8 @@ export async function enablePushNotifications(
   userId: number | null = signedInUserId(),
 ): Promise<PushEnrollmentOutcome> {
   if (browser === null) return { kind: "unsupported" };
+
+  if (userId === null) return { kind: "failed", message: ACCOUNT_UNKNOWN };
 
   // A sign-out while the permission prompt is open stops this too.
   const epoch = signOutEpoch;
@@ -779,23 +786,10 @@ export async function enablePushNotifications(
   }
 }
 
-/**
- * Saves `subscription` for `userId` when known. Null when someone else is signed in now (a
- * `Conflict`): nothing was saved.
- */
-async function saveFor(
-  subscription: Subscription,
-  deviceClass: DeviceClass,
-  api: PushEnrollmentApi,
-  userId: number | null,
-): Promise<PushSubscriptionList | null> {
+/** `request`'s answer, or null when someone else is signed in now (a `Conflict`). */
+async function unlessSignedInElsewhere<T>(request: Promise<T>): Promise<T | null> {
   try {
-    return await savePushSubscription(
-      subscription,
-      deviceClass,
-      api,
-      userId === null ? {} : { expectedUserId: userId },
-    );
+    return await request;
   } catch (error) {
     if (error instanceof ActionError && error.tag === "Conflict") return null;
 
@@ -803,11 +797,23 @@ async function saveFor(
   }
 }
 
+/** Saves `subscription` for `userId`. Null when someone else is signed in now: nothing was saved. */
+function saveFor(
+  subscription: Subscription,
+  deviceClass: DeviceClass,
+  api: PushEnrollmentApi,
+  userId: number,
+): Promise<PushSubscriptionList | null> {
+  return unlessSignedInElsewhere(
+    savePushSubscription(subscription, deviceClass, api, { expectedUserId: userId }),
+  );
+}
+
 /** The rest of enabling, once permission is granted: runs under the enrollment lock. */
 async function subscribeAndSave(
   browser: PushBrowser,
   api: PushEnrollmentApi,
-  userId: number | null,
+  userId: number,
 ): Promise<PushEnrollmentOutcome> {
   const { publicKey } = await api.pushPublicKey();
 
@@ -825,8 +831,12 @@ async function subscribeAndSave(
   // A subscription made for an earlier VAPID key never receives this server's pushes.
   if (existing !== null && !subscribedWithKey(existing, key)) {
     const oldEndpoint = existing.endpoint;
-    // Without the saved rows the old one couldn't be replaced later: fail before unsubscribing.
-    const list = await api.pushSubscriptions();
+    // Without this account's saved rows the old one couldn't be replaced later: fail before
+    // unsubscribing, as when someone else is signed in now (their rows would lack it).
+    const list = await unlessSignedInElsewhere(api.pushSubscriptions(userId));
+
+    if (list === null) return { kind: "failed", message: SIGNED_IN_ELSEWHERE };
+
     const saved = list.pushSubscriptions.find((row) => row.endpoint === oldEndpoint);
 
     // As in a background rotation: a page closed after the unsubscribe can still finish it.

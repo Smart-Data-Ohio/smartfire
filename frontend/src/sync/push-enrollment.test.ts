@@ -111,7 +111,9 @@ function fixture(permission: NotificationPermission = "default") {
     return LIST;
   });
 
-  const pushSubscriptions = vi.fn(async (): Promise<PushSubscriptionList> => LIST);
+  const pushSubscriptions = vi.fn(
+    async (_expectedUserId?: number): Promise<PushSubscriptionList> => LIST,
+  );
 
   const removePushSubscription = vi.fn(
     async (_id: number): Promise<PushSubscriptionList> => ({ pushSubscriptions: [] }),
@@ -295,6 +297,25 @@ describe("explicit browser push enrollment", () => {
       message: "Push notifications are not configured.",
     });
     expect(f.register).not.toHaveBeenCalled();
+  });
+
+  it("fails without prompting or saving when it can't tell whose account to enable", async () => {
+    const f = fixture();
+
+    const unknown = {
+      kind: "failed",
+      message: "Couldn't tell who is signed in. Reload the page and try again.",
+    };
+
+    expect(await enablePushNotifications(f.browser, f.api, null)).toEqual(unknown);
+
+    // The default: a page whose app and boot data know nobody yet.
+    mutations.reset();
+    expect(await enablePushNotifications(f.browser, f.api)).toEqual(unknown);
+    expect(f.requestPermission).not.toHaveBeenCalled();
+    expect(f.register).not.toHaveBeenCalled();
+    expect(f.pushSubscriptions).not.toHaveBeenCalled();
+    expect(f.createPushSubscription).not.toHaveBeenCalled();
   });
 
   it("reports registration, subscription and server failures as failed outcomes", async () => {
@@ -1003,13 +1024,13 @@ describe("background refreshes that race other devices and interruptions", () =>
 
 describe("signing this browser out", () => {
   const NEW_ENDPOINT = "https://fcm.googleapis.com/fcm/send/renewed";
+  const ROTATION = "smartfire.push.rotation";
   const SIGNED_OUT = "smartfire.push.signedOut";
 
   afterEach(() => {
     mutations.reset();
     vi.restoreAllMocks();
     localStorage.clear();
-    document.getElementById("boot")?.remove();
   });
 
   /** The server's answer, decoded as the app decodes it; `ownerId` is whose row it removed. */
@@ -1165,6 +1186,7 @@ describe("signing this browser out", () => {
     const f = fixture("default");
     const answered = Promise.withResolvers<NotificationPermission>();
 
+    mutations.setMe(meFixture);
     f.requestPermission.mockReturnValue(answered.promise);
 
     const enabling = enablePushNotifications(f.browser, f.api);
@@ -1255,16 +1277,25 @@ describe("signing this browser out", () => {
   });
 
   /**
-   * The server's session belongs to `session.owner`; a save naming anyone else is refused as the
-   * server refuses it, creating nothing.
+   * The server's session belongs to `session.owner`; a list or save naming anyone else is refused
+   * as the server refuses it, creating nothing.
    */
   function serverSession(f: ReturnType<typeof fixture>, owner: number) {
     const saved: number[] = [];
     const session = { owner, saved };
 
-    f.createPushSubscription.mockImplementation(async (body) => {
-      if (body.expectedUserId !== undefined && body.expectedUserId !== session.owner)
+    const expecting = (expectedUserId: number | undefined) => {
+      if (expectedUserId !== undefined && expectedUserId !== session.owner)
         throw new ActionError("Conflict", "Signed in as someone else.");
+    };
+
+    f.pushSubscriptions.mockImplementation(async (expectedUserId) => {
+      expecting(expectedUserId);
+
+      return LIST;
+    });
+    f.createPushSubscription.mockImplementation(async (body) => {
+      expecting(body.expectedUserId);
       session.saved.push(session.owner);
 
       return LIST;
@@ -1272,6 +1303,117 @@ describe("signing this browser out", () => {
 
     return session;
   }
+
+  /** The browser holds `ENDPOINT`, saved as row 1, made for a server key no longer in use. */
+  function oldKeySubscription(f: ReturnType<typeof fixture>) {
+    const stale = {
+      ...f.subscription,
+      options: { applicationServerKey: STALE_KEY },
+      unsubscribe: vi.fn(async () => true),
+    };
+
+    const renewed = {
+      ...f.subscription,
+      endpoint: NEW_ENDPOINT,
+      options: { applicationServerKey: applicationServerKey(PUBLIC_KEY).buffer },
+      unsubscribe: vi.fn(async () => true),
+    };
+
+    f.getSubscription.mockResolvedValue(stale);
+    f.subscribe.mockResolvedValue(renewed);
+
+    return { stale, renewed };
+  }
+
+  it("names the account shown at the click, even once the app switches account", async () => {
+    const f = fixture("default");
+    const [ada, bob] = [7, 8];
+    const answered = Promise.withResolvers<NotificationPermission>();
+    const session = serverSession(f, ada);
+
+    mutations.setMe({ ...meFixture, user: { ...meFixture.user, id: ada } });
+    f.requestPermission.mockReturnValue(answered.promise);
+
+    const enabling = enablePushNotifications(f.browser, f.api);
+
+    // While the prompt is open Bob signs in, and this tab's app learns of it.
+    session.owner = bob;
+    mutations.setMe({ ...meFixture, user: { ...meFixture.user, id: bob } });
+    answered.resolve("granted");
+    await expect(enabling).resolves.toEqual({
+      kind: "failed",
+      message: "Someone else signed in on this browser. Reload the page to continue.",
+    });
+    expect(f.createPushSubscription).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ expectedUserId: ada }),
+    );
+    expect(session.saved).toEqual([]);
+  });
+
+  it("leaves an old-key subscription alone when someone else is signed in already", async () => {
+    const f = fixture("granted");
+    const [ada, bob] = [7, 8];
+    const { stale } = oldKeySubscription(f);
+    const session = serverSession(f, bob);
+    const rotation = JSON.stringify({ oldId: 1, oldEndpoint: ENDPOINT });
+    const signedOutRecord = JSON.stringify({ userId: ada, endpoint: ENDPOINT });
+
+    // A tab still showing Ada, whose subscription this is; the browser's session is Bob's.
+    mutations.setMe({ ...meFixture, user: { ...meFixture.user, id: ada } });
+    localStorage.setItem(ROTATION, rotation);
+    localStorage.setItem(SIGNED_OUT, signedOutRecord);
+    await expect(enablePushNotifications(f.browser, f.api)).resolves.toEqual({
+      kind: "failed",
+      message: "Someone else signed in on this browser. Reload the page to continue.",
+    });
+    expect(f.pushSubscriptions).toHaveBeenCalledExactlyOnceWith(ada);
+    expect(stale.unsubscribe).not.toHaveBeenCalled();
+    expect(f.subscribe).not.toHaveBeenCalled();
+    expect(f.createPushSubscription).not.toHaveBeenCalled();
+    expect(session.saved).toEqual([]);
+    expect(localStorage.getItem(ROTATION)).toBe(rotation);
+    expect(localStorage.getItem(SIGNED_OUT)).toBe(signedOutRecord);
+  });
+
+  it("keeps the rotation for its account when someone else signs in after the list", async () => {
+    const f = fixture("granted");
+    const [ada, bob] = [7, 8];
+    const { stale, renewed } = oldKeySubscription(f);
+    const session = serverSession(f, ada);
+
+    mutations.setMe({ ...meFixture, user: { ...meFixture.user, id: ada } });
+    // Ada's list named the old-key row; Bob signs in before the new subscription is saved.
+    f.subscribe.mockImplementationOnce(async () => {
+      session.owner = bob;
+
+      return renewed;
+    });
+    await expect(enablePushNotifications(f.browser, f.api)).resolves.toEqual({
+      kind: "failed",
+      message: "Someone else signed in on this browser. Reload the page to continue.",
+    });
+    expect(f.pushSubscriptions).toHaveBeenCalledExactlyOnceWith(ada);
+    expect(stale.unsubscribe).toHaveBeenCalledOnce();
+    expect(f.createPushSubscription).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ endpoint: NEW_ENDPOINT, expectedUserId: ada }),
+    );
+    expect(renewed.unsubscribe).toHaveBeenCalledOnce();
+    expect(session.saved).toEqual([]);
+    expect(JSON.parse(localStorage.getItem(ROTATION) ?? "null")).toEqual({
+      oldId: 1,
+      oldEndpoint: ENDPOINT,
+    });
+
+    // Ada is back: her refresh replaces her old row, still listed, with a new subscription.
+    session.owner = ada;
+    f.getSubscription.mockResolvedValue(null);
+    await expect(tryRefreshPushSubscription(f.browser, f.api)).resolves.toBe(true);
+    expect(f.createPushSubscription).toHaveBeenLastCalledWith(
+      expect.objectContaining({ endpoint: NEW_ENDPOINT, replaceSubscriptionId: 1 }),
+    );
+    expect(session.saved).toEqual([ada]);
+    expect(localStorage.getItem(ROTATION)).toBeNull();
+  });
 
   it("enrolls nobody when another account signs in while the permission prompt is open", async () => {
     const f = fixture("default");

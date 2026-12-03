@@ -27,8 +27,15 @@ declare global {
   }
 }
 
-/** The Devices "This browser" row reads this state and calls `enable` directly from its click. */
-export function usePushEnrollment(onEnabled: (list: PushSubscriptionList) => void): PushEnrollment {
+/**
+ * The Devices "This browser" row reads this state and calls `enable` directly from its click.
+ * `userId` is the account the page shows, which enabling names to the server; without it enabling
+ * uses the signed-in person the app knows, and fails while it knows nobody.
+ */
+export function usePushEnrollment(
+  onEnabled: (list: PushSubscriptionList) => void,
+  userId?: number,
+): PushEnrollment {
   const [permission, setPermission] = useState<PushPermission>("unsupported");
   const [subscribed, setSubscribed] = useState(false);
   const [endpoint, setEndpoint] = useState<string | null>(null);
@@ -68,7 +75,7 @@ export function usePushEnrollment(onEnabled: (list: PushSubscriptionList) => voi
     running.current = true;
     inspection.current += 1;
     // Start before scheduling React work: requestPermission stays on the click's synchronous path.
-    const run = enablePushNotifications();
+    const run = enablePushNotifications(undefined, undefined, userId);
 
     setBusy(true);
 
@@ -90,7 +97,7 @@ export function usePushEnrollment(onEnabled: (list: PushSubscriptionList) => voi
         running.current = false;
         setBusy(false);
       });
-  }, [onEnabled, refresh]);
+  }, [onEnabled, refresh, userId]);
 
   const enrollment = useMemo<PushEnrollment>(
     () => ({ permission, subscribed, endpoint, staleKey, busy, enable, refresh }),

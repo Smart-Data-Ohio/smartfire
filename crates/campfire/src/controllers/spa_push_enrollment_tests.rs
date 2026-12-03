@@ -796,6 +796,44 @@ async fn a_save_expecting_someone_else_conflicts_and_saves_nothing() {
 }
 
 #[tokio::test]
+async fn a_list_expecting_someone_else_conflicts_and_without_it_lists_as_before() {
+    let Some((app, _, _)) = app(&[]).await else {
+        return;
+    };
+    let mut spa = app.sign_in(DAVID).await;
+    let reply = create(&mut spa, false, ENDPOINT, "p256", "auth").await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+    let listed = |reply: &Reply| {
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+        let list: api::PushSubscriptionList = parse(reply);
+        list.push_subscriptions
+            .iter()
+            .any(|subscription| subscription.endpoint == ENDPOINT)
+    };
+
+    assert!(listed(&spa.send(get(PATH)).await));
+    let davids = spa
+        .send(get(&format!("{PATH}?expectedUserId={DAVID}")))
+        .await;
+    assert!(listed(&davids));
+
+    // A stale tab still showing Kevin, or naming no account at all, under David's session.
+    for expected in [KEVIN.to_string(), format!("{DAVID}x"), String::new()] {
+        let reply = spa
+            .send(get(&format!("{PATH}?expectedUserId={expected}")))
+            .await;
+        assert_eq!(
+            reply.status,
+            StatusCode::CONFLICT,
+            "{expected}: {}",
+            reply.text()
+        );
+        let error: api::ApiErrorResponse = parse(&reply);
+        assert!(matches!(error.error, api::ApiError::Conflict { .. }));
+    }
+}
+
+#[tokio::test]
 async fn a_replacing_save_swaps_the_saved_row_in_one_write() {
     let Some((app, _, _)) = app(&[]).await else {
         return;

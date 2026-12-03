@@ -7,7 +7,7 @@ import { Icon, type IconName } from "../../ui/icons/icon.tsx";
 import { toast } from "../../ui/toast-store.ts";
 import { PaneEmpty, PaneError, PaneListSkeleton } from "../panes/pane-states.tsx";
 import { deviceName } from "./settings-format.ts";
-import { SettingsGroup, SettingsPage, toastFailure } from "./settings-parts.tsx";
+import { SettingsGroup, SettingsPage, toastFailure, useSettings } from "./settings-parts.tsx";
 import { type PushEnrollment, usePushEnrollment } from "./use-push-enrollment.ts";
 
 type Load =
@@ -20,6 +20,8 @@ type Load =
  * a way to stop one.
  */
 export function DevicesSection() {
+  // The account Settings loaded: enabling names it, so it can't enroll whoever signs in meanwhile.
+  const { userId } = useSettings().settings.profile;
   const [load, setLoad] = useState<Load>({ status: "loading" });
   const [busy, setBusy] = useState<number | null>(null);
   const listRevision = useRef(0);
@@ -49,7 +51,7 @@ export function DevicesSection() {
     setLoad({ status: "ready", list });
   }, []);
 
-  const enrollment = usePushEnrollment(replaceList);
+  const enrollment = usePushEnrollment(replaceList, userId);
 
   const reload = () => {
     setLoad({ status: "loading" });

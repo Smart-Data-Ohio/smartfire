@@ -1382,9 +1382,27 @@ async fn push_subscription_list(c: &mut Ctx, user_id: i64) -> Result {
     c.json(StatusCode::OK, &list)
 }
 
+/// With `?expectedUserId=` naming anyone but the signed-in person (or not a whole number) it 409s,
+/// so a tab still showing an earlier account learns that before it changes this browser's
+/// subscription. Without it the list is answered as before.
 async fn index_push_subscriptions(c: &mut Ctx) -> Result {
     let user = human_viewer(c).await?;
+    if c.param_str("expectedUserId")
+        .is_some_and(|expected| expected.parse::<i64>() != Ok(user.id))
+    {
+        return Err(signed_in_as_someone_else(c));
+    }
     push_subscription_list(c, user.id).await
+}
+
+/// A push change from a tab that expected another account than the session's.
+fn signed_in_as_someone_else(c: &mut Ctx) -> Error {
+    fail(
+        c,
+        api::ApiError::Conflict {
+            message: "Signed in as someone else.".into(),
+        },
+    )
 }
 
 async fn show_push_public_key(c: &mut Ctx) -> Result {
@@ -1406,12 +1424,7 @@ async fn enroll_push_subscription(c: &mut Ctx) -> Result {
     let user = human_viewer(c).await?;
     let input: api::CreatePushSubscription = body(c).await?;
     if input.expected_user_id.is_some_and(|id| id != user.id) {
-        return Err(fail(
-            c,
-            api::ApiError::Conflict {
-                message: "Signed in as someone else.".into(),
-            },
-        ));
+        return Err(signed_in_as_someone_else(c));
     }
     let device_class = input.device_class.map(crate::dto::device_class);
     let params = [

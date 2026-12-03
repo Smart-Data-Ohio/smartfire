@@ -269,7 +269,8 @@ export const settings = {
 
   revokeOtherSessions: (): Promise<SessionList> => runAction(revokeOtherSessions()),
 
-  pushSubscriptions: (): Promise<PushSubscriptionList> => runAction(pushSubscriptions()),
+  pushSubscriptions: (expectedUserId?: number): Promise<PushSubscriptionList> =>
+    runAction(pushSubscriptions(expectedUserId)),
 
   pushPublicKey: (): Promise<PushPublicKey> => runAction(pushPublicKey()),
 
