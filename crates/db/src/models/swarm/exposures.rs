@@ -43,6 +43,12 @@ pub struct Exposed<T> {
 }
 
 impl<T> Exposed<T> {
+    #[cfg(test)]
+    pub(crate) fn into_undisclosed(self) -> T {
+        assert!(self.disclosures.is_empty() && self.pending_commit.is_none());
+        self.value
+    }
+
     pub fn new(value: T, disclosures: Vec<Disclosure>) -> Self {
         Self {
             value,

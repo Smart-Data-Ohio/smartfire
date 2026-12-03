@@ -11,7 +11,7 @@ use campfire_app::app::{AppCtx, AppState};
 use campfire_controllers::controllers::agent_approvals::{self as classic, Decided};
 use campfire_db::models::agent_posting::{self, Cap};
 use campfire_db::models::agent_profile::{self, DirectoryRecord};
-use campfire_db::{Agent, AgentApproval, Connection, Membership, Room, Timestamp, User};
+use campfire_db::{Agent, AgentApproval, Connection, Membership, Room, Snapshot, Timestamp, User};
 use campfire_kit::{Ctx, Error, Result, StatusCode};
 use campfire_runtime::concerns::{self, AuthenticatedBy};
 use campfire_runtime::context::db_error;
@@ -515,21 +515,24 @@ async fn list_approvals(c: &mut Ctx) -> Result {
     c.json(StatusCode::OK, &page)
 }
 
-/// One approval as `viewer` sees it, with the page's `users`; `None` once they may not decide it.
+/// One approval as the viewer sees it, with the page's `users`; `None` once they may not decide it.
 pub(crate) fn approval_update(
-    conn: &Connection,
+    snapshot: &Snapshot<'_>,
     app: &AppState,
     approval_id: i64,
-    viewer: &User,
+    viewer_id: i64,
     now: Timestamp,
 ) -> campfire_db::Result<Option<api::ApprovalUpdated>> {
-    let Some(approval) = AgentApproval::find(conn, approval_id)? else {
+    let Some(viewer) = User::find_by_id(snapshot, viewer_id)? else {
         return Ok(None);
     };
-    if !approval.decidable_by(conn, viewer)? {
+    let Some(approval) = AgentApproval::find(snapshot, approval_id)? else {
+        return Ok(None);
+    };
+    if !approval.decidable_by(snapshot, &viewer)? {
         return Ok(None);
     }
-    let agent_user_id = match Agent::find(conn, approval.agent_id)? {
+    let agent_user_id = match Agent::find(snapshot, approval.agent_id)? {
         Some(agent) => agent.user_id,
         None if approval.swarm_review() => {
             let Some(id) = approval
@@ -544,10 +547,10 @@ pub(crate) fn approval_update(
         }
         None => return Ok(None),
     };
-    let card = ApprovalCards::new(conn, viewer).card(&approval, agent_user_id, now)?;
+    let card = ApprovalCards::new(snapshot, &viewer).card(&approval, agent_user_id, now)?;
     Ok(Some(api::ApprovalUpdated {
         users: dto::users(
-            conn,
+            snapshot,
             &app.secrets,
             std::iter::once(agent_user_id).chain(approval.decided_by_id),
             now,
@@ -583,7 +586,8 @@ async fn decide_approval(c: &mut Ctx) -> Result {
         api::ApprovalDecision::Approved => "approved",
         api::ApprovalDecision::Denied => "denied",
     };
-    match classic::decide(c, viewer.clone(), id, decision, request.note).await? {
+    let viewer_id = viewer.id;
+    match classic::decide(c, viewer, id, decision, request.note).await? {
         Decided::NotFound => Err(Error::NotFound),
         Decided::Refused {
             status, message, ..
@@ -604,7 +608,7 @@ async fn decide_approval(c: &mut Ctx) -> Result {
             let updated = c
                 .app()
                 .db
-                .read(move |conn| approval_update(conn, &app, id, &viewer, now))
+                .read_snapshot(move |snapshot| approval_update(snapshot, &app, id, viewer_id, now))
                 .await
                 .map_err(db_error)?
                 .ok_or(Error::NotFound)?;

@@ -1373,3 +1373,321 @@ async fn swarm_agent_steps_slash_commands_and_stream_updates_require_live_board_
         .await
         .unwrap();
 }
+
+async fn exposure_bodies(app: &TestApp, board: i64, source: String) -> Vec<Value> {
+    app.db()
+        .read(move |conn| {
+            let mut stmt = conn.prepare(
+                "SELECT p.body FROM agent_exposures e JOIN swarm_items i ON i.id=e.source_id
+                 JOIN swarm_item_payloads p ON p.item_id=i.id
+                 WHERE e.agent_id=? AND e.source_kind='read' AND i.room_id=? AND i.source_id=?
+                 ORDER BY e.epoch,e.seq",
+            )?;
+            let bodies = stmt
+                .query_map(params![AGENT, board, source], |row| row.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(bodies
+                .iter()
+                .map(|body| serde_json::from_str(body).unwrap())
+                .collect())
+        })
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn swarm_fizzy_replay_checks_board_access_before_expiry_and_logs_allowed_receipts() {
+    use crate::integrations::fizzy::accounts::{Account, Input};
+    use campfire_db::{AgentApproval, NewApproval};
+
+    let (app, board) = managed_board().await;
+    let crypto = app.booted.app.ar_encryption.clone();
+    let approval = app
+        .db()
+        .write(move |tx| {
+            tx.conn().execute(
+                "UPDATE agents SET owner_id=? WHERE id=?",
+                params![DAVID, AGENT],
+            )?;
+            AgentGrant::create(
+                tx,
+                NewGrant {
+                    agent_id: AGENT,
+                    capability: "external_action".into(),
+                    granted_by_id: DAVID,
+                    ..Default::default()
+                },
+            )?;
+            Account::disconnect(tx, DAVID)?;
+            Account::create(
+                tx,
+                &crypto,
+                &Input {
+                    user_id: DAVID,
+                    account_id: "fixture",
+                    account_name: None,
+                    fizzy_user_id: None,
+                    fizzy_user_name: None,
+                    token: "fixture-token",
+                },
+            )?;
+            tx.conn().execute(
+                "DELETE FROM agent_approvals WHERE agent_id=? AND external_id IS NULL",
+                [AGENT],
+            )?;
+            Ok(AgentApproval::create(
+                tx,
+                NewApproval {
+                    agent_id: AGENT,
+                    room_id: Some(board),
+                    action: "fizzy.close".into(),
+                    summary: "Close the card".into(),
+                    external_id: Some("board-card".into()),
+                    ..Default::default()
+                },
+            )?
+            .id)
+        })
+        .await
+        .unwrap();
+    let (_, review) = pending_review(&app, board, DAVID).await;
+    let path = "/agents/fizzy/card_actions";
+    let rest_args = json!({"kind":"close","number":42,"external_id":"board-card"});
+    let mcp_args = json!({"number":42,"external_id":"board-card"});
+
+    let rest = post(&app, path, rest_args.clone()).await;
+    assert_eq!(rest.status.as_u16(), 200, "{}", rest.text());
+    let receipt = rest.json();
+    assert_eq!(receipt["id"], approval);
+    assert_eq!(receipt["status"], "pending");
+    let source = format!("approval:{approval}");
+    assert_eq!(
+        exposure_bodies(&app, board, source.clone()).await,
+        vec![receipt.clone()]
+    );
+    let mcp = tool(&app, "close_fizzy_card", mcp_args.clone()).await;
+    assert_eq!(mcp["isError"], false, "{mcp}");
+    assert_eq!(mcp["structuredContent"], receipt);
+    assert_eq!(
+        exposure_bodies(&app, board, source.clone()).await,
+        vec![receipt.clone(), receipt.clone()]
+    );
+
+    set_board_enrollment(&app, board, false).await;
+    app.db()
+        .write(move |tx| {
+            let overdue = tx.now().ago(jiff::SignedDuration::from_secs(1));
+            tx.conn().execute(
+                "UPDATE agent_approvals SET expires_at=? WHERE id IN (?,?)",
+                params![overdue, approval, review],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let rest = post(&app, path, rest_args).await;
+    assert_eq!(rest.status.as_u16(), 404, "{}", rest.text());
+    assert_eq!(rest.json(), json!({"error":"Approval not found"}));
+    for args in [mcp_args, json!({"number":42,"external_id":[null]})] {
+        let mcp = tool(&app, "close_fizzy_card", args).await;
+        assert_eq!(mcp["isError"], true, "{mcp}");
+        assert_eq!(
+            mcp["structuredContent"],
+            json!({"error":"Approval not found","status":"not_found"})
+        );
+    }
+    app.db()
+        .read(move |conn| {
+            for id in [approval, review] {
+                let row = AgentApproval::find(conn, id)?.unwrap();
+                assert_eq!(row.status, "pending");
+            }
+            let row = AgentApproval::find(conn, review)?.unwrap();
+            assert_eq!(row.action, "swarm.review_report");
+            assert!(row.external_id.is_none());
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        exposure_bodies(&app, board, source).await,
+        vec![receipt.clone(), receipt]
+    );
+    assert!(
+        exposure_bodies(&app, board, format!("approval:{review}"))
+            .await
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn swarm_step_and_slash_registration_responses_log_exposures_on_rest_and_mcp() {
+    let (app, board) = managed_board().await;
+    grant_board_capabilities(&app, board, &["post_messages"]).await;
+    let thread = ordinary_board_post(&app, board).await;
+    let message = app
+        .db()
+        .write(move |tx| {
+            campfire_db::Message::create(
+                tx,
+                campfire_db::NewMessage {
+                    room_id: board,
+                    creator_id: BENDER,
+                    thread_id: Some(thread),
+                    markdown_source: Some("Managed message".into()),
+                    ..Default::default()
+                },
+            )
+            .map(|message| message.id)
+        })
+        .await
+        .unwrap();
+
+    let rest_step = post(
+        &app,
+        "/agents/steps",
+        json!({"message_id":message,"name":"REST step"}),
+    )
+    .await;
+    assert_eq!(rest_step.status.as_u16(), 201, "{}", rest_step.text());
+    let rest_created = rest_step.json();
+    let rest_id = rest_created["id"].as_i64().unwrap();
+    let rest_source = format!("step:{rest_id}");
+    assert_eq!(
+        exposure_bodies(&app, board, rest_source.clone()).await,
+        vec![rest_created.clone()]
+    );
+    let rest_step = app
+        .anonymous()
+        .send(request(
+            Method::PATCH,
+            &format!("/agents/steps/{rest_id}"),
+            json!({"status":"done"}),
+        ))
+        .await;
+    assert_eq!(rest_step.status.as_u16(), 200, "{}", rest_step.text());
+    assert_eq!(rest_step.json()["status"], "done");
+    assert_eq!(
+        exposure_bodies(&app, board, rest_source).await,
+        vec![rest_created, rest_step.json()]
+    );
+
+    let mcp_step = tool(
+        &app,
+        "add_step",
+        json!({"message_id":message,"name":"MCP step"}),
+    )
+    .await;
+    assert_eq!(mcp_step["isError"], false, "{mcp_step}");
+    let mcp_created = mcp_step["structuredContent"].clone();
+    let mcp_id = mcp_created["id"].as_i64().unwrap();
+    let mcp_source = format!("step:{mcp_id}");
+    assert_eq!(
+        exposure_bodies(&app, board, mcp_source.clone()).await,
+        vec![mcp_created.clone()]
+    );
+    let mcp_step = tool(
+        &app,
+        "update_step",
+        json!({"step_id":mcp_id,"status":"done"}),
+    )
+    .await;
+    assert_eq!(mcp_step["isError"], false, "{mcp_step}");
+    assert_eq!(mcp_step["structuredContent"]["status"], "done");
+    assert_eq!(
+        exposure_bodies(&app, board, mcp_source).await,
+        vec![mcp_created, mcp_step["structuredContent"].clone()]
+    );
+
+    let rest = post(
+        &app,
+        &format!("/rooms/{board}/agents/slash_commands"),
+        json!({"name":"managed-rest"}),
+    )
+    .await;
+    assert_eq!(rest.status.as_u16(), 201, "{}", rest.text());
+    let mcp = tool(
+        &app,
+        "register_slash_command",
+        json!({"room_id":board,"name":"managed-mcp"}),
+    )
+    .await;
+    assert_eq!(mcp["isError"], false, "{mcp}");
+    for (name, payload) in [
+        ("managed-rest", rest.json()),
+        ("managed-mcp", mcp["structuredContent"].clone()),
+    ] {
+        assert_eq!(payload["name"], name);
+        let id = app
+            .db()
+            .read(move |conn| {
+                Ok(
+                    campfire_db::AgentSlashCommand::find_by_name(conn, board, name)?
+                        .unwrap()
+                        .id,
+                )
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            exposure_bodies(&app, board, format!("slash_command:{id}")).await,
+            vec![payload]
+        );
+    }
+}
+
+#[tokio::test]
+async fn swarm_mcp_stream_arrays_select_the_agents_own_candidate() {
+    let (app, board) = managed_board().await;
+    grant_board_capabilities(&app, board, &["post_messages"]).await;
+    let thread = ordinary_board_post(&app, board).await;
+    let (foreign, own) = app
+        .db()
+        .write(move |tx| {
+            let mut create = |creator_id, body: &str| {
+                campfire_db::Message::create(
+                    tx,
+                    campfire_db::NewMessage {
+                        room_id: board,
+                        thread_id: Some(thread),
+                        creator_id,
+                        streaming: creator_id == BENDER,
+                        markdown_source: Some(body.into()),
+                        ..Default::default()
+                    },
+                )
+                .map(|message| message.id)
+            };
+            Ok((
+                create(DAVID, "Other message")?,
+                create(BENDER, "My stream")?,
+            ))
+        })
+        .await
+        .unwrap();
+    assert!(foreign < own);
+    for (tool_name, append) in [
+        ("append_stream", Some(" update")),
+        ("finalize_stream", None),
+    ] {
+        let result = tool(
+            &app,
+            tool_name,
+            json!({"message_id":[foreign,own],"append":append}),
+        )
+        .await;
+        assert_eq!(result["isError"], false, "{result}");
+        assert_eq!(result["structuredContent"]["id"], own, "{result}");
+    }
+    app.db()
+        .read(move |conn| {
+            let own = campfire_db::Message::find(conn, own)?;
+            assert!(!own.streaming);
+            assert_eq!(own.markdown_source.as_deref(), Some("My stream update"));
+            let foreign = campfire_db::Message::find(conn, foreign)?;
+            assert_eq!(foreign.markdown_source.as_deref(), Some("Other message"));
+            Ok(())
+        })
+        .await
+        .unwrap();
+}

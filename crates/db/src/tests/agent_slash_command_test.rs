@@ -1,5 +1,8 @@
 use super::*;
-use crate::models::agent_slash_command as commands;
+use crate::models::{
+    agent_service::{ServiceResult, undisclosed_result},
+    agent_slash_command as commands,
+};
 use crate::slash_commands::{self as slash, Context};
 use crate::{
     Agent, AgentGrant, AgentKind, AgentSlashCommand, NewAgent, NewAgentSlashCommand, NewGrant,
@@ -7,6 +10,45 @@ use crate::{
 };
 use rusqlite::params;
 use serde_json::{Value, json};
+
+fn register(
+    tx: &crate::Tx<'_>,
+    agent_id: i64,
+    room_id: i64,
+    name: &str,
+    description: Option<&str>,
+    takes_arguments: Option<bool>,
+) -> crate::Result<ServiceResult> {
+    register_with_schema(
+        tx,
+        agent_id,
+        room_id,
+        name,
+        description,
+        takes_arguments,
+        None,
+    )
+}
+
+fn register_with_schema(
+    tx: &crate::Tx<'_>,
+    agent_id: i64,
+    room_id: i64,
+    name: &str,
+    description: Option<&str>,
+    takes_arguments: Option<bool>,
+    option_schema: Option<Value>,
+) -> crate::Result<ServiceResult> {
+    undisclosed_result(commands::register_with_schema(
+        tx,
+        agent_id,
+        room_id,
+        name,
+        description,
+        takes_arguments,
+        option_schema,
+    ))
+}
 
 fn frozen() -> TestDb {
     let t = super::channel_thread_test::frozen();
@@ -175,13 +217,10 @@ fn ws11_slash_command_registration_replay_flag_and_foreign_denials_match_rails()
                 "{key}"
             );
         };
-        check(
-            "missing",
-            commands::register(tx, agent, 0, "inspect", None, None)?,
-        );
+        check("missing", register(tx, agent, 0, "inspect", None, None)?);
         check(
             "created",
-            commands::register(
+            register(
                 tx,
                 agent,
                 room,
@@ -192,12 +231,9 @@ fn ws11_slash_command_registration_replay_flag_and_foreign_denials_match_rails()
         );
         check(
             "updated",
-            commands::register(tx, agent, room, "INSPECT", Some(" Again "), None)?,
+            register(tx, agent, room, "INSPECT", Some(" Again "), None)?,
         );
-        check(
-            "default",
-            commands::register(tx, agent, room, "ping", None, None)?,
-        );
+        check("default", register(tx, agent, room, "ping", None, None)?);
         let other = Agent::create(
             tx,
             NewAgent {
@@ -210,12 +246,9 @@ fn ws11_slash_command_registration_replay_flag_and_foreign_denials_match_rails()
         Room::find(tx.conn(), room)?.grant_to(tx, &[other.user_id])?;
         check(
             "foreign",
-            commands::register(tx, other.id, room, "inspect", None, None)?,
+            register(tx, other.id, room, "inspect", None, None)?,
         );
-        check(
-            "builtin",
-            commands::register(tx, agent, room, "poll", None, None)?,
-        );
+        check("builtin", register(tx, agent, room, "poll", None, None)?);
         check(
             "unregister_foreign",
             commands::unregister(tx, other.id, room, "inspect")?,
@@ -241,7 +274,7 @@ fn ws11_slash_command_registration_replay_flag_and_foreign_denials_match_rails()
         grant.revoke(tx)?;
         check(
             "revoked_registration",
-            commands::register(tx, agent, room, "inspect", None, None)?,
+            register(tx, agent, room, "inspect", None, None)?,
         );
         Ok(())
     });
@@ -322,13 +355,13 @@ fn ws11_slash_removed_membership_and_soft_deletion_fail_before_inserting_events(
     t.write(|tx| {
         let ctx = context();
         let agent = id("bender_agent");
-        commands::register(tx, agent, ctx.room_id, "inspect", None, None)?;
+        register(tx, agent, ctx.room_id, "inspect", None, None)?;
         let member =
             crate::Membership::find_by_room_and_user(tx.conn(), ctx.room_id, id("bender"))?
                 .unwrap();
         member.destroy(tx)?;
         assert_eq!(
-            commands::register(tx, agent, ctx.room_id, "inspect", None, None)?.status,
+            register(tx, agent, ctx.room_id, "inspect", None, None)?.status,
             404
         );
         assert_eq!(slash::dispatch(tx, &ctx, "/inspect nope")?.kind, "error");
@@ -357,7 +390,7 @@ fn ws11_slash_poll_only_invocation_and_rollback_emit_no_webhook() {
     t.write(|tx| {
         tx.conn()
             .execute("DELETE FROM webhooks WHERE user_id=?", [id("bender")])?;
-        commands::register(
+        register(
             tx,
             id("bender_agent"),
             id("watercooler"),
@@ -412,8 +445,8 @@ fn slash_malformed_schema_reads_and_listing_isolate_commands() {
     t.write(|tx| {
         let agent = id("bender_agent");
         let room = id("watercooler");
-        commands::register(tx, agent, room, "broken", None, None)?;
-        commands::register_with_schema(tx, agent, room, "typed", None, None, Some(typed_schema()))?;
+        register(tx, agent, room, "broken", None, None)?;
+        register_with_schema(tx, agent, room, "typed", None, None, Some(typed_schema()))?;
         tx.conn().execute(
             "UPDATE agent_slash_commands SET option_schema='{' WHERE name='broken'",
             [],
@@ -446,7 +479,7 @@ fn slash_malformed_schema_invocation_returns_validation_without_delivery() {
     let t = frozen();
     t.write(|tx| {
         let ctx = context();
-        commands::register(tx, id("bender_agent"), ctx.room_id, "broken", None, None)?;
+        register(tx, id("bender_agent"), ctx.room_id, "broken", None, None)?;
         tx.conn().execute(
             "UPDATE agent_slash_commands SET option_schema='{' WHERE name='broken'",
             [],
@@ -466,7 +499,7 @@ fn slash_malformed_schema_invocation_returns_validation_without_delivery() {
             |r| r.get(0),
         )?;
         assert_eq!(count, 0);
-        commands::register(tx, id("bender_agent"), ctx.room_id, "valid", None, None)?;
+        register(tx, id("bender_agent"), ctx.room_id, "valid", None, None)?;
         assert_eq!(slash::dispatch(tx, &ctx, "/valid")?.kind, "ephemeral");
         Ok(())
     });
@@ -478,14 +511,14 @@ fn slash_malformed_schema_registration_can_keep_clear_and_replace() {
     t.write(|tx| {
         let agent = id("bender_agent");
         let room = id("watercooler");
-        commands::register(tx, agent, room, "broken", None, None)?;
+        register(tx, agent, room, "broken", None, None)?;
         for schema in [Value::Null, typed_schema()] {
             tx.conn().execute(
                 "UPDATE agent_slash_commands SET option_schema='{' WHERE name='broken'",
                 [],
             )?;
             assert_eq!(
-                commands::register(tx, agent, room, "broken", Some("Updated"), None)?.status,
+                register(tx, agent, room, "broken", Some("Updated"), None)?.status,
                 201
             );
             let stored: String = tx.conn().query_row(
@@ -494,15 +527,8 @@ fn slash_malformed_schema_registration_can_keep_clear_and_replace() {
                 |r| r.get(0),
             )?;
             assert_eq!(stored, "{");
-            let result = commands::register_with_schema(
-                tx,
-                agent,
-                room,
-                "broken",
-                None,
-                None,
-                Some(schema.clone()),
-            )?;
+            let result =
+                register_with_schema(tx, agent, room, "broken", None, None, Some(schema.clone()))?;
             assert_eq!(result.status, 201);
             let stored: Option<String> = tx.conn().query_row(
                 "SELECT option_schema FROM agent_slash_commands WHERE name='broken'",
@@ -528,16 +554,8 @@ fn slash_typed_schema_management_keeps_canonical_json_and_authorization() {
         let room = id("watercooler");
         let schema = typed_schema();
         assert_eq!(
-            commands::register_with_schema(
-                tx,
-                agent,
-                room,
-                "typed",
-                None,
-                None,
-                Some(schema.clone())
-            )?
-            .status,
+            register_with_schema(tx, agent, room, "typed", None, None, Some(schema.clone()))?
+                .status,
             201
         );
         let command = AgentSlashCommand::find_by_name(tx.conn(), room, "typed")?.unwrap();
@@ -551,7 +569,7 @@ fn slash_typed_schema_management_keeps_canonical_json_and_authorization() {
             serde_json::to_string(&command.option_schema()?).unwrap()
         );
         assert_eq!(
-            commands::register(tx, agent, room, "typed", Some("Updated"), None)?
+            register(tx, agent, room, "typed", Some("Updated"), None)?
                 .payload
                 .unwrap()["option_schema"],
             schema
@@ -563,8 +581,7 @@ fn slash_typed_schema_management_keeps_canonical_json_and_authorization() {
         assert_eq!(json!(suggestion.option_schema), schema);
         let mut bad = schema.clone();
         bad["subcommands"][0]["options"][0]["name"] = json!("Bad");
-        let invalid =
-            commands::register_with_schema(tx, agent, room, "typed", None, None, Some(bad))?;
+        let invalid = register_with_schema(tx, agent, room, "typed", None, None, Some(bad))?;
         assert_eq!(invalid.status, 422);
         assert_eq!(
             invalid.failure_body()["errors"]["option_schema.subcommands[0].options[0].name"][0],
@@ -579,16 +596,7 @@ fn slash_typed_schema_management_keeps_canonical_json_and_authorization() {
             schema
         );
         assert_eq!(
-            commands::register_with_schema(
-                tx,
-                agent,
-                0,
-                "typed",
-                None,
-                None,
-                Some(schema.clone())
-            )?
-            .status,
+            register_with_schema(tx, agent, 0, "typed", None, None, Some(schema.clone()))?.status,
             404
         );
         let other = Agent::create(
@@ -602,16 +610,8 @@ fn slash_typed_schema_management_keeps_canonical_json_and_authorization() {
         )?;
         Room::find(tx.conn(), room)?.grant_to(tx, &[other.user_id])?;
         assert_eq!(
-            commands::register_with_schema(
-                tx,
-                other.id,
-                room,
-                "typed",
-                None,
-                None,
-                Some(Value::Null)
-            )?
-            .status,
+            register_with_schema(tx, other.id, room, "typed", None, None, Some(Value::Null))?
+                .status,
             422
         );
         let mut grant = AgentGrant::create(
@@ -626,31 +626,13 @@ fn slash_typed_schema_management_keeps_canonical_json_and_authorization() {
         )?;
         grant.revoke(tx)?;
         assert_eq!(
-            commands::register_with_schema(
-                tx,
-                agent,
-                room,
-                "typed",
-                None,
-                None,
-                Some(Value::Null)
-            )?
-            .status,
+            register_with_schema(tx, agent, room, "typed", None, None, Some(Value::Null))?.status,
             403
         );
         tx.conn()
             .execute("DELETE FROM agent_grants WHERE agent_id=?", [agent])?;
         assert_eq!(
-            commands::register_with_schema(
-                tx,
-                agent,
-                room,
-                "typed",
-                None,
-                None,
-                Some(Value::Null)
-            )?
-            .status,
+            register_with_schema(tx, agent, room, "typed", None, None, Some(Value::Null))?.status,
             201
         );
         assert!(
@@ -672,7 +654,7 @@ fn slash_typed_invocation_validates_before_events_and_reaches_both_delivery_payl
     let t = frozen();
     t.write(|tx| {
         let agent=id("bender_agent");let ctx=context();
-        commands::register_with_schema(tx,agent,ctx.room_id,"typed",None,None,Some(typed_schema()))?;
+        register_with_schema(tx,agent,ctx.room_id,"typed",None,None,Some(typed_schema()))?;
         let good=json!({"subcommand":"run","values":{"target":"staging","count":2,"user":ctx.user_id,"room":ctx.room_id}});
         for (name,value) in [("target",json!(true)),("target",json!("production")),("count",json!(4)),("count",json!(2.5)),("unknown",json!("x"))] {
             let mut bad=good.clone();bad["values"][name]=value;
@@ -702,7 +684,7 @@ fn slash_typed_invocation_validates_before_events_and_reaches_both_delivery_payl
         assert_eq!(poll["events"][0]["command"]["options"],good);
         assert_eq!(poll["events"][0]["command"]["arguments"],"raw text");
         // NULL-schema commands retain their exact legacy event, even with extra typed input.
-        commands::register(tx,agent,ctx.room_id,"legacy",None,None)?;
+        register(tx,agent,ctx.room_id,"legacy",None,None)?;
         assert_eq!(slash::dispatch_with_options(tx,&ctx,"/legacy untouched",Some(&values))?.kind,"ephemeral");
         let events=AgentEvent::for_agent(tx.conn(),agent)?;
         assert_eq!(events.last().unwrap().metadata,json!({"command":"legacy","arguments":"untouched"}));

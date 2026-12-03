@@ -1,5 +1,5 @@
 use super::*;
-use crate::models::agent_service::ServiceResult;
+use crate::models::agent_service::{ServiceResult, undisclosed_result};
 use crate::models::agent_step::{self as steps, StepParentChange};
 use crate::{
     AgentGrant, AgentStep, AgentStepChanges, ChannelThread, Message, NewAgentStep, NewGrant, Room,
@@ -12,6 +12,34 @@ const MESSAGE: i64 = 900060001;
 const FOREIGN: i64 = 900060002;
 const WORK: i64 = 900060003;
 const CHAT: i64 = 900060004;
+
+fn create_step(
+    tx: &mut crate::Tx<'_>,
+    agent_id: i64,
+    attributes: NewAgentStep,
+) -> crate::Result<ServiceResult> {
+    undisclosed_result(steps::create_with_input_errors(
+        tx,
+        agent_id,
+        attributes,
+        Default::default(),
+    ))
+}
+
+fn update_step(
+    tx: &mut crate::Tx<'_>,
+    agent_id: i64,
+    id: i64,
+    changes: AgentStepChanges,
+) -> crate::Result<ServiceResult> {
+    undisclosed_result(steps::update_with_input_errors(
+        tx,
+        agent_id,
+        id,
+        changes,
+        Default::default(),
+    ))
+}
 
 fn setup() -> TestDb {
     let t = super::channel_thread_test::frozen();
@@ -198,7 +226,7 @@ fn ws11_step_services_payload_grants_denial_order_and_parent_broadcasts_match_ra
         let agent = id("bender_agent");
         check(
             "created",
-            steps::create(
+            create_step(
                 tx,
                 agent,
                 NewAgentStep {
@@ -210,7 +238,7 @@ fn ws11_step_services_payload_grants_denial_order_and_parent_broadcasts_match_ra
         );
         check(
             "updated",
-            steps::update(
+            update_step(
                 tx,
                 agent,
                 900050001,
@@ -224,7 +252,7 @@ fn ws11_step_services_payload_grants_denial_order_and_parent_broadcasts_match_ra
         );
         check(
             "no_parent",
-            steps::create(
+            create_step(
                 tx,
                 agent,
                 NewAgentStep {
@@ -235,7 +263,7 @@ fn ws11_step_services_payload_grants_denial_order_and_parent_broadcasts_match_ra
         );
         check(
             "foreign",
-            steps::create(
+            create_step(
                 tx,
                 agent,
                 NewAgentStep {
@@ -246,7 +274,7 @@ fn ws11_step_services_payload_grants_denial_order_and_parent_broadcasts_match_ra
         );
         check(
             "missing_step",
-            steps::update(tx, agent, 0, Default::default())?,
+            update_step(tx, agent, 0, Default::default())?,
         );
         let mut grant = AgentGrant::create(
             tx,
@@ -260,7 +288,7 @@ fn ws11_step_services_payload_grants_denial_order_and_parent_broadcasts_match_ra
         )?;
         check(
             "thread",
-            steps::create(
+            create_step(
                 tx,
                 agent,
                 NewAgentStep {
@@ -272,10 +300,10 @@ fn ws11_step_services_payload_grants_denial_order_and_parent_broadcasts_match_ra
                 },
             )?,
         );
-        check("missing_post_grant", steps::create(tx, agent, base())?);
+        check("missing_post_grant", create_step(tx, agent, base())?);
         check(
             "revoked_update",
-            steps::update(
+            update_step(
                 tx,
                 agent,
                 900050001,
@@ -288,7 +316,7 @@ fn ws11_step_services_payload_grants_denial_order_and_parent_broadcasts_match_ra
         grant.revoke(tx)?;
         check(
             "revoked_thread",
-            steps::create(
+            create_step(
                 tx,
                 agent,
                 NewAgentStep {
@@ -329,7 +357,7 @@ fn ws11_step_parent_limit_and_monotonic_positions_survive_deletion_and_competing
         .map(|_| {
             let db = t.db.clone();
             std::thread::spawn(move || {
-                db.write_blocking(|tx| steps::create(tx, id("bender_agent"), base()))
+                db.write_blocking(|tx| create_step(tx, id("bender_agent"), base()))
                     .unwrap()
                     .status
             })
@@ -367,7 +395,7 @@ fn ws11_step_update_immutable_parent_noop_and_live_ownership_rechecks() {
     let step = t.write(|tx| {
         let step = AgentStep::create(tx, base())?;
         assert_eq!(
-            steps::update(tx, id("bender_agent"), step.id, Default::default())?.status,
+            update_step(tx, id("bender_agent"), step.id, Default::default())?.status,
             200
         );
         assert_eq!(
@@ -379,7 +407,7 @@ fn ws11_step_update_immutable_parent_noop_and_live_ownership_rechecks() {
             params![id("david"), MESSAGE],
         )?;
         assert_eq!(
-            steps::update(tx, id("bender_agent"), step.id, Default::default())?.status,
+            update_step(tx, id("bender_agent"), step.id, Default::default())?.status,
             403
         );
         tx.conn().execute(
@@ -390,9 +418,9 @@ fn ws11_step_update_immutable_parent_noop_and_live_ownership_rechecks() {
             "UPDATE rooms SET deleted_at=? WHERE id=?",
             params![tx.now(), id("watercooler")],
         )?;
-        assert_eq!(steps::create(tx, id("bender_agent"), base())?.status, 404);
+        assert_eq!(create_step(tx, id("bender_agent"), base())?.status, 404);
         assert_eq!(
-            steps::update(tx, id("bender_agent"), step.id, Default::default())?.status,
+            update_step(tx, id("bender_agent"), step.id, Default::default())?.status,
             403
         );
         Ok(step)
@@ -419,7 +447,7 @@ fn ws11_step_parent_destruction_cascades_and_transaction_rollback_drops_broadcas
     let count = t.events().len();
     assert!(
         t.try_write(|tx| {
-            steps::create(tx, id("bender_agent"), base())?;
+            create_step(tx, id("bender_agent"), base())?;
             Err::<(), _>(crate::Error::Other("WS11 rollback".into()))
         })
         .is_err()
@@ -469,7 +497,7 @@ fn ws11_step_parent_destruction_cascades_and_transaction_rollback_drops_broadcas
 fn ws11_step_service_validation_failure_preserves_parent_and_structured_errors() {
     let t = setup();
     t.write(|tx| {
-        let result = steps::create(
+        let result = create_step(
             tx,
             id("bender_agent"),
             NewAgentStep {
@@ -484,7 +512,7 @@ fn ws11_step_service_validation_failure_preserves_parent_and_structured_errors()
             Some(json!({"errors":{"name":["can't be blank"]}}))
         );
         let step = AgentStep::create(tx, base())?;
-        let result = steps::update(
+        let result = update_step(
             tx,
             id("bender_agent"),
             step.id,
@@ -559,14 +587,14 @@ fn private_step_parents_recheck_access_after_agent_removal() {
         ];
         let mut ids = Vec::new();
         for attrs in &parents {
-            let result = steps::create(tx, agent, attrs.clone())?;
+            let result = create_step(tx, agent, attrs.clone())?;
             assert_eq!(result.status, 201);
             ids.push(result.payload.unwrap()["id"].as_i64().unwrap());
         }
         thread.remove_access_member(tx, user, user)?;
         for (attrs, step_id) in parents.into_iter().zip(ids) {
-            assert_eq!(steps::create(tx, agent, attrs)?.status, 404);
-            let result = steps::update(
+            assert_eq!(create_step(tx, agent, attrs)?.status, 404);
+            let result = update_step(
                 tx,
                 agent,
                 step_id,

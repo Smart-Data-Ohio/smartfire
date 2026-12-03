@@ -631,46 +631,56 @@ async fn execute(
         }
         "add_step" => {
             required(&args, "name")?;
-            Ok(c.app()
+            let result = c
+                .app()
                 .db
                 .write(move |tx| create_step_service(tx, agent_id, &args))
-                .await
-                .map_err(db_error)?)
+                .await;
+            Ok(super::commit_operation(c, agent_id, result).await?)
         }
         "update_step" => {
             let id = ruby_i64(required(&args, "step_id")?);
-            Ok(c.app()
+            let result = c
+                .app()
                 .db
                 .write(move |tx| update_step_service(tx, agent_id, id, &args))
-                .await
-                .map_err(db_error)?)
+                .await;
+            Ok(super::commit_operation(c, agent_id, result).await?)
         }
-        "register_slash_command" | "unregister_slash_command" => {
+        "register_slash_command" => {
             let room = ruby_i64(required(&args, "room_id")?);
             let command = text(Some(required(&args, "name")?)).unwrap_or_default();
-            let register = name == "register_slash_command";
+            let description = text(args.get("description"));
+            let takes = text(args.get("takes_arguments"))
+                .as_deref()
+                .and_then(campfire_db::account::cast_boolean);
+            let schema = args.get("option_schema").cloned();
+            let result = c
+                .app()
+                .db
+                .write(move |tx| {
+                    campfire_db::models::agent_slash_command::register_with_schema(
+                        tx,
+                        agent_id,
+                        room,
+                        &command,
+                        description.as_deref(),
+                        takes,
+                        schema,
+                    )
+                })
+                .await;
+            Ok(super::commit_operation(c, agent_id, result).await?)
+        }
+        "unregister_slash_command" => {
+            let room = ruby_i64(required(&args, "room_id")?);
+            let command = text(Some(required(&args, "name")?)).unwrap_or_default();
             Ok(c.app()
                 .db
                 .write(move |tx| {
-                    if register {
-                        let description = text(args.get("description"));
-                        let takes = text(args.get("takes_arguments"))
-                            .as_deref()
-                            .and_then(campfire_db::account::cast_boolean);
-                        campfire_db::models::agent_slash_command::register_with_schema(
-                            tx,
-                            agent_id,
-                            room,
-                            &command,
-                            description.as_deref(),
-                            takes,
-                            args.get("option_schema").cloned(),
-                        )
-                    } else {
-                        campfire_db::models::agent_slash_command::unregister(
-                            tx, agent_id, room, &command,
-                        )
-                    }
+                    campfire_db::models::agent_slash_command::unregister(
+                        tx, agent_id, room, &command,
+                    )
                 })
                 .await
                 .map_err(db_error)?)

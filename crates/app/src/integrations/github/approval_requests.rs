@@ -60,6 +60,13 @@ pub fn scope(
     if Room::find_for_user(conn, user_id, room_id)?.is_none() {
         return Ok(Err(Reply::missing()));
     }
+    let managed = match boards::authorize_if_enabled(conn, room_id, agent_id) {
+        Ok(managed) => managed,
+        Err(campfire_db::Error::Swarm(error)) => {
+            return Ok(Err(Reply::error(error.status(), error.code())));
+        }
+        Err(error) => return Err(error),
+    };
     let Some(pr_id) = pr_id else {
         return Ok(Err(Reply::missing()));
     };
@@ -71,13 +78,6 @@ pub fn scope(
     if PullRequestThread::for_room_pr(conn, room_id, pr_id)?.is_none() {
         return Ok(Err(Reply::missing()));
     }
-    let managed = match boards::authorize_if_enabled(conn, room_id, agent_id) {
-        Ok(managed) => managed,
-        Err(campfire_db::Error::Swarm(error)) => {
-            return Ok(Err(Reply::error(error.status(), error.code())));
-        }
-        Err(error) => return Err(error),
-    };
     if !agent_access::capability_for_agent(conn, agent_id, "external_action", Some(room_id))? {
         return Ok(Err(Reply::error(
             403,

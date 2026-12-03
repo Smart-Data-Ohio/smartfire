@@ -1,5 +1,8 @@
 //! Agents::ServiceResult, shared by HTTP and MCP adapters.
+use super::swarm::exposures::Exposed;
 use serde_json::{Value, json};
+
+pub type OperationResult = crate::Result<std::result::Result<(Exposed<Value>, u16), ServiceResult>>;
 
 #[derive(Debug, Clone)]
 pub struct ServiceResult {
@@ -57,4 +60,12 @@ pub fn invalid(errors: crate::Errors) -> ServiceResult {
         error: Some(error),
         status: 422,
     }
+}
+
+#[cfg(test)]
+pub(crate) fn undisclosed_result(result: OperationResult) -> crate::Result<ServiceResult> {
+    Ok(match result? {
+        Ok((exposed, status)) => ServiceResult::ok(exposed.into_undisclosed(), status),
+        Err(denial) => denial,
+    })
 }

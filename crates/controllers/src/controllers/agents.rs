@@ -4,7 +4,7 @@ use campfire_db::models::{
     agent_delivery::AgentEvent,
     agent_event_access, agent_event_polling,
     agent_payloads::RepositoryAccess,
-    agent_service::ServiceResult,
+    agent_service::{OperationResult, ServiceResult},
     swarm::{
         SwarmError, boards,
         exposures::{Committed, Disclosure, Exposed, ExposureLog, ExposureSource},
@@ -206,7 +206,7 @@ fn swarm_mcp_poll_preserves_exposure_admission_denials() {
 async fn commit_operation(
     c: &Ctx,
     agent_id: i64,
-    result: campfire_db::Result<std::result::Result<(Exposed<Value>, u16), ServiceResult>>,
+    result: OperationResult,
 ) -> Result<ServiceResult> {
     match result {
         Ok(Ok((exposed, status))) => commit_read_result(c, agent_id, exposed, status).await,
@@ -572,8 +572,8 @@ pub async fn create_step(c: &mut Ctx) -> Result {
         .app()
         .db
         .write(move |tx| create_step_service(tx, identity.agent_id, &fields))
-        .await
-        .map_err(db_error)?;
+        .await;
+    let result = commit_operation(c, identity.agent_id, result).await?;
     render_result(c, result)
 }
 pub async fn update_step(c: &mut Ctx) -> Result {
@@ -586,8 +586,8 @@ pub async fn update_step(c: &mut Ctx) -> Result {
         .app()
         .db
         .write(move |tx| update_step_service(tx, identity.agent_id, id, &fields))
-        .await
-        .map_err(db_error)?;
+        .await;
+    let result = commit_operation(c, identity.agent_id, result).await?;
     render_result(c, result)
 }
 
@@ -595,7 +595,7 @@ pub fn create_step_service(
     tx: &mut campfire_db::Tx<'_>,
     agent_id: i64,
     fields: &Value,
-) -> campfire_db::Result<ServiceResult> {
+) -> OperationResult {
     use campfire_db::models::agent_step::{self, NewAgentStep};
     let mut fields = fields.clone();
     id_args::normalize(tx.conn(), agent_id, "add_step", &mut fields)?;
@@ -621,7 +621,7 @@ pub fn update_step_service(
     agent_id: i64,
     id: i64,
     fields: &Value,
-) -> campfire_db::Result<ServiceResult> {
+) -> OperationResult {
     use campfire_db::models::agent_step::{self, AgentStepChanges};
     let (duration_ms, input_errors) = duration_input(fields.get("duration_ms"));
     agent_step::update_with_input_errors(
@@ -678,8 +678,8 @@ pub async fn register_command(c: &mut Ctx) -> Result {
                 option_schema,
             )
         })
-        .await
-        .map_err(db_error)?;
+        .await;
+    let result = commit_operation(c, identity.agent_id, result).await?;
     render_result(c, result)
 }
 pub async fn unregister_command(c: &mut Ctx) -> Result {

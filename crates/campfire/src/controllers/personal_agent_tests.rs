@@ -721,7 +721,7 @@ async fn personal_agent_integration_execution_and_requests_deny_planted_grants_w
         let reply=github::approval_requests::create(tx,github::approval_requests::Request{user_id:BENDER,room_id:ALL_TALK,pr_id:Some(pr),secret:SECRET.into(),account,submitted:json!({})})?;
         assert!(matches!(reply, Err(denial) if denial.status == 403));
         let reply=fizzy::agent_requests::create(tx,&saved_crypto,AGENT,json!({}),None,&jiff::tz::TimeZone::UTC)?;
-        assert_eq!(reply.status,403);
+        assert!(matches!(reply, Err(denial) if denial.status == 403));
         let mut ids=Vec::new();
         for (action,room) in [("github.comment",Some(ALL_TALK)),("fizzy.comment",None)] {
             ids.push(campfire_db::AgentApproval::create(tx,campfire_db::NewApproval{agent_id:AGENT,action:action.into(),summary:"Policy witness".into(),status:"approved".into(),room_id:room,..Default::default()})?.id);
