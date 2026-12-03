@@ -44,6 +44,10 @@ predecessors stays out of the claim pool. When the last predecessor settles as
 Reopening a predecessor or adding an unresolved dependency fences any affected
 live dependant lease. The board wakes after the write commits.
 
+A retired predecessor never satisfies its edge. Deleting a predecessor post
+retires its task, and its dependants stay blocked. To unblock them, a manager
+replaces each dependant's predecessor list without the retired task.
+
 ## Delegation and usage
 
 Set an attempt's budget with `budget` on `POST /api/v1/work/:id/swarm` or
@@ -66,7 +70,11 @@ charges the parent one additional message and hop. A token-metered parent
 also reserves the child's full token allowance and requires a metered child.
 The child's deadline is capped at the parent's attempt deadline. A delegated
 reopen transfers only the remaining budget and retains the original brief's
-lineage. Its deadline stays within the child's existing reservation.
+lineage. Its deadline stays within the child's existing reservation: a
+delegated child can't be reopened past its original deadline, because the
+reopen caps the new deadline at the previous one.
+A manager can lower a delegated child's budget but can't raise it above its
+current limits. Lowering it does not return the difference to the parent.
 If a manager denies the report after the reservation expires, the denial
 settles the attempt as expired.
 
@@ -88,7 +96,8 @@ request, or completed step can count as output. When talk exceeds output
 by more than the attempt's limit of six, the triggering message is saved
 and the task becomes blocked. Further talk, including new text on an existing stream, returns HTTP 422 with
 `bureaucracy_hold`. The worker can still finalize a stream and use a valid
-lease to report.
+lease to report. `request` is also still allowed during a hold. It counts as
+output but doesn't clear the hold.
 
 A report clears the bureaucracy hold as part of settlement. A board manager
 can also clear it with `POST /api/v1/work/:id/swarm/clear_hold`. This resets

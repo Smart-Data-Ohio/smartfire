@@ -2459,3 +2459,163 @@ async fn swarm_wakes_after_a_committed_delegation_despite_a_board_callback_error
     assert_eq!(retry.status.as_u16(), 200, "{}", retry.text());
     assert_eq!(retry.json()["parent_budget"]["tokensLeft"], 30);
 }
+
+type ManagedState = (
+    i64,
+    Option<String>,
+    Vec<i64>,
+    Option<(i64, i64, i64, i64)>,
+    i64,
+);
+
+async fn managed_state(app: &TestApp, task: i64) -> ManagedState {
+    app.db()
+        .read(move |conn| {
+            let (revision, hold): (i64, Option<String>) = conn.query_row(
+                "SELECT revision,hold_reason FROM swarm_tasks WHERE thread_id=?",
+                [task],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            let mut statement = conn.prepare(
+                "SELECT requires_id FROM swarm_dependencies WHERE task_id=? ORDER BY requires_id",
+            )?;
+            let requires = statement
+                .query_map([task], |row| row.get(0))?
+                .collect::<rusqlite::Result<Vec<i64>>>()?;
+            let budget = budgets::read(conn, task, 1)?.map(|budget| {
+                (
+                    budget.wall_secs,
+                    budget.wall_secs_left,
+                    budget.messages,
+                    budget.hops,
+                )
+            });
+            let events: i64 = conn.query_row(
+                "SELECT count(*) FROM swarm_task_events WHERE task_id=?",
+                [task],
+                |row| row.get(0),
+            )?;
+            Ok((revision, hold, requires, budget, events))
+        })
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn swarm_board_members_who_cannot_manage_cannot_edit_edges_budgets_or_holds() {
+    use super::presenters::test_support::KEVIN;
+    let app = setup().await.without_job_runner().await;
+    let board = app
+        .db()
+        .write_durable(|tx| {
+            let board = Room::create_for(
+                tx,
+                RoomType::Board,
+                Some("Shared board"),
+                DAVID,
+                &[DAVID, KEVIN, BENDER],
+            )?
+            .id;
+            boards::set_enabled(tx, board, DAVID, true)?;
+            assert!(!boards::can_manage(tx.conn(), board, KEVIN)?);
+            Ok(board)
+        })
+        .await
+        .unwrap();
+    let budget = BudgetInput {
+        tokens: None,
+        wall_secs: 90,
+        messages: 8,
+        hops: 4,
+    };
+    let predecessor = add_task(&app, board).await;
+    let task = add_task_with_budget(&app, board, DAVID, None, Some(budget)).await;
+    app.db()
+        .write_durable(move |tx| {
+            tx.conn().execute(
+                "UPDATE swarm_tasks SET hold_reason='bureaucracy' WHERE thread_id=?",
+                [task],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let before = managed_state(&app, task).await;
+    assert_eq!(before.1.as_deref(), Some("bureaucracy"));
+
+    let mut member = app.sign_in(KEVIN).await;
+    let detail = member.get(&format!("/api/v1/work/{task}/swarm")).await;
+    assert_eq!(detail.status.as_u16(), 200, "{}", detail.text());
+    assert_eq!(detail.json()["canManage"], false);
+    let attempts = [
+        Req::new(Method::PUT, &format!("/api/v1/work/{task}/dependencies"))
+            .json_body(&json!({"requiresIds":[predecessor]})),
+        Req::new(Method::PATCH, &format!("/api/v1/work/{task}/swarm"))
+            .json_body(&json!({"budget":{"tokens":null,"wallSecs":30,"messages":2,"hops":1}})),
+        Req::new(
+            Method::POST,
+            &format!("/api/v1/work/{task}/swarm/clear_hold"),
+        ),
+    ];
+    for attempt in attempts {
+        let reply = member.write(attempt).await;
+        assert_eq!(reply.status.as_u16(), 403, "{}", reply.text());
+        assert_eq!(managed_state(&app, task).await, before);
+    }
+}
+
+#[tokio::test]
+async fn swarm_retired_predecessor_blocks_until_a_manager_replaces_the_edges() {
+    let (app, board) = managed_board().await;
+    let predecessor = add_task(&app, board).await;
+    let dependant = add_task(&app, board).await;
+    let mut manager = app.sign_in(DAVID).await;
+    let edges = manager
+        .write(
+            Req::new(
+                Method::PUT,
+                &format!("/api/v1/work/{dependant}/dependencies"),
+            )
+            .json_body(&json!({"requiresIds":[predecessor]})),
+        )
+        .await;
+    assert_eq!(edges.status.as_u16(), 200, "{}", edges.text());
+
+    app.db()
+        .write_durable(move |tx| ChannelThread::find(tx.conn(), predecessor)?.destroy(tx))
+        .await
+        .unwrap();
+    app.db()
+        .read(move |conn| {
+            let (retired, satisfied): (bool, bool) = conn.query_row(
+                "SELECT t.retired_ms IS NOT NULL,d.satisfied FROM swarm_dependency_states d
+                 JOIN swarm_tasks t ON t.thread_id=d.requires_id
+                 WHERE d.task_id=? AND d.requires_id=?",
+                params![dependant, predecessor],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            assert!(retired);
+            assert!(!satisfied);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let detail = manager
+        .get(&format!("/api/v1/work/{dependant}/swarm"))
+        .await;
+    assert_eq!(detail.json()["task"]["unresolvedBlockerCount"], 1);
+    assert!(claim(&app, board).await.is_null());
+
+    let replaced = manager
+        .write(
+            Req::new(
+                Method::PUT,
+                &format!("/api/v1/work/{dependant}/dependencies"),
+            )
+            .json_body(&json!({"requiresIds":[]})),
+        )
+        .await;
+    assert_eq!(replaced.status.as_u16(), 200, "{}", replaced.text());
+    assert_eq!(replaced.json()["task"]["unresolvedBlockerCount"], 0);
+    assert_eq!(claim(&app, board).await["task_id"], dependant);
+}
