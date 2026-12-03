@@ -20,6 +20,7 @@ import {
   type AgentRecord,
   agentRecord,
   type BotRecord,
+  grantStatus,
   PERSONAL_CAPABILITIES,
   setPaused,
   WORKSPACE_CAPABILITIES,
@@ -59,33 +60,10 @@ const refusedField = (key: string, message: string): HttpError =>
 const refusal = (message: string): HttpError =>
   new HttpError(422, { _tag: VALIDATION, message, fields: {} });
 
-function initialState(world: World, now: number): State {
+function initialState(world: World, now: number, ember: BotRecord | undefined): State {
   const bots = new Map<number, BotRecord>();
-  const seeded = world.users.get(BOT_ID);
 
-  if (seeded !== undefined) {
-    bots.set(BOT_ID, {
-      kind: "workspace",
-      id: BOT_ID,
-      name: seeded.name,
-      avatarUrl: seeded.avatarUrl,
-      avatarAttached: !seeded.avatarUrl.endsWith("/avatar"),
-      iconName: null,
-      botAvatar: seeded.botAvatar,
-      webhookUrl: "https://agents.example/smartfire",
-      signingSecret: "whsec_mock_signing_secret",
-      key: `${BOT_ID}-mockkey`,
-      github: null,
-      agent: {
-        ...agentRecord(BOT_ID),
-        provider: "Anthropic",
-        runtime: "Claude",
-        description: "Answers questions about the team's work.",
-        caps: [200, null, 10],
-      },
-      removed: false,
-    });
-  }
+  if (ember) bots.set(ember.id, ember);
 
   bots.set(LEGACY_ID, {
     kind: "workspace",
@@ -150,7 +128,7 @@ export function createBots(
     const world = ctx.world();
 
     if (state === null || stateWorld !== world) {
-      state = initialState(world, ctx.now());
+      state = initialState(world, ctx.now(), directory.bot(BOT_ID));
       stateWorld = world;
     }
 
@@ -447,14 +425,7 @@ export function createBots(
         grantedBy: grant.grantedBy,
         createdAt: grant.createdAt,
         revoked: grant.revoked,
-        status: grant.revoked
-          ? "revoked"
-          : record.kind === "personal" &&
-              (agent.suspended ||
-                !personalEnabled() ||
-                !rooms(record).some((room) => room.id === grant.roomId))
-            ? "inactive"
-            : "active",
+        status: grantStatus(record, grant, ctx.world(), personalEnabled()),
       })),
     capabilities: [...CAPABILITIES],
     rooms: rooms(record).map((room) => ({ id: room.id, name: room.name })),
@@ -549,8 +520,6 @@ export function createBots(
       agent.everGranted = true;
     }
 
-    directory.trackGrants(record);
-
     return ok(grantList(record, agent));
   };
 
@@ -566,8 +535,6 @@ export function createBots(
     if (found === undefined) throw notFound();
 
     found.revoked = true;
-
-    directory.trackGrants(record);
 
     return ok(grantList(record, agent));
   };

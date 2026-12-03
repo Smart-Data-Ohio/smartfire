@@ -23,8 +23,8 @@ import type { MessageDTO } from "../../src/gen/MessageDTO.ts";
 import type { User } from "../../src/gen/User.ts";
 import { notFound, ok } from "../http.ts";
 import type { Random } from "../random.ts";
-import type { AgentRecord as BotAgentRecord, BotRecord } from "../s2/bot-record.ts";
-import { WORKSPACE_CAPABILITIES } from "../s2/bot-record.ts";
+import type { AdminModule } from "../s2/admin.ts";
+import { type BotRecord, emberBot, grantStatus, WORKSPACE_CAPABILITIES } from "../s2/bot-record.ts";
 import { firstId, type Route, route, type S2Context } from "../s2/context.ts";
 import { lookupIcon } from "../s2/emoji.ts";
 import { iso, touched } from "../s2/model.ts";
@@ -105,7 +105,7 @@ interface AgentSeed {
   readonly bio: string;
   readonly roomIds: readonly number[];
   readonly hiddenRoomCount: number;
-  readonly grants: AgentGrants;
+  readonly grants: AgentGrants | null;
   readonly budget: readonly AgentBudgetUsage[];
   readonly activity: readonly [number, number, number, number];
   readonly createdDaysAgo: number;
@@ -133,15 +133,7 @@ const SEEDS: readonly AgentSeed[] = [
     bio: "The team's AI agent. Mention @Ember in any room or send a direct message.",
     roomIds: [ROOM_IDS.general, ROOM_IDS.engineering, ROOM_IDS.design, ROOM_IDS.dmEmber],
     hiddenRoomCount: 2,
-    grants: {
-      legacy: false,
-      grants: [
-        { capability: "fizzy", workspaceWide: false, roomCount: 2 },
-        { capability: "post_messages", workspaceWide: true, roomCount: 0 },
-        { capability: "react", workspaceWide: true, roomCount: 0 },
-        { capability: "read_messages", workspaceWide: true, roomCount: 0 },
-      ],
-    },
+    grants: null,
     budget: [
       { cap: "messages", used: 38, limit: 200 },
       { cap: "board_posts", used: 4, limit: 5 },
@@ -284,19 +276,6 @@ const SEEDS: readonly AgentSeed[] = [
   },
 ];
 
-function grantSummary(agent: BotAgentRecord, kind: AgentKind): AgentGrants {
-  const grants = WORKSPACE_CAPABILITIES.flatMap((capability) => {
-    const active = agent.grants.filter((g) => !g.revoked && g.capability === capability);
-    const workspaceWide = active.some((g) => g.roomId === null);
-
-    return active.length
-      ? [{ capability, workspaceWide, roomCount: workspaceWide ? 0 : active.length }]
-      : [];
-  });
-
-  return { legacy: kind === "workspace" && !agent.everGranted, grants };
-}
-
 /** One agent as the mock holds it. */
 interface AgentRecord {
   bot?: BotRecord;
@@ -377,7 +356,7 @@ export interface Agents {
   seed(): void;
   saveBot(bot: BotRecord, roomIds?: readonly number[]): void;
   deactivateBot(bot: BotRecord): void;
-  trackGrants(bot: BotRecord): void;
+  bot(agentId: number): BotRecord | undefined;
   /** Changes an agent's status and publishes `agent.status`. */
   setStatus(agentId: number, change: StatusChange): AgentStatusChanged;
   /**
@@ -399,7 +378,7 @@ export function createAgents(
   ctx: S2Context,
   random: Random,
   paused: () => boolean,
-  uploadedIcons: () => readonly Icon[] = () => [],
+  admin: Pick<AdminModule, "uploadedIcons" | "memberAgentPolicy">,
 ): Agents {
   let records = new Map<number, AgentRecord>();
   let nextStepId = FIRST_STEP_ID;
@@ -554,12 +533,14 @@ export function createAgents(
     nextStepId = FIRST_STEP_ID;
 
     for (const each of SEEDS) {
-      world.users.set(each.id, seedUser(each, now));
+      const user = seedUser(each, now);
+      world.users.set(each.id, user);
 
       const minutesAgo = (minutes: number | null) =>
         minutes === null ? null : iso(now - minutes * MINUTE);
 
       records.set(each.id, {
+        ...(each.id === BOT_ID && { bot: emberBot(user) }),
         seed: each,
         row: {
           agentId: each.id,
@@ -623,10 +604,43 @@ export function createAgents(
   /** Administrators and the owner see grants and management. */
   const manages = (record: AgentRecord) => viewerManages(ctx, record.row);
 
+  const grantSummary = ({ bot, row, seed }: AgentRecord): AgentGrants | null => {
+    const enabled = admin.memberAgentPolicy().enabled;
+
+    if (!bot?.agent) {
+      if (row.kind === "personal" && (row.suspended || !enabled))
+        return { legacy: false, grants: [] };
+
+      return seed.grants;
+    }
+
+    const effective = bot.agent.grants.filter(
+      (grant) => grantStatus(bot, grant, ctx.world(), enabled) === "active",
+    );
+
+    const grants = [...WORKSPACE_CAPABILITIES].sort().flatMap((capability) => {
+      const active = effective.filter((g) => g.capability === capability);
+      const workspaceWide = active.some((g) => g.roomId === null);
+
+      return active.length
+        ? [{ capability, workspaceWide, roomCount: workspaceWide ? 0 : active.length }]
+        : [];
+    });
+
+    return { legacy: row.kind === "workspace" && !bot.agent.everGranted, grants };
+  };
+
   const profile = (agentId: number): AgentProfile => {
     const record = recordOr404(agentId);
     const { seed: each, bot } = record;
-    const roomsJoined = bot?.kind === "personal" ? bot.roomIds : each.roomIds;
+
+    const roomsJoined = bot?.removed
+      ? [...ctx.world().rooms.values()].flatMap((room) =>
+          room.memberIds.includes(bot.id) ? [room.room.id] : [],
+        )
+      : bot?.kind === "personal"
+        ? bot.roomIds
+        : each.roomIds;
 
     const visible = roomsJoined.flatMap((roomId) => {
       try {
@@ -650,12 +664,9 @@ export function createAgents(
       runtime: each.runtime,
       description: each.description,
       rooms,
-      hiddenRoomCount: each.hiddenRoomCount + (roomsJoined.length - visible.length),
-      grants: manages(record)
-        ? bot?.agent
-          ? grantSummary(bot.agent, bot.kind)
-          : each.grants
-        : null,
+      hiddenRoomCount:
+        (bot?.removed ? 0 : each.hiddenRoomCount) + (roomsJoined.length - visible.length),
+      grants: manages(record) ? grantSummary(record) : null,
       management: manages(record)
         ? {
             activitySummary: { delivered, acknowledged, posted, suppressed },
@@ -677,6 +688,8 @@ export function createAgents(
     const statusNote = change.statusNote === undefined ? record.row.statusNote : change.statusNote;
     const statusMoved = status !== record.row.status || statusNote !== record.row.statusNote;
     const suspended = change.suspended ?? record.row.suspended;
+
+    if (record.bot?.agent) record.bot.agent.suspended = suspended;
 
     const presence =
       change.presence === undefined
@@ -890,7 +903,7 @@ export function createAgents(
         presence: previous?.presence ?? null,
         seed: {
           hiddenRoomCount: 0,
-          grants: { legacy: false, grants: [] },
+          grants: null,
           activity: [0, 0, 0, 0],
           ...previous?.seed,
           budget: (["messages", "board_posts", "external_actions"] as const).map((cap, i) => ({
@@ -924,7 +937,9 @@ export function createAgents(
         botAvatar: bot.botAvatar,
         hasAvatar: bot.avatarAttached,
         avatarIcon:
-          bot.avatarAttached || !bot.iconName ? null : lookupIcon(bot.iconName, uploadedIcons()),
+          bot.avatarAttached || !bot.iconName
+            ? null
+            : lookupIcon(bot.iconName, admin.uploadedIcons()),
         agent: {
           agentId: agent.id,
           kind: bot.kind,
@@ -938,13 +953,16 @@ export function createAgents(
 
       if (previous || held) ctx.publish([{ topic: "user", type: "user.updated", data: user }]);
     },
-    trackGrants(bot) {
-      const record = bot.agent && records.get(bot.agent.id);
-
-      if (record) record.bot = bot;
-    },
+    bot: (agentId) => records.get(agentId)?.bot,
     deactivateBot(bot) {
       bot.removed = true;
+
+      if (bot.kind === "personal") bot.roomIds = [];
+
+      for (const room of ctx.world().rooms.values()) {
+        if (room.room.kind !== "direct" && room.memberIds.includes(bot.id))
+          room.memberIds = room.memberIds.filter((id) => id !== bot.id);
+      }
 
       if (bot.agent) {
         bot.agent.suspended = true;

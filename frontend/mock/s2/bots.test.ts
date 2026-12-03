@@ -24,7 +24,7 @@ import type { PersonalAgentList } from "../../src/gen/PersonalAgentList.ts";
 import type { PersonalCredentialCreated } from "../../src/gen/PersonalCredentialCreated.ts";
 import type { WorkspaceAgentCreated } from "../../src/gen/WorkspaceAgentCreated.ts";
 import { field, type Json } from "../json.ts";
-import { BOT_ID } from "../seed.ts";
+import { BOT_ID, ROOM_IDS } from "../seed.ts";
 import { errorOf, expectStatus, get, harness, send } from "./testing.ts";
 
 describe("the mock's bot pages", () => {
@@ -141,6 +141,43 @@ describe("the mock's bot pages", () => {
     expect(event.workingPresence).toBe("Building");
   });
 
+  it("uses the same grant history for Ember's profile and admin Grants page", async () => {
+    const { server } = harness();
+    const path = `/api/v1/admin/bots/${BOT_ID}/grants`;
+
+    const profile = async () =>
+      (await get<AgentProfile>(server, `/api/v1/agents/${BOT_ID}`)).grants;
+
+    const legacy = { legacy: true, grants: [] };
+    expect(await get<GrantList>(server, path)).toMatchObject(legacy);
+    expect(await profile()).toEqual(legacy);
+
+    for (const capability of ["react", "manage_threads"])
+      await expectStatus<GrantList>(server, "POST", path, { capability, roomId: null }, 200);
+
+    const history = await get<GrantList>(server, path);
+    expect(history.legacy).toBe(false);
+    expect((await profile())?.grants.map((g) => g.capability)).toEqual(["manage_threads", "react"]);
+    const added = history.grants.find((g) => g.capability === "manage_threads");
+    await expectStatus<GrantList>(server, "DELETE", `${path}/${added?.id}`, null, 200);
+    expect(await profile()).toEqual({
+      legacy: false,
+      grants: [{ capability: "react", workspaceWide: true, roomCount: 0 }],
+    });
+    server.reset();
+    expect(await profile()).toEqual(legacy);
+    expect(await get<GrantList>(server, path)).toMatchObject(legacy);
+  });
+
+  it("removes workspace memberships and keeps the direct conversation on the inactive profile", async () => {
+    const { server } = harness();
+    await expectStatus<Json>(server, "DELETE", `/api/v1/admin/bots/${BOT_ID}`, null, 200);
+    const profile = await get<AgentProfile>(server, `/api/v1/agents/${BOT_ID}`);
+    expect(profile.agent.suspended).toBe(true);
+    expect(profile.rooms.map((room) => room.roomId)).toEqual([ROOM_IDS.dmEmber]);
+    expect(profile.hiddenRoomCount).toBe(0);
+  });
+
   it("keeps profile grants current across admin grant changes and owner removal", async () => {
     const { server } = harness();
     await expectStatus<Json>(server, "POST", "/__mock/viewer-role", { role: "administrator" }, 200);
@@ -209,6 +246,11 @@ describe("the mock's bot pages", () => {
     );
     await expectStatus<Json>(server, "DELETE", ownerPath, null, 200);
     const removed = await get<AgentProfile>(server, `/api/v1/agents/${personal.agent.id}`);
+    expect(removed).toMatchObject({
+      rooms: [],
+      hiddenRoomCount: 0,
+      grants: { legacy: false, grants: [] },
+    });
     expect(removed.users.find((u) => u.id === personal.agent.userId)?.status).toBe("deactivated");
     expect(
       (await get<AgentDirectory>(server, "/api/v1/agents")).agents.some(
@@ -389,6 +431,27 @@ describe("the mock's bot pages", () => {
       )?.name,
     ).toBe("Owner rename");
 
+    const profile = () => get<AgentProfile>(server, `/api/v1/agents/${created.agent.id}`);
+
+    for (const enabled of [false, true]) {
+      await expectStatus<Json>(
+        server,
+        "PATCH",
+        "/api/v1/admin/workspace",
+        { memberAgentsEnabled: enabled },
+        200,
+      );
+
+      const active = (await get<GrantList>(server, `${adminPath}/grants`)).grants.filter(
+        (g) => g.status === "active",
+      );
+
+      expect(active.map((g) => g.capability)).toEqual(enabled ? ["post_messages"] : []);
+      expect((await profile()).grants?.grants.map((g) => g.capability)).toEqual(
+        active.map((g) => g.capability),
+      );
+    }
+
     const suspended = await expectStatus<BotChange>(
       server,
       "POST",
@@ -405,6 +468,7 @@ describe("the mock's bot pages", () => {
     expect(
       (await get<GrantList>(server, `${adminPath}/grants`)).grants.find((g) => !g.revoked)?.status,
     ).toBe("inactive");
+    expect((await profile()).grants).toEqual({ legacy: false, grants: [] });
     await expectStatus<Json>(server, "DELETE", adminPath, null, 200);
     expect((await send(server, "GET", ownerPath)).status).toBe(404);
     expect((await get<PersonalAgentList>(server, "/api/v1/me/agents")).agents).toEqual([]);

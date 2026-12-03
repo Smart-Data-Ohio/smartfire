@@ -1,7 +1,9 @@
 import type { Bot } from "../../src/gen/Bot.ts";
 import type { Grant } from "../../src/gen/Grant.ts";
 import type { PersonalAgentCredential } from "../../src/gen/PersonalAgentCredential.ts";
+import type { User } from "../../src/gen/User.ts";
 import type { WakePolicy } from "../../src/gen/WakePolicy.ts";
+import { BOT_ID, VIEWER_ID, type World } from "../seed.ts";
 
 export interface AgentRecord {
   id: number;
@@ -70,6 +72,56 @@ export function agentRecord(id: number): AgentRecord {
     grants: [],
     everGranted: false,
   };
+}
+
+export function emberBot(seeded: User): BotRecord {
+  return {
+    kind: "workspace",
+    id: BOT_ID,
+    name: seeded.name,
+    avatarUrl: seeded.avatarUrl,
+    avatarAttached: !seeded.avatarUrl.endsWith("/avatar"),
+    iconName: null,
+    botAvatar: seeded.botAvatar,
+    webhookUrl: "https://agents.example/smartfire",
+    signingSecret: "whsec_mock_signing_secret",
+    key: `${BOT_ID}-mockkey`,
+    github: null,
+    agent: {
+      ...agentRecord(BOT_ID),
+      provider: "Anthropic",
+      runtime: "Claude",
+      description: "Answers questions about the team's work.",
+      caps: [200, null, 10],
+    },
+    removed: false,
+  };
+}
+
+export function grantStatus(
+  bot: BotRecord,
+  grant: AgentRecord["grants"][number],
+  world: World,
+  personalEnabled: boolean,
+): Grant["status"] {
+  if (grant.revoked) return "revoked";
+
+  if (bot.kind === "workspace") return "active";
+
+  const room = grant.roomId === null ? undefined : world.rooms.get(grant.roomId);
+
+  const active =
+    personalEnabled &&
+    !bot.agent.suspended &&
+    !bot.removed &&
+    world.users.get(VIEWER_ID)?.status === "active" &&
+    PERSONAL_CAPABILITIES.includes(grant.capability) &&
+    room &&
+    room.room.kind !== "direct" &&
+    room.memberIds.includes(VIEWER_ID) &&
+    bot.roomIds.includes(room.room.id);
+
+  return active ? "active" : "inactive";
 }
 
 /**

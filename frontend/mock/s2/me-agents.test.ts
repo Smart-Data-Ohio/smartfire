@@ -224,7 +224,7 @@ describe("personal agents", () => {
       ctx,
       admin,
       uploads,
-      createAgents(ctx, createRandom(1), () => true),
+      createAgents(ctx, createRandom(1), () => true, admin),
     );
 
     const management = createRoomManagement(

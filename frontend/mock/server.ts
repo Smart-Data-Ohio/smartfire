@@ -1435,7 +1435,7 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
     ctx,
     createRandom(seed * 49_979_687 + 3),
     () => simulation.paused(),
-    admin.uploadedIcons,
+    admin,
   );
 
   const approvals = createApprovals(
