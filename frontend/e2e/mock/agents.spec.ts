@@ -318,8 +318,13 @@ test("a member can connect and resume a personal agent from the hub", async ({ p
   await expect(page.locator(".agent-hero-status")).toContainText("Idle");
 });
 
-for (const method of ["password", "totp"] as const) {
-  test(`refreshes selected rooms when one is deleted during ${method} confirmation`, async ({
+for (const [path, method] of [
+  ["agents/new?kind=workspace", "password"],
+  ["agents/new?kind=workspace", "totp"],
+  ["agents/new?kind=personal", "password"],
+  ["settings/agents", "totp"],
+] as const) {
+  test(`${path} refreshes selected rooms when one is deleted during ${method} confirmation`, async ({
     page,
     request,
   }) => {
@@ -335,13 +340,18 @@ for (const method of ["password", "totp"] as const) {
         await request.post("/__mock/lapse-sudo", { headers, data: { on: true, methods: [method] } })
       ).ok(),
     ).toBeTruthy();
-    await openApp(page, "agents/new?kind=workspace");
-    await page.getByRole("radio", { name: "Webhook bot" }).check();
+    const workspace = path === "agents/new?kind=workspace";
+    await openApp(page, path);
+
+    if (path === "settings/agents")
+      await page.getByRole("button", { name: "Connect an agent" }).click();
+    await page.getByRole("radio", { name: workspace ? "Webhook bot" : /Claude Code/ }).check();
     const next = page.getByRole("button", { name: "Next" });
     await next.click();
     await page.getByLabel("Name", { exact: true }).fill("Room helper");
     await next.click();
-    await page.getByRole("radio", { name: "Selected rooms" }).check();
+
+    if (workspace) await page.getByRole("radio", { name: "Selected rooms" }).check();
     await page.getByRole("checkbox", { name: /launch-planning/ }).check();
     await page.getByRole("checkbox", { name: "general", exact: true }).check();
     await next.click();
@@ -360,7 +370,9 @@ for (const method of ["password", "totp"] as const) {
     await next.click();
 
     const posting = page.waitForRequest(
-      (req) => req.method() === "POST" && req.url().endsWith("/api/v1/admin/agents"),
+      (req) =>
+        req.method() === "POST" &&
+        req.url().endsWith(workspace ? "/api/v1/admin/agents" : "/api/v1/me/agents"),
     );
 
     await page.getByRole("button", { name: "Create agent" }).click();

@@ -165,7 +165,7 @@ it.each(["personal", "workspace"] as const)(
     create.mockRejectedValue(new Error("Offline"));
 
     const draft = serializeDraft({
-      ...emptyDraft(["react"]),
+      ...emptyDraft(kind === "workspace" ? ["react", "fizzy"] : ["react"]),
       client: "codex",
       name: "Helper",
       roomIds: [1, 3],
@@ -183,7 +183,9 @@ it.each(["personal", "workspace"] as const)(
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     fireEvent.click(screen.getByRole("button", { name: "Create agent" }));
     await waitFor(() =>
-      expect(create).toHaveBeenCalledWith(expect.objectContaining({ roomIds: [1] })),
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({ roomIds: [1], capabilities: ["react"] }),
+      ),
     );
   },
 );
@@ -279,7 +281,9 @@ it("restores webhook setup after Google confirmation without storing its URL or 
   expect(create).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByRole("checkbox", { name: "Continue without a webhook URL" }));
   next();
-  expect(screen.getByRole("heading", { name: "Access" })).toBe(document.activeElement);
+  await waitFor(() =>
+    expect(screen.getByRole("heading", { name: "Access" })).toBe(document.activeElement),
+  );
   fireEvent.click(screen.getByRole("button", { name: "Back" }));
   fireEvent.change(screen.getByLabelText("Webhook URL"), {
     target: { value: "https://example.test/private-key" },
@@ -296,7 +300,9 @@ it("restores webhook setup after Google confirmation without storing its URL or 
   next();
   fireEvent.click(screen.getByRole("button", { name: "Create agent" }));
   expect(await screen.findByText("one-time-key")).toBeTruthy();
-  expect(screen.getByRole("heading", { name: "Connect Hooks" })).toBe(document.activeElement);
+  await waitFor(() =>
+    expect(screen.getByRole("heading", { name: "Connect Hooks" })).toBe(document.activeElement),
+  );
   expect(screen.getByRole("note").textContent).toMatch(/bot key now/i);
   expect(create).toHaveBeenLastCalledWith(
     expect.objectContaining({
@@ -361,5 +367,7 @@ it("clears Fizzy when switching to selected rooms and requires a remaining capab
   expect(screen.queryByRole("button", { name: "Create agent" })).toBeNull();
   fireEvent.click(screen.getByRole("checkbox", { name: "React" }));
   next();
-  expect(screen.getByRole("heading", { name: "Connect" })).toBe(document.activeElement);
+  await waitFor(() =>
+    expect(screen.getByRole("heading", { name: "Connect" })).toBe(document.activeElement),
+  );
 });

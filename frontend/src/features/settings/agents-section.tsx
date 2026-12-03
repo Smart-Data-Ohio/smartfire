@@ -419,7 +419,7 @@ function AgentCard({
       </section>
       <div className="settings-actions agents-card-actions">
         <Link to="/agents/$agentId" params={{ agentId: agent.id }} className="button">
-          Profile
+          Profile<span className="visually-hidden"> {agent.name}</span>
         </Link>
         {list.enabled ? (
           <>

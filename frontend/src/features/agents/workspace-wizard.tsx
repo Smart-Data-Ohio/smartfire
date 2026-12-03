@@ -41,6 +41,10 @@ const ACCESS_FIELDS = ["roomIds", "capabilities", "expiresAt"];
 
 const STORAGE = "smartfire.draft.workspace-agent";
 
+function roomCapabilities(capabilities: WizardDraft["capabilities"]) {
+  return capabilities.filter((capability) => capability !== "fizzy");
+}
+
 function readDraft(rooms: WorkspaceAgentSetup["rooms"]) {
   const saved = new URLSearchParams(readWizardDraft(STORAGE) ?? "");
   const parsed = parseDraft(saved.get("wizard") ?? "");
@@ -49,15 +53,19 @@ function readDraft(rooms: WorkspaceAgentSetup["rooms"]) {
     ? restoreRooms(parsed, rooms)
     : emptyDraft(["read_messages", "post_messages", "react"]);
 
-  const changedRooms = parsed !== null && wizard !== parsed && saved.get("scope") === "rooms";
+  const scope: WorkspaceGrantScope = saved.get("scope") === "rooms" ? "rooms" : "workspace";
+  const changedRooms = parsed !== null && wizard !== parsed && scope === "rooms";
 
   return {
-    wizard,
+    wizard:
+      scope === "rooms"
+        ? { ...wizard, capabilities: roomCapabilities(wizard.capabilities) }
+        : wizard,
     changedRooms,
     hadWebhookUrl: saved.has("hadWebhookUrl"),
     webhook: saved.has("webhook"),
     description: saved.get("description") ?? "",
-    scope: saved.get("scope") === "rooms" ? ("rooms" as const) : ("workspace" as const),
+    scope,
     legacy: saved.has("legacy"),
     step:
       parsed === null
@@ -252,7 +260,7 @@ export function WorkspaceWizard({ setup: initialSetup }: { readonly setup: Works
   return (
     <section className="agents-wizard" aria-labelledby="workspace-wizard-title">
       <StepList steps={STEPS} current={step} />
-      <h2 key={view} id="workspace-wizard-title" ref={heading} tabIndex={-1} className="text-title">
+      <h2 id="workspace-wizard-title" ref={heading} tabIndex={-1} className="text-title">
         {created ? `Connect ${created.name}` : STEP_LABELS[step]}
       </h2>
       {created ? (
@@ -370,7 +378,7 @@ export function WorkspaceWizard({ setup: initialSetup }: { readonly setup: Works
                   setScope(next);
 
                   if (next === "rooms")
-                    edit({ capabilities: draft.capabilities.filter((c) => c !== "fizzy") });
+                    edit({ capabilities: roomCapabilities(draft.capabilities) });
                 }}
               />
               {scope === "rooms" && (

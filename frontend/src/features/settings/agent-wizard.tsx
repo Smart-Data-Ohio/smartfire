@@ -191,7 +191,8 @@ export function AgentWizard({
     initialStep === "connect" ? recoveredImageProblem(initial, initial) : null;
 
   const [restored] = useState(() => restoreRooms(initial, list.rooms));
-  const changedRooms = restored !== initial;
+  const [changedRooms, setChangedRooms] = useState(restored !== initial);
+  const [refreshedRooms, setRefreshedRooms] = useState<PersonalAgentList["rooms"] | null>(null);
 
   const [step, setStep] = useState<Step>(
     restoredProblem ? "identity" : changedRooms ? "access" : initialStep,
@@ -252,7 +253,7 @@ export function AgentWizard({
             setCreated(answer);
             onCreated(answer);
           },
-          (error: Error) => {
+          async (error: Error) => {
             pictureUpload.settle(error);
 
             const named = fieldsOf(error);
@@ -260,6 +261,21 @@ export function AgentWizard({
 
             if (first !== undefined) {
               setFields(named);
+
+              if (named.roomIds) {
+                try {
+                  const { rooms } = await meAgents.list();
+                  const pruned = restoreRooms(draft, rooms);
+                  setRefreshedRooms(rooms);
+                  setChangedRooms(pruned !== draft);
+                  edit({ roomIds: pruned.roomIds });
+                } catch (reason) {
+                  setProblem(
+                    reason instanceof Error ? reason.message : "Could not refresh available rooms.",
+                  );
+                }
+              }
+
               setStep(FIELD_STEP.get(first) ?? "identity");
 
               return;
@@ -380,7 +396,7 @@ export function AgentWizard({
           <>
             {changedRooms && <p className="settings-callout">{RESTORED_ROOMS_NOTICE}</p>}
             <AccessFields
-              rooms={list.rooms}
+              rooms={refreshedRooms ?? list.rooms}
               capabilities={list.capabilities}
               roomIds={draft.roomIds}
               granted={draft.capabilities}
