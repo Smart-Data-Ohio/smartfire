@@ -1,10 +1,11 @@
 //! `app/controllers/two_factor`: domain writes are transactional; page rendering stays separate.
 use super::auth::{self, ResponseMode};
 use crate::app::AppCtx;
+use crate::authentication::PasswordSignInProof;
 use crate::concerns::{self, Before, current_session, require_current_user};
 use campfire_api_types::{TwoFactorSetupResponse, TwoFactorSetupState, TwoFactorSetupSubmission};
 use campfire_db::models::audit_log::{Actor, AuditLog, Context, NewAuditLog, Target};
-use campfire_db::{TwoFactorCredential, TwoFactorRememberedDevice, User};
+use campfire_db::{TwoFactorCredential, Tx, User};
 use campfire_kit::{
     Cookie, Ctx, Error, RateLimit, Redirect, Result, SameSite, StatusCode, format, halt,
 };
@@ -169,6 +170,7 @@ pub async fn setup_create(c: &mut Ctx) -> Result {
     .await
     .map_err(Error::internal)?;
     match outcome {
+        crate::authentication::Enrollment::SessionGone => halt(c.head(StatusCode::UNAUTHORIZED)),
         crate::authentication::Enrollment::Enabled => profile(c, mode),
         crate::authentication::Enrollment::Wrong => {
             c.flash().now(
@@ -182,7 +184,24 @@ pub async fn setup_create(c: &mut Ctx) -> Result {
             signed_out,
             session,
         } => {
+            let session_id = session.id;
             c.set_current(concerns::CurrentSession(*session));
+            let now = c.now();
+            // Enrollment refreshes sudo this session already holds, or grants the window a
+            // credentialed sign-in deferred to it. A transfer sign-in earns none here.
+            let held = concerns::session_keys::sudo_verified_for_session(
+                c.session(),
+                Some(session_id),
+                now,
+            );
+            let deferred = concerns::session_keys::take_deferred_sudo(c.session(), session_id, now);
+            if held || deferred {
+                concerns::session_keys::mark_sudo_verified_for_session(
+                    c.session(),
+                    session_id,
+                    now,
+                );
+            }
             // SetupsController#create records the audit after saving enrollment,
             // backup codes and session verification. An audit failure keeps those
             // writes. Session revocation and its durable jobs still commit together.
@@ -274,13 +293,14 @@ async fn render_setup(c: &mut Ctx, status: StatusCode) -> Result {
 
 /// Shared password/transfer/WS14 Google first-factor seam. Pending state grants no session.
 pub async fn begin_session_for(c: &mut Ctx, user: User, method: &str) -> Result {
-    begin_session_response(c, user, method, ResponseMode::Html).await
+    begin_session_response(c, user, method, None, ResponseMode::Html).await
 }
 
 pub async fn begin_session_response(
     c: &mut Ctx,
     user: User,
     method: &str,
+    proof: Option<PasswordSignInProof>,
     mode: ResponseMode,
 ) -> Result {
     let return_url = concerns::post_authenticating_url(c).await?;
@@ -291,33 +311,48 @@ pub async fn begin_session_response(
         .read(move |conn| user_enabled(conn, user_id))
         .await
         .map_err(Error::internal)?;
-    if enabled {
-        let token = c.cookies.signed("two_factor_remember");
-        let remembered = c
-            .app()
-            .db
-            .write(move |tx| {
-                TwoFactorRememberedDevice::find_valid(tx, token.as_deref(), Some(user_id))
-            })
-            .await
-            .map_err(Error::internal)?
-            .is_some();
-        if remembered {
-            concerns::start_new_verified_session_for(c, user.clone()).await?;
-            sign_in_audit(c, user, method.into(), Some("remembered_device")).await?;
-        } else {
+    let token = if enabled {
+        c.cookies.signed("two_factor_remember")
+    } else {
+        None
+    };
+    let factor = token.as_ref().map(|_| "remembered_device");
+    let started = if enabled && token.is_none() {
+        concerns::SessionStart::ChallengeRequired
+    } else {
+        concerns::start_sign_in_session_for(
+            c,
+            user.clone(),
+            proof.clone(),
+            token,
+            credentialed(method),
+        )
+        .await?
+    };
+    match started {
+        concerns::SessionStart::Started(_) => sign_in_audit(c, user, method.into(), factor).await?,
+        concerns::SessionStart::PasswordSignInInvalid => return restart_sign_in(c, mode),
+        concerns::SessionStart::ChallengeRequired => {
             let now = c.now();
             c.session()
                 .insert(concerns::session_keys::RETURN_TO_KEY, return_url);
             concerns::session_keys::stash_two_factor_pending(c.session(), user_id, method, now);
+            concerns::session_keys::stash_two_factor_pending_password(c.session(), proof);
             return mode.challenge(c);
         }
-    } else {
-        concerns::start_new_session_for(c, user.clone()).await?;
-        sign_in_audit(c, user, method.into(), None).await?;
     }
     let return_url = concerns::post_authentication_destination(c, return_url).await?;
     mode.signed_in(c, &return_url)
+}
+/// Sign-in methods that prove a credential and so earn the post-login sudo window. A transfer
+/// link, an unknown method, or any method added later fails closed.
+fn credentialed(method: &str) -> bool {
+    matches!(method, crate::authentication::PASSWORD_SIGN_IN | "google")
+}
+/// Return to sign in when its first factor or pending challenge is no longer valid.
+fn restart_sign_in(c: &mut Ctx, mode: ResponseMode) -> Result {
+    concerns::session_keys::clear_two_factor_pending(c.session());
+    mode.navigate(c, &c.url_for("/app/session/new"))
 }
 fn user_enabled(conn: &campfire_db::Connection, user_id: i64) -> campfire_db::Result<bool> {
     Ok(TwoFactorCredential::for_user(conn, user_id)?.is_some_and(|v| v.enabled()))
@@ -452,39 +487,70 @@ async fn challenge_create_response(c: &mut Ctx, mode: ResponseMode) -> Result {
     let user_id = user.id;
     let code = scalar(c, "code");
     let method = concerns::session_keys::two_factor_pending_method(c.session());
-    let audit_method = method.clone();
+    let grant_sudo = credentialed(&method);
+    let proof = concerns::session_keys::two_factor_pending_password(c.session());
     let mut context = audit_context(c)?;
     context.actor = Some(Actor::from(&user));
     let secrets = c.app().secrets.clone();
-    let notify = c.app().mail.config.two_factor_configured();
+    let encryption = c.app().ar_encryption.clone();
+    let notify_lockout = c.app().mail.config.two_factor_configured();
+    let notify_new_sign_in = c.app().mail.config.security_configured();
+    let remember_device = c.param_str("remember_device") == Some("1");
+    let existing_device_id = c.cookies.signed("device_id");
+    let device_id = existing_device_id
+        .clone()
+        .unwrap_or_else(concerns::new_device_id);
+    #[cfg(feature = "test-support")]
+    crate::authentication::test_hooks::run(
+        &crate::authentication::test_hooks::BEFORE_SESSION_WRITE,
+    )
+    .await;
     let outcome = c
         .app()
         .db
         .write(move |tx| {
             crate::authentication::challenge(
                 tx,
-                user_id,
-                &ArEncryption::new(&secrets),
-                &code,
-                &audit_method,
+                &secrets,
+                &encryption,
+                crate::authentication::ChallengeSignIn {
+                    user_id,
+                    password_proof: proof.as_ref(),
+                    code: &code,
+                    method: &method,
+                    device_id: &device_id,
+                    remember_device,
+                    notify_lockout,
+                    notify_new_sign_in,
+                },
                 &context,
-                notify,
             )
         })
         .await
         .map_err(Error::internal)?;
     match outcome {
-        crate::authentication::Challenge::Gone => {
+        crate::authentication::Challenge::Gone => restart_sign_in(c, mode),
+        crate::authentication::Challenge::Accepted {
+            session,
+            remembered,
+        } => {
             concerns::session_keys::clear_two_factor_pending(c.session());
-            mode.navigate(c, &c.url_for("/app/session/new"))
-        }
-        crate::authentication::Challenge::Accepted(factor) => {
-            concerns::session_keys::clear_two_factor_pending(c.session());
-            concerns::start_new_verified_session_for(c, user.clone()).await?;
-            if c.param_str("remember_device") == Some("1") {
-                remember_device(c, user_id).await?;
+            if existing_device_id.is_none()
+                && let Some(device_id) = &session.device_id
+            {
+                concerns::set_device_cookie(c, device_id)?;
             }
-            sign_in_audit(c, user, method, Some(factor)).await?;
+            concerns::complete_sign_in(c, *session, user, grant_sudo).await?;
+            if let Some(remembered) = remembered {
+                c.cookies.set_signed(
+                    "two_factor_remember",
+                    Cookie::new(remembered.token)
+                        .expires(remembered.expires_at.jiff())
+                        .httponly()
+                        .secure()
+                        .same_site(Some(SameSite::Lax)),
+                )?;
+            }
             let location = concerns::post_authenticating_url(c).await?;
             mode.signed_in(c, &location)
         }
@@ -527,69 +593,80 @@ async fn render_challenge(c: &mut Ctx, status: StatusCode, mode: ResponseMode) -
         ),
     }
 }
-async fn remember_device(c: &mut Ctx, user_id: i64) -> Result<()> {
-    let agent = c.request.user_agent().map(str::to_string);
-    let ip = c.request.remote_ip()?.to_string();
-    let (device, token) = c
-        .app()
-        .db
-        .write(move |tx| {
-            TwoFactorRememberedDevice::create_for(tx, user_id, agent.as_deref(), Some(&ip))
-        })
-        .await
-        .map_err(Error::internal)?;
-    c.cookies.set_signed(
-        "two_factor_remember",
-        Cookie::new(token)
-            .expires(device.expires_at.jiff())
-            .httponly()
-            .secure()
-            .same_site(Some(SameSite::Lax)),
-    )
+/// A passed management confirmation. A Google step-up must also be spent by the write it
+/// confirms ([`Confirmation::spend`]): requests carrying the same cookie each hold a copy.
+enum Confirmation {
+    Credential,
+    Google(concerns::session_keys::GoogleReauthentication),
 }
-
-async fn reauthenticated(c: &mut Ctx, user: &User, reauth: Option<&str>) -> Result<bool> {
-    if let Some(value) = reauth {
-        let value = value.to_owned();
-        if value.chars().all(char::is_whitespace) {
-            return Ok(false);
+impl Confirmation {
+    /// Spends the confirmation with the protected write; `false` when a committed write has
+    /// already spent it or this process never issued it (say, before a restart), and the caller
+    /// then changes nothing.
+    fn spend(&self, tx: &mut Tx<'_>) -> bool {
+        match self {
+            Self::Credential => true,
+            Self::Google(step_up) => tx.spend_confirmation(&step_up.token),
         }
-        let length = value.chars().count();
-        if (6..=10).contains(&length)
-            && value
-                .chars()
-                .all(|ch| ch.is_ascii_digit() || totp::ruby_code_whitespace(ch))
-        {
-            let id = user.id;
-            let code = value.clone();
-            let secrets = c.app().secrets.clone();
-            if c.app()
-                .db
-                .write(move |tx| {
-                    match TwoFactorCredential::for_user(tx.conn(), id)?.filter(|c| c.enabled()) {
-                        Some(mut credential) => {
-                            credential.verify_code(tx, &ArEncryption::new(&secrets), &code)
-                        }
-                        None => Ok(false),
-                    }
-                })
-                .await
-                .map_err(Error::internal)?
-            {
-                return Ok(true);
-            }
-        }
-        let user = user.clone();
-        tokio::task::spawn_blocking(move || user.authenticate(&value))
-            .await
-            .map_err(Error::internal)
-    } else {
-        let now = c.now();
-        Ok(concerns::session_keys::consume_google_reauthentication(
-            c.session(),
-            now,
-        ))
     }
+}
+async fn reauthenticated(
+    c: &mut Ctx,
+    user: &User,
+    reauth: Option<&str>,
+) -> Result<Option<Confirmation>> {
+    Ok(match reauth {
+        Some(value) => credential_confirmed(c, user, value)
+            .await?
+            .then_some(Confirmation::Credential),
+        None => {
+            let now = c.now();
+            let session_id = current_session(c).map(|session| session.id);
+            concerns::session_keys::consume_google_reauthentication_for(
+                c.session(),
+                user.id,
+                session_id,
+                now,
+            )
+            .map(Confirmation::Google)
+        }
+    })
+}
+/// An authenticator code or the password.
+async fn credential_confirmed(c: &mut Ctx, user: &User, value: &str) -> Result<bool> {
+    let value = value.to_owned();
+    if value.chars().all(char::is_whitespace) {
+        return Ok(false);
+    }
+    let length = value.chars().count();
+    if (6..=10).contains(&length)
+        && value
+            .chars()
+            .all(|ch| ch.is_ascii_digit() || totp::ruby_code_whitespace(ch))
+    {
+        let id = user.id;
+        let code = value.clone();
+        let secrets = c.app().secrets.clone();
+        if c.app()
+            .db
+            .write(move |tx| {
+                match TwoFactorCredential::for_user(tx.conn(), id)?.filter(|c| c.enabled()) {
+                    Some(mut credential) => {
+                        credential.verify_code(tx, &ArEncryption::new(&secrets), &code)
+                    }
+                    None => Ok(false),
+                }
+            })
+            .await
+            .map_err(Error::internal)?
+        {
+            return Ok(true);
+        }
+    }
+    let user = user.clone();
+    tokio::task::spawn_blocking(move || user.authenticate(&value))
+        .await
+        .map_err(Error::internal)
 }
 /// The classic confirmation refusal, independent of the transport.
 fn reauthentication_alert(user: &User) -> &'static str {
@@ -635,17 +712,23 @@ pub async fn regenerate_backup_codes(
     if !enabled(c).await? {
         return Ok(ManagementOutcome::NotEnabled);
     }
-    if !reauthenticated(c, &user, reauth).await? {
-        return Ok(ManagementOutcome::Alert(reauthentication_alert(&user)));
-    }
+    let refused = ManagementOutcome::Alert(reauthentication_alert(&user));
+    let Some(confirmation) = reauthenticated(c, &user, reauth).await? else {
+        return Ok(refused);
+    };
     let context = audit_context(c)?;
     let codes = c
         .app()
         .db
-        .write(move |tx| crate::authentication::regenerate_backups(tx, &user, &context))
+        .write(move |tx| {
+            if !confirmation.spend(tx) {
+                return Ok(None);
+            }
+            crate::authentication::regenerate_backups(tx, &user, &context).map(Some)
+        })
         .await
         .map_err(Error::internal)?;
-    Ok(ManagementOutcome::Codes(codes))
+    Ok(codes.map_or(refused, ManagementOutcome::Codes))
 }
 
 /// `DELETE /two_factor_setup` from the retained profile goes, unread, to the SPA's security
@@ -669,9 +752,10 @@ pub async fn disable_two_factor(
     if !enabled(c).await? {
         return Ok(ManagementOutcome::NotEnabled);
     }
-    if !reauthenticated(c, &user, reauth).await? {
-        return Ok(ManagementOutcome::Alert(reauthentication_alert(&user)));
-    }
+    let refused = ManagementOutcome::Alert(reauthentication_alert(&user));
+    let Some(confirmation) = reauthenticated(c, &user, reauth).await? else {
+        return Ok(refused);
+    };
     let context = audit_context(c)?;
     let session = current_session(c)
         .cloned()
@@ -679,9 +763,17 @@ pub async fn disable_two_factor(
     let session = c
         .app()
         .db
-        .write(move |tx| crate::authentication::disable(tx, &user, session, &context))
+        .write(move |tx| {
+            if !confirmation.spend(tx) {
+                return Ok(None);
+            }
+            crate::authentication::disable(tx, &user, session, &context).map(Some)
+        })
         .await
         .map_err(Error::internal)?;
+    let Some(session) = session else {
+        return Ok(refused);
+    };
     c.set_current(concerns::CurrentSession(session));
     c.cookies.delete("two_factor_remember");
     Ok(ManagementOutcome::Notice(
@@ -715,15 +807,26 @@ pub async fn forget_devices(
     )? {
         return Ok(ManagementOutcome::RateLimited);
     }
-    if !reauthenticated(c, &user, reauth).await? {
-        return Ok(ManagementOutcome::Alert(reauthentication_alert(&user)));
-    }
+    let refused = ManagementOutcome::Alert(reauthentication_alert(&user));
+    let Some(confirmation) = reauthenticated(c, &user, reauth).await? else {
+        return Ok(refused);
+    };
     let context = audit_context(c)?;
-    c.app()
+    let spent = c
+        .app()
         .db
-        .write(move |tx| crate::authentication::revoke_devices(tx, &user, id, all, &context))
+        .write(move |tx| {
+            if !confirmation.spend(tx) {
+                return Ok(false);
+            }
+            crate::authentication::revoke_devices(tx, &user, id, all, &context)?;
+            Ok(true)
+        })
         .await
         .map_err(Error::internal)?;
+    if !spent {
+        return Ok(refused);
+    }
     let notice = if all {
         "All devices forgotten. Every browser will ask for a code at next sign-in."
     } else {
@@ -741,7 +844,15 @@ pub async fn reauthentication_create(c: &mut Ctx) -> Result {
     if let Some(adapter) = c.app().two_factor.google()
         && linked_subject(c, id).await?.is_some()
     {
-        return adapter.start(c, id);
+        let response = adapter.start(c, id)?;
+        // The flow belongs to the database session that started it.
+        let session_id = current_session(c).map(|session| session.id);
+        let key = crate::integrations::google::sign_in::FLOW_SESSION_KEY;
+        if let Some(mut flow) = c.session().get(key).cloned() {
+            flow["session_id"] = json!(session_id);
+            c.session().insert(key, flow);
+        }
+        return Ok(response);
     }
     google_reauth_alert(c, "Google confirmation needs a linked Google account.").await
 }
@@ -780,17 +891,20 @@ async fn google_reauth_alert(c: &mut Ctx, alert: &str) -> Result {
     )
 }
 /// Trusted callback only: WS14 has consumed the flow and verified the signature, audience,
-/// issuer, expiry/domain/nonce. flow_user_id belongs to that flow, never raw request params.
+/// issuer, expiry, domain, nonce and issuance time. `flow_user_id` and `flow_session_id` belong
+/// to that flow; a flow started by another member or database session has expired.
 #[allow(dead_code)]
 pub async fn finish_google_reauthentication(
     c: &mut Ctx,
     flow_user_id: i64,
+    flow_session_id: Option<i64>,
     verified_subject: &str,
-    auth_time: Option<f64>,
 ) -> Result {
+    let session_id = current_session(c).map(|session| session.id);
     let Some(user) = concerns::current_user(c)
         .cloned()
         .filter(|user| user.id == flow_user_id)
+        .filter(|_| session_id.is_some() && flow_session_id == session_id)
     else {
         let path = if concerns::signed_in(c) {
             reauth_profile(c).await?
@@ -805,17 +919,22 @@ pub async fn finish_google_reauthentication(
             },
         );
     };
-    if !auth_time.is_some_and(|at| at > (c.now().as_second() - 330) as f64) {
-        return google_reauth_alert(c, "Google confirmation failed. Try again.").await;
-    }
-    if linked_subject(c, user.id).await?.as_deref() != Some(verified_subject) {
+    if verified_subject.trim().is_empty()
+        || linked_subject(c, user.id).await?.as_deref() != Some(verified_subject)
+    {
         return google_reauth_alert(
             c,
             "That Google account is not linked here. Confirm with the Google account you sign in with.",
         ).await;
     }
     let now = c.now();
-    concerns::session_keys::mark_reauthenticated(c.session(), now);
+    let session_id = session_id.expect("checked above");
+    let issued =
+        concerns::session_keys::mark_reauthenticated_for(c.session(), user.id, session_id, now);
+    c.app().db.issue_confirmation(
+        &issued.token,
+        campfire_db::Timestamp::from_jiff(issued.expires_at),
+    );
     let context = audit_context(c)?;
     c.app()
         .db

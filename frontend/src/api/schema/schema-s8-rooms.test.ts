@@ -84,6 +84,28 @@ describe("S8 room management schemas", () => {
       Schema.decodeUnknownSync(CreateRoom)({ type: "open", name: null, iconName: null }),
     ).toThrow();
     roundTrips(CreateRoom, { type: "open", clientRoomId: "room-key", name: null, iconName: null });
+    roundTrips(CreateRoom, {
+      type: "open",
+      clientRoomId: "room-key",
+      name: "test",
+      iconName: null,
+      userIds: [7],
+    });
+    roundTrips(CreateRoom, {
+      type: "open",
+      clientRoomId: "room-key",
+      name: "all-hands",
+      iconName: null,
+      addEveryone: true,
+    });
+    roundTrips(CreateRoom, {
+      type: "open",
+      clientRoomId: "room-key",
+      name: "team",
+      iconName: null,
+      userIds: [7],
+      addEveryone: false,
+    });
     roundTrips(UpdateRoom, { type: "open" });
     roundTrips(UpdateRoom, { type: "open", voiceBitrate: null });
     roundTrips(UpdateRoom, { type: "open", voiceBitrate: 384_000 });
@@ -97,20 +119,38 @@ describe("S8 room management schemas", () => {
         iconName: null,
         userIds: [7],
       });
+      roundTrips(UpdateRoom, { type });
+      roundTrips(UpdateRoom, { type, topic: "Planning" });
       roundTrips(UpdateRoom, { type, userIds: [] });
       roundTrips(UpdateRoom, { type, userIds: [7], voiceBitrate: null });
       roundTrips(UpdateRoom, { type, userIds: [7], voiceBitrate: 384_000 });
       roundTrips(UpdateRoom, { type, name: null, iconName: null, userIds: [7] });
     }
 
+    // Creating a room with chosen members needs the list; an update may leave it out.
+    expect(() =>
+      Schema.decodeUnknownSync(CreateRoom)({
+        type: "closed",
+        clientRoomId: "k",
+        name: null,
+        iconName: null,
+      }),
+    ).toThrow();
+
     for (const value of [
       { type: "direct", name: null, iconName: null, userIds: [] },
-      { type: "closed", name: null, iconName: null },
       { type: "stage", userIds: [""] },
       { type: "voice", userIds: null },
     ]) {
       expect(() => Schema.decodeUnknownSync(CreateRoom)(value)).toThrow();
       expect(() => Schema.decodeUnknownSync(UpdateRoom)(value)).toThrow();
+    }
+
+    for (const value of [
+      { type: "open", clientRoomId: "k", name: null, iconName: null, userIds: null },
+      { type: "open", clientRoomId: "k", name: null, iconName: null, addEveryone: "true" },
+    ]) {
+      expect(() => Schema.decodeUnknownSync(CreateRoom)(value)).toThrow();
     }
   });
 

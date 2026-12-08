@@ -7,7 +7,7 @@
 
 use campfire_api_types as api;
 use campfire_app::app::AppCtx;
-use campfire_db::{Involvement, Membership, RoomCategory, RoomType};
+use campfire_db::{Involvement, Membership, RoomCategory};
 use campfire_kit::{Ctx, Error, Result, StatusCode};
 use campfire_rooms::controllers::rooms::involvements;
 use campfire_runtime::concerns::{self, cast_integer};
@@ -15,7 +15,7 @@ use campfire_runtime::context::db_error;
 
 use crate::dto;
 use crate::endpoints::{before_actions, body, set_room};
-use crate::error::{fail, validation};
+use crate::error::fail;
 
 endpoint!(
     /// `POST /api/v1/room_categories`
@@ -116,11 +116,16 @@ async fn delete_category(c: &mut Ctx) -> Result {
     before_actions(c).await?;
     let user_id = concerns::require_current_user(c)?.id;
     let id = path_category_id(c)?;
-    c.app()
+    let pruned_mute = c
+        .app()
         .db
-        .write(move |tx| owned(tx.conn(), user_id, id)?.destroy(tx))
+        .write(move |tx| owned(tx.conn(), user_id, id)?.destroy_and_report_mute_prune(tx))
         .await
         .map_err(db_error)?;
+    if pruned_mute {
+        let settings = crate::settings::load(c, user_id).await?;
+        campfire_app::cable::sync::settings_updated(&c.app().cable, settings);
+    }
     Ok(c.head(StatusCode::NO_CONTENT))
 }
 
@@ -167,14 +172,11 @@ async fn row(c: &Ctx, membership_id: i64) -> Result<api::SidebarRow> {
 
 async fn put_category(c: &mut Ctx) -> Result {
     before_actions(c).await?;
-    let (mut membership, room) = set_room(c).await?;
-    let api::AssignRoomCategory { room_category_id } = body(c).await?;
-    if !matches!(room.room_type, RoomType::Open | RoomType::Closed) {
-        return Err(fail(
-            c,
-            validation("roomCategoryId", "can only be set on a channel"),
-        ));
-    }
+    let (mut membership, _) = set_room(c).await?;
+    let api::AssignRoomCategory {
+        room_category_id,
+        unfavorite,
+    } = body(c).await?;
     let membership_id = membership.id;
     let user_id = membership.user_id;
     c.app()
@@ -184,7 +186,7 @@ async fn put_category(c: &mut Ctx) -> Result {
             let category_id = room_category_id
                 .map(|id| owned(tx.conn(), user_id, id).map(|row| row.id))
                 .transpose()?;
-            membership.update_category(tx, category_id)
+            membership.update_category_and_favorite(tx, category_id, unfavorite.unwrap_or(false))
         })
         .await
         .map_err(db_error)?;
@@ -321,11 +323,20 @@ async fn patch_workspace_category(c: &mut Ctx) -> Result {
 async fn delete_workspace_category(c: &mut Ctx) -> Result {
     crate::admin::administrator(c).await?;
     let id = path_category_id(c)?;
-    c.app()
+    let pruned_users = c
+        .app()
         .db
-        .write(move |tx| campfire_db::WorkspaceCategory::find(tx.conn(), id)?.destroy(tx))
+        .write(move |tx| {
+            campfire_db::WorkspaceCategory::find(tx.conn(), id)?.destroy_returning_pruned_users(tx)
+        })
         .await
         .map_err(db_error)?;
+    for user_id in pruned_users {
+        if c.app().cable.sync_connected(user_id) {
+            let settings = crate::settings::load(c, user_id).await?;
+            campfire_app::cable::sync::settings_updated(&c.app().cable, settings);
+        }
+    }
     Ok(c.head(StatusCode::NO_CONTENT))
 }
 

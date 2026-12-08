@@ -184,7 +184,8 @@ impl ThreadMembership {
     }
 
     /// `ThreadMembership.join!(thread, user)`: the user must be a member of the thread's room
-    /// (`find_by!`, so `RecordNotFound` otherwise); then `find_or_create_by!`.
+    /// (`find_by!`, so `RecordNotFound` otherwise); then `find_or_create_by!`. A person joining a
+    /// direct room's thread is involved in everything, like the members enrolled when it started.
     pub fn join(tx: &mut Tx<'_>, thread_id: i64, user_id: i64) -> Result<Self> {
         let thread = ChannelThread::find(tx.conn(), thread_id)?;
         Membership::find_by_room_and_user(tx.conn(), thread.room_id, user_id)?
@@ -197,7 +198,21 @@ impl ThreadMembership {
         if let Some(existing) = Self::find_by_thread_and_user(tx.conn(), thread_id, user_id)? {
             return Ok(existing);
         }
-        Self::create(tx, thread_id, user_id, ThreadInvolvement::Mentions)
+        let involvement = if Self::direct_human(tx.conn(), &thread, user_id)? {
+            ThreadInvolvement::Everything
+        } else {
+            ThreadInvolvement::Mentions
+        };
+        Self::create(tx, thread_id, user_id, involvement)
+    }
+
+    /// Whether `user_id` is an active human in the thread's room and that room is direct.
+    fn direct_human(conn: &Connection, thread: &ChannelThread, user_id: i64) -> Result<bool> {
+        if !super::room::Room::find(conn, thread.room_id)?.direct() {
+            return Ok(false);
+        }
+        let user = super::user::User::find(conn, user_id)?;
+        Ok(user.is_active() && !user.is_bot())
     }
 
     /// `ThreadMembership.create!(thread:, user:, involvement:)`: `joined_at` defaults to now.
@@ -276,7 +291,52 @@ impl ThreadMembership {
         self.unread_at = None;
         self.last_read_message_id = read_through;
         self.updated_at = updated_at;
+        crate::ActivityItem::mark_thread_messages_read(
+            tx,
+            self.user_id,
+            self.thread_id,
+            read_through,
+        )?;
         Ok(())
+    }
+
+    /// Marks every readable thread membership for `user_id` in `room_id` read, advancing
+    /// `last_read_message_id` to the current newest message. Returns every readable thread id in
+    /// the room (independent of `unread_at` so `thread.read` publication slots never depend on
+    /// ignore-suppressed unread writes, I1).
+    pub fn read_all_in_room(tx: &mut Tx<'_>, room_id: i64, user_id: i64) -> Result<Vec<i64>> {
+        let readable = super::channel_thread::readable_by_sql(
+            "thread_memberships.thread_id",
+            "thread_memberships.user_id",
+        );
+        let thread_ids: Vec<i64> = query_all(
+            tx.conn(),
+            &format!(
+                r#"SELECT "thread_memberships"."thread_id"
+                   FROM "thread_memberships"
+                   INNER JOIN "channel_threads" ON "channel_threads"."id" = "thread_memberships"."thread_id"
+                   WHERE "channel_threads"."room_id" = ?1
+                     AND "thread_memberships"."user_id" = ?2
+                     AND ({readable})
+                   ORDER BY "thread_memberships"."thread_id""#
+            ),
+            params![room_id, user_id],
+            |row| row.get(0),
+        )?;
+        let now = tx.now();
+        tx.conn().execute(
+            &format!(
+                r#"UPDATE "thread_memberships"
+                   SET "unread_at" = NULL,
+                       "last_read_message_id" = MAX(COALESCE("last_read_message_id", 0), COALESCE((SELECT MAX("id") FROM "messages"), 0)),
+                       "updated_at" = CASE WHEN "unread_at" IS NULL THEN "updated_at" ELSE ?1 END
+                   WHERE "user_id" = ?2
+                     AND "thread_id" IN (SELECT "id" FROM "channel_threads" WHERE "room_id" = ?3)
+                     AND ({readable})"#
+            ),
+            params![now, user_id, room_id],
+        )?;
+        Ok(thread_ids)
     }
 
     pub fn unread(&self) -> bool {

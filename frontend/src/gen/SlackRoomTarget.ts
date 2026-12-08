@@ -3,4 +3,4 @@
 /**
  * A room a conversation can merge into.
  */
-export type SlackRoomTarget = { id: number, name: string, };
+export type SlackRoomTarget = { id: number, name: string, kind: string, };

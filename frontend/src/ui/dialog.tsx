@@ -21,7 +21,8 @@ interface DialogProps {
   readonly description?: ReactNode;
   /** "alertdialog" for confirmations: no close button, and a backdrop click doesn't dismiss. */
   readonly role?: "dialog" | "alertdialog";
-  readonly size?: "sm" | "md";
+  /** "lg" for a multi-step flow with rows of controls (an import); a phone sheet is full height. */
+  readonly size?: "sm" | "md" | "lg";
   readonly footer?: ReactNode;
   readonly children?: ReactNode;
   /** Where focus goes on close when whatever opened the dialog has gone (a deleted item's menu). */

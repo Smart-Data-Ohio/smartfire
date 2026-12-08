@@ -113,13 +113,20 @@ function ThreadSubtitle({
   );
 }
 
-/** Follow (every reply notifies) or unfollow (mentions only). */
+/**
+ * Follow (every reply notifies) or unfollow (mentions only). Hidden while the viewer's membership
+ * is unknown (a `thread.read` kept the pane's detail from placing it, and it's being asked for
+ * again): "Follow" could be offered for a thread the viewer already follows.
+ */
 function FollowButton({ threadId }: { readonly threadId: number }) {
-  const following = useStore(
-    (state) => state.threadMemberships[threadId]?.involvement === "everything",
-  );
-
+  const membership = useStore((state) => state.threadMemberships[threadId]);
   const [busy, setBusy] = useState(false);
+
+  if (membership === undefined) {
+    return null;
+  }
+
+  const following = membership?.involvement === "everything";
 
   const toggle = () => {
     setBusy(true);
@@ -695,14 +702,15 @@ export function ThreadPane({
     void navigate({ href: `/app${elsewhere}`, replace: true });
   }, [elsewhere, navigate]);
 
-  // Viewing it reads it: now, and whenever a reply makes it unread while it's on screen.
+  // Viewing it reads it: now, and whenever a reply makes it unread while it's on screen. A window
+  // left unattended doesn't count as viewing: the reply stays unread until the person is back.
   useEffect(() => {
     if (status !== "ready" || !unread) {
       return;
     }
 
     const markIfVisible = () => {
-      if (document.visibilityState === "visible") {
+      if (document.visibilityState === "visible" && actions.isRecentlyActive()) {
         void actions.threads.markRead(threadId).catch(() => undefined);
       }
     };
@@ -710,7 +718,12 @@ export function ThreadPane({
     markIfVisible();
     document.addEventListener("visibilitychange", markIfVisible);
 
-    return () => document.removeEventListener("visibilitychange", markIfVisible);
+    const stopWatching = actions.onActive(markIfVisible);
+
+    return () => {
+      document.removeEventListener("visibilitychange", markIfVisible);
+      stopWatching();
+    };
   }, [status, unread, threadId]);
 
   if (elsewhere !== null) {

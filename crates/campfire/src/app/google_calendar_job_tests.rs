@@ -74,6 +74,7 @@ async fn google_calendar_cleanup_deletes_before_revoke_and_does_not_revoke_after
         vec!["gone".into(), "copy".into()],
         json!(blob.clone()),
         None,
+        support::cleanup_owner(DAVID),
     )
     .await
     .unwrap();
@@ -94,9 +95,15 @@ async fn google_calendar_cleanup_deletes_before_revoke_and_does_not_revoke_after
     );
     r.calls.lock().unwrap().clear();
     r.answer(429, json!({}));
-    let e = calendar::cleanup(&a.booted.app, vec!["copy".into()], json!(blob), None)
-        .await
-        .unwrap_err();
+    let e = calendar::cleanup(
+        &a.booted.app,
+        vec!["copy".into()],
+        json!(blob),
+        None,
+        support::cleanup_owner(DAVID),
+    )
+    .await
+    .unwrap_err();
     assert!(e.unavailable());
     assert_eq!(r.calls.lock().unwrap().len(), 1);
     assert!(r.answers.lock().unwrap().is_empty());
@@ -105,16 +112,22 @@ async fn google_calendar_cleanup_deletes_before_revoke_and_does_not_revoke_after
 async fn google_calendar_cleanup_skips_unreadable_blob_and_supports_legacy_snapshot() {
     let (a, r) = app().await;
     for value in [Value::Null, json!("tampered"), json!({})] {
-        calendar::cleanup(&a.booted.app, vec!["copy".into()], value, Some(1))
+        calendar::cleanup(&a.booted.app, vec!["copy".into()], value, Some(1), None)
             .await
             .unwrap();
     }
     assert!(r.calls.lock().unwrap().is_empty());
     r.answer(200, json!({}));
     let legacy = json!({"access_token":"access-token","refresh_token":"refresh-token","access_token_expires_at":now(&a).since(jiff::SignedDuration::from_hours(1)).jiff().to_string()});
-    calendar::cleanup(&a.booted.app, vec![], legacy, None)
-        .await
-        .unwrap();
+    calendar::cleanup(
+        &a.booted.app,
+        vec![],
+        legacy,
+        None,
+        support::cleanup_owner(DAVID),
+    )
+    .await
+    .unwrap();
     assert_eq!(
         *r.calls.lock().unwrap(),
         vec![
@@ -123,9 +136,15 @@ async fn google_calendar_cleanup_skips_unreadable_blob_and_supports_legacy_snaps
     );
     r.calls.lock().unwrap().clear();
     r.answer(200, json!({}));
-    calendar::cleanup(&a.booted.app, vec![], json!(blob(&a)), None)
-        .await
-        .unwrap();
+    calendar::cleanup(
+        &a.booted.app,
+        vec![],
+        json!(blob(&a)),
+        None,
+        support::cleanup_owner(DAVID),
+    )
+    .await
+    .unwrap();
     assert_eq!(
         *r.calls.lock().unwrap(),
         vec![
@@ -534,6 +553,7 @@ async fn google_cleanup_job_deletes_with_snapshot_then_revokes_without_retry_on_
                     vec!["first-id".into(), "second-id".into()],
                     json!(snapshot),
                     None,
+                    super::google_api_tests::cleanup_owner(DAVID),
                 ))));
                 Ok(())
             })

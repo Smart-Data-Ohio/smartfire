@@ -81,7 +81,7 @@ export function privacyChoice(allowed: readonly RoomKind[]): "both" | "open" | "
   return open ? "open" : "closed";
 }
 
-/** Everyone joins an open room; every other kind has a chosen member list. */
+/** Whether the kind has a dedicated member-management step/tab (public channels are open to join). */
 export function hasMemberList(kind: RoomKind): boolean {
   return kind !== "open" && kind !== "direct";
 }
@@ -111,6 +111,8 @@ export interface RoomDraft {
   readonly name: string;
   readonly iconName: string | null;
   readonly userIds: readonly number[];
+  /** Creation only for public channels; when true, grant membership to every active user. */
+  readonly addEveryone?: boolean;
   /** Settings only; creation starts without a topic. */
   readonly topic?: string;
   /** Settings only, in bits per second; `null` is the default. Absent leaves it alone. */
@@ -138,7 +140,13 @@ export function createBody(
 
   switch (kind) {
     case "open":
-      return { type: "open", clientRoomId, name, iconName };
+      if (draft.addEveryone === true) {
+        return { type: "open", clientRoomId, name, iconName, addEveryone: true };
+      }
+
+      return userIds.length > 0
+        ? { type: "open", clientRoomId, name, iconName, userIds }
+        : { type: "open", clientRoomId, name, iconName };
     case "closed":
       return { type: "closed", clientRoomId, name, iconName, userIds };
     case "voice":
@@ -150,9 +158,19 @@ export function createBody(
   }
 }
 
+/** Whether `draft` holds a different set of people from `saved` (order and repeats aside). */
+function membersChanged(saved: readonly number[], draft: readonly number[]): boolean {
+  const before = new Set(saved);
+  const after = new Set(draft);
+
+  return before.size !== after.size || [...after].some((id) => !before.has(id));
+}
+
 /**
  * The PATCH for `draft` against the loaded `form`: unchanged attributes are left out (so a legacy
- * icon the server no longer knows stays writable), and the member list is always the full set.
+ * icon the server no longer knows stays writable). The member list, the full set, goes only when
+ * it changed or the room changes type: someone who left while the form was open isn't put back
+ * by a rename.
  */
 export function updateBody(form: RoomForm, kind: ManagedKind, draft: RoomDraft): UpdateRoom {
   const name = draft.name.trim();
@@ -183,19 +201,22 @@ export function updateBody(form: RoomForm, kind: ManagedKind, draft: RoomDraft):
     ...limitChange,
   };
 
-  const userIds = [...new Set(draft.userIds)];
+  const members =
+    kind !== form.type || membersChanged(form.userIds, draft.userIds)
+      ? { ...changes, userIds: [...new Set(draft.userIds)] }
+      : changes;
 
   switch (kind) {
     case "open":
       return { type: "open", ...changes };
     case "closed":
-      return { type: "closed", ...changes, userIds };
+      return { type: "closed", ...members };
     case "voice":
-      return { type: "voice", ...changes, userIds };
+      return { type: "voice", ...members };
     case "stage":
-      return { type: "stage", ...changes, userIds };
+      return { type: "stage", ...members };
     case "board":
-      return { type: "board", ...changes, userIds };
+      return { type: "board", ...members };
   }
 }
 
@@ -245,12 +266,7 @@ export function isDirty(form: RoomForm, kind: RoomKind, draft: RoomDraft): boole
   if (draft.voiceUserLimit !== undefined && draft.voiceUserLimit !== form.voiceUserLimit)
     return true;
 
-  if (!hasMemberList(kind)) return false;
-
-  const before = new Set(form.userIds);
-  const after = new Set(draft.userIds);
-
-  return before.size !== after.size || [...after].some((id) => !before.has(id));
+  return hasMemberList(kind) && membersChanged(form.userIds, draft.userIds);
 }
 
 /**
@@ -304,4 +320,20 @@ export function roomIconLook(
 /** The room names the dialogs show in their titles: `#general`, or the name alone for calls. */
 export function roomLabel(kind: RoomKind, name: string): string {
   return kind === "open" || kind === "closed" ? `#${name}` : name;
+}
+
+const LEAVE_NOUNS = {
+  open: "channel",
+  closed: "channel",
+  board: "board",
+  voice: "voice channel",
+  stage: "stage",
+} as const satisfies Record<ManagedKind, string>;
+
+/**
+ * What leaving calls a room that isn't a DM ("Leave channel", "Leave this voice channel"); a DM is
+ * left as a group.
+ */
+export function leaveNoun(kind: ManagedKind): string {
+  return LEAVE_NOUNS[kind];
 }

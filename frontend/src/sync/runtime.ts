@@ -1,4 +1,4 @@
-import { type Effect, Layer, ManagedRuntime } from "effect";
+import { Effect, Exit, Layer, ManagedRuntime } from "effect";
 import { workList } from "../api/board-endpoints.ts";
 import type { GithubCardScope } from "../api/cards-endpoints.ts";
 import { ApiClient, ApiConfig, endpointUrl } from "../api/client.ts";
@@ -13,6 +13,7 @@ import type { EventPrefill } from "../api/event-endpoints.ts";
 import type { FizzyMessageScope } from "../api/fizzy-endpoints.ts";
 import { prepareGooglePicker } from "../api/google-picker.ts";
 import { readMessage } from "../api/message-endpoints.ts";
+import * as swarmApi from "../api/swarm-endpoints.ts";
 import { welcome as readWelcome } from "../api/welcome-endpoints.ts";
 import type { ActivityItem } from "../gen/ActivityItem.ts";
 import type { ActivityState } from "../gen/ActivityState.ts";
@@ -37,6 +38,7 @@ import type { CreateFizzyCard } from "../gen/CreateFizzyCard.ts";
 import type { CreatePoll } from "../gen/CreatePoll.ts";
 import type { CreateRoom } from "../gen/CreateRoom.ts";
 import type { CreateScheduledMessage } from "../gen/CreateScheduledMessage.ts";
+import type { CreateSwarmTask } from "../gen/CreateSwarmTask.ts";
 import type { CreateUpload } from "../gen/CreateUpload.ts";
 import type { CreateWorkHandoff } from "../gen/CreateWorkHandoff.ts";
 import type { CreateWorkLink } from "../gen/CreateWorkLink.ts";
@@ -78,6 +80,7 @@ import type { SavedStatus } from "../gen/SavedStatus.ts";
 import type { ScheduledMessage } from "../gen/ScheduledMessage.ts";
 import type { SubscribeGithubRepository } from "../gen/SubscribeGithubRepository.ts";
 import type { SudoSubmission } from "../gen/SudoSubmission.ts";
+import type { SwarmBudgetInput } from "../gen/SwarmBudgetInput.ts";
 import type { ThreadAccessMembers } from "../gen/ThreadAccessMembers.ts";
 import type { ThreadDetail } from "../gen/ThreadDetail.ts";
 import type { ThreadFilter } from "../gen/ThreadFilter.ts";
@@ -124,7 +127,7 @@ import * as messageViewActions from "./message-view-actions.ts";
 import * as organizeActions from "./organize-actions.ts";
 import { Outbox, type SendOptions } from "./outbox.ts";
 import { Presence } from "./presence.ts";
-import { tryRefreshPushSubscription } from "./push-enrollment.ts";
+import { keepPushSubscriptionFresh } from "./push-enrollment.ts";
 import * as confirmationActions from "./reauthentication.ts";
 import * as roomActions from "./room-actions.ts";
 import { ActionError, type ActionFailure, asAction } from "./run.ts";
@@ -186,22 +189,48 @@ const runEngine = Engine.use((engine) => engine.run);
 
 let started: Promise<void> | null = null;
 
+/** Reads `Presence` synchronously, without building the runtime from a render; `null` before. */
+const withBuiltPresence = <A>(read: (presence: Presence["Service"]) => A) =>
+  runtime.cachedContext === undefined
+    ? null
+    : runtime.runSyncExit(Presence.use((presence) => Effect.sync(() => read(presence))));
+
+/** An `actions.onActive` listener, and how to stop it once `Presence` holds it. */
+interface ActiveRegistration {
+  readonly listener: () => void;
+  stop: (() => void) | null;
+}
+
+/**
+ * `onActive` listeners registered before the runtime existed. A room opened on a cold load
+ * subscribes from its effect before the shell's starts the engine; they join `Presence` before
+ * anything can tell them the tab is in use.
+ */
+const queuedActiveListeners = new Set<ActiveRegistration>();
+
+/** Hands the queued `onActive` listeners to `presence`. */
+const attachQueuedActiveListeners = (presence: Presence["Service"]) => {
+  for (const registration of queuedActiveListeners) {
+    registration.stop = presence.onActive(registration.listener);
+  }
+
+  queuedActiveListeners.clear();
+};
+
 type AppServices = ManagedRuntime.ManagedRuntime.Services<typeof runtime>;
 
 /** Runs an action; failures reject with an `ActionError` whose message is fit to show. */
 export const runAction = <A, E extends ActionFailure>(
   effect: Effect.Effect<A, E, AppServices>,
-): Promise<A> => runtime.runPromise(asAction(effect));
+  signal?: AbortSignal,
+): Promise<A> => runtime.runPromise(asAction(effect), { signal });
 
 /** Message actions (S2). Each lands the server's reply in the store; failures reject. */
 const messages = {
   /** Reads one reachable message without opening or caching its conversation. */
   read: (messageId: number): Promise<MessageRead> => runAction(readMessage(messageId)),
-  edit: (
-    messageId: number,
-    markdown: string,
-    removeDriveFileIds?: readonly string[],
-  ): Promise<MessageDTO> => runAction(messageActions.edit(messageId, markdown, removeDriveFileIds)),
+  edit: (messageId: number, body: Parameters<typeof messageActions.edit>[1]): Promise<MessageDTO> =>
+    runAction(messageActions.edit(messageId, body)),
   source: (messageId: number): Promise<string> => runAction(messageActions.source(messageId)),
   remove: (messageId: number): Promise<void> => runAction(messageActions.remove(messageId)),
   toggleReaction: (
@@ -313,6 +342,8 @@ const activity = {
   /** Marks it read and answers it; then go to `activityDestination(item)`. */
   open: (activityItemId: number): Promise<ActivityItem> =>
     runAction(activityActions.open(activityItemId)),
+  /** Marks every accessible unread activity item read; answers the new unread count. */
+  markAllRead: (): Promise<number> => runAction(activityActions.markAllRead()),
 };
 
 /** The Saved page (S3). Loads never reject; writes show at once and reject on failure. */
@@ -499,7 +530,9 @@ const rooms = {
   update: (roomId: number, body: UpdateRoom): Promise<RoomMutation> =>
     runAction(roomActions.update(roomId, body)),
   remove: (roomId: number): Promise<RoomRemoved> => runAction(roomActions.remove(roomId)),
-  leaveDirect: (roomId: number): Promise<RoomLeft> => runAction(roomActions.leaveDirect(roomId)),
+  leave: (roomId: number): Promise<RoomLeft> => runAction(roomActions.leave(roomId)),
+  /** `leave`, for a group DM. */
+  leaveDirect: (roomId: number): Promise<RoomLeft> => rooms.leave(roomId),
   githubSubscriptions: (roomId: number): Promise<GithubSubscriptionList> =>
     runAction(roomActions.githubSubscriptions(roomId)),
   subscribeRepository: (
@@ -772,6 +805,21 @@ export function onWelcomeStale(listener: () => void): () => void {
 }
 
 export const actions = {
+  swarm: {
+    board: (roomId: number, signal?: AbortSignal) => runAction(swarmApi.board(roomId), signal),
+    enable: (roomId: number, enabled: boolean) => runAction(swarmApi.enable(roomId, enabled)),
+    enroll: (roomId: number, agentId: number, enrolled: boolean) =>
+      runAction(swarmApi.enroll(roomId, agentId, enrolled)),
+    work: (taskId: number, signal?: AbortSignal) => runAction(swarmApi.work(taskId), signal),
+    create: (taskId: number, input: CreateSwarmTask) => runAction(swarmApi.create(taskId, input)),
+    reopen: (taskId: number, expectedAttempt: number) =>
+      runAction(swarmApi.reopen(taskId, { expectedAttempt })),
+    replaceDependencies: (taskId: number, requiresIds: number[]) =>
+      runAction(swarmApi.replaceDependencies(taskId, { requiresIds })),
+    updateBudget: (taskId: number, budget: SwarmBudgetInput) =>
+      runAction(swarmApi.updateBudget(taskId, budget)),
+    clearHold: (taskId: number) => runAction(swarmApi.clearHold(taskId)),
+  },
   chatSounds: { listen: listenForChatSounds, play: playChatSound },
   messageChimes: { follow: followMessageChimes, view: holdChimeView },
   boards: {
@@ -845,8 +893,11 @@ export const actions = {
   start(): Promise<void> {
     started ??= runtime.runPromise(session.start()).then(
       () => {
+        // Before the engine's first `hello`, which counts as input.
+        withBuiltPresence(attachQueuedActiveListeners);
         runtime.runFork(runEngine);
-        void tryRefreshPushSubscription();
+        // Runs once per page: `started` is kept after it succeeds.
+        keepPushSubscriptionFresh();
       },
       (error: Error) => {
         started = null;
@@ -917,7 +968,11 @@ export const actions = {
   },
 
   /** Clears the room's unread state here at once, then on the server. */
-  markRead: (roomId: number): Promise<void> => runtime.runPromise(session.markRead(roomId)),
+  markRead: (roomId: number): Promise<void> => runAction(session.markRead(roomId)),
+
+  /** Explicitly marks rooms read (root, threads, and message inbox items). */
+  markRoomsRead: (roomIds: readonly number[]): Promise<void> =>
+    runAction(session.markRoomsRead(roomIds)),
 
   /**
    * Call on each keystroke (`true`) and on blur/clear (`false`); throttled to 1 per 3 s. In a
@@ -931,7 +986,50 @@ export const actions = {
 
   /** The person did something (typed, clicked, scrolled): the next heartbeat says active. */
   noteActivity(): void {
-    runtime.runFork(Presence.use((presence) => presence.noteActivity));
+    runtime.runFork(
+      Presence.use((presence) =>
+        Effect.suspend(() => {
+          attachQueuedActiveListeners(presence);
+
+          return presence.noteActivity;
+        }),
+      ),
+    );
+  },
+
+  /**
+   * Whether the person used this tab within `IDLE_AFTER_MS`: only then does a message arriving
+   * on screen count as read. False before the sync services exist.
+   */
+  isRecentlyActive(): boolean {
+    const exit = withBuiltPresence((presence) => presence.isRecentlyActive());
+
+    return exit !== null && Exit.isSuccess(exit) && exit.value;
+  },
+
+  /**
+   * Calls `listener` each time the tab turns recently active again; returns the unsubscribe,
+   * which may be called any number of times. Registering before the runtime exists doesn't
+   * build it: the listener waits for `start` (or the first input) to hand it to `Presence`.
+   */
+  onActive(listener: () => void): () => void {
+    // Each registration is its own, even for a listener registered twice.
+    const registration: ActiveRegistration = { listener: () => listener(), stop: null };
+
+    const exit = withBuiltPresence((presence) => {
+      attachQueuedActiveListeners(presence);
+      registration.stop = presence.onActive(registration.listener);
+    });
+
+    if (exit === null || Exit.isFailure(exit)) {
+      queuedActiveListeners.add(registration);
+    }
+
+    return () => {
+      queuedActiveListeners.delete(registration);
+      registration.stop?.();
+      registration.stop = null;
+    };
   },
 };
 

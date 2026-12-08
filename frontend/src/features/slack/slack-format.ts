@@ -2,11 +2,8 @@
 import type { SlackConnectionState } from "../../gen/SlackConnectionState.ts";
 import type { SlackCounts } from "../../gen/SlackCounts.ts";
 import type { SlackPeople } from "../../gen/SlackPeople.ts";
-import type { SlackPlan } from "../../gen/SlackPlan.ts";
-import type { SlackPreset } from "../../gen/SlackPreset.ts";
 import type { SlackRunMode } from "../../gen/SlackRunMode.ts";
 import type { SlackRunSummary } from "../../gen/SlackRunSummary.ts";
-import type { StartSlackImport } from "../../gen/StartSlackImport.ts";
 import { MAX_ISSUE_PAGES } from "./slack-pages.ts";
 
 /** How often an active run's status is read again (the classic page's frame poll). */
@@ -47,7 +44,7 @@ export function personalConnectionSentence(connection: SlackConnectionState): st
     case "rejected":
       return rejected(connection.reason);
     case "none":
-      return "Connect with your Slack account to preview and import your history.";
+      return "Connect with your Slack account to scan and import your DMs.";
   }
 }
 
@@ -119,43 +116,12 @@ export function optional(value: string): string | null {
   return trimmed === "" ? null : trimmed;
 }
 
-/** The plan form as the classic form posts it: the checked conversations in plan order, every row's target. */
-export function importBody(
-  plan: SlackPlan,
-  checked: ReadonlySet<string>,
-  targets: Readonly<Record<string, string>>,
-  preset: SlackPreset,
-  days: { readonly oldest: string; readonly latest: string },
-): StartSlackImport {
-  return {
-    conversationIds: plan.conversations.flatMap(({ conversation }) =>
-      checked.has(conversation.id) ? [conversation.id] : [],
-    ),
-    roomTargets: Object.fromEntries(
-      plan.conversations.map(({ conversation, target }) => [
-        conversation.id,
-        targets[conversation.id] ?? target,
-      ]),
-    ),
-    preset,
-    oldest: optional(days.oldest),
-    latest: optional(days.latest),
-  };
-}
-
 /** The classic pages' confirmations. */
 export const CONFIRM = {
   cancelWorkspace:
     "Cancel this run? It stops at the next step; already-imported records stay until undone.",
   cancelPersonal: "Cancel this run? It stops at the next step.",
   undo: "Undo this import? Imported messages, reactions, pins, and rooms are removed. Your notes room and your own messages stay, as do records matched to existing accounts or rooms.",
-  catchUp:
-    "Run a catch-up import with the same conversations and targets? Already-imported objects are skipped, so it is safe to repeat.",
-  testImport:
-    "Start a test import of the checked conversations (recent messages only)? It can be undone.",
-  fullImport:
-    "Start the full import of the checked conversations (all messages)? It can be undone.",
-  importChecked: "Import the checked conversations? It can be undone.",
   disconnectAdmin: "Disconnect Slack? Imports need a connected account.",
   disconnectPersonal: "Disconnect Slack? Your imported history stays.",
   removeCredentials:

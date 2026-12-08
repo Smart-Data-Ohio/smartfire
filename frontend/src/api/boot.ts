@@ -16,17 +16,22 @@ function inlineBootText(): string | null {
 }
 
 /**
+ * The boot data the Rust shell inlined into this page, or null (the Vite dev server's page, or
+ * one the shell rendered signed out). Screens outside the app's shell read it directly, since
+ * the store's copy is loaded only once the shell starts.
+ */
+export function inlineBoot(): BootData | null {
+  return Option.getOrNull(Option.flatMap(Option.fromNullishOr(inlineBootText()), decodeInlineBoot));
+}
+
+/**
  * The boot data: parsed from the page the Rust shell rendered, else (the Vite dev server's page
  * has none) fetched from `GET /api/v1/boot`, whose CSRF token the client then adopts.
  */
 export const readBoot = Effect.fn("readBoot")(function* () {
-  const inline = Option.flatMap(Option.fromNullishOr(inlineBootText()), decodeInlineBoot);
+  const inline = inlineBoot();
 
-  if (Option.isSome(inline)) {
-    const data: BootData = inline.value;
-
-    return data;
-  }
+  if (inline !== null) return inline;
 
   const client = yield* ApiClient;
   const { csrfToken, ...data } = yield* boot();

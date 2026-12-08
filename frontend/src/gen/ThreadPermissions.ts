@@ -2,7 +2,7 @@
 
 /**
  * What the viewer may do to a thread (`thread_with_facts`' permissions). A moderator is an
- * administrator or the room's creator.
+ * administrator or the room's creator; in a direct room, the thread's creator instead.
  */
 export type ThreadPermissions = {
 /**

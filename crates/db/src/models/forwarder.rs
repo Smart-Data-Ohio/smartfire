@@ -154,8 +154,7 @@ pub fn forward_with_client_ids(
 }
 
 /// `normalize_destinations`: 1 to 5 destinations, each a room of the creator's that isn't a
-/// board, optionally one of its threads that isn't locked (and never in a direct room), with no
-/// destination twice.
+/// board, optionally one of its threads that isn't locked, with no destination twice.
 fn normalize_destinations(
     conn: &Connection,
     destinations: &[Destination],
@@ -186,9 +185,6 @@ fn normalize_destinations(
                 };
                 if !thread.readable_by(conn, creator_id)? {
                     return Ok(Err(invalid("That thread is unavailable")));
-                }
-                if room.direct() {
-                    return Ok(Err(invalid("Direct rooms cannot contain threads")));
                 }
                 if thread.locked_at.is_some() {
                     return Ok(Err(invalid("That thread is locked")));

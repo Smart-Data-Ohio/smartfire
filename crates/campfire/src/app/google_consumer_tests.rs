@@ -1,11 +1,15 @@
 use super::google_api_tests::{self as support, Recorded};
 use crate::{
     controllers::presenters::test_support::{ALL_TALK, DAVID, Req, TestApp},
-    integrations::google::{api, calendar_sync},
+    integrations::google::{api, calendar_sync, entry_sync},
 };
-use campfire_db::{CalendarEvent, Timestamp};
+use campfire_db::{
+    CalendarEvent, Timestamp,
+    models::google_account::{ConnectionGrant, GoogleAccount},
+};
 use campfire_kit::FrozenClock;
 use hyper::Method;
+use rails_compat::ar_encryption::ArEncryption;
 use rusqlite::OptionalExtension;
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
@@ -498,4 +502,232 @@ async fn google_inbound_preloads_events_once_for_both_rails_batch_sizes() {
             calls.len()
         );
     }
+}
+
+async fn response(a: &TestApp, event_id: i64) -> String {
+    a.db()
+        .read(move |c| {
+            Ok(c.query_row(
+                "SELECT response FROM event_attendances WHERE event_id=? AND user_id=?",
+                rusqlite::params![event_id, DAVID],
+                |row| row.get::<_, String>(0),
+            )?)
+        })
+        .await
+        .unwrap()
+}
+
+/// The member's calendar copy of `event_id`, by its Google event id.
+async fn entry(a: &TestApp, event_id: i64) -> Option<String> {
+    a.db()
+        .read(move |c| {
+            Ok(c.query_row(
+                "SELECT google_event_id FROM event_calendar_entries WHERE event_id=? AND user_id=?",
+                [event_id, DAVID],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?)
+        })
+        .await
+        .unwrap()
+}
+
+/// A refresh that finds the member reconnected as another Google account must not look the
+/// first account's event up in the second's calendar: that 404 would decline the RSVP. The
+/// reconnect drops the first account's entries, so the retry, which runs before any publish to
+/// the new account, has nothing to look up either.
+#[tokio::test]
+async fn google_inbound_keeps_rsvps_when_a_reconnect_switches_google_accounts_mid_refresh() {
+    let v = vectors();
+    let case = v["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["spec"]["name"] == "deleted_maybe")
+        .unwrap();
+    let (a, r) = fixture(case).await;
+    let event_id = case["events"][0]["id"].as_i64().unwrap();
+    let before = response(&a, event_id).await;
+    assert!(matches!(before.as_str(), "going" | "maybe"), "{before}");
+    let google_event_id = entry(&a, event_id)
+        .await
+        .expect("the first account's calendar holds a copy");
+    let at = Timestamp::from_jiff(a.booted.app.clock.now());
+    a.db()
+        .write(move |tx| {
+            tx.conn().execute(
+                "UPDATE google_accounts SET access_token_expires_at=? WHERE user_id=?",
+                rusqlite::params![at.ago(jiff::SignedDuration::from_hours(1)), DAVID],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    r.answer_for(
+        Method::POST,
+        "/token",
+        200,
+        json!({"access_token":"late-access-token","expires_in":3600}),
+    );
+    a.booted.app.google.install_api(api::Api::new(
+        support::config(),
+        support::ReconnectMidRefresh::new(
+            r.clone(),
+            &a,
+            at.since(jiff::SignedDuration::from_hours(1)),
+            "sub-other",
+        ),
+    ));
+    let result = calendar_sync::inbound(&a.booted.app, DAVID).await;
+    assert!(
+        matches!(result, Err(api::Error::Unavailable(_))),
+        "{result:?}"
+    );
+    let paths = || {
+        r.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|call| call["path"].clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        paths(),
+        vec![json!("/token")],
+        "no lookup with the other grant"
+    );
+    assert_eq!(
+        response(&a, event_id).await,
+        before,
+        "the RSVP is unchanged"
+    );
+    assert_eq!(
+        entry(&a, event_id).await,
+        None,
+        "the reconnect dropped the first account's entries"
+    );
+
+    let retry = calendar_sync::inbound(&a.booted.app, DAVID).await;
+    assert!(retry.is_ok(), "{retry:?}");
+    assert_eq!(
+        paths(),
+        vec![json!("/token")],
+        "the retry looks nothing up in the new account's calendar"
+    );
+    assert!(
+        r.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|call| !call.to_string().contains(&google_event_id)),
+        "no request names the first account's event"
+    );
+    assert_eq!(
+        response(&a, event_id).await,
+        before,
+        "the RSVP is still unchanged"
+    );
+}
+
+/// A reconnect to another Google account republishes the member's events under the same
+/// deterministic IDs. Until the first publish to the new calendar succeeds, the reserved entry
+/// stands for no copy there, so an inbound retry in between must not read the copy's absence as
+/// a decline. Once published, its absence is an answer again.
+#[tokio::test]
+async fn google_inbound_ignores_a_reconnect_reservation_until_its_first_publish() {
+    let v = vectors();
+    let case = v["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["spec"]["name"] == "deleted_maybe")
+        .unwrap();
+    let (a, r) = fixture(case).await;
+    let event_id = case["events"][0]["id"].as_i64().unwrap();
+    let before = response(&a, event_id).await;
+    assert!(matches!(before.as_str(), "going" | "maybe"), "{before}");
+    let enc = ArEncryption::new(&a.booted.app.secrets);
+    a.db()
+        .write(move |tx| {
+            let expires = tx.now().since(jiff::SignedDuration::from_hours(1));
+            GoogleAccount::save_connection(
+                tx,
+                &enc,
+                ConnectionGrant {
+                    user_id: DAVID,
+                    email: "other@gmail.test".into(),
+                    google_subject: Some("sub-other".into()),
+                    access_token: Some("other-access-token".into()),
+                    refresh_token: Some("other-refresh-token".into()),
+                    access_token_expires_at: Some(expires),
+                    scopes: None,
+                },
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        entry(&a, event_id).await,
+        None,
+        "the reconnect dropped the first account's entries"
+    );
+
+    r.fail_for(Method::POST, api::EVENTS);
+    let published = entry_sync::sync(&a.booted.app, event_id, DAVID).await;
+    assert!(
+        matches!(published, Err(api::Error::Unavailable(_))),
+        "{published:?}"
+    );
+    let google_event_id = entry(&a, event_id)
+        .await
+        .expect("the failed publish keeps its reservation");
+    let requests = || {
+        r.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|call| {
+                format!(
+                    "{} {}",
+                    call["method"].as_str().unwrap(),
+                    call["path"].as_str().unwrap()
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let insert = format!("POST {}", api::EVENTS);
+    assert_eq!(requests(), vec![insert.clone()]);
+
+    let retry = calendar_sync::inbound(&a.booted.app, DAVID).await;
+    assert!(retry.is_ok(), "{retry:?}");
+    assert_eq!(
+        requests(),
+        vec![insert.clone()],
+        "no lookup of a copy never published"
+    );
+    assert_eq!(
+        response(&a, event_id).await,
+        before,
+        "the RSVP is unchanged"
+    );
+
+    r.answer_for(Method::POST, api::EVENTS, 200, json!({}));
+    entry_sync::sync(&a.booted.app, event_id, DAVID)
+        .await
+        .unwrap();
+    calendar_sync::inbound(&a.booted.app, DAVID).await.unwrap();
+    assert_eq!(
+        requests(),
+        vec![
+            insert.clone(),
+            insert,
+            format!("GET {}/{google_event_id}", api::EVENTS)
+        ]
+    );
+    assert_eq!(
+        response(&a, event_id).await,
+        "declined",
+        "a published copy's absence declines"
+    );
 }

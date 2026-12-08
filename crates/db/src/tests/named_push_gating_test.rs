@@ -295,3 +295,60 @@ fn push_routing_thread_messages_wait_for_idle_computers() {
     t.write(move |tx| desktop.refresh(tx, false));
     assert_eq!(thread_push(&t, &thread, &message).len(), 1);
 }
+
+#[test]
+fn push_routing_an_inactive_desktop_hello_starts_idle_and_does_not_hold_pushes() {
+    let t = TestDb::new();
+    let thread = thread(&t, "Background tab", ThreadInvolvement::Everything);
+    let message = post(&t, &thread, "jz", "Background tab notification", None);
+    t.write(|tx| {
+        tx.conn().execute("UPDATE push_subscriptions SET user_agent='iPhone', device_class='mobile' WHERE user_id=?", [id("jason")])?;
+        Ok(())
+    });
+    let lease = t.write(|tx| {
+        let session = crate::Session::start(
+            tx,
+            id("jason"),
+            Some("Mozilla/5.0 (X11; Linux x86_64)"),
+            None,
+        )?;
+        Ok(
+            crate::WorkspacePresenceLease::establish_for_device_with_activity(
+                tx,
+                id("jason"),
+                session.id,
+                Some(crate::DeviceClass::Desktop),
+                false,
+            )?
+            .unwrap(),
+        )
+    });
+    let now = t.now();
+    assert!(!lease.is_active(now));
+    assert!(lease.last_active_at.is_some());
+    let activity = t.read(move |conn| {
+        crate::WorkspacePresenceLease::activity_by_user_id(conn, &[id("jason")], now)
+    });
+    assert_eq!(
+        activity[&id("jason")],
+        crate::models::workspace_presence_lease::WorkspaceActivity {
+            overall: crate::models::workspace_presence_lease::Presence::Idle,
+            active_desktop: false,
+        }
+    );
+    assert_eq!(thread_push(&t, &thread, &message).len(), 1);
+}
+
+#[test]
+fn workspace_presence_lease_is_active_until_idle_after() {
+    let t = TestDb::new();
+    let lease = t.write(|tx| {
+        let session = crate::Session::start(tx, id("jason"), None, None)?;
+        Ok(crate::WorkspacePresenceLease::establish(tx, id("jason"), session.id)?.unwrap())
+    });
+    let idle_after = crate::models::workspace_presence_lease::IDLE_AFTER;
+    let used = lease.last_active_at.unwrap();
+    assert!(lease.is_active(used));
+    assert!(lease.is_active(used.since(idle_after)));
+    assert!(!lease.is_active(used.since(idle_after + jiff::SignedDuration::from_secs(1))));
+}

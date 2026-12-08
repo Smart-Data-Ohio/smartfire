@@ -1,5 +1,5 @@
 //! JSON sync publications and the retained Action Cable channel notifications.
-use campfire_db::models::activity_item::ActivityItemsRemoved;
+use campfire_db::models::activity_item::{ActivityItemsRead, ActivityItemsRemoved};
 use campfire_db::rich_text::RichText;
 use campfire_db::{Connection, Involvement, Membership, Message, Room, UserStatusSettings};
 use serde::Serialize;
@@ -143,6 +143,11 @@ impl Broadcasts {
         sync::activity_removed_later(&self.server, &self.sync, removed);
     }
 
+    /// `activity.read` for bulk-read inbox items (mark all read or room/thread auto-clear).
+    pub fn sync_activity_read(&self, read: ActivityItemsRead) {
+        sync::activity_read_later(&self.server, &self.sync, read);
+    }
+
     /// `scheduled.changed` or `scheduled.removed` for a scheduled message's change.
     pub fn sync_scheduled(
         &self,
@@ -173,8 +178,15 @@ impl Broadcasts {
     }
 
     /// The shared layout changed; each member receives only their visible rooms.
-    pub fn sync_workspace_organized(&self) {
-        sync::workspace_organized_later(&self.server, &self.sync);
+    pub fn sync_workspace_organized(
+        &self,
+        change: campfire_db::models::workspace_category::WorkspaceOrganized,
+    ) {
+        sync::workspace_organized_later(&self.server, &self.sync, change);
+    }
+
+    pub fn sync_workspace_layout_for_user(&self, user_id: i64) {
+        sync::workspace_layout_for_user_later(&self.server, &self.sync, user_id);
     }
 
     /// `poll.updated` and the voter's `poll.ballot` for a vote or a close.
@@ -394,6 +406,10 @@ impl Broadcasts {
         sync::room_removed(&self.server, &self.sync, room.id);
     }
 
+    pub fn sync_management_sidebar_rows(&self, room_id: i64) {
+        sync::management_sidebar_rows_later(&self.server, &self.sync, room_id, None);
+    }
+
     pub fn open_room_create(&self, room: &Room) {
         sync::management_sidebar_rows_later(&self.server, &self.sync, room.id, None);
     }
@@ -442,9 +458,10 @@ fn unread_user_ids(
         .collect::<Vec<_>>();
     let users = UserStatusSettings::for_ids(conn, &ids)?;
     memberships.retain(|membership| {
-        !users
-            .get(&membership.user_id)
-            .is_some_and(|user| user.notification_preferences.muted(room.id, now))
+        !users.get(&membership.user_id).is_some_and(|user| {
+            user.notification_preferences
+                .muted_for_room(membership, room, now)
+        })
     });
     let muted = |membership: &Membership| {
         users

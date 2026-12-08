@@ -36,6 +36,7 @@ import {
   connectGithub,
   createBot,
   createGrant,
+  createWorkspaceAgent,
   credentials,
   disconnectGithub,
   grants,
@@ -48,6 +49,7 @@ import {
   setBotPaused,
   suspendBot,
   updateBot,
+  workspaceSetup,
 } from "../api/bot-endpoints.ts";
 import { oauthClients as listOAuthClients, setOAuthClientBlocked } from "../api/oauth-endpoints.ts";
 import {
@@ -59,20 +61,23 @@ import {
 } from "../api/people-endpoints.ts";
 import { setDndAllowance } from "../api/settings-endpoints.ts";
 import {
+  adminSlackCatalog,
+  cancelAdminSlackCatalog,
+  cancelPersonalSlackCatalog,
   cancelSlackRun,
   disconnectSlack,
   personalSlack,
+  personalSlackCatalog,
   removeSlackCredentials,
   saveSlackCredentials,
-  slackPlan,
+  scanAdminSlackCatalog,
+  scanPersonalSlackCatalog,
   slackRunPage,
   slackRunStatus,
   slackRuns,
   slackSetup,
-  startPersonalSlack,
-  startSlackCatchUp,
-  startSlackDryRun,
-  startSlackImport,
+  startAdminSlackImport,
+  startPersonalDmImport,
   undoSlackRun,
 } from "../api/slack-endpoints.ts";
 import { createSticker, destroySticker, updateSticker } from "../api/sticker-endpoints.ts";
@@ -94,6 +99,7 @@ import type { CreateCredential } from "../gen/CreateCredential.ts";
 import type { CreateGrant } from "../gen/CreateGrant.ts";
 import type { CreateIcon } from "../gen/CreateIcon.ts";
 import type { CreateSticker } from "../gen/CreateSticker.ts";
+import type { CreateWorkspaceAgent } from "../gen/CreateWorkspaceAgent.ts";
 import type { CreateWorkspaceInvite } from "../gen/CreateWorkspaceInvite.ts";
 import type { CredentialCreated } from "../gen/CredentialCreated.ts";
 import type { CredentialList } from "../gen/CredentialList.ts";
@@ -105,18 +111,20 @@ import type { PersonChange } from "../gen/PersonChange.ts";
 import type { PersonRemoved } from "../gen/PersonRemoved.ts";
 import type { PersonRole } from "../gen/PersonRole.ts";
 import type { SaveSlackCredentials } from "../gen/SaveSlackCredentials.ts";
+import type { SlackAdminCatalog } from "../gen/SlackAdminCatalog.ts";
 import type { SlackDisconnected } from "../gen/SlackDisconnected.ts";
 import type { SlackPersonal } from "../gen/SlackPersonal.ts";
-import type { SlackPlan } from "../gen/SlackPlan.ts";
+import type { SlackPersonalCatalog } from "../gen/SlackPersonalCatalog.ts";
 import type { SlackRun } from "../gen/SlackRun.ts";
 import type { SlackRunChange } from "../gen/SlackRunChange.ts";
 import type { SlackRunList } from "../gen/SlackRunList.ts";
 import type { SlackRunPage } from "../gen/SlackRunPage.ts";
 import type { SlackSetup } from "../gen/SlackSetup.ts";
 import type { SlackSetupChange } from "../gen/SlackSetupChange.ts";
-import type { StartPersonalSlackImport } from "../gen/StartPersonalSlackImport.ts";
-import type { StartSlackDryRun } from "../gen/StartSlackDryRun.ts";
-import type { StartSlackImport } from "../gen/StartSlackImport.ts";
+import type { StartAdminSlackImport } from "../gen/StartAdminSlackImport.ts";
+import type { StartPersonalCatalogScan } from "../gen/StartPersonalCatalogScan.ts";
+import type { StartPersonalDmImport } from "../gen/StartPersonalDmImport.ts";
+import type { StartSlackCatalogScan } from "../gen/StartSlackCatalogScan.ts";
 import type { StickerCatalog } from "../gen/StickerCatalog.ts";
 import type { UpdateBot } from "../gen/UpdateBot.ts";
 import type { UpdateSticker } from "../gen/UpdateSticker.ts";
@@ -249,6 +257,8 @@ export const admin = {
 
 /** The chat bot pages: plain promises over the S7 bot endpoints, failing as `admin`'s do. */
 export const bots = {
+  workspaceSetup: () => runAction(workspaceSetup()),
+  createWorkspace: (body: CreateWorkspaceAgent) => runAction(createWorkspaceAgent(body)),
   list: (): Promise<BotList> => runAction(botList()),
 
   create: (body: CreateBot): Promise<BotKey> => runAction(createBot(body)),
@@ -316,20 +326,11 @@ export const slack = {
 
   runs: (): Promise<SlackRunList> => runAction(slackRuns()),
 
-  dryRun: (body: StartSlackDryRun): Promise<SlackRunChange> => runAction(startSlackDryRun(body)),
-
   runPage: (runId: number, page: number | null = null): Promise<SlackRunPage> =>
     runAction(slackRunPage(runId, page)),
 
   status: (admin: boolean, runId: number): Promise<SlackRun> =>
     runAction(slackRunStatus(admin, runId)),
-
-  plan: (runId: number): Promise<SlackPlan> => runAction(slackPlan(runId)),
-
-  startImport: (runId: number, body: StartSlackImport): Promise<SlackRunChange> =>
-    runAction(startSlackImport(runId, body)),
-
-  catchUp: (runId: number): Promise<SlackRunChange> => runAction(startSlackCatchUp(runId)),
 
   cancel: (admin: boolean, runId: number): Promise<SlackRunChange> =>
     runAction(cancelSlackRun(admin, runId)),
@@ -339,16 +340,34 @@ export const slack = {
 
   personal: (): Promise<SlackPersonal> => runAction(personalSlack()),
 
-  startPersonal: (body: StartPersonalSlackImport): Promise<SlackRunChange> =>
-    runAction(startPersonalSlack(body)),
-
   disconnect: (): Promise<SlackDisconnected> => runAction(disconnectSlack()),
+
+  adminCatalog: (): Promise<SlackAdminCatalog> => runAction(adminSlackCatalog()),
+
+  scanAdminCatalog: (body: StartSlackCatalogScan): Promise<SlackAdminCatalog> =>
+    runAction(scanAdminSlackCatalog(body)),
+
+  cancelAdminCatalog: (): Promise<SlackAdminCatalog> => runAction(cancelAdminSlackCatalog()),
+
+  startAdminImport: (body: StartAdminSlackImport): Promise<SlackRunChange> =>
+    runAction(startAdminSlackImport(body)),
+
+  personalCatalog: (): Promise<SlackPersonalCatalog> => runAction(personalSlackCatalog()),
+
+  scanPersonalCatalog: (body: StartPersonalCatalogScan): Promise<SlackPersonalCatalog> =>
+    runAction(scanPersonalSlackCatalog(body)),
+
+  cancelPersonalCatalog: (): Promise<SlackPersonalCatalog> =>
+    runAction(cancelPersonalSlackCatalog()),
+
+  startPersonalDmImport: (body: StartPersonalDmImport): Promise<SlackRunChange> =>
+    runAction(startPersonalDmImport(body)),
 };
 
 /** The people pages over the S7 people endpoints; see `peoplePagesOver`. */
 export const peoplePages = peoplePagesOver({
   directory: () => runAction(peopleDirectory()),
-  profile: (userId) => runAction(personProfile(userId)),
+  profile: (userId, card) => runAction(personProfile(userId, card)),
   setBanned: (userId, banned) => runAction(setBanned(userId, banned)),
   setDndAllowance: (userId, allowed) => runAction(setDndAllowance(userId, allowed)),
 });

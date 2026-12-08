@@ -18,7 +18,7 @@ ownerId: number | null, status: AgentStatus,
 /**
  * Up to 200 characters; `null` for none.
  */
-statusNote: string | null, suspended: boolean, createdAt: string,
+statusNote: string | null, suspended: boolean, paused: boolean, createdAt: string,
 /**
  * "since …" beside the status; `null` until the status first changes.
  */

@@ -15,13 +15,13 @@ interface NotificationTarget {
 export function notificationPath(notification: Pick<Notification, "data">): string | null {
   const data: unknown = notification.data;
 
-  try {
-    return data instanceof Object && "path" in data && String(data.path) === data.path
-      ? data.path
-      : null;
-  } catch {
-    return null;
-  }
+  return data instanceof Object &&
+    !Array.isArray(data) &&
+    "path" in data &&
+    !(data.path instanceof Object) &&
+    String(data.path) === data.path
+    ? data.path
+    : null;
 }
 
 /** `URL.parse`, which iOS before 18 doesn't have. */
@@ -33,11 +33,15 @@ function parseUrl(url: string, base?: string): URL | null {
   }
 }
 
-/** Opens classic push paths at their SPA URL; a missing or foreign path opens the app's home. */
+/** Opens classic push paths at their SPA URL; a missing, non-HTTP(S) or foreign path opens `/app/`. */
 export function resolveNotificationTarget(path: string | null, origin: string): NotificationTarget {
   const url = path ? parseUrl(path, origin) : null;
 
-  if (url === null || url.origin !== origin) {
+  if (
+    url === null ||
+    url.origin !== origin ||
+    (url.protocol !== "https:" && url.protocol !== "http:")
+  ) {
     return { url: `${origin}/app/`, spaHref: "/app/" };
   }
 

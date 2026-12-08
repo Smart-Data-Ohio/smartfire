@@ -9,6 +9,107 @@ import {
 } from "./cache.ts";
 import { canCache, isSpaAsset, requestPolicy } from "./policy.ts";
 
+/** Precache requests in flight at once: a phone installs a few hundred files before push works. */
+export const PRECACHE_CONCURRENCY = 8;
+
+/** The media type a fingerprinted asset with each extension is served as. */
+const ASSET_TYPES: ReadonlyMap<string, string> = new Map([
+  ["js", "text/javascript"],
+  ["mjs", "text/javascript"],
+  ["css", "text/css"],
+  ["wasm", "application/wasm"],
+  ["json", "application/json"],
+  ["map", "application/json"],
+  ["webmanifest", "application/manifest+json"],
+  ["html", "text/html"],
+  ["svg", "image/svg+xml"],
+  ["png", "image/png"],
+  ["jpg", "image/jpeg"],
+  ["jpeg", "image/jpeg"],
+  ["gif", "image/gif"],
+  ["webp", "image/webp"],
+  ["avif", "image/avif"],
+  ["ico", "image/x-icon"],
+  ["woff", "font/woff"],
+  ["woff2", "font/woff2"],
+  ["ttf", "font/ttf"],
+  ["otf", "font/otf"],
+  ["mp3", "audio/mpeg"],
+  ["ogg", "audio/ogg"],
+  ["wav", "audio/wav"],
+  ["mp4", "video/mp4"],
+  ["webm", "video/webm"],
+]);
+
+/** JavaScript has legacy media types a server may still send. */
+const JAVASCRIPT_TYPES = new Set([
+  "text/javascript",
+  "application/javascript",
+  "application/x-javascript",
+]);
+
+/** Whether `contentType` is what an asset at `url` should be; an unknown extension never is. */
+function typeMatchesExtension(url: string, contentType: string | null): boolean {
+  const extension = new URL(url).pathname.split(".").pop()?.toLowerCase() ?? "";
+  const expected = ASSET_TYPES.get(extension);
+  const actual = contentType?.split(";")[0]?.trim().toLowerCase() ?? "";
+
+  if (expected === undefined || actual === "") {
+    return false;
+  }
+
+  return expected === "text/javascript" ? JAVASCRIPT_TYPES.has(actual) : actual === expected;
+}
+
+/**
+ * Whether an earlier build's cached `response` for `url` can stand in for a download: a whole,
+ * direct 200 that may be stored, of the type its extension names. Anything else is fetched again.
+ */
+export function reusableCopy(url: string, response: Response): boolean {
+  return (
+    response.status === 200 &&
+    !response.redirected &&
+    canCache(response) &&
+    typeMatchesExtension(url, response.headers.get("Content-Type"))
+  );
+}
+
+/**
+ * Runs `work` on each item with at most `limit` running, starting them in order. The first
+ * failure stops new items from starting; once the running ones settle, it rejects with that
+ * failure, so nothing is still writing when the caller sees the rejection.
+ */
+async function eachConcurrently<Item>(
+  items: readonly Item[],
+  limit: number,
+  work: (item: Item) => Promise<void>,
+): Promise<void> {
+  const queue = items.values();
+  const failures: unknown[] = [];
+
+  const run = async () => {
+    for (const item of queue) {
+      if (failures.length > 0) {
+        return;
+      }
+
+      try {
+        await work(item);
+      } catch (error) {
+        failures.push(error);
+
+        return;
+      }
+    }
+  };
+
+  await Promise.allSettled(Array.from({ length: Math.min(limit, items.length) }, run));
+
+  if (failures.length > 0) {
+    throw failures[0];
+  }
+}
+
 export interface WorkerBuild {
   readonly version: string;
   readonly precache: readonly string[];
@@ -90,10 +191,40 @@ export class WorkerCache {
       );
     });
     const cache = await this.storage.open(this.name);
+    const urls = [...this.currentUrls];
+    const copied = new Set<string>();
+
+    // Fingerprinted chunks an earlier build already holds can't differ; copy them rather than
+    // download them again. Never from this build's own cache, so a rollback re-fetches its files.
+    const earlier = (await this.storage.keys()).filter(
+      (name) => name !== this.name && name.startsWith(CACHE_PREFIX),
+    );
+
+    if (earlier.length > 0) {
+      await eachConcurrently(urls, PRECACHE_CONCURRENCY, async (url) => {
+        if (!isSpaAsset(new URL(url).pathname, this.assetPrefix)) {
+          return;
+        }
+
+        // A copy that fails to read or store is downloaded with the rest instead.
+        try {
+          const copy = await this.cachedElsewhere(url, earlier);
+
+          if (copy !== undefined) {
+            await cache.put(url, copy);
+            copied.add(url);
+          }
+        } catch {
+          copied.delete(url);
+        }
+      });
+    }
 
     // The persistent pin protects the cache while these network requests run without a lock.
     // addAll would cache no-store replies. Reject an incomplete precache instead of activating it.
-    for (const url of this.currentUrls) {
+    const missing = urls.filter((url) => !copied.has(url));
+
+    await eachConcurrently(missing, PRECACHE_CONCURRENCY, async (url) => {
       const request = new Request(url, { cache: "reload" });
       const response = await this.fetch(request);
 
@@ -102,7 +233,23 @@ export class WorkerCache {
       }
 
       await cache.put(request, response);
+    });
+  }
+
+  /** A storable copy of `url` from one of the `caches`, if any holds it. */
+  private async cachedElsewhere(
+    url: string,
+    caches: readonly string[],
+  ): Promise<Response | undefined> {
+    for (const cacheName of caches) {
+      const response = await this.storage.match(url, { cacheName, ignoreVary: true });
+
+      if (response !== undefined && reusableCopy(url, response)) {
+        return response;
+      }
     }
+
+    return undefined;
   }
 
   private async coordinate<Result>(work: () => Promise<Result>): Promise<Result> {

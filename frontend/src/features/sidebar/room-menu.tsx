@@ -5,7 +5,13 @@ import type { WorkspaceCategory } from "../../gen/WorkspaceCategory.ts";
 import type { Placement } from "../../lib/anchor.ts";
 import { readDurationMs } from "../../motion/durations.ts";
 import type { RoomCategory, SidebarRow } from "../../store/model.ts";
-import { roomMuted, roomNotificationLevel } from "../../store/notification-preferences.ts";
+import {
+  type InheritedCategoryMute,
+  inheritedCategoryMute,
+  roomDirectlyMuted,
+  roomMuteContextFor,
+  roomNotificationLevel,
+} from "../../store/notification-preferences.ts";
 import {
   canCategorize,
   defaultInvolvement,
@@ -14,6 +20,7 @@ import {
 } from "../../store/organize.ts";
 import type { State } from "../../store/state.ts";
 import { useStore } from "../../store/store.ts";
+import { sharedLayout } from "../../store/workspace-layout.ts";
 import { settings as settingsActions } from "../../sync/settings.ts";
 import type { IconName } from "../../ui/icons/icon.tsx";
 import {
@@ -25,19 +32,24 @@ import {
   type MenuTriggerProps,
   SubMenu,
 } from "../../ui/menu.tsx";
+import { useCloseDirect } from "../directs/direct-commands.ts";
+import { directFacts } from "../directs/direct-facts.ts";
 import { isNoteToSelf } from "../directs/note-to-self.ts";
 import { ROOM_KIND_ICON } from "../room/room-icon.ts";
+import { leaveNoun } from "../rooms/room-forms.ts";
 import { settingsOverState } from "../rooms/room-settings-host.tsx";
 import { toastFailure } from "../settings/settings-parts.tsx";
+import { type Destination, useDestination } from "../shell/view-store.ts";
 import {
   markRead,
   moveRoom,
   moveSharedRoom,
+  setCategoryMute,
   setInvolvement,
   toggleFavorite,
 } from "./organize-commands.ts";
-import { involvementChoice, involvementChoices } from "./organize-model.ts";
-import { type HomeSectionKind, homeSection } from "./sections.ts";
+import { favoriteSlotMapper, involvementChoice, involvementChoices } from "./organize-model.ts";
+import { HOME_TITLES, type HomeSectionKind, homeSection, rowUnread } from "./sections.ts";
 
 /** A row's open menu: where it hangs (a viewport box) and how it was opened. */
 export interface RoomMenuRequest {
@@ -105,7 +117,7 @@ export function NotificationItems({ row, level }: NotificationItemsProps) {
   );
 }
 
-const MUTE_DURATIONS = [
+export const MUTE_DURATIONS = [
   { duration: "minutes15", label: "15 minutes" },
   { duration: "hour1", label: "1 hour" },
   { duration: "hours8", label: "8 hours" },
@@ -113,10 +125,68 @@ const MUTE_DURATIONS = [
   { duration: "forever", label: "Until I turn it back on" },
 ] as const satisfies readonly { readonly duration: RoomMuteDuration; readonly label: string }[];
 
+function categoryNameOf(
+  sidebar: State["sidebar"],
+  inherited: InheritedCategoryMute | null,
+): string | null {
+  if (inherited === null) {
+    return null;
+  }
+
+  if (inherited.kind === "room") {
+    const overlaid = sidebar.overlay.categories[inherited.categoryId];
+
+    if (overlaid !== undefined) {
+      return overlaid?.name ?? null;
+    }
+
+    return (
+      sidebar.categories.find((category) => category.id === inherited.categoryId)?.name ?? null
+    );
+  }
+
+  return (
+    sharedLayout(sidebar).categories.find((category) => category.id === inherited.categoryId)
+      ?.name ?? null
+  );
+}
+
+function useRoomMuteInfo(roomId: number, fallbackRow?: SidebarRow) {
+  const sidebar = useStore((state) => state.sidebar);
+  const preferences = sidebar.notificationPreferences;
+  const now = sidebar.notificationClock ?? 0;
+  const rawRow = sidebar.rows[roomId];
+  const patch = sidebar.overlay.memberships[roomId];
+  const rawInvolvement = patch?.involvement ?? rawRow?.membership.involvement;
+
+  const effectiveInvolvement =
+    rawInvolvement === undefined
+      ? undefined
+      : roomNotificationLevel(preferences, roomId, rawInvolvement);
+
+  const fallbackInvolvement =
+    fallbackRow === undefined
+      ? undefined
+      : roomNotificationLevel(preferences, roomId, fallbackRow.membership.involvement);
+
+  const contextRow = rawRow ?? fallbackRow;
+  const context = contextRow === undefined ? undefined : roomMuteContextFor(sidebar, contextRow);
+  const directMute = roomDirectlyMuted(preferences, roomId, now);
+  const inherited = inheritedCategoryMute(preferences, context, now);
+  const inheritedName = categoryNameOf(sidebar, inherited) ?? "category";
+
+  return {
+    directMute,
+    inherited,
+    inheritedName,
+    rawInvolvement,
+    effectiveInvolvement,
+    fallbackInvolvement,
+  };
+}
+
 export function RoomMuteItems({ roomId }: { readonly roomId: number }) {
-  const preferences = useStore((state) => state.sidebar.notificationPreferences);
-  const now = useStore((state) => state.sidebar.notificationClock ?? 0);
-  const muted = roomMuted(preferences, roomId, now);
+  const { directMute, inherited, inheritedName } = useRoomMuteInfo(roomId);
   const [busy, setBusy] = useState(false);
 
   const save = (duration: RoomMuteDuration) => {
@@ -127,14 +197,30 @@ export function RoomMuteItems({ roomId }: { readonly roomId: number }) {
       .finally(() => setBusy(false));
   };
 
+  const unmuteCategory = () => {
+    if (inherited === null || busy) {
+      return;
+    }
+
+    setBusy(true);
+    void setCategoryMute(inherited.kind, inherited.categoryId, inheritedName, "off").finally(() =>
+      setBusy(false),
+    );
+  };
+
   return (
     <>
-      {muted ? (
+      {directMute ? (
         <MenuItem icon="bell" disabled={busy} onSelect={() => save("off")}>
           Unmute room
         </MenuItem>
       ) : null}
-      <SubMenu label={muted ? "Change mute duration" : "Mute for"} icon="bell-off">
+      {inherited === null ? null : (
+        <MenuItem icon="bell" detail="Muted by category" disabled={busy} onSelect={unmuteCategory}>
+          Unmute {inheritedName}
+        </MenuItem>
+      )}
+      <SubMenu label={directMute ? "Change mute duration" : "Mute for"} icon="bell-off">
         {MUTE_DURATIONS.map(({ duration, label }) => (
           <MenuItem key={duration} disabled={busy} onSelect={() => save(duration)}>
             {label}
@@ -147,26 +233,58 @@ export function RoomMuteItems({ roomId }: { readonly roomId: number }) {
 
 /** The favourites the sidebar shows, in order (one being hidden has left). */
 function shownFavorites(state: State): readonly SidebarRow[] {
-  return favoriteRows(organizedSidebar(state.sidebar)).filter(
-    (row) => row.membership.involvement !== "invisible",
-  );
+  return favoriteRows(organizedSidebar(state.sidebar));
 }
 
-/** Where a room sits among the shown favourites, and how many there are. */
+/** The favourites visible in the current destination (all on Home, direct only on DMs). */
+function visibleFavorites(state: State, destination: Destination): readonly SidebarRow[] {
+  const all = shownFavorites(state);
+
+  return destination === "dms" ? all.filter((row) => row.room.kind === "direct") : all;
+}
+
+/** Target index in the full favourites order for moving `roomId` up or down one visible row. */
+function favoriteMoveIndex(
+  state: State,
+  roomId: number,
+  destination: Destination,
+  delta: -1 | 1,
+): number | null {
+  const all = shownFavorites(state);
+  const visible = destination === "dms" ? all.filter((row) => row.room.kind === "direct") : all;
+  const index = visible.findIndex((row) => row.room.id === roomId);
+  const next = index + delta;
+
+  if (index === -1 || next < 0 || next >= visible.length) {
+    return null;
+  }
+
+  const others = visible.filter((row) => row.room.id !== roomId);
+
+  return favoriteSlotMapper(all, others, roomId)(next);
+}
+
+/** Where a room sits among the visible favourites, and its full-order Move up/down targets. */
 interface FavoritePlace {
   /** -1 when the room isn't a favourite. */
   readonly index: number;
   readonly count: number;
+  readonly upIndex: number | null;
+  readonly downIndex: number | null;
 }
 
-function useFavoritePlace(roomId: number): FavoritePlace {
+function useFavoritePlace(roomId: number, destination: Destination): FavoritePlace {
   const index = useStore((state) =>
-    shownFavorites(state).findIndex((row) => row.room.id === roomId),
+    visibleFavorites(state, destination).findIndex((row) => row.room.id === roomId),
   );
 
-  const count = useStore((state) => shownFavorites(state).length);
+  const count = useStore((state) => visibleFavorites(state, destination).length);
 
-  return { index, count };
+  const upIndex = useStore((state) => favoriteMoveIndex(state, roomId, destination, -1));
+
+  const downIndex = useStore((state) => favoriteMoveIndex(state, roomId, destination, 1));
+
+  return { index, count, upIndex, downIndex };
 }
 
 /** The workspace's shared layout as a room's menu offers it. */
@@ -183,12 +301,12 @@ export interface SharedMenu {
 
 const NO_SHARED: SharedMenu = { admin: false, categories: [], home: null, siblings: null };
 
-/** The section a room shared in no category shows in, as "Move for everyone" names it. */
+/** The home section a room shows in when uncategorized, with its icon. */
 const UNGROUPED = {
-  channels: { label: "Channels", icon: "hash" },
-  boards: { label: "Boards", icon: ROOM_KIND_ICON.board },
-  voice: { label: "Voice", icon: "volume" },
-  direct: { label: "Direct messages", icon: ROOM_KIND_ICON.direct },
+  channels: { label: HOME_TITLES.channels, icon: "hash" },
+  boards: { label: HOME_TITLES.boards, icon: ROOM_KIND_ICON.board },
+  voice: { label: HOME_TITLES.voice, icon: "volume" },
+  direct: { label: HOME_TITLES.direct, icon: ROOM_KIND_ICON.direct },
 } as const satisfies Record<HomeSectionKind, { label: string; icon: IconName }>;
 
 interface SharedItemsProps {
@@ -262,32 +380,68 @@ interface RoomMenuItemsProps {
   readonly shared?: SharedMenu;
   /** "Move to → New category…": opens the name field, the room to move in once it exists. */
   readonly onNewCategory: (row: SidebarRow) => void;
+  /**
+   * "Leave group" or "Leave channel": opens the confirmation, which the sidebar keeps open after
+   * the menu goes.
+   */
+  readonly onLeaveRoom?: (row: SidebarRow) => void;
 }
 
 /**
  * A conversation's menu: favourite (and, for a favourite, move up or down among them), move to a
- * category (channels only; leaving yours puts it back in its shared category, if it has one), for
+ * category (any conversation; leaving yours puts it back in its shared category or home section), for
  * an administrator its place in the shared layout, notification level, mute, mark as read when
- * there is something unread, and the room's settings (not a direct message's: its header has
- * rename and add people).
+ * there is something unread, the room's settings and leaving it (not a direct message's
+ * settings: its header has rename and add people; a DM closes instead, and a group DM can be left).
  */
 export function RoomMenuItems({
   row,
   categories,
   shared = NO_SHARED,
   onNewCategory,
+  onLeaveRoom,
 }: RoomMenuItemsProps) {
   const navigate = useNavigate();
-  const preferences = useStore((state) => state.sidebar.notificationPreferences);
-  const now = useStore((state) => state.sidebar.notificationClock ?? 0);
-  const timedMute = roomMuted(preferences, row.room.id, now);
-  const { favoritePosition, roomCategoryId, involvement, unreadAt } = row.membership;
+  const closeDirect = useCloseDirect();
+  const destination = useDestination();
+
+  const {
+    directMute,
+    inherited,
+    inheritedName,
+    rawInvolvement,
+    effectiveInvolvement,
+    fallbackInvolvement,
+  } = useRoomMuteInfo(row.room.id, row);
+
+  const { favoritePosition, roomCategoryId, involvement } = row.membership;
+  const resolvedInvolvement = effectiveInvolvement ?? fallbackInvolvement ?? involvement;
+
+  const individuallyMuted =
+    directMute ||
+    effectiveInvolvement === "muted" ||
+    (inherited === null && fallbackInvolvement === "muted");
+
   const starred = favoritePosition !== null;
-  const favorite = useFavoritePlace(row.room.id);
+  const favorite = useFavoritePlace(row.room.id, destination);
   const { kind } = row.room;
   // Nothing in your note-to-self notifies you, so it has no levels to choose.
   const self = isNoteToSelf(row);
-  const sharedHome = shared.categories.find((category) => category.id === shared.home) ?? null;
+
+  const sharedHome =
+    kind === "direct"
+      ? null
+      : (shared.categories.find((category) => category.id === shared.home) ?? null);
+
+  const uncategorized = UNGROUPED[homeSection(row)];
+
+  const saveRoomMute = (duration: RoomMuteDuration) => {
+    void settingsActions
+      .updateNotifications({ roomMute: { roomId: row.room.id, duration } })
+      .catch((error: Error) =>
+        toastFailure(duration === "off" ? "Couldn't unmute room" : "Couldn't mute room", error),
+      );
+  };
 
   const openSettings = () => {
     // Closing settings steps back to whatever page this menu was opened on.
@@ -307,14 +461,22 @@ export function RoomMenuItems({
         // Reordering without a drag (touch has none): the same move a drop makes.
         <>
           <MenuItem
-            disabled={favorite.index === 0}
-            onSelect={() => moveRoom(row, { kind: "favorite", index: favorite.index - 1 })}
+            disabled={favorite.upIndex === null}
+            onSelect={() => {
+              if (favorite.upIndex !== null) {
+                moveRoom(row, { kind: "favorite", index: favorite.upIndex });
+              }
+            }}
           >
             Move up
           </MenuItem>
           <MenuItem
-            disabled={favorite.index === favorite.count - 1}
-            onSelect={() => moveRoom(row, { kind: "favorite", index: favorite.index + 1 })}
+            disabled={favorite.downIndex === null}
+            onSelect={() => {
+              if (favorite.downIndex !== null) {
+                moveRoom(row, { kind: "favorite", index: favorite.downIndex });
+              }
+            }}
           >
             Move down
           </MenuItem>
@@ -344,12 +506,12 @@ export function RoomMenuItems({
             </MenuRadioItem>
           ))}
           <MenuRadioItem
-            icon={sharedHome === null ? "hash" : "users"}
+            icon={sharedHome === null ? uncategorized.icon : "users"}
             {...(sharedHome === null ? {} : { description: "Shared category" })}
             checked={!starred && roomCategoryId === null}
-            onSelect={() => moveRoom(row, { kind: "channels" })}
+            onSelect={() => moveRoom(row, { kind: "home" })}
           >
-            {sharedHome?.name ?? "Channels"}
+            {sharedHome?.name ?? uncategorized.label}
           </MenuRadioItem>
           <MenuSeparator />
           <MenuItem icon="folder-plus" onSelect={() => onNewCategory(row)}>
@@ -359,18 +521,16 @@ export function RoomMenuItems({
       ) : null}
       {shared.admin && kind !== "direct" ? <SharedItems row={row} shared={shared} /> : null}
       {self ? null : (
-        <SubMenu label="Notifications" icon={involvementChoice(involvement).icon}>
-          <NotificationItems row={row} level={involvement} />
+        <SubMenu label="Notifications" icon={involvementChoice(resolvedInvolvement).icon}>
+          <NotificationItems row={row} level={rawInvolvement ?? involvement} />
         </SubMenu>
       )}
-      {involvement === "muted" || timedMute ? (
+      {self ? null : individuallyMuted ? (
         <MenuItem
           icon="bell"
           onSelect={() => {
-            if (timedMute) {
-              void settingsActions
-                .updateNotifications({ roomMute: { roomId: row.room.id, duration: "off" } })
-                .catch((error: Error) => toastFailure("Couldn't unmute room", error));
+            if (directMute) {
+              saveRoomMute("off");
             } else {
               setInvolvement(
                 row.room.id,
@@ -383,21 +543,58 @@ export function RoomMenuItems({
         >
           Unmute
         </MenuItem>
-      ) : null}
-      {unreadAt === null ? null : (
+      ) : (
+        <SubMenu label="Mute" icon="bell-off">
+          {MUTE_DURATIONS.map(({ duration, label }) => (
+            <MenuItem key={duration} onSelect={() => saveRoomMute(duration)}>
+              {label}
+            </MenuItem>
+          ))}
+        </SubMenu>
+      )}
+      {self || inherited === null ? null : (
+        <MenuItem
+          icon="bell"
+          detail="Muted by category"
+          onSelect={() =>
+            void setCategoryMute(inherited.kind, inherited.categoryId, inheritedName, "off")
+          }
+        >
+          Unmute {inheritedName}
+        </MenuItem>
+      )}
+      {rowUnread(row) ? (
         <>
           <MenuSeparator />
           <MenuItem icon="check-check" onSelect={() => markRead(row)}>
             Mark as read
           </MenuItem>
         </>
-      )}
+      ) : null}
+      {kind === "direct" && !self ? (
+        <>
+          <MenuSeparator />
+          <MenuItem icon="x" onSelect={() => closeDirect(row.room.id, row.sidebarDisplayName)}>
+            Close conversation
+          </MenuItem>
+          {directFacts(row)?.groupCapable === true && onLeaveRoom !== undefined ? (
+            <MenuItem icon="log-out" tone="danger" onSelect={() => onLeaveRoom(row)}>
+              Leave group
+            </MenuItem>
+          ) : null}
+        </>
+      ) : null}
       {kind === "direct" ? null : (
         <>
           <MenuSeparator />
           <MenuItem icon="settings" onSelect={openSettings}>
             {kind === "open" || kind === "closed" ? "Channel settings" : "Settings"}
           </MenuItem>
+          {onLeaveRoom === undefined ? null : (
+            <MenuItem icon="log-out" tone="danger" onSelect={() => onLeaveRoom(row)}>
+              Leave {leaveNoun(kind)}
+            </MenuItem>
+          )}
         </>
       )}
     </>
@@ -512,6 +709,7 @@ export function RoomContextMenu({
   categories,
   shared,
   onNewCategory,
+  onLeaveRoom,
   onClosed,
 }: RoomContextMenuProps) {
   return (
@@ -527,6 +725,7 @@ export function RoomContextMenu({
         categories={categories}
         {...(shared === undefined ? {} : { shared })}
         onNewCategory={onNewCategory}
+        {...(onLeaveRoom === undefined ? {} : { onLeaveRoom })}
       />
     </Menu>
   );

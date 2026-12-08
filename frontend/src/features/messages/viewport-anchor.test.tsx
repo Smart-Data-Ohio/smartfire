@@ -91,6 +91,7 @@ interface HarnessProps {
   readonly introFirst?: boolean;
   readonly introControls?: ReactNode;
   readonly navigableRows?: boolean;
+  readonly shifted?: boolean;
 }
 
 /** The virtualiser's geometry is explicit because jsdom does not lay out the rows. */
@@ -109,6 +110,7 @@ function Harness({
   introFirst = false,
   introControls,
   navigableRows = false,
+  shifted = false,
 }: HarnessProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const viewport = () => containerRef.current?.querySelector<HTMLElement>('[role="log"]');
@@ -154,6 +156,7 @@ function Harness({
     placement,
     placed: true,
     cardsLoaded,
+    shifted,
   });
 
   useImperativeHandle(apiRef, () => anchor);
@@ -1230,6 +1233,79 @@ describe("useViewportAnchor reader control", () => {
     act(() => measureRows(geometry));
     expect(viewport().scrollTop).toBe(360);
   });
+
+  it("holds the reader's row through a prepend until the reader moves", async () => {
+    const apiRef = createRef<AnchorApi>();
+    const geometry: Geometry = { ids: [3, 4, 5], heights: new Map() };
+    const view = render(<Harness apiRef={apiRef} geometry={geometry} drawn={[4, 5]} />);
+
+    follow(apiRef, geometry);
+    fireEvent.wheel(viewport(), { deltaY: -200 });
+    viewport().scrollTop = 100;
+    fireEvent.scroll(viewport());
+    viewport().dataset.scrollSettled = "true";
+    expect(rowOf(4).getBoundingClientRect().top).toBe(100);
+
+    // An older page lands and the virtualiser keeps the reader's row in place.
+    geometry.ids = [1, 2, 3, 4, 5];
+    viewport().scrollTop = 500;
+    view.rerender(<Harness apiRef={apiRef} geometry={geometry} shifted />);
+    view.rerender(<Harness apiRef={apiRef} geometry={geometry} />);
+    await act(async () => undefined);
+    act(() => measureRows(geometry));
+    expect(rowOf(4).getBoundingClientRect().top).toBe(100);
+
+    // A newly mounted row in view first measures taller, which the virtualiser leaves alone.
+    geometry.heights.set(3, 250);
+    act(() => measureRows(geometry));
+    expect(viewport().scrollTop).toBe(550);
+    expect(rowOf(4).getBoundingClientRect().top).toBe(100);
+
+    // A late jump from the virtualiser's shift mode is a layout scroll, not the reader's.
+    viewport().scrollTop = 517;
+    fireEvent.scroll(viewport());
+    expect(viewport().scrollTop).toBe(550);
+
+    // Reader input ends the hold.
+    fireEvent.wheel(viewport(), { deltaY: -100 });
+    viewport().scrollTop = 450;
+    fireEvent.scroll(viewport());
+    geometry.heights.set(3, 300);
+    act(() => measureRows(geometry));
+    expect(viewport().scrollTop).toBe(450);
+  });
+
+  it.each(["scrollbar", "middle button"])(
+    "a held %s keeps a prepend from holding the reader's row",
+    async (press) => {
+      const apiRef = createRef<AnchorApi>();
+      const geometry: Geometry = { ids: [3, 4, 5], heights: new Map() };
+      const view = render(<Harness apiRef={apiRef} geometry={geometry} drawn={[4, 5]} />);
+
+      follow(apiRef, geometry);
+
+      // The press scrolls the list; neither a thumb drag nor autoscroll sends more input.
+      if (press === "scrollbar")
+        fireEvent.pointerDown(viewport(), { button: 0, pointerId: 1, clientX: 595, clientY: 250 });
+      else fireEvent.mouseDown(viewport(), { button: 1 });
+
+      viewport().scrollTop = 100;
+      fireEvent.scroll(viewport());
+      viewport().dataset.scrollSettled = "true";
+
+      geometry.ids = [1, 2, 3, 4, 5];
+      viewport().scrollTop = 500;
+      view.rerender(<Harness apiRef={apiRef} geometry={geometry} shifted />);
+      view.rerender(<Harness apiRef={apiRef} geometry={geometry} />);
+      await act(async () => undefined);
+      act(() => measureRows(geometry));
+
+      // The press keeps scrolling: the row follows it instead of being pulled back.
+      viewport().scrollTop = 300;
+      fireEvent.scroll(viewport());
+      expect(viewport().scrollTop).toBe(300);
+    },
+  );
 
   it("relinquishes follow when an older row takes focus and retains its identity through prepend", () => {
     const apiRef = createRef<AnchorApi>();

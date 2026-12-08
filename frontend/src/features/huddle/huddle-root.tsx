@@ -96,7 +96,7 @@ export function HuddleRoot() {
       if (before !== null && after !== before) {
         callController.endForPageChange();
         callNotices.reset();
-        incomingCalls.hide();
+        incomingCalls.reset();
       }
     });
 

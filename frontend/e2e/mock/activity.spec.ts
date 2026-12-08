@@ -143,7 +143,9 @@ test("Home and End reach the first and last loaded rows", async ({ page }) => {
   await openButton(page).focus();
   await page.keyboard.press("End");
   await expect(page.locator(".page .list-row-open:focus")).toHaveCount(1);
-  await expect(page.locator(".page .list-row-open:focus .activity-body")).not.toHaveText(first);
+  await expect(
+    page.locator(".page .list-row-inner:has(> .list-row-open:focus) .activity-body"),
+  ).not.toHaveText(first);
 
   await page.keyboard.press("Home");
   await expect(openButton(page)).toBeFocused();

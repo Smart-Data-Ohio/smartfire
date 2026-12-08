@@ -105,6 +105,8 @@ pub struct NewMessage {
 #[derive(Debug, Clone, Default)]
 pub struct MessageChanges {
     pub attachment_spoilers: Option<Vec<bool>>,
+    pub remove_attachment_ids: Vec<i64>,
+    pub add_attachment_blob_ids: Vec<i64>,
     pub mention_inviter_id: Option<i64>,
     /// Rendered into the body before validation, like a new message's.
     pub markdown_source: Option<String>,
@@ -122,6 +124,9 @@ pub struct MessageChanges {
     /// The whole Drive set (`apply_drive_file_ids!`): ids missing from it are destroyed, new
     /// ones built, the rest kept.
     pub drive_file_ids: Option<Vec<String>>,
+    /// Diffs against the saved Drive set, in the writer transaction.
+    pub remove_drive_file_ids: Vec<String>,
+    pub add_drive_file_ids: Vec<String>,
     /// Whether the body is a forwarded Markdown snapshot. Left `None`, a save that writes a new
     /// body ends it, as that body never came from the Markdown renderer's snapshot; an
     /// announcement copy takes its source's.
@@ -715,9 +720,13 @@ impl Message {
             // queues its broadcasts here; push persistence stays in this same transaction.
             message.create_in_index(tx)?;
             if !importing {
-                message.receive_in_conversation(tx)?;
+                let received_at = message.receive_in_conversation(tx)?;
                 if !message.system_note {
-                    crate::ActivityItem::record_message(tx, &message)?;
+                    crate::ActivityItem::record_message_at(
+                        tx,
+                        &message,
+                        received_at.unwrap_or_else(|| tx.now()),
+                    )?;
                     tx.model_callback(crate::callbacks::Phase::MessageActivity, message.id)?;
                 }
             }
@@ -854,6 +863,19 @@ impl Message {
         }
     }
 
+    fn requires_content(attributes: &NewMessage) -> bool {
+        !attributes.streaming
+            && attributes.attachment_blob_id.is_none()
+            && attributes.attachment_blob_ids.is_empty()
+            && attributes.drive_file_ids.is_empty()
+            && attributes.sticker_id.is_none()
+            && attributes.sticker_name.is_none()
+            && attributes
+                .webhook
+                .as_ref()
+                .is_none_or(|input| input.embeds().as_array().is_none_or(Vec::is_empty))
+    }
+
     fn validate_with_associations(
         conn: &Connection,
         attributes: &NewMessage,
@@ -907,17 +929,8 @@ impl Message {
         }
         // `markdown_source_or_attachment`, if `requires_body?` (Markdown, not streaming)
         if let Some(source) = &attributes.markdown_source
-            && !attributes.streaming
             && source.trim().is_empty()
-            && attributes.attachment_blob_id.is_none()
-            && attributes.attachment_blob_ids.is_empty()
-            && attributes.drive_file_ids.is_empty()
-            && attributes.sticker_id.is_none()
-            && attributes.sticker_name.is_none()
-            && attributes
-                .webhook
-                .as_ref()
-                .is_none_or(|input| input.embeds().as_array().is_none_or(Vec::is_empty))
+            && Self::requires_content(attributes)
         {
             errors.add("markdown_source", "can't be blank");
         }
@@ -933,14 +946,10 @@ impl Message {
             Some(thread_id) => ChannelThread::find_by_id(conn, thread_id)?,
             None => None,
         };
-        if let Some(thread) = &thread {
-            let direct = Room::find_by_id(conn, thread.room_id)?.is_some_and(|room| room.direct());
-            if thread.room_id != attributes.room_id || direct {
-                errors.add(
-                    "thread",
-                    "must belong to the message room and cannot be a direct room thread",
-                );
-            }
+        if let Some(thread) = &thread
+            && thread.room_id != attributes.room_id
+        {
+            errors.add("thread", "must belong to the message room");
         }
         if let Some(source) = attributes
             .reply_to_message_id
@@ -1108,7 +1117,16 @@ impl Message {
         rich_text: &dyn RichText,
         changes: &MessageChanges,
     ) -> Result<bool> {
+        let has_text = |html| Self::body_has_plain_text(conn, rich_text, html);
         if self.markdown_source_will_change(changes) {
+            if self.markdown_source.is_none()
+                && changes
+                    .markdown_source
+                    .as_ref()
+                    .is_some_and(|source| source.trim().is_empty())
+            {
+                return has_text(&self.body_html(conn)?.unwrap_or_default());
+            }
             return Ok(true);
         }
         let Some(body) = &changes.body else {
@@ -1118,19 +1136,24 @@ impl Message {
         if *body == previous {
             return Ok(false);
         }
+        Ok(has_text(body)? || has_text(&previous)?)
+    }
+
+    fn body_has_plain_text(
+        conn: &Connection,
+        rich_text: &dyn RichText,
+        html: &str,
+    ) -> Result<bool> {
         let names = |id| {
             User::find_by_id(conn, id)
                 .ok()
                 .flatten()
                 .map(|u| u.display_name().to_owned())
         };
-        let has_text = |html: &str| {
-            rich_text
-                .try_to_plain_text(conn, html, &names)
-                .map(|s| !s.trim().is_empty())
-                .map_err(crate::Error::Other)
-        };
-        Ok(has_text(body)? || has_text(&previous)?)
+        rich_text
+            .try_to_plain_text(conn, html, &names)
+            .map(|text| !text.trim().is_empty())
+            .map_err(crate::Error::Other)
     }
 
     fn markdown_source_will_change(&self, changes: &MessageChanges) -> bool {
@@ -1200,10 +1223,15 @@ impl Message {
         let references_changed =
             !self.streaming && (markdown_source != self.markdown_source || body.is_some());
         let current_drive_ids = drive_file_ids(conn, self.id)?;
-        let drive_file_ids = changes
+        let mut drive_file_ids = changes
             .drive_file_ids
-            .clone()
             .unwrap_or_else(|| current_drive_ids.clone());
+        drive_file_ids.retain(|id| !changes.remove_drive_file_ids.contains(id));
+        for id in changes.add_drive_file_ids {
+            if !drive_file_ids.contains(&id) {
+                drive_file_ids.push(id);
+            }
+        }
         let forward_note = changes
             .forward_note
             .clone()
@@ -1220,21 +1248,35 @@ impl Message {
             .reply_notify_author
             .unwrap_or(self.reply_notify_author);
 
-        let files = self.attachments(conn)?;
-        let current_spoilers = files
-            .iter()
-            .map(|(attachment, _)| attachment.spoiler)
-            .collect::<Vec<_>>();
-        let flags = changes
-            .attachment_spoilers
-            .as_ref()
-            .unwrap_or(&current_spoilers);
-        if flags.len() != files.len() {
-            let mut errors = Errors::default();
-            errors.add("attachment_spoilers", "must have one flag per file");
-            return errors.into_result();
+        let (kept, removed): (Vec<_>, Vec<_>) = self
+            .attachments(conn)?
+            .into_iter()
+            .map(|(attachment, _)| attachment)
+            .partition(|attachment| !changes.remove_attachment_ids.contains(&attachment.id));
+        let mut blob_ids = kept.iter().map(|file| file.blob_id).collect::<Vec<_>>();
+        let added = changes.add_attachment_blob_ids;
+        let mut errors = Errors::default();
+        for &id in &added {
+            if blob_ids.contains(&id) {
+                errors.add("attachments", "include a duplicate file");
+                break;
+            }
+            blob_ids.push(id);
         }
-        let spoilers_changed = flags != &current_spoilers;
+        let count = kept.len() + added.len();
+        let flags = changes.attachment_spoilers.unwrap_or_else(|| {
+            let mut flags = kept.iter().map(|file| file.spoiler).collect::<Vec<_>>();
+            flags.resize(count, false);
+            flags
+        });
+        if flags.len() != count {
+            errors.add("attachment_spoilers", "must have one flag per file");
+        }
+        errors.into_result()?;
+        let spoilers_changed = kept
+            .iter()
+            .zip(&flags)
+            .any(|(file, &flag)| file.spoiler != flag);
         let attributes = NewMessage {
             room_id: self.room_id,
             creator_id: self.creator_id,
@@ -1243,14 +1285,8 @@ impl Message {
             client_message_id: client_message_id.clone(),
             body: body.clone(),
             attachment_spoilers: flags.clone(),
-            attachment_blob_id: Attachment::find_for(conn, RECORD_TYPE, self.id, "attachment")?
-                .map(|a| a.blob_id),
-            attachment_blob_ids: self
-                .attachments(conn)?
-                .into_iter()
-                .filter(|(attachment, _)| attachment.name == "attachments")
-                .map(|(attachment, _)| attachment.blob_id)
-                .collect(),
+            attachment_blob_id: None,
+            attachment_blob_ids: blob_ids,
             thread_id: self.thread_id,
             system_note: self.system_note,
             streaming: self.streaming,
@@ -1269,7 +1305,22 @@ impl Message {
                 conn, self.id,
             )?,
         };
-        Self::validate_attributes(conn, &attributes, false)?.into_result()?;
+        let mut errors = Self::validate_attributes(conn, &attributes, false)?;
+        let drive_changed = drive_file_ids != current_drive_ids;
+        if attributes.markdown_source.is_none()
+            && (!removed.is_empty() || (drive_changed && !changes.remove_drive_file_ids.is_empty()))
+            && Self::requires_content(&attributes)
+            && !Self::body_has_plain_text(
+                conn,
+                tx.rich_text(),
+                body.as_deref()
+                    .or(current_body.as_deref())
+                    .unwrap_or_default(),
+            )?
+        {
+            errors.add("body", "can't be blank");
+        }
+        errors.into_result()?;
 
         let now = tx.now();
         let edited_at = if content_changes {
@@ -1285,11 +1336,12 @@ impl Message {
             || embeds_suppressed != self.embeds_suppressed
             || forwarded_markdown != self.forwarded_markdown
             || edited_at != self.edited_at;
-        let drive_changed = drive_file_ids != current_drive_ids;
         if !(columns_changed
             || body.is_some()
             || drive_changed
             || spoilers_changed
+            || !removed.is_empty()
+            || !added.is_empty()
             || self.streaming)
         {
             return Ok(());
@@ -1324,13 +1376,35 @@ impl Message {
                 }
             }
         }
-        if spoilers_changed {
-            for ((attachment, _), &spoiler) in files.iter().zip(flags) {
-                tx.conn().execute_cached(
-                    "UPDATE active_storage_attachments SET spoiler=? WHERE id=?",
-                    params![spoiler, attachment.id],
-                )?;
-            }
+        for file in &removed {
+            file.delete(tx)?;
+        }
+        for blob_id in removed
+            .into_iter()
+            .map(|file| file.blob_id)
+            .filter(|id| !attributes.attachment_blob_ids.contains(id))
+            .collect::<std::collections::BTreeSet<_>>()
+        {
+            tx.emit_after_commit(Event::PurgeBlob { blob_id });
+        }
+        for (file, &spoiler) in kept
+            .iter()
+            .zip(&flags)
+            .filter(|(file, flag)| file.spoiler != **flag)
+        {
+            tx.conn().execute_cached(
+                "UPDATE active_storage_attachments SET spoiler=? WHERE id=?",
+                params![spoiler, file.id],
+            )?;
+        }
+        let name = if count == 1 {
+            "attachment"
+        } else {
+            "attachments"
+        };
+        for (blob_id, spoiler) in added.into_iter().zip(flags.into_iter().skip(kept.len())) {
+            Attachment::create_with_spoiler(tx, RECORD_TYPE, self.id, name, blob_id, spoiler)?;
+            super::message_attachment_processing::schedule(tx, self.id, blob_id);
         }
         if drive_changed {
             for file_id in current_drive_ids
@@ -1604,10 +1678,13 @@ impl Message {
     }
 
     /// `receive_in_conversation`: the thread's, or the room's.
-    fn receive_in_conversation(&self, tx: &mut Tx<'_>) -> Result<()> {
+    fn receive_in_conversation(&self, tx: &mut Tx<'_>) -> Result<Option<Timestamp>> {
         match self.thread_id {
-            Some(thread_id) => ChannelThread::receive(tx, thread_id, self),
-            None => Room::receive(tx, self.room_id, self),
+            Some(thread_id) => {
+                ChannelThread::receive(tx, thread_id, self)?;
+                Ok(None)
+            }
+            None => Room::receive(tx, self.room_id, self).map(Some),
         }
     }
 
@@ -1640,7 +1717,7 @@ impl Message {
         Ok(())
     }
 
-    fn update_in_index(&self, tx: &Tx<'_>) -> Result<()> {
+    pub(crate) fn update_in_index(&self, tx: &Tx<'_>) -> Result<()> {
         let body = self.plain_text_body(tx.conn(), tx.rich_text())?;
         tx.conn().execute_cached(
             "update message_search_index set body = ? where rowid = ?",
@@ -2060,10 +2137,14 @@ impl Message {
             }
             self.invite_mentionees(tx, self.creator_id)?;
             self.create_in_index(tx)?;
-            self.receive_in_conversation(tx)?;
+            let received_at = self.receive_in_conversation(tx)?;
             self.push_later_in_conversation(tx);
             if !self.system_note {
-                crate::ActivityItem::record_message(tx, self)?;
+                crate::ActivityItem::record_message_at(
+                    tx,
+                    self,
+                    received_at.unwrap_or_else(|| tx.now()),
+                )?;
                 tx.model_callback(crate::callbacks::Phase::MessageActivity, self.id)?;
             }
             crate::models::agent_delivery::enqueue_for_message(tx, self)?;

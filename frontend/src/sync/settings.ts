@@ -6,6 +6,13 @@
  */
 
 import { Effect } from "effect";
+import { signOut } from "../api/auth-endpoints.ts";
+import {
+  addEmailAddress,
+  emailAddresses,
+  removeEmailAddress,
+  setPrimaryEmailAddress,
+} from "../api/email-address-endpoints.ts";
 import { me, sidebar } from "../api/endpoints.ts";
 import {
   createMeAgent,
@@ -22,6 +29,7 @@ import { approveOAuth, denyOAuth, oauthConsent } from "../api/oauth-endpoints.ts
 import { personalAppearance } from "../api/schema/appearance.ts";
 import {
   accountSettings,
+  connectGoogle,
   connectService,
   createPushSubscription,
   disableTwoFactor,
@@ -55,6 +63,8 @@ import type { BackupCodes } from "../gen/BackupCodes.ts";
 import type { BotRemoved } from "../gen/BotRemoved.ts";
 import type { CreatePersonalAgent } from "../gen/CreatePersonalAgent.ts";
 import type { CreatePushSubscription } from "../gen/CreatePushSubscription.ts";
+import type { EmailAddressList } from "../gen/EmailAddressList.ts";
+import type { EmailAddressRequestResult } from "../gen/EmailAddressRequestResult.ts";
 import type { IntegrationChange } from "../gen/IntegrationChange.ts";
 import type { OAuthConsent } from "../gen/OAuthConsent.ts";
 import type { OAuthRedirect } from "../gen/OAuthRedirect.ts";
@@ -84,12 +94,14 @@ import {
   showAccountTheme,
   type ThemePreference,
 } from "../lib/appearance.ts";
+import { legacyTokenScope } from "../lib/custom-palette.ts";
 import { serverNow } from "../store/server-clock.ts";
 import type { State } from "../store/state.ts";
 import { mutations, sidebarRowClock, store } from "../store/store.ts";
 import { loadUnreadCount } from "./activity-actions.ts";
+import { type SignedOutHere, signOutWithPushCleanup } from "./push-enrollment.ts";
 import { runAction } from "./runtime.ts";
-import { applySettingsSnapshot, settingsEpoch } from "./settings-snapshot.ts";
+import { applySettingsSnapshot, beginSettingsEpoch, settingsEpoch } from "./settings-snapshot.ts";
 import { onResync } from "./signals.ts";
 
 export {
@@ -97,8 +109,11 @@ export {
   inspectPush,
   type PushEnrollmentOutcome,
   type PushPermission,
+  type SignedOutHere,
   unsubscribePushEndpoint,
 } from "./push-enrollment.ts";
+
+export { beginSettingsEpoch };
 
 /** Every key of a write body, unchanged (`null`), so a caller names only what it changes. */
 const UNCHANGED = {
@@ -118,6 +133,8 @@ const UNCHANGED = {
     defaultNotificationLevel: null,
     roomNotification: null,
     roomMute: null,
+    roomCategoryMute: null,
+    workspaceCategoryMute: null,
     dndEnabled: null,
     quietHoursEnabled: null,
     quietHoursStart: null,
@@ -186,6 +203,8 @@ async function settingsSnapshot(run: () => Promise<Settings>): Promise<Settings>
 export const settings = {
   load: (): Promise<Settings> => settingsSnapshot(() => runAction(loadSettings())),
 
+  connectGoogle: (drive: boolean, signal: AbortSignal) => runAction(connectGoogle(drive), signal),
+
   updateProfile: (change: Partial<UpdateProfile>): Promise<Settings> =>
     write(settingsSnapshot(() => runAction(updateProfile({ ...UNCHANGED.profile, ...change })))),
 
@@ -223,6 +242,18 @@ export const settings = {
 
   sessions: (): Promise<SessionList> => runAction(sessions()),
 
+  /** The primary address, the linked ones, and whether new ones can be emailed a link. */
+  emailAddresses: (): Promise<EmailAddressList> => runAction(emailAddresses()),
+
+  /** Emails a confirmation link to the address; the answer never says whether it's taken. */
+  addEmailAddress: (emailAddress: string): Promise<EmailAddressRequestResult> =>
+    runAction(addEmailAddress(emailAddress)),
+
+  removeEmailAddress: (id: number): Promise<void> => runAction(removeEmailAddress(id)),
+
+  /** Makes the linked address primary, releases the old primary, and emails it a link to re-link it. */
+  setPrimaryEmailAddress: (id: number): Promise<void> => runAction(setPrimaryEmailAddress(id)),
+
   /**
    * Signs a session out. For this browser's own session pass its push subscription's endpoint;
    * the server signs it out and the app goes to the sign-in page.
@@ -230,9 +261,19 @@ export const settings = {
   revokeSession: (sessionId: number, endpoint: string | null = null): Promise<SessionList> =>
     runAction(revokeSession(sessionId, endpoint)),
 
+  /**
+   * Signs this browser out and drops its push subscription with it, on the server and then in
+   * the browser. Rejects, changing nothing locally, when the server keeps the session.
+   */
+  signOutHere: (): Promise<SignedOutHere> =>
+    signOutWithPushCleanup((endpoint) =>
+      runAction(signOut({ pushSubscriptionEndpoint: endpoint })),
+    ),
+
   revokeOtherSessions: (): Promise<SessionList> => runAction(revokeOtherSessions()),
 
-  pushSubscriptions: (): Promise<PushSubscriptionList> => runAction(pushSubscriptions()),
+  pushSubscriptions: (expectedUserId?: number): Promise<PushSubscriptionList> =>
+    runAction(pushSubscriptions(expectedUserId)),
 
   pushPublicKey: (): Promise<PushPublicKey> => runAction(pushPublicKey()),
 
@@ -348,19 +389,57 @@ export function saveAccountPersonalAppearance(
 
     if (before !== null && known === null)
       throw new Error("This appearance version needs a newer Smartfire client.");
-    const fields = { ...known, version: 1, ...change };
+
+    const migratingLegacy =
+      known?.tokens !== undefined &&
+      change.tokens === undefined &&
+      (change.lightTokens !== undefined || change.darkTokens !== undefined);
+
+    let migratedBase: Partial<PersonalAppearance> = known ?? {};
+
+    if (migratingLegacy && known?.tokens !== undefined) {
+      const { tokens: legacy, ...withoutLegacy } = known;
+      const scope = legacyTokenScope(legacy);
+
+      migratedBase = withoutLegacy;
+
+      if ((scope === "light" || scope === "both") && change.lightTokens === undefined) {
+        migratedBase = {
+          ...migratedBase,
+          lightTokens: { ...legacy, ...withoutLegacy.lightTokens },
+        };
+      }
+
+      if ((scope === "dark" || scope === "both") && change.darkTokens === undefined) {
+        migratedBase = {
+          ...migratedBase,
+          darkTokens: { ...legacy, ...withoutLegacy.darkTokens },
+        };
+      }
+    }
+
+    const fields = { ...migratedBase, version: 1, ...change };
 
     const preferences = Object.fromEntries(
       Object.entries(fields).filter(([, value]) => value !== null && value !== undefined),
     );
 
-    showAccountPreferences(preferences);
+    const visual =
+      change.palette !== undefined ||
+      change.font !== undefined ||
+      change.density !== undefined ||
+      change.motion !== undefined ||
+      change.tokens !== undefined ||
+      change.lightTokens !== undefined ||
+      change.darkTokens !== undefined;
+
+    showAccountPreferences(preferences, visual);
 
     try {
       await settings.updateAppearance({ appearancePreferences: { ...change } });
     } catch (error) {
       if (settingsEpoch() === epoch && accountPreferencesSnapshot() === preferences) {
-        showAccountPreferences(before);
+        showAccountPreferences(before, visual);
       }
 
       throw error;
@@ -398,7 +477,11 @@ export function followNotificationPreferences(): () => void {
     clearTimeout(timer);
     const now = serverNow(store.getState().sidebar.serverClock);
 
-    const ends = Object.values(held?.roomMuteUntil ?? {})
+    const ends = [
+      ...Object.values(held?.roomMuteUntil ?? {}),
+      ...Object.values(held?.roomCategoryMuteUntil ?? {}),
+      ...Object.values(held?.workspaceCategoryMuteUntil ?? {}),
+    ]
       .flatMap((until) => (until === null ? [] : [Date.parse(until)]))
       .filter((end) => end > now);
 

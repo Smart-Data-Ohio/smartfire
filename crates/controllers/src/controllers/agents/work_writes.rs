@@ -3,8 +3,14 @@
 use super::{attribute_string, mcp::blank, reads::lookup_ids, ruby_i64};
 use crate::{app::AppCtx, concerns, controllers::presenters::page::db_error};
 use campfire_db::models::{
-    agent_access, agent_payloads, agent_reading, agent_service::ServiceResult, agent_work,
-    audit_log,
+    agent_access, agent_payloads, agent_reading,
+    agent_service::ServiceResult,
+    agent_work, audit_log,
+    swarm::{
+        boards,
+        exposures::{Disclosure, Exposed},
+        items::ItemSource,
+    },
 };
 use campfire_db::{Agent, AgentWorkChanges, ChannelThread, HandoffPackage, WorkHandoff};
 use campfire_kit::{Ctx, Result};
@@ -100,7 +106,14 @@ pub(super) async fn operation(
             }
             _=>Err(campfire_db::Error::Other(format!("Unknown work operation: {operation}"))),
         }
-    }).await.map_err(db_error)?;
+    }).await;
+    let written = match written {
+        Ok(written) => written,
+        Err(campfire_db::Error::Swarm(error)) => {
+            return Ok(ServiceResult::fail(error.code(), error.status()));
+        }
+        Err(error) => return Err(db_error(error)),
+    };
     let Written::Saved {
         id,
         status,
@@ -123,7 +136,11 @@ pub(super) async fn operation(
         .db
         .read_snapshot(move |conn| {
             // Tag assignment has its own after_commit write. Render the committed row.
-            let thread = agent_reading::work_response(conn, agent_id, id, creating)?;
+            let (thread, managed) = agent_reading::work_response(conn, agent_id, id, creating)?;
+            let room_id = thread.room_id;
+            if managed {
+                boards::authorize_worker(conn, room_id, agent_id)?;
+            }
             // The live batch already names the owner of each allowance and
             // work_payloads revalidates its account snapshot during rendering.
             // With no allowance there is no owner-specific data to expose.
@@ -133,9 +150,20 @@ pub(super) async fn operation(
             if let Some(handoff) = handoff {
                 payload["handoff"] = handoff.payload(conn)?;
             }
-            Ok(payload)
+            let disclosures = managed
+                .then(|| {
+                    Disclosure::json(
+                        room_id,
+                        Some(id),
+                        ItemSource::Thread,
+                        format!("write:work:{id}"),
+                        &payload,
+                    )
+                })
+                .into_iter()
+                .collect();
+            Ok(Ok((Exposed::new(payload, disclosures), status)))
         })
-        .await
-        .map_err(db_error)?;
-    Ok(ServiceResult::ok(payload, status))
+        .await;
+    super::commit_operation(c, agent_id, payload).await
 }

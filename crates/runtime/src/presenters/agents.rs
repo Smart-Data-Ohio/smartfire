@@ -33,6 +33,7 @@ pub fn directory_agent(
             .transpose()?
             .flatten(),
         kind: agent.kind.name().into(),
+        paused: agent.paused(),
         status: agent.status,
         status_note: agent.status_note,
         suspended: agent.suspended_at.is_some(),

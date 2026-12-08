@@ -91,6 +91,7 @@ import {
   toastFailure,
   useBusy,
 } from "./settings-parts.tsx";
+import { readWizardDraft } from "./wizard-recovery.ts";
 
 /** Whether this section's own first load is back; the list itself is `agentCache`'s. */
 type Load =
@@ -417,6 +418,9 @@ function AgentCard({
         )}
       </section>
       <div className="settings-actions agents-card-actions">
+        <Link to="/agents/$agentId" params={{ agentId: agent.id }} className="button">
+          Profile<span className="visually-hidden"> {agent.name}</span>
+        </Link>
         {list.enabled ? (
           <>
             <Button
@@ -554,7 +558,7 @@ function TokenDialog({
       title={replacing === null ? `New token for ${agent.name}` : `Rotate ${replacing.name}`}
       description={
         replacing === null
-          ? "You'll confirm your password, then see the token once."
+          ? "You'll confirm it's you, then see the token once."
           : "The new token replaces it, and the old one stops working at once."
       }
       footer={
@@ -969,7 +973,8 @@ function SecretDialog({
 
 /** The wizard's draft kept across a Google confirmation, once; `null` when there's none. */
 function keptWizardDraft(): WizardDraft | null {
-  const kept = takeDraft(WIZARD_DRAFT_KEY);
+  const kept = readWizardDraft(WIZARD_DRAFT_KEY);
+  takeDraft(WIZARD_DRAFT_KEY);
 
   return kept === null ? null : parseDraft(kept);
 }

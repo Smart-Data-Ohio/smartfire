@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::broadcasts::Broadcast;
-use crate::models::channel_thread::{PushMessageJob, thread_base_push};
+use crate::models::channel_thread::{PushMessageJob, ThreadVisibility, thread_base_push};
 use crate::{
     ChannelThread, Error, Involvement, Membership, Message, NewChannelThread, NewMessage, Room,
     RoomType, ThreadInvolvement, ThreadMembership, ThreadStatus, ThreadTag, Timeline,
@@ -498,19 +498,32 @@ fn threads_take_a_default_name_from_the_parents_first_line() {
 #[test]
 fn threads_validate_their_room_parent_and_board_state() {
     let t = frozen();
+    // A direct conversation takes public threads, never private ones: it's already private.
     let direct = NewChannelThread {
         room_id: id("david_and_kevin"),
         creator_id: id("david"),
         name: Some("DM".into()),
         ..Default::default()
     };
+    let created = t.write(move |tx| ChannelThread::create(tx, direct));
+    assert_eq!(created.visibility, ThreadVisibility::Public);
+    let private = NewChannelThread {
+        room_id: id("david_and_kevin"),
+        creator_id: id("david"),
+        name: Some("Secret".into()),
+        visibility: ThreadVisibility::Private,
+        ..Default::default()
+    };
     let error = t
-        .try_write(move |tx| ChannelThread::create(tx, direct))
+        .try_write(move |tx| ChannelThread::create(tx, private))
         .unwrap_err();
     let Error::RecordInvalid(errors) = error else {
         panic!("{error:?}")
     };
-    assert_eq!(errors.on("room"), vec!["can't be a direct room"]);
+    assert_eq!(
+        errors.on("visibility"),
+        vec!["can't be private in a direct room"]
+    );
 
     let elsewhere = post_root(&t, "pets", "david", "Elsewhere");
     let wrong_parent = NewChannelThread {
@@ -831,4 +844,293 @@ fn the_room_timeline_leaves_thread_messages_out() {
         thread_page.iter().map(|m| m.id).collect::<Vec<_>>(),
         vec![reply.id]
     );
+}
+
+fn involvement_of(t: &TestDb, thread_id: i64, user: &str) -> Option<ThreadMembership> {
+    let user_id = id(user);
+    t.read(move |c| ThreadMembership::find_by_thread_and_user(c, thread_id, user_id))
+}
+
+/// A direct room's default involvement is `everything`, and its threads follow it: starting one
+/// joins every human member, so a reply that mentions nobody still reaches the other person as
+/// an unread thread, a followed-thread Activity item and a push. The room's own last root
+/// message stays the conversation's preview.
+#[test]
+fn direct_threads_reach_every_member_without_a_mention() {
+    let t = frozen();
+    let root = post_root(&t, "david_and_kevin", "kevin", "Lunch plans?");
+    let thread = create_thread(&t, "david_and_kevin", "david", Some(root.id), None);
+    for user in ["david", "kevin"] {
+        assert_eq!(
+            involvement_of(&t, thread.id, user).map(|m| m.involvement),
+            Some(ThreadInvolvement::Everything),
+            "{user}"
+        );
+    }
+
+    let reply = post_reply(&t, thread.id, "david", "Tacos at noon");
+    let kevin = involvement_of(&t, thread.id, "kevin").unwrap();
+    assert_eq!(kevin.unread_at, Some(reply.created_at));
+    assert!(
+        involvement_of(&t, thread.id, "david")
+            .unwrap()
+            .unread_at
+            .is_none()
+    );
+
+    let pushed = t.write({
+        let reply = reply.clone();
+        move |tx| ChannelThread::notified_user_ids(tx.conn(), tx.rich_text(), &reply, tx.now())
+    });
+    assert_eq!(pushed, vec![id("kevin")]);
+
+    let items = t.write({
+        let reply = reply.clone();
+        move |tx| crate::ActivityItem::record_message(tx, &reply)
+    });
+    let items: Vec<_> = items
+        .iter()
+        .map(|item| (item.user_id, item.event_type.as_str()))
+        .collect();
+    assert_eq!(items, vec![(id("kevin"), "thread_activity")]);
+
+    // The thread reply never becomes the room's newest root message.
+    let room = id("david_and_kevin");
+    let newest: i64 = t.read(move |c| {
+        Ok(c.query_row(
+            "SELECT id FROM messages WHERE room_id=? AND thread_id IS NULL ORDER BY created_at DESC, id DESC LIMIT 1",
+            [room],
+            |row| row.get(0),
+        )?)
+    });
+    assert_eq!(newest, root.id);
+}
+
+/// A direct room created by `creator` for `members`, with a thread `starter` opens on a root
+/// message, as the API does it.
+fn direct_thread(t: &TestDb, creator: &str, members: &[&str], starter: &str) -> ChannelThread {
+    let creator_id = id(creator);
+    let starter_id = id(starter);
+    let member_ids: Vec<i64> = members.iter().map(|member| id(member)).collect();
+    t.write(move |tx| {
+        let room = Room::create_for(tx, RoomType::Direct, None, creator_id, &member_ids)?;
+        let root = Message::create(
+            tx,
+            NewMessage {
+                room_id: room.id,
+                creator_id: starter_id,
+                markdown_source: Some("Group plans".into()),
+                ..Default::default()
+            },
+        )?;
+        ChannelThread::create(
+            tx,
+            NewChannelThread {
+                room_id: room.id,
+                creator_id: starter_id,
+                parent_message_id: Some(root.id),
+                ..Default::default()
+            },
+        )
+    })
+}
+
+fn deactivate(t: &TestDb, user: &str) {
+    let user_id = id(user);
+    t.write(move |tx| {
+        tx.conn()
+            .execute("UPDATE users SET status = 1 WHERE id = ?", [user_id])?;
+        Ok(())
+    });
+}
+
+/// Bots and deactivated people in the conversation aren't enrolled when a thread starts.
+#[test]
+fn direct_threads_enroll_only_active_humans() {
+    let t = frozen();
+    deactivate(&t, "jz");
+    let thread = direct_thread(&t, "david", &["david", "kevin", "bender", "jz"], "kevin");
+    for (user, enrolled) in [
+        ("david", true),
+        ("kevin", true),
+        ("bender", false),
+        ("jz", false),
+    ] {
+        assert_eq!(
+            involvement_of(&t, thread.id, user).map(|m| m.involvement),
+            enrolled.then_some(ThreadInvolvement::Everything),
+            "{user}"
+        );
+    }
+}
+
+/// Someone added to a group conversation joins its existing threads right away, involved in
+/// everything; a member who turned a thread down keeps their choice, and bots and deactivated
+/// people added with them aren't enrolled.
+#[test]
+fn people_added_to_a_group_join_its_threads() {
+    let t = frozen();
+    let thread = direct_thread(&t, "david", &["david", "kevin"], "david");
+    let (thread_id, room_id, kevin) = (thread.id, thread.room_id, id("kevin"));
+    t.write(move |tx| {
+        ThreadMembership::find_by_thread_and_user(tx.conn(), thread_id, kevin)?
+            .unwrap()
+            .update_involvement(tx, ThreadInvolvement::Nothing)
+    });
+    deactivate(&t, "jz");
+    let added = [id("jason"), id("bender"), id("jz"), kevin];
+    t.write(move |tx| Room::find(tx.conn(), room_id)?.grant_to(tx, &added));
+
+    let jason = involvement_of(&t, thread_id, "jason").expect("Jason joins before any reply");
+    assert_eq!(jason.involvement, ThreadInvolvement::Everything);
+    assert!(involvement_of(&t, thread_id, "bender").is_none());
+    assert!(involvement_of(&t, thread_id, "jz").is_none());
+    assert_eq!(
+        involvement_of(&t, thread_id, "kevin").unwrap().involvement,
+        ThreadInvolvement::Nothing
+    );
+
+    let reply = post_reply(&t, thread_id, "david", "Saturday?");
+    assert_eq!(
+        involvement_of(&t, thread_id, "jason").unwrap().unread_at,
+        Some(reply.created_at)
+    );
+}
+
+/// Leaving a direct thread sticks: later replies don't bring the person back. Joining again, or
+/// replying, follows it for everything once more.
+#[test]
+fn leaving_a_direct_thread_stays_left_until_rejoined() {
+    let t = frozen();
+    let thread = direct_thread(&t, "david", &["david", "kevin", "jason"], "david");
+    let (thread_id, kevin, jason) = (thread.id, id("kevin"), id("jason"));
+    t.write(move |tx| {
+        tx.conn().execute(
+            "DELETE FROM thread_memberships WHERE thread_id = ? AND user_id IN (?, ?)",
+            [thread_id, kevin, jason],
+        )?;
+        Ok(())
+    });
+
+    post_reply(&t, thread_id, "david", "Anyone?");
+    assert!(involvement_of(&t, thread_id, "kevin").is_none());
+    assert!(involvement_of(&t, thread_id, "jason").is_none());
+
+    let joined = t.write(move |tx| ThreadMembership::join(tx, thread_id, kevin));
+    assert_eq!(joined.involvement, ThreadInvolvement::Everything);
+    post_reply(&t, thread_id, "jason", "Me");
+    assert_eq!(
+        involvement_of(&t, thread_id, "jason").unwrap().involvement,
+        ThreadInvolvement::Everything
+    );
+}
+
+/// Granting a group to people who are already in it leaves their thread choices alone: only the
+/// people the grant adds join its threads.
+#[test]
+fn granting_existing_members_again_keeps_them_out_of_threads_they_left() {
+    let t = frozen();
+    let thread = direct_thread(&t, "david", &["david", "kevin"], "david");
+    let (thread_id, room_id, kevin) = (thread.id, thread.room_id, id("kevin"));
+    t.write(move |tx| {
+        tx.conn().execute(
+            "DELETE FROM thread_memberships WHERE thread_id = ? AND user_id = ?",
+            [thread_id, kevin],
+        )?;
+        Ok(())
+    });
+
+    let granted = [kevin, id("jason")];
+    t.write(move |tx| Room::find(tx.conn(), room_id)?.grant_to(tx, &granted));
+    assert!(involvement_of(&t, thread_id, "kevin").is_none());
+    assert_eq!(
+        involvement_of(&t, thread_id, "jason").unwrap().involvement,
+        ThreadInvolvement::Everything
+    );
+}
+
+/// A bot joining a direct thread, and anyone joining a channel thread, start at mentions.
+#[test]
+fn only_people_join_direct_threads_for_everything() {
+    let t = frozen();
+    let thread = direct_thread(&t, "david", &["david", "kevin", "bender"], "david");
+    let (thread_id, bender) = (thread.id, id("bender"));
+    let joined = t.write(move |tx| ThreadMembership::join(tx, thread_id, bender));
+    assert_eq!(joined.involvement, ThreadInvolvement::Mentions);
+
+    let root = post_root(&t, "designers", "david", "Channel plans");
+    let channel = create_thread(&t, "designers", "david", Some(root.id), None);
+    let (channel_id, kevin) = (channel.id, id("kevin"));
+    let joined = t.write(move |tx| ThreadMembership::join(tx, channel_id, kevin));
+    assert_eq!(joined.involvement, ThreadInvolvement::Mentions);
+}
+
+/// In a direct room the room's creator only sent its first message: the thread's creator and
+/// administrators moderate its threads, never the other person.
+#[test]
+fn direct_threads_are_moderated_by_their_creator_not_the_rooms() {
+    let t = frozen();
+    let thread = direct_thread(&t, "kevin", &["kevin", "jz"], "jz");
+    let room = t.read(|c| Room::find(c, thread.room_id));
+    assert_eq!(room.creator_id, id("kevin"));
+    for (user, moderator) in [("kevin", false), ("jz", true), ("david", true)] {
+        let user = t.read(|c| crate::User::find(c, id(user)));
+        assert_eq!(
+            thread.manageable_in_room(&room, &user),
+            moderator,
+            "{}",
+            user.name
+        );
+        let manageable = t.read(|c| thread.manageable_by(c, &user));
+        assert_eq!(manageable, moderator, "{}", user.name);
+    }
+
+    // A channel thread is still the room creator's to moderate.
+    let root = post_root(&t, "designers", "kevin", "Channel plans");
+    let channel = create_thread(&t, "designers", "kevin", Some(root.id), None);
+    let room = t.read(|c| Room::find(c, channel.room_id));
+    let kevin = t.read(|c| crate::User::find(c, id("kevin")));
+    assert!(!channel.manageable_in_room(&room, &kevin));
+}
+
+/// Closing a conversation reads its threads too, with their Activity, so no stale thread count
+/// is left behind.
+#[test]
+fn closing_a_direct_room_reads_its_threads() {
+    let t = frozen();
+    let thread = direct_thread(&t, "david", &["david", "kevin"], "david");
+    let reply = post_reply(&t, thread.id, "david", "Ping");
+    t.write({
+        let reply = reply.clone();
+        move |tx| crate::ActivityItem::record_message(tx, &reply)
+    });
+    let (thread_id, room_id, kevin) = (thread.id, thread.room_id, id("kevin"));
+    assert!(
+        involvement_of(&t, thread_id, "kevin")
+            .unwrap()
+            .unread_at
+            .is_some()
+    );
+    let unread_activity = move |c: &rusqlite::Connection| {
+        Ok(c.query_row(
+            "SELECT COUNT(*) FROM activity_items WHERE user_id = ? AND read_at IS NULL AND source_type = 'Message' AND source_id = ?",
+            [kevin, reply.id],
+            |row| row.get::<_, i64>(0),
+        )?)
+    };
+    assert_eq!(t.read(unread_activity), 1);
+
+    let read = t.write(move |tx| {
+        Membership::find_by_room_and_user(tx.conn(), room_id, kevin)?
+            .unwrap()
+            .close_direct(tx)
+    });
+    assert_eq!(read, vec![thread_id]);
+    assert!(
+        involvement_of(&t, thread_id, "kevin")
+            .unwrap()
+            .unread_at
+            .is_none()
+    );
+    assert_eq!(t.read(unread_activity), 0);
 }

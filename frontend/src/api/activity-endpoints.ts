@@ -62,3 +62,11 @@ export const openActivityItem = Effect.fn("api.openActivityItem")(function* (
     wire<ActivityItemMutation>(ActivityItemChangedSchema),
   );
 });
+
+/** `POST /activity/read`: marks every accessible unread activity item read. */
+export const markAllActivityRead = Effect.fn("api.markAllActivityRead")(function* () {
+  return yield* call(
+    { method: "POST", path: "/activity/read" },
+    wire<ActivityUnreadCount>(ActivityUnreadCountSchema),
+  );
+});

@@ -7,7 +7,7 @@ import { useStore } from "zustand";
 import { Button } from "../../ui/button.tsx";
 import { IconButton } from "../../ui/icon-button.tsx";
 import { Icon } from "../../ui/icons/icon.tsx";
-import { callNotices, goJoin, incomingCalls } from "./alerts.ts";
+import { callNotices, goJoin, goRoom, incomingCalls } from "./alerts.ts";
 import { activePhase, useCall } from "./call-store.ts";
 import { bannerText, noticeStore } from "./notices.ts";
 import { ringStore } from "./ring.ts";
@@ -15,51 +15,115 @@ import { ringStore } from "./ring.ts";
 export function RingBanner() {
   const ring = useStore(ringStore, (state) => state.ring);
   const phase = useStore(ringStore, (state) => state.phase);
+  const missed = useStore(ringStore, (state) => state.missed);
 
-  if (ring === null) {
+  const visibleMissed =
+    ring === null ? missed : missed.filter((entry) => entry.roomId !== ring.roomId);
+
+  if (ring === null && visibleMissed.length === 0) {
     return null;
   }
 
   const ended = phase === "ended";
 
   return (
-    <section
-      className="huddle-ring"
-      data-ended={ended || undefined}
-      role={ended ? "status" : "alertdialog"}
-      aria-labelledby="huddle-ring-title"
-      aria-describedby="huddle-ring-description"
-    >
-      <span className="huddle-ring-icon" aria-hidden="true">
-        <Icon name={ended ? "phone-off" : "headphones"} size={18} />
-      </span>
-      <span className="huddle-ring-text">
-        <strong id="huddle-ring-title" className="huddle-ring-title">
-          {ended ? `${ring.callerName} left the huddle` : `${ring.callerName} started a huddle`}
-        </strong>
-        <span id="huddle-ring-description" className="huddle-ring-description">
-          {ended ? `Missed call in ${ring.roomName}` : `Join the huddle in ${ring.roomName}`}
-        </span>
-      </span>
-      {ended ? (
-        <IconButton icon="x" label="Close" size="sm" onClick={() => incomingCalls.hide()} />
-      ) : (
-        <span className="huddle-ring-actions">
-          <Button variant="ghost" size="sm" onClick={() => incomingCalls.dismiss()}>
-            Dismiss
-          </Button>
-          <Button
-            variant="primary"
-            size="sm"
-            icon="headphones"
-            data-autofocus
-            onClick={() => incomingCalls.join()}
-          >
-            Join
-          </Button>
-        </span>
+    <div className="huddle-ring-stack">
+      {ring === null ? null : (
+        <section
+          className="huddle-ring"
+          data-ended={ended || undefined}
+          role={ended ? "status" : "alertdialog"}
+          aria-labelledby="huddle-ring-title"
+          aria-describedby="huddle-ring-description"
+        >
+          <span className="huddle-ring-icon" aria-hidden="true">
+            <Icon name={ended ? "phone-off" : "headphones"} size={18} />
+          </span>
+          <span className="huddle-ring-text">
+            <strong id="huddle-ring-title" className="huddle-ring-title">
+              {ended ? `${ring.callerName} left the huddle` : `${ring.callerName} started a huddle`}
+            </strong>
+            <span id="huddle-ring-description" className="huddle-ring-description">
+              {ended ? `Missed call in ${ring.roomName}` : `Join the huddle in ${ring.roomName}`}
+            </span>
+          </span>
+          {ended ? (
+            <span className="huddle-ring-actions">
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  incomingCalls.dismissMissed(ring.roomId);
+                  incomingCalls.hide();
+                  void goRoom(ring.roomId);
+                }}
+              >
+                Open
+              </Button>
+              <IconButton
+                icon="x"
+                label="Close"
+                size="sm"
+                onClick={() => {
+                  incomingCalls.dismissMissed(ring.roomId);
+                  incomingCalls.hide();
+                }}
+              />
+            </span>
+          ) : (
+            <span className="huddle-ring-actions">
+              <Button variant="ghost" size="sm" onClick={() => incomingCalls.dismiss()}>
+                Dismiss
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                icon="headphones"
+                data-autofocus
+                onClick={() => incomingCalls.join()}
+              >
+                Join
+              </Button>
+            </span>
+          )}
+        </section>
       )}
-    </section>
+      {visibleMissed.map((entry) => (
+        <section
+          key={entry.roomId}
+          className="huddle-ring"
+          data-ended
+          role="status"
+          aria-label={`Missed huddle from ${entry.callerName}`}
+        >
+          <span className="huddle-ring-icon" aria-hidden="true">
+            <Icon name="phone-off" size={18} />
+          </span>
+          <span className="huddle-ring-text">
+            <strong className="huddle-ring-title">Missed huddle from {entry.callerName}</strong>
+            <span className="huddle-ring-description">In {entry.roomName}</span>
+          </span>
+          <span className="huddle-ring-actions">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                incomingCalls.dismissMissed(entry.roomId);
+                void goRoom(entry.roomId);
+              }}
+            >
+              Open
+            </Button>
+            <IconButton
+              icon="x"
+              label="Dismiss"
+              size="sm"
+              onClick={() => incomingCalls.dismissMissed(entry.roomId)}
+            />
+          </span>
+        </section>
+      ))}
+    </div>
   );
 }
 

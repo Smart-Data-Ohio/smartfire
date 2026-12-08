@@ -64,6 +64,7 @@ export interface RemoteCatalogue {
     readonly threadId: number;
     readonly name: string;
     readonly roomId: number;
+    readonly roomKind: RoomKind;
     readonly roomName: string | null;
   }[];
 }
@@ -98,7 +99,13 @@ function localItem(row: SidebarRow, viewerId: number | null): SwitcherItem {
   };
 
   const [only] = row.directMemberIds;
-  const oneToOne = room.kind === "direct" && room.name === null && row.directMemberIds.length === 1;
+
+  // An unnamed two-person group (`group:<id>`) stays a room beside that person's one-to-one DM.
+  const oneToOne =
+    room.kind === "direct" &&
+    room.name === null &&
+    row.directMemberIds.length === 1 &&
+    row.groupCapable !== true;
 
   // Your note-to-self is you, as a one-to-one DM is its other person; a group everyone else
   // left is still a room, so it never stands in for (or beside) your note-to-self.
@@ -213,6 +220,7 @@ export function remoteItems(catalogue: RemoteCatalogue): SwitcherItem[] {
     };
   });
 
+  // A thread carries its room's kind: `rooms` may not list its room (a hidden direct room).
   const threads = catalogue.threads.map(
     (thread): SwitcherItem => ({
       ...BLANK,
@@ -221,6 +229,7 @@ export function remoteItems(catalogue: RemoteCatalogue): SwitcherItem[] {
       label: thread.name,
       detail: thread.roomName ?? roomNames.get(thread.roomId) ?? null,
       roomId: thread.roomId,
+      roomKind: thread.roomKind,
       threadId: thread.threadId,
     }),
   );

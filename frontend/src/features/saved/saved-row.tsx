@@ -16,10 +16,11 @@ import type { RowMotion } from "../destinations/list-motion.ts";
 import { focusSiblingRow, ListRow } from "../destinations/list-row.tsx";
 import type { MenuSource } from "../destinations/point-menu.tsx";
 import { messageFiles } from "../messages/message-files.ts";
-import { useSpoilerReveal } from "../messages/spoilers.ts";
 import { StickerMessage } from "../messages/sticker-message.tsx";
+import { useMessageBodyRef } from "../people/mention-cards.ts";
 import { UNKNOWN_NAME, useUser } from "../people/people.ts";
 import { UserAvatar } from "../people/user-avatar.tsx";
+import { RowAuthorAvatar, RowAuthorName } from "../people/user-card-trigger.tsx";
 import { timeAgo } from "../threads/thread-format.ts";
 import { ReminderItems } from "./reminder-items.tsx";
 
@@ -119,7 +120,7 @@ export function SavedRow({
 }: SavedRowProps) {
   const author = useUser(message?.creatorId);
   const bodyHtml = useMotionSafeHtml(message?.bodyHtml ?? "");
-  const bodyRef = useSpoilerReveal(bodyHtml);
+  const bodyRef = useMessageBodyRef(bodyHtml);
   const done = item.status === "done";
   const reminder = reminderLabel(item, now);
   const authorName = author?.name ?? UNKNOWN_NAME;
@@ -208,10 +209,21 @@ export function SavedRow({
         onClick={() => handlers.onOpen(item)}
       />
       <div className="saved-row" data-message-id={item.messageId}>
-        <UserAvatar userId={message?.creatorId ?? 0} size={36} decorative />
+        {message === null ? (
+          <UserAvatar userId={0} size={36} decorative />
+        ) : (
+          // The row's cover opens the message; its author's avatar and name open their card.
+          <RowAuthorAvatar userId={message.creatorId} />
+        )}
         <div className="saved-main">
           <div className="saved-line">
-            <span className="saved-author">{authorName}</span>
+            {message === null ? (
+              <span className="saved-author">{authorName}</span>
+            ) : (
+              <RowAuthorName userId={message.creatorId}>
+                <span className="saved-author">{authorName}</span>
+              </RowAuthorName>
+            )}
             <ConversationLabel conversation={conversation} />
             <Tooltip content={`Saved ${formatFull(item.createdAt)}`} describe={false}>
               <time className="saved-time list-row-time" dateTime={item.createdAt}>

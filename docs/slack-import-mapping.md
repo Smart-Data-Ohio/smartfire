@@ -1,243 +1,107 @@
 # Slack import mapping
 
-How the Slack importer turns a Slack Pro workspace into Smartfire records.
-The run lifecycle (dry run, scoped import, undo, catch-up) is covered in
-`docs/slack-import.md`; this file covers what maps to what, what is skipped,
-and the limits to expect.
+Reference for how the Slack importer maps Slack Pro objects into Smartfire records, tracks coverage, paces API requests, and undoes runs. For step-by-step setup and UI instructions, see [Slack import](slack-import.md).
 
-## What maps to what
+## Object mapping
 
-| Slack | Smartfire |
+| Slack object | Smartfire record |
 |---|---|
-| Active human member | Active user, matched by email (case-insensitive) or created as a claimable placeholder |
-| Deleted member, guest, bot, Slackbot | Deactivated placeholder (name kept, no email, can never sign in) |
+| Active human member (channel import) | Active user matched by primary or confirmed secondary email, or created as a claimable placeholder |
+| Active human member (personal DM import) | Explicitly mapped Smartfire user; unmatched 1:1 peers are skipped and unmatched group DM participants become deactivated historical authors |
+| Deleted member, guest, bot, Slackbot | Deactivated placeholder (name kept, no email, cannot sign in) |
 | Public channel | Open room |
-| Private channel | Closed room |
-| Archived channel | Same room type, name suffixed ` (archived)`, every membership invisible |
-| DM (`im`) | One-to-one Direct room via `find_or_create_for` (merges with an existing DM) |
+| Private channel | Closed room (workspace admin imports only) |
+| Archived channel | Excluded by catalog scans (`exclude_archived=true`) |
+| 1:1 DM (`im`) | One-to-one Direct room via `find_or_create_for` (merges with an existing DM) |
 | Self-DM (`im` to yourself) | Your canonical note-to-self Direct room, reused or created for the person running the import |
-| Group DM (`mpim`, ≤10 members) | Direct room for the member set |
-| Group DM (`mpim`, >10 members) | Closed room named after the members |
-| Message | Message with converted markdown, Slack `ts` as `created_at` (microseconds), `edited.ts` as `edited_at` |
-| Thread | ChannelThread on the parent; replies carry `thread_id` |
-| Thread in a DM | Flattened: replies are ordinary messages with `reply_to_message_id` on the parent |
+| Group DM (`mpim`, 10 or fewer mapped members) | Direct room containing only the mapped Smartfire users |
+| Group DM (`mpim`, more than 10 mapped members) | Closed room named after the members |
+| Message | Message with converted Markdown, Slack `ts` as `created_at` (microseconds), `edited.ts` as `edited_at` |
+| Thread in a channel | `ChannelThread` on the parent message; replies carry `thread_id` |
+| Thread in a DM | Flattened replies with `reply_to_message_id` pointing to the parent |
 | Reaction | Boost (one per user per reaction) |
-| Pin (`pinned_to`) | `message_pins` row, at most 50 per room |
-| File | A `📎 [name](permalink)` link line (files are not imported) |
+| Pin (`pinned_to`) | `message_pins` row, up to 50 per room |
+| File | Stripped from message text; file-only messages are skipped unless they anchor importable thread replies (`[File omitted]`) |
+
+## Fast catalog scan
+
+Catalog scans run asynchronously without holding the workspace write lock. State is stored in `slack_catalog_scans`, and the workspace user directory is cached in `slack_workspace_users` for 15 minutes (bypassed when `refresh` is true).
+
+1. Load workspace users via `users.list` (`limit=1000`) or the fresh `slack_workspace_users` cache. Workspace admin scans replace the directory cache; personal scans upsert without deleting entries unseen by restricted tokens.
+2. List conversations via `conversations.list` with `exclude_archived=true` and `limit=1000`, refreshing the scan heartbeat between pages.
+   - Workspace scans request `public_channel` (plus `private_channel` when `include_private` is true).
+   - Personal scans request `im,mpim`.
+3. Drop candidates with `num_members == 0`, Slackbot (`USLACKBOT`), and bot or app DMs. Record dropped counts in `skipped_empty`.
+4. Probe each remaining candidate concurrently (up to 6 probes in flight) starting with `conversations.history(oldest=<6 months ago>, limit=10)` and following pagination cursors until finding an importable message or reply (including replies under file-only parents) or exhausting the 6-month window. Conversation-scoped access errors skip only that conversation; conversations with no importable message or reply in the last 6 months are excluded and counted in `skipped_stale`.
+5. Sort active items newest-first by the newest importable timestamp found by the probe and persist them in `slack_catalog_scans`.
+
+## Time windows and filtering
+
+- **Workspace channel imports.** Always bounded to at most the last 6 months (`6m`). Before writing a channel, the runner rechecks `conversations.info` and skips the channel with a warning if it was archived or changed visibility since the scan.
+- **Personal DM imports.** Bounded to the selected preset: `1w` (7 days), `1m`, `2m`, `3m` (default), or `6m`.
+- **Files and file-only messages.** `markdown.rs` omits file attachments and strips Slack file permalinks outside inline and fenced code spans (`files_linked` is `0`). Standalone messages containing only files or file links are skipped during both catalog probing and import writing. If an in-window file-only parent has importable text replies, Smartfire creates a minimal `[File omitted]` anchor message (preserving the parent's reactions and pin) so the thread replies survive.
 
 ## Users and claiming
 
-Matching is by email, case-insensitive, and includes deactivated Smartfire
-users. The connection owner always maps to themselves: OAuth proved they are
-that Slack user, even when the emails differ.
+Fresh mappings match primary and confirmed secondary email addresses and include deactivated Smartfire users. A verified Slack connection maps a fresh Slack identity to the connection owner. If the mapping belongs to an unclaimed placeholder, Smartfire transfers it to the owner when no other Slack import or undo is active. Mappings to established accounts stay with those accounts.
 
-Placeholders for active humans carry the Slack name (`real_name`, then
-`display_name`, then `name`), email, time zone (only when valid) and title as
-bio, and no password or avatar. `google_email_link_allowed` is set only when
-the email's domain is allowlisted for Google sign-in, so a first Google
-sign-in claims the account; otherwise the admin uses the existing transfer
-link. Guests must never become active: an active user joins every Open room,
-so guests, deleted members and bots are always deactivated placeholders with
-no email, created with `skip_open_room_grant`.
+Placeholders created by workspace channel imports for active humans carry the Slack name (`real_name`, then `display_name`, then `name`), email, valid time zone, and title as bio, with no password or avatar. `google_email_link_allowed` is set only when the email's domain is allowlisted for Google sign-in. Guests, deleted members, and bots are always deactivated placeholders with no email, created with `skip_open_room_grant`, so they never join Open rooms automatically.
 
-Bot authors on messages without a `user` field are keyed by `bot_id` (or
-username) so each bot maps once. `USLACKBOT` becomes a deactivated "Slackbot".
+Personal DM imports never create claimable placeholders and never suggest bots, webhook authors, deleted Slack users, or unclaimed placeholders. Peer matching in the personal catalog suggests Smartfire users in priority order: verified Slack connection, primary or confirmed secondary email match, and unique full-name match. Verified Slack connections are locked to their linked Smartfire user, duplicate Smartfire targets within the same conversation are rejected, and name-only matches start unchecked for user confirmation. Unmatched 1:1 DMs cannot be imported until mapped. In group DMs, unmatched participants are omitted from room membership and authored as workspace-scoped deactivated historical users so their messages remain readable in context. Non-admin viewers do not receive coworker Smartfire email addresses in the personal catalog response.
 
-If a member signed up with a different email than their Slack one, matching
-misses and their Slack identity becomes a separate placeholder. Fix that
-before import by changing the member's Smartfire email to the Slack one (the
-member can do this from their profile page, password-confirmed), so the
-import matches instead of minting a duplicate.
+Bot authors on messages without a `user` field are keyed by `bot_id` (or username) so each bot maps once. `USLACKBOT` maps to a deactivated "Slackbot" author.
 
 ## Rooms and memberships
 
-Merging is narrow, so an import never writes into a room its owner cannot
-see. A public channel merges by default into an alive Open room with the same
-name (case-insensitive); otherwise the import creates a room. `room_targets`
-overrides this per conversation with `"new"`, `"skip"` or an existing room id
-(which must be an alive Open or Closed room).
+- **Public channels.** Default to **Merge** into an alive Open room with the same case-insensitive name, or **Create new** when no Open room matches. Administrators can switch any unmapped channel between **Merge** (picking any alive Open or Closed room) and **Create new** (with an editable custom room name). Channels with an alive existing mapping stay locked to that room.
+- **Private channels.** Never auto-merge by name. Default to **Create new** with an editable custom room name; administrators can explicitly select an alive Open or Closed room to merge into (merging into an Open room shows a public-visibility warning).
+- **Direct messages.** 1:1 DMs and full group DMs (3 to 10 mapped members) resolve through `find_or_create_for` using the mapped Smartfire users (including the person running the import). A partial group DM with only 2 mapped Smartfire members creates a separate named group Direct room with a durable `direct_member_key = "group:<room_id>"` so it never mixes into the two members' 1:1 DM and remains group-capable even if renamed or cleared. Group DMs require at least two total Smartfire members (the runner plus at least one matched peer). Ignore/block contact rules are enforced on resolution and on every page commit for both new and existing Direct rooms.
+- **Notes to self.** Import into the runner's canonical notes room. The notes room and its membership never belong to the import run, even when the import creates them. Reconnecting the same Slack identity under another Smartfire account targets that account's own notes room.
 
-A private channel never auto-merges by name: a workspace run merges one into
-an existing Closed room only when an administrator chose that room in
-`room_targets`, and otherwise creates a new room. Large group DMs (more than
-10 members) likewise never auto-merge by their synthetic member name, on
-workspace runs as well as personal runs — only an admin `room_targets`
-choice merges one. Personal runs never merge into a pre-existing room at
-all — the only exceptions are a room an earlier run's mapping already points
-at (reused for deduping) and Direct rooms, which resolve through
-`find_or_create_for` with the owner as a member. Personal runs ignore
-`room_targets` room ids entirely.
+Memberships are written only for rooms the import creates; merged rooms keep their existing memberships untouched. In a created Open room, Slack channel members receive default involvement and all other active Smartfire users receive invisible memberships (`memberships.visible = 0`), keeping the room searchable and reachable by URL without crowding the sidebar.
 
-Memberships are only ever written in rooms the import created — merged rooms
-keep theirs untouched.
+Imported memberships carry no unread state and set `last_read_message_id` to the last imported message. Room `updated_at` is set to the last imported message timestamp for created rooms, or the later of its existing timestamp and the last imported message for merged rooms. `conversations.members` is skipped for 1:1 DMs and merged channels.
 
-In a created Open room, Slack members get the default involvement and every
-other active user goes invisible. Invisible Open memberships stay reachable:
-the member can open the room by direct URL (room lookup covers every
-membership) and its messages appear in search (`reachable_messages` covers
-every membership), but the room is hidden from the sidebar and the switcher
-(both read `memberships.visible`), and invisible members never accrue unread
-or push (`Room#receive` starts from `memberships.visible`). Opening the room
-offers the normal involvement control to join visibly.
+## Messages, threads, reactions, and pins
 
-Imported memberships carry no unread state, and `last_read_message_id` points
-at the last imported message. Room `updated_at` becomes the last imported
-message time for created rooms (so imported DMs do not jump to the top of the
-sidebar), or stays at the later of its time and that for merged rooms. Every
-room a run writes into is finished this way, including rooms an earlier run
-created (a full import after a test import): the room moves to the later of
-its time and the run's last message, and the earlier run's memberships move
-their pointer forward to it unless they hold real unread state or already
-point at something newer. The room creator is the user who started the run.
+Mentions (`<@U123>`) convert to `@[Full Name]` tokens and resolve at save time to active room members with a unique name. Duplicate or non-member names remain literal text, as do `@here`, `@channel`, and `@everyone`.
 
-Self-DMs import into the run owner's canonical notes, shown as "your notes" in
-the preview. Reconnecting the same Slack identity as another person targets
-that person's own notes. Imported messages are attributed to that owner,
-including when an earlier import mapped the Slack identity to a placeholder.
-The notes room and its membership never belong to the import, even when the
-import creates them. Undo removes the imported history while preserving notes,
-its membership, and the person's own messages. A group DM that shrank to one
-member keeps its own identity and is not the canonical notes room.
+Skipped subtypes: joins and leaves, topic, purpose, renames, archive and unarchive (plus `group_*` equivalents), `pinned_item`, `bot_add`, `bot_remove`, `tombstone`, `message_deleted`, and `huddle_thread`. `thread_broadcast` is skipped in channel history and kept once as the thread reply.
 
-DMs with Slackbot are skipped. Administrators import their own DMs through the
-personal import flow too; workspace discovery continues to list channels only.
+Threads are read per parent (`reply_count > 0`) via `conversations.replies` concurrently (up to 4 replies requests in flight per page). A thread keeps Smartfire's default title (the parent's first line), sets `last_activity_at` to the last reply timestamp, and adds reply authors who belong to the room as followers. Any thread whose parent falls outside the run's date bounds is skipped.
 
-## Messages, threads, reactions, pins
+Reactions strip `::skin-tone-N`; standard emoji resolve to their Unicode character, known icons to canonical `:name:`, and valid custom emoji shortcodes stay `:name:`. Pins past 50 per room are recorded as issues. Messages longer than 50,000 characters are truncated with a warning issue.
 
-Mentions (`<@U123>`) become `@[Full Name]` tokens, which resolve at save time
-to active room members with a unique name — users and memberships are created
-before messages for exactly this reason. Duplicate or non-member names stay
-literal text, as do `@here`, `@channel` and `@everyone` (Smartfire only turns
-`@[Name]` tokens into mentions, so the literals can never notify).
+Imported messages render Markdown, resolve mentions, index for search, and write DB-only reference rows. They skip unread marks, web push, inbox items, network reference fetches, agent deliveries, thread-indicator broadcasts, stale-thread sweeps, and room touches.
 
-Skipped subtypes: joins and leaves, topic, purpose, renames, archive and
-unarchive (plus the `group_*` equivalents), `pinned_item`, `bot_add`,
-`bot_remove`, `tombstone`, `message_deleted` and `huddle_thread`.
-`thread_broadcast` is skipped in history and kept once, as the thread reply.
+## Coverage, deduplication, and catch-up
 
-Threads are read per parent (`reply_count > 0`) through `conversations.replies`.
-The thread keeps Smartfire's naming default (the parent's first line) with
-`last_activity_at` set to the last reply time, the count refreshed once, and
-reply authors that belong to the room added as followers. A thread whose
-parent falls outside the run's date bounds is skipped, and every message row
-stays inside the bounds.
+Slack objects map once per workspace in `slack_import_records`, so re-imports and shared DM imports skip already-imported items without duplicates. Self-DMs use a per-owner key namespace (`notes:<user_id>:<conversation_id>`) so each person's notes remain isolated.
 
-Reactions strip `::skin-tone-N`; standard emoji resolve to their character,
-known icons to canonical `:name:`, and unknown custom emoji stay `:name:` when
-the shortcode is valid — anything else is skipped with an issue. Pins past 50
-per room are recorded as issues. Over-long messages truncate at 50,000
-characters with a warning issue.
+Each completed conversation in an import run also writes a row to `slack_import_coverages` recording the room, action (`create` or `merge`), window preset, covered timestamp span (`oldest_ts` to `newest_ts`), runner, and `run_id`:
 
-Imported messages render markdown, resolve mentions, index for search and keep
-their DB-only reference rows, but skip unread marks, web push, inbox items,
-network reference fetches, agent deliveries, thread-indicator broadcasts, the
-stale-thread sweep and room touches.
-
-## Catch-up
-
-Slack objects map once per workspace in `slack_import_records`, so a later
-run skips what an earlier run brought over, including shared DMs and private
-channels. Self-DMs use a separate namespace per notes owner for conversations,
-messages, replies, reactions and pins. Legacy unscoped keys are reused only
-when their room or surviving messages belong to that owner's canonical notes.
-Catch-up coverage follows the same ownership boundary.
-
-The 30-day catch-up window opens only when an earlier, completed, full import
-(an import run with no `oldest` bound) already covered the conversation:
-history is then fetched from 30 days before the newest imported message, which
-picks up late thread replies without re-reading all history. Coverage is
-decided from the runs themselves — a conversation is covered when a completed
-full import finished it (its run stats mark it done) — not from which run owns
-its mapping row, since a full import reuses the test import's mapping. A
-full import's coverage also rests on the earlier runs whose messages it
-skipped as already mapped: if a run that touched the conversation and was
-running before the full import finished is undone afterwards, the full
-import no longer counts and the conversation is re-read in full (undo order
-normally rules this out; see below). A
-date-bounded test import never opens the window, so the later full import
-re-reads the whole range and the mapping skips duplicates. Each conversation's
-bounds are fixed when the run starts that conversation and reused for its
-history and thread replies on every later step, so a long conversation keeps
-its full window however many steps it spans. Threads found on catch-up pages
-are re-read in full; only new replies are created. When a mapped thread or
-its parent message was deleted since the import, the run skips that thread's
-new replies with one issue and continues, the same as for a deleted room.
+- **Remainder hiding.** Both modals hide conversations with existing coverage by default and display a **Show N already imported** toggle. For 1:1 and group DMs, coverage is shared across Smartfire members of the target room, so a DM already imported by a coworker is marked as imported for you too.
+- **Smart re-import bounds.** Catch-up merges contiguous completed coverage intervals in `slack_import_coverages` (ignoring incomplete or cancelled runs). When completed coverage spans contiguously from the requested window start, the runner fetches from 30 days before the covered end to pick up recent activity and late replies on recent threads without re-reading earlier history. If any gap exists or the user requests an earlier window, the runner reads from the requested start and deduplicates through `slack_import_records`. Already-mapped alive channels stay locked to their mapped room on catch-up.
+- **Undo clears coverage.** Undoing a run deletes its `slack_import_coverages` rows so undone channels and DMs return to the unimported remainder list. When a placeholder claim merges a Direct room into an existing Direct room, coverage rows transfer to the surviving room.
 
 ## Undo
 
-Undo deletes in batches, in reverse dependency order, and only ever removes
-what the run created: reactions, pins and thread follows; messages through the
-full destroy path (rich text and search rows go, quietly); threads; memberships;
-rooms; placeholder users that never signed in and author nothing left; then the
-run's mapping rows. Matched users and pre-existing content are never touched.
+Undo deletes in batches in reverse dependency order and removes records created by that run: reactions, pins, thread follows, messages (including rich text and search rows), threads, memberships, rooms, unused placeholder users, mapping rows, and `slack_import_coverages` rows. When undoing a later run drops the last remaining reference to an unclaimed placeholder created by an already-undone earlier run, Undo also removes that orphaned placeholder and its Slack mapping. Matched users, notes rooms, and pre-existing rooms or messages are never deleted.
 
-A thread is deleted only when every message in it was created by the run
-and none of them is kept (see below). Otherwise the thread and its parent
-message — and both their mappings — stay, with an issue recorded, so a
-saved or pinned reply never ends up in a thread without its parent. An
-imported message someone started a thread on after the import stays for
-the same reason. A thread with a pending scheduled reply stays too (deleting
-it would drop the reply with a "not sent" notice), as does any imported
-message a pending scheduled reply quotes; scheduled rows already sent or
-dropped are history and keep nothing. Each
-room's fate is decided before any membership is touched: a room holding
-anything the run did not create stays with all its memberships and its
-conversation mapping, with an issue recorded. That covers every content
-association Room destroys with itself — foreign messages, events, scheduled
-messages, pins and threads by others, repository subscriptions, board rows
-and agent slash commands — as well as messages carrying polls, saved items,
-pins by others or pending scheduled replies, which keep both their own row
-and the room. Mappings for
-everything kept stay behind too — rooms, threads, parent messages,
-memberships and surviving placeholder users — so a later run reuses the
-survivors instead of duplicating them. A user mapping goes only with its
-user row: deactivated and bot placeholders have no email, so dropping the
-mapping would make a re-import mint a duplicate.
+A thread is deleted only if every message in it was created by the run and none is preserved. A room that gained newer foreign activity, pins, polls, saved items, pending scheduled messages, repository subscriptions, board rows, or agent slash commands stays intact with all its memberships and mappings, and records an issue.
 
-Undo is last-in, first-out per conversation. A run can be undone only when
-no later import that is not undone — workspace or personal, finished or
-stopped — touched any of the same conversations (decided from each run's
-per-conversation stats). A later import skipped this run's messages as
-already mapped, so undoing the earlier run first would leave a hole that
-the later run's coverage hides from every catch-up. The run page shows
-"A later import (#id) also imported some of these conversations; undo that
-one first" with the Undo button disabled until that run is undone.
-Self-DM ordering is per notes owner, so one person's undo does not depend on
-another person's separate notes import. Shared conversations keep the ordering
-above.
+Undo is last-in, first-out per conversation. A run cannot be undone while a later non-undone import (workspace or personal) touched any of the same conversations. Self-DM undo ordering is scoped per notes owner. Only one write import or undo runs at a time across the workspace.
 
-One import or undo runs at a time across the workspace. Undo waits while any
-other run is queued, running or undoing, and the run page says so until the
-way is clear.
+## Network transport, rate limits, and throughput
 
-## Rate limits and expected duration
-
-Slack paces the list methods at Tier 2 (20+/min) and history/replies at Tier 3
-(50+/min) for internal apps. The importer stays under both at about 18/min and
-45/min per method family, and a 429 reschedules the run after `Retry-After`.
-The arithmetic, at about 50 calls a minute with one call per thread:
-
-- a 10,000-message channel in full pages: ~50 history calls, ~1 minute;
-- plus one call per thread (a 300-thread channel adds ~7 minutes);
-- users, channel list and member lists are one call per page each.
-
-A workspace with 100 channels averaging 5,000 messages and 150 threads each
-needs roughly 100 × (25 + 150) ≈ 17,500 calls, or about 6 hours on the single
-import worker. Dry runs cost the same reads minus the replies. Plan the
-cutover catch-up (which re-reads only 30 days of history per channel) from the
-recent-message volume, not the archive size.
-
-Per-conversation mapping lookups seek the workspace/kind/key unique index
-with a key range (`CONV:` to `CONV;`), never a `LIKE` scan. Long loops —
-finishing rooms, deciding kept rooms on undo — refresh the run's heartbeat
-as they go, so the 5-minute stale sweeper never stacks a second job onto a
-live run.
+- **Persistent HTTPS pooling.** `HttpPool` (`crates/app/src/net/http.rs`) reuses TLS keep-alive connections to `slack.com` across all catalog probes, history pages, and reply fetches, automatically reconnecting on closed connections and replaying stale idle GETs.
+- **Per-workspace per-method rate limiter.** `SlackRateLimiter` (`crates/app/src/integrations/slack/rate_limit.rs`) enforces independent token buckets per `(workspace_id, MethodBucket)`:
+  - `users.list`, `conversations.list`: 20 req/min (burst 3)
+  - `conversations.history`, `conversations.replies`, auth methods: 50 req/min (burst 5 / 4)
+  - `conversations.members`: 90 req/min (burst 6)
+  - On HTTP 429, all concurrent callers for that workspace and method back off until `Retry-After`, widen the pacing interval by 25% (capped at half the base rate), and recover smoothly on subsequent successes.
+- **Batched execution.** Page reads request `limit=1000` items per call. The runner fetches the next history page concurrently while writing the current page, fetches thread replies with bounded concurrency, and batches SQLite deduplication, mention, and icon lookups per page inside single transactions. Long loops refresh the run heartbeat continuously so the stale-run sweeper never double-schedules an active run.
 
 ## Known limitations
 
-Files, custom emoji images, avatars, canvases, huddles, channel topics and
-scheduled or draft messages are not imported. Bot attachment payloads survive
-only as quoted text. Threads re-read in full on catch-up. Extremely large
-channels hold one page plus one member list in memory at a time; member lists
-above tens of thousands inflate the run's saved state. Undo keeps rooms and
-users that gained newer activity instead of deleting them.
+Files, custom emoji images, user avatars, canvases, huddles, channel topics, and scheduled or draft messages are not imported. Bot attachment payloads survive only as quoted text. Forward catch-up re-reads the last 30 days of top-level history (and replies on parents inside that lookback window); new replies on threads whose parent is older than 30 days are not refetched during a forward catch-up. Undo preserves rooms, threads, and placeholder users that gained newer activity after the import.

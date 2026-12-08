@@ -2,6 +2,8 @@ use std::fmt;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error(transparent)]
+    Swarm(#[from] crate::models::swarm::SwarmError),
     #[error("Sticker capacity reached (limit: 60 stickers)")]
     StickerLimitReached,
     #[error(transparent)]
@@ -15,6 +17,8 @@ pub enum Error {
     /// `Google::SignIn::Rejected`: safe stable reason, never raw claims or credentials.
     #[error("Google sign-in rejected ({0})")]
     GoogleSignInRejected(&'static str),
+    #[error("Google did not issue a refresh token")]
+    GoogleRefreshTokenMissing,
     #[error(transparent)]
     Sqlite(#[from] rusqlite::Error),
 

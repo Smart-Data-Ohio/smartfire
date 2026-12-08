@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { sidebarFixture, sidebarRowFixture } from "../api/testing.ts";
 import type { ActivityItem } from "../gen/ActivityItem.ts";
 import type { Thread } from "../gen/Thread.ts";
 import { activityListOf, activityLoadStart, landActivityPage } from "./activity.ts";
@@ -9,6 +10,7 @@ import {
   applyEvents,
   applyPage,
   applyThreadPage,
+  loadSidebar,
   moveUnreadDivider,
   receiveMessage,
   removeMessage,
@@ -23,6 +25,7 @@ import {
   loadThreadList,
   setThreadListFailed,
   setThreadListLoading,
+  setThreadMembership,
   setThreadPaneError,
   THREAD_ACCESS_LOST,
   THREAD_DELETED,
@@ -663,6 +666,78 @@ describe("threads", () => {
     });
 
     expect(read.threadMemberships[THREAD]?.unreadAt).toBeNull();
+  });
+
+  describe("thread.unread for a thread the store has no membership for", () => {
+    const unreadFor = (state: State, refreshOnly = false) =>
+      events(
+        state,
+        { topic: `room:${ROOM}`, type: "thread.created", data: thread("active", 5) },
+        {
+          topic: "user",
+          type: "thread.unread",
+          data: { threadId: THREAD, roomId: ROOM, refreshOnly },
+        },
+      );
+
+    const withRoom = (kind: "direct" | "open") =>
+      loadSidebar(initialState, sidebarFixture([sidebarRowFixture(ROOM, "Maya", kind, [2])]), 0);
+
+    it("follows a new direct-message thread for everything, unread", () => {
+      const unread = unreadFor(withRoom("direct"));
+
+      expect(unread.threadMemberships[THREAD]).toEqual({
+        threadId: THREAD,
+        involvement: "everything",
+        unreadAt: "2026-10-06T11:00:00.000Z",
+        joinedAt: "2026-10-06T11:00:00.000Z",
+      });
+
+      const read = events(unread, {
+        topic: "user",
+        type: "thread.read",
+        data: { threadId: THREAD, roomId: ROOM },
+      });
+
+      expect(read.threadMemberships[THREAD]?.unreadAt).toBeNull();
+    });
+
+    it("takes a channel thread's membership as mentions-only", () => {
+      const unread = unreadFor(withRoom("open"));
+
+      expect(unread.threadMemberships[THREAD]).toMatchObject({
+        involvement: "mentions",
+        unreadAt: "2026-10-06T11:00:00.000Z",
+      });
+      // A room the store doesn't know reads as a channel.
+      expect(unreadFor(initialState).threadMemberships[THREAD]?.involvement).toBe("mentions");
+    });
+
+    it("makes none from a refresh", () => {
+      expect(THREAD in unreadFor(withRoom("direct"), true).threadMemberships).toBe(false);
+    });
+
+    it("keeps a thread the viewer left left", () => {
+      const left = setThreadMembership(withRoom("direct"), THREAD, null);
+
+      expect(unreadFor(left).threadMemberships[THREAD]).toBeNull();
+    });
+
+    it("makes none for a thread the viewer lost", () => {
+      const lost = events(withRoom("direct"), {
+        topic: "user",
+        type: "thread.removed",
+        data: { threadId: THREAD, roomId: ROOM },
+      });
+
+      const unread = events(lost, {
+        topic: "user",
+        type: "thread.unread",
+        data: { threadId: THREAD, roomId: ROOM, refreshOnly: false },
+      });
+
+      expect(unread.threadMemberships[THREAD]).toBeUndefined();
+    });
   });
 });
 

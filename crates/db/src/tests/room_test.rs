@@ -1,7 +1,7 @@
 //! `test/models/room_test.rb`, `rooms/direct_test.rb`, `rooms/open_test.rb`
 
 use super::*;
-use crate::{Involvement, Membership, Message, Room, RoomType, StageRole, User};
+use crate::{Involvement, Membership, Message, OpenRoomGrants, Room, RoomType, StageRole, User};
 
 fn member_ids(t: &TestDb, room_id: i64) -> Vec<i64> {
     t.read(|c| Room::find(c, room_id)?.user_ids(c))
@@ -241,6 +241,71 @@ fn open_room_grants_access_to_all_users_after_becoming_open() {
         )?)
     });
     assert_eq!(stored, "Rooms::Open");
+}
+
+#[test]
+fn open_room_with_explicit_grants_only_adds_supplied_users() {
+    let t = TestDb::new();
+    let david = id("david");
+    let kevin = id("kevin");
+    let solo = t.write(move |tx| {
+        Room::create_for_with_grants(
+            tx,
+            RoomType::Open,
+            Some("test"),
+            david,
+            &[david],
+            OpenRoomGrants::Explicit,
+        )
+    });
+    assert_eq!(member_ids(&t, solo.id), vec![david]);
+
+    let selected = t.write(move |tx| {
+        Room::create_for_with_grants(
+            tx,
+            RoomType::Open,
+            Some("selected"),
+            david,
+            &[david, kevin],
+            OpenRoomGrants::Explicit,
+        )
+    });
+    let mut members = member_ids(&t, selected.id);
+    members.sort();
+    let mut expected = vec![david, kevin];
+    expected.sort();
+    assert_eq!(members, expected);
+}
+
+#[test]
+fn closed_room_becoming_open_with_explicit_grants_keeps_existing_members() {
+    let t = TestDb::new();
+    let mut before = member_ids(&t, id("watercooler"));
+    before.sort();
+    let mut watercooler = room(&t, "watercooler");
+    t.write(move |tx| {
+        watercooler.update_with_grants(tx, None, Some(RoomType::Open), OpenRoomGrants::Explicit)
+    });
+    assert_eq!(room(&t, "watercooler").room_type, RoomType::Open);
+    let mut after = member_ids(&t, id("watercooler"));
+    after.sort();
+    assert_eq!(after, before);
+}
+
+#[test]
+fn filter_active_open_room_user_ids_excludes_inactive_and_unknown_users() {
+    let t = TestDb::new();
+    let david = id("david");
+    let kevin = id("kevin");
+    let jason = id("jason");
+    t.write(move |tx| User::find(tx.conn(), jason)?.deactivate(tx));
+    let mut filtered = t.read(move |c| {
+        Room::filter_active_open_room_user_ids(c, &[david, kevin, jason, 999_999_999])
+    });
+    filtered.sort();
+    let mut expected = vec![david, kevin];
+    expected.sort();
+    assert_eq!(filtered, expected);
 }
 
 #[test]

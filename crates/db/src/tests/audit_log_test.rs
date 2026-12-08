@@ -12,7 +12,7 @@ fn fixture() -> TestDb {
     )
 }
 #[test]
-fn action_vocabulary_keeps_rails_actions_and_adds_workspace_invites_and_personal_agents() {
+fn action_vocabulary_keeps_rails_actions_and_includes_smartfire_additions() {
     let mut expected = golden()["actions"].as_array().unwrap().clone();
     expected.extend([
         json!("workspace_invite.create"),
@@ -29,6 +29,24 @@ fn action_vocabulary_keeps_rails_actions_and_adds_workspace_invites_and_personal
             json!("agent.credential.issue"),
             json!("agent.credential.rotate"),
             json!("agent.access.update"),
+        ],
+    );
+    let at = expected
+        .iter()
+        .position(|a| a == "user.password.change")
+        .unwrap()
+        + 1;
+    expected.insert(at, json!("user.password.reset"));
+    let at = expected
+        .iter()
+        .position(|a| a == "user.email.change")
+        .unwrap()
+        + 1;
+    expected.splice(
+        at..at,
+        [
+            json!("user.email_address.add"),
+            json!("user.email_address.remove"),
         ],
     );
     assert_eq!(json!(audit::actions()), json!(expected));

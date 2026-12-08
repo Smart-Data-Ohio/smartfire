@@ -83,7 +83,11 @@ async fn create_response(c: &mut Ctx, mode: ResponseMode) -> Result {
     auth::json(
         c,
         StatusCode::OK,
-        &campfire_api_types::AuthResponse::Navigate { location },
+        &campfire_api_types::AuthResponse::Navigate {
+            location,
+            push_subscription_removed: None,
+            push_subscription_owner_id: None,
+        },
     )
 }
 pub async fn callback(c: &mut Ctx) -> Result {
@@ -172,6 +176,7 @@ async fn rejected(c: &mut Ctx, reason: &str) -> Result {
     let message=match reason {
         "wrong_domain"=>format!("Google sign-in is only available for {}. Other email addresses can sign in with email and password.",domain_list(c)),
         "ambiguous"|"subject_mismatch"=>"Google sign-in could not pick your account. Contact your administrator or sign in with email and password.".into(),
+        "email_in_use"=>"This email address is already in use. Contact your administrator or sign in with email and password.".into(),
         "admin_link_required"=>"An administrator must link this account to Google before you can sign in with Google. Contact your administrator or sign in with email and password.".into(),
         "deactivated"|"banned"=>"This account is no longer active. Contact your administrator or sign in with email and password.".into(),
         _=>"Google sign-in failed. Try again or sign in with email and password.".into()
@@ -236,9 +241,7 @@ async fn complete_sign_in(c: &mut Ctx, claims: Map<String, Value>) -> Result {
     let return_url = sign_in::safe_return_path(stored.as_ref().and_then(Value::as_str), &host)
         .unwrap_or_else(|| c.url_for("/"));
     if let Some(session) = session {
-        concerns::session_keys::clear_confirmations(c.session());
-        concerns::authenticated_as(c, session, Some(user), true).await?;
-        c.form_authenticity_token();
+        concerns::complete_sign_in(c, session, user, true).await?;
         let return_url = concerns::post_authentication_destination(c, return_url).await?;
         c.redirect_to(&return_url)
     } else {
@@ -334,12 +337,13 @@ async fn step_up(c: &mut Ctx, flow: &Value, purpose: &str) -> Result {
     };
     let subject =
         campfire_richtext::ruby::json_value_to_s(claims.get("sub").unwrap_or(&Value::Null));
-    let auth_time = claims.get("auth_time").and_then(Value::as_f64);
     match purpose {
         "reauth" => {
-            super::two_factor::finish_google_reauthentication(c, user.id, &subject, auth_time).await
+            let flow_session = flow["session_id"].as_i64();
+            super::two_factor::finish_google_reauthentication(c, user.id, flow_session, &subject)
+                .await
         }
-        "sudo" => super::sudos::finish_google(c, user.id, &subject, auth_time).await,
+        "sudo" => super::sudos::finish_google(c, user.id, &subject).await,
         _ => {
             let email = campfire_richtext::ruby::json_value_to_s(
                 claims.get("email").unwrap_or(&Value::Null),

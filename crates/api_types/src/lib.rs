@@ -37,6 +37,7 @@ mod composer;
 mod conversation;
 mod direct;
 mod drive;
+mod email_addresses;
 mod error;
 mod events;
 mod fizzy;
@@ -72,8 +73,10 @@ mod settings;
 mod sidebar;
 mod slack;
 mod stage;
+mod swarm;
 mod switcher;
 mod sync;
+pub use swarm::*;
 mod thread;
 mod user;
 mod webhooks;
@@ -88,6 +91,7 @@ pub use auth::{
 pub use auth::{FirstRunState, FirstRunSubmission};
 pub use auth::{FlashMessage, FlashMessageKind, SignInHelpContact};
 pub use auth::{InviteRefusal, JoinPage, WorkspaceJoin};
+pub use auth::{PasswordResetRequest, PasswordResetState, PasswordResetSubmission};
 pub use auth::{
     TwoFactorRequirement, TwoFactorSetupResponse, TwoFactorSetupState, TwoFactorSetupSubmission,
 };
@@ -100,8 +104,8 @@ pub use actions::{
 };
 pub use activity::{
     ActivityAction, ActivityEventType, ActivityItem, ActivityItemChanged, ActivityItemRemoved,
-    ActivityList, ActivitySource, ActivitySourceType, ActivityState, ActivityTab,
-    ActivityUnreadCount, AgentApprovalStatus, AgentBudgetCap, UpdateActivityItem,
+    ActivityItemsRead, ActivityList, ActivitySource, ActivitySourceType, ActivityState,
+    ActivityTab, ActivityUnreadCount, AgentApprovalStatus, AgentBudgetCap, UpdateActivityItem,
 };
 pub use admin::{
     AfkPolicy, AuditLogEntry, AuditLogFilters, AuditLogPage, CreateIcon, CustomStyles,
@@ -135,9 +139,10 @@ pub use board_automations::{
 };
 pub use bots::{
     Bot, BotAgent, BotChange, BotGithub, BotIcon, BotKey, BotList, BotRemoved, BotRoom, BotSummary,
-    ConnectGithub, CreateBot, CreateCredential, CreateGrant, Credential, CredentialCreated,
-    CredentialList, CredentialState, Grant, GrantList, GrantRoom, GrantStatus, UpdateBot,
-    UpdateBotAgent,
+    ConnectGithub, CreateBot, CreateCredential, CreateGrant, CreateWorkspaceAgent, Credential,
+    CredentialCreated, CredentialList, CredentialState, Grant, GrantList, GrantRoom, GrantStatus,
+    UpdateBot, UpdateBotAgent, WorkspaceAgentCreated, WorkspaceAgentRoomOption,
+    WorkspaceAgentSetup, WorkspaceGrantScope,
 };
 pub use cards::{
     AttendanceResponse, CardFetch, CreateGithubComment, CreateGithubDiscussion, CreateGithubReview,
@@ -164,6 +169,7 @@ pub use drive::{
     DriveApprovedRecipient, DriveFile, DriveFileList, DrivePickerConfig, DriveRecipient,
     DriveRecipientList, DriveShare, DriveShareResult, ShareDriveFile, ValidateDriveRecipients,
 };
+pub use email_addresses::*;
 pub use error::{ApiError, ApiErrorResponse, ThreadAccessRefusal};
 pub use events::{
     CancelEvent, ChannelEvent, CreateEvent, EventAttendee, EventCounts, EventDetail, EventForm,
@@ -202,7 +208,7 @@ pub use people::{
 };
 pub use presence::{Presence, PresenceList, UserPresence};
 pub use reaction::{Boost, CreateBoost, MessageReactions, Reaction};
-pub use read::{MarkUnread, ReadState, RoomRead, RoomUnread};
+pub use read::{MarkRoomsRead, MarkUnread, ReadState, RoomRead, RoomUnread, RoomsRead};
 pub use room::{Involvement, Membership, Room, RoomDetail, RoomKind, StageRole, UnreadDivider};
 pub use room_integrations::{
     GithubEventChoice, GithubSubscription, GithubSubscriptionList, InboundEmail,
@@ -219,22 +225,26 @@ pub use search::{
 };
 pub use settings::{
     AccountSettings, AppearancePreferences, AppearanceSettings, BackupCodes, CallSettings,
-    Connection, CreatePushSubscription, DeviceClass, DndAllowedPerson, GoogleIntegration,
-    InboxSwitch, IntegrationChange, IntegrationSettings, IntegrationToken, NotificationLevel,
-    NotificationSettings, OooPreset, ProfileSettings, PushPublicKey, PushSubscriptionInfo,
-    PushSubscriptionList, Reauthentication, RememberedDevice, RoomMembershipRow, RoomMuteDuration,
-    RoomMuteUpdate, RoomNotificationUpdate, SessionInfo, SessionList, Settings, StatusExpiry,
-    StatusSettings, TimeZoneChoice, TwoFactorChange, TwoFactorSettings, UpdateAppearance,
-    UpdateAvatar, UpdateCalls, UpdateNotifications, UpdateProfile, UpdateProfileBanner,
-    UpdateStatus,
+    CategoryMuteUpdate, Connection, CreatePushSubscription, DeviceClass, DndAllowedPerson,
+    GoogleIntegration, InboxSwitch, IntegrationChange, IntegrationSettings, IntegrationToken,
+    NotificationLevel, NotificationSettings, OooPreset, ProfileSettings, PushPublicKey,
+    PushSubscriptionInfo, PushSubscriptionList, Reauthentication, RememberedDevice,
+    RoomMembershipRow, RoomMuteDuration, RoomMuteUpdate, RoomNotificationUpdate, SessionInfo,
+    SessionList, Settings, StatusExpiry, StatusSettings, TimeZoneChoice, TwoFactorChange,
+    TwoFactorSettings, UpdateAppearance, UpdateAvatar, UpdateCalls, UpdateNotifications,
+    UpdateProfile, UpdateProfileBanner, UpdateStatus,
 };
 pub use sidebar::{RoomCategory, Sidebar, SidebarLastMessage, SidebarRow, SidebarRowRemoved};
 pub use slack::{
-    SaveSlackCredentials, SlackConnectionState, SlackConversation, SlackCounts, SlackDisconnected,
-    SlackIssue, SlackPeople, SlackPersonal, SlackPlan, SlackPlanConversation, SlackPreset,
-    SlackRoomTarget, SlackRun, SlackRunChange, SlackRunKind, SlackRunList, SlackRunMode,
-    SlackRunPage, SlackRunRow, SlackRunStatus, SlackRunSummary, SlackSample, SlackSetup,
-    SlackSetupChange, StartPersonalSlackImport, StartSlackDryRun, StartSlackImport,
+    AdminSlackChannelAction, AdminSlackChannelSelection, PersonalDmSelection, SaveSlackCredentials,
+    SlackAdminCatalog, SlackCatalogChannel, SlackCatalogDm, SlackCatalogPeer, SlackCatalogStatus,
+    SlackConnectionState, SlackConversation, SlackConversationCoverage, SlackCounts,
+    SlackDisconnected, SlackImportedRoom, SlackIssue, SlackPeople, SlackPersonal,
+    SlackPersonalCatalog, SlackPlan, SlackPlanConversation, SlackPreset, SlackRoomTarget, SlackRun,
+    SlackRunChange, SlackRunKind, SlackRunList, SlackRunMode, SlackRunPage, SlackRunRow,
+    SlackRunStatus, SlackRunSummary, SlackSample, SlackSetup, SlackSetupChange, SlackSmartfireUser,
+    SlackTimeWindow, StartAdminSlackImport, StartPersonalCatalogScan, StartPersonalDmImport,
+    StartPersonalSlackImport, StartSlackCatalogScan, StartSlackDryRun, StartSlackImport,
 };
 pub use stage::{
     ChangeStageRole, LowerHand, StageAudienceAvailability, StageDetail, StageMember, StageState,

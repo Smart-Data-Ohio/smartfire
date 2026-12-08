@@ -5,11 +5,22 @@ use crate::concerns;
 use crate::controllers::{messages, presenters::page::db_error};
 use campfire_db::models::{
     agent_access, agent_context, agent_direct_messages, agent_posting,
-    agent_service::ServiceResult, agent_streaming, audit_log,
+    agent_service::ServiceResult,
+    agent_streaming, audit_log,
+    swarm::{
+        SwarmError, boards,
+        exposures::{Disclosure, Exposed},
+        items::ItemSource,
+    },
 };
 use campfire_db::{Agent, NewMessage, Room};
 use campfire_kit::{Ctx, Result};
 use serde_json::{Value, json};
+
+enum ContextOutcome {
+    Denied(ServiceResult),
+    Ready(Exposed<Value>),
+}
 
 fn present_id(args: &Value, key: &str) -> Option<i64> {
     args.get(key)
@@ -19,7 +30,7 @@ fn present_id(args: &Value, key: &str) -> Option<i64> {
 
 pub async fn context(c: &Ctx, agent_id: i64, args: Value) -> Result<ServiceResult> {
     let now = campfire_db::Timestamp::from_jiff(c.now());
-    messages::present(c, move |presenter| {
+    let outcome = messages::present(c, move |presenter| {
         let _snapshot = campfire_db::Snapshot::begin(presenter.conn)?;
         let message_id = args
             .get("message_id")
@@ -50,7 +61,7 @@ pub async fn context(c: &Ctx, agent_id: i64, args: Value) -> Result<ServiceResul
             .get("thread_id")
             .filter(|v| !super::mcp::blank(v))
             .is_some_and(|v| !v.is_string() && !v.is_number());
-        agent_context::build_batched_with_users(
+        let result = match agent_context::build_batched_with_users(
             presenter.conn,
             agent_id,
             message_id,
@@ -58,10 +69,110 @@ pub async fn context(c: &Ctx, agent_id: i64, args: Value) -> Result<ServiceResul
             invalid_constraint,
             args.get("limit"),
             now,
-            |records| presenter.agent_message_payloads_with_users(records),
-        )
+            |records| {
+                if let Some(first) = records.first()
+                    && boards::is_enabled(presenter.conn, first.room_id)?
+                {
+                    boards::authorize_worker(presenter.conn, first.room_id, agent_id)?;
+                }
+                presenter.agent_message_payloads_with_users(records)
+            },
+        ) {
+            Ok(result) => result,
+            Err(campfire_db::Error::Swarm(error)) => {
+                return Ok(ContextOutcome::Denied(ServiceResult::fail(
+                    error.code(),
+                    error.status(),
+                )));
+            }
+            Err(error) => return Err(error),
+        };
+        if !result.is_ok() {
+            return Ok(ContextOutcome::Denied(result));
+        }
+        let payload = result.payload.unwrap_or(Value::Null);
+        let room_id = payload["room"]["id"]
+            .as_i64()
+            .ok_or_else(|| campfire_db::Error::Other("Context payload missing room id".into()))?;
+        let disclosures = if boards::is_enabled(presenter.conn, room_id)? {
+            match boards::authorize_worker(presenter.conn, room_id, agent_id) {
+                Ok(_) => {}
+                Err(campfire_db::Error::Swarm(error)) => {
+                    return Ok(ContextOutcome::Denied(ServiceResult::fail(
+                        error.code(),
+                        error.status(),
+                    )));
+                }
+                Err(error) => return Err(error),
+            }
+            context_disclosures(room_id, &payload)?
+        } else {
+            Vec::new()
+        };
+        Ok(ContextOutcome::Ready(Exposed::new(payload, disclosures)))
     })
-    .await
+    .await?;
+    match outcome {
+        ContextOutcome::Denied(result) => Ok(result),
+        ContextOutcome::Ready(exposed) => {
+            super::commit_read_result(c, agent_id, exposed, 200).await
+        }
+    }
+}
+
+fn context_disclosures(room_id: i64, payload: &Value) -> campfire_db::Result<Vec<Disclosure>> {
+    let thread_id = payload
+        .get("thread")
+        .and_then(|thread| thread.get("id"))
+        .and_then(Value::as_i64);
+    let mut seen_messages = std::collections::HashSet::new();
+    let mut disclosures = Vec::new();
+    let header = json!({
+        "room": payload["room"],
+        "thread": payload["thread"],
+        "authors": payload["authors"],
+    });
+    disclosures.push(Disclosure {
+        room_id,
+        thread_id,
+        source_kind: ItemSource::Thread,
+        source_id: match thread_id {
+            Some(id) => format!("context:thread:{id}"),
+            None => format!("context:room:{room_id}"),
+        },
+        body: header.to_string(),
+    });
+    let message_values = payload
+        .get("message")
+        .filter(|v| v.is_object())
+        .into_iter()
+        .chain(payload.get("root_message").filter(|v| v.is_object()))
+        .chain(
+            payload
+                .get("messages")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter(|v| v.is_object()),
+        );
+    for message in message_values {
+        let id = message["id"]
+            .as_i64()
+            .ok_or_else(|| campfire_db::Error::Other("Context message missing id".into()))?;
+        if seen_messages.insert(id) {
+            disclosures.push(Disclosure {
+                room_id,
+                thread_id: message
+                    .get("thread_id")
+                    .and_then(Value::as_i64)
+                    .or(thread_id),
+                source_kind: ItemSource::Message,
+                source_id: format!("context:message:{id}"),
+                body: message.to_string(),
+            });
+        }
+    }
+    Ok(disclosures)
 }
 
 // Strong parameters filter REST attributes; MCP passes its documented slice directly.
@@ -194,7 +305,7 @@ async fn start(
             .await
             .map_err(db_error)?;
         if let Some(result) = early {
-            return present_post(c, result, 201, false).await;
+            return present_post(c, agent_id, result, 201, false).await;
         }
     }
     let attachment = match assignment {
@@ -251,6 +362,12 @@ async fn start(
             };
             let mut result = match result {
                 Err(campfire_db::Error::RecordNotFound(_)) => reply_not_found(),
+                Err(campfire_db::Error::Swarm(error @ SwarmError::BureaucracyHold)) => {
+                    agent_posting::PostResult::Denied(ServiceResult::fail(
+                        error.code(),
+                        error.status(),
+                    ))
+                }
                 result => result?,
             };
             if matches!(result, agent_posting::PostResult::Denied(_)) {
@@ -294,7 +411,7 @@ async fn start(
             .await
             .map_err(db_error)?;
     }
-    present_post(c, outcome, 201, streaming).await
+    present_post(c, agent_id, outcome, 201, streaming).await
 }
 fn reply_not_found() -> agent_posting::PostResult {
     agent_posting::PostResult::Denied(ServiceResult::fail("Reply target not found", 404))
@@ -306,8 +423,17 @@ fn post_permission(
 ) -> campfire_db::Result<Option<agent_posting::PostResult>> {
     let agent =
         Agent::find(tx.conn(), agent_id)?.ok_or(campfire_db::Error::RecordNotFound("Agent"))?;
+    let managed_denial = match boards::authorize_if_enabled(tx.conn(), room_id, agent_id) {
+        Ok(_) => None,
+        Err(campfire_db::Error::Swarm(error)) => {
+            Some(ServiceResult::fail(error.code(), error.status()))
+        }
+        Err(error) => return Err(error),
+    };
     let denial = if Room::find_for_user(tx.conn(), agent.user_id, room_id)?.is_none() {
         Some(ServiceResult::fail("Room not found", 404))
+    } else if managed_denial.is_some() {
+        managed_denial
     } else if !agent_access::capability_for_agent(
         tx.conn(),
         agent_id,
@@ -325,6 +451,7 @@ fn post_permission(
 }
 async fn present_post(
     c: &Ctx,
+    agent_id: i64,
     outcome: agent_posting::PostResult,
     status: u16,
     streaming: bool,
@@ -332,16 +459,37 @@ async fn present_post(
     match outcome {
         agent_posting::PostResult::Denied(result) => Ok(result),
         agent_posting::PostResult::Posted(message) => {
-            messages::present(c, move |p| {
+            let outcome = messages::present(c, move |p| {
                 let _snapshot = campfire_db::Snapshot::begin(p.conn)?;
+                let managed = match boards::authorize_if_enabled(p.conn, message.room_id, agent_id)
+                {
+                    Ok(managed) => managed,
+                    Err(campfire_db::Error::Swarm(error)) => {
+                        return Ok(Err(ServiceResult::fail(error.code(), error.status())));
+                    }
+                    Err(error) => return Err(error),
+                };
                 let mut payload = p.agent_message_payload(&message)?;
                 payload["thread_id"] = json!(message.thread_id);
                 if streaming {
                     payload["streaming"] = json!(message.streaming);
                 }
-                Ok(ServiceResult::ok(payload, status))
+                let disclosures = managed
+                    .then(|| {
+                        Disclosure::json(
+                            message.room_id,
+                            message.thread_id,
+                            ItemSource::Message,
+                            format!("post:message:{}", message.id),
+                            &payload,
+                        )
+                    })
+                    .into_iter()
+                    .collect();
+                Ok(Ok((Exposed::new(payload, disclosures), status)))
             })
-            .await
+            .await?;
+            super::commit_operation(c, agent_id, Ok(outcome)).await
         }
     }
 }
@@ -398,5 +546,5 @@ pub async fn stream(
         })
         .await
         .map_err(db_error)?;
-    present_post(c, outcome, 200, true).await
+    present_post(c, agent_id, outcome, 200, true).await
 }

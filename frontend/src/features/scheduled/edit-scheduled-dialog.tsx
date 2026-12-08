@@ -8,6 +8,7 @@ import { TextField } from "../../ui/text-field.tsx";
 import { toast } from "../../ui/toast-store.ts";
 import { AttachmentTray } from "../composer/attachments/attachment-tray.tsx";
 import { MAX_FILES, useAttachments } from "../composer/attachments/use-attachments.ts";
+import { MentionTextarea } from "../composer/mention-textarea.tsx";
 import { hydrateMentions, type MentionText, mentionMarkdown } from "../composer/mentions.ts";
 import {
   customTimeProblem,
@@ -198,11 +199,13 @@ function EditForm({ item, onClose, onSave, onDirty }: EditFormProps) {
         <label htmlFor={textId} className="scheduled-edit-label">
           Message
         </label>
-        <textarea
+        <MentionTextarea
           ref={textareaRef}
           id={textId}
+          wrapperClassName="scheduled-edit-field"
           className="scheduled-edit-text"
           value={text}
+          mentions={draft.mentions}
           data-autofocus
           onChange={(event) => {
             setDraft(editInputMentions(draft, event.target.value, event.target.selectionStart));

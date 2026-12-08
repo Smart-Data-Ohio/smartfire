@@ -58,6 +58,121 @@ fn lease(t: &TestDb, id: i64) -> String {
 }
 
 #[test]
+fn slack_placeholder_claim_emits_one_resync_without_per_message_events() {
+    use crate::broadcasts::Broadcast;
+    use crate::models::user::slack_placeholder::claim_slack_placeholder;
+    use crate::{Message, NewMessage, NewUser, User};
+
+    let t = setup();
+    let import = start(&t);
+    status(&t, import, "completed");
+    let placeholder = t.write(move |tx| {
+        let user = User::create_slack_placeholder(
+            tx,
+            NewUser {
+                name: "Slack author".into(),
+                email_address: Some("slack-author@example.test".into()),
+                ..Default::default()
+            },
+            true,
+            None,
+            false,
+        )?;
+        tx.conn().execute(
+            "INSERT INTO slack_import_records
+             (slack_workspace_id, slack_import_id, slack_kind, slack_key, record_type, record_id, created_at, updated_at)
+             VALUES (1, ?, 'user', 'USLACKAUTHOR', 'User', ?, ?, ?)",
+            params![import, user.id, tx.now(), tx.now()],
+        )?;
+        for body in ["First imported message", "Second imported message"] {
+            Message::create_imported(
+                tx,
+                NewMessage {
+                    room_id: id("hq"),
+                    creator_id: user.id,
+                    body: Some(body.into()),
+                    ..Default::default()
+                },
+                tx.now(),
+                None,
+            )?;
+        }
+        Ok(user)
+    });
+    t.sink.take();
+    t.write(move |tx| {
+        let target = User::find(tx.conn(), id("david"))?;
+        claim_slack_placeholder(tx, &target, &placeholder)
+    });
+    let events: Vec<_> = t
+        .sink
+        .take()
+        .iter()
+        .filter_map(Event::as_broadcast)
+        .filter(|event| {
+            matches!(
+                event,
+                Broadcast::SyncResync | Broadcast::MessageUpdated { .. }
+            )
+        })
+        .collect();
+    assert_eq!(events, [Broadcast::SyncResync]);
+}
+
+#[test]
+fn slack_placeholder_claim_preserves_an_unnamed_direct_group() {
+    use crate::models::user::slack_placeholder::claim_slack_placeholder;
+    use crate::{NewUser, Room, User};
+
+    let t = setup();
+    let import = start(&t);
+    status(&t, import, "completed");
+    let david = id("david");
+    let kevin = id("kevin");
+    let (group, pair) = t.write(move |tx| {
+        let placeholder = User::create_slack_placeholder(
+            tx,
+            NewUser {
+                name: "Slack guest".into(),
+                ..Default::default()
+            },
+            true,
+            None,
+            false,
+        )?;
+        tx.conn().execute(
+            "INSERT INTO slack_import_records
+             (slack_workspace_id, slack_import_id, slack_kind, slack_key, record_type, record_id, created_at, updated_at)
+             VALUES (1, ?, 'user', 'UGUEST', 'User', ?, ?, ?)",
+            params![import, placeholder.id, tx.now(), tx.now()],
+        )?;
+        let pair = Room::find_or_create_direct_for(tx, &[david, kevin], kevin)?;
+        let mut group =
+            Room::create_named_direct_for(tx, "Slack group", kevin, &[kevin, placeholder.id])?;
+        group.rename_direct(tx, "", kevin)?;
+        let target = User::find(tx.conn(), david)?;
+        claim_slack_placeholder(tx, &target, &placeholder)?;
+        Ok((group.id, pair.id))
+    });
+    t.read(move |conn| {
+        let group = Room::find(conn, group)?;
+        assert!(!group.deleted());
+        assert_eq!(group.name, None);
+        assert_eq!(group.direct_member_key, Some(format!("group:{}", group.id)));
+        let mut expected_members = [david, kevin];
+        expected_members.sort_unstable();
+        let mut members = group.user_ids(conn)?;
+        members.sort_unstable();
+        assert_eq!(members, expected_members);
+        assert_eq!(
+            Room::find_direct_for(conn, &[david, kevin])?.unwrap().id,
+            pair
+        );
+        Ok(())
+    });
+}
+
+#[test]
 fn slack_import_atomic_undo_claim_refuses_queue_arriving_after_precheck() {
     let t = setup();
     let first = start(&t);

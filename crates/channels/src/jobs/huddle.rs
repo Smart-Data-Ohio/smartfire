@@ -223,6 +223,10 @@ async fn resolve_invitations(db: &Database) -> campfire_db::Result<()> {
         db.write(move |tx| campfire_db::models::huddle_invitations::resolve_item(tx, id))
             .await?;
     }
+    if db.env().huddle_banner_invitations.has_overdue(now) {
+        db.write(|tx| campfire_db::models::huddle_invitations::resolve_overdue_banners(tx, None))
+            .await?;
+    }
     Ok(())
 }
 

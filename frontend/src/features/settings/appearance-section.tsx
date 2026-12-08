@@ -18,8 +18,10 @@ import {
   type ThemePreference,
   useAppearance,
 } from "../../lib/appearance.ts";
-import type { CustomTokens } from "../../lib/custom-palette.ts";
+import type { CustomTokensPatch } from "../../lib/custom-palette.ts";
+import { MOD } from "../../lib/shortcuts.ts";
 import { saveAccountPersonalAppearance, settings as settingsActions } from "../../sync/settings.ts";
+import { Toggle } from "../../ui/toggle.tsx";
 import { AppearancePreview, FontPicker, PalettePicker } from "./appearance-presets.tsx";
 import { PaletteEditor } from "./palette-editor.tsx";
 import { type Choice, TEXT_SIZE_CHOICES, THEME_CHOICES } from "./settings-format.ts";
@@ -117,14 +119,14 @@ export function AppearanceSection() {
     ...appearance.timeZones,
   ];
 
-  const savePersonal = (change: Partial<Omit<PersonalAppearance, "version">>) => {
-    void track("personal", saveAccountPersonalAppearance(change)).catch((error: Error) =>
+  const savePersonal = (change: Partial<Omit<PersonalAppearance, "version">>, key = "personal") => {
+    void track(key, saveAccountPersonalAppearance(change)).catch((error: Error) =>
       toastFailure("Couldn't save your appearance", error),
     );
   };
 
-  const saveTokens = (tokens: CustomTokens | null) =>
-    track("personal", saveAccountPersonalAppearance({ tokens })).catch((error: Error) => {
+  const saveTokens = (patch: CustomTokensPatch) =>
+    track("personal", saveAccountPersonalAppearance(patch)).catch((error: Error) => {
       toastFailure("Couldn't save your colours", error);
       throw error;
     });
@@ -154,6 +156,25 @@ export function AppearanceSection() {
           disabled={busy("timeZone")}
           hint="Detected from your browser on first visit. Times, reminders and quiet hours use it."
           onChange={(timeZone) => save("timeZone", { timeZone })}
+        />
+      </SettingsGroup>
+
+      <SettingsGroup title="Composer" description="Saved to your account, for every device.">
+        <Toggle
+          checked={device.enterToSend}
+          disabled={busy("enterToSend")}
+          label="Press Enter to send"
+          description={`When on, Enter sends and Shift+Enter adds a new line. When off, Enter adds a new line and ${MOD}+Enter sends.`}
+          onCheckedChange={(enterToSend) => savePersonal({ enterToSend }, "enterToSend")}
+        />
+        <Toggle
+          checked={device.autoConvertEmoticons}
+          disabled={busy("autoConvertEmoticons")}
+          label="Convert emoticons to emoji"
+          description="Turn typed emoticons like :) and :D into emoji as you type. Press Backspace right away to undo."
+          onCheckedChange={(autoConvertEmoticons) =>
+            savePersonal({ autoConvertEmoticons }, "autoConvertEmoticons")
+          }
         />
       </SettingsGroup>
 

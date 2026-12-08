@@ -247,6 +247,7 @@ fn ws17_policy_matches_rails_combinations() {
         user.dnd_enabled = row["quiet"].as_bool().unwrap();
         let policy = NotificationPolicy {
             room_id: None,
+            room_mute_scope: None,
             recipient: Some(&user),
             kind: match row["kind"].as_str().unwrap() {
                 "room_message" => NotificationKind::RoomMessage,
@@ -310,6 +311,7 @@ fn ws17_status_readers_match_rails_times_zones_and_dst() {
         let now = instant(row["now"].as_str().unwrap());
         let policy = NotificationPolicy {
             room_id: None,
+            room_mute_scope: None,
             recipient: Some(&user),
             kind: NotificationKind::Reminder,
             room_involvement: None,
@@ -362,6 +364,7 @@ fn ws17_allowed_sender_bypasses_dnd_but_stars_alone_do_not() {
     });
     let policy = |u| NotificationPolicy {
         room_id: None,
+        room_mute_scope: None,
         recipient: u,
         kind: NotificationKind::Huddle,
         room_involvement: None,
@@ -539,6 +542,7 @@ fn a9_inheritance_override_and_mute_expiry_resolve_at_delivery() {
     user.notification_preferences = preferences;
     let mut policy = NotificationPolicy {
         room_id: Some(1),
+        room_mute_scope: None,
         recipient: Some(&user),
         kind: NotificationKind::RoomMessage,
         room_involvement: Some(Some(Involvement::Mentions)),
@@ -690,4 +694,179 @@ fn a9_push_badges_expire_at_the_injected_clock() {
         t.read(|c| crate::Membership::unread_count(c, id("david"), t.now())),
         1
     );
+}
+
+#[test]
+fn category_mutes_follow_precedence_expiry_and_sql_parity() {
+    use crate::models::notification_policy::RoomMuteScope;
+    let t = TestDb::new();
+    t.clock.travel_to(instant("2035-01-01T12:00:00Z"));
+    let (room, personal_cat, shared_cat, direct_room) = t.write(|tx| {
+        tx.conn().execute(
+            "UPDATE memberships SET unread_at=NULL, favorite_position=NULL, room_category_id=NULL WHERE user_id=?",
+            [id("david")],
+        )?;
+        tx.conn()
+            .execute("DELETE FROM activity_items WHERE user_id=?", [id("david")])?;
+        let message = crate::Message::find(tx.conn(), id("first"))?;
+        let room = message.room_id;
+        tx.conn().execute(
+            "UPDATE memberships SET involvement='everything', unread_at=? WHERE user_id=? AND room_id=?",
+            rusqlite::params![tx.now(), id("david"), room],
+        )?;
+        crate::ActivityItem::refresh_unread(tx, id("david"), "Message", message.id, "mention")?;
+        let personal_cat = crate::RoomCategory::create(tx, id("david"), "Focus", 1, false)?.id;
+        let shared_cat = crate::WorkspaceCategory::create(tx, "Shared")?.id;
+        crate::WorkspaceCategory::move_room(tx, room, Some(shared_cat), 0)?;
+        let direct_room: i64 = tx.conn().query_row(
+            "SELECT r.id FROM rooms r JOIN memberships m ON m.room_id=r.id WHERE m.user_id=? AND r.type='Rooms::Direct' LIMIT 1",
+            [id("david")],
+            |r| r.get(0),
+        )?;
+        Ok((room, personal_cat, shared_cat, direct_room))
+    });
+
+    let check_muted = |expected: bool, label: &str| {
+        let user = t.read(|c| UserStatusSettings::find(c, id("david")));
+        let scope = t
+            .read(move |c| RoomMuteScope::load(c, room, id("david")))
+            .unwrap();
+        let policy = NotificationPolicy {
+            room_id: Some(room),
+            room_mute_scope: Some(scope),
+            recipient: Some(&user),
+            kind: NotificationKind::RoomMessage,
+            room_involvement: Some(Some(Involvement::Everything)),
+            thread_involvement: None,
+            mentioned: true,
+            reply_to_recipient: false,
+            keyword_matched: false,
+            dnd_exception: true,
+            now: t.now(),
+        };
+        assert_eq!(
+            user.notification_preferences
+                .muted_in_scope(room, Some(scope), t.now()),
+            expected,
+            "muted_in_scope: {label}"
+        );
+        assert_eq!(!policy.push(), expected, "policy.push: {label}");
+        assert_eq!(
+            policy.inbox_event_type().is_none(),
+            expected,
+            "policy.inbox: {label}"
+        );
+        assert_eq!(
+            t.read(|c| crate::Membership::unread_count(c, id("david"), t.now())),
+            i64::from(!expected),
+            "Membership::unread_count: {label}"
+        );
+        assert_eq!(
+            t.read(|c| crate::ActivityItem::unread_snapshot(c, id("david"), t.now()))
+                .count,
+            i64::from(!expected),
+            "ActivityItem::unread_snapshot: {label}"
+        );
+    };
+
+    // Unmuted baseline.
+    check_muted(false, "baseline");
+
+    // 1. Shared workspace category muted -> room inherits mute.
+    let until_15m = t.now().since(jiff::SignedDuration::from_secs(900)).jiff();
+    t.write(move |tx| {
+        tx.conn().execute(
+            "UPDATE users SET inbox_preferences=? WHERE id=?",
+            rusqlite::params![
+                json!({"workspace_category_mute_until": {shared_cat.to_string(): until_15m}}).to_string(),
+                id("david")
+            ],
+        )?;
+        Ok(())
+    });
+    check_muted(true, "shared category muted");
+
+    // 2. Direct room ignores shared category mute even if scope only has workspace_category_id=None.
+    let direct_scope = t
+        .read(move |c| RoomMuteScope::load(c, direct_room, id("david")))
+        .unwrap();
+    assert_eq!(direct_scope.workspace_category_id, None);
+    assert!(
+        !t.read(|c| UserStatusSettings::find(c, id("david")))
+            .notification_preferences
+            .muted_in_scope(direct_room, Some(direct_scope), t.now())
+    );
+
+    // 3. Favoriting the room lifts the inherited category mute.
+    t.write(move |tx| {
+        tx.conn().execute(
+            "UPDATE memberships SET favorite_position=1 WHERE user_id=? AND room_id=?",
+            rusqlite::params![id("david"), room],
+        )?;
+        Ok(())
+    });
+    check_muted(false, "favorited room exempt from shared category mute");
+
+    // 4. Unfavoriting restores the shared mute; assigning an unmuted personal category overrides it!
+    t.write(move |tx| {
+        tx.conn().execute(
+            "UPDATE memberships SET favorite_position=NULL, room_category_id=? WHERE user_id=? AND room_id=?",
+            rusqlite::params![personal_cat, id("david"), room],
+        )?;
+        Ok(())
+    });
+    check_muted(false, "unmuted personal category overrides muted shared category");
+
+    // 5. Muting the personal category for 15 minutes mutes the room until deadline.
+    t.write(move |tx| {
+        tx.conn().execute(
+            "UPDATE users SET inbox_preferences=? WHERE id=?",
+            rusqlite::params![
+                json!({"room_category_mute_until": {personal_cat.to_string(): until_15m}}).to_string(),
+                id("david")
+            ],
+        )?;
+        Ok(())
+    });
+    check_muted(true, "personal category muted before expiry");
+
+    // 6. Independent room mute still applies when favorited, and survives category unmute.
+    t.write(move |tx| {
+        tx.conn().execute(
+            "UPDATE memberships SET favorite_position=1 WHERE user_id=? AND room_id=?",
+            rusqlite::params![id("david"), room],
+        )?;
+        tx.conn().execute(
+            "UPDATE users SET inbox_preferences=? WHERE id=?",
+            rusqlite::params![
+                json!({
+                    "room_mute_until": {room.to_string(): null},
+                    "room_category_mute_until": {personal_cat.to_string(): until_15m}
+                })
+                .to_string(),
+                id("david")
+            ],
+        )?;
+        Ok(())
+    });
+    check_muted(true, "direct room mute still applies when favorited");
+
+    // Clear room mute and favorite, then advance clock 900s -> timed personal category mute expires.
+    t.write(move |tx| {
+        tx.conn().execute(
+            "UPDATE memberships SET favorite_position=NULL WHERE user_id=? AND room_id=?",
+            rusqlite::params![id("david"), room],
+        )?;
+        tx.conn().execute(
+            "UPDATE users SET inbox_preferences=? WHERE id=?",
+            rusqlite::params![
+                json!({"room_category_mute_until": {personal_cat.to_string(): until_15m}}).to_string(),
+                id("david")
+            ],
+        )?;
+        Ok(())
+    });
+    check_muted(true, "still muted just before clock advance");
+    t.travel(900);
+    check_muted(false, "personal category mute expired at deadline");
 }

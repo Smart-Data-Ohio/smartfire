@@ -24,7 +24,7 @@ export interface MessagePermissions {
   readonly forward: boolean;
   /** Quote it in the composer as an inline reply (classic's Reply), never a note or in a locked thread. */
   readonly reply: boolean;
-  /** Start or open a thread from it (root messages outside direct rooms). */
+  /** Start or open a thread from it (root messages, direct rooms included). */
   readonly thread: boolean;
   /** Mark the room unread from it (root timeline only). */
   readonly markUnread: boolean;
@@ -64,7 +64,7 @@ export function messagePermissions(
     react: human,
     forward: human && !note,
     reply: human && !note && !locked,
-    thread: human && !note && (root || message.thread !== null) && context.roomKind !== "direct",
+    thread: human && !note && (root || message.thread !== null),
     markUnread: human && root,
     fizzy: human && !note,
     publish:

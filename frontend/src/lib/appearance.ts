@@ -7,7 +7,21 @@ import {
 import type { AppearancePreferences } from "../gen/AppearancePreferences.ts";
 import type { TextSize } from "../gen/TextSize.ts";
 import { prefersReducedMotion } from "../motion/reduced-motion.ts";
+import {
+  type CustomTokens,
+  DERIVATION_BASE_TOKENS,
+  EMPTY_THEME_TOKENS,
+  effectiveSidebarHex,
+  type Paint,
+  type PartialThemeCustomTokens,
+  parseComputed,
+  resolveAccountCustomTokens,
+  resolvedThemeTokens,
+  type ThemeBaseOverrides,
+  type ThemeCustomTokens,
+} from "./custom-palette.ts";
 import { PALETTE_TOKEN_NAMES, PALETTES, type PalettePreset, paletteTokens } from "./palette.ts";
+import { onWorkspaceStylesChange } from "./workspace-styles.ts";
 
 /**
  * Appearance lives as attributes on <html> (`data-theme`, `data-text-size`, `data-density`,
@@ -58,10 +72,14 @@ export interface Appearance {
   readonly palette: PalettePreset;
   readonly font: FontPreset;
   readonly personalOverride: boolean;
-  /** The account's custom palette colours (`appearancePreferences.tokens`), saved or not shown. */
-  readonly customTokens: Readonly<Record<string, string>>;
+  /** The account's per-theme custom palette colours (resolved from light/dark/legacy tokens). */
+  readonly customTokens: ThemeCustomTokens;
   /** The workspace's welcome card was put away from Home (`appearancePreferences.welcome`). */
   readonly welcomeDismissed: boolean;
+  /** Whether plain Enter sends a message (default `true`); when `false`, Mod+Enter sends. */
+  readonly enterToSend: boolean;
+  /** Whether typed emoticons like `:)` convert to emoji automatically (default `true`). */
+  readonly autoConvertEmoticons: boolean;
 }
 
 const STORAGE_KEY = "smartfire.appearance";
@@ -90,8 +108,10 @@ const DEFAULTS: Appearance = {
   palette: "smartfire",
   font: "inter",
   personalOverride: false,
-  customTokens: {},
+  customTokens: EMPTY_THEME_TOKENS,
   welcomeDismissed: false,
+  enterToSend: true,
+  autoConvertEmoticons: true,
 };
 
 let current: Appearance = DEFAULTS;
@@ -106,14 +126,16 @@ export type { PersonalAppearance };
 
 let appliedTokens: readonly string[] = [];
 
-/** Colours the palette editor is trying out, shown over the account's until saved or dropped. */
-let previewTokens: Readonly<Record<string, string>> | null = null;
+/** Per-theme colours the palette editor is trying out; omitted themes follow the account's. */
+let previewTokens: PartialThemeCustomTokens | null = null;
 
 /** The editor instance whose preview is on screen: only it may end the preview. */
 let previewOwner: symbol | null = null;
 
 /** Set while `baseTokenColours` reads the page without any custom colour. */
 let customTokensLifted = false;
+
+let colorSchemeMedia: MediaQueryList | null = null;
 
 const listeners = new Set<() => void>();
 
@@ -130,8 +152,6 @@ function writeAttributes(appearance: Appearance): void {
   } else {
     dataset.theme = appearance.theme;
   }
-
-  writeThemeColor(appearance.theme);
 
   dataset.textSize = appearance.textSize;
 
@@ -161,13 +181,73 @@ function writeAttributes(appearance: Appearance): void {
   writeCustomTokens();
 }
 
+function adoptBootCustomTokens(root: HTMLElement): void {
+  const handoff = root.dataset.bootCustomTokens;
+
+  if (handoff === undefined) return;
+
+  delete root.dataset.bootCustomTokens;
+
+  const names = handoff.split(" ").filter((name) => name.startsWith("--"));
+
+  if (names.length > 0) {
+    appliedTokens = [...new Set([...appliedTokens, ...names])];
+  }
+}
+
+const SIDEBAR_THEME_COLOR_TOKENS = ["--bg-app", "--bg-sidebar"] as const;
+
+const VAR_ALIAS_RE = /^var\(\s*(--[\w-]+)\s*(?:,\s*(.+))?\)$/;
+
+function sampleActiveBasePaints(
+  names: readonly string[],
+  activeTheme: ResolvedTheme,
+): ReadonlyMap<string, Paint> | undefined {
+  if (document.body === null) return undefined;
+
+  const probe = document.createElement("span");
+  const paints = new Map<string, Paint>();
+
+  probe.hidden = true;
+  probe.style.colorScheme = activeTheme;
+  document.body.append(probe);
+
+  try {
+    for (const name of names) {
+      probe.style.color = `var(${name})`;
+      const raw = computedColour(probe, name);
+      const parsed = raw === "" ? null : parseComputed(raw);
+
+      if (parsed !== null) paints.set(name, parsed);
+    }
+  } finally {
+    probe.remove();
+  }
+
+  return paints.size > 0 ? paints : undefined;
+}
+
+function activeThemeOverrides(
+  activeTheme: ResolvedTheme,
+  paints: ReadonlyMap<string, Paint> | undefined,
+): ThemeBaseOverrides | undefined {
+  if (paints === undefined) return undefined;
+
+  return activeTheme === "light" ? { light: paints } : { dark: paints };
+}
+
 /**
- * Sets the custom palette's colours on <html> over the palette's: the editor's preview while it
- * has one, else the account's. A palette chosen on this device leaves both out.
+ * Sets the active resolved theme's custom colours (and derived companion tokens) on <html>: the
+ * editor's per-theme preview over the account's, leaving untouched themes completely clean so
+ * workspace custom CSS and all 61 server-accepted tokens cascade normally. Explicit custom tokens
+ * are applied before sampling uncustomised base paints so workspace `var(--...)` aliases on `:root`
+ * re-evaluate before companion derivation runs. A palette chosen on this device leaves both out.
  */
 function writeCustomTokens(): void {
   const root = document.documentElement;
   const palette = paletteTokens(current.palette);
+
+  adoptBootCustomTokens(root);
 
   for (const name of appliedTokens) {
     const preset = palette.get(name);
@@ -176,23 +256,73 @@ function writeCustomTokens(): void {
     else root.style.removeProperty(name);
   }
 
-  const tokens =
+  const accountCustom = resolveAccountCustomTokens(personalAppearance(accountPreferences));
+
+  const custom: ThemeCustomTokens =
     overrides.palette === undefined && !customTokensLifted
-      ? (previewTokens ?? personalAppearance(accountPreferences)?.tokens ?? {})
-      : {};
+      ? {
+          light: previewTokens?.light ?? accountCustom.light,
+          dark: previewTokens?.dark ?? accountCustom.dark,
+        }
+      : EMPTY_THEME_TOKENS;
 
-  appliedTokens = Object.keys(tokens);
+  const activeTheme = resolvedTheme();
+  const activeCustom = custom[activeTheme];
+  const explicitEntries = Object.entries(activeCustom);
 
-  for (const [name, value] of Object.entries(tokens)) root.style.setProperty(name, value);
+  if (!customTokensLifted && explicitEntries.length > 0) {
+    for (const [name, value] of explicitEntries) root.style.setProperty(name, value);
+
+    appliedTokens = explicitEntries.map(([name]) => name);
+
+    const uncustomisedBases = DERIVATION_BASE_TOKENS.filter(
+      (name) => !Object.hasOwn(activeCustom, name),
+    );
+
+    const activeBases =
+      uncustomisedBases.length > 0
+        ? sampleActiveBasePaints(uncustomisedBases, activeTheme)
+        : undefined;
+
+    const resolved = resolvedThemeTokens(custom, current.palette, activeTheme, activeBases);
+
+    appliedTokens = [...resolved.keys()];
+
+    for (const [name, value] of resolved) root.style.setProperty(name, value);
+
+    writeThemeColor(current.theme, custom, activeThemeOverrides(activeTheme, activeBases));
+
+    return;
+  }
+
+  appliedTokens = [];
+
+  if (!customTokensLifted) {
+    const sidebarPaints = sampleActiveBasePaints(SIDEBAR_THEME_COLOR_TOKENS, activeTheme);
+
+    writeThemeColor(current.theme, custom, activeThemeOverrides(activeTheme, sidebarPaints));
+  }
 }
 
 /**
- * Shows `tokens` as the custom palette on this device while the editor `owner` tries them out,
- * without saving them.
+ * Shows `tokens` (for whichever theme(s) are present) as the custom palette on this device while
+ * the editor `owner` tries them out, without saving them. Omitted themes continue to follow the
+ * account's latest snapshot.
  */
-export function previewCustomTokens(tokens: Readonly<Record<string, string>>, owner: symbol): void {
+export function previewCustomTokens(tokens: PartialThemeCustomTokens, owner: symbol): void {
   previewTokens = tokens;
   previewOwner = owner;
+  writeCustomTokens();
+}
+
+/**
+ * Updates the active preview only if `owner` still owns it, so a completed save from an unmounted
+ * or superseded editor can never replace a newer editor's live preview.
+ */
+export function refreshCustomTokenPreview(tokens: PartialThemeCustomTokens, owner: symbol): void {
+  if (previewOwner !== owner) return;
+
+  previewTokens = tokens;
   writeCustomTokens();
 }
 
@@ -208,38 +338,133 @@ export function endCustomTokenPreview(owner: symbol): void {
   writeCustomTokens();
 }
 
-function computedColour(probe: HTMLElement): string {
-  return getComputedStyle(probe).color;
+function resolveDeclaredVar(styles: CSSStyleDeclaration, raw: string): string {
+  let value = raw.trim();
+  const seen = new Set<string>();
+
+  while (value !== "") {
+    const match = VAR_ALIAS_RE.exec(value);
+
+    if (match === null) return value;
+
+    const [, target = "", fallback = ""] = match;
+
+    if (seen.has(target)) return "";
+    seen.add(target);
+
+    const next = styles.getPropertyValue(target).trim();
+
+    value = next !== "" ? next : fallback.trim();
+  }
+
+  return "";
+}
+
+function computedColour(probe: HTMLElement, name: string): string {
+  const rootStyles = getComputedStyle(document.documentElement);
+  const declared = rootStyles.getPropertyValue(name).trim();
+
+  if (declared === "") return "";
+
+  const resolved = getComputedStyle(probe).color;
+
+  if (resolved !== "" && !resolved.includes("var(")) return resolved;
+
+  return resolveDeclaredVar(rootStyles, declared);
 }
 
 /**
- * Each of `names` as the page paints it in the light and the dark theme without any custom
- * colour: the palette's tokens over the stylesheet's, under the workspace's custom CSS. A hidden
- * probe takes each token as its `color` (so `light-dark()` resolves against the probe's own
- * `color-scheme`) while the custom colours are lifted off <html>, all before the next paint.
+ * Each of `names` as the page paints it in the light and the dark theme: the palette's tokens over
+ * the stylesheet's, under the workspace's custom CSS. When `customOverrides` are given, each
+ * theme's explicit custom tokens are applied onto `:root` before probing non-overridden tokens so
+ * workspace `var(--...)` aliases resolve identically to runtime. The active theme is probed first
+ * with `:root`'s real attributes untouched (so `:root:not([data-theme])` rules keep matching in
+ * `system` mode); `:root` is only temporarily toggled for the inactive theme, synchronously inside
+ * `try/finally` before the next paint.
  */
 export function baseTokenColours(
   names: readonly string[],
-  read: (probe: HTMLElement) => string = computedColour,
+  read: (probe: HTMLElement, name: string) => string = computedColour,
+  customOverrides?: PartialThemeCustomTokens,
 ): Readonly<Record<ResolvedTheme, ReadonlyMap<string, string>>> {
+  const root = document.documentElement;
+  const palette = paletteTokens(current.palette);
   const probe = document.createElement("span");
   const colours = { light: new Map<string, string>(), dark: new Map<string, string>() };
+  const active = resolvedTheme();
+  const inactive: ResolvedTheme = active === "light" ? "dark" : "light";
+  const previousTheme = root.dataset.theme;
+  const previousScheme = root.style.getPropertyValue("color-scheme");
+  const previousSchemePriority = root.style.getPropertyPriority("color-scheme");
+
+  const applyOverrides = (themeOverrides: CustomTokens | undefined): readonly string[] => {
+    if (themeOverrides === undefined) return [];
+
+    const applied: string[] = [];
+
+    for (const [name, value] of Object.entries(themeOverrides)) {
+      root.style.setProperty(name, value);
+      applied.push(name);
+    }
+
+    return applied;
+  };
+
+  const clearOverrides = (applied: readonly string[]): void => {
+    for (const name of applied) {
+      const preset = palette.get(name);
+
+      if (preset !== undefined) root.style.setProperty(name, preset);
+      else root.style.removeProperty(name);
+    }
+  };
+
+  const probeScheme = (scheme: ResolvedTheme): readonly string[] => {
+    const themeOverrides = customOverrides?.[scheme];
+    const applied = applyOverrides(themeOverrides);
+
+    probe.style.colorScheme = scheme;
+
+    for (const name of names) {
+      if (themeOverrides !== undefined && Object.hasOwn(themeOverrides, name)) continue;
+
+      probe.style.color = `var(${name})`;
+      colours[scheme].set(name, read(probe, name));
+    }
+
+    return applied;
+  };
 
   probe.hidden = true;
   document.body.append(probe);
   customTokensLifted = true;
   writeCustomTokens();
 
-  try {
-    for (const theme of ["light", "dark"] as const) {
-      probe.style.colorScheme = theme;
+  let temporaryOverrides: readonly string[] = [];
 
-      for (const name of names) {
-        probe.style.color = `var(${name})`;
-        colours[theme].set(name, read(probe));
-      }
-    }
+  try {
+    temporaryOverrides = probeScheme(active);
+    clearOverrides(temporaryOverrides);
+    temporaryOverrides = [];
+
+    root.dataset.theme = inactive;
+    root.style.setProperty("color-scheme", inactive);
+    temporaryOverrides = probeScheme(inactive);
   } finally {
+    clearOverrides(temporaryOverrides);
+
+    if (previousTheme === undefined) {
+      delete root.dataset.theme;
+    } else {
+      root.dataset.theme = previousTheme;
+    }
+
+    if (previousScheme === "") {
+      root.style.removeProperty("color-scheme");
+    } else {
+      root.style.setProperty("color-scheme", previousScheme, previousSchemePriority);
+    }
+
     customTokensLifted = false;
     writeCustomTokens();
     probe.remove();
@@ -249,14 +474,30 @@ export function baseTokenColours(
 }
 
 /**
- * Points index.html's two `theme-color` metas at the theme on screen: each follows the OS under
- * "system", and a pinned theme switches its own on and the other off.
+ * Points index.html's two `theme-color` metas at the theme on screen and keeps each scheme's
+ * colour aligned with the effective sidebar background (`--bg-sidebar`).
  */
-function writeThemeColor(theme: ThemePreference): void {
+function writeThemeColor(
+  theme: ThemePreference,
+  custom: ThemeCustomTokens = current.customTokens,
+  baseOverrides?: ThemeBaseOverrides,
+): void {
+  const sidebar = effectiveSidebarHex(
+    overrides.palette === undefined ? custom : EMPTY_THEME_TOKENS,
+    current.palette,
+    overrides.palette === undefined || overrides.palette === "smartfire"
+      ? baseOverrides
+      : undefined,
+  );
+
   for (const meta of document.querySelectorAll<HTMLMetaElement>(
     'meta[name="theme-color"][data-scheme]',
   )) {
     const scheme = meta.dataset.scheme;
+
+    if (scheme === "light" || scheme === "dark") {
+      meta.content = sidebar[scheme];
+    }
 
     meta.media =
       theme === "system"
@@ -303,9 +544,12 @@ function commit(next: Omit<Appearance, "theme">): void {
     density: overrides.density ?? account?.density ?? DEFAULTS.density,
     motion: overrides.motion ?? account?.motion ?? DEFAULTS.motion,
     personalOverride: Object.keys(overrides).length > 0,
-    customTokens: account?.tokens ?? DEFAULTS.customTokens,
+    customTokens: resolveAccountCustomTokens(account),
     welcomeDismissed: account?.welcome === "dismissed",
+    enterToSend: account?.enterToSend ?? DEFAULTS.enterToSend,
+    autoConvertEmoticons: account?.autoConvertEmoticons ?? DEFAULTS.autoConvertEmoticons,
   };
+  ensureColorSchemeListener();
   writeAttributes(current);
 
   for (const listener of listeners) {
@@ -462,9 +706,26 @@ export function accountPreferencesSnapshot(): AppearancePreferences | null {
   return accountPreferences;
 }
 
-export function showAccountPreferences(preferences: AppearancePreferences | null): void {
+/**
+ * The account's latest resolved custom tokens, read directly from `accountPreferences` rather than
+ * the View-Transition-lagged `current.customTokens` so reconciliation never sees stale optimistic
+ * tokens while a rollback transition is still queued.
+ */
+export function accountCustomTokensSnapshot(): ThemeCustomTokens {
+  return resolveAccountCustomTokens(personalAppearance(accountPreferences));
+}
+
+export function showAccountPreferences(
+  preferences: AppearancePreferences | null,
+  animate = true,
+): void {
   accountPreferences = preferences;
-  transition(() => commit(current));
+
+  if (animate) {
+    transition(() => commit(current));
+  } else {
+    commit(current);
+  }
 }
 
 export function setPersonalAppearanceOverride(enabled: boolean): void {
@@ -514,8 +775,35 @@ export function setFont(font: FontPreset): void {
 
 const DARK_QUERY = "(prefers-color-scheme: dark)";
 
+function matchDarkQuery(): MediaQueryList | null {
+  return window.matchMedia?.(DARK_QUERY) ?? null;
+}
+
+function onColorSchemeChange(): void {
+  if (!customTokensLifted && current.theme === "system") {
+    writeCustomTokens();
+  }
+}
+
+/** Keeps active-theme custom tokens in sync whenever the OS flips light/dark under "system". */
+function ensureColorSchemeListener(): void {
+  const media = matchDarkQuery();
+
+  if (media === null || media === colorSchemeMedia) return;
+
+  colorSchemeMedia?.removeEventListener("change", onColorSchemeChange);
+  colorSchemeMedia = media;
+  colorSchemeMedia.addEventListener("change", onColorSchemeChange);
+}
+
+ensureColorSchemeListener();
+
+onWorkspaceStylesChange(() => {
+  if (!customTokensLifted) writeCustomTokens();
+});
+
 function subscribe(onChange: () => void): () => void {
-  const media = "matchMedia" in window ? window.matchMedia(DARK_QUERY) : null;
+  const media = matchDarkQuery();
 
   listeners.add(onChange);
   media?.addEventListener("change", onChange);
@@ -550,7 +838,7 @@ export function resolvedTheme(): ResolvedTheme {
     return pinned;
   }
 
-  return "matchMedia" in window && window.matchMedia(DARK_QUERY).matches ? "dark" : "light";
+  return matchDarkQuery()?.matches ? "dark" : "light";
 }
 
 export function useResolvedTheme(): ResolvedTheme {

@@ -56,6 +56,11 @@ pub struct Env {
     pub message_reference_syncs: Vec<MessageReferenceSync>,
     /// App-owned account disconnects run inside User::deactivate, before its status save.
     pub user_deactivation_hooks: Vec<UserDeactivationHook>,
+    /// In-process tracker for banner-only (`huddle_invitations == false`) DM rings.
+    #[doc(hidden)]
+    pub huddle_banner_invitations: HuddleBannerInvitations,
+    /// Single-use confirmations issued and not yet spent ([`Tx::spend_confirmation`]).
+    pub pending_confirmations: PendingConfirmations,
     /// Deterministic input providers for cross-runtime fixture comparisons. Production
     /// builds expose no provider; UUIDs remain random and insert_all uses SQLite's clock.
     #[cfg(feature = "test-support")]
@@ -81,6 +86,157 @@ pub type UserDeactivationHook = fn(&mut Tx<'_>, &crate::User) -> Result<()>;
 
 pub type MessageReferenceSync = fn(&mut Tx<'_>, &crate::Message, bool) -> Result<()>;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PendingBannerInvitation {
+    pub(crate) grant_id: i64,
+    pub(crate) caller_id: i64,
+    pub(crate) recipient_id: i64,
+    pub(crate) invited_at: Timestamp,
+    pub(crate) answered: bool,
+}
+
+/// Tracks banner-only DM huddle rings (`huddle_invitations == false`) without adding a table so
+/// `call_ended` resolves only genuine invitations sent to unmuted recipients when nobody joined.
+#[derive(Clone, Default)]
+pub struct HuddleBannerInvitations(
+    Arc<std::sync::Mutex<std::collections::BTreeMap<i64, Vec<PendingBannerInvitation>>>>,
+);
+
+impl HuddleBannerInvitations {
+    pub(crate) fn record(&self, room_id: i64, invitation: PendingBannerInvitation) {
+        let cutoff = invitation
+            .invited_at
+            .ago(jiff::SignedDuration::from_hours(24));
+        let mut guard = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        guard.retain(|_, entries| {
+            entries.retain(|entry| entry.invited_at >= cutoff);
+            !entries.is_empty()
+        });
+        let entries = guard.entry(room_id).or_default();
+        entries.retain(|entry| {
+            !(entry.caller_id == invitation.caller_id
+                && entry.recipient_id == invitation.recipient_id)
+        });
+        entries.push(invitation);
+    }
+
+    pub(crate) fn mark_joined(&self, room_id: i64, user_id: i64) {
+        let mut guard = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(entries) = guard.get_mut(&room_id) else {
+            return;
+        };
+        entries.retain(|entry| entry.recipient_id != user_id);
+        for entry in entries.iter_mut() {
+            if entry.caller_id != user_id {
+                entry.answered = true;
+            }
+        }
+        if entries.is_empty() {
+            guard.remove(&room_id);
+        }
+    }
+
+    pub(crate) fn snapshot(&self, room_id: i64) -> Vec<PendingBannerInvitation> {
+        let guard = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        guard.get(&room_id).cloned().unwrap_or_default()
+    }
+
+    pub fn has_overdue(&self, now: Timestamp) -> bool {
+        let cutoff = now.ago(jiff::SignedDuration::from_secs(45));
+        let guard = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        guard
+            .values()
+            .any(|entries| entries.iter().any(|entry| entry.invited_at < cutoff))
+    }
+
+    pub(crate) fn snapshot_overdue(
+        &self,
+        cutoff: Timestamp,
+        user_id: Option<i64>,
+    ) -> Vec<(i64, PendingBannerInvitation)> {
+        let guard = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut overdue = Vec::new();
+        for (&room_id, entries) in guard.iter() {
+            for entry in entries {
+                if entry.invited_at < cutoff
+                    && user_id.is_none_or(|viewer| viewer == entry.recipient_id)
+                {
+                    overdue.push((room_id, entry.clone()));
+                }
+            }
+        }
+        overdue
+    }
+
+    pub(crate) fn remove_resolved(&self, room_id: i64, resolved: &[PendingBannerInvitation]) {
+        let mut guard = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(entries) = guard.get_mut(&room_id) else {
+            return;
+        };
+        entries.retain(|entry| {
+            !resolved.iter().any(|done| {
+                done.grant_id == entry.grant_id
+                    && done.recipient_id == entry.recipient_id
+                    && done.invited_at == entry.invited_at
+            })
+        });
+        if entries.is_empty() {
+            guard.remove(&room_id);
+        }
+    }
+}
+
+/// Single-use confirmation tokens this process issued and no committed write has spent yet, each
+/// until it expires. A confirmation that lives in the encrypted session cookie can't be spent there
+/// alone: concurrent requests carrying the same cookie each hold their own copy. Only an issued
+/// token spends, so one issued before a restart (or by another process) fails closed and the
+/// member confirms again.
+#[derive(Clone, Default)]
+pub struct PendingConfirmations(Arc<Mutex<std::collections::HashMap<String, Timestamp>>>);
+
+impl PendingConfirmations {
+    fn lock(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, Timestamp>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn issue(&self, token: String, expires_at: Timestamp, now: Timestamp) {
+        let mut pending = self.lock();
+        pending.retain(|_, expires_at| *expires_at > now);
+        if expires_at > now {
+            pending.insert(token, expires_at);
+        }
+    }
+
+    /// Takes `token` if it was issued and is still good at `now`, dropping expired tokens.
+    fn take(&self, token: &str, now: Timestamp) -> Option<Timestamp> {
+        let mut pending = self.lock();
+        pending.retain(|_, expires_at| *expires_at > now);
+        pending.remove(token)
+    }
+}
+
+/// A confirmation taken by a write that has not committed yet: dropped without
+/// [`Self::spent`] (the write rolled back), it goes back to the pending ones.
+struct SpendingConfirmation {
+    pending: PendingConfirmations,
+    token: Option<String>,
+    expires_at: Timestamp,
+}
+
+impl SpendingConfirmation {
+    fn spent(mut self) {
+        self.token = None;
+    }
+}
+
+impl Drop for SpendingConfirmation {
+    fn drop(&mut self) {
+        if let Some(token) = self.token.take() {
+            self.pending.lock().insert(token, self.expires_at);
+        }
+    }
+}
+
 impl Default for Env {
     fn default() -> Self {
         Self {
@@ -92,6 +248,8 @@ impl Default for Env {
             default_url_origin: "http://example.com".into(),
             message_reference_syncs: Vec::new(),
             user_deactivation_hooks: Vec::new(),
+            huddle_banner_invitations: HuddleBannerInvitations::default(),
+            pending_confirmations: PendingConfirmations::default(),
             #[cfg(feature = "test-support")]
             fixture_inputs: None,
             #[cfg(feature = "test-support")]
@@ -362,7 +520,17 @@ impl<'c> Tx<'c> {
         f: impl FnOnce(&mut Tx<'_>) -> Result<T>,
     ) -> Result<T> {
         debug_assert!(!self.in_transaction);
-        run_write_with_settled_broadcasts(self.conn, self.env, self.settled_broadcasts, f)
+        run_write_with_settled_broadcasts(self.conn, self.env, self.settled_broadcasts, false, f)
+    }
+
+    /// Runs `f` atomically whether already inside a write transaction (savepoint) or from an
+    /// after-commit callback (a fresh write transaction sharing settled broadcasts).
+    pub(crate) fn atomic<T>(&mut self, f: impl FnOnce(&mut Tx<'_>) -> Result<T>) -> Result<T> {
+        if self.in_transaction {
+            self.savepoint(f)
+        } else {
+            self.write_after_commit(f)
+        }
     }
 
     /// [`EventSink::persist`]. A failure fails the write (the transaction rolls back when `f`
@@ -477,6 +645,25 @@ impl<'c> Tx<'c> {
         }
     }
 
+    /// Spends the single-use confirmation `token` with this write. Returns `false` unless the
+    /// token was issued ([`Database::issue_confirmation`]), is unexpired, and no committed write
+    /// (nor an earlier spend in this one) has spent it. A rollback, including a savepoint's,
+    /// leaves the token spendable.
+    pub fn spend_confirmation(&mut self, token: &str) -> bool {
+        let now = self.now();
+        let pending = self.env.pending_confirmations.clone();
+        let Some(expires_at) = pending.take(token, now) else {
+            return false;
+        };
+        let spending = SpendingConfirmation {
+            pending,
+            token: Some(token.to_owned()),
+            expires_at,
+        };
+        self.on_commit_success(move || spending.spent());
+        true
+    }
+
     /// Rails registers a record on its first save/destroy, even before it has
     /// any commit callbacks to run. Later callbacks retain that record's slot.
     pub fn register_record(&mut self, table: &'static str, id: i64) {
@@ -563,9 +750,49 @@ pub fn run_write<T>(
     env: &Env,
     f: impl FnOnce(&mut Tx<'_>) -> Result<T>,
 ) -> Result<T> {
+    run_write_mode(conn, env, false, f)
+}
+
+/// Runs the primary commit with SQLite WAL synchronous=FULL.
+pub fn run_write_durable<T>(
+    conn: &Connection,
+    env: &Env,
+    f: impl FnOnce(&mut Tx<'_>) -> Result<T>,
+) -> Result<T> {
+    run_write_mode(conn, env, true, f)
+}
+
+struct FullSync<'a>(&'a Connection);
+
+impl<'a> FullSync<'a> {
+    fn enter(conn: &'a Connection) -> Result<Self> {
+        conn.pragma_update(None, "synchronous", "FULL")?;
+        Ok(Self(conn))
+    }
+}
+
+impl Drop for FullSync<'_> {
+    fn drop(&mut self) {
+        if !self.0.is_autocommit()
+            && let Err(error) = self.0.execute_batch("ROLLBACK TRANSACTION")
+        {
+            tracing::error!(%error, "failed to roll back durable write");
+        }
+        if let Err(error) = self.0.pragma_update(None, "synchronous", "NORMAL") {
+            tracing::error!(%error, "failed to restore SQLite synchronous mode");
+        }
+    }
+}
+
+fn run_write_mode<T>(
+    conn: &Connection,
+    env: &Env,
+    durable: bool,
+    f: impl FnOnce(&mut Tx<'_>) -> Result<T>,
+) -> Result<T> {
     let settled_broadcasts = RefCell::new(Vec::new());
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        run_write_with_settled_broadcasts(conn, env, &settled_broadcasts, f)
+        run_write_with_settled_broadcasts(conn, env, &settled_broadcasts, durable, f)
     }));
     match result {
         Ok(result) => {
@@ -627,8 +854,10 @@ fn run_write_with_settled_broadcasts<T>(
     conn: &Connection,
     env: &Env,
     settled_broadcasts: &RefCell<Vec<Event>>,
+    durable: bool,
     f: impl FnOnce(&mut Tx<'_>) -> Result<T>,
 ) -> Result<T> {
+    let full_sync = durable.then(|| FullSync::enter(conn)).transpose()?;
     conn.execute_batch("BEGIN IMMEDIATE TRANSACTION")?;
     let mut tx = Tx {
         conn,
@@ -705,6 +934,8 @@ fn run_write_with_settled_broadcasts<T>(
         let _ = conn.execute_batch("ROLLBACK TRANSACTION");
         return Err(error.into());
     }
+
+    drop(full_sync);
 
     // These descriptions are now committed. They wait for the entire callback tree,
     // including tag assignment's separate commit, without reordering classic events.
@@ -838,12 +1069,15 @@ type QueryLog = Arc<Mutex<Vec<String>>>;
 #[derive(Clone)]
 pub struct Database {
     writer_generation: Arc<AtomicU64>,
+    exposure_committer: Arc<crate::models::swarm::exposures::ExposureCommitter>,
     writer: mpsc::Sender<Job>,
     readers: Arc<ReaderPool>,
     #[cfg(feature = "test-support")]
     writer_query_log: Arc<Mutex<Option<QueryLog>>>,
     env: Env,
     path: PathBuf,
+    /// Which live connections hold each membership's connection counts.
+    room_counts: Arc<crate::RoomCounts>,
 }
 
 impl Database {
@@ -900,16 +1134,36 @@ impl Database {
         Ok(Self {
             writer: sender,
             writer_generation,
+            exposure_committer: Arc::default(),
             readers: Arc::new(ReaderPool::new(readers)),
             #[cfg(feature = "test-support")]
             writer_query_log,
             env,
             path: config.path,
+            room_counts: Arc::default(),
         })
+    }
+
+    /// Which live connections (sync or classic presence) hold each membership's connection
+    /// counts, shared by every clone of this database.
+    pub fn room_counts(&self) -> &Arc<crate::RoomCounts> {
+        &self.room_counts
     }
 
     pub fn env(&self) -> &Env {
         &self.env
+    }
+
+    pub(crate) fn exposure_committer(&self) -> &crate::models::swarm::exposures::ExposureCommitter {
+        &self.exposure_committer
+    }
+
+    /// Issues the single-use confirmation `token`, good until `expires_at`, for one write to
+    /// spend ([`Tx::spend_confirmation`]).
+    pub fn issue_confirmation(&self, token: &str, expires_at: Timestamp) {
+        self.env
+            .pending_confirmations
+            .issue(token.to_owned(), expires_at, self.env.now());
     }
 
     /// Changes before and after every writer job, including its after-commit callbacks.
@@ -940,6 +1194,15 @@ impl Database {
         self.write_scoped(|| (), f).await
     }
 
+    pub async fn write_durable<T, F>(&self, f: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut Tx<'_>) -> Result<T> + Send + 'static,
+    {
+        self.write_operation(move |conn, env| run_write_durable(conn, env, f))
+            .await
+    }
+
     /// Holds a caller-owned runtime guard across the write AND its ordered after-commit
     /// callbacks. Models remain unaware of request/rendering context.
     pub async fn write_scoped<T, F, G>(
@@ -952,13 +1215,21 @@ impl Database {
         F: FnOnce(&mut Tx<'_>) -> Result<T> + Send + 'static,
         G: 'static,
     {
+        self.write_operation(move |conn, env| {
+            let _scope = scope();
+            run_write(conn, env, f)
+        })
+        .await
+    }
+
+    async fn write_operation<T: Send + 'static>(
+        &self,
+        operation: impl FnOnce(&mut Connection, &Env) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
         let (reply, response) = oneshot::channel();
         self.writer
             .send(Box::new(WriteJob {
-                operation: Some(move |conn: &mut Connection, env: &Env| {
-                    let _scope = scope();
-                    run_write(conn, env, f)
-                }),
+                operation: Some(operation),
                 result: None,
                 reply,
             }))
@@ -973,10 +1244,25 @@ impl Database {
         T: Send + 'static,
         F: FnOnce(&mut Tx<'_>) -> Result<T> + Send + 'static,
     {
+        self.write_operation_blocking(move |conn, env| run_write(conn, env, f))
+    }
+
+    pub fn write_durable_blocking<T, F>(&self, f: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut Tx<'_>) -> Result<T> + Send + 'static,
+    {
+        self.write_operation_blocking(move |conn, env| run_write_durable(conn, env, f))
+    }
+
+    fn write_operation_blocking<T: Send + 'static>(
+        &self,
+        operation: impl FnOnce(&mut Connection, &Env) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
         let (reply, response) = oneshot::channel();
         self.writer
             .blocking_send(Box::new(WriteJob {
-                operation: Some(move |conn: &mut Connection, env: &Env| run_write(conn, env, f)),
+                operation: Some(operation),
                 result: None,
                 reply,
             }))
@@ -2049,6 +2335,135 @@ mod tests {
         })
         .unwrap();
         assert_eq!(*trace.lock().unwrap(), ["outer"]);
+    }
+
+    /// A clock that moves forward a minute on every read and counts the reads.
+    struct TickingClock {
+        start: Timestamp,
+        reads: AtomicU64,
+    }
+
+    impl Clock for TickingClock {
+        fn now(&self) -> Timestamp {
+            let reads = self.reads.fetch_add(1, Ordering::SeqCst);
+            self.start
+                .since(jiff::SignedDuration::from_mins(reads as i64))
+        }
+    }
+
+    fn confirmation_env(start: Timestamp) -> (Env, Arc<TickingClock>) {
+        let clock = Arc::new(TickingClock {
+            start,
+            reads: AtomicU64::new(0),
+        });
+        let env = Env {
+            clock: clock.clone(),
+            ..Env::default()
+        };
+        (env, clock)
+    }
+
+    fn spend(conn: &Connection, env: &Env, token: &'static str) -> bool {
+        run_write(conn, env, move |tx| Ok(tx.spend_confirmation(token))).unwrap()
+    }
+
+    #[test]
+    fn an_issued_confirmation_spends_once() {
+        let conn = Connection::open_in_memory().unwrap();
+        let start = Timestamp::from_second(1_800_000_000);
+        let (env, _) = confirmation_env(start);
+        env.pending_confirmations.issue(
+            "issued".into(),
+            start.since(jiff::SignedDuration::from_mins(10)),
+            start,
+        );
+        assert!(spend(&conn, &env, "issued"));
+        assert!(!spend(&conn, &env, "issued"), "already spent");
+        let twice = run_write(&conn, &env, |tx| {
+            env_issue(tx, "twice");
+            Ok((
+                tx.spend_confirmation("twice"),
+                tx.spend_confirmation("twice"),
+            ))
+        })
+        .unwrap();
+        assert_eq!(twice, (true, false), "one spend per write too");
+    }
+
+    fn env_issue(tx: &Tx<'_>, token: &str) {
+        let now = tx.now();
+        tx.env().pending_confirmations.issue(
+            token.into(),
+            now.since(jiff::SignedDuration::from_mins(10)),
+            now,
+        );
+    }
+
+    #[test]
+    fn a_confirmation_this_process_never_issued_fails_closed() {
+        let conn = Connection::open_in_memory().unwrap();
+        let start = Timestamp::from_second(1_800_000_000);
+        // A restart starts with nothing issued, so a confirmation from before it is refused.
+        let (env, _) = confirmation_env(start);
+        assert!(!spend(&conn, &env, "issued-before-restart"));
+    }
+
+    #[test]
+    fn an_expired_confirmation_is_refused_and_pruned_with_one_clock_reading() {
+        let conn = Connection::open_in_memory().unwrap();
+        let start = Timestamp::from_second(1_800_000_000);
+        let (env, clock) = confirmation_env(start);
+        let ledger = env.pending_confirmations.clone();
+        // Good for 90 seconds past the start: the spend's clock reads one minute later, so one
+        // reading accepts it, while a second reading (two minutes later) would refuse it.
+        let edge = start.since(jiff::SignedDuration::from_secs(90));
+        ledger.issue("edge".into(), edge, start);
+        ledger.issue(
+            "expired".into(),
+            start.since(jiff::SignedDuration::from_secs(30)),
+            start,
+        );
+        clock.reads.store(1, Ordering::SeqCst);
+        let reads = clock.clone();
+        let (spent, readings) = run_write(&conn, &env, move |tx| {
+            let before = reads.reads.load(Ordering::SeqCst);
+            let spent = tx.spend_confirmation("edge");
+            Ok((spent, reads.reads.load(Ordering::SeqCst) - before))
+        })
+        .unwrap();
+        assert!(spent, "accepted at its one reading");
+        assert_eq!(readings, 1, "one clock reading");
+        clock.reads.store(2, Ordering::SeqCst);
+        assert!(!spend(&conn, &env, "expired"));
+        assert!(ledger.lock().is_empty(), "the expired token was pruned");
+    }
+
+    #[test]
+    fn a_rolled_back_write_leaves_its_confirmation_spendable() {
+        let conn = Connection::open_in_memory().unwrap();
+        let start = Timestamp::from_second(1_800_000_000);
+        let (env, _) = confirmation_env(start);
+        env.pending_confirmations.issue(
+            "rollback".into(),
+            start.since(jiff::SignedDuration::from_mins(10)),
+            start,
+        );
+        let failed = run_write(&conn, &env, |tx| -> Result<()> {
+            assert!(tx.spend_confirmation("rollback"));
+            Err(Error::Other("injected rollback".into()))
+        });
+        assert!(failed.is_err());
+        run_write(&conn, &env, |tx| {
+            let nested = tx.savepoint(|tx| -> Result<()> {
+                assert!(tx.spend_confirmation("rollback"));
+                Err(Error::Other("injected savepoint rollback".into()))
+            });
+            assert!(nested.is_err());
+            Ok(())
+        })
+        .unwrap();
+        assert!(spend(&conn, &env, "rollback"), "still issued");
+        assert!(!spend(&conn, &env, "rollback"));
     }
 
     #[test]

@@ -74,14 +74,30 @@ describe("channel kinds", () => {
 });
 
 describe("createBody", () => {
-  it("takes the kind's default for a blank name and sends members except for open rooms", () => {
+  it("takes the kind's default for a blank name and encodes open options cleanly", () => {
     const draft = { name: "  ", iconName: null, userIds: [1, 4, 1] };
 
-    expect(createBody("open", draft, "New room", "key-1")).toEqual({
+    expect(createBody("open", { ...draft, userIds: [] }, "New room", "key-1")).toEqual({
       type: "open",
       clientRoomId: "key-1",
       name: "New room",
       iconName: null,
+    });
+
+    expect(createBody("open", draft, "New room", "key-1b")).toEqual({
+      type: "open",
+      clientRoomId: "key-1b",
+      name: "New room",
+      iconName: null,
+      userIds: [1, 4],
+    });
+
+    expect(createBody("open", { ...draft, addEveryone: true }, "New room", "key-1c")).toEqual({
+      type: "open",
+      clientRoomId: "key-1c",
+      name: "New room",
+      iconName: null,
+      addEveryone: true,
     });
 
     expect(
@@ -112,7 +128,27 @@ describe("updateBody", () => {
 
     expect(
       updateBody(form(), "closed", { name: "Design crit", iconName: "rocket", userIds: [1, 2] }),
-    ).toEqual({ type: "closed", name: "Design crit", iconName: "rocket", userIds: [1, 2] });
+    ).toEqual({ type: "closed", name: "Design crit", iconName: "rocket" });
+  });
+
+  it("sends members only when the set changed or the room changes type", () => {
+    const loaded = form({ topic: null });
+    const same = { name: "Design", iconName: "tada", userIds: [2, 1, 2] };
+
+    // A metadata-only save leaves membership alone, so it can't re-add someone who left.
+    expect(updateBody(loaded, "closed", { ...same, topic: "Launch" })).toEqual({
+      type: "closed",
+      topic: "Launch",
+    });
+    expect(updateBody(loaded, "closed", { ...same, userIds: [1, 2, 3] })).toEqual({
+      type: "closed",
+      userIds: [1, 2, 3],
+    });
+    // Making a public channel private names its members, unchanged or not.
+    expect(updateBody(form({ type: "open" }), "closed", same)).toEqual({
+      type: "closed",
+      userIds: [2, 1],
+    });
   });
 });
 
@@ -182,11 +218,10 @@ describe("topic patches", () => {
     };
 
     expect(isDirty(loaded, loaded.type, draft)).toBe(false);
-    expect(updateBody(loaded, "closed", draft)).toEqual({ type: "closed", userIds: [1, 2] });
+    expect(updateBody(loaded, "closed", draft)).toEqual({ type: "closed" });
     expect(isDirty(loaded, loaded.type, { ...draft, topic: "" })).toBe(true);
     expect(updateBody(loaded, "closed", { ...draft, topic: "  " })).toEqual({
       type: "closed",
-      userIds: [1, 2],
       topic: null,
     });
   });
@@ -204,16 +239,14 @@ describe("voice bitrate patches", () => {
 
   it("sends a new target, sends null to reset, and omits an untouched one", () => {
     expect(isDirty(loaded, loaded.type, draft)).toBe(false);
-    expect(updateBody(loaded, "closed", draft)).toEqual({ type: "closed", userIds: [1, 2] });
+    expect(updateBody(loaded, "closed", draft)).toEqual({ type: "closed" });
     expect(isDirty(loaded, loaded.type, { ...draft, voiceBitrate: 384_000 })).toBe(true);
     expect(updateBody(loaded, "closed", { ...draft, voiceBitrate: 384_000 })).toEqual({
       type: "closed",
-      userIds: [1, 2],
       voiceBitrate: 384_000,
     });
     expect(updateBody(loaded, "closed", { ...draft, voiceBitrate: null })).toEqual({
       type: "closed",
-      userIds: [1, 2],
       voiceBitrate: null,
     });
     // A draft that never held a bitrate (the create dialog's) leaves it alone.
@@ -232,7 +265,6 @@ describe("voice bitrate patches", () => {
     expect(isDirty(unset, unset.type, { ...draft, voiceBitrate: 48_000 })).toBe(true);
     expect(updateBody(unset, "closed", { ...draft, voiceBitrate: 48_000 })).toEqual({
       type: "closed",
-      userIds: [1, 2],
       voiceBitrate: 48_000,
     });
   });

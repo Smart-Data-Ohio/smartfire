@@ -66,6 +66,8 @@ describe("restoreAppearance", () => {
         font: "serif",
         density: "compact",
         motion: "reduce",
+        enterToSend: false,
+        autoConvertEmoticons: false,
       },
     });
     const { restoreAppearance, appearanceSnapshot } = await load();
@@ -75,6 +77,8 @@ describe("restoreAppearance", () => {
       font: "serif",
       density: "compact",
       motion: "reduce",
+      enterToSend: false,
+      autoConvertEmoticons: false,
     });
     expect(stored()).not.toHaveProperty("palette", "ocean");
   });
@@ -478,17 +482,25 @@ describe("palette and font", () => {
 describe("custom palette colours", () => {
   const EDITOR = Symbol("editor");
 
-  const account = (tokens?: Readonly<Record<string, string>>) => ({
+  const account = (
+    prefs: {
+      readonly tokens?: Readonly<Record<string, string>>;
+      readonly lightTokens?: Readonly<Record<string, string>>;
+      readonly darkTokens?: Readonly<Record<string, string>>;
+    } = {},
+  ) => ({
     theme: "system" as const,
     textSize: "default" as const,
-    appearancePreferences: { version: 1, palette: "ocean", ...(tokens && { tokens }) },
+    appearancePreferences: { version: 1, palette: "ocean", ...prefs },
   });
 
-  it("shows the account's colours over its palette and reports them", async () => {
+  it("shows legacy accent-only tokens in both themes and reports them", async () => {
     const { applyAccountAppearance, appearanceSnapshot } = await load();
     const { paletteTokens } = await import("./palette.ts");
 
-    applyAccountAppearance(account({ "--accent-solid": "#123abc", "--mention-bg": "#fff0c0" }));
+    applyAccountAppearance(
+      account({ tokens: { "--accent-solid": "#123abc", "--mention-bg": "#fff0c0" } }),
+    );
 
     expect(html().style.getPropertyValue("--accent-solid")).toBe("#123abc");
     expect(html().style.getPropertyValue("--mention-bg")).toBe("#fff0c0");
@@ -496,9 +508,77 @@ describe("custom palette colours", () => {
       paletteTokens("ocean").get("--bg-pane"),
     );
     expect(appearanceSnapshot().customTokens).toEqual({
-      "--accent-solid": "#123abc",
-      "--mention-bg": "#fff0c0",
+      light: { "--accent-solid": "#123abc", "--mention-bg": "#fff0c0" },
+      dark: { "--accent-solid": "#123abc", "--mention-bg": "#fff0c0" },
     });
+  });
+
+  it("scopes legacy light palettes to light only, derives companions and updates theme-color", async () => {
+    const lightMeta = document.createElement("meta");
+
+    lightMeta.name = "theme-color";
+    lightMeta.content = "#f1f4f6";
+    lightMeta.dataset.scheme = "light";
+
+    const darkMeta = document.createElement("meta");
+
+    darkMeta.name = "theme-color";
+    darkMeta.content = "#141619";
+    darkMeta.dataset.scheme = "dark";
+    document.head.append(lightMeta, darkMeta);
+
+    try {
+      const { applyAccountAppearance, appearanceSnapshot, setThemeOverride } = await load();
+      const { paletteTokens } = await import("./palette.ts");
+
+      applyAccountAppearance(
+        account({
+          tokens: {
+            "--bg-app": "#eef1f5",
+            "--bg-sidebar": "#eef1f5",
+            "--bg-pane": "#ffffff",
+            "--text": "#0d0d12",
+          },
+        }),
+      );
+
+      // In light mode: ChronarPay light values + derived companions apply directly.
+      expect(html().style.getPropertyValue("--bg-pane")).toBe("#ffffff");
+      expect(html().style.getPropertyValue("--text")).toBe("#0d0d12");
+      expect(html().style.getPropertyValue("--bg-sunken")).toMatch(/^oklch\(95\.\d% /);
+      expect(html().style.getPropertyValue("--text-strong")).toMatch(/^oklch\(/);
+      expect(appearanceSnapshot().customTokens.dark).toEqual({});
+      expect(lightMeta.content).toBe("#eef1f5");
+      expect(darkMeta.content).toBe("#0e181c");
+
+      // Switching to dark mode removes light overrides so Ocean dark cascades cleanly.
+      setThemeOverride("dark");
+      expect(html().style.getPropertyValue("--bg-pane")).toBe(
+        paletteTokens("ocean").get("--bg-pane"),
+      );
+      expect(html().style.getPropertyValue("--text-strong")).toBe("");
+    } finally {
+      lightMeta.remove();
+      darkMeta.remove();
+    }
+  });
+
+  it("applies independent lightTokens and darkTokens per active theme", async () => {
+    const { applyAccountAppearance, setThemeOverride } = await load();
+
+    applyAccountAppearance(
+      account({
+        lightTokens: { "--bg-pane": "#ffffff", "--accent-solid": "#4353ff" },
+        darkTokens: { "--bg-pane": "#10141c", "--accent-solid": "#7c8aff" },
+      }),
+    );
+
+    expect(html().style.getPropertyValue("--bg-pane")).toBe("#ffffff");
+    expect(html().style.getPropertyValue("--accent-solid")).toBe("#4353ff");
+
+    setThemeOverride("dark");
+    expect(html().style.getPropertyValue("--bg-pane")).toBe("#10141c");
+    expect(html().style.getPropertyValue("--accent-solid")).toBe("#7c8aff");
   });
 
   it("previews edits over the account's colours, and drops them back to the preset or account", async () => {
@@ -512,16 +592,22 @@ describe("custom palette colours", () => {
     const { paletteTokens } = await import("./palette.ts");
     const style = html().style;
 
-    applyAccountAppearance(account({ "--accent-solid": "#123abc" }));
-    previewCustomTokens({ "--accent-solid": "#ff0000", "--danger": "#aa0000" }, EDITOR);
+    applyAccountAppearance(account({ lightTokens: { "--accent-solid": "#123abc" } }));
+    previewCustomTokens(
+      { light: { "--accent-solid": "#ff0000", "--danger": "#aa0000" }, dark: {} },
+      EDITOR,
+    );
 
     expect(style.getPropertyValue("--accent-solid")).toBe("#ff0000");
     expect(style.getPropertyValue("--danger")).toBe("#aa0000");
     // A preview is not saved: the account's own colours are unchanged.
-    expect(appearanceSnapshot().customTokens).toEqual({ "--accent-solid": "#123abc" });
+    expect(appearanceSnapshot().customTokens).toEqual({
+      light: { "--accent-solid": "#123abc" },
+      dark: {},
+    });
 
     // Reset to the preset: palette tokens go back to the palette's, others to the stylesheet's.
-    previewCustomTokens({}, EDITOR);
+    previewCustomTokens({ light: {}, dark: {} }, EDITOR);
     expect(style.getPropertyValue("--accent-solid")).toBe(
       paletteTokens("ocean").get("--accent-solid"),
     );
@@ -536,9 +622,9 @@ describe("custom palette colours", () => {
     const earlier = Symbol("earlier editor");
     const later = Symbol("later editor");
 
-    applyAccountAppearance(account({ "--accent-solid": "#123abc" }));
-    previewCustomTokens({ "--accent-solid": "#111111" }, earlier);
-    previewCustomTokens({ "--accent-solid": "#222222" }, later);
+    applyAccountAppearance(account({ lightTokens: { "--accent-solid": "#123abc" } }));
+    previewCustomTokens({ light: { "--accent-solid": "#111111" }, dark: {} }, earlier);
+    previewCustomTokens({ light: { "--accent-solid": "#222222" }, dark: {} }, later);
     endCustomTokenPreview(earlier);
 
     expect(html().style.getPropertyValue("--accent-solid")).toBe("#222222");
@@ -549,18 +635,24 @@ describe("custom palette colours", () => {
   it("reads the colours the page paints without the custom ones, in both themes", async () => {
     const { applyAccountAppearance, baseTokenColours, previewCustomTokens } = await load();
 
-    applyAccountAppearance(account({ "--mention-bg": "#123abc" }));
-    previewCustomTokens({ "--mention-bg": "#ff0000" }, EDITOR);
+    applyAccountAppearance(account({ lightTokens: { "--mention-bg": "#123abc" } }));
+    previewCustomTokens({ light: { "--mention-bg": "#ff0000" }, dark: {} }, EDITOR);
     const seen: string[] = [];
 
     const colours = baseTokenColours(["--mention-bg"], (probe) => {
-      seen.push(html().style.getPropertyValue("--mention-bg"), probe.style.colorScheme);
+      seen.push(
+        html().style.getPropertyValue("--mention-bg"),
+        html().dataset.theme ?? "",
+        probe.style.colorScheme,
+      );
 
       return "rgb(1, 2, 3)";
     });
 
-    // The custom colours are lifted while the probe reads, then put back.
-    expect(seen).toEqual(["", "light", "", "dark"]);
+    // The custom colours are lifted; the active theme keeps :root's real data-theme (unset under
+    // system), while the inactive theme flips :root temporarily before everything is restored.
+    expect(seen).toEqual(["", "", "light", "", "dark", "dark"]);
+    expect(html().dataset.theme).toBeUndefined();
     expect(colours.light.get("--mention-bg")).toBe("rgb(1, 2, 3)");
     expect(colours.dark.get("--mention-bg")).toBe("rgb(1, 2, 3)");
     expect(html().style.getPropertyValue("--mention-bg")).toBe("#ff0000");
@@ -570,12 +662,242 @@ describe("custom palette colours", () => {
     const { applyAccountAppearance, previewCustomTokens, setPalette } = await load();
     const { paletteTokens } = await import("./palette.ts");
 
-    applyAccountAppearance(account({ "--accent-solid": "#123abc" }));
+    applyAccountAppearance(account({ lightTokens: { "--accent-solid": "#123abc" } }));
     setPalette("ember");
-    previewCustomTokens({ "--accent-solid": "#ff0000" }, EDITOR);
+    previewCustomTokens({ light: { "--accent-solid": "#ff0000" }, dark: {} }, EDITOR);
 
     expect(html().style.getPropertyValue("--accent-solid")).toBe(
       paletteTokens("ember").get("--accent-solid"),
     );
+  });
+
+  it("writes zero custom inline tokens onto html in an untouched theme and reacts to OS flips", async () => {
+    const media = Object.assign(new EventTarget(), {
+      media: "(prefers-color-scheme: dark)",
+      matches: true,
+      onchange: null,
+    });
+
+    vi.stubGlobal("matchMedia", () => media);
+
+    try {
+      const { applyAccountAppearance } = await load();
+
+      applyAccountAppearance({
+        theme: "system",
+        textSize: "default",
+        appearancePreferences: {
+          version: 1,
+          palette: "smartfire",
+          lightTokens: { "--bg-sidebar": "#eef1f5", "--tooltip-bg": "#112233" },
+        },
+      });
+
+      // OS is dark: light-only custom tokens must NOT touch <html>, preserving workspace CSS and
+      // all 61 server-accepted tokens (such as --tooltip-bg) in dark mode.
+      expect(html().style.getPropertyValue("--bg-sidebar")).toBe("");
+      expect(html().style.getPropertyValue("--tooltip-bg")).toBe("");
+      expect(html().style.getPropertyValue("--bg-sunken")).toBe("");
+
+      // Flipping the OS to light immediately applies light's tokens without any React mount.
+      media.matches = false;
+      media.dispatchEvent(new Event("change"));
+      expect(html().style.getPropertyValue("--bg-sidebar")).toBe("#eef1f5");
+      expect(html().style.getPropertyValue("--tooltip-bg")).toBe("#112233");
+
+      // Flipping back to dark removes them again.
+      media.matches = true;
+      media.dispatchEvent(new Event("change"));
+      expect(html().style.getPropertyValue("--bg-sidebar")).toBe("");
+      expect(html().style.getPropertyValue("--tooltip-bg")).toBe("");
+      expect(html().style.getPropertyValue("--bg-sunken")).toBe("");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("preserves :root:not([data-theme]) workspace CSS when baseTokenColours probes the active system theme", async () => {
+    const media = Object.assign(new EventTarget(), {
+      media: "(prefers-color-scheme: dark)",
+      matches: false,
+      onchange: null,
+    });
+
+    vi.stubGlobal("matchMedia", () => media);
+    const style = document.createElement("style");
+
+    style.id = "workspace-styles";
+    style.textContent = ":root:not([data-theme]) { --bg-pane: #123456; }";
+    document.head.append(style);
+
+    try {
+      const { applyAccountAppearance, baseTokenColours } = await load();
+
+      applyAccountAppearance({
+        theme: "system",
+        textSize: "default",
+        appearancePreferences: { version: 1, palette: "smartfire" },
+      });
+
+      const colours = baseTokenColours(["--bg-pane"]);
+
+      expect(colours.light.get("--bg-pane")).toBe("#123456");
+      expect(html().dataset.theme).toBeUndefined();
+    } finally {
+      style.remove();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("derives companion cards against live workspace CSS ink on <html> and updates when styles change", async () => {
+    const { applyAccountAppearance } = await load();
+    const { applyWorkspaceStyles } = await import("./workspace-styles.ts");
+    const { contrastRatio, oklchToRgb, parseOklch } = await import("./color.ts");
+
+    try {
+      applyWorkspaceStyles(":root { --text: #ffffff; }");
+      applyAccountAppearance({
+        theme: "light",
+        textSize: "default",
+        appearancePreferences: {
+          version: 1,
+          palette: "smartfire",
+          lightTokens: { "--bg-pane": "#222222" },
+        },
+      });
+
+      const sunken = parseOklch(html().style.getPropertyValue("--bg-sunken"));
+
+      expect(sunken).not.toBeNull();
+
+      if (sunken !== null) {
+        expect(
+          contrastRatio({ r: 255, g: 255, b: 255 }, oklchToRgb(sunken)),
+        ).toBeGreaterThanOrEqual(4.5);
+      }
+
+      // Removing workspace white ink immediately re-derives light cards for Smartfire's dark text.
+      applyWorkspaceStyles(null);
+      const reverted = parseOklch(html().style.getPropertyValue("--bg-sunken"));
+
+      expect(reverted?.l).toBeGreaterThan(0.8);
+    } finally {
+      applyWorkspaceStyles(null);
+    }
+  });
+
+  it("applies explicit custom tokens before sampling aliased workspace tokens for derivation", async () => {
+    const { applyAccountAppearance } = await load();
+    const { applyWorkspaceStyles } = await import("./workspace-styles.ts");
+    const { contrastRatio, oklchToRgb, parseOklch } = await import("./color.ts");
+
+    try {
+      applyWorkspaceStyles(":root { --text: var(--text-muted); --text-muted: #000000; }");
+      applyAccountAppearance({
+        theme: "light",
+        textSize: "default",
+        appearancePreferences: {
+          version: 1,
+          palette: "smartfire",
+          lightTokens: { "--text-muted": "#ffffff", "--bg-pane": "#222222" },
+        },
+      });
+
+      const sunken = parseOklch(html().style.getPropertyValue("--bg-sunken"));
+
+      expect(sunken).not.toBeNull();
+
+      if (sunken !== null) {
+        expect(
+          contrastRatio({ r: 255, g: 255, b: 255 }, oklchToRgb(sunken)),
+        ).toBeGreaterThanOrEqual(4.5);
+      }
+
+      // Display-P3 workspace ink also drives dark card derivation instead of falling back to preset.
+      applyWorkspaceStyles(":root { --text: color(display-p3 1 1 1); }");
+      const p3Sunken = parseOklch(html().style.getPropertyValue("--bg-sunken"));
+
+      expect(p3Sunken).not.toBeNull();
+
+      if (p3Sunken !== null) {
+        expect(
+          contrastRatio({ r: 255, g: 255, b: 255 }, oklchToRgb(p3Sunken)),
+        ).toBeGreaterThanOrEqual(4.5);
+      }
+    } finally {
+      applyWorkspaceStyles(null);
+    }
+  });
+
+  it("samples workspace --bg-sunken so runtime derived --text-faint stays legible on dark cards", async () => {
+    const { applyAccountAppearance } = await load();
+    const { applyWorkspaceStyles } = await import("./workspace-styles.ts");
+    const { contrastRatio, oklchToRgb, parseOklch } = await import("./color.ts");
+
+    try {
+      applyWorkspaceStyles(":root { --bg-sunken: #666666; }");
+      applyAccountAppearance({
+        theme: "dark",
+        textSize: "default",
+        appearancePreferences: {
+          version: 1,
+          palette: "smartfire",
+          darkTokens: { "--bg-raised": "#222222" },
+        },
+      });
+
+      const faint = parseOklch(html().style.getPropertyValue("--text-faint"));
+
+      expect(faint).not.toBeNull();
+
+      if (faint !== null) {
+        expect(
+          contrastRatio(oklchToRgb(faint), { r: 0x66, g: 0x66, b: 0x66 }),
+        ).toBeGreaterThanOrEqual(4.5);
+      }
+    } finally {
+      applyWorkspaceStyles(null);
+    }
+  });
+
+  it("keeps workspace --bg-sidebar in meta theme-color after resetting the last custom token", async () => {
+    const lightMeta = document.createElement("meta");
+
+    lightMeta.name = "theme-color";
+    lightMeta.content = "#f1f4f6";
+    lightMeta.dataset.scheme = "light";
+    document.head.append(lightMeta);
+
+    const { applyAccountAppearance } = await load();
+    const { applyWorkspaceStyles } = await import("./workspace-styles.ts");
+
+    try {
+      applyWorkspaceStyles(":root { --bg-sidebar: #123456; }");
+      applyAccountAppearance({
+        theme: "light",
+        textSize: "default",
+        appearancePreferences: {
+          version: 1,
+          palette: "smartfire",
+          lightTokens: { "--accent-solid": "#ff0000" },
+        },
+      });
+
+      expect(lightMeta.content).toBe("#123456");
+
+      applyAccountAppearance({
+        theme: "light",
+        textSize: "default",
+        appearancePreferences: {
+          version: 1,
+          palette: "smartfire",
+        },
+      });
+
+      expect(lightMeta.content).toBe("#123456");
+    } finally {
+      applyWorkspaceStyles(null);
+      lightMeta.remove();
+    }
   });
 });

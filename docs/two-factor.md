@@ -86,8 +86,12 @@ that completed the second factor: a stale session from before
 enrollment cannot turn two-step sign-in off, even with the password.
 Members without a password (provisioned through Google) can instead
 **Confirm with Google**, which proves the same linked Google account
-again — with a fresh Google sign-in no more than 5 minutes old — and
-arms exactly one action for the next 10 minutes. Backup codes never
+again with a recent Google confirmation: a freshly issued Google token
+(when Google doesn't report when you last signed in there, this proves
+the Google session in this browser is live rather than that you just
+typed your Google password). It arms exactly one action, in this
+browser session, for the next 10 minutes; a second request sent with
+the same confirmation, even at the same moment, is refused. Backup codes never
 count as confirmation. These actions, and starting a Google
 confirmation, are rate limited, and disabling, regenerating, and admin
 resets drop every live connection, so open tabs and sockets reconnect

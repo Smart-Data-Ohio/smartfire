@@ -141,7 +141,7 @@ fn claims(
     email: &str,
 ) -> Value {
     let now = a.booted.app.clock.now().as_second();
-    json!({"iss":"https://accounts.google.com","aud":"test-client-id","sub":subject,"email":email,"email_verified":true,"hd":"smartdata.net","name":"Alice","nonce":q["nonce"],"exp":now+3600,"auth_time":now})
+    json!({"iss":"https://accounts.google.com","aud":"test-client-id","sub":subject,"email":email,"email_verified":true,"hd":"smartdata.net","name":"Alice","nonce":q["nonce"],"exp":now+3600,"iat":now,"auth_time":now})
 }
 fn answer(r: &Recorded, v: Value) {
     *r.response.lock().unwrap() = Ok((
@@ -322,7 +322,7 @@ async fn sudo_contract_google_round_trip_resumes_json_once_with_identical_audit(
             assert!(r.calls.lock().unwrap().is_empty());
         }
         let q = start_sudo(&mut b).await;
-        assert_eq!(q["prompt"], "login");
+        assert_eq!(q["prompt"], "select_account");
         assert_eq!(q["max_age"], "0");
         answer(&r, claims(&a, &q, "david", "david@smartdata.net"));
         let reply = callback(&mut b, &q["state"]).await;
@@ -380,7 +380,18 @@ async fn sudo_contract_google_refusals_keep_pending_write_and_never_mark_confirm
             tx.conn().execute("INSERT INTO google_identities (user_id,subject,email,created_at,updated_at) VALUES (?, 'david', 'david@smartdata.net', ?, ?)", rusqlite::params![DAVID,tx.now(),tx.now()])?;
             Ok(())
         }).await.unwrap();
-        for refusal in ["cancelled", "expired", "stale", "subject", "unavailable"] {
+        for refusal in [
+            "cancelled",
+            "expired",
+            "stale",
+            "future",
+            "missing_iat",
+            "nonce",
+            "subject",
+            "future_auth",
+            "invalid_auth",
+            "unavailable",
+        ] {
             let mut b = a.sign_in(DAVID).await;
             let mut gate = Req::new(
                 Method::POST,
@@ -407,8 +418,17 @@ async fn sudo_contract_google_refusals_keep_pending_write_and_never_mark_confirm
                 },
                 "david@smartdata.net",
             );
-            if refusal == "stale" {
-                v["auth_time"] = json!(a.booted.app.clock.now().as_second() - 330);
+            let now = a.booted.app.clock.now().as_second();
+            match refusal {
+                "stale" => v["iat"] = json!(now - 331),
+                "future" => v["iat"] = json!(now + 31),
+                "missing_iat" => {
+                    v.as_object_mut().unwrap().remove("iat");
+                }
+                "nonce" => v["nonce"] = json!("different-flow"),
+                "future_auth" => v["auth_time"] = json!(now + 31),
+                "invalid_auth" => v["auth_time"] = json!("not a timestamp"),
+                _ => {}
             }
             answer(&r, v);
             if refusal == "unavailable" {
@@ -680,6 +700,18 @@ async fn link_owns_flow_and_sudo_and_reauth_require_fresh_matching_subject() {
         Some("http://campfire.test/app/settings/integrations")
     );
     assert_eq!(actions(&a).await, vec!["google.sign_in.link"]);
+    a.db()
+        .write(|tx| {
+            tx.conn()
+                .execute("UPDATE users SET password_digest=NULL WHERE id=?", [DAVID])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        b.get("/api/v1/sudo").await.json()["reauthentication"]["methods"],
+        json!(["totp", "google"])
+    );
     for (path, action) in [
         ("/two_factor_reauthentication", "two_factor.reauthenticate"),
         ("/api/v1/sudo/google", "sudo.confirm.success"),
@@ -690,21 +722,40 @@ async fn link_owns_flow_and_sudo_and_reauth_require_fresh_matching_subject() {
         } else {
             start(&mut b, path).await
         };
-        assert_eq!(q["prompt"], "login");
+        assert_eq!(q["prompt"], "select_account");
         assert_eq!(q["max_age"], "0");
-        let mut v = claims(&a, &q, "david", "different@smartdata.net");
-        v["auth_time"] = json!(a.booted.app.clock.now().as_second() - 3600);
-        answer(&r, v);
-        callback(&mut b, &q["state"]).await;
-        assert!(!actions(&a).await.iter().any(|s| s == action));
-        let q = if path == "/api/v1/sudo/google" {
-            start_sudo(&mut b).await
-        } else {
-            start(&mut b, path).await
-        };
-        answer(&r, claims(&a, &q, "david", "different@smartdata.net"));
-        callback(&mut b, &q["state"]).await;
-        assert!(actions(&a).await.iter().any(|s| s == action));
+        assert!(!q.contains_key("claims"));
+        // Without `auth_time` the fresh `iat` stands in; an `auth_time` Google sends must be
+        // fresh too (the clock skew allows one slightly ahead).
+        for auth_time_case in [None, Some(-3600_i64), Some(30_i64)] {
+            let q = if auth_time_case.is_some() {
+                if path == "/api/v1/sudo/google" {
+                    start_sudo(&mut b).await
+                } else {
+                    start(&mut b, path).await
+                }
+            } else {
+                q.clone()
+            };
+            let now = a.booted.app.clock.now().as_second();
+            let mut v = claims(&a, &q, "david", "different@smartdata.net");
+            // Fresh with margin: the seed clock keeps running while the callback is served.
+            v["iat"] = json!(now - 290);
+            if let Some(delta) = auth_time_case {
+                v["auth_time"] = json!(now + delta);
+            } else {
+                v.as_object_mut().unwrap().remove("auth_time");
+            }
+            let before = actions(&a).await.len();
+            answer(&r, v);
+            callback(&mut b, &q["state"]).await;
+            let expected: &[&str] = if auth_time_case == Some(-3600) {
+                &[]
+            } else {
+                &[action]
+            };
+            assert_eq!(&actions(&a).await[before..], expected, "{auth_time_case:?}");
+        }
     }
     let q = start_sudo(&mut b).await;
     answer(&r, claims(&a, &q, "other", "other@smartdata.net"));
@@ -787,7 +838,12 @@ async fn admin_trust_and_unlink_audit_only_actual_changes_and_deny_members() {
 #[tokio::test]
 async fn enrolled_google_sign_in_is_pending_until_second_factor_and_remembered_device_skips_challenge()
  {
-    let (a, r) = app().await;
+    let clock = Arc::new(campfire_kit::FrozenClock::new(
+        crate::controllers::presenters::test_support::SEED_NOW
+            .parse()
+            .unwrap(),
+    ));
+    let (a, r) = app_with_clock(clock.clone(), &[]).await;
     a.db()
         .write(|tx| {
             campfire_db::models::google_identity::GoogleIdentity::link_to_user(
@@ -857,6 +913,9 @@ async fn enrolled_google_sign_in_is_pending_until_second_factor_and_remembered_d
     );
     assert_eq!(sessions(&a).await, before + 1);
     assert_eq!(actions(&a).await, vec!["session.sign_in.success"]);
+    assert_eq!(b.get("/api/v1/sudo").await.json()["kind"], "confirmed");
+    clock.advance(crate::concerns::session_keys::SUDO_TIMEOUT);
+    assert_eq!(b.get("/api/v1/sudo").await.json()["kind"], "ready");
 }
 #[tokio::test]
 async fn security_link_and_step_up_flow_cannot_move_to_another_signed_in_member() {
@@ -925,7 +984,7 @@ async fn google_sessions_configured_page_and_disabled_credentials_or_domains_kee
     );
     assert_eq!(
         sign_in_boot(&mut b).await["signInMethods"],
-        json!({"password":true,"google":true,"googleDomains":["smartdata.net","cnbssoftware.com"]})
+        json!({"password":true,"google":true,"googleDomains":["smartdata.net","cnbssoftware.com"],"passwordReset":false})
     );
     // Each app-scoped config installation models Rails' current env for that request.
     for mode in 0..2 {
@@ -941,7 +1000,7 @@ async fn google_sessions_configured_page_and_disabled_credentials_or_domains_kee
         let mut b = a.anonymous();
         assert_eq!(
             sign_in_boot(&mut b).await["signInMethods"],
-            json!({"password":true,"google":false,"googleDomains":[]})
+            json!({"password":true,"google":false,"googleDomains":[],"passwordReset":false})
         );
         assert_eq!(
             b.write(Req::new(Method::POST, "/session/google"))
@@ -1189,6 +1248,69 @@ async fn google_sessions_cancel_missing_code_expired_and_replaced_flow_do_not_co
     assert!(actions(&a).await.is_empty());
 }
 #[tokio::test]
+async fn google_sign_in_refuses_folded_collisions_and_matches_ascii_case() {
+    use campfire_db::models::google_identity::GoogleIdentity;
+    use campfire_db::user::email_addresses::{Confirmation, EmailAddress};
+    use campfire_db::{User, UserChanges};
+
+    let (a, recorded) = app().await;
+    a.db()
+        .write(|tx| {
+            let mut user = User::find(tx.conn(), DAVID)?;
+            user.update(
+                tx,
+                UserChanges {
+                    email_address: Some(Some("Équipe@smartdata.net".into())),
+                    allow_google_email_link: true,
+                    ..Default::default()
+                },
+            )?;
+            assert_eq!(
+                EmailAddress::confirm(tx, &user, "strasse@smartdata.net")?,
+                Confirmation::Added
+            );
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let before = counts(&a).await;
+    for email in ["straße@smartdata.net", "équipe@smartdata.net"] {
+        let mut browser = a.anonymous();
+        let query = start(&mut browser, "/session/google").await;
+        answer(&recorded, claims(&a, &query, email, email));
+
+        let reply = callback(&mut browser, &query["state"]).await;
+        assert_eq!(reply.status, StatusCode::FOUND, "{}", reply.text());
+        assert_eq!(
+            reply.location(),
+            Some("http://campfire.test/app/session/new")
+        );
+        assert!(sign_in_flash(&mut browser).await.contains("already in use"));
+        assert_eq!(counts(&a).await, before);
+    }
+
+    let mut browser = a.anonymous();
+    let query = start(&mut browser, "/session/google").await;
+    answer(
+        &recorded,
+        claims(&a, &query, "ascii-address", "STRASSE@smartdata.net"),
+    );
+    let reply = callback(&mut browser, &query["state"]).await;
+    assert_eq!(
+        reply.location(),
+        Some("http://campfire.test/app/two_factor/challenge")
+    );
+    let identity = a
+        .db()
+        .read(|conn| GoogleIdentity::for_user(conn, DAVID))
+        .await
+        .unwrap()
+        .expect("Google links to the existing member");
+    assert_eq!(identity.subject, "ascii-address");
+    assert_eq!(counts(&a).await.0, before.0);
+}
+
+#[tokio::test]
 async fn google_sessions_secondary_domains_multi_audience_and_return_path_provision_only_identity()
 {
     let (a, r) = app().await;
@@ -1225,6 +1347,15 @@ async fn google_sessions_secondary_domains_multi_audience_and_return_path_provis
         .unwrap();
     assert_eq!(user.role, campfire_db::Role::Member);
     assert!(user.password_digest.is_none());
+    // Newly provisioned humans must finish mandatory 2FA enrollment before receiving sudo.
+    assert!(
+        crate::controllers::spa::signed_out_contracts_tests::browser_session(&a, &b)
+            .get("sudo_verified_at")
+            .is_none()
+    );
+    let setup = b.get("/api/v1/sudo").await;
+    assert_eq!(setup.status, StatusCode::FORBIDDEN);
+    assert_eq!(setup.json()["error"]["_tag"], "TwoFactorRequired");
     let id = user.id;
     assert!(
         !a.db()
@@ -1265,11 +1396,21 @@ async fn google_sessions_ineligible_users_and_ambiguous_emails_never_create_iden
             match kind {
                 "deactivated"|"retained"=>user.deactivate(tx)?,"banned"=>user.ban(tx)?,
                 "agent"=>{tx.conn().execute("INSERT INTO agents(user_id,owner_id,created_at,updated_at) VALUES(?,?,?,?)",rusqlite::params![user.id,DAVID,tx.now(),tx.now()])?;},
-                "ambiguous"=>{User::create(tx,NewUser{name:"Case duplicate".into(),email_address:Some("Restricted@smartdata.net".into()),..Default::default()})?;},_=>{}
+                "ambiguous" => {
+                    // Historical primaries could differ only by ASCII case.
+                    tx.conn().execute(
+                        "INSERT INTO users (name, email_address, created_at, updated_at)
+                         VALUES ('Case duplicate', 'Restricted@smartdata.net', ?1, ?1)",
+                        [tx.now()],
+                    )?;
+                }
+                _ => {}
             }
             Ok(())
         }).await.unwrap();
         let before = counts(&a).await;
+        let mut expected_actions = actions(&a).await;
+        expected_actions.push("session.sign_in.failure".into());
         let mut b = a.anonymous();
         b.get("/app/session/new").await;
         let q = start(&mut b, "/session/google").await;
@@ -1301,7 +1442,7 @@ async fn google_sessions_ineligible_users_and_ambiguous_emails_never_create_iden
             }),
             "{kind}"
         );
-        assert_eq!(actions(&a).await, vec!["session.sign_in.failure"]);
+        assert_eq!(actions(&a).await, expected_actions);
     }
 }
 #[tokio::test]
@@ -1362,7 +1503,7 @@ async fn google_sessions_malformed_signature_algorithm_and_unknown_key_fail_clos
 }
 
 #[derive(Clone)]
-struct LogCapture(Arc<Mutex<Vec<u8>>>);
+pub(super) struct LogCapture(pub(super) Arc<Mutex<Vec<u8>>>);
 impl std::io::Write for LogCapture {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
         self.0.lock().unwrap().extend_from_slice(bytes);
@@ -1737,7 +1878,7 @@ async fn sudo_attempt_a_record_answers_only_the_session_that_finished_it() {
     hold(&mut b, Method::POST, "/api/v1/admin/workspace/join_code").await;
     let q = start_attempt(&mut b, ATTEMPT).await;
     finish(&a, &r, &mut b, &q).await;
-    let first_session = session_token(&b);
+    let first_cookies = b.cookie_header();
 
     sign_in_again(&a, &mut b).await;
     let confirmed = b
@@ -1757,7 +1898,7 @@ async fn sudo_attempt_a_record_answers_only_the_session_that_finished_it() {
         json!({}),
     ))
     .await;
-    b.absorb_cookie_header(&first_session);
+    b.absorb_cookie_header(&first_cookies);
     assert_eq!(
         continuation(&mut b, ATTEMPT).await,
         named(ATTEMPT, "/api/v1/admin/workspace/join_code")
@@ -1799,4 +1940,65 @@ async fn sudo_attempt_replies_name_the_signed_in_session() {
         .json();
     assert_ne!(sudo_session(&again), session);
     assert!(again.get("attempt").is_none(), "{again}");
+}
+
+#[tokio::test]
+async fn transfer_sign_in_never_grants_post_login_sudo() {
+    let (a, _r) = app().await;
+    // Transfer link on a remembered device must NOT mint sudo without a fresh factor.
+    let mut b = a.anonymous();
+    assert_eq!(
+        b.password_sign_in("david@37signals.com", "secret123456")
+            .await
+            .json()["kind"],
+        "secondFactorRequired"
+    );
+    let encryption = a.booted.app.ar_encryption.clone();
+    let now_secs = a.booted.app.clock.now().as_second();
+    let code = a
+        .db()
+        .read(move |conn| {
+            let factor = campfire_db::TwoFactorCredential::for_user(conn, DAVID)?.unwrap();
+            let secret = factor.secret(&encryption)?;
+            Ok(rails_compat::totp::at(&secret, now_secs).unwrap())
+        })
+        .await
+        .unwrap();
+    let verified = b
+        .write(
+            Req::new(Method::POST, "/api/v1/two_factor/challenge")
+                .header("x-forwarded-proto", "https")
+                .json_body(&json!({"code": code, "rememberDevice": true})),
+        )
+        .await;
+    assert_eq!(verified.status, StatusCode::OK, "{}", verified.text());
+    assert!(b.cookie_header().contains("two_factor_remember="));
+    let account = b.get("/api/v1/settings/account").await;
+    assert_eq!(account.status, StatusCode::OK, "{}", account.text());
+    let transfer_url = account.json()["transferUrl"].as_str().unwrap().to_owned();
+    let transfer_id = transfer_url.rsplit('/').next().unwrap().to_owned();
+
+    // Redeem the transfer link directly on the remembered device (without a fresh factor).
+    let transferred = b
+        .write(Req::new(
+            Method::PUT,
+            &format!("/api/v1/session/transfers/{transfer_id}"),
+        ))
+        .await;
+    assert_eq!(transferred.status, StatusCode::OK, "{}", transferred.text());
+    assert_eq!(transferred.json()["kind"], "signedIn");
+    assert!(
+        crate::controllers::spa::signed_out_contracts_tests::browser_session(&a, &b)
+            .get("sudo_verified_at")
+            .is_none(),
+        "transfer sign-in must not mint sudo_verified_at"
+    );
+    let gated = b
+        .write(
+            Req::new(Method::POST, "/api/v1/admin/workspace/join_code")
+                .header("accept", "application/json"),
+        )
+        .await;
+    assert_eq!(gated.status, StatusCode::FORBIDDEN, "{}", gated.text());
+    assert_eq!(gated.json()["error"]["_tag"], "SudoRequired");
 }

@@ -17,6 +17,7 @@ pub struct SetupData {
     pub connected: bool,
     pub disconnected_reason: Option<String>,
     pub active_run: Option<RunSummary>,
+    pub other_import_active: bool,
     pub errors: Vec<String>,
     pub manifest: String,
 }
@@ -31,6 +32,8 @@ pub struct Issue {
 pub struct RoomTarget {
     pub id: i64,
     pub name: String,
+    #[serde(default)]
+    pub kind: String,
 }
 #[derive(Clone, Debug, Default, serde::Deserialize)]
 #[serde(default)]

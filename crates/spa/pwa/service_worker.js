@@ -12,21 +12,45 @@ const OFFLINE_URL = "/offline.html"
 // older build keep loading its chunks from them. They are read here, never written.
 const SPA_CACHE_PREFIX = "smartfire-spa-"
 const SPA_ASSETS = "/app/assets/"
+const OAUTH_NAVIGATION_PATHS = [
+  "/google/callback",
+  "/session/google/callback",
+  "/github/app/callback",
+  "/github/app/connect",
+  "/slack/oauth/callback",
+  "/slack/oauth/start"
+]
+
+function isOauthNavigation(url) {
+  const path = url.pathname.replace(/\.[^/.]+$/, "")
+  return OAUTH_NAVIGATION_PATHS.includes(path) || url.pathname.startsWith("/oauth/")
+}
 
 // Pass-through requests reach the network without waking the worker during a script swap.
 async function installNetworkRoute(event) {
   if (!("addRoutes" in event) || typeof event.addRoutes !== "function") return
 
+  const oauthRoutes = [
+    ...OAUTH_NAVIGATION_PATHS.map((path) => `${new URL(path, self.location.origin).href}{.:format}?`),
+    `${new URL("/oauth/", self.location.origin).href}*`
+  ].map((urlPattern) => ({
+    condition: { requestMethod: "GET", requestMode: "navigate", urlPattern },
+    source: "network"
+  }))
+
   try {
-    await event.addRoutes({
-      condition: { not: { or: [
-        { requestMethod: "GET", requestMode: "navigate" },
-        { requestMethod: "GET", urlPattern: new URL("/assets/*", self.location.origin).href },
-        { requestMethod: "GET", urlPattern: new URL(`${SPA_ASSETS}*`, self.location.origin).href },
-        { requestMethod: "GET", urlPattern: new URL(OFFLINE_URL, self.location.origin).href }
-      ] } },
-      source: "network"
-    })
+    await event.addRoutes([
+      ...oauthRoutes,
+      {
+        condition: { not: { or: [
+          { requestMethod: "GET", requestMode: "navigate" },
+          { requestMethod: "GET", urlPattern: new URL("/assets/*", self.location.origin).href },
+          { requestMethod: "GET", urlPattern: new URL(`${SPA_ASSETS}*`, self.location.origin).href },
+          { requestMethod: "GET", urlPattern: new URL(OFFLINE_URL, self.location.origin).href }
+        ] } },
+        source: "network"
+      }
+    ])
   } catch {
     // Older implementations expose addRoutes but reject not/or; keep the fetch handler.
   }
@@ -66,7 +90,7 @@ self.addEventListener("fetch", (event) => {
     return
   }
 
-  if (request.mode === "navigate") {
+  if (request.mode === "navigate" && !isOauthNavigation(url)) {
     event.respondWith(networkThenOffline(request))
   }
   // Anything else (API calls, Turbo stream Response bodies, authenticated
@@ -130,17 +154,19 @@ async function updateBadgeCount({ data: { badge } }) {
 self.addEventListener("notificationclick", (event) => {
   event.notification.close()
 
-  event.waitUntil(openURL(notificationURL(event.notification.data?.path)))
+  const data = event.notification.data
+  const path = data && !Array.isArray(data) ? data.path : undefined
+  event.waitUntil(openURL(notificationURL(path)))
 })
 
-// A missing or foreign path opens the app's home.
+// A missing, non-HTTP(S) or foreign path opens the app's home.
 function notificationURL(path) {
   const home = new URL("/app/", self.location.origin)
   if (typeof path !== "string" || path === "") return home.href
 
   try {
     const url = new URL(path, self.location.origin)
-    return url.origin === self.location.origin ? url.href : home.href
+    return url.origin === self.location.origin && (url.protocol === "https:" || url.protocol === "http:") ? url.href : home.href
   } catch {
     return home.href
   }

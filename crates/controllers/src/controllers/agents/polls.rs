@@ -5,7 +5,14 @@ use crate::{
     concerns,
     controllers::{message_features as features, messages, presenters::page::db_error},
 };
-use campfire_db::models::agent_service::ServiceResult;
+use campfire_db::models::{
+    agent_service::ServiceResult,
+    swarm::{
+        boards,
+        exposures::{Disclosure, Exposed},
+        items::ItemSource,
+    },
+};
 use campfire_db::{Agent, Message, NewPoll, Poll};
 use campfire_kit::{Ctx, Error, Param, Result};
 use serde_json::Value;
@@ -20,9 +27,11 @@ pub(super) async fn operation(
     let poll = if op == "get_poll" {
         let room_id = args.get("room_id").map_or(0, ruby_i64);
         let poll_id = args.get("poll_id").map_or(0, ruby_i64);
-        c.app()
+        match c
+            .app()
             .db
             .read_snapshot(move |conn| {
+                boards::authorize_if_enabled(conn, room_id, agent_id)?;
                 let poll = Poll::find_in_room(conn, room_id, poll_id)?;
                 let agent = Agent::find(conn, agent_id)?
                     .ok_or(campfire_db::Error::RecordNotFound("Agent"))?;
@@ -33,7 +42,13 @@ pub(super) async fn operation(
                 Ok(poll)
             })
             .await
-            .map_err(db_error)?
+        {
+            Ok(poll) => poll,
+            Err(campfire_db::Error::Swarm(error)) => {
+                return Ok(ServiceResult::fail(error.code(), error.status()));
+            }
+            Err(error) => return Err(db_error(error)),
+        }
     } else {
         let raw = args.get("closes_at").filter(|value| !blank(value));
         let closes_at = if let Some(raw) = raw {
@@ -116,6 +131,7 @@ pub(super) async fn operation(
             .app()
             .db
             .write(move |tx| {
+                boards::authorize_if_enabled(tx.conn(), room_id, agent_id)?;
                 let result = campfire_db::models::agent_polls::create(
                     tx,
                     agent_id,
@@ -139,6 +155,9 @@ pub(super) async fn operation(
         let (poll, room, message) = match result {
             Ok(Ok(result)) => result,
             Ok(Err(policy)) => return Ok(policy),
+            Err(campfire_db::Error::Swarm(error)) => {
+                return Ok(ServiceResult::fail(error.code(), error.status()));
+            }
             Err(campfire_db::Error::RecordInvalid(errors)) => {
                 return Ok(ServiceResult::fail(features::sentence(&errors), 422));
             }
@@ -160,18 +179,31 @@ pub(super) async fn operation(
             let agent =
                 Agent::find(conn, agent_id)?.ok_or(campfire_db::Error::RecordNotFound("Agent"))?;
             let message = Message::find_reachable(conn, agent.user_id, poll.message_id)?;
+            let managed = boards::authorize_if_enabled(conn, message.room_id, agent_id)?;
             if !agent.can(conn, "post_messages", Some(message.room_id))? {
-                return Ok(ServiceResult::fail(
+                return Ok(Err(ServiceResult::fail(
                     "Forbidden: agent lacks post_messages capability",
                     403,
-                ));
+                )));
             }
-            Ok(ServiceResult::ok(
-                poll.results_payload(conn, &*rich_text, now, Some(viewer), &*verifier)?,
+            let payload = poll.results_payload(conn, &*rich_text, now, Some(viewer), &*verifier)?;
+            let disclosures = managed
+                .then(|| {
+                    Disclosure::json(
+                        message.room_id,
+                        message.thread_id,
+                        ItemSource::Message,
+                        format!("poll:{}", poll.id),
+                        &payload,
+                    )
+                })
+                .into_iter()
+                .collect();
+            Ok(Ok((
+                Exposed::new(payload, disclosures),
                 if op_is_get { 200 } else { 201 },
-            ))
+            )))
         })
-        .await
-        .map_err(db_error)?;
-    Ok(payload)
+        .await;
+    super::commit_operation(c, agent_id, payload).await
 }

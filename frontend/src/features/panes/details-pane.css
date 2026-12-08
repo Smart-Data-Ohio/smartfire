@@ -118,6 +118,11 @@
     color: var(--text-muted);
   }
 
+  .details-row[data-tone="danger"],
+  .details-row[data-tone="danger"] .details-row-icon {
+    color: var(--danger-text);
+  }
+
   .details-row-label {
     flex: 1;
     min-width: 0;

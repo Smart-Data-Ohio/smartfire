@@ -271,6 +271,7 @@ pub(crate) async fn boot_with_integrations(
         klipy,
         agent_message_payload: crate::controllers::presenters::agent_payload::State::live(),
         agent_event_streams: campfire_app::state::agent_streams::State::default(),
+        work_wake: Default::default(),
         agent_repositories,
         sudo: crate::concerns::sudo::State::default(),
         two_factor: crate::concerns::two_factor::State::default(),
@@ -280,6 +281,9 @@ pub(crate) async fn boot_with_integrations(
         github_read,
         github_app,
         github_accounts,
+        slack_rate_limiter: Default::default(),
+        slack_http_pool: Default::default(),
+        slack_scan_cancels: Default::default(),
         slack_network: subscription_network.clone(),
         subscription_network,
         json_cache,
@@ -390,6 +394,34 @@ fn router(app: &App, kit: Kit) -> Router {
         .route(
             "/agents/events/stream",
             axum::routing::get(campfire_kit::action(controllers::agents::event_stream)),
+        )
+        .route(
+            "/agents/boards/{id}/tasks",
+            axum::routing::get(campfire_kit::action(controllers::agents::swarm::list)),
+        )
+        .route(
+            "/agents/boards/{id}/tasks/claim",
+            axum::routing::post(campfire_kit::action(controllers::agents::swarm::claim)),
+        )
+        .route(
+            "/agents/tasks/{id}/lease/renew",
+            axum::routing::post(campfire_kit::action(controllers::agents::swarm::renew)),
+        )
+        .route(
+            "/agents/tasks/{id}/lease/release",
+            axum::routing::post(campfire_kit::action(controllers::agents::swarm::release)),
+        )
+        .route(
+            "/agents/tasks/{id}/report",
+            axum::routing::post(campfire_kit::action(controllers::agents::swarm::report)),
+        )
+        .route(
+            "/agents/tasks/{id}/request",
+            axum::routing::post(campfire_kit::action(controllers::agents::swarm::request)),
+        )
+        .route(
+            "/agents/tasks/{id}/usage",
+            axum::routing::post(campfire_kit::action(controllers::agents::swarm::usage)),
         )
         .route(
             "/agents/mcp.{format}",

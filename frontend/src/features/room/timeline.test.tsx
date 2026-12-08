@@ -8,7 +8,7 @@ import {
 import { act, render } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { meFixture, messageFixture, pageFixture } from "../../api/testing.ts";
+import { meFixture, messageFixture, pageFixture, sidebarRowFixture } from "../../api/testing.ts";
 import type { Poll } from "../../gen/Poll.ts";
 import { parseBoardSearch } from "../../lib/board-search.ts";
 import { resetReaderFocusForTests } from "../../lib/reader-focus.ts";
@@ -1027,3 +1027,125 @@ function heldPoll(messageId: number): Poll {
     options: [{ id: 401, label: "Tea", votes: 0, voterIds: [] }],
   };
 }
+
+describe("reading on arrival", () => {
+  let previousObserver: typeof ResizeObserver;
+  let previousScrollTo: PropertyDescriptor | undefined;
+
+  // The timeline stays mounted only with the browser APIs its list uses.
+  beforeEach(() => {
+    previousObserver = globalThis.ResizeObserver;
+    previousScrollTo = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollTo");
+    globalThis.ResizeObserver = SilentObserver;
+    HTMLElement.prototype.scrollTo = function scrollTo() {};
+  });
+
+  afterEach(() => {
+    if (previousScrollTo === undefined) {
+      Reflect.deleteProperty(HTMLElement.prototype, "scrollTo");
+    } else {
+      Object.defineProperty(HTMLElement.prototype, "scrollTo", previousScrollTo);
+    }
+
+    globalThis.ResizeObserver = previousObserver;
+    vi.restoreAllMocks();
+    store.setState(initialState, true);
+  });
+
+  function installUnread() {
+    install([1, 2], { after: null });
+
+    const row = sidebarRowFixture(ROOM, "Design");
+    const state = store.getState();
+
+    store.setState({
+      sidebar: {
+        ...state.sidebar,
+        rows: {
+          [ROOM]: {
+            ...row,
+            membership: { ...row.membership, unreadAt: "2026-10-10T12:00:00.000Z" },
+          },
+        },
+      },
+    });
+  }
+
+  it("leaves a message unread in an unattended window until the person is back", async () => {
+    let recentlyActive = false;
+    let resume: () => void = () => undefined;
+    const markRead = vi.spyOn(actions, "markRead").mockResolvedValue(undefined);
+
+    vi.spyOn(actions, "isRecentlyActive").mockImplementation(() => recentlyActive);
+    vi.spyOn(actions, "onActive").mockImplementation((listener) => {
+      resume = listener;
+
+      return () => undefined;
+    });
+    vi.spyOn(actions, "loadNewer").mockResolvedValue(undefined);
+    installUnread();
+    await renderTimeline(null);
+
+    await act(async () => {
+      patchTimeline({ ids: [1, 2, 3] });
+      document.dispatchEvent(new Event("visibilitychange"));
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(markRead).not.toHaveBeenCalled();
+
+    recentlyActive = true;
+    await act(async () => {
+      resume();
+    });
+    expect(markRead).toHaveBeenCalledWith(ROOM);
+  });
+
+  it("watches for the person's return once, not on every render", async () => {
+    const stops: number[] = [];
+    let subscriptions = 0;
+    const isRecentlyActive = vi.spyOn(actions, "isRecentlyActive").mockReturnValue(false);
+
+    vi.spyOn(actions, "onActive").mockImplementation(() => {
+      subscriptions += 1;
+
+      return () => {
+        stops.push(subscriptions);
+      };
+    });
+    vi.spyOn(actions, "markRead").mockResolvedValue(undefined);
+    vi.spyOn(actions, "loadNewer").mockResolvedValue(undefined);
+    install([1, 2], { after: null });
+
+    const row = sidebarRowFixture(ROOM, "Design");
+
+    store.setState({
+      sidebar: {
+        ...store.getState().sidebar,
+        rows: { [ROOM]: { ...row, membership: { ...row.membership, unreadAt: null } } },
+      },
+    });
+    await renderTimeline(null);
+
+    await act(async () => {
+      patchTimeline({ ids: [1, 2, 3] });
+    });
+    await act(async () => {
+      patchTimeline({ ids: [1, 2, 3, 4] });
+    });
+    expect(subscriptions).toBe(1);
+    expect(stops).toEqual([]);
+    // Nothing unread: the activity check never runs.
+    expect(isRecentlyActive).not.toHaveBeenCalled();
+  });
+
+  it("reads on arrival while the person is using the window", async () => {
+    const markRead = vi.spyOn(actions, "markRead").mockResolvedValue(undefined);
+
+    vi.spyOn(actions, "isRecentlyActive").mockReturnValue(true);
+    vi.spyOn(actions, "loadNewer").mockResolvedValue(undefined);
+    installUnread();
+    await renderTimeline(null);
+
+    expect(markRead).toHaveBeenCalledWith(ROOM);
+  });
+});

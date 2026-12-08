@@ -70,9 +70,9 @@ export function HoverBar({
       ) : null}
       {permissions.reply ? (
         <IconButton
-          icon="corner-up-left"
+          icon="quote"
           size="sm"
-          label="Reply"
+          label="Quote"
           shortcut={shortcutKeys("message-reply")}
           onClick={() => onCommand("reply")}
         />

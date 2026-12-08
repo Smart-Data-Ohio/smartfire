@@ -7,7 +7,10 @@ use campfire_kit::{Ctx, Error, Result, StatusCode, format, halt};
 use super::{broadcast_reactions, destroy_boost, set_boost};
 use crate::app::AppCtx;
 use crate::concerns::{self, Before, before_actions, cast_integer, require_current_user};
-use crate::controllers::messages::by_bots::{deny_bot_reply_token, is_blank, raw_request_body};
+use crate::controllers::messages::by_bots::{
+    deny_bot_reply_token, ensure_unmanaged_board, is_blank, raw_request_body, render_swarm_error,
+    render_swarm_status,
+};
 use crate::controllers::messages::present;
 use crate::controllers::presenters::page::db_error;
 
@@ -20,19 +23,24 @@ pub async fn create(c: &mut Ctx) -> Result {
     let message = set_message(c).await?;
     deny_bot_reply_token(c)?;
     concerns::ensure_agent_capability(c, "react", message.room_id).await?;
+    ensure_unmanaged_board(c, message.room_id).await?;
     // ensure_content_present
     let content = raw_request_body(c);
     if is_blank(&content) {
         return halt(concerns::head(StatusCode::UNPROCESSABLE_ENTITY));
     }
-    let (message_id, user_id) = (message.id, require_current_user(c)?.id);
+    let (message_id, room_id, user_id) = (message.id, message.room_id, require_current_user(c)?.id);
     let boost = match c
         .app()
         .db
-        .write(move |tx| Boost::create(tx, message_id, user_id, &content))
+        .write(move |tx| {
+            campfire_db::models::swarm::boards::require_unmanaged(tx.conn(), room_id)?;
+            Boost::create(tx, message_id, user_id, &content)
+        })
         .await
     {
         Ok(boost) => boost,
+        Err(campfire_db::Error::Swarm(error)) => return render_swarm_status(c, &error),
         Err(campfire_db::Error::RecordInvalid(errors)) => {
             return Ok(c.render(
                 StatusCode::UNPROCESSABLE_ENTITY,
@@ -72,8 +80,11 @@ pub async fn destroy(c: &mut Ctx) -> Result {
     };
     deny_bot_reply_token(c)?;
     concerns::ensure_agent_capability(c, "react", message.room_id).await?;
-    destroy_boost(c, &message, boost).await?;
-    Ok(c.head(StatusCode::NO_CONTENT))
+    ensure_unmanaged_board(c, message.room_id).await?;
+    match destroy_boost(c, &message, boost).await {
+        Ok(()) => Ok(c.head(StatusCode::NO_CONTENT)),
+        Err(error) => render_swarm_error(c, error),
+    }
 }
 
 /// The room among `Current.user.rooms`, then its message; `head :not_found` without one.

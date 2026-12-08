@@ -1,4 +1,6 @@
 //! Pinned HTTP commit/fault boundaries; no controller or domain method is mocked.
+//! Updates and removal keep Rails' independent saves. Creation departs on purpose: the bot, its
+//! webhook, agent and audit commit together, so the `create_*_failure` rows record no bot.
 use crate::controllers::presenters::test_support::{DAVID, Req, TestApp};
 use axum::http::Method;
 use campfire_db::{Agent, AgentKind, NewAgent, User};

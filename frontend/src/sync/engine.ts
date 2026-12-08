@@ -14,7 +14,15 @@ import {
 } from "effect";
 import { board } from "../api/board-endpoints.ts";
 import type { ApiClient } from "../api/client.ts";
-import { boot, messages, openRoomPreview, room, sidebar, users } from "../api/endpoints.ts";
+import {
+  boot,
+  presence as fetchPresence,
+  messages,
+  openRoomPreview,
+  room,
+  sidebar,
+  users,
+} from "../api/endpoints.ts";
 import { blocks } from "../api/people-endpoints.ts";
 import type { ServerFrameWire as ServerFrame } from "../api/schema/sync.ts";
 import { threadMessages } from "../api/thread-endpoints.ts";
@@ -26,6 +34,7 @@ import { ignoresStale } from "../store/ignores.ts";
 import { beginRoomRequest } from "../store/join-state.ts";
 import type { ConnectionStatus, Timeline } from "../store/model.ts";
 import { nextExpiry } from "../store/reducers.ts";
+import { detailWithRowFacts } from "../store/room-facts.ts";
 import { searchMutations } from "../store/search.ts";
 import type { SidebarState, State } from "../store/state.ts";
 import { mutations, store } from "../store/store.ts";
@@ -33,7 +42,7 @@ import { captureWorkRead, workDetailStale } from "../store/work.ts";
 import { ACTIVITY_REQUEST_TIMEOUT, loadUnreadCount } from "./activity-actions.ts";
 import { Cursor } from "./cursor.ts";
 import { Lifecycle } from "./lifecycle.ts";
-import { SyncLink } from "./link.ts";
+import { SyncLink, type SyncSender } from "./link.ts";
 import { Presence } from "./presence.ts";
 import {
   invalidateRoom,
@@ -44,7 +53,7 @@ import {
   roomRevision,
 } from "./room-refresh.ts";
 import { rowTicket, withRowTicket } from "./row-ticket.ts";
-import { recoverResyncedRooms, roomVisitToken } from "./session.ts";
+import { recoverResyncedRooms, roomVisitToken, storePresenceIds } from "./session.ts";
 import { applySettingsSnapshot, beginSettingsEpoch } from "./settings-snapshot.ts";
 import { paneProblem, refetchThread, UNAVAILABLE } from "./settle.ts";
 import { answeredForThisPage, reloadForNewSignIn, stopRunForNewSignIn } from "./sign-in-change.ts";
@@ -61,6 +70,7 @@ import {
   openAtNewest,
   pendingThreadFocus,
 } from "./thread-loads.ts";
+import { reconcileMembership, unreadsToReconcile } from "./thread-membership-sync.ts";
 import { Topics } from "./topics.ts";
 import { refresh as refreshWork } from "./work-actions.ts";
 
@@ -119,6 +129,7 @@ const SNAPSHOT_EVENTS: ReadonlySet<SyncEvent["type"]> = new Set([
   "workspace.layout.updated",
   "activity.item",
   "activity.removed",
+  "activity.read",
 ]);
 
 /** Frames this close together land in one store commit. */
@@ -210,16 +221,7 @@ function landRefreshedRoom(
   const row = state.sidebar.rows[roomId];
 
   const landed = mutations.setRoomDetail(
-    row === undefined
-      ? detail
-      : {
-          ...detail,
-          room: row.room,
-          membership: row.membership,
-          displayName: row.displayName,
-          sidebarDisplayName: row.sidebarDisplayName,
-          directMemberIds: row.directMemberIds,
-        },
+    row === undefined ? detail : detailWithRowFacts(detail, row),
     started,
   );
 
@@ -532,6 +534,32 @@ export class Engine extends Context.Service<
         );
       };
 
+      /**
+       * Refreshes workspace presence for the viewer and visible sidebar people once `/api/v1/sync`
+       * has established its presence lease. Capturing `presenceClock` before the request lets any
+       * newer live presence event win over an older HTTP snapshot.
+       */
+      const refreshPresence = (viewerId: number | null) =>
+        Effect.suspend(() => {
+          const state = store.getState();
+          const ids = storePresenceIds(state, viewerId ?? undefined);
+
+          if (ids.length === 0) {
+            return Effect.void;
+          }
+
+          const readGen = mutations.beginPresenceRead();
+
+          return fetchPresence(ids).pipe(
+            Effect.timeout(RESYNC_READ_TIMEOUT),
+            Effect.tap((list) => Effect.sync(() => mutations.setPresence(list.presences, readGen))),
+            Effect.catch((error) =>
+              Effect.logWarning("sync: presence refresh failed", error.message),
+            ),
+            Effect.provideContext(api),
+          );
+        });
+
       /** Asks `followBlocks` for the ignore snapshot: a change may have been missed. */
       const requestBlocks = Effect.sync(() => {
         mutations.invalidateIgnores();
@@ -700,9 +728,10 @@ export class Engine extends Context.Service<
             }
 
             // The inbox, saved and scheduled lists can't be replayed either: they reload when
-            // next shown, and the badge refreshes now.
+            // next shown, and the badge and presence refresh now.
             mutations.markInboxStale();
             yield* Effect.forkChild(refreshUnreadCount(activityThrough));
+            yield* Effect.forkIn(refreshPresence(signedIn), scope);
           } else if (roomId !== null) {
             yield* resyncRoom(roomId).pipe(
               Effect.catch((error) =>
@@ -838,13 +867,13 @@ export class Engine extends Context.Service<
               scope,
             );
           } else {
-            const since = store.getState().removalCount;
+            const read = captureWorkRead(store.getState());
 
             yield* Effect.forkIn(
               refetchThread(threadId).pipe(
                 Effect.tap((detail) =>
                   Effect.sync(() => {
-                    if (detail !== null) mutations.regainedThread(detail, since);
+                    if (detail !== null) mutations.regainedThread(detail, read);
                   }),
                 ),
                 Effect.catch((error) =>
@@ -887,7 +916,9 @@ export class Engine extends Context.Service<
             seq = event.seq;
 
             const through =
-              event.type === "activity.item" || event.type === "activity.removed"
+              event.type === "activity.item" ||
+              event.type === "activity.removed" ||
+              event.type === "activity.read"
                 ? activityCovered
                 : covered;
 
@@ -952,6 +983,27 @@ export class Engine extends Context.Service<
         }
 
         yield* followThreadAccess(before, fresh, open, scope);
+
+        const unplaced = unreadsToReconcile(before, store.getState(), fresh);
+
+        if (unplaced.length > 0) {
+          yield* Effect.forkIn(
+            Effect.forEach(
+              unplaced,
+              (threadId) =>
+                reconcileMembership(threadId).pipe(
+                  Effect.catch((error) =>
+                    Effect.logWarning(
+                      `sync: thread ${threadId} membership check failed`,
+                      error.message,
+                    ),
+                  ),
+                ),
+              { concurrency: 4, discard: true },
+            ).pipe(Effect.provideContext(api)),
+            scope,
+          );
+        }
 
         const refreshes = roomRefreshIds(fresh)
           .map((roomId) => ({
@@ -1024,6 +1076,12 @@ export class Engine extends Context.Service<
             yield* Effect.forkIn(resync(scope, ["user"], frame.replayThrough), scope);
           } else {
             yield* Effect.forkChild(refreshUnreadCount(frame.replayThrough));
+
+            const viewerId = store.getState().me?.user.id ?? store.getState().boot?.user.id ?? null;
+
+            if (viewerId !== null) {
+              yield* Effect.forkIn(refreshPresence(viewerId), scope);
+            }
 
             if (frame.replayThrough > point.seq) {
               yield* Ref.set(replayOwed, true);
@@ -1157,17 +1215,27 @@ export class Engine extends Context.Service<
         }
       });
 
-      const greeting = Effect.gen(function* () {
-        const hello: ClientFrame = {
-          t: "hello",
-          v: 1,
-          resume: yield* cursor.get,
-          topics: [...(yield* topics.subscribed)],
-          deviceClass: browserDeviceClass(),
-        };
+      const greet = (sender: SyncSender) =>
+        Effect.gen(function* () {
+          const resume = yield* cursor.get;
+          const subscribed = [...(yield* topics.subscribed)];
+          const { active, activeAgeSecs } = yield* presence.helloActive;
 
-        return [hello, ...(yield* presence.greeting)];
-      });
+          const hello: Extract<ClientFrame, { t: "hello" }> = {
+            t: "hello",
+            v: 1,
+            resume,
+            topics: subscribed,
+            deviceClass: browserDeviceClass(),
+            active,
+          };
+
+          if (activeAgeSecs !== undefined) hello.activeAgeSecs = activeAgeSecs;
+
+          yield* sender.send(hello);
+          // The `hello` decides: input arriving since must not read rooms an idle hello held back.
+          yield* presence.greet(sender, active);
+        });
 
       /**
        * One connection, start to end. Records when it opened in `openedAt`; returns whether to
@@ -1180,7 +1248,7 @@ export class Engine extends Context.Service<
 
             // Detach before the socket's own finalizers run.
             yield* Effect.addFinalizer(() => link.detach);
-            yield* link.attach(connection, greeting);
+            yield* link.attach(connection, greet);
             yield* Ref.set(openedAt, yield* Clock.currentTimeMillis);
             const connectionId = yield* Ref.updateAndGet(connections, (count) => count + 1);
 

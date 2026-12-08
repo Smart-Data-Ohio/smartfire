@@ -119,6 +119,7 @@ export const WorkFacts = Schema.Struct({
   tags: Schema.Array(Schema.String),
   /** Every message, streaming ones and system notes included, as classic board rows count. */
   messageCount: Schema.Number,
+  unresolvedBlockerCount: Schema.optionalKey(Schema.Int),
   updatedAt: RowTimestamp,
 });
 

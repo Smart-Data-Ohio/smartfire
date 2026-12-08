@@ -515,26 +515,39 @@ fn messages_and_fetches_inner(
         .filter(|flag| flag.3)
         .map(|flag| flag.0)
         .collect();
-    let file_rows: Vec<(i64, String, i64, bool)> = ids_query(
+    struct FileRow {
+        id: i64,
+        name: String,
+        blob_id: i64,
+        spoiler: bool,
+    }
+    let file_rows = ids_query(
         conn,
-        r#"SELECT record_id, name, blob_id, spoiler FROM active_storage_attachments WHERE record_type='Message' AND name IN ('attachment','attachments') AND record_id IN ({}) ORDER BY id"#,
+        r#"SELECT record_id, id, name, blob_id, spoiler FROM active_storage_attachments WHERE record_type='Message' AND name IN ('attachment','attachments') AND record_id IN ({}) ORDER BY id"#,
         &ids,
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                FileRow {
+                    id: row.get(1)?,
+                    name: row.get(2)?,
+                    blob_id: row.get(3)?,
+                    spoiler: row.get(4)?,
+                },
+            ))
+        },
     )?;
     let blobs = campfire_storage::Blob::find_many(
         conn,
         &file_rows
             .iter()
-            .map(|(_, _, blob, _)| *blob)
+            .map(|(_, row)| row.blob_id)
             .collect::<Vec<_>>(),
     )
     .map_err(campfire_runtime::presenters::storage_error)?;
-    let mut files = HashMap::<i64, Vec<(String, i64, bool)>>::new();
-    for (message_id, name, blob_id, spoiler) in file_rows {
-        files
-            .entry(message_id)
-            .or_default()
-            .push((name, blob_id, spoiler));
+    let mut files = HashMap::<i64, Vec<_>>::new();
+    for (message_id, row) in file_rows {
+        files.entry(message_id).or_default().push(row);
     }
     let threads = thread_indicators(conn, messages)?;
     let mut steps = message_steps(conn, &ids)?;
@@ -544,10 +557,11 @@ fn messages_and_fetches_inner(
         .map(|message| {
             let rows = files.get(&message.id).map_or(&[][..], Vec::as_slice);
             let mut attachments = Vec::with_capacity(rows.len());
-            for (_, blob_id, spoiler) in rows {
-                if let Some(blob) = blobs.get(blob_id) {
+            for row in rows {
+                if let Some(blob) = blobs.get(&row.blob_id) {
                     attachments.push(attachment(
-                        presenter.attachment_blob(message, blob, *spoiler)?,
+                        row.id,
+                        presenter.attachment_blob(message, blob, row.spoiler)?,
                         blob.content_type.as_deref(),
                         blob.byte_size,
                     ));
@@ -556,7 +570,7 @@ fn messages_and_fetches_inner(
             let attachment = attachments.first().cloned();
             let attachments = rows
                 .iter()
-                .any(|(name, _, _)| name == "attachments")
+                .any(|row| row.name == "attachments")
                 .then_some(attachments);
             let (reactions, boosts) = reactions_and_boosts(conn, &presenter, message.id)?;
             let sound = if attachment.is_none() {
@@ -707,6 +721,7 @@ pub(crate) fn ids_query<T>(
 
 /// `AttachmentView` with its blob's type and size.
 pub(crate) fn attachment(
+    id: i64,
     view: campfire_presentation::messages::AttachmentView,
     content_type: Option<&str>,
     byte_size: i64,
@@ -725,6 +740,7 @@ pub(crate) fn attachment(
         AttachmentPreview::File => (api::AttachmentPreview::File, None),
     };
     api::Attachment {
+        id: Some(id),
         spoiler: view.spoiler,
         filename: view.filename,
         content_type: present(content_type)
@@ -1196,9 +1212,24 @@ fn last_direct_messages(
 /// Whether the membership has a sidebar row (`memberships.visible`, of an alive room).
 fn visible(room: &Room, membership: &Membership) -> bool {
     !room.deleted()
+        && !membership.closed()
         && membership
             .involvement
             .is_some_and(|involvement| involvement != Involvement::Invisible)
+}
+
+fn group_capable(room: &Room, direct_member_ids: &[i64]) -> Option<bool> {
+    (room.direct()
+        && (direct_member_ids.len() > 1
+            || room
+                .name
+                .as_deref()
+                .is_some_and(|name| !campfire_richtext::ruby::is_blank(name))
+            || room
+                .direct_member_key
+                .as_deref()
+                .is_some_and(|key| key.starts_with("group:"))))
+    .then_some(true)
 }
 
 fn sidebar_row_with(
@@ -1217,7 +1248,7 @@ fn sidebar_row_with(
             (
                 accounts::sidebar_direct_label_for_names(room.name.as_deref(), &names),
                 accounts::direct_room_label_for_names(room.name.as_deref(), &names),
-                direct.iter().map(|(id, _)| *id).collect(),
+                direct.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
             )
         }
         None => {
@@ -1232,6 +1263,7 @@ fn sidebar_row_with(
         membership: self::membership(membership),
         display_name,
         sidebar_display_name,
+        group_capable: group_capable(room, &direct_member_ids),
         direct_member_ids,
         unread_count: counts.unread,
         mention_count: counts.mentions,
@@ -1427,6 +1459,7 @@ pub fn room_detail(
             direct_member_ids.iter().chain(&member_preview_ids).copied(),
             now,
         )?,
+        group_capable: group_capable(room, &direct_member_ids),
         direct_member_ids,
         member_preview_ids,
         unread,
@@ -1555,7 +1588,7 @@ pub fn thread_status(
 }
 
 /// `message_forwards#destinations`: the viewer's rooms except boards, sorted by lowercased name,
-/// with each non-direct room's unlocked threads. A direct room is named by its other members.
+/// with each room's unlocked threads. A direct room is named by its other members.
 pub fn forward_destinations(
     conn: &Connection,
     viewer: &User,
@@ -1603,19 +1636,15 @@ pub fn forward_destinations(
             } else {
                 room.name.clone().unwrap_or_default()
             };
-            let threads = if room.direct() {
-                Vec::new()
-            } else {
-                threads
-                    .iter()
-                    .filter(|thread| thread.room_id == room.id && thread.locked_at.is_none())
-                    .map(|thread| api::ForwardThread {
-                        id: thread.id,
-                        name: thread.name.clone(),
-                        status: thread_status(thread.status_in_room(room, now)),
-                    })
-                    .collect()
-            };
+            let threads = threads
+                .iter()
+                .filter(|thread| thread.room_id == room.id && thread.locked_at.is_none())
+                .map(|thread| api::ForwardThread {
+                    id: thread.id,
+                    name: thread.name.clone(),
+                    status: thread_status(thread.status_in_room(room, now)),
+                })
+                .collect();
             api::ForwardDestination {
                 room_id: room.id,
                 name,
@@ -1926,7 +1955,7 @@ fn room_file_rows(
             message_id: message.id,
             thread_id: row.thread_id,
             creator_id: message.creator_id,
-            attachment: attachment(view, blob.content_type.as_deref(), blob.byte_size),
+            attachment: attachment(row.id, view, blob.content_type.as_deref(), blob.byte_size),
             created_at: time(row.created_at),
         });
     }

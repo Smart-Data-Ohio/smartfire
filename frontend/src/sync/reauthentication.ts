@@ -22,9 +22,10 @@
  */
 import { Effect, Layer, Option, Schema } from "effect";
 import { ApiClient, type ApiRequest } from "../api/client.ts";
-import { ConfirmationCancelled, SudoRequired } from "../api/errors.ts";
+import { type ApiFailure, ConfirmationCancelled, SudoRequired } from "../api/errors.ts";
 import { type ConfirmationTicket, Reauthentication } from "../api/reauthentication.ts";
 import type { SudoResponse, SudoRetry as SudoRetrySchema } from "../api/schema/sudo.ts";
+import { decodeGoogleConnect, GOOGLE_CONNECT_PATH } from "../api/settings-endpoints.ts";
 import {
   acknowledgeSudo,
   readSudo,
@@ -266,6 +267,7 @@ export function makeConfirmationGate({
   };
 
   let confirmations = 0;
+  let confirmedDraft: Pick<Handoff, "id" | "user" | "expiresAt"> | null = null;
   // Writes a return that couldn't finish reported lost, for the one that does to say.
   let lost = 0;
   const listeners = new Set<() => void>();
@@ -424,6 +426,19 @@ export function makeConfirmationGate({
      */
     exclusive: (id: string, signal?: AbortSignal): Promise<(() => void) | null> =>
       lock(`smartfire:confirmation:${id}`, signal),
+
+    // The handoff id survives a retry. Only a matching Google return unlocks its form draft.
+    draftToken(phase: "leaving" | "returned"): string | null {
+      const binding = phase === "leaving" ? readHandoff() : confirmedDraft;
+
+      return binding !== null && binding.user === viewer() && now() < binding.expiresAt
+        ? binding.id
+        : null;
+    },
+
+    confirmDraft({ id, user, expiresAt }: Handoff): void {
+      confirmedDraft = { id, user, expiresAt };
+    },
 
     /** How many writes this person's stored hand-off keeps, and their page; reads only. */
     kept(): { readonly writes: number; readonly returnTo: string } | null {
@@ -588,6 +603,7 @@ export function makeConfirmationGate({
      * dialog closes, for the page to go on to sign in.
      */
     signedOut(): void {
+      confirmedDraft = null;
       settleAll(() => cancelled("You were signed out."));
     },
 
@@ -602,6 +618,8 @@ export function makeConfirmationGate({
      * storage to keep it in, nothing is kept and every write fails so.
      */
     leave(returnTo: string, attempt: string, session: number | null): void {
+      confirmedDraft = null;
+
       const keep = waiting.flatMap((entry) =>
         entry.request !== null && keepable(entry.request) ? [entry.request] : [],
       );
@@ -987,8 +1005,8 @@ export interface GoogleReturn {
   /** The SPA page to go back to. */
   readonly returnTo: string;
   /**
-   * A page to load in full instead (no hand-off: the server's held request was a page the person
-   * asked for, `GET`, before it asked them to confirm); `null` to go back to `returnTo`.
+   * A page to load in full, from a held GET or the Google connection replay.
+   * `null` returns to `returnTo`.
    */
   readonly follow: string | null;
   /** Writes that went again and landed. */
@@ -1250,6 +1268,7 @@ const resume = Effect.fnUntraced(function* (
   let sentElsewhere = 0;
   let unanswered = 0;
   let failure: string | null = null;
+  let follow: string | null = null;
 
   // Discard, or leaving the page: whatever the replay would send next (a token refresh's retry,
   // say) doesn't go. A request already on its way can't be called back.
@@ -1311,10 +1330,15 @@ const resume = Effect.fnUntraced(function* (
     } else if (claim === "unconfirmed") {
       unanswered += 1;
     } else {
-      const landed = yield* client.execute(write, anyJson).pipe(
+      const send: Effect.Effect<string | null, ApiFailure> =
+        write.method === "POST" && write.root !== true && write.path === GOOGLE_CONNECT_PATH
+          ? client.execute(write, decodeGoogleConnect).pipe(Effect.map(({ location }) => location))
+          : client.execute(write, anyJson).pipe(Effect.as(null));
+
+      const landed = yield* send.pipe(
         Effect.match({
-          onSuccess: () => null,
-          onFailure: (error) => error.message,
+          onSuccess: (location) => ({ kind: "sent", location }) as const,
+          onFailure: (error) => ({ kind: "failed", message: error.message }) as const,
         }),
         Effect.race(stopped),
       );
@@ -1324,11 +1348,12 @@ const resume = Effect.fnUntraced(function* (
       }
 
       // Only a send the server took is marked delivered; a refused one reads as unconfirmed.
-      if (landed === null) {
+      if (landed.kind === "sent") {
         gate.markDelivered(handoff.id, index);
         replayed += 1;
+        follow = landed.location ?? follow;
       } else {
-        failure ??= landed;
+        failure ??= landed.message;
       }
     }
   }
@@ -1339,6 +1364,8 @@ const resume = Effect.fnUntraced(function* (
     gate.forget();
   }
 
+  gate.confirmDraft(handoff);
+
   // Done with the attempt: the server stops answering for it. If this doesn't arrive, it expires.
   yield* acknowledgeSudo(handoff.attempt).pipe(Effect.ignore);
 
@@ -1346,6 +1373,7 @@ const resume = Effect.fnUntraced(function* (
     ...outcome,
     confirmed,
     replayed,
+    follow,
     elsewhere: sentElsewhere,
     unconfirmed: unanswered,
     failure,

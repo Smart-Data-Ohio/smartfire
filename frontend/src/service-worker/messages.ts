@@ -54,6 +54,7 @@ export function notificationNavigateHref(
       !("kind" in value) ||
       value.kind !== NAVIGATE_NOTIFICATION ||
       !("href" in value) ||
+      value.href instanceof Object ||
       String(value.href) !== value.href
     ) {
       return null;
@@ -61,7 +62,9 @@ export function notificationNavigateHref(
 
     const url = new URL(value.href, origin);
 
-    return url.origin === origin && isSpaPath(url.pathname)
+    return url.origin === origin &&
+      (url.protocol === "https:" || url.protocol === "http:") &&
+      isSpaPath(url.pathname)
       ? `${url.pathname}${url.search}${url.hash}`
       : null;
   } catch {

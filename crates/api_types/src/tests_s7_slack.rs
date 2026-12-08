@@ -9,6 +9,10 @@ use crate::*;
 
 fn run() -> SlackRun {
     SlackRun {
+        window_preset: None,
+        total_conversations: 0,
+        completed_conversations: 0,
+        imported_rooms: vec![],
         id: 12,
         kind: SlackRunKind::Workspace,
         mode: SlackRunMode::DryRun,
@@ -51,6 +55,9 @@ fn conversation() -> SlackConversation {
         members: 9,
         messages: 120,
         threads: 7,
+        last_message_at: Some("2026-09-30T14:00:00.000Z".into()),
+        scanned_from: None,
+        dated: true,
     }
 }
 
@@ -72,6 +79,7 @@ fn the_setup_page_and_its_writes() {
                 mode: SlackRunMode::DryRun,
                 status: SlackRunStatus::Queued,
             }),
+            other_import_active: false,
             manifest: "display_information: …".into(),
             connect_path: "/slack/oauth/start?return_to=%2Faccount%2Fslack_import".into(),
         },
@@ -83,6 +91,7 @@ fn the_setup_page_and_its_writes() {
             "teamKnown": true,
             "connection": {"state": "rejected", "reason": "token_revoked"},
             "activeRun": {"id": 12, "kind": "workspace", "mode": "dry_run", "status": "queued"},
+            "otherImportActive": false,
             "manifest": "display_information: …",
             "connectPath": "/slack/oauth/start?return_to=%2Faccount%2Fslack_import"
         }),
@@ -129,6 +138,7 @@ fn the_run_lists() {
     );
     assert_wire(
         &SlackPersonal {
+            active_run: None,
             team_known: true,
             connection: SlackConnectionState::Connected,
             connect_path: "/slack/oauth/start?return_to=%2Fslack%2Fimports".into(),
@@ -138,7 +148,8 @@ fn the_run_lists() {
             "teamKnown": true,
             "connection": {"state": "connected"},
             "connectPath": "/slack/oauth/start?return_to=%2Fslack%2Fimports",
-            "runs": [wire]
+            "runs": [wire],
+            "activeRun": null
         }),
     );
 }
@@ -196,9 +207,15 @@ fn a_run_and_its_issues() {
                 "undoBlockedReason": null,
                 "planReady": false,
                 "catchUp": false,
+                "windowPreset": null,
+                "totalConversations": 0,
+                "completedConversations": 0,
+                "importedRooms": [],
                 "conversations": [{
                     "id": "C111", "name": "general", "kind": "Public channel", "archived": false,
-                    "members": 9, "messages": 120, "threads": 7
+                    "members": 9, "messages": 120, "threads": 7,
+                    "lastMessageAt": "2026-09-30T14:00:00.000Z", "scannedFrom": null,
+                    "dated": true
                 }]
             },
             "issues": [{"level": "warning", "slackRef": "C111", "message": "No access"}],
@@ -219,6 +236,7 @@ fn the_plan_and_the_starts() {
             rooms: vec![SlackRoomTarget {
                 id: 4,
                 name: "General".into(),
+                kind: "open".into(),
             }],
             samples: vec![SlackSample {
                 conversation: "general".into(),
@@ -226,23 +244,31 @@ fn the_plan_and_the_starts() {
                 html: "<p><strong>hi</strong></p>".into(),
             }],
             default_oldest: "2026-09-22".into(),
+            scanned_from: Some("2025-01-01T00:00:00.000Z".into()),
+            scanned_until: None,
+            started_at: Some("2026-09-30T15:00:00.000Z".into()),
         },
         json!({
             "runId": 12,
             "conversations": [{
                 "conversation": {
                     "id": "C111", "name": "general", "kind": "Public channel", "archived": false,
-                    "members": 9, "messages": 120, "threads": 7
+                    "members": 9, "messages": 120, "threads": 7,
+                    "lastMessageAt": "2026-09-30T14:00:00.000Z", "scannedFrom": null,
+                    "dated": true
                 },
                 "target": "4"
             }],
-            "rooms": [{"id": 4, "name": "General"}],
+            "rooms": [{"id": 4, "name": "General", "kind": "open"}],
             "samples": [{
                 "conversation": "general",
                 "slackText": "*hi*",
                 "html": "<p><strong>hi</strong></p>"
             }],
-            "defaultOldest": "2026-09-22"
+            "defaultOldest": "2026-09-22",
+            "scannedFrom": "2025-01-01T00:00:00.000Z",
+            "scannedUntil": null,
+            "startedAt": "2026-09-30T15:00:00.000Z"
         }),
     );
     assert_wire(
@@ -283,5 +309,44 @@ fn the_plan_and_the_starts() {
             notice: "Dry run started.".into(),
         },
         json!({"run": serde_json::to_value(run()).unwrap(), "notice": "Dry run started."}),
+    );
+}
+
+#[test]
+fn modal_selections_use_camel_case_and_tagged_targets() {
+    assert_wire(
+        &StartAdminSlackImport {
+            scan_id: 5,
+            include_private: false,
+            channels: vec![
+                AdminSlackChannelSelection {
+                    conversation_id: "C1".into(),
+                    target: AdminSlackChannelAction::Create {
+                        name: "Archive".into(),
+                    },
+                },
+                AdminSlackChannelSelection {
+                    conversation_id: "C2".into(),
+                    target: AdminSlackChannelAction::Merge {
+                        room_id: 14,
+                        allow_open_room: false,
+                    },
+                },
+            ],
+        },
+        json!({"scanId":5,"includePrivate":false,"channels":[
+            {"conversationId":"C1","action":"create","name":"Archive"},
+            {"conversationId":"C2","action":"merge","roomId":14,"allowOpenRoom":false}
+        ]}),
+    );
+    assert_wire(
+        &StartPersonalDmImport {
+            window: SlackTimeWindow::ThreeMonths,
+            conversations: vec![PersonalDmSelection {
+                conversation_id: "D1".into(),
+                user_mappings: BTreeMap::from([("U2".into(), 14)]),
+            }],
+        },
+        json!({"window":"3m","conversations":[{"conversationId":"D1","userMappings":{"U2":14}}]}),
     );
 }

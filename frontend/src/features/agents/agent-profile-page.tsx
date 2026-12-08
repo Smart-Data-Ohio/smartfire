@@ -6,7 +6,10 @@ import type { AgentProfile } from "../../gen/AgentProfile.ts";
 import { formatFull } from "../../lib/time.ts";
 import { profileOf } from "../../store/agents.ts";
 import { useStore } from "../../store/store.ts";
+import { bots } from "../../sync/admin.ts";
 import { directs } from "../../sync/directs.ts";
+import { actions } from "../../sync/runtime.ts";
+import { meAgents } from "../../sync/settings.ts";
 import { Button } from "../../ui/button.tsx";
 import { Skeleton, SkeletonReveal } from "../../ui/skeleton.tsx";
 import { Tabs, tabId } from "../../ui/tabs.tsx";
@@ -71,6 +74,8 @@ function StatusLine({ profile, now }: { readonly profile: AgentProfile; readonly
     );
   }
 
+  if (agent.paused) return <p className="agent-hero-status">Paused</p>;
+
   return (
     <p className="agent-hero-status" data-status={agent.status}>
       <span className="agent-hero-status-label">{agentStatusLabel(agent.status)}</span>
@@ -78,6 +83,62 @@ function StatusLine({ profile, now }: { readonly profile: AgentProfile; readonly
       {agent.statusNote === null ? null : <span> · {agent.statusNote}</span>}
       {since === null ? null : <span className="agent-row-faint"> · {since}</span>}
     </p>
+  );
+}
+
+function ManagementActions({ agent }: { readonly agent: AgentProfile["agent"] }) {
+  const me = useStore((state) => state.me?.user);
+  const [busy, setBusy] = useState(false);
+
+  if (me === undefined) return null;
+  const admin = me.role === "administrator";
+
+  if (!admin && !(me.id === agent.ownerId && agent.kind === "personal")) return null;
+  const params = { botId: String(agent.userId) };
+
+  const toggle = async () => {
+    setBusy(true);
+
+    try {
+      if (admin) await bots.setPaused(agent.userId, !agent.paused);
+      else await meAgents.setPaused(agent.agentId, !agent.paused);
+      await actions.agents.loadProfile(agent.agentId);
+    } catch (error) {
+      toast({
+        title: "Couldn't update the agent",
+        description: error instanceof Error ? error.message : String(error),
+        tone: "danger",
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      {agent.suspended ? null : (
+        <Button variant="secondary" size="sm" disabled={busy} onClick={() => void toggle()}>
+          {agent.paused ? "Resume" : "Pause"}
+        </Button>
+      )}
+      {admin ? (
+        <>
+          <Link className="button" to="/admin/bots/$botId" params={params}>
+            Settings
+          </Link>
+          <Link className="button" to="/admin/bots/$botId/credentials" params={params}>
+            Credentials
+          </Link>
+          <Link className="button" to="/admin/bots/$botId/grants" params={params}>
+            Grants
+          </Link>
+        </>
+      ) : (
+        <Link className="button" to="/settings/agents">
+          Manage
+        </Link>
+      )}
+    </>
   );
 }
 
@@ -94,11 +155,11 @@ function Hero({ profile, now }: { readonly profile: AgentProfile; readonly now: 
 
   return (
     <section className="agent-hero" aria-label={name}>
-      <UserAvatar userId={agent.userId} size={72} presence decorative live />
+      <UserAvatar userId={agent.userId} size={72} presence={!agent.paused} decorative live />
       <div className="agent-hero-main">
         <div className="agent-hero-title">
           <h2 className="agent-hero-name">{name}</h2>
-          <AgentBadge userId={agent.userId} status />
+          <AgentBadge userId={agent.userId} status={!agent.paused} />
         </div>
         <p className="agent-hero-kind">{kindDescription(agent.kind, owner)}</p>
         <StatusLine profile={profile} now={now} />
@@ -114,6 +175,7 @@ function Hero({ profile, now }: { readonly profile: AgentProfile; readonly now: 
       {inactive ? null : (
         <div className="agent-hero-actions">
           <MessageButton userId={agent.userId} name={name} />
+          {profile.management === null ? null : <ManagementActions agent={agent} />}
         </div>
       )}
     </section>

@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SlashCommand } from "../../gen/SlashCommand.ts";
+import { showAccountPreferences } from "../../lib/appearance.ts";
 import { emptyTimeline, initialState } from "../../store/state.ts";
 import { store } from "../../store/store.ts";
 import { composerActions } from "../../sync/composer-actions.ts";
@@ -85,6 +86,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  showAccountPreferences(null, false);
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   store.setState(initialState, true);
@@ -586,6 +588,55 @@ describe("a choice's value through a saved draft and plain text", () => {
       expect(run).toHaveBeenCalledWith(ROOM, `/tag env:${JSON.stringify(value)}`, null, {
         subcommand: null,
         values: { env: value },
+      }),
+    );
+  });
+});
+
+describe("enterToSend in slash command options", () => {
+  it("navigates fields with Enter, does not execute on plain Enter, and executes on Ctrl/Cmd+Enter when enterToSend is false", async () => {
+    showAccountPreferences({ version: 1, enterToSend: false }, false);
+
+    const run = vi
+      .spyOn(composerActions, "runSlashCommand")
+      .mockResolvedValue({ status: "ephemeral", message: "Deployed" });
+
+    render(<Composer roomId={ROOM} placeholder="Message" />);
+    const input = textbox();
+
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "/dep" } });
+    fireEvent.click(await screen.findByRole("option", { name: /\/deploy/ }));
+
+    // Pick subcommand with Enter when suggestions are open.
+    const subcommand = screen.getByRole("combobox", { name: "subcommand" });
+
+    fireEvent.focus(subcommand);
+    fireEvent.keyDown(subcommand, { key: "Enter" });
+
+    // Move from service to environment with plain Enter.
+    const service = await screen.findByRole("textbox", { name: "service" });
+
+    fireEvent.change(service, { target: { value: "api" } });
+    fireEvent.keyDown(service, { key: "Enter" });
+
+    const environment = screen.getByRole("combobox", { name: "environment" });
+
+    await waitFor(() => expect(document.activeElement).toBe(environment));
+    fireEvent.change(environment, { target: { value: "staging" } });
+    // Dismiss suggestion menu first so Enter hits the final-field submit path.
+    fireEvent.keyDown(environment, { key: "Escape" });
+
+    // Plain Enter on the last field does not submit when enterToSend is false.
+    fireEvent.keyDown(environment, { key: "Enter" });
+    expect(run).not.toHaveBeenCalled();
+
+    // Ctrl+Enter submits the command.
+    fireEvent.keyDown(environment, { key: "Enter", ctrlKey: true });
+    await waitFor(() =>
+      expect(run).toHaveBeenCalledWith(ROOM, "/deploy run service:api environment:staging", null, {
+        subcommand: "run",
+        values: { service: "api", environment: "staging" },
       }),
     );
   });

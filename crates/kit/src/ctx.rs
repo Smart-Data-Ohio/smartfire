@@ -93,6 +93,13 @@ impl Freshness {
     }
 }
 
+/// Provisional session + CSRF state returned by [`Ctx::snapshot_session`].
+#[derive(Debug, Clone)]
+pub struct SessionCheckpoint {
+    session: crate::session::SessionSnapshot,
+    csrf_token: Option<String>,
+}
+
 impl Ctx {
     pub(crate) fn new(
         kit: Kit,
@@ -338,6 +345,21 @@ impl Ctx {
         self.session.reset();
         self.flash = None;
         self.csrf_token = None;
+    }
+
+    /// Capture the session and cached CSRF token so provisional writes can be rolled back cleanly
+    /// without emitting a `Set-Cookie` header.
+    pub fn snapshot_session(&self) -> SessionCheckpoint {
+        SessionCheckpoint {
+            session: self.session.snapshot(),
+            csrf_token: self.csrf_token.clone(),
+        }
+    }
+
+    /// Restore a checkpoint from [`Self::snapshot_session`].
+    pub fn restore_session(&mut self, checkpoint: SessionCheckpoint) {
+        self.session.restore(checkpoint.session);
+        self.csrf_token = checkpoint.csrf_token;
     }
 
     /// Snapshot for rendering without accessing Rails' lazy flash hash. Merely

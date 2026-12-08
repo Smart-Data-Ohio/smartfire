@@ -7,6 +7,10 @@ import type { AttachmentPreview } from "./AttachmentPreview";
  */
 export type Attachment = {
 /**
+ * The Active Storage attachment row, independent of the shared blob.
+ */
+id?: number,
+/**
  * Presentation flag on this attachment, independent of the shared blob.
  */
 spoiler: boolean,

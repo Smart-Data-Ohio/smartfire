@@ -3,6 +3,7 @@ import type { AccountSettings as GeneratedAccountSettings } from "../../gen/Acco
 import type { AppearanceSettings as GeneratedAppearanceSettings } from "../../gen/AppearanceSettings.ts";
 import type { BackupCodes as GeneratedBackupCodes } from "../../gen/BackupCodes.ts";
 import type { CallSettings as GeneratedCallSettings } from "../../gen/CallSettings.ts";
+import type { CategoryMuteUpdate as GeneratedCategoryMuteUpdate } from "../../gen/CategoryMuteUpdate.ts";
 import type { Connection as GeneratedConnection } from "../../gen/Connection.ts";
 import type { CreatePushSubscription as GeneratedCreatePushSubscription } from "../../gen/CreatePushSubscription.ts";
 import type { DndAllowedPerson as GeneratedDndAllowedPerson } from "../../gen/DndAllowedPerson.ts";
@@ -116,6 +117,8 @@ export const NotificationSettings = Schema.Struct({
   defaultNotificationLevel: NotificationLevel,
   roomNotificationLevels: Schema.Record(Schema.String, Schema.NullOr(NotificationLevel)),
   roomMuteUntil: Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
+  roomCategoryMuteUntil: Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
+  workspaceCategoryMuteUntil: Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
   dndEnabled: Schema.Boolean,
   quietHoursEnabled: Schema.Boolean,
   quietHoursStart: Schema.NullOr(Schema.String),
@@ -288,6 +291,15 @@ export type UpdateAppearancePin = Assert<
   Pinned<typeof UpdateAppearance, GeneratedUpdateAppearance>
 >;
 
+export const CategoryMuteUpdate = Schema.Struct({
+  categoryId: Schema.Int,
+  duration: RoomMuteDuration,
+});
+
+export type CategoryMuteUpdatePin = Assert<
+  Pinned<typeof CategoryMuteUpdate, GeneratedCategoryMuteUpdate>
+>;
+
 /** `PATCH /api/v1/settings/notifications`. `inbox` changes only the keys it names. */
 export const UpdateNotifications = Schema.Struct({
   defaultNotificationLevel: Schema.NullOr(NotificationLevel),
@@ -295,6 +307,8 @@ export const UpdateNotifications = Schema.Struct({
     Schema.Struct({ roomId: RoomId, level: Schema.NullOr(NotificationLevel) }),
   ),
   roomMute: Schema.NullOr(Schema.Struct({ roomId: RoomId, duration: RoomMuteDuration })),
+  roomCategoryMute: Schema.NullOr(CategoryMuteUpdate),
+  workspaceCategoryMute: Schema.NullOr(CategoryMuteUpdate),
   dndEnabled: Schema.NullOr(Schema.Boolean),
   quietHoursEnabled: Schema.NullOr(Schema.Boolean),
   quietHoursStart: Schema.NullOr(Schema.String),
@@ -417,11 +431,17 @@ export const PushPublicKey = Schema.Struct({ publicKey: Schema.NullOr(Schema.Str
 
 export type PushPublicKeyPin = Assert<Pinned<typeof PushPublicKey, GeneratedPushPublicKey>>;
 
-/** Only the browser's endpoint and keys; identity comes from the authenticated session. */
+/**
+ * The browser's endpoint and keys; identity comes from the authenticated session, and
+ * `expectedUserId` names who the browser expects that to be (a 409 when someone else is signed
+ * in). The request may also add `deviceClass` and `replaceSubscriptionId` (the saved row a
+ * refresh or key rotation replaces), both optional and left out here.
+ */
 export const CreatePushSubscription = Schema.Struct({
   endpoint: Schema.String,
   p256dhKey: Schema.String,
   authKey: Schema.String,
+  expectedUserId: Schema.optionalKey(UserId),
 });
 
 export type CreatePushSubscriptionPin = Assert<

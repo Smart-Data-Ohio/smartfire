@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { DirectCandidateList } from "../../src/gen/DirectCandidateList.ts";
 import type { FileList } from "../../src/gen/FileList.ts";
+import type { Me } from "../../src/gen/Me.ts";
 import type { MemberList } from "../../src/gen/MemberList.ts";
 import type { MessagePage } from "../../src/gen/MessagePage.ts";
 import type { RoomDetail } from "../../src/gen/RoomDetail.ts";
@@ -8,6 +9,7 @@ import type { Sidebar } from "../../src/gen/Sidebar.ts";
 import type { SidebarRow } from "../../src/gen/SidebarRow.ts";
 import type { StarState } from "../../src/gen/StarState.ts";
 import type { Switcher } from "../../src/gen/Switcher.ts";
+import type { ThreadCreated } from "../../src/gen/ThreadCreated.ts";
 import { SEED_IDS } from "../server.ts";
 import { collect, expectStatus, get, harness, messageBody, send } from "./testing.ts";
 
@@ -47,6 +49,101 @@ describe("directs", () => {
     expect(header.displayName).toBe(
       "Maya Okafor, Jonah Lindqvist, Priya Raman, Sam Whitfield, Theo Nakamura",
     );
+  });
+
+  it("closes a DM out of the sidebar, keeps it in the switcher, and reopens it", async () => {
+    const { server } = harness();
+    const events = collect(server);
+
+    await expectStatus(server, "POST", `/api/v1/directs/${rooms.dmMaya}/close`, null, 204);
+
+    // Closing reads it too, as the server does.
+    expect(events.slice(-2)).toMatchObject([
+      { type: "room.read", data: { roomId: rooms.dmMaya } },
+      { type: "sidebar.row.removed", data: { roomId: rooms.dmMaya } },
+    ]);
+
+    const sidebar = await get<Sidebar>(server, "/api/v1/sidebar");
+
+    expect(sidebar.rows.some((row) => row.room.id === rooms.dmMaya)).toBe(false);
+    // Closing isn't leaving: the room still opens, and the switcher still finds it.
+    await get<RoomDetail>(server, `/api/v1/rooms/${rooms.dmMaya}`);
+
+    const switcher = await get<Switcher>(server, "/api/v1/switcher");
+
+    expect(switcher.rooms.some((room) => room.roomId === rooms.dmMaya)).toBe(true);
+
+    const row = await expectStatus<SidebarRow>(
+      server,
+      "DELETE",
+      `/api/v1/directs/${rooms.dmMaya}/close`,
+      null,
+      200,
+    );
+
+    expect(row.membership.involvement).toBe("everything");
+    expect(events.at(-1)).toMatchObject({ type: "sidebar.row.upserted" });
+  });
+
+  it("refuses to close your notes", async () => {
+    const { server } = harness();
+
+    const notes = await expectStatus<SidebarRow>(
+      server,
+      "POST",
+      "/api/v1/directs",
+      { userIds: [] },
+      201,
+    );
+
+    const refused = await send(server, "POST", `/api/v1/directs/${notes.room.id}/close`);
+
+    expect(refused.status).toBe(422);
+    expect(refused.json).toMatchObject({
+      error: { fields: { roomId: ["Your notes can't be closed"] } },
+    });
+  });
+
+  it("keeps a closed DM's notification level through reopening and through New message", async () => {
+    const { server } = harness();
+
+    await expectStatus(
+      server,
+      "PUT",
+      `/api/v1/rooms/${rooms.groupDm}/involvement`,
+      { involvement: "mentions" },
+      200,
+    );
+    await expectStatus(server, "POST", `/api/v1/directs/${rooms.groupDm}/close`, null, 204);
+
+    const reopened = await expectStatus<SidebarRow>(
+      server,
+      "DELETE",
+      `/api/v1/directs/${rooms.groupDm}/close`,
+      null,
+      200,
+    );
+
+    expect(reopened.membership.involvement).toBe("mentions");
+
+    await expectStatus(server, "POST", `/api/v1/directs/${rooms.groupDm}/close`, null, 204);
+
+    const detail = await get<RoomDetail>(server, `/api/v1/rooms/${rooms.groupDm}`);
+
+    const found = await expectStatus<SidebarRow>(
+      server,
+      "POST",
+      "/api/v1/directs",
+      { userIds: detail.directMemberIds },
+      200,
+    );
+
+    expect(found.room.id).toBe(rooms.groupDm);
+    expect(found.membership.involvement).toBe("mentions");
+
+    const sidebar = await get<Sidebar>(server, "/api/v1/sidebar");
+
+    expect(sidebar.rows.some((row) => row.room.id === rooms.groupDm)).toBe(true);
   });
 
   it("lists candidates, you then starred first", async () => {
@@ -241,6 +338,50 @@ describe("directs", () => {
 
     expect(cleared.room.name).toBeNull();
     expect((await send(server, "PATCH", path, { name: "x".repeat(101) })).status).toBe(422);
+  });
+
+  it("keeps a closed group closed when it's renamed", async () => {
+    const { server } = harness();
+    const events = collect(server);
+
+    await expectStatus(server, "POST", `/api/v1/directs/${rooms.groupDm}/close`, null, 204);
+
+    const closedAt = events.length;
+
+    await expectStatus(server, "PATCH", `/api/v1/directs/${rooms.groupDm}`, { name: "Crew" }, 200);
+
+    // The rename's system note doesn't bring it back, nor does any row event.
+    const sidebar = await get<Sidebar>(server, "/api/v1/sidebar");
+
+    expect(sidebar.rows.some((row) => row.room.id === rooms.groupDm)).toBe(false);
+    expect(
+      events
+        .slice(closedAt)
+        .some(
+          (event) =>
+            event.type === "sidebar.row.upserted" &&
+            "room" in event.data &&
+            event.data.room.id === rooms.groupDm,
+        ),
+    ).toBe(false);
+
+    // A real message from the viewer does.
+    await expectStatus(
+      server,
+      "POST",
+      `/api/v1/rooms/${rooms.groupDm}/messages`,
+      messageBody("reopen", "hi"),
+      201,
+    );
+
+    const reopened = await get<Sidebar>(server, "/api/v1/sidebar");
+
+    expect(reopened.rows.some((row) => row.room.id === rooms.groupDm)).toBe(true);
+  });
+
+  it("refuses to rename a one-to-one room", async () => {
+    const { server } = harness();
+
     expect(
       (await send(server, "PATCH", `/api/v1/directs/${rooms.dmMaya}`, { name: "Us" })).status,
     ).toBe(422);
@@ -437,5 +578,40 @@ describe("switcher", () => {
     expect(switcher.threads.map((thread) => thread.threadId).sort((a, b) => a - b)).toEqual([
       1, 4, 5, 6, 901, 9001, 9002, 9004, 9005, 9006, 9008, 9009, 9010, 9011, 9012,
     ]);
+  });
+
+  it("names a direct room's thread by its other members, a note to self's by the viewer", async () => {
+    const { server } = harness();
+
+    const notes = await expectStatus<SidebarRow>(
+      server,
+      "POST",
+      "/api/v1/directs",
+      { userIds: [] },
+      201,
+    );
+
+    const roomNames = new Map<number, string | null>();
+
+    for (const roomId of [rooms.dmMaya, rooms.groupDm, notes.room.id]) {
+      const parent = server.post(roomId, viewer, "Worth a thread");
+
+      const created = await expectStatus<ThreadCreated>(
+        server,
+        "POST",
+        `/api/v1/rooms/${roomId}/threads`,
+        { parentMessageId: parent.id, name: null, message: messageBody(`dm-${roomId}`, "Yes") },
+        201,
+      );
+
+      const switcher = await get<Switcher>(server, "/api/v1/switcher");
+      const listed = switcher.threads.find((row) => row.threadId === created.detail.thread.id);
+
+      roomNames.set(roomId, listed?.roomName ?? null);
+    }
+
+    expect(roomNames.get(rooms.dmMaya)).toBe("Maya Okafor");
+    expect(roomNames.get(rooms.groupDm)).toBe("Jonah Lindqvist and Priya Raman");
+    expect(roomNames.get(notes.room.id)).toBe((await get<Me>(server, "/api/v1/me")).user.name);
   });
 });

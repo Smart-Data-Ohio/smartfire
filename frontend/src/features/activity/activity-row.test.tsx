@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { userFixture } from "../../api/testing.ts";
 import type { ActivityItem } from "../../gen/ActivityItem.ts";
 import { mutations } from "../../store/store.ts";
+import { SHEET_QUERY } from "../../ui/action-sheet.tsx";
 import { ActivityRow } from "./activity-row.tsx";
 
 const NOW = Date.parse("2026-10-06T12:00:00.000Z");
@@ -121,7 +122,34 @@ describe("an activity row", () => {
     act(() => mutations.mergeUsers([userFixture(8, "Lucía Fernández")]));
 
     expect(screen.getByText("Lucía Fernández")).toBeTruthy();
-    expect(screen.getByRole("button", { name: /Lucía Fernández/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Unread, .*Lucía Fernández/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Lucía Fernández" }).dataset.userCardTrigger).toBe(
+      "8",
+    );
+  });
+
+  it("on a touch phone, opens the creator's card from the avatar alone", () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === SHEET_QUERY,
+      media: query,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }));
+
+    try {
+      act(() => mutations.mergeUsers([userFixture(8, "Lucía Fernández")]));
+      renderRow("unread", 8);
+
+      // The name is part of the row's own target; the avatar, named, is the one card trigger.
+      const trigger = screen.getByRole("button", { name: "Lucía Fernández" });
+
+      expect(trigger.dataset.userCardTrigger).toBe("8");
+      expect(trigger.querySelector(".activity-author")).toBeNull();
+      expect(trigger.classList.contains("user-card-touch-avatar")).toBe(true);
+      expect(document.querySelectorAll("[data-user-card-trigger]")).toHaveLength(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("shows the kind, title and excerpt, and opens on click", () => {

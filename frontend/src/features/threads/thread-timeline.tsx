@@ -242,6 +242,7 @@ export function ThreadTimeline({
     placed: loaded && placed === placement,
     cardsLoaded,
     parentId: parent?.id ?? null,
+    shifted: shift && !introFirst,
   });
 
   // Place each loaded window on its permalink, a post's work, or the newest reply.

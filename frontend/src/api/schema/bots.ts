@@ -22,6 +22,8 @@ import type { GrantList as GeneratedGrantList } from "../../gen/GrantList.ts";
 import type { GrantRoom as GeneratedGrantRoom } from "../../gen/GrantRoom.ts";
 import type { UpdateBot as GeneratedUpdateBot } from "../../gen/UpdateBot.ts";
 import type { UpdateBotAgent as GeneratedUpdateBotAgent } from "../../gen/UpdateBotAgent.ts";
+import type { WorkspaceAgentCreated as GeneratedWorkspaceAgentCreated } from "../../gen/WorkspaceAgentCreated.ts";
+import type { WorkspaceAgentSetup as GeneratedWorkspaceAgentSetup } from "../../gen/WorkspaceAgentSetup.ts";
 import { BotAvatarSpec } from "./bot-avatar.ts";
 import { AgentGrantId, AgentId, CredentialId, RoomId, UserId } from "./ids.ts";
 import type { Assert, Pinned } from "./pin.ts";
@@ -264,3 +266,34 @@ export const CreateGrant = Schema.Struct({
 });
 
 export type CreateGrantPin = Assert<Pinned<typeof CreateGrant, GeneratedCreateGrant>>;
+
+export const WorkspaceAgentSetup = Schema.Struct({
+  rooms: Schema.Array(
+    Schema.Struct({
+      id: RoomId,
+      name: Schema.String,
+      private: Schema.Boolean,
+      open: Schema.Boolean,
+    }),
+  ),
+  capabilities: Schema.Array(Schema.String),
+  mcpUrl: Schema.NullOr(Schema.String),
+});
+
+export const WorkspaceAgentCreated = Schema.Struct({
+  botId: UserId,
+  agentId: AgentId,
+  name: Schema.String,
+  botKey: Schema.NullOr(BotKey),
+  credential: Schema.NullOr(Credential),
+  secret: Schema.NullOr(Schema.String),
+  mcpUrl: Schema.NullOr(Schema.String),
+});
+
+export type WorkspaceAgentSetupPin = Assert<
+  Pinned<typeof WorkspaceAgentSetup, GeneratedWorkspaceAgentSetup>
+>;
+
+export type WorkspaceAgentCreatedPin = Assert<
+  Pinned<typeof WorkspaceAgentCreated, GeneratedWorkspaceAgentCreated>
+>;

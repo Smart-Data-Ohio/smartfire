@@ -330,7 +330,13 @@ test("a host's mute rejoins without the microphone and says why", async ({ page,
 test("an administrator mutes and removes someone from a voice call", async ({ page }) => {
   await open(page, LOUNGE);
   await join(page);
-  await page.getByRole("button", { name: /^Maya Okafor(, speaking)?$/ }).click();
+
+  // Her call tile: a message of hers in the timeline is a button with her name too.
+  const tile = page
+    .locator("section.call-view")
+    .getByRole("button", { name: /^Maya Okafor(, speaking)?$/ });
+
+  await tile.click();
 
   const menu = page.getByRole("dialog", { name: "Maya Okafor in the call" });
 
@@ -340,7 +346,7 @@ test("an administrator mutes and removes someone from a voice call", async ({ pa
     page.locator(".voice-participant", { hasText: "Maya" }).locator(".voice-participant-muted"),
   ).toBeVisible();
 
-  await page.getByRole("button", { name: /^Maya Okafor(, speaking)?$/ }).click();
+  await tile.click();
   await page
     .getByRole("dialog", { name: "Maya Okafor in the call" })
     .getByRole("button", { name: "Remove from call" })

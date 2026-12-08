@@ -11,6 +11,7 @@ import type { UpdateChannelWebhook } from "../gen/UpdateChannelWebhook.ts";
 import type { UpdateGithubSubscription } from "../gen/UpdateGithubSubscription.ts";
 import type { UpdateRoom } from "../gen/UpdateRoom.ts";
 import { beginRoomRequest } from "../store/join-state.ts";
+import { detailWithRowFacts } from "../store/room-facts.ts";
 import { mutations, store } from "../store/store.ts";
 import { changedSince, invalidateRoom, managementEpoch, roomRevision } from "./room-refresh.ts";
 import { rowTicket, withRowTicket } from "./row-ticket.ts";
@@ -56,16 +57,7 @@ const refetchSuperseded = Effect.fn("rooms.refetchSuperseded")(function* (roomId
   const row = store.getState().sidebar.rows[roomId];
 
   mutations.setRoomDetail(
-    row === undefined
-      ? fetched.success
-      : {
-          ...fetched.success,
-          room: row.room,
-          membership: row.membership,
-          displayName: row.displayName,
-          sidebarDisplayName: row.sidebarDisplayName,
-          directMemberIds: row.directMemberIds,
-        },
+    row === undefined ? fetched.success : detailWithRowFacts(fetched.success, row),
     started,
   );
 }, Effect.scoped);
@@ -147,29 +139,41 @@ export const update = Effect.fn("rooms.update")(function* (roomId: number, body:
   );
 });
 
+/** The room is gone for the viewer: Home stops going back to it, and its row and detail go. */
+const landGone = (roomId: number, rowsSince: number) => {
+  const started = beginRoomRequest();
+
+  mutations.clearLastRoom(roomId);
+
+  if (mutations.setRoomUnavailable(roomId, started, rowsSince)) {
+    invalidateRoom(roomId);
+  }
+};
+
 export const remove = Effect.fn("rooms.remove")(function* (roomId: number) {
   const rowsSince = yield* rowTicket;
   const result = yield* api.removeRoom(roomId);
-  const started = beginRoomRequest();
 
-  if (mutations.setRoomUnavailable(result.roomId, started, rowsSince)) {
-    invalidateRoom(result.roomId);
-  }
+  landGone(result.roomId, rowsSince);
 
   return result;
 }, Effect.scoped);
 
-export const leaveDirect = Effect.fn("rooms.leaveDirect")(function* (roomId: number) {
+/**
+ * Takes the viewer out of a room of any kind. The room stays for everyone else (a public channel
+ * can be joined again from Browse channels); a group DM's last person deletes it.
+ */
+export const leave = Effect.fn("rooms.leave")(function* (roomId: number) {
   const rowsSince = yield* rowTicket;
-  const result = yield* api.leaveDirectRoom(roomId);
-  const started = beginRoomRequest();
+  const result = yield* api.leaveRoom(roomId);
 
-  if (mutations.setRoomUnavailable(result.roomId, started, rowsSince)) {
-    invalidateRoom(result.roomId);
-  }
+  landGone(result.roomId, rowsSince);
 
   return result;
 }, Effect.scoped);
+
+/** Leaving a group DM: the same as leaving any room. */
+export const leaveDirect = leave;
 
 export const githubSubscriptions = Effect.fn("rooms.githubSubscriptions")(function* (
   roomId: number,

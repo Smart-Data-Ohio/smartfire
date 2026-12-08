@@ -3,7 +3,7 @@
  * personal GitHub, Fizzy and Google Calendar connections, the rooms list, two-step sign-in and
  * the sign-in link.
  */
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 import type { AccountSettings } from "../gen/AccountSettings.ts";
 import type { BackupCodes } from "../gen/BackupCodes.ts";
 import type { CreatePushSubscription } from "../gen/CreatePushSubscription.ts";
@@ -35,6 +35,41 @@ import {
 import { wire } from "./wire.ts";
 
 const settingsReply = wire<Settings>(SettingsSchema);
+
+/** Google's OAuth consent endpoint itself, with no credentials smuggled into the URL. */
+function isGoogleAuthorizeUrl(url: URL): boolean {
+  return (
+    url.origin === "https://accounts.google.com" &&
+    url.pathname === "/o/oauth2/v2/auth" &&
+    url.username === "" &&
+    url.password === ""
+  );
+}
+
+const GoogleConnectNavigate = Schema.Struct({
+  kind: Schema.Literal("navigate"),
+  location: Schema.String.pipe(
+    Schema.check(
+      Schema.makeFilter((location: string) => {
+        try {
+          return isGoogleAuthorizeUrl(new URL(location));
+        } catch {
+          return false;
+        }
+      }),
+    ),
+  ),
+});
+
+export const GOOGLE_CONNECT_PATH = "/google/connect";
+
+export const decodeGoogleConnect = Schema.decodeUnknownEffect(GoogleConnectNavigate);
+
+export const connectGoogle = (drive: boolean) =>
+  call(
+    { method: "POST", path: GOOGLE_CONNECT_PATH, body: { features: drive ? ["drive"] : [] } },
+    decodeGoogleConnect,
+  );
 
 /** `GET /settings`: every section the classic profile page shows. */
 export const settings = Effect.fn("api.settings")(function* () {
@@ -139,9 +174,17 @@ export const revokeOtherSessions = Effect.fn("api.revokeOtherSessions")(function
 
 const pushReply = wire<PushSubscriptionList>(PushSubscriptionListSchema);
 
-/** `GET /settings/push_subscriptions`: the devices that get push notifications. */
-export const pushSubscriptions = Effect.fn("api.pushSubscriptions")(function* () {
-  return yield* call(get("/settings/push_subscriptions"), pushReply);
+/**
+ * `GET /settings/push_subscriptions`: the devices that get push notifications. With
+ * `expectedUserId` it answers `Conflict` when someone else is signed in.
+ */
+export const pushSubscriptions = Effect.fn("api.pushSubscriptions")(function* (
+  expectedUserId?: number,
+) {
+  const query =
+    expectedUserId === undefined ? undefined : { expectedUserId: String(expectedUserId) };
+
+  return yield* call(get("/settings/push_subscriptions", query), pushReply);
 });
 
 /** `GET /settings/push_subscriptions/key`: the configured public VAPID key. */

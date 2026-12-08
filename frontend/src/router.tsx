@@ -61,8 +61,11 @@ import {
   PersonalSlackSection,
 } from "./features/slack/personal-slack-section.tsx";
 import { parseRunSearch } from "./features/slack/slack-format.ts";
-import { SlackPlanSection } from "./features/slack/slack-plan-section.tsx";
-import { SlackRunSection, SlackRunsSection } from "./features/slack/slack-runs-section.tsx";
+import {
+  SlackPlanRedirect,
+  SlackRunSection,
+  SlackRunsSection,
+} from "./features/slack/slack-runs-section.tsx";
 import { SlackSetupSection } from "./features/slack/slack-setup-section.tsx";
 import { parseWorkSearch } from "./features/work/work-search.ts";
 import { parseRoomSearch } from "./lib/board-search.ts";
@@ -154,6 +157,40 @@ const transferRoute = createRoute({
   path: "session/transfers/$transferId",
   ...chunked(() =>
     import("./features/auth/transfer.tsx").then((module) => ({ default: module.TransferRoute })),
+  ),
+});
+
+/** `/app/passwords/new`: "Forgot password?", asking for a reset link by email. */
+const newPasswordRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "passwords/new",
+  validateSearch: parseSignInSearch,
+  ...chunked(() =>
+    import("./features/auth/password-new.tsx").then((module) => ({
+      default: module.NewPasswordPage,
+    })),
+  ),
+});
+
+/** `/app/passwords/:token`: the reset link's landing, choosing the new password. */
+const editPasswordRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "passwords/$token",
+  ...chunked(() =>
+    import("./features/auth/password-edit.tsx").then((module) => ({
+      default: module.EditPasswordRoute,
+    })),
+  ),
+});
+
+/** `/app/email_addresses/confirm/:token`: an emailed link's landing, linking the address. */
+const confirmEmailRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "email_addresses/confirm/$token",
+  ...chunked(() =>
+    import("./features/auth/email-confirm.tsx").then((module) => ({
+      default: module.ConfirmEmailRoute,
+    })),
   ),
 });
 
@@ -571,10 +608,11 @@ const adminSections = [
     validateSearch: parseRunSearch,
     component: SlackRunSection,
   }),
+  // The import plan is now the setup page's import modal; old links and the classic plan URL land there.
   createRoute({
     getParentRoute: () => adminRoute,
     path: "slack/runs/$runId/plan",
-    component: SlackPlanSection,
+    component: SlackPlanRedirect,
   }),
 ] as const;
 
@@ -641,6 +679,18 @@ const agentsRoute = createRoute({
   ...chunked(() =>
     import("./features/agents/agent-directory-page.tsx").then((module) => ({
       default: module.AgentDirectoryPage,
+    })),
+  ),
+});
+
+const agentNewRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "agents/new",
+  validateSearch: (search: { kind?: unknown }): { kind?: "personal" | "workspace" } =>
+    search.kind === "personal" || search.kind === "workspace" ? { kind: search.kind } : {},
+  ...chunked(() =>
+    import("./features/agents/agent-new-page.tsx").then((module) => ({
+      default: module.AgentNewPage,
     })),
   ),
 });
@@ -789,6 +839,9 @@ const routeTree = rootRoute.addChildren([
   signInRoute,
   challengeRoute,
   transferRoute,
+  newPasswordRoute,
+  editPasswordRoute,
+  confirmEmailRoute,
   joinRoute,
   inviteRoute,
   firstRunRoute,
@@ -808,6 +861,7 @@ const routeTree = rootRoute.addChildren([
     scheduledRoute,
     workRoute,
     agentsRoute,
+    agentNewRoute,
     agentRoute.addChildren([agentOverviewRoute, agentApprovalsRoute, agentEventsRoute]),
     searchRoute,
     peopleRoute,

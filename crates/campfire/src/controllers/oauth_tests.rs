@@ -422,10 +422,15 @@ fn oauth_state_at_return_json_limit(piece: &str) -> String {
 
 #[tokio::test]
 async fn oauth_signed_out_cookie_jar_returns_through_consent_and_password_sudo() {
+    use crate::concerns::session_keys::{SUDO_TIMEOUT, SUDO_VERIFIED_KEY};
+    use crate::controllers::spa::signed_out_contracts_tests::replace_session_value;
+
     let f = fixture(metadata()).await;
     let state = oauth_state_at_return_json_limit("a");
     let start = authorize_with_state(REDIRECT, &state);
     let (mut browser, path) = oauth_signed_out_to_consent(&f, &start, &state).await;
+    let expired_at = f.app.booted.app.clock.now().as_second() - SUDO_TIMEOUT.as_secs();
+    replace_session_value(&f.app, &mut browser, SUDO_VERIFIED_KEY, json!(expired_at));
     let approval = || {
         Req::new(Method::POST, &format!("{path}/approve"))
             .json_body(&json!({"name":"Signed out flow","roomIds":[],"capabilities":[]}))
@@ -1623,7 +1628,11 @@ async fn oauth_cookie_serialization_overflow_with_existing_session_redirects() {
     let key = campfire_kit::session::SESSION_KEY;
     let raw = crypto.encrypt_cookie(
         key,
-        &json!({"session_id":"a".repeat(32),"existing":"a".repeat(1800)}),
+        &json!({
+            "session_id": "a".repeat(32),
+            "existing": "a".repeat(1800),
+            "google_sign_in_request": {"state": "in-flight-headroom-state"}
+        }),
         None,
     );
     let cookie = format!("{key}={}", campfire_kit::cookies::escape(&raw));
@@ -1637,6 +1646,25 @@ async fn oauth_cookie_serialization_overflow_with_existing_session_redirects() {
     let state = "overflow state & < >";
     let reply = browser.get(&authorize_with_state(REDIRECT, state)).await;
     assert_oauth_cookie_budget(&reply);
+    assert!(
+        !reply
+            .headers
+            .get_all("set-cookie")
+            .iter()
+            .any(|v| v.to_str().unwrap_or_default().starts_with("_campfire_session=")),
+        "headroom refusal must not emit _campfire_session Set-Cookie"
+    );
+    let session_after =
+        crate::controllers::spa::signed_out_contracts_tests::browser_session(&f.app, &browser);
+    assert_eq!(
+        session_after["google_sign_in_request"]["state"],
+        "in-flight-headroom-state"
+    );
+    assert!(
+        session_after.get("_csrf_token").is_none(),
+        "headroom refusal must not persist a provisional _csrf_token"
+    );
+    assert!(session_after.get("return_to_after_authenticating").is_none());
     assert_eq!(reply.status.as_u16(), 302);
     let callback = url::Url::parse(reply.location().unwrap()).unwrap();
     assert_eq!(callback.host_str(), Some("client.example"));
@@ -2229,7 +2257,7 @@ async fn oauth_dcr_public_client_completes_pkce_refresh_and_blocking() {
 }
 
 #[tokio::test]
-async fn oauth_dcr_rejects_confidential_other_and_missing_methods() {
+async fn oauth_dcr_rejects_confidential_and_other_methods_and_defaults_omitted_to_none() {
     let app = setup(true).await;
     for (index, method) in [
         json!("client_secret_basic"),
@@ -2249,14 +2277,6 @@ async fn oauth_dcr_rejects_confidential_other_and_missing_methods() {
         assert_eq!(reply.json()["error"], "invalid_client_metadata");
         assert_eq!(reply.header("access-control-allow-origin"), Some("*"));
     }
-    let mut input = registration();
-    input
-        .as_object_mut()
-        .unwrap()
-        .remove("token_endpoint_auth_method");
-    let reply = register(&app, &input, "203.0.113.20").await;
-    assert_eq!(reply.status.as_u16(), 400);
-    assert_eq!(reply.json()["error"], "invalid_client_metadata");
     assert_eq!(
         app.db()
             .read(|conn| Ok(
@@ -2267,6 +2287,25 @@ async fn oauth_dcr_rejects_confidential_other_and_missing_methods() {
             .unwrap(),
         0
     );
+    // Codex CLI and other public clients leave the method out.
+    let mut input = registration();
+    input
+        .as_object_mut()
+        .unwrap()
+        .remove("token_endpoint_auth_method");
+    let reply = register(&app, &input, "203.0.113.20").await;
+    assert_eq!(reply.status.as_u16(), 201, "{}", reply.text());
+    assert_eq!(reply.json()["token_endpoint_auth_method"], "none");
+    let auth_methods = app
+        .db()
+        .read(|conn| {
+            Ok(conn.query_row("SELECT auth_methods FROM oauth_clients", [], |r| {
+                r.get::<_, String>(0)
+            })?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(auth_methods, r#"["none"]"#);
 }
 
 #[tokio::test]
@@ -2277,8 +2316,10 @@ async fn oauth_dcr_validates_redirects_names_and_supported_metadata() {
         json!(null),
         json!("https://client.example/callback"),
         json!(["http://client.example/callback"]),
-        json!(["http://localhost/callback"]),
+        json!(["http://localhost.example/callback"]),
         json!(["http://192.168.1.1/callback"]),
+        json!(["http://localhost/callback#fragment"]),
+        json!(["http://user:secret@localhost/callback"]),
         json!(["ftp://client.example/callback"]),
         json!(["https://client.example/callback#fragment"]),
         json!(["https://user:secret@client.example/callback"]),
@@ -2322,7 +2363,11 @@ async fn oauth_dcr_validates_redirects_names_and_supported_metadata() {
         ("grant_types", json!(["client_credentials"])),
         ("response_types", json!(["token"])),
         ("scope", json!("admin")),
+        ("scope", json!("agent admin")),
+        ("scope", json!(42)),
         ("client_uri", json!("javascript:alert(1)")),
+        ("client_uri", json!("http://client.example/")),
+        ("client_uri", json!(42)),
     ] {
         let mut input = registration();
         input[key] = value;
@@ -2346,7 +2391,37 @@ async fn oauth_dcr_validates_redirects_names_and_supported_metadata() {
 }
 
 #[tokio::test]
-async fn oauth_dcr_rate_limit_is_ten_per_hour_per_ip_and_counts_invalid_requests() {
+async fn oauth_dcr_accepts_blank_or_missing_optional_metadata_and_localhost_client_uri() {
+    let app = setup(true).await;
+    for (index, (key, value)) in [
+        ("scope", json!("")),
+        ("scope", json!("   ")),
+        ("scope", json!(null)),
+        ("scope", json!("agent")),
+        ("scope", json!(" agent ")),
+        ("client_uri", json!("")),
+        ("client_uri", json!(null)),
+        ("response_types", json!(["code"])),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut input = registration();
+        input[key] = value;
+        let reply = register(&app, &input, &format!("203.0.113.{}", index + 100)).await;
+        assert_eq!(reply.status.as_u16(), 201, "{input}: {}", reply.text());
+        assert_eq!(reply.json()["scope"], "agent");
+        assert!(reply.json().get("client_uri").is_none(), "{input}");
+    }
+    let mut input = registration();
+    input["client_uri"] = json!("http://localhost:6274/");
+    let reply = register(&app, &input, "203.0.113.120").await;
+    assert_eq!(reply.status.as_u16(), 201, "{}", reply.text());
+    assert_eq!(reply.json()["client_uri"], "http://localhost:6274/");
+}
+
+#[tokio::test]
+async fn oauth_dcr_rate_limit_is_120_per_hour_per_ip_and_counts_invalid_requests() {
     let clock = Arc::new(FrozenClock::new("2026-10-13T16:00:00Z".parse().unwrap()));
     let app = TestApp::boot_with_clock_and_env(
         clock.clone(),
@@ -2360,7 +2435,7 @@ async fn oauth_dcr_rate_limit_is_ten_per_hour_per_ip_and_counts_invalid_requests
     .without_job_runner()
     .await;
     let mut ids = HashSet::new();
-    for _ in 0..10 {
+    for _ in 0..120 {
         let reply = register(&app, &registration(), "203.0.113.1").await;
         assert_eq!(reply.status.as_u16(), 201, "{}", reply.text());
         assert!(ids.insert(reply.json()["client_id"].as_str().unwrap().to_string()));
@@ -2393,7 +2468,7 @@ async fn oauth_dcr_rate_limit_is_ten_per_hour_per_ip_and_counts_invalid_requests
             .as_u16(),
         201
     );
-    for _ in 0..10 {
+    for _ in 0..120 {
         assert_eq!(
             register(&app, &json!({}), "203.0.113.3")
                 .await
@@ -2475,13 +2550,15 @@ async fn oauth_dcr_rejects_secret_fields_even_with_public_auth_method() {
 }
 
 #[tokio::test]
-async fn oauth_dcr_requires_and_returns_the_fixed_grant_pair() {
+async fn oauth_dcr_accepts_authorization_code_with_optional_refresh_and_returns_the_pair() {
     let app = setup(true).await;
     for (grants, status) in [
         (None, 201),
         (Some(json!(["authorization_code", "refresh_token"])), 201),
-        (Some(json!(["authorization_code"])), 400),
+        (Some(json!(["authorization_code"])), 201),
         (Some(json!(["unknown"])), 400),
+        (Some(json!(["client_credentials"])), 400),
+        (Some(json!(["authorization_code", "client_credentials"])), 400),
         (Some(json!(["refresh_token", "authorization_code"])), 201),
         (Some(json!([])), 400),
         (Some(json!(["refresh_token"])), 400),
@@ -2518,8 +2595,450 @@ async fn oauth_dcr_requires_and_returns_the_fixed_grant_pair() {
             ))
             .await
             .unwrap(),
-        3
+        4
     );
+}
+
+/// Claude Code's published CIMD and MCP Inspector register `http://localhost` callbacks and
+/// name no auth method; the flow completes on any loopback port and binds the exact one.
+#[tokio::test]
+async fn oauth_localhost_cimd_without_auth_method_completes_on_any_port() {
+    let document = json!({"client_id":CLIENT,"client_name":"Claude Code","redirect_uris":["http://localhost/callback","http://127.0.0.1/callback"],"grant_types":["authorization_code","refresh_token"],"response_types":["code"]});
+    let f = fixture(document).await;
+    let mut owner = f.app.sign_in(DAVID).await;
+    let redirect = "http://localhost:54321/callback";
+    let code = approve(&mut owner, CLIENT, redirect).await;
+    invalid(
+        exchange(
+            &f.app,
+            &code,
+            CLIENT,
+            "http://localhost:9999/callback",
+            VERIFIER,
+            RESOURCE,
+        )
+        .await,
+    );
+    let reply = exchange(&f.app, &code, CLIENT, redirect, VERIFIER, RESOURCE).await;
+    assert_eq!(reply.status.as_u16(), 200, "{}", reply.text());
+    // A localhost registration doesn't cover another loopback host.
+    let refused = owner
+        .get(&authorize_url(CLIENT, "http://[::1]:54321/callback"))
+        .await;
+    assert!(
+        refused.location().unwrap().contains("/app/oauth/error"),
+        "{:?}",
+        refused.location()
+    );
+}
+
+#[tokio::test]
+async fn oauth_inspector_dcr_localhost_registration_completes_pkce() {
+    let f = fixture(metadata()).await;
+    let input = json!({"client_name":"MCP Inspector","redirect_uris":["http://localhost:6274/oauth/callback"],"grant_types":["authorization_code","refresh_token"],"response_types":["code"],"scope":"","client_uri":""});
+    let registered = register(&f.app, &input, "203.0.113.9").await;
+    assert_eq!(registered.status.as_u16(), 201, "{}", registered.text());
+    let client = registered.json()["client_id"].as_str().unwrap().to_string();
+    let redirect = "http://localhost:6274/oauth/callback";
+    let mut owner = f.app.sign_in(DAVID).await;
+    let code = approve(&mut owner, &client, redirect).await;
+    let reply = exchange(&f.app, &code, &client, redirect, VERIFIER, RESOURCE).await;
+    assert_eq!(reply.status.as_u16(), 200, "{}", reply.text());
+}
+
+#[tokio::test]
+async fn oauth_code_exchange_resource_is_optional_and_ignores_a_trailing_slash() {
+    let f = fixture(metadata()).await;
+    let mut owner = f.app.sign_in(DAVID).await;
+    for resource in [None, Some(""), Some("https://smartfire.example/agents/mcp/")] {
+        let code = approve(&mut owner, CLIENT, REDIRECT).await;
+        let mut form = vec![
+            ("grant_type", "authorization_code"),
+            ("code", code.as_str()),
+            ("client_id", CLIENT),
+            ("redirect_uri", REDIRECT),
+            ("code_verifier", VERIFIER),
+        ];
+        if let Some(resource) = resource {
+            form.push(("resource", resource));
+        }
+        let reply = f
+            .app
+            .anonymous()
+            .send(Req::new(Method::POST, "/oauth/token").form(&form))
+            .await;
+        assert_eq!(reply.status.as_u16(), 200, "{resource:?}: {}", reply.text());
+        let refreshed = refresh(
+            &f.app,
+            reply.json()["refresh_token"].as_str().unwrap(),
+            CLIENT,
+            "https://smartfire.example/agents/mcp/",
+            false,
+        )
+        .await;
+        assert_eq!(refreshed.status.as_u16(), 200, "{}", refreshed.text());
+    }
+    let code = approve(&mut owner, CLIENT, REDIRECT).await;
+    for wrong in [
+        "https://smartfire.example/agents",
+        "https://smartfire.example/agents/mcp/other",
+        "https://other.example/agents/mcp/",
+    ] {
+        invalid(exchange(&f.app, &code, CLIENT, REDIRECT, VERIFIER, wrong).await);
+    }
+    let reply = exchange(&f.app, &code, CLIENT, REDIRECT, VERIFIER, RESOURCE).await;
+    assert_eq!(reply.status.as_u16(), 200, "{}", reply.text());
+}
+
+/// A hosted connector's long `state` must not bounce an owner who is already signed in:
+/// nothing is stored in their session, so only a signed-out visitor is held to the budget.
+#[tokio::test]
+async fn oauth_long_state_reaches_consent_when_signed_in() {
+    let f = fixture(metadata()).await;
+    let state = "s".repeat(3000);
+    let mut owner = f.app.sign_in(DAVID).await;
+    let reply = owner.get(&authorize_with_state(REDIRECT, &state)).await;
+    let path = consent_path(&reply);
+    assert_oauth_cookie_budget(&reply);
+    let consent = owner.get(&path).await;
+    assert_eq!(consent.status.as_u16(), 200, "{}", consent.text());
+    owner.grant_sudo().await;
+    let done = owner
+        .write(
+            Req::new(Method::POST, &format!("{path}/approve"))
+                .json_body(&json!({"name":"Hosted","roomIds":[],"capabilities":[]})),
+        )
+        .await;
+    assert_eq!(done.status.as_u16(), 200, "{}", done.text());
+    let callback = url::Url::parse(done.json()["redirectTo"].as_str().unwrap()).unwrap();
+    let query = callback
+        .query_pairs()
+        .collect::<std::collections::HashMap<_, _>>();
+    assert_eq!(query.get("state").unwrap(), &state);
+    // A signed-out visitor still gets the trusted error rather than an oversized cookie.
+    let signed_out = f
+        .app
+        .anonymous()
+        .get(&authorize_with_state(REDIRECT, &state))
+        .await;
+    let callback = url::Url::parse(signed_out.location().unwrap()).unwrap();
+    assert_eq!(callback.host_str(), Some("client.example"));
+    assert!(callback.query().unwrap().contains("error=invalid_request"));
+    // Even a signed-in owner is bounded against unbounded `state` payloads.
+    let oversized = "s".repeat(8193);
+    let rejected = owner.get(&authorize_with_state(REDIRECT, &oversized)).await;
+    assert!(
+        rejected
+            .location()
+            .unwrap()
+            .ends_with("/app/oauth/error?error=invalid_request"),
+        "{:?}",
+        rejected.location()
+    );
+}
+
+#[tokio::test]
+async fn oauth_long_state_preserves_pending_two_factor_challenge_and_setup_gate() {
+    let f = fixture(metadata()).await;
+    let state = "s".repeat(3000);
+    // 1. Visitor mid-2FA challenge keeps their pending challenge and redirects back to it.
+    let mut pending = f.app.anonymous();
+    let login = pending
+        .password_sign_in("david@37signals.com", "secret123456")
+        .await;
+    assert_eq!(login.status.as_u16(), 200, "{}", login.text());
+    assert_eq!(login.json()["kind"], "secondFactorRequired");
+    let bounce = pending.get(&authorize_with_state(REDIRECT, &state)).await;
+    assert_eq!(bounce.status.as_u16(), 302);
+    assert!(
+        bounce
+            .location()
+            .unwrap()
+            .contains("/app/two_factor/challenge"),
+        "{:?}",
+        bounce.location()
+    );
+    assert_oauth_cookie_budget(&bounce);
+    let encryption = f.app.booted.app.ar_encryption.clone();
+    let code = f
+        .app
+        .db()
+        .read(move |conn| {
+            let factor = campfire_db::TwoFactorCredential::for_user(conn, DAVID)?.unwrap();
+            let secret = factor.secret(&encryption)?;
+            Ok(rails_compat::totp::at(
+                &secret,
+                "2026-10-13T16:00:00Z"
+                    .parse::<jiff::Timestamp>()
+                    .unwrap()
+                    .as_second(),
+            )
+            .unwrap())
+        })
+        .await
+        .unwrap();
+    let verified = pending.answer_challenge(&code, false).await;
+    assert_eq!(verified.status.as_u16(), 200, "{}", verified.text());
+
+    // 1b. A signed-out oversized authorize request must not wipe another tab's CSRF or Google sign-in.
+    let mut visitor = f.app.anonymous();
+    let csrf_visitor = visitor.authenticity_token().await;
+    let raw_csrf_visitor = crate::controllers::spa::signed_out_contracts_tests::browser_session(
+        &f.app,
+        &visitor,
+    )["_csrf_token"]
+        .clone();
+    // Seed an in-flight Google sign-in state and prior return URL into the anonymous session.
+    {
+        use campfire_kit::Crypto;
+        let key = campfire_kit::session::SESSION_KEY;
+        let mut data =
+            crate::controllers::spa::signed_out_contracts_tests::browser_session(&f.app, &visitor);
+        data["google_sign_in_request"] = json!({"state": "in-flight-google-state"});
+        data["return_to_after_authenticating"] = json!("http://campfire.test/rooms/1");
+        let crypto = campfire_kit::RailsCrypto::new(f.app.booted.app.secrets.clone());
+        let encrypted = crypto.encrypt_cookie(key, &data, None);
+        visitor.absorb_cookie_header(&format!(
+            "{key}={}",
+            campfire_kit::cookies::escape(&encrypted)
+        ));
+    }
+    let refused = visitor.get(&authorize_with_state(REDIRECT, &state)).await;
+    assert_eq!(refused.status.as_u16(), 302);
+    assert!(
+        !refused
+            .headers
+            .get_all("set-cookie")
+            .iter()
+            .any(|v| v.to_str().unwrap_or_default().starts_with("_campfire_session=")),
+        "oversize refusal must not emit _campfire_session Set-Cookie"
+    );
+    assert!(
+        refused
+            .location()
+            .unwrap()
+            .contains("error=invalid_request"),
+        "{:?}",
+        refused.location()
+    );
+    let visitor_after =
+        crate::controllers::spa::signed_out_contracts_tests::browser_session(&f.app, &visitor);
+    assert_eq!(visitor_after["_csrf_token"], raw_csrf_visitor);
+    assert_eq!(
+        visitor_after["google_sign_in_request"]["state"],
+        "in-flight-google-state"
+    );
+    assert_eq!(
+        visitor_after["return_to_after_authenticating"],
+        "http://campfire.test/rooms/1"
+    );
+    let login_with_prior_csrf = visitor
+        .send(
+            Req::new(Method::POST, "/api/v1/session")
+                .header("x-csrf-token", &csrf_visitor)
+                .json_body(&json!({"emailAddress": "nobody@example.com", "password": "wrong"})),
+        )
+        .await;
+    assert_eq!(
+        login_with_prior_csrf.status.as_u16(),
+        401,
+        "{}",
+        login_with_prior_csrf.text()
+    );
+
+    // 2. Signed-in admin required to enroll in 2FA keeps their live session and setup redirect.
+    f.app
+        .db()
+        .write(|tx| campfire_db::User::find(tx.conn(), DAVID)?.reset_two_factor(tx))
+        .await
+        .unwrap();
+    let mut needs_setup = f.app.anonymous();
+    let signed_in = needs_setup
+        .password_sign_in("david@37signals.com", "secret123456")
+        .await;
+    assert_eq!(signed_in.status.as_u16(), 200, "{}", signed_in.text());
+    let csrf_before = needs_setup.authenticity_token().await;
+    let raw_csrf_before = crate::controllers::spa::signed_out_contracts_tests::browser_session(
+        &f.app,
+        &needs_setup,
+    )["_csrf_token"]
+        .clone();
+    assert!(raw_csrf_before.is_string());
+    let setup_redirect = needs_setup
+        .get(&authorize_with_state(REDIRECT, &state))
+        .await;
+    assert_eq!(setup_redirect.status.as_u16(), 302);
+    assert_eq!(
+        setup_redirect.location(),
+        Some("http://campfire.test/app/two_factor/setup?required=true")
+    );
+    assert_oauth_cookie_budget(&setup_redirect);
+    let session_after =
+        crate::controllers::spa::signed_out_contracts_tests::browser_session(&f.app, &needs_setup);
+    assert_eq!(session_after["_csrf_token"], raw_csrf_before);
+    assert!(session_after.get("return_to_after_authenticating").is_none());
+    // A normal-sized state stores return_to_after_authenticating so 2FA setup resumes authorize.
+    let normal_redirect = needs_setup
+        .get(&authorize_with_state(REDIRECT, "normal-state"))
+        .await;
+    assert_eq!(normal_redirect.status.as_u16(), 302);
+    assert_eq!(
+        normal_redirect.location(),
+        Some("http://campfire.test/app/two_factor/setup?required=true")
+    );
+    let session_normal =
+        crate::controllers::spa::signed_out_contracts_tests::browser_session(&f.app, &needs_setup);
+    assert!(
+        session_normal["return_to_after_authenticating"]
+            .as_str()
+            .is_some_and(|url| url.contains("/oauth/authorize") && url.contains("state=normal-state")),
+        "{session_normal:?}"
+    );
+    // A write using the pre-redirect masked CSRF token still passes CSRF verification.
+    let setup_post = needs_setup
+        .send(
+            Req::new(Method::POST, "/api/v1/two_factor/setup")
+                .header("x-csrf-token", &csrf_before)
+                .json_body(&json!({"code": "000000"})),
+        )
+        .await;
+    assert_eq!(setup_post.status.as_u16(), 422, "{}", setup_post.text());
+    assert_eq!(setup_post.json()["kind"], "error");
+}
+
+#[tokio::test]
+async fn oauth_cimd_unusable_key_config_refused_before_consent_and_stale_default_refetched() {
+    // Explicit `private_key_jwt` without a valid same-origin `jwks_uri` fails before consent.
+    for doc in [
+        json!({"client_id":CLIENT,"client_name":"NoUri","redirect_uris":[REDIRECT],"token_endpoint_auth_method":"private_key_jwt"}),
+        json!({"client_id":CLIENT,"client_name":"InlineJwt","redirect_uris":[REDIRECT],"token_endpoint_auth_method":"private_key_jwt","jwks":{"keys":[]}}),
+        json!({"client_id":CLIENT,"client_name":"CrossOrigin","redirect_uris":[REDIRECT],"token_endpoint_auth_method":"private_key_jwt","jwks_uri":"https://other.example/jwks.json"}),
+    ] {
+        let f = fixture(doc).await;
+        let mut owner = f.app.sign_in(DAVID).await;
+        let reply = owner.get(&authorize_url(CLIENT, REDIRECT)).await;
+        assert!(
+            reply
+                .location()
+                .unwrap()
+                .contains("/app/oauth/error?error=unsupported_client_authentication"),
+            "{:?}",
+            reply.location()
+        );
+    }
+
+    // Per CIMD draft §5, omitting `token_endpoint_auth_method` defaults to `none` even when
+    // the document publishes `jwks_uri` or inline `jwks`, so consent + public PKCE succeed.
+    for doc in [
+        json!({"client_id":CLIENT,"client_name":"KeyBearingUri","redirect_uris":[REDIRECT],"jwks_uri":"https://client.example/jwks.json"}),
+        json!({"client_id":CLIENT,"client_name":"KeyBearingInline","redirect_uris":[REDIRECT],"jwks":{"keys":[]}}),
+    ] {
+        let f = fixture(doc).await;
+        let mut owner = f.app.sign_in(DAVID).await;
+        let code = approve(&mut owner, CLIENT, REDIRECT).await;
+        let reply = exchange(&f.app, &code, CLIENT, REDIRECT, VERIFIER, RESOURCE).await;
+        assert_eq!(reply.status.as_u16(), 200, "{}", reply.text());
+    }
+
+    // A CIMD row cached before deploy with the old `client_secret_basic` default (and no
+    // explicit auth method in its metadata) is refetched rather than failing for up to 24h.
+    let document = json!({"client_id":CLIENT,"client_name":"Claude Code","redirect_uris":[REDIRECT],"jwks_uri":null});
+    let f = fixture(document.clone()).await;
+    f.app
+        .db()
+        .write(move |tx| {
+            let later = tx.now().since(jiff::SignedDuration::from_secs(3600));
+            tx.conn().execute(
+                "INSERT INTO oauth_clients(client_id,registration,client_name,redirect_uris,auth_methods,metadata,fetched_at,refetch_after,created_at,updated_at) VALUES(?,'cimd','Claude Code',?,'[\"client_secret_basic\"]',?,?,?,?,?)",
+                rusqlite::params![
+                    CLIENT,
+                    json!([REDIRECT]).to_string(),
+                    document.to_string(),
+                    tx.now(),
+                    later,
+                    tx.now(),
+                    tx.now()
+                ],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let mut owner = f.app.sign_in(DAVID).await;
+    let code = approve(&mut owner, CLIENT, REDIRECT).await;
+    let reply = exchange(&f.app, &code, CLIENT, REDIRECT, VERIFIER, RESOURCE).await;
+    assert_eq!(reply.status.as_u16(), 200, "{}", reply.text());
+}
+
+#[tokio::test]
+async fn oauth_authorize_and_token_match_empty_and_single_slash_resource_consistently() {
+    let f = fixture(metadata()).await;
+    let mut owner = f.app.sign_in(DAVID).await;
+    let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(VERIFIER));
+    for resource in ["", "https://smartfire.example/agents/mcp/"] {
+        let url = format!(
+            "/oauth/authorize?{}",
+            url::form_urlencoded::Serializer::new(String::new())
+                .extend_pairs([
+                    ("client_id", CLIENT),
+                    ("redirect_uri", REDIRECT),
+                    ("response_type", "code"),
+                    ("code_challenge_method", "S256"),
+                    ("code_challenge", challenge.as_str()),
+                    ("resource", resource),
+                    ("state", "ok"),
+                ])
+                .finish()
+        );
+        let reply = owner.get(&url).await;
+        assert!(
+            reply.location().unwrap().contains("/app/oauth/consent/"),
+            "{resource}: {:?}",
+            reply.location()
+        );
+    }
+    // Multiple trailing slashes are rejected at both authorize and token endpoints.
+    let double = "https://smartfire.example/agents/mcp//";
+    let url = format!(
+        "/oauth/authorize?{}",
+        url::form_urlencoded::Serializer::new(String::new())
+            .extend_pairs([
+                ("client_id", CLIENT),
+                ("redirect_uri", REDIRECT),
+                ("response_type", "code"),
+                ("code_challenge_method", "S256"),
+                ("code_challenge", challenge.as_str()),
+                ("resource", double),
+                ("state", "ok"),
+            ])
+            .finish()
+    );
+    let bad = owner.get(&url).await;
+    assert!(bad.location().unwrap().contains("error=invalid_target"));
+    let code = approve(&mut owner, CLIENT, REDIRECT).await;
+    invalid(exchange(&f.app, &code, CLIENT, REDIRECT, VERIFIER, double).await);
+}
+
+#[tokio::test]
+async fn oauth_preflight_allows_the_mcp_protocol_version_header() {
+    let app = setup(true).await;
+    for path in [
+        "/.well-known/oauth-authorization-server",
+        "/oauth/token",
+        "/oauth/register",
+    ] {
+        let reply = app
+            .anonymous()
+            .send(
+                Req::new(Method::OPTIONS, path)
+                    .header("origin", "https://connector.example")
+                    .header("access-control-request-headers", "mcp-protocol-version"),
+            )
+            .await;
+        assert_eq!(reply.status.as_u16(), 204, "{path}");
+        let allowed = reply.header("access-control-allow-headers").unwrap();
+        assert!(allowed.contains("MCP-Protocol-Version"), "{path}: {allowed}");
+    }
 }
 
 #[path = "oauth_assertion_tests.rs"]

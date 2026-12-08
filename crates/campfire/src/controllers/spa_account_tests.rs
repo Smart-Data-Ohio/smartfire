@@ -44,13 +44,40 @@ fn session_state(a: &TestApp, b: &Browser<'_>) -> Value {
         .unwrap()
 }
 
-/// The same completed-Google session flag used by the classic challenge suite.
-fn google_confirm(a: &TestApp, b: &mut Browser<'_>, expired: bool) {
+/// The same completed-Google session flag used by the classic challenge suite, bound to the
+/// member and to the browser's database session (its newest). Unless `issued` is false (a
+/// confirmation from before a restart), the server issued its token as the callback does.
+async fn google_confirm(a: &TestApp, b: &mut Browser<'_>, expired: bool, issued: bool) {
+    use crate::concerns::session_keys::{
+        REAUTH_KEY, REAUTH_SESSION_KEY, REAUTH_TOKEN_KEY, REAUTH_TTL, REAUTH_USER_KEY,
+    };
     let key = campfire_kit::session::SESSION_KEY;
     let crypto = campfire_kit::RailsCrypto::new(a.booted.app.secrets.clone());
+    let session_id: i64 = a
+        .db()
+        .read(|c| {
+            Ok(c.query_row(
+                "SELECT max(id) FROM sessions WHERE user_id=?",
+                [DAVID],
+                |r| r.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
     let mut state = session_state(a, b);
-    state[crate::concerns::session_keys::REAUTH_KEY] =
-        json!(a.booted.app.clock.now().as_second() - if expired { 601 } else { 0 });
+    let confirmed_at =
+        a.booted.app.clock.now() - jiff::SignedDuration::from_secs(if expired { 601 } else { 0 });
+    let token = format!("google-step-up-{session_id}");
+    state[REAUTH_KEY] = json!(confirmed_at.as_second());
+    state[REAUTH_USER_KEY] = json!(DAVID);
+    state[REAUTH_SESSION_KEY] = json!(session_id);
+    state[REAUTH_TOKEN_KEY] = json!(token);
+    if issued {
+        a.db().issue_confirmation(
+            &token,
+            campfire_db::Timestamp::from_jiff(confirmed_at + REAUTH_TTL),
+        );
+    }
     b.absorb_cookie_header(&format!(
         "{key}={}",
         campfire_kit::cookies::escape(&crypto.encrypt_cookie(key, &state, None))
@@ -121,6 +148,7 @@ async fn prepare(a: &TestApp, b: &mut Browser<'_>, case: &str) -> Value {
             | "google_wrong_then_empty"
             | "google_whitespace"
             | "google_expired"
+            | "google_restarted"
     ) {
         a.db()
             .write(|tx| {
@@ -132,7 +160,7 @@ async fn prepare(a: &TestApp, b: &mut Browser<'_>, case: &str) -> Value {
             .unwrap();
     }
     if case.starts_with("google") {
-        google_confirm(a, b, case == "google_expired");
+        google_confirm(a, b, case == "google_expired", case != "google_restarted").await;
     }
     b.absorb_cookie_header("two_factor_remember=remembered-before-disable");
     context["session"] = session_state(a, b);
@@ -154,7 +182,7 @@ async fn prepare(a: &TestApp, b: &mut Browser<'_>, case: &str) -> Value {
 fn confirmation<'a>(case: &str, context: &'a Value) -> &'a str {
     match case {
         "code" | "code_reused" => context["code"].as_str().unwrap(),
-        "blank" | "google" | "google_expired" => "",
+        "blank" | "google" | "google_expired" | "google_restarted" => "",
         "whitespace" | "google_whitespace" => " \t\n ",
         "wrong" | "no_password" => "wrong",
         "backup" => "old-backup-0",
@@ -281,6 +309,9 @@ async fn backup_codes_match_accepted_refused_not_enabled_rate_and_google_branche
         "google_wrong_then_empty",
         "google_whitespace",
         "google_expired",
+        // A confirmation finished before a restart: the cookie is intact, but this process
+        // never issued its token.
+        "google_restarted",
         "code_reused",
     ] {
         let classic_path = "/two_factor_backup_codes";
@@ -294,7 +325,7 @@ async fn backup_codes_match_accepted_refused_not_enabled_rate_and_google_branche
                 | "google_whitespace"
                 | "code_reused"
         );
-        let refused = if matches!(case, "no_password" | "google_expired") {
+        let refused = if matches!(case, "no_password" | "google_expired" | "google_restarted") {
             GOOGLE_REFUSED
         } else {
             REFUSED
@@ -402,6 +433,55 @@ async fn backup_codes_match_accepted_refused_not_enabled_rate_and_google_branche
             );
         }
     }
+}
+
+/// Two backup-code rotations sent at once with the same Google-confirmed cookie: the step-up is
+/// single use, so exactly one replaces the codes and the other is refused, changing nothing.
+#[tokio::test]
+async fn concurrent_rotations_spend_one_google_confirmation_once() {
+    let Some(a) = stopped_app().await else {
+        return;
+    };
+    let mut first = a.sign_in(DAVID).await;
+    first.grant_sudo().await;
+    let context = prepare(&a, &mut first, "google").await;
+    first.authenticity_token().await;
+    let mut second = a.anonymous();
+    second.absorb_cookie_header(&first.cookie_header());
+    let api_path = "/api/v1/settings/two_factor/backup_codes";
+    let (one, two) = tokio::join!(
+        write(&mut first, Method::POST, api_path, json!({"reauth": ""})),
+        write(&mut second, Method::POST, api_path, json!({"reauth": ""})),
+    );
+    let (winner, loser) = match (one.status, two.status) {
+        (StatusCode::OK, StatusCode::UNPROCESSABLE_ENTITY) => (one, two),
+        (StatusCode::UNPROCESSABLE_ENTITY, StatusCode::OK) => (two, one),
+        statuses => panic!(
+            "exactly one rotation succeeds: {statuses:?}\n{}\n{}",
+            one.text(),
+            two.text()
+        ),
+    };
+    api_alert(
+        &loser,
+        "Validation",
+        StatusCode::UNPROCESSABLE_ENTITY,
+        GOOGLE_REFUSED,
+    );
+    let codes: api::BackupCodes = parse(&winner);
+    check_codes(&a, &codes.codes, &context["old"]).await;
+    let rotations: i64 = a
+        .db()
+        .read(|c| {
+            Ok(c.query_row(
+                "SELECT COUNT(*) FROM audit_logs WHERE action='two_factor.backup_codes.regenerate'",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(rotations, 1);
 }
 
 fn wire_time(at: jiff::Timestamp) -> String {

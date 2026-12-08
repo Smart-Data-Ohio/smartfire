@@ -3,7 +3,8 @@
 //!
 //! - the pending second factor (`Authentication`, app/controllers/concerns/authentication.rb):
 //!   `two_factor_pending_user_id`, `two_factor_pending_expires_at` (epoch seconds) and
-//!   `two_factor_pending_method`;
+//!   `two_factor_pending_method`, and, from a password sign-in, `two_factor_pending_password`
+//!   (Smartfire's proof of the checked password and the matched secondary address, if any);
 //! - sudo mode (`SudoMode`, app/controllers/concerns/sudo_mode.rb): `sudo_verified_at` (epoch
 //!   seconds) and the stashed `sudo_pending_request`;
 //! - Google step-up (`TwoFactorReauthentication`): `two_factor_reauthenticated_at`;
@@ -22,15 +23,22 @@ use serde_json::{Map, Value, json};
 use std::sync::LazyLock;
 
 use super::ruby_to_i;
+use crate::authentication::PasswordSignInProof;
 
 pub const TWO_FACTOR_PENDING_USER_KEY: &str = "two_factor_pending_user_id";
 pub const TWO_FACTOR_PENDING_EXPIRY_KEY: &str = "two_factor_pending_expires_at";
 pub const TWO_FACTOR_PENDING_METHOD_KEY: &str = "two_factor_pending_method";
+pub const TWO_FACTOR_PENDING_PASSWORD_KEY: &str = "two_factor_pending_password";
 /// `TWO_FACTOR_PENDING_TTL = 10.minutes`
 pub const TWO_FACTOR_PENDING_TTL: SignedDuration = SignedDuration::from_mins(10);
 
 /// `SudoMode::VERIFIED_SESSION_KEY`
 pub const SUDO_VERIFIED_KEY: &str = "sudo_verified_at";
+pub const SUDO_VERIFIED_SESSION_KEY: &str = "sudo_verified_session_id";
+pub const GOOGLE_OAUTH_STATE_KEY: &str = "google_oauth_state";
+/// The database session whose credentialed sign-in (password or Google) still owes its post-login
+/// sudo window until mandatory two-step enrollment finishes. Transfer sign-ins never set it.
+pub const POST_ENROLLMENT_SUDO_SESSION_KEY: &str = "post_enrollment_sudo_session_id";
 /// `SudoMode::PENDING_SESSION_KEY`
 pub const SUDO_PENDING_KEY: &str = "sudo_pending_request";
 /// The SPA's Google confirmation this session finished: its attempt id, who confirmed, when, and the
@@ -45,6 +53,12 @@ pub const MAX_STORED_PARAMS_BYTES: usize = 2048;
 
 /// `TwoFactorReauthentication::REAUTH_SESSION_KEY`
 pub const REAUTH_KEY: &str = "two_factor_reauthenticated_at";
+/// Who finished the Google step-up, and in which database session. No Rails counterpart.
+pub const REAUTH_USER_KEY: &str = "two_factor_reauthenticated_user_id";
+pub const REAUTH_SESSION_KEY: &str = "two_factor_reauthenticated_session_id";
+/// The step-up's single-use token, which the protected write spends in its own transaction
+/// (`Tx::spend_confirmation`). No Rails counterpart.
+pub const REAUTH_TOKEN_KEY: &str = "two_factor_reauthentication_token";
 /// `TwoFactorReauthentication::REAUTH_TTL = 10.minutes`
 pub const REAUTH_TTL: SignedDuration = SignedDuration::from_mins(10);
 
@@ -60,6 +74,25 @@ pub fn stash_two_factor_pending(session: &mut Session, user_id: i64, method: &st
         (now + TWO_FACTOR_PENDING_TTL).as_second(),
     );
     session.insert(TWO_FACTOR_PENDING_METHOD_KEY, method);
+}
+
+/// A password sign-in's proof of the password it checked, kept with its pending second factor;
+/// `None` for a sign-in by another method.
+pub fn stash_two_factor_pending_password(
+    session: &mut Session,
+    proof: Option<PasswordSignInProof>,
+) {
+    match proof {
+        Some(proof) => session.insert(TWO_FACTOR_PENDING_PASSWORD_KEY, json!(proof)),
+        None => {
+            session.remove(TWO_FACTOR_PENDING_PASSWORD_KEY);
+        }
+    }
+}
+
+/// The pending password sign-in's proof, if it has one.
+pub fn two_factor_pending_password(session: &Session) -> Option<PasswordSignInProof> {
+    serde_json::from_value(session.get(TWO_FACTOR_PENDING_PASSWORD_KEY)?.clone()).ok()
 }
 
 /// `two_factor_pending_user` up to its `User.active.find_by(id:)`: the id to look up, or `None`
@@ -103,6 +136,7 @@ pub fn clear_two_factor_pending(session: &mut Session) {
         TWO_FACTOR_PENDING_USER_KEY,
         TWO_FACTOR_PENDING_EXPIRY_KEY,
         TWO_FACTOR_PENDING_METHOD_KEY,
+        TWO_FACTOR_PENDING_PASSWORD_KEY,
     ] {
         session.remove(key);
     }
@@ -118,9 +152,53 @@ pub fn sudo_verified(session: &Session, now: Timestamp) -> bool {
     Timestamp::from_second(verified_at).is_ok_and(|verified_at| verified_at > now - SUDO_TIMEOUT)
 }
 
+/// `sudo_verified?` bound to the authenticated database session.
+pub fn sudo_verified_for_session(
+    session: &Session,
+    current_session_id: Option<i64>,
+    now: Timestamp,
+) -> bool {
+    let Some(current_session_id) = current_session_id else {
+        return false;
+    };
+    sudo_verified(session, now)
+        && session
+            .get(SUDO_VERIFIED_SESSION_KEY)
+            .and_then(Value::as_i64)
+            == Some(current_session_id)
+}
+
 /// `mark_sudo_verified!`
 pub fn mark_sudo_verified(session: &mut Session, now: Timestamp) {
     session.insert(SUDO_VERIFIED_KEY, now.as_second());
+}
+
+/// `mark_sudo_verified!` bound to the authenticated database session.
+pub fn mark_sudo_verified_for_session(session: &mut Session, session_id: i64, now: Timestamp) {
+    mark_sudo_verified(session, now);
+    session.insert(SUDO_VERIFIED_SESSION_KEY, session_id);
+}
+
+/// A credentialed sign-in into `session_id` that must finish two-step enrollment first: the
+/// enrollment grants the post-login sudo window the sign-in held back.
+pub fn defer_sudo_until_enrollment(session: &mut Session, session_id: i64, now: Timestamp) {
+    session.insert(
+        POST_ENROLLMENT_SUDO_SESSION_KEY,
+        json!({ "session_id": session_id, "at": now.as_second() }),
+    );
+}
+
+/// Takes the deferred post-login sudo, if it belongs to `session_id` and the sign-in was within
+/// [`SUDO_TIMEOUT`]: an enrollment finished long after an abandoned sign-in grants no sudo.
+pub fn take_deferred_sudo(session: &mut Session, session_id: i64, now: Timestamp) -> bool {
+    session
+        .remove(POST_ENROLLMENT_SUDO_SESSION_KEY)
+        .is_some_and(|value| {
+            value["session_id"].as_i64() == Some(session_id)
+                && value["at"]
+                    .as_i64()
+                    .is_some_and(|at| at > (now - SUDO_TIMEOUT).as_second())
+        })
 }
 
 /// What `store_sudo_pending_request` stashes: the request to continue once confirmed.
@@ -305,6 +383,65 @@ pub fn consume_google_reauthentication(session: &mut Session, now: Timestamp) ->
     !blank(&confirmed_at) && to_i(&confirmed_at) > (now - REAUTH_TTL).as_second()
 }
 
+/// [`mark_reauthenticated`] for `user_id` in the database session `session_id`, with a fresh
+/// single-use token. The caller issues the returned confirmation to the database
+/// (`Database::issue_confirmation`); a token it never issued spends nothing.
+pub fn mark_reauthenticated_for(
+    session: &mut Session,
+    user_id: i64,
+    session_id: i64,
+    now: Timestamp,
+) -> GoogleReauthentication {
+    mark_reauthenticated(session, now);
+    session.insert(REAUTH_USER_KEY, user_id);
+    session.insert(REAUTH_SESSION_KEY, session_id);
+    let token: String = rand::random::<[u8; 16]>()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    session.insert(REAUTH_TOKEN_KEY, token.clone());
+    GoogleReauthentication {
+        token,
+        expires_at: now + REAUTH_TTL,
+    }
+}
+
+/// A Google step-up: its token, good until `expires_at`. Taken from the session, the session's
+/// copy is gone, but other requests carrying the same cookie still hold theirs, so the protected
+/// write must also spend the token in its transaction.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GoogleReauthentication {
+    pub token: String,
+    pub expires_at: Timestamp,
+}
+
+/// [`consume_google_reauthentication`] that holds only for the member and database session that
+/// finished it, and carries its single-use token. A missing token or a missing or different
+/// binding fails closed, and the step-up is taken from the session either way.
+pub fn consume_google_reauthentication_for(
+    session: &mut Session,
+    user_id: i64,
+    session_id: Option<i64>,
+    now: Timestamp,
+) -> Option<GoogleReauthentication> {
+    let bound_user = session.remove(REAUTH_USER_KEY).and_then(|v| v.as_i64());
+    let bound_session = session.remove(REAUTH_SESSION_KEY).and_then(|v| v.as_i64());
+    let token = session
+        .remove(REAUTH_TOKEN_KEY)
+        .filter(|v| !blank(v))
+        .and_then(|v| v.as_str().map(str::to_owned));
+    let confirmed_at = session.get(REAUTH_KEY).map(to_i);
+    let fresh = consume_google_reauthentication(session, now);
+    let bound = session_id.is_some() && bound_user == Some(user_id) && bound_session == session_id;
+    let (true, true, Some(token), Some(confirmed_at)) = (fresh, bound, token, confirmed_at) else {
+        return None;
+    };
+    Some(GoogleReauthentication {
+        token,
+        expires_at: Timestamp::from_second(confirmed_at).ok()? + REAUTH_TTL,
+    })
+}
+
 // --- Starting a session ------------------------------------------------------------------------
 
 /// What `start_new_session_for` drops first: a different member signing in on this browser must
@@ -313,9 +450,15 @@ pub fn consume_google_reauthentication(session: &mut Session, now: Timestamp) ->
 pub fn clear_confirmations(session: &mut Session) {
     for key in [
         SUDO_VERIFIED_KEY,
+        SUDO_VERIFIED_SESSION_KEY,
         SUDO_PENDING_KEY,
         SUDO_ATTEMPT_KEY,
         REAUTH_KEY,
+        REAUTH_USER_KEY,
+        REAUTH_SESSION_KEY,
+        REAUTH_TOKEN_KEY,
+        POST_ENROLLMENT_SUDO_SESSION_KEY,
+        GOOGLE_OAUTH_STATE_KEY,
     ] {
         session.remove(key);
     }
@@ -396,6 +539,14 @@ mod tests {
     /// The session Rails wrote, as the kit loads it.
     fn rails_session(vectors: &Value) -> Session {
         let jar = jar(vectors, vectors["session_keys"]["raw"].as_str());
+        let mut session = Session::new(SessionConfig::default());
+        session.load(&jar);
+        session
+    }
+
+    /// A loaded session with no cookie yet.
+    fn empty_session() -> Session {
+        let jar = jar(&vectors(), None);
         let mut session = Session::new(SessionConfig::default());
         session.load(&jar);
         session
@@ -519,6 +670,132 @@ mod tests {
             .join("../../target/campfire_session_keys_rust_output.json");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, serde_json::to_string_pretty(&output).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_google_step_up_holds_only_for_its_member_and_database_session() {
+        let now = Timestamp::from_second(1_800_000_000).unwrap();
+        let mut session = empty_session();
+        for (user_id, session_id, holds) in [
+            (7, Some(70), true),
+            (8, Some(70), false),
+            (7, Some(71), false),
+            (7, None, false),
+        ] {
+            mark_reauthenticated_for(&mut session, 7, 70, now);
+            let token = session
+                .get(REAUTH_TOKEN_KEY)
+                .unwrap()
+                .as_str()
+                .unwrap()
+                .to_owned();
+            assert_eq!(
+                consume_google_reauthentication_for(&mut session, user_id, session_id, now),
+                holds.then(|| GoogleReauthentication {
+                    token,
+                    expires_at: now + REAUTH_TTL,
+                }),
+                "{user_id} {session_id:?}"
+            );
+            for key in [
+                REAUTH_KEY,
+                REAUTH_USER_KEY,
+                REAUTH_SESSION_KEY,
+                REAUTH_TOKEN_KEY,
+            ] {
+                assert!(!session.contains_key(key), "spent: {key}");
+            }
+        }
+        mark_reauthenticated(&mut session, now);
+        assert!(
+            consume_google_reauthentication_for(&mut session, 7, Some(70), now).is_none(),
+            "an unbound step-up confirms nothing"
+        );
+        mark_reauthenticated_for(&mut session, 7, 70, now);
+        session.remove(REAUTH_TOKEN_KEY);
+        assert!(
+            consume_google_reauthentication_for(&mut session, 7, Some(70), now).is_none(),
+            "a step-up without its single-use token confirms nothing"
+        );
+        mark_reauthenticated_for(&mut session, 7, 70, now - REAUTH_TTL);
+        assert!(consume_google_reauthentication_for(&mut session, 7, Some(70), now).is_none());
+    }
+
+    #[test]
+    fn each_google_step_up_gets_its_own_token() {
+        let now = Timestamp::from_second(1_800_000_000).unwrap();
+        let mut first = empty_session();
+        let mut second = empty_session();
+        let issued = mark_reauthenticated_for(&mut first, 7, 70, now);
+        mark_reauthenticated_for(&mut second, 7, 70, now);
+        assert_ne!(first.get(REAUTH_TOKEN_KEY), second.get(REAUTH_TOKEN_KEY));
+        assert_eq!(
+            issued,
+            GoogleReauthentication {
+                token: first
+                    .get(REAUTH_TOKEN_KEY)
+                    .unwrap()
+                    .as_str()
+                    .unwrap()
+                    .to_owned(),
+                expires_at: now + REAUTH_TTL,
+            },
+            "the confirmation to issue is the one the session holds"
+        );
+    }
+
+    #[test]
+    fn deferred_post_login_sudo_belongs_to_its_session_and_is_taken_once() {
+        let now = Timestamp::from_second(1_800_000_000).unwrap();
+        let mut session = empty_session();
+        assert!(!take_deferred_sudo(&mut session, 70, now));
+        defer_sudo_until_enrollment(&mut session, 70, now);
+        assert!(
+            !take_deferred_sudo(&mut session, 71, now),
+            "another session's"
+        );
+        assert!(
+            !take_deferred_sudo(&mut session, 70, now),
+            "spent by the mismatch"
+        );
+        defer_sudo_until_enrollment(&mut session, 70, now);
+        assert!(take_deferred_sudo(&mut session, 70, now));
+        assert!(!take_deferred_sudo(&mut session, 70, now));
+        defer_sudo_until_enrollment(&mut session, 70, now);
+        mark_reauthenticated_for(&mut session, 7, 70, Timestamp::from_second(1).unwrap());
+        clear_confirmations(&mut session);
+        for key in [
+            POST_ENROLLMENT_SUDO_SESSION_KEY,
+            REAUTH_KEY,
+            REAUTH_USER_KEY,
+            REAUTH_SESSION_KEY,
+            REAUTH_TOKEN_KEY,
+        ] {
+            assert!(!session.contains_key(key), "{key}");
+        }
+    }
+
+    #[test]
+    fn deferred_post_login_sudo_expires_with_the_sudo_window() {
+        let signed_in = Timestamp::from_second(1_800_000_000).unwrap();
+        let mut session = empty_session();
+        defer_sudo_until_enrollment(&mut session, 70, signed_in);
+        assert!(
+            !take_deferred_sudo(&mut session, 70, signed_in + SUDO_TIMEOUT),
+            "an abandoned sign-in's marker grants no sudo once the window has passed"
+        );
+        assert!(!session.contains_key(POST_ENROLLMENT_SUDO_SESSION_KEY));
+        defer_sudo_until_enrollment(&mut session, 70, signed_in);
+        assert!(take_deferred_sudo(
+            &mut session,
+            70,
+            signed_in + SUDO_TIMEOUT - SignedDuration::from_secs(1)
+        ));
+        session.insert(POST_ENROLLMENT_SUDO_SESSION_KEY, 70);
+        assert!(
+            !take_deferred_sudo(&mut session, 70, signed_in),
+            "a marker without its time grants nothing"
+        );
     }
 
     #[test]

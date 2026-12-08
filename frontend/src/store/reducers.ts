@@ -11,7 +11,12 @@ import {
  * engine's clock agree) and returns the next. `store.ts` wraps them in `setState`.
  */
 
-import { applyActivityItem, removeActivityItem } from "./activity.ts";
+import {
+  applyActivityItem,
+  applyActivityRead,
+  noteActivityIgnoresChanged,
+  removeActivityItem,
+} from "./activity.ts";
 import { applyAgentStatus, applyAgentSteps } from "./agents.ts";
 import { applyApprovalUpdated, approvalRequested } from "./approvals.ts";
 import {
@@ -23,8 +28,10 @@ import {
 } from "./cards.ts";
 import { isRemovedThread, updateConversationRoom } from "./conversations.ts";
 import { setHuddlePresence, setStage } from "./huddles.ts";
+import { noteMembershipChanges } from "./membership-changes.ts";
 import { mergeSavedMarks, setPinState, setReactions } from "./message-extras.ts";
 import type {
+  ConnectionStatus,
   Me,
   MessageDTO,
   MessagePage,
@@ -35,6 +42,7 @@ import type {
   Sidebar,
   SidebarRow,
   SyncEvent,
+  ThreadMembership,
   Timeline,
   User,
   UserPresence,
@@ -42,6 +50,7 @@ import type {
 import { isNoteToSelf } from "./note-to-self.ts";
 import { compareMessages, insertOrdered, mergeUserList } from "./ordering.ts";
 import { removeCategory, replyCategories, upsertCategory } from "./organize.ts";
+import { detailWithRowFacts } from "./room-facts.ts";
 import {
   changedRowIds,
   claimDivider,
@@ -56,7 +65,13 @@ import { applySavedChange, dropSavedForMessage } from "./saved-list.ts";
 import { applyScheduled, removeScheduled } from "./scheduled.ts";
 import { compareSnapshots } from "./snapshot-order.ts";
 import { emptyTimeline, type State, TOMBSTONE_TTL_MS, TYPING_TTL_MS } from "./state.ts";
-import { regainThread, removeThread, setThreadIndicator, setThreadUnread } from "./threads.ts";
+import {
+  receiveThreadUnread,
+  regainThread,
+  removeThread,
+  setThreadIndicator,
+  setThreadUnread,
+} from "./threads.ts";
 import { receiveWorkThread } from "./work.ts";
 import { setWorkspaceBranding, setWorkspaceStyles } from "./workspace.ts";
 
@@ -69,6 +84,7 @@ export function setMe(state: State, me: Me): State {
   ) {
     me = {
       ...me,
+      presenceSetting: state.me.presenceSetting,
       preferences: {
         ...me.preferences,
         settingsRevision: state.me.preferences.settingsRevision,
@@ -82,25 +98,139 @@ export function setMe(state: State, me: Me): State {
   return { ...state, me, users: mergeUserList(state.users, [me.user]) };
 }
 
+export function setConnection(state: State, connection: ConnectionStatus): State {
+  if (state.connection === connection) {
+    return state;
+  }
+
+  const base: State = { ...state, connection, sidebarCaughtUp: false };
+
+  if (connection === "online") {
+    return base;
+  }
+
+  const viewerId = state.me?.user.id ?? state.boot?.user.id;
+
+  if (viewerId === undefined) {
+    return base;
+  }
+
+  const clock = state.presenceClock + 1;
+  const presenceLiveAt = { ...state.presenceLiveAt, [viewerId]: clock };
+
+  if (state.presence[viewerId] === undefined) {
+    return { ...base, presenceClock: clock, presenceLiveAt };
+  }
+
+  const presence = { ...state.presence };
+
+  delete presence[viewerId];
+
+  return { ...base, presence, presenceClock: clock, presenceLiveAt };
+}
+
+/** Reserves a monotonic request generation for an HTTP presence snapshot read. */
+export function beginPresenceRead(state: State): State {
+  const clock = state.presenceClock + 1;
+
+  return { ...state, presenceClock: clock, lastPresenceRead: clock };
+}
+
+/**
+ * The viewer put `roomId` away (closed, left or deleted it): Home stops offering it as the room
+ * to go back to. Other rooms' `lastRoomId` stays.
+ */
+export function clearLastRoom(state: State, roomId: number): State {
+  if (state.me === null || state.me.lastRoomId !== roomId) {
+    return state;
+  }
+
+  return { ...state, me: { ...state.me, lastRoomId: null } };
+}
+
 export function mergeUsers(state: State, users: readonly User[]): State {
   return { ...state, users: mergeUserList(state.users, users) };
 }
 
-export function setPresence(state: State, list: readonly UserPresence[]): State {
+export function setPresence(state: State, list: readonly UserPresence[], readGen?: number): State {
+  if (readGen !== undefined) {
+    let next: Record<number, UserPresence> | null = null;
+    let readAt: Record<number, number> | null = null;
+
+    const disconnectedViewerId =
+      state.connection === "online" ? undefined : (state.me?.user.id ?? state.boot?.user.id);
+
+    for (const entry of list) {
+      if (
+        entry.userId === disconnectedViewerId ||
+        (state.presenceLiveAt[entry.userId] ?? 0) > readGen ||
+        (state.presenceReadAt[entry.userId] ?? 0) > readGen
+      ) {
+        continue;
+      }
+
+      const current = (next ?? state.presence)[entry.userId];
+
+      const changed =
+        current?.presence !== entry.presence || current.statusText !== entry.statusText;
+
+      if (changed) {
+        next ??= { ...state.presence };
+        next[entry.userId] = entry;
+      }
+
+      if (((readAt ?? state.presenceReadAt)[entry.userId] ?? 0) < readGen) {
+        readAt ??= { ...state.presenceReadAt };
+        readAt[entry.userId] = readGen;
+      }
+    }
+
+    if (next === null && readAt === null) {
+      return state;
+    }
+
+    return {
+      ...state,
+      presence: next ?? state.presence,
+      presenceReadAt: readAt ?? state.presenceReadAt,
+    };
+  }
+
   let next: Record<number, UserPresence> | null = null;
+  let liveAt: Record<number, number> | null = null;
+  let clock = state.presenceClock;
 
   for (const entry of list) {
     const current = (next ?? state.presence)[entry.userId];
+    const changed = current?.presence !== entry.presence || current.statusText !== entry.statusText;
 
-    if (current?.presence === entry.presence && current.statusText === entry.statusText) {
-      continue;
+    if (changed) {
+      next ??= { ...state.presence };
+      next[entry.userId] = entry;
     }
 
-    next ??= { ...state.presence };
-    next[entry.userId] = entry;
+    const lastLive = (liveAt ?? state.presenceLiveAt)[entry.userId] ?? 0;
+
+    if (changed || lastLive < state.lastPresenceRead) {
+      if (liveAt === null) {
+        liveAt = { ...state.presenceLiveAt };
+        clock += 1;
+      }
+
+      liveAt[entry.userId] = clock;
+    }
   }
 
-  return next === null ? state : { ...state, presence: next };
+  if (next === null && liveAt === null) {
+    return state;
+  }
+
+  return {
+    ...state,
+    presence: next ?? state.presence,
+    presenceClock: clock,
+    presenceLiveAt: liveAt ?? state.presenceLiveAt,
+  };
 }
 
 function sortSidebarOrder(rows: Readonly<Record<number, SidebarRow>>): readonly number[] {
@@ -221,6 +351,120 @@ export function markRoomRead(state: State, roomId: number): State {
           membership: { ...row.membership, unreadAt: null },
         },
   );
+}
+
+/**
+ * Explicit bulk room read (`POST /rooms/read`): clears root unread state, mention/thread pills,
+ * and loaded thread unread flags for every named room in one step.
+ */
+export function markRoomsRead(state: State, roomIds: readonly number[]): State {
+  if (roomIds.length === 0) {
+    return state;
+  }
+
+  const targetRooms = new Set(roomIds);
+  let rowsChanged = false;
+  const rows = { ...state.sidebar.rows };
+
+  for (const roomId of targetRooms) {
+    const row = rows[roomId];
+
+    if (
+      row === undefined ||
+      (row.unreadCount === 0 &&
+        row.notificationCount === 0 &&
+        row.threadNotificationCount === 0 &&
+        row.mentionCount === 0 &&
+        row.membership.unreadAt === null)
+    ) {
+      continue;
+    }
+
+    rowsChanged = true;
+    rows[roomId] = {
+      ...row,
+      unreadCount: 0,
+      notificationCount: 0,
+      threadNotificationCount: 0,
+      mentionCount: 0,
+      membership: { ...row.membership, unreadAt: null },
+    };
+  }
+
+  const readThreads: number[] = [];
+  const threadMemberships = { ...state.threadMemberships };
+
+  for (const [id, membership] of Object.entries(state.threadMemberships)) {
+    const thread = state.threads[Number(id)];
+
+    if (
+      membership !== null &&
+      membership.unreadAt !== null &&
+      thread !== undefined &&
+      targetRooms.has(thread.roomId)
+    ) {
+      readThreads.push(Number(id));
+      threadMemberships[Number(id)] = { ...membership, unreadAt: null };
+    }
+  }
+
+  if (!rowsChanged && readThreads.length === 0) {
+    return state;
+  }
+
+  return {
+    ...noteMembershipChanges(state, readThreads),
+    sidebar: rowsChanged ? { ...state.sidebar, rows } : state.sidebar,
+    threadMemberships: readThreads.length > 0 ? threadMemberships : state.threadMemberships,
+  };
+}
+
+export interface RoomReadRollback {
+  readonly rows: ReadonlyMap<
+    number,
+    { readonly before: SidebarRow; readonly optimistic: SidebarRow }
+  >;
+  readonly threadMemberships: ReadonlyMap<
+    number,
+    {
+      readonly roomId: number | null;
+      readonly before: ThreadMembership | null;
+      readonly optimistic: ThreadMembership | null;
+    }
+  >;
+}
+
+/** Restores only rows and thread memberships still holding our optimistic mark-read copies. */
+export function rollbackRoomsRead(state: State, rollback: RoomReadRollback): State {
+  let rowsChanged = false;
+  const rows = { ...state.sidebar.rows };
+
+  for (const [roomId, entry] of rollback.rows) {
+    if (rows[roomId] === entry.optimistic) {
+      rows[roomId] = entry.before;
+      rowsChanged = true;
+    }
+  }
+
+  const restored: number[] = [];
+  const threadMemberships = { ...state.threadMemberships };
+
+  for (const [threadId, entry] of rollback.threadMemberships) {
+    if (threadMemberships[threadId] === entry.optimistic) {
+      threadMemberships[threadId] = entry.before;
+      restored.push(threadId);
+    }
+  }
+
+  if (!rowsChanged && restored.length === 0) {
+    return state;
+  }
+
+  return {
+    ...noteMembershipChanges(state, restored),
+    sidebar: rowsChanged ? { ...state.sidebar, rows } : state.sidebar,
+    threadMemberships: restored.length > 0 ? threadMemberships : state.threadMemberships,
+  };
 }
 
 function timelineOf(state: State, roomId: number): Timeline {
@@ -877,7 +1121,11 @@ export function setBlocks(
 ): State {
   const ignores = applyBlockSnapshot(state.ignores, snapshot, coveredAt, state.me?.user.id ?? null);
 
-  return ignores === state.ignores ? state : { ...state, ignores };
+  if (ignores === state.ignores) {
+    return state;
+  }
+
+  return noteActivityIgnoresChanged({ ...state, ignores }, state.ignores);
 }
 
 /**
@@ -887,7 +1135,15 @@ export function setBlocks(
 export function applyBlockState(state: State, change: BlockState): State {
   const ignores = applyBlockChange(state.ignores, change, state.me?.user.id ?? null);
 
-  return ignores === state.ignores ? state : { ...state, ignores };
+  if (ignores === state.ignores) {
+    return state;
+  }
+
+  return noteActivityIgnoresChanged({ ...state, ignores }, state.ignores, {
+    userId: change.userId,
+    ignored: change.ignoredByMe,
+    revision: change.revision,
+  });
 }
 
 /** A change may have been missed: the ignore set is stale until a later request lands. */
@@ -1056,14 +1312,7 @@ function setDetailRow(state: State, row: SidebarRow): State {
         ...loaded,
         // The patch retired the read that had set loading; that read must not land later.
         status: loaded.status === "loading" ? "ready" : loaded.status,
-        detail: {
-          ...loaded.detail,
-          room: row.room,
-          membership: row.membership,
-          displayName: row.displayName,
-          sidebarDisplayName: row.sidebarDisplayName,
-          directMemberIds: row.directMemberIds,
-        },
+        detail: detailWithRowFacts(loaded.detail, row),
       },
     },
   };
@@ -1247,6 +1496,9 @@ export function applyEvents(
         }
 
         break;
+      case "activity.read":
+        next = applyActivityRead(next, event.data);
+        break;
       case "scheduled.changed":
         next = applyScheduled(next, event.data);
         break;
@@ -1274,7 +1526,12 @@ export function applyEvents(
       case "thread.unread":
         next = event.data.refreshOnly
           ? next
-          : setThreadUnread(next, event.data.threadId, new Date(now).toISOString());
+          : receiveThreadUnread(
+              next,
+              event.data.threadId,
+              event.data.roomId,
+              new Date(now).toISOString(),
+            );
         break;
       case "thread.read":
         next = setThreadUnread(next, event.data.threadId, null);
@@ -1360,6 +1617,7 @@ export function applyEvents(
         syncTouchedRooms(state, next, events),
         syncTouchedCategories(events),
         syncReadRooms(events),
+        syncShownRooms(state, next, events),
       )
     : next;
 }
@@ -1386,6 +1644,49 @@ function syncTouchedRooms(
       case "room.read":
       case "room.unread":
         ids.add(event.data.roomId);
+        break;
+    }
+  }
+
+  return [...ids];
+}
+
+/**
+ * The rooms whose row a sync batch put in or took out of the sidebar: every room a
+ * `sidebar.row.*` event names, and every row that appeared or went. A read (`room.read`,
+ * `room.unread`) or a new message's count isn't one, so it can't hold back a confirmed removal.
+ */
+function syncShownRooms(
+  before: State,
+  after: State,
+  events: readonly SyncEvent[],
+): readonly number[] {
+  const ids = new Set(
+    changedRowIds(before.sidebar.rows, after.sidebar.rows).filter(
+      (roomId) =>
+        (before.sidebar.rows[roomId] === undefined) !== (after.sidebar.rows[roomId] === undefined),
+    ),
+  );
+
+  for (const event of events) {
+    switch (event.type) {
+      case "sidebar.row.upserted":
+        ids.add(event.data.room.id);
+        break;
+      case "sidebar.row.removed":
+        ids.add(event.data.roomId);
+        break;
+      case "room.unread":
+        // A root message in a DM reopens it on the server, so a close reply in flight must not
+        // hide the row before `direct_preview_later`'s upsert lands.
+        if (
+          event.data.messageId !== null &&
+          (after.sidebar.rows[event.data.roomId]?.room.kind === "direct" ||
+            before.sidebar.rows[event.data.roomId]?.room.kind === "direct")
+        ) {
+          ids.add(event.data.roomId);
+        }
+
         break;
     }
   }

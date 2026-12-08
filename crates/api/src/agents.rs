@@ -11,7 +11,7 @@ use campfire_app::app::{AppCtx, AppState};
 use campfire_controllers::controllers::agent_approvals::{self as classic, Decided};
 use campfire_db::models::agent_posting::{self, Cap};
 use campfire_db::models::agent_profile::{self, DirectoryRecord};
-use campfire_db::{Agent, AgentApproval, Connection, Membership, Room, Timestamp, User};
+use campfire_db::{Agent, AgentApproval, Connection, Membership, Room, Snapshot, Timestamp, User};
 use campfire_kit::{Ctx, Error, Result, StatusCode};
 use campfire_runtime::concerns::{self, AuthenticatedBy};
 use campfire_runtime::context::db_error;
@@ -83,6 +83,7 @@ fn directory_row(record: &DirectoryRecord) -> api::AgentDirectoryRow {
         owner_id: record.owner.as_ref().map(|owner| owner.id),
         status: dto::agent_status(&record.status),
         status_note: record.status_note.clone(),
+        paused: record.paused,
         suspended: record.suspended,
         created_at: dto::time(record.created_at),
         updated_at: dto::row_version(record.updated_at),
@@ -106,6 +107,7 @@ fn agent_row(conn: &Connection, agent: &Agent) -> campfire_db::Result<api::Agent
         owner_id,
         status: dto::agent_status(&agent.status),
         status_note: agent.status_note.clone(),
+        paused: agent.paused(),
         suspended: agent.suspended_at.is_some(),
         created_at: dto::time(agent.created_at),
         updated_at: dto::row_version(agent.updated_at),
@@ -278,14 +280,20 @@ async fn show_agent(c: &mut Ctx) -> Result {
     c.json(StatusCode::OK, &profile)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum ApprovalScope {
+    Agent(i64),
+    SwarmBoard(Option<i64>),
+}
+
 /// Builds [`api::AgentApproval`]s for one viewer: their room names and their right to approve
 /// (`approvable_by`, read once per kind of action) and deny (`decidable_by`).
 pub(crate) struct ApprovalCards<'a> {
     conn: &'a Connection,
     viewer: &'a User,
     rooms: HashMap<i64, Option<String>>,
-    approvable: HashMap<(i64, bool), bool>,
-    deniable: HashMap<i64, bool>,
+    approvable: HashMap<(ApprovalScope, bool), bool>,
+    deniable: HashMap<ApprovalScope, bool>,
 }
 
 impl<'a> ApprovalCards<'a> {
@@ -326,20 +334,24 @@ impl<'a> ApprovalCards<'a> {
         now: Timestamp,
     ) -> campfire_db::Result<api::AgentApproval> {
         let admin_only = approval.github_action() || approval.fizzy_action();
-        let approvable = match self.approvable.get(&(approval.agent_id, admin_only)) {
+        let scope = if approval.swarm_review() {
+            ApprovalScope::SwarmBoard(approval.room_id)
+        } else {
+            ApprovalScope::Agent(approval.agent_id)
+        };
+        let approvable = match self.approvable.get(&(scope, admin_only)) {
             Some(allowed) => *allowed,
             None => {
                 let allowed = approval.approvable_by(self.conn, self.viewer)?;
-                self.approvable
-                    .insert((approval.agent_id, admin_only), allowed);
+                self.approvable.insert((scope, admin_only), allowed);
                 allowed
             }
         };
-        let deniable = match self.deniable.get(&approval.agent_id) {
+        let deniable = match self.deniable.get(&scope) {
             Some(allowed) => *allowed,
             None => {
                 let allowed = approval.decidable_by(self.conn, self.viewer)?;
-                self.deniable.insert(approval.agent_id, allowed);
+                self.deniable.insert(scope, allowed);
                 allowed
             }
         };
@@ -383,6 +395,9 @@ impl<'a> ApprovalCards<'a> {
 /// The approvals page's audience: an active human administrator or the agent's owner, while the
 /// agent's user is active. Anyone else gets a 404, as in the classic app.
 fn manages_approvals(conn: &Connection, agent: &Agent, viewer: &User) -> campfire_db::Result<bool> {
+    if AgentApproval::has_reviews_for_manager(conn, agent.id, viewer.id)? {
+        return Ok(true);
+    }
     let Some(bot) = User::find_by_id(conn, agent.user_id)? else {
         return Ok(false);
     };
@@ -409,113 +424,138 @@ async fn list_approvals(c: &mut Ctx) -> Result {
             None => return Err(fail(c, validation("before", "is invalid"))),
         },
     };
-    let lookup = viewer.clone();
-    let agent = c
-        .app()
-        .db
-        .read(move |conn| {
+    let db = &c.app().db;
+    let status = filter.clone();
+    let selected_at = now(c);
+    let viewer_id = viewer.id;
+    let pending = db
+        .read_snapshot(move |conn| {
             let Some(agent) = Agent::find(conn, id)? else {
                 return Ok(None);
             };
-            Ok(manages_approvals(conn, &agent, &lookup)?.then_some(agent))
+            if !manages_approvals(conn, &agent, &viewer)? {
+                return Ok(None);
+            }
+            let rows = AgentApproval::history_page_for_viewer(
+                conn,
+                id,
+                status.as_deref(),
+                selected_at,
+                before,
+                viewer_id,
+            )?;
+            Ok(Some(
+                rows.into_iter()
+                    .take(PAGE)
+                    .filter(|row| row.status == "pending")
+                    .collect::<Vec<_>>(),
+            ))
         })
         .await
         .map_err(db_error)?
         .ok_or(Error::NotFound)?;
-    let status = filter.clone();
-    let selected_at = now(c);
-    let mut rows = c
-        .app()
-        .db
-        .read(move |conn| {
-            AgentApproval::history_page_before(conn, id, status.as_deref(), selected_at, before)
+    // Settle overdue requests on the page as the classic page does. The guarded expiry
+    // write reloads each request (including pending rows that cross their deadline while
+    // waiting for the writer), then the final page is selected from a fresh snapshot.
+    if pending.iter().any(|row| row.expires_at <= selected_at) {
+        db.write(move |tx| {
+            for mut row in pending {
+                if row.expires_at <= tx.now() {
+                    row.expire_if_due(tx)?;
+                }
+            }
+            Ok(())
         })
         .await
         .map_err(db_error)?;
+    }
     #[cfg(feature = "test-support")]
-    crate::test_hooks::after_approval_page_read(id).await;
-    let more = rows.len() > PAGE;
-    rows.truncate(PAGE);
-    let next_cursor = rows
-        .last()
-        .filter(|_| more)
-        .map(|row| crate::cursor::encode_id(row.id));
-    // Listing settles the overdue requests on the page first, as the classic page does: the
-    // guarded expiry write reloads each one in the writer.
-    if rows
-        .iter()
-        .any(|row| row.status == "pending" && row.expires_at <= selected_at)
-    {
-        rows = c
-            .app()
-            .db
-            .write(move |tx| {
-                for row in &mut rows {
-                    if row.status == "pending" && row.expires_at <= tx.now() {
-                        row.expire_if_due(tx)?;
-                    }
-                }
-                Ok(rows)
-            })
-            .await
-            .map_err(db_error)?;
-    }
-    // This timestamp preceded the row read. A pending snapshot must not acquire an expiry
-    // revision from a later clock after another request has already decided that row.
-    let now = selected_at;
-    if let Some(status) = filter
-        .as_deref()
-        .filter(|status| matches!(*status, "pending" | "expired"))
-    {
-        rows.retain(|row| row.effective_status(now) == status);
-    }
+    crate::test_hooks::before_approval_page_snapshot(db.path(), id).await;
     let secrets = c.app().secrets.clone();
-    let page = c
-        .app()
-        .db
-        .read(move |conn| {
+    let page = db
+        .read_snapshot(move |conn| {
+            let (Some(agent), Some(viewer)) =
+                (Agent::find(conn, id)?, User::find_by_id(conn, viewer_id)?)
+            else {
+                return Ok(None);
+            };
+            if !manages_approvals(conn, &agent, &viewer)? {
+                return Ok(None);
+            }
+            let mut rows = AgentApproval::history_page_for_viewer(
+                conn,
+                id,
+                filter.as_deref(),
+                selected_at,
+                before,
+                viewer_id,
+            )?;
+            let more = rows.len() > PAGE;
+            rows.truncate(PAGE);
+            let next_cursor = rows
+                .last()
+                .filter(|_| more)
+                .map(|row| crate::cursor::encode_id(row.id));
             let mut cards = ApprovalCards::new(conn, &viewer);
             let approvals = rows
                 .iter()
-                .map(|row| cards.card(row, agent.user_id, now))
+                .map(|row| cards.card(row, agent.user_id, selected_at))
                 .collect::<campfire_db::Result<Vec<_>>>()?;
             let people = std::iter::once(agent.user_id)
                 .chain(rows.iter().filter_map(|row| row.decided_by_id))
                 .collect::<BTreeSet<_>>();
-            Ok(api::AgentApprovalPage {
+            Ok(Some(api::AgentApprovalPage {
                 approvals,
-                users: dto::users(conn, &secrets, people, now)?,
+                users: dto::users(conn, &secrets, people, selected_at)?,
                 next_cursor,
-            })
+            }))
         })
         .await
-        .map_err(db_error)?;
+        .map_err(db_error)?
+        .ok_or(Error::NotFound)?;
+    #[cfg(feature = "test-support")]
+    crate::test_hooks::after_approval_page_read(id).await;
     c.json(StatusCode::OK, &page)
 }
 
-/// One approval as `viewer` sees it, with the page's `users`; `None` once they may not decide it.
+/// One approval as the viewer sees it, with the page's `users`; `None` once they may not decide it.
 pub(crate) fn approval_update(
-    conn: &Connection,
+    snapshot: &Snapshot<'_>,
     app: &AppState,
     approval_id: i64,
-    viewer: &User,
+    viewer_id: i64,
     now: Timestamp,
 ) -> campfire_db::Result<Option<api::ApprovalUpdated>> {
-    let Some(approval) = AgentApproval::find(conn, approval_id)? else {
+    let Some(viewer) = User::find_by_id(snapshot, viewer_id)? else {
         return Ok(None);
     };
-    let Some(agent) = Agent::find(conn, approval.agent_id)? else {
+    let Some(approval) = AgentApproval::find(snapshot, approval_id)? else {
         return Ok(None);
     };
-    if !manages_approvals(conn, &agent, viewer)? {
+    if !approval.decidable_by(snapshot, &viewer)? {
         return Ok(None);
     }
-    let card = ApprovalCards::new(conn, viewer).card(&approval, agent.user_id, now)?;
+    let agent_user_id = match Agent::find(snapshot, approval.agent_id)? {
+        Some(agent) => agent.user_id,
+        None if approval.swarm_review() => {
+            let Some(id) = approval
+                .payload
+                .as_deref()
+                .and_then(|value| serde_json::from_str::<serde_json::Value>(value).ok())
+                .and_then(|payload| payload["agent_user_id"].as_i64())
+            else {
+                return Ok(None);
+            };
+            id
+        }
+        None => return Ok(None),
+    };
+    let card = ApprovalCards::new(snapshot, &viewer).card(&approval, agent_user_id, now)?;
     Ok(Some(api::ApprovalUpdated {
         users: dto::users(
-            conn,
+            snapshot,
             &app.secrets,
-            std::iter::once(agent.user_id).chain(approval.decided_by_id),
+            std::iter::once(agent_user_id).chain(approval.decided_by_id),
             now,
         )?,
         approval: card,
@@ -549,19 +589,20 @@ async fn decide_approval(c: &mut Ctx) -> Result {
         api::ApprovalDecision::Approved => "approved",
         api::ApprovalDecision::Denied => "denied",
     };
-    match classic::decide(c, viewer.clone(), id, decision, request.note).await? {
+    let viewer_id = viewer.id;
+    match classic::decide(c, viewer, id, decision, request.note).await? {
         Decided::NotFound => Err(Error::NotFound),
         Decided::Refused {
             status, message, ..
         } => Err(fail(
             c,
-            if status == StatusCode::FORBIDDEN {
-                api::ApiError::Forbidden { message }
-            } else {
-                api::ApiError::Validation {
+            match status {
+                StatusCode::FORBIDDEN => api::ApiError::Forbidden { message },
+                StatusCode::CONFLICT => api::ApiError::Conflict { message },
+                _ => api::ApiError::Validation {
                     message: message.clone(),
                     fields: [("base".to_string(), vec![message])].into(),
-                }
+                },
             },
         )),
         Decided::Applied { approval, .. } => {
@@ -570,7 +611,7 @@ async fn decide_approval(c: &mut Ctx) -> Result {
             let updated = c
                 .app()
                 .db
-                .read(move |conn| approval_update(conn, &app, id, &viewer, now))
+                .read_snapshot(move |snapshot| approval_update(snapshot, &app, id, viewer_id, now))
                 .await
                 .map_err(db_error)?
                 .ok_or(Error::NotFound)?;

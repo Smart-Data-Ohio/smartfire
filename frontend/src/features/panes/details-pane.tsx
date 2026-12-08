@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
-import { type ReactNode, useId } from "react";
+import { type ReactNode, Suspense, useId, useState } from "react";
 import type { RoomKind } from "../../gen/RoomKind.ts";
+import { lazyForUpdate as lazy } from "../../service-worker/lazy.ts";
 import { useStore } from "../../store/store.ts";
 import { Badge } from "../../ui/badge.tsx";
 import { Icon, type IconName } from "../../ui/icons/icon.tsx";
@@ -14,6 +15,7 @@ import { identityOf } from "../people/agent-identity.ts";
 import { UNKNOWN_NAME, useUser } from "../people/people.ts";
 import { ProfileHero } from "../people/profile-banner.tsx";
 import { UserAvatar } from "../people/user-avatar.tsx";
+import { leaveNoun } from "../rooms/room-forms.ts";
 import { RoomGlyph } from "../rooms/room-glyph.tsx";
 import { preloadRoomSettings, settingsOverState } from "../rooms/room-settings-host.tsx";
 import { RoomTopic } from "../rooms/room-topic.tsx";
@@ -23,6 +25,14 @@ import { PaneFrame, RoomName } from "./pane-frame.tsx";
 import { PaneListSkeleton } from "./pane-states.tsx";
 import { usePaneNavigation } from "./use-right-pane.ts";
 import "./details-pane.css";
+
+const LeaveRoomDialog = lazy(() => import("../rooms/leave-room-dialog.tsx"));
+
+/** The room whose "Leave …" confirmation shows (kept while it plays its exit). */
+interface Leaving {
+  readonly roomId: number;
+  readonly open: boolean;
+}
 
 const KIND_LABELS = {
   open: "Public channel",
@@ -57,16 +67,23 @@ function PaneRow({
   icon,
   label,
   value,
+  danger = false,
   onClick,
 }: {
   readonly icon: IconName;
   readonly label: string;
   readonly value?: ReactNode;
+  readonly danger?: boolean;
   readonly onClick: () => void;
 }) {
   return (
     <li>
-      <button type="button" className="details-row" onClick={onClick}>
+      <button
+        type="button"
+        className="details-row"
+        data-tone={danger ? "danger" : undefined}
+        onClick={onClick}
+      >
         <RowContent icon={icon} label={label} value={value} />
       </button>
     </li>
@@ -152,7 +169,8 @@ function DirectHero({ userId }: { readonly userId: number }) {
  * and the stage open their panes over this one (Back returns here); the notification level opens
  * the bell's menu, events the room's calendar, and settings the room's settings dialog. A DM has
  * its people actions instead of members, threads and settings, and a 1:1 DM the other side's
- * profile. Your note-to-self is you, with nothing to notify you of and nobody to add.
+ * profile; any other room can be left from here. Your note-to-self is you, with nothing to
+ * notify you of and nobody to add.
  */
 export function DetailsPane({ roomId }: { readonly roomId: number }) {
   const aboutId = useId();
@@ -163,6 +181,12 @@ export function DetailsPane({ roomId }: { readonly roomId: number }) {
   const self = useNoteToSelf(roomId);
   const viewerId = useViewerId();
   const viewerName = useViewerName();
+  const [leaving, setLeaving] = useState<Leaving | null>(null);
+
+  // Another room: a confirmation left open for the last one goes with it.
+  if (leaving !== null && leaving.roomId !== roomId) {
+    setLeaving(null);
+  }
 
   if (detail === null) {
     return (
@@ -175,11 +199,15 @@ export function DetailsPane({ roomId }: { readonly roomId: number }) {
   const kind = detail.room.kind;
   const isDirect = kind === "direct";
 
-  // A group everyone else left lists only you, but it's still the group, not your profile.
+  // A group everyone else left lists only you, but it's still the group, not your profile; a
+  // two-person group is still a group, not its other person's profile.
   const [only] = detail.directMemberIds;
 
   const otherId =
-    isDirect && detail.directMemberIds.length === 1 && (only !== viewerId || self)
+    isDirect &&
+    detail.directMemberIds.length === 1 &&
+    detail.groupCapable !== true &&
+    (only !== viewerId || self)
       ? only
       : undefined;
 
@@ -242,9 +270,7 @@ export function DetailsPane({ roomId }: { readonly roomId: number }) {
               onClick={() => push("members")}
             />
           )}
-          {isDirect ? null : (
-            <PaneRow icon="thread" label="Threads" onClick={() => push("threads")} />
-          )}
+          <PaneRow icon="thread" label="Threads" onClick={() => push("threads")} />
           <PaneRow
             icon="pin"
             label="Pinned messages"
@@ -265,6 +291,7 @@ export function DetailsPane({ roomId }: { readonly roomId: number }) {
                 key={action.key}
                 icon={action.icon}
                 label={action.label}
+                danger={action.danger === true}
                 onClick={action.onSelect}
               />
             ))}
@@ -285,9 +312,32 @@ export function DetailsPane({ roomId }: { readonly roomId: number }) {
                 </Link>
               </li>
             )}
+            {isDirect ? null : (
+              <PaneRow
+                icon="log-out"
+                label={`Leave ${leaveNoun(kind)}`}
+                danger
+                onClick={() => setLeaving({ roomId, open: true })}
+              />
+            )}
           </ul>
         )}
         {direct.dialogs}
+        {leaving === null || isDirect ? null : (
+          <Suspense fallback={null}>
+            <LeaveRoomDialog
+              key={roomId}
+              roomId={roomId}
+              kind={kind}
+              displayName={detail.displayName}
+              open={leaving.open}
+              onOpenChange={(open) =>
+                setLeaving((current) => (current === null ? null : { ...current, open }))
+              }
+              onExited={() => setLeaving((current) => (current?.open === false ? null : current))}
+            />
+          </Suspense>
+        )}
       </div>
     </PaneFrame>
   );

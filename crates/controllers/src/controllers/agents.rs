@@ -1,7 +1,18 @@
 //! Thin JSON adapters for WS11's shared services. Rails agents/* controllers are
 //! the reference; the MCP adapter uses the same operations and minute buckets.
-use campfire_db::models::{agent_event_access, agent_event_polling, agent_service::ServiceResult};
+use campfire_db::models::{
+    agent_delivery::AgentEvent,
+    agent_event_access, agent_event_polling,
+    agent_payloads::RepositoryAccess,
+    agent_service::{OperationResult, ServiceResult},
+    swarm::{
+        SwarmError, boards,
+        exposures::{Committed, Disclosure, Exposed, ExposureLog, ExposureSource},
+        items::ItemSource,
+    },
+};
 use campfire_kit::{Ctx, Param, Result, StatusCode, format, halt};
+use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::presenters::page::db_error;
@@ -18,6 +29,7 @@ mod pins;
 mod polls;
 mod reactions;
 mod reads;
+pub mod swarm;
 mod work_writes;
 
 pub async fn me(c: &mut Ctx) -> Result {
@@ -128,7 +140,22 @@ pub async fn events(c: &mut Ctx) -> Result {
     ensure_anywhere(c, identity.agent_id, "read_messages").await?;
     agent_api::throttle(c, 120, "agents/events", "index")?;
     agent_api::no_store(c);
-    let page = poll(c, identity.agent_id, field(c, "since"), field(c, "limit")).await?;
+    let committed = match EventPolling::for_request(c)?
+        .page(
+            identity.agent_id,
+            field(c, "since"),
+            field(c, "limit"),
+            ExposureSource::Poll,
+        )
+        .await
+    {
+        Ok(committed) => committed,
+        Err(PageError::Swarm(error)) => {
+            return render_result(c, ServiceResult::fail(error.code(), error.status()));
+        }
+        Err(PageError::Kit(error)) => return Err(error),
+    };
+    let page = serialize_committed_value(committed)?;
     c.set_header("x-smartfire-next-since", &page["next_since"].to_string());
     let payload = if c.param_str("envelope") == Some("1") {
         page
@@ -143,10 +170,251 @@ pub async fn poll(
     agent_id: i64,
     since: Option<Value>,
     limit: Option<Value>,
-) -> Result<Value> {
-    EventPolling::for_request(c)?
-        .page(agent_id, since, limit)
-        .await
+) -> Result<ServiceResult> {
+    mcp_poll_result(
+        EventPolling::for_request(c)?
+            .page(agent_id, since, limit, ExposureSource::Poll)
+            .await,
+    )
+}
+
+fn mcp_poll_result(
+    page: std::result::Result<Committed<Value>, PageError>,
+) -> Result<ServiceResult> {
+    match page {
+        Ok(committed) => committed_service_result(committed, 200),
+        Err(PageError::Swarm(error)) => Ok(ServiceResult::fail(error.code(), error.status())),
+        Err(PageError::Kit(error)) => Err(error),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn swarm_mcp_poll_preserves_exposure_admission_denials() {
+    for error in [
+        SwarmError::Forbidden,
+        SwarmError::AgentPaused,
+        SwarmError::Conflict,
+    ] {
+        let (code, status) = (error.code(), error.status());
+        let result = mcp_poll_result(Err(PageError::Swarm(error))).unwrap();
+        assert_eq!(result.error.as_deref(), Some(code));
+        assert_eq!(result.status, status);
+        assert!(result.payload.is_none());
+    }
+}
+
+async fn commit_operation(
+    c: &Ctx,
+    agent_id: i64,
+    result: OperationResult,
+) -> Result<ServiceResult> {
+    match result {
+        Ok(Ok((exposed, status))) => commit_read_result(c, agent_id, exposed, status).await,
+        Ok(Err(denial)) => Ok(denial),
+        Err(campfire_db::Error::Swarm(error)) => {
+            Ok(ServiceResult::fail(error.code(), error.status()))
+        }
+        Err(error) => Err(db_error(error)),
+    }
+}
+
+pub(super) async fn commit_read_result<T: Serialize + Send + 'static>(
+    c: &Ctx,
+    agent_id: i64,
+    exposed: Exposed<T>,
+    status: u16,
+) -> Result<ServiceResult> {
+    match ExposureLog::commit_batch(&c.app().db, agent_id, ExposureSource::Read, exposed).await {
+        Ok(committed) => committed_service_result(committed, status),
+        Err(campfire_db::Error::Swarm(error)) => {
+            Ok(ServiceResult::fail(error.code(), error.status()))
+        }
+        Err(error) => Err(db_error(error)),
+    }
+}
+
+fn committed_service_result<T: Serialize>(
+    committed: Committed<T>,
+    status: u16,
+) -> Result<ServiceResult> {
+    Ok(ServiceResult::ok(
+        serialize_committed_value(committed)?,
+        status,
+    ))
+}
+
+pub(super) fn serialize_committed_value<T: Serialize>(committed: Committed<T>) -> Result<Value> {
+    serde_json::to_value(&committed).map_err(campfire_kit::Error::internal)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum RoomPolicy {
+    Unmanaged,
+    ManagedAllowed,
+    ManagedDenied,
+}
+
+pub(super) fn room_policy(
+    conn: &campfire_db::Connection,
+    cache: &mut std::collections::HashMap<i64, RoomPolicy>,
+    room_id: Option<i64>,
+    agent_id: i64,
+) -> campfire_db::Result<RoomPolicy> {
+    let Some(room_id) = room_id else {
+        return Ok(RoomPolicy::Unmanaged);
+    };
+    if let Some(policy) = cache.get(&room_id).copied() {
+        return Ok(policy);
+    }
+    let policy = if !boards::is_enabled(conn, room_id)? {
+        RoomPolicy::Unmanaged
+    } else {
+        match boards::authorize_worker(conn, room_id, agent_id) {
+            Ok(_) => RoomPolicy::ManagedAllowed,
+            Err(campfire_db::Error::Swarm(SwarmError::Forbidden)) => RoomPolicy::ManagedDenied,
+            Err(error) => return Err(error),
+        }
+    };
+    cache.insert(room_id, policy);
+    Ok(policy)
+}
+
+enum PageError {
+    Swarm(SwarmError),
+    Kit(campfire_kit::Error),
+}
+
+impl PageError {
+    fn into_kit(self) -> campfire_kit::Error {
+        match self {
+            Self::Swarm(error) => db_error(error.into()),
+            Self::Kit(error) => error,
+        }
+    }
+}
+
+struct PollEntry {
+    event: AgentEvent,
+    room_id: Option<i64>,
+    thread_id: Option<i64>,
+    managed: bool,
+}
+
+struct ScannedPollPage {
+    entries: Vec<PollEntry>,
+    next_since: i64,
+    any_managed: bool,
+}
+
+fn scan_poll_page(
+    conn: &campfire_db::Connection,
+    agent_id: i64,
+    since_id: i64,
+    page_limit: Option<i64>,
+) -> campfire_db::Result<ScannedPollPage> {
+    let target = page_limit.unwrap_or(50).clamp(1, 100) as usize;
+    let mut scan_since = since_id;
+    let mut next_since = since_id;
+    let mut entries = Vec::new();
+    let mut any_managed = false;
+    let mut policies = std::collections::HashMap::new();
+    while entries.len() < target {
+        let fetch_limit = if any_managed { 100 } else { target as i64 };
+        let batch =
+            agent_event_access::readable_page(conn, agent_id, scan_since, Some(fetch_limit))?;
+        if batch.is_empty() {
+            break;
+        }
+        let exhausted = batch.len() < fetch_limit as usize;
+        for event in batch {
+            scan_since = event.id;
+            let Some(scope) = agent_event_access::event_scope(conn, &event)? else {
+                any_managed = true;
+                next_since = event.id;
+                continue;
+            };
+            let (room_id, thread_id) = (scope.room_id, scope.thread_id);
+            let policy = if scope.swarm_review {
+                match boards::authorize_worker(conn, room_id.expect("scoped review"), agent_id) {
+                    Ok(_) => RoomPolicy::ManagedAllowed,
+                    Err(campfire_db::Error::Swarm(SwarmError::Forbidden)) => {
+                        RoomPolicy::ManagedDenied
+                    }
+                    Err(error) => return Err(error),
+                }
+            } else {
+                room_policy(conn, &mut policies, room_id, agent_id)?
+            };
+            match policy {
+                RoomPolicy::Unmanaged => {
+                    next_since = event.id;
+                    entries.push(PollEntry {
+                        event,
+                        room_id,
+                        thread_id,
+                        managed: false,
+                    });
+                }
+                RoomPolicy::ManagedAllowed => {
+                    any_managed = true;
+                    next_since = event.id;
+                    entries.push(PollEntry {
+                        event,
+                        room_id,
+                        thread_id,
+                        managed: true,
+                    });
+                }
+                RoomPolicy::ManagedDenied => {
+                    any_managed = true;
+                    next_since = event.id;
+                }
+            }
+            if entries.len() >= target {
+                break;
+            }
+        }
+        if exhausted {
+            break;
+        }
+    }
+    Ok(ScannedPollPage {
+        entries,
+        next_since,
+        any_managed,
+    })
+}
+
+fn render_managed_poll_entries(
+    presenter: &super::presenters::Presenter<'_>,
+    entries: &[PollEntry],
+    now: campfire_db::Timestamp,
+    access: &RepositoryAccess,
+) -> campfire_db::Result<(Vec<Value>, Vec<Disclosure>)> {
+    let mut payloads = Vec::with_capacity(entries.len());
+    let mut disclosures = Vec::new();
+    for entry in entries {
+        if let Some(payload) = agent_event_polling::event_payload(
+            presenter.conn,
+            &entry.event,
+            now,
+            access,
+            |message| presenter.agent_message_payload(message),
+        )? {
+            if entry.managed {
+                disclosures.push(Disclosure {
+                    room_id: entry.room_id.expect("managed poll event room"),
+                    thread_id: entry.thread_id,
+                    source_kind: ItemSource::Event,
+                    source_id: format!("poll:event:{}", entry.event.id),
+                    body: payload.to_string(),
+                });
+            }
+            payloads.push(payload);
+        }
+    }
+    Ok((payloads, disclosures))
 }
 
 #[derive(Clone)]
@@ -168,43 +436,82 @@ impl EventPolling {
         agent_id: i64,
         since: Option<Value>,
         limit: Option<Value>,
-    ) -> Result<Value> {
+        source: ExposureSource,
+    ) -> std::result::Result<Committed<Value>, PageError> {
         let now = campfire_db::Timestamp::from_jiff(self.app.clock.now());
         let since_id = since.as_ref().map_or(0, ruby_i64);
         let page_limit = limit.as_ref().filter(|v| !mcp::blank(v)).map(ruby_i64);
-        let events = self
+        let events = match self
             .app
             .db
-            .read(move |conn| {
-                Ok(campfire_db::models::agent_event_access::readable_page(
-                    conn, agent_id, since_id, page_limit,
-                )?
-                .into_iter()
-                .map(|event| event.id)
-                .collect())
-            })
+            .read(
+                move |conn| match scan_poll_page(conn, agent_id, since_id, page_limit) {
+                    Ok(scanned) => Ok(Ok(scanned
+                        .entries
+                        .into_iter()
+                        .map(|entry| entry.event.id)
+                        .collect::<Vec<_>>())),
+                    Err(campfire_db::Error::Swarm(error)) => Ok(Err(error)),
+                    Err(error) => Err(error),
+                },
+            )
             .await
-            .map_err(db_error)?;
+            .map_err(|error| PageError::Kit(db_error(error)))?
+        {
+            Ok(events) => events,
+            Err(error) => return Err(PageError::Swarm(error)),
+        };
         let access = self
             .app
             .agent_repositories
             .resolve_events(&self.app.db, agent_id, events)
             .await
-            .map_err(db_error)?;
-        self.presentation
+            .map_err(|error| PageError::Kit(db_error(error)))?;
+        let exposed = match self
+            .presentation
             .run(move |presenter| {
                 let _snapshot = campfire_db::Snapshot::begin(presenter.conn)?;
-                agent_event_polling::poll(
-                    presenter.conn,
-                    agent_id,
-                    since.as_ref(),
-                    limit.as_ref(),
-                    now,
-                    &access,
-                    |message| presenter.agent_message_payload(message),
-                )
+                let scanned = match scan_poll_page(presenter.conn, agent_id, since_id, page_limit) {
+                    Ok(scanned) => scanned,
+                    Err(campfire_db::Error::Swarm(error)) => return Ok(Err(error)),
+                    Err(error) => return Err(error),
+                };
+                if !scanned.any_managed {
+                    let page = agent_event_polling::poll(
+                        presenter.conn,
+                        agent_id,
+                        since.as_ref(),
+                        limit.as_ref(),
+                        now,
+                        &access,
+                        |message| presenter.agent_message_payload(message),
+                    )?;
+                    return Ok(Ok(Exposed::new(page, Vec::new())));
+                }
+                let was_valid = access.valid(presenter.conn)?;
+                let fallback = RepositoryAccess::default();
+                let active_access = if was_valid { &access } else { &fallback };
+                let (mut payloads, mut disclosures) =
+                    render_managed_poll_entries(presenter, &scanned.entries, now, active_access)?;
+                if was_valid && !access.valid(presenter.conn)? {
+                    (payloads, disclosures) =
+                        render_managed_poll_entries(presenter, &scanned.entries, now, &fallback)?;
+                }
+                let page = json!({"events": payloads, "next_since": scanned.next_since});
+                Ok(Ok(Exposed::new(page, disclosures)))
             })
             .await
+            .map_err(PageError::Kit)?
+        {
+            Ok(exposed) => exposed,
+            Err(error) => return Err(PageError::Swarm(error)),
+        };
+        ExposureLog::commit_batch(&self.app.db, agent_id, source, exposed)
+            .await
+            .map_err(|error| match error {
+                campfire_db::Error::Swarm(err) => PageError::Swarm(err),
+                other => PageError::Kit(db_error(other)),
+            })
     }
 }
 
@@ -266,8 +573,8 @@ pub async fn create_step(c: &mut Ctx) -> Result {
         .app()
         .db
         .write(move |tx| create_step_service(tx, identity.agent_id, &fields))
-        .await
-        .map_err(db_error)?;
+        .await;
+    let result = commit_operation(c, identity.agent_id, result).await?;
     render_result(c, result)
 }
 pub async fn update_step(c: &mut Ctx) -> Result {
@@ -280,8 +587,8 @@ pub async fn update_step(c: &mut Ctx) -> Result {
         .app()
         .db
         .write(move |tx| update_step_service(tx, identity.agent_id, id, &fields))
-        .await
-        .map_err(db_error)?;
+        .await;
+    let result = commit_operation(c, identity.agent_id, result).await?;
     render_result(c, result)
 }
 
@@ -289,7 +596,7 @@ pub fn create_step_service(
     tx: &mut campfire_db::Tx<'_>,
     agent_id: i64,
     fields: &Value,
-) -> campfire_db::Result<ServiceResult> {
+) -> OperationResult {
     use campfire_db::models::agent_step::{self, NewAgentStep};
     let mut fields = fields.clone();
     id_args::normalize(tx.conn(), agent_id, "add_step", &mut fields)?;
@@ -315,7 +622,7 @@ pub fn update_step_service(
     agent_id: i64,
     id: i64,
     fields: &Value,
-) -> campfire_db::Result<ServiceResult> {
+) -> OperationResult {
     use campfire_db::models::agent_step::{self, AgentStepChanges};
     let (duration_ms, input_errors) = duration_input(fields.get("duration_ms"));
     agent_step::update_with_input_errors(
@@ -372,8 +679,8 @@ pub async fn register_command(c: &mut Ctx) -> Result {
                 option_schema,
             )
         })
-        .await
-        .map_err(db_error)?;
+        .await;
+    let result = commit_operation(c, identity.agent_id, result).await?;
     render_result(c, result)
 }
 pub async fn unregister_command(c: &mut Ctx) -> Result {

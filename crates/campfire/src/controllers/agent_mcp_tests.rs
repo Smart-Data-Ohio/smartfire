@@ -115,6 +115,20 @@ async fn check(names: &[&str]) {
             .and_then(|result| result.get_mut("tools"))
             .and_then(Value::as_array_mut)
         {
+            // Swarm extends the frozen Rails inventory.
+            tools.retain(|tool| {
+                !matches!(
+                    tool["name"].as_str(),
+                    Some(
+                        "swarm_claim"
+                            | "swarm_renew"
+                            | "swarm_release"
+                            | "swarm_report"
+                            | "swarm_request"
+                            | "swarm_usage"
+                    )
+                )
+            });
             let post = tools
                 .iter_mut()
                 .find(|tool| tool["name"] == "post_message")

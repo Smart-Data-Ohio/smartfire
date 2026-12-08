@@ -204,7 +204,7 @@ async fn bot_creation_uses_owner_icon_validation_and_never_inserts_unknown_icons
     let test = boot_seed("default").await.expect("default seed");
     let mut admin = test.browser("198.51.100.243");
     admin.sign_in(&test.label("emails.david")).await;
-    admin.grant_sudo_access();
+    admin.grant_sudo_access().await;
     let before = test
         .booted
         .app

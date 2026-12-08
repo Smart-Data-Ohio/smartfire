@@ -18,6 +18,7 @@ import type { Presence } from "../src/gen/Presence.ts";
 import type { PresenceList } from "../src/gen/PresenceList.ts";
 import type { ReadState } from "../src/gen/ReadState.ts";
 import type { RoomDetail } from "../src/gen/RoomDetail.ts";
+import type { RoomsRead } from "../src/gen/RoomsRead.ts";
 import type { Sidebar } from "../src/gen/Sidebar.ts";
 import type { SidebarRow } from "../src/gen/SidebarRow.ts";
 import type { SudoMethod } from "../src/gen/SudoMethod.ts";
@@ -43,6 +44,7 @@ import {
   booleanField,
   field,
   intField,
+  isNumber,
   type Json,
   type JsonRecord,
   stringArrayField,
@@ -58,6 +60,7 @@ import { createComposer, VIEWER_TIME_ZONE } from "./s2/composer.ts";
 import { dispatch, type S2Context } from "./s2/context.ts";
 import { createDirects } from "./s2/directs.ts";
 import { createDrive, pickerFiles } from "./s2/drive.ts";
+import { createEmailAddresses } from "./s2/email-addresses.ts";
 import { createGifs } from "./s2/gifs.ts";
 import { createInvites } from "./s2/invites.ts";
 import { createJoin, type MockJoined } from "./s2/join.ts";
@@ -74,6 +77,7 @@ import {
   plainDraft,
   threadStatus,
   visibleMessage,
+  withNewFileIds,
 } from "./s2/model.ts";
 import { createOAuth } from "./s2/oauth.ts";
 import { createPanes } from "./s2/panes.ts";
@@ -113,6 +117,7 @@ import { createHuddles } from "./s5/huddles.ts";
 import { createSoundboard } from "./s5/soundboard.ts";
 import { createBoards } from "./s6/boards.ts";
 import { BOARD_POST_IDS, BOARD_ROOM_ID } from "./s6/seed.ts";
+import { createSwarm } from "./s6/swarm.ts";
 import { createWorkLinks } from "./s6/work-links.ts";
 import { createAnnouncements } from "./s8/announcements.ts";
 import { createChannelWebhooks } from "./s8/channel-webhooks.ts";
@@ -125,6 +130,7 @@ import { realScheduler, type Scheduler } from "./scheduler.ts";
 import {
   BOT_ID,
   CATEGORY_IDS,
+  inSidebar,
   JOINABLE_HISTORY_LENGTH,
   JOINABLE_OLDEST_MESSAGE_ID,
   JOINABLE_OPEN_ROOM,
@@ -533,7 +539,8 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
   };
 
   const sidebarRow = (record: RoomRecord): SidebarRow => {
-    const unreadCount = unreadMessages(record).length;
+    const muted = settings.isRoomMuted(record);
+    const unreadCount = muted ? 0 : unreadMessages(record).length;
     const names = usersFor(directMemberIds(record)).map((user) => user.name);
 
     const row: SidebarRow = {
@@ -549,7 +556,7 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
       directMemberIds: directMemberIds(record),
       unreadCount,
       mentionCount: record.mentionCount,
-      notificationCount: notificationCount(record, unreadCount),
+      notificationCount: muted ? 0 : notificationCount(record, unreadCount),
       threadNotificationCount: 0,
     };
 
@@ -568,7 +575,7 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
 
   const visibleRooms = (): RoomRecord[] =>
     memberRooms(world, VIEWER_ID)
-      .filter((record) => record.membership.involvement !== "invisible")
+      .filter(inSidebar)
       .sort((a, b) => {
         const left = (a.room.name ?? "").toLowerCase();
         const right = (b.room.name ?? "").toLowerCase();
@@ -859,13 +866,23 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
   };
 
   const publishJoined = (record: RoomRecord) => {
-    hub.publish([
+    const events: Outgoing[] = [
       {
         topic: "user",
         type: "sidebar.row.upserted",
         data: { ...sidebarRow(record), refreshRoom: true },
       },
-    ]);
+    ];
+
+    if (world.workspacePlacements.has(record.room.id)) {
+      events.push({
+        topic: "user",
+        type: "workspace.layout.updated",
+        data: workspaceLayoutOf(world),
+      });
+    }
+
+    hub.publish(events);
   };
 
   const joinOpen = (roomId: number) => {
@@ -979,7 +996,7 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
       world.nextMessageId++,
       record.room.id,
       null,
-      draft,
+      withNewFileIds(world, draft),
       createdAt,
       mentionables(),
     );
@@ -1017,7 +1034,13 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
       }
     }
 
-    if (record.memberIds.includes(VIEWER_ID)) {
+    // `Room::receive`: a message brings back a DM the viewer closed, unless it's a system note
+    // (say a rename) or from someone they ignore.
+    const reopens =
+      !message.systemNote && (creatorId === VIEWER_ID || !world.ignored.has(creatorId));
+
+    if (record.memberIds.includes(VIEWER_ID) && (record.closed !== true || reopens)) {
+      if (record.closed === true) record.closed = false;
       events.push({ topic: "user", type: "sidebar.row.upserted", data: sidebarRow(record) });
     }
 
@@ -1120,9 +1143,88 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
     const record = roomOr404(roomId);
 
     markReadUpTo(record, record.messages.at(-1)?.id ?? null);
+    activity.markWhereRead(
+      (item) =>
+        item.source.sourceType === "message" &&
+        item.source.roomId === roomId &&
+        item.source.threadId === null,
+    );
     hub.publish([{ topic: "user", type: "room.read", data: { roomId } }]);
 
     return { roomId, unread: false, firstUnreadMessageId: null, unreadCount: 0 };
+  };
+
+  const markRoomsRead = (body: Json | undefined): RoomsRead => {
+    const raw = field(body, "roomIds");
+
+    if (!Array.isArray(raw) || raw.length === 0 || raw.length > 1000) {
+      throw validation("roomIds", "is invalid");
+    }
+
+    const ids: number[] = [];
+
+    for (const entry of raw) {
+      if (!isNumber(entry) || !Number.isInteger(entry)) {
+        throw validation("roomIds", "is invalid");
+      }
+
+      if (!ids.includes(entry)) {
+        ids.push(entry);
+      }
+    }
+
+    const accessible: RoomRecord[] = [];
+
+    for (const id of ids) {
+      const record = world.rooms.get(id);
+
+      if (record?.memberIds.includes(VIEWER_ID)) {
+        accessible.push(record);
+      }
+    }
+
+    if (accessible.length === 0) {
+      throw notFound("Room not found");
+    }
+
+    const accessibleIds = new Set(accessible.map((record) => record.room.id));
+    const events: Outgoing[] = [];
+
+    for (const record of accessible) {
+      markReadUpTo(record, record.messages.at(-1)?.id ?? null);
+
+      for (const thread of world.threads.values()) {
+        if (
+          thread.roomId === record.room.id &&
+          thread.viewerMembership !== null &&
+          thread.viewerMembership.unreadAt !== null &&
+          canAccessThread(world, thread)
+        ) {
+          thread.viewerMembership = { ...thread.viewerMembership, unreadAt: null };
+          events.push({
+            topic: "user",
+            type: "thread.read",
+            data: { threadId: thread.id, roomId: thread.roomId },
+          });
+        }
+      }
+
+      events.push({ topic: "user", type: "room.read", data: { roomId: record.room.id } });
+      events.push({ topic: "user", type: "sidebar.row.upserted", data: sidebarRow(record) });
+    }
+
+    if (events.length > 0) {
+      hub.publish(events);
+    }
+
+    activity.markWhereRead(
+      (item) =>
+        item.source.sourceType === "message" &&
+        item.source.roomId !== null &&
+        accessibleIds.has(item.source.roomId),
+    );
+
+    return { roomIds: accessible.map((record) => record.room.id) };
   };
 
   const markUnread = (roomId: number, body: Json | undefined): ReadState => {
@@ -1270,6 +1372,7 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
     mentionables,
     sidebarRow,
     roomDetail,
+    isNoteToSelf: (record) => record.room.id === noteToSelfId(),
     displayName,
     postToRoom: createMessage,
   };
@@ -1286,13 +1389,32 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
   const join = createJoin(ctx, admin, invites);
   // Boot and `/me` (above) read the saved theme and text size from here, once requests arrive.
   const settings = createSettings(ctx, uploads, admin.requireSudo);
+  const emailAddresses = createEmailAddresses(ctx, settings.primaryAddress, admin.requireSudo);
   const gifs = createGifs(options.gifsEnabled ?? true);
   const stickers = createStickers(ctx);
-  const threads = createThreads(ctx, uploads, whenReleased, stickers.reference, gifs.attachment);
-  const activity = createActivity(ctx);
+
+  const activity = createActivity(ctx, (roomId) => {
+    const record = world.rooms.get(roomId);
+
+    return record !== undefined && settings.isRoomMuted(record);
+  });
+
+  const threads = createThreads(
+    ctx,
+    uploads,
+    whenReleased,
+    stickers.reference,
+    gifs.attachment,
+    (threadId) => {
+      activity.markWhereRead(
+        (item) => item.source.sourceType === "message" && item.source.threadId === threadId,
+      );
+    },
+  );
+
   const saved = createSaved(ctx, activity);
 
-  const messageActions = createMessages(ctx, threads, saved.savedChanged, () =>
+  const messageActions = createMessages(ctx, threads, uploads, saved.savedChanged, () =>
     admin.uploadedIcons(),
   );
 
@@ -1310,7 +1432,12 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
     uploads,
   );
 
-  const agents = createAgents(ctx, createRandom(seed * 49_979_687 + 3), () => simulation.paused());
+  const agents = createAgents(
+    ctx,
+    createRandom(seed * 49_979_687 + 3),
+    () => simulation.paused(),
+    admin,
+  );
 
   const approvals = createApprovals(
     ctx,
@@ -1318,7 +1445,10 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
     activity,
     createRandom(seed * 67_867_967 + 11),
     () => simulation.paused(),
+    (roomId, id, decision) => swarm.decide(roomId, id, decision),
   );
+
+  const swarm = createSwarm(ctx, agents, approvals, threads);
 
   const ledger = createLedger(ctx, agents);
 
@@ -1344,7 +1474,7 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
   const workspaceLayout = createWorkspaceLayout(ctx);
   const welcome = createWelcome(ctx, admin, openPreview);
 
-  const meAgents = createMeAgents(ctx, admin, uploads);
+  const meAgents = createMeAgents(ctx, admin, uploads, agents);
   const roomManagement = createRoomManagement(ctx, admin, huddles, meAgents.revokeForMembership);
   const oauth = createOAuth(ctx, admin, meAgents.connections);
 
@@ -1367,6 +1497,7 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
     ...uploads.routes,
     ...threads.routes,
     ...boards.routes,
+    ...swarm.routes,
     ...createWorkLinks(ctx, threads).routes,
     ...messageActions.routes,
     ...createDrive().routes,
@@ -1377,6 +1508,7 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
     ...saved.routes,
     ...work.routes,
     ...settings.routes,
+    ...emailAddresses.routes,
     ...account.routes,
     ...admin.routes,
     ...invites.routes,
@@ -1391,6 +1523,7 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
       admin.requireSudo,
       meAgents,
       () => admin.memberAgentPolicy().enabled,
+      agents,
     ).routes,
     ...createSlack(ctx, admin.requireSudo).routes,
     ...createOrganize(ctx, settings).routes,
@@ -1569,6 +1702,8 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
         roomOr404(roomId);
 
         return whenReleased(() => createFromClient(roomId, request.body));
+      case "POST /rooms/read":
+        return { status: 200, json: markRoomsRead(request.body) };
       case "POST /rooms/:id/read":
         return { status: 200, json: markRead(roomId) };
       case "DELETE /rooms/:id/read":
@@ -1616,6 +1751,18 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
     const ok = { status: 200, json: { ok: true } };
 
     switch (action) {
+      case "swarm-claim":
+        swarm.claim(int("taskId"), int("agentId"));
+
+        return ok;
+      case "swarm-talk":
+        swarm.talk(int("taskId"), int("agentId"));
+
+        return ok;
+      case "swarm-report":
+        swarm.report(int("taskId"), int("agentId"), body);
+
+        return ok;
       case "state":
         return { status: 200, json: state() };
       case "tour":
@@ -1723,6 +1870,7 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
       case "sign-in":
         signIn.configure({
           google: booleanField(body, "google"),
+          passwordReset: booleanField(body, "passwordReset"),
           firstRunPending: booleanField(body, "firstRunPending"),
           pending: booleanField(body, "pending"),
           firstRunUnavailable: booleanField(body, "firstRunUnavailable"),
@@ -1787,6 +1935,7 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
         return {
           status: 200,
           json: agents.setStatus(int("agentId"), {
+            paused: booleanField(body, "paused") ?? undefined,
             ...statusControl(
               query.get("status") ?? stringField(body, "status"),
               booleanField(body, "suspended"),

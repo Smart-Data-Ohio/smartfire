@@ -492,9 +492,11 @@ impl SavedItem {
         };
         let users = crate::UserStatusSettings::for_ids(conn, &[item.user_id])?;
         let room_id = Message::find(conn, item.message_id)?.room_id;
+        let scope = crate::RoomMuteScope::load(conn, room_id, item.user_id)?;
         Self::reminder_push(conn, rich_text, id, &|user| {
             crate::NotificationPolicy {
                 room_id: Some(room_id),
+                room_mute_scope: scope,
                 recipient: users.get(&user.id),
                 kind: crate::NotificationKind::Reminder,
                 room_involvement: None,

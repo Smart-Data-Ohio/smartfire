@@ -3,7 +3,7 @@ use super::{
     google_test_support::QueueDrain,
 };
 use crate::{
-    controllers::presenters::test_support::TestApp,
+    controllers::presenters::test_support::{DAVID, TestApp},
     errors::{Options, Subscriber},
     integrations::google::api,
 };
@@ -74,7 +74,12 @@ async fn google_cleanup_reports_the_rails_account_context_only_after_eight_commi
             },
             clock.now(),
         );
-        let job = DisconnectCleanupJob((vec!["orphan-id".into()], json!(snapshot), account_id));
+        let job = DisconnectCleanupJob((
+            vec!["orphan-id".into()],
+            json!(snapshot),
+            account_id,
+            support::cleanup_owner(DAVID),
+        ));
         let arguments = serde_json::to_value(&job).unwrap();
         a.db()
             .write(move |tx| {

@@ -83,6 +83,9 @@ pub async fn deliver_webhook_with_network(
                 return Ok(false);
             }
             let message = Message::find(conn, message_id)?;
+            if campfire_db::models::swarm::boards::is_enabled(conn, message.room_id)? {
+                return Ok(false);
+            }
             campfire_db::models::message_quote::visible(conn, &message, bot_id)
         })
         .await?;
@@ -106,6 +109,9 @@ pub async fn deliver_webhook_with_network(
             }
             if campfire_db::models::agent_access::is_personal_user(conn, bot_id)? {
                 return Ok(None);
+            }
+            if campfire_db::models::swarm::boards::is_enabled(conn, message.room_id)? {
+                return Err(campfire_db::Error::Other("managed_board".into()));
             }
             let room = Room::find(conn, message.room_id)?;
             let Some(webhook) = Webhook::find_by_user(conn, bot_id)? else {
@@ -142,7 +148,9 @@ pub async fn deliver_webhook_with_network(
         })
         .await;
     let prepared = match prepared {
-        Err(campfire_db::Error::Other(reason)) if reason == "agent_paused" => {
+        Err(campfire_db::Error::Other(reason))
+            if matches!(reason.as_str(), "agent_paused" | "managed_board") =>
+        {
             return Ok(Outcome::Done);
         }
         result => result?,
@@ -234,9 +242,19 @@ pub(super) async fn create_attachment_reply_for_event(
     attachment: webhook::Attachment,
     event_id: Option<i64>,
 ) -> anyhow::Result<Message> {
+    let room_id = room.id;
+    app.db
+        .read(move |conn| campfire_db::models::swarm::boards::require_unmanaged(conn, room_id))
+        .await?;
     let storage = app.storage.clone();
     let staged = tokio::task::spawn_blocking(move || attachment.stage_blob(&storage)).await??;
-    let blob = app.db.write(move |tx| save_staged(tx, staged)).await?;
+    let blob = app
+        .db
+        .write(move |tx| {
+            campfire_db::models::swarm::boards::require_unmanaged(tx.conn(), room_id)?;
+            save_staged(tx, staged)
+        })
+        .await?;
 
     let (room_id, creator_id, blob_id) = (room.id, bot.id, blob.id);
     let message = app
@@ -311,13 +329,12 @@ fn create_reply_for_event(
     {
         return Err(campfire_db::Error::RecordNotFound("Room"));
     }
+    campfire_db::models::swarm::boards::require_unmanaged(tx.conn(), attributes.room_id)?;
     attributes.reply_to_message_id = trigger.map(|message| message.id);
     if let Some(thread_id) = trigger.and_then(|message| message.thread_id) {
-        campfire_db::ChannelThread::find(tx.conn(), thread_id)?.post_message(
-            tx,
-            attributes.creator_id,
-            attributes,
-        )
+        let mut thread = campfire_db::ChannelThread::find(tx.conn(), thread_id)?;
+        campfire_db::models::swarm::boards::require_unmanaged(tx.conn(), thread.room_id)?;
+        thread.post_message(tx, attributes.creator_id, attributes)
     } else {
         Message::create(tx, attributes)
     }

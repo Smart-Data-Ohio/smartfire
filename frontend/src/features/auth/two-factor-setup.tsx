@@ -10,7 +10,6 @@ import { Skeleton } from "../../ui/skeleton.tsx";
 import { TextField } from "../../ui/text-field.tsx";
 import { Toaster } from "../../ui/toast.tsx";
 import { toast } from "../../ui/toast-store.ts";
-import { pushSubscription } from "../settings/sessions-section.tsx";
 import { svgDataUrl } from "../settings/settings-format.ts";
 import "./two-factor-setup.css";
 
@@ -184,17 +183,15 @@ export function TwoFactorSetupPage() {
     setBusy("signOut");
 
     void (async () => {
-      const subscription = await pushSubscription().catch(() => null);
-
       try {
-        const answer = await twoFactorSetup.signOut(subscription?.endpoint ?? null);
+        // Rejects when the server keeps the session: this screen and the subscription stay.
+        const { location } = await twoFactorSetup.signOut();
 
-        // The server has dropped the subscription with the session; the browser follows.
-        await Promise.all([clearAppBadge(), subscription?.unsubscribe().catch(() => false)]);
+        await clearAppBadge();
 
         if (!alive.current) return;
 
-        leave(answer.kind === "navigate" || answer.kind === "signedIn" ? answer.location : "/");
+        leave(location ?? "/app/session/new");
       } catch (error) {
         if (!alive.current) return;
 

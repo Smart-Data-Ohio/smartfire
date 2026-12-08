@@ -13,6 +13,8 @@ export interface PushEnrollment {
   readonly subscribed: boolean;
   /** That subscription's endpoint, which the Devices list must contain for push to work. */
   readonly endpoint: string | null;
+  /** The subscription was made for a server key Smartfire no longer signs with: pushes can't reach it. */
+  readonly staleKey: boolean;
   readonly busy: boolean;
   enable(): Promise<PushEnrollmentOutcome>;
   refresh(): void;
@@ -25,11 +27,19 @@ declare global {
   }
 }
 
-/** The Devices "This browser" row reads this state and calls `enable` directly from its click. */
-export function usePushEnrollment(onEnabled: (list: PushSubscriptionList) => void): PushEnrollment {
+/**
+ * The Devices "This browser" row reads this state and calls `enable` directly from its click.
+ * `userId` is the account the page shows, which enabling names to the server; without it enabling
+ * uses the signed-in person the app knows, and fails while it knows nobody.
+ */
+export function usePushEnrollment(
+  onEnabled: (list: PushSubscriptionList) => void,
+  userId?: number,
+): PushEnrollment {
   const [permission, setPermission] = useState<PushPermission>("unsupported");
   const [subscribed, setSubscribed] = useState(false);
   const [endpoint, setEndpoint] = useState<string | null>(null);
+  const [staleKey, setStaleKey] = useState(false);
   const [busy, setBusy] = useState(false);
   const running = useRef(false);
   const inspection = useRef(0);
@@ -44,6 +54,7 @@ export function usePushEnrollment(onEnabled: (list: PushSubscriptionList) => voi
         setPermission(state.permission);
         setSubscribed(state.subscribed);
         setEndpoint(state.endpoint);
+        setStaleKey(state.staleKey);
       },
       () => undefined,
     );
@@ -64,7 +75,7 @@ export function usePushEnrollment(onEnabled: (list: PushSubscriptionList) => voi
     running.current = true;
     inspection.current += 1;
     // Start before scheduling React work: requestPermission stays on the click's synchronous path.
-    const run = enablePushNotifications();
+    const run = enablePushNotifications(undefined, undefined, userId);
 
     setBusy(true);
 
@@ -74,8 +85,10 @@ export function usePushEnrollment(onEnabled: (list: PushSubscriptionList) => voi
           setPermission("granted");
           setSubscribed(true);
           setEndpoint(outcome.endpoint);
+          setStaleKey(false);
           onEnabled(outcome.list);
-        } else {
+        } else if (outcome.kind !== "failed" || outcome.accountUnknown !== true) {
+          // Not knowing the account changed nothing, so there's nothing new to inspect.
           refresh();
         }
 
@@ -85,11 +98,11 @@ export function usePushEnrollment(onEnabled: (list: PushSubscriptionList) => voi
         running.current = false;
         setBusy(false);
       });
-  }, [onEnabled, refresh]);
+  }, [onEnabled, refresh, userId]);
 
   const enrollment = useMemo<PushEnrollment>(
-    () => ({ permission, subscribed, endpoint, busy, enable, refresh }),
-    [permission, subscribed, endpoint, busy, enable, refresh],
+    () => ({ permission, subscribed, endpoint, staleKey, busy, enable, refresh }),
+    [permission, subscribed, endpoint, staleKey, busy, enable, refresh],
   );
 
   useEffect(() => {

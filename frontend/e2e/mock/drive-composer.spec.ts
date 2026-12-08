@@ -110,16 +110,26 @@ test.describe("phone", () => {
     await expect(row.getByRole("link", { name: /Google Drive file/ })).toHaveCount(0);
   });
 
-  test("a missing Drive grant shows the disconnected state", async ({ page }) => {
+  test("a missing Drive grant can start consent from the composer", async ({ page }) => {
     await page.route("**/api/v1/drive/files**", (route) =>
       route.fulfill({ status: 404, body: "" }),
+    );
+    await page.route("https://accounts.google.com/**", (route) =>
+      route.fulfill({ status: 200, contentType: "text/html", body: "<p>Drive consent</p>" }),
     );
     const search = await openDrive(page);
 
     await search.fill("roadmap");
     await expect(page.getByText("Google Drive isn't connected.")).toBeVisible();
-    await expect(page.getByRole("button", { name: "Enable Drive previews" })).toBeVisible();
     await expect(page.getByRole("option")).toHaveCount(0);
+
+    const posted = page.waitForRequest(
+      (request) => new URL(request.url()).pathname === "/api/v1/google/connect",
+    );
+
+    await page.getByRole("button", { name: "Enable Drive previews" }).click();
+    await expect(page.getByText("Drive consent")).toBeVisible();
+    expect((await posted).postDataJSON()).toEqual({ features: ["drive"] });
   });
 
   test("an older search cannot replace a newer one", async ({ page }) => {

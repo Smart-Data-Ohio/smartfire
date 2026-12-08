@@ -81,6 +81,7 @@ const serve = (roomMessages: readonly MessageDTO[]) =>
     yield* api.reply("GET /boot", { ...workspaceBoot, csrfToken: "token" });
     yield* api.reply("GET /blocks", { viewerId: 7, people: [], revision: 0 });
     yield* api.reply("GET /sidebar", sidebarFixture([sidebarRowFixture(12, "general")]));
+    yield* api.reply("GET /presence", { presences: [] });
     yield* api.reply("GET /rooms/12", roomDetailFixture(12));
     yield* api.reply("GET /rooms/12/messages", pageFixture(roomMessages));
     yield* api.reply("GET /users", { users: [] });
@@ -1246,6 +1247,9 @@ describe("resuming", () => {
             resume: { epoch: "e1", seq: 12 },
             topics: [],
             deviceClass: "desktop",
+            // Opening the app moments ago counts as using it.
+            active: true,
+            activeAgeSecs: 0,
           },
         ]);
 
@@ -1860,6 +1864,7 @@ describe("resuming", () => {
 
           expect((yield* api.requests).slice(before)).toEqual([
             { method: "GET", path: "/activity/unread_count" },
+            { method: "GET", path: "/presence", query: { ids: "7" } },
           ]);
           expect(unreadCount(12)).toBe(2);
         }),
@@ -1980,13 +1985,14 @@ describe("resync", () => {
 
         const requests = (yield* api.requests).slice(before);
 
-        expect(requests).toHaveLength(6);
+        expect(requests).toHaveLength(7);
         expect(requests).toEqual(
           expect.arrayContaining([
             { method: "GET", path: "/blocks" },
             { method: "GET", path: "/sidebar" },
             { method: "GET", path: "/boot" },
             { method: "GET", path: "/activity/unread_count" },
+            { method: "GET", path: "/presence", query: { ids: "7" } },
             { method: "GET", path: "/rooms/12" },
             { method: "GET", path: "/rooms/12/messages" },
           ]),
@@ -1997,6 +2003,259 @@ describe("resync", () => {
         );
       }),
     ),
+  );
+
+  it.effect(
+    "refreshes self presence after welcome when initial boot read offline before the socket connected",
+    () =>
+      withSync(
+        Effect.gen(function* () {
+          const api = yield* FakeApi;
+          const viewerId = workspaceBoot.user.id;
+
+          yield* serve([]);
+          mutations.setBoot(workspaceBoot);
+          mutations.setMe({ ...meFixture, user: userFixture(viewerId, workspaceBoot.user.name) });
+          // Simulates `session.start()` fetching `/presence` before `/api/v1/sync` establishes its lease.
+          mutations.setPresence([{ userId: viewerId, presence: "offline", statusText: null }]);
+          yield* api.reply("GET /presence", {
+            presences: [{ userId: viewerId, presence: "online", statusText: null }],
+          });
+
+          yield* startEngine;
+          yield* welcome(5, false);
+
+          expect(store.getState().presence[viewerId]).toEqual({
+            userId: viewerId,
+            presence: "online",
+            statusText: null,
+          });
+        }),
+      ),
+  );
+
+  it.effect(
+    "keeps a newer live presence event over a resync presence snapshot that was in flight",
+    () =>
+      withSync(
+        Effect.gen(function* () {
+          const api = yield* FakeApi;
+          const viewerId = workspaceBoot.user.id;
+          const gate = yield* Deferred.make<void>();
+
+          yield* serve([]);
+          mutations.setBoot(workspaceBoot);
+          mutations.setMe({ ...meFixture, user: userFixture(viewerId, workspaceBoot.user.name) });
+          mutations.setPresence([{ userId: viewerId, presence: "offline", statusText: null }]);
+          yield* api.route("GET /presence", () =>
+            Effect.andThen(
+              Deferred.await(gate),
+              Effect.succeed({
+                presences: [{ userId: viewerId, presence: "online", statusText: null }],
+              }),
+            ),
+          );
+
+          yield* startEngine;
+          yield* welcome(5, false);
+          yield* pushEvents({
+            seq: 6,
+            topic: "user",
+            type: "presence",
+            data: { userId: viewerId, presence: "dnd", statusText: "In a meeting" },
+          });
+          yield* Deferred.succeed(gate, undefined);
+          yield* settle;
+
+          expect(store.getState().presence[viewerId]).toEqual({
+            userId: viewerId,
+            presence: "dnd",
+            statusText: "In a meeting",
+          });
+        }),
+      ),
+  );
+
+  it.effect(
+    "completes the presence refresh forked by a background user resync after blocks.updated",
+    () =>
+      withSync(
+        Effect.gen(function* () {
+          const api = yield* FakeApi;
+          const viewerId = workspaceBoot.user.id;
+
+          yield* serve([]);
+          mutations.setBoot(workspaceBoot);
+          mutations.setMe({ ...meFixture, user: userFixture(viewerId, workspaceBoot.user.name) });
+          yield* api.reply("GET /presence", {
+            presences: [{ userId: viewerId, presence: "online", statusText: null }],
+          });
+
+          yield* startEngine;
+          yield* welcome(5, false);
+
+          const before = (yield* api.requests).filter((r) => r.path === "/presence").length;
+
+          yield* api.reply("GET /presence", {
+            presences: [{ userId: viewerId, presence: "idle", statusText: "Stepped out" }],
+          });
+          yield* api.reply("GET /blocks", { viewerId, people: [], revision: 1 });
+
+          yield* pushEvents({
+            seq: 6,
+            topic: "user",
+            type: "blocks.updated",
+            data: { viewerId, userId: 3, ignoredByMe: true, revision: 1 },
+          });
+          yield* settle;
+
+          const after = (yield* api.requests).filter((r) => r.path === "/presence").length;
+
+          expect(after).toBeGreaterThan(before);
+          expect(store.getState().presence[viewerId]).toEqual({
+            userId: viewerId,
+            presence: "idle",
+            statusText: "Stepped out",
+          });
+        }),
+      ),
+  );
+
+  it.effect(
+    "updates me.presenceSetting when another tab's settings.updated snapshot changes invisible to auto",
+    () =>
+      withSync(
+        Effect.gen(function* () {
+          const viewerId = workspaceBoot.user.id;
+
+          yield* serve([]);
+          mutations.setBoot(workspaceBoot);
+          mutations.setMe({
+            ...meFixture,
+            user: userFixture(viewerId, workspaceBoot.user.name),
+            presenceSetting: "invisible",
+            preferences: { ...meFixture.preferences, settingsRevision: 1 },
+          });
+
+          yield* startEngine;
+          yield* welcome(0, true);
+          yield* pushEvents({
+            seq: 1,
+            topic: "user",
+            type: "settings.updated",
+            data: {
+              ...appearanceSettings,
+              revision: 2,
+              profile: { ...appearanceSettings.profile, userId: viewerId },
+              status: { ...appearanceSettings.status, presenceSetting: "auto" },
+            },
+          });
+
+          expect(store.getState().me?.presenceSetting).toBe("auto");
+        }),
+      ),
+  );
+
+  it.effect("clears self presence to unknown while disconnected and restores it on reconnect", () =>
+    withSync(
+      Effect.gen(function* () {
+        const socket = yield* MemorySocket;
+        const api = yield* FakeApi;
+        const viewerId = workspaceBoot.user.id;
+
+        yield* serve([]);
+        mutations.setBoot(workspaceBoot);
+        mutations.setMe({ ...meFixture, user: userFixture(viewerId, workspaceBoot.user.name) });
+        yield* api.reply("GET /presence", {
+          presences: [{ userId: viewerId, presence: "online", statusText: null }],
+        });
+
+        yield* startEngine;
+        yield* welcome(5, false);
+        expect(store.getState().presence[viewerId]?.presence).toBe("online");
+
+        yield* socket.drop;
+        yield* settle;
+        expect(store.getState().presence[viewerId]).toBeUndefined();
+
+        yield* TestClock.adjust(250);
+        yield* welcome(1, false, "e2");
+        expect(store.getState().presence[viewerId]?.presence).toBe("online");
+      }),
+    ),
+  );
+
+  it.effect(
+    "restores missing self presence on a same-epoch resumed welcome when no replay presence event arrives",
+    () =>
+      withSync(
+        Effect.gen(function* () {
+          const socket = yield* MemorySocket;
+          const api = yield* FakeApi;
+          const viewerId = workspaceBoot.user.id;
+
+          yield* serve([]);
+          mutations.setBoot(workspaceBoot);
+          mutations.setMe({ ...meFixture, user: userFixture(viewerId, workspaceBoot.user.name) });
+          yield* api.reply("GET /presence", {
+            presences: [{ userId: viewerId, presence: "online", statusText: null }],
+          });
+
+          yield* startEngine;
+          yield* welcome(5, false, "e1");
+          expect(store.getState().presence[viewerId]?.presence).toBe("online");
+
+          yield* socket.drop;
+          yield* settle;
+          expect(store.getState().presence[viewerId]).toBeUndefined();
+
+          yield* TestClock.adjust(250);
+          yield* welcome(5, true, "e1");
+          yield* settle;
+          expect(store.getState().presence[viewerId]?.presence).toBe("online");
+        }),
+      ),
+  );
+
+  it.effect(
+    "refreshes self presence on resume even if an offline HTTP snapshot landed before welcome",
+    () =>
+      withSync(
+        Effect.gen(function* () {
+          const socket = yield* MemorySocket;
+          const api = yield* FakeApi;
+          const viewerId = workspaceBoot.user.id;
+
+          yield* serve([]);
+          mutations.setBoot(workspaceBoot);
+          mutations.setMe({ ...meFixture, user: userFixture(viewerId, workspaceBoot.user.name) });
+          yield* api.reply("GET /presence", {
+            presences: [{ userId: viewerId, presence: "online", statusText: null }],
+          });
+
+          yield* startEngine;
+          yield* welcome(5, false, "e1");
+          expect(store.getState().presence[viewerId]?.presence).toBe("online");
+
+          yield* socket.drop;
+          yield* settle;
+          expect(store.getState().presence[viewerId]).toBeUndefined();
+
+          // Reconnect flips connection to "online" before welcome arrives; simulate a stale HTTP
+          // snapshot landing in that pre-welcome gap reporting the viewer offline.
+          yield* TestClock.adjust(250);
+          expect(store.getState().connection).toBe("online");
+          mutations.setPresence(
+            [{ userId: viewerId, presence: "offline", statusText: null }],
+            mutations.beginPresenceRead(),
+          );
+          expect(store.getState().presence[viewerId]?.presence).toBe("offline");
+
+          yield* welcome(5, true, "e1");
+          yield* settle;
+          expect(store.getState().presence[viewerId]?.presence).toBe("online");
+        }),
+      ),
   );
 
   it.effect("tells features the topics it resyncs, on a fresh welcome and a resync frame", () =>
@@ -3297,6 +3556,7 @@ describe("resync", () => {
 
         expect((yield* api.requests).slice(before)).toEqual([
           { method: "GET", path: "/activity/unread_count" },
+          { method: "GET", path: "/presence", query: { ids: "7" } },
         ]);
         expect(store.getState().activity.unreadCount).toBe(6);
       }),
@@ -4433,6 +4693,43 @@ describe("room management refresh", () => {
           unsubscribe();
           invalidateRoom(12);
           expect(reloads).toBe(1);
+        }),
+      ),
+  );
+
+  it.effect(
+    "clears groupCapable when a group shrinks to a pair even if the refresh detail lags",
+    () =>
+      withSync(
+        Effect.gen(function* () {
+          yield* loaded;
+          const api = yield* FakeApi;
+
+          const pairRow = {
+            ...sidebarRowFixture(12, "pair"),
+            room: { ...sidebarRowFixture(12, "pair").room, kind: "direct" as const },
+            directMemberIds: [7, 8],
+          };
+
+          yield* api.reply("GET /rooms/12", {
+            ...roomDetailFixture(12),
+            room: pairRow.room,
+            directMemberIds: [7, 8, 9],
+            groupCapable: true,
+            memberCount: 2,
+          });
+          yield* pushEvents({
+            seq: 1,
+            topic: "user",
+            type: "sidebar.row.upserted",
+            data: { ...pairRow, refreshRoom: true },
+          });
+
+          const detail = store.getState().rooms[12]?.detail;
+
+          expect(detail?.memberCount).toBe(2);
+          expect(detail?.directMemberIds).toEqual([7, 8]);
+          expect(detail?.groupCapable).toBeUndefined();
         }),
       ),
   );

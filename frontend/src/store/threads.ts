@@ -6,8 +6,13 @@ import { forgetActivityThread, markActivityStale } from "./activity.ts";
 import { boardThreadChanged, mergeSteps, removeBoardPost } from "./boards.ts";
 import { reconcileMessage } from "./cards.ts";
 import { conversationKey } from "./conversations.ts";
+import {
+  installMemberships,
+  type MembershipRead,
+  noteMembershipChanges,
+} from "./membership-changes.ts";
 import { setSavedMark } from "./message-extras.ts";
-import type { Thread, ThreadFilter, ThreadMembership } from "./model.ts";
+import type { RoomKind, Thread, ThreadFilter, ThreadMembership } from "./model.ts";
 import { mergeUserList } from "./ordering.ts";
 import { dropSavedForMessage, markSavedStale } from "./saved-list.ts";
 import { forgetScheduledThread, markScheduledStale } from "./scheduled.ts";
@@ -165,20 +170,25 @@ function forgetThreadContent(state: State, threadId: number, roomId: number): St
   const gone = new Set(replies.map(({ id }) => id));
   const { [threadId]: _timeline, ...threadTimelines } = unsaved.threadTimelines;
   const { [threadId]: _membership, ...threadMemberships } = unsaved.threadMemberships;
+  const { [threadId]: _readAt, ...membershipReadAt } = unsaved.membershipReadAt;
   const nameKey = conversationKey(roomId, threadId);
   const { [nameKey]: _name, ...conversationNames } = unsaved.conversationNames;
   const { [`thread:${threadId}`]: _typists, ...typing } = unsaved.typing;
 
-  return {
-    ...unsaved,
-    messages: Object.fromEntries(
-      Object.entries(unsaved.messages).filter(([id]) => !gone.has(Number(id))),
-    ),
-    threadTimelines,
-    threadMemberships,
-    conversationNames,
-    typing,
-  };
+  return noteMembershipChanges(
+    {
+      ...unsaved,
+      messages: Object.fromEntries(
+        Object.entries(unsaved.messages).filter(([id]) => !gone.has(Number(id))),
+      ),
+      threadTimelines,
+      threadMemberships,
+      membershipReadAt,
+      conversationNames,
+      typing,
+    },
+    [threadId],
+  );
 }
 
 /** Out of the lists, the board and work; an open pane says `gone`; a tombstone keeps it out. */
@@ -277,28 +287,103 @@ export function setThreadIndicator(state: State, change: ThreadIndicatorChanged)
   };
 }
 
-/** The viewer's membership went unread (`unreadAt`) or read (`null`); unknown memberships wait. */
+/**
+ * The viewer's membership went unread (`unreadAt`) or read (`null`). An unknown membership stays
+ * unknown, but the change is noted: a list or detail asked for before it must not bring back the
+ * unread mark a read cleared.
+ */
 export function setThreadUnread(state: State, threadId: number, unreadAt: string | null): State {
   const membership = state.threadMemberships[threadId];
+  const noted = noteMembershipChanges(state, [threadId]);
 
   if (membership == null || membership.unreadAt === unreadAt) {
-    return state;
+    return noted;
   }
 
   return {
-    ...state,
+    ...noted,
     threadMemberships: { ...state.threadMemberships, [threadId]: { ...membership, unreadAt } },
   };
 }
 
-/** The viewer joined, changed involvement or left (`null`). */
+/**
+ * A reply made the thread unread for the viewer. The server sends this only to members, so a
+ * thread the store holds no membership for yet is one the viewer was enrolled in without hearing
+ * of it (`thread.created` goes to the whole room): `everything` in a direct room, which follows
+ * its threads, else `mentions`, as a mention brought them in. The engine then asks the server for
+ * the real membership (see `thread-membership-sync.ts`). A known `null` stays until the server
+ * answers: it may be a leave that an unread sent before it mustn't undo, or a membership gained
+ * elsewhere (a join in another tab) that the store never heard of. The unread is still noted, so
+ * an answer already on its way, asked for before it, is asked for again.
+ */
+export function receiveThreadUnread(
+  state: State,
+  threadId: number,
+  roomId: number,
+  unreadAt: string,
+): State {
+  const held = state.threadMemberships[threadId];
+
+  if (held === null) {
+    return noteMembershipChanges(state, [threadId]);
+  }
+
+  if (held !== undefined) {
+    return setThreadUnread(state, threadId, unreadAt);
+  }
+
+  if (state.removedThreads[threadId] !== undefined) {
+    return state;
+  }
+
+  const membership: ThreadMembership = {
+    threadId,
+    involvement: roomKindOf(state, roomId) === "direct" ? "everything" : "mentions",
+    unreadAt,
+    joinedAt: unreadAt,
+  };
+
+  return setThreadMembership(state, threadId, membership);
+}
+
+/** The room's kind as far as the store knows it: its sidebar row, its loaded page or a list. */
+function roomKindOf(state: State, roomId: number): RoomKind | null {
+  return (
+    state.sidebar.rows[roomId]?.room.kind ??
+    state.rooms[roomId]?.detail?.room.kind ??
+    state.conversationNames[conversationKey(roomId, null)]?.roomKind ??
+    null
+  );
+}
+
+/**
+ * The server's membership for a thread whose `thread.unread` the store couldn't place, from a
+ * request sent at `since` (the `removalCount`) and `read`. It replaces the held one unless the
+ * thread was removed since, its membership changed here since (a leave, a read), or a reply asked
+ * for later already installed one: those are newer than the answer.
+ */
+export function reconcileThreadMembership(
+  state: State,
+  threadId: number,
+  membership: ThreadMembership | null,
+  since: number,
+  read: MembershipRead,
+): State {
+  if (removedSince(state, threadId, since)) {
+    return state;
+  }
+
+  return installMemberships(state, [[threadId, membership]], read);
+}
+
+/** The viewer joined, changed involvement or left (`null`), here or as a write's reply says. */
 export function setThreadMembership(
   state: State,
   threadId: number,
   membership: ThreadMembership | null,
 ): State {
   return {
-    ...state,
+    ...noteMembershipChanges(state, [threadId]),
     threadMemberships: { ...state.threadMemberships, [threadId]: membership },
   };
 }
@@ -349,12 +434,14 @@ export function setThreadPaneError(state: State, threadId: number, error: string
  * `GET /threads/:id` (or a write that answers the thread) landed: the record, the viewer's
  * membership, the parent and permissions. `since` is the `removalCount` when the request was
  * sent: a reply to a request sent after the thread's removal lifts it; an older one is dropped.
+ * The membership goes in as `installMemberships` says for `read`, when the request was sent.
  * Agent steps merge with the ones held, by `updatedAt`, since `agent.steps` may be newer.
  */
 export function loadThreadDetail(
   state: State,
   detail: ThreadDetail,
   since = state.removalCount,
+  read?: MembershipRead,
 ): State {
   const threadId = detail.thread.id;
 
@@ -376,11 +463,10 @@ export function loadThreadDetail(
   const kept = parent === null ? undefined : reconcileMessage(held, parent, true);
 
   return {
-    ...next,
+    ...installMemberships(next, [[threadId, detail.membership]], read),
     users: mergeUserList(next.users, detail.users),
     messages:
       kept === undefined || kept === held ? next.messages : { ...next.messages, [kept.id]: kept },
-    threadMemberships: { ...next.threadMemberships, [threadId]: detail.membership },
     threadPanes: {
       ...next.threadPanes,
       [threadId]: {
@@ -426,7 +512,8 @@ export function setThreadListFailed(state: State, roomId: number, filter: Thread
 
 /**
  * `GET /rooms/:id/threads` landed for `filter`. `since` is the `removalCount` when it was sent: a
- * thread removed after that stays out, and one it shows that was removed before is back.
+ * thread removed after that stays out, and one it shows that was removed before is back. The
+ * memberships go in as `installMemberships` says for `read`, when the request was sent.
  */
 export function loadThreadList(
   state: State,
@@ -434,6 +521,7 @@ export function loadThreadList(
   filter: ThreadFilter,
   page: ThreadList,
   since: number,
+  read?: MembershipRead,
 ): State {
   const list = {
     ...page,
@@ -447,15 +535,15 @@ export function loadThreadList(
   const stale = current !== undefined && current.filter !== filter;
 
   return {
-    ...state,
+    ...installMemberships(
+      state,
+      list.threads.map(({ thread, membership }) => [thread.id, membership] as const),
+      read,
+    ),
     users: mergeUserList(state.users, list.users),
     threads: {
       ...state.threads,
       ...Object.fromEntries(list.threads.map((summary) => [summary.thread.id, summary.thread])),
-    },
-    threadMemberships: {
-      ...state.threadMemberships,
-      ...Object.fromEntries(list.threads.map((summary) => [summary.thread.id, summary.membership])),
     },
     roomThreads: stale
       ? state.roomThreads

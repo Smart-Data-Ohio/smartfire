@@ -167,6 +167,7 @@ impl ChannelThread {
             let handoff = WorkHandoff::create(tx,NewWorkHandoff { channel_thread_id:fresh.id,
                 sender_id:sender.id,receiver_agent_id:receiver.id,summary:package.summary.clone(),links:package.links,open_questions:package.open_questions })?;
             let mut changed = fresh.clone(); changed.work_owner_id = Some(receiver.user_id); fresh.save(tx,changed)?;
+            crate::models::swarm::leases::fence_owner_change(tx, fresh.id, Some(receiver.user_id))?;
             WorkThreadEvent::create_for_handoff(tx,&before,&fresh,sender,&handoff)?;
             let payload = handoff.payload(tx.conn())?;
             agent_work_events::record_handoff(tx,&fresh,before.work_owner_id,receiver.id,Some(sender.id),payload)?;

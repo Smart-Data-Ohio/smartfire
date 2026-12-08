@@ -92,7 +92,7 @@ test("the user menu opens settings in place", async ({ page }) => {
 test("an email change asks for the current password", async ({ page }) => {
   await openSettings(page, "");
 
-  await page.getByRole("textbox", { name: "Email address" }).fill("riel@new.example");
+  await page.getByRole("textbox", { name: "Email address", exact: true }).fill("riel@new.example");
 
   const current = page.getByLabel("Current password");
 
@@ -227,23 +227,38 @@ test("disconnecting GitHub offers the app or a token, and frees the profile's us
   await expect(page.getByLabel("GitHub username")).toBeDisabled();
 });
 
-test("Google starts are full page loads with the session's token", async ({ page }) => {
-  let posted: URLSearchParams | null = null;
+test("Google starts with a CSRF-checked JSON request under a same-origin form policy", async ({
+  page,
+}) => {
+  await page.route("**/app/settings/integrations", async (route) => {
+    const response = await route.fetch();
 
-  await page.route("**/google/connect", async (route) => {
-    posted = new URLSearchParams(route.request().postData() ?? "");
-    await route.fulfill({ status: 200, contentType: "text/html", body: "<p>to Google</p>" });
+    await route.fulfill({
+      response,
+      headers: {
+        ...response.headers(),
+        "content-security-policy": "form-action 'self'",
+      },
+    });
   });
+  await page.route("https://accounts.google.com/**", (route) =>
+    route.fulfill({ status: 200, contentType: "text/html", body: "<p>Google consent</p>" }),
+  );
   await openSettings(page, "integrations");
+
+  const posted = page.waitForRequest(
+    (request) => new URL(request.url()).pathname === "/api/v1/google/connect",
+  );
 
   await group(page, "Google Calendar")
     .getByRole("button", { name: "Enable Drive previews" })
     .click();
-  await expect(page.getByText("to Google")).toBeVisible();
-  expect(posted && [...posted]).toEqual([
-    ["features[]", "drive"],
-    ["authenticity_token", expect.any(String)],
-  ]);
+  await expect(page.getByText("Google consent")).toBeVisible();
+  const request = await posted;
+
+  expect(request.method()).toBe("POST");
+  expect(request.postDataJSON()).toEqual({ features: ["drive"] });
+  expect(await request.headerValue("x-csrf-token")).toBeTruthy();
 });
 
 test("dropping Google Calendar ends a calendar out of office on the status page", async ({

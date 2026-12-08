@@ -262,6 +262,7 @@ export function Timeline({ roomId, focusMessageId }: TimelineProps) {
     placement,
     placed: ready && placed === placement,
     cardsLoaded,
+    shifted: shift,
     onTakeControl: () => {
       cancelAnimationFrame(jumpFrameRef.current);
       claimReaderRef.current();
@@ -584,26 +585,38 @@ export function Timeline({ roomId, focusMessageId }: TimelineProps) {
       timeline.after === null &&
       document.visibilityState === "visible" &&
       row !== undefined &&
-      row.membership.unreadAt !== null
+      row.membership.unreadAt !== null &&
+      // A window left unattended doesn't read what arrives in it; it waits for the person.
+      actions.isRecentlyActive()
     ) {
-      void actions.markRead(roomId);
+      void actions.markRead(roomId).catch(() => undefined);
     }
   };
 
-  useEffect(markReadIfDue);
+  const markReadIfDueRef = useRef(markReadIfDue);
 
   useEffect(() => {
-    const onVisible = () => markReadIfDue();
+    markReadIfDueRef.current = markReadIfDue;
+    markReadIfDue();
+  });
+
+  // Subscribed once: each event reads the latest render's check through the ref.
+  useEffect(() => {
+    const onVisible = () => markReadIfDueRef.current();
 
     document.addEventListener("visibilitychange", onVisible);
     window.addEventListener("focus", onVisible);
 
+    const stopWatching = actions.onActive(onVisible);
+
     return () => {
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("focus", onVisible);
-      window.clearTimeout(dayTimerRef.current);
+      stopWatching();
     };
-  });
+  }, []);
+
+  useEffect(() => () => window.clearTimeout(dayTimerRef.current), []);
 
   /** The next newer page, when the view is within `PAGE_AHEAD` of a window short of the present. */
   const loadNewerNear = (distance: number) => {

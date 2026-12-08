@@ -1,10 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { SlackPlan } from "../../gen/SlackPlan.ts";
 import {
   activeRunSentence,
   adminConnectionSentence,
   countLines,
-  importBody,
   keyed,
   modeLabel,
   optional,
@@ -13,28 +11,6 @@ import {
   personalConnectionSentence,
 } from "./slack-format.ts";
 import { MAX_ISSUE_PAGES } from "./slack-pages.ts";
-
-const conversation = (id: string) => ({
-  id,
-  name: id.toLowerCase(),
-  kind: "Public channel",
-  archived: false,
-  members: 1,
-  messages: 1,
-  threads: 0,
-});
-
-const PLAN: SlackPlan = {
-  runId: 7,
-  conversations: [
-    { conversation: conversation("C1"), target: "new" },
-    { conversation: conversation("C2"), target: "4" },
-    { conversation: conversation("C3"), target: "skip" },
-  ],
-  rooms: [{ id: 4, name: "General" }],
-  samples: [],
-  defaultOldest: "2026-09-22",
-};
 
 describe("the Slack import words", () => {
   it("say runs as the classic pages do", () => {
@@ -78,22 +54,7 @@ describe("the Slack import words", () => {
   });
 });
 
-describe("the plan form", () => {
-  it("posts the checked conversations in plan order and every row's target", () => {
-    expect(
-      importBody(PLAN, new Set(["C3", "C1"]), { C1: "4" }, "test", {
-        oldest: " 2026-09-22 ",
-        latest: "",
-      }),
-    ).toEqual({
-      conversationIds: ["C1", "C3"],
-      roomTargets: { C1: "4", C2: "4", C3: "skip" },
-      preset: "test",
-      oldest: "2026-09-22",
-      latest: null,
-    });
-  });
-
+describe("optional fields", () => {
   it("treats blanks as unset", () => {
     expect(optional("  ")).toBeNull();
     expect(optional(" x ")).toBe("x");

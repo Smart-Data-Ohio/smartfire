@@ -26,6 +26,7 @@ describe("listing and opening threads", () => {
 
     const direct = await get<ThreadList>(server, `/api/v1/rooms/${rooms.dmMaya}/threads`);
 
+    // The seed has no threads in its direct messages.
     expect(direct.threads).toEqual([]);
   });
 
@@ -133,16 +134,17 @@ describe("replying", () => {
     const reply = server.threadPost(threads.generalActive, users.priya, "Numbers are back up");
 
     expect(events.map((event) => event.type)).toEqual([
+      "activity.read",
       "thread.read",
       "thread.unread",
       "message.notified",
     ]);
-    expect(events[1]?.data).toEqual({
+    expect(events[2]?.data).toEqual({
       threadId: threads.generalActive,
       roomId: rooms.general,
       refreshOnly: false,
     });
-    expect(events[2]?.data).toEqual({
+    expect(events[3]?.data).toEqual({
       messageId: reply.id,
       roomId: rooms.general,
       threadId: threads.generalActive,
@@ -218,14 +220,8 @@ describe("starting a thread", () => {
     expect(twice.status).toBe(409);
   });
 
-  it("refuses a direct room and an unknown parent", async () => {
+  it("refuses an unknown parent", async () => {
     const { server } = harness();
-
-    const direct = await send(server, "POST", `/api/v1/rooms/${rooms.dmMaya}/threads`, {
-      parentMessageId: 90_000,
-      name: null,
-      message: messageBody("dm-1", "x"),
-    });
 
     const missing = await send(server, "POST", `/api/v1/rooms/${rooms.general}/threads`, {
       parentMessageId: 1,
@@ -233,8 +229,38 @@ describe("starting a thread", () => {
       message: messageBody("missing-1", "x"),
     });
 
-    expect(direct.status).toBe(403);
     expect(missing.status).toBe(404);
+  });
+
+  it("starts a public thread in a direct message, followed for everything", async () => {
+    const { server } = harness();
+    const page = await get<MessagePage>(server, `/api/v1/rooms/${rooms.dmMaya}/messages`);
+    const parentId = page.messages.find((message) => !message.systemNote)?.id ?? 0;
+
+    const secret = await send(server, "POST", `/api/v1/rooms/${rooms.dmMaya}/threads`, {
+      parentMessageId: parentId,
+      visibility: "private",
+      name: null,
+      message: messageBody("dm-secret", "Just us"),
+    });
+
+    expect(secret.status).toBe(422);
+    expect(errorOf(secret.json).tag).toBe("Validation");
+
+    const created = await expectStatus<ThreadCreated>(
+      server,
+      "POST",
+      `/api/v1/rooms/${rooms.dmMaya}/threads`,
+      { parentMessageId: parentId, name: null, message: messageBody("dm-1", "Following up") },
+      201,
+    );
+
+    expect(created.detail.thread).toMatchObject({ visibility: "public", replyCount: 1 });
+    expect(created.detail.membership?.involvement).toBe("everything");
+
+    const list = await get<ThreadList>(server, `/api/v1/rooms/${rooms.dmMaya}/threads`);
+
+    expect(list.threads.map((row) => row.thread.id)).toEqual([created.detail.thread.id]);
   });
 });
 

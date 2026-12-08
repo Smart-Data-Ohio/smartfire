@@ -1,5 +1,6 @@
 //! Quick-switcher read model. Five scoped queries regardless of collection size; no HTML.
 use campfire_db::{Connection, Membership, RoomType, User};
+use campfire_richtext::ruby::is_blank;
 use rails_compat::Secrets;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -38,6 +39,13 @@ pub struct SwitcherThread {
     pub room_name: Option<String>,
     pub room_id: i64,
     pub url: String,
+    #[serde(skip)]
+    pub room_type: RoomType,
+}
+
+pub enum DirectLabels {
+    RoomName,
+    PeerNames,
 }
 
 pub fn load(
@@ -45,8 +53,9 @@ pub fn load(
     secrets: &Secrets,
     user: &User,
     base_url: &str,
+    direct_labels: DirectLabels,
 ) -> campfire_db::Result<Switcher> {
-    let memberships = Membership::visible_with_ordered_room(conn, user.id)?;
+    let memberships = Membership::switcher_with_ordered_room(conn, user.id)?;
     let mut members_by_room: HashMap<i64, Vec<User>> = HashMap::new();
     let mut statement = conn.prepare("SELECT memberships.room_id, users.* FROM memberships INNER JOIN users ON users.id=memberships.user_id WHERE memberships.room_id IN (SELECT memberships.room_id FROM memberships INNER JOIN rooms ON rooms.id=memberships.room_id WHERE memberships.user_id=? AND rooms.type='Rooms::Direct') ORDER BY memberships.id")?;
     for row in statement.query_map([user.id], |row| {
@@ -62,18 +71,11 @@ pub fn load(
                 .get(&room.id)
                 .map(Vec::as_slice)
                 .unwrap_or_default();
-            let name = if room.direct() {
-                let names: Vec<String> = members
-                    .iter()
-                    .filter(|u| u.id != user.id)
-                    .map(|u| u.display_name().to_owned())
-                    .collect();
-                let label = campfire_presentation::helpers::to_sentence(&names, " and ");
-                Some(if label.trim().is_empty() {
-                    user.display_name().to_owned()
-                } else {
-                    label
-                })
+            let name = if room.direct()
+                && (matches!(direct_labels, DirectLabels::PeerNames)
+                    || room.name.as_deref().is_none_or(is_blank))
+            {
+                Some(direct_label(members, user))
             } else {
                 room.name
             };
@@ -107,9 +109,18 @@ pub fn load(
     let users = statement
         .query_map([user.id], User::from_row)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut statement=conn.prepare("SELECT memberships.room_id, memberships.user_id FROM memberships WHERE memberships.user_id!=? AND memberships.room_id IN (SELECT peer.room_id FROM memberships peer INNER JOIN rooms ON rooms.id=peer.room_id WHERE peer.user_id=? AND rooms.type='Rooms::Direct') AND memberships.room_id IN (SELECT room_id FROM memberships GROUP BY room_id HAVING COUNT(*)=2)")?;
+    let mut statement = conn.prepare(
+        "SELECT memberships.room_id, memberships.user_id FROM memberships
+         WHERE memberships.user_id!=?1 AND memberships.room_id IN (
+             SELECT peer.room_id FROM memberships peer JOIN rooms ON rooms.id=peer.room_id
+             WHERE peer.user_id=?1 AND rooms.type='Rooms::Direct' AND rooms.deleted_at IS NULL
+               AND COALESCE(rooms.direct_member_key, '') NOT LIKE 'group:%'
+               AND COALESCE(rooms.direct_member_key, '') NOT LIKE '%#%'
+               AND TRIM(COALESCE(rooms.name, '')) = ''
+         ) AND memberships.room_id IN (SELECT room_id FROM memberships GROUP BY room_id HAVING COUNT(*)=2)",
+    )?;
     let rooms_by_user: HashMap<i64, i64> = statement
-        .query_map([user.id, user.id], |row| {
+        .query_map([user.id], |row| {
             Ok((row.get::<_, i64>(1)?, row.get::<_, i64>(0)?))
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -125,17 +136,31 @@ pub fn load(
             dm_room_id: rooms_by_user.get(&u.id).copied(),
         })
         .collect();
-    let mut statement=conn.prepare(&format!("SELECT channel_threads.id,channel_threads.name,rooms.name,rooms.id FROM channel_threads INNER JOIN rooms ON rooms.id=channel_threads.room_id WHERE rooms.deleted_at IS NULL AND rooms.id IN (SELECT room_id FROM memberships WHERE user_id=?) AND {} ORDER BY channel_threads.last_activity_at DESC LIMIT 15", campfire_db::channel_thread::readable_by_sql("channel_threads.id", &user.id.to_string())))?;
+    let mut statement=conn.prepare(&format!("SELECT channel_threads.id,channel_threads.name,rooms.name,rooms.id,rooms.type FROM channel_threads INNER JOIN rooms ON rooms.id=channel_threads.room_id WHERE rooms.deleted_at IS NULL AND rooms.id IN (SELECT room_id FROM memberships WHERE user_id=?) AND {} ORDER BY channel_threads.last_activity_at DESC LIMIT 15", campfire_db::channel_thread::readable_by_sql("channel_threads.id", &user.id.to_string())))?;
     let threads = statement
         .query_map([user.id], |row| {
             let id = row.get::<_, i64>(0)?;
             let room_id = row.get::<_, i64>(3)?;
+            let room_name: Option<String> = row.get(2)?;
+            let room_type: RoomType = row.get(4)?;
+            // An unnamed direct conversation is known by its other members.
+            let room_name =
+                if room_type == RoomType::Direct && room_name.as_deref().is_none_or(is_blank) {
+                    let members = members_by_room
+                        .get(&room_id)
+                        .map(Vec::as_slice)
+                        .unwrap_or_default();
+                    Some(direct_label(members, user))
+                } else {
+                    room_name
+                };
             Ok(SwitcherThread {
                 id,
                 name: row.get(1)?,
-                room_name: row.get(2)?,
+                room_name,
                 room_id,
                 url: format!("{base_url}{}?thread={id}", campfire_routes::room(room_id)),
+                room_type,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -144,4 +169,20 @@ pub fn load(
         people,
         threads,
     })
+}
+
+/// A direct room's label: its other members' names as a sentence, or the viewer's own name for
+/// a note to self.
+fn direct_label(members: &[User], viewer: &User) -> String {
+    let names: Vec<String> = members
+        .iter()
+        .filter(|member| member.id != viewer.id)
+        .map(|member| member.display_name().to_owned())
+        .collect();
+    let label = campfire_presentation::helpers::to_sentence(&names, " and ");
+    if label.trim().is_empty() {
+        viewer.display_name().to_owned()
+    } else {
+        label
+    }
 }

@@ -29,6 +29,7 @@ const PRIMITIVES: &[&str] = &[
     "sync_organized",
     "sync_workspace_organized",
     "sync_activity_removed",
+    "sync_activity_read",
     "sync_scheduled",
     "sync_agent_status",
     "sync_agent_steps",

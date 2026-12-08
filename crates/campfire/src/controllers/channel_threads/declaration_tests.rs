@@ -74,20 +74,62 @@ async fn closed_listing_uses_one_thread_query_including_locked_and_stale_without
             .closed_at
             .is_none()
     );
+}
+
+/// The classic route starts threads in a direct conversation too, followed by both people.
+#[tokio::test]
+async fn direct_rooms_take_threads_on_the_classic_route() {
+    let app = app().await;
     let mut viewer = app.david();
-    assert_eq!(
-        viewer
-            .write(
-                Req::new(
-                    Method::POST,
-                    &format!("/rooms/{DIRECT_DAVID_JASON}/threads.json")
-                )
-                .form(&[("thread[name]", "Not permitted")])
+    let created = viewer
+        .write(
+            Req::new(
+                Method::POST,
+                &format!("/rooms/{DIRECT_DAVID_JASON}/threads.json"),
             )
-            .await
-            .status,
-        StatusCode::FORBIDDEN
+            .form(&[("thread[name]", "Weekend")]),
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.text());
+    let thread = created.json()["thread"]["id"].as_i64().unwrap();
+    let involvements = app
+        .db()
+        .read(move |conn| {
+            Ok([DAVID, JASON].map(|user| {
+                campfire_db::ThreadMembership::find_by_thread_and_user(conn, thread, user)
+                    .unwrap()
+                    .map(|membership| membership.involvement)
+            }))
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        involvements,
+        [Some(campfire_db::ThreadInvolvement::Everything); 2]
     );
+
+    let private = viewer
+        .write(
+            Req::new(
+                Method::POST,
+                &format!("/rooms/{DIRECT_DAVID_JASON}/threads.json"),
+            )
+            .form(&[("thread[name]", "Secret"), ("thread[visibility]", "private")]),
+        )
+        .await;
+    assert_eq!(private.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", private.text());
+
+    let mut outsider = app.sign_in(KEVIN).await;
+    let refused = outsider
+        .write(
+            Req::new(
+                Method::POST,
+                &format!("/rooms/{DIRECT_DAVID_JASON}/threads.json"),
+            )
+            .form(&[("thread[name]", "Not mine")]),
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::NOT_FOUND, "{}", refused.text());
 }
 
 #[tokio::test]

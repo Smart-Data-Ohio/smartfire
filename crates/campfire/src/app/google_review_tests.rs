@@ -70,6 +70,7 @@ async fn review_refresh_race_preserves_rails_partial_update() {
                     ConnectionGrant {
                         user_id: DAVID,
                         email: "fixture@example.test".into(),
+                        google_subject: Some("sub-fixture".into()),
                         access_token: original,
                         refresh_token: Some("refresh-token".into()),
                         access_token_expires_at: Some(now.ago(jiff::SignedDuration::from_hours(1))),

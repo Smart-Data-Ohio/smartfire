@@ -9,6 +9,13 @@ pub use campfire_controllers::controllers::spa::*;
 pub(crate) mod signed_out_contracts_tests;
 
 #[cfg(test)]
+#[path = "email_address_tests.rs"]
+mod email_address_tests;
+#[cfg(test)]
+#[path = "password_reset_tests.rs"]
+mod password_reset_tests;
+
+#[cfg(test)]
 #[path = "sudo_contracts_tests.rs"]
 mod sudo_contracts_tests;
 
@@ -44,6 +51,9 @@ mod api_composer_tests;
 #[cfg(test)]
 #[path = "spa_api_directory_tests.rs"]
 mod api_directory_tests;
+#[cfg(test)]
+#[path = "spa_api_dm_threads_tests.rs"]
+mod api_dm_threads_tests;
 #[cfg(test)]
 #[path = "spa_api_s2_tests.rs"]
 mod api_s2_tests;

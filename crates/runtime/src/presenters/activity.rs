@@ -393,6 +393,14 @@ pub fn destination(conn: &Connection, row: &ActivityItem) -> Result<String> {
     let messages = Sources::load(conn, std::slice::from_ref(row))?;
     source_path(conn, row, &messages)
 }
+fn swarm_review_target(approval: &campfire_db::AgentApproval) -> Option<(i64, i64)> {
+    if !approval.swarm_review() {
+        return None;
+    }
+    let payload: serde_json::Value = serde_json::from_str(approval.payload.as_deref()?).ok()?;
+    Some((approval.room_id?, payload.get("task_id")?.as_i64()?))
+}
+
 fn source_path(conn: &Connection, row: &ActivityItem, messages: &Sources) -> Result<String> {
     let fallback = || "/activity".to_owned();
     Ok(match row.source_type.as_str() {
@@ -502,10 +510,10 @@ pub fn source_refs(
         "BoardSlaNudge" => {
             if let Some(nudge) = sources.nudges.get(&row.source_id) {
                 refs.thread_id = Some(nudge.channel_thread_id);
-                refs.room_id = sources
-                    .threads
-                    .get(&nudge.channel_thread_id)
-                    .map(|thread| thread.room_id);
+                if let Some(thread) = sources.threads.get(&nudge.channel_thread_id) {
+                    refs.room_id = Some(thread.room_id);
+                    refs.creator_id = Some(thread.creator_id);
+                }
             }
         }
         "Event" => {
@@ -518,6 +526,7 @@ pub fn source_refs(
             if let Some(approval) = sources.approval(conn, row.source_id)? {
                 let agent = sources.approval_agent(conn, approval.agent_id)?;
                 refs.room_id = approval.room_id;
+                refs.thread_id = swarm_review_target(&approval).map(|(_, task)| task);
                 refs.creator_id = agent.as_ref().map(|agent| agent.user_id);
                 refs.approval_status =
                     Some(approval.effective_status(app.db.env().now()).to_string());
@@ -569,10 +578,17 @@ pub fn spa_row(
     viewer: &User,
     sources: &Sources,
 ) -> Result<(Item, SourceRefs)> {
-    Ok((
-        item_with(conn, app, row, viewer, sources, false)?,
-        source_refs(conn, app, row, sources)?,
-    ))
+    let mut refs = source_refs(conn, app, row, sources)?;
+    if row.source_type == "AgentApproval"
+        && let (Some(room), Some(thread)) = (refs.room_id, refs.thread_id)
+    {
+        if campfire_db::Room::find_for_user(conn, viewer.id, room)?.is_some() {
+            refs.path = format!("/rooms/{room}?thread={thread}");
+        } else {
+            refs.thread_id = None;
+        }
+    }
+    Ok((item_with(conn, app, row, viewer, sources, false)?, refs))
 }
 
 fn item_with(
@@ -662,7 +678,7 @@ fn item_with(
             let grant = messages
                 .grant(conn, item.source_id)?
                 .ok_or(campfire_db::Error::RecordNotFound("HuddleGrant"))?;
-            result.created_at = Some(grant.created_at.jiff());
+            result.created_at = Some(item.created_at.jiff());
             result.title = super::accounts::room_display_name(
                 conn,
                 &messages.any_room(conn, grant.room_id)?,

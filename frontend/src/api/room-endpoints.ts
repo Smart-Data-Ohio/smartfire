@@ -65,8 +65,11 @@ export const removeRoom = Effect.fn("api.removeRoom")(function* (roomId: number)
   );
 });
 
-/** The leave action offered by a direct room's edit page. */
-export const leaveDirectRoom = Effect.fn("api.leaveDirectRoom")(function* (roomId: number) {
+/**
+ * Takes the viewer out of a room (any kind). Only the last person leaving a direct room deletes
+ * it (`deleted`); a channel, board or call room stays for everyone else.
+ */
+export const leaveRoom = Effect.fn("api.leaveRoom")(function* (roomId: number) {
   return yield* call(
     { method: "DELETE", path: `/rooms/${roomId}/membership` },
     wire<RoomLeft>(RoomLeftSchema),

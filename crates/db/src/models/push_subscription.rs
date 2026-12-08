@@ -233,21 +233,21 @@ impl PushSubscription {
         Ok(())
     }
 
-    /// `Push::Subscription.destroy_by(endpoint:, user_id:)`
-    pub fn destroy_by_endpoint(tx: &mut Tx<'_>, user_id: i64, endpoint: &str) -> Result<()> {
+    /// `Push::Subscription.destroy_by(endpoint:, user_id:)`; whether it removed a subscription.
+    pub fn destroy_by_endpoint(tx: &mut Tx<'_>, user_id: i64, endpoint: &str) -> Result<bool> {
         let ids: Vec<i64> = query_all(
             tx.conn(),
             r#"SELECT "push_subscriptions"."id" FROM "push_subscriptions" WHERE "push_subscriptions"."endpoint" = ? AND "push_subscriptions"."user_id" = ?"#,
             params![endpoint, user_id],
             |r| r.get(0),
         )?;
-        for id in ids {
+        for &id in &ids {
             tx.conn().execute_cached(
                 r#"DELETE FROM "push_subscriptions" WHERE "push_subscriptions"."id" = ?"#,
                 [id],
             )?;
         }
-        Ok(())
+        Ok(!ids.is_empty())
     }
 
     /// The badge for a notification: `user.memberships.unread.count`.
@@ -389,6 +389,7 @@ impl PushSubscription {
             }
             _ => None,
         };
+        let room = Room::find(conn, message.room_id)?;
         let members = query_all(
             conn,
             "SELECT m.* FROM memberships m WHERE m.room_id=?1 AND m.user_id!=?2 AND (m.involvement IS NULL OR m.involvement!='invisible')",
@@ -404,6 +405,7 @@ impl PushSubscription {
             .filter(|m| {
                 NotificationPolicy {
                     room_id: Some(message.room_id),
+                    room_mute_scope: Some(crate::RoomMuteScope::from_membership(m, &room)),
                     recipient: users.get(&m.user_id),
                     kind: NotificationKind::RoomMessage,
                     room_involvement: Some(m.involvement),

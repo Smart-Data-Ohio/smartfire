@@ -312,6 +312,51 @@ describe("the approval page", () => {
     expect(approve).toHaveBeenCalledTimes(2);
   });
 
+  it("keeps its choices across a Google confirmation and restores them on return", async () => {
+    sessionStorage.clear();
+    vi.spyOn(oauth, "approve").mockRejectedValueOnce(
+      new ActionError("SudoRequired", "Confirm with Google"),
+    );
+    await mount(Promise.resolve(consent({ selectedAgentId: null })));
+
+    fireEvent.change(await screen.findByRole("textbox", { name: /Name/ }), {
+      target: { value: "Scout" },
+    });
+    fireEvent.click(screen.getByRole("checkbox", { name: "General" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /React/ }));
+    fireEvent.click(approveButton());
+
+    await waitFor(() =>
+      expect(sessionStorage.getItem("smartfire.draft.oauth-consent.abc")).not.toBeNull(),
+    );
+    cleanup();
+
+    // Back from Google: the same request opens with the choices, taken once.
+    const approve = vi.spyOn(oauth, "approve").mockResolvedValue({ redirectTo: CALLBACK });
+    const { leave } = await mount(Promise.resolve(consent({ selectedAgentId: null })));
+
+    expect(await screen.findByRole("radio", { name: /A new agent/ })).toHaveProperty(
+      "checked",
+      true,
+    );
+    expect(screen.getByRole("textbox", { name: /Name/ })).toHaveProperty("value", "Scout");
+    expect(screen.getByRole("checkbox", { name: "General" })).toHaveProperty("checked", true);
+    expect(sessionStorage.getItem("smartfire.draft.oauth-consent.abc")).toBeNull();
+
+    fireEvent.click(approveButton());
+
+    await waitFor(() => expect(leave).toHaveBeenCalledWith(CALLBACK));
+    expect(approve).toHaveBeenCalledWith(
+      "abc",
+      expect.objectContaining({
+        agentId: null,
+        name: "Scout",
+        roomIds: [1],
+        capabilities: ["read_messages", "post_messages", "manage_threads"],
+      }),
+    );
+  });
+
   it("denies, going back to the app with its refusal", async () => {
     const refused = "https://client.example/callback?error=access_denied&state=xyz";
     const deny = vi.spyOn(oauth, "deny").mockResolvedValue({ redirectTo: refused });
@@ -324,12 +369,39 @@ describe("the approval page", () => {
   });
 
   it("says plainly when the request expired, was used or isn't yours", async () => {
+    sessionStorage.setItem("smartfire.draft.oauth-consent.abc", "agent=new&name=Stale");
     const { leave } = await mount(Promise.reject(new ActionError("NotFound", "Not found")));
 
     expect(await screen.findByRole("heading", { name: "This request has ended" })).toBeTruthy();
     expect(screen.getByText(/Requests last 10 minutes/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
     expect(leave).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem("smartfire.draft.oauth-consent.abc")).toBeNull();
+  });
+
+  it("prompts to re-pick an uploaded image instead of substituting a random bot avatar", async () => {
+    sessionStorage.setItem(
+      "smartfire.draft.oauth-consent.abc",
+      "agent=new&name=Scout&avatar=upload&roomIds=1&capabilities=read_messages",
+    );
+    const approve = vi.spyOn(oauth, "approve").mockResolvedValue({ redirectTo: CALLBACK });
+    const { leave } = await mount(Promise.resolve(consent({ selectedAgentId: null })));
+
+    expect(await screen.findByText(/Choose your image again/)).toBeTruthy();
+    expect(screen.getByRole("radio", { name: "Upload an image" })).toHaveProperty("checked", true);
+
+    fireEvent.click(approveButton());
+
+    await waitFor(() => expect(leave).toHaveBeenCalledWith(CALLBACK));
+    expect(approve).toHaveBeenCalledWith("abc", {
+      agentId: null,
+      name: "Scout",
+      iconName: null,
+      avatar: null,
+      botAvatar: null,
+      roomIds: [1],
+      capabilities: ["read_messages"],
+    });
   });
 
   it("says so too when it ends while the page is open", async () => {

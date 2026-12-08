@@ -54,6 +54,8 @@ const settingsJson = {
     defaultNotificationLevel: "everything",
     roomNotificationLevels: {},
     roomMuteUntil: {},
+    roomCategoryMuteUntil: {},
+    workspaceCategoryMuteUntil: {},
     dndEnabled: false,
     quietHoursEnabled: true,
     quietHoursStart: "22:00",
@@ -115,6 +117,12 @@ describe("S7 settings schemas", () => {
       p256dhKey: "p256",
       authKey: "auth",
     });
+    roundTrips(CreatePushSubscription, {
+      endpoint: "https://fcm.googleapis.com/push",
+      p256dhKey: "p256",
+      authKey: "auth",
+      expectedUserId: 7,
+    });
     expect(() =>
       Schema.decodeUnknownSync(CreatePushSubscription)({
         endpoint: "https://fcm.googleapis.com/push",
@@ -166,6 +174,8 @@ describe("S7 settings schemas", () => {
       defaultNotificationLevel: null,
       roomNotification: null,
       roomMute: null,
+      roomCategoryMute: null,
+      workspaceCategoryMute: null,
       dndEnabled: true,
       quietHoursEnabled: null,
       quietHoursStart: null,

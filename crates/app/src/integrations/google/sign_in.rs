@@ -94,7 +94,7 @@ impl SignIn {
             ("code_challenge_method", "S256"),
         ];
         if fresh_login(purpose) {
-            params.extend([("prompt", "login"), ("max_age", "0")]);
+            params.extend([("prompt", "select_account"), ("max_age", "0")]);
         }
         format!(
             "https://accounts.google.com/o/oauth2/v2/auth?{}",
@@ -189,10 +189,10 @@ impl SignIn {
         let key = self
             .public_key_for(&campfire_richtext::ruby::json_value_to_s(kid), now)
             .await?;
-        google::verify_id_token(
+        let claims = google::verify_id_token(
             token,
             nonce,
-            fresh_login(purpose).then_some(google::FRESH_LOGIN_MAX_AUTH_AGE),
+            None,
             &google::Config {
                 client_id: Some(&self.config.client_id),
                 allowed_domains: &self.config.domains,
@@ -200,7 +200,11 @@ impl SignIn {
             |_| Ok(key),
             now,
         )
-        .map_err(Error::from)
+        .map_err(Error::from)?;
+        if fresh_login(purpose) {
+            verify_fresh_login(&claims, now)?;
+        }
+        Ok(claims)
     }
 
     async fn public_key_for(&self, kid: &str, now: i64) -> Result<RsaPublicKey, Error> {
@@ -276,6 +280,38 @@ pub fn pkce_challenge(verifier: &str) -> String {
 pub fn state_verifier(secrets: &Secrets) -> MessageVerifier {
     rails_compat::app_verifier(secrets, "google_sign_in_state")
 }
+/// A step-up (re-auth, sudo) needs a freshly issued token for a real subject.
+///
+/// Google's OIDC discovery does not advertise `auth_time` or `claims_parameter_supported`, so a
+/// token without `auth_time` proves live possession of the Google session through its fresh
+/// `iat`, nonce, PKCE verifier and `sub`. An `auth_time` Google does send must itself fall inside
+/// the step-up window: malformed or beyond-skew future values are bad tokens, older ones stale.
+fn verify_fresh_login(claims: &Map<String, Value>, now: i64) -> Result<(), Error> {
+    let earliest = now - google::FRESH_LOGIN_MAX_AUTH_AGE - google::CLOCK_SKEW;
+    let latest = now + google::CLOCK_SKEW;
+    if !claims
+        .get("iat")
+        .and_then(Value::as_i64)
+        .is_some_and(|iat| (earliest..=latest).contains(&iat))
+    {
+        return Err(Error::Rejected("stale_auth"));
+    }
+    if !claims
+        .get("sub")
+        .and_then(Value::as_str)
+        .is_some_and(|sub| !campfire_richtext::ruby::is_blank(sub))
+    {
+        return Err(Error::Rejected("bad_token"));
+    }
+    match claims.get("auth_time").map(Value::as_i64) {
+        None => Ok(()),
+        // Rails' `auth_time > now - max_age - skew`: the boundary itself is stale.
+        Some(Some(at)) if (earliest + 1..=latest).contains(&at) => Ok(()),
+        Some(Some(at)) if (0..=earliest).contains(&at) => Err(Error::Rejected("stale_auth")),
+        Some(_) => Err(Error::Rejected("bad_token")),
+    }
+}
+
 pub fn fresh_login(purpose: &str) -> bool {
     matches!(purpose, "reauth" | "sudo")
 }

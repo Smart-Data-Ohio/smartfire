@@ -172,6 +172,7 @@ fn work_facts() -> WorkFacts {
         links: vec![pull_request_link()],
         tags: vec![],
         message_count: 4,
+        unresolved_blocker_count: None,
         updated_at: "2026-10-06T09:05:00.000000Z".into(),
     }
 }

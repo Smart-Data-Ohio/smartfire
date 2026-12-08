@@ -33,10 +33,7 @@ pub async fn change(
         .db
         .write(move |tx| {
             let mut membership = Membership::find_stored(tx.conn(), membership_id)?;
-            membership.update_involvement(tx, involvement)?;
-            if membership.involved_in(Involvement::Muted) {
-                membership.read(tx)?;
-            }
+            change_in(tx, &mut membership, involvement)?;
             Membership::find(tx.conn(), membership_id)
         })
         .await
@@ -44,6 +41,18 @@ pub async fn change(
 
     c.app().broadcasts.involvement_change(room, &membership);
     Ok(membership)
+}
+
+pub fn change_in(
+    tx: &mut campfire_db::Tx<'_>,
+    membership: &mut Membership,
+    involvement: Option<Involvement>,
+) -> campfire_db::Result<()> {
+    membership.update_involvement(tx, involvement)?;
+    if membership.involved_in(Involvement::Muted) {
+        membership.read_without_activity(tx)?;
+    }
+    Ok(())
 }
 
 /// Our fork uses `params.require(:involvement)` before the enum cast.

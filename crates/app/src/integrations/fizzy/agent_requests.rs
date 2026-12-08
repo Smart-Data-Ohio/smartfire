@@ -1,27 +1,24 @@
 //! Agents::FizzyCardActions. WS11's authenticated REST/MCP callers share this writer API.
 //! Constructing a request cannot call Fizzy. The executable payload and identity snapshot
 //! are built here; WS11's human decision calls agent_job::enqueue_approved in its write.
-use super::{accounts::Account, agent_action::Action, agent_reads::ReadResult};
+use super::{accounts::Account, agent_action::Action};
+use campfire_db::models::{
+    agent_approvals,
+    agent_service::{OperationResult, ServiceResult},
+    swarm::exposures::Exposed,
+};
 use campfire_db::{ActivityItem, AgentApproval, Errors, Result, Timestamp, Tx, User};
 use jiff::{SignedDuration, tz::TimeZone};
 use rails_compat::ar_encryption::ArEncryption;
 use rusqlite::{OptionalExtension, params};
 use serde_json::{Value, json};
 
-struct Approval {
-    id: i64,
-    status: String,
-    expires: Timestamp,
-}
 pub fn iso(time: Timestamp) -> String {
     format!(
         "{}.{:03}Z",
         time.jiff().strftime("%Y-%m-%dT%H:%M:%S"),
         time.subsec_microsecond() / 1000
     )
-}
-fn payload(approval: &Approval) -> Value {
-    json!({"id":approval.id,"status":approval.status,"expires_at":iso(approval.expires)})
 }
 fn sentence(messages: Vec<String>) -> String {
     match messages.len() {
@@ -56,14 +53,6 @@ pub fn fan_out(tx: &mut Tx<'_>, owner: i64, approval: i64) -> Result<()> {
     }
     Ok(())
 }
-fn expire(tx: &mut Tx<'_>, approval: &mut Approval) -> Result<()> {
-    let mut stored = AgentApproval::find(tx.conn(), approval.id)?
-        .ok_or(campfire_db::Error::RecordNotFound("AgentApproval"))?;
-    stored.expire_if_due(tx)?;
-    approval.status = stored.status;
-    approval.expires = stored.expires_at;
-    Ok(())
-}
 /// Date.current and end_of_day use the request's isolated Rails zone, including DST.
 pub fn day_window(now: Timestamp, zone: &TimeZone) -> Result<(String, Timestamp, Timestamp, i64)> {
     let day = now.jiff().to_zoned(zone.clone()).date();
@@ -87,7 +76,7 @@ fn budget(
     owner: i64,
     limit: Option<i64>,
     zone: &TimeZone,
-) -> Result<Option<ReadResult>> {
+) -> Result<Option<ServiceResult>> {
     let Some(limit) = limit else { return Ok(None) };
     let (day, start, end, retry) = day_window(tx.now(), zone)?;
     let count: i64 = tx.conn().query_row(
@@ -111,14 +100,12 @@ fn budget(
         )?;
     }
 
-    let message = format!("Daily external action budget exceeded ({limit}/day)");
-    Ok(Some(ReadResult {
-        status: 429,
-        payload: Some(
-            json!({"error":message,"cap":"external_actions","limit":limit,"retry_after":retry}),
-        ),
-        error: Some(message),
-    }))
+    Ok(Some(ServiceResult::budget(json!({
+        "error":format!("Daily external action budget exceeded ({limit}/day)"),
+        "cap":"external_actions",
+        "limit":limit,
+        "retry_after":retry
+    }))))
 }
 fn contains_null(value: &Value) -> bool {
     match value {
@@ -137,7 +124,7 @@ pub fn create(
     mut fields: Value,
     credential: Option<i64>,
     zone: &TimeZone,
-) -> Result<ReadResult> {
+) -> OperationResult {
     let state=tx.conn().query_row("SELECT g.owner_id,g.daily_external_action_cap,(g.suspended_at IS NULL AND u.status=0 AND (g.owner_id IS NULL OR EXISTS(SELECT 1 FROM users owner WHERE owner.id=g.owner_id AND owner.status=0))) FROM agents g JOIN users u ON u.id=g.user_id WHERE g.id=?",[agent],|r|Ok((r.get::<_,Option<i64>>(0)?,r.get::<_,Option<i64>>(1)?,r.get::<_,bool>(2)?))).optional()?;
     if !campfire_db::models::agent_access::capability_for_agent(
         tx.conn(),
@@ -145,31 +132,31 @@ pub fn create(
         "external_action",
         None,
     )? {
-        return Ok(ReadResult::fail(
-            403,
+        return Ok(Err(ServiceResult::fail(
             "Forbidden: agent lacks external_action capability",
-        ));
+            403,
+        )));
     }
     let Some((owner, limit, true)) = state else {
-        return Ok(ReadResult::fail(
-            403,
+        return Ok(Err(ServiceResult::fail(
             "Forbidden: agent lacks external_action capability",
-        ));
+            403,
+        )));
     };
     let Some(owner) = owner else {
-        return Ok(ReadResult::fail(422, "Agent has no owner recorded"));
+        return Ok(Err(ServiceResult::fail("Agent has no owner recorded", 422)));
     };
     let Some(account) = Account::for_user(tx.conn(), owner)? else {
-        return Ok(ReadResult::fail(
-            422,
+        return Ok(Err(ServiceResult::fail(
             "Agent owner has no usable Fizzy account",
-        ));
+            422,
+        )));
     };
     if account.usable_token(tx, crypto)?.is_none() {
-        return Ok(ReadResult::fail(
-            422,
+        return Ok(Err(ServiceResult::fail(
             "Agent owner has no usable Fizzy account",
-        ));
+            422,
+        )));
     };
     // AR's relation binds arrays as IN, while String assignment stores their inspect
     // representation (and booleans as t/f). Share WS11's request coercions.
@@ -210,10 +197,18 @@ pub fn create(
                 }
             }
         };
-        let existing=tx.conn().query_row(&format!("SELECT id,status,expires_at FROM agent_approvals WHERE agent_id=? AND {predicate} ORDER BY id LIMIT 1"),rusqlite::params_from_iter(binds),|r|Ok(Approval{id:r.get(0)?,status:r.get(1)?,expires:r.get(2)?})).optional()?;
-        if let Some(mut existing) = existing {
-            expire(tx, &mut existing)?;
-            return Ok(ReadResult::ok(payload(&existing)));
+        let existing = tx
+            .conn()
+            .query_row(
+                &format!("SELECT id FROM agent_approvals WHERE agent_id=? AND {predicate} ORDER BY id LIMIT 1"),
+                rusqlite::params_from_iter(binds),
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(id) = existing {
+            let approval = AgentApproval::find(tx.conn(), id)?
+                .ok_or(campfire_db::Error::RecordNotFound("AgentApproval"))?;
+            return agent_approvals::replay(tx, approval);
         }
     }
     if super::blank(&fields["account_id"]) {
@@ -230,14 +225,14 @@ pub fn create(
                 .unwrap()
                 .push(json!(message));
         }
-        return Ok(ReadResult {
+        return Ok(Err(ServiceResult {
             status: 422,
             payload: Some(json!({"errors":hash})),
             error: Some(sentence(errors.full_messages())),
-        });
+        }));
     }
     if let Some(denial) = budget(tx, agent, owner, limit, zone)? {
-        return Ok(denial);
+        return Ok(Err(denial));
     }
     let summary = action.summary().expect("valid action has a summary");
     let stored = action.payload_json();
@@ -259,17 +254,15 @@ pub fn create(
         }
     }
     if !errors.is_empty() {
-        return Ok(ReadResult::fail(422, &sentence(errors.full_messages())));
+        return Ok(Err(ServiceResult::fail(
+            sentence(errors.full_messages()),
+            422,
+        )));
     }
     let now = tx.now();
     let expires = now.since(SignedDuration::from_secs(86400));
     let id=tx.conn().query_row("INSERT INTO agent_approvals (agent_id,agent_credential_id,action,summary,payload,external_id,fizzy_connected_account_id,fizzy_user_id,fizzy_user_name,expires_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id",params![agent,credential,action.action_name(),summary,stored,external,account.id,account.fizzy_user_id,account.fizzy_user_name,expires,now,now],|r|r.get(0))?;
     fan_out(tx, owner, id)?;
-    let mut result = ReadResult::ok(payload(&Approval {
-        id,
-        status: "pending".into(),
-        expires,
-    }));
-    result.status = 202;
-    Ok(result)
+    let payload = json!({"id":id,"status":"pending","expires_at":iso(expires)});
+    Ok(Ok((Exposed::new(payload, Vec::new()), 202)))
 }

@@ -50,6 +50,7 @@ import {
   threadDto,
   threadStatus,
   touched,
+  withNewFileIds,
 } from "./model.ts";
 import {
   clientMessageIdOf,
@@ -97,6 +98,7 @@ export function createThreads(
   held: (run: () => MockResponse) => MockResponse | Promise<MockResponse>,
   sticker: ((id: number) => MessageSticker) | undefined = undefined,
   gif: ((slug: string) => Attachment) | undefined = undefined,
+  onRead: ((threadId: number, roomId: number) => void) | undefined = undefined,
 ): Threads {
   const threadOr404 = (threadId: number): ThreadRecord => {
     const thread = ctx.world().threads.get(threadId);
@@ -226,10 +228,18 @@ export function createThreads(
     if (userId !== VIEWER_ID) return;
 
     const current = thread.viewerMembership;
+    const world = ctx.world();
+    const viewer = world.users.get(VIEWER_ID);
+
+    // An active person joining a direct room's thread follows everything in it.
+    const directHuman =
+      world.rooms.get(thread.roomId)?.room.kind === "direct" &&
+      viewer?.status === "active" &&
+      viewer.role !== "bot";
 
     thread.viewerMembership = {
       threadId: thread.id,
-      involvement: involvement ?? current?.involvement ?? "mentions",
+      involvement: involvement ?? current?.involvement ?? (directHuman ? "everything" : "mentions"),
       unreadAt: current?.unreadAt ?? null,
       joinedAt: current?.joinedAt ?? iso(ctx.now()),
     };
@@ -258,7 +268,7 @@ export function createThreads(
       world.nextMessageId++,
       thread.roomId,
       thread.id,
-      draft,
+      withNewFileIds(world, draft),
       createdAt,
       ctx.mentionables(),
     );
@@ -324,7 +334,7 @@ export function createThreads(
   // --- endpoints ---
 
   const list = (roomId: number, query: URLSearchParams): ThreadList => {
-    const record = ctx.roomOr404(roomId);
+    ctx.roomOr404(roomId);
     const state = query.get("state") ?? "active";
     const now = ctx.now();
 
@@ -343,17 +353,12 @@ export function createThreads(
       }
     };
 
-    const threads =
-      record.room.kind === "direct"
-        ? []
-        : [...ctx.world().threads.values()]
-            .filter(
-              (thread) =>
-                thread.roomId === roomId && canAccessThread(ctx.world(), thread) && keep(thread),
-            )
-            .sort(
-              (a, b) => Date.parse(b.lastActivityAt) - Date.parse(a.lastActivityAt) || b.id - a.id,
-            );
+    const threads = [...ctx.world().threads.values()]
+      .filter(
+        (thread) =>
+          thread.roomId === roomId && canAccessThread(ctx.world(), thread) && keep(thread),
+      )
+      .sort((a, b) => Date.parse(b.lastActivityAt) - Date.parse(a.lastActivityAt) || b.id - a.id);
 
     return {
       threads: threads.map((thread) => ({
@@ -369,8 +374,6 @@ export function createThreads(
     const record = ctx.roomOr404(roomId);
 
     if (record.room.kind === "board") throw forbidden("Board rooms take posts, not threads");
-
-    if (record.room.kind === "direct") throw forbidden("Direct messages don't have threads");
 
     const messageBody = nestedMessage(body);
     const clientMessageId = clientMessageIdOf(messageBody);
@@ -411,6 +414,12 @@ export function createThreads(
     }
 
     const visibility = rawVisibility === "private" ? "private" : "public";
+    const direct = record.room.kind === "direct";
+
+    // A direct message is already private to its members: its threads are always public.
+    if (direct && visibility === "private") {
+      throw validation("visibility", "Visibility can't be private in a direct room");
+    }
 
     const parsed = parseMessage(messageBody, uploads.attachment, sticker, gif);
     const requested = stringField(body, "name")?.trim() ?? "";
@@ -443,6 +452,18 @@ export function createThreads(
     };
 
     world.threads.set(thread.id, thread);
+
+    // Every active person in a direct message follows its threads, involved in everything.
+    if (direct) {
+      for (const memberId of record.memberIds) {
+        const member = world.users.get(memberId);
+
+        if (member?.status === "active" && member.role !== "bot") {
+          join(thread, memberId, "everything");
+        }
+      }
+    }
+
     ctx.publish([createdEvent(thread)]);
 
     const message = postReply(
@@ -633,6 +654,7 @@ export function createThreads(
     if (membership === null) throw notFound("Thread membership not found");
 
     thread.viewerMembership = { ...membership, unreadAt: null };
+    onRead?.(thread.id, thread.roomId);
     ctx.publish([
       { topic: "user", type: "thread.read", data: { threadId: thread.id, roomId: thread.roomId } },
     ]);

@@ -4,6 +4,6 @@ import type { ForwardDestination } from "./ForwardDestination";
 /**
  * `GET /api/v1/forward_destinations`: where the viewer may forward to
  * (`message_forwards#destinations`): their rooms except boards, sorted by name, each with its
- * open threads. Direct rooms have no threads; locked threads are left out.
+ * open threads. Locked threads are left out.
  */
 export type ForwardDestinationList = { destinations: Array<ForwardDestination>, };

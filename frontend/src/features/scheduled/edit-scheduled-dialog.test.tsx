@@ -50,16 +50,23 @@ describe("the scheduled message editor", () => {
     const save = vi.fn(async () => {});
 
     store.setState({ users: { 14: userFixture(14, "Jon Dixon") } });
-    render(
+
+    const { container } = render(
       <EditScheduledDialog
         item={{ ...ITEM, markdownSource: "Hello <@14>" }}
         onClose={() => undefined}
         onSave={save}
       />,
     );
+
     const input = screen.getByRole("textbox", { name: "Message" });
 
     expect(input).toHaveProperty("value", "Hello @Jon Dixon");
+    expect(
+      [...container.querySelectorAll("mark.composer-mention-highlight")].map(
+        (mark) => mark.textContent,
+      ),
+    ).toEqual(["@Jon Dixon"]);
     await user.type(input, " again");
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     expect(save).toHaveBeenCalledWith(expect.any(Object), { markdownSource: "Hello <@14> again" });

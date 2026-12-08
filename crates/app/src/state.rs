@@ -7,3 +7,4 @@ pub mod agent_streams;
 pub mod mail;
 pub mod sudo;
 pub mod two_factor;
+pub mod work_wake;

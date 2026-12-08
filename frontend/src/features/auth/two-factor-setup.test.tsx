@@ -14,7 +14,9 @@ import { SETUP_WRONG, SIGNED_OUT_LOCATION } from "../../../mock/s2/account.ts";
 import { addressBar } from "../../api/testing.ts";
 import { settings } from "../../sync/settings.ts";
 import { type SetupAnswer, twoFactorSetup } from "../../sync/two-factor-setup.ts";
+import { installFakePushBrowser } from "../../test/fake-push-browser.ts";
 import { installMockNetwork } from "../../test/mock-network.ts";
+import { toastSnapshot } from "../../ui/toast-store.ts";
 import { useTwoFactorSetupGate } from "./two-factor-gate.ts";
 import { parseTwoFactorSetupSearch, safeReturnPath } from "./two-factor-search.ts";
 import { EXPIRED_MESSAGE, TwoFactorSetupPage } from "./two-factor-setup.tsx";
@@ -292,6 +294,48 @@ describe("the setup screen", () => {
       expect(clearAppBadge).toHaveBeenCalledOnce();
     } finally {
       Reflect.deleteProperty(navigator, "clearAppBadge");
+    }
+  });
+
+  it("stays, keeping push subscribed, when the server refuses the sign-out", async () => {
+    const push = installFakePushBrowser();
+    const handle = network.server.handle.bind(network.server);
+    const deletes: unknown[] = [];
+
+    // A blocked address answers before the session ends: decoded, not thrown.
+    vi.spyOn(network.server, "handle").mockImplementation(async (request) => {
+      if (request.method === "DELETE" && request.path === "/api/v1/session") {
+        deletes.push(request.body);
+
+        return {
+          status: 403,
+          json: { kind: "error", fieldErrors: { base: ["Sign-ins from here are blocked."] } },
+        };
+      }
+
+      return handle(request);
+    });
+
+    try {
+      await twoFactor({ enrolled: false, required: true });
+      await mount("/app/two_factor/setup?required=true");
+      await screen.findByRole("img", { name: "QR code for your authenticator app" });
+      fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+      await waitFor(() =>
+        expect(toastSnapshot()).toContainEqual(
+          expect.objectContaining({
+            title: "Couldn't sign out",
+            description: "Sign-ins from here are blocked.",
+          }),
+        ),
+      );
+      expect(deletes).toEqual([{ pushSubscriptionEndpoint: push.endpoint }]);
+      expect(push.unsubscribe).not.toHaveBeenCalled();
+      expect(push.subscribed()).toBe(true);
+      expect(leave).not.toHaveBeenCalled();
+      expect(screen.getByRole("img", { name: "QR code for your authenticator app" })).toBeTruthy();
+    } finally {
+      push.restore();
     }
   });
 

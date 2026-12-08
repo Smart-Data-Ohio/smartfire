@@ -267,3 +267,462 @@ async fn agent_concurrent_bot_budget() {
 async fn agent_concurrent_bot_replay() {
     concurrent(true).await;
 }
+
+#[tokio::test]
+async fn swarm_legacy_bot_guards_sync_replies_and_agent_webhooks_on_managed_boards() {
+    use super::presenters::test_support::{ALL_TALK, DAVID};
+    use crate::integrations::test_support::{
+        FakeResolver, FakeServer, MappingDialer, Route, network,
+    };
+    use campfire_db::models::{
+        agent_delivery as delivery,
+        swarm::{SwarmError, boards},
+    };
+    use campfire_db::{
+        AgentGrant, Boost, ChannelThread, NewChannelThread, NewGrant, Room, RoomType,
+    };
+    use std::collections::HashSet;
+    use std::sync::{Arc, Mutex};
+
+    let app = setup().await.without_job_runner().await;
+    let server = FakeServer::start(vec![
+        Route::new("POST", "*", "/hook", 200)
+            .header("Content-Type", "text/plain")
+            .body("Unmonitored sync reply"),
+    ])
+    .await;
+    let net = network(
+        Arc::new(FakeResolver::new([("bots.example", vec!["93.184.216.34"])])),
+        Arc::new(MappingDialer {
+            public: HashSet::from(["93.184.216.34".parse().unwrap()]),
+            to: server.addr,
+            dialed: Mutex::new(vec![]),
+        }),
+    );
+
+    let (legacy_bot_id, board, root_msg_id, existing_boost, post_id, trigger_msg, managed_event_1) =
+        app.db()
+            .write_durable(|tx| {
+                let legacy =
+                    User::create_bot(tx, "Swarm Legacy Bot", Some("http://bots.example:8080/hook"))?;
+                tx.conn().execute(
+                    "UPDATE users SET bot_token_digest=? WHERE id=?",
+                    rusqlite::params![format!("{:x}", Sha256::digest("SwarmLegacyToken1")), legacy.id],
+                )?;
+                tx.conn().execute(
+                    "DELETE FROM webhooks WHERE user_id=?",
+                    [BENDER],
+                )?;
+                tx.conn().execute(
+                    "INSERT INTO webhooks(user_id,url,created_at,updated_at) VALUES(?,'http://bots.example:8080/hook',?,?)",
+                    rusqlite::params![BENDER, tx.now(), tx.now()],
+                )?;
+                let board = Room::create_for(
+                    tx,
+                    RoomType::Closed,
+                    Some("Managed Legacy Guard Board"),
+                    DAVID,
+                    &[DAVID, BENDER, legacy.id],
+                )?
+                .id;
+                let root_msg_id = Message::create(
+                    tx,
+                    NewMessage {
+                        room_id: board,
+                        creator_id: legacy.id,
+                        markdown_source: Some("Pre-managed bot message".into()),
+                        ..Default::default()
+                    },
+                )?
+                .id;
+                let existing_boost = Boost::create(tx, root_msg_id, legacy.id, "👍")?.id;
+                tx.conn()
+                    .execute("UPDATE rooms SET type='Rooms::Board' WHERE id=?", [board])?;
+                for capability in ["read_messages", "post_messages", "react"] {
+                    AgentGrant::create(
+                        tx,
+                        NewGrant {
+                            agent_id: AGENT,
+                            room_id: None,
+                            capability: capability.into(),
+                            granted_by_id: DAVID,
+                            ..Default::default()
+                        },
+                    )?;
+                }
+                boards::set_enabled(tx, board, DAVID, true)?;
+                boards::set_enrolled(tx, board, AGENT, DAVID, true)?;
+                let post_id = ChannelThread::create_board_post(
+                    tx,
+                    NewChannelThread {
+                        room_id: board,
+                        creator_id: DAVID,
+                        name: Some("Managed webhook post".into()),
+                        work_status: Some("planned".into()),
+                        ..Default::default()
+                    },
+                    Some("Initial post".into()),
+                )?
+                .id;
+                tx.conn()
+                    .execute("DELETE FROM agent_events WHERE agent_id=?", [AGENT])?;
+                let trigger_msg = Message::create(
+                    tx,
+                    NewMessage {
+                        room_id: board,
+                        thread_id: Some(post_id),
+                        creator_id: DAVID,
+                        markdown_source: Some("Ping @[Bender Bot] webhook 1".into()),
+                        ..Default::default()
+                    },
+                )?;
+                let managed_event_1: i64 = tx.conn().query_row(
+                    "SELECT id FROM agent_events WHERE agent_id=? AND message_id=? AND event_type='mention'",
+                    rusqlite::params![AGENT, trigger_msg.id],
+                    |r| r.get(0),
+                )?;
+                delivery::perform_delivery(tx, managed_event_1)?;
+                Ok((
+                    legacy.id,
+                    board,
+                    root_msg_id,
+                    existing_boost,
+                    post_id,
+                    trigger_msg,
+                    managed_event_1,
+                ))
+            })
+            .await
+            .unwrap();
+
+    let legacy_key = format!("{legacy_bot_id}-SwarmLegacyToken1");
+    let reply_token = rails_compat::verifiers::bot_reply::token_for(
+        &app.booted.app.secrets,
+        legacy_bot_id,
+        board,
+        app.booted.app.clock.now(),
+    );
+
+    // All four messages/by_bots methods reject managed boards with 403 and zero mutations.
+    for (method, path, body) in [
+        (
+            Method::GET,
+            format!("/rooms/{board}/{legacy_key}/messages"),
+            None,
+        ),
+        (
+            Method::POST,
+            format!("/rooms/{board}/{legacy_key}/messages"),
+            Some("Disallowed bot create"),
+        ),
+        (
+            Method::POST,
+            format!("/rooms/{board}/{reply_token}/messages"),
+            Some("Disallowed bot reply token create"),
+        ),
+        (
+            Method::PATCH,
+            format!("/rooms/{board}/{legacy_key}/messages/{root_msg_id}"),
+            Some("Disallowed bot edit"),
+        ),
+        (
+            Method::DELETE,
+            format!("/rooms/{board}/{legacy_key}/messages/{root_msg_id}"),
+            None,
+        ),
+    ] {
+        let mut req = Req::new(method, &path)
+            .header("accept", "application/json")
+            .header("content-type", "text/plain");
+        if let Some(text) = body {
+            req = req.body(text);
+        }
+        let reply = app.anonymous().send(req).await;
+        assert_eq!(reply.status.as_u16(), 403, "{path}: {}", reply.text());
+        assert_eq!(reply.json()["error"], "forbidden", "{path}");
+    }
+
+    // Both messages/boosts/by_bots methods reject managed boards with 403 and zero mutations.
+    let boost_create = app
+        .anonymous()
+        .send(
+            Req::new(
+                Method::POST,
+                &format!("/rooms/{board}/{legacy_key}/messages/{root_msg_id}/boosts"),
+            )
+            .header("accept", "application/json")
+            .header("content-type", "text/plain")
+            .body("🔥"),
+        )
+        .await;
+    assert_eq!(boost_create.status.as_u16(), 403, "{}", boost_create.text());
+    assert_eq!(boost_create.json()["error"], "forbidden");
+    let boost_destroy = app
+        .anonymous()
+        .send(
+            Req::new(
+                Method::DELETE,
+                &format!(
+                    "/rooms/{board}/{legacy_key}/messages/{root_msg_id}/boosts/{existing_boost}"
+                ),
+            )
+            .header("accept", "application/json"),
+        )
+        .await;
+    assert_eq!(
+        boost_destroy.status.as_u16(),
+        403,
+        "{}",
+        boost_destroy.text()
+    );
+    assert_eq!(boost_destroy.json()["error"], "forbidden");
+
+    let (root_exists, boost_count): (bool, i64) = app
+        .db()
+        .read(move |conn| {
+            Ok((
+                Message::find_by_id(conn, root_msg_id)?.is_some(),
+                conn.query_row(
+                    "SELECT COUNT(*) FROM boosts WHERE message_id=?",
+                    [root_msg_id],
+                    |r| r.get(0),
+                )?,
+            ))
+        })
+        .await
+        .unwrap();
+    assert!(root_exists, "rejected destroy must keep the message");
+    assert_eq!(
+        boost_count, 1,
+        "rejected boost writes must keep only the original boost"
+    );
+
+    // create_reply_for_event rejects managed boards inside the write transaction.
+    let sync_result = app
+        .db()
+        .write(move |tx| {
+            let reply = crate::jobs::integrations::create_reply(
+                tx,
+                Some(&trigger_msg),
+                NewMessage {
+                    room_id: board,
+                    creator_id: BENDER,
+                    body: Some("Disallowed sync reply".into()),
+                    ..Default::default()
+                },
+            );
+            assert!(matches!(
+                reply,
+                Err(campfire_db::Error::Swarm(SwarmError::Forbidden))
+            ));
+            Ok(())
+        })
+        .await;
+    assert!(sync_result.is_ok());
+
+    // Legacy Bot::WebhookJob never delivers managed board messages.
+    crate::jobs::integrations::deliver_webhook_with_network(
+        &app.booted.app,
+        crate::queue::WebhookJob {
+            bot_id: legacy_bot_id,
+            message_id: root_msg_id,
+        },
+        &net,
+    )
+    .await
+    .unwrap();
+    assert!(
+        server.received().is_empty(),
+        "legacy Bot::WebhookJob must not post managed board content"
+    );
+
+    // Enrolled Agent::EventWebhookJob admits exact outbound body before HTTP POST,
+    // delivers once, and blocks the synchronous reply on the managed board.
+    let before_messages: i64 = app
+        .db()
+        .read(move |conn| {
+            Ok(conn.query_row(
+                "SELECT COUNT(*) FROM messages WHERE room_id=?",
+                [board],
+                |r| r.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    crate::jobs::agent_jobs::post_with_network(
+        &app.booted.app,
+        delivery::EventWebhookJob {
+            event_id: managed_event_1,
+            attempt: Some(0),
+        },
+        &net,
+    )
+    .await
+    .unwrap();
+    let received = server.received();
+    assert_eq!(received.len(), 1);
+    let sent_body = String::from_utf8(received[0].body.clone()).unwrap();
+    let stored: (String, String) = app
+        .db()
+        .read(move |conn| {
+            Ok(conn.query_row(
+                "SELECT e.source_kind, p.body
+                 FROM agent_exposures e
+                 JOIN swarm_items i ON i.id = e.source_id
+                 JOIN swarm_item_payloads p ON p.item_id = i.id
+                 WHERE e.agent_id = ?1 AND i.source_kind = 'event' AND i.source_id = ?2
+                 ORDER BY e.seq DESC LIMIT 1",
+                rusqlite::params![AGENT, format!("webhook:event:{managed_event_1}")],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(stored, ("webhook".into(), sent_body));
+    let after_messages: i64 = app
+        .db()
+        .read(move |conn| {
+            Ok(conn.query_row(
+                "SELECT COUNT(*) FROM messages WHERE room_id=?",
+                [board],
+                |r| r.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        after_messages, before_messages,
+        "synchronous webhook reply must be rejected on managed boards"
+    );
+
+    // Admission failure fails closed before outbound HTTP POST.
+    let managed_event_2 = app
+        .db()
+        .write(move |tx| {
+            let msg = Message::create(
+                tx,
+                NewMessage {
+                    room_id: board,
+                    thread_id: Some(post_id),
+                    creator_id: DAVID,
+                    markdown_source: Some("Ping @[Bender Bot] webhook 2".into()),
+                    ..Default::default()
+                },
+            )?;
+            let id: i64 = tx.conn().query_row(
+                "SELECT id FROM agent_events WHERE agent_id=? AND message_id=? AND event_type='mention'",
+                rusqlite::params![AGENT, msg.id],
+                |r| r.get(0),
+            )?;
+            delivery::perform_delivery(tx, id)?;
+            tx.conn().execute_batch(
+                "CREATE TRIGGER fail_webhook_exposure BEFORE INSERT ON agent_exposures
+                 BEGIN SELECT RAISE(ABORT, 'webhook admission failed'); END;",
+            )?;
+            Ok(id)
+        })
+        .await
+        .unwrap();
+    crate::jobs::agent_jobs::post_with_network(
+        &app.booted.app,
+        delivery::EventWebhookJob {
+            event_id: managed_event_2,
+            attempt: Some(0),
+        },
+        &net,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        server.received().len(),
+        1,
+        "admission error must prevent outbound webhook POST"
+    );
+    let after_fail = app
+        .db()
+        .read(move |conn| delivery::AgentEvent::find(conn, managed_event_2))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(after_fail.webhook_status, "pending");
+
+    // Revoking enrollment fails closed permanently with zero outbound HTTP POSTs.
+    app.db()
+        .write_durable(move |tx| {
+            tx.conn()
+                .execute_batch("DROP TRIGGER fail_webhook_exposure;")?;
+            boards::set_enrolled(tx, board, AGENT, DAVID, false)
+        })
+        .await
+        .unwrap();
+    crate::jobs::agent_jobs::post_with_network(
+        &app.booted.app,
+        delivery::EventWebhookJob {
+            event_id: managed_event_2,
+            attempt: Some(after_fail.webhook_attempts),
+        },
+        &net,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        server.received().len(),
+        1,
+        "non-enrolled agent must never receive managed board webhook POST"
+    );
+    let after_revoke = app
+        .db()
+        .read(move |conn| delivery::AgentEvent::find(conn, managed_event_2))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(after_revoke.webhook_status, "failed");
+
+    // Unmanaged room webhooks keep working with zero swarm exposures.
+    let unmanaged_event = app
+        .db()
+        .write(|tx| {
+            Room::find(tx.conn(), ALL_TALK)?.grant_to(tx, &[BENDER])?;
+            let msg = Message::create(
+                tx,
+                NewMessage {
+                    room_id: ALL_TALK,
+                    creator_id: DAVID,
+                    markdown_source: Some("Ping @[Bender Bot] unmanaged".into()),
+                    ..Default::default()
+                },
+            )?;
+            let id: i64 = tx.conn().query_row(
+                "SELECT id FROM agent_events WHERE agent_id=? AND message_id=? AND event_type='mention'",
+                rusqlite::params![AGENT, msg.id],
+                |r| r.get(0),
+            )?;
+            delivery::perform_delivery(tx, id)?;
+            Ok(id)
+        })
+        .await
+        .unwrap();
+    crate::jobs::agent_jobs::post_with_network(
+        &app.booted.app,
+        delivery::EventWebhookJob {
+            event_id: unmanaged_event,
+            attempt: Some(0),
+        },
+        &net,
+    )
+    .await
+    .unwrap();
+    assert_eq!(server.received().len(), 2);
+    let unmanaged_items: i64 = app
+        .db()
+        .read(|conn| {
+            Ok(conn.query_row(
+                "SELECT COUNT(*) FROM swarm_items WHERE room_id=?",
+                [ALL_TALK],
+                |r| r.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(unmanaged_items, 0);
+}

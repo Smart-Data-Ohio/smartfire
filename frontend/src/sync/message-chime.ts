@@ -2,6 +2,8 @@ import { Option, Schema } from "effect";
 import type { MessageNotified } from "../gen/MessageNotified.ts";
 import type { SyncEvent } from "../gen/SyncEvent.ts";
 import { COARSE_QUERY } from "../lib/breakpoints.ts";
+import { roomMuteContextFor, roomMuted } from "../store/notification-preferences.ts";
+import { serverNow } from "../store/server-clock.ts";
 import { store } from "../store/store.ts";
 import { onSyncEvents } from "./signals.ts";
 
@@ -36,11 +38,25 @@ function liveNotifications(
   events: readonly SyncEvent[],
   liveAfter: number,
 ): readonly MessageNotified[] {
-  return events.flatMap((event) =>
-    event.type === "message.notified" && event.seq > liveAfter && event.data.ignored !== true
-      ? [event.data]
-      : [],
-  );
+  const { sidebar } = store.getState();
+  const now = serverNow(sidebar.serverClock);
+
+  return events.flatMap((event) => {
+    if (
+      event.type !== "message.notified" ||
+      event.seq <= liveAfter ||
+      event.data.ignored === true
+    ) {
+      return [];
+    }
+
+    const row = sidebar.rows[event.data.roomId];
+    const context = row === undefined ? undefined : roomMuteContextFor(sidebar, row);
+
+    return roomMuted(sidebar.notificationPreferences, event.data.roomId, now, context)
+      ? []
+      : [event.data];
+  });
 }
 
 const onScreen = new Map<Conversation, number>();

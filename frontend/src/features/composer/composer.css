@@ -35,6 +35,14 @@
       0 0 0 3px color-mix(in oklch, var(--accent), transparent 85%);
   }
 
+  .composer-input-field {
+    --mt-min-height: 44px;
+    --mt-max-height: 50vh;
+    --mt-padding: var(--space-3) var(--space-4) var(--space-1);
+    --mt-font-size: var(--text-composer);
+    --mt-line-height: var(--leading-composer);
+  }
+
   .composer-input {
     display: block;
     width: 100%;

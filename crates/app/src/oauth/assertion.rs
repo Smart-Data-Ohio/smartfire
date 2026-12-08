@@ -121,15 +121,19 @@ pub fn parse(
         .and_then(Value::as_i64)
         .ok_or_else(|| anyhow::anyhow!("Missing expiry"))?;
     let now = now.as_second();
-    anyhow::ensure!(exp > now - SKEW && exp <= now + LIFETIME, "Invalid expiry");
     if let Some(iat) = claims.get("iat") {
         let iat = iat
             .as_i64()
             .ok_or_else(|| anyhow::anyhow!("Invalid issued-at"))?;
         anyhow::ensure!(
-            iat <= now && (0..=LIFETIME).contains(&exp.saturating_sub(iat)),
+            iat <= now + SKEW
+                && exp > now - SKEW
+                && exp <= now + LIFETIME + SKEW
+                && (0..=LIFETIME).contains(&exp.saturating_sub(iat)),
             "Invalid issued-at"
         );
+    } else {
+        anyhow::ensure!(exp > now - SKEW && exp <= now + LIFETIME, "Invalid expiry");
     }
     if let Some(nbf) = claims.get("nbf") {
         anyhow::ensure!(
@@ -203,20 +207,7 @@ pub async fn verify(
         return Err(Error::NotFound);
     }
     let uri = client.jwks_uri.as_deref().ok_or(Error::NotFound)?;
-    let url = url::Url::parse(uri).map_err(|_| Error::NotFound)?;
-    let origin = client::metadata_url(&client.client_id)
-        .map_err(|_| Error::NotFound)?
-        .origin();
-    if uri.len() > 2048
-        || url.scheme() != "https"
-        || url.host_str().is_none()
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.fragment().is_some()
-        || url.origin() != origin
-    {
-        return Err(Error::NotFound);
-    }
+    let url = client::valid_jwks_uri(&client.client_id, uri).ok_or(Error::NotFound)?;
     let entry = app
         .json_cache
         .fetch_value(&format!("oauth:jwks:{uri}"), CacheEntry::default);

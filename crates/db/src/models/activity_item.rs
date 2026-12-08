@@ -37,6 +37,26 @@ impl crate::events::Broadcast for ActivityItemsRemoved {
     const KIND: &'static str = "ActivityItem#sync_removed";
 }
 
+/// Bulk-read inbox items for one user (`POST /api/v1/activity/read`, room/thread read auto-clear,
+/// or bulk room read). `item_ids: None` means every accessible unread item was marked read;
+/// `room_ids` names rooms whose sidebar counts should be refreshed (allocated independently of
+/// ignore state). `write_revision` is the user's `activity_revision` at the end of the read write
+/// transaction.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ActivityItemsRead {
+    pub user_id: i64,
+    pub item_ids: Option<Vec<i64>>,
+    pub read_at: String,
+    #[serde(default)]
+    pub write_revision: i64,
+    #[serde(default)]
+    pub room_ids: Vec<i64>,
+}
+
+impl crate::events::Broadcast for ActivityItemsRead {
+    const KIND: &'static str = "ActivityItem#sync_read";
+}
+
 /// A recording attempt for an authorized recipient. Publication eligibility comes from the
 /// source's unfiltered roster, independent of whether the personal item was created or grouped.
 /// A zero id consumes an ignored actor's slot without changing the visible inbox.
@@ -217,7 +237,21 @@ impl ActivityItem {
         source_id: i64,
         event_type: &str,
     ) -> Result<Self> {
-        Self::refresh_unread_inner(tx, user_id, source_type, source_id, event_type, true)
+        let now = tx.now();
+        Self::refresh_unread_inner(tx, user_id, source_type, source_id, event_type, true, now)
+    }
+
+    /// [`Self::refresh_unread`] pinned to a shared attempt timestamp so multi-recipient group
+    /// invitations record the exact same `created_at`.
+    pub(crate) fn refresh_unread_at(
+        tx: &mut Tx<'_>,
+        user_id: i64,
+        source_type: &str,
+        source_id: i64,
+        event_type: &str,
+        at: Timestamp,
+    ) -> Result<Self> {
+        Self::refresh_unread_inner(tx, user_id, source_type, source_id, event_type, true, at)
     }
 
     /// [`Self::refresh_unread`] without the broadcast, for a Slack import's undo.
@@ -228,7 +262,8 @@ impl ActivityItem {
         source_id: i64,
         event_type: &str,
     ) -> Result<Self> {
-        Self::refresh_unread_inner(tx, user_id, source_type, source_id, event_type, false)
+        let now = tx.now();
+        Self::refresh_unread_inner(tx, user_id, source_type, source_id, event_type, false, now)
     }
 
     fn refresh_unread_inner(
@@ -238,6 +273,7 @@ impl ActivityItem {
         source_id: i64,
         event_type: &str,
         announce: bool,
+        now: Timestamp,
     ) -> Result<Self> {
         let previous = Self::find_by_user_and_source(tx.conn(), user_id, source_type, source_id)?;
         let mut errors = Errors::default();
@@ -278,7 +314,6 @@ impl ActivityItem {
             errors.add("event_type", "is not included in the list");
         }
         errors.into_result()?;
-        let now = tx.now();
         let item = match previous {
             Some(item) => {
                 let changed = item.event_type != event_type

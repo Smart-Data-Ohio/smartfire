@@ -436,6 +436,8 @@ fn client_frames_match_the_protocol() {
                 }),
                 topics: vec!["room:12".into(), "thread:88".into()],
                 device_class: None,
+                active: None,
+                active_age_secs: None,
             },
             json!({"t": "hello", "v": 1, "resume": {"epoch": "b7c1", "seq": 48211}, "topics": ["room:12", "thread:88"]}),
         ),
@@ -445,8 +447,32 @@ fn client_frames_match_the_protocol() {
                 resume: None,
                 topics: vec![],
                 device_class: None,
+                active: None,
+                active_age_secs: None,
             },
             json!({"t": "hello", "v": 1, "resume": null, "topics": []}),
+        ),
+        (
+            ClientFrame::Hello {
+                v: 1,
+                resume: None,
+                topics: vec![],
+                device_class: Some(crate::DeviceClass::Desktop),
+                active: Some(false),
+                active_age_secs: None,
+            },
+            json!({"t": "hello", "v": 1, "resume": null, "topics": [], "deviceClass": "desktop", "active": false}),
+        ),
+        (
+            ClientFrame::Hello {
+                v: 1,
+                resume: None,
+                topics: vec![],
+                device_class: None,
+                active: Some(true),
+                active_age_secs: Some(599),
+            },
+            json!({"t": "hello", "v": 1, "resume": null, "topics": [], "active": true, "activeAgeSecs": 599}),
         ),
         (
             ClientFrame::Sub {
@@ -615,6 +641,7 @@ pub(crate) fn row() -> SidebarRow {
         last_message: None,
         refresh_room: None,
         note_to_self: None,
+        group_capable: None,
     }
 }
 
@@ -635,6 +662,7 @@ fn room_detail_round_trips() {
             count: 4,
         }),
         note_to_self: None,
+        group_capable: None,
     };
     let wire = serde_json::to_value(&detail).unwrap();
     assert_eq!(wire["room"], serde_json::to_value(room()).unwrap());

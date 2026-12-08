@@ -23,12 +23,20 @@ function favorite(row: SidebarRow): SidebarRow {
   return { ...row, membership: { ...row.membership, favoritePosition: 1 } };
 }
 
-function sidebarOf(rows: readonly SidebarRow[]): SidebarState {
+function categorized(row: SidebarRow, categoryId: number): SidebarRow {
+  return { ...row, membership: { ...row.membership, roomCategoryId: categoryId } };
+}
+
+function sidebarOf(
+  rows: readonly SidebarRow[],
+  categories: SidebarState["categories"] = [],
+): SidebarState {
   return {
     ...initialState.sidebar,
     status: "ready",
     order: rows.map((row) => row.room.id),
     rows: Object.fromEntries(rows.map((row) => [row.room.id, row])),
+    categories,
   };
 }
 
@@ -48,10 +56,24 @@ describe("sidebarOrder", () => {
     expect(ROWS.map((row) => row.room.id)).toEqual([3, 1, 2, 4, 9]);
   });
 
-  it("can keep only some sections (the DMs destination)", () => {
-    expect(
-      sidebarOrder(SIDEBAR, (section) => section.key === "direct").map((row) => row.room.id),
-    ).toEqual([9]);
+  it("keeps direct messages across Favourites, personal categories and Direct messages on the DMs tab", () => {
+    expect(sidebarOrder(SIDEBAR, "dms").map((row) => row.room.id)).toEqual([9]);
+
+    const mixed = sidebarOf(
+      [
+        withUnread(categorized(sidebarRowFixture(1, "alpha"), 7)),
+        favorite(sidebarRowFixture(2, "gamma")),
+        favorite(sidebarRowFixture(10, "Ada", "direct", [2])),
+        withUnread(categorized(sidebarRowFixture(11, "Ember", "direct", [3]), 7)),
+        sidebarRowFixture(12, "Jonah", "direct", [4]),
+      ],
+      [{ id: 7, name: "Team", collapsed: false, position: 1 }],
+    );
+
+    const dmRows = sidebarOrder(mixed, "dms");
+
+    expect(dmRows.map((row) => row.room.id)).toEqual([10, 11, 12]);
+    expect(adjacentRoom(dmRows, 12, 1, isUnreadStop)).toBe(11);
   });
 });
 

@@ -1,6 +1,8 @@
 //! Read-side auth and capability policy from Agent, AgentCredential and AgentGrant.
 //! The full agent lifecycle and grant/credential administration remain WS11 work.
 
+use std::sync::LazyLock;
+
 use jiff::SignedDuration;
 use rusqlite::params;
 
@@ -115,11 +117,13 @@ pub fn capability_for_agent(
     capability: &str,
     room_id: Option<i64>,
 ) -> Result<bool> {
-    Ok(conn.query_row(
-        &format!("SELECT {}", capability_sql("?1", "?2", "?3")),
-        params![agent_id, room_id, capability],
-        |row| row.get(0),
-    )?)
+    static SQL: LazyLock<String> =
+        LazyLock::new(|| format!("SELECT {}", capability_sql("?1", "?2", "?3")));
+    Ok(
+        conn.query_row_cached(&SQL, params![agent_id, room_id, capability], |row| {
+            row.get(0)
+        })?,
+    )
 }
 
 pub fn capabilities_for_agents(
@@ -248,16 +252,16 @@ fn identity_for_credential(
     credential: &super::agent_credential::AgentCredential,
     oauth: bool,
 ) -> Result<Option<AuthenticatedAgent>> {
-    let agent_id = credential.agent_id;
-    let identity = query_one(
-        conn,
-        &format!(
+    static SQL: LazyLock<String> = LazyLock::new(|| {
+        format!(
             "SELECT a.user_id,a.paused_at IS NOT NULL FROM agents a WHERE a.id=?1 AND (?2=0 OR a.kind='personal') AND ({})",
             agent_live("a")
-        ),
-        params![agent_id, oauth],
-        |r| Ok((r.get::<_, i64>(0)?, r.get::<_, bool>(1)?)),
-    )?;
+        )
+    });
+    let agent_id = credential.agent_id;
+    let identity = query_one(conn, &SQL, params![agent_id, oauth], |r| {
+        Ok((r.get::<_, i64>(0)?, r.get::<_, bool>(1)?))
+    })?;
     let Some((user_id, paused)) = identity else {
         return Ok(None);
     };

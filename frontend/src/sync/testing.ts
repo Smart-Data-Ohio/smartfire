@@ -44,7 +44,7 @@ export class MemorySocket extends Context.Service<
     Effect.gen(function* () {
       const state = yield* Ref.make<SocketState>({ open: null, reachable: true });
       const dials = yield* Ref.make<readonly number[]>([]);
-      const sent = yield* Ref.make<readonly ClientFrame[]>([]);
+      const sent: ClientFrame[] = [];
 
       const pushText = (text: string) =>
         Effect.flatMap(Ref.get(state), ({ open }) =>
@@ -58,6 +58,23 @@ export class MemorySocket extends Context.Service<
             ? Effect.void
             : Effect.asVoid(Queue.fail(open, new SyncSocketError({ reason: "dropped" }))),
       );
+
+      const sendIf = (
+        produce: () => ClientFrame | null,
+        onSent?: (frame: ClientFrame) => void,
+      ): Effect.Effect<boolean> =>
+        Effect.sync(() => {
+          const frame = produce();
+
+          if (frame === null) {
+            return false;
+          }
+
+          sent.push(frame);
+          onSent?.(frame);
+
+          return true;
+        });
 
       const connect = Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
@@ -81,7 +98,8 @@ export class MemorySocket extends Context.Service<
 
         const connection: SyncConnection = {
           incoming: decodeFrames(Stream.fromQueue(queue)),
-          send: (frame) => Ref.update(sent, (list) => [...list, frame]),
+          send: (frame) => Effect.asVoid(sendIf(() => frame)),
+          sendIf,
         };
 
         return connection;
@@ -94,8 +112,10 @@ export class MemorySocket extends Context.Service<
         setReachable: (reachable) => Ref.update(state, (current) => ({ ...current, reachable })),
         isOpen: Effect.map(Ref.get(state), ({ open }) => open !== null),
         dials: Ref.get(dials),
-        sent: Ref.get(sent),
-        clearSent: Ref.set(sent, []),
+        sent: Effect.sync(() => [...sent]),
+        clearSent: Effect.sync(() => {
+          sent.length = 0;
+        }),
       });
 
       return Context.make(MemorySocket, memory).pipe(
@@ -117,12 +137,12 @@ export class TestLifecycle extends Context.Service<
   static readonly layer = Layer.effectContext(
     Effect.gen(function* () {
       const events = yield* PubSub.unbounded<LifecycleEvent>();
-      const visible = yield* Ref.make(true);
+      let visible = true;
       const stream = Stream.fromPubSub(events);
 
       const fire = Effect.fnUntraced(function* (event: LifecycleEvent) {
         if (event !== "online") {
-          yield* Ref.set(visible, event === "visible");
+          visible = event === "visible";
         }
 
         yield* PubSub.publish(events, event);
@@ -137,7 +157,8 @@ export class TestLifecycle extends Context.Service<
           Stream.filter((event) => event !== "online"),
           Stream.map((event) => event === "visible"),
         ),
-        isVisible: Ref.get(visible),
+        isVisible: Effect.sync(() => visible),
+        isVisibleNow: () => visible,
         input: Stream.never,
       });
 

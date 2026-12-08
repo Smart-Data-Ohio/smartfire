@@ -32,7 +32,8 @@ export function defaultThreadName(markdown: string | null, bodyHtml: string): st
  * and the composer whose first reply starts the thread; the pane then moves to the new thread
  * (replacing the draft in history). If the message already has a thread (someone beat us to
  * it), that one opens instead. A private thread stays private: only the people added to it (and
- * those its replies mention) and admins can see it.
+ * those its replies mention) and admins can see it. A direct message is already private to its
+ * members, so its threads are always public and the toggle isn't offered.
  */
 export function NewThreadPane({
   roomId,
@@ -46,7 +47,16 @@ export function NewThreadPane({
   const timelineReady = useStore((state) => state.timelines[roomId]?.status === "ready");
   const viewerId = useStore((state) => state.me?.user.id ?? state.boot?.user.id ?? null);
   const [name, setName] = useState("");
-  const [secret, setSecret] = useState(false);
+  const [choseSecret, setSecret] = useState(false);
+
+  const roomKind = useStore(
+    (state) =>
+      state.rooms[roomId]?.detail?.room.kind ?? state.sidebar.rows[roomId]?.room.kind ?? null,
+  );
+
+  // Offered once the room is known not to be a direct message, so it never flashes up in one.
+  const offersPrivate = roomKind !== null && roomKind !== "direct";
+  const secret = choseSecret && offersPrivate;
   // One id for every attempt from this pane, so a retry after a lost reply can't start a second
   // thread: the server answers the one the first attempt made.
   const [clientMessageId] = useState(() => uuid7(Date.now()));
@@ -158,23 +168,25 @@ export function NewThreadPane({
               onChange={(event) => setName(event.target.value)}
             />
           </div>
-          <div className="new-thread-private">
-            <Toggle
-              checked={secret}
-              onCheckedChange={setSecret}
-              label={
-                <span className="new-thread-private-label">
-                  <Icon name="lock" size={14} />
-                  Private thread
-                </span>
-              }
-              description={
-                secret
-                  ? "Only you, admins, and people you add or mention can see it. You can't make it public later."
-                  : "Everyone in the room can see it."
-              }
-            />
-          </div>
+          {offersPrivate ? (
+            <div className="new-thread-private">
+              <Toggle
+                checked={secret}
+                onCheckedChange={setSecret}
+                label={
+                  <span className="new-thread-private-label">
+                    <Icon name="lock" size={14} />
+                    Private thread
+                  </span>
+                }
+                description={
+                  secret
+                    ? "Only you, admins, and people you add or mention can see it. You can't make it public later."
+                    : "Everyone in the room can see it."
+                }
+              />
+            </div>
+          ) : null}
         </div>
       )}
     </PaneFrame>

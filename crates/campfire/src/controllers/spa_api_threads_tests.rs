@@ -2159,7 +2159,7 @@ async fn watch_room_files(addr: std::net::SocketAddr, cookie: &str) -> Sync {
 }
 
 #[tokio::test]
-async fn thread_reply_uploads_reach_room_files_viewers_live() {
+async fn thread_message_attachments_reach_room_files_viewers_live() {
     let Some(a) = app(true).await else { return };
     let mut david = a.sign_in(DAVID).await;
     let mut kevin = a.sign_in(KEVIN).await;
@@ -2183,17 +2183,59 @@ async fn thread_reply_uploads_reach_room_files_viewers_live() {
 
     a.booted.app.broadcasts.settle_sync().await;
     room_sync = watch_room_files(addr, &kevin.cookie_header()).await;
+    let mut thread_sync =
+        Sync::connect(addr, &kevin.cookie_header(), &[format!("thread:{THREAD}")]).await;
+    thread_sync.welcome().await;
+    let replacement = upload_file(&mut david, "thread-replacement.txt", b"updated notes").await;
+    let edit_path = format!("/api/v1/messages/{}", reply.id);
+    let edit_body = json!({
+        "markdownSource": "Notes attached",
+        "removeAttachmentIds": [reply.attachment.as_ref().unwrap().id.unwrap()],
+        "addAttachmentSignedIds": [replacement],
+        "attachmentSpoilers": [true]
+    });
+    a.db()
+        .write(|tx| {
+            tx.conn().execute(
+                "UPDATE channel_threads SET locked_at=? WHERE id=?",
+                rusqlite::params![tx.now(), THREAD],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let locked = david
+        .write(json_body(Method::PATCH, &edit_path, &edit_body))
+        .await;
+    assert_eq!(locked.status, StatusCode::FORBIDDEN, "{}", locked.text());
+    a.db()
+        .write(|tx| {
+            tx.conn().execute(
+                "UPDATE channel_threads SET locked_at=NULL WHERE id=?",
+                [THREAD],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
     let edited = david
-        .write(json_body(
-            Method::PATCH,
-            &format!("/api/v1/messages/{}", reply.id),
-            &json!({"markdownSource": "Notes attached", "attachmentSpoilers": [true]}),
-        ))
+        .write(json_body(Method::PATCH, &edit_path, &edit_body))
         .await;
     assert_eq!(edited.status, StatusCode::OK, "{}", edited.text());
+    let saved: api::MessageDTO = parse(&edited);
+    let file = saved.attachment.unwrap();
+    assert_eq!(file.filename, "thread-replacement.txt");
+    assert!(file.spoiler);
     a.booted.app.broadcasts.settle_sync().await;
     let event = room_sync.until(files_changed, |_| false).await;
     assert_eq!(event.topic, format!("room:{DESIGNERS}"));
+    let edit_event = thread_sync
+        .until(|event| matches!(&event.payload, api::SyncPayload::MessageUpdated(message) if message.id == reply.id), |_| false)
+        .await;
+    let api::SyncPayload::MessageUpdated(message) = edit_event.payload else {
+        unreachable!()
+    };
+    assert_eq!(message.attachment.unwrap(), file);
 
     room_sync = watch_room_files(addr, &kevin.cookie_header()).await;
     let removed = david

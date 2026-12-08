@@ -23,6 +23,7 @@ import { linkedLabel, WORK_STATUS_LABEL, WORK_STATUSES } from "./board-format.ts
 import { OwnerLine, StatusChip, TagList } from "./board-parts.tsx";
 import { PostMenu, useCanMovePost } from "./board-post-menu.tsx";
 import { Lifecycle, useCatalogTags, useUnread } from "./board-rows.tsx";
+import { BoardSwarmBadge } from "./swarm-board.tsx";
 import { useLiveFlip } from "./use-live-flip.ts";
 import "./board-phone.css";
 
@@ -104,6 +105,7 @@ export function PhonePostCard({
         <TagList tags={work.tags} active={activeTag} catalog={catalog} />
         <span className="phone-card-foot">
           <OwnerLine work={work} size={20} />
+          <BoardSwarmBadge taskId={threadId} />
           <span className="phone-card-counts">
             <span className="phone-card-count tabular" title={replyCountLabel(work.messageCount)}>
               <Icon name="message-circle" size={14} />

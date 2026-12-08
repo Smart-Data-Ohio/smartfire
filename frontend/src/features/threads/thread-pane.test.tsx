@@ -20,7 +20,7 @@ import { THREAD_ACCESS_LOST } from "../../store/threads.ts";
 import { panes } from "../../sync/panes.ts";
 import { ActionError } from "../../sync/run.ts";
 import { actions } from "../../sync/runtime.ts";
-import { threadFixture } from "./test-fixtures.ts";
+import { membershipFixture, threadFixture } from "./test-fixtures.ts";
 import { ThreadPane } from "./thread-pane.tsx";
 
 /** The thread route. A thread that belongs to another room leaves this component. */
@@ -255,6 +255,32 @@ describe("ThreadPane", () => {
     await user.click(screen.getByRole("button", { name: "Thread actions" }));
 
     expect(screen.queryByRole("menuitem", { name: /Auto-archive after/ })).toBeNull();
+  });
+
+  it("offers Follow only once it knows whether the viewer follows the thread", async () => {
+    stubPane();
+    readyPane(9, false);
+
+    await mount("/app/r/4/t/9");
+
+    // Unknown (asked for again after a thread.read kept the detail's out): no guess either way.
+    expect(screen.queryByRole("button", { name: /^Follow/ })).toBeNull();
+
+    act(() => {
+      store.setState({ threadMemberships: { 9: null } });
+    });
+    expect(screen.getByRole("button", { name: "Follow" }).getAttribute("aria-pressed")).toBe(
+      "false",
+    );
+
+    act(() => {
+      store.setState({
+        threadMemberships: { 9: membershipFixture(9, { involvement: "everything" }) },
+      });
+    });
+    expect(screen.getByRole("button", { name: "Following" }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
   });
 });
 
@@ -562,5 +588,51 @@ describe("ThreadPane, private", () => {
     expect(screen.getByText(THREAD_ACCESS_LOST)).toBeTruthy();
     expect(screen.getByText("Someone who can still see it can add you back.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+});
+
+describe("ThreadPane, reading on arrival", () => {
+  it("leaves a reply unread in an unattended window until the person is back", async () => {
+    let recentlyActive = false;
+    let resume: () => void = () => undefined;
+    const markRead = vi.spyOn(actions.threads, "markRead").mockResolvedValue(undefined);
+
+    vi.spyOn(actions, "isRecentlyActive").mockImplementation(() => recentlyActive);
+    vi.spyOn(actions, "onActive").mockImplementation((listener) => {
+      resume = listener;
+
+      return () => undefined;
+    });
+    stubPane();
+    readyPane(9, false);
+    store.setState({
+      threadMemberships: { 9: membershipFixture(9, { unreadAt: "2026-10-06T11:00:00.000Z" }) },
+    });
+    await mount("/app/r/4/t/9");
+
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(markRead).not.toHaveBeenCalled();
+
+    recentlyActive = true;
+    await act(async () => {
+      resume();
+    });
+    expect(markRead).toHaveBeenCalledWith(9);
+  });
+
+  it("reads a reply on arrival while the person is using the window", async () => {
+    const markRead = vi.spyOn(actions.threads, "markRead").mockResolvedValue(undefined);
+
+    vi.spyOn(actions, "isRecentlyActive").mockReturnValue(true);
+    stubPane();
+    readyPane(9, false);
+    store.setState({
+      threadMemberships: { 9: membershipFixture(9, { unreadAt: "2026-10-06T11:00:00.000Z" }) },
+    });
+    await mount("/app/r/4/t/9");
+
+    expect(markRead).toHaveBeenCalledWith(9);
   });
 });

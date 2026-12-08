@@ -8,11 +8,25 @@ use rusqlite::OptionalExtension;
 
 pub use crate::state::sudo::State;
 
+/// Whether the authenticated database session holds a fresh sudo grant bound to its session id.
+pub fn verified(c: &mut Ctx) -> bool {
+    let id = session_id(c);
+    let now = c.now();
+    session_keys::sudo_verified_for_session(c.session(), id, now)
+}
+
+/// Record a fresh sudo grant bound to the current authenticated database session.
+pub fn mark_verified(c: &mut Ctx) {
+    if let Some(id) = session_id(c) {
+        let now = c.now();
+        session_keys::mark_sudo_verified_for_session(c.session(), id, now);
+    }
+}
+
 /// Run at the same point as Rails' controller callback: after authorization and any record or
 /// configuration checks, before parsing permitted params, staging uploads or changing rows.
 pub async fn require_sudo_mode(c: &mut Ctx) -> Result<()> {
-    let now = c.now();
-    if session_keys::sudo_verified(c.session(), now) {
+    if verified(c) {
         return Ok(());
     }
     if json_request(c)? {

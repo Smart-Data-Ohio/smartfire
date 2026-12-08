@@ -451,6 +451,13 @@
     max-width: 560px;
   }
 
+  .palette-editor-tabs {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    align-items: flex-start;
+  }
+
   .palette-editor-group {
     display: flex;
     flex-direction: column;
@@ -611,16 +618,31 @@
     font-size: var(--text-sidebar);
   }
 
-  /* The preview paints with the tokens on <html>, so it shows the colours being edited. */
+  /* PaletteEditor binds the edited scheme's resolved colour tokens inline on `.palette-preview` so
+     editing light or dark always previews that theme, even in production builds where LightningCSS
+     evaluates `light-dark()` on `:root`. Two `--bg-app` layers over `--preview-canvas` mirror
+     `body` + `.app-shell` over the viewport canvas so transparent app/pane tokens match contrast. */
   .palette-preview {
     display: grid;
     grid-template-columns: minmax(0, 2fr) minmax(0, 5fr);
     margin: 0;
     overflow: hidden;
     border-radius: var(--radius-md);
-    background: var(--bg-app);
+    background:
+      linear-gradient(var(--bg-app), var(--bg-app)), linear-gradient(var(--bg-app), var(--bg-app)),
+      var(--preview-canvas);
     box-shadow: inset 0 0 0 1px var(--border);
     font-size: var(--text-sidebar);
+  }
+
+  .palette-preview[data-scheme="light"] {
+    --preview-canvas: #ffffff;
+    color-scheme: light;
+  }
+
+  .palette-preview[data-scheme="dark"] {
+    --preview-canvas: #121212;
+    color-scheme: dark;
   }
 
   .palette-preview-sidebar {
@@ -810,6 +832,38 @@
     flex-direction: column;
     gap: var(--space-0-5);
     min-width: 0;
+  }
+
+  /* Email addresses: a long address wraps; on a narrow screen the buttons drop under it. */
+  .settings-email-row {
+    flex-wrap: wrap;
+  }
+
+  .settings-email-row > .settings-list-main {
+    flex-basis: 14rem;
+  }
+
+  .settings-email-address {
+    overflow-wrap: anywhere;
+  }
+
+  .settings-email-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+
+  /* Phones: the send button sits under the field at full width, not where a label would be. */
+  @media (width < 720px) {
+    .settings-email-add > .field {
+      flex-basis: 100%;
+      max-width: none;
+    }
+
+    .settings-email-add > .button {
+      flex: 1 1 100%;
+      margin-top: 0;
+    }
   }
 
   /* This browser's push state: a quiet icon disc, accented only while notifications are on. */

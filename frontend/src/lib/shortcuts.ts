@@ -67,7 +67,7 @@ export const SHORTCUTS = [
   { id: "message-down", group: "Messages", keys: ["↓"], label: "Next message" },
   { id: "message-edit", group: "Messages", keys: ["E"], label: "Edit your message" },
   { id: "message-react", group: "Messages", keys: ["R"], label: "Add a reaction" },
-  { id: "message-reply", group: "Messages", keys: ["Q"], label: "Reply" },
+  { id: "message-reply", group: "Messages", keys: ["Q"], label: "Quote" },
   { id: "message-thread", group: "Messages", keys: ["T"], label: "Reply in thread" },
   { id: "message-pin", group: "Messages", keys: ["P"], label: "Pin or unpin" },
   { id: "message-save", group: "Messages", keys: ["S"], label: "Save for later" },
@@ -108,4 +108,33 @@ export type ShortcutId = (typeof SHORTCUTS)[number]["id"];
 /** The keys for one shortcut, for `<Kbd keys=…>` and tooltips. */
 export function shortcutKeys(id: ShortcutId): readonly string[] {
   return SHORTCUTS.find((shortcut) => shortcut.id === id)?.keys ?? [];
+}
+
+/** The active key chord for sending messages or saving message edits. */
+export function sendShortcutKeys(enterToSend: boolean): readonly string[] {
+  return enterToSend ? ["⏎"] : [MOD, "⏎"];
+}
+
+/** The active key chord for inserting a new line in the composer. */
+export function newlineShortcutKeys(enterToSend: boolean): readonly string[] {
+  return enterToSend ? ["⇧", "⏎"] : ["⏎"];
+}
+
+/** The full shortcut catalogue adjusted for the viewer's Enter-to-send preference. */
+export function shortcutsForPreferences(enterToSend: boolean): readonly Shortcut[] {
+  if (enterToSend) {
+    return SHORTCUTS;
+  }
+
+  return SHORTCUTS.map((shortcut) => {
+    if (shortcut.id === "send") {
+      return { ...shortcut, keys: sendShortcutKeys(false) };
+    }
+
+    if (shortcut.id === "newline") {
+      return { ...shortcut, keys: newlineShortcutKeys(false) };
+    }
+
+    return shortcut;
+  });
 }

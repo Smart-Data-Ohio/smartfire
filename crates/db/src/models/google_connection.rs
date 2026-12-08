@@ -3,7 +3,8 @@ use super::{
     audit_log::{AuditLog, Context, NewAuditLog, Target},
     google_account::{ConnectionGrant, GoogleAccount},
     google_calendar::{
-        DisconnectCleanupJob, MeetLinkJob, MeetingRefreshJob, SyncEntryJob, WatchChannelJob,
+        CleanupOwner, DisconnectCleanupJob, MeetLinkJob, MeetingRefreshJob, SyncEntryJob,
+        WatchChannelJob,
     },
 };
 use crate::{Event, Result, Tx, User};
@@ -52,40 +53,49 @@ pub fn finish(
     }
     Ok(true)
 }
-pub struct DisconnectPlan {
-    account_id: i64,
-    email: String,
+/// The push channel a disconnect removed: the one its remote stop ends.
+#[derive(Clone)]
+pub struct CapturedChannel {
+    pub channel_id: String,
+    pub resource_id: Option<String>,
 }
 
-/// Rails commits these local removals and broadcasts before the best-effort remote stop.
-pub fn prepare_disconnect(
+/// What a committed disconnect removed and still has to stop at Google: the grant, as it was
+/// stored, and its push channel.
+pub struct Disconnected {
+    pub account: GoogleAccount,
+    pub channel: Option<CapturedChannel>,
+}
+
+/// Removes the member's Google grant. Every local change commits together with the durable
+/// cleanup that deletes the entries' remote copies and revokes the grant: the meeting cache and
+/// the organizer's Meet links, the calendar entries, the push channels, the grant and the audit.
+/// A rejected cleanup job rolls all of it back. Returns what the caller stops remotely once this
+/// commits, or `None`, writing nothing, when the member has no grant.
+pub fn disconnect(
     tx: &mut Tx<'_>,
     user: &User,
     secrets: &Secrets,
-) -> Result<Option<DisconnectPlan>> {
+    context: &Context,
+) -> Result<Option<Disconnected>> {
+    use rusqlite::OptionalExtension;
     let id = user.id;
     let Some(account) = GoogleAccount::for_user(tx.conn(), id)? else {
         return Ok(None);
     };
-    let ids = tx
+    let channel = tx
         .conn()
-        .prepare("SELECT google_event_id FROM event_calendar_entries WHERE user_id=?")?
-        .query_map([id], |r| r.get::<_, String>(0))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    let plan = DisconnectPlan {
-        account_id: account.id,
-        email: account.email.clone(),
-    };
-    // Durable cleanup must commit with the entries that contain its remote IDs,
-    // before the controller's best-effort remote stop and account removal.
-    if let Some(blob) = account.cleanup_snapshot(secrets, tx.now().jiff()) {
-        tx.emit_after_commit(Event::job(&DisconnectCleanupJob((
-            ids,
-            json!(blob),
-            Some(account.id),
-        ))));
-    }
-    super::google_entry::delete_all_for_user(tx, id)?;
+        .query_row(
+            "SELECT channel_id,resource_id FROM calendar_push_channels WHERE user_id=?",
+            [id],
+            |r| {
+                Ok(CapturedChannel {
+                    channel_id: r.get(0)?,
+                    resource_id: r.get(1)?,
+                })
+            },
+        )
+        .optional()?;
     let removed = tx
         .conn()
         .execute("DELETE FROM calendar_meeting_caches WHERE user_id=?", [id])?;
@@ -107,55 +117,35 @@ pub fn prepare_disconnect(
     for room_id in rooms {
         super::calendar_event::broadcast_room_events(tx, room_id);
     }
-    Ok(Some(plan))
-}
-
-pub fn finish_disconnect(
-    tx: &mut Tx<'_>,
-    user: &User,
-    plan: DisconnectPlan,
-    channel: Option<i64>,
-    context: &Context,
-) -> Result<()> {
-    if let Some(id) = channel {
-        tx.conn()
-            .execute("DELETE FROM calendar_push_channels WHERE id=?", [id])?;
-    }
+    let remote_ids = tx
+        .conn()
+        .prepare("SELECT google_event_id FROM event_calendar_entries WHERE user_id=?")?
+        .query_map([id], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    super::google_entry::delete_all_for_user(tx, id)?;
     tx.conn()
-        .execute("DELETE FROM google_accounts WHERE id=?", [plan.account_id])?;
+        .execute("DELETE FROM calendar_push_channels WHERE user_id=?", [id])?;
+    tx.conn()
+        .execute("DELETE FROM google_accounts WHERE id=?", [account.id])?;
+    if let Some(blob) = account.cleanup_snapshot(secrets, tx.now().jiff()) {
+        tx.emit_after_commit(Event::job(&DisconnectCleanupJob((
+            remote_ids,
+            json!(blob),
+            Some(account.id),
+            Some(CleanupOwner::of(&account)),
+        ))));
+    }
     AuditLog::record(
         tx,
         NewAuditLog {
             action: "google.account.disconnect".into(),
             target: Some(Target::from(user)),
-            changes: Some(json!({"email":plan.email})),
+            changes: Some(json!({"email":account.email})),
             ..Default::default()
         },
         context,
     )?;
-    Ok(())
-}
-
-/// Transactional caller seam; HTTP controllers use the two phases around the remote stop.
-pub fn disconnect(
-    tx: &mut Tx<'_>,
-    user: &User,
-    secrets: &Secrets,
-    context: &Context,
-) -> Result<()> {
-    use rusqlite::OptionalExtension;
-    if let Some(plan) = prepare_disconnect(tx, user, secrets)? {
-        let channel = tx
-            .conn()
-            .query_row(
-                "SELECT id FROM calendar_push_channels WHERE user_id=?",
-                [user.id],
-                |r| r.get(0),
-            )
-            .optional()?;
-        finish_disconnect(tx, user, plan, channel, context)?;
-    }
-    Ok(())
+    Ok(Some(Disconnected { account, channel }))
 }
 
 /// Google state in User#deactivate. Durable cleanup and entry syncs share the user write.
@@ -175,6 +165,7 @@ pub fn deactivate(tx: &mut Tx<'_>, user_id: i64, secrets: &Secrets) -> Result<()
             vec![],
             json!(snapshot),
             Some(account.id),
+            Some(CleanupOwner::of(account)),
         ))));
     }
     tx.conn().execute(

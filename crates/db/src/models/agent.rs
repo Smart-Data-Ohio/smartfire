@@ -564,7 +564,7 @@ impl Agent {
         }
         let approvals = crate::sql::query_all(
             tx.conn(),
-            "SELECT id FROM agent_approvals WHERE agent_id=? ORDER BY id",
+            "SELECT id FROM agent_approvals WHERE agent_id=? AND action!='swarm.review_report' ORDER BY id",
             [self.id],
             |r| r.get::<_, i64>(0),
         )?;

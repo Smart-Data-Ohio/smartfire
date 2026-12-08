@@ -220,19 +220,19 @@ export function AttachmentGallery({
   readonly attachments: readonly Attachment[];
 }) {
   const [lightbox, setLightbox] = useState(CLOSED);
-  const [revealed, setRevealed] = useState<ReadonlySet<number>>(new Set());
+  const [revealed, setRevealed] = useState<ReadonlySet<number | string>>(new Set());
   const media = attachments.filter((attachment) => attachment.preview !== "file");
   const files = attachments.filter((attachment) => attachment.preview === "file");
 
   const images = media.filter(
-    (attachment, index) =>
-      attachment.preview === "image" && (!attachment.spoiler || revealed.has(index)),
+    (attachment) =>
+      attachment.preview === "image" &&
+      (!attachment.spoiler || revealed.has(attachment.id ?? attachment.url)),
   );
 
   if (attachments.length <= 1 || media.length <= 1) {
-    return attachments.map((attachment, index) => (
-      // biome-ignore lint/suspicious/noArrayIndexKey: attachment-id order is stable, including shared blobs
-      <AttachmentView key={`${index}:${attachment.url}`} attachment={attachment} />
+    return attachments.map((attachment) => (
+      <AttachmentView key={attachment.id ?? attachment.url} attachment={attachment} />
     ));
   }
 
@@ -243,31 +243,33 @@ export function AttachmentGallery({
         data-columns={galleryColumns(media.length)}
         aria-label={`${media.length} images and videos`}
       >
-        {media.map((attachment, index) => (
-          // biome-ignore lint/suspicious/noArrayIndexKey: attachment-id order is stable, including shared blobs
-          <li key={`${index}:${attachment.url}`} className="attachment-cell">
-            {attachment.spoiler && !revealed.has(index) ? (
-              <SpoilerCover
-                tile
-                onReveal={() => setRevealed((current) => new Set([...current, index]))}
-              />
-            ) : attachment.preview === "image" ? (
-              <ImageFrame
-                attachment={attachment}
-                tile
-                onOpen={() =>
-                  setLightbox({ opened: true, open: true, index: images.indexOf(attachment) })
-                }
-              />
-            ) : (
-              <GalleryVideo attachment={attachment} />
-            )}
-          </li>
-        ))}
+        {media.map((attachment) => {
+          const key = attachment.id ?? attachment.url;
+
+          return (
+            <li key={key} className="attachment-cell">
+              {attachment.spoiler && !revealed.has(key) ? (
+                <SpoilerCover
+                  tile
+                  onReveal={() => setRevealed((current) => new Set([...current, key]))}
+                />
+              ) : attachment.preview === "image" ? (
+                <ImageFrame
+                  attachment={attachment}
+                  tile
+                  onOpen={() =>
+                    setLightbox({ opened: true, open: true, index: images.indexOf(attachment) })
+                  }
+                />
+              ) : (
+                <GalleryVideo attachment={attachment} />
+              )}
+            </li>
+          );
+        })}
       </ul>
-      {files.map((attachment, index) => (
-        // biome-ignore lint/suspicious/noArrayIndexKey: attachment-id order is stable, including shared blobs
-        <AttachmentView key={`${index}:${attachment.url}`} attachment={attachment} />
+      {files.map((attachment) => (
+        <AttachmentView key={attachment.id ?? attachment.url} attachment={attachment} />
       ))}
       <MessageLightbox images={images} state={lightbox} onChange={setLightbox} />
     </div>

@@ -53,9 +53,14 @@ const createFields = {
 
 const memberFields = { userIds: Schema.Array(UserId) };
 
+const openCreateFields = {
+  userIds: Schema.optionalKey(Schema.Array(UserId)),
+  addEveryone: Schema.optionalKey(Schema.Boolean),
+};
+
 /** Non-direct creation; explicit member lists are required on every selected-members type. */
 export const CreateRoom = Schema.Union([
-  Schema.Struct({ type: Schema.Literal("open"), ...createFields }),
+  Schema.Struct({ type: Schema.Literal("open"), ...createFields, ...openCreateFields }),
   Schema.Struct({ type: Schema.Literal("closed"), ...createFields, ...memberFields }),
   Schema.Struct({ type: Schema.Literal("voice"), ...createFields, ...memberFields }),
   Schema.Struct({ type: Schema.Literal("stage"), ...createFields, ...memberFields }),
@@ -72,13 +77,18 @@ const updateFields = {
   voiceUserLimit: Schema.optionalKey(Schema.NullOr(Schema.Int)),
 };
 
-/** Omitted name/icon retain their values; null clears them. Members replace the full list. */
+const memberUpdateFields = { userIds: Schema.optionalKey(Schema.Array(UserId)) };
+
+/**
+ * Omitted attributes retain their values; null clears them. Members, when sent, replace the full
+ * list (required when making an open room private).
+ */
 export const UpdateRoom = Schema.Union([
   Schema.Struct({ type: Schema.Literal("open"), ...updateFields }),
-  Schema.Struct({ type: Schema.Literal("closed"), ...updateFields, ...memberFields }),
-  Schema.Struct({ type: Schema.Literal("voice"), ...updateFields, ...memberFields }),
-  Schema.Struct({ type: Schema.Literal("stage"), ...updateFields, ...memberFields }),
-  Schema.Struct({ type: Schema.Literal("board"), ...updateFields, ...memberFields }),
+  Schema.Struct({ type: Schema.Literal("closed"), ...updateFields, ...memberUpdateFields }),
+  Schema.Struct({ type: Schema.Literal("voice"), ...updateFields, ...memberUpdateFields }),
+  Schema.Struct({ type: Schema.Literal("stage"), ...updateFields, ...memberUpdateFields }),
+  Schema.Struct({ type: Schema.Literal("board"), ...updateFields, ...memberUpdateFields }),
 ]);
 
 export type UpdateRoomPin = Assert<Pinned<typeof UpdateRoom, GeneratedUpdateRoom>>;

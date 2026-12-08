@@ -267,6 +267,7 @@ export const mutations = {
           })),
         },
         generation,
+        read,
       );
     }),
   addBoardPost: (thread: Thread) => apply((state) => boards.addBoardPost(state, thread)),
@@ -339,10 +340,10 @@ export const mutations = {
   applyBlockState: (change: BlockState) => apply((state) => reduce.applyBlockState(state, change)),
   invalidateIgnores: () => apply(reduce.invalidateIgnores),
   setMe: (me: Me) => apply((state) => reduce.setMe(state, me)),
+  /** The viewer closed, left or deleted `roomId`: Home no longer goes back to it. */
+  clearLastRoom: (roomId: number) => apply((state) => reduce.clearLastRoom(state, roomId)),
   setConnection: (connection: ConnectionStatus) =>
-    apply((state) =>
-      state.connection === connection ? state : { ...state, connection, sidebarCaughtUp: false },
-    ),
+    apply((state) => reduce.setConnection(state, connection)),
   /** Caught up only counts while online: a new connection must catch up again. */
   setSidebarCaughtUp: (caughtUp: boolean) =>
     apply((state) => {
@@ -357,10 +358,8 @@ export const mutations = {
     }
 
     apply((state) => ({
-      ...state,
+      ...reduce.setConnection(state, "offline"),
       accountChanged: true,
-      connection: "offline",
-      sidebarCaughtUp: false,
     }));
 
     // One hook failing must not keep the others from ending what they hold.
@@ -373,7 +372,21 @@ export const mutations = {
     }
   },
   mergeUsers: (users: readonly User[]) => apply((state) => reduce.mergeUsers(state, users)),
-  setPresence: (list: readonly UserPresence[]) => apply((state) => reduce.setPresence(state, list)),
+  beginPresenceRead: (): number => {
+    let readGen = 0;
+
+    apply((state) => {
+      const next = reduce.beginPresenceRead(state);
+
+      readGen = next.presenceClock;
+
+      return next;
+    });
+
+    return readGen;
+  },
+  setPresence: (list: readonly UserPresence[], readGen?: number) =>
+    apply((state) => reduce.setPresence(state, list, readGen)),
   setDndAllowance: (userId: number, allowed: boolean) =>
     apply((state) =>
       state.dndAllowances[userId] === allowed
@@ -439,6 +452,10 @@ export const mutations = {
   /** Read here: newer than any HTTP reply already on its way, so that reply leaves the row be. */
   markRoomRead: (roomId: number) =>
     apply((state) => touchRows(reduce.markRoomRead(state, roomId), [roomId])),
+  markRoomsRead: (roomIds: readonly number[]) =>
+    apply((state) => touchRows(reduce.markRoomsRead(state, roomIds), roomIds)),
+  rollbackRoomsRead: (rollback: reduce.RoomReadRollback) =>
+    apply((state) => reduce.rollbackRoomsRead(state, rollback)),
   setRoomLoading: (roomId: number) => apply((state) => reduce.setRoomLoading(state, roomId)),
   /**
    * A room read failed. With `started` (the read's outcome sequence) it lands only when no newer
@@ -574,11 +591,11 @@ export const mutations = {
   upsertThread: (thread: Thread) => apply((state) => work.receiveWorkThread(state, thread)),
   /**
    * A private thread the viewer was added back to, its pane closed: the record and the parent's
-   * reply summary come back (`since` as for `loadThreadDetail`), and no pane is made for it.
+   * reply summary come back (`read` captured when it was asked for), and no pane is made for it.
    */
-  regainedThread: (detail: ThreadDetail, since: number) =>
+  regainedThread: (detail: ThreadDetail, read: work.WorkRead) =>
     apply((state) => {
-      const next = work.loadWorkThreadDetail(state, detail, undefined, since);
+      const next = work.loadWorkThreadDetail(state, detail, read);
       const threadId = detail.thread.id;
 
       if (state.threadPanes[threadId] !== undefined || next.threadPanes[threadId] === undefined) {
@@ -591,6 +608,15 @@ export const mutations = {
     }),
   setThreadMembership: (threadId: number, membership: ThreadMembership | null) =>
     apply((state) => threads.setThreadMembership(state, threadId, membership)),
+  /** `read`: captured when the check was sent. */
+  reconcileThreadMembership: (
+    threadId: number,
+    membership: ThreadMembership | null,
+    read: work.WorkRead,
+  ) =>
+    apply((state) =>
+      threads.reconcileThreadMembership(state, threadId, membership, read.since, read),
+    ),
   setThreadListLoading: (roomId: number, filter: ThreadFilter) =>
     apply((state) => threads.setThreadListLoading(state, roomId, filter)),
   setThreadListFailed: (roomId: number, filter: ThreadFilter) =>
@@ -618,7 +644,14 @@ export const mutations = {
           return { ...summary, thread: next.threads[summary.thread.id] ?? summary.thread };
         });
 
-      return threads.loadThreadList(next, roomId, filter, { ...list, threads: summaries }, since);
+      return threads.loadThreadList(
+        next,
+        roomId,
+        filter,
+        { ...list, threads: summaries },
+        since,
+        read,
+      );
     }),
   setHuddlePresence: (presence: HuddlePresence) =>
     apply((state) => huddles.setHuddlePresence(state, presence)),
@@ -667,6 +700,12 @@ export const mutations = {
   /** A change on its way ended (see `activity.endActivityChange`). */
   endActivityChange: (end: activity.ActivityChangeEnd) =>
     apply((state) => activity.endActivityChange(state, end)),
+  /** Optimistically marks all loaded unread activity items read. */
+  showActivityAllRead: (token: number, now: string) =>
+    apply((state) => activity.showActivityAllRead(state, token, now)),
+  /** Settles an in-flight mark-all-read (confirms or rolls back). */
+  endActivityAllRead: (end: activity.ActivityAllReadEnd) =>
+    apply((state) => activity.endActivityAllRead(state, end)),
   setActivityUnreadCount: (
     unread: ActivityUnreadCount,
     generation?: number,

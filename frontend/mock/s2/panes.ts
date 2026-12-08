@@ -189,8 +189,13 @@ export function createPanes(ctx: S2Context): Panes {
   const switcher = (): Switcher => {
     const world = ctx.world();
 
+    // A DM the viewer closed stays findable here: picking it puts it back in the sidebar. A room
+    // they left isn't theirs any more.
     const mine = [...world.rooms.values()]
-      .filter((record) => record.membership.involvement !== "invisible")
+      .filter(
+        (record) =>
+          record.memberIds.includes(VIEWER_ID) && record.membership.involvement !== "invisible",
+      )
       .sort((a, b) => {
         // `LOWER(rooms.name)`: unnamed direct rooms sort first, as NULL does.
         const [left, right] = [
@@ -213,7 +218,12 @@ export function createPanes(ctx: S2Context): Panes {
           record.memberIds.includes(userId),
       )?.room.id ?? null;
 
-    const roomIds = new Set(mine.map((record) => record.room.id));
+    // Threads come from every room the viewer is in, hidden ones (`invisible`) included.
+    const roomIds = new Set(
+      [...world.rooms.values()].flatMap((record) =>
+        record.memberIds.includes(VIEWER_ID) ? [record.room.id] : [],
+      ),
+    );
 
     const threads = [...world.threads.values()]
       .filter((thread) => roomIds.has(thread.roomId) && canAccessThread(world, thread))
@@ -231,12 +241,17 @@ export function createPanes(ctx: S2Context): Panes {
         favorite: record.membership.favoritePosition !== null,
       })),
       people: people.map((user) => ({ userId: user.id, directRoomId: directWith(user.id) })),
-      threads: threads.map((thread) => ({
-        threadId: thread.id,
-        name: thread.name,
-        roomId: thread.roomId,
-        roomName: world.rooms.get(thread.roomId)?.room.name ?? null,
-      })),
+      threads: threads.map((thread) => {
+        const room = world.rooms.get(thread.roomId);
+
+        return {
+          threadId: thread.id,
+          name: thread.name,
+          roomId: thread.roomId,
+          roomKind: room?.room.kind ?? "open",
+          roomName: room === undefined ? null : switcherName(room),
+        };
+      }),
       users: people,
     };
   };

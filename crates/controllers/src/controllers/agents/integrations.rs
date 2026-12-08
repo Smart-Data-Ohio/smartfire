@@ -41,7 +41,7 @@ pub async fn operation(c: &Ctx, agent_id: i64, op: &str, args: Value) -> Result<
         let crypto = c.app().ar_encryption.clone();
         let credential = c.current::<CurrentAgent>().map(|a| a.credential_id);
         let user = concerns::require_current_user(c)?.id;
-        return c
+        let result = c
             .app()
             .db
             .write(move |tx| {
@@ -53,17 +53,12 @@ pub async fn operation(c: &Ctx, agent_id: i64, op: &str, args: Value) -> Result<
                 let zone = campfire_db::slash_commands::time_parser::zone(
                     zone.as_deref().unwrap_or("UTC"),
                 );
-                let result = crate::integrations::fizzy::agent_requests::create(
+                crate::integrations::fizzy::agent_requests::create(
                     tx, &crypto, agent_id, args, credential, &zone,
-                )?;
-                Ok(ServiceResult {
-                    payload: result.payload,
-                    error: result.error,
-                    status: result.status,
-                })
+                )
             })
-            .await
-            .map_err(db_error);
+            .await;
+        return super::commit_operation(c, agent_id, result).await;
     }
     Err(campfire_kit::Error::internal(anyhow::anyhow!(
         "Unknown Fizzy operation: {op}"

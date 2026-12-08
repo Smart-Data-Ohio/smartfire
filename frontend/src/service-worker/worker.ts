@@ -109,21 +109,115 @@ self.addEventListener("fetch", (event) => {
   );
 });
 
+/** Shown when a push can't be read: WebKit revokes the subscription of a worker that shows none. */
+const FALLBACK_TITLE = "Smartfire";
+
+/** `renotify` is in the Notifications API but missing from TypeScript's DOM types. */
+type PushOptions = NotificationOptions & { readonly renotify?: boolean };
+
+interface PushMessage {
+  readonly title: string;
+  readonly options: PushOptions;
+}
+
+/**
+ * Whether `value` is text. Objects are ruled out before `String` sees them: a payload's own
+ * `toString` (even a non-callable one, which makes `String` throw) never runs.
+ */
+const textOf = (value: PushPayload["title"]): string | null =>
+  !(value instanceof Object) && String(value) === value ? value : null;
+
+/** What `Notification#encoded_message` on the server sends; anything may be missing. */
+interface PushPayload {
+  readonly title?: unknown;
+  readonly options?: NotificationOptions | null;
+}
+
+/** The decoded payload, or null when there's none or it isn't a JSON object. */
+function pushPayload(data: PushMessageData | null): PushPayload | null {
+  try {
+    const value = data?.json();
+
+    // An array is an object too, but never the server's `{title, options}`.
+    return value instanceof Object && !Array.isArray(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The server's `{title, options}`, or a plain notification when the payload is missing or
+ * unreadable. A tag that isn't a non-empty string is left out: browsers turn null into the tag
+ * `"null"`, and every untagged notification would replace the last. A tagged one alerts again when
+ * it replaces an earlier one (`renotify`), which browsers refuse without a tag.
+ */
+function pushMessage(data: PushMessageData | null): PushMessage {
+  const payload = pushPayload(data);
+  const title = textOf(payload?.title) ?? "";
+
+  const {
+    tag,
+    renotify: _renotify,
+    ...options
+  }: NotificationOptions & { readonly renotify?: unknown } = payload?.options instanceof Object &&
+  !Array.isArray(payload.options)
+    ? payload.options
+    : {};
+
+  const tagText = textOf(tag) ?? "";
+
+  return {
+    title: title === "" ? FALLBACK_TITLE : title,
+    options: tagText === "" ? options : { ...options, tag: tagText, renotify: true },
+  };
+}
+
+/**
+ * Shows the push. When the browser refuses its options, the title alone still says what
+ * arrived; only when that fails too does a plain notification stand in.
+ */
+async function showPush(title: string, options: PushOptions): Promise<void> {
+  try {
+    await self.registration.showNotification(title, options);
+  } catch {
+    try {
+      await self.registration.showNotification(title, {});
+    } catch {
+      await self.registration.showNotification(FALLBACK_TITLE, {});
+    }
+  }
+}
+
 self.addEventListener("push", (event) => {
   event.waitUntil(
     (async () => {
-      const data = event.data?.json();
+      const { title, options } = pushMessage(event.data);
 
       await Promise.all([
-        self.registration.showNotification(data.title, data.options),
-        updateBadgeCount(data.options),
+        showPush(title, options),
+        // The badge is a nicety; its failure must not fail the push event.
+        updateBadgeCount(options).catch(() => undefined),
       ]);
     })(),
   );
 });
 
-async function updateBadgeCount(options: { readonly data: { readonly badge: number | null } }) {
-  await self.navigator.setAppBadge?.(options.data.badge || 0)?.catch(() => undefined);
+async function updateBadgeCount(options: NotificationOptions) {
+  const data = options.data;
+
+  const badge =
+    data instanceof Object &&
+    !Array.isArray(data) &&
+    Number.isSafeInteger(data.badge) &&
+    data.badge >= 0
+      ? Number(data.badge)
+      : null;
+
+  // A push without a count leaves the badge alone: clearing it would hide unread work.
+  if (badge !== null) {
+    await self.navigator.setAppBadge?.(badge)?.catch(() => undefined);
+  }
+
   const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
 
   for (const client of clients) {

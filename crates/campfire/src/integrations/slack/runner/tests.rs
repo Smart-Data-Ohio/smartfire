@@ -32,10 +32,12 @@ impl Store for Recorder {
                 let operation_name = match &operation {
                     Operation::Users(_) => "users",
                     Operation::Resolve => "resolve",
+                    Operation::SkipConversation(_) => "skip_conversation",
                     Operation::Bounds => "bounds",
                     Operation::History(_) => "history",
                     Operation::Replies(_) => "replies",
                     Operation::FinishThread => "finish_thread",
+                    Operation::FinishConversation => "finish_conversation",
                     Operation::FinishRooms => "finish_rooms",
                     Operation::Save => "save",
                 };
@@ -318,42 +320,56 @@ async fn slack_runner_cancelled_during_fetch_does_not_commit_page_or_progress() 
     );
 }
 #[tokio::test]
-async fn slack_runner_finishing_and_skip_targets_complete_without_network() {
-    let (db, _, _dir) = setup().await;
-    let id=started(&db,json!({"phase":"messages","conversation_ids":["CCHAN"],"conversations":[{"id":"CCHAN","name":"general"}]}),json!({"room_targets":{"CCHAN":"skip"}})).await;
-    db.write(move |tx| {
-        tx.conn().execute(
-            "UPDATE slack_imports SET stats=? WHERE id=?",
-            rusqlite::params![
-                json!({"conversations":[{"id":"CCHAN","name":"general"}]}).to_string(),
-                id
-            ],
-        )?;
-        Ok(())
-    })
-    .await
-    .unwrap();
-    let client = Client::new("fixture-token".into(), None);
-    assert_eq!(
-        Runner::new(Recorder(db.clone()), client, run(&db, id).await)
+async fn slack_runner_advances_explicit_and_saved_skips_without_network() {
+    for (convo, targets) in [
+        (Value::Null, json!({"CCHAN":"skip"})),
+        (
+            json!({"id":"CCHAN","resolved":true,"skipped":true}),
+            json!({}),
+        ),
+    ] {
+        let (db, _, _dir) = setup().await;
+        let id = started(
+            &db,
+            json!({"phase":"messages","conversation_ids":["CCHAN"],
+                "conversations":[{"id":"CCHAN","name":"general"}],"convo":convo}),
+            json!({"room_targets":targets}),
+        )
+        .await;
+        db.write(move |tx| {
+            tx.conn().execute(
+                "UPDATE slack_imports SET stats=? WHERE id=?",
+                rusqlite::params![
+                    json!({"conversations":[{"id":"CCHAN","name":"general"}]}).to_string(),
+                    id
+                ],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let client = Client::new("fixture-token".into(), None);
+        assert_eq!(
+            Runner::new(Recorder(db.clone()), client, run(&db, id).await)
+                .step()
+                .await
+                .unwrap(),
+            Outcome::Continue
+        );
+        let row = run(&db, id).await;
+        assert_eq!(row.state["phase"], "finishing");
+        assert_eq!(row.stats["conversations"][0]["done"], true);
+        assert_eq!(
+            Runner::new(
+                Recorder(db.clone()),
+                Client::new("fixture-token".into(), None),
+                row
+            )
             .step()
             .await
             .unwrap(),
-        Outcome::Continue
-    );
-    let row = run(&db, id).await;
-    assert_eq!(row.state["phase"], "finishing");
-    assert_eq!(row.stats["conversations"][0]["done"], true);
-    assert_eq!(
-        Runner::new(
-            Recorder(db.clone()),
-            Client::new("fixture-token".into(), None),
-            row
-        )
-        .step()
-        .await
-        .unwrap(),
-        Outcome::Done
-    );
-    assert_eq!(run(&db, id).await.status, "completed");
+            Outcome::Done
+        );
+        assert_eq!(run(&db, id).await.status, "completed");
+    }
 }

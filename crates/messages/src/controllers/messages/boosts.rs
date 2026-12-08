@@ -91,10 +91,14 @@ pub(crate) async fn set_boost(c: &mut Ctx, message: &Message) -> Result<Boost> {
 
 /// `@boost.destroy!` then `Message#broadcast_reactions_replace`.
 pub(crate) async fn destroy_boost(c: &Ctx, message: &Message, boost: Boost) -> Result<()> {
+    let room_id = message.room_id;
     let destroyed = boost.clone();
     c.app()
         .db
-        .write(move |tx| destroyed.destroy(tx))
+        .write(move |tx| {
+            campfire_db::models::swarm::boards::require_unmanaged(tx.conn(), room_id)?;
+            destroyed.destroy(tx)
+        })
         .await
         .map_err(db_error)?;
     broadcast_reactions(c, message).await?;

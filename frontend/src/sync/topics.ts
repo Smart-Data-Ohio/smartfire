@@ -1,6 +1,7 @@
 import { Context, Effect, Layer, Ref } from "effect";
 import type { ClientFrame } from "../gen/ClientFrame.ts";
 import { SyncLink } from "./link.ts";
+import { keyedSerial } from "./serial.ts";
 
 /** How many released room topics stay subscribed, so going back to a room is instant. */
 export const HOT_ROOMS = 8;
@@ -65,8 +66,8 @@ function releaseIn(interest: Interest, topic: string): readonly [ClientFrame | n
 export class Topics extends Context.Service<
   Topics,
   {
-    readonly acquire: (topic: string) => Effect.Effect<void>;
-    readonly release: (topic: string) => Effect.Effect<void>;
+    readonly acquire: (topic: string, onCommit?: () => void) => Effect.Effect<void>;
+    readonly release: (topic: string, onCommit?: () => void) => Effect.Effect<void>;
     /**
      * Forgets a room topic the server refused before the membership existed. A hot entry would
      * otherwise count as subscribed, so coming back would not send `sub` again. A view that
@@ -82,29 +83,47 @@ export class Topics extends Context.Service<
     Effect.gen(function* () {
       const link = yield* SyncLink;
       const interest = yield* Ref.make<Interest>({ holders: new Map(), hot: [] });
+      /** Strict FIFO serializer so interest updates and their `sub`/`unsub` frames stay in order. */
+      const transitions = keyedSerial<0>();
 
       const change =
         (step: (interest: Interest, topic: string) => readonly [ClientFrame | null, Interest]) =>
-        (topic: string) =>
-          Effect.flatMap(
-            Ref.modify(interest, (current) => step(current, topic)),
-            (frame) => (frame === null ? Effect.void : link.send(frame)),
+        (topic: string, onCommit?: () => void) =>
+          transitions.run(
+            0,
+            Effect.uninterruptible(
+              Effect.flatMap(
+                Ref.modify(interest, (current) => {
+                  const result = step(current, topic);
+
+                  onCommit?.();
+
+                  return result;
+                }),
+                (frame) => (frame === null ? Effect.void : link.send(frame)),
+              ),
+            ),
           );
 
       const forgetRejected = (topic: string) =>
-        Effect.flatMap(
-          Ref.modify(interest, (current) => {
-            const held = (current.holders.get(topic) ?? 0) > 0;
-            const frame: ClientFrame | null = held ? { t: "sub", topics: [topic] } : null;
+        transitions.run(
+          0,
+          Effect.uninterruptible(
+            Effect.flatMap(
+              Ref.modify(interest, (current) => {
+                const held = (current.holders.get(topic) ?? 0) > 0;
+                const frame: ClientFrame | null = held ? { t: "sub", topics: [topic] } : null;
 
-            const next: Interest = {
-              holders: current.holders,
-              hot: current.hot.filter((hot) => hot !== topic),
-            };
+                const next: Interest = {
+                  holders: current.holders,
+                  hot: current.hot.filter((hot) => hot !== topic),
+                };
 
-            return [frame, next] as const;
-          }),
-          (frame) => (frame === null ? Effect.void : link.send(frame)),
+                return [frame, next] as const;
+              }),
+              (frame) => (frame === null ? Effect.void : link.send(frame)),
+            ),
+          ),
         );
 
       return Topics.of({

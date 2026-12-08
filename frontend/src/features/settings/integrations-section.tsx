@@ -11,7 +11,7 @@ import { Dialog } from "../../ui/dialog.tsx";
 import { Icon } from "../../ui/icons/icon.tsx";
 import { TextField } from "../../ui/text-field.tsx";
 import { toast } from "../../ui/toast-store.ts";
-import { useConfirmFirst } from "../auth/confirm-first.ts";
+import { useConnectGoogle } from "../auth/connect-google.ts";
 import { connectionSummary, withConnection, withDependents } from "./settings-format.ts";
 import {
   SettingsGroup,
@@ -47,19 +47,6 @@ const FOCUSABLE = "input:not([disabled]), button:not([disabled]), a[href]";
 /** A service's group's first control (its disconnect, token field or connect button). */
 function groupControl(service: Service): HTMLElement | null {
   return document.getElementById(GROUP_ID[service])?.querySelector<HTMLElement>(FOCUSABLE) ?? null;
-}
-
-/**
- * `POST /google/connect`, a full page load to Google; `drive` asks for Drive previews too. The
- * server confirms it's the person first: the dialog asks here when that's due.
- */
-function useConnectGoogle(): (drive: boolean) => void {
-  const { confirmThen } = useConfirmFirst();
-
-  return (drive) =>
-    void confirmThen(() =>
-      postClassicForm("/google/connect", drive ? [["features[]", "drive"]] : []),
-    );
 }
 
 /** Pastes a personal access token for GitHub or Fizzy, as the classic panel's form does. */
@@ -417,7 +404,7 @@ export function IntegrationsSection() {
       </SettingsGroup>
 
       <SettingsGroup title="Slack import">
-        <p>Bring your Slack direct messages, group DMs and private channels into Smartfire.</p>
+        <p>Bring your Slack DMs, group DMs, and notes to self into Smartfire.</p>
         <Link to="/settings/slack" className="settings-classic-link">
           Import from Slack
           <Icon name="chevron-right" size={14} />

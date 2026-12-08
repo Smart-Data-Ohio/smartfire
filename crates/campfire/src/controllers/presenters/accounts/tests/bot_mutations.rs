@@ -51,7 +51,7 @@ async fn members_and_bot_owners_cannot_reset_keys_even_with_sudo() {
         })
         .await
         .unwrap();
-    member.grant_sudo_access();
+    member.grant_sudo_access().await;
     let denied = member.form("put", &path, &[]).await;
     assert_eq!(
         denied.status,
@@ -228,6 +228,7 @@ async fn create_requires_administrator_and_sudo() {
     );
     let mut admin = test.browser("198.51.100.202");
     admin.sign_in(&test.label("emails.david")).await;
+    admin.expire_sudo_access().await;
     assert_redirect(
         &admin
             .form("post", "/account/bots", &[("user[name]", "Denied UI bot")])
@@ -254,7 +255,7 @@ async fn create_reveals_key_once_creates_workspace_agent_and_audits() {
     let test = boot_seed("default").await.expect("default seed");
     let mut admin = test.browser("198.51.100.203");
     admin.sign_in(&test.label("emails.david")).await;
-    admin.grant_sudo_access();
+    admin.grant_sudo_access().await;
     let response = admin
         .form("post", "/account/bots", &[("user[name]", "Reveal UI bot")])
         .await;
@@ -446,6 +447,7 @@ async fn only_changed_webhook_requires_sudo_and_audits_origin() {
         .unwrap();
     let mut admin = test.browser("198.51.100.206");
     admin.sign_in(&test.label("emails.david")).await;
+    admin.expire_sudo_access().await;
     let path = format!("/account/bots/{id}");
     assert_redirect(
         &admin
@@ -479,7 +481,7 @@ async fn only_changed_webhook_requires_sudo_and_audits_origin() {
             .unwrap(),
         Some(original)
     );
-    admin.grant_sudo_access();
+    admin.grant_sudo_access().await;
     assert_redirect(
         &admin
             .form(
@@ -583,7 +585,7 @@ async fn legacy_edit_does_not_create_agent_or_remove_omitted_webhook() {
         })
         .await
         .unwrap();
-    admin.grant_sudo_access();
+    admin.grant_sudo_access().await;
     assert_redirect(
         &admin
             .form("patch", &path, &[("user[webhook_url]", "")])

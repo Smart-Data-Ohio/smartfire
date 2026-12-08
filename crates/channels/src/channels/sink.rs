@@ -111,9 +111,9 @@ fn broadcast(cable: &Cable, app: Option<&App>, request: &BroadcastRequest) {
         campfire_db::models::workspace_category::WorkspaceOrganized::KIND => decode::<
             campfire_db::models::workspace_category::WorkspaceOrganized,
         >(request)
-        .map(|_| {
+        .map(|change| {
             if let Some(app) = app {
-                app.broadcasts.sync_workspace_organized();
+                app.broadcasts.sync_workspace_organized(change);
             }
         }),
         campfire_db::models::poll::PollChanged::KIND => decode(request).map(|change| {
@@ -149,6 +149,14 @@ fn broadcast(cable: &Cable, app: Option<&App>, request: &BroadcastRequest) {
         .map(|removed| {
             if let Some(app) = app {
                 app.broadcasts.sync_activity_removed(removed);
+            }
+        }),
+        campfire_db::models::activity_item::ActivityItemsRead::KIND => decode::<
+            campfire_db::models::activity_item::ActivityItemsRead,
+        >(request)
+        .map(|read| {
+            if let Some(app) = app {
+                app.broadcasts.sync_activity_read(read);
             }
         }),
         RoomRemovalBroadcast::KIND => decode(request).map(|broadcast| {
@@ -306,6 +314,7 @@ pub(crate) fn messaging(
 ) -> anyhow::Result<()> {
     use campfire_db::broadcasts::Broadcast;
     match change {
+        Broadcast::SyncResync => cable.sync_resync(),
         Broadcast::Cable { stream, payload } => {
             if payload["syncRecorded"].as_bool() == Some(true) {
                 let mut classic = payload.clone();

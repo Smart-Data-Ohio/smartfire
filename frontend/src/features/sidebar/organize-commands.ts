@@ -4,12 +4,14 @@
  */
 
 import type { Involvement } from "../../gen/Involvement.ts";
+import type { RoomMuteDuration } from "../../gen/RoomMuteDuration.ts";
 import type { WorkspaceCategory } from "../../gen/WorkspaceCategory.ts";
 import type { RoomCategory, SidebarRow } from "../../store/model.ts";
 import { organizedSidebar, type RoomSlot } from "../../store/organize.ts";
 import { store } from "../../store/store.ts";
 import type { ActionError } from "../../sync/run.ts";
 import { actions } from "../../sync/runtime.ts";
+import { settings as settingsActions } from "../../sync/settings.ts";
 import { toast } from "../../ui/toast-store.ts";
 import { involvementChoice, personallyPlaced } from "./organize-model.ts";
 
@@ -27,6 +29,11 @@ export function onBeforeOrganize(capture: () => void): () => void {
       beforeChange = null;
     }
   };
+}
+
+/** Runs the registered capture now: a change made elsewhere (closing a DM) animates the sidebar. */
+export function beforeOrganizeChange(): void {
+  beforeChange?.();
 }
 
 /** Where the viewer has put a room of their own accord: starred, or in a category of theirs. */
@@ -197,7 +204,7 @@ export async function moveSharedRoom(
   beforeLeaving?.();
 
   actions.organize
-    .moveRoom(roomId, { kind: "channels" })
+    .moveRoom(roomId, { kind: "home" })
     .catch(failed(`Couldn't move ${row.sidebarDisplayName}`));
 
   return true;
@@ -246,5 +253,32 @@ export function reorderSharedCategories(categoryIds: readonly number[]): void {
 }
 
 export function markRead(row: SidebarRow): void {
-  actions.markRead(row.room.id).catch(failed(`Couldn't mark ${row.sidebarDisplayName} as read`));
+  actions
+    .markRoomsRead([row.room.id])
+    .catch(failed(`Couldn't mark ${row.sidebarDisplayName} as read`));
+}
+
+export function markRoomsRead(roomIds: readonly number[], label: string): void {
+  if (roomIds.length === 0) {
+    return;
+  }
+
+  actions.markRoomsRead(roomIds).catch(failed(`Couldn't mark ${label} as read`));
+}
+
+export function setCategoryMute(
+  kind: "room" | "workspace",
+  categoryId: number,
+  name: string,
+  duration: RoomMuteDuration,
+): Promise<void> {
+  const update =
+    kind === "room"
+      ? { roomCategoryMute: { categoryId, duration } }
+      : { workspaceCategoryMute: { categoryId, duration } };
+
+  return settingsActions
+    .updateNotifications(update)
+    .then(() => undefined)
+    .catch(failed(duration === "off" ? `Couldn't unmute ${name}` : `Couldn't mute ${name}`));
 }

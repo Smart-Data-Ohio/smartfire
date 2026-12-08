@@ -76,7 +76,15 @@ disconnected, the local entry being synced is dropped immediately (its
 remote copy is unreachable), and the profile offers a reconnect instead of
 publishing. The same reconnect prompt appears when the stored grant lacks
 the calendar scope (deselected at consent) or when the stored tokens can
-no longer be decrypted.
+no longer be decrypted. Reconnecting as a different Google account drops the
+member's local calendar entries, because their copies live in the previous
+account's calendar; the reconnect then republishes the member's upcoming
+events to the new one. Reconnecting over an older grant that never recorded
+which Google account it was for also drops the local entries before
+republishing, because the new grant may be for another account. An inbound
+sync checks only entries Google has accepted at least once: a copy reserved
+but not yet published is missing from Google, and that says nothing about
+the member's answer.
 
 Destroying a local entry outside the reconciler (deleting a room,
 shrinking a series, deleting an event) enqueues a remote delete for its
@@ -92,7 +100,19 @@ backoff, and the grant is revoked only after every delete has succeeded
 or failed permanently; entries Google permanently refuses to remove are
 logged and forgotten. Revoking despite permanent delete failures (or an
 already-dead grant) is intended: the member asked to disconnect, so the
-grant goes away even when a remote copy could not be removed.
+grant goes away even when a remote copy could not be removed. The local
+removal is one transaction with the queued cleanup job: if the job can't be
+queued, the connection, its entries, its push channel, the meeting-status
+cache and the organizer's Meet links all stay. Only after it commits does
+Smartfire stop the push channel at Google, with the removed grant's own
+credentials. If the member reconnects before the background job runs, the job
+leaves the new connection alone: it keeps any remote copy in the reconnected
+calendar, because a republished event reuses the same ID, and it doesn't
+revoke the grant when the member reconnected to the same Google account or
+with the same token. It checks again right before each delete, after any
+token refresh. A cleanup queued by a release that didn't record whose calendar
+held the copies does nothing once the removed connection is gone, because it
+can't tell a reconnect apart from the grant it was meant to revoke.
 
 Deactivating a member removes their room memberships, revokes the Google
 grant in the background, marks the Google account disconnected ("Account

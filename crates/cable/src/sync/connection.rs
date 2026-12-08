@@ -70,7 +70,7 @@ pub(crate) async fn run<U: Identified + Send + Sync + 'static>(
 
     // `hello` comes first; nothing else is accepted before it.
     let hello_deadline = Instant::now() + config.hello_timeout;
-    let (resume, topics, device_class) = loop {
+    let (resume, topics, device_class, active, active_age_secs) = loop {
         let message = tokio::select! {
             message = incoming.recv() => message,
             () = sleep_until(hello_deadline) => {
@@ -86,7 +86,9 @@ pub(crate) async fn run<U: Identified + Send + Sync + 'static>(
                     resume,
                     topics,
                     device_class,
-                }) => break (resume, topics, device_class),
+                    active,
+                    active_age_secs,
+                }) => break (resume, topics, device_class, active, active_age_secs),
                 Ok(ClientFrame::Hello { .. }) => {
                     let bye = Bye {
                         reconnect: false,
@@ -120,7 +122,19 @@ pub(crate) async fn run<U: Identified + Send + Sync + 'static>(
     // Counted before the resume point is read, so a skip from here on is built instead, or its
     // gap marker lands past the point and is read.
     let _person = OpenPerson::new(&engine, user_id);
-    let session = engine.handler.open(user.clone(), device_class).await;
+    // Subscribe to the head and read the resume point before opening the session so transitions
+    // published while establishing it (such as this person coming online) arrive right after
+    // `welcome` instead of being skipped past.
+    let mut head = engine.ring.watch();
+    head.mark_unchanged();
+    let point = resume
+        .as_ref()
+        .map(|point| (point.epoch.as_str(), point.seq));
+    let start = engine.ring.resume(point);
+    let session = engine
+        .handler
+        .open(user.clone(), device_class, active, active_age_secs)
+        .await;
     let mut connection = Connection {
         engine: engine.clone(),
         session,
@@ -133,13 +147,7 @@ pub(crate) async fn run<U: Identified + Send + Sync + 'static>(
     };
     connection.follow(topics).await;
 
-    // Subscribe to the head before reading, so nothing published from here on goes unnoticed.
-    let mut head = engine.ring.watch();
-    head.mark_unchanged();
-    let point = resume
-        .as_ref()
-        .map(|point| (point.epoch.as_str(), point.seq));
-    let welcome = connection.welcome(engine.ring.resume(point));
+    let welcome = connection.welcome(start);
     let mut bye = None;
     if connection
         .send(&mut sink, &[encode(&welcome)])
@@ -601,6 +609,8 @@ mod tests {
             &self,
             _: Arc<()>,
             _: Option<campfire_api_types::DeviceClass>,
+            _: Option<bool>,
+            _: Option<u32>,
         ) -> Box<dyn SyncSession> {
             Box::new(Nobody)
         }

@@ -64,6 +64,8 @@ function StatusLine({ row, now }: { readonly row: AgentDirectoryRow; readonly no
     return <span className="agent-row-status">Suspended; it can't act until resumed</span>;
   }
 
+  if (row.paused) return <span className="agent-row-status">Paused</span>;
+
   return (
     <span className="agent-row-status" data-status={row.status}>
       <span className="agent-row-status-label">{agentStatusLabel(row.status)}</span>
@@ -89,11 +91,11 @@ function DirectoryRow({ row, now }: { readonly row: AgentDirectoryRow; readonly 
         className="agent-row-open"
         preload={false}
       >
-        <UserAvatar userId={row.userId} size={36} presence decorative />
+        <UserAvatar userId={row.userId} size={36} presence={!row.paused} decorative />
         <span className="agent-row-main">
           <span className="agent-row-title">
             <span className="agent-row-name">{name}</span>
-            <AgentBadge userId={row.userId} status />
+            <AgentBadge userId={row.userId} status={!row.paused} />
           </span>
           <span className="agent-row-meta">
             {kindDescription(row.kind, owner)}
@@ -128,6 +130,11 @@ export function AgentDirectoryPage() {
       icon="bot"
       back
       meta={view.status === "ready" ? <span className="page-count">{view.rows.length}</span> : null}
+      tools={
+        <Link to="/agents/new" className="button" data-variant="primary">
+          Add agent
+        </Link>
+      }
       toolbar={
         <div className="agents-toolbar">
           <Tabs
@@ -175,8 +182,10 @@ export function AgentDirectoryPage() {
                 <PaneEmpty
                   icon="bot"
                   title="No agents yet"
-                  text="Agents show up here once an administrator adds one."
-                />
+                  text="Connect a personal assistant or add a workspace agent to get started."
+                >
+                  <Link to="/agents/new">Add agent</Link>
+                </PaneEmpty>
               )
             ) : (
               <ul className="agent-list" aria-label="Agents">

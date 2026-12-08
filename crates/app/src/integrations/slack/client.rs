@@ -1,15 +1,15 @@
 //! `app/models/slack/client.rb`: fixed-host, user-token, read-only Slack Web API client.
-use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use super::rate_limit::{MAX_RETRY_AFTER, MethodBucket, SlackRateLimiter};
 use hyper::Method;
 use serde_json::Value;
-use tokio::time::Instant;
 
 use crate::net::{
     Network,
-    http::{self, Body, Endpoint, Request, Timeouts},
+    http::{self, Body, Endpoint, HttpPool, Request, Timeouts},
 };
 
 pub const HOST: &str = "slack.com";
@@ -22,6 +22,7 @@ pub enum ErrorKind {
     Scope,
     RateLimited,
     Request,
+    Transient,
     Http,
     Network,
     Exception(&'static str),
@@ -32,10 +33,23 @@ pub struct Error {
     pub kind: ErrorKind,
     pub message: String,
     pub retry_after: Option<u64>,
+    pub slack_error: Option<String>,
     pub needed: Box<Value>,
     pub provided: Box<Value>,
 }
 impl Error {
+    pub fn is_conversation_inaccessible(&self) -> bool {
+        self.slack_error
+            .as_deref()
+            .is_some_and(conversation_inaccessible)
+    }
+
+    pub(super) fn is_reply_target_missing(&self) -> bool {
+        self.slack_error
+            .as_deref()
+            .is_some_and(reply_target_missing)
+    }
+
     pub fn ruby_class(&self) -> &'static str {
         match self.kind {
             ErrorKind::Auth => "Slack::Client::AuthError",
@@ -52,29 +66,23 @@ impl Error {
             kind,
             message: message.into(),
             retry_after,
+            slack_error: None,
             needed: Box::new(Value::Null),
             provided: Box::new(Value::Null),
         }
     }
 }
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Tier {
-    Two,
-    Three,
-}
-impl Tier {
-    pub fn interval(self) -> Duration {
-        Duration::from_secs_f64(60.0 / if self == Self::Two { 18.0 } else { 45.0 })
-    }
-}
 pub type OnRequest = Arc<dyn Fn(&str) + Send + Sync>;
+#[derive(Clone)]
 pub struct Client {
-    token: String,
-    network: Network,
+    token: Arc<str>,
+    pool: Arc<HttpPool>,
+    workspace_id: i64,
+    limiter: Arc<SlackRateLimiter>,
     pub pacing: bool,
+    max_wait: Option<Duration>,
     on_request: Option<OnRequest>,
-    last_call_at: HashMap<Tier, Instant>,
-    requests: u64,
+    requests: Arc<AtomicU64>,
 }
 impl Client {
     pub fn new(token: String, on_request: Option<OnRequest>) -> Self {
@@ -87,37 +95,85 @@ impl Client {
         network: Network,
     ) -> Self {
         Self {
-            token,
-            network,
+            token: token.into(),
+            pool: Arc::new(Self::pool(network)),
+            workspace_id: 0,
+            limiter: Default::default(),
             pacing,
+            max_wait: None,
             on_request,
-            last_call_at: HashMap::new(),
-            requests: 0,
+            requests: Default::default(),
         }
     }
+
+    pub fn for_workspace(
+        app: &crate::app::AppState,
+        workspace_id: i64,
+        token: String,
+        on_request: Option<OnRequest>,
+    ) -> Self {
+        Self {
+            token: token.into(),
+            pool: app
+                .slack_http_pool
+                .get_or_init(|| Arc::new(Self::pool(app.slack_network.clone())))
+                .clone(),
+            workspace_id,
+            limiter: app.slack_rate_limiter.clone(),
+            pacing: app.config.environment != "test",
+            max_wait: None,
+            on_request,
+            requests: Default::default(),
+        }
+    }
+
+    pub(super) fn with_runner_queue_limit(mut self) -> Self {
+        self.max_wait = Some(Duration::from_secs(30));
+        self
+    }
+
+    fn pool(network: Network) -> HttpPool {
+        let endpoint = Endpoint {
+            https: true,
+            host: HOST.into(),
+            port: 443,
+            pinned_ip: None,
+        };
+        HttpPool::new(
+            network,
+            endpoint,
+            Timeouts {
+                open: Duration::from_secs(10),
+                read: Duration::from_secs(30),
+                write: Duration::from_secs(60),
+            },
+        )
+    }
+
     pub fn request_count(&self) -> u64 {
-        self.requests
+        self.requests.load(Ordering::Relaxed)
     }
-    pub async fn auth_test(&mut self) -> Result<Value, Error> {
-        self.request("auth.test", &[], Tier::Three).await
+    pub async fn auth_test(&self) -> Result<Value, Error> {
+        self.request("auth.test", &[], MethodBucket::Auth).await
     }
-    pub async fn team_info(&mut self) -> Result<Value, Error> {
-        self.request("team.info", &[], Tier::Three).await
+    pub async fn team_info(&self) -> Result<Value, Error> {
+        self.request("team.info", &[], MethodBucket::Auth).await
     }
-    pub async fn users_list(&mut self, cursor: Option<&str>, limit: usize) -> Result<Value, Error> {
+    pub async fn users_list(&self, cursor: Option<&str>, limit: usize) -> Result<Value, Error> {
         self.request(
             "users.list",
             &[
                 ("cursor", cursor.map(str::to_owned)),
                 ("limit", Some(limit.to_string())),
             ],
-            Tier::Two,
+            MethodBucket::UsersList,
         )
         .await
     }
     pub async fn conversations_list(
-        &mut self,
+        &self,
         types: &str,
+        exclude_archived: bool,
         cursor: Option<&str>,
         limit: usize,
     ) -> Result<Value, Error> {
@@ -125,16 +181,25 @@ impl Client {
             "conversations.list",
             &[
                 ("types", Some(types.to_owned())),
-                ("exclude_archived", Some("false".into())),
+                ("exclude_archived", Some(exclude_archived.to_string())),
                 ("cursor", cursor.map(str::to_owned)),
                 ("limit", Some(limit.to_string())),
             ],
-            Tier::Two,
+            MethodBucket::ConversationsList,
         )
         .await
     }
+    pub async fn conversations_info(&self, channel: &str) -> Result<Value, Error> {
+        self.request(
+            "conversations.info",
+            &[("channel", Some(channel.to_owned()))],
+            MethodBucket::ConversationsInfo,
+        )
+        .await
+    }
+
     pub async fn conversations_members(
-        &mut self,
+        &self,
         channel: &str,
         cursor: Option<&str>,
         limit: usize,
@@ -146,12 +211,12 @@ impl Client {
                 ("cursor", cursor.map(str::to_owned)),
                 ("limit", Some(limit.to_string())),
             ],
-            Tier::Three,
+            MethodBucket::ConversationsMembers,
         )
         .await
     }
     pub async fn conversations_history(
-        &mut self,
+        &self,
         channel: &str,
         bounds: Bounds<'_>,
         cursor: Option<&str>,
@@ -166,12 +231,12 @@ impl Client {
                 ("cursor", cursor.map(str::to_owned)),
                 ("limit", Some(limit.to_string())),
             ],
-            Tier::Three,
+            MethodBucket::ConversationsHistory,
         )
         .await
     }
     pub async fn conversations_replies(
-        &mut self,
+        &self,
         channel: &str,
         ts: &str,
         bounds: Bounds<'_>,
@@ -188,35 +253,45 @@ impl Client {
                 ("cursor", cursor.map(str::to_owned)),
                 ("limit", Some(limit.to_string())),
             ],
-            Tier::Three,
+            MethodBucket::ConversationsReplies,
         )
         .await
     }
-    pub async fn pace(&mut self, tier: Tier) {
-        if !self.pacing {
-            return;
-        }
-        if let Some(last) = self.last_call_at.get(&tier)
-            && let Some(wait) = tier.interval().checked_sub(last.elapsed())
-        {
-            tokio::time::sleep(wait).await;
-        }
-        self.last_call_at.insert(tier, Instant::now());
-    }
     async fn request(
-        &mut self,
+        &self,
         method: &str,
         params: &[(&str, Option<String>)],
-        tier: Tier,
+        bucket: MethodBucket,
     ) -> Result<Value, Error> {
         for attempt in 0..MAX_ATTEMPTS {
-            self.pace(tier).await;
-            self.requests += 1;
+            if self.pacing {
+                if let Some(max_wait) = self.max_wait {
+                    if let Err(wait) = self
+                        .limiter
+                        .acquire_with_max_wait(self.workspace_id, bucket, max_wait)
+                        .await
+                    {
+                        let mut error = Error::new(
+                            ErrorKind::RateLimited,
+                            format!("Slack rate limited {method}"),
+                        );
+                        error.retry_after = Some(
+                            wait.as_secs_f64().ceil().clamp(1.0, MAX_RETRY_AFTER as f64) as u64,
+                        );
+                        return Err(error);
+                    }
+                } else {
+                    self.limiter.acquire(self.workspace_id, bucket).await;
+                }
+            }
+            self.requests.fetch_add(1, Ordering::Relaxed);
             let result = self.get(method, params).await;
             match result {
                 Err(error)
-                    if matches!(error.kind, ErrorKind::Http | ErrorKind::Network)
-                        && attempt + 1 < MAX_ATTEMPTS =>
+                    if matches!(
+                        error.kind,
+                        ErrorKind::Http | ErrorKind::Network | ErrorKind::Transient
+                    ) && attempt + 1 < MAX_ATTEMPTS =>
                 {
                     if self.pacing {
                         tokio::time::sleep(Duration::from_secs(
@@ -225,11 +300,19 @@ impl Client {
                         .await;
                     }
                 }
-                Err(mut error) if error.kind == ErrorKind::Network => {
-                    error.kind = ErrorKind::Request;
+                Err(error) if error.kind == ErrorKind::RateLimited => {
+                    self.limiter.note_rate_limited(
+                        self.workspace_id,
+                        bucket,
+                        Duration::from_secs(error.retry_after.unwrap_or(DEFAULT_RETRY_AFTER)),
+                    );
                     return Err(error);
                 }
-                result => return result,
+                Ok(value) => {
+                    self.limiter.note_success(self.workspace_id, bucket);
+                    return Ok(value);
+                }
+                Err(error) => return Err(error),
             }
         }
         unreachable!("final attempt returns")
@@ -245,12 +328,6 @@ impl Client {
                     .filter_map(|(key, value)| value.as_deref().map(|value| (*key, value))),
             )
             .finish();
-        let endpoint = Endpoint {
-            https: true,
-            host: HOST.into(),
-            port: 443,
-            pinned_ip: None,
-        };
         let request = Request::net_http(
             Method::GET,
             format!("/api/{method}?{query}"),
@@ -260,21 +337,9 @@ impl Client {
                 ("User-Agent".into(), "Smartfire-Slack-Import".into()),
                 ("Authorization".into(), format!("Bearer {}", self.token)),
             ],
-        )
-        .transport(false, &endpoint);
+        );
         let transport_error = |error: http::HttpError| network_error(method, error);
-        let response = http::exchange(
-            &self.network,
-            &endpoint,
-            request,
-            &Timeouts {
-                open: Duration::from_secs(10),
-                read: Duration::from_secs(30),
-                write: Duration::from_secs(60),
-            },
-        )
-        .await
-        .map_err(transport_error)?;
+        let response = self.pool.exchange(request).await.map_err(transport_error)?;
         let status = response.status;
         if status == 429 {
             let mut error = Error::new(
@@ -331,12 +396,17 @@ pub struct Bounds<'a> {
 fn retry_after(header: Option<&str>) -> u64 {
     let h = header.unwrap_or("").trim_start();
     let h = h.strip_prefix('+').unwrap_or(h);
-    let digits: String = h.chars().take_while(char::is_ascii_digit).collect();
-    digits
-        .parse::<u64>()
-        .ok()
-        .filter(|s| *s > 0)
-        .unwrap_or(DEFAULT_RETRY_AFTER)
+    let delay = h
+        .bytes()
+        .take_while(u8::is_ascii_digit)
+        .fold(0u64, |delay, digit| {
+            (delay * 10 + u64::from(digit - b'0')).min(MAX_RETRY_AFTER)
+        });
+    if delay == 0 {
+        DEFAULT_RETRY_AFTER
+    } else {
+        delay
+    }
 }
 pub fn network_error(method: &str, error: http::HttpError) -> Error {
     use http::HttpError;
@@ -382,6 +452,22 @@ pub fn network_error(method: &str, error: http::HttpError) -> Error {
         Error::new(ErrorKind::Exception(class), message)
     }
 }
+fn conversation_inaccessible(code: &str) -> bool {
+    matches!(
+        code,
+        "channel_not_found"
+            | "not_in_channel"
+            | "is_archived"
+            | "ekm_access_denied"
+            | "access_denied"
+            | "channel_not_accessible"
+    )
+}
+
+fn reply_target_missing(code: &str) -> bool {
+    matches!(code, "thread_not_found" | "message_not_found")
+}
+
 pub fn check_ok(payload: Value, method: &str) -> Result<Value, Error> {
     let at = |key| {
         super::payload::at(&payload, key)
@@ -391,13 +477,14 @@ pub fn check_ok(payload: Value, method: &str) -> Result<Value, Error> {
     if !ok.is_null() && ok != false {
         return Ok(payload);
     }
-    let code = campfire_richtext::ruby::json_value_to_s(&at("error")?);
+    let raw_code = at("error")?;
+    let code = campfire_richtext::ruby::json_value_to_s(&raw_code);
     let mut error = match code.as_str() {
         "invalid_auth" | "token_revoked" | "account_inactive" | "not_authed" => Error::new(
             ErrorKind::Auth,
             format!("Slack authentication failed for {method} ({code})"),
         ),
-        "missing_scope" => {
+        "missing_scope" | "not_allowed_token_type" => {
             // Array(hash) yields pairs; Array#join recursively flattens nested arrays.
             let needed = match &payload["needed"] {
                 Value::Null => String::new(),
@@ -426,7 +513,14 @@ pub fn check_ok(payload: Value, method: &str) -> Result<Value, Error> {
             format!("Slack rate limited {method}"),
         ),
         _ => Error::new(
-            ErrorKind::Request,
+            if conversation_inaccessible(&code)
+                || (method == "conversations.replies" && reply_target_missing(&code))
+                || raw_code.as_str().is_none_or(str::is_empty)
+            {
+                ErrorKind::Request
+            } else {
+                ErrorKind::Transient
+            },
             format!(
                 "Slack error for {method}: {}",
                 if campfire_richtext::ruby::is_blank(&code) {
@@ -437,6 +531,7 @@ pub fn check_ok(payload: Value, method: &str) -> Result<Value, Error> {
             ),
         ),
     };
+    error.slack_error = raw_code.as_str().map(str::to_owned);
     if error.kind == ErrorKind::Scope {
         error.needed = Box::new(payload["needed"].clone());
         error.provided = Box::new(payload["provided"].clone());

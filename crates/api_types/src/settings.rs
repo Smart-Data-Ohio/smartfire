@@ -265,6 +265,14 @@ pub struct RoomMuteUpdate {
     pub duration: RoomMuteDuration,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CategoryMuteUpdate {
+    pub category_id: i64,
+    pub duration: RoomMuteDuration,
+}
+
 /// Do not disturb, quiet hours, meetings, out of office, keyword alerts and the activity inbox
 /// switches (the notifications form and the profile form's inbox switches).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -276,6 +284,10 @@ pub struct NotificationSettings {
     pub room_notification_levels: BTreeMap<String, Option<NotificationLevel>>,
     /// Null means indefinite; expired deadlines read as unmuted.
     pub room_mute_until: BTreeMap<String, Option<String>>,
+    /// Personal category mutes; null means indefinite; expired deadlines read as unmuted.
+    pub room_category_mute_until: BTreeMap<String, Option<String>>,
+    /// Shared workspace category mutes; null means indefinite; expired deadlines read as unmuted.
+    pub workspace_category_mute_until: BTreeMap<String, Option<String>>,
     /// Manual DND (until turned off); quiet hours and meetings are separate.
     pub dnd_enabled: bool,
     pub quiet_hours_enabled: bool,
@@ -323,6 +335,8 @@ pub struct UpdateNotifications {
     pub default_notification_level: Option<NotificationLevel>,
     pub room_notification: Option<RoomNotificationUpdate>,
     pub room_mute: Option<RoomMuteUpdate>,
+    pub room_category_mute: Option<CategoryMuteUpdate>,
+    pub workspace_category_mute: Option<CategoryMuteUpdate>,
     pub dnd_enabled: Option<bool>,
     pub quiet_hours_enabled: Option<bool>,
     /// `"HH:MM"`; `""` clears it.
@@ -573,6 +587,18 @@ pub struct CreatePushSubscription {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub device_class: Option<DeviceClass>,
+    /// The saved subscription this one replaces (a background refresh or a key rotation). The
+    /// save fails with 404, creating nothing, once that row is gone, so a refresh never brings
+    /// back a device the person removed elsewhere. Explicit enrollment omits it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub replace_subscription_id: Option<i64>,
+    /// The person this browser expects to enroll for. A save under a different signed-in person
+    /// fails with 409, creating nothing, so a tab still showing someone who signed out never
+    /// enrolls this browser for whoever signed in since.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub expected_user_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]

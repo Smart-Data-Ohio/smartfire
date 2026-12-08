@@ -57,7 +57,12 @@ export const loadMore = Effect.fn("activity.loadMore")(function* (
 ) {
   const list = activityListOf(store.getState(), tab, status);
 
-  if (list.nextCursor === null || list.loadingMore || list.status !== "ready") {
+  if (
+    list.nextCursor === null ||
+    list.loadingMore ||
+    list.firstPageLoading ||
+    list.status !== "ready"
+  ) {
     return;
   }
 
@@ -101,6 +106,9 @@ export const loadUnreadCount = Effect.fn("activity.loadUnreadCount")(function* (
 
 /** Changes to one item go one at a time, so each rolls back to a copy no other is holding. */
 const serial = keyedSerial<number>();
+
+/** Serializes bulk mark-all-read calls so a second click waits for the first to settle. */
+const allReadSerial = keyedSerial<string>();
 
 /** Tells the changes on their way apart in the badge. */
 let nextToken = 0;
@@ -209,4 +217,33 @@ export const setState = Effect.fn("activity.setState")(function* (
  */
 export const open = Effect.fn("activity.open")(function* (activityItemId: number) {
   return yield* change(activityItemId, "read", api.openActivityItem);
+});
+
+/** Marks every accessible unread activity item read here at once, then on the server. */
+export const markAllRead = Effect.fn("activity.markAllRead")(function* () {
+  return yield* allReadSerial.run(
+    "all",
+    Effect.gen(function* () {
+      const generation = store.getState().activity.generation;
+      const token = nextToken++;
+      const now = new Date(yield* Clock.currentTimeMillis).toISOString();
+
+      mutations.showActivityAllRead(token, now);
+      const requestSequence = beginSnapshotRequest();
+
+      const unread = yield* api.markAllActivityRead().pipe(
+        Effect.timeoutOrElse({
+          duration: ACTIVITY_REQUEST_TIMEOUT,
+          orElse: () => stalled(generation),
+        }),
+        Effect.onError(() =>
+          Effect.sync(() => mutations.endActivityAllRead({ generation, token, unread: null })),
+        ),
+      );
+
+      mutations.endActivityAllRead({ generation, token, unread, requestSequence });
+
+      return unread.unreadCount;
+    }),
+  );
 });

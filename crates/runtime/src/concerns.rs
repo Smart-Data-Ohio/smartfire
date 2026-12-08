@@ -59,6 +59,7 @@ use campfire_db::{Ban, Membership, NewSession, PasswordDigest, Room, Session, Us
 use campfire_kit::{Cookie, Ctx, Error, Result, SameSite, StatusCode, halt};
 
 use crate::app::AppCtx;
+use crate::authentication::{PASSWORD_SIGN_IN, PasswordSignInProof};
 pub use crate::ruby::ruby_to_i;
 
 /// The route that matched the current request (`request.path_parameters` plus the endpoint),
@@ -919,9 +920,9 @@ fn ruby_space(c: char) -> bool {
 #[derive(Clone)]
 pub struct AuthenticationReturnUrl(pub String);
 
-fn authentication_return_url(c: &Ctx) -> String {
-    c.current::<AuthenticationReturnUrl>()
-        .map_or_else(|| c.request.url(), |url| url.0.clone())
+fn authentication_return_url(c: &mut Ctx) -> String {
+    c.take_current::<AuthenticationReturnUrl>()
+        .map_or_else(|| c.request.url(), |url| url.0)
 }
 
 /// `request_authentication`: someone waiting on their second factor goes back to the challenge;
@@ -952,18 +953,34 @@ fn bounce_back_after_sign_in(c: &mut Ctx) -> Result<bool> {
     Ok(format.is_some_and(|format| format.symbol == "html" || format.string.contains("html")))
 }
 
-/// `two_factor_pending_user`: the active user a still-valid pending second factor names.
+/// `two_factor_pending_user`: the active user a still-valid pending second factor names. A pending
+/// password sign-in needs the checked password and any matched secondary address to stay valid.
 pub async fn two_factor_pending_user(c: &mut Ctx) -> Result<Option<User>> {
     let now = c.now();
     let Some(user_id) = session_keys::two_factor_pending_user_id(c.session(), now) else {
         return Ok(None);
     };
+    let session = c.session();
+    let is_password = session_keys::two_factor_pending_method(session) == PASSWORD_SIGN_IN;
+    let proof = session_keys::two_factor_pending_password(session);
+    let secrets = c.app().secrets.clone();
     c.app()
         .db
-        .read(move |conn| match User::find_active(conn, user_id) {
-            Ok(user) => Ok(Some(user)),
-            Err(campfire_db::Error::RecordNotFound(_)) => Ok(None),
-            Err(error) => Err(error),
+        .read(move |conn| {
+            let user = match User::find_active(conn, user_id) {
+                Ok(user) => user,
+                Err(campfire_db::Error::RecordNotFound(_)) => return Ok(None),
+                Err(error) => return Err(error),
+            };
+            if is_password {
+                let Some(proof) = proof else {
+                    return Ok(None);
+                };
+                if !proof.still_valid(conn, &secrets, &user)? {
+                    return Ok(None);
+                }
+            }
+            Ok(Some(user))
         })
         .await
         .map_err(Error::internal)
@@ -996,7 +1013,7 @@ pub async fn authenticate_by(
     c: &Ctx,
     email_address: String,
     password: String,
-) -> Result<Option<User>> {
+) -> Result<Option<(User, PasswordSignInProof)>> {
     // `authenticate_by` returns nil for a blank password before looking anything up.
     if password.is_empty() {
         return Ok(None);
@@ -1004,43 +1021,109 @@ pub async fn authenticate_by(
     let candidate = c
         .app()
         .db
-        .read(move |conn| User::find_active_by_email_address(conn, &email_address))
+        .read_snapshot(move |conn| User::find_active_by_sign_in_address(conn, &email_address))
         .await
         .map_err(Error::internal)?;
-    tokio::task::spawn_blocking(move || User::authenticated(candidate, &password))
-        .await
-        .map_err(Error::internal)
+    let secondary_id = candidate.as_ref().and_then(|matched| matched.secondary_id);
+    let user = tokio::task::spawn_blocking(move || {
+        User::authenticated(candidate.map(|matched| matched.user), &password)
+    })
+    .await
+    .map_err(Error::internal)?;
+    Ok(user.map(|user| {
+        let proof = PasswordSignInProof::new(&c.app().secrets, &user, secondary_id);
+        (user, proof)
+    }))
 }
 
-/// `start_new_session_for(user)`: drop the previous member's confirmations, make sure the browser
-/// has its `device_id`, start the session, and settle the CSRF token before any page renders (so
-/// concurrent first renders don't each start their own).
-///
-/// Rails' `two_factor_verified:` defaults to false; the completed challenge and remembered-device
-/// flows pass true through `start_new_verified_session_for`. Every real session records its
-/// device and alerts on a new device, using WS10's typed mail API when configured.
+pub enum SessionStart {
+    Started(Box<Session>),
+    PasswordSignInInvalid,
+    ChallengeRequired,
+}
+
+/// `start_new_session_for(user)`: a new session created after first-run or registration.
 pub async fn start_new_session_for(c: &mut Ctx, user: User) -> Result<Session> {
-    start_session(c, user, false).await
+    let SessionStart::Started(session) = start_session(c, user, false, None, None, true).await?
+    else {
+        unreachable!("registration has no sign-in proof");
+    };
+    Ok(*session)
 }
 
-/// A completed second factor (or valid remembered device) creates a verified session.
+/// A verified session for fixture sign-ins.
+#[cfg(feature = "test-support")]
 pub async fn start_new_verified_session_for(c: &mut Ctx, user: User) -> Result<Session> {
-    start_session(c, user, true).await
+    let SessionStart::Started(session) = start_session(c, user, true, None, None, true).await?
+    else {
+        unreachable!("fixture sign-in has no sign-in proof");
+    };
+    Ok(*session)
 }
 
-async fn start_session(c: &mut Ctx, user: User, two_factor_verified: bool) -> Result<Session> {
-    session_keys::clear_confirmations(c.session());
-    let device_id = ensure_device_cookie(c)?;
+/// Recheck any password proof and remembered device while holding the session writer.
+pub async fn start_sign_in_session_for(
+    c: &mut Ctx,
+    user: User,
+    proof: Option<PasswordSignInProof>,
+    remembered_token: Option<String>,
+    grant_sudo: bool,
+) -> Result<SessionStart> {
+    start_session(
+        c,
+        user,
+        remembered_token.is_some(),
+        proof,
+        remembered_token,
+        grant_sudo,
+    )
+    .await
+}
+
+async fn start_session(
+    c: &mut Ctx,
+    user: User,
+    two_factor_verified: bool,
+    proof: Option<PasswordSignInProof>,
+    remembered_token: Option<String>,
+    grant_sudo: bool,
+) -> Result<SessionStart> {
+    let existing_device_id = c.cookies.signed("device_id");
+    let device_id = existing_device_id.clone().unwrap_or_else(new_device_id);
     let (user_agent, ip) = (
         c.request.user_agent().map(str::to_string),
         c.request.remote_ip()?.to_string(),
     );
     let user_id = user.id;
     let notify = c.app().mail.config.security_configured();
-    let session = c
+    let secrets = c.app().secrets.clone();
+    #[cfg(feature = "test-support")]
+    crate::authentication::test_hooks::run(
+        &crate::authentication::test_hooks::BEFORE_SESSION_WRITE,
+    )
+    .await;
+    let started = c
         .app()
         .db
         .write(move |tx| {
+            if let Some(proof) = proof {
+                let Some(user) = User::find_by_id(tx.conn(), user_id)? else {
+                    return Ok(SessionStart::PasswordSignInInvalid);
+                };
+                if !proof.still_valid(tx.conn(), &secrets, &user)? {
+                    return Ok(SessionStart::PasswordSignInInvalid);
+                }
+            }
+            if let Some(token) = remembered_token
+                && campfire_db::TwoFactorRememberedDevice::find_valid(
+                    tx,
+                    Some(&token),
+                    Some(user_id),
+                )?
+                .is_none()
+            {
+                return Ok(SessionStart::ChallengeRequired);
+            }
             let attributes = NewSession {
                 user_agent: user_agent.as_deref(),
                 ip_address: Some(&ip),
@@ -1048,12 +1131,46 @@ async fn start_session(c: &mut Ctx, user: User, two_factor_verified: bool) -> Re
                 two_factor_verified,
             };
             crate::authentication::start_session(tx, user_id, attributes, notify)
+                .map(|session| SessionStart::Started(Box::new(session)))
         })
         .await
         .map_err(Error::internal)?;
-    authenticated_as(c, session.clone(), Some(user), true).await?;
+    if let SessionStart::Started(session) = &started {
+        if existing_device_id.is_none()
+            && let Some(device_id) = &session.device_id
+        {
+            set_device_cookie(c, device_id)?;
+        }
+        complete_sign_in(c, (**session).clone(), user, grant_sudo).await?;
+    }
+    Ok(started)
+}
+
+/// Install a new session after all required sign-in checks have passed.
+///
+/// Credentialed sign-ins (password, Google) pass `grant_sudo` and receive a session-bound
+/// post-login sudo window once the session is two-step verified (or the member needs no second
+/// step). A credentialed sign-in by an unenrolled member gets no sudo yet: the window is deferred
+/// to the end of mandatory enrollment (`two_factor::setup_create`). Transfer-link sign-ins pass
+/// `grant_sudo = false` and get neither.
+pub async fn complete_sign_in(
+    c: &mut Ctx,
+    session: Session,
+    user: User,
+    grant_sudo: bool,
+) -> Result<()> {
+    let session_id = session.id;
+    let verified = !user.requires_two_factor() || session.two_factor_verified();
+    authenticated_as(c, session, Some(user), true).await?;
+    let now = c.now();
+    session_keys::clear_confirmations(c.session());
+    match (grant_sudo, verified) {
+        (true, true) => session_keys::mark_sudo_verified_for_session(c.session(), session_id, now),
+        (true, false) => session_keys::defer_sudo_until_enrollment(c.session(), session_id, now),
+        (false, _) => {}
+    }
     c.form_authenticity_token();
-    Ok(session)
+    Ok(())
 }
 
 /// `ensure_device_cookie`: the browser's `device_id` (new-device sign-in alerts key on it), minted
@@ -1063,16 +1180,24 @@ pub fn ensure_device_cookie(c: &mut Ctx) -> Result<String> {
     if let Some(device_id) = c.cookies.signed("device_id") {
         return Ok(device_id);
     }
-    let device_id: String = rand::random::<[u8; 16]>()
+    let device_id = new_device_id();
+    set_device_cookie(c, &device_id)?;
+    Ok(device_id)
+}
+
+pub fn new_device_id() -> String {
+    rand::random::<[u8; 16]>()
         .iter()
         .map(|byte| format!("{byte:02x}"))
-        .collect();
-    let cookie = Cookie::new(device_id.clone())
+        .collect()
+}
+
+pub fn set_device_cookie(c: &mut Ctx, device_id: &str) -> Result<()> {
+    let cookie = Cookie::new(device_id)
         .permanent()
         .httponly()
         .same_site(Some(SameSite::Lax));
-    c.cookies.set_signed("device_id", cookie)?;
-    Ok(device_id)
+    c.cookies.set_signed("device_id", cookie)
 }
 
 /// `resume_session(session)`: refresh its activity (at most hourly), then authenticate as it.
@@ -1352,8 +1477,8 @@ pub fn remember_last_room_visited(c: &mut Ctx, room_id: i64) {
     }
 }
 
-/// `last_room_visited`: the `last_room` cookie's room if the user is in it, else
-/// `Current.user.rooms.original`.
+/// The `last_room` cookie's room, then the user's oldest room. Both require an
+/// unclosed membership.
 pub async fn last_room_visited(c: &Ctx) -> Result<Option<Room>> {
     let Some(user_id) = current_user(c).map(|user| user.id) else {
         return Ok(None);
@@ -1364,7 +1489,7 @@ pub async fn last_room_visited(c: &Ctx) -> Result<Option<Room>> {
         .db
         .read(move |conn| {
             if let Some(room_id) = last_room
-                && let Some(room) = Room::find_for_user(conn, user_id, room_id)?
+                && let Some(room) = Room::find_with_unclosed_membership(conn, user_id, room_id)?
             {
                 return Ok(Some(room));
             }

@@ -2,7 +2,10 @@ use super::{EventPolling, agent_api, concerns, ensure_anywhere, field, ruby_i64}
 use crate::app::{App, AppCtx};
 use axum::body::{Body, Bytes};
 use campfire_app::state::agent_streams::{Permit, Timing};
-use campfire_db::models::agent_access;
+use campfire_db::models::{
+    agent_access,
+    swarm::exposures::{Committed, ExposureSource},
+};
 use campfire_kit::{Ctx, Response, Result, StatusCode, format};
 use serde_json::{Value, json};
 use tokio::{
@@ -99,7 +102,7 @@ struct EventStream {
     health: watch::Receiver<Option<Instant>>,
     monitor: JoinHandle<()>,
     _permit: Permit,
-    pending: Option<futures_util::future::BoxFuture<'static, Result<Value>>>,
+    pending: Option<futures_util::future::BoxFuture<'static, Result<Committed<Value>>>>,
 }
 
 impl EventStream {
@@ -133,7 +136,10 @@ impl EventStream {
                 );
                 self.pending = Some(Box::pin(async move {
                     sleep_until(next_poll).await;
-                    polling.page(agent_id, Some(json!(cursor)), limit).await
+                    polling
+                        .page(agent_id, Some(json!(cursor)), limit, ExposureSource::Sse)
+                        .await
+                        .map_err(super::PageError::into_kit)
                 }));
             }
             tokio::select! {
@@ -150,26 +156,33 @@ impl EventStream {
                 page = self.pending.as_mut().unwrap() => {
                     self.pending = None;
                     let page = page?;
-                    let invalid_page = || campfire_kit::Error::internal(anyhow::anyhow!("Invalid agent polling page"));
-                    let next = page["next_since"].as_i64().ok_or_else(invalid_page)?;
+                    if Instant::now() >= self.expires_at() { return Ok(None); }
+                    let (next, bytes) = render_sse_page(page)?;
                     self.next_poll = if next == self.cursor {
                         Instant::now() + self.timing.recheck
                     } else { Instant::now() };
                     self.cursor = next;
-                    if Instant::now() >= self.expires_at() { return Ok(None); }
-                    let mut bytes = String::new();
-                    for event in page["events"].as_array().ok_or_else(invalid_page)? {
-                        use std::fmt::Write;
-                        let id = event["id"].as_i64().ok_or_else(invalid_page)?;
-                        let kind = event["event_type"].as_str().ok_or_else(invalid_page)?;
-                        write!(bytes, "id: {id}\nevent: {kind}\ndata: {event}\n\n").unwrap();
-                    }
                     if Instant::now() >= self.expires_at() { return Ok(None); }
                     if !bytes.is_empty() { return Ok(Some(Bytes::from(bytes))); }
                 }
             }
         }
     }
+}
+
+fn render_sse_page(committed: Committed<Value>) -> Result<(i64, String)> {
+    let page = super::serialize_committed_value(committed)?;
+    let invalid_page =
+        || campfire_kit::Error::internal(anyhow::anyhow!("Invalid agent polling page"));
+    let next = page["next_since"].as_i64().ok_or_else(invalid_page)?;
+    let mut bytes = String::new();
+    for event in page["events"].as_array().ok_or_else(invalid_page)? {
+        use std::fmt::Write;
+        let id = event["id"].as_i64().ok_or_else(invalid_page)?;
+        let kind = event["event_type"].as_str().ok_or_else(invalid_page)?;
+        write!(bytes, "id: {id}\nevent: {kind}\ndata: {event}\n\n").unwrap();
+    }
+    Ok((next, bytes))
 }
 
 impl Drop for EventStream {

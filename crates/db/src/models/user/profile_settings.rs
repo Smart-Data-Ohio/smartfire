@@ -171,6 +171,40 @@ fn merge_appearance(tx: &Tx<'_>, user: i64, patch: Value) -> Result<String> {
         .unwrap_or_else(|| serde_json::json!({"version":1}));
     let preserved = previous.as_object().cloned().unwrap_or_default();
     let mut merged = preserved.clone();
+    let effective_version = patch
+        .get("version")
+        .or_else(|| preserved.get("version"))
+        .and_then(Value::as_u64);
+    let migrating_legacy = effective_version == Some(1)
+        && !patch.contains_key("tokens")
+        && (patch.contains_key("lightTokens") || patch.contains_key("darkTokens"))
+        && matches!(merged.get("tokens"), Some(Value::Object(_)));
+    if migrating_legacy
+        && let Some(Value::Object(legacy)) = merged.remove("tokens")
+        && !legacy.is_empty()
+    {
+        let scope = legacy_token_scope(&legacy);
+        for (key, in_scope) in [
+            (
+                "lightTokens",
+                matches!(scope, LegacyTokenScope::Light | LegacyTokenScope::Both),
+            ),
+            (
+                "darkTokens",
+                matches!(scope, LegacyTokenScope::Dark | LegacyTokenScope::Both),
+            ),
+        ] {
+            if in_scope && !patch.contains_key(key) {
+                let mut migrated = legacy.clone();
+                if let Some(Value::Object(existing)) = merged.get(key) {
+                    for (token, colour) in existing {
+                        migrated.insert(token.clone(), colour.clone());
+                    }
+                }
+                merged.insert(key.into(), Value::Object(migrated));
+            }
+        }
+    }
     for (key, value) in patch {
         if value.is_null() && key != "version" {
             merged.remove(key);
@@ -294,10 +328,16 @@ fn validate_appearance_preserving(value: &Value, preserved: &Map<String, Value>)
             "motion" => &["system", "reduce", "full"],
             // The Home welcome card, once its person closes it (the guide reopens it).
             "welcome" => &["dismissed"],
-            "tokens" => {
+            "enterToSend" | "autoConvertEmoticons" => {
+                if !value.is_boolean() {
+                    return Err(reject(format!("{key} must be a boolean")));
+                }
+                continue;
+            }
+            "tokens" | "lightTokens" | "darkTokens" => {
                 let tokens = value
                     .as_object()
-                    .ok_or_else(|| reject("tokens must be a colour map".into()))?;
+                    .ok_or_else(|| reject(format!("{key} must be a colour map")))?;
                 for (name, colour) in tokens {
                     if !APPEARANCE_TOKENS.contains(&name.as_str()) {
                         return Err(reject(format!("token {name} is not allowed")));
@@ -321,23 +361,158 @@ fn validate_appearance_preserving(value: &Value, preserved: &Map<String, Value>)
     Ok(())
 }
 
-fn valid_colour(colour: &str) -> bool {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LegacyTokenScope {
+    Light,
+    Dark,
+    Both,
+}
+
+const WHITE_RGB: [u8; 3] = [255, 255, 255];
+const DARK_PANE_RGB: [u8; 3] = [29, 31, 36];
+
+const LEGACY_SURFACE_TOKENS: &[&str] = &[
+    "--bg-sidebar",
+    "--bg-app",
+    "--bg-raised",
+    "--bg-selected",
+    "--bg-sunken",
+    "--bg-hover",
+    "--bg-active",
+];
+
+const LEGACY_TEXT_TOKENS: &[&str] = &["--text", "--text-strong", "--text-muted"];
+
+fn linearize_channel(channel: u8) -> f64 {
+    let c = f64::from(channel) / 255.0;
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn relative_luminance(rgb: [u8; 3]) -> f64 {
+    0.2126 * linearize_channel(rgb[0])
+        + 0.7152 * linearize_channel(rgb[1])
+        + 0.0722 * linearize_channel(rgb[2])
+}
+
+fn composite_rgb(fg: [u8; 3], alpha: f64, bg: [u8; 3]) -> [u8; 3] {
+    let mix = |front: u8, back: u8| -> u8 {
+        (f64::from(front) * alpha + f64::from(back) * (1.0 - alpha))
+            .round()
+            .clamp(0.0, 255.0) as u8
+    };
+    [
+        mix(fg[0], bg[0]),
+        mix(fg[1], bg[1]),
+        mix(fg[2], bg[2]),
+    ]
+}
+
+fn surface_luminance_signal(rgb: [u8; 3], alpha: f64) -> Option<f64> {
+    if alpha == 0.0 {
+        return None;
+    }
+    let on_light = relative_luminance(composite_rgb(rgb, alpha, WHITE_RGB));
+    let on_dark = relative_luminance(composite_rgb(rgb, alpha, DARK_PANE_RGB));
+    if (on_light >= 0.25 && on_dark >= 0.25) || (on_light < 0.25 && on_dark < 0.25) {
+        Some((on_light + on_dark) / 2.0)
+    } else {
+        None
+    }
+}
+
+/// Matches frontend `legacyTokenScope` so concurrent migrations off legacy flat `tokens`
+/// preserve the untouched theme atomically inside the DB writer transaction.
+fn legacy_token_scope(tokens: &Map<String, Value>) -> LegacyTokenScope {
+    if let Some((rgb, alpha)) = tokens
+        .get("--bg-pane")
+        .and_then(Value::as_str)
+        .and_then(parse_colour)
+        && let Some(signal) = surface_luminance_signal(rgb, alpha)
+    {
+        return if signal >= 0.25 {
+            LegacyTokenScope::Light
+        } else {
+            LegacyTokenScope::Dark
+        };
+    }
+
+    let mut surfaces = Vec::new();
+    for name in LEGACY_SURFACE_TOKENS {
+        if let Some((rgb, alpha)) = tokens
+            .get(*name)
+            .and_then(Value::as_str)
+            .and_then(parse_colour)
+            && let Some(signal) = surface_luminance_signal(rgb, alpha)
+        {
+            surfaces.push(signal);
+        }
+    }
+    if !surfaces.is_empty() {
+        let average = surfaces.iter().sum::<f64>() / surfaces.len() as f64;
+        return if average >= 0.25 {
+            LegacyTokenScope::Light
+        } else {
+            LegacyTokenScope::Dark
+        };
+    }
+
+    for name in LEGACY_TEXT_TOKENS {
+        let Some((rgb, alpha)) = tokens
+            .get(*name)
+            .and_then(Value::as_str)
+            .and_then(parse_colour)
+        else {
+            continue;
+        };
+        if alpha == 0.0 {
+            continue;
+        }
+        let on_light = relative_luminance(composite_rgb(rgb, alpha, WHITE_RGB));
+        let on_dark = relative_luminance(composite_rgb(rgb, alpha, DARK_PANE_RGB));
+        if on_light < 0.18 && on_dark < 0.18 {
+            return LegacyTokenScope::Light;
+        }
+        if on_light >= 0.35 && on_dark >= 0.35 {
+            return LegacyTokenScope::Dark;
+        }
+    }
+
+    LegacyTokenScope::Both
+}
+
+fn parse_colour(colour: &str) -> Option<([u8; 3], f64)> {
     if let Some(hex) = colour.strip_prefix('#') {
-        return matches!(hex.len(), 3 | 4 | 6 | 8)
-            && hex.bytes().all(|byte| byte.is_ascii_hexdigit());
+        if !matches!(hex.len(), 3 | 4 | 6 | 8) || !hex.bytes().all(|byte| byte.is_ascii_hexdigit())
+        {
+            return None;
+        }
+        let expanded: String = if hex.len() <= 4 {
+            hex.chars().flat_map(|ch| [ch, ch]).collect()
+        } else {
+            hex.to_owned()
+        };
+        let byte = |index: usize| u8::from_str_radix(&expanded[index * 2..index * 2 + 2], 16).ok();
+        let rgb = [byte(0)?, byte(1)?, byte(2)?];
+        let alpha = if expanded.len() == 8 {
+            f64::from(byte(3)?) / 255.0
+        } else {
+            1.0
+        };
+        return Some((rgb, alpha));
     }
     let colour = colour.to_ascii_lowercase();
-    let Some(channels) = colour
+    let channels = colour
         .strip_prefix("rgb(")
         .or_else(|| colour.strip_prefix("rgba("))
-        .and_then(|value| value.strip_suffix(')'))
-    else {
-        return false;
-    };
+        .and_then(|value| value.strip_suffix(')'))?;
     let comma = channels.contains(',');
     let parts: Vec<_> = if comma {
         if channels.contains('/') {
-            return false;
+            return None;
         }
         channels.split(',').map(str::trim).collect()
     } else {
@@ -346,7 +521,7 @@ fn valid_colour(colour: &str) -> bool {
             .map_or((channels, None), |(rgb, alpha)| (rgb, Some(alpha.trim())));
         let mut parts: Vec<_> = rgb.split_ascii_whitespace().collect();
         if parts.len() != 3 {
-            return false;
+            return None;
         }
         if let Some(alpha) = alpha {
             parts.push(alpha);
@@ -357,18 +532,42 @@ fn valid_colour(colour: &str) -> bool {
         || (colour.starts_with("rgba(") && comma && parts.len() != 4)
         || (!comma && parts.len() == 4 && channels.matches('/').count() != 1)
     {
-        return false;
+        return None;
     }
-    parts.iter().enumerate().all(|(index, value)| {
-        let (number, max) = if let Some(number) = value.strip_suffix('%') {
-            (number, 100.0)
-        } else {
-            (*value, if index < 3 { 255.0 } else { 1.0 })
+    let mut parsed = [0.0_f64; 4];
+    for (index, value) in parts.iter().enumerate() {
+        let channel_max = if index < 3 { 255.0 } else { 1.0 };
+        let (number, is_percent) = match value.strip_suffix('%') {
+            Some(number) => (number, true),
+            None => (*value, false),
         };
-        number
-            .parse::<f64>()
-            .is_ok_and(|number| number.is_finite() && (0.0..=max).contains(&number))
-    })
+        let n = number.parse::<f64>().ok()?;
+        let limit = if is_percent { 100.0 } else { channel_max };
+        if !n.is_finite() || !(0.0..=limit).contains(&n) {
+            return None;
+        }
+        // Match JS `(number * max) / 100` so percentage channels like 50% round identically (127.5 -> 128).
+        parsed[index] = if is_percent {
+            (n * channel_max) / 100.0
+        } else {
+            n
+        };
+    }
+    let rgb = [
+        parsed[0].round().clamp(0.0, 255.0) as u8,
+        parsed[1].round().clamp(0.0, 255.0) as u8,
+        parsed[2].round().clamp(0.0, 255.0) as u8,
+    ];
+    let alpha = if parts.len() == 4 {
+        parsed[3].clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    Some((rgb, alpha))
+}
+
+fn valid_colour(colour: &str) -> bool {
+    parse_colour(colour).is_some()
 }
 
 #[cfg(test)]
@@ -415,6 +614,342 @@ mod tests {
             t.read(move |conn| appearance(conn, user))
                 .appearance_preferences,
             Some(json!({"version":1,"font":"mono"}))
+        );
+    }
+
+    #[test]
+    fn appearance_per_theme_tokens_merge_independently_and_migrate_legacy_tokens() {
+        let t = TestDb::new();
+        let user = id("david");
+        for preferences in [
+            json!({"version":1,"palette":"ocean","tokens":{"--bg-pane":"#ffffff","--text":"#0d0d12"}}),
+            json!({"tokens":null,"lightTokens":{"--bg-pane":"#ffffff","--text":"#0d0d12"}}),
+            json!({"darkTokens":{"--bg-pane":"#141820","--text":"#eef1f5"}}),
+        ] {
+            t.write(move |tx| {
+                update(
+                    tx,
+                    user,
+                    Changes {
+                        appearance_preferences: Some(preferences),
+                        ..Default::default()
+                    },
+                )
+            });
+        }
+        assert_eq!(
+            t.read(move |conn| appearance(conn, user))
+                .appearance_preferences,
+            Some(json!({
+                "version": 1,
+                "palette": "ocean",
+                "lightTokens": {"--bg-pane": "#ffffff", "--text": "#0d0d12"},
+                "darkTokens": {"--bg-pane": "#141820", "--text": "#eef1f5"},
+            }))
+        );
+        t.write(move |tx| {
+            update(
+                tx,
+                user,
+                Changes {
+                    appearance_preferences: Some(json!({"darkTokens":null})),
+                    ..Default::default()
+                },
+            )
+        });
+        assert_eq!(
+            t.read(move |conn| appearance(conn, user))
+                .appearance_preferences,
+            Some(json!({
+                "version": 1,
+                "palette": "ocean",
+                "lightTokens": {"--bg-pane": "#ffffff", "--text": "#0d0d12"},
+            }))
+        );
+    }
+
+    #[test]
+    fn appearance_concurrent_legacy_migration_preserves_other_theme_in_either_order() {
+        let user = id("david");
+        let legacy_light = json!({
+            "version": 1,
+            "palette": "ocean",
+            "tokens": {"--bg-pane": "#ffffff", "--text": "#0d0d12"},
+        });
+        let light_patch = json!({
+            "lightTokens": {"--bg-pane": "#ffffff", "--text": "#0d0d12", "--accent-solid": "#4353ff"},
+        });
+        let dark_patch = json!({
+            "darkTokens": {"--bg-pane": "#10141c"},
+        });
+
+        for patches in [
+            [light_patch.clone(), dark_patch.clone()],
+            [dark_patch.clone(), light_patch.clone()],
+        ] {
+            let t = TestDb::new();
+            let initial = legacy_light.clone();
+            t.write(move |tx| {
+                update(
+                    tx,
+                    user,
+                    Changes {
+                        appearance_preferences: Some(initial),
+                        ..Default::default()
+                    },
+                )
+            });
+            for patch in patches {
+                t.write(move |tx| {
+                    update(
+                        tx,
+                        user,
+                        Changes {
+                            appearance_preferences: Some(patch),
+                            ..Default::default()
+                        },
+                    )
+                });
+            }
+            assert_eq!(
+                t.read(move |conn| appearance(conn, user))
+                    .appearance_preferences,
+                Some(json!({
+                    "version": 1,
+                    "palette": "ocean",
+                    "lightTokens": {"--bg-pane": "#ffffff", "--text": "#0d0d12", "--accent-solid": "#4353ff"},
+                    "darkTokens": {"--bg-pane": "#10141c"},
+                }))
+            );
+        }
+
+        // Legacy accent-only tokens apply to both themes: migrating light alone keeps dark's accent.
+        let t = TestDb::new();
+        t.write(move |tx| {
+            update(
+                tx,
+                user,
+                Changes {
+                    appearance_preferences: Some(json!({
+                        "version": 1,
+                        "tokens": {"--accent-solid": "#c2410c"},
+                    })),
+                    ..Default::default()
+                },
+            )
+        });
+        t.write(move |tx| {
+            update(
+                tx,
+                user,
+                Changes {
+                    appearance_preferences: Some(json!({"lightTokens": {"--accent-solid": "#4353ff"}})),
+                    ..Default::default()
+                },
+            )
+        });
+        assert_eq!(
+            t.read(move |conn| appearance(conn, user))
+                .appearance_preferences,
+            Some(json!({
+                "version": 1,
+                "lightTokens": {"--accent-solid": "#4353ff"},
+                "darkTokens": {"--accent-solid": "#c2410c"},
+            }))
+        );
+
+        // Transparent legacy pane with dark ink scopes to light, so a dark-only save preserves it under lightTokens.
+        let t = TestDb::new();
+        t.write(move |tx| {
+            update(
+                tx,
+                user,
+                Changes {
+                    appearance_preferences: Some(json!({
+                        "version": 1,
+                        "tokens": {"--bg-pane": "#0000", "--text": "#111111"},
+                    })),
+                    ..Default::default()
+                },
+            )
+        });
+        t.write(move |tx| {
+            update(
+                tx,
+                user,
+                Changes {
+                    appearance_preferences: Some(json!({"darkTokens": {"--bg-pane": "#10141c"}})),
+                    ..Default::default()
+                },
+            )
+        });
+        assert_eq!(
+            t.read(move |conn| appearance(conn, user))
+                .appearance_preferences,
+            Some(json!({
+                "version": 1,
+                "lightTokens": {"--bg-pane": "#0000", "--text": "#111111"},
+                "darkTokens": {"--bg-pane": "#10141c"},
+            }))
+        );
+
+        // Resetting light on a legacy light palette clears legacy tokens completely.
+        let t = TestDb::new();
+        t.write(move |tx| {
+            update(
+                tx,
+                user,
+                Changes {
+                    appearance_preferences: Some(json!({
+                        "version": 1,
+                        "tokens": {"--bg-pane": "#ffffff", "--text": "#0d0d12"},
+                    })),
+                    ..Default::default()
+                },
+            )
+        });
+        t.write(move |tx| {
+            update(
+                tx,
+                user,
+                Changes {
+                    appearance_preferences: Some(json!({"lightTokens": null})),
+                    ..Default::default()
+                },
+            )
+        });
+        assert_eq!(
+            t.read(move |conn| appearance(conn, user))
+                .appearance_preferences,
+            Some(json!({"version": 1}))
+        );
+
+        // Percentage rounding parity with JS: rgb(70% 50% 0%) rounds green to 128 (Light),
+        // so a first dark-only save preserves it under lightTokens instead of dropping it.
+        assert_eq!(parse_colour("rgb(70% 50% 0%)"), Some(([179, 128, 0], 1.0)));
+        let t = TestDb::new();
+        t.write(move |tx| {
+            update(
+                tx,
+                user,
+                Changes {
+                    appearance_preferences: Some(json!({
+                        "version": 1,
+                        "tokens": {"--bg-pane": "rgb(70% 50% 0%)"},
+                    })),
+                    ..Default::default()
+                },
+            )
+        });
+        t.write(move |tx| {
+            update(
+                tx,
+                user,
+                Changes {
+                    appearance_preferences: Some(json!({"darkTokens": {"--bg-pane": "#10141c"}})),
+                    ..Default::default()
+                },
+            )
+        });
+        assert_eq!(
+            t.read(move |conn| appearance(conn, user))
+                .appearance_preferences,
+            Some(json!({
+                "version": 1,
+                "lightTokens": {"--bg-pane": "rgb(70% 50% 0%)"},
+                "darkTokens": {"--bg-pane": "#10141c"},
+            }))
+        );
+
+        // Scientific-notation CSS numbers (accepted on origin/main) stay valid on subsequent
+        // non-token saves and migrate with the same polarity as JS.
+        assert_eq!(parse_colour("rgb(1e2 0 0)"), Some(([100, 0, 0], 1.0)));
+        assert_eq!(parse_colour("rgb(255\n255 255)"), Some(([255, 255, 255], 1.0)));
+        let t = TestDb::new();
+        t.write(move |tx| {
+            tx.conn().execute(
+                "UPDATE users SET appearance_preferences=? WHERE id=?",
+                rusqlite::params![
+                    json!({
+                        "version": 1,
+                        "tokens": {"--bg-pane": "rgb(1e2 0 0)"},
+                    })
+                    .to_string(),
+                    user
+                ],
+            )?;
+            update(
+                tx,
+                user,
+                Changes {
+                    appearance_preferences: Some(json!({"font": "mono"})),
+                    ..Default::default()
+                },
+            )
+        });
+        assert_eq!(
+            t.read(move |conn| appearance(conn, user))
+                .appearance_preferences,
+            Some(json!({
+                "version": 1,
+                "font": "mono",
+                "tokens": {"--bg-pane": "rgb(1e2 0 0)"},
+            }))
+        );
+        t.write(move |tx| {
+            update(
+                tx,
+                user,
+                Changes {
+                    appearance_preferences: Some(json!({"lightTokens": {"--bg-pane": "#ffffff"}})),
+                    ..Default::default()
+                },
+            )
+        });
+        assert_eq!(
+            t.read(move |conn| appearance(conn, user))
+                .appearance_preferences,
+            Some(json!({
+                "version": 1,
+                "font": "mono",
+                "lightTokens": {"--bg-pane": "#ffffff"},
+                "darkTokens": {"--bg-pane": "rgb(1e2 0 0)"},
+            }))
+        );
+
+        // Multiline CSS whitespace in rgb() migrates to lightTokens identically to JS.
+        let t = TestDb::new();
+        t.write(move |tx| {
+            update(
+                tx,
+                user,
+                Changes {
+                    appearance_preferences: Some(json!({
+                        "version": 1,
+                        "tokens": {"--bg-pane": "rgb(255\n255 255)"},
+                    })),
+                    ..Default::default()
+                },
+            )
+        });
+        t.write(move |tx| {
+            update(
+                tx,
+                user,
+                Changes {
+                    appearance_preferences: Some(json!({"darkTokens": {"--bg-pane": "#10141c"}})),
+                    ..Default::default()
+                },
+            )
+        });
+        assert_eq!(
+            t.read(move |conn| appearance(conn, user))
+                .appearance_preferences,
+            Some(json!({
+                "version": 1,
+                "lightTokens": {"--bg-pane": "rgb(255\n255 255)"},
+                "darkTokens": {"--bg-pane": "#10141c"},
+            }))
         );
     }
 
@@ -491,7 +1026,7 @@ mod tests {
     fn appearance_round_trips_v1_and_opaque_versions_without_changing_legacy_columns() {
         let user = id("david");
         for preferences in [
-            json!({"version":1,"palette":"rose","font":"mono","density":"compact","motion":"reduce","tokens":{"--accent":"#abcd","--text":"rgba(10, 20, 30, 0.5)"}}),
+            json!({"version":1,"palette":"rose","font":"mono","density":"compact","motion":"reduce","enterToSend":false,"autoConvertEmoticons":false,"tokens":{"--accent":"#abcd","--text":"rgba(10, 20, 30, 0.5)"}}),
             json!({"version":42,"future":{"nested":[true,null,"keep"]}}),
         ] {
             let t = TestDb::new();
@@ -538,7 +1073,16 @@ mod tests {
             json!({"version":1,"font":"comic"}),
             json!({"version":1,"density":"small"}),
             json!({"version":1,"motion":"off"}),
+            json!({"version":1,"enterToSend":"false"}),
+            json!({"version":1,"enterToSend":1}),
+            json!({"version":1,"autoConvertEmoticons":"true"}),
+            json!({"version":1,"autoConvertEmoticons":[]}),
             json!({"version":1,"tokens":{"--space-1":"#123456"}}),
+            json!({"version":1,"lightTokens":"not-a-map"}),
+            json!({"version":1,"lightTokens":{"--space-1":"#123456"}}),
+            json!({"version":1,"lightTokens":{"--accent":"red"}}),
+            json!({"version":1,"darkTokens":[]}),
+            json!({"version":1,"darkTokens":{"--accent":"rgb(256, 0, 0)"}}),
             json!({"version":1,"tokens":{"--accent":"red"}}),
             json!({"version":1,"tokens":{"--accent":"rgb(1 / 2 3)"}}),
             json!({"version":1,"tokens":{"--accent":"rgb(1 2 3 /)"}}),
@@ -564,6 +1108,7 @@ mod tests {
             "rgba(10, 20, 30, .5)",
         ] {
             validate_appearance(&json!({"version":1,"tokens":{"--accent":colour}})).unwrap();
+            validate_appearance(&json!({"version":1,"lightTokens":{"--accent":colour},"darkTokens":{"--bg-pane":colour}})).unwrap();
         }
         let css = include_str!("../../../../../frontend/src/styles/tokens.css");
         let colours = css

@@ -6,6 +6,8 @@ import "./agents.css";
 interface AgentProfileLinkProps {
   readonly userId: number;
   readonly className?: string;
+  /** Its accessible name, for a link whose contents have none (a decorative avatar). */
+  readonly label?: string;
   /**
    * A second link to the same profile beside the name (the avatar): out of the tab order and
    * hidden from assistive tech, so the name is the one stop.
@@ -28,6 +30,7 @@ export function useAgentIdOf(userId: number | undefined): number | null {
 export function AgentProfileLink({
   userId,
   className,
+  label,
   duplicate = false,
   children,
 }: AgentProfileLinkProps) {
@@ -43,6 +46,7 @@ export function AgentProfileLink({
       params={{ agentId }}
       className={className === undefined ? "agent-link" : `agent-link ${className}`}
       preload={false}
+      aria-label={label}
       {...(duplicate ? { tabIndex: -1, "aria-hidden": true } : {})}
     >
       {children}

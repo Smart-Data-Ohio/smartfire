@@ -21,7 +21,7 @@ teamKnown: boolean,
 /**
  * The administrator's own Slack account.
  */
-connection: SlackConnectionState, activeRun: SlackRunSummary | null,
+connection: SlackConnectionState, activeRun: SlackRunSummary | null, otherImportActive: boolean,
 /**
  * The Slack app manifest to create the app from.
  */

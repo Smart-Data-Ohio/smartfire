@@ -13,7 +13,7 @@ import {
   setPersonalAppearanceOverride,
 } from "../lib/appearance.ts";
 import { PALETTE_FIELDS, setFieldColour, tokensPayload } from "../lib/custom-palette.ts";
-import { roomMuted } from "../store/notification-preferences.ts";
+import { roomCategoryMuted, roomMuted } from "../store/notification-preferences.ts";
 import { organizedSidebar } from "../store/organize.ts";
 import { mutations, sidebarRowClock, store } from "../store/store.ts";
 import { installMockNetwork } from "../test/mock-network.ts";
@@ -69,6 +69,8 @@ async function personalAccount(
       density: null,
       motion: null,
       tokens: null,
+      lightTokens: null,
+      darkTokens: null,
       ...preferences,
     },
   });
@@ -169,6 +171,31 @@ it("saves custom palette colours as one tokens field and clears them with null",
     palette: "ocean",
   });
   expect(document.documentElement.style.getPropertyValue("--danger-text")).toBe("");
+});
+
+it("saves lightTokens and darkTokens independently and migrates legacy flat tokens atomically", async () => {
+  await personalAccount({
+    version: 1,
+    palette: "ocean",
+    tokens: { "--bg-pane": "#ffffff", "--text": "#0d0d12" },
+  });
+
+  // Saving darkTokens alone migrates legacy light tokens into lightTokens without losing them.
+  await saveAccountPersonalAppearance({ darkTokens: { "--bg-pane": "#10141c" } });
+  expect(document.documentElement.style.getPropertyValue("--bg-pane")).toBe("#ffffff");
+  expect((await settings.load()).appearance.appearancePreferences).toEqual({
+    version: 1,
+    palette: "ocean",
+    lightTokens: { "--bg-pane": "#ffffff", "--text": "#0d0d12" },
+    darkTokens: { "--bg-pane": "#10141c" },
+  });
+
+  await saveAccountPersonalAppearance({ darkTokens: null });
+  expect((await settings.load()).appearance.appearancePreferences).toEqual({
+    version: 1,
+    palette: "ocean",
+    lightTokens: { "--bg-pane": "#ffffff", "--text": "#0d0d12" },
+  });
 });
 
 it("keeps Forest when an Ocean save's held me response arrives after a settings.updated event", async () => {
@@ -804,3 +831,28 @@ it.each(["pending", "failed"])(
     }
   },
 );
+
+it("persists personal category mutes, unmutes without touching room mutes, and schedules expiry", async () => {
+  const categoryId = SEED_IDS.categories.team;
+  const roomId = SEED_IDS.rooms.announcements;
+
+  await settings.updateNotifications({ roomMute: { roomId, duration: "forever" } });
+  await settings.updateNotifications({
+    roomCategoryMute: { categoryId, duration: "minutes15" },
+  });
+
+  expect(
+    roomCategoryMuted(store.getState().sidebar.notificationPreferences, categoryId, Date.now()),
+  ).toBe(true);
+  expect(roomMuted(store.getState().sidebar.notificationPreferences, roomId, Date.now())).toBe(
+    true,
+  );
+
+  await settings.updateNotifications({ roomCategoryMute: { categoryId, duration: "off" } });
+  expect(
+    roomCategoryMuted(store.getState().sidebar.notificationPreferences, categoryId, Date.now()),
+  ).toBe(false);
+  expect(roomMuted(store.getState().sidebar.notificationPreferences, roomId, Date.now())).toBe(
+    true,
+  );
+});

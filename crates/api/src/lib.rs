@@ -32,6 +32,7 @@ mod cursor;
 pub mod directory;
 pub mod drive;
 mod dto;
+mod email_addresses;
 pub mod endpoints;
 mod error;
 pub mod events;
@@ -55,6 +56,7 @@ pub mod slack;
 pub mod soundboard;
 pub mod stage;
 pub mod stickers;
+pub mod swarm;
 pub mod sync;
 pub mod templates;
 #[cfg(feature = "test-support")]
@@ -101,7 +103,45 @@ pub fn routes(app: &AppState) -> Router<Kit> {
             "/api/v1/public_pages/{page}",
             get(action(public_pages::show_json)),
         )
+        .route(
+            "/api/v1/rooms/{room_id}/swarm",
+            get(action(swarm::show_board)).put(unparsed_action(swarm::update_board)),
+        )
+        .route(
+            "/api/v1/rooms/{room_id}/swarm/agents/{agent_id}",
+            post(action(swarm::enroll)).delete(action(swarm::revoke)),
+        )
+        .route(
+            "/api/v1/work/{id}/swarm",
+            get(action(swarm::show_work))
+                .post(unparsed_action(swarm::create_work))
+                .patch(unparsed_action(swarm::update_work)),
+        )
+        .route(
+            "/api/v1/work/{id}/swarm/reopen",
+            post(unparsed_action(swarm::reopen_work)),
+        )
+        .route(
+            "/api/v1/work/{id}/swarm/clear_hold",
+            post(action(swarm::clear_hold)),
+        )
+        .route(
+            "/api/v1/work/{id}/dependencies",
+            put(unparsed_action(swarm::replace_dependencies)),
+        )
         .route("/api/v1/me", get(action(endpoints::me)))
+        .route(
+            "/api/v1/email_addresses",
+            get(action(email_addresses::index)).post(unparsed_action(email_addresses::create)),
+        )
+        .route(
+            "/api/v1/email_addresses/{id}",
+            delete(action(email_addresses::destroy)),
+        )
+        .route(
+            "/api/v1/email_addresses/{id}/primary",
+            post(action(email_addresses::primary)),
+        )
         .route(
             "/api/v1/rooms/{room_id}/messages/{message_id}/fizzy_cards/new",
             get(action(fizzy::new)),
@@ -141,6 +181,10 @@ pub fn routes(app: &AppState) -> Router<Kit> {
         )
         .route("/api/v1/rooms/new", get(action(room_management::new)))
         .route("/api/v1/rooms/browse", get(action(join::browse)))
+        .route(
+            "/api/v1/rooms/read",
+            post(unparsed_action(endpoints::mark_rooms_read)),
+        )
         .route(
             "/api/v1/rooms/{room_id}/edit",
             get(action(room_management::edit)),
@@ -373,6 +417,10 @@ pub fn routes(app: &AppState) -> Router<Kit> {
             get(action(activity::unread_count)),
         )
         .route(
+            "/api/v1/activity/read",
+            post(action(activity::mark_all_read)),
+        )
+        .route(
             "/api/v1/activity/{id}",
             patch(unparsed_action(activity::update)),
         )
@@ -519,6 +567,11 @@ pub fn routes(app: &AppState) -> Router<Kit> {
         .route(
             "/api/v1/directs/{room_id}/members",
             post(unparsed_action(directory::add_direct_members)),
+        )
+        .route(
+            "/api/v1/directs/{room_id}/close",
+            post(unparsed_action(directory::close_direct))
+                .delete(unparsed_action(directory::reopen_direct)),
         )
         .route(
             "/api/v1/rooms/{room_id}/members",

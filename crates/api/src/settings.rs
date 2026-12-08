@@ -101,6 +101,10 @@ pub fn routes() -> Router<Kit> {
             put(unparsed_action(connect_fizzy)).delete(action(disconnect_fizzy)),
         )
         .route(
+            "/api/v1/google/connect",
+            post(unparsed_action(connect_google)),
+        )
+        .route(
             "/api/v1/settings/google_connection",
             axum::routing::delete(action(disconnect_google)),
         )
@@ -230,6 +234,10 @@ endpoint!(
 endpoint!(
     /// `DELETE /api/v1/settings/fizzy_connection`
     disconnect_fizzy => unlink_fizzy
+);
+endpoint!(
+    /// `POST /api/v1/google/connect`
+    connect_google => start_google_connection
 );
 endpoint!(
     /// `DELETE /api/v1/settings/google_connection`
@@ -389,13 +397,20 @@ pub(crate) async fn load(c: &mut Ctx, id: i64) -> Result<api::Settings> {
                 .iter()
                 .map(|(id, level)| (id.to_string(), level.map(notification_level)))
                 .collect(),
-            room_mute_until: status
-                .notification_preferences
-                .room_mute_until
-                .iter()
-                .filter(|(_, until)| until.is_none_or(|until| until > now.jiff()))
-                .map(|(id, until)| (id.to_string(), until.map(|until| until.to_string())))
-                .collect(),
+            room_mute_until: active_mutes(
+                &status.notification_preferences.room_mute_until,
+                now.jiff(),
+            ),
+            room_category_mute_until: active_mutes(
+                &status.notification_preferences.room_category_mute_until,
+                now.jiff(),
+            ),
+            workspace_category_mute_until: active_mutes(
+                &status
+                    .notification_preferences
+                    .workspace_category_mute_until,
+                now.jiff(),
+            ),
             dnd_enabled: sections.notifications.manual_dnd,
             quiet_hours_enabled: sections.notifications.quiet_hours,
             quiet_hours_start: sections.notifications.quiet_start.clone(),
@@ -582,27 +597,36 @@ async fn write_profile(
     user: User,
     changes: UserChanges,
     settings: profile_settings::Changes,
-    email_changing: bool,
-    password_changing: bool,
+    audit_email_change: bool,
 ) -> Result<()> {
     let audit = audit_context(c)?;
-    c.app()
+    let session_id = current_session(c).map(|session| session.id);
+    let saved = c
+        .app()
         .db
         .write(move |tx| {
             let mut user = user;
-            authentication::update_profile(
+            if !authentication::update_profile(
                 tx,
                 &mut user,
                 changes,
-                email_changing,
-                password_changing,
+                audit_email_change,
+                session_id,
+                false,
                 &audit,
-            )?;
+            )? {
+                return Ok(false);
+            }
             profile_settings::update(tx, user.id, settings)?;
-            profile_settings::bump_revision(tx, user.id)
+            profile_settings::bump_revision(tx, user.id)?;
+            Ok(true)
         })
         .await
-        .map_err(Error::internal)
+        .map_err(Error::internal)?;
+    if !saved {
+        return campfire_kit::halt(c.head(StatusCode::UNAUTHORIZED));
+    }
+    Ok(())
 }
 
 async fn save_profile(c: &mut Ctx) -> Result {
@@ -625,11 +649,11 @@ async fn save_profile(c: &mut Ctx) -> Result {
         })
         .await
         .map_err(db_error)?;
-    let email_changing = update
+    let email_change_requested = update
         .email_address
         .as_deref()
         .is_some_and(|email| user.email_change_requested(email));
-    if email_changing {
+    if email_change_requested {
         let password = update.current_password.clone();
         let missing = password
             .as_deref()
@@ -649,14 +673,10 @@ async fn save_profile(c: &mut Ctx) -> Result {
             return Err(fail(c, validation("currentPassword", message)));
         }
     }
-    let password_changing = update
-        .password
-        .as_deref()
-        .is_some_and(|password| !campfire_richtext::ruby::is_blank(password));
     let changes = UserChanges {
         name: update.name,
         email_address: update.email_address.map(Some),
-        // `password=` ignores a blank password.
+        // `password=` ignores an empty password.
         password_digest: concerns::password_digest(
             c,
             update.password.filter(|password| !password.is_empty()),
@@ -675,15 +695,7 @@ async fn save_profile(c: &mut Ctx) -> Result {
         },
         ..profile_settings::Changes::default()
     };
-    write_profile(
-        c,
-        user,
-        changes,
-        settings,
-        email_changing,
-        password_changing,
-    )
-    .await?;
+    write_profile(c, user, changes, settings, email_change_requested).await?;
     if identity_changing {
         publish_identity(c, id).await?;
     }
@@ -857,7 +869,7 @@ async fn save_appearance(c: &mut Ctx) -> Result {
             .map(|preferences| preferences.0),
         ..profile_settings::Changes::default()
     };
-    write_profile(c, user, changes, settings, false, false).await?;
+    write_profile(c, user, changes, settings, false).await?;
     reply(c, id).await
 }
 
@@ -870,7 +882,7 @@ async fn save_calls(c: &mut Ctx) -> Result {
         push_to_talk_key: update.push_to_talk_key,
         ..profile_settings::Changes::default()
     };
-    write_profile(c, user, UserChanges::default(), settings, false, false).await?;
+    write_profile(c, user, UserChanges::default(), settings, false).await?;
     reply(c, id).await
 }
 
@@ -943,8 +955,11 @@ async fn save_notifications(c: &mut Ctx) -> Result {
     let default_level = update.default_notification_level;
     let room_notification = update.room_notification;
     let room_mute = update.room_mute;
+    let room_category_mute = update.room_category_mute;
+    let workspace_category_mute = update.workspace_category_mute;
     let keywords = update.keyword_alerts;
     let message_sound = update.message_sound;
+    let viewer_is_admin = user.is_administrator();
     c.app()
         .db
         .write(move |tx| {
@@ -952,6 +967,8 @@ async fn save_notifications(c: &mut Ctx) -> Result {
             if default_level.is_some()
                 || room_notification.is_some()
                 || room_mute.is_some()
+                || room_category_mute.is_some()
+                || workspace_category_mute.is_some()
                 || message_sound.is_some()
             {
                 let mut preferences =
@@ -975,25 +992,57 @@ async fn save_notifications(c: &mut Ctx) -> Result {
                 if let Some(change) = room_mute {
                     Membership::find_by_room_and_user(tx.conn(), change.room_id, id)?
                         .ok_or(campfire_db::Error::RecordNotFound("Membership"))?;
-                    let seconds = match change.duration {
-                        api::RoomMuteDuration::Minutes15 => Some(15 * 60),
-                        api::RoomMuteDuration::Hour1 => Some(60 * 60),
-                        api::RoomMuteDuration::Hours8 => Some(8 * 60 * 60),
-                        api::RoomMuteDuration::Hours24 => Some(24 * 60 * 60),
-                        api::RoomMuteDuration::Forever | api::RoomMuteDuration::Off => None,
-                    };
-                    if change.duration == api::RoomMuteDuration::Off {
-                        preferences.room_mute_until.remove(&change.room_id);
-                    } else {
-                        preferences.room_mute_until.insert(
-                            change.room_id,
-                            seconds.map(|seconds| {
-                                tx.now()
-                                    .since(jiff::SignedDuration::from_secs(seconds))
-                                    .jiff()
-                            }),
-                        );
+                    apply_mute_duration(
+                        &mut preferences.room_mute_until,
+                        change.room_id,
+                        change.duration,
+                        tx.now(),
+                    );
+                }
+                if let Some(change) = room_category_mute {
+                    let clearing_existing = change.duration == api::RoomMuteDuration::Off
+                        && preferences
+                            .room_category_mute_until
+                            .contains_key(&change.category_id);
+                    if !clearing_existing {
+                        campfire_db::RoomCategory::find_by_id(tx.conn(), change.category_id)?
+                            .filter(|category| category.user_id == id)
+                            .ok_or(campfire_db::Error::RecordNotFound("RoomCategory"))?;
                     }
+                    apply_mute_duration(
+                        &mut preferences.room_category_mute_until,
+                        change.category_id,
+                        change.duration,
+                        tx.now(),
+                    );
+                }
+                if let Some(change) = workspace_category_mute {
+                    let clearing_existing = change.duration == api::RoomMuteDuration::Off
+                        && preferences
+                            .workspace_category_mute_until
+                            .contains_key(&change.category_id);
+                    if !clearing_existing {
+                        campfire_db::WorkspaceCategory::find(tx.conn(), change.category_id)?;
+                        if !viewer_is_admin {
+                            let visible =
+                                campfire_db::WorkspaceCategory::visible_rooms(tx.conn(), id)?
+                                    .into_iter()
+                                    .any(|room| {
+                                        room.workspace_category_id == Some(change.category_id)
+                                    });
+                            if !visible {
+                                return Err(campfire_db::Error::RecordNotFound(
+                                    "WorkspaceCategory",
+                                ));
+                            }
+                        }
+                    }
+                    apply_mute_duration(
+                        &mut preferences.workspace_category_mute_until,
+                        change.category_id,
+                        change.duration,
+                        tx.now(),
+                    );
                 }
                 profile_settings::update(
                     tx,
@@ -1021,6 +1070,40 @@ async fn save_notifications(c: &mut Ctx) -> Result {
         .await
         .map_err(Error::internal)?;
     reply(c, id).await
+}
+
+fn active_mutes(
+    mutes: &std::collections::BTreeMap<i64, Option<jiff::Timestamp>>,
+    now: jiff::Timestamp,
+) -> std::collections::BTreeMap<String, Option<String>> {
+    mutes
+        .iter()
+        .filter(|(_, until)| until.is_none_or(|until| until > now))
+        .map(|(id, until)| (id.to_string(), until.map(|until| until.to_string())))
+        .collect()
+}
+
+fn apply_mute_duration(
+    mutes: &mut std::collections::BTreeMap<i64, Option<jiff::Timestamp>>,
+    target_id: i64,
+    duration: api::RoomMuteDuration,
+    now: campfire_db::Timestamp,
+) {
+    let seconds = match duration {
+        api::RoomMuteDuration::Minutes15 => Some(15 * 60),
+        api::RoomMuteDuration::Hour1 => Some(60 * 60),
+        api::RoomMuteDuration::Hours8 => Some(8 * 60 * 60),
+        api::RoomMuteDuration::Hours24 => Some(24 * 60 * 60),
+        api::RoomMuteDuration::Forever | api::RoomMuteDuration::Off => None,
+    };
+    if duration == api::RoomMuteDuration::Off {
+        mutes.remove(&target_id);
+    } else {
+        mutes.insert(
+            target_id,
+            seconds.map(|seconds| now.since(jiff::SignedDuration::from_secs(seconds)).jiff()),
+        );
+    }
 }
 
 async fn save_status(c: &mut Ctx) -> Result {
@@ -1307,9 +1390,35 @@ async fn push_subscription_list(c: &mut Ctx, user_id: i64) -> Result {
     c.json(StatusCode::OK, &list)
 }
 
+/// With `?expectedUserId=` naming anyone but the signed-in person (or not a whole number, or not
+/// a single value at all) it 409s, so a tab still showing an earlier account learns that before
+/// it changes this browser's subscription. Without it the list is answered as before.
 async fn index_push_subscriptions(c: &mut Ctx) -> Result {
     let user = human_viewer(c).await?;
+    if c.param("expectedUserId")
+        .is_some_and(|expected| !names_user(expected, user.id))
+    {
+        return Err(signed_in_as_someone_else(c));
+    }
     push_subscription_list(c, user.id).await
+}
+
+/// Whether a query parameter is exactly the whole number `user_id`: a bare key, an array or a
+/// hash names no one.
+fn names_user(param: &Param, user_id: i64) -> bool {
+    param
+        .as_str()
+        .is_some_and(|expected| expected.parse::<i64>() == Ok(user_id))
+}
+
+/// A push change from a tab that expected another account than the session's.
+fn signed_in_as_someone_else(c: &mut Ctx) -> Error {
+    fail(
+        c,
+        api::ApiError::Conflict {
+            message: "Signed in as someone else.".into(),
+        },
+    )
 }
 
 async fn show_push_public_key(c: &mut Ctx) -> Result {
@@ -1323,11 +1432,16 @@ async fn show_push_public_key(c: &mut Ctx) -> Result {
 }
 
 /// Run the classic controller: exact-key matches are revalidated and touched, and a changed
-/// key creates a distinct row. Its DNS guard, user agent, timestamps and lack of side effects
-/// remain the classic ones.
+/// key creates a distinct row. With `replaceSubscriptionId` the save instead replaces that
+/// saved row, and 404s without saving once it's gone. An `expectedUserId` naming someone other
+/// than the signed-in person 409s before anything is saved. Its DNS guard, user agent, timestamps
+/// and lack of side effects remain the classic ones.
 async fn enroll_push_subscription(c: &mut Ctx) -> Result {
     let user = human_viewer(c).await?;
     let input: api::CreatePushSubscription = body(c).await?;
+    if input.expected_user_id.is_some_and(|id| id != user.id) {
+        return Err(signed_in_as_someone_else(c));
+    }
     let device_class = input.device_class.map(crate::dto::device_class);
     let params = [
         ("endpoint".into(), Param::Str(input.endpoint)),
@@ -1337,7 +1451,15 @@ async fn enroll_push_subscription(c: &mut Ctx) -> Result {
     .into_iter()
     .collect();
     c.params.insert("push_subscription", Param::Hash(params));
-    let response = push_subscriptions::enroll_for_device(c, user.id, device_class).await?;
+    let response = match input.replace_subscription_id {
+        Some(replaced_id) => {
+            push_subscriptions::replace_for_device(c, user.id, device_class, replaced_id).await?
+        }
+        None => push_subscriptions::enroll_for_device(c, user.id, device_class).await?,
+    };
+    if response.status == StatusCode::NOT_FOUND {
+        return Err(fail(c, not_found()));
+    }
     if response.status == StatusCode::UNPROCESSABLE_ENTITY {
         return Err(fail(
             c,
@@ -1415,13 +1537,40 @@ async fn unlink_fizzy(c: &mut Ctx) -> Result {
     integration_reply(c, id, Ok(notice)).await
 }
 
-async fn unlink_google(c: &mut Ctx) -> Result {
+async fn require_google_connection(c: &mut Ctx) -> Result<User> {
     let user = viewer(c).await?;
     google_connections::configured(c).map_err(|error| match error {
         Error::Status(StatusCode::NOT_FOUND) => Error::NotFound,
         error => error,
     })?;
     crate::admin::require_sudo(c).await?;
+    Ok(user)
+}
+
+#[derive(serde::Deserialize)]
+struct GoogleConnect {
+    #[serde(default)]
+    features: Vec<String>,
+}
+
+async fn start_google_connection(c: &mut Ctx) -> Result {
+    require_google_connection(c).await?;
+    let request: GoogleConnect = body(c).await?;
+    let drive = request.features.iter().any(|feature| feature == "drive");
+    let location = google_connections::start_connection(c, drive);
+    c.no_store();
+    c.json(
+        StatusCode::OK,
+        &api::AuthResponse::Navigate {
+            location,
+            push_subscription_removed: None,
+            push_subscription_owner_id: None,
+        },
+    )
+}
+
+async fn unlink_google(c: &mut Ctx) -> Result {
+    let user = require_google_connection(c).await?;
     let id = user.id;
     let notice = google_connections::disconnect_user(c, user).await?;
     integration_reply(c, id, Ok(notice)).await

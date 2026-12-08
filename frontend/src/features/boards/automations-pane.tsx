@@ -17,6 +17,7 @@ import { PaneEmpty, PaneError } from "../panes/pane-states.tsx";
 import { isAgent } from "../people/people.ts";
 import { MAX_SLA_MINUTES, MAX_TAG_LENGTH, minutesLabel } from "./board-format.ts";
 import { StatusChip, UserFace } from "./board-parts.tsx";
+import { SwarmBoardSettings } from "./swarm-board.tsx";
 
 type Fields = Readonly<Record<string, readonly string[]>>;
 
@@ -777,6 +778,7 @@ export function BoardAutomationsPane({ roomId }: { readonly roomId: number }) {
                 Tag rules and SLA timers run for every post on this board. Only the board's creator
                 and administrators can change them.
               </p>
+              <SwarmBoardSettings roomId={roomId} />
               <TagRules roomId={roomId} settings={load.settings} mutations={mutations} />
               <SlaTimers roomId={roomId} settings={load.settings} mutations={mutations} />
               <section className="automation-section" aria-labelledby="automation-digest-title">

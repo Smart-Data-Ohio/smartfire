@@ -367,6 +367,108 @@ fn oracle() -> Value {
         .unwrap_or_else(|_| include_str!("../models/huddle_observed_matrix.json").to_owned());
     serde_json::from_str(&input).unwrap()
 }
+/// Projects the intentional immediate-missed change onto the frozen Rails oracle phases:
+/// `call_ended` now flips unhandled `huddle_started` items to `huddle_missed` right away
+/// instead of waiting 45s for the overdue resolver. Everything else (pushes, queue, requests,
+/// join notices, first `huddle_ended` ring frame, refresh/re-arming) stays strictly checked
+/// against the frozen Rails oracle.
+fn prepare_expected_phases(expected: &mut Value) {
+    let mut early_missed: std::collections::BTreeMap<i64, String> =
+        std::collections::BTreeMap::new();
+    for phase in expected.as_array_mut().unwrap() {
+        let obj = phase.as_object_mut().unwrap();
+        obj.remove("banners");
+        let items_snapshot: std::collections::BTreeMap<i64, (String, String, String)> = obj
+            ["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| {
+                (
+                    item["id"].as_i64().unwrap(),
+                    (
+                        item["event_type"].as_str().unwrap().to_owned(),
+                        item["state"].as_str().unwrap().to_owned(),
+                        item["created_at"].as_str().unwrap().to_owned(),
+                    ),
+                )
+            })
+            .collect();
+
+        // A refreshed or newly started call clears any earlier early-missed marker.
+        for frame in obj["frames"].as_array().unwrap() {
+            let inv = &frame["payload"]["huddleInvitation"];
+            if inv["eventType"] == "huddle_started"
+                && inv["state"] == "unread"
+                && let Some(id) = inv["activityItemId"].as_i64()
+            {
+                early_missed.remove(&id);
+            }
+        }
+        early_missed.retain(|id, created_at| {
+            items_snapshot
+                .get(id)
+                .is_some_and(|(_, _, current)| current == created_at)
+        });
+
+        let frames = obj["frames"].as_array_mut().unwrap();
+        let mut kept = Vec::with_capacity(frames.len());
+        for mut frame in frames.drain(..) {
+            let mut drop_frame = false;
+            if let Some(inv) = frame
+                .get_mut("payload")
+                .and_then(|p| p.get_mut("huddleInvitation"))
+                .and_then(Value::as_object_mut)
+                && let Some(id) = inv
+                    .get("activityItemId")
+                    .and_then(Value::as_i64)
+                    .filter(|&id| id != 0)
+            {
+                let event_type = inv.get("eventType").and_then(Value::as_str).unwrap_or("");
+                let state = inv.get("state").and_then(Value::as_str).unwrap_or("");
+                if event_type == "huddle_ended" {
+                    match early_missed.entry(id) {
+                        std::collections::btree_map::Entry::Occupied(_) => {
+                            drop_frame = true;
+                        }
+                        std::collections::btree_map::Entry::Vacant(slot) => {
+                            if let Some((et, st, created_at)) = items_snapshot.get(&id)
+                                && et == "huddle_started"
+                                && st != "handled"
+                            {
+                                slot.insert(created_at.clone());
+                            }
+                        }
+                    }
+                } else if event_type == "huddle_missed"
+                    && state == "unread"
+                    && early_missed.contains_key(&id)
+                {
+                    drop_frame = true;
+                } else if event_type == "huddle_started"
+                    && matches!(state, "read" | "handled")
+                    && early_missed.contains_key(&id)
+                {
+                    inv.insert("eventType".into(), json!("huddle_missed"));
+                }
+            }
+            if !drop_frame {
+                kept.push(frame);
+            }
+        }
+        *frames = kept;
+
+        for item in obj["items"].as_array_mut().unwrap() {
+            if let Some(id) = item["id"].as_i64()
+                && early_missed.contains_key(&id)
+                && item["event_type"] == "huddle_started"
+            {
+                item["event_type"] = json!("huddle_missed");
+            }
+        }
+    }
+}
+
 fn partition(part: usize) {
     let oracle = oracle();
     assert_eq!(
@@ -399,9 +501,7 @@ fn partition(part: usize) {
             }
         };
         let mut expected = case["phases"].clone();
-        for phase in expected.as_array_mut().unwrap() {
-            phase.as_object_mut().unwrap().remove("banners");
-        }
+        prepare_expected_phases(&mut expected);
         observations.push(json!({"spec":case["spec"],"phases":actual}));
         if actual != *expected.as_array().unwrap() {
             let phase = actual
@@ -447,9 +547,7 @@ fn named_regression(name: &str) {
         .find(|case| case["spec"]["name"] == name)
         .unwrap();
     let mut expected = case["phases"].clone();
-    for phase in expected.as_array_mut().unwrap() {
-        phase.as_object_mut().unwrap().remove("banners");
-    }
+    prepare_expected_phases(&mut expected);
     assert_eq!(json!(run_case(case)), expected, "{name}");
 }
 #[test]

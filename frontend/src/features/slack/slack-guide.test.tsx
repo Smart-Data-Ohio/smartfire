@@ -10,11 +10,17 @@ import {
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SlackPersonal } from "../../gen/SlackPersonal.ts";
+import type { SlackPersonalCatalog } from "../../gen/SlackPersonalCatalog.ts";
 import type { SlackRunRow } from "../../gen/SlackRunRow.ts";
 import { mutations } from "../../store/store.ts";
 import { slack } from "../../sync/admin.ts";
 import { PersonalSlackSection } from "./personal-slack-section.tsx";
-import { personalGuideProgress, shouldOfferSlackPrompt } from "./slack-guide.tsx";
+import {
+  LINKED_EMAIL_FACT_TITLE,
+  personalGuideProgress,
+  shouldOfferSlackPrompt,
+} from "./slack-guide.tsx";
+import { RESUME_KEY } from "./slack-import-flow.ts";
 import { isSlackPromptDismissed, SlackImportPrompt } from "./slack-import-prompt.tsx";
 
 const VIEWER_ID = 42;
@@ -37,7 +43,47 @@ function personalPage(overrides: Partial<SlackPersonal> = {}): SlackPersonal {
     connection: { state: "none" },
     connectPath: "/slack/oauth/start?return_to=%2Fslack%2Fimports",
     runs: [],
+    activeRun: null,
     ...overrides,
+  };
+}
+
+const NOW = Date.now();
+
+/** A scan that finished a minute ago with one matched DM. */
+function catalog(): SlackPersonalCatalog {
+  return {
+    scanId: 3,
+    status: "completed",
+    activeCount: 1,
+    checkedCount: 2,
+    totalCount: 2,
+    skippedEmpty: 1,
+    skippedStale: 0,
+    error: null,
+    startedAt: new Date(NOW - 120_000).toISOString(),
+    finishedAt: new Date(NOW - 60_000).toISOString(),
+    conversations: [
+      {
+        id: "D1",
+        name: "Grace Hopper",
+        kind: "im",
+        selfDm: false,
+        lastMessageAt: new Date(NOW - 3_600_000).toISOString(),
+        peers: [
+          {
+            slackUserId: "U2",
+            name: "Grace Hopper",
+            email: "grace@example.com",
+            suggestedUserId: 7,
+            matchSource: "verified",
+            verified: true,
+          },
+        ],
+        coverage: null,
+      },
+    ],
+    users: [{ id: 7, name: "Grace Hopper", email: "grace@example.com", avatarUrl: "/u/7" }],
   };
 }
 
@@ -52,7 +98,11 @@ async function renderWithPrompt(initialPath: string): Promise<() => string> {
     ),
   });
 
-  const home = createRoute({ getParentRoute: () => root, path: "/", component: () => <p>Home</p> });
+  const home = createRoute({
+    getParentRoute: () => root,
+    path: "/",
+    component: () => <Link to="/settings/slack">Slack settings</Link>,
+  });
 
   const settings = createRoute({
     getParentRoute: () => root,
@@ -126,27 +176,18 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   localStorage.clear();
+  sessionStorage.clear();
   mutations.reset();
   vi.restoreAllMocks();
 });
 
 describe("personal Slack guide progress", () => {
-  it("tracks step 1 -> 2 -> 3 -> 4 -> done as a person progresses", () => {
+  it("tracks connect -> scan -> importing -> done as a person progresses", () => {
     expect(personalGuideProgress(personalPage()).activeStep).toBe(1);
 
     expect(
       personalGuideProgress(personalPage({ connection: { state: "connected" } })).activeStep,
     ).toBe(2);
-
-    const afterPreview = personalGuideProgress(
-      personalPage({
-        connection: { state: "connected" },
-        runs: [runRow({ id: 7, mode: "dry_run", status: "completed" })],
-      }),
-    );
-
-    expect(afterPreview.activeStep).toBe(3);
-    expect(afterPreview.latestCompletedPreviewId).toBe(7);
 
     expect(
       personalGuideProgress(
@@ -167,26 +208,13 @@ describe("personal Slack guide progress", () => {
     ).toBe("done");
   });
 
-  it("gives active previews, undos, and second imports precedence over completed runs", () => {
-    const activePreview = personalGuideProgress(
-      personalPage({
-        connection: { state: "connected" },
-        runs: [
-          runRow({ id: 14, mode: "dry_run", status: "running" }),
-          runRow({ id: 7, mode: "dry_run", status: "completed" }),
-        ],
-      }),
-    );
-
-    expect(activePreview.activeStep).toBe(2);
-    expect(activePreview.activeRun).toEqual({ id: 14, mode: "dry_run", status: "running" });
-
+  it("gives active runs precedence over completed ones, and old previews no step of their own", () => {
     const undoing = personalGuideProgress(
       personalPage({
         connection: { state: "connected" },
         runs: [
           runRow({ id: 15, mode: "import", status: "undoing" }),
-          runRow({ id: 7, mode: "dry_run", status: "completed" }),
+          runRow({ id: 9, mode: "import", status: "completed" }),
         ],
       }),
     );
@@ -194,31 +222,14 @@ describe("personal Slack guide progress", () => {
     expect(undoing.activeStep).toBe(4);
     expect(undoing.activeRun).toEqual({ id: 15, mode: "import", status: "undoing" });
 
-    const secondImport = personalGuideProgress(
-      personalPage({
-        connection: { state: "connected" },
-        runs: [
-          runRow({ id: 16, mode: "import", status: "queued" }),
-          runRow({ id: 9, mode: "import", status: "completed" }),
-        ],
-      }),
-    );
-
-    expect(secondImport.activeStep).toBe(4);
-    expect(secondImport.activeRun).toEqual({ id: 16, mode: "import", status: "queued" });
-
-    const newerPreview = personalGuideProgress(
-      personalPage({
-        connection: { state: "connected" },
-        runs: [
-          runRow({ id: 18, mode: "dry_run", status: "completed" }),
-          runRow({ id: 9, mode: "import", status: "completed" }),
-        ],
-      }),
-    );
-
-    expect(newerPreview.activeStep).toBe(3);
-    expect(newerPreview.latestCompletedPreviewId).toBe(18);
+    expect(
+      personalGuideProgress(
+        personalPage({
+          connection: { state: "connected" },
+          runs: [runRow({ id: 7, mode: "dry_run", status: "completed" })],
+        }),
+      ).activeStep,
+    ).toBe(2);
   });
 
   it("offers the prompt only when workspace import is ready and no run is active or completed", () => {
@@ -229,11 +240,6 @@ describe("personal Slack guide progress", () => {
         personalPage({ runs: [runRow({ mode: "dry_run", status: "completed" })] }),
       ),
     ).toBe(true);
-    expect(
-      shouldOfferSlackPrompt(
-        personalPage({ runs: [runRow({ mode: "dry_run", status: "running" })] }),
-      ),
-    ).toBe(false);
     expect(
       shouldOfferSlackPrompt(
         personalPage({ runs: [runRow({ mode: "import", status: "running" })] }),
@@ -258,25 +264,32 @@ describe("personal Slack guide progress", () => {
 });
 
 describe("SlackImportPrompt", () => {
-  it("shows the guided prompt, opens the plain-English walkthrough dialog, and jumps to import", async () => {
+  it("shows the walkthrough, then opens the DM import modal in place", async () => {
     vi.spyOn(slack, "personal").mockResolvedValue(personalPage());
+    vi.spyOn(slack, "personalCatalog").mockResolvedValue(catalog());
 
     const pathname = await renderWithPrompt("/");
     const prompt = await screen.findByRole("region", { name: "Import your Slack history" });
 
     fireEvent.click(within(prompt).getByRole("button", { name: "How it works" }));
 
-    const dialog = await screen.findByRole("dialog", {
+    const guide = await screen.findByRole("dialog", {
       name: "Import your personal Slack history",
     });
 
-    expect(within(dialog).getByText("Connect your Slack account")).toBeTruthy();
-    expect(within(dialog).getByText("Your privacy:")).toBeTruthy();
+    expect(within(guide).getByText("Connect your Slack account")).toBeTruthy();
+    expect(within(guide).getByText("Your privacy:")).toBeTruthy();
+    expect(within(guide).queryByText(/private channels/)).toBeNull();
+    expect(within(guide).getByRole("link", { name: "Profile settings" }).getAttribute("href")).toBe(
+      "/app/settings",
+    );
 
-    fireEvent.click(within(dialog).getByRole("button", { name: "Go to Slack import" }));
+    fireEvent.click(within(guide).getByRole("button", { name: "Import from Slack" }));
 
-    await waitFor(() => expect(pathname()).toBe("/settings/slack"));
-    expect(screen.queryByRole("region", { name: "Import your Slack history" })).toBeNull();
+    const modal = await screen.findByRole("dialog", { name: "Import your Slack DMs" });
+
+    expect(await within(modal).findByRole("link", { name: "Connect Slack" })).toBeTruthy();
+    expect(pathname()).toBe("/");
   });
 
   it("clears cached eligibility on settings entry so a failed refresh does not re-show stale prompt", async () => {
@@ -287,11 +300,11 @@ describe("SlackImportPrompt", () => {
       .mockRejectedValueOnce(new Error("offline"));
 
     const pathname = await renderWithPrompt("/");
-    const prompt = await screen.findByRole("region", { name: "Import your Slack history" });
 
-    fireEvent.click(within(prompt).getByRole("button", { name: "Import from Slack" }));
+    await screen.findByRole("region", { name: "Import your Slack history" });
+    fireEvent.click(screen.getByRole("link", { name: "Slack settings" }));
     await waitFor(() => expect(pathname()).toBe("/settings/slack"));
-    await screen.findByRole("heading", { name: "How it works" });
+    await screen.findByRole("heading", { name: "Your Slack connection" });
 
     fireEvent.click(screen.getByRole("link", { name: "Back to home" }));
     await waitFor(() => expect(pathname()).toBe("/"));
@@ -339,88 +352,82 @@ describe("SlackImportPrompt", () => {
   });
 });
 
-describe("PersonalSlackSection walkthrough", () => {
-  it("shows the step-by-step guide, Good to know, and a direct link to a finished preview", async () => {
+describe("PersonalSlackSection", () => {
+  it("offers the DM import and lists imports with an Undo for a completed one", async () => {
     vi.spyOn(slack, "personal").mockResolvedValue(
       personalPage({
         connection: { state: "connected" },
-        runs: [runRow({ id: 12, mode: "dry_run", status: "completed" })],
+        runs: [
+          runRow({ id: 31, mode: "import", status: "completed" }),
+          runRow({ id: 12, mode: "dry_run", status: "completed" }),
+        ],
       }),
     );
+    vi.spyOn(slack, "personalCatalog").mockResolvedValue(catalog());
 
     await renderWithPrompt("/settings/slack");
 
-    expect(await screen.findByRole("heading", { name: "How it works" })).toBeTruthy();
+    const start = await screen.findByRole("button", { name: "Import DMs from Slack" });
+    const imports = screen.getByRole("list", { name: "Your imports" });
+
+    expect(within(imports).getByRole("link", { name: "Import #31" }).getAttribute("href")).toBe(
+      "/app/settings/slack/31",
+    );
+    expect(within(imports).getByRole("button", { name: "Undo" })).toBeTruthy();
+    expect(within(imports).queryByText(/#12/)).toBeNull();
     expect(screen.getByRole("heading", { name: "Good to know" })).toBeTruthy();
 
-    const previewLink = screen.getByRole("link", {
-      name: /Review preview #12 and pick conversations/,
-    });
+    fireEvent.click(start);
 
-    expect(previewLink.getAttribute("href")).toBe("/app/settings/slack/12");
+    const modal = await screen.findByRole("dialog", { name: "Import your Slack DMs" });
+
+    expect(await within(modal).findByRole("checkbox", { name: "Grace Hopper" })).toBeTruthy();
   });
 
-  it("links to an active preview instead of an older completed preview", async () => {
+  it("follows an active import instead of starting another", async () => {
     vi.spyOn(slack, "personal").mockResolvedValue(
       personalPage({
         connection: { state: "connected" },
-        runs: [
-          runRow({ id: 21, mode: "dry_run", status: "running" }),
-          runRow({ id: 12, mode: "dry_run", status: "completed" }),
-        ],
+        activeRun: { id: 40, kind: "personal", mode: "import", status: "running" },
+        runs: [runRow({ id: 40, mode: "import", status: "running" })],
       }),
     );
 
     await renderWithPrompt("/settings/slack");
 
-    const activeLink = await screen.findByRole("link", {
-      name: /Preview #21 is in progress — view status/,
-    });
-
-    expect(activeLink.getAttribute("href")).toBe("/app/settings/slack/21");
-    expect(screen.getByText(/Your preview is scanning your Slack conversations/)).toBeTruthy();
-    expect(screen.queryByRole("link", { name: /Review preview #12/ })).toBeNull();
+    expect(await screen.findByRole("button", { name: "View active import" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Import DMs from Slack" })).toBeNull();
   });
 
-  it("links to an active undo instead of offering to import a preview", async () => {
+  it("reopens the modal once after the Slack sign-in round trip", async () => {
+    sessionStorage.setItem(RESUME_KEY, "personal");
     vi.spyOn(slack, "personal").mockResolvedValue(
-      personalPage({
-        connection: { state: "connected" },
-        runs: [
-          runRow({ id: 25, mode: "import", status: "undoing" }),
-          runRow({ id: 12, mode: "dry_run", status: "completed" }),
-        ],
-      }),
+      personalPage({ connection: { state: "connected" } }),
     );
+    vi.spyOn(slack, "personalCatalog").mockResolvedValue(catalog());
 
     await renderWithPrompt("/settings/slack");
 
-    const undoLink = await screen.findByRole("link", {
-      name: /Undo #25 is in progress — wait for it to finish/,
-    });
-
-    expect(undoLink.getAttribute("href")).toBe("/app/settings/slack/25");
-    expect(screen.getByText(/Your undo is running in the background/)).toBeTruthy();
-    expect(screen.queryByRole("link", { name: /Review preview #12/ })).toBeNull();
+    expect(await screen.findByRole("dialog", { name: "Import your Slack DMs" })).toBeTruthy();
+    expect(sessionStorage.getItem(RESUME_KEY)).toBeNull();
   });
 
-  it("shows the review link for a new preview completed after an earlier import", async () => {
-    vi.spyOn(slack, "personal").mockResolvedValue(
-      personalPage({
-        connection: { state: "connected" },
-        runs: [
-          runRow({ id: 30, mode: "dry_run", status: "completed" }),
-          runRow({ id: 15, mode: "import", status: "completed" }),
-        ],
-      }),
+  it("tells someone whose Slack email differs to link it in their profile, and links there", async () => {
+    vi.spyOn(slack, "personal").mockResolvedValue(personalPage());
+
+    const pathname = await renderWithPrompt("/settings/slack");
+    const fact = (await screen.findByText(`${LINKED_EMAIL_FACT_TITLE}:`)).closest("li");
+
+    expect(fact?.textContent).toContain(
+      "If your Slack account uses another email address, add it under Email addresses in Profile settings.",
     );
+    expect(fact?.textContent).toContain("moves over any unclaimed placeholder");
+    expect(fact?.textContent).toContain("Connecting Slack also moves your unclaimed placeholder");
 
-    await renderWithPrompt("/settings/slack");
+    const profile = within(fact ?? document.body).getByRole("link", { name: "Profile settings" });
 
-    const reviewLink = await screen.findByRole("link", {
-      name: /Review preview #30 and pick conversations/,
-    });
-
-    expect(reviewLink.getAttribute("href")).toBe("/app/settings/slack/30");
+    expect(profile.getAttribute("href")).toBe("/app/settings");
+    fireEvent.click(profile);
+    await waitFor(() => expect(pathname()).toBe("/settings"));
   });
 });

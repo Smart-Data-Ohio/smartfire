@@ -66,9 +66,6 @@
 
         if (theme === "light" || theme === "dark") {
           root.dataset.theme = theme;
-          for (const meta of document.querySelectorAll('meta[name="theme-color"][data-scheme]')) {
-            meta.media = meta.dataset.scheme === theme ? "all" : "not all";
-          }
         }
         root.dataset.textSize = ["smaller", "small", "large", "larger", "extra_large", "largest"].includes(boot.textSize)
           ? boot.textSize
@@ -85,18 +82,63 @@
           root.style.setProperty("--font-features", "normal");
         }
 
-        // A colour palette, by name: its tokens are built in here from src/lib/palette.ts
-        // (vite.config.ts), the values the SPA sets when it starts. Nothing stored is applied.
+        // A colour palette, by name: its tokens and the shared custom-palette resolver are built
+        // in here from src/lib/palette-table.ts, so first paint and hydration produce identical
+        // tokens. Nothing stored is applied.
+        const palettes = ["smartfire", "graphite", "ocean", "forest", "ember", "rose"];
         const presets = {/*palettes*/};
-        const palette = choice("palette", ["smartfire", "graphite", "ocean", "forest", "ember", "rose"], "smartfire");
+        const baseColours = {/*baseColours*/};
+        const createResolver = {/*customPaletteResolver*/};
+        const resolver = createResolver(presets, baseColours);
+        const palette = choice("palette", palettes, "smartfire");
 
         if (typeof palette === "string" && Object.hasOwn(presets, palette)) {
           root.dataset.palette = palette;
           for (const [name, value] of Object.entries(presets[palette])) root.style.setProperty(name, value);
         }
-        if (!Object.hasOwn(device, "palette") && personal.tokens && typeof personal.tokens === "object") {
-          for (const [name, value] of Object.entries(personal.tokens)) {
-            if (name.startsWith("--") && typeof value === "string") root.style.setProperty(name, value);
+
+        const activeTheme =
+          theme === "light" || theme === "dark"
+            ? theme
+            : typeof window.matchMedia === "function" && window.matchMedia("(prefers-color-scheme: dark)").matches
+              ? "dark"
+              : "light";
+
+        const copyTokens = (src) => {
+          if (!src || typeof src !== "object" || Array.isArray(src)) return undefined;
+          const dst = {};
+          for (const [k, v] of Object.entries(src)) {
+            if (k.startsWith("--") && typeof v === "string") dst[k] = v;
+          }
+          return dst;
+        };
+
+        const hasDevicePalette = palettes.includes(device.palette);
+        const custom = hasDevicePalette
+          ? { light: {}, dark: {} }
+          : resolver.resolveAccountCustomTokens({
+              tokens: copyTokens(personal.tokens),
+              lightTokens: copyTokens(personal.lightTokens),
+              darkTokens: copyTokens(personal.darkTokens),
+            });
+
+        if (!hasDevicePalette) {
+          const bootApplied = [];
+          for (const [name, value] of resolver.resolvedThemeTokens(custom, palette, activeTheme)) {
+            root.style.setProperty(name, value);
+            bootApplied.push(name);
+          }
+          if (bootApplied.length) root.dataset.bootCustomTokens = bootApplied.join(" ");
+        }
+
+        const sidebar = resolver.effectiveSidebarHex(custom, palette);
+        for (const meta of document.querySelectorAll('meta[name="theme-color"][data-scheme]')) {
+          const scheme = meta.dataset.scheme;
+          if (scheme === "light" || scheme === "dark") {
+            meta.content = sidebar[scheme];
+          }
+          if (theme === "light" || theme === "dark") {
+            meta.media = scheme === theme ? "all" : "not all";
           }
         }
       })();

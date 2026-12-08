@@ -10,6 +10,7 @@ import type { ActivityItem } from "../../src/gen/ActivityItem.ts";
 import type { ActivityItemChanged } from "../../src/gen/ActivityItemChanged.ts";
 import type { ActivityList } from "../../src/gen/ActivityList.ts";
 import type { ActivitySource } from "../../src/gen/ActivitySource.ts";
+import type { ActivitySourceType } from "../../src/gen/ActivitySourceType.ts";
 import type { ActivityState } from "../../src/gen/ActivityState.ts";
 import type { ActivityTab } from "../../src/gen/ActivityTab.ts";
 import type { ActivityUnreadCount } from "../../src/gen/ActivityUnreadCount.ts";
@@ -18,6 +19,8 @@ import { type Json, stringField } from "../json.ts";
 import type { ScheduledHooks } from "../s2/composer.ts";
 import { firstId, type Route, route, type S2Context } from "../s2/context.ts";
 import { canAccessThread, iso } from "../s2/model.ts";
+import { inSidebar } from "../seed.ts";
+import type { Outgoing } from "../sync.ts";
 import type { Namer } from "./conversations.ts";
 import { activityStateOf, beforeOf, keysetPage, oneOf, withActivityState } from "./model.ts";
 import { droppedSource } from "./sources.ts";
@@ -55,6 +58,16 @@ export const TAB_TYPES: Readonly<
 
 const ACTIONS: readonly ActivityAction[] = ["read", "unread", "handled", "unhandled"];
 
+/** Source types whose unread badge counts follow room/category mute (`unmuted_activity_sql`). */
+const MUTED_ROOM_SOURCE_TYPES = new Set<ActivitySourceType>([
+  "message",
+  "saved_item",
+  "work_thread_event",
+  "board_sla_nudge",
+  "huddle_grant",
+  "event",
+]);
+
 /** An item to record: what happened, what it's about, and when. */
 export interface ActivityDraft {
   readonly eventType: ActivityEventType;
@@ -84,6 +97,8 @@ export interface Activity {
   ): void;
   /** The viewer's unread items across every type. */
   unreadCount(): number;
+  /** Marks matching reachable unread items read and publishes one `activity.read` event. */
+  markWhereRead(matches: (item: ActivityItem) => boolean): void;
 }
 
 /** Whether `tab` shows items of `type`. */
@@ -132,7 +147,10 @@ function actionOf(body: Json | undefined): ActivityAction {
 }
 
 /** Creates the activity module. */
-export function createActivity(ctx: S2Context): Activity {
+export function createActivity(
+  ctx: S2Context,
+  isRoomMuted: (roomId: number) => boolean = () => false,
+): Activity {
   const items = () => ctx.world().activity;
 
   const reachable = (item: ActivityItem): boolean => {
@@ -145,8 +163,18 @@ export function createActivity(ctx: S2Context): Activity {
   const unreadCount = () => {
     let count = 0;
 
-    for (const item of items().values())
-      if (reachable(item) && activityStateOf(item) === "unread") count++;
+    for (const item of items().values()) {
+      const roomId = item.source.roomId;
+
+      const suppressedByRoomMute =
+        roomId !== null &&
+        MUTED_ROOM_SOURCE_TYPES.has(item.source.sourceType) &&
+        isRoomMuted(roomId);
+
+      if (reachable(item) && activityStateOf(item) === "unread" && !suppressedByRoomMute) {
+        count++;
+      }
+    }
 
     return count;
   };
@@ -280,10 +308,113 @@ export function createActivity(ctx: S2Context): Activity {
     }
   };
 
+  const markAllRead = (): ActivityUnreadCount => {
+    const readAt = iso(ctx.now());
+    const affectedRooms = new Set<number>();
+    let changed = false;
+
+    for (const item of [...items().values()]) {
+      if (!reachable(item) || activityStateOf(item) !== "unread") continue;
+
+      const next = applyAction(item, "read", readAt);
+
+      if (next !== item) {
+        items().set(item.id, next);
+        changed = true;
+
+        if (item.source.sourceType === "message" && item.source.roomId !== null) {
+          affectedRooms.add(item.source.roomId);
+        }
+      }
+    }
+
+    if (changed) {
+      ctx.world().activityRevision++;
+    }
+
+    const readRevision = ctx.world().activityRevision;
+
+    const events: Outgoing[] = [
+      {
+        topic: "user",
+        type: "activity.read",
+        data: { itemIds: null, readAt, readRevision, ...unreadSnapshot() },
+      },
+    ];
+
+    const remainingMentionsByRoom = new Map<number, number>();
+
+    for (const item of items().values()) {
+      if (
+        reachable(item) &&
+        activityStateOf(item) === "unread" &&
+        item.source.sourceType === "message" &&
+        item.eventType === "mention" &&
+        item.source.roomId !== null
+      ) {
+        remainingMentionsByRoom.set(
+          item.source.roomId,
+          (remainingMentionsByRoom.get(item.source.roomId) ?? 0) + 1,
+        );
+      }
+    }
+
+    for (const record of ctx.world().rooms.values()) {
+      const expected = remainingMentionsByRoom.get(record.room.id) ?? 0;
+      const reconciled = record.mentionCount !== expected;
+
+      if (reconciled) {
+        record.mentionCount = expected;
+      }
+
+      if ((reconciled || affectedRooms.has(record.room.id)) && inSidebar(record)) {
+        events.push({
+          topic: "user",
+          type: "sidebar.row.upserted",
+          data: ctx.sidebarRow(record),
+        });
+      }
+    }
+
+    ctx.publish(events);
+
+    return unreadSnapshot();
+  };
+
+  const markWhereRead = (matches: (item: ActivityItem) => boolean) => {
+    const readAt = iso(ctx.now());
+    const itemIds: number[] = [];
+
+    for (const item of [...items().values()]) {
+      if (!reachable(item) || activityStateOf(item) !== "unread" || !matches(item)) continue;
+
+      const next = applyAction(item, "read", readAt);
+
+      if (next !== item) {
+        items().set(item.id, next);
+        itemIds.push(item.id);
+      }
+    }
+
+    if (itemIds.length > 0) {
+      ctx.world().activityRevision++;
+      const readRevision = ctx.world().activityRevision;
+
+      ctx.publish([
+        {
+          topic: "user",
+          type: "activity.read",
+          data: { itemIds, readAt, readRevision, ...unreadSnapshot() },
+        },
+      ]);
+    }
+  };
+
   return {
     routes: [
       route("GET", /^\/activity$/, (request) => ok(list(request.query))),
       route("GET", /^\/activity\/unread_count$/, () => ok(unreadSnapshot())),
+      route("POST", /^\/activity\/read$/, () => ok(markAllRead())),
       route("PATCH", /^\/activity\/(\d+)$/, (request) => {
         const id = firstId(request);
 
@@ -297,6 +428,7 @@ export function createActivity(ctx: S2Context): Activity {
     removeWhere,
     updateSourceWhere,
     unreadCount,
+    markWhereRead,
   };
 }
 

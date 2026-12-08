@@ -353,11 +353,90 @@ async fn github_agent_request_revalidation_preserves_authentication_usage_stamps
         tx.conn().execute("UPDATE agents SET last_seen_at=? WHERE id=881",[original])?;
         let account=Account::for_user(tx.conn(),813)?.unwrap();
         let reply=crate::integrations::github::approval_requests::create(tx,crate::integrations::github::approval_requests::Request {user_id:813,room_id:815,pr_id:Some(816),secret:"fixture-agent-secret".into(),account,submitted:json!({"kind":"comment","body":"hi"})})?;
-        assert_eq!(reply.status,202);
+        assert!(matches!(reply, Ok(receipt) if receipt.status == 202));
         let credential=AgentCredential::find(tx.conn(),882)?.unwrap();
         assert_eq!(credential.last_used_ip.as_deref(),Some("203.0.113.7"));
         assert_eq!(credential.last_used_at,Some(original));
         let stamp:Option<campfire_db::Timestamp>=tx.conn().query_row("SELECT last_seen_at FROM agents WHERE id=881",[],|r|r.get(0))?;
         assert_eq!(stamp,Some(original));Ok(())
     }).await.unwrap();
+}
+
+#[tokio::test]
+async fn github_swarm_approval_requests_check_requested_and_replayed_boards() {
+    use campfire_db::{
+        AgentGrant, ChannelThread, NewChannelThread, NewGrant, models::swarm::boards,
+    };
+
+    let f = fixture(&json!({"other_member":true})).await;
+    let db = &f.app.db;
+    db.write_durable(|tx| {
+        tx.conn().execute("UPDATE rooms SET type='Rooms::Board' WHERE id=815", [])?;
+        for (room, capability) in [(815, "read_messages"), (825, "external_action")] {
+            AgentGrant::create(tx, NewGrant {
+                agent_id: 881, room_id: Some(room), granted_by_id: 811,
+                capability: capability.into(), ..Default::default()
+            })?;
+        }
+        let thread = ChannelThread::create(tx, NewChannelThread {
+            room_id: 825, creator_id: 811, name: Some("Other PR discussion".into()),
+            ..Default::default()
+        })?;
+        tx.conn().execute(
+            "INSERT INTO github_pull_request_threads (github_pull_request_id,room_id,channel_thread_id,created_at,updated_at) VALUES (816,825,?,?,?)",
+            params![thread.id, tx.now(), tx.now()],
+        )?;
+        tx.conn().execute(
+            "INSERT INTO github_pull_requests (id,owner,repo,number,title,state,private,created_at,updated_at)
+             VALUES (826,'rails','rails',13,'Unlinked PR','open',0,?,?)",
+            params![tx.now(), tx.now()],
+        )?;
+        boards::set_enabled(tx, 815, 811, true)?;
+        Ok(())
+    }).await.unwrap();
+
+    let request = |room, pr, external: &str| {
+        let path = format!("/rooms/{room}/agents/github/pull_request_actions");
+        let body = json!({"pull_request_id":pr, "kind":"comment", "body":"Review note", "external_id":external});
+        let f = &f;
+        async move { post(f, &path, body, "fixture-agent-secret").await }
+    };
+    for pr in [816, 826, i64::MAX] {
+        let (status, _, denied) = request(815, pr, "not-enrolled").await;
+        assert_eq!(status, 403, "{denied}");
+        assert_eq!(denied, json!({"error":"forbidden"}));
+    }
+    db.write_durable(|tx| boards::set_enrolled(tx, 815, 881, 811, true))
+        .await
+        .unwrap();
+    let (status, _, created) = request(815, 816, "board-pr").await;
+    assert_eq!(status, 202, "{created}");
+    let (status, _, replay) = request(825, 816, "board-pr").await;
+    assert_eq!(status, 200, "{replay}");
+    assert_eq!(replay, created);
+    db.write_durable(|tx| boards::set_enrolled(tx, 815, 881, 811, false))
+        .await
+        .unwrap();
+
+    for (room, id, status) in [(815, "revoked", 403), (825, "board-pr", 404)] {
+        let (actual, _, denied) = request(room, 816, id).await;
+        assert_eq!(actual, status, "{denied}");
+        assert!(denied["id"].is_null(), "{denied}");
+    }
+    let id = created["id"].as_i64().unwrap();
+    db.read(move |conn| {
+        let count: i64 = conn.query_row(
+            "SELECT count(*) FROM agent_exposures e JOIN swarm_items i ON i.id=e.source_id
+             WHERE e.agent_id=881 AND i.room_id=815 AND i.source_id=?",
+            [format!("approval:{id}")],
+            |row| row.get(0),
+        )?;
+        assert_eq!(count, 2);
+        for external in ["not-enrolled", "revoked"] {
+            assert!(AgentApproval::find_by_external_id(conn, 881, external)?.is_none());
+        }
+        Ok(())
+    })
+    .await
+    .unwrap();
 }

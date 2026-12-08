@@ -5,6 +5,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { ApiClient, ApiConfig, type ApiRequest, Navigation } from "../api/client.ts";
 import { ApiErrorResponse, SudoRequired, TwoFactorRequired } from "../api/errors.ts";
+import { connectGoogle } from "../api/settings-endpoints.ts";
 import { onTwoFactorRequirement } from "../api/two-factor-gate.ts";
 import type { SudoMethod } from "../gen/SudoMethod.ts";
 import type { SudoRetry } from "../gen/SudoRetry.ts";
@@ -851,6 +852,39 @@ const leaveForGoogle = (gate: ConfirmationGate, writes: readonly ApiRequest[]) =
   });
 
 describe("the Google round trip", () => {
+  it.live("replays Drive consent and returns its navigation after Google confirms sudo", () => {
+    const location = "https://accounts.google.com/o/oauth2/v2/auth?state=fixture";
+
+    const { layer, seen, gate } = googleHarness({
+      respond: (entry, server) =>
+        entry.path === "/api/v1/google/connect" && server.fresh
+          ? { status: 200, body: { kind: "navigate", location } }
+          : null,
+    });
+
+    return Effect.gen(function* () {
+      const connect = yield* Effect.forkChild(connectGoogle(true));
+
+      yield* untilPrompt(gate);
+      expect((yield* startGoogle(gate, "/app/settings/integrations")).kind).toBe("navigate");
+      yield* Fiber.interrupt(connect);
+      expect(yield* resumeAfterGoogle(gate)).toMatchObject({
+        confirmed: true,
+        replayed: 1,
+        follow: location,
+      });
+      expect(writesTo(seen, "/google/connect").map((request) => request.body)).toEqual([
+        '{"features":["drive"]}',
+        '{"features":["drive"]}',
+      ]);
+      expect(continuations(seen)).toEqual([
+        ["GET", startedAttempt(seen)],
+        ["DELETE", startedAttempt(seen)],
+      ]);
+      expect((yield* resumeAfterGoogle(gate)).follow).toBeNull();
+    }).pipe(Effect.provide(layer));
+  });
+
   it.live("a multipart write is never kept for after Google: storage can't hold its body", () => {
     const { layer, gate } = googleHarness();
     const form = new FormData();
@@ -901,6 +935,9 @@ describe("the Google round trip", () => {
       // The kept write waits for the page to go; the secret never reaches storage.
       expect(kept.pollUnsafe()).toBeUndefined();
 
+      const draftToken = gate.draftToken("leaving");
+      expect(draftToken).toBeTruthy();
+      expect(gate.draftToken("returned")).toBeNull();
       const stored = sessionStorage.getItem(KEPT_KEY) ?? "";
 
       expect(stored).not.toContain("ghp_secret");
@@ -935,6 +972,7 @@ describe("the Google round trip", () => {
         kept: 0,
         unreachable: null,
       });
+      expect(gate.draftToken("returned")).toBe(draftToken);
       expect(sessionStorage.getItem(KEPT_KEY)).toBeNull();
       // The continuation was read for that attempt, then acknowledged once the replay was done.
       expect(continuations(seen)).toEqual([

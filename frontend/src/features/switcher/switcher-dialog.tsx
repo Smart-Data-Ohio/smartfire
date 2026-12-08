@@ -66,7 +66,12 @@ function ItemGlyph({ item }: { readonly item: SwitcherItem }) {
 
 function itemDetail(item: SwitcherItem): string | null {
   if (item.kind === "thread") {
-    return item.detail === null ? "Thread" : `in #${item.detail}`;
+    if (item.detail === null) {
+      return "Thread";
+    }
+
+    // A conversation goes by its people, not a channel's `#name`.
+    return item.roomKind === "direct" ? `in ${item.detail}` : `in #${item.detail}`;
   }
 
   if (item.kind === "joinable") {
@@ -133,8 +138,9 @@ const JOINABLE = { joinableOnly: true, limit: PER_JOIN_SECTION } as const;
  * The quick switcher (⌘K): type to jump to any room, person or recent thread. The sidebar's
  * rooms answer the first keystroke; the server's catalogue joins as soon as it arrives. With no
  * query it opens on your recent picks and unread conversations. ↑/↓ move, Enter opens, Esc
- * closes; picking someone you have no DM with yet opens one. Open channels you aren't in that
- * match come last, under "Channels you can join": picking one joins it and opens it.
+ * closes; picking someone you have no DM with yet opens one, and picking a DM you closed puts it
+ * back in the sidebar. Open channels you aren't in that match come last, under "Channels you can
+ * join": picking one joins it and opens it.
  */
 export default function SwitcherDialog({ open, onOpenChange }: SwitcherDialogProps) {
   const id = useId();
@@ -209,6 +215,20 @@ export default function SwitcherDialog({ open, onOpenChange }: SwitcherDialogPro
     onOpenChange(false);
   };
 
+  /**
+   * A 1:1 or group DM of the viewer's (not their notes), or a thread in one, that may be closed:
+   * not in the sidebar, or the sidebar hasn't loaded to say. Reopening one that isn't closed
+   * changes nothing.
+   */
+  const closedDirect = (item: SwitcherItem) =>
+    item.roomId !== null &&
+    (sidebar.status !== "ready" || sidebar.rows[item.roomId] === undefined) &&
+    ((item.kind === "person" && item.userId !== viewerId) ||
+      (item.kind === "room" && item.roomKind === "direct") ||
+      (item.kind === "thread" &&
+        item.roomKind === "direct" &&
+        item.roomId !== sidebar.noteToSelfRoomId));
+
   const choose = (item: SwitcherItem | undefined) => {
     if (item === undefined || busyKey !== null) {
       return;
@@ -235,6 +255,33 @@ export default function SwitcherDialog({ open, onOpenChange }: SwitcherDialogPro
             description: error.message,
             tone: "danger",
           });
+        },
+      );
+
+      return;
+    }
+
+    if (item.roomId !== null && !reopensNotes && closedDirect(item)) {
+      const roomId = item.roomId;
+      // A thread's item is named for the thread; the sidebar row is its conversation's.
+      const shown = item.kind === "thread" ? (item.detail ?? "the conversation") : item.label;
+
+      // A DM the viewer closed goes back in the sidebar as it opens (at the thread, for one of its
+      // threads); failing that, it still opens.
+      setBusyKey(item.key);
+      directs.reopen(roomId).then(
+        () => {
+          setBusyKey(null);
+          goTo(roomId, item.threadId);
+        },
+        (error: Error) => {
+          setBusyKey(null);
+          toast({
+            title: `Couldn't show ${shown} in the sidebar`,
+            description: error.message,
+            tone: "danger",
+          });
+          goTo(roomId, item.threadId);
         },
       );
 

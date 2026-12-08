@@ -65,8 +65,11 @@ export type RoomCategoryRemovedPin = Assert<
   Pinned<typeof RoomCategoryRemoved, GeneratedRoomCategoryRemoved>
 >;
 
-/** The body of `PUT /api/v1/rooms/:id/category`; open and closed channels only. */
-export const AssignRoomCategory = Schema.Struct({ roomCategoryId: Schema.NullOr(RoomCategoryId) });
+/** The body of `PUT /api/v1/rooms/:id/category`; any conversation kind. */
+export const AssignRoomCategory = Schema.Struct({
+  roomCategoryId: Schema.NullOr(RoomCategoryId),
+  unfavorite: Schema.optionalKey(Schema.Boolean),
+});
 
 export type AssignRoomCategory = typeof AssignRoomCategory.Type;
 

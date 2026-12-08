@@ -191,7 +191,7 @@ async fn preflight(c: &mut Ctx) -> Result {
     c.set_header("access-control-allow-methods", "GET, POST, OPTIONS");
     c.set_header(
         "access-control-allow-headers",
-        "Content-Type, Authorization",
+        "Content-Type, Authorization, MCP-Protocol-Version",
     );
     Ok(c.head(StatusCode::NO_CONTENT))
 }
@@ -276,6 +276,9 @@ async fn authorize(c: &mut Ctx) -> Result {
         return error_page(c, "invalid_redirect_uri");
     }
     let state = c.param_str("state").map(str::to_owned);
+    if state.as_deref().is_some_and(|state| state.len() > 8192) {
+        return error_page(c, "invalid_request");
+    }
     let overflow = authorization_error(c, &redirect, state.as_deref(), "invalid_request", None)?;
     c.on_session_cookie_overflow(overflow);
     let resource = canonical_resource(&issuer(c));
@@ -289,10 +292,7 @@ async fn authorize(c: &mut Ctx) -> Result {
         || !oauth::valid_challenge(&challenge)
     {
         Some("invalid_request")
-    } else if c
-        .param_str("resource")
-        .is_some_and(|value| value.trim_end_matches('/') != resource)
-    {
+    } else if !oauth::same_resource(c.param_str("resource"), &resource) {
         Some("invalid_target")
     } else if c
         .param_str("scope")
@@ -318,18 +318,36 @@ async fn authorize(c: &mut Ctx) -> Result {
     };
     // Count exactly the Rails JSON string the session serializer will encode,
     // including HTML escaping, before encryption and the metadata's Base64 layers.
-    if rails_compat::json_encode(&json!(&return_url)).len() > 1024 {
-        return authorization_error(c, &redirect, state.as_deref(), "invalid_request", None);
-    }
+    let return_url_too_long = rails_compat::json_encode(&json!(&return_url)).len() > 1024;
+    let session_checkpoint = c.snapshot_session();
     c.set_current(concerns::AuthenticationReturnUrl(return_url));
     let before = concerns::before_actions(c, Before::default()).await;
-    if matches!(&before, Err(Error::Halt(_))) {
-        // Include the sign-in page's CSRF now and reserve wire bytes for flash and
-        // pending second-factor fields. The final write still has an overflow refusal.
-        c.form_authenticity_token();
-        if !c.session_cookie_fits_with_headroom(1024) {
-            c.reset_session();
+    let saved_return_url = c
+        .take_current::<concerns::AuthenticationReturnUrl>()
+        .is_none();
+    if matches!(&before, Err(Error::Halt(_))) && saved_return_url {
+        // Only paths that actually persisted `RETURN_TO_KEY` (sign-in or 2FA enrollment) carry
+        // the return URL in the session cookie. Pending 2FA challenges and other halts leave it
+        // alone, so they must never be disturbed here.
+        if concerns::signed_in(c) {
+            // A signed-in owner sent to mandatory 2FA setup keeps their live session and gate
+            // redirect; roll back the provisional return URL so no oversized cookie is written.
+            if return_url_too_long || !c.session_cookie_fits_with_headroom(1024) {
+                c.restore_session(session_checkpoint);
+            }
+        } else if return_url_too_long {
+            // Roll back provisional session writes so the refusal emits no `_campfire_session`
+            // Set-Cookie and cannot overwrite another tab's concurrent sign-in state.
+            c.restore_session(session_checkpoint);
             return authorization_error(c, &redirect, state.as_deref(), "invalid_request", None);
+        } else {
+            // Include the sign-in page's CSRF now and reserve wire bytes for flash and
+            // pending second-factor fields. The final write still has an overflow refusal.
+            c.form_authenticity_token();
+            if !c.session_cookie_fits_with_headroom(1024) {
+                c.restore_session(session_checkpoint);
+                return authorization_error(c, &redirect, state.as_deref(), "invalid_request", None);
+            }
         }
     }
     before?;
@@ -574,7 +592,8 @@ async fn deny_consent(c: &mut Ctx) -> Result {
 async fn register(c: &mut Ctx) -> Result {
     public(c);
     let ip = c.request.remote_ip()?.to_string();
-    throttle_window(c, &format!("register:{ip}"), 10, 3600)?;
+    // Hosted connectors register from shared egress IPs, as do offices behind one NAT.
+    throttle_window(c, &format!("register:{ip}"), 120, 3600)?;
     let invalid = "invalid_client_metadata";
     if c.request.content_type().is_none_or(|value| {
         !value
@@ -761,7 +780,7 @@ async fn token(c: &mut Ctx) -> Result {
                             client_id: &client_id,
                             redirect_uri: input.get("redirect_uri").map(String::as_str),
                             verifier: value("code_verifier"),
-                            resource: value("resource"),
+                            resource: input.get("resource").map(String::as_str),
                             method,
                         },
                     )

@@ -494,6 +494,7 @@ describe("S3 DTO schemas", () => {
     roundTrips(RoomCategoryList, { categories: [categoryJson] });
     roundTrips(RoomCategoryRemoved, { id: 3 });
     roundTrips(AssignRoomCategory, { roomCategoryId: null });
+    roundTrips(AssignRoomCategory, { roomCategoryId: 3, unfavorite: true });
     roundTrips(MoveFavorite, { position: 0 });
     roundTrips(FavoriteList, { rows: [] });
     roundTrips(UpdateInvolvement, { involvement: "muted" });

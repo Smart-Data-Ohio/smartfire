@@ -3,7 +3,9 @@ import type { AuthResponse as WireResponse } from "../../gen/AuthResponse.ts";
 import type { ChallengeState as WireChallenge } from "../../gen/ChallengeState.ts";
 import type { FirstRunState as WireFirstRun } from "../../gen/FirstRunState.ts";
 import type { JoinPage as WireJoinPage } from "../../gen/JoinPage.ts";
+import type { PasswordResetState as WirePasswordReset } from "../../gen/PasswordResetState.ts";
 import type { SignedOutBoot as WireBoot } from "../../gen/SignedOutBoot.ts";
+import { UserId } from "./ids.ts";
 import type { Assert, Pinned } from "./pin.ts";
 
 export const ChallengeState = Schema.Struct({
@@ -11,10 +13,22 @@ export const ChallengeState = Schema.Struct({
   rememberDevice: Schema.Boolean,
 });
 
+export const Navigate = Schema.Struct({
+  kind: Schema.Literal("navigate"),
+  location: Schema.String,
+});
+
 export const AuthResponse = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("signedIn"), location: Schema.String }),
   Schema.Struct({ kind: Schema.Literal("secondFactorRequired"), challenge: ChallengeState }),
-  Schema.Struct({ kind: Schema.Literal("navigate"), location: Schema.String }),
+  Schema.Struct({
+    kind: Schema.Literal("navigate"),
+    location: Schema.String,
+    /** Signing out with a push endpoint: whether the server removed this person's row for it. */
+    pushSubscriptionRemoved: Schema.optionalKey(Schema.Boolean),
+    /** With `pushSubscriptionRemoved: true`: whose row it was (the session's owner). */
+    pushSubscriptionOwnerId: Schema.optionalKey(UserId),
+  }),
   Schema.Struct({
     kind: Schema.Literal("error"),
     fieldErrors: Schema.Record(Schema.String, Schema.Array(Schema.String)),
@@ -39,10 +53,12 @@ export const SignedOutBoot = Schema.Struct({
     password: Schema.Boolean,
     google: Schema.Boolean,
     googleDomains: Schema.Array(Schema.String),
+    passwordReset: Schema.Boolean,
   }),
   firstRunPending: Schema.Boolean,
   helpContact: SignInHelpContact,
   version: Schema.String,
+  signedIn: Schema.optionalKey(Schema.Boolean),
   csrfToken: Schema.String,
   /** A redirect's notice or alert (a refused Google sign-in), for this page load only. */
   flash: Schema.NullOr(
@@ -76,6 +92,20 @@ export const FirstRunState = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("pending"), csrfToken: Schema.String }),
   Schema.Struct({ kind: Schema.Literal("navigate"), location: Schema.String }),
 ]);
+
+/** A password reset endpoint's own answer: the request was taken, or the link works. */
+export const PasswordResetState = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("requested") }),
+  Schema.Struct({ kind: Schema.Literal("ready") }),
+]);
+
+/** A password reset endpoint's answer: its state, or a next action (a refusal, sign in). */
+export const PasswordResetAnswer = Schema.Union([
+  ...PasswordResetState.members,
+  ...AuthResponse.members,
+]);
+
+export type PasswordResetStatePin = Assert<Pinned<typeof PasswordResetState, WirePasswordReset>>;
 
 export type AuthResponsePin = Assert<Pinned<typeof AuthResponse, WireResponse>>;
 

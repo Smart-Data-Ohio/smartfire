@@ -16,7 +16,7 @@ use campfire_db::models::slack_import::SlackImport;
 use rusqlite::params;
 use serde_json::Value;
 use serde_json::json;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 #[tokio::test]
@@ -214,6 +214,78 @@ pub(crate) async fn import(
     panic!("fixture import did not finish");
 }
 #[tokio::test]
+async fn slack_import_records_folded_email_collisions_without_creating_users() {
+    use campfire_db::User;
+    use campfire_db::user::email_addresses::{Confirmation, EmailAddress};
+
+    for (stored, incoming, secondary) in [
+        ("strasse@slack.example", "straße@slack.example", true),
+        ("Équipe@example.com", "équipe@example.com", false),
+    ] {
+        let (db, crypto, _dir) = setup().await;
+        let id = start(&db).await;
+        db.write(move |tx| {
+            if secondary {
+                let user = User::find(tx.conn(), 1)?;
+                assert_eq!(
+                    EmailAddress::confirm(tx, &user, stored)?,
+                    Confirmation::Added
+                );
+            } else {
+                tx.conn()
+                    .execute("UPDATE users SET email_address = ? WHERE id = 1", [stored])?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let before = db.read(User::count).await.unwrap();
+        let (_server, network) = fake(vec![
+            Route::new("GET", "slack.com", "/api/users.list?limit=200", 200).body(
+                json!({"ok":true,"members":[{"id":"UCOLLISION","profile":{"email":incoming}}]})
+                    .to_string()
+                    .into_bytes(),
+            ),
+        ])
+        .await;
+        let store_db = db.clone();
+        perform_import(db.clone(), crypto, id, |run, lease, token| async move {
+            Runner::new(
+                SqlStore {
+                    db: store_db,
+                    lease: Some(lease),
+                    allowed_domains: HashSet::new(),
+                },
+                Client::with_network(token, None, false, network),
+                run,
+            )
+            .with_budget(Duration::ZERO)
+            .step()
+            .await
+        })
+        .await
+        .unwrap();
+
+        let row = run(&db, id).await;
+        assert_eq!(row.status, "failed", "{incoming}");
+        let error = row.error.unwrap();
+        assert!(error.contains("email address is already in use"), "{error}");
+        assert_eq!(db.read(User::count).await.unwrap(), before);
+        assert_eq!(
+            db.read(move |conn| users::mapped_id(
+                conn,
+                row.slack_workspace_id,
+                "user",
+                "UCOLLISION"
+            ))
+            .await
+            .unwrap(),
+            None
+        );
+    }
+}
+
+#[tokio::test]
 async fn slack_sql_store_full_workspace_import_persists_pages_and_finishes_all_rooms() {
     let (db, crypto, _dir) = setup().await;
     let id = start(&db).await;
@@ -262,6 +334,18 @@ async fn slack_sql_store_dry_run_collects_samples_without_domain_rows_or_reply_f
     let row = import(&db, crypto, id, network).await;
     assert!(array(&row.stats["samples"]).len() <= 20);
     assert!(!array(&row.stats["samples"]).is_empty());
+    let latest = |id: &str| {
+        array(&row.stats["conversations"])
+            .iter()
+            .find(|c| c["id"] == id)
+            .map(|c| c["latest"].clone())
+    };
+    assert_eq!(latest("CCHAN"), Some(json!("1700000011.000011")));
+    assert_eq!(latest("CARCH"), Some(json!("1700000020.000020")));
+    let dated = array(&row.stats["conversations"])
+        .iter()
+        .all(|c| c["dated"] == true);
+    assert!(dated, "a dry run marks every channel it scans as dated");
     assert!(
         !server
             .received()
@@ -474,8 +558,31 @@ async fn slack_history_windows_full_catchup_finish_earlier_room_and_keep_forward
     .unwrap();
     let catchup = selected_run(&db, json!({"conversation_ids":["CCHAN"]})).await;
     let (_server, network) = fake(window_routes(Some("1717200000.000001"), None)).await;
-    let third = import(&db, crypto, catchup, network).await;
+    let third = import(&db, crypto.clone(), catchup, network).await;
     assert_eq!(third.stats["counts"]["messages"], 0);
+    let scanned_from = |row: &SlackImport| {
+        array(&row.stats["conversations"])
+            .iter()
+            .find(|c| c["id"] == "CCHAN")
+            .map(|c| c["scanned_from"].as_f64())
+    };
+    assert_eq!(
+        scanned_from(&first),
+        Some(None),
+        "imports keep their recorded rows"
+    );
+    // A dry run after the full import reads only from the catch-up start, and says so.
+    let dry = selected_run(&db, json!({"conversation_ids":["CCHAN"]})).await;
+    db.write(move |tx| {
+        tx.conn()
+            .execute("UPDATE slack_imports SET mode='dry_run' WHERE id=?", [dry])?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let (_server, network) = fake(window_routes(Some("1717200000.000001"), None)).await;
+    let checked = import(&db, crypto, dry, network).await;
+    assert_eq!(scanned_from(&checked), Some(Some(1717200000.000001)));
 }
 #[tokio::test]
 async fn slack_catchup_coverage_is_invalidated_by_undoing_an_earlier_bounded_run() {
@@ -588,4 +695,230 @@ async fn slack_finishing_per_conversation_seeks_identity_index_and_renews_heartb
         let mut explain=tx.conn().prepare("EXPLAIN QUERY PLAN SELECT record_id FROM slack_import_records WHERE slack_workspace_id=1 AND slack_kind='message' AND slack_key>='C1:' AND slack_key<'C1;'")?;
         let details=explain.query_map([],|row|row.get::<_,String>(3))?.collect::<rusqlite::Result<Vec<_>>>()?.join(" ");assert!(details.contains("USING INDEX index_slack_import_records_on_slack_identity"),"{details}");assert!(details.contains("slack_key"));Ok(())
     }).await.unwrap();
+}
+#[tokio::test]
+async fn slack_dry_run_resumed_across_the_upgrade_records_only_what_it_can_know() {
+    let (db, _, _dir) = setup().await;
+    let id = start(&db).await;
+    let lease = db
+        .write(move |tx| {
+            tx.conn()
+                .execute("UPDATE slack_imports SET mode='dry_run' WHERE id=?", [id])?;
+            SlackImport::claim_running(tx, id)?;
+            Ok(SlackImport::acquire_step_lease(
+                tx,
+                id,
+                campfire_db::models::slack_import::StepStatus::Running,
+            )?
+            .unwrap())
+        })
+        .await
+        .unwrap();
+    let store = SqlStore {
+        db: db.clone(),
+        lease: Some(lease),
+        allowed_domains: HashSet::new(),
+    };
+    let mut p = Progress::new(run(&db, id).await);
+    // CRESUMED counted messages before this version recorded dates; CFRESH starts now.
+    p.stats["conversations"] = json!([
+        {"id":"CRESUMED","name":"resumed","messages":5,"threads":0},
+        {"id":"CFRESH","name":"fresh","messages":0,"threads":0},
+    ]);
+    let page = json!([{"ts":"1600000000.000100","text":"An older page"}]);
+    let mut latest = HashMap::new();
+    for conversation in ["CRESUMED", "CFRESH"] {
+        p.state["convo"] =
+            json!({"id":conversation,"bounds":{"oldest":null,"latest":null},"thread_queue":[]});
+        p = store
+            .commit(p, Operation::History(page.clone()))
+            .await
+            .unwrap()
+            .unwrap();
+        latest.insert(conversation, p.entry_mut()["latest"].clone());
+    }
+    assert_eq!(latest["CRESUMED"], Value::Null);
+    assert_eq!(latest["CFRESH"], json!("1600000000.000100"));
+    // A run resumed from saved bounds skips `Bounds`, so the page records the catch-up start.
+    p.stats["conversations"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id":"CCAUGHT","name":"caught","messages":0,"threads":0}));
+    p.state["convo"] =
+        json!({"id":"CCAUGHT","bounds":{"oldest":1599000000.0,"latest":null},"thread_queue":[]});
+    p = store
+        .commit(p, Operation::History(page))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(p.entry_mut()["scanned_from"], json!(1599000000.0));
+    assert_eq!(
+        p.entry_mut()["dated"],
+        Value::Null,
+        "a run resumed past `Bounds` from an older version stays undated"
+    );
+}
+
+#[tokio::test]
+async fn slack_finishing_preserves_live_unread_and_ahead_cursors_on_new_memberships() {
+    let (db, _, _dir) = setup().await;
+    let id = start(&db).await;
+    let import = run(&db, id).await;
+    db.write(move |tx| {
+        let other = campfire_db::User::create(
+            tx,
+            campfire_db::NewUser {
+                name: "Other reader".into(),
+                ..Default::default()
+            },
+        )?;
+        let room = Room::create_for(
+            tx,
+            campfire_db::RoomType::Closed,
+            Some("Imported"),
+            1,
+            &[1, other.id],
+        )?;
+        users::record(tx, &import, "conversation", "CCHAN", "Room", room.id, true)?;
+        let unread =
+            campfire_db::Membership::find_by_room_and_user(tx.conn(), room.id, 1)?.unwrap();
+        let ahead =
+            campfire_db::Membership::find_by_room_and_user(tx.conn(), room.id, other.id)?.unwrap();
+        for member in [&unread, &ahead] {
+            users::record(
+                tx,
+                &import,
+                "membership",
+                &format!("CCHAN:user-{}", member.user_id),
+                "Membership",
+                member.id,
+                true,
+            )?;
+        }
+        let imported = campfire_db::Message::create_imported(
+            tx,
+            campfire_db::NewMessage {
+                room_id: room.id,
+                creator_id: 1,
+                markdown_source: Some("Imported message".into()),
+                ..Default::default()
+            },
+            writer::slack_time("1700000000.000000")?,
+            None,
+        )?;
+        users::record(
+            tx,
+            &import,
+            "message",
+            "CCHAN:1700000000.000000",
+            "Message",
+            imported.id,
+            true,
+        )?;
+        let live = campfire_db::Message::create_imported(
+            tx,
+            campfire_db::NewMessage {
+                room_id: room.id,
+                creator_id: 1,
+                markdown_source: Some("New live message".into()),
+                ..Default::default()
+            },
+            tx.now(),
+            None,
+        )?;
+        tx.conn().execute(
+            "UPDATE memberships SET unread_at=?,last_read_message_id=NULL WHERE id=?",
+            params![tx.now(), unread.id],
+        )?;
+        tx.conn().execute(
+            "UPDATE memberships SET unread_at=NULL,last_read_message_id=? WHERE id=?",
+            params![live.id, ahead.id],
+        )?;
+        finish_rooms(tx, &Progress::new(import))?;
+        let unread =
+            campfire_db::Membership::find_by_room_and_user(tx.conn(), room.id, 1)?.unwrap();
+        let ahead =
+            campfire_db::Membership::find_by_room_and_user(tx.conn(), room.id, other.id)?.unwrap();
+        assert_eq!(unread.unread_at, Some(tx.now()));
+        assert_eq!(unread.last_read_message_id, None);
+        assert_eq!(ahead.unread_at, None);
+        assert_eq!(ahead.last_read_message_id, Some(live.id));
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn slack_file_only_parents_are_anchored_only_for_importable_replies() {
+    let (db, crypto, _dir) = setup().await;
+    let id = selected_run(&db, json!({"conversation_ids":["CCHAN"]})).await;
+    let mut responses = routes(false);
+    responses.retain(|route| {
+        !route
+            .path
+            .starts_with("/api/conversations.history?channel=CCHAN")
+            && !route
+                .path
+                .starts_with("/api/conversations.replies?channel=CCHAN")
+    });
+    let file = |ts, reply_count| {
+        json!({
+            "type":"message", "subtype":"file_share", "ts":ts, "user":"U001",
+            "text":"<https://team.slack.com/files/U/F/spec.pdf|the spec>", "reply_count":reply_count
+        })
+    };
+    let no_thread = "1700000001.000000";
+    let empty_thread = "1700000002.000000";
+    let text_thread = "1700000003.000000";
+    let reply = "1700000005.000000";
+    let respond = |path: &str, payload: Value| {
+        Route::new("GET", "slack.com", path, 200).body(payload.to_string())
+    };
+    responses.push(respond(
+        "/api/conversations.history?channel=CCHAN&limit=200",
+        json!({
+            "ok":true,"messages":[file(no_thread,0),file(empty_thread,1),file(text_thread,2)]
+        }),
+    ));
+    for ts in [empty_thread, text_thread] {
+        let path = format!("/api/conversations.replies?channel=CCHAN&ts={ts}");
+        responses.push(respond(
+            &format!("{path}&limit=200"),
+            json!({
+                "ok":true,"messages":[file(ts,1),file("1700000004.000000",0)],
+                "response_metadata":{"next_cursor":if ts == text_thread {"next"} else {""}}
+            }),
+        ));
+        if ts == text_thread {
+            responses.push(respond(&format!("{path}&cursor=next&limit=200"), json!({
+                "ok":true,"messages":[{"type":"message","ts":reply,"user":"U001","text":"A surviving reply"}]
+            })));
+        }
+    }
+    let (server, network) = fake(responses).await;
+    let result = import(&db, crypto, id, network).await;
+    assert_eq!(result.stats["counts"]["messages"], 1);
+    assert_eq!(result.stats["counts"]["threads"], 1);
+    assert_eq!(result.stats["counts"]["replies"], 1);
+    assert!(
+        server
+            .received()
+            .iter()
+            .all(|call| !call.target.contains(&format!("&ts={no_thread}")))
+    );
+    db.read(move |conn| {
+        let mapped = |ts| users::mapped_id(conn, 1, "message", &format!("CCHAN:{ts}"));
+        assert_eq!(mapped(no_thread)?, None);
+        assert_eq!(mapped(empty_thread)?, None);
+        let parent = campfire_db::Message::find(conn, mapped(text_thread)?.unwrap())?;
+        let child = campfire_db::Message::find(conn, mapped(reply)?.unwrap())?;
+        assert_eq!(parent.markdown_source.as_deref(), Some("[File omitted]"));
+        assert_eq!(child.markdown_source.as_deref(), Some("A surviving reply"));
+        let thread = campfire_db::ChannelThread::find(conn, child.thread_id.unwrap())?;
+        assert_eq!(thread.parent_message_id, Some(parent.id));
+        Ok(())
+    })
+    .await
+    .unwrap();
 }

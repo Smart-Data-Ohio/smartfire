@@ -7,10 +7,13 @@ import { field } from "../json.ts";
 import { dispatch, type S2Context } from "../s2/context.ts";
 import { collect, expectStatus, get, harness, send } from "../s2/testing.ts";
 import { buildWorld } from "../s3/seed.ts";
+import { AGENT_IDS } from "../s4/agents.ts";
 import { SEED_IDS } from "../server.ts";
 import { createRoomManagement } from "./rooms.ts";
 
 const { rooms, users, viewer } = SEED_IDS;
+
+const agents = AGENT_IDS;
 
 describe("room management mock", () => {
   it("replays each room creation without allocating ids, granting members or publishing again", async () => {
@@ -80,7 +83,12 @@ describe("room management mock", () => {
         { ...body, iconName: "smile" },
         { ...body, iconName: "invalid_retry_icon" },
         changedType,
-        ...(type === "open" ? [] : [{ ...body, userIds: [viewer, users.sam] }]),
+        ...(type === "open"
+          ? [
+              { ...body, userIds: [users.sam] },
+              { ...body, addEveryone: true },
+            ]
+          : [{ ...body, userIds: [viewer, users.sam] }]),
       ];
 
       for (const retry of retries) {
@@ -143,8 +151,7 @@ describe("room management mock", () => {
       expect(form.type).toBe(type);
       expect(form.roomId).toBeNull();
 
-      if (type === "open") expect(form.userIds).toContain(viewer);
-      else expect(form.userIds).toEqual(type === "direct" ? [] : [viewer]);
+      expect(form.userIds).toEqual(type === "direct" ? [] : [viewer]);
       expect(form.canSubmit).toBe(true);
       expect(form.canDelete).toBe(false);
       expect(form.candidateIds).not.toContain(users.dana);
@@ -270,7 +277,7 @@ describe("room management mock", () => {
     );
 
     expect(converted.detail?.memberCount).toBe(2);
-    expect(openAgain.detail?.memberCount).toBeGreaterThan(2);
+    expect(openAgain.detail?.memberCount).toBe(2);
 
     const removed = await expectStatus<RoomMutation>(
       server,
@@ -283,6 +290,28 @@ describe("room management mock", () => {
     expect(removed.room.kind).toBe("closed");
     expect(removed.detail).toBeNull();
     expect((await server.handle({ method: "GET", path })).status).toBe(404);
+  });
+
+  it("keeps the members of a metadata-only patch, and needs them to make a channel private", async () => {
+    const { server } = harness();
+    const path = `/api/v1/rooms/${rooms.launchPlanning}`;
+    const before = await get<RoomForm>(server, `${path}/edit`);
+
+    const retitled = await expectStatus<RoomMutation>(
+      server,
+      "PATCH",
+      path,
+      { type: "closed", topic: "Launch week" },
+      200,
+    );
+
+    expect(retitled.room.topic).toBe("Launch week");
+    expect((await get<RoomForm>(server, `${path}/edit`)).memberIds).toEqual(before.memberIds);
+
+    const unnamed = await send(server, "PATCH", `/api/v1/rooms/${rooms.quiet}`, { type: "closed" });
+
+    expect(unnamed.status).toBe(422);
+    expect(field(field(unnamed.json, "error"), "fields")).toEqual({ userIds: ["is required"] });
   });
 
   it("initializes new stage members as listeners and preserves mentions defaults", async () => {
@@ -392,6 +421,7 @@ describe("room management mock", () => {
       displayName: (record) => record.room.name ?? "",
       sidebarRow: unsupported,
       roomDetail: unsupported,
+      isNoteToSelf: () => false,
       postToRoom: unsupported,
     };
 
@@ -428,7 +458,7 @@ describe("room management mock", () => {
     });
   });
 
-  it("allows direct-only leave, deleting a solo direct, and enforces CSRF", async () => {
+  it("leaves any room, deleting only a solo direct, and enforces CSRF", async () => {
     const { server } = harness();
 
     expect(
@@ -440,9 +470,6 @@ describe("room management mock", () => {
         })
       ).status,
     ).toBe(422);
-    expect((await send(server, "DELETE", `/api/v1/rooms/${rooms.quiet}/membership`)).status).toBe(
-      404,
-    );
     const left = await send(server, "DELETE", `/api/v1/rooms/${rooms.groupDm}/membership`);
 
     expect(left.json).toEqual({ roomId: rooms.groupDm, deleted: false });
@@ -461,6 +488,86 @@ describe("room management mock", () => {
     expect((await send(server, "DELETE", `/api/v1/rooms/${solo.room.id}/membership`)).json).toEqual(
       { roomId: solo.room.id, deleted: true },
     );
+  });
+
+  it("offers leaving every room the viewer is in", async () => {
+    const { server } = harness();
+
+    for (const roomId of [rooms.quiet, rooms.launchPlanning, rooms.lounge, rooms.townHall]) {
+      expect((await get<RoomForm>(server, `/api/v1/rooms/${roomId}/edit`)).canLeave).toBe(true);
+    }
+  });
+
+  it("leaves a channel without deleting it; an open one can be joined again", async () => {
+    const { server } = harness();
+    const events = collect(server, ["user"]);
+
+    for (const roomId of [rooms.quiet, rooms.launchPlanning, rooms.lounge, rooms.townHall]) {
+      const left = await send(server, "DELETE", `/api/v1/rooms/${roomId}/membership`);
+
+      expect(left.json).toEqual({ roomId, deleted: false });
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          type: "sidebar.row.removed",
+          data: { roomId, refreshRoom: true },
+        }),
+      );
+      // Gone for the viewer, there for everyone else.
+      expect((await send(server, "GET", `/api/v1/rooms/${roomId}`)).status).toBe(404);
+    }
+
+    const sidebar = await get<{ rows: { room: { id: number } }[] }>(server, "/api/v1/sidebar");
+
+    expect(sidebar.rows.map((row) => row.room.id)).not.toContain(rooms.quiet);
+
+    const browse = await get<{ channels: { roomId: number; joined: boolean }[] }>(
+      server,
+      "/api/v1/rooms/browse?joinable=1",
+    );
+
+    expect(browse.channels).toContainEqual(expect.objectContaining({ roomId: rooms.quiet }));
+    expect(browse.channels.find((channel) => channel.roomId === rooms.quiet)?.joined).toBe(false);
+    expect((await send(server, "POST", `/api/v1/rooms/${rooms.quiet}/join`)).status).toBe(200);
+  });
+
+  it("publishes workspace.layout.updated once when rejoining a placed open channel", async () => {
+    const { server } = harness();
+    const events = collect(server);
+
+    const category = await expectStatus<{ id: number }>(
+      server,
+      "POST",
+      "/api/v1/workspace_categories",
+      { name: "Shared channels" },
+      201,
+    );
+
+    await expectStatus(
+      server,
+      "PUT",
+      `/api/v1/rooms/${rooms.quiet}/workspace_category`,
+      { workspaceCategoryId: category.id, position: 0 },
+      200,
+    );
+    expect((await send(server, "DELETE", `/api/v1/rooms/${rooms.quiet}/membership`)).status).toBe(
+      200,
+    );
+
+    const beforeJoin = events.length;
+
+    expect((await send(server, "POST", `/api/v1/rooms/${rooms.quiet}/join`)).status).toBe(200);
+
+    const joinEvents = events.slice(beforeJoin);
+
+    expect(joinEvents.map((event) => event.type)).toEqual([
+      "sidebar.row.upserted",
+      "workspace.layout.updated",
+    ]);
+
+    const afterJoin = events.length;
+
+    expect((await send(server, "POST", `/api/v1/rooms/${rooms.quiet}/join`)).status).toBe(200);
+    expect(events.slice(afterJoin)).toEqual([]);
   });
 
   it("stores a voice user limit on PATCH, clears it with null, and refuses other values", async () => {
@@ -534,5 +641,205 @@ describe("room management mock", () => {
 
     expect(refused.status).toBe(422);
     expect(field(field(refused.json, "error"), "_tag")).toBe("Validation");
+  });
+
+  it("starts new public channels with only the creator, optional active userIds, or addEveryone", async () => {
+    const { server } = harness();
+
+    const solo = await expectStatus<RoomMutation>(
+      server,
+      "POST",
+      "/api/v1/rooms",
+      { type: "open", clientRoomId: "open-solo", name: "test", iconName: null },
+      201,
+    );
+
+    expect(solo.detail?.memberCount).toBe(1);
+    expect((await get<RoomForm>(server, `/api/v1/rooms/${solo.room.id}/edit`)).userIds).toEqual([
+      viewer,
+    ]);
+
+    const picked = await expectStatus<RoomMutation>(
+      server,
+      "POST",
+      "/api/v1/rooms",
+      {
+        type: "open",
+        clientRoomId: "open-picked",
+        name: "picked",
+        iconName: null,
+        userIds: [users.maya, users.dana, 999999],
+      },
+      201,
+    );
+
+    expect(picked.detail?.memberCount).toBe(2);
+    expect((await get<RoomForm>(server, `/api/v1/rooms/${picked.room.id}/edit`)).userIds).toEqual([
+      users.maya,
+      viewer,
+    ]);
+
+    const everyone = await expectStatus<RoomMutation>(
+      server,
+      "POST",
+      "/api/v1/rooms",
+      {
+        type: "open",
+        clientRoomId: "open-everyone",
+        name: "all-hands",
+        iconName: null,
+        addEveryone: true,
+      },
+      201,
+    );
+
+    expect(everyone.detail?.memberCount).toBeGreaterThan(2);
+  });
+
+  it("excludes personal agents from open-channel candidates, explicit userIds, and addEveryone", async () => {
+    const { server } = harness();
+    const form = await get<RoomForm>(server, "/api/v1/rooms/new?type=open");
+
+    expect(form.candidateIds).not.toContain(agents.scout);
+    expect(form.candidateIds).not.toContain(agents.quill);
+    expect(form.candidateIds).toContain(agents.ember);
+    expect(form.candidateIds).toContain(agents.atlas);
+    expect(form.candidateIds).toContain(users.maya);
+
+    const explicit = await expectStatus<RoomMutation>(
+      server,
+      "POST",
+      "/api/v1/rooms",
+      {
+        type: "open",
+        clientRoomId: "open-no-personal-explicit",
+        name: "explicit-open",
+        iconName: null,
+        userIds: [users.maya, agents.scout, agents.quill, agents.atlas],
+      },
+      201,
+    );
+
+    const explicitEdit = await get<RoomForm>(server, `/api/v1/rooms/${explicit.room.id}/edit`);
+
+    expect(explicitEdit.memberIds).not.toContain(agents.scout);
+    expect(explicitEdit.memberIds).not.toContain(agents.quill);
+    expect(explicitEdit.memberIds).toContain(viewer);
+    expect(explicitEdit.memberIds).toContain(users.maya);
+    expect(explicitEdit.memberIds).toContain(agents.atlas);
+
+    const everyone = await expectStatus<RoomMutation>(
+      server,
+      "POST",
+      "/api/v1/rooms",
+      {
+        type: "open",
+        clientRoomId: "open-no-personal-everyone",
+        name: "everyone-open",
+        iconName: null,
+        addEveryone: true,
+      },
+      201,
+    );
+
+    const everyoneEdit = await get<RoomForm>(server, `/api/v1/rooms/${everyone.room.id}/edit`);
+
+    expect(everyoneEdit.memberIds).not.toContain(agents.scout);
+    expect(everyoneEdit.memberIds).not.toContain(agents.quill);
+    expect(everyoneEdit.memberIds).toContain(viewer);
+    expect(everyoneEdit.memberIds).toContain(users.maya);
+    expect(everyoneEdit.memberIds).toContain(agents.atlas);
+    expect(everyoneEdit.memberIds.length).toBe(form.candidateIds.length);
+  });
+
+  it("compares open-channel creation replays against the original request instead of live roster", async () => {
+    const { server } = harness();
+    const form = await get<RoomForm>(server, "/api/v1/rooms/new?type=open");
+
+    const soloBody: CreateRoom = {
+      type: "open",
+      clientRoomId: "mock-replay-after-roster-change",
+      name: "solo-replay",
+      iconName: null,
+    };
+
+    const solo = await expectStatus<RoomMutation>(server, "POST", "/api/v1/rooms", soloBody, 201);
+
+    // Simulate another member joining the room after creation (mutating live roster via closed->open roundtrip).
+    await expectStatus<RoomMutation>(
+      server,
+      "PATCH",
+      `/api/v1/rooms/${solo.room.id}`,
+      { type: "closed", userIds: [viewer, users.maya] },
+      200,
+    );
+    await expectStatus<RoomMutation>(
+      server,
+      "PATCH",
+      `/api/v1/rooms/${solo.room.id}`,
+      { type: "open" },
+      200,
+    );
+
+    const replaySolo = await expectStatus<RoomMutation>(
+      server,
+      "POST",
+      "/api/v1/rooms",
+      soloBody,
+      200,
+    );
+
+    expect(replaySolo.room.id).toBe(solo.room.id);
+
+    // Switching addEveryone: true <-> matching explicit userIds must return 409 Conflict.
+    await expectStatus<RoomMutation>(
+      server,
+      "POST",
+      "/api/v1/rooms",
+      {
+        type: "open",
+        clientRoomId: "mock-flip-from-everyone",
+        name: "flip-a",
+        iconName: null,
+        addEveryone: true,
+      },
+      201,
+    );
+
+    const flippedToExplicit = await send(server, "POST", "/api/v1/rooms", {
+      type: "open",
+      clientRoomId: "mock-flip-from-everyone",
+      name: "flip-a",
+      iconName: null,
+      addEveryone: false,
+      userIds: form.candidateIds,
+    });
+
+    expect(flippedToExplicit.status).toBe(409);
+
+    await expectStatus<RoomMutation>(
+      server,
+      "POST",
+      "/api/v1/rooms",
+      {
+        type: "open",
+        clientRoomId: "mock-flip-to-everyone",
+        name: "flip-b",
+        iconName: null,
+        addEveryone: false,
+        userIds: form.candidateIds,
+      },
+      201,
+    );
+
+    const flippedToEveryone = await send(server, "POST", "/api/v1/rooms", {
+      type: "open",
+      clientRoomId: "mock-flip-to-everyone",
+      name: "flip-b",
+      iconName: null,
+      addEveryone: true,
+    });
+
+    expect(flippedToEveryone.status).toBe(409);
   });
 });

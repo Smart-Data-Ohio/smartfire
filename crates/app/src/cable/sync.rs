@@ -20,7 +20,7 @@ use campfire_api_types::{
     ThreadRead, ThreadRemoved, ThreadUnread, Typing,
 };
 use campfire_cable::sync::{Audience, SyncPublication};
-use campfire_db::models::activity_item::ActivityItemsRemoved;
+use campfire_db::models::activity_item::{ActivityItemsRead, ActivityItemsRemoved};
 use campfire_db::{ChannelThread, Connection, Database, Membership, Message, Room, Snapshot};
 
 use super::Cable;
@@ -282,6 +282,10 @@ pub const TWINS: &[(&str, &[&str])] = &[
         &["thread.read", "sidebar.row.upserted"],
     ),
     ("Broadcasts::room_remove", &["sidebar.row.removed"]),
+    (
+        "Broadcasts::sync_management_sidebar_rows",
+        &["sidebar.row.upserted"],
+    ),
     ("Broadcasts::open_room_create", &["sidebar.row.upserted"]),
     ("Broadcasts::open_room_update", &["sidebar.row.upserted"]),
     ("Broadcasts::closed_room_create", &["sidebar.row.upserted"]),
@@ -305,6 +309,10 @@ pub const TWINS: &[(&str, &[&str])] = &[
         &["scheduled.changed", "scheduled.removed"],
     ),
     ("activity_item::ActivityItemsRemoved", &["activity.removed"]),
+    (
+        "activity_item::ActivityItemsRead",
+        &["activity.read", "sidebar.row.upserted"],
+    ),
     ("agent::AgentSyncChange", &["agent.status"]),
     ("agent_approval::ApprovalChange", &["approval.updated"]),
     ("channel_thread::ThreadBoardCreation", &["thread.created"]),
@@ -335,10 +343,19 @@ pub const TWINS: &[(&str, &[&str])] = &[
             "sidebar.row.upserted",
             "sidebar.category.upserted",
             "sidebar.category.removed",
+            "activity.read",
         ],
     ),
     (
         "workspace_category::WorkspaceOrganized",
+        &[
+            "workspace.layout.updated",
+            "sidebar.row.upserted",
+            "activity.read",
+        ],
+    ),
+    (
+        "Broadcasts::sync_workspace_layout_for_user",
         &["workspace.layout.updated"],
     ),
     ("poll::PollChanged", &["poll.updated", "poll.ballot"]),
@@ -1055,6 +1072,71 @@ pub fn activity_removed_later(server: &Cable, slot: &RendererSlot, removed: Acti
     }));
 }
 
+/// `activity.read` on the owner's `user` topic, with their unread count afterwards, plus sidebar
+/// row refreshes for any affected message rooms (so red mention pills clear immediately).
+pub fn activity_read_later(server: &Cable, slot: &RendererSlot, read: ActivityItemsRead) {
+    let Some(renderer) = slot.get(server) else {
+        return;
+    };
+    let user_id = read.user_id;
+    if !server.sync_connected(user_id) {
+        server.sync_skipped_for(user_id);
+        return;
+    }
+    let render = renderer.clone();
+    let (server, slot) = (server.downgrade(), slot.clone());
+    renderer.defer(Box::new(move |conn| {
+        let Some(server) = server.upgrade() else {
+            return;
+        };
+        match render.activity_unread_count(conn, user_id) {
+            Ok(Some(unread)) => send(
+                &server,
+                Audience::User(user_id),
+                &SyncPayload::ActivityRead(campfire_api_types::ActivityItemsRead {
+                    item_ids: read.item_ids,
+                    read_at: read.read_at,
+                    read_revision: read.write_revision,
+                    unread_count: unread.count,
+                    unread_revision: unread.revision,
+                    evaluated_at: unread.evaluated_at.to_evaluation_time(),
+                }),
+                |publication| publication,
+            ),
+            Ok(None) => (),
+            Err(error) => tracing::warn!(%error, user_id, "sync: activity count not read"),
+        }
+        for room_id in read.room_ids {
+            sidebar_rows_later(&server, &slot, room_id, Some(vec![user_id]));
+        }
+    }));
+}
+
+fn send_activity_count_refresh(
+    server: &Cable,
+    renderer: &dyn SyncRenderer,
+    conn: &Connection,
+    user_id: i64,
+) {
+    match renderer.activity_unread_count(conn, user_id) {
+        Ok(Some(unread)) => send(
+            server,
+            Audience::User(user_id),
+            &SyncPayload::ActivityRead(campfire_api_types::ActivityItemsRead {
+                item_ids: Some(Vec::new()),
+                read_at: unread.evaluated_at.to_wire(),
+                read_revision: unread.revision,
+                unread_count: unread.count,
+                unread_revision: unread.revision,
+                evaluated_at: unread.evaluated_at.to_evaluation_time(),
+            }),
+            |publication| publication,
+        ),
+        Ok(None) => (),
+        Err(error) => tracing::warn!(%error, user_id, "sync: activity count refresh not read"),
+    }
+}
+
 /// `scheduled.changed` (read afresh) or `scheduled.removed` on the author's `user` topic.
 pub fn scheduled_later(
     server: &Cable,
@@ -1512,6 +1594,9 @@ enum Viewers<'a> {
     Members,
     /// These people: a row for each who still belongs, `sidebar.row.removed` for any who don't.
     Users(&'a [i64]),
+    /// Only people in this list who currently hold a visible membership in the room — never emits
+    /// `sidebar.row.removed` for nonmembers (e.g. private rooms in a deleted shared category).
+    MembersIn(&'a [i64]),
 }
 
 /// Proof that the room's lock is held: only [`room_locked`] makes one, for as long as it holds
@@ -1642,15 +1727,12 @@ impl RoomRows {
                 return;
             }
             let since = server.sync_head();
+            let retry_viewers = match viewers {
+                Viewers::MembersIn(_) => Viewers::MembersIn(&refused),
+                Viewers::Members | Viewers::Users(_) => Viewers::Users(&refused),
+            };
             let Some(again) = in_snapshot(conn, self.room_id, |conn| {
-                self.rows(
-                    server,
-                    renderer,
-                    conn,
-                    Viewers::Users(&refused),
-                    since,
-                    refresh_room,
-                )
+                self.rows(server, renderer, conn, retry_viewers, since, refresh_room)
             }) else {
                 return;
             };
@@ -1714,6 +1796,17 @@ impl RoomRows {
                     match memberships.iter().find(|m| m.user_id == user_id) {
                         Some(membership) => row(membership),
                         None => self.removed(server, user_id),
+                    }
+                }
+            }
+            Viewers::MembersIn(user_ids) => {
+                for membership in &memberships {
+                    if membership
+                        .involvement
+                        .is_some_and(|inv| inv != campfire_db::Involvement::Invisible)
+                        && user_ids.contains(&membership.user_id)
+                    {
+                        row(membership);
                     }
                 }
             }
@@ -1835,6 +1928,19 @@ pub fn management_sidebar_rows_later(
     user_ids: Option<Vec<i64>>,
 ) {
     sidebar_rows_later_with_refresh(server, slot, room_id, user_ids, Some(true));
+}
+
+fn sidebar_member_rows_later(
+    server: &Cable,
+    slot: &RendererSlot,
+    room_id: i64,
+    user_ids: Vec<i64>,
+) {
+    defer_rows(server, slot, move |server, slot, reader| {
+        room_rows(slot, reader, room_id, |rows, conn| {
+            rows.publish(server, slot, conn, Viewers::MembersIn(&user_ids), None);
+        });
+    });
 }
 
 fn sidebar_rows_later_with_refresh(
@@ -1985,6 +2091,11 @@ pub fn organized_later(
                     }),
                     |publication| publication,
                 );
+            }
+            if change.refresh_activity
+                && let Some(renderer) = slot.get(server)
+            {
+                send_activity_count_refresh(server, renderer.as_ref(), conn, user_id);
             }
         });
     });
@@ -2276,9 +2387,56 @@ pub fn approval_updated_later(server: &Cable, slot: &RendererSlot, approval_id: 
     }));
 }
 
-/// Reads and publishes the shared layout per member under one lock, so deferred snapshots
-/// cannot arrive in reverse order. Disconnected members get a resume gap and refetch.
-pub fn workspace_organized_later(server: &Cable, slot: &RendererSlot) {
+/// Publishes the shared layout to every active member, and refreshes sidebar rows and Activity
+/// unread counts for any members whose effective category mute status changed.
+pub fn workspace_organized_later(
+    server: &Cable,
+    slot: &RendererSlot,
+    change: campfire_db::models::workspace_category::WorkspaceOrganized,
+) {
+    workspace_layout_later(server, slot, None);
+    if change.refresh_activity_user_ids.is_empty() {
+        return;
+    }
+    for &room_id in &change.affected_room_ids {
+        sidebar_member_rows_later(server, slot, room_id, change.refresh_activity_user_ids.clone());
+    }
+    let Some(renderer) = slot.get(server) else {
+        return;
+    };
+    let connected: Vec<i64> = change
+        .refresh_activity_user_ids
+        .into_iter()
+        .filter(|&user_id| {
+            let open = server.sync_connected(user_id);
+            if !open {
+                server.sync_skipped_for(user_id);
+            }
+            open
+        })
+        .collect();
+    if connected.is_empty() {
+        return;
+    }
+    let render = renderer.clone();
+    let server = server.downgrade();
+    renderer.defer(Box::new(move |conn| {
+        let Some(server) = server.upgrade() else {
+            return;
+        };
+        for user_id in connected {
+            send_activity_count_refresh(&server, render.as_ref(), conn, user_id);
+        }
+    }));
+}
+
+/// Publishes the shared layout after a change to one member's access.
+pub fn workspace_layout_for_user_later(server: &Cable, slot: &RendererSlot, user_id: i64) {
+    workspace_layout_later(server, slot, Some(user_id));
+}
+
+/// Serializes deferred snapshots across both audiences. Disconnected members get a resume gap.
+fn workspace_layout_later(server: &Cable, slot: &RendererSlot, user_id: Option<i64>) {
     defer_rows(server, slot, move |server, slot, reader| {
         let _guard = hold(&slot.0.workspace);
         let Some(renderer) = slot.get(server) else {
@@ -2286,6 +2444,29 @@ pub fn workspace_organized_later(server: &Cable, slot: &RendererSlot) {
         };
         reader.read(&mut |conn| {
             in_snapshot(conn, 0, |snapshot| {
+                let publish = |user_id| {
+                    if !server.sync_connected(user_id) {
+                        server.sync_skipped_for(user_id);
+                        return;
+                    }
+                    match renderer.workspace_layout(snapshot, user_id) {
+                        Ok(Some(layout)) => send(
+                            server,
+                            Audience::User(user_id),
+                            &SyncPayload::WorkspaceLayoutUpdated(layout),
+                            |publication| publication,
+                        ),
+                        Ok(None) => server.sync_skipped_for(user_id),
+                        Err(error) => {
+                            tracing::warn!(%error, user_id, "sync: workspace layout not read");
+                            server.sync_skipped_for(user_id);
+                        }
+                    }
+                };
+                if let Some(user_id) = user_id {
+                    publish(user_id);
+                    return;
+                }
                 let viewers = match campfire_db::User::active(snapshot) {
                     Ok(viewers) => viewers,
                     Err(error) => {
@@ -2294,23 +2475,7 @@ pub fn workspace_organized_later(server: &Cable, slot: &RendererSlot) {
                     }
                 };
                 for viewer in viewers {
-                    if !server.sync_connected(viewer.id) {
-                        server.sync_skipped_for(viewer.id);
-                        continue;
-                    }
-                    match renderer.workspace_layout(snapshot, viewer.id) {
-                        Ok(Some(layout)) => send(
-                            server,
-                            Audience::User(viewer.id),
-                            &SyncPayload::WorkspaceLayoutUpdated(layout),
-                            |publication| publication,
-                        ),
-                        Ok(None) => server.sync_skipped_for(viewer.id),
-                        Err(error) => {
-                            tracing::warn!(%error, user_id = viewer.id, "sync: workspace layout not read");
-                            server.sync_skipped_for(viewer.id);
-                        }
-                    }
+                    publish(viewer.id);
                 }
             });
         });

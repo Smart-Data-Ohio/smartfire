@@ -95,6 +95,12 @@ async fn challenge_first_factor_grants_no_session_and_totp_starts_verified_sessi
         .unwrap();
     let mut b = a.anonymous();
     assert_eq!(outcome(&sign_in(&mut b).await), "secondFactorRequired");
+    assert!(
+        crate::controllers::spa::signed_out_contracts_tests::browser_session(&a, &b)
+            .get("sudo_verified_at")
+            .is_none(),
+        "pending 2FA challenge must not set sudo_verified_at"
+    );
     assert_eq!(
         a.db()
             .read(|c| Ok(Session::for_user(c, DAVID)?.len()))
@@ -118,6 +124,7 @@ async fn challenge_first_factor_grants_no_session_and_totp_starts_verified_sessi
     let code = totp::at(&secret, a.booted.app.clock.now().as_second()).unwrap();
     let ok = b.answer_challenge(&code, false).await;
     assert_eq!(outcome(&ok), "signedIn http://campfire.test/app/");
+    assert_eq!(b.get("/api/v1/sudo").await.json()["kind"], "confirmed");
     a.db().read(move |c| {
         let created = Session::for_user(c,DAVID)?.into_iter().filter(|s| !before_ids.contains(&s.id)).collect::<Vec<_>>();
         assert_eq!(created.len(), 1);
@@ -142,6 +149,12 @@ async fn challenge_backup_is_single_use_and_locked_attempts_spend_nothing() {
     let (id, secret, codes) = prepare(&a).await;
     let mut b = a.anonymous();
     assert_eq!(outcome(&sign_in(&mut b).await), "secondFactorRequired");
+    assert!(
+        crate::controllers::spa::signed_out_contracts_tests::browser_session(&a, &b)
+            .get("sudo_verified_at")
+            .is_none(),
+        "pending 2FA challenge must not set sudo_verified_at"
+    );
     assert_eq!(
         outcome(&b.answer_challenge(&codes[0], false).await),
         "signedIn http://campfire.test/app/"
@@ -357,6 +370,12 @@ async fn challenge_pending_expires_at_ten_minutes_and_reset_cannot_complete() {
     prepare(&a).await;
     let mut b = a.anonymous();
     assert_eq!(outcome(&sign_in(&mut b).await), "secondFactorRequired");
+    assert!(
+        crate::controllers::spa::signed_out_contracts_tests::browser_session(&a, &b)
+            .get("sudo_verified_at")
+            .is_none(),
+        "pending 2FA challenge must not set sudo_verified_at"
+    );
     clock.advance(jiff::SignedDuration::from_secs(600));
     assert_eq!(
         outcome(&challenge_state(&mut b).await),
@@ -541,11 +560,16 @@ async fn google_probe(c: &mut campfire_kit::Ctx) -> campfire_kit::Result {
     crate::concerns::before_actions(c, crate::concerns::Before::default()).await?;
     let owner = c.param_str("owner").unwrap().parse().unwrap();
     let subject = c.param_str("sub").unwrap().to_string();
-    let at = c.param_str("at").and_then(|s| s.parse().ok());
-    crate::controllers::two_factor::finish_google_reauthentication(c, owner, &subject, at).await
+    // The flow's session: this one unless the probe names another.
+    let flow_session = c
+        .param_str("flow_session")
+        .map(|id| id.parse().unwrap())
+        .or_else(|| crate::concerns::current_session(c).map(|session| session.id));
+    crate::controllers::two_factor::finish_google_reauthentication(c, owner, flow_session, &subject)
+        .await
 }
 #[tokio::test]
-async fn google_step_up_seam_checks_owner_subject_freshness_and_consumes_once() {
+async fn google_step_up_seam_checks_owner_and_subject_and_consumes_once() {
     use axum::{body::Body, http::Request};
     use campfire_kit::{Crypto, Kit, KitConfig, RailsCrypto};
     use std::sync::Arc;
@@ -561,9 +585,8 @@ async fn google_step_up_seam_checks_owner_subject_freshness_and_consumes_once() 
         tx.conn().execute("DELETE FROM google_identities WHERE user_id=?",[DAVID])?;
         tx.conn().execute("INSERT INTO google_identities(user_id,subject,email,created_at,updated_at) VALUES(?, 'ws9-sub', 'david@smartdata.net', ?, ?)",rusqlite::params![DAVID,tx.now(),tx.now()])?;Ok(())
     }).await.unwrap();
-    let session = a
-        .db()
-        .write(|tx| {
+    let start = || {
+        a.db().write(|tx| {
             Session::start_with(
                 tx,
                 DAVID,
@@ -573,8 +596,9 @@ async fn google_step_up_seam_checks_owner_subject_freshness_and_consumes_once() 
                 },
             )
         })
-        .await
-        .unwrap();
+    };
+    let session = start().await.unwrap();
+    let other_session = start().await.unwrap();
     let crypto = RailsCrypto::new(a.booted.app.secrets.clone());
     let session_cookie = format!(
         "session_token={}",
@@ -589,15 +613,16 @@ async fn google_step_up_seam_checks_owner_subject_freshness_and_consumes_once() 
             a.booted.app.clone(),
         ),
     );
-    let now = a.booted.app.clock.now().as_second();
-    for (owner, subject, at, armed) in [
-        (DAVID, "wrong", now.to_string(), false),
-        (JASON, "ws9-sub", now.to_string(), false),
-        (DAVID, "ws9-sub", String::new(), false),
-        (DAVID, "ws9-sub", (now - 330).to_string(), false),
-        (DAVID, "ws9-sub", (now - 329).to_string(), true),
+    let other = format!("&flow_session={}", other_session.id);
+    for (owner, subject, flow_session, armed) in [
+        (DAVID, "wrong", "", false),
+        (JASON, "ws9-sub", "", false),
+        (DAVID, "", "", false),
+        // A flow another database session started has expired here.
+        (DAVID, "ws9-sub", other.as_str(), false),
+        (DAVID, "ws9-sub", "", true),
     ] {
-        let path = format!("/callback?owner={owner}&sub={subject}&at={at}");
+        let path = format!("/callback?owner={owner}&sub={subject}{flow_session}");
         let response = router
             .clone()
             .oneshot(
@@ -634,6 +659,28 @@ async fn google_step_up_seam_checks_owner_subject_freshness_and_consumes_once() 
             .unwrap();
         assert_eq!(state.get("two_factor_reauthenticated_at").is_some(), armed);
         if armed {
+            // The confirmation belongs to the database session that earned it: carried to
+            // another session of the same member, it confirms nothing.
+            let other_cookie = format!(
+                "session_token={}",
+                campfire_kit::cookies::escape(&crypto.sign_cookie(
+                    "session_token",
+                    &other_session.token,
+                    None
+                ))
+            );
+            let mut elsewhere = a.anonymous();
+            elsewhere.absorb_cookie_header(&format!("{other_cookie}; {state_cookie}"));
+            elsewhere.authenticity_token().await;
+            assert_eq!(
+                refusal(
+                    &elsewhere
+                        .write(manage(Method::POST, BACKUP_CODES, ""))
+                        .await
+                )
+                .0,
+                StatusCode::UNPROCESSABLE_ENTITY
+            );
             let mut b = a.anonymous();
             b.absorb_cookie_header(&format!("{session_cookie}; {state_cookie}"));
             b.authenticity_token().await;

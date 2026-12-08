@@ -69,16 +69,18 @@ pub struct WriteHold {
     pub release: Arc<Barrier>,
 }
 
-type Holds = Mutex<Option<HashMap<i64, WriteHold>>>;
+type Holds<K = i64> = Mutex<Option<HashMap<K, WriteHold>>>;
 
 static BEFORE_CATEGORY_WRITE: Holds = Mutex::new(None);
 static BEFORE_INVOLVEMENT_WRITE: Holds = Mutex::new(None);
 static BEFORE_POLL_VOTE_WRITE: Holds = Mutex::new(None);
 static BEFORE_ATTENDANCE_WRITE: Holds = Mutex::new(None);
 static BEFORE_PROFILE_READ: Holds = Mutex::new(None);
+static BEFORE_APPROVAL_PAGE_SNAPSHOT: Holds<(PathBuf, i64)> = Mutex::new(None);
 static AFTER_APPROVAL_PAGE_READ: Holds = Mutex::new(None);
+static BEFORE_EMAIL_ADDRESS_WRITE: Holds<(PathBuf, i64)> = Mutex::new(None);
 
-fn hold(holds: &Holds, id: i64) -> WriteHold {
+fn hold<K: Eq + std::hash::Hash>(holds: &Holds<K>, id: K) -> WriteHold {
     let held = WriteHold {
         reached: Arc::new(Barrier::new(2)),
         release: Arc::new(Barrier::new(2)),
@@ -95,7 +97,7 @@ fn hold(holds: &Holds, id: i64) -> WriteHold {
     copy
 }
 
-async fn wait(holds: &Holds, id: i64) {
+async fn wait<K: Eq + std::hash::Hash>(holds: &Holds<K>, id: K) {
     let held = holds
         .lock()
         .unwrap()
@@ -105,6 +107,15 @@ async fn wait(holds: &Holds, id: i64) {
         held.reached.wait().await;
         held.release.wait().await;
     }
+}
+
+/// Holds this account's next email-address write after its request authorization.
+pub fn hold_before_email_address_write(database: &Path, user_id: i64) -> WriteHold {
+    hold(&BEFORE_EMAIL_ADDRESS_WRITE, (database.to_owned(), user_id))
+}
+
+pub(crate) async fn before_email_address_write(database: &Path, user_id: i64) {
+    wait(&BEFORE_EMAIL_ADDRESS_WRITE, (database.to_owned(), user_id)).await;
 }
 
 /// Holds the next `PATCH /api/v1/room_categories/:id` of this category just before its write
@@ -156,7 +167,23 @@ pub(crate) async fn before_profile_read(user_id: i64) {
     wait(&BEFORE_PROFILE_READ, user_id).await;
 }
 
-/// Holds the next approvals page for this agent after its row read, before expiry/presentation.
+/// Holds the next approvals page after expiry settlement, before its authorization snapshot.
+pub fn hold_before_approval_page_snapshot(database: &Path, agent_id: i64) -> WriteHold {
+    hold(
+        &BEFORE_APPROVAL_PAGE_SNAPSHOT,
+        (database.to_owned(), agent_id),
+    )
+}
+
+pub(crate) async fn before_approval_page_snapshot(database: &Path, agent_id: i64) {
+    wait(
+        &BEFORE_APPROVAL_PAGE_SNAPSHOT,
+        (database.to_owned(), agent_id),
+    )
+    .await;
+}
+
+/// Holds the next approvals page after the authorized response has been read.
 pub fn hold_after_approval_page_read(agent_id: i64) -> WriteHold {
     hold(&AFTER_APPROVAL_PAGE_READ, agent_id)
 }
@@ -180,6 +207,7 @@ type SnapshotHolds = Mutex<Option<HashMap<(PathBuf, i64), SnapshotPause>>>;
 static AFTER_THREAD_SNAPSHOT: SnapshotHolds = Mutex::new(None);
 static AFTER_SIDEBAR_SNAPSHOT: SnapshotHolds = Mutex::new(None);
 static AFTER_SIDEBAR_MEMBERSHIPS: SnapshotHolds = Mutex::new(None);
+static AFTER_ACTIVITY_ROWS: SnapshotHolds = Mutex::new(None);
 
 fn hold_snapshot(holds: &SnapshotHolds, database: &Path, id: i64) -> SnapshotHold {
     let (reached, ready) = tokio::sync::oneshot::channel();
@@ -241,6 +269,22 @@ pub(crate) fn after_sidebar_memberships(conn: &campfire_db::Connection, user_id:
     if let Some(database) = conn.path() {
         after_snapshot(
             &AFTER_SIDEBAR_MEMBERSHIPS,
+            &canonical(Path::new(database)),
+            user_id,
+        );
+    }
+}
+
+/// Holds the person's next `GET /api/v1/activity` (or item read-back) after reading rows and
+/// before reading `unread_snapshot`, to test single-snapshot SQLite consistency.
+pub fn hold_after_activity_rows(database: &Path, user_id: i64) -> SnapshotHold {
+    hold_snapshot(&AFTER_ACTIVITY_ROWS, &canonical(database), user_id)
+}
+
+pub(crate) fn after_activity_rows(conn: &campfire_db::Connection, user_id: i64) {
+    if let Some(database) = conn.path() {
+        after_snapshot(
+            &AFTER_ACTIVITY_ROWS,
             &canonical(Path::new(database)),
             user_id,
         );

@@ -142,9 +142,9 @@ describe("editor removal payload", () => {
       planEdit({
         markdown: "Same",
         original: "Same",
-        removedIds: [],
+        changes: {},
         remainingDrive: 1,
-        hasAttachment: false,
+        remainingFiles: 0,
         hasSticker: false,
       }),
     ).toEqual({ kind: "close" });
@@ -153,9 +153,9 @@ describe("editor removal payload", () => {
       planEdit({
         markdown: "Same",
         original: "Same",
-        removedIds: ["1AbcDefGhIjKlMnOpQrSt"],
+        changes: { removeDriveFileIds: ["1AbcDefGhIjKlMnOpQrSt"] },
         remainingDrive: 0,
-        hasAttachment: false,
+        remainingFiles: 0,
         hasSticker: false,
       }),
     ).toEqual({
@@ -170,9 +170,9 @@ describe("editor removal payload", () => {
       planEdit({
         markdown: "   ",
         original: "Hi",
-        removedIds: [],
+        changes: {},
         remainingDrive: 0,
-        hasAttachment: false,
+        remainingFiles: 0,
         hasSticker: false,
       }),
     ).toEqual({ kind: "delete" });
@@ -181,14 +181,21 @@ describe("editor removal payload", () => {
       planEdit({
         markdown: "",
         original: "Hi",
-        removedIds: ["abc"],
+        changes: {
+          removeDriveFileIds: ["1AbcDefGhIjKlMnOpQrSt"],
+          addDriveFileIds: ["2ZyxWvuTsRqPoNmLkJiH"],
+        },
         remainingDrive: 1,
-        hasAttachment: false,
+        remainingFiles: 0,
         hasSticker: false,
       }),
     ).toEqual({
       kind: "save",
-      body: { markdownSource: "", removeDriveFileIds: ["abc"] },
+      body: {
+        markdownSource: "",
+        removeDriveFileIds: ["1AbcDefGhIjKlMnOpQrSt"],
+        addDriveFileIds: ["2ZyxWvuTsRqPoNmLkJiH"],
+      },
     });
   });
 });

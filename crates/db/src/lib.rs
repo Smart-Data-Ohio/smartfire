@@ -17,6 +17,7 @@ pub mod fixtures;
 pub mod migrations;
 pub mod models;
 pub mod rich_text;
+pub mod room_counts;
 pub mod schema;
 pub mod time;
 
@@ -24,13 +25,14 @@ mod sql;
 
 pub use sql::CachedStatements;
 
-pub use database::{Config, Database, Env, Snapshot, Tx, run_write};
+pub use database::{Config, Database, Env, Snapshot, Tx, run_write, run_write_durable};
 pub use error::{Error, Errors, Result};
 pub use events::{
     Broadcast, BroadcastRequest, Event, EventSink, Job, JobRequest, NullSink, RecordingSink,
 };
 pub use models::*;
 pub use rich_text::{BasicRichText, RichText};
+pub use room_counts::RoomCounts;
 pub use rusqlite::Connection;
 pub use time::{Clock, SystemClock, TestClock, Timestamp};
 

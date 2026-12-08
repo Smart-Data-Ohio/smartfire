@@ -76,10 +76,25 @@ impl FromSql for RoomType {
     }
 }
 
-#[derive(Clone, Copy)]
-enum OpenRoomGrants {
+/// How an open room grants initial memberships on creation or conversion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenRoomGrants {
+    /// Grant every active non-personal-agent user after commit (`Rooms::Open`'s Rails callback).
     AfterCommit,
+    /// Grant every active non-personal-agent user inside the caller's transaction.
     InTransaction,
+    /// Grant only explicitly supplied `user_ids`; no automatic workspace-wide grant.
+    Explicit,
+}
+
+/// Parameters for [`Room::create_with_icon`].
+pub struct CreateRoomOptions<'a> {
+    pub room_type: RoomType,
+    pub name: Option<&'a str>,
+    pub icon_name: Option<&'a str>,
+    pub creator_id: i64,
+    pub user_ids: &'a [i64],
+    pub open_grants: OpenRoomGrants,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -103,6 +118,7 @@ pub struct Room {
     pub announcement: bool,
     pub voice_bitrate: Option<i64>,
     pub voice_user_limit: Option<i64>,
+    pub workspace_category_id: Option<i64>,
 }
 
 /// `user.rooms`: `has_many :rooms, -> { alive }, through: :memberships` (`app/models/user.rb`).
@@ -137,12 +153,13 @@ impl Room {
             announcement: row.get("announcement")?,
             voice_bitrate: row.get("voice_bitrate")?,
             voice_user_limit: row.get("voice_user_limit")?,
+            workspace_category_id: row.get("workspace_category_id")?,
         })
     }
 
     /// The room's columns as `r_<column>`, for a join that reads its rows with
     /// [`Room::from_prefixed_row`].
-    pub(crate) const PREFIXED_COLUMNS: &str = r#""rooms"."id" AS r_id, "rooms"."created_at" AS r_created_at, "rooms"."creator_id" AS r_creator_id, "rooms"."deleted_at" AS r_deleted_at, "rooms"."destroy_enqueued_at" AS r_destroy_enqueued_at, "rooms"."direct_member_key" AS r_direct_member_key, "rooms"."icon_name" AS r_icon_name, "rooms"."inbound_email_token" AS r_inbound_email_token, "rooms"."name" AS r_name, "rooms"."pins_changed_at" AS r_pins_changed_at, "rooms"."type" AS r_type, "rooms"."updated_at" AS r_updated_at, "rooms"."topic" AS r_topic, "rooms"."announcement" AS r_announcement, "rooms"."voice_bitrate" AS r_voice_bitrate, "rooms"."voice_user_limit" AS r_voice_user_limit"#;
+    pub(crate) const PREFIXED_COLUMNS: &str = r#""rooms"."id" AS r_id, "rooms"."created_at" AS r_created_at, "rooms"."creator_id" AS r_creator_id, "rooms"."deleted_at" AS r_deleted_at, "rooms"."destroy_enqueued_at" AS r_destroy_enqueued_at, "rooms"."direct_member_key" AS r_direct_member_key, "rooms"."icon_name" AS r_icon_name, "rooms"."inbound_email_token" AS r_inbound_email_token, "rooms"."name" AS r_name, "rooms"."pins_changed_at" AS r_pins_changed_at, "rooms"."type" AS r_type, "rooms"."updated_at" AS r_updated_at, "rooms"."topic" AS r_topic, "rooms"."announcement" AS r_announcement, "rooms"."voice_bitrate" AS r_voice_bitrate, "rooms"."voice_user_limit" AS r_voice_user_limit, "rooms"."workspace_category_id" AS r_workspace_category_id"#;
 
     pub(crate) fn from_prefixed_row(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
@@ -162,6 +179,7 @@ impl Room {
             announcement: row.get("r_announcement")?,
             voice_bitrate: row.get("r_voice_bitrate")?,
             voice_user_limit: row.get("r_voice_user_limit")?,
+            workspace_category_id: row.get("r_workspace_category_id")?,
         })
     }
 
@@ -199,6 +217,27 @@ impl Room {
             [],
             Self::from_row,
         )
+    }
+
+    /// Rooms an administrator can select when adding a workspace agent.
+    pub fn workspace_agent_choices(
+        conn: &Connection,
+        admin_id: i64,
+        ids: Option<&[i64]>,
+    ) -> Result<Vec<Self>> {
+        let mut sql = String::from("SELECT * FROM rooms WHERE deleted_at IS NULL AND type != 'Rooms::Direct'
+            AND (type = 'Rooms::Open' OR EXISTS (SELECT 1 FROM memberships WHERE room_id = rooms.id AND user_id = ?1))");
+        if let Some(ids) = ids {
+            sql.push_str(" AND id IN (SELECT value FROM json_each(?2))");
+            query_all(
+                conn,
+                &sql,
+                params![admin_id, serde_json::json!(ids).to_string()],
+                Self::from_row,
+            )
+        } else {
+            query_all(conn, &sql, [admin_id], Self::from_row)
+        }
     }
 
     /// `Room.opens` / `closeds` / `directs` / `voices` / `boards` (and `where(type:)` for stages)
@@ -242,6 +281,17 @@ impl Room {
         query_one(conn, &sql, [user_id, room_id], Self::from_row)
     }
 
+    pub fn find_with_unclosed_membership(
+        conn: &Connection,
+        user_id: i64,
+        room_id: i64,
+    ) -> Result<Option<Self>> {
+        let sql = format!(
+            r#"{SELECT_FOR_USER} AND "rooms"."id" = ? AND "memberships"."closed_at" IS NULL LIMIT 1"#
+        );
+        query_one(conn, &sql, [user_id, room_id], Self::from_row)
+    }
+
     /// `user.rooms.directs` / `.opens` / `.closeds`
     pub fn for_user_of_type(
         conn: &Connection,
@@ -263,9 +313,11 @@ impl Room {
         )
     }
 
-    /// `user.rooms.original`
+    /// The user's oldest room with an unclosed membership.
     pub fn original_for_user(conn: &Connection, user_id: i64) -> Result<Option<Self>> {
-        let sql = format!(r#"{SELECT_FOR_USER} ORDER BY "rooms"."created_at" ASC LIMIT 1"#);
+        let sql = format!(
+            r#"{SELECT_FOR_USER} AND "memberships"."closed_at" IS NULL ORDER BY "rooms"."created_at" ASC LIMIT 1"#
+        );
         query_one(conn, &sql, [user_id], Self::from_row)
     }
 
@@ -334,6 +386,7 @@ impl Room {
                     tx.after_commit(move |tx| grant_to_active_users(tx, id))
                 }
                 OpenRoomGrants::InTransaction => grant_to_active_users(tx, id)?,
+                OpenRoomGrants::Explicit => {}
             }
         }
         Self::find(tx.conn(), id)
@@ -377,7 +430,7 @@ impl Room {
         )
     }
 
-    fn create_for_with_grants(
+    pub fn create_for_with_grants(
         tx: &mut Tx<'_>,
         room_type: RoomType,
         name: Option<&str>,
@@ -390,8 +443,22 @@ impl Room {
             super::ignore_policy::require_contact(tx.conn(), creator_id, user_ids)?;
         }
         let key = (room_type == RoomType::Direct).then(|| Self::direct_member_key_for(user_ids));
-        let mut room = Self::insert(tx, room_type, name, creator_id, key.as_deref(), grants)?;
+        let insert_grants = match grants {
+            OpenRoomGrants::InTransaction => OpenRoomGrants::Explicit,
+            other => other,
+        };
+        let mut room = Self::insert(
+            tx,
+            room_type,
+            name,
+            creator_id,
+            key.as_deref(),
+            insert_grants,
+        )?;
         room.grant_to(tx, user_ids)?;
+        if room_type == RoomType::Open && grants == OpenRoomGrants::InTransaction {
+            grant_to_active_users(tx, room.id)?;
+        }
         if room_type == RoomType::Stage {
             room.make_creator_the_host(tx)?;
         }
@@ -410,9 +477,36 @@ impl Room {
         user_ids: &[i64],
         resolves: impl FnOnce(&Connection, &str) -> Result<bool>,
     ) -> Result<Self> {
-        let icon_name = Self::normalize_icon_name(icon_name);
+        Self::create_with_icon(
+            tx,
+            CreateRoomOptions {
+                room_type,
+                name,
+                icon_name,
+                creator_id,
+                user_ids,
+                open_grants: OpenRoomGrants::AfterCommit,
+            },
+            resolves,
+        )
+    }
+
+    /// [`Self::create_for_with_icon`] with an explicit [`OpenRoomGrants`] policy.
+    pub fn create_with_icon(
+        tx: &mut Tx<'_>,
+        options: CreateRoomOptions<'_>,
+        resolves: impl FnOnce(&Connection, &str) -> Result<bool>,
+    ) -> Result<Self> {
+        let icon_name = Self::normalize_icon_name(options.icon_name);
         validate_icon(tx.conn(), icon_name.as_deref(), resolves)?;
-        let mut room = Self::create_for(tx, room_type, name, creator_id, user_ids)?;
+        let mut room = Self::create_for_with_grants(
+            tx,
+            options.room_type,
+            options.name,
+            options.creator_id,
+            options.user_ids,
+            options.open_grants,
+        )?;
         if icon_name.is_some() {
             tx.conn().execute_cached(
                 "UPDATE rooms SET icon_name=? WHERE id=?",
@@ -493,6 +587,22 @@ impl Room {
         }
     }
 
+    pub fn create_named_direct_for(
+        tx: &mut Tx<'_>,
+        name: &str,
+        creator_id: i64,
+        user_ids: &[i64],
+    ) -> Result<Self> {
+        super::agent_access::check_direct_members(tx.conn(), user_ids)?;
+        super::ignore_policy::require_contact(tx.conn(), creator_id, user_ids)?;
+        let mut room = Self::create(tx, RoomType::Direct, Some(name), creator_id)?;
+        let key = format!("group:{}", room.id);
+        set_direct_member_key(tx, room.id, &key)?;
+        room.direct_member_key = Some(key);
+        insert_memberships(tx, room.id, room.room_type.default_involvement(), user_ids)?;
+        Ok(room)
+    }
+
     /// The person's note-to-self: the direct room `find_or_create_direct_for(&[user_id])` opens,
     /// found by the canonical key for just them. A group whose other members all left keeps its
     /// own (room-suffixed or named) key and is never mistaken for it.
@@ -531,6 +641,15 @@ impl Room {
             Self::from_row,
         )?;
         for room in candidates {
+            // A named group with one or two members is separate from a pair or notes.
+            if wanted.len() <= 2
+                && room
+                    .name
+                    .as_deref()
+                    .is_some_and(|name| !name.trim().is_empty())
+            {
+                continue;
+            }
             let mut members = room.user_ids(conn)?;
             members.sort_unstable();
             if members == wanted {
@@ -558,7 +677,12 @@ impl Room {
         let Some(room) = Self::find_by_id(tx.conn(), self.id)? else {
             return Ok(());
         };
-        if room.deleted_at.is_some() {
+        if room.deleted_at.is_some()
+            || room
+                .direct_member_key
+                .as_deref()
+                .is_some_and(|key| key.starts_with("group:"))
+        {
             return Ok(());
         }
         let user_ids: Vec<i64> = query_all(
@@ -599,6 +723,17 @@ impl Room {
         name: Option<Option<&str>>,
         room_type: Option<RoomType>,
     ) -> Result<()> {
+        self.update_with_grants(tx, name, room_type, OpenRoomGrants::AfterCommit)
+    }
+
+    /// [`Self::update`] with an explicit [`OpenRoomGrants`] policy when converting to `Open`.
+    pub fn update_with_grants(
+        &mut self,
+        tx: &mut Tx<'_>,
+        name: Option<Option<&str>>,
+        room_type: Option<RoomType>,
+        grants: OpenRoomGrants,
+    ) -> Result<()> {
         let name = name
             .map(|n| n.map(str::to_string))
             .filter(|n| *n != self.name);
@@ -632,7 +767,13 @@ impl Room {
         )?;
         if room_type == Some(RoomType::Open) && self.deleted_at.is_none() {
             let id = self.id;
-            tx.after_commit(move |tx| grant_to_active_users(tx, id));
+            match grants {
+                OpenRoomGrants::AfterCommit => {
+                    tx.after_commit(move |tx| grant_to_active_users(tx, id));
+                }
+                OpenRoomGrants::InTransaction => grant_to_active_users(tx, id)?,
+                OpenRoomGrants::Explicit => {}
+            }
         }
         Ok(())
     }
@@ -647,13 +788,33 @@ impl Room {
         icon_name: Option<Option<&str>>,
         resolves: impl FnOnce(&Connection, &str) -> Result<bool>,
     ) -> Result<()> {
+        self.update_with_icon_and_grants(
+            tx,
+            name,
+            room_type,
+            icon_name,
+            OpenRoomGrants::AfterCommit,
+            resolves,
+        )
+    }
+
+    /// [`Self::update_with_icon`] with an explicit [`OpenRoomGrants`] policy.
+    pub fn update_with_icon_and_grants(
+        &mut self,
+        tx: &mut Tx<'_>,
+        name: Option<Option<&str>>,
+        room_type: Option<RoomType>,
+        icon_name: Option<Option<&str>>,
+        grants: OpenRoomGrants,
+        resolves: impl FnOnce(&Connection, &str) -> Result<bool>,
+    ) -> Result<()> {
         let icon_name = icon_name
             .map(Self::normalize_icon_name)
             .filter(|name| *name != self.icon_name);
         if let Some(icon_name) = &icon_name {
             validate_icon(tx.conn(), icon_name.as_deref(), resolves)?;
         }
-        self.update(tx, name, room_type)?;
+        self.update_with_grants(tx, name, room_type, grants)?;
         if let Some(icon_name) = icon_name {
             self.updated_at = tx.now();
             tx.conn().execute_cached(
@@ -776,11 +937,13 @@ impl Room {
 
     /// `memberships.grant_to(users)`: `Membership.insert_all` with the room's default
     /// involvement, skipping existing members. `insert_all` skips the membership callbacks, so a
-    /// direct room refreshes its member key here.
+    /// direct room refreshes its member key here, and enrolls the people in its threads.
     pub fn grant_to(&self, tx: &mut Tx<'_>, user_ids: &[i64]) -> Result<()> {
-        insert_memberships(tx, self.id, self.room_type.default_involvement(), user_ids)?;
+        let added =
+            insert_memberships(tx, self.id, self.room_type.default_involvement(), user_ids)?;
         if self.direct() {
             self.refresh_direct_member_key(tx)?;
+            super::channel_thread::ChannelThread::involve_new_direct_members(tx, self, &added)?;
         }
         Ok(())
     }
@@ -850,12 +1013,17 @@ impl Room {
     }
 
     /// `room.receive(message)`, in the message's transaction: marks members
-    /// unread. A system note doesn't. Its `push_later` is [`Room::push_later`], called in the
-    /// message's transaction.
-    pub(crate) fn receive(tx: &mut Tx<'_>, room_id: i64, message: &Message) -> Result<()> {
+    /// unread. A system note doesn't. Returns the exact timestamp used for connection-cutoff
+    /// checks so `ActivityItem::record_message_at` shares the same cutoff. Its `push_later` is
+    /// [`Room::push_later`], called in the message's transaction.
+    pub(crate) fn receive(tx: &mut Tx<'_>, room_id: i64, message: &Message) -> Result<Timestamp> {
         if message.system_note {
-            return Ok(());
+            return Ok(tx.now());
         }
+        let reopened =
+            Membership::reopen_closed_direct_for_message(tx, room_id, message.creator_id, None)?;
+        // A newer root can suppress the preview refresh. Reopening still changes the sidebar.
+        super::room_category::SidebarOrganized::emit_memberships(tx, reopened);
         Self::unread_memberships(tx, room_id, message)
     }
 
@@ -876,13 +1044,16 @@ impl Room {
     /// than the author go unread, legacy muted ones only when mentioned. Resolve inherited
     /// levels and active room mutes from the notification policy. Members watching live, and
     /// the author, have their read pointer advanced unless they're already unread.
-    fn unread_memberships(tx: &Tx<'_>, room_id: i64, message: &Message) -> Result<()> {
+    fn unread_memberships(tx: &Tx<'_>, room_id: i64, message: &Message) -> Result<Timestamp> {
         let now = tx.now();
         let cutoff = Membership::connection_cutoff(now);
         let preferences = "(SELECT inbox_preferences FROM users WHERE id=memberships.user_id)";
         let involvement = super::notification_policy::involvement_sql("memberships", preferences);
-        let unmuted =
-            super::notification_policy::unmuted_sql("memberships.room_id", preferences, "?2");
+        let unmuted = super::notification_policy::unmuted_membership_sql(
+            "memberships",
+            preferences,
+            "?2",
+        );
         let visible = super::ignore_policy::visible_sql("memberships.user_id", "?5");
         tx.conn().execute_cached(
             &format!(r#"UPDATE "memberships" SET "unread_at" = ?1, "updated_at" = ?2 WHERE "memberships"."room_id" = ?3 AND ({involvement}) != 'invisible' AND {unmuted} AND {visible} AND ("memberships"."connected_at" IS NULL OR "memberships"."connected_at" < ?4) AND "memberships"."user_id" != ?5 AND ({involvement}) != 'muted'"#),
@@ -890,8 +1061,11 @@ impl Room {
         )?;
 
         // Only a room with muted recipients needs the message's mentions.
-        let unmuted_recipients =
-            super::notification_policy::unmuted_sql("memberships.room_id", preferences, "?4");
+        let unmuted_recipients = super::notification_policy::unmuted_membership_sql(
+            "memberships",
+            preferences,
+            "?4",
+        );
         let muted_recipients = sql::exists(
             tx.conn(),
             &format!(
@@ -929,7 +1103,7 @@ impl Room {
             &format!(r#"UPDATE "memberships" SET "last_read_message_id" = ?, "updated_at" = ? WHERE "memberships"."room_id" = ? AND ({involvement}) != 'invisible' AND "memberships"."unread_at" IS NULL AND (memberships.connected_at >= ? OR memberships.user_id = ?)"#),
             params![message.id, now, room_id, cutoff, message.creator_id],
         )?;
-        Ok(())
+        Ok(now)
     }
 
     /// app/models/room.rb: token rotation is independent of whether inbound email is configured.
@@ -996,19 +1170,52 @@ impl Room {
         self.room_type.default_involvement()
     }
 
+    /// Active users granted access to workspace-wide open rooms: `User.active` excluding
+    /// personal agents (`Rooms::Open#grant_access_to_all_users`).
+    pub fn active_open_room_user_ids(conn: &Connection) -> Result<Vec<i64>> {
+        query_all(
+            conn,
+            r#"SELECT "users"."id" FROM "users" WHERE "users"."status" = ? AND NOT EXISTS (SELECT 1 FROM agents WHERE agents.user_id=users.id AND agents.kind='personal')"#,
+            [0],
+            |r| r.get(0),
+        )
+    }
+
+    /// Active non-personal-agent users among `user_ids` eligible for explicit open-room grants.
+    pub fn filter_active_open_room_user_ids(
+        conn: &Connection,
+        user_ids: &[i64],
+    ) -> Result<Vec<i64>> {
+        if user_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        query_all(
+            conn,
+            r#"SELECT "users"."id" FROM "users" WHERE "users"."status" = ? AND "users"."role" != ? AND "users"."id" IN (SELECT value FROM json_each(?)) AND NOT EXISTS (SELECT 1 FROM agents WHERE agents.user_id=users.id AND agents.kind='personal')"#,
+            params![
+                crate::Status::Active,
+                crate::Role::WebhookAuthor,
+                serde_json::json!(user_ids).to_string()
+            ],
+            |r| r.get(0),
+        )
+    }
+
     pub fn reload(&mut self, conn: &Connection) -> Result<()> {
         *self = Self::find(conn, self.id)?;
         Ok(())
     }
 }
 
-/// `Membership.insert_all(... { room_id:, user_id:, involvement: })`
+/// `Membership.insert_all(... { room_id:, user_id:, involvement: })`. Returns the people it
+/// added, leaving out existing members.
 fn insert_memberships(
     tx: &Tx<'_>,
     room_id: i64,
     involvement: &str,
     user_ids: &[i64],
-) -> Result<()> {
+) -> Result<Vec<i64>> {
+    let mut added = Vec::new();
     // In batches: SQLite binds at most 32,766 variables per statement, 3 per row here.
     let sqlite_now = tx.env().sqlite_now_sql();
     for user_ids in user_ids.chunks(MEMBERSHIP_INSERT_BATCH) {
@@ -1017,7 +1224,7 @@ fn insert_memberships(
             .map(|_| format!("({sqlite_now}, ?, ?, {sqlite_now}, ?)"))
             .collect();
         let sql = format!(
-            r#"INSERT INTO "memberships" ("created_at","involvement","room_id","updated_at","user_id") VALUES {} ON CONFLICT  DO NOTHING RETURNING "id""#,
+            r#"INSERT INTO "memberships" ("created_at","involvement","room_id","updated_at","user_id") VALUES {} ON CONFLICT  DO NOTHING RETURNING "user_id""#,
             rows.join(", ")
         );
         let mut values: Vec<rusqlite::types::Value> = Vec::new();
@@ -1028,16 +1235,18 @@ fn insert_memberships(
         }
         let mut stmt = tx.conn().prepare(&sql)?;
         let mut rows = stmt.query(rusqlite::params_from_iter(values))?;
-        while rows.next()?.is_some() {}
+        while let Some(row) = rows.next()? {
+            added.push(row.get(0)?);
+        }
     }
-    Ok(())
+    Ok(added)
 }
 
 /// Rows per `INSERT` of memberships, well under SQLite's bound-variable limit.
 pub(crate) const MEMBERSHIP_INSERT_BATCH: usize = 1_000;
 
 /// `update_column(:direct_member_key, key)`: no `updated_at`.
-fn set_direct_member_key(tx: &Tx<'_>, room_id: i64, key: &str) -> Result<()> {
+pub(super) fn set_direct_member_key(tx: &Tx<'_>, room_id: i64, key: &str) -> Result<()> {
     tx.conn().execute_cached(
         r#"UPDATE "rooms" SET "direct_member_key" = ? WHERE "rooms"."id" = ?"#,
         params![key, room_id],
@@ -1062,15 +1271,11 @@ fn validate_icon(
 /// `memberships.grant_to(User.active)`, from `Rooms::Open`'s `after_save_commit`, unless the
 /// room was deleted meanwhile.
 fn grant_to_active_users(tx: &mut Tx<'_>, room_id: i64) -> Result<()> {
-    let user_ids: Vec<i64> = query_all(
-        tx.conn(),
-        r#"SELECT "users"."id" FROM "users" WHERE "users"."status" = ? AND NOT EXISTS (SELECT 1 FROM agents WHERE agents.user_id=users.id AND agents.kind='personal')"#,
-        [0],
-        |r| r.get(0),
-    )?;
+    let user_ids = Room::active_open_room_user_ids(tx.conn())?;
     let room = Room::find(tx.conn(), room_id)?;
     if room.deleted() {
         return Ok(());
     }
-    insert_memberships(tx, room_id, room.default_involvement(), &user_ids)
+    insert_memberships(tx, room_id, room.default_involvement(), &user_ids)?;
+    Ok(())
 }

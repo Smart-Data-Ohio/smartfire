@@ -111,7 +111,7 @@ pub struct SavedChanged {
 
 /// `GET /api/v1/forward_destinations`: where the viewer may forward to
 /// (`message_forwards#destinations`): their rooms except boards, sorted by name, each with its
-/// open threads. Direct rooms have no threads; locked threads are left out.
+/// open threads. Locked threads are left out.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -144,7 +144,7 @@ pub struct ForwardThread {
 /// body, the attachment and the note, published as `message.created` there.
 ///
 /// 422 when: not 1 to 5 destinations, a room isn't the viewer's or is a board, a thread doesn't
-/// belong to its room, is in a direct room or is locked, a destination repeats, or the note is
+/// belong to its room or is locked, a destination repeats, or the note is
 /// over 50 000 characters.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]

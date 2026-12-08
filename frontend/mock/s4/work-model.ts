@@ -44,6 +44,7 @@ export const WORK_STATUSES: readonly WorkStatus[] = ["planned", "in_progress", "
  */
 export interface WorkRecord {
   status: WorkStatus | null;
+  unresolvedBlockerCount?: number;
   ownerId: number | null;
   /** The owner's user as last written, whole, as `WorkFacts.owner` carries it. */
   owner: User | null;
@@ -89,7 +90,7 @@ export function emptyWork(at: string): WorkRecord {
 export function workFacts(work: WorkRecord | undefined, messageCount: number): WorkFacts | null {
   if (work === undefined || work.status === null) return null;
 
-  return {
+  const facts: WorkFacts = {
     status: work.status,
     owner: work.owner,
     ownerActive: work.owner !== null && work.ownerActive,
@@ -100,6 +101,12 @@ export function workFacts(work: WorkRecord | undefined, messageCount: number): W
     messageCount,
     updatedAt: work.updatedAt,
   };
+
+  if (work.unresolvedBlockerCount !== undefined) {
+    facts.unresolvedBlockerCount = work.unresolvedBlockerCount;
+  }
+
+  return facts;
 }
 
 /** Points the work at `ownerId` (or nobody), with the owner's user as it is now. */
@@ -135,7 +142,7 @@ export function isActiveHumanMember(world: World, roomId: number, userId: number
   return user !== undefined && user.role !== "bot" && user.status === "active" && member;
 }
 
-function holdsCapability(
+export function holdsCapability(
   world: World,
   roomId: number,
   agentId: number,

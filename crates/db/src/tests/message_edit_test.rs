@@ -405,3 +405,249 @@ fn forward_metadata_comes_in_pairs_on_create() {
         vec!["is too long (maximum is 50000 characters)"]
     );
 }
+
+fn edit_blobs<const N: usize>(t: &TestDb, names: [&'static str; N]) -> [i64; N] {
+    t.write(move |tx| {
+        let mut ids = [0; N];
+        for (id, name) in ids.iter_mut().zip(names) {
+            *id = crate::Blob::create(
+                tx,
+                &crate::Blob {
+                    id: 0,
+                    key: name.into(),
+                    filename: name.into(),
+                    content_type: Some("text/plain".into()),
+                    metadata: None,
+                    service_name: "local".into(),
+                    byte_size: 5,
+                    checksum: None,
+                    created_at: tx.now(),
+                },
+            )?
+            .id;
+        }
+        Ok(ids)
+    })
+}
+
+#[test]
+fn message_attachment_swap_reindexes_a_legacy_file_without_stamping_edited_at() {
+    let t = frozen();
+    let [old_blob, new_blob, avatar_blob] =
+        edit_blobs(&t, ["oldneedle.txt", "newneedle.txt", "avatar.png"]);
+    let (mut message, old, avatar) = t.write(move |tx| {
+        let message = Message::create(
+            tx,
+            NewMessage {
+                room_id: id("designers"),
+                creator_id: id("david"),
+                attachment_blob_id: Some(old_blob),
+                ..Default::default()
+            },
+        )?;
+        let old = message.attachment(tx.conn())?.unwrap().0;
+        let avatar =
+            crate::Attachment::create(tx, "Message", message.id, "webhook_avatar", avatar_blob)?;
+        Ok((message, old, avatar))
+    });
+    assert_eq!(
+        t.read(|conn| Message::search_in_room(conn, id("designers"), "oldneedle"))
+            .len(),
+        1
+    );
+
+    let before = message.clone();
+    let events_before = t.events().len();
+    let room_before = t
+        .read(|conn| crate::Room::find(conn, id("designers")))
+        .updated_at;
+    t.travel(60);
+    let target = message.id;
+    for changes in [
+        MessageChanges {
+            remove_attachment_ids: vec![old.id],
+            ..Default::default()
+        },
+        MessageChanges {
+            remove_attachment_ids: vec![old.id],
+            ..source(" ")
+        },
+        MessageChanges {
+            remove_attachment_ids: vec![old.id],
+            add_attachment_blob_ids: vec![new_blob],
+            attachment_spoilers: Some(vec![]),
+            ..source("")
+        },
+    ] {
+        let error = t.try_write(move |tx| Message::find(tx.conn(), target)?.edit(tx, changes));
+        assert!(matches!(error, Err(Error::RecordInvalid(_))));
+    }
+    assert_eq!(t.read(|conn| Message::find(conn, target)), before);
+    assert_eq!(t.events().len(), events_before);
+    assert_eq!(
+        t.read(|conn| crate::Room::find(conn, id("designers")))
+            .updated_at,
+        room_before
+    );
+
+    message = edit(
+        &t,
+        &message,
+        MessageChanges {
+            remove_attachment_ids: vec![old.id, avatar.id],
+            add_attachment_blob_ids: vec![new_blob],
+            ..source(" ")
+        },
+    );
+    assert_eq!(message.edited_at, None);
+    assert_eq!(message.updated_at, t.now());
+    t.read(|conn| {
+        let (new, blob) = message.attachment(conn)?.unwrap();
+        assert_eq!(blob.id, new_blob);
+        assert_eq!(new.name, "attachment");
+        assert_ne!(new.id, old.id);
+        assert!(!new.spoiler);
+        assert_eq!(
+            crate::Attachment::find_for(conn, "Message", target, "webhook_avatar")?
+                .unwrap()
+                .id,
+            avatar.id
+        );
+        assert!(Message::search_in_room(conn, id("designers"), "oldneedle")?.is_empty());
+        assert_eq!(
+            Message::search_in_room(conn, id("designers"), "newneedle")?[0].id,
+            target
+        );
+        Ok(())
+    });
+    assert!(
+        t.events()[events_before..]
+            .iter()
+            .any(|event| matches!(event,
+        crate::events::Event::PurgeBlob { blob_id } if *blob_id == old_blob))
+    );
+}
+
+#[test]
+fn message_attachment_edit_checks_the_post_edit_cap_and_keeps_flags_and_rows() {
+    let t = frozen();
+    let blobs = edit_blobs(
+        &t,
+        [
+            "keep-0",
+            "keep-1",
+            "keep-2",
+            "keep-3",
+            "keep-4",
+            "keep-5",
+            "keep-6",
+            "keep-7",
+            "keep-8",
+            "remove-me",
+            "add-me",
+        ],
+    );
+    let message = t.write(move |tx| {
+        Message::create(
+            tx,
+            NewMessage {
+                attachment_blob_ids: blobs[..10].to_vec(),
+                attachment_spoilers: vec![true; 10],
+                ..markdown("designers", "david", "Caption")
+            },
+        )
+    });
+    let before = t.read(|conn| {
+        Ok(message
+            .attachments(conn)?
+            .into_iter()
+            .map(|(file, _)| file)
+            .collect::<Vec<_>>())
+    });
+    let target = message.id;
+    let recovery = t.events().len();
+    for (addition, error_field) in [(blobs[10], "attachments"), (blobs[0], "attachments")] {
+        let error = t
+            .try_write(move |tx| {
+                Message::find(tx.conn(), target)?.edit(
+                    tx,
+                    MessageChanges {
+                        add_attachment_blob_ids: vec![addition],
+                        ..source("Changed")
+                    },
+                )
+            })
+            .unwrap_err();
+        let Error::RecordInvalid(errors) = error else {
+            panic!("{error}")
+        };
+        assert!(!errors.on(error_field).is_empty());
+    }
+    assert_eq!(t.read(|conn| Message::find(conn, target)), message);
+    assert_eq!(t.events().len(), recovery);
+    t.travel(60);
+    let edited = edit(
+        &t,
+        &message,
+        MessageChanges {
+            remove_attachment_ids: vec![before[9].id],
+            add_attachment_blob_ids: vec![blobs[10]],
+            ..source("Caption changed")
+        },
+    );
+    assert_eq!(edited.edited_at, Some(t.now()));
+    let after = t.read(|conn| {
+        Ok(edited
+            .attachments(conn)?
+            .into_iter()
+            .map(|(file, _)| file)
+            .collect::<Vec<_>>())
+    });
+    assert_eq!(after.len(), 10);
+    assert_eq!(&after[..9], &before[..9]);
+    assert_eq!(after[9].blob_id, blobs[10]);
+    assert!(!after[9].spoiler);
+    assert_eq!(after[9].name, "attachments");
+}
+
+#[test]
+fn message_attachment_removal_never_purges_a_blob_a_kept_row_still_uses() {
+    let t = frozen();
+    let [shared] = edit_blobs(&t, ["shared.txt"]);
+    let (message, legacy, grouped) = t.write(move |tx| {
+        let message = Message::create(
+            tx,
+            NewMessage {
+                attachment_blob_id: Some(shared),
+                ..markdown("designers", "david", "Shared slots")
+            },
+        )?;
+        let legacy = message.attachment(tx.conn())?.unwrap().0;
+        let grouped = crate::Attachment::create(tx, "Message", message.id, "attachments", shared)?;
+        Ok((message, legacy, grouped))
+    });
+    let before = t.events().len();
+    let edited = edit(
+        &t,
+        &message,
+        MessageChanges {
+            remove_attachment_ids: vec![legacy.id],
+            attachment_spoilers: Some(vec![true]),
+            ..source("Shared slots")
+        },
+    );
+    let (kept, blob) = t.read(|conn| edited.attachment(conn)).unwrap();
+    assert_eq!(
+        kept,
+        crate::Attachment {
+            spoiler: true,
+            ..grouped
+        }
+    );
+    assert_eq!(blob.id, shared);
+    assert!(
+        t.events()[before..]
+            .iter()
+            .all(|event| !matches!(event, crate::events::Event::PurgeBlob { .. }))
+    );
+}

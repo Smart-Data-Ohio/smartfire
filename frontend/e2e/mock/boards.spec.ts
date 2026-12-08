@@ -400,3 +400,95 @@ test("New post from a column starts in that column's status", async ({ page }) =
   await page.getByRole("button", { name: "New post", exact: true }).click();
   await expect(dialog.getByLabel("Status")).toHaveValue("planned");
 });
+
+test("managed board posts show review and reopen against the current attempt", async ({
+  page,
+  request,
+}) => {
+  await page.setViewportSize(DESKTOP);
+  await openApp(page, `r/${BOARD}/automations`);
+  await page.getByRole("button", { name: "Enable managed execution" }).click();
+  await page.getByRole("button", { name: "Enroll Ember" }).click();
+  await expect(page.getByRole("button", { name: "Revoke Ember" })).toBeVisible();
+
+  const taskId = BOARD_POST_IDS.retryBug;
+
+  await openApp(page, `r/${BOARD}/t/${taskId}`);
+  await pane(page).getByRole("button", { name: "Managed execution" }).click();
+  await pane(page).getByLabel("Stakes").selectOption("high");
+  await pane(page).getByRole("button", { name: "Manage this post" }).click();
+  await expect(pane(page).getByText("Attempt 1", { exact: true })).toBeVisible();
+  await expect(pane(page).getByRole("button", { name: "Reopen task" })).toHaveCount(0);
+
+  const agentId = USER_IDS.ember;
+  const claim = await request.post("/__mock/swarm-claim", { data: { taskId, agentId } });
+
+  expect(claim.ok()).toBe(true);
+
+  const report = await request.post("/__mock/swarm-report", {
+    data: { taskId, agentId, body: "Reviewed the delivery issue." },
+  });
+
+  expect(report.ok()).toBe(true);
+  await expect(pane(page).getByRole("button", { name: "Approve report" })).toBeVisible();
+  await pane(page).getByRole("button", { name: "Done · Attempt 1" }).click();
+  await expect(pane(page).getByText("Reviewed the delivery issue.")).toBeVisible();
+  await pane(page).getByRole("button", { name: "Reopen task" }).click();
+  await expect(pane(page).getByText("Attempt 2", { exact: true })).toBeVisible();
+});
+
+test("managed board dependencies show a cycle and unblock the card after Done", async ({
+  page,
+  request,
+}) => {
+  await page.setViewportSize(DESKTOP);
+  await openApp(page, `r/${BOARD}/automations`);
+  await page.getByRole("button", { name: "Enable managed execution" }).click();
+  await page.getByRole("button", { name: "Enroll Ember" }).click();
+  await expect(page.getByRole("button", { name: "Revoke Ember" })).toBeVisible();
+
+  const predecessor = BOARD_POST_IDS.apiPagination;
+  const dependant = BOARD_POST_IDS.retryBug;
+  const work = pane(page);
+
+  for (const taskId of [predecessor, dependant]) {
+    await openApp(page, `r/${BOARD}/t/${taskId}?view=board`);
+    await work.getByRole("button", { name: "Managed execution" }).click();
+
+    if (taskId === dependant) {
+      await work.getByLabel("Set a budget").check();
+      await work.getByLabel("Tokens (blank for unmetered)").fill("900");
+    }
+
+    await work.getByRole("button", { name: "Manage this post" }).click();
+    await expect(work.getByText("Attempt 1", { exact: true })).toBeVisible();
+  }
+
+  await expect(work.getByText("900 of 900 left", { exact: true })).toBeVisible();
+  await work.getByRole("button", { name: "Edit dependencies" }).click();
+  await work.getByLabel("Add predecessor").selectOption(String(predecessor));
+  await work.getByRole("button", { name: "Save dependencies" }).click();
+  await expect(work.getByRole("link", { name: "Cursor pagination for the API" })).toBeVisible();
+  await expect(column(page, "Blocked").getByText("Blocked by 1")).toBeVisible();
+
+  await work.getByRole("link", { name: "Cursor pagination for the API" }).click();
+  await work.getByRole("button", { name: "Managed execution" }).click();
+  await work.getByRole("button", { name: "Edit dependencies" }).click();
+  await work.getByLabel("Add predecessor").selectOption(String(dependant));
+  await work.getByRole("button", { name: "Save dependencies" }).click();
+  await expect(work.getByRole("alert")).toContainText(
+    "Cursor pagination for the API → Fix retries duplicating sends → Cursor pagination for the API",
+  );
+
+  const worker = { taskId: predecessor, agentId: USER_IDS.ember };
+  expect((await request.post("/__mock/swarm-claim", { data: worker })).ok()).toBe(true);
+  expect(
+    (
+      await request.post("/__mock/swarm-report", {
+        data: { ...worker, body: "Pagination verified." },
+      })
+    ).ok(),
+  ).toBe(true);
+  await expect(column(page, "Planned").getByRole("link", { name: /Fix retries/ })).toBeVisible();
+  await expect(page.getByText("Blocked by 1")).toHaveCount(0);
+});

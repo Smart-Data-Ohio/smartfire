@@ -21,12 +21,7 @@
       "predicate": null,
       "cap_field": null,
       "status": 500,
-      "bot": {
-        "name": "create_webhook_failure",
-        "icon_name": null,
-        "status": "active",
-        "webhook_url": null
-      },
+      "bot": null,
       "agent": null,
       "audits": []
     },
@@ -38,12 +33,7 @@
       "predicate": null,
       "cap_field": null,
       "status": 500,
-      "bot": {
-        "name": "create_agent_failure",
-        "icon_name": null,
-        "status": "active",
-        "webhook_url": "https://new.example/hook"
-      },
+      "bot": null,
       "agent": null,
       "audits": []
     },
@@ -55,20 +45,8 @@
       "predicate": "NEW.action='agent.create'",
       "cap_field": null,
       "status": 500,
-      "bot": {
-        "name": "create_audit_failure",
-        "icon_name": null,
-        "status": "active",
-        "webhook_url": "https://new.example/hook"
-      },
-      "agent": {
-        "kind": "workspace",
-        "owner_id": 127326141,
-        "provider": null,
-        "daily_message_cap": null,
-        "daily_board_post_cap": null,
-        "daily_external_action_cap": null
-      },
+      "bot": null,
+      "agent": null,
       "audits": []
     },
     {

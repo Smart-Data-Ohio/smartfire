@@ -69,12 +69,7 @@ pub async fn grant(
                 if existing.is_none() {
                     let grant = AgentGrant::create(tx, requested)?;
                     let room = grant.room_id.map(|id| campfire_db::Room::find_by_id(tx.conn(), id)).transpose()?.flatten().and_then(|r| r.name);
-                    return Ok(Some(NewAuditLog {
-                        action: "agent.grant.create".into(),
-                        target: Some(target(grant.id, &grant.capability, &bot_name)),
-                        changes: Some(serde_json::json!({"capability":grant.capability,"room":room})),
-                        ..Default::default()
-                    }));
+                    return Ok(Some(creation_audit(&grant, &bot_name, room.as_deref())));
                 }
                 Ok(None)
             })
@@ -149,6 +144,15 @@ pub async fn revoke(c: &Ctx, bot: &User, agent_id: i64, id: i64) -> Result<bool>
     }
     Ok(true)
 }
+pub fn creation_audit(grant: &AgentGrant, bot: &str, room: Option<&str>) -> NewAuditLog {
+    NewAuditLog {
+        action: "agent.grant.create".into(),
+        target: Some(target(grant.id, &grant.capability, bot)),
+        changes: Some(serde_json::json!({"capability":grant.capability,"room":room})),
+        ..Default::default()
+    }
+}
+
 fn target(id: i64, capability: &str, bot: &str) -> Target {
     Target {
         record_type: "AgentGrant".into(),

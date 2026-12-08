@@ -1,51 +1,57 @@
 //! Agents::Reactions transport adapter over the shared Boost and icon APIs.
-use super::{reads::lookup_ids, text};
+use super::{commit_operation, reads::lookup_ids, text};
 use crate::app::AppCtx;
-use crate::controllers::presenters::page::db_error;
-use campfire_db::models::{agent_access, agent_service::ServiceResult};
-use campfire_db::{Agent, Boost, Message, Room};
+use campfire_db::models::{
+    agent_access,
+    agent_service::ServiceResult,
+    swarm::{
+        boards,
+        exposures::{Disclosure, Exposed},
+        items::ItemSource,
+    },
+};
+use campfire_db::{Agent, Boost, Room};
 use campfire_kit::{Ctx, Result};
 use serde_json::{Value, json};
 
 pub(super) async fn operation(c: &Ctx, agent_id: i64, args: Value) -> Result<ServiceResult> {
-    let result=c.app().db.write(move |tx| {
-        let agent=Agent::find(tx.conn(),agent_id)?.ok_or(campfire_db::Error::RecordNotFound("Agent"))?;
-        let ids=lookup_ids(&args["message_id"]);
-        let message=campfire_db::models::agent_reading::message_by_ids(tx.conn(),&ids)?;
-        let Some(message)=message else {return Ok(ServiceResult::fail("Message not found",404));};
-        if Room::find_for_user(tx.conn(),agent.user_id,message.room_id)?.is_none() {
-            return Ok(ServiceResult::fail("Message not found",404));
+    let result = c.app().db.write(move |tx| {
+        let agent = Agent::find(tx.conn(), agent_id)?.ok_or(campfire_db::Error::RecordNotFound("Agent"))?;
+        let ids = lookup_ids(&args["message_id"]);
+        let message = campfire_db::models::agent_reading::message_by_ids(tx.conn(), &ids)?;
+        let Some(message) = message else {return Ok(Err(ServiceResult::fail("Message not found", 404)));};
+        if Room::find_for_user(tx.conn(), agent.user_id, message.room_id)?.is_none()
+            || (message.thread_id.is_some() && !campfire_db::message_quote::visible(tx.conn(), &message, agent.user_id)?)
+        {
+            return Ok(Err(ServiceResult::fail("Message not found", 404)));
         }
-        if message.thread_id.is_some() && !campfire_db::message_quote::visible(tx.conn(), &message, agent.user_id)? {
-            return Ok(ServiceResult::fail("Message not found",404));
+        let managed = boards::authorize_if_enabled(tx.conn(), message.room_id, agent_id)?;
+        if !agent_access::capability_for_agent(tx.conn(), agent_id, "react", Some(message.room_id))? {
+            return Ok(Err(ServiceResult::fail("Forbidden: agent lacks react capability", 403)));
         }
-        if !agent_access::capability_for_agent(tx.conn(),agent_id,"react",Some(message.room_id))? {
-            return Ok(ServiceResult::fail("Forbidden: agent lacks react capability",403));
+        let content = text(args.get("content")).unwrap_or_default();
+        let content = tx.rich_text().resolve_boost_content(tx.conn(), &content).map_err(campfire_db::Error::Other)?;
+        if campfire_richtext::ruby::is_blank(&content) {return Ok(Err(ServiceResult::fail("Reaction content can't be blank", 422)));}
+        let existing = Boost::for_message(tx.conn(), message.id)?.into_iter().find(|boost| boost.booster_id == agent.user_id && boost.content == content);
+        let (boost, created) = match existing {
+            Some(boost) => (boost, false),
+            None => (Boost::create(tx, message.id, agent.user_id, &content)?, true),
+        };
+        let payload = json!({"id":boost.id,"message_id":message.id,"content":boost.content,"created":created});
+        let disclosures = managed.then(|| Disclosure::json(
+            message.room_id, message.thread_id, ItemSource::Message, format!("reaction:{}", boost.id), &payload,
+        )).into_iter().collect();
+        Ok(Ok((Exposed::new(payload, disclosures), created.then_some(message))))
+    }).await;
+    let result = match result {
+        Ok(Ok((exposed, created))) => {
+            if let Some(message) = created {
+                crate::controllers::messages::boosts::broadcast_reactions(c, &message).await?;
+            }
+            Ok(Ok((exposed, 200)))
         }
-        let content=text(args.get("content")).unwrap_or_default();
-        let content=tx.rich_text().resolve_boost_content(tx.conn(),&content).map_err(campfire_db::Error::Other)?;
-        if campfire_richtext::ruby::is_blank(&content) {return Ok(ServiceResult::fail("Reaction content can't be blank",422));}
-        if let Some(boost)=Boost::for_message(tx.conn(),message.id)?.into_iter().find(|boost|boost.booster_id==agent.user_id && boost.content==content) {
-            return Ok(ServiceResult::ok(json!({"id":boost.id,"message_id":message.id,"content":boost.content,"created":false}),200));
-        }
-        let boost=Boost::create(tx,message.id,agent.user_id,&content)?;
-        Ok(ServiceResult::ok(json!({"id":boost.id,"message_id":message.id,"content":boost.content,"created":true}),200))
-    }).await.map_err(db_error)?;
-    if let Some(payload) = result
-        .payload
-        .as_ref()
-        .filter(|payload| payload["created"] == true)
-    {
-        let id = payload["message_id"]
-            .as_i64()
-            .expect("created reaction message id");
-        let message = c
-            .app()
-            .db
-            .read(move |conn| Message::find(conn, id))
-            .await
-            .map_err(db_error)?;
-        crate::controllers::messages::boosts::broadcast_reactions(c, &message).await?;
-    }
-    Ok(result)
+        Ok(Err(denial)) => Ok(Err(denial)),
+        Err(error) => Err(error),
+    };
+    commit_operation(c, agent_id, result).await
 }

@@ -62,6 +62,7 @@ describe("the screen map and the router", () => {
       "/app/settings/ignored",
       // Personal agents (Connect an agent) are new with the SPA; classic had no such page.
       "/app/settings/agents",
+      "/app/agents/new",
       // The room-scoped handoff dialog and link form are where the classic pages' resolvers land.
       "/app/r/:id/t/:id/handoff",
       "/app/r/:id/t/:id/links",
@@ -75,6 +76,9 @@ describe("the screen map and the router", () => {
       "/app/session/new",
       "/app/two_factor/challenge",
       "/app/session/transfers/:id",
+      "/app/passwords/new",
+      "/app/passwords/:id",
+      "/app/email_addresses/confirm/:id",
       "/app/join/:id",
       "/app/invite/:id",
       "/app/first_run",

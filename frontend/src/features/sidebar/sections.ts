@@ -4,6 +4,7 @@ import { isNoteToSelf } from "../../store/note-to-self.ts";
 import { byFavoritePosition, organizedSidebar } from "../../store/organize.ts";
 import type { SidebarState } from "../../store/state.ts";
 import { sharedCategories, sharedLayout } from "../../store/workspace-layout.ts";
+import type { Destination } from "../shell/view-store.ts";
 
 /** What a section holds, which decides what can be dropped in it. */
 export type SidebarSectionKind =
@@ -62,6 +63,13 @@ function byNewest(left: SidebarRow, right: SidebarRow): number {
   return left.room.updatedAt < right.room.updatedAt ? 1 : -1;
 }
 
+function byDisplayName(left: SidebarRow, right: SidebarRow): number {
+  const a = left.sidebarDisplayName.toLowerCase();
+  const b = right.sidebarDisplayName.toLowerCase();
+
+  return a < b ? -1 : a > b ? 1 : left.room.id - right.room.id;
+}
+
 function builtIn(
   key: SidebarSectionKind,
   title: string,
@@ -71,7 +79,7 @@ function builtIn(
 }
 
 /** Each home section's title. */
-const HOME_TITLES = {
+export const HOME_TITLES = {
   channels: "Channels",
   boards: "Boards",
   voice: "Voice",
@@ -196,7 +204,9 @@ export function sidebarSections(
   }
 
   for (const category of view.categories) {
-    sections.push(categorySection(category, categorized.get(category.id) ?? []));
+    const rows = (categorized.get(category.id) ?? []).sort(byDisplayName);
+
+    sections.push(categorySection(category, rows));
   }
 
   for (const category of shared) {
@@ -220,6 +230,33 @@ export function sidebarSections(
   sections.push(builtIn("direct", HOME_TITLES.direct, homes.direct));
 
   return sections;
+}
+
+/**
+ * The sections shown for `destination`: Home shows everything; the DMs tab keeps direct messages
+ * inside Favourites, personal categories (dropping any that hold no DMs), and Direct messages.
+ */
+export function sectionsForDestination(
+  sections: readonly SidebarSection[],
+  destination: Destination,
+): readonly SidebarSection[] {
+  if (destination !== "dms") {
+    return sections;
+  }
+
+  return sections.flatMap((section) => {
+    if (section.kind === "direct") {
+      return [section];
+    }
+
+    if (section.kind !== "favorites" && section.kind !== "category") {
+      return [];
+    }
+
+    const rows = section.rows.filter((row) => row.room.kind === "direct");
+
+    return rows.length > 0 ? [{ ...section, rows }] : [];
+  });
 }
 
 /**

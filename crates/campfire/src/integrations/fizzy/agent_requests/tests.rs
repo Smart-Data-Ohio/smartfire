@@ -2,8 +2,11 @@ use super::super::accounts::{Input, UNREADABLE_TOKEN_REASON};
 use super::*;
 use crate::controllers::presenters::test_support::*;
 use campfire_app::integrations::fizzy::accounts::Account;
-use campfire_app::integrations::fizzy::agent_reads::ReadResult;
 use campfire_db::Timestamp;
+use campfire_db::models::{
+    agent_service::ServiceResult,
+    swarm::exposures::{ExposureLog, ExposureSource},
+};
 use jiff::SignedDuration;
 use jiff::tz::TimeZone;
 use rails_compat::ar_encryption::ArEncryption;
@@ -50,12 +53,22 @@ async fn fixture(name: &str) -> (TestApp, i64, i64) {
  }).await.unwrap();
     (app, ids.0, ids.1)
 }
-async fn call(app: &TestApp, agent: i64, fields: Value) -> ReadResult {
+async fn call(app: &TestApp, agent: i64, fields: Value) -> ServiceResult {
     let crypto = ArEncryption::new(&app.booted.app.secrets);
-    app.db()
+    let db = app.db();
+    match db
         .write(move |tx| create(tx, &crypto, agent, fields, None, &TimeZone::UTC))
         .await
         .unwrap()
+    {
+        Ok((exposed, status)) => {
+            let committed = ExposureLog::commit_batch(db, agent, ExposureSource::Read, exposed)
+                .await
+                .unwrap();
+            ServiceResult::ok(serde_json::to_value(committed).unwrap(), status)
+        }
+        Err(denial) => denial,
+    }
 }
 async fn snapshot(app: &TestApp, agent: i64, account: i64) -> Value {
     app.db().read(move|c| {
@@ -104,7 +117,11 @@ async fn ws15e_fizzy_agent_requests_match_pinned_service_results() {
         let result = call(&app, agent, vector["fields"].clone()).await;
         assert_eq!(json!(result.status), vector["status"], "{name}");
         assert_eq!(json!(result.error), vector["error"], "{name}");
-        let mut body = result.body();
+        let mut body = if result.is_ok() {
+            result.payload.clone().unwrap()
+        } else {
+            result.failure_body()
+        };
         if result.error.is_none() {
             let id = body["id"].as_i64().unwrap();
             let expiry = app
@@ -194,11 +211,18 @@ async fn ws15e_fizzy_agent_requests_are_atomic_and_concurrent_replays_do_not_bur
         })
         .await
         .unwrap();
-    let tasks=(0..12).map(|_| {let db=app.db().clone();let crypto=ArEncryption::new(&app.booted.app.secrets);tokio::spawn(async move {db.write(move|tx|create(tx,&crypto,agent,json!({"kind":"comment","number":579,"body":"Nice work","external_id":" same "}),None,&TimeZone::UTC)).await.unwrap().body()["id"].as_i64().unwrap()})}).collect::<Vec<_>>();
-    let mut ids = std::collections::BTreeSet::new();
-    for task in tasks {
-        ids.insert(task.await.unwrap());
-    }
+    let replies = futures_util::future::join_all((0..12).map(|_| {
+        call(
+            &app,
+            agent,
+            json!({"kind":"comment","number":579,"body":"Nice work","external_id":" same "}),
+        )
+    }))
+    .await;
+    let ids: std::collections::BTreeSet<_> = replies
+        .into_iter()
+        .map(|reply| reply.payload.unwrap()["id"].as_i64().unwrap())
+        .collect();
     assert_eq!(ids.len(), 1);
     let count=app.db().read(move|c|c.query_row("SELECT COUNT(*) FROM activity_items WHERE source_type='AgentApproval' AND source_id IN (SELECT id FROM agent_approvals WHERE agent_id=?)",[agent],|r|r.get::<_,i64>(0)).map_err(Into::into)).await.unwrap();
     assert_eq!(count, 2);

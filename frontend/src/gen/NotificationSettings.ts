@@ -17,6 +17,14 @@ roomNotificationLevels: { [key in string]: NotificationLevel | null },
  */
 roomMuteUntil: { [key in string]: string | null },
 /**
+ * Personal category mutes; null means indefinite; expired deadlines read as unmuted.
+ */
+roomCategoryMuteUntil: { [key in string]: string | null },
+/**
+ * Shared workspace category mutes; null means indefinite; expired deadlines read as unmuted.
+ */
+workspaceCategoryMuteUntil: { [key in string]: string | null },
+/**
  * Manual DND (until turned off); quiet hours and meetings are separate.
  */
 dndEnabled: boolean, quietHoursEnabled: boolean,

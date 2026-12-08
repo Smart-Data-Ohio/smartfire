@@ -5,8 +5,8 @@ use super::{id, render_result, ruby_i64, text};
 use crate::app::AppCtx;
 use crate::concerns::{self, Before, agent_api};
 use crate::controllers::presenters::page::db_error;
-use campfire_db::models::{agent_access as access, agent_service::ServiceResult};
-use campfire_db::{Agent, Membership, Message, Room, Tx};
+use campfire_db::models::{agent_access as access, agent_service::ServiceResult, swarm::boards};
+use campfire_db::{Agent, Room, Tx};
 use campfire_kit::{Ctx, Error, Result, StatusCode};
 use serde_json::{Value, json};
 
@@ -28,21 +28,6 @@ fn member_room(tx: &Tx<'_>, agent: &Agent, id: i64) -> campfire_db::Result<Optio
 fn allowed(tx: &Tx<'_>, agent: &Agent, cap: &str, room: Option<i64>) -> campfire_db::Result<bool> {
     access::capability_for_agent(tx.conn(), agent.id, cap, room)
 }
-fn message(tx: &Tx<'_>, agent: &Agent, id: i64) -> campfire_db::Result<Option<Message>> {
-    let Some(message) = Message::find_by_id(tx.conn(), id)? else {
-        return Ok(None);
-    };
-    if message.thread_id.is_some()
-        && !campfire_db::message_quote::visible(tx.conn(), &message, agent.user_id)?
-    {
-        return Ok(None);
-    }
-    Ok(
-        Membership::find_by_room_and_user(tx.conn(), message.room_id, agent.user_id)?
-            .map(|_| message),
-    )
-}
-
 pub async fn operation(
     c: &Ctx,
     agent_id: i64,
@@ -60,6 +45,9 @@ async fn dispatch(
 ) -> Result<ServiceResult> {
     let args = super::id_args::normalize_request(c, agent_id, operation, args).await?;
     match operation {
+        "pin_message" | "unpin_message" => {
+            return super::pins::operation(c, agent_id, operation == "pin_message", args).await;
+        }
         "react" => return super::reactions::operation(c, agent_id, args).await,
         "start_stream" | "append_stream" | "finalize_stream" => {
             return super::conversations::stream(c, agent_id, operation, args, rest).await;
@@ -152,33 +140,6 @@ fn preflight(
                 }
             }
         }
-        "pin_message" | "unpin_message" | "react" | "append_stream" | "finalize_stream" => {
-            let Some(message) = message(tx, &agent, number(&args, "message_id"))? else {
-                return Ok(fail("Message not found", 404));
-            };
-            let stream = op == "append_stream" || op == "finalize_stream";
-            if stream && message.creator_id != agent.user_id {
-                return Ok(fail("Message not found", 404));
-            }
-            let cap = if op == "react" {
-                "react"
-            } else {
-                "post_messages"
-            };
-            if !allowed(tx, &agent, cap, Some(message.room_id))? {
-                return Ok(forbidden(cap));
-            }
-            if op == "append_stream" {
-                if !message.streaming {
-                    return Ok(fail("Message is not streaming", 422));
-                }
-                if args.get("append").is_none_or(Value::is_null)
-                    && args.get("markdown_source").is_none_or(Value::is_null)
-                {
-                    return Ok(fail("append or markdown_source is required", 422));
-                }
-            }
-        }
         "post_message" | "start_stream" | "create_poll" | "get_poll" | "list_board_posts" => {
             let missing = if op == "get_poll" {
                 "Poll not found"
@@ -188,6 +149,15 @@ fn preflight(
             let Some(room) = member_room(tx, &agent, number(&args, "room_id"))? else {
                 return Ok(fail(missing, 404));
             };
+            if matches!(op, "create_poll" | "get_poll") {
+                match boards::authorize_if_enabled(tx.conn(), room.id, agent_id) {
+                    Ok(_) => {}
+                    Err(campfire_db::Error::Swarm(error)) => {
+                        return Ok(fail(error.code(), error.status()));
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
             if op == "get_poll" {
                 let exists:bool=tx.conn().query_row("SELECT EXISTS(SELECT 1 FROM polls p JOIN messages m ON m.id=p.message_id WHERE p.id=? AND m.room_id=?)",rusqlite::params![number(&args,"poll_id"),room.id],|r|r.get(0))?;
                 if !exists {
@@ -281,9 +251,6 @@ fn preflight(
             | "get_poll"
     ) {
         return Ok(ServiceResult::ok(Value::Null, 200));
-    }
-    if matches!(op, "pin_message" | "unpin_message") {
-        return super::pins::operation(tx, agent_id, op, args);
     }
     campfire_db::models::agent_api_pending::execute(tx, agent_id, op, args)
 }

@@ -62,6 +62,10 @@ pub struct WorkFacts {
     /// Every message in the thread, as the classic board and work rows count them: streaming
     /// replies and system notes included, unlike [`Thread::reply_count`]. Board rows show it.
     pub message_count: i64,
+    /// Present for managed board tasks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub unresolved_blocker_count: Option<i64>,
     /// The server's revision of these facts: the thread's `updated_at`, which every change to
     /// the status, owner, run URL, result or tracking moves (and other thread changes too).
     /// Tags, message counts, links, the owner's own profile and `ownerActive` can change without

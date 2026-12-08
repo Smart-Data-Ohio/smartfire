@@ -74,9 +74,15 @@ OR (activity_items.source_type = 'HuddleGrant' AND activity_huddle_memberships.i
 OR (activity_items.source_type = 'Event' AND activity_event_memberships.id IS NOT NULL)
 OR (activity_items.source_type = 'AgentApproval'
 AND activity_approvals.id IS NOT NULL
-AND activity_approval_agent_users.status = 0
-AND (activity_approval_agents.owner_id = activity_items.user_id
-OR users.role = 1))
+AND (
+  (activity_approvals.action != 'swarm.review_report' AND activity_approval_agent_users.status = 0
+    AND (activity_approval_agents.owner_id = activity_items.user_id OR users.role = 1))
+  OR (activity_approvals.action = 'swarm.review_report' AND EXISTS (
+    SELECT 1 FROM rooms r JOIN memberships m ON m.room_id=r.id AND m.user_id=users.id
+    WHERE r.id=activity_approvals.room_id AND r.type='Rooms::Board'
+      AND r.deleted_at IS NULL AND (r.creator_id=users.id OR users.role=1)
+  ))
+))
 OR (activity_items.source_type = 'AgentBudgetNotice'
 AND activity_budget_notices.id IS NOT NULL
 AND (activity_budget_agents.owner_id = activity_items.user_id
