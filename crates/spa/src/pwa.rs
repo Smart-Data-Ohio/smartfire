@@ -13,8 +13,10 @@ pub const SERVICE_WORKER_JS: &str = include_str!("../pwa/service_worker.js");
 /// to the classic UI. Pass-through requests use a static network route when supported, so
 /// they do not wake the worker during a script swap. After a push sets the badge, it tells open
 /// windows to reconcile against their live sidebar, even if the browser denied the badge update.
+/// A push extends its event before the handler returns. A notification click focuses a window it
+/// controls before navigating it, and opens one when that window is gone or can't navigate.
 /// Parity tests apply exactly these to the frozen Rails body.
-pub const SERVICE_WORKER_SPA_PATCH: [(&str, &str); 7] = [
+pub const SERVICE_WORKER_SPA_PATCH: [(&str, &str); 9] = [
     (
         "const OFFLINE_URL = \"/offline.html\"\n",
         "const OFFLINE_URL = \"/offline.html\"\n\
@@ -114,6 +116,83 @@ pub const SERVICE_WORKER_SPA_PATCH: [(&str, &str); 7] = [
          \x20 for (const client of clients) {\n\
          \x20   client.postMessage({ type: \"badge-pushed\" })\n\
          \x20 }\n",
+    ),
+    (
+        "self.addEventListener(\"push\", async (event) => {\n\
+         \x20 const data = await event.data.json()\n\
+         \x20 event.waitUntil(Promise.all([ showNotification(data), updateBadgeCount(data.options) ]))\n\
+         })\n",
+        "self.addEventListener(\"push\", (event) => {\n\
+         \x20 const data = event.data.json()\n\
+         \x20 event.waitUntil(Promise.all([ showNotification(data), updateBadgeCount(data.options) ]))\n\
+         })\n",
+    ),
+    (
+        "  const url = new URL(event.notification.data.path, self.location.origin).href\n\
+         \x20 event.waitUntil(openURL(url))\n\
+         })\n\n\
+         async function openURL(url) {\n\
+         \x20 const clients = await self.clients.matchAll({ type: \"window\", includeUncontrolled: true })\n\
+         \x20 const existing = clients.find((client) => {\n\
+         \x20   try {\n\
+         \x20     return new URL(client.url).origin === self.location.origin\n\
+         \x20   } catch {\n\
+         \x20     return false\n\
+         \x20   }\n\
+         \x20 })\n\n\
+         \x20 if (existing) {\n\
+         \x20   try {\n\
+         \x20     await existing.navigate(url)\n\
+         \x20   } catch {\n\
+         \x20     // A failed navigation (a race with the tab closing) still leaves a\n\
+         \x20     // tab to focus rather than opening a duplicate.\n\
+         \x20   }\n\
+         \x20   return existing.focus()\n\
+         \x20 }\n\n\
+         \x20 return self.clients.openWindow(url)\n\
+         }\n",
+        "  const data = event.notification.data\n\
+         \x20 const path = data && !Array.isArray(data) ? data.path : undefined\n\
+         \x20 event.waitUntil(openURL(notificationURL(path)))\n\
+         })\n\n\
+         // A missing, non-HTTP(S) or foreign path opens the app's home.\n\
+         function notificationURL(path) {\n\
+         \x20 const home = new URL(\"/app/\", self.location.origin)\n\
+         \x20 if (typeof path !== \"string\" || path === \"\") return home.href\n\n\
+         \x20 try {\n\
+         \x20   const url = new URL(path, self.location.origin)\n\
+         \x20   return url.origin === self.location.origin && (url.protocol === \"https:\" || url.protocol === \"http:\") ? url.href : home.href\n\
+         \x20 } catch {\n\
+         \x20   return home.href\n\
+         \x20 }\n\
+         }\n\n\
+         async function openURL(url) {\n\
+         \x20 // A worker can't navigate a window it doesn't control.\n\
+         \x20 const clients = await self.clients.matchAll({ type: \"window\", includeUncontrolled: false })\n\
+         \x20 const existing = clients.find((client) => {\n\
+         \x20   try {\n\
+         \x20     return new URL(client.url).origin === self.location.origin\n\
+         \x20   } catch {\n\
+         \x20     return false\n\
+         \x20   }\n\
+         \x20 })\n\n\
+         \x20 if (!existing) return self.clients.openWindow(url)\n\n\
+         \x20 // Focus first: navigating replaces the client, and its load can outlast the click's activation.\n\
+         \x20 let focused = false\n\
+         \x20 try {\n\
+         \x20   await existing.focus()\n\
+         \x20   focused = true\n\
+         \x20 } catch {\n\
+         \x20   if (!await self.clients.get(existing.id)) return self.clients.openWindow(url)\n\
+         \x20 }\n\n\
+         \x20 const navigated = await existing.navigate(url).catch(() => null)\n\
+         \x20 if (navigated) return focused ? navigated : navigated.focus().catch(() => navigated)\n\n\
+         \x20 try {\n\
+         \x20   return await self.clients.openWindow(url)\n\
+         \x20 } catch {\n\
+         \x20   return focused ? existing : null\n\
+         \x20 }\n\
+         }\n",
     ),
 ];
 

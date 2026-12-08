@@ -134,8 +134,8 @@ async function networkThenOffline(request) {
   }
 }
 
-self.addEventListener("push", async (event) => {
-  const data = await event.data.json()
+self.addEventListener("push", (event) => {
+  const data = event.data.json()
   event.waitUntil(Promise.all([ showNotification(data), updateBadgeCount(data.options) ]))
 })
 
@@ -154,12 +154,27 @@ async function updateBadgeCount({ data: { badge } }) {
 self.addEventListener("notificationclick", (event) => {
   event.notification.close()
 
-  const url = new URL(event.notification.data.path, self.location.origin).href
-  event.waitUntil(openURL(url))
+  const data = event.notification.data
+  const path = data && !Array.isArray(data) ? data.path : undefined
+  event.waitUntil(openURL(notificationURL(path)))
 })
 
+// A missing, non-HTTP(S) or foreign path opens the app's home.
+function notificationURL(path) {
+  const home = new URL("/app/", self.location.origin)
+  if (typeof path !== "string" || path === "") return home.href
+
+  try {
+    const url = new URL(path, self.location.origin)
+    return url.origin === self.location.origin && (url.protocol === "https:" || url.protocol === "http:") ? url.href : home.href
+  } catch {
+    return home.href
+  }
+}
+
 async function openURL(url) {
-  const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: true })
+  // A worker can't navigate a window it doesn't control.
+  const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: false })
   const existing = clients.find((client) => {
     try {
       return new URL(client.url).origin === self.location.origin
@@ -168,15 +183,23 @@ async function openURL(url) {
     }
   })
 
-  if (existing) {
-    try {
-      await existing.navigate(url)
-    } catch {
-      // A failed navigation (a race with the tab closing) still leaves a
-      // tab to focus rather than opening a duplicate.
-    }
-    return existing.focus()
+  if (!existing) return self.clients.openWindow(url)
+
+  // Focus first: navigating replaces the client, and its load can outlast the click's activation.
+  let focused = false
+  try {
+    await existing.focus()
+    focused = true
+  } catch {
+    if (!await self.clients.get(existing.id)) return self.clients.openWindow(url)
   }
 
-  return self.clients.openWindow(url)
+  const navigated = await existing.navigate(url).catch(() => null)
+  if (navigated) return focused ? navigated : navigated.focus().catch(() => navigated)
+
+  try {
+    return await self.clients.openWindow(url)
+  } catch {
+    return focused ? existing : null
+  }
 }

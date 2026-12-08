@@ -16,8 +16,8 @@ export interface Screen {
 
 export const SCREENS: readonly Screen[] = rows;
 
-/** The SPA's base path (`/app/`), which the router's `basepath` is too. */
-const BASE = import.meta.env.BASE_URL;
+/** The SPA's base path, as in the map's `spa` paths. (Vitest's `BASE_URL` is `/`.) */
+const BASE = "/app/";
 
 function segments(path: string): string[] {
   return path.split("/").filter((segment) => segment !== "");
@@ -281,5 +281,5 @@ export function spaUrlFor(path: string, search = "", viewerId?: number): string 
 
 /** Whether `path` is the SPA's (under `/app/`). */
 export function isSpaPath(path: string): boolean {
-  return path === BASE.replace(/\/$/, "") || path.startsWith(BASE);
+  return path === "/app" || path.startsWith(BASE);
 }
