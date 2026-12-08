@@ -22,6 +22,7 @@ import { AccountChangedNotice } from "./account-changed.tsx";
 import { useBootFlash } from "./boot-flash.ts";
 import { useClassicLinks } from "./classic-links.ts";
 import { ConnectionBanner } from "./connection-banner.tsx";
+import { useNotificationNavigation } from "./notification-navigation.ts";
 import { Rail } from "./rail.tsx";
 import { ROUTE_PENDING_DELAY_MS, ROUTE_PENDING_MIN_MS } from "./route-pending.tsx";
 import { UpdateBanner } from "./update-banner.tsx";
@@ -178,6 +179,7 @@ export function AppShell() {
   useAppIndicators(roomId, page);
   useTwoFactorSetupGate();
   useClassicLinks();
+  useNotificationNavigation();
   useBootFlash();
   useKeyboardInset();
 

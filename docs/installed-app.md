@@ -82,8 +82,8 @@ The SPA worker cleans only its own cache namespace. It leaves the classic
 `smartfire-static-v1` cache in place so classic assets remain available and
 configuration rollback does not discard the classic cache.
 
-The standalone fallback is the Rails worker byte for byte except for one exception,
-kept as a documented patch (`SERVICE_WORKER_SPA_PATCH` in `crates/spa/src/pwa.rs`)
+The standalone fallback is the Rails worker byte for byte except for its documented
+patch (`SERVICE_WORKER_SPA_PATCH` in `crates/spa/src/pwa.rs`)
 that the parity tests apply to the Rails source before comparing. Its activation
 cleanup keeps `smartfire-spa-*` caches, and it answers `/app/assets/` requests from
 them (ignoring Vary, like the SPA worker) before falling back to the network. It
@@ -92,14 +92,18 @@ loading its unloaded chunks after the SPA is disabled.
 
 ## Notifications
 
-Both workers use the classic push handler to show notifications and update the
-app badge. Push tags group room messages, event reminders, saved-item reminders
-and huddle invitations rather than stacking repeated notifications.
+Both workers show notifications and update the app badge on each push. Push tags group
+room messages, event reminders, saved-item reminders and huddle invitations rather than
+stacking repeated notifications.
 
-Notification clicks open the payload's path unchanged. Existing server aliases select the
-person's UI and preserve old room, message and email links, including explicit classic
-choices. The handler navigates and focuses an existing workspace window, or opens one
-when none exists. Push handlers retain the same app badge behavior.
+A notification click opens the payload's path at its SPA URL, through the same screen map as
+the server's redirects, so older payloads with classic paths still work. A missing or
+cross-origin path opens `/app/`. The worker picks a window it controls (the app first, then
+the focused, then a visible one) and focuses it before anything else. A mounted app routes
+itself in place and answers the worker. If no answer comes within 500 ms, the worker navigates
+the window. It opens a new window when it controls none, or when that window has closed or
+can't navigate. The standalone fallback does the same, except that it leaves the path to the
+server's redirects and always loads the page.
 
 Settings → Push devices has a "This browser" row: notifications off (with an
 "Enable notifications" button), on, blocked by the browser, or unsupported. "On"

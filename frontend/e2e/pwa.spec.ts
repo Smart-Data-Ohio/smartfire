@@ -11,7 +11,9 @@ declare const self: ServiceWorkerGlobalScope & {
   };
 };
 
-declare const SmartfireWorker: { openNotification(path: string): Promise<WindowClient | null> };
+declare const SmartfireWorker: {
+  openNotification(path: string | null): Promise<WindowClient | null>;
+};
 
 const workerPath = "/service-worker.js";
 
@@ -238,29 +240,52 @@ test("offline navigation shows the designed offline page and recovers online", a
   await expect(page.getByRole("heading", { name: "You're offline" })).toHaveCount(0);
 });
 
-test("the production worker leaves classic push permalinks to the server aliases", async ({
+/** Counts the pages the main frame loads. Routing in place loads none. */
+function countPageLoads(page: Page): () => number {
+  let loads = 0;
+
+  page.on("request", (request) => {
+    if (request.isNavigationRequest() && request.frame() === page.mainFrame()) loads += 1;
+  });
+
+  return () => loads;
+}
+
+// These evaluate the production worker's exported click handler. Without a real click the browser
+// refuses its focus, so they also cover a live window that can't be focused.
+test("a notification click routes the open app in place", async ({ page, context }) => {
+  const dispose = await mockApi(page);
+
+  try {
+    const worker = await register(page, context);
+
+    await page.goto(`/app/r/${ROOM_IDS.general}`);
+    await expect(page.getByRole("textbox", { name: /^Message #/ })).toBeVisible();
+
+    const loads = countPageLoads(page);
+
+    await worker.evaluate(() =>
+      SmartfireWorker.openNotification("/rooms/12?message_id=34&thread=56"),
+    );
+
+    await expect(page).toHaveURL(/\/app\/r\/12\/t\/56\?m=34$/);
+    expect(loads()).toBe(0);
+  } finally {
+    dispose();
+  }
+});
+
+test("a notification click loads its SPA page in a window the app isn't running in", async ({
   page,
   context,
 }) => {
   const worker = await register(page, context);
+  const loads = countPageLoads(page);
 
-  // Evaluate the actual exported click handler in the worker, avoiding synthetic notification
-  // events (whose waitUntil lifecycle is not a browser notification's) or a shipped message hook.
-  await worker.evaluate(async () => {
-    try {
-      await SmartfireWorker.openNotification("/rooms/12/@34?highlight=1");
-    } catch (error) {
-      if (error instanceof DOMException && error.name === "InvalidAccessError") {
-        // evaluate has no real notification's user-activation privilege. Navigation succeeded;
-        // Chrome refuses only the subsequent focus, which a real click is permitted to perform.
-        return;
-      }
+  await worker.evaluate(() => SmartfireWorker.openNotification("/rooms/12/@34?highlight=1"));
 
-      throw error;
-    }
-  });
-
-  await expect(page).toHaveURL(/\/rooms\/12\/@34\?highlight=1$/);
+  await expect(page).toHaveURL(/\/app\/r\/12\/m\/34\?highlight=1$/);
+  expect(loads()).toBe(1);
 });
 
 test("no-store classic assets are fetched each time and never enter either cache", async ({

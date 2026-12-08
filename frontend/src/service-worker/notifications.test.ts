@@ -305,12 +305,12 @@ describe("notification clicks", () => {
     expect(f.log).toEqual(["focus client-1", `navigate client-1 ${origin}/no/such/screen`]);
   });
 
-  it("doesn't reload a silent page already at the destination", async () => {
+  it("reloads a silent page even when client.url already matches the destination", async () => {
     const f = await worker([{ url: `${origin}/app/r/12` }]);
 
     await f.click({ path: "/rooms/12" });
 
-    expect(f.log).toEqual(["focus client-1"]);
+    expect(f.log).toEqual(["focus client-1", `navigate client-1 ${origin}/app/r/12`]);
   });
 
   it("opens a window when this worker controls none of the open ones", async () => {

@@ -1,5 +1,11 @@
 /// <reference lib="webworker" />
 import { pageBuildMessage, REQUEST_PAGE_BUILD } from "./messages.ts";
+import {
+  notificationPath,
+  preferredClient,
+  resolveNotificationTarget,
+  routeInPlace,
+} from "./notification-click.ts";
 import { installNetworkRoute } from "./routing.ts";
 import { type CacheCoordinator, type WorkerBuild, WorkerCache } from "./runtime.ts";
 
@@ -127,32 +133,46 @@ async function updateBadgeCount(options: { readonly data: { readonly badge: numb
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  event.waitUntil(openNotification(event.notification.data.path));
+  event.waitUntil(openNotification(notificationPath(event.notification)));
 });
 
-/** Exported in the worker's IIFE for browser-context verification; there is no message hook for notification clicks. */
-export async function openNotification(path: string): Promise<WindowClient | null> {
-  // The server's aliases select the person's UI, including an explicit classic preference.
-  const url = new URL(path, self.location.origin).href;
-  const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+/** Exported in the worker's IIFE so the browser tests can run a click without a notification. */
+export async function openNotification(path: string | null): Promise<WindowClient | null> {
+  const target = resolveNotificationTarget(path, self.location.origin);
+  // A worker can't navigate a window it doesn't control, so those can't show the destination.
+  const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: false });
+  const existing = preferredClient(clients, self.location.origin);
 
-  const existing = clients.find((client) => {
-    try {
-      return new URL(client.url).origin === self.location.origin;
-    } catch {
-      return false;
-    }
-  });
-
-  if (existing !== undefined) {
-    try {
-      await existing.navigate(url);
-    } catch {
-      // A closing-tab race still focuses the existing tab, just as the classic worker does.
-    }
-
-    return existing.focus();
+  if (existing === undefined) {
+    return self.clients.openWindow(target.url);
   }
 
-  return self.clients.openWindow(url);
+  let client = existing;
+  let focused = false;
+
+  // Focus first: navigating replaces the client, and its load can outlast the click's activation.
+  try {
+    client = (await existing.focus()) ?? existing;
+    focused = true;
+  } catch {
+    if ((await self.clients.get(existing.id)) === undefined) {
+      return self.clients.openWindow(target.url);
+    }
+  }
+
+  if (target.spaHref !== null && (await routeInPlace(client, target.spaHref))) {
+    return client;
+  }
+
+  const navigated = await client.navigate(target.url).catch(() => null);
+
+  if (navigated !== null) {
+    return focused ? navigated : navigated.focus().catch(() => navigated);
+  }
+
+  try {
+    return await self.clients.openWindow(target.url);
+  } catch {
+    return focused ? client : null;
+  }
 }

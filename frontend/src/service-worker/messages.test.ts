@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { PAGE_BUILD, pageBuildMessage, REQUEST_PAGE_BUILD, requestsPageBuild } from "./messages.ts";
+import {
+  NAVIGATE_NOTIFICATION,
+  notificationNavigateHref,
+  PAGE_BUILD,
+  pageBuildMessage,
+  REQUEST_PAGE_BUILD,
+  requestsPageBuild,
+} from "./messages.ts";
 
 const origin = "https://smartfire.test";
 
@@ -26,6 +33,37 @@ describe("page build messages", () => {
     ]) {
       expect(pageBuildMessage({ data: value }, origin)).toBeNull();
       expect(requestsPageBuild({ data: value })).toBe(false);
+    }
+  });
+});
+
+describe("notification navigation messages", () => {
+  it.each([
+    ["/app/r/12/t/56?m=34#x", "/app/r/12/t/56?m=34#x"],
+    [`${origin}/app/activity`, "/app/activity"],
+    ["/app/", "/app/"],
+  ])("opens %s at %s", (href, expected) => {
+    expect(notificationNavigateHref({ data: { kind: NAVIGATE_NOTIFICATION, href } }, origin)).toBe(
+      expected,
+    );
+  });
+
+  it("rejects malformed messages, foreign origins and pages outside the app", () => {
+    for (const value of [
+      null,
+      "/app/",
+      {},
+      { kind: NAVIGATE_NOTIFICATION },
+      { kind: NAVIGATE_NOTIFICATION, href: 12 },
+      { kind: NAVIGATE_NOTIFICATION, href: { toString: 12 } },
+      { kind: NAVIGATE_NOTIFICATION, href: "https://" },
+      { kind: NAVIGATE_NOTIFICATION, href: "https://elsewhere.test/app/r/12" },
+      { kind: NAVIGATE_NOTIFICATION, href: "//elsewhere.test/app/r/12" },
+      { kind: NAVIGATE_NOTIFICATION, href: "/app/../session/new" },
+      { kind: NAVIGATE_NOTIFICATION, href: "/rooms/12" },
+      { kind: "another-message", href: "/app/r/12" },
+    ]) {
+      expect(notificationNavigateHref({ data: value }, origin)).toBeNull();
     }
   });
 });
