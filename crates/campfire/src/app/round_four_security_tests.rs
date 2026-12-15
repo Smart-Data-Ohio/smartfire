@@ -7,8 +7,8 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 const CHROME: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
-fn vectors() -> Value {
-    serde_json::from_str(include_str!("../../../../vectors/round_four_security.json")).unwrap()
+fn vectors() -> &'static Value {
+    crate::controllers::presenters::test_support::repo_json("vectors/round_four_security.json")
 }
 async fn app() -> TestApp {
     TestApp::boot_with_clock(Arc::new(campfire_kit::FrozenClock::new(

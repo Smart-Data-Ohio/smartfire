@@ -27,7 +27,7 @@ struct Sample {
 fn every_route_default_can_be_overridden() {
     let mut checked = 0;
     let mut failed = Vec::new();
-    for route in routes().named_routes {
+    for route in &routes().named_routes {
         for sample in route
             .samples
             .iter()
@@ -57,8 +57,14 @@ fn every_route_default_can_be_overridden() {
     );
 }
 
-fn routes() -> Routes {
-    serde_json::from_str(include_str!("../routes.json")).unwrap()
+fn routes() -> &'static Routes {
+    static ROUTES: std::sync::OnceLock<Routes> = std::sync::OnceLock::new();
+    ROUTES.get_or_init(|| {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("routes.json");
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+        serde_json::from_str(&text).unwrap()
+    })
 }
 
 fn named(name: &str) -> &'static NamedRoute {
@@ -109,7 +115,7 @@ fn helper_functions_are_the_named_routes() {
 
 #[test]
 fn direct_routes_build_what_rails_does() {
-    let directs = routes().directs;
+    let directs = &routes().directs;
     assert_eq!(
         vec![
             fresh_account_logo(Some("20260302160000"), None),

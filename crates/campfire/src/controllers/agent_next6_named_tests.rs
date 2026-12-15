@@ -96,8 +96,8 @@ async fn extra_state(app: &TestApp) -> Value {
     }).await.unwrap()
 }
 async fn run(key: &str) {
-    let vector: Value =
-        serde_json::from_str(include_str!("../../../../vectors/agent_next6_named.json")).unwrap();
+    let vector =
+        crate::controllers::presenters::test_support::repo_json("vectors/agent_next6_named.json");
     let case = vector["cases"]
         .as_array()
         .unwrap()
@@ -292,8 +292,8 @@ cases! {
 
 #[tokio::test]
 async fn ws11_next6_request_reads_stay_flat_at_two_sizes() {
-    let vector: Value =
-        serde_json::from_str(include_str!("../../../../vectors/agent_next6_queries.json")).unwrap();
+    let vector =
+        crate::controllers::presenters::test_support::repo_json("vectors/agent_next6_queries.json");
     let mut counts = std::collections::HashMap::new();
     for case in vector["cases"].as_array().unwrap() {
         let measured = run_case(case).await;

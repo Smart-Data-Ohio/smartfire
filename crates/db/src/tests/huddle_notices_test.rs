@@ -84,8 +84,7 @@ pub(crate) fn load(tx: &Tx<'_>, input: &Value) -> crate::Result<()> {
 
 #[test]
 fn huddle_join_leave_and_call_ended_match_sixty_seven_rails_scenarios() {
-    let vectors: Value =
-        serde_json::from_str(include_str!("../models/huddle_notice_vectors.json")).unwrap();
+    let vectors = crate::tests::repo_json("crates/db/src/models/huddle_notice_vectors.json");
     let cases = vectors["cases"].as_array().unwrap();
     assert_eq!(cases.len(), 67);
     for case in cases {
@@ -222,8 +221,7 @@ fn huddle_push_scopes_and_throttle_match_thirty_six_rails_scenarios() {
 
 #[test]
 fn ignore_huddle_leave_keeps_each_notice_and_marks_only_the_blockers_payload() {
-    let vectors: Value =
-        serde_json::from_str(include_str!("../models/huddle_notice_vectors.json")).unwrap();
+    let vectors = crate::tests::repo_json("crates/db/src/models/huddle_notice_vectors.json");
     let case =
         vectors["cases"]
             .as_array()

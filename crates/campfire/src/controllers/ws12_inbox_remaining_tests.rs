@@ -3,10 +3,9 @@ use super::presenters::test_support::{Req, TestApp, with_fixed_render_secrets};
 use campfire_kit::Method;
 use serde_json::{Value, json};
 async fn compare(key: &str) {
-    let oracle: Value = serde_json::from_str(include_str!(
-        "../../../../vectors/ws12_inbox_remaining.json"
-    ))
-    .unwrap();
+    let oracle = crate::controllers::presenters::test_support::repo_json(
+        "vectors/ws12_inbox_remaining.json",
+    );
     let row = oracle["rows"]
         .as_array()
         .unwrap()

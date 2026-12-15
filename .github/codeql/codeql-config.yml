@@ -10,7 +10,6 @@ name: Smartfire CodeQL
 paths-ignore:
   - fixtures/**
   - vectors/**
-  - plans/**
   - ops/tests/**
   - crates/**/tests/**
   - crates/**/*_tests/**

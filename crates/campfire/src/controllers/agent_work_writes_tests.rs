@@ -270,10 +270,9 @@ pub(super) async fn assert_state_with_job_facts(
 }
 
 async fn group(surface: &str, success_only: bool) {
-    let vectors: Value = serde_json::from_str(include_str!(
-        "../../../../vectors/agent_work_writes_http.json"
-    ))
-    .unwrap();
+    let vectors = crate::controllers::presenters::test_support::repo_json(
+        "vectors/agent_work_writes_http.json",
+    );
     for case in vectors["cases"].as_array().unwrap().iter().filter(|c| {
         c["surface"] == surface && (!success_only || c["name"] == format!("{surface}_success"))
     }) {
@@ -308,11 +307,8 @@ const SURFACES: [&str; 9] = [
     "mcp_result",
     "mcp_handoff",
 ];
-fn vectors() -> Value {
-    serde_json::from_str(include_str!(
-        "../../../../vectors/agent_work_writes_http.json"
-    ))
-    .unwrap()
+fn vectors() -> &'static Value {
+    crate::controllers::presenters::test_support::repo_json("vectors/agent_work_writes_http.json")
 }
 #[tokio::test]
 async fn agent_work_writes_reader_queries_are_flat_for_every_surface() {

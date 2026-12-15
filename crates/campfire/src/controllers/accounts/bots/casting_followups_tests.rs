@@ -12,11 +12,8 @@ fn inputs() -> Value {
     ))
     .unwrap()
 }
-fn oracle() -> Value {
-    serde_json::from_str(include_str!(
-        "../../../../../../vectors/bot-ui-casting-followups.json"
-    ))
-    .unwrap()
+fn oracle() -> &'static Value {
+    crate::controllers::presenters::test_support::repo_json("vectors/bot-ui-casting-followups.json")
 }
 
 #[test]

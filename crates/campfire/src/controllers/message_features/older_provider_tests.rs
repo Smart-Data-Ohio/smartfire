@@ -22,11 +22,10 @@ fn record(event: rusqlite::trace::TraceEvent<'_>) {
 }
 const FIXTURE_TOKEN: &str = "fixture-workspace-token";
 
-fn oracle() -> Value {
-    serde_json::from_str(include_str!(
-        "../../../../../vectors/messaging/older_provider_callbacks.json"
-    ))
-    .unwrap()
+fn oracle() -> &'static Value {
+    crate::controllers::presenters::test_support::repo_json(
+        "vectors/messaging/older_provider_callbacks.json",
+    )
 }
 async fn check_window(app: &TestApp, group: &Value) {
     let response = app

@@ -75,12 +75,8 @@ async fn analyzer_blob(app: &TestApp, case: &serde_json::Value) -> Blob {
         .unwrap()
 }
 
-fn filename_vectors() -> serde_json::Value {
-    serde_json::from_str(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../vectors/attachment_filenames.json"
-    )))
-    .unwrap()
+fn filename_vectors() -> &'static serde_json::Value {
+    crate::controllers::presenters::test_support::repo_json("vectors/attachment_filenames.json")
 }
 
 async fn filename_assignment(index: usize, reject_jobs: bool) {

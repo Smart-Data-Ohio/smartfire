@@ -1,10 +1,8 @@
 //! Rails validation and permission precedence while WS12 writes remain flagged.
-use serde_json::Value;
 async fn group(mcp: bool) {
-    let vectors: Value = serde_json::from_str(include_str!(
-        "../../../../vectors/agent_work_validation_http.json"
-    ))
-    .unwrap();
+    let vectors = crate::controllers::presenters::test_support::repo_json(
+        "vectors/agent_work_validation_http.json",
+    );
     for case in vectors["cases"]
         .as_array()
         .unwrap()

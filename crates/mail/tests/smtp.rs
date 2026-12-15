@@ -90,9 +90,7 @@ async fn peer(
                         .unwrap();
                     line.clear();
                     socket.read_line(&mut line).await.unwrap();
-                    let reference: serde_json::Value =
-                        serde_json::from_str(include_str!("../../../vectors/mail/reference.json"))
-                            .unwrap();
+                    let reference = reference_corpus();
                     assert_eq!(
                         line,
                         format!("{}\r\n", reference["cram"][1]["response"].as_str().unwrap())
@@ -307,10 +305,20 @@ async fn starttls_is_required_without_sending_mail_or_credentials() {
         .unwrap()
         .unwrap();
 }
+fn reference_corpus() -> &'static serde_json::Value {
+    static CORPUS: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
+    CORPUS.get_or_init(|| {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../vectors/mail/reference.json");
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+        serde_json::from_str(&text).unwrap()
+    })
+}
+
 #[test]
 fn cram_md5_matches_net_smtp_reference() {
-    let reference: serde_json::Value =
-        serde_json::from_str(include_str!("../../../vectors/mail/reference.json")).unwrap();
+    let reference = reference_corpus();
     for case in reference["cram"].as_array().unwrap() {
         assert_eq!(
             outbound::cram_md5_response(

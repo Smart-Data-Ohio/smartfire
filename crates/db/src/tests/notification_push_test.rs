@@ -2,11 +2,8 @@ use super::*;
 use crate::models::notification_push::*;
 use crate::{Job, PushPayload, Timestamp};
 use serde_json::{Value, json};
-fn vectors() -> Value {
-    serde_json::from_str(include_str!(
-        "../../../../vectors/ws17_notification_push.json"
-    ))
-    .unwrap()
+fn vectors() -> &'static Value {
+    crate::tests::repo_json("vectors/ws17_notification_push.json")
 }
 fn stamp(s: &str) -> Timestamp {
     Timestamp::from_jiff(s.parse().unwrap())

@@ -3,10 +3,16 @@
 
 #[test]
 fn query_strings_parse_like_rails() {
-    let vectors: Vec<serde_json::Value> =
-        serde_json::from_str(include_str!("params_vectors.json")).expect("params_vectors.json");
+    static VECTORS: std::sync::OnceLock<Vec<serde_json::Value>> = std::sync::OnceLock::new();
+    let vectors = VECTORS.get_or_init(|| {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/params_vectors.json");
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+        serde_json::from_str(&text).expect("params_vectors.json")
+    });
     let mut failures = Vec::new();
-    for vector in &vectors {
+    for vector in vectors {
         let input = vector["input"].as_str().unwrap();
         let actual = campfire_kit::parse_nested(input);
         if actual != vector["output"] {

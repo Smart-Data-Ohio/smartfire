@@ -3,10 +3,21 @@ use campfire_mail::{
     outbound::{self, SignIn, User},
     parse::html_to_text,
 };
+
+fn reference_corpus() -> &'static serde_json::Value {
+    static CORPUS: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
+    CORPUS.get_or_init(|| {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../vectors/mail/reference.json");
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+        serde_json::from_str(&text).unwrap()
+    })
+}
+
 #[test]
 fn ruby_whitespace_contract_matches_rails() {
-    let corpus: serde_json::Value =
-        serde_json::from_str(include_str!("../../../vectors/mail/reference.json")).unwrap();
+    let corpus = reference_corpus();
     for case in corpus["whitespace"].as_array().unwrap() {
         let value = case["value"].as_str().unwrap();
         assert_eq!(
@@ -33,8 +44,7 @@ fn ruby_whitespace_contract_matches_rails() {
 }
 #[test]
 fn review_tab_display_name_header_matches_rails() {
-    let corpus: serde_json::Value =
-        serde_json::from_str(include_str!("../../../vectors/mail/reference.json")).unwrap();
+    let corpus = reference_corpus();
     let case = corpus["messages"]
         .as_array()
         .unwrap()
@@ -74,8 +84,7 @@ fn review_tab_display_name_header_matches_rails() {
 }
 #[test]
 fn html_text_matches_nokogiri_corpus() {
-    let v: serde_json::Value =
-        serde_json::from_str(include_str!("../../../vectors/mail/reference.json")).unwrap();
+    let v = reference_corpus();
     for case in v["html"].as_array().unwrap() {
         assert_eq!(
             html_to_text(case["html"].as_str().unwrap()).unwrap(),
@@ -86,8 +95,7 @@ fn html_text_matches_nokogiri_corpus() {
 }
 #[test]
 fn multipart_messages_match_rails_byte_for_byte() {
-    let v: serde_json::Value =
-        serde_json::from_str(include_str!("../../../vectors/mail/reference.json")).unwrap();
+    let v = reference_corpus();
     let config = Config {
         mailer_from: Some("Smartfire <alerts@example.com>".into()),
         app_url: Some("https://example.com".into()),
@@ -197,7 +205,11 @@ fn password_reset_links_the_token_from_the_configured_sender() {
     assert_eq!(message.from, "Smartfire <alerts@example.com>");
     assert_eq!(message.to, "\"Ada <Lovelace>\" <ada@example.com>");
     assert_eq!(message.subject, outbound::PASSWORD_RESET_SUBJECT);
-    assert!(message.text.contains(&format!("\n{url}\n")), "{}", message.text);
+    assert!(
+        message.text.contains(&format!("\n{url}\n")),
+        "{}",
+        message.text
+    );
     assert!(message.text.contains("15 minutes"));
     assert!(message.html.contains(&format!("<a href=\"{url}\">")));
     assert!(message.html.contains("Ada &lt;Lovelace&gt;"));

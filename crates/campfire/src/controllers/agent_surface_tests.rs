@@ -98,8 +98,8 @@ async fn check(case: &Value) {
     eprintln!("WS11-api Rails case passed: {name}");
 }
 async fn group(prefixes: &[&str]) {
-    let vectors: Value =
-        serde_json::from_str(include_str!("../../../../vectors/agent_surface.json")).unwrap();
+    let vectors =
+        crate::controllers::presenters::test_support::repo_json("vectors/agent_surface.json");
     let cases: Vec<_> = vectors["cases"]
         .as_array()
         .unwrap()

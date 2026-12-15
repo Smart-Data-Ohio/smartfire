@@ -4,12 +4,13 @@ use campfire_db::{Config, Database, Env, Message, RecordingSink, TestClock, Time
 use serde_json::{Value, json};
 use std::sync::Arc;
 fn vectors() -> Value {
-    let mut vectors: Value =
-        serde_json::from_str(include_str!("../../db/src/tests/ws8_slash_vectors.json")).unwrap();
-    let review: Value = serde_json::from_str(include_str!(
-        "../../db/src/tests/ws8_slash_review_vectors.json"
-    ))
-    .unwrap();
+    let mut vectors: Value = crate::controllers::presenters::test_support::repo_json(
+        "crates/db/src/tests/ws8_slash_vectors.json",
+    )
+    .clone();
+    let review = crate::controllers::presenters::test_support::repo_json(
+        "crates/db/src/tests/ws8_slash_review_vectors.json",
+    );
     vectors["rows"]
         .as_array_mut()
         .unwrap()

@@ -403,10 +403,8 @@ fn slack_writer_timestamp_microseconds_do_not_round_through_float() {
 
 #[test]
 fn slack_writer_bounds_match_actual_rails_rational_float_comparisons() {
-    let vector: Value = serde_json::from_str(include_str!(
-        "../../../../../../vectors/slack/sequence.json"
-    ))
-    .unwrap();
+    let vector =
+        crate::controllers::presenters::test_support::repo_json("vectors/slack/sequence.json");
     for case in array(&vector["bounds"]) {
         assert_eq!(
             Bounds::from_value(&case["bounds"])

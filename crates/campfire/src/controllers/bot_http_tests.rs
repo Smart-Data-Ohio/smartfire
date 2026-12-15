@@ -145,8 +145,8 @@ async fn check(case: &Value) {
     eprintln!("WS11-api Rails bot case passed: {name}");
 }
 async fn group(prefixes: &[&str]) {
-    let vectors: Value =
-        serde_json::from_str(include_str!("../../../../vectors/agent_bot_http.json")).unwrap();
+    let vectors =
+        crate::controllers::presenters::test_support::repo_json("vectors/agent_bot_http.json");
     for case in vectors["cases"].as_array().unwrap().iter().filter(|c| {
         prefixes
             .iter()

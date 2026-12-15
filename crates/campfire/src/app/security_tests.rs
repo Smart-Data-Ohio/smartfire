@@ -22,12 +22,8 @@ use campfire_app::config::Config;
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 const PASSWORD: &str = "secret123456";
 
-fn vectors() -> Value {
-    serde_json::from_str(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../vectors/kit_security.json"
-    )))
-    .unwrap()
+fn vectors() -> &'static Value {
+    crate::controllers::presenters::test_support::repo_json("vectors/kit_security.json")
 }
 
 fn parity_env(name: &str) -> String {

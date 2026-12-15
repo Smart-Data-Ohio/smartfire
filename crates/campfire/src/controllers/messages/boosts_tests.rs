@@ -5,11 +5,8 @@ use campfire_kit::clock::FrozenClock;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-pub(crate) fn oracle() -> Value {
-    serde_json::from_str(include_str!(
-        "../../../../../vectors/messaging/modern-boosts.json"
-    ))
-    .unwrap()
+pub(crate) fn oracle() -> &'static Value {
+    crate::controllers::presenters::test_support::repo_json("vectors/messaging/modern-boosts.json")
 }
 pub(crate) async fn fixture(app: &TestApp) -> i64 {
     app.db().write(|tx| {

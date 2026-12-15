@@ -1,12 +1,10 @@
 //! WS12 service/model costs measured through the unchanged WS11 REST and MCP adapters.
-use serde_json::Value;
 
 #[tokio::test]
 async fn ws12_agent_work_service_reads_are_reduced_and_flat_at_two_sizes() {
-    let vectors: Value = serde_json::from_str(include_str!(
-        "../../../../vectors/agent_work_writes_http.json"
-    ))
-    .unwrap();
+    let vectors = crate::controllers::presenters::test_support::repo_json(
+        "vectors/agent_work_writes_http.json",
+    );
     let surfaces = [
         ("rest_create", 180),
         ("mcp_create", 168),

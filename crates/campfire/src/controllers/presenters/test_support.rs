@@ -1174,3 +1174,49 @@ pub fn masked_session_token(
     let real = session.get(campfire_kit::csrf::SESSION_KEY)?.as_str()?;
     Some(campfire_kit::csrf::RealToken::decode(real)?.masked(None))
 }
+
+/// Cached runtime byte reader for large test fixtures relative to the repository root.
+pub(crate) fn repo_bytes(rel: &'static str) -> &'static [u8] {
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<&'static str, &'static [u8]>>,
+    > = std::sync::OnceLock::new();
+    let mut cache = CACHE
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if let Some(&bytes) = cache.get(rel) {
+        return bytes;
+    }
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(rel);
+    let bytes =
+        std::fs::read(&path).unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+    let leaked: &'static [u8] = Box::leak(bytes.into_boxed_slice());
+    cache.insert(rel, leaked);
+    leaked
+}
+
+/// Cached runtime JSON reader for large test vectors relative to the repository root.
+pub(crate) fn repo_json(rel: &'static str) -> &'static serde_json::Value {
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<&'static str, &'static serde_json::Value>>,
+    > = std::sync::OnceLock::new();
+    let mut cache = CACHE
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if let Some(&value) = cache.get(rel) {
+        return value;
+    }
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(rel);
+    let text = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+    let parsed: serde_json::Value = serde_json::from_str(&text)
+        .unwrap_or_else(|e| panic!("failed to parse {}: {e}", path.display()));
+    let leaked: &'static serde_json::Value = Box::leak(Box::new(parsed));
+    cache.insert(rel, leaked);
+    leaked
+}

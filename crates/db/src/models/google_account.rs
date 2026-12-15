@@ -397,10 +397,7 @@ mod tests {
     }
     #[test]
     fn reads_rails_written_google_columns() {
-        let v: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../../vectors/rails_compat_smartfire.json"
-        ))
-        .unwrap();
+        let v = crate::tests::repo_json("vectors/rails_compat_smartfire.json");
         let secrets = Secrets::new(v["secret_key_base"].as_str().unwrap());
         let enc = ArEncryption::new(&secrets);
         let db = TestDb::new();

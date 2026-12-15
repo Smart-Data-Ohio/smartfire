@@ -325,10 +325,9 @@ async fn review_signed_initial_thread_attachment_matches_rails() {
 
 #[tokio::test]
 async fn scalar_retry_paths_match_rails_bytes_and_rows() {
-    let oracle: Value = serde_json::from_str(include_str!(
-        "../../../../../vectors/messaging/client-retries.json"
-    ))
-    .unwrap();
+    let oracle = crate::controllers::presenters::test_support::repo_json(
+        "vectors/messaging/client-retries.json",
+    );
     let mut requests = 0;
     for row in oracle["rows"].as_array().unwrap() {
         let app = app().await;
@@ -391,10 +390,9 @@ async fn scalar_retry_paths_match_rails_bytes_and_rows() {
 #[tokio::test]
 async fn initial_jpeg_after_commit_matches_rails() {
     let app = app().await;
-    let oracle: Value = serde_json::from_str(include_str!(
-        "../../../../../vectors/messaging/thread-upload-coverage.json"
-    ))
-    .unwrap();
+    let oracle = crate::controllers::presenters::test_support::repo_json(
+        "vectors/messaging/thread-upload-coverage.json",
+    );
     let row = oracle["rows"]
         .as_array()
         .unwrap()
@@ -546,10 +544,9 @@ async fn human_attachment_edits_enqueue_atomically_on_roots_and_threads() {
 
 #[tokio::test]
 async fn initial_attachment_capability_and_media_matrix_matches_rails() {
-    let oracle: Value = serde_json::from_str(include_str!(
-        "../../../../../vectors/messaging/thread-upload-coverage.json"
-    ))
-    .unwrap();
+    let oracle = crate::controllers::presenters::test_support::repo_json(
+        "vectors/messaging/thread-upload-coverage.json",
+    );
     let mut requests = 0;
     for row in oracle["rows"]
         .as_array()

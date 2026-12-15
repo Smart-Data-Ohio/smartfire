@@ -77,10 +77,9 @@ fn consumer_reads(sql: &[String]) -> usize {
 }
 #[tokio::test]
 async fn calendar_retry_recovery_and_exhaustion_match_real_rails_jobs_with_flat_reads() {
-    let vector: Value = serde_json::from_str(include_str!(
-        "../../../../../vectors/messaging/calendar_retry_consumers.json"
-    ))
-    .unwrap();
+    let vector = crate::controllers::presenters::test_support::repo_json(
+        "vectors/messaging/calendar_retry_consumers.json",
+    );
     let mut counts = HashMap::new();
     let mut executions = 0;
     for group in vector["groups"].as_array().unwrap() {

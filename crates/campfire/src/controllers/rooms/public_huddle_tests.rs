@@ -80,8 +80,9 @@ async fn public_huddle_http_matches_production_rails() {
     use super::call_lifecycle_tests::insert;
     use campfire_db::models::huddle_grant::HuddleGrant;
     use campfire_db::{CachedStatements, Membership, Role, Status, Timestamp};
-    let vectors: serde_json::Value =
-        serde_json::from_str(include_str!("public_huddle_vectors.json")).unwrap();
+    let vectors = crate::controllers::presenters::test_support::repo_json(
+        "crates/campfire/src/controllers/rooms/public_huddle_vectors.json",
+    );
     let uuid = regex::Regex::new(
         r"\A[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z",
     )

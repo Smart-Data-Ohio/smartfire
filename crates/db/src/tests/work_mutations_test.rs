@@ -598,8 +598,7 @@ fn work_updates_repoint_one_unhandled_item_and_handled_updates_start_a_new_item(
 #[test]
 fn owner_integer_coercions_match_ruby_and_bad_values_are_invalid() {
     use crate::models::channel_thread::normalize_owner_id;
-    let oracle: serde_json::Value =
-        serde_json::from_str(include_str!("../../../../vectors/boards_write.json")).unwrap();
+    let oracle = crate::tests::repo_json("vectors/boards_write.json");
     for row in oracle["coercions"].as_array().unwrap() {
         let result = normalize_owner_id(&row["input"]);
         if row["invalid"] == true {

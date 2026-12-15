@@ -204,10 +204,9 @@ async fn missing(kind: &str, route: &str) {
     crate::security::with_proxy_fixture_nonce(missing_with_nonce(kind, route)).await
 }
 async fn missing_with_nonce(kind: &str, route: &str) {
-    let vectors: Value = serde_json::from_str(include_str!(
-        "../../../../vectors/agent_review192r5_representations.json"
-    ))
-    .unwrap();
+    let vectors = crate::controllers::presenters::test_support::repo_json(
+        "vectors/agent_review192r5_representations.json",
+    );
     let case = vectors["cases"]
         .as_array()
         .unwrap()

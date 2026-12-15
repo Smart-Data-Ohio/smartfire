@@ -823,8 +823,7 @@ mod tests {
 
     #[test]
     fn slack_claim_sgid_filter_keeps_legacy_rails_user_attachments() {
-        let vectors: serde_json::Value =
-            serde_json::from_str(include_str!("../../../../../vectors/rails_compat.json")).unwrap();
+        let vectors = crate::tests::repo_json("vectors/rails_compat.json");
         for case in vectors["unverified_sgids"].as_array().unwrap() {
             let Some(uri) = case["expected"].as_str() else {
                 continue;

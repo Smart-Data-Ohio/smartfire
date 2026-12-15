@@ -308,10 +308,9 @@ async fn pr192_failed_thread_attachment_preserves_post_reopen_and_retry_job() {
 }
 
 async fn differential(approval: bool) {
-    let vectors: Value = serde_json::from_str(include_str!(
-        "../../../../vectors/agent_review192_http.json"
-    ))
-    .unwrap();
+    let vectors = crate::controllers::presenters::test_support::repo_json(
+        "vectors/agent_review192_http.json",
+    );
     let mut failures = Vec::new();
     let mut passed = 0;
     for case in vectors["cases"]

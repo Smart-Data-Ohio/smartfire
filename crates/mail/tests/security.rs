@@ -8,9 +8,19 @@ fn unicode_auth_cases() -> serde_json::Value {
     serde_json::from_str(include_str!("../../../vectors/unicode_casing_parity.json")).unwrap()
 }
 
+fn reference_corpus() -> &'static serde_json::Value {
+    static CORPUS: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
+    CORPUS.get_or_init(|| {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../vectors/mail/reference.json");
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+        serde_json::from_str(&text).unwrap()
+    })
+}
+
 fn mail_auth_cases() -> serde_json::Value {
-    let mut corpus: serde_json::Value =
-        serde_json::from_str(include_str!("../../../vectors/mail/reference.json")).unwrap();
+    let mut corpus: serde_json::Value = reference_corpus().clone();
     let overrides = [
         // A prefixed name is not the header.d property (case 393).
         "mx.mail.test; dkim=pass xheader.d=example.com",
@@ -94,8 +104,7 @@ fn unicode_parity_relay_ids_use_full_folding_and_topmost_header() {
 
 #[test]
 fn review_non_ascii_authentication_whitespace_is_rejected() {
-    let corpus: serde_json::Value =
-        serde_json::from_str(include_str!("../../../vectors/mail/reference.json")).unwrap();
+    let corpus = reference_corpus();
     let case = corpus["auth"]
         .as_array()
         .unwrap()
@@ -207,8 +216,7 @@ fn relay_basic_auth_matrix() {
 
 #[test]
 fn relay_base64_and_scheme_coercions_match_rails() {
-    let corpus: serde_json::Value =
-        serde_json::from_str(include_str!("../../../vectors/mail/reference.json")).unwrap();
+    let corpus = reference_corpus();
     let cfg = Config {
         domain: Some("mail.test".into()),
         ingress_password: Some("fixture-mail-password".into()),

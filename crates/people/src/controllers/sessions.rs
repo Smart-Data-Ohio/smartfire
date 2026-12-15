@@ -228,8 +228,14 @@ mod tests {
 
     #[test]
     fn keys_like_the_reference() {
-        let vectors: serde_json::Value =
-            serde_json::from_str(include_str!("../../../../vectors/kit_security.json")).unwrap();
+        static VECTORS: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
+        let vectors = VECTORS.get_or_init(|| {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../vectors/kit_security.json");
+            let text = std::fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+            serde_json::from_str(&text).unwrap()
+        });
         assert_eq!(
             rate_limit_rule().cache_key("10.3.0.1"),
             vectors["rate_limit"]["cache_key"].as_str().unwrap()

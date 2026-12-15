@@ -15,11 +15,10 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-fn oracle() -> Value {
-    serde_json::from_str(include_str!(
-        "../../../../../vectors/messaging/older_embed_jobs.json"
-    ))
-    .unwrap()
+fn oracle() -> &'static Value {
+    crate::controllers::presenters::test_support::repo_json(
+        "vectors/messaging/older_embed_jobs.json",
+    )
 }
 fn reads(sql: &[String]) -> usize {
     sql.iter()
@@ -29,7 +28,7 @@ fn reads(sql: &[String]) -> usize {
 #[tokio::test]
 async fn older_generic_and_linkedin_network_jobs_match_rails_and_flat_reads() {
     let mut counts = HashMap::new();
-    for group in embed_groups(oracle()) {
+    for group in embed_groups(oracle().clone()) {
         let app = app_rows(group["rows"].clone()).await;
 
         for path in [

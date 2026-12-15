@@ -621,8 +621,14 @@ async fn pr196_r4_json_parser_observes_effective_method_through_real_router() {
         axum::routing::any(action(selected).json_body_parser(parser)),
     );
     let app = campfire_kit::app(router, kit_with(KitConfig::default()));
-    let oracle: serde_json::Value =
-        serde_json::from_str(include_str!("../../../vectors/bot-ui-render-replay.json")).unwrap();
+    static ORACLE: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
+    let oracle = ORACLE.get_or_init(|| {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../vectors/bot-ui-render-replay.json");
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+        serde_json::from_str(&text).unwrap()
+    });
     let mut failures = Vec::new();
     for case in oracle["methods"].as_array().unwrap() {
         let request = post("/parser")

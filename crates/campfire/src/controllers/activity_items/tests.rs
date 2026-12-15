@@ -10,8 +10,7 @@ mod review_regressions;
 
 #[tokio::test]
 async fn ws11ui_inbox_http_matches_pinned_rails_bytes_and_permissions() {
-    let corpus: serde_json::Value =
-        serde_json::from_str(include_str!("../../../../../vectors/inbox-http.json")).unwrap();
+    let corpus = crate::controllers::presenters::test_support::repo_json("vectors/inbox-http.json");
     let setup = corpus["setup"].as_array().unwrap();
     for case in corpus["cases"].as_array().unwrap().iter().filter(|case| {
         case["accept"] == "application/json"

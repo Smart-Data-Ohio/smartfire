@@ -3,8 +3,8 @@ use super::{time_parser, user_settings};
 use crate::{Error, User, UserChanges, fixtures::identify, tests::TestDb};
 use serde_json::{Value, json};
 
-fn vectors() -> Value {
-    serde_json::from_str(include_str!("../rails_time_zones.json")).unwrap()
+fn vectors() -> &'static Value {
+    crate::tests::repo_json("crates/db/src/rails_time_zones.json")
 }
 
 #[test]

@@ -2,8 +2,8 @@
 use super::*;
 use campfire_db::{ChannelThread, NewChannelThread};
 
-fn oracle() -> Value {
-    serde_json::from_str(include_str!("../../../../../vectors/work_read_growth.json")).unwrap()
+fn oracle() -> &'static Value {
+    crate::controllers::presenters::test_support::repo_json("vectors/work_read_growth.json")
 }
 
 async fn fixture(row: &Value) -> TestApp {

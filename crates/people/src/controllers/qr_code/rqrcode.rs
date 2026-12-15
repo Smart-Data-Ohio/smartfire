@@ -744,8 +744,14 @@ mod tests {
 
     #[test]
     fn matches_rqrcode() {
-        let vectors: Vec<Vector> =
-            serde_json::from_str(include_str!("testdata/rqrcode.json")).unwrap();
+        static VECTORS: std::sync::OnceLock<Vec<Vector>> = std::sync::OnceLock::new();
+        let vectors = VECTORS.get_or_init(|| {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("src/controllers/qr_code/testdata/rqrcode.json");
+            let text = std::fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+            serde_json::from_str(&text).unwrap()
+        });
         assert!(vectors.len() >= 30);
         for vector in vectors {
             let input = decode_base64(&vector.input_base64);
@@ -768,7 +774,7 @@ mod tests {
                 "modules for {:?}",
                 vector.input_base64
             );
-            if let Some(svg) = vector.svg {
+            if let Some(svg) = &vector.svg {
                 assert_eq!(
                     svg_bytes(&input).as_deref(),
                     Some(svg.as_str()),

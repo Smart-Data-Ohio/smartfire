@@ -92,8 +92,8 @@ fn facts(conn: &campfire_db::Connection) -> campfire_db::Result<Value> {
     )
 }
 async fn compare(key: &str) -> Vec<usize> {
-    let oracle: Value =
-        serde_json::from_str(include_str!("../../../../vectors/ws12_work_remaining.json")).unwrap();
+    let oracle =
+        crate::controllers::presenters::test_support::repo_json("vectors/ws12_work_remaining.json");
     let row = oracle["rows"]
         .as_array()
         .unwrap()
@@ -324,8 +324,8 @@ async fn ws12_work_c230_complete_named_rails_http_sequence() {
 
 #[tokio::test]
 async fn ws12_ordinary_work_owner_options_batch_agent_profiles_at_two_sizes() {
-    let oracle: Value =
-        serde_json::from_str(include_str!("../../../../vectors/ws12_work_remaining.json")).unwrap();
+    let oracle =
+        crate::controllers::presenters::test_support::repo_json("vectors/ws12_work_remaining.json");
     let profile_oracle: Value = serde_json::from_str(include_str!(
         "../../../../vectors/ws12_owner_profile_reads.json"
     ))

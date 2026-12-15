@@ -3,11 +3,8 @@ use crate::controllers::presenters::test_support::{ALL_TALK, DAVID, Req, TestApp
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 
-fn oracle() -> Value {
-    serde_json::from_str(include_str!(
-        "../../../../vectors/direct_upload_limits.json"
-    ))
-    .unwrap()
+fn oracle() -> &'static Value {
+    crate::controllers::presenters::test_support::repo_json("vectors/direct_upload_limits.json")
 }
 
 fn metadata(size: i64, checksum: &str, content_type: &str) -> Req {

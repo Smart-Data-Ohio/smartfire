@@ -7,15 +7,13 @@ async fn fixture(inbox: bool) -> TestApp {
         .unwrap()
         .without_job_runner()
         .await;
-    let oracle: Value = if inbox {
-        serde_json::from_str(include_str!("../../../../../vectors/inbox-http.json")).unwrap()
+    let oracle: &Value = if inbox {
+        crate::controllers::presenters::test_support::repo_json("vectors/inbox-http.json")
     } else {
-        let oracle: Value =
-            serde_json::from_str(include_str!("../../../../../vectors/human_work_http.json"))
-                .unwrap();
-        oracle["rows"][0].clone()
+        &crate::controllers::presenters::test_support::repo_json("vectors/human_work_http.json")["rows"]
+            [0]
     };
-    setup(&app, &oracle).await;
+    setup(&app, oracle).await;
     app
 }
 

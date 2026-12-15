@@ -248,16 +248,25 @@ fn filenames_and_dispositions() {
     }
 }
 
+fn attachment_filename_vectors() -> &'static J {
+    static VECTORS: std::sync::OnceLock<J> = std::sync::OnceLock::new();
+    VECTORS.get_or_init(|| {
+        let path = repo_root().join("vectors/attachment_filenames.json");
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+        serde_json::from_str(&text).unwrap()
+    })
+}
+
 #[test]
 fn blob_filenames_match_pinned_rails() {
-    let vectors: J =
-        serde_json::from_str(include_str!("../../../vectors/attachment_filenames.json")).unwrap();
+    let vectors = attachment_filename_vectors();
     assert_eq!(vectors["filename_count"], 141);
     assert_eq!(vectors["cases"].as_array().unwrap().len(), 564);
     let root = tempfile::tempdir().unwrap();
     let storage = Storage::new(DiskService::new(root.path(), "local"), Arc::new(verifier()));
     let conn = Connection::open_in_memory().unwrap();
-    conn.execute_batch(SCHEMA).unwrap();
+    conn.execute_batch(schema_sql()).unwrap();
     for case in vectors["cases"].as_array().unwrap() {
         let name = case["filename"].as_str().unwrap();
         let label = format!("{name:?} {}", case["kind"]);
@@ -361,12 +370,11 @@ fn blob_filenames_match_pinned_rails() {
 
 #[test]
 fn forwarded_filenames_match_pinned_rails() {
-    let vectors: J =
-        serde_json::from_str(include_str!("../../../vectors/attachment_filenames.json")).unwrap();
+    let vectors = attachment_filename_vectors();
     let root = tempfile::tempdir().unwrap();
     let storage = Storage::new(DiskService::new(root.path(), "local"), Arc::new(verifier()));
     let conn = Connection::open_in_memory().unwrap();
-    conn.execute_batch(SCHEMA).unwrap();
+    conn.execute_batch(schema_sql()).unwrap();
     let mut checked = 0;
     for case in vectors["cases"].as_array().unwrap() {
         // Ruby Blob#open rejects the raw filename containing NUL, before a copy is possible.
@@ -428,7 +436,7 @@ fn stage_copy_resigns_verified_klipy_renditions() {
     let root = tempfile::tempdir().unwrap();
     let storage = Storage::new(DiskService::new(root.path(), "local"), Arc::new(verifier()));
     let conn = Connection::open_in_memory().unwrap();
-    conn.execute_batch(SCHEMA).unwrap();
+    conn.execute_batch(schema_sql()).unwrap();
     let original = storage
         .create_and_upload(
             &conn,
@@ -488,7 +496,7 @@ fn stage_copy_drops_unverified_klipy_metadata() {
     let root = tempfile::tempdir().unwrap();
     let storage = Storage::new(DiskService::new(root.path(), "local"), Arc::new(verifier()));
     let conn = Connection::open_in_memory().unwrap();
-    conn.execute_batch(SCHEMA).unwrap();
+    conn.execute_batch(schema_sql()).unwrap();
     let bytes = include_bytes!("../../../test-support/attachments/stickers/animated.gif");
     let original = storage
         .create_and_upload(
@@ -664,12 +672,19 @@ fn route_paths() {
 
 // --- The upload → analyze → variant/preview pipeline -------------------------------------------
 
-const SCHEMA: &str = include_str!("../../db/src/schema.sql");
+fn schema_sql() -> &'static str {
+    static SCHEMA: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    SCHEMA.get_or_init(|| {
+        let path = repo_root().join("crates/db/src/schema.sql");
+        std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()))
+    })
+}
 
 #[test]
 fn blob_reads_and_metadata_writes_preserve_rails_processing_columns() {
     let conn = Connection::open_in_memory().unwrap();
-    conn.execute_batch(SCHEMA).unwrap();
+    conn.execute_batch(schema_sql()).unwrap();
     let mut blob = campfire_storage::blob::NewBlob::unfurl(
         b"blob schema compatibility",
         Filename::new("schema.txt"),
@@ -725,7 +740,7 @@ fn blob_reads_and_metadata_writes_preserve_rails_processing_columns() {
 #[test]
 fn grouped_message_files_read_both_slots_in_attachment_order() {
     let conn = Connection::open_in_memory().unwrap();
-    conn.execute_batch(SCHEMA).unwrap();
+    conn.execute_batch(schema_sql()).unwrap();
     let first = campfire_storage::blob::NewBlob::unfurl(
         b"first",
         Filename::new("first.txt"),
@@ -860,7 +875,7 @@ fn pipeline_matches_the_reference() {
     let root = tempfile::tempdir().unwrap();
     let storage = Storage::new(DiskService::new(root.path(), "local"), Arc::new(verifier()));
     let conn = Connection::open_in_memory().unwrap();
-    conn.execute_batch(SCHEMA).unwrap();
+    conn.execute_batch(schema_sql()).unwrap();
 
     let check_variant = |comparison: &mut Comparison,
                          conn: &Connection,

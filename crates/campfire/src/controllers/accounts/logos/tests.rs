@@ -3,8 +3,8 @@ use axum::http::{Method, StatusCode};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use campfire_db::Account;
 use serde_json::Value;
-fn vectors() -> Value {
-    serde_json::from_str(include_str!("../../../../../../vectors/users_logos.json")).unwrap()
+fn vectors() -> &'static Value {
+    crate::controllers::presenters::test_support::repo_json("vectors/users_logos.json")
 }
 fn file(name: &str) -> Vec<u8> {
     std::fs::read(

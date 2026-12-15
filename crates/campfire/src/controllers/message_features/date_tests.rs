@@ -393,10 +393,9 @@ async fn compact_and_offset_requests_store_rails_times_and_dispatch_only_when_du
 
 #[test]
 fn signed_years_and_extended_offsets_match_actual_rails() {
-    let oracle: Value = serde_json::from_str(include_str!(
-        "../../../../../vectors/messaging/date_years.json"
-    ))
-    .unwrap();
+    let oracle = crate::controllers::presenters::test_support::repo_json(
+        "vectors/messaging/date_years.json",
+    );
     let mut mismatches = Vec::new();
     for row in oracle["cases"].as_array().unwrap() {
         let zone =
@@ -424,10 +423,9 @@ fn signed_years_and_extended_offsets_match_actual_rails() {
 
 #[tokio::test]
 async fn signed_year_and_offset_requests_match_actual_rails_responses() {
-    let oracle: Value = serde_json::from_str(include_str!(
-        "../../../../../vectors/messaging/date_years.json"
-    ))
-    .unwrap();
+    let oracle = crate::controllers::presenters::test_support::repo_json(
+        "vectors/messaging/date_years.json",
+    );
     let app = super::quote_integration_tests::app_rows(oracle["rows"].clone()).await;
     let mut browser = app.david();
     let mut checked = 0;

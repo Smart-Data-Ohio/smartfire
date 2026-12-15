@@ -14,8 +14,7 @@ fn table_selects(log: &[String], table: &str) -> usize {
 
 #[tokio::test]
 async fn ws11ui_review_inbox_preloads_message_sources_once_for_every_format() {
-    let corpus: serde_json::Value =
-        serde_json::from_str(include_str!("../../../../../../vectors/inbox-http.json")).unwrap();
+    let corpus = crate::controllers::presenters::test_support::repo_json("vectors/inbox-http.json");
     let paging = corpus["cases"]
         .as_array()
         .unwrap()

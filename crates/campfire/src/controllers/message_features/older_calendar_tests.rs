@@ -4,11 +4,10 @@ use crate::controllers::presenters::test_support::*;
 use campfire_db::{CalendarEvent, models::calendar_event::changes::EventChanges};
 use serde_json::{Value, json};
 use std::collections::HashMap;
-fn oracle() -> Value {
-    serde_json::from_str(include_str!(
-        "../../../../../vectors/messaging/older_calendar_callbacks.json"
-    ))
-    .unwrap()
+fn oracle() -> &'static Value {
+    crate::controllers::presenters::test_support::repo_json(
+        "vectors/messaging/older_calendar_callbacks.json",
+    )
 }
 fn title(tx: &mut campfire_db::Tx<'_>, id: i64, text: &str) -> campfire_db::Result<()> {
     CalendarEvent::update(
@@ -157,10 +156,9 @@ async fn older_calendar_meet_jobs_match_rails_frames_and_retry_or_noop_outcomes(
     use campfire_jobs::{JobQueue, QueueConfig, RunnerConfig};
     use std::time::Duration;
     const FIXTURE_TOKEN: &str = "fixture-calendar-access";
-    let vector: Value = serde_json::from_str(include_str!(
-        "../../../../../vectors/messaging/older_calendar_jobs.json"
-    ))
-    .unwrap();
+    let vector = crate::controllers::presenters::test_support::repo_json(
+        "vectors/messaging/older_calendar_jobs.json",
+    );
     for group in vector["groups"].as_array().unwrap() {
         for case in group["cases"].as_array().unwrap() {
             let app = app_rows(group["rows"].clone()).await;

@@ -1,8 +1,7 @@
 //! Shared Poll operations through both authenticated transports.
-use serde_json::Value;
 async fn group(mcp: bool) {
-    let vectors: Value =
-        serde_json::from_str(include_str!("../../../../vectors/agent_polls_http.json")).unwrap();
+    let vectors =
+        crate::controllers::presenters::test_support::repo_json("vectors/agent_polls_http.json");
     for case in vectors["cases"]
         .as_array()
         .unwrap()

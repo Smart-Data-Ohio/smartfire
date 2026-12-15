@@ -362,10 +362,12 @@ fn run_case_with_duplicate(case: &Value, duplicate: bool) -> Vec<Value> {
     phases
 }
 fn oracle() -> Value {
-    let input = std::env::var("WS13B_OBSERVED_ORACLE")
-        .map(|path| std::fs::read_to_string(path).unwrap())
-        .unwrap_or_else(|_| include_str!("../models/huddle_observed_matrix.json").to_owned());
-    serde_json::from_str(&input).unwrap()
+    if let Ok(path) = std::env::var("WS13B_OBSERVED_ORACLE") {
+        let input =
+            std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("failed to read {path}: {e}"));
+        return serde_json::from_str(&input).unwrap();
+    }
+    crate::tests::repo_json("crates/db/src/models/huddle_observed_matrix.json").clone()
 }
 /// Projects the intentional immediate-missed change onto the frozen Rails oracle phases:
 /// `call_ended` now flips unhandled `huddle_started` items to `huddle_missed` right away
@@ -378,22 +380,22 @@ fn prepare_expected_phases(expected: &mut Value) {
     for phase in expected.as_array_mut().unwrap() {
         let obj = phase.as_object_mut().unwrap();
         obj.remove("banners");
-        let items_snapshot: std::collections::BTreeMap<i64, (String, String, String)> = obj
-            ["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|item| {
-                (
-                    item["id"].as_i64().unwrap(),
+        let items_snapshot: std::collections::BTreeMap<i64, (String, String, String)> =
+            obj["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|item| {
                     (
-                        item["event_type"].as_str().unwrap().to_owned(),
-                        item["state"].as_str().unwrap().to_owned(),
-                        item["created_at"].as_str().unwrap().to_owned(),
-                    ),
-                )
-            })
-            .collect();
+                        item["id"].as_i64().unwrap(),
+                        (
+                            item["event_type"].as_str().unwrap().to_owned(),
+                            item["state"].as_str().unwrap().to_owned(),
+                            item["created_at"].as_str().unwrap().to_owned(),
+                        ),
+                    )
+                })
+                .collect();
 
         // A refreshed or newly started call clears any earlier early-missed marker.
         for frame in obj["frames"].as_array().unwrap() {

@@ -9,8 +9,8 @@ mod query_round_two;
 
 #[tokio::test]
 async fn human_pr_link_and_fetch_claim_roll_back_when_the_durable_job_is_rejected() {
-    let oracle: Value =
-        serde_json::from_str(include_str!("../../../../vectors/human_work_http.json")).unwrap();
+    let oracle =
+        crate::controllers::presenters::test_support::repo_json("vectors/human_work_http.json");
     let row = oracle["rows"]
         .as_array()
         .unwrap()
@@ -49,8 +49,8 @@ async fn human_pr_link_and_fetch_claim_roll_back_when_the_durable_job_is_rejecte
 
 #[tokio::test]
 async fn human_links_save_no_activity_and_claim_one_real_pr_fetch_across_threads() {
-    let oracle: Value =
-        serde_json::from_str(include_str!("../../../../vectors/human_work_http.json")).unwrap();
+    let oracle =
+        crate::controllers::presenters::test_support::repo_json("vectors/human_work_http.json");
     let row = oracle["rows"]
         .as_array()
         .unwrap()
@@ -144,8 +144,8 @@ async fn human_links_save_no_activity_and_claim_one_real_pr_fetch_across_threads
 async fn human_drive_title_uses_the_real_google_api_and_linkers_encrypted_account() {
     use crate::app::google_api_tests as support;
     use campfire_db::Timestamp;
-    let oracle: Value =
-        serde_json::from_str(include_str!("../../../../vectors/human_work_http.json")).unwrap();
+    let oracle =
+        crate::controllers::presenters::test_support::repo_json("vectors/human_work_http.json");
     let row = oracle["rows"]
         .as_array()
         .unwrap()
@@ -243,8 +243,8 @@ async fn setup(app: &TestApp, row: &Value) {
 
 #[tokio::test]
 async fn human_handoff_authorization_precedes_receiver_validation_and_creates_nothing() {
-    let oracle: Value =
-        serde_json::from_str(include_str!("../../../../vectors/human_work_http.json")).unwrap();
+    let oracle =
+        crate::controllers::presenters::test_support::repo_json("vectors/human_work_http.json");
     for name in [
         "handoff-plain-member",
         "handoff-nonmember",
@@ -312,8 +312,8 @@ async fn human_handoff_authorization_precedes_receiver_validation_and_creates_no
 
 #[tokio::test]
 async fn human_handoff_http_commits_history_audit_ledger_and_job_together() {
-    let oracle: Value =
-        serde_json::from_str(include_str!("../../../../vectors/human_work_http.json")).unwrap();
+    let oracle =
+        crate::controllers::presenters::test_support::repo_json("vectors/human_work_http.json");
     let row = oracle["rows"]
         .as_array()
         .unwrap()
@@ -396,8 +396,8 @@ async fn human_work_http_matches_complete_rails_responses() {
         .filter_map(|line| line.split_once('='))
         .filter(|(key, _)| matches!(*key, "VAPID_PUBLIC_KEY" | "VAPID_PRIVATE_KEY"))
         .collect::<Vec<_>>();
-    let oracle: Value =
-        serde_json::from_str(include_str!("../../../../vectors/human_work_http.json")).unwrap();
+    let oracle =
+        crate::controllers::presenters::test_support::repo_json("vectors/human_work_http.json");
     let mut mismatches = Vec::new();
     for row in oracle["rows"].as_array().unwrap().iter().filter(|row| {
         row["method"] != "get"

@@ -5,33 +5,31 @@ use serde_json::{Value, json};
 
 #[tokio::test]
 async fn board_automation_settings_match_rails_response_bytes_and_audit_facts() {
-    let golden: Value = serde_json::from_str(include_str!(
-        "../../../../../vectors/board_automation_settings.json"
-    ))
-    .unwrap();
+    let golden = crate::controllers::presenters::test_support::repo_json(
+        "vectors/board_automation_settings.json",
+    );
     check_settings(golden).await;
 }
 
 #[tokio::test]
 async fn review_pr206_settings() {
-    let golden: Value = serde_json::from_str(include_str!(
-        "../../../../../vectors/board_automation_review_settings.json"
-    ))
-    .unwrap();
+    let golden = crate::controllers::presenters::test_support::repo_json(
+        "vectors/board_automation_review_settings.json",
+    );
     check_settings(golden).await;
 }
 
 async fn original_review_subset(names: &[&str]) {
-    let mut golden: Value = serde_json::from_str(include_str!(
-        "../../../../../vectors/board_automation_review_settings.json"
-    ))
-    .unwrap();
+    let mut golden: Value = crate::controllers::presenters::test_support::repo_json(
+        "vectors/board_automation_review_settings.json",
+    )
+    .clone();
     golden["rows"]
         .as_array_mut()
         .unwrap()
         .retain(|r| names.contains(&r["name"].as_str().unwrap()));
     assert_eq!(golden["rows"].as_array().unwrap().len(), names.len());
-    check_settings(golden).await;
+    check_settings(&golden).await;
 }
 
 #[tokio::test]
@@ -71,10 +69,10 @@ async fn review_pr206_original_unicode_blank() {
 
 #[tokio::test]
 async fn review_pr206_round2_sla_shapes() {
-    let mut golden: Value = serde_json::from_str(include_str!(
-        "../../../../../vectors/board_automation_review_round2_settings.json"
-    ))
-    .unwrap();
+    let mut golden: Value = crate::controllers::presenters::test_support::repo_json(
+        "vectors/board_automation_review_round2_settings.json",
+    )
+    .clone();
     golden["rows"]
         .as_array_mut()
         .unwrap()
@@ -84,23 +82,23 @@ async fn review_pr206_round2_sla_shapes() {
     for (status, count) in [(302, 66), (422, 35), (500, 27)] {
         assert_eq!(rows.iter().filter(|r| r["status"] == status).count(), count);
     }
-    check_settings(golden).await;
+    check_settings(&golden).await;
 }
 
 #[tokio::test]
 async fn review_pr206_round2_scalar_tags() {
-    let mut golden: Value = serde_json::from_str(include_str!(
-        "../../../../../vectors/board_automation_review_round2_settings.json"
-    ))
-    .unwrap();
+    let mut golden: Value = crate::controllers::presenters::test_support::repo_json(
+        "vectors/board_automation_review_round2_settings.json",
+    )
+    .clone();
     golden["rows"]
         .as_array_mut()
         .unwrap()
         .retain(|r| r["name"].as_str().unwrap().starts_with("scalar-tag-"));
-    check_settings(golden).await;
+    check_settings(&golden).await;
 }
 
-async fn check_settings(golden: Value) {
+async fn check_settings(golden: &Value) {
     let env = std::fs::read_to_string(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../parity/.env.reference"),
     )
@@ -225,10 +223,8 @@ where
 
 #[test]
 fn board_automation_scheduler_registers_both_rails_cadences() {
-    let golden: Value = serde_json::from_str(include_str!(
-        "../../../../../vectors/board_automations.json"
-    ))
-    .unwrap();
+    let golden =
+        crate::controllers::presenters::test_support::repo_json("vectors/board_automations.json");
     let periodic = crate::jobs::periodic::periodic(crate::jobs::periodic::PeriodicIntervals {
         reminders: std::time::Duration::from_secs(30),
         retention: std::time::Duration::from_secs(86400),
@@ -251,10 +247,8 @@ async fn board_automation_recurring_tasks_use_frozen_clock_for_intervals_and_sou
         .unwrap()
         .without_job_runner()
         .await;
-    let setup: Value = serde_json::from_str(include_str!(
-        "../../../../../vectors/board_automations.json"
-    ))
-    .unwrap();
+    let setup =
+        crate::controllers::presenters::test_support::repo_json("vectors/board_automations.json");
     let setup = setup["sla"][0]["setup"].clone();
     test.db().write(move |tx| {for sql in setup.as_array().unwrap(){tx.conn().execute_batch(sql.as_str().unwrap())?;}tx.conn().execute("UPDATE channel_threads SET work_status_changed_at='2026-03-02 15:00:00' WHERE id=970000001",[])?;Ok(())}).await.unwrap();
     let app = test.booted.app.clone();
@@ -316,10 +310,9 @@ async fn board_automation_dispatcher_jobs_are_atomic_and_one_failure_does_not_st
             .unwrap()
             .without_job_runner()
             .await;
-        let golden: Value = serde_json::from_str(include_str!(
-            "../../../../../vectors/board_automations.json"
-        ))
-        .unwrap();
+        let golden = crate::controllers::presenters::test_support::repo_json(
+            "vectors/board_automations.json",
+        );
         let setup = golden["sla"][0]["setup"].clone();
         test.db().write(move |tx| {
             for sql in setup.as_array().unwrap(){tx.conn().execute_batch(sql.as_str().unwrap())?;}
@@ -346,10 +339,9 @@ async fn board_automation_dispatcher_jobs_are_atomic_and_one_failure_does_not_st
 #[tokio::test]
 async fn review_pr206_dispatch_with_production_richtext_jobs_and_bind_limit() {
     use campfire_db::Message;
-    let golden: Value = serde_json::from_str(include_str!(
-        "../../../../../vectors/board_automation_review_dispatch.json"
-    ))
-    .unwrap();
+    let golden = crate::controllers::presenters::test_support::repo_json(
+        "vectors/board_automation_review_dispatch.json",
+    );
     let mut differences = Vec::new();
     let mut measurements = Vec::new();
     let mut runs = 0;

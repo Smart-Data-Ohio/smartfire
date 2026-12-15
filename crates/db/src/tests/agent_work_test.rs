@@ -204,10 +204,7 @@ fn outcome<T>(result: service::Outcome<T>) -> (u16, Option<String>, Value, Optio
 
 #[test]
 fn ws12_agent_work_writes_and_denials_match_rails_services() {
-    let oracle: Value = serde_json::from_str(include_str!(
-        "../../../../vectors/agents_work_services_contract.json"
-    ))
-    .unwrap();
+    let oracle = crate::tests::repo_json("vectors/agents_work_services_contract.json");
     let t = setup();
     for row in oracle["rows"].as_array().unwrap() {
         t.clock

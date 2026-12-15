@@ -17,11 +17,8 @@ fn inputs() -> Value {
         .unwrap();
     serde_json::from_str(&text).unwrap()
 }
-fn oracle() -> Value {
-    serde_json::from_str(include_str!(
-        "../../../../../../vectors/bot-ui-render-replay.json"
-    ))
-    .unwrap()
+fn oracle() -> &'static Value {
+    crate::controllers::presenters::test_support::repo_json("vectors/bot-ui-render-replay.json")
 }
 
 #[test]

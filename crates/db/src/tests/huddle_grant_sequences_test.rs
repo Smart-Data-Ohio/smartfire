@@ -30,8 +30,7 @@ fn run_case(name: &str, test: &str) {
         );
         return;
     }
-    let vectors: Value =
-        serde_json::from_str(include_str!("huddle_grant_sequence_vectors.json")).unwrap();
+    let vectors = crate::tests::repo_json("crates/db/src/tests/huddle_grant_sequence_vectors.json");
     assert_eq!(vectors["cases"].as_array().unwrap().len(), 13);
     let case = vectors["cases"]
         .as_array()

@@ -10,8 +10,8 @@ use rusqlite::{
 use serde_json::{Value, json};
 use std::cell::Cell;
 
-fn oracle() -> Value {
-    serde_json::from_str(include_str!("../../../../vectors/board_automations.json")).unwrap()
+fn oracle() -> &'static Value {
+    crate::tests::repo_json("vectors/board_automations.json")
 }
 fn stamp(value: &Value) -> Timestamp {
     Timestamp::parse_db(value.as_str().unwrap()).unwrap()

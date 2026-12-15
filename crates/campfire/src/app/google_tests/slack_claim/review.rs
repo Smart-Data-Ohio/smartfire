@@ -3,8 +3,9 @@ use super::*;
 use crate::controllers::presenters::test_support::spa_auth_locations;
 use campfire_db::{NewUser, Role, google_identity::GoogleIdentity};
 
-fn oracle() -> Value {
-    serde_json::from_str::<Value>(ORACLE).unwrap()["review"].clone()
+fn oracle() -> &'static Value {
+    &crate::controllers::presenters::test_support::repo_json("vectors/slack/google_claim_http.json")
+        ["review"]
 }
 fn response(reply: &Reply) -> Value {
     json!({"status":reply.status.as_u16(),"location":reply.location(),

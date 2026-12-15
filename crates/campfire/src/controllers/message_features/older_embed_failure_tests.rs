@@ -13,10 +13,9 @@ use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 #[tokio::test]
 async fn old_embed_deleted_during_fetch_and_failed_writes_match_rails_durable_job_outcomes() {
-    let oracle: Value = serde_json::from_str(include_str!(
-        "../../../../../vectors/messaging/older_embed_failures.json"
-    ))
-    .unwrap();
+    let oracle = crate::controllers::presenters::test_support::repo_json(
+        "vectors/messaging/older_embed_failures.json",
+    );
     for group in oracle["groups"].as_array().unwrap() {
         for case in group["cases"].as_array().unwrap() {
             let app = app_rows(group["rows"].clone()).await;
