@@ -1,7 +1,7 @@
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import type { NotificationSound } from "../../gen/NotificationSound.ts";
 import type { NotificationSoundLibrary } from "../../gen/NotificationSoundLibrary.ts";
-import { type SoundChange, settings as settingsActions } from "../../sync/settings.ts";
+import { settings as settingsActions } from "../../sync/settings.ts";
 import { Button } from "../../ui/button.tsx";
 import { TextField } from "../../ui/text-field.tsx";
 import { toast } from "../../ui/toast-store.ts";
@@ -14,10 +14,6 @@ import { FieldError, fieldsOf, toastFailure, useBusy, useSettings } from "./sett
 type Fields = Readonly<Record<string, readonly string[]>>;
 
 const FORMATS_HINT = "MP3, Ogg, WAV or audio-only WebM, up to 512 KB.";
-
-function preview(url: string, volume: number): void {
-  playSoundFile(url, volume).catch(() => undefined);
-}
 
 /** A file's name without its extension, as a sound's default name. */
 function nameFor(file: File): string {
@@ -46,34 +42,16 @@ function uploadError(fields: Fields): string | undefined {
 /** How long a slider rests before its volume saves, so a drag saves once. */
 const VOLUME_SAVE_MS = 400;
 
-/**
- * A row's volume slider: it moves at once and saves after it rests; a saved value from elsewhere
- * (another tab) replaces it while it isn't being moved.
- */
 function VolumeSlider({
   label,
-  saved,
   value,
   onValue,
-  onSave,
 }: {
   readonly label: string;
-  readonly saved: number;
   readonly value: number;
   readonly onValue: (volume: number) => void;
-  readonly onSave: (volume: number) => void;
 }) {
   const id = useId();
-
-  useEffect(() => {
-    if (value === saved) {
-      return;
-    }
-
-    const timer = window.setTimeout(() => onSave(value), VOLUME_SAVE_MS);
-
-    return () => window.clearTimeout(timer);
-  }, [value, saved, onSave]);
 
   return (
     <span className="settings-sound-volume">
@@ -119,19 +97,40 @@ function SoundRow({
   /** The saved volume, 0–100 percent. */
   readonly volume: number;
   readonly onChoose: () => void;
-  readonly onVolume: (volume: number) => void;
+  readonly onVolume: (volume: number) => Promise<void>;
   readonly onPreview: (volume: number) => void;
   readonly onDelete?: () => void;
   readonly deleting?: boolean;
 }) {
-  const [value, setValue] = useState(volume);
-  const [seen, setSeen] = useState(volume);
+  const [draft, setDraft] = useState<{ volume: number } | null>(null);
+  const pending = useRef<{ timer: number; save: () => void } | null>(null);
+  const value = draft?.volume ?? volume;
 
-  // A saved value that changed elsewhere replaces the slider's.
-  if (seen !== volume) {
-    setSeen(volume);
-    setValue(volume);
-  }
+  useEffect(
+    () => () => {
+      if (pending.current !== null) {
+        window.clearTimeout(pending.current.timer);
+        pending.current.save();
+      }
+    },
+    [],
+  );
+
+  const edit = (volume: number) => {
+    if (pending.current !== null) window.clearTimeout(pending.current.timer);
+
+    const next = { volume };
+
+    setDraft(next);
+
+    const save = () => {
+      pending.current = null;
+      // Only this edit can release its draft, even if a later drag lands on the same value.
+      void onVolume(volume).then(() => setDraft((held) => (held === next ? null : held)));
+    };
+
+    pending.current = { timer: window.setTimeout(save, VOLUME_SAVE_MS), save };
+  };
 
   return (
     <li className="settings-list-row settings-sound-row">
@@ -146,13 +145,7 @@ function SoundRow({
         <span className="settings-sound-name">{label}</span>
         {checked ? <span className="settings-badge">In use</span> : null}
       </label>
-      <VolumeSlider
-        label={label}
-        saved={volume}
-        value={value}
-        onValue={setValue}
-        onSave={onVolume}
-      />
+      <VolumeSlider label={label} value={value} onValue={edit} />
       <span className="settings-sound-actions">
         <Button
           variant="ghost"
@@ -185,10 +178,10 @@ function SoundRow({
  */
 function UploadSound({
   full,
-  onAdded,
+  onAdd,
 }: {
   readonly full: boolean;
-  readonly onAdded: (library: NotificationSoundLibrary) => void;
+  readonly onAdd: (name: string, signedId: string) => Promise<void>;
 }) {
   const [file, setFile] = useState<File | null>(null);
   const [name, setName] = useState("");
@@ -214,10 +207,9 @@ function UploadSound({
     void track(
       "add",
       uploaded(file)
-        .then((signedId) => settingsActions.addNotificationSound(name, signedId))
+        .then((signedId) => onAdd(name, signedId))
         .then(
-          (library) => {
-            onAdded(library);
+          () => {
             reset();
             toast({ title: "Sound added", tone: "success" });
           },
@@ -319,6 +311,9 @@ export function NotificationSounds() {
   const [removing, setRemoving] = useState<NotificationSound | null>(null);
   const { busy, track } = useBusy();
   const group = useId();
+  const preview = useRef<AbortController | null>(null);
+  const sequence = useRef(0);
+  const applied = useRef<{ sequence: number; library: NotificationSoundLibrary } | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -334,6 +329,7 @@ export function NotificationSounds() {
 
     return () => {
       live = false;
+      preview.current?.abort();
     };
   }, []);
 
@@ -345,35 +341,67 @@ export function NotificationSounds() {
     );
   }
 
-  const applied = (change: SoundChange) => {
-    setLibrary(change.library);
-    replace(change.settings);
+  const playPreview = (url: string | null, volume: number) => {
+    preview.current?.abort();
+    const controller = new AbortController();
+
+    preview.current = controller;
+
+    if (url === null) {
+      playBuiltInChime(volume, controller.signal);
+    } else {
+      playSoundFile(url, volume, controller.signal).catch(() => undefined);
+    }
+  };
+
+  const apply = async (write: Promise<NotificationSoundLibrary>) => {
+    const request = ++sequence.current;
+    const next = await write;
+
+    if (applied.current !== null && request < applied.current.sequence) return;
+
+    const previous = applied.current?.library ?? library;
+
+    applied.current = { sequence: request, library: next };
+    setLibrary(next);
+
+    // The write already succeeded. A failed refresh must leave the new library in place.
+    const before = previous.sounds.find((sound) => sound.id === previous.selectedId);
+    const after = next.sounds.find((sound) => sound.id === next.selectedId);
+
+    if (before?.id !== after?.id || before?.volume !== after?.volume) {
+      settingsActions.load().then(replace, () => undefined);
+    }
   };
 
   const choose = (soundId: number | null) => {
-    void track("select", settingsActions.selectNotificationSound(soundId)).then(applied, (error) =>
+    void track("select", apply(settingsActions.selectNotificationSound(soundId))).catch((error) =>
       toastFailure("Couldn't change the sound", error),
     );
   };
 
-  const saveVolume = (sound: NotificationSound, volume: number) => {
-    void settingsActions
-      .setNotificationSoundVolume(sound.id, volume)
-      .then(applied, (error) => toastFailure(`Couldn't change the volume of ${sound.name}`, error));
+  const saveVolume = async (sound: NotificationSound, volume: number) => {
+    // Deleting a row also unmounts its slider. There is nothing left to save in that case.
+    if (
+      applied.current !== null &&
+      !applied.current.library.sounds.some((each) => each.id === sound.id)
+    ) {
+      return;
+    }
+
+    await apply(settingsActions.setNotificationSoundVolume(sound.id, volume)).catch((error) =>
+      toastFailure(`Couldn't change the volume of ${sound.name}`, error),
+    );
   };
 
-  const saveChimeVolume = (messageChimeVolume: number) => {
-    void settingsActions
+  const saveChimeVolume = (messageChimeVolume: number) =>
+    settingsActions
       .updateNotifications({ messageChimeVolume })
       .then(replace, (error) => toastFailure("Couldn't change the chime's volume", error));
-  };
 
   const remove = (sound: NotificationSound) => {
-    void track(`remove-${sound.id}`, settingsActions.removeNotificationSound(sound.id)).then(
-      (change) => {
-        applied(change);
-        toast({ title: `Deleted ${sound.name}`, tone: "success" });
-      },
+    void track(`remove-${sound.id}`, apply(settingsActions.removeNotificationSound(sound.id))).then(
+      () => toast({ title: `Deleted ${sound.name}`, tone: "success" }),
       (error) => toastFailure(`Couldn't delete ${sound.name}`, error),
     );
   };
@@ -391,7 +419,7 @@ export function NotificationSounds() {
             volume={settings.notifications.messageChimeVolume}
             onChoose={() => choose(null)}
             onVolume={saveChimeVolume}
-            onPreview={playBuiltInChime}
+            onPreview={(volume) => playPreview(null, volume)}
           />
           {library.sounds.map((sound) => (
             <SoundRow
@@ -403,7 +431,7 @@ export function NotificationSounds() {
               volume={sound.volume}
               onChoose={() => choose(sound.id)}
               onVolume={(volume) => saveVolume(sound, volume)}
-              onPreview={(volume) => preview(sound.audioUrl, volume)}
+              onPreview={(volume) => playPreview(sound.audioUrl, volume)}
               onDelete={() => setRemoving(sound)}
               deleting={busy(`remove-${sound.id}`)}
             />
@@ -412,7 +440,7 @@ export function NotificationSounds() {
       </fieldset>
       <UploadSound
         full={library.sounds.length >= library.capacity}
-        onAdded={(next) => setLibrary(next)}
+        onAdd={(name, signedId) => apply(settingsActions.addNotificationSound(name, signedId))}
       />
       <Confirm
         ask={

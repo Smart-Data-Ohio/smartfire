@@ -149,6 +149,7 @@ const CHIME_LATE_MS = 1000;
 export function playMessageChime(): void {
   const preferences = store.getState().sidebar.notificationPreferences;
   const url = preferences?.messageSoundUrl ?? null;
+  const soundVolume = preferences?.messageSoundVolume ?? 100;
   const chimeVolume = preferences?.messageChimeVolume ?? 100;
 
   if (url === null) {
@@ -157,27 +158,62 @@ export function playMessageChime(): void {
     return;
   }
 
+  if (soundVolume <= 0) return;
+
   // A sound that can't play (deleted, unsupported, still locked) falls back to the chime.
-  playSoundFile(url, preferences?.messageSoundVolume ?? 100).catch(() =>
-    playBuiltInChime(chimeVolume),
-  );
+  playSoundFile(url, soundVolume).catch(() => playBuiltInChime(chimeVolume));
 }
 
-/** Plays an uploaded sound at `volume` percent; rejects when it can't play. */
-export function playSoundFile(url: string, volume: number): Promise<void> {
-  try {
-    const audio = new Audio(url);
+// Private audio is served with no-store. Keep just the last file, including an in-flight fetch.
+let cachedSound: { url: string; source: Promise<string> } | null = null;
 
-    audio.volume = Math.min(1, Math.max(0, volume / 100));
+function soundSource(url: string): Promise<string> {
+  if (cachedSound?.url === url) return cachedSound.source;
 
-    return audio.play();
-  } catch (error) {
-    return Promise.reject(error);
-  }
+  cachedSound?.source.then(
+    (source) => URL.revokeObjectURL(source),
+    () => undefined,
+  );
+
+  const source = fetch(url).then(async (response) => {
+    if (!response.ok) throw new Error("Couldn't load the sound.");
+
+    return URL.createObjectURL(await response.blob());
+  });
+
+  cachedSound = { url, source };
+  source.catch(() => {
+    if (cachedSound?.source === source) cachedSound = null;
+  });
+
+  return source;
+}
+
+/** Plays an uploaded sound at `volume` percent. A preview can stop while the file loads or plays. */
+export async function playSoundFile(
+  url: string,
+  volume: number,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (volume <= 0 || signal?.aborted) return;
+
+  const source =
+    globalThis.fetch === undefined || URL.createObjectURL === undefined
+      ? url
+      : await soundSource(url);
+
+  if (signal?.aborted) return;
+
+  const audio = new Audio(source);
+
+  audio.volume = Math.min(1, volume / 100);
+  signal?.addEventListener("abort", () => audio.pause(), { once: true });
+
+  await audio.play();
 }
 
 /** The synthesized two-note chime at `volume` percent, waiting briefly for a suspended context. */
-export function playBuiltInChime(volume = 100): void {
+export function playBuiltInChime(volume = 100, signal?: AbortSignal): void {
   const gain = Math.min(1, Math.max(0, volume / 100));
   const audio = audioContext();
 
@@ -186,7 +222,7 @@ export function playBuiltInChime(volume = 100): void {
   }
 
   if (audio.state !== "suspended") {
-    chime(audio, audio.currentTime, gain);
+    chime(audio, audio.currentTime, gain, signal);
 
     return;
   }
@@ -198,7 +234,7 @@ export function playBuiltInChime(volume = 100): void {
     .then(() => {
       // A resume held until a later gesture would sound a stale chime then.
       if (performance.now() - asked < CHIME_LATE_MS) {
-        chime(audio, audio.currentTime, gain);
+        chime(audio, audio.currentTime, gain, signal);
       }
     })
     .catch(() => undefined);

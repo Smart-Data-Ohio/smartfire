@@ -8,6 +8,8 @@ import { playMessageChime, playSoundFile } from "./sounds.ts";
 /** Each Audio element made, with the volume it was given when it played. */
 const played: { url: string; volume: number }[] = [];
 
+const constructed = vi.fn();
+
 let failPlay = false;
 
 class FakeAudio {
@@ -15,6 +17,7 @@ class FakeAudio {
   readonly src: string;
 
   constructor(src: string) {
+    constructed(src);
     this.src = src;
   }
 
@@ -69,6 +72,8 @@ function prefer(change: Partial<NotificationSettings>): void {
 
 beforeEach(() => {
   played.length = 0;
+  constructed.mockClear();
+  vi.stubGlobal("fetch", undefined);
   failPlay = false;
   oscillatorsStarted = 0;
   vi.stubGlobal("Audio", FakeAudio);
@@ -88,6 +93,51 @@ describe("playMessageChime", () => {
 
     expect(played).toEqual([{ url: "/sound.mp3", volume: 0.35 }]);
     expect(oscillatorsStarted).toBe(0);
+  });
+
+  it("stays silent when the selected sound is muted even if playback would fail", async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    vi.stubGlobal("URL", { createObjectURL: vi.fn(), revokeObjectURL: vi.fn() });
+    failPlay = true;
+    prefer({ messageSoundUrl: "/muted.mp3", messageSoundVolume: 0, messageChimeVolume: 100 });
+
+    playMessageChime();
+    await Promise.resolve();
+
+    expect(fetch).not.toHaveBeenCalled();
+    expect(constructed).not.toHaveBeenCalled();
+    expect(played).toEqual([]);
+    expect(oscillatorsStarted).toBe(0);
+  });
+
+  it("shares a download across chimes and revokes the old URL on eviction", async () => {
+    const fetch = vi.fn(async () => new Response("audio"));
+    const revokeObjectURL = vi.fn();
+    const createObjectURL = vi.fn().mockReturnValueOnce("blob:one").mockReturnValueOnce("blob:two");
+
+    vi.stubGlobal("fetch", fetch);
+    vi.stubGlobal("URL", { createObjectURL, revokeObjectURL });
+    prefer({ messageSoundUrl: "/one.mp3" });
+    playMessageChime();
+    playMessageChime();
+    await vi.waitFor(() => expect(played).toHaveLength(2));
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(played.map((sound) => sound.url)).toEqual(["blob:one", "blob:one"]);
+    await playSoundFile("/one.mp3", 50);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(revokeObjectURL).not.toHaveBeenCalled();
+
+    const preview = new AbortController();
+    const pending = playSoundFile("/two.mp3", 50, preview.signal);
+
+    preview.abort();
+    await pending;
+    expect(played).toHaveLength(3);
+    await playSoundFile("/two.mp3", 50);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(played.at(-1)).toEqual({ url: "blob:two", volume: 0.5 });
+    expect(revokeObjectURL).toHaveBeenCalledWith("blob:one");
   });
 
   it("falls back to the chime when the chosen sound can't play", async () => {
@@ -115,7 +165,9 @@ describe("playSoundFile", () => {
   it("clamps the volume to the audio element's range", async () => {
     await playSoundFile("/a.mp3", 140);
     await playSoundFile("/b.mp3", -5);
+    await playSoundFile("/c.mp3", 0);
+    expect(constructed).toHaveBeenCalledTimes(1);
 
-    expect(played.map((entry) => entry.volume)).toEqual([1, 0]);
+    expect(played.map((entry) => entry.volume)).toEqual([1]);
   });
 });

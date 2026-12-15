@@ -287,7 +287,7 @@ async fn set_blob(c: &mut Ctx) -> Result<Blob> {
 
 /// Follow still/variant images back to their original, including redirected disk URLs.
 pub async fn authorize_private_media(c: &mut Ctx, blob_id: i64) -> Result<bool> {
-    let (restricted, unpublished, rooms, schedulers) = c.app().db.read(move |conn| {
+    let (restricted, unpublished, rooms, owners) = c.app().db.read(move |conn| {
         let mut roots = conn.prepare_cached(
             "WITH RECURSIVE roots(id) AS (
                 VALUES (?1)
@@ -310,16 +310,19 @@ pub async fn authorize_private_media(c: &mut Ctx, blob_id: i64) -> Result<bool> 
         let mut restricted = false;
         let mut unpublished = false;
         let mut rooms = Vec::new();
-        let mut schedulers = Vec::new();
+        let mut owners = Vec::new();
         for (id, marked, scheduler, pending) in blobs {
             restricted |= marked;
             unpublished |= pending;
-            schedulers.extend(scheduler);
-            let mut scheduled = conn.prepare_cached(
+            owners.extend(scheduler);
+            let mut personal = conn.prepare_cached(
                 "SELECT s.user_id FROM active_storage_attachments a JOIN scheduled_messages s ON s.id=a.record_id
-                 WHERE a.blob_id=? AND a.record_type='ScheduledMessage' AND a.name='attachments'"
+                 WHERE a.blob_id=?1 AND a.record_type='ScheduledMessage' AND a.name='attachments'
+                 UNION ALL
+                 SELECT ns.user_id FROM active_storage_attachments a JOIN notification_sounds ns ON ns.id=a.record_id
+                 WHERE a.blob_id=?1 AND a.record_type='NotificationSound' AND a.name='audio'"
             )?;
-            schedulers.extend(scheduled.query_map([id], |r| r.get::<_, i64>(0))?.collect::<rusqlite::Result<Vec<_>>>()?);
+            owners.extend(personal.query_map([id], |r| r.get::<_, i64>(0))?.collect::<rusqlite::Result<Vec<_>>>()?);
             let mut statement = conn.prepare_cached(
                 "SELECT m.room_id,m.thread_id FROM active_storage_attachments a
                  JOIN poll_options o ON o.id=a.record_id JOIN polls p ON p.id=o.poll_id
@@ -334,9 +337,9 @@ pub async fn authorize_private_media(c: &mut Ctx, blob_id: i64) -> Result<bool> 
             restricted |= attached.iter().any(|(_, _, private)| *private);
             rooms.extend(attached.into_iter().map(|(room, thread, _)| (room, thread)));
         }
-        Ok(Some((restricted, unpublished, rooms, schedulers)))
+        Ok(Some((restricted, unpublished, rooms, owners)))
     }).await.map_err(Error::internal)?.ok_or(Error::NotFound)?;
-    if !restricted && schedulers.is_empty() {
+    if !restricted && owners.is_empty() {
         return Ok(unpublished);
     }
     let (user_id, verified) = if let Some(session) = find_session_by_cookie(c).await? {
@@ -366,7 +369,7 @@ pub async fn authorize_private_media(c: &mut Ctx, blob_id: i64) -> Result<bool> 
             if !user.is_active() || (!verified && user.requires_two_factor()) {
                 return Ok(false);
             }
-            if schedulers.iter().any(|scheduler| *scheduler != user_id) {
+            if owners.iter().any(|owner| *owner != user_id) {
                 return Ok(false);
             }
             if !restricted {

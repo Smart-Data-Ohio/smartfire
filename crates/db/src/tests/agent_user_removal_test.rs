@@ -237,3 +237,39 @@ fn scheduled_message_files_are_purged_when_their_author_is_hard_deleted() {
     });
     assert!(t.events().contains(&crate::Event::PurgeBlob { blob_id }));
 }
+
+#[test]
+fn notification_sounds_are_detached_and_purged_when_the_owner_is_hard_deleted() {
+    use crate::models::notification_sound::NotificationSound;
+    use crate::models::soundboard::AudioFacts;
+    let t = super::channel_thread_test::frozen();
+    let (user, sounds) = t.write(|tx| {
+        let user = User::create_email_bot(tx)?;
+        let mut sounds = Vec::new();
+        for name in ["Ding", "Bell"] {
+            let audio = AudioFacts { content_type: "audio/mpeg".into(), byte_size: 10 };
+            let sound = NotificationSound::create(tx, user.id, name, &audio)?;
+            let blob_id = tx.conn().query_row(
+                "INSERT INTO active_storage_blobs(key, filename, content_type, service_name, byte_size, created_at)
+                 VALUES (?, ?, ?, 'local', ?, ?) RETURNING id",
+                params![format!("sound-{}", sound.id), name, audio.content_type, audio.byte_size, tx.now()],
+                |row| row.get(0),
+            )?;
+            crate::Attachment::create(tx, "NotificationSound", sound.id, "audio", blob_id)?;
+            sounds.push((sound.id, blob_id));
+        }
+        Ok((user, sounds))
+    });
+    let user_id = user.id;
+    t.sink.take();
+    t.write(move |tx| user.destroy(tx));
+    let events = t.events();
+    t.read(move |conn| {
+        assert!(NotificationSound::list_for_user(conn, user_id)?.is_empty());
+        for (id, blob_id) in sounds {
+            assert!(crate::Attachment::find_for(conn, "NotificationSound", id, "audio")?.is_none());
+            assert!(events.contains(&crate::Event::PurgeBlob { blob_id }));
+        }
+        Ok(())
+    });
+}

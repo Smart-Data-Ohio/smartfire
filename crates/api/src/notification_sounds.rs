@@ -11,7 +11,7 @@ use campfire_db::models::notification_policy::NotificationPreferences;
 use campfire_db::models::notification_sound::{CAPACITY, NotificationSound};
 use campfire_db::models::soundboard::AudioFacts;
 use campfire_db::models::user::profile_settings;
-use campfire_db::{CachedStatements, Connection};
+use campfire_db::{CachedStatements, Connection, Errors};
 use campfire_kit::{Ctx, Error, Kit, Result, StatusCode, action, unparsed_action};
 use campfire_runtime::context::db_error;
 use campfire_runtime::presenters::attachments::{self, Assignment, Record};
@@ -154,6 +154,26 @@ async fn create_sound(c: &mut Ctx) -> Result {
     c.app()
         .db
         .write(move |tx| {
+            // The audio probe runs outside this transaction, so check ownership at attachment time.
+            let uploader = campfire_storage::Blob::find(tx.conn(), blob.id)
+                .map_err(attachments::storage_error)?
+                .and_then(|current| {
+                    current
+                        .metadata
+                        .get("uploader_id")
+                        .and_then(campfire_storage::Json::as_i64)
+                });
+            let attached: bool = tx.conn().query_row_cached(
+                "SELECT EXISTS(SELECT 1 FROM active_storage_attachments WHERE blob_id = ?1)",
+                [blob.id],
+                |row| row.get(0),
+            )?;
+            if uploader != Some(user_id) || attached {
+                let mut errors = Errors::default();
+                errors.add("audio", "isn't an uploaded file");
+                return Err(campfire_db::Error::RecordInvalid(errors));
+            }
+
             let facts = AudioFacts {
                 content_type: blob.content_type().to_owned(),
                 byte_size: blob.byte_size,
@@ -194,7 +214,12 @@ async fn update_sound(c: &mut Ctx) -> Result {
         .write(move |tx| {
             NotificationSound::find_for_user(tx.conn(), user_id, id)?
                 .set_volume(tx, input.volume)?;
-            Ok(NotificationPreferences::load(tx.conn(), user_id)?.message_sound_id == Some(id))
+            let selected =
+                NotificationPreferences::load(tx.conn(), user_id)?.message_sound_id == Some(id);
+            if selected {
+                profile_settings::bump_revision(tx, user_id)?;
+            }
+            Ok(selected)
         })
         .await
         .map_err(db_error)?;

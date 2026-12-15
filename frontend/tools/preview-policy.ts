@@ -9,7 +9,7 @@ import type { Plugin } from "vite";
 // still only those exact scripts, never `'unsafe-inline'`.
 const SCRIPT_SRC = "script-src 'self' 'wasm-unsafe-eval'";
 
-export const PREVIEW_POLICY = `default-src 'self'; ${SCRIPT_SRC}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; worker-src 'self' blob:`;
+export const PREVIEW_POLICY = `default-src 'self'; ${SCRIPT_SRC}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self'; connect-src 'self'; worker-src 'self' blob:`;
 
 const INLINE_SCRIPT = /<script(?![^>]*\ssrc=)[^>]*>([\s\S]*?)<\/script>/g;
 

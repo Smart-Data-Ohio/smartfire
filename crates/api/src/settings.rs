@@ -314,7 +314,7 @@ fn audit_context(c: &Ctx) -> Result<Context> {
 }
 
 /// Every settings write publishes the same snapshot it returns to the writer.
-pub(crate) async fn reply(c: &mut Ctx, id: i64) -> Result {
+async fn reply(c: &mut Ctx, id: i64) -> Result {
     let settings = load(c, id).await?;
     campfire_app::cable::sync::settings_updated(&c.app().cable, settings.clone());
     c.json(StatusCode::OK, &settings)

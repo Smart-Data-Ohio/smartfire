@@ -196,12 +196,6 @@ async function write<A>(run: Promise<A>): Promise<A> {
 
 export type { TokenService };
 
-/** A sound write that may have changed the chime: the library and the settings after it. */
-export interface SoundChange {
-  readonly library: NotificationSoundLibrary;
-  readonly settings: Settings;
-}
-
 async function settingsSnapshot(run: () => Promise<Settings>): Promise<Settings> {
   const epoch = settingsEpoch();
   const next = await run();
@@ -259,25 +253,16 @@ export const settings = {
   addNotificationSound: (name: string, signedId: string): Promise<NotificationSoundLibrary> =>
     runAction(createNotificationSound({ name, signedId })),
 
-  /** Deleting the chosen sound changes the chime, so the settings come back with the library. */
-  removeNotificationSound: async (soundId: number): Promise<SoundChange> => {
-    const library = await runAction(removeNotificationSound(soundId));
+  removeNotificationSound: (soundId: number): Promise<NotificationSoundLibrary> =>
+    runAction(removeNotificationSound(soundId)),
 
-    return { library, settings: await settings.load() };
-  },
+  setNotificationSoundVolume: (
+    soundId: number,
+    volume: number,
+  ): Promise<NotificationSoundLibrary> => runAction(updateNotificationSound(soundId, volume)),
 
-  /** A sound's volume; the chosen sound's is in the settings every tab plays from. */
-  setNotificationSoundVolume: async (soundId: number, volume: number): Promise<SoundChange> => {
-    const library = await runAction(updateNotificationSound(soundId, volume));
-
-    return { library, settings: await settings.load() };
-  },
-
-  selectNotificationSound: async (soundId: number | null): Promise<SoundChange> => {
-    const library = await runAction(selectNotificationSound(soundId));
-
-    return { library, settings: await settings.load() };
-  },
+  selectNotificationSound: (soundId: number | null): Promise<NotificationSoundLibrary> =>
+    runAction(selectNotificationSound(soundId)),
 
   sessions: (): Promise<SessionList> => runAction(sessions()),
 

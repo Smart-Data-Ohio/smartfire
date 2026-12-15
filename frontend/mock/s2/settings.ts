@@ -7,6 +7,8 @@
 import type { CreatePushSubscription } from "../../src/gen/CreatePushSubscription.ts";
 import type { IntegrationSettings } from "../../src/gen/IntegrationSettings.ts";
 import type { NotificationLevel } from "../../src/gen/NotificationLevel.ts";
+import type { NotificationSound } from "../../src/gen/NotificationSound.ts";
+import type { NotificationSoundLibrary } from "../../src/gen/NotificationSoundLibrary.ts";
 import type { PushPublicKey } from "../../src/gen/PushPublicKey.ts";
 import type { PushSubscriptionList } from "../../src/gen/PushSubscriptionList.ts";
 import type { SessionInfo } from "../../src/gen/SessionInfo.ts";
@@ -28,6 +30,7 @@ import {
   stringArrayField,
   stringField,
 } from "../json.ts";
+import { uploadedAudio } from "../s5/soundboard.ts";
 import {
   inSidebar,
   type RoomRecord,
@@ -144,6 +147,8 @@ const EXPIRY_MS = new Map<StatusExpiry, number | null>([
 /** What the mock keeps beyond the world's users and stars. */
 interface State {
   settings: Settings;
+  library: NotificationSoundLibrary;
+  nextSoundId: number;
   sessions: SessionInfo[];
   push: PushSubscriptionList;
   pushKeys: Map<number, CreatePushSubscription>;
@@ -229,6 +234,8 @@ function initialState(world: World, now: number): State {
         slackImportPath: "/slack/imports",
       },
     },
+    library: { sounds: [], selectedId: null, capacity: 20 },
+    nextSoundId: 1,
     sessions: [
       {
         id: 3,
@@ -595,6 +602,100 @@ export function createSettings(
     throw validation("defaultNotificationLevel", "is invalid");
   };
 
+  const volume = (body: Json | undefined, key: string) => {
+    const value = intField(body, key);
+
+    if (value === null || value < 0 || value > 100) {
+      throw validation(key, "must be between 0 and 100");
+    }
+
+    return value;
+  };
+
+  const ownedSound = (id: number) => {
+    const sound = current().library.sounds.find((each) => each.id === id);
+
+    if (sound === undefined) throw notFound();
+
+    return sound;
+  };
+
+  const selectSound = (sound: NotificationSound | null) => {
+    const held = current();
+
+    held.library = { ...held.library, selectedId: sound?.id ?? null };
+    update((settings) => ({
+      ...settings,
+      notifications: {
+        ...settings.notifications,
+        messageSoundUrl: sound?.audioUrl ?? null,
+        messageSoundVolume: sound?.volume ?? 100,
+      },
+    }));
+
+    return ok(held.library);
+  };
+
+  const addSound = (body: Json | undefined) => {
+    const held = current();
+    const library = held.library;
+    const signedId = stringField(body, "signedId") ?? "";
+    const audio = uploadedAudio(() => uploads.attachment(signedId, null));
+
+    if (
+      ctx.world().blobs.get(signedId)?.uploadExpiresAt === 0 ||
+      library.sounds.some((sound) => sound.audioUrl === audio.url)
+    ) {
+      throw validation("audio", "isn't an uploaded file");
+    }
+
+    const name = (stringField(body, "name") ?? "").trim();
+
+    if (name === "" || [...name].length > 32) {
+      throw validation("name", "must be between 1 and 32 characters");
+    }
+
+    if (library.sounds.length >= library.capacity) {
+      throw validation("base", "notification sound limit reached (limit: 20 sounds)");
+    }
+
+    const sound: NotificationSound = {
+      id: held.nextSoundId++,
+      name,
+      volume: 100,
+      audioUrl: audio.url,
+      createdAt: timestamp(ctx.now()),
+    };
+
+    held.library = { ...library, sounds: [...library.sounds, sound] };
+
+    return ok(held.library, 201);
+  };
+
+  const editSound = (id: number, body: Json | undefined) => {
+    const held = current();
+    const sound = { ...ownedSound(id), volume: volume(body, "volume") };
+
+    held.library = {
+      ...held.library,
+      sounds: held.library.sounds.map((each) => (each.id === id ? sound : each)),
+    };
+
+    return held.library.selectedId === id ? selectSound(sound) : ok(held.library);
+  };
+
+  const deleteSound = (id: number) => {
+    const held = current();
+    const sound = ownedSound(id);
+
+    held.library = {
+      ...held.library,
+      sounds: held.library.sounds.filter((each) => each !== sound),
+    };
+
+    return held.library.selectedId === id ? selectSound(null) : ok(held.library);
+  };
+
   const notifications = (body: Json | undefined) => {
     const keywords = stringArrayField(body, "keywordAlerts");
 
@@ -714,6 +815,10 @@ export function createSettings(
             return isBoolean(value) ? { ...entry, enabled: value } : entry;
           }),
           messageSound: flag("messageSound", n.messageSound),
+          messageChimeVolume:
+            given(body, "messageChimeVolume") === undefined
+              ? n.messageChimeVolume
+              : volume(body, "messageChimeVolume"),
         },
       };
     });
@@ -1092,6 +1197,23 @@ export function createSettings(
       route("DELETE", /^\/settings\/banner$/, () => banner(undefined)),
       route("PATCH", /^\/settings\/appearance$/, ({ body }) => appearance(body)),
       route("PATCH", /^\/settings\/calls$/, ({ body }) => calls(body)),
+      route("GET", /^\/settings\/notification_sounds$/, () => ok(current().library)),
+      route("POST", /^\/settings\/notification_sounds$/, ({ body }) => addSound(body)),
+      route("PATCH", /^\/settings\/notification_sounds\/(\d+)$/, (request) =>
+        editSound(firstId(request), request.body),
+      ),
+      route("DELETE", /^\/settings\/notification_sounds\/(\d+)$/, (request) =>
+        deleteSound(firstId(request)),
+      ),
+      route("PUT", /^\/settings\/notification_sound$/, ({ body }) => {
+        if (field(body, "soundId") === null) return selectSound(null);
+
+        const id = intField(body, "soundId");
+
+        if (id === null) throw validation("soundId", "is invalid");
+
+        return selectSound(ownedSound(id));
+      }),
       route("PATCH", /^\/settings\/notifications$/, ({ body }) => notifications(body)),
       route("PATCH", /^\/settings\/status$/, ({ body }) => status(body)),
       route("POST", /^\/settings\/dnd_allowances\/(\d+)$/, (request) =>

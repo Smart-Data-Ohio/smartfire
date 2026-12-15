@@ -5,6 +5,7 @@
  * seeded sounds are tiny generated WAV files stored as finished blobs, so their `audioUrl`s play
  * from the mock's blob route like any upload. Kept per world, so `reset()` starts it over.
  */
+import type { Attachment } from "../../src/gen/Attachment.ts";
 import type { SoundboardCatalog } from "../../src/gen/SoundboardCatalog.ts";
 import type { SoundboardSound } from "../../src/gen/SoundboardSound.ts";
 import { type MockResponse, notFound } from "../http.ts";
@@ -20,6 +21,27 @@ export const SOUNDBOARD_CAPACITY = 48;
 const MAX_BYTES = 512 * 1024;
 
 const AUDIO_TYPES = new Set(["audio/mpeg", "audio/ogg", "audio/wav", "audio/x-wav", "audio/webm"]);
+
+/** Personal sounds and the workspace soundboard accept the same finished audio uploads. */
+export function uploadedAudio(read: () => Attachment): Attachment {
+  let audio: Attachment;
+
+  try {
+    audio = read();
+  } catch {
+    throw invalid([["audio", "isn't an uploaded file"]]);
+  }
+
+  if (audio.byteSize < 1 || audio.byteSize > MAX_BYTES) {
+    throw invalid([["audio", "must be between 1 byte and 512 KB"]]);
+  }
+
+  if (!AUDIO_TYPES.has(audio.contentType)) {
+    throw invalid([["audio", "must be a readable MP3, Ogg, WAV or audio-only WebM file"]]);
+  }
+
+  return audio;
+}
 
 /** One pictograph (with its variation selector, skin tone or joined parts), or a flag. */
 const SINGLE_EMOJI =
@@ -169,21 +191,7 @@ export function createSoundboard(ctx: S2Context, uploads: Uploads): Soundboard {
   const create = (body: Json | undefined): MockResponse => {
     const held = current();
     const signedId = stringField(body, "signedId") ?? "";
-    let audio: { url: string; contentType: string; byteSize: number };
-
-    try {
-      audio = uploads.attachment(signedId);
-    } catch {
-      throw invalid([["audio", "isn't an uploaded file"]]);
-    }
-
-    if (audio.byteSize < 1 || audio.byteSize > MAX_BYTES) {
-      throw invalid([["audio", "must be between 1 byte and 512 KB"]]);
-    }
-
-    if (!AUDIO_TYPES.has(audio.contentType)) {
-      throw invalid([["audio", "must be a readable MP3, Ogg, WAV or audio-only WebM file"]]);
-    }
+    const audio = uploadedAudio(() => uploads.attachment(signedId));
 
     const { name, emoji, volume } = values(body, 1);
     const refusals = valuesErrors(name, emoji, volume, null);

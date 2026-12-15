@@ -5,6 +5,10 @@ import { PREVIEW_POLICY, previewPolicy } from "./preview-policy.ts";
 const INLINE = '\n      document.documentElement.dataset.theme = "dark";\n    ';
 
 describe("the preview server's content security policy", () => {
+  it("allows notification sounds cached as object URLs", () => {
+    expect(previewPolicy([])).toContain("media-src 'self' blob:;");
+  });
+
   it("allows each inline script by the hash of its exact text", () => {
     const page = `<head><script>${INLINE}</script><script type="module" src="/app/assets/index-abcd1234.js"></script></head>`;
 
