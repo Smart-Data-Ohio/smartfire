@@ -30,6 +30,7 @@ import {
   resetJoinState,
   resetRoomRereads,
 } from "../store/join-state.ts";
+import type { MessagePage } from "../store/model.ts";
 import type { RoomReadRollback } from "../store/reducers.ts";
 import { detailWithRowFacts } from "../store/room-facts.ts";
 import type { State } from "../store/state.ts";
@@ -307,7 +308,8 @@ const requestFirstPage = Effect.fnUntraced(function* (
     return false;
   }
 
-  if (store.getState().accountChanged) {
+  // A read no longer current (a newer read, or a window that landed meanwhile) asks for nothing.
+  if (!current() || store.getState().accountChanged) {
     return false;
   }
 
@@ -361,19 +363,38 @@ const requestFirstPage = Effect.fnUntraced(function* (
   );
 });
 
-/** The first page: at the visit's focused message, the unread divider or the end. */
+/**
+ * The first page: at the visit's focused message, the unread divider or the end. `landedBefore`
+ * is the room's `landedPageVersion` when the read began: a fresh window that lands after it (a
+ * jump to the present, a message lookup, a resync) is the reader's, and this page then never
+ * replaces it. A cached window from before the read does not count.
+ */
 const loadFirstPage = Effect.fnUntraced(function* (
   roomId: number,
   token: number,
   unread: { readonly firstUnreadMessageId: number; readonly count: number } | null,
   load: number | null,
+  landedBefore: number,
   early: EarlyPage | null,
 ) {
-  // A newer read of this visit (a recovery) loads its own page: this one's page, or its
-  // failure, no longer counts.
-  const current = () => sameVisit(roomId, token) && (load === null || latestLoad(roomId, load));
+  // A newer read of this visit (a recovery) loads its own page, and a window landed since the
+  // read began stays: this one's page, or its failure, no longer counts.
+  const current = () =>
+    sameVisit(roomId, token) &&
+    (load === null || latestLoad(roomId, load)) &&
+    mutations.landedPageVersion(roomId) === landedBefore;
 
   if (!current() || store.getState().accountChanged) {
+    return;
+  }
+
+  // A fresh window already on its way that this read did not start (a jump to the present before
+  // the detail came) lands first; this page is asked for only when that one fails.
+  if (
+    early === null &&
+    store.getState().timelines[roomId]?.arrived != null &&
+    !(yield* afterReplacement(roomId, current))
+  ) {
     return;
   }
 
@@ -382,9 +403,7 @@ const loadFirstPage = Effect.fnUntraced(function* (
   let attempt = early;
 
   while (!(yield* requestFirstPage(roomId, unread, attempt, current))) {
-    yield* replacementSettled(roomId, current);
-
-    if (!needsFirstPage(roomId, current)) {
+    if (!(yield* afterReplacement(roomId, current))) {
       return;
     }
 
@@ -393,36 +412,39 @@ const loadFirstPage = Effect.fnUntraced(function* (
 });
 
 /**
- * Whether a visit whose first page lost its hold should ask again: it is still the visit's
- * latest read for the same account, the room is still shown, no window has landed, and no other
- * fresh window is on its way.
+ * Whether a visit whose first page waited on another fresh window should ask (again): it is still
+ * the visit's latest read for the same account, the room is still shown, no window has landed
+ * since the read began (`current`), and no other fresh window is on its way.
  */
 function needsFirstPage(roomId: number, current: () => boolean): boolean {
   const state = store.getState();
-  const timeline = state.timelines[roomId];
 
   return (
     current() &&
     !state.accountChanged &&
     state.rooms[roomId]?.detail != null &&
-    timeline?.status !== "ready" &&
-    timeline?.arrived == null
+    state.timelines[roomId]?.arrived == null
   );
 }
 
 /** Whether nothing is left for `loadFirstPage` to wait on before deciding to ask again. */
 function replacementDone(roomId: number, current: () => boolean): boolean {
   const state = store.getState();
-  const timeline = state.timelines[roomId];
 
   return (
     !current() ||
     state.accountChanged ||
     state.rooms[roomId]?.detail == null ||
-    timeline?.status === "ready" ||
-    timeline?.arrived == null
+    state.timelines[roomId]?.arrived == null
   );
 }
+
+/**
+ * Waits for the fresh window holding the room's arrivals; answers whether the visit still needs
+ * its own page.
+ */
+const afterReplacement = (roomId: number, current: () => boolean) =>
+  replacementSettled(roomId, current).pipe(Effect.map(() => needsFirstPage(roomId, current)));
 
 /** Waits for the fresh window holding the room's arrivals to land or end. */
 const replacementSettled = (roomId: number, current: () => boolean) =>
@@ -455,20 +477,21 @@ const replacementSettled = (roomId: number, current: () => boolean) =>
 /**
  * Boards keep their posts. A chat room replaces the window with this visit's first page. `load`
  * is the visit load of the read that landed `detail` (`null` for a join's), so a newer read's
- * page wins.
+ * page wins; `landedBefore` is the room's `landedPageVersion` when the read began.
  */
 const loadTimeline = Effect.fnUntraced(function* (
   roomId: number,
   token: number,
   detail: RoomDetail,
   load: number | null,
+  landedBefore: number,
   early: EarlyPage | null = null,
 ) {
   if (detail.room.kind === "board") {
     return;
   }
 
-  yield* loadFirstPage(roomId, token, detail.unread, load, early);
+  yield* loadFirstPage(roomId, token, detail.unread, load, landedBefore, early);
 });
 
 /** Whether `load` is still the visit's latest room read. */
@@ -511,13 +534,17 @@ let retryRejectedLoad: (roomId: number, token: number) => Effect.Effect<void, ne
 const readRoom = Effect.fnUntraced(function* (roomId: number, token: number) {
   if (!sameVisit(roomId, token)) return;
 
+  // Noted before anything goes out, so a window that lands during this read (a jump to the
+  // present before the detail came) is told apart from one cached by an earlier visit.
+  const landedBefore = mutations.landedPageVersion(roomId);
+
   // The first page goes out beside the detail when its cursor is already known; it is left
   // (and interrupted with this read) when the detail puts the page elsewhere.
   const open = visits.get(roomId);
   const cursor = open === undefined ? undefined : expectedCursor(roomId, open.focusMessageId);
 
   if (cursor === undefined) {
-    return yield* readRoomDetail(roomId, token, null);
+    return yield* readRoomDetail(roomId, token, landedBefore, null);
   }
 
   // Live messages are held from before the page goes out, so one posted after the server read
@@ -525,7 +552,9 @@ const readRoom = Effect.fnUntraced(function* (roomId: number, token: number) {
   const claim = mutations.setPageReplacing(roomId);
 
   yield* Effect.forkChild(messages(roomId, cursor)).pipe(
-    Effect.flatMap((fiber) => readRoomDetail(roomId, token, { cursor, claim, fiber })),
+    Effect.flatMap((fiber) =>
+      readRoomDetail(roomId, token, landedBefore, { cursor, claim, fiber }),
+    ),
     Effect.ensuring(Effect.sync(() => mutations.releasePageReplacing(roomId, claim))),
   );
 });
@@ -534,6 +563,7 @@ const readRoom = Effect.fnUntraced(function* (roomId: number, token: number) {
 const readRoomDetail = Effect.fnUntraced(function* (
   roomId: number,
   token: number,
+  landedBefore: number,
   early: EarlyPage | null,
 ) {
   const rowsSince = yield* rowTicket;
@@ -558,7 +588,7 @@ const readRoomDetail = Effect.fnUntraced(function* (
 
     if (mutations.setRoomDetail(detail, started)) {
       clearRoomJoin(roomId);
-      yield* loadTimeline(roomId, token, detail, load, early);
+      yield* loadTimeline(roomId, token, detail, load, landedBefore, early);
 
       return;
     }
@@ -583,7 +613,7 @@ const readRoomDetail = Effect.fnUntraced(function* (
 
     if (mutations.setRoomDetail(capped, beginRoomRequest())) {
       clearRoomJoin(roomId);
-      yield* loadTimeline(roomId, token, capped, load);
+      yield* loadTimeline(roomId, token, capped, load, landedBefore);
     }
 
     return;
@@ -599,7 +629,7 @@ const readRoomDetail = Effect.fnUntraced(function* (
 
   if (kept !== null) {
     if (mutations.setRoomDetail(kept, started)) {
-      yield* loadTimeline(roomId, token, kept, load);
+      yield* loadTimeline(roomId, token, kept, load, landedBefore);
     }
 
     return;
@@ -805,7 +835,7 @@ const installJoined = Effect.fnUntraced(function* (
     return;
   }
 
-  yield* loadTimeline(roomId, visit.token, detail, null);
+  yield* loadTimeline(roomId, visit.token, detail, null, mutations.landedPageVersion(roomId));
 });
 
 /**
@@ -1029,6 +1059,23 @@ const loadPage = Effect.fnUntraced(function* (roomId: number, direction: "older"
 });
 
 /**
+ * A replacement's page lands only while `claim` still holds the room's arrivals: a newer fresh
+ * window (a later jump or lookup) supersedes it, and keeps the arrivals held for it.
+ */
+function landOwnedPage(roomId: number, claim: number, page: MessagePage): void {
+  if (mutations.holdsPageReplacing(roomId, claim)) {
+    mutations.applyPage(roomId, page, "replace");
+  }
+}
+
+/** As `landOwnedPage`, for a replacement that failed. */
+function failOwnedPage(roomId: number, claim: number): void {
+  if (mutations.holdsPageReplacing(roomId, claim)) {
+    mutations.setPageFailed(roomId);
+  }
+}
+
+/**
  * Loads the window around `messageId` into an open room, for views that need a message the loaded
  * window doesn't hold (the new-thread pane opened from a link). A failed load leaves the window.
  */
@@ -1040,9 +1087,9 @@ export const loadAround = Effect.fn("session.loadAround")(function* (
   const claim = mutations.setPageReplacing(roomId);
 
   yield* messages(roomId, { around: messageId }).pipe(
-    Effect.tap((page) => Effect.sync(() => mutations.applyPage(roomId, page, "replace"))),
+    Effect.tap((page) => Effect.sync(() => landOwnedPage(roomId, claim, page))),
     Effect.catch((error) =>
-      Effect.sync(() => mutations.setPageFailed(roomId)).pipe(
+      Effect.sync(() => failOwnedPage(roomId, claim)).pipe(
         Effect.andThen(Effect.logWarning("message lookup failed", error.message)),
       ),
     ),
@@ -1066,8 +1113,8 @@ export const jumpToPresent = Effect.fn("session.jumpToPresent")(function* (roomI
   const claim = mutations.setPageReplacing(roomId);
 
   yield* messages(roomId, null).pipe(
-    Effect.tap((page) => Effect.sync(() => mutations.applyPage(roomId, page, "replace"))),
-    Effect.catch(() => Effect.sync(() => mutations.setPageFailed(roomId))),
+    Effect.tap((page) => Effect.sync(() => landOwnedPage(roomId, claim, page))),
+    Effect.catch(() => Effect.sync(() => failOwnedPage(roomId, claim))),
     Effect.ensuring(Effect.sync(() => mutations.releasePageReplacing(roomId, claim))),
   );
 });

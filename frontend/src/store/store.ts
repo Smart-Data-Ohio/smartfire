@@ -199,6 +199,12 @@ const replacingClaims = new Map<number, number>();
 
 let replacingClaim = 0;
 
+/**
+ * Each room's count of fresh windows landed (a replace, or a resync that changed the window). It
+ * only grows, so a reader that noted it can tell whether any window has landed since.
+ */
+const landedPages = new Map<number, number>();
+
 /** Applies one change; none lands once the account changed under the page (see `accountChanged`). */
 const apply = (change: (state: State) => State) =>
   store.setState((state) => (state.accountChanged ? state : settle(change(state))), true);
@@ -535,7 +541,22 @@ export const mutations = {
       return reduce.setRoomUnavailable(state, roomId, removalIsStale(state, roomId, rowsSince));
     }),
   applyPage: (roomId: number, page: MessagePage, mode: reduce.PageMode, request?: number) =>
-    apply((state) => reduce.applyPage(state, roomId, page, mode, request)),
+    apply((state) => {
+      const next = reduce.applyPage(state, roomId, page, mode, request);
+
+      // Counted before subscribers hear of the window, so any of them sees it landed. A resync
+      // that leaves a window away from the present as it was lands nothing new.
+      if (
+        mode === "replace" ||
+        (mode === "resync" && next.timelines[roomId] !== state.timelines[roomId])
+      ) {
+        landedPages.set(roomId, (landedPages.get(roomId) ?? 0) + 1);
+      }
+
+      return next;
+    }),
+  /** How many fresh windows the room has landed (`applyPage`); compare against an earlier count. */
+  landedPageVersion: (roomId: number) => landedPages.get(roomId) ?? 0,
   setPageLoading: (roomId: number, direction: "older" | "newer") => {
     apply((state) => reduce.setPageLoading(state, roomId, direction));
 
@@ -954,6 +975,7 @@ export const mutations = {
   reset: () => {
     heldTickets.length = 0;
     replacingClaims.clear();
+    landedPages.clear();
     store.setState(() => settle(initialState), true);
   },
 };

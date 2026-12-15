@@ -357,18 +357,32 @@ export class Engine extends Context.Service<
         return true;
       }, Effect.scoped);
 
-      /** The room's detail and newest page, merged in; `false` when the room is not shown. */
-      const resyncNewest = Effect.fnUntraced(function* (roomId: number, revision: number) {
+      /**
+       * The room's detail and newest page, merged in while `claim` still holds the room's
+       * arrivals; `false` when the room is not shown, or a newer fresh window (a jump to the
+       * present, a message lookup) took the hold and lands instead.
+       */
+      const resyncNewest = Effect.fnUntraced(function* (
+        roomId: number,
+        revision: number,
+        claim: number,
+      ) {
         const [available, newest] = yield* Effect.all(
           [resyncRoomDetail(roomId, revision), Effect.result(messages(roomId, null))],
           { concurrency: 2 },
         );
 
+        const owned = mutations.holdsPageReplacing(roomId, claim);
+
         if (available !== true) {
-          if (available === false) {
+          if (available === false && owned) {
             mutations.setPageFailed(roomId);
           }
 
+          return false;
+        }
+
+        if (!owned) {
           return false;
         }
 
@@ -436,7 +450,13 @@ export class Engine extends Context.Service<
         // live messages are never held for a window that will not come.
         const claim = mutations.setPageReplacing(roomId);
 
-        const landed = yield* resyncNewest(roomId, revision).pipe(
+        const landed = yield* resyncNewest(roomId, revision, claim).pipe(
+          // A failure ends only this resync's own window: a newer one keeps what it holds.
+          Effect.tapError(() =>
+            Effect.sync(() => {
+              if (mutations.holdsPageReplacing(roomId, claim)) mutations.setPageFailed(roomId);
+            }),
+          ),
           Effect.ensuring(Effect.sync(() => mutations.releasePageReplacing(roomId, claim))),
         );
 
@@ -444,6 +464,7 @@ export class Engine extends Context.Service<
           return;
         }
 
+        const resynced = mutations.landedPageVersion(roomId);
         const anchor = middleOf(store.getState().timelines[roomId]);
 
         if (anchor === null) {
@@ -451,8 +472,15 @@ export class Engine extends Context.Service<
         }
 
         const page = yield* messages(roomId, { around: anchor });
+        const timeline = store.getState().timelines[roomId];
 
-        if (readingHistory(store.getState().timelines[roomId])) {
+        // A fresh window that landed, or is on its way, since (a jump to the present) is the
+        // reader's: the re-read neither replaces it nor takes the arrivals held for it.
+        if (
+          mutations.landedPageVersion(roomId) === resynced &&
+          timeline?.arrived == null &&
+          readingHistory(timeline)
+        ) {
           mutations.applyPage(roomId, page, "refresh");
         }
       });
@@ -748,11 +776,10 @@ export class Engine extends Context.Service<
             yield* Effect.forkChild(refreshUnreadCount(activityThrough));
             yield* Effect.forkIn(refreshPresence(signedIn), scope);
           } else if (roomId !== null) {
+            // `resyncRoom` ends its own window on failure; a newer one is left alone.
             yield* resyncRoom(roomId).pipe(
               Effect.catch((error) =>
-                Effect.sync(() => mutations.setPageFailed(roomId)).pipe(
-                  Effect.andThen(Effect.logWarning(`sync: ${topic} resync failed`, error.message)),
-                ),
+                Effect.logWarning(`sync: ${topic} resync failed`, error.message),
               ),
               Effect.provideContext(api),
             );

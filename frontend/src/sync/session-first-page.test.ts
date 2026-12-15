@@ -529,6 +529,69 @@ describe("a first page that loses its hold to a replacement that fails", () => {
   }
 });
 
+const boot: Boot = {
+  user: { id: 7, name: "Ada", avatarUrl: "/avatar.svg" },
+  account: {
+    name: "Smart Data",
+    logoUrl: null,
+    logoStillUrl: null,
+    bannerUrl: null,
+    bannerStillUrl: null,
+    uploadLimitBytes: 100 * 1024 * 1024,
+  },
+  customStyles: null,
+  theme: "system",
+  textSize: "default",
+  cableUrl: "/cable",
+  serviceWorkerUrl: null,
+  version: "test",
+  revision: null,
+  appearancePreferences: null,
+};
+
+const syncing = SyncServices.pipe(
+  Layer.provideMerge(Layer.mergeAll(FakeApi.layerClient, MemorySocket.layer, TestLifecycle.layer)),
+);
+
+/** Lets forked fibers run and the 16 ms coalescing window close. */
+const settleSync = TestClock.adjust("20 millis");
+
+/**
+ * Starts the engine on a welcomed socket for a viewer whose sidebar shows the room with
+ * `unreadCount` unread; the room's own routes are the caller's. Answers the socket.
+ */
+const startEngine = (unreadCount: number) =>
+  Effect.gen(function* () {
+    const fake = yield* FakeApi;
+    const socket = yield* MemorySocket;
+    const engine = yield* Engine;
+
+    mutations.setBoot(boot);
+    yield* fake.reply("GET /boot", { ...boot, csrfToken: "token" });
+    yield* fake.reply("GET /blocks", { viewerId: 7, people: [], revision: 0 });
+    yield* fake.reply(
+      "GET /sidebar",
+      sidebarFixture([{ ...sidebarRowFixture(ROOM, "general"), unreadCount }]),
+    );
+    yield* fake.reply("GET /presence", { presences: [] });
+    yield* fake.reply("GET /users", { users: [] });
+    showRow(unreadCount);
+
+    yield* Effect.forkChild(engine.run);
+    yield* settleSync;
+    yield* socket.push({
+      t: "welcome",
+      epoch: "e1",
+      seq: 5,
+      resumed: false,
+      replayThrough: 5,
+      viewerId: 7,
+    });
+    yield* settleSync;
+
+    return socket;
+  });
+
 describe("a first page that loses its hold to a sync resync", () => {
   afterEach(() => {
     mutations.reset();
@@ -536,35 +599,6 @@ describe("a first page that loses its hold to a sync resync", () => {
   });
 
   const UNREAD = { firstUnreadMessageId: 4, count: session.OPEN_AT_UNREAD_ABOVE + 5 };
-
-  const boot: Boot = {
-    user: { id: 7, name: "Ada", avatarUrl: "/avatar.svg" },
-    account: {
-      name: "Smart Data",
-      logoUrl: null,
-      logoStillUrl: null,
-      bannerUrl: null,
-      bannerStillUrl: null,
-      uploadLimitBytes: 100 * 1024 * 1024,
-    },
-    customStyles: null,
-    theme: "system",
-    textSize: "default",
-    cableUrl: "/cable",
-    serviceWorkerUrl: null,
-    version: "test",
-    revision: null,
-    appearancePreferences: null,
-  };
-
-  const syncing = SyncServices.pipe(
-    Layer.provideMerge(
-      Layer.mergeAll(FakeApi.layerClient, MemorySocket.layer, TestLifecycle.layer),
-    ),
-  );
-
-  /** Lets forked fibers run and the 16 ms coalescing window close. */
-  const settleSync = TestClock.adjust("20 millis");
 
   type ResyncOutcome = "lands" | "fails" | "unavailable";
 
@@ -576,8 +610,6 @@ describe("a first page that loses its hold to a sync resync", () => {
   const resyncEndsLast = (divider: Effect.Effect<Page, ServerError>, outcome: ResyncOutcome) =>
     Effect.gen(function* () {
       const fake = yield* FakeApi;
-      const socket = yield* MemorySocket;
-      const engine = yield* Engine;
       const dividerAsked = yield* Deferred.make<void>();
       const settle = yield* Deferred.make<void>();
       const resyncAsked = yield* Deferred.make<void>();
@@ -585,18 +617,8 @@ describe("a first page that loses its hold to a sync resync", () => {
 
       const newest = pageFixture([messageFixture(9, ROOM), messageFixture(10, ROOM)], 8, null);
 
-      const sidebar = sidebarFixture([
-        { ...sidebarRowFixture(ROOM, "general"), unreadCount: UNREAD.count },
-      ]);
-
       let detailReads = 0;
 
-      mutations.setBoot(boot);
-      yield* fake.reply("GET /boot", { ...boot, csrfToken: "token" });
-      yield* fake.reply("GET /blocks", { viewerId: 7, people: [], revision: 0 });
-      yield* fake.reply("GET /sidebar", sidebar);
-      yield* fake.reply("GET /presence", { presences: [] });
-      yield* fake.reply("GET /users", { users: [] });
       yield* fake.route(`GET /rooms/${ROOM}`, () => {
         detailReads += 1;
 
@@ -623,19 +645,8 @@ describe("a first page that loses its hold to a sync resync", () => {
       });
 
       yield* fake.route(`GET /rooms/${ROOM}/messages`, pages.handler);
-      showRow(UNREAD.count);
 
-      yield* Effect.forkChild(engine.run);
-      yield* settleSync;
-      yield* socket.push({
-        t: "welcome",
-        epoch: "e1",
-        seq: 5,
-        resumed: false,
-        replayThrough: 5,
-        viewerId: 7,
-      });
-      yield* settleSync;
+      const socket = yield* startEngine(UNREAD.count);
 
       const opening = yield* Effect.forkChild(session.openRoom(ROOM, null));
 
@@ -693,6 +704,420 @@ describe("a first page that loses its hold to a sync resync", () => {
       expect(store.getState().timelines[ROOM]?.arrived).toBeNull();
     }).pipe(Effect.provide(syncing), Effect.provideService(Random.Random, noJitter)),
   );
+});
+
+describe("a cached window and a replacement that fails before the detail", () => {
+  afterEach(() => {
+    mutations.reset();
+    session.resetRoomVisits();
+  });
+
+  const replacements = {
+    "a jump to the present": { run: () => session.jumpToPresent(ROOM), cursor: "present" },
+    "a message lookup": { run: () => session.loadAround(ROOM, 7), cursor: "7" },
+  };
+
+  for (const [name, replacement] of Object.entries(replacements)) {
+    it.effect(`opens at the focused message after ${name} fails`, () =>
+      Effect.gen(function* () {
+        const fake = yield* FakeApi;
+        const earlyAsked = yield* Deferred.make<void>();
+        const detailGate = yield* Deferred.make<void>();
+
+        // The room shows message 8 from an earlier visit; this one opens at message 4.
+        showRow(2);
+        mutations.applyPage(ROOM, pageFixture([messageFixture(8, ROOM)], null, null), "replace");
+
+        const pages = pagesByCursor({
+          "4": [
+            Deferred.succeed(earlyAsked, undefined).pipe(
+              Effect.as(pageFixture([messageFixture(4, ROOM)], 3, 5)),
+            ),
+          ],
+        });
+
+        yield* fake.route(`GET /rooms/${ROOM}`, () =>
+          Deferred.await(detailGate).pipe(Effect.as(roomDetailFixture(ROOM))),
+        );
+        yield* fake.route(`GET /rooms/${ROOM}/messages`, pages.handler);
+
+        const opening = yield* Effect.forkChild(session.openRoom(ROOM, 4));
+
+        yield* Deferred.await(earlyAsked);
+        yield* replacement.run();
+        yield* Deferred.succeed(detailGate, undefined);
+        yield* Fiber.await(opening);
+
+        expect(pages.asked).toEqual(["4", replacement.cursor, "4"]);
+        expect(store.getState().timelines[ROOM]?.ids).toEqual([4]);
+        expect(store.getState().timelines[ROOM]?.arrived).toBeNull();
+        expect(store.getState().rooms[ROOM]?.error).toBeNull();
+      }).pipe(Effect.provide(navigation)),
+    );
+  }
+});
+
+describe("overlapping replacements", () => {
+  afterEach(() => {
+    mutations.reset();
+    session.resetRoomVisits();
+  });
+
+  /** The room shows message 8, and its page requests are answered by `replies`. */
+  const showing = (replies: Record<string, readonly Effect.Effect<Page, ServerError>[]>) =>
+    Effect.gen(function* () {
+      const fake = yield* FakeApi;
+      const pages = pagesByCursor(replies);
+
+      mutations.applyPage(ROOM, pageFixture([messageFixture(8, ROOM)], null, null), "replace");
+      yield* fake.route(`GET /rooms/${ROOM}/messages`, pages.handler);
+
+      return pages;
+    });
+
+  const present = pageFixture([messageFixture(10, ROOM)], 9, null);
+
+  it.effect("keeps a jump's window when an earlier lookup lands late", () =>
+    Effect.gen(function* () {
+      const asked = yield* Deferred.make<void>();
+      const gate = yield* Deferred.make<void>();
+
+      yield* showing({
+        "7": [heldReply(asked, gate, Effect.succeed(pageFixture([messageFixture(7, ROOM)], 6, 8)))],
+        present: [Effect.succeed(present)],
+      });
+
+      const lookup = yield* Effect.forkChild(session.loadAround(ROOM, 7));
+
+      yield* Deferred.await(asked);
+      yield* session.jumpToPresent(ROOM);
+      yield* Deferred.succeed(gate, undefined);
+      yield* Fiber.await(lookup);
+
+      expect(store.getState().timelines[ROOM]?.ids).toEqual([10]);
+      expect(store.getState().timelines[ROOM]?.arrived).toBeNull();
+    }).pipe(Effect.provide(navigation)),
+  );
+
+  it.effect("keeps the newer jump's window when an earlier jump lands late", () =>
+    Effect.gen(function* () {
+      const asked = yield* Deferred.make<void>();
+      const gate = yield* Deferred.make<void>();
+
+      yield* showing({
+        present: [
+          heldReply(asked, gate, Effect.succeed(pageFixture([messageFixture(9, ROOM)], 8, null))),
+          Effect.succeed(present),
+        ],
+      });
+
+      const earlier = yield* Effect.forkChild(session.jumpToPresent(ROOM));
+
+      yield* Deferred.await(asked);
+      yield* session.jumpToPresent(ROOM);
+      yield* Deferred.succeed(gate, undefined);
+      yield* Fiber.await(earlier);
+
+      expect(store.getState().timelines[ROOM]?.ids).toEqual([10]);
+    }).pipe(Effect.provide(navigation)),
+  );
+
+  const stale = {
+    lookup: { run: () => session.loadAround(ROOM, 7), cursor: "7" },
+    jump: { run: () => session.jumpToPresent(ROOM), cursor: "present" },
+  };
+
+  for (const [name, request] of Object.entries(stale)) {
+    it.effect(`keeps the newer jump's held arrivals when an earlier ${name} fails`, () =>
+      Effect.gen(function* () {
+        const staleAsked = yield* Deferred.make<void>();
+        const staleGate = yield* Deferred.make<void>();
+        const newerAsked = yield* Deferred.make<void>();
+        const newerGate = yield* Deferred.make<void>();
+
+        const failing = heldReply(staleAsked, staleGate, Effect.fail(down()));
+        const newer = heldReply(newerAsked, newerGate, Effect.succeed(present));
+
+        yield* showing(
+          request.cursor === "present"
+            ? { present: [failing, newer] }
+            : { [request.cursor]: [failing], present: [newer] },
+        );
+
+        const earlier = yield* Effect.forkChild(request.run());
+
+        yield* Deferred.await(staleAsked);
+
+        const jump = yield* Effect.forkChild(session.jumpToPresent(ROOM));
+
+        yield* Deferred.await(newerAsked);
+        mutations.receiveMessage(messageFixture(11, ROOM));
+        yield* Deferred.succeed(staleGate, undefined);
+        yield* Fiber.await(earlier);
+
+        expect(store.getState().timelines[ROOM]?.arrived).toEqual([11]);
+
+        yield* Deferred.succeed(newerGate, undefined);
+        yield* Fiber.await(jump);
+
+        expect(store.getState().timelines[ROOM]?.ids).toEqual([10, 11]);
+        expect(store.getState().timelines[ROOM]?.arrived).toBeNull();
+      }).pipe(Effect.provide(navigation)),
+    );
+  }
+});
+
+describe("a resync overtaken by a jump to the present", () => {
+  afterEach(() => {
+    mutations.reset();
+    session.resetRoomVisits();
+  });
+
+  const jumped = pageFixture([messageFixture(10, ROOM)], 9, null);
+
+  /**
+   * Waits for the jump's page to be asked for, then message 11 arrives live: the jump holds it.
+   * Answers the jump's fiber.
+   */
+  const jumpWithArrival = (asked: Deferred.Deferred<void>) =>
+    Effect.gen(function* () {
+      const jump = yield* Effect.forkChild(session.jumpToPresent(ROOM));
+
+      yield* Deferred.await(asked);
+      mutations.receiveMessage(messageFixture(11, ROOM));
+      expect(store.getState().timelines[ROOM]?.arrived).toEqual([11]);
+
+      return jump;
+    });
+
+  const outcomes = {
+    "lands late": Effect.succeed(pageFixture([messageFixture(9, ROOM)], 8, null)),
+    fails: Effect.fail(down()),
+  } satisfies Record<string, Effect.Effect<Page, ServerError>>;
+
+  for (const [name, newest] of Object.entries(outcomes)) {
+    it.effect(`keeps the jump's held arrivals when the resync ${name}`, () =>
+      Effect.gen(function* () {
+        const fake = yield* FakeApi;
+        const resyncAsked = yield* Deferred.make<void>();
+        const resyncGate = yield* Deferred.make<void>();
+        const jumpAsked = yield* Deferred.make<void>();
+        const jumpGate = yield* Deferred.make<void>();
+
+        const pages = pagesByCursor({
+          present: [
+            Effect.succeed(pageFixture([messageFixture(8, ROOM)], 7, null)),
+            heldReply(resyncAsked, resyncGate, newest),
+            heldReply(jumpAsked, jumpGate, Effect.succeed(jumped)),
+          ],
+        });
+
+        yield* fake.route(`GET /rooms/${ROOM}`, () => Effect.succeed(roomDetailFixture(ROOM)));
+        yield* fake.route(`GET /rooms/${ROOM}/messages`, pages.handler);
+
+        const socket = yield* startEngine(2);
+
+        yield* session.openRoom(ROOM, null);
+        expect(store.getState().timelines[ROOM]?.ids).toEqual([8]);
+
+        yield* socket.push({ t: "resync", topics: [`room:${ROOM}`], reason: "skipped" });
+        yield* settleSync;
+        yield* Deferred.await(resyncAsked);
+
+        const jump = yield* jumpWithArrival(jumpAsked);
+
+        yield* Deferred.succeed(resyncGate, undefined);
+        yield* settleSync;
+
+        expect(store.getState().timelines[ROOM]?.arrived).toEqual([11]);
+
+        yield* Deferred.succeed(jumpGate, undefined);
+        yield* Fiber.await(jump);
+        yield* settleSync;
+
+        expect(pages.asked).toEqual(["present", "present", "present"]);
+        expect(store.getState().timelines[ROOM]?.ids).toEqual([10, 11]);
+        expect(store.getState().timelines[ROOM]?.arrived).toBeNull();
+      }).pipe(Effect.provide(syncing), Effect.provideService(Random.Random, noJitter)),
+    );
+  }
+
+  const orders = {
+    "before the jump lands": false,
+    "after the jump lands": true,
+  };
+
+  for (const [name, jumpFirst] of Object.entries(orders)) {
+    it.effect(`leaves the jump alone when the resync's history re-read returns ${name}`, () =>
+      Effect.gen(function* () {
+        const fake = yield* FakeApi;
+        const refreshAsked = yield* Deferred.make<void>();
+        const refreshGate = yield* Deferred.make<void>();
+        const jumpAsked = yield* Deferred.make<void>();
+        const jumpGate = yield* Deferred.make<void>();
+
+        const history = pageFixture(
+          [messageFixture(3, ROOM), messageFixture(4, ROOM), messageFixture(5, ROOM)],
+          2,
+          6,
+        );
+
+        // The visit opens around message 4, away from the present; the resync's newest page
+        // leaves that window as it is and re-reads around its middle (4).
+        const pages = pagesByCursor({
+          "4": [
+            Effect.succeed(history),
+            heldReply(refreshAsked, refreshGate, Effect.succeed(history)),
+          ],
+          present: [
+            Effect.succeed(pageFixture([messageFixture(9, ROOM)], 8, null)),
+            heldReply(jumpAsked, jumpGate, Effect.succeed(jumped)),
+          ],
+        });
+
+        yield* fake.route(`GET /rooms/${ROOM}`, () => Effect.succeed(roomDetailFixture(ROOM)));
+        yield* fake.route(`GET /rooms/${ROOM}/messages`, pages.handler);
+
+        const socket = yield* startEngine(2);
+
+        yield* session.openRoom(ROOM, 4);
+        expect(store.getState().timelines[ROOM]?.ids).toEqual([3, 4, 5]);
+
+        yield* socket.push({ t: "resync", topics: [`room:${ROOM}`], reason: "skipped" });
+        yield* settleSync;
+        yield* Deferred.await(refreshAsked);
+
+        const jump = yield* jumpWithArrival(jumpAsked);
+
+        if (jumpFirst) {
+          yield* Deferred.succeed(jumpGate, undefined);
+          yield* Fiber.await(jump);
+          yield* Deferred.succeed(refreshGate, undefined);
+          yield* settleSync;
+        } else {
+          yield* Deferred.succeed(refreshGate, undefined);
+          yield* settleSync;
+
+          expect(store.getState().timelines[ROOM]?.arrived).toEqual([11]);
+
+          yield* Deferred.succeed(jumpGate, undefined);
+          yield* Fiber.await(jump);
+        }
+
+        expect(pages.asked).toEqual(["4", "present", "4", "present"]);
+        expect(store.getState().timelines[ROOM]?.ids).toEqual([10, 11]);
+        expect(store.getState().timelines[ROOM]?.arrived).toBeNull();
+      }).pipe(Effect.provide(syncing), Effect.provideService(Random.Random, noJitter)),
+    );
+  }
+});
+
+describe("a jump to the present before the detail, with no early page", () => {
+  afterEach(() => {
+    mutations.reset();
+    session.resetRoomVisits();
+  });
+
+  const UNREAD = { firstUnreadMessageId: 4, count: session.OPEN_AT_UNREAD_ABOVE + 5 };
+
+  /**
+   * Opens a room with many unread (so no page goes out before the detail) over a window cached
+   * from an earlier visit. Answers the opening fiber once the detail is asked for, the gate that
+   * lets the detail come, and the cursors asked for.
+   */
+  const openManyUnread = (jump: Effect.Effect<Page, ServerError>) =>
+    Effect.gen(function* () {
+      const fake = yield* FakeApi;
+      const detailAsked = yield* Deferred.make<void>();
+      const detailGate = yield* Deferred.make<void>();
+
+      showRow(UNREAD.count);
+      mutations.applyPage(ROOM, pageFixture([messageFixture(2, ROOM)], 1, 3), "replace");
+
+      const pages = pagesByCursor({
+        present: [jump],
+        "4": [Effect.succeed(pageFixture([messageFixture(4, ROOM)], null, 5))],
+      });
+
+      yield* fake.route(`GET /rooms/${ROOM}`, () =>
+        heldReply(detailAsked, detailGate, Effect.succeed(roomDetailFixture(ROOM, UNREAD))),
+      );
+      yield* fake.route(`GET /rooms/${ROOM}/messages`, pages.handler);
+
+      const opening = yield* Effect.forkChild(session.openRoom(ROOM, null));
+
+      yield* Deferred.await(detailAsked);
+
+      return { opening, detailGate, asked: pages.asked };
+    });
+
+  /** Lets the detail land and the visit reach its first page. */
+  const detailLands = (gate: Deferred.Deferred<void>) =>
+    Effect.gen(function* () {
+      yield* Deferred.succeed(gate, undefined);
+
+      while (store.getState().rooms[ROOM]?.detail == null) {
+        yield* Effect.yieldNow;
+      }
+
+      yield* Effect.yieldNow;
+    });
+
+  it.effect("keeps the present a jump landed instead of asking at the divider", () =>
+    Effect.gen(function* () {
+      const { opening, detailGate, asked } = yield* openManyUnread(
+        Effect.succeed(pageFixture([messageFixture(10, ROOM)], 9, null)),
+      );
+
+      yield* session.jumpToPresent(ROOM);
+      expect(store.getState().timelines[ROOM]?.ids).toEqual([10]);
+
+      yield* Deferred.succeed(detailGate, undefined);
+      yield* Fiber.await(opening);
+
+      expect(asked).toEqual(["present"]);
+      expect(store.getState().timelines[ROOM]?.ids).toEqual([10]);
+      expect(store.getState().timelines[ROOM]?.arrived).toBeNull();
+    }).pipe(Effect.provide(navigation)),
+  );
+
+  const jumps = {
+    lands: {
+      reply: Effect.succeed(pageFixture([messageFixture(10, ROOM)], 9, null)),
+      asked: ["present"],
+      ids: [10],
+    },
+    fails: { reply: Effect.fail(down()), asked: ["present", "4"], ids: [4] },
+  };
+
+  for (const [name, jump] of Object.entries(jumps)) {
+    it.effect(`waits for a jump still on its way, which then ${name}`, () =>
+      Effect.gen(function* () {
+        const jumpAsked = yield* Deferred.make<void>();
+        const jumpGate = yield* Deferred.make<void>();
+
+        const { opening, detailGate, asked } = yield* openManyUnread(
+          heldReply(jumpAsked, jumpGate, jump.reply),
+        );
+
+        const jumping = yield* Effect.forkChild(session.jumpToPresent(ROOM));
+
+        yield* Deferred.await(jumpAsked);
+        yield* detailLands(detailGate);
+
+        expect(asked).toEqual(["present"]);
+
+        yield* Deferred.succeed(jumpGate, undefined);
+        yield* Fiber.await(jumping);
+        yield* Fiber.await(opening);
+
+        expect(asked).toEqual(jump.asked);
+        expect(store.getState().timelines[ROOM]?.ids).toEqual(jump.ids);
+        expect(store.getState().timelines[ROOM]?.arrived).toBeNull();
+        expect(store.getState().rooms[ROOM]?.error).toBeNull();
+      }).pipe(Effect.provide(navigation)),
+    );
+  }
 });
 
 /** Jitter's random draw at 0.5 scales every delay by exactly 1. */
