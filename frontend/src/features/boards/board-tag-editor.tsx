@@ -16,6 +16,7 @@ import { Button } from "../../ui/button.tsx";
 import { Dialog } from "../../ui/dialog.tsx";
 import { IconButton } from "../../ui/icon-button.tsx";
 import { Icon } from "../../ui/icons/icon.tsx";
+import { LiveStatus } from "../../ui/live-status.tsx";
 import { Menu, MenuItem, MenuSeparator } from "../../ui/menu.tsx";
 import { Popover } from "../../ui/popover.tsx";
 import { Skeleton } from "../../ui/skeleton.tsx";
@@ -268,7 +269,6 @@ export function BoardTagEditor({ roomId }: { readonly roomId: number }) {
   const instructionsId = useId();
   const defaultId = useId();
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: retry is the Try again trigger
   useEffect(() => {
     let live = true;
 
@@ -736,9 +736,9 @@ export function BoardTagEditor({ roomId }: { readonly roomId: number }) {
           </p>
         </div>
         {pending > 0 ? (
-          <span className="tag-editor-saving" role="status">
+          <LiveStatus as="span" className="tag-editor-saving">
             Saving…
-          </span>
+          </LiveStatus>
         ) : null}
       </section>
       {region}

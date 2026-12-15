@@ -5,6 +5,7 @@ import { useStore } from "../../store/store.ts";
 import { actions, type GithubCardScope } from "../../sync/runtime.ts";
 import { Button } from "../../ui/button.tsx";
 import { Dialog } from "../../ui/dialog.tsx";
+import { LiveStatus } from "../../ui/live-status.tsx";
 import { Menu, MenuItem } from "../../ui/menu.tsx";
 import { TextField } from "../../ui/text-field.tsx";
 import { toast } from "../../ui/toast-store.ts";
@@ -162,11 +163,7 @@ function CommentForm({ roomId, pullRequestId, scope, onFailure }: ScopeProps & F
       >
         Comment
       </Button>
-      {notice === undefined ? null : (
-        <p className="github-notice" role="status">
-          {notice}
-        </p>
-      )}
+      {notice === undefined ? null : <LiveStatus className="github-notice">{notice}</LiveStatus>}
     </form>
   );
 }

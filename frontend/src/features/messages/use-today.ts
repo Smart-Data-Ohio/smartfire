@@ -31,10 +31,13 @@ function notify() {
 /** Wakes at the next midnight; a throttled or suspended timer is caught up on focus. */
 function schedule() {
   window.clearTimeout(timer);
-  timer = window.setTimeout(() => {
-    notify();
-    schedule();
-  }, untilTomorrow(Date.now()) + 1);
+  timer = window.setTimeout(
+    () => {
+      notify();
+      schedule();
+    },
+    untilTomorrow(Date.now()) + 1,
+  );
 }
 
 function onReturn() {

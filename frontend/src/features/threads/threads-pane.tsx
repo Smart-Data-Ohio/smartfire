@@ -89,7 +89,14 @@ export function ThreadRow({
           <span className="thread-row-name">
             {thread.visibility === "private" ? <PrivateGlyph /> : null}
             <span className="thread-row-title">{threadTitle(thread)}</span>
-            {unread ? <span className="thread-row-dot" aria-label="Unread" role="img" /> : null}
+            {unread ? (
+              <span
+                className="thread-row-dot"
+                aria-label="Unread"
+                // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- the label names the whole graphic, including its children
+                role="img"
+              />
+            ) : null}
           </span>
           <span className="thread-row-meta">
             <RowAuthorName userId={thread.creatorId}>

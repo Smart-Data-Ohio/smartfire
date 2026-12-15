@@ -83,11 +83,17 @@ function Dropdown({
       data-state={presence.state}
       data-origin="top-left"
     >
-      <div id={listId} role="listbox" aria-label="Suggestions" className="search-dropdown-list">
+      <div
+        id={listId}
+        // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- the input keeps focus while navigating these results
+        role="listbox"
+        aria-label="Suggestions"
+        className="search-dropdown-list"
+      >
         {rows.map((section) => (
-          // biome-ignore lint/a11y/useSemanticElements: ARIA listbox grouping, as in the switcher.
           <div
             key={section.key}
+            // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- ARIA listbox grouping, as in the switcher.
             role="group"
             aria-labelledby={section.title === null ? undefined : `${listId}-${section.key}`}
             aria-label={section.title === null ? "Search" : undefined}
@@ -99,10 +105,11 @@ function Dropdown({
               </div>
             )}
             {section.items.map((item) => (
-              // biome-ignore lint/a11y/useKeyWithClickEvents: the input owns the keyboard (aria-activedescendant); a click only picks
+              // oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- the input owns the keyboard (aria-activedescendant); a click only picks
               <div
                 key={item.key}
                 id={optionId(item)}
+                // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- the input tracks this option with aria-activedescendant
                 role="option"
                 tabIndex={-1}
                 aria-selected={item === active}

@@ -65,7 +65,7 @@ describe("agentSnippet", () => {
       mcpServers: {
         "smartfire-my-claude": {
           url: "https://chat.example.com/agents/mcp",
-          // biome-ignore lint/suspicious/noTemplateCurlyInString: Cursor's own ${env:NAME} syntax, kept literal
+          // oxlint-disable-next-line eslint/no-template-curly-in-string -- Cursor's own ${env:NAME} syntax, kept literal
           headers: { Authorization: "Bearer ${env:SMARTFIRE_MY_CLAUDE_TOKEN}" },
         },
       },

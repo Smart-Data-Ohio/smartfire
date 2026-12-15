@@ -9,6 +9,7 @@ import { actions } from "../../sync/runtime.ts";
 import { Button } from "../../ui/button.tsx";
 import { IconButton } from "../../ui/icon-button.tsx";
 import { Icon, type IconName } from "../../ui/icons/icon.tsx";
+import { LiveStatus } from "../../ui/live-status.tsx";
 import { Tabs } from "../../ui/tabs.tsx";
 import { TextField } from "../../ui/text-field.tsx";
 import { toast } from "../../ui/toast-store.ts";
@@ -185,7 +186,6 @@ function AddLink({ threadId, linked, busy, onSubmit, onCancel }: AddLinkProps) {
   const selectId = useId();
   const formRef = useRef<HTMLFormElement | null>(null);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `linked` changing is the refresh
   useEffect(() => {
     let current = true;
 
@@ -286,9 +286,7 @@ function AddLink({ threadId, linked, busy, onSubmit, onCancel }: AddLinkProps) {
                 Event
               </label>
               {events.status === "loading" ? (
-                <p className="post-link-add-note" role="status">
-                  Loading events…
-                </p>
+                <LiveStatus className="post-link-add-note">Loading events…</LiveStatus>
               ) : null}
               {events.status === "error" ? (
                 <p className="post-link-add-note">Couldn't load this room's events.</p>

@@ -16,6 +16,7 @@ import { ROOM_KIND_ICON } from "../room/room-icon.ts";
 import { memberCountLabel, useChannelDirectory } from "../rooms/channel-directory.ts";
 import { GroupAvatars } from "../sidebar/group-avatars.tsx";
 import { notificationLabel } from "../sidebar/sections.ts";
+import { PrivateGlyph, usePrivateThread } from "../threads/private-thread.tsx";
 import { Highlighted } from "./highlighted.tsx";
 import { matchScore, normalizeQuery } from "./match.ts";
 import { openOverlay } from "./overlay-store.ts";
@@ -32,9 +33,8 @@ import {
   withoutRemovedThreads,
 } from "./ranking.ts";
 import { readRecents, recordRecent } from "./recents.ts";
-import { useCatalogue } from "./use-catalogue.ts";
 import "./switcher.css";
-import { PrivateGlyph, usePrivateThread } from "../threads/private-thread.tsx";
+import { useCatalogue } from "./use-catalogue.ts";
 
 interface SwitcherDialogProps {
   readonly open: boolean;
@@ -96,9 +96,10 @@ function Option({ item, id, active, busy, query, onHover, onChoose }: OptionProp
 
   return (
     // The input owns the keyboard (aria-activedescendant), so options take clicks only.
-    // biome-ignore lint/a11y/useKeyWithClickEvents: the combobox input handles the keys.
+    // oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- the combobox input handles the keys.
     <div
       id={id}
+      // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- the input tracks this option with aria-activedescendant
       role="option"
       tabIndex={-1}
       aria-selected={active}
@@ -123,7 +124,12 @@ function Option({ item, id, active, busy, query, onHover, onChoose }: OptionProp
           <Badge count={item.count} label={notificationLabel(item.count)} />
         ) : null}
         {!busy && item.count === 0 && item.unread ? (
-          <span className="switcher-unread-dot" aria-label="Unread" role="img" />
+          <span
+            className="switcher-unread-dot"
+            aria-label="Unread"
+            // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- the label names the whole graphic, including its children
+            role="img"
+          />
         ) : null}
         {item.kind === "joinable" && !busy ? <span className="switcher-join">Join</span> : null}
         <Kbd keys={["⏎"]} className="switcher-enter" />
@@ -359,12 +365,18 @@ export default function SwitcherDialog({ open, onOpenChange }: SwitcherDialogPro
           />
           {loading && trimmed !== "" ? <Spinner label="Searching" /> : null}
         </div>
-        <div id={`${id}-list`} role="listbox" aria-label="Results" className="switcher-results">
+        <div
+          id={`${id}-list`}
+          // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- the input keeps focus while navigating these results
+          role="listbox"
+          aria-label="Results"
+          className="switcher-results"
+        >
           {sections.map((section) => (
             // A listbox groups its options with role="group"; a fieldset would be a form part.
-            // biome-ignore lint/a11y/useSemanticElements: ARIA listbox grouping.
             <div
               key={section.key}
+              // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- ARIA listbox grouping.
               role="group"
               aria-labelledby={`${id}-${section.key}`}
               className="switcher-section"

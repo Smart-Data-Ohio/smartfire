@@ -1,16 +1,5 @@
 import type { BlockList } from "../gen/BlockList.ts";
 import type { BlockState } from "../gen/BlockState.ts";
-import { addBoardPost, boardAutomationsChanged } from "./boards.ts";
-import {
-  applyBlockChange,
-  applyBlockSnapshot,
-  invalidateIgnores as invalidateIgnoresIn,
-} from "./ignores.ts";
-/**
- * Pure state transitions. Each takes the current state (and the time, so tests and the sync
- * engine's clock agree) and returns the next. `store.ts` wraps them in `setState`.
- */
-
 import {
   applyActivityItem,
   applyActivityRead,
@@ -18,7 +7,12 @@ import {
   removeActivityItem,
 } from "./activity.ts";
 import { applyAgentStatus, applyAgentSteps } from "./agents.ts";
+/**
+ * Pure state transitions. Each takes the current state (and the time, so tests and the sync
+ * engine's clock agree) and returns the next. `store.ts` wraps them in `setState`.
+ */
 import { applyApprovalUpdated, approvalRequested } from "./approvals.ts";
+import { addBoardPost, boardAutomationsChanged } from "./boards.ts";
 import {
   applyMessageCards,
   applyPoll,
@@ -28,6 +22,11 @@ import {
 } from "./cards.ts";
 import { isRemovedThread, updateConversationRoom } from "./conversations.ts";
 import { setHuddlePresence, setStage } from "./huddles.ts";
+import {
+  applyBlockChange,
+  applyBlockSnapshot,
+  invalidateIgnores as invalidateIgnoresIn,
+} from "./ignores.ts";
 import { noteMembershipChanges } from "./membership-changes.ts";
 import { mergeSavedMarks, setPinState, setReactions } from "./message-extras.ts";
 import type {

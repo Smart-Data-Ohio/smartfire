@@ -8,6 +8,7 @@ import { Button } from "../../ui/button.tsx";
 import { Checkbox } from "../../ui/checkbox.tsx";
 import { Dialog, focusOnOpen } from "../../ui/dialog.tsx";
 import { Icon } from "../../ui/icons/icon.tsx";
+import { LiveStatus } from "../../ui/live-status.tsx";
 import { Skeleton } from "../../ui/skeleton.tsx";
 import { TextField } from "../../ui/text-field.tsx";
 import {
@@ -72,7 +73,6 @@ function useEventForm(roomId: number, eventId: number | null, open: boolean, sea
   const [load, setLoad] = useState<Load>({ status: "loading" });
   const [tries, setTries] = useState(0);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a retry (`tries`) reads the form again
   useEffect(() => {
     if (!open) {
       return;
@@ -274,13 +274,19 @@ function FormPending({ load, onRetry }: { readonly load: Load; readonly onRetry:
   }
 
   return (
-    <div className="ev-form-skeleton" role="status" aria-busy="true" aria-label="Loading the form">
+    <LiveStatus
+      as="div"
+      className="ev-form-skeleton"
+
+      aria-busy="true"
+      aria-label="Loading the form"
+    >
       <Skeleton width="30%" height={12} />
       <Skeleton width="100%" height={36} radius="md" />
       <Skeleton width="30%" height={12} />
       <Skeleton width="100%" height={72} radius="md" />
       <Skeleton width="60%" height={36} radius="md" />
-    </div>
+    </LiveStatus>
   );
 }
 
@@ -377,7 +383,6 @@ function EventFormBody({ formId, form, onBusy, onDirty, onSubmit, touched }: Eve
 
   // The dialog took focus (its Close button) while the form loaded; the title gets it now, unless
   // the viewer has already moved on to something that's still there.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: once, when the loaded form mounts
   useLayoutEffect(() => {
     const input = titleRef.current;
     const dialog = input?.closest("dialog") ?? null;
@@ -392,6 +397,7 @@ function EventFormBody({ formId, form, onBusy, onDirty, onSubmit, touched }: Eve
     if (input !== null && (lost || !touched.current)) {
       focusOnOpen(input);
     }
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- once, when the loaded form mounts
   }, []);
 
   const edit = (patch: Partial<EventDraft>) => {

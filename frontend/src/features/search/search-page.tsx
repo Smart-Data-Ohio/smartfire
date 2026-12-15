@@ -3,8 +3,8 @@ import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import type { SearchChip } from "../../gen/SearchChip.ts";
 import type { SearchSort } from "../../gen/SearchSort.ts";
 import { shortcutKeys } from "../../lib/shortcuts.ts";
-import { searchKey } from "../../store/search.ts";
 import { useRecentSearches, useSearchResults } from "../../store/search-hooks.ts";
+import { searchKey } from "../../store/search.ts";
 import { actions } from "../../sync/runtime.ts";
 import { Button } from "../../ui/button.tsx";
 import { IconButton } from "../../ui/icon-button.tsx";
@@ -438,7 +438,7 @@ export function SearchPage() {
         announce={announce}
       />
       {/* The results list takes ↑/↓ (and j/k) between its links; it's a scroll region, not a widget. */}
-      {/* biome-ignore lint/a11y/noStaticElementInteractions: arrow keys only move focus between the links inside */}
+      {/* oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- arrow keys only move focus between the links inside */}
       <div className="search-scroll" tabIndex={-1} onKeyDown={moveFocus}>
         <div className="search-content">
           {query === "" ? (

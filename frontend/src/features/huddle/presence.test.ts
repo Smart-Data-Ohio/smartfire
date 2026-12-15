@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ActionError } from "../../sync/run.ts";
-
 import { huddleAvailability, PRESENCE_POLL_MS, startPresencePolling } from "./presence.ts";
 
 const refreshPresence = vi.fn<() => Promise<void>>();

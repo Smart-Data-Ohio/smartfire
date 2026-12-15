@@ -29,10 +29,12 @@ export const huddles = {
    * room view's own hold, so call `releaseRoom` once per `holdRoom`.
    */
   holdRoom(roomId: number): void {
+    // oxlint-disable-next-line react-hooks/rules-of-hooks -- Topics.use reads an Effect service
     runtime.runFork(Topics.use((topics) => topics.acquire(`room:${roomId}`)));
   },
 
   releaseRoom(roomId: number): void {
+    // oxlint-disable-next-line react-hooks/rules-of-hooks -- Topics.use reads an Effect service
     runtime.runFork(Topics.use((topics) => topics.release(`room:${roomId}`)));
   },
 

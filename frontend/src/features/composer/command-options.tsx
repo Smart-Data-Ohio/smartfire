@@ -281,6 +281,7 @@ export function CommandOptions({
 
   // Focus follows what the keys asked for, once the field it names is on screen; a refused send
   // asks for where the keyboard starts (the first field in error).
+  // oxlint-disable-next-line react-hooks/exhaustive-deps -- each focus request is handled once, after its input mounts
   useLayoutEffect(() => {
     if (focusRequest !== handledRequest.current) {
       handledRequest.current = focusRequest;
@@ -530,7 +531,6 @@ export function CommandOptions({
                 <label htmlFor={id} className="command-option-name">
                   {option?.name ?? "subcommand"}
                 </label>
-                {/* biome-ignore lint/a11y/useAriaPropsSupportedByRole: aria-expanded is only set when the role is combobox */}
                 <input
                   ref={(node) => {
                     if (node === null) {

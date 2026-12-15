@@ -371,6 +371,7 @@ export function PollCard({ message, poll }: { readonly message: MessageDTO; read
   // Runs after every render while a move is due, until the target is on screen (the results may
   // still be loading). Focus moves only if it was in the card or fell to the page when the
   // control that had it went: it never pulls the viewer back from somewhere else.
+  // oxlint-disable-next-line react-hooks/exhaustive-deps -- the pending focus request clears once the control mounts
   useEffect(() => {
     const card = cardRef.current;
 

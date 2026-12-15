@@ -11,6 +11,7 @@ import {
 } from "../../sync/auth.ts";
 import { Button, Spinner } from "../../ui/button.tsx";
 import { Icon, type IconName } from "../../ui/icons/icon.tsx";
+import { LiveStatus } from "../../ui/live-status.tsx";
 import { TextField } from "../../ui/text-field.tsx";
 import {
   AuthHeader,
@@ -85,12 +86,12 @@ export function JoinPage({ target }: { readonly target: JoinTarget }) {
   };
 
   // Once per page: development's double effect would ask twice.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: keyed on the code or token
   useEffect(() => {
     if (asked.current) return;
 
     asked.current = true;
     ask();
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- keyed on the code or token
   }, []);
 
   const workspace = load.status === "ready" ? load.page.workspace : inline?.workspace;
@@ -142,10 +143,10 @@ function PendingBody({
   switch (load.status) {
     case "loading":
       return (
-        <p className="auth-view-wait" role="status">
+        <LiveStatus className="auth-view-wait">
           <Spinner />
           One moment…
-        </p>
+        </LiveStatus>
       );
 
     case "failed":

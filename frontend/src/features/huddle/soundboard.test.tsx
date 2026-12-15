@@ -4,9 +4,9 @@ import type { SoundboardCatalog } from "../../gen/SoundboardCatalog.ts";
 import { soundboard } from "../../sync/huddles.ts";
 import { callStore, initialCallState } from "./call-store.ts";
 import { loadSoundboardEnabled, loadSoundboardVolume } from "./engine/preferences.ts";
-import { SoundboardButton, SoundboardPanel } from "./soundboard.tsx";
 import { resetPlayCooldown } from "./soundboard-player.ts";
 import { resetSoundboard, setSoundboardEnabled } from "./soundboard-store.ts";
+import { SoundboardButton, SoundboardPanel } from "./soundboard.tsx";
 
 const CATALOG: SoundboardCatalog = {
   sounds: [

@@ -4,6 +4,7 @@ import type { ActionError } from "../../sync/run.ts";
 import { actions } from "../../sync/runtime.ts";
 import { Button } from "../../ui/button.tsx";
 import { Dialog } from "../../ui/dialog.tsx";
+import { LiveStatus } from "../../ui/live-status.tsx";
 import { Skeleton } from "../../ui/skeleton.tsx";
 import { toast } from "../../ui/toast-store.ts";
 import {
@@ -60,7 +61,6 @@ export function InboundEmailSection({ roomId }: { readonly roomId: number }) {
     setConfirming(false);
   }, [session.email, session.revision]);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: attempt is the Try again trigger
   useEffect(() => {
     let live = true;
     const seenRevision = readEmailSession(roomId).revision;
@@ -122,18 +122,23 @@ export function InboundEmailSection({ roomId }: { readonly roomId: number }) {
 
   if (load.status === "loading") {
     return (
-      <div className="room-settings-skeleton" role="status" aria-label="Loading email address">
+      <LiveStatus
+        as="div"
+        className="room-settings-skeleton"
+
+        aria-label="Loading email address"
+      >
         <Skeleton width="40%" height={12} />
         <Skeleton width="90%" height={12} />
-      </div>
+      </LiveStatus>
     );
   }
 
   if (load.status === "forbidden") {
     return (
-      <p className="room-readonly-note" role="status">
+      <LiveStatus className="room-readonly-note">
         Only the person who made this room and administrators can manage its email address.
-      </p>
+      </LiveStatus>
     );
   }
 

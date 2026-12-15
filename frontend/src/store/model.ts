@@ -12,7 +12,6 @@ import type { SidebarRow } from "../gen/SidebarRow.ts";
 import type { TextSize } from "../gen/TextSize.ts";
 import type { ThreadFilter } from "../gen/ThreadFilter.ts";
 import type { ThreadPermissions } from "../gen/ThreadPermissions.ts";
-
 import type { WorkDetail } from "../gen/WorkDetail.ts";
 import type { WorkFacts } from "../gen/WorkFacts.ts";
 

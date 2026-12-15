@@ -2,6 +2,7 @@ import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { type AuthNext, auth, type SignedOutBootData } from "../../sync/auth.ts";
 import { Button, Spinner } from "../../ui/button.tsx";
+import { LiveStatus } from "../../ui/live-status.tsx";
 import { TextField } from "../../ui/text-field.tsx";
 import {
   AuthFooter,
@@ -50,10 +51,10 @@ export function SignInPage() {
           </Button>
         </div>
       ) : (
-        <p className="auth-view-wait" role="status">
+        <LiveStatus className="auth-view-wait">
           <Spinner />
           One moment…
-        </p>
+        </LiveStatus>
       )}
     </AuthScreen>
   );

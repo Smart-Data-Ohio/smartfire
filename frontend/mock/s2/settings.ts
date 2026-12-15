@@ -80,11 +80,11 @@ function mergeAppearance(previous: Json, patch: Json | undefined): Json {
       const scope = legacyTokenScope(legacy);
 
       if ((scope === "light" || scope === "both") && !Object.hasOwn(patch, "lightTokens")) {
-        next.lightTokens = { ...legacy, ...(tokenRecord(next.lightTokens) ?? {}) };
+        next.lightTokens = { ...legacy, ...tokenRecord(next.lightTokens) };
       }
 
       if ((scope === "dark" || scope === "both") && !Object.hasOwn(patch, "darkTokens")) {
-        next.darkTokens = { ...legacy, ...(tokenRecord(next.darkTokens) ?? {}) };
+        next.darkTokens = { ...legacy, ...tokenRecord(next.darkTokens) };
       }
     }
   }

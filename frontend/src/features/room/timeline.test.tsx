@@ -18,14 +18,14 @@ import { emptyTimeline, initialState } from "../../store/state.ts";
 import { mutations, store } from "../../store/store.ts";
 import { panes } from "../../sync/panes.ts";
 import { actions } from "../../sync/runtime.ts";
-// biome-ignore lint/style/noRestrictedImports: This integration test delivers an applied sync batch to the timeline.
+// oxlint-disable-next-line eslint/no-restricted-imports -- This integration test delivers an applied sync batch to the timeline.
 import { emitSyncEvents } from "../../sync/signals.ts";
 import { Dialog } from "../../ui/dialog.tsx";
 import { holdCardsChunk } from "../cards/card-slot.tsx";
 import { openPane } from "../panes/pane-store.ts";
 import { RightPane } from "../panes/right-pane.tsx";
-import { Timeline } from "./timeline.tsx";
 import { timelineItems } from "./timeline-items.ts";
+import { Timeline } from "./timeline.tsx";
 
 const ROOM = 12;
 
@@ -253,23 +253,9 @@ async function flushFrame() {
 
 /** A ResizeObserver jsdom can construct. It never reports a size, so the list stays unmeasured. */
 class SilentObserver implements ResizeObserver {
-  private readonly callback: ResizeObserverCallback;
-
-  constructor(callback: ResizeObserverCallback) {
-    this.callback = callback;
-  }
-
-  observe(target: Element): void {
-    target.hasAttribute("data-message-row");
-  }
-
-  unobserve(target: Element): void {
-    target.hasAttribute("data-message-row");
-  }
-
-  disconnect(): void {
-    this.callback.length;
-  }
+  observe(): void {}
+  unobserve(): void {}
+  disconnect(): void {}
 }
 
 /**

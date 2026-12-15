@@ -83,7 +83,6 @@ export function useThreadAccess(threadId: number, enabled: boolean): ThreadAcces
   // Another thread's list never shows under this one while its own loads.
   const current = held.threadId === threadId ? held : { threadId, members: null, error: null };
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: ticket is the reload trigger
   useEffect(() => {
     if (!enabled) {
       return;
@@ -333,16 +332,18 @@ function AddPeople({
       {query.trim() === "" ? null : (
         <div
           id={`${id}-matches`}
+          // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- the input keeps focus while navigating these results
           role="listbox"
           aria-label="People in this room"
           className="thread-access-matches enter-fade"
         >
           {matches.map((match) => (
             // The input owns the keyboard (aria-activedescendant); options take clicks.
-            // biome-ignore lint/a11y/useKeyWithClickEvents: the combobox input handles the keys.
+            // oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- the combobox input handles the keys.
             <div
               key={match.userId}
               id={`${id}-${match.userId}`}
+              // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- the input tracks this option with aria-activedescendant
               role="option"
               tabIndex={-1}
               aria-selected={false}

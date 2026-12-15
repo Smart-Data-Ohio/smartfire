@@ -227,6 +227,7 @@ export function PeoplePicker({
       {candidates === null ? null : (
         <div
           id={`${id}-list`}
+          // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- the input keeps focus while navigating these results
           role="listbox"
           aria-label="People"
           aria-multiselectable="true"
@@ -238,10 +239,11 @@ export function PeoplePicker({
 
             return (
               // The input owns the keyboard (aria-activedescendant); options take clicks.
-              // biome-ignore lint/a11y/useKeyWithClickEvents: the combobox input handles the keys.
+              // oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- the combobox input handles the keys.
               <div
                 key={option.userId}
                 id={`${id}-${option.userId}`}
+                // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- the input tracks this option with aria-activedescendant
                 role="option"
                 tabIndex={-1}
                 aria-selected={false}
@@ -260,7 +262,12 @@ export function PeoplePicker({
                 </span>
                 {option.agent ? <AgentBadge userId={option.userId} /> : null}
                 {option.starred ? (
-                  <span className="picker-star" role="img" aria-label="Starred">
+                  <span
+                    className="picker-star"
+                    // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- the label names the whole graphic, including its children
+                    role="img"
+                    aria-label="Starred"
+                  >
                     <Icon name="star" size={14} />
                   </span>
                 ) : null}

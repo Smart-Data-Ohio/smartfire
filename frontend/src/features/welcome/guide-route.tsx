@@ -81,7 +81,7 @@ export function GuideRoute() {
             ) : (
               <ol className="guide-list">
                 {welcome.guide.map((entry, index) => (
-                  // biome-ignore lint/suspicious/noArrayIndexKey: entries have no id; the list is replaced whole on every save
+                  // oxlint-disable-next-line react/no-array-index-key -- entries have no id; the list is replaced whole on every save
                   <Entry key={index} entry={entry} />
                 ))}
               </ol>

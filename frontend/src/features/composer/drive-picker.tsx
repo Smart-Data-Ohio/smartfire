@@ -6,6 +6,7 @@ import { actions } from "../../sync/runtime.ts";
 import { Button } from "../../ui/button.tsx";
 import { Checkbox } from "../../ui/checkbox.tsx";
 import { Dialog } from "../../ui/dialog.tsx";
+import { LiveStatus } from "../../ui/live-status.tsx";
 import { toast } from "../../ui/toast-store.ts";
 import { useConnectGoogle } from "../auth/connect-google.ts";
 import { BrandMark } from "../cards/brand-marks.tsx";
@@ -95,7 +96,6 @@ export function DrivePicker({
 
   reviewRef.current = review;
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: pickerTries requests another preparation after a load failure
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
@@ -378,11 +378,14 @@ export function DrivePicker({
   return (
     <>
       {open ? (
-        <div className="drive-picker" role="dialog" aria-label="Find a Drive file">
+        <div
+          className="drive-picker"
+          // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- the search panel stays in the composer layout and manages its own focus
+          role="dialog"
+          aria-label="Find a Drive file"
+        >
           {!disconnected && pickerLoad.status === "loading" ? (
-            <p role="status" aria-busy="true">
-              Loading Google Drive…
-            </p>
+            <LiveStatus aria-busy="true">Loading Google Drive…</LiveStatus>
           ) : null}
           {!disconnected && pickerLoad.status === "error" ? (
             <div role="alert">
@@ -438,6 +441,7 @@ export function DrivePicker({
             <div
               className="drive-picker-results"
               id={listId}
+              // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- the input keeps focus while navigating these results
               role="listbox"
               aria-label="Drive files"
             >
@@ -447,6 +451,7 @@ export function DrivePicker({
                   type="button"
                   id={`${listId}-${index}`}
                   className="drive-option"
+                  // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- the input tracks this option with aria-activedescendant
                   role="option"
                   aria-selected={index === active}
                   onMouseEnter={() => setActive(index)}
@@ -459,11 +464,7 @@ export function DrivePicker({
               ))}
             </div>
           )}
-          {status === "" ? null : (
-            <p className="drive-picker-status" role="status">
-              {status}
-            </p>
-          )}
+          {status === "" ? null : <LiveStatus className="drive-picker-status">{status}</LiveStatus>}
         </div>
       ) : null}
       <Dialog
@@ -526,9 +527,7 @@ export function DrivePicker({
         }
       >
         {notice !== null || kindNotice !== null ? (
-          <p className="drive-picker-notice" role="status">
-            {notice ?? kindNotice}
-          </p>
+          <LiveStatus className="drive-picker-notice">{notice ?? kindNotice}</LiveStatus>
         ) : null}
         {report === null ? null : (
           <ul className="drive-share-results">
@@ -543,9 +542,7 @@ export function DrivePicker({
           </ul>
         )}
         {recipientLoad.state.status === "loading" ? (
-          <p role="status" aria-busy="true">
-            Loading recipients…
-          </p>
+          <LiveStatus aria-busy="true">Loading recipients…</LiveStatus>
         ) : null}
         {recipientLoad.state.status === "error" ? (
           <div role="alert">

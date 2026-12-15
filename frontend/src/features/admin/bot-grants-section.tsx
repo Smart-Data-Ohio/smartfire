@@ -3,6 +3,7 @@ import type { Grant } from "../../gen/Grant.ts";
 import type { GrantList } from "../../gen/GrantList.ts";
 import { bots } from "../../sync/admin.ts";
 import { Button } from "../../ui/button.tsx";
+import { LiveStatus } from "../../ui/live-status.tsx";
 import { toast } from "../../ui/toast-store.ts";
 import { PaneError, PaneListSkeleton } from "../panes/pane-states.tsx";
 import {
@@ -203,10 +204,10 @@ export function BotGrantsSection() {
     >
       <BotBack botId={botId} label="Back to the bot" />
       {list?.legacy === true ? (
-        <p className="settings-callout" role="status">
+        <LiveStatus className="settings-callout">
           Legacy access: with no grants ever created, this agent can read and post in rooms it
           belongs to.
-        </p>
+        </LiveStatus>
       ) : null}
       {list === null ? null : (
         <SettingsGroup title="New grant">

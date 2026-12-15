@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useReducedMotion } from "../../motion/reduced-motion.ts";
+import { LiveStatus } from "../../ui/live-status.tsx";
 import { Skeleton } from "../../ui/skeleton.tsx";
 import { PaneListSkeleton } from "../panes/pane-states.tsx";
 import "../destinations/destinations.css";
@@ -46,7 +47,13 @@ export function usePendingVisible(): boolean {
  */
 export function RoutePending() {
   return (
-    <section className="page" role="status" aria-busy="true" aria-label="Loading page">
+    <LiveStatus
+      as="section"
+      className="page"
+
+      aria-busy="true"
+      aria-label="Loading page"
+    >
       <header className="page-header">
         <div className="page-heading">
           <Skeleton width={18} height={18} radius="md" />
@@ -56,6 +63,6 @@ export function RoutePending() {
       <div className="page-body">
         <PaneListSkeleton rows={6} />
       </div>
-    </section>
+    </LiveStatus>
   );
 }

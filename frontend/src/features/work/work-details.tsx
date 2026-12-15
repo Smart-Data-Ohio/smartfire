@@ -191,7 +191,7 @@ export function WorkResult({ threadId, work, updatedAt, canEdit, announce }: Wor
         <div
           ref={resultRef}
           className="message-body work-result-body"
-          // biome-ignore lint/security/noDangerouslySetInnerHtml: resultHtml is the server's sanitizer output (crates/richtext), as message bodies are
+          // oxlint-disable-next-line react/no-danger -- resultHtml is the server's sanitizer output (crates/richtext), as message bodies are
           dangerouslySetInnerHTML={{ __html: resultHtml }}
         />
       )}

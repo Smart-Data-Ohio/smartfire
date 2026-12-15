@@ -120,21 +120,13 @@ describe.each(["SPA", "classic"] as const)("%s worker install handler", (kind) =
   it("calls addRoutes synchronously with its receiver and waits before skipWaiting", async () => {
     const f = await worker(kind);
     const registered = Promise.withResolvers<void>();
-    let receiver: unknown;
 
-    const addRoutes = vi.fn(function (
-      this: InstallEvent,
-      _route: StaticRoute | readonly StaticRoute[],
-    ) {
-      receiver = this;
-
-      return registered.promise;
-    });
+    const addRoutes = vi.fn((_route: StaticRoute | readonly StaticRoute[]) => registered.promise);
 
     const installation = f.install(addRoutes);
 
     expect(addRoutes).toHaveBeenCalledOnce();
-    expect(receiver).toBe(installation.event);
+    expect(addRoutes.mock.contexts[0]).toBe(installation.event);
     expect(addRoutes).toHaveBeenCalledWith(
       kind === "SPA"
         ? staticRoutes(origin, build)

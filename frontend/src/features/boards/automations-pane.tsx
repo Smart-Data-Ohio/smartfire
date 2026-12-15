@@ -424,6 +424,7 @@ function TimerRow({
       </tr>
       {error === undefined ? null : (
         <tr className="automation-timer-problem">
+          {/* oxlint-disable-next-line jsx-a11y/control-has-associated-label -- empty alignment cell under the row header */}
           <td />
           <td id={errorId} colSpan={2} className="automation-timer-error t-error-msg">
             {error}
@@ -685,7 +686,6 @@ export function BoardAutomationsPane({ roomId }: { readonly roomId: number }) {
     );
   }, [roomId, show]);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: generation is the Retry trigger
   useEffect(() => {
     let current = true;
 

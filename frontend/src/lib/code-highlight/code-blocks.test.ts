@@ -25,16 +25,14 @@ function body(html: string): HTMLElement {
 function counted() {
   const calls: string[] = [];
 
-  const load = vi.fn(
-    async (): Promise<Highlight> => async (source) => {
-      calls.push(source);
+  const load = vi.fn(async (): Promise<Highlight> => async (source) => {
+    calls.push(source);
 
-      return {
-        language: "rust",
-        tokens: [{ offset: 0, length: source.indexOf(" "), kind: "keyword" }],
-      };
-    },
-  );
+    return {
+      language: "rust",
+      tokens: [{ offset: 0, length: source.indexOf(" "), kind: "keyword" }],
+    };
+  });
 
   return { calls, load, tokenizer: createTokenizer(load) };
 }

@@ -114,27 +114,24 @@ matrix("the files pane", async ({ page, theme }) => {
 test("the files pane keeps loaded pages and scroll position after a text-only edit", async ({
   page,
 }) => {
-  const entries = Array.from(
-    { length: 60 },
-    (_, index): RoomFile => ({
-      messageId: 100_000 + index,
-      threadId: null,
-      creatorId: 1,
-      createdAt: "2026-10-06T00:00:00.000Z",
-      attachment: {
-        filename: `file-${index}.txt`,
-        contentType: "text/plain",
-        byteSize: 100,
-        width: null,
-        height: null,
-        preview: "file",
-        spoiler: false,
-        url: `/files/file-${index}.txt`,
-        downloadUrl: `/files/file-${index}.txt?disposition=attachment`,
-        thumbnailUrl: null,
-      },
-    }),
-  );
+  const entries = Array.from({ length: 60 }, (_, index): RoomFile => ({
+    messageId: 100_000 + index,
+    threadId: null,
+    creatorId: 1,
+    createdAt: "2026-10-06T00:00:00.000Z",
+    attachment: {
+      filename: `file-${index}.txt`,
+      contentType: "text/plain",
+      byteSize: 100,
+      width: null,
+      height: null,
+      preview: "file",
+      spoiler: false,
+      url: `/files/file-${index}.txt`,
+      downloadUrl: `/files/file-${index}.txt?disposition=attachment`,
+      thumbnailUrl: null,
+    },
+  }));
 
   const requests: number[] = [];
 

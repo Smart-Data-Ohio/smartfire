@@ -130,7 +130,6 @@ export function PersonalSlackImportModal({
 
   const loadingNext = flow.step === "loading" ? flow.next : null;
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: "Try again" bumps loadAttempt to load again
   useEffect(() => {
     if (!open || loadingNext === null) return;
 

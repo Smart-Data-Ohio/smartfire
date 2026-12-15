@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { store, useStore } from "../../store/store.ts";
 import { actions, type GoogleReturn } from "../../sync/runtime.ts";
 import { Button } from "../../ui/button.tsx";
+import { LiveStatus } from "../../ui/live-status.tsx";
 import { toast } from "../../ui/toast-store.ts";
 import { RoutePending } from "../shell/route-pending.tsx";
 import { pageExit } from "./auth-navigation.ts";
@@ -152,13 +153,15 @@ export function SudoContinue() {
   const kept = actions.confirmation.kept();
 
   useEffect(() => {
+    const controller = stop.current;
+
     mounted.current = true;
 
     return () => {
       mounted.current = false;
       // Strict Mode mounts again at once; only a page really left stops.
       queueMicrotask(() => {
-        if (!mounted.current) stop.current.abort();
+        if (!mounted.current) controller.abort();
       });
     };
   }, []);
@@ -240,11 +243,11 @@ export function SudoContinue() {
         <p className="text-title">
           {shown.waiting ? `Another tab is finishing this ${change}` : `Finishing your ${change}`}
         </p>
-        <p className="text-muted" role="status">
+        <LiveStatus className="text-muted">
           {shown.waiting
             ? "That tab may still send it. This page goes on once it's done; discarding here stops only this page."
             : "Checking your confirmation…"}
-        </p>
+        </LiveStatus>
         <div className="room-error-actions">{discardButton(kept.writes, kept.returnTo)}</div>
       </section>
     );

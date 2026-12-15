@@ -156,9 +156,9 @@ export function useSignedOutBoot(): SignedOutBootState {
     );
   }, []);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: fetched once, unless it came inline
   useEffect(() => {
     if (load.status === "loading") fetchBoot();
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- fetched once, unless it came inline
   }, []);
 
   const retry = useCallback(() => {
@@ -293,7 +293,11 @@ export function TranslateButton({
         {translations.map((entry) => (
           <div key={entry.flag} className="auth-view-translation">
             <dt>
-              <span role="img" aria-label={FLAG_LANGUAGES.get(entry.flag) ?? entry.flag}>
+              <span
+                // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- the label names the whole graphic, including its children
+                role="img"
+                aria-label={FLAG_LANGUAGES.get(entry.flag) ?? entry.flag}
+              >
                 {entry.flag}
               </span>
             </dt>

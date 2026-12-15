@@ -9,6 +9,7 @@ import { store } from "../../store/store.ts";
 import { actions } from "../../sync/runtime.ts";
 import { Button } from "../../ui/button.tsx";
 import { Dialog } from "../../ui/dialog.tsx";
+import { LiveStatus } from "../../ui/live-status.tsx";
 import { toast } from "../../ui/toast-store.ts";
 import { stoppedAtConfirmation } from "../auth/confirmation.ts";
 import { type RowParts, useKeepRowFocus } from "../destinations/row-focus.ts";
@@ -195,9 +196,9 @@ export function Confirm({
 /** A section only administrators may open, for anyone else who lands on its URL. */
 export function AdministratorsOnly() {
   return (
-    <p className="settings-callout text-muted" role="status">
+    <LiveStatus className="settings-callout text-muted">
       Only administrators can see this page.
-    </p>
+    </LiveStatus>
   );
 }
 
@@ -245,22 +246,22 @@ export function CardTable({
   readonly children: ReactNode;
 }) {
   return (
-    // biome-ignore lint/a11y/noRedundantRoles: phones restyle the table as cards, which drops the implicit role
+    // oxlint-disable-next-line jsx-a11y/no-redundant-roles -- phones restyle the table as cards, which drops the implicit role
     <table className="admin-audit-table" data-cards role="table">
       {caption === undefined ? null : <caption className="visually-hidden">{caption}</caption>}
-      {/* biome-ignore lint/a11y/noRedundantRoles: as the table's */}
+      {/* oxlint-disable-next-line jsx-a11y/no-redundant-roles -- as the table's */}
       <thead role="rowgroup">
-        {/* biome-ignore lint/a11y/noRedundantRoles: as the table's */}
+        {/* oxlint-disable-next-line jsx-a11y/no-redundant-roles -- as the table's */}
         <tr role="row">
           {columns.map((column) => (
-            // biome-ignore lint/a11y/noRedundantRoles: as the table's
+            // oxlint-disable-next-line jsx-a11y/no-redundant-roles -- as the table's
             <th key={column} scope="col" role="columnheader">
               {column}
             </th>
           ))}
         </tr>
       </thead>
-      {/* biome-ignore lint/a11y/noRedundantRoles: as the table's */}
+      {/* oxlint-disable-next-line jsx-a11y/no-redundant-roles -- as the table's */}
       <tbody role="rowgroup">{children}</tbody>
     </table>
   );
@@ -281,7 +282,7 @@ export function CardRow({
 }) {
   return (
     <tr
-      // biome-ignore lint/a11y/noRedundantRoles: as CardTable's
+      // oxlint-disable-next-line jsx-a11y/no-redundant-roles -- as CardTable's
       role="row"
       data-row={row}
       data-state={state}
@@ -309,7 +310,7 @@ export function CardCell({
 }) {
   return (
     <td
-      // biome-ignore lint/a11y/noRedundantRoles: as CardTable's
+      // oxlint-disable-next-line jsx-a11y/no-redundant-roles -- as CardTable's
       role="cell"
       className={className}
       data-label={title ? undefined : column}

@@ -260,7 +260,6 @@ function MenuSurface({
   // and when it reopens while still mounted for its exit motion (presence cancels the exit), by
   // which time a light dismiss or an item's modal dialog may have hidden it. Where focus lands
   // depends on how the menu was opened, not on later renders.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: runs as the menu opens only, by design
   useLayoutEffect(() => {
     const surface = surfaceRef.current;
 
@@ -279,6 +278,7 @@ function MenuSurface({
     } else if (focusOnOpen === "menu") {
       surface.focus({ preventScroll: true });
     }
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- runs as the menu opens only, by design
   }, [surfaceRef, state]);
 
   // Light dismiss: the browser closes auto popovers on an outside click; without the Popover
@@ -423,7 +423,7 @@ function MenuSurface({
       {sheet ? <SheetHandle onDismiss={() => onClose("sheet")} /> : null}
       {sheet && submenu ? (
         // A pushed submenu's title row, which goes back to the menu it replaced.
-        // biome-ignore lint/a11y/useKeyWithClickEvents: the menu's keydown handler turns Enter and Space into this click
+        // oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- the menu's keydown handler turns Enter and Space into this click
         <div
           role="menuitem"
           tabIndex={-1}
@@ -484,7 +484,7 @@ export function MenuItem({
   const { closeAll } = use(MenuContext);
 
   return (
-    // biome-ignore lint/a11y/useKeyWithClickEvents: the menu's keydown handler turns Enter and Space into this click
+    // oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- the menu's keydown handler turns Enter and Space into this click
     <div
       role="menuitem"
       tabIndex={-1}
@@ -518,8 +518,12 @@ interface MenuQuickRowProps {
 /** A row of compact items across a menu (the message sheet's quick reactions). */
 export function MenuQuickRow({ label, children }: MenuQuickRowProps) {
   return (
-    // biome-ignore lint/a11y/useSemanticElements: a <fieldset> isn't allowed inside role="menu"; ARIA groups are
-    <div role="group" aria-label={label} className="menu-quick-row">
+    <div
+      // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a <fieldset> isn't allowed inside role="menu"; ARIA groups are
+      role="group"
+      aria-label={label}
+      className="menu-quick-row"
+    >
       {children}
     </div>
   );
@@ -537,7 +541,7 @@ export function MenuQuickItem({ label, onSelect, children }: MenuQuickItemProps)
   const { closeAll } = use(MenuContext);
 
   return (
-    // biome-ignore lint/a11y/useKeyWithClickEvents: the menu's keydown handler turns Enter and Space into this click
+    // oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- the menu's keydown handler turns Enter and Space into this click
     <div
       role="menuitem"
       tabIndex={-1}
@@ -564,7 +568,7 @@ interface MenuCheckboxItemProps {
 /** A toggle inside a menu. Choosing it flips the check and leaves the menu open. */
 export function MenuCheckboxItem({ checked, onCheckedChange, children }: MenuCheckboxItemProps) {
   return (
-    // biome-ignore lint/a11y/useKeyWithClickEvents: the menu's keydown handler turns Enter and Space into this click
+    // oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- the menu's keydown handler turns Enter and Space into this click
     <div
       role="menuitemcheckbox"
       aria-checked={checked}
@@ -612,7 +616,7 @@ export function MenuRadioItem({
   const { closeAll } = use(MenuContext);
 
   return (
-    // biome-ignore lint/a11y/useKeyWithClickEvents: the menu's keydown handler turns Enter and Space into this click
+    // oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- the menu's keydown handler turns Enter and Space into this click
     <div
       role="menuitemradio"
       aria-checked={checked}
@@ -655,8 +659,12 @@ export function MenuGroup({
   const id = useId();
 
   return (
-    // biome-ignore lint/a11y/useSemanticElements: a <fieldset> isn't allowed inside role="menu"; ARIA groups are
-    <div role="group" aria-labelledby={id} className="menu-group">
+    <div
+      // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a <fieldset> isn't allowed inside role="menu"; ARIA groups are
+      role="group"
+      aria-labelledby={id}
+      className="menu-group"
+    >
       <div id={id} className="menu-group-label" aria-hidden="true">
         {label}
       </div>

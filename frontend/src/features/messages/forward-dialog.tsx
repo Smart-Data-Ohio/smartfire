@@ -10,6 +10,7 @@ import { Button, Spinner } from "../../ui/button.tsx";
 import { Checkbox } from "../../ui/checkbox.tsx";
 import { Dialog } from "../../ui/dialog.tsx";
 import { Icon } from "../../ui/icons/icon.tsx";
+import { LiveStatus } from "../../ui/live-status.tsx";
 import { toast } from "../../ui/toast-store.ts";
 import { useNoteToSelfRoomId } from "../directs/note-to-self.ts";
 import { YouLabel } from "../directs/you-label.tsx";
@@ -127,9 +128,9 @@ export default function ForwardDialog({ message, open, onOpenChange }: ForwardDi
 
   if (load.status === "loading") {
     list = (
-      <div className="forward-status" role="status">
+      <LiveStatus as="div" className="forward-status">
         <Spinner label="Loading conversations" />
-      </div>
+      </LiveStatus>
     );
   } else if (load.status === "error") {
     list = <p className="forward-status">Couldn't load conversations: {load.message}</p>;

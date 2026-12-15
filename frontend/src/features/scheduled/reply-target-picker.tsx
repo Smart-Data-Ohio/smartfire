@@ -3,6 +3,7 @@ import type { MessagePage } from "../../gen/MessagePage.ts";
 import type { ScheduledMessage } from "../../gen/ScheduledMessage.ts";
 import { actions } from "../../sync/runtime.ts";
 import { Button } from "../../ui/button.tsx";
+import { LiveStatus } from "../../ui/live-status.tsx";
 import { snippet } from "../messages/message-content.tsx";
 
 interface ReplyTargetPickerProps {
@@ -90,7 +91,7 @@ export function ReplyTargetPicker({ item, value, onChange }: ReplyTargetPickerPr
           </option>
         ))}
       </select>
-      {busy ? <p role="status">Loading messages…</p> : null}
+      {busy ? <LiveStatus>Loading messages…</LiveStatus> : null}
       {error === null ? null : (
         <p className="scheduled-edit-error" role="alert">
           {error}

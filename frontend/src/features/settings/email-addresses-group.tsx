@@ -5,6 +5,7 @@ import { ActionError } from "../../sync/run.ts";
 import { settings as settingsActions } from "../../sync/settings.ts";
 import { Button } from "../../ui/button.tsx";
 import { Dialog } from "../../ui/dialog.tsx";
+import { LiveStatus } from "../../ui/live-status.tsx";
 import { TextField } from "../../ui/text-field.tsx";
 import { toast } from "../../ui/toast-store.ts";
 import { PaneError, PaneListSkeleton } from "../panes/pane-states.tsx";
@@ -92,10 +93,10 @@ function AddEmailAddress({ onSent }: { readonly onSent: () => void }) {
         </Button>
       </form>
       {sent === null ? null : (
-        <p className="settings-callout settings-email-address" role="status">
+        <LiveStatus className="settings-callout settings-email-address">
           If {sent} isn't already used by an account, we've emailed it a confirmation link. Open the
           link within 24 hours to finish linking.
-        </p>
+        </LiveStatus>
       )}
     </>
   );

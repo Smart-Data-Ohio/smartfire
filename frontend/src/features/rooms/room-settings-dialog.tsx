@@ -6,6 +6,7 @@ import type { ActionError } from "../../sync/run.ts";
 import { actions } from "../../sync/runtime.ts";
 import { Button } from "../../ui/button.tsx";
 import { Dialog, focusOnOpen } from "../../ui/dialog.tsx";
+import { LiveStatus } from "../../ui/live-status.tsx";
 import { Skeleton } from "../../ui/skeleton.tsx";
 import { type TabItem, Tabs, tabId } from "../../ui/tabs.tsx";
 import { TextField } from "../../ui/text-field.tsx";
@@ -200,7 +201,6 @@ export default function RoomSettingsDialog({
   };
 
   // Each opening reads the room afresh: someone else may have changed it since.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the tab only matters as it opens
   useEffect(() => {
     if (!open) {
       return;
@@ -235,6 +235,7 @@ export default function RoomSettingsDialog({
     return () => {
       live = false;
     };
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- the tab only matters as it opens
   }, [roomId, open]);
 
   const form = load.status === "ready" ? load.form : null;
@@ -482,9 +483,9 @@ export default function RoomSettingsDialog({
   ) : (
     <>
       {memberSync === "pending" ? (
-        <span className="room-form-dirty" role="status">
+        <LiveStatus as="span" className="room-form-dirty">
           Updating members…
-        </span>
+        </LiveStatus>
       ) : memberSync === "error" ? (
         <p className="picker-note picker-error room-form-load-error room-member-sync" role="alert">
           <span>Couldn't update the member list.</span>

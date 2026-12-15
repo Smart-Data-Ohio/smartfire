@@ -1,6 +1,7 @@
 import { type KeyboardEvent, type ReactElement, type ReactNode, useEffect, useRef } from "react";
 import { VList, type VListHandle } from "virtua";
 import { Button, Spinner } from "../../ui/button.tsx";
+import { LiveStatus } from "../../ui/live-status.tsx";
 import { SkeletonReveal } from "../../ui/skeleton.tsx";
 import { PaneError, PaneListSkeleton } from "../panes/pane-states.tsx";
 import { edgeRowOpen, useKeepRowFocus } from "./row-focus.ts";
@@ -165,13 +166,13 @@ export function PagedList({ state, label, errorText, empty, isEmpty, children }:
         </span>
       </div>
     ) : loadingMore ? (
-      <div className="page-more" role="status">
+      <LiveStatus as="div" className="page-more">
         <Spinner label="Loading more" />
-      </div>
+      </LiveStatus>
     ) : null;
 
   return (
-    // biome-ignore lint/a11y/noStaticElementInteractions: it only hears Home and End bubbling up from a row's open button
+    // oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- it only hears Home and End bubbling up from a row's open button
     <div ref={rootRef} className="page-list" onKeyDown={onKeyDown}>
       <SkeletonReveal
         loading={status !== "ready" || (starved && error === null)}
@@ -194,6 +195,7 @@ export function PagedList({ state, label, errorText, empty, isEmpty, children }:
               className="page-list-scroll"
               bufferSize={400}
               onScroll={onScroll}
+              // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- the virtualizer supplies div wrappers around the list items
               role="list"
               aria-label={label}
               data-list-root=""

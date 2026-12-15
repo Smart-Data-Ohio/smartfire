@@ -102,19 +102,16 @@ function edited(roomId = ROOM) {
 }
 
 function paginatedFiles() {
-  const entries = Array.from(
-    { length: 60 },
-    (_, index): RoomFile => ({
-      ...file,
-      messageId: index + 1,
-      attachment: {
-        ...file.attachment,
-        url: `/files/${index}.png`,
-        thumbnailUrl: `/thumbs/${index}.png`,
-        filename: `${index}.png`,
-      },
-    }),
-  );
+  const entries = Array.from({ length: 60 }, (_, index): RoomFile => ({
+    ...file,
+    messageId: index + 1,
+    attachment: {
+      ...file.attachment,
+      url: `/files/${index}.png`,
+      thumbnailUrl: `/thumbs/${index}.png`,
+      filename: `${index}.png`,
+    },
+  }));
 
   const files = vi.spyOn(panes, "files").mockImplementation(async (_roomId, query) => ({
     ...publicList,

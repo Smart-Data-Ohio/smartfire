@@ -85,7 +85,6 @@ export function Tabs({
   const pillRef = useRef<HTMLSpanElement | null>(null);
   const [measured, setMeasured] = useState(false);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: re-measure when the selection or the tabs change
   useLayoutEffect(() => {
     const list = listRef.current;
     const pill = pillRef.current;
@@ -158,6 +157,7 @@ export function Tabs({
 
   return (
     <div className="tabs">
+      {/* oxlint-disable-next-line jsx-a11y/interactive-supports-focus -- the active tab owns the tab stop and its arrow keys bubble here */}
       <div ref={listRef} role="tablist" aria-label={label} className="t-tabs" onKeyDown={onKeyDown}>
         {items.map((item) => {
           const selected = item.value === value;
@@ -188,7 +188,6 @@ export function Tabs({
           id={`${id}-panel`}
           aria-labelledby={tabId(id, value)}
           className="tab-panel"
-          // biome-ignore lint/a11y/noNoninteractiveTabindex: APG tab panels take focus when they hold no focusable content
           tabIndex={0}
         >
           {children}

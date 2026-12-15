@@ -18,6 +18,7 @@ import { meAgents, SAVE_UNCONFIRMED } from "../../sync/settings.ts";
 import { AgentAvatar } from "../../ui/agent-avatar.tsx";
 import { Button } from "../../ui/button.tsx";
 import { Dialog } from "../../ui/dialog.tsx";
+import { LiveStatus } from "../../ui/live-status.tsx";
 import { TextField } from "../../ui/text-field.tsx";
 import { toast } from "../../ui/toast-store.ts";
 import { Confirm, takeDraft } from "../admin/admin-parts.tsx";
@@ -339,9 +340,9 @@ function AgentCard({
         </span>
       </header>
       {paused ? (
-        <p className="settings-callout agents-paused" role="status">
+        <LiveStatus className="settings-callout agents-paused">
           <strong>{pausedLine(agent, (at) => timeAgo(at, now))}</strong> {PAUSED_EFFECT}
-        </p>
+        </LiveStatus>
       ) : null}
       <dl className="agents-facts">
         <div>
@@ -364,7 +365,7 @@ function AgentCard({
         </div>
       </dl>
       {unconfirmed ? (
-        <p className="agents-unconfirmed text-muted" role="status">
+        <LiveStatus className="agents-unconfirmed text-muted">
           Couldn't confirm the last save.{" "}
           <Button
             variant="ghost"
@@ -375,7 +376,7 @@ function AgentCard({
           >
             Reload
           </Button>
-        </p>
+        </LiveStatus>
       ) : null}
       {connections.length === 0 ? null : (
         <section className="agents-tokens" aria-label={`${agent.name}'s connections`}>
@@ -1210,7 +1211,7 @@ export function AgentsSection() {
       {load.status === "loading" ? <PaneListSkeleton rows={2} /> : null}
       {load.status === "error" ? <PaneError message={load.message} onRetry={reload} /> : null}
       {list !== null && !list.enabled ? (
-        <p className="settings-callout text-muted" role="status">
+        <LiveStatus className="settings-callout text-muted">
           Personal agents are turned off for this workspace.
           {list.agents.length > 0
             ? " Your agents stop working until it's turned back on. You can still revoke their tokens and remove them."
@@ -1220,7 +1221,7 @@ export function AgentsSection() {
             Workspace settings
           </Link>
           .
-        </p>
+        </LiveStatus>
       ) : null}
       {list !== null && wizard !== null ? (
         <AgentWizard

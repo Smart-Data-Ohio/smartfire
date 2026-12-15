@@ -3,6 +3,7 @@ import { type ChangeEvent, type FormEvent, useEffect, useId, useState } from "re
 import { type AuthNext, auth, inlineSignedOutBoot } from "../../sync/auth.ts";
 import { Button, Spinner } from "../../ui/button.tsx";
 import { Icon } from "../../ui/icons/icon.tsx";
+import { LiveStatus } from "../../ui/live-status.tsx";
 import { TextField } from "../../ui/text-field.tsx";
 import { pageExit, signedOutPageFor } from "./auth-navigation.ts";
 import {
@@ -58,10 +59,10 @@ export function FirstRunPage() {
           </Button>
         </div>
       ) : (
-        <p className="auth-view-wait" role="status">
+        <LiveStatus className="auth-view-wait">
           <Spinner />
           One moment…
-        </p>
+        </LiveStatus>
       )}
     </AuthScreen>
   );

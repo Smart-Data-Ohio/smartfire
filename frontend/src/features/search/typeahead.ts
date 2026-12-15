@@ -325,26 +325,22 @@ export function typeaheadSections(value: string, source: TypeaheadSource): Typea
 
   const needle = normalizeQuery(query);
 
-  const people = best(source.items, needle, isPerson, PER_KIND).map(
-    (item): TypeaheadItem => ({
-      ...BLANK,
-      key: `person:${item.key}`,
-      label: item.label,
-      detail: item.roomId === null ? "New message" : null,
-      userId: item.userId,
-      action: { kind: "open", roomId: item.roomId, userId: item.userId },
-    }),
-  );
+  const people = best(source.items, needle, isPerson, PER_KIND).map((item): TypeaheadItem => ({
+    ...BLANK,
+    key: `person:${item.key}`,
+    label: item.label,
+    detail: item.roomId === null ? "New message" : null,
+    userId: item.userId,
+    action: { kind: "open", roomId: item.roomId, userId: item.userId },
+  }));
 
-  const channels = best(source.items, needle, isChannel, PER_KIND).map(
-    (item): TypeaheadItem => ({
-      ...BLANK,
-      key: `channel:${item.key}`,
-      label: item.label,
-      roomKind: item.roomKind,
-      action: { kind: "open", roomId: item.roomId, userId: null },
-    }),
-  );
+  const channels = best(source.items, needle, isChannel, PER_KIND).map((item): TypeaheadItem => ({
+    ...BLANK,
+    key: `channel:${item.key}`,
+    label: item.label,
+    roomKind: item.roomKind,
+    action: { kind: "open", roomId: item.roomId, userId: null },
+  }));
 
   const searchRow: TypeaheadItem = {
     ...BLANK,

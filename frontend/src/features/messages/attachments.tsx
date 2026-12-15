@@ -133,7 +133,7 @@ function VideoAttachment({ attachment }: { readonly attachment: Attachment }) {
   const size = fitWithin(attachment.width, attachment.height, MEDIA_MAX);
 
   return (
-    // biome-ignore lint/a11y/useMediaCaption: user uploads carry no caption track
+    // oxlint-disable-next-line jsx-a11y/media-has-caption -- user uploads carry no caption track
     <video
       className="attachment-video"
       src={attachment.url}
@@ -183,7 +183,7 @@ function FileAttachment({ attachment }: { readonly attachment: Attachment }) {
         />
       </div>
       {audio ? (
-        // biome-ignore lint/a11y/useMediaCaption: user uploads carry no caption track
+        // oxlint-disable-next-line jsx-a11y/media-has-caption -- user uploads carry no caption track
         <audio className="attachment-audio" src={attachment.url} controls preload="none" />
       ) : null}
     </div>
@@ -192,7 +192,7 @@ function FileAttachment({ attachment }: { readonly attachment: Attachment }) {
 
 function GalleryVideo({ attachment }: { readonly attachment: Attachment }) {
   return (
-    // biome-ignore lint/a11y/useMediaCaption: user uploads carry no caption track
+    // oxlint-disable-next-line jsx-a11y/media-has-caption -- user uploads carry no caption track
     <video
       className="attachment-tile attachment-video"
       src={attachment.url}
@@ -378,7 +378,7 @@ export function PendingGallery({
 
   if (images.length <= 1) {
     return attachments.map((attachment, index) => (
-      // biome-ignore lint/suspicious/noArrayIndexKey: the pending list never reorders
+      // oxlint-disable-next-line react/no-array-index-key -- the pending list never reorders
       <PendingAttachmentView key={index} attachment={attachment} />
     ));
   }
@@ -391,14 +391,14 @@ export function PendingGallery({
         aria-label={`${images.length} images`}
       >
         {images.map((attachment, index) => (
-          // biome-ignore lint/suspicious/noArrayIndexKey: the pending list never reorders
+          // oxlint-disable-next-line react/no-array-index-key -- the pending list never reorders
           <li key={index} className="attachment-cell">
             <PendingAttachmentView attachment={attachment} tile />
           </li>
         ))}
       </ul>
       {others.map((attachment, index) => (
-        // biome-ignore lint/suspicious/noArrayIndexKey: the pending list never reorders
+        // oxlint-disable-next-line react/no-array-index-key -- the pending list never reorders
         <PendingAttachmentView key={index} attachment={attachment} />
       ))}
     </div>

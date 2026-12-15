@@ -268,7 +268,6 @@ export function NewPostDialog({
     }
   }, [open, attachments]);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: opening or a new room is the trigger
   useEffect(() => {
     openingRef.current += 1;
     clientIdRef.current = uuid7(Date.now());

@@ -3,6 +3,7 @@ import type { TemplatePreview } from "../../gen/TemplatePreview.ts";
 import type { TemplateRoom } from "../../gen/TemplateRoom.ts";
 import { templates } from "../../sync/admin.ts";
 import { Button } from "../../ui/button.tsx";
+import { LiveStatus } from "../../ui/live-status.tsx";
 import { SettingsGroup, SettingsPage } from "../settings/settings-parts.tsx";
 import { AdministratorsOnly, useAdmin } from "./admin-parts.tsx";
 import "./templates.css";
@@ -236,7 +237,7 @@ function TemplatesForm() {
         >
           Export template
         </Button>
-        {exportState === "success" ? <p role="status">Template downloaded.</p> : null}
+        {exportState === "success" ? <LiveStatus>Template downloaded.</LiveStatus> : null}
         {exportError === null ? null : <p role="alert">{exportError}</p>}
       </SettingsGroup>
       <SettingsGroup
@@ -255,7 +256,7 @@ function TemplatesForm() {
             event.target.value = "";
           }}
         />
-        {flow.status === "previewing" ? <p role="status">Previewing {flow.filename}…</p> : null}
+        {flow.status === "previewing" ? <LiveStatus>Previewing {flow.filename}…</LiveStatus> : null}
         {flow.status === "preview" || flow.status === "importing" ? (
           <>
             <h2 ref={previewHeading} tabIndex={-1}>
@@ -290,7 +291,7 @@ function TemplatesForm() {
             </div>
           </>
         ) : null}
-        {flow.status === "success" ? <p role="status">{flow.message}</p> : null}
+        {flow.status === "success" ? <LiveStatus>{flow.message}</LiveStatus> : null}
         {flow.status === "error" ? <p role="alert">{flow.message}</p> : null}
       </SettingsGroup>
     </SettingsPage>

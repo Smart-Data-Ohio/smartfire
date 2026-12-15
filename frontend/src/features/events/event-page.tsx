@@ -9,6 +9,7 @@ import { Button } from "../../ui/button.tsx";
 import { Checkbox } from "../../ui/checkbox.tsx";
 import { Dialog } from "../../ui/dialog.tsx";
 import { Icon, type IconName } from "../../ui/icons/icon.tsx";
+import { LiveStatus } from "../../ui/live-status.tsx";
 import { MenuItem } from "../../ui/menu.tsx";
 import { Skeleton } from "../../ui/skeleton.tsx";
 import { toast } from "../../ui/toast-store.ts";
@@ -406,7 +407,13 @@ function DetailPending({
 
 function DetailSkeleton() {
   return (
-    <div className="ev-detail" role="status" aria-busy="true" aria-label="Loading the event">
+    <LiveStatus
+      as="div"
+      className="ev-detail"
+
+      aria-busy="true"
+      aria-label="Loading the event"
+    >
       <div className="ev-hero">
         <Skeleton width={56} height={60} radius="md" />
         <div className="ev-hero-text">
@@ -416,7 +423,7 @@ function DetailSkeleton() {
       </div>
       <Skeleton width="100%" height={96} radius="md" />
       <Skeleton width="50%" height={28} radius="pill" />
-    </div>
+    </LiveStatus>
   );
 }
 
@@ -536,10 +543,10 @@ export function EventRoute() {
         ) : (
           <article key={detail.event.id} className="ev-detail enter-fade">
             {detail.event.cancelled ? (
-              <p className="ev-banner" role="status">
+              <LiveStatus className="ev-banner">
                 <Icon name="ban" size={16} />
                 This event was cancelled.
-              </p>
+              </LiveStatus>
             ) : null}
             <header className="ev-hero">
               <EventTileMark startsAt={detail.event.startsAt} size="lg" />
@@ -554,7 +561,7 @@ export function EventRoute() {
             {detail.descriptionHtml === null ? null : (
               <div
                 className="ev-description"
-                // biome-ignore lint/security/noDangerouslySetInnerHtml: descriptionHtml is the server's sanitized simple_format output, the HTML the classic show page renders
+                // oxlint-disable-next-line react/no-danger -- descriptionHtml is the server's sanitized simple_format output, the HTML the classic show page renders
                 dangerouslySetInnerHTML={{ __html: detail.descriptionHtml }}
               />
             )}

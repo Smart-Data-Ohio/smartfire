@@ -7,6 +7,7 @@ import { actions } from "../../sync/runtime.ts";
 import { Button } from "../../ui/button.tsx";
 import { Checkbox } from "../../ui/checkbox.tsx";
 import { Dialog } from "../../ui/dialog.tsx";
+import { LiveStatus } from "../../ui/live-status.tsx";
 import { Skeleton } from "../../ui/skeleton.tsx";
 import { TextField } from "../../ui/text-field.tsx";
 import { toast } from "../../ui/toast-store.ts";
@@ -148,11 +149,16 @@ function draftsFrom(subscriptions: readonly GithubSubscription[]): Draft[] {
 
 function Loading() {
   return (
-    <div className="room-settings-skeleton" role="status" aria-label="Loading repositories">
+    <LiveStatus
+      as="div"
+      className="room-settings-skeleton"
+
+      aria-label="Loading repositories"
+    >
       <Skeleton width="80%" height={12} />
       <Skeleton width="55%" height={12} />
       <Skeleton width="40%" height={32} />
-    </div>
+    </LiveStatus>
   );
 }
 
@@ -214,7 +220,6 @@ export function GithubSubscriptions({
     setDrafts((current) => mergeDrafts(current, list.subscriptions));
   }, [session.list, session.revision]);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: attempt is the Try again trigger
   useEffect(() => {
     let live = true;
     const seenRevision = readGithubSession(roomId).revision;
@@ -371,9 +376,9 @@ export function GithubSubscriptions({
 
   if (load.status === "forbidden") {
     return (
-      <p className="room-readonly-note" role="status">
+      <LiveStatus className="room-readonly-note">
         Only the person who made this room and administrators can manage GitHub subscriptions.
-      </p>
+      </LiveStatus>
     );
   }
 

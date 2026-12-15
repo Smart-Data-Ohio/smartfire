@@ -81,7 +81,14 @@ export function PostRow({ roomId, threadId, open, activeTag }: PostProps) {
       >
         <span className="board-row-main">
           <span className="board-row-head">
-            {unread ? <span className="board-unread-dot" role="img" aria-label="Unread" /> : null}
+            {unread ? (
+              <span
+                className="board-unread-dot"
+                // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- the label names the whole graphic, including its children
+                role="img"
+                aria-label="Unread"
+              />
+            ) : null}
             <span className="board-row-title">{threadTitle(thread)}</span>
             <Lifecycle threadId={threadId} />
             <TagList tags={work.tags} active={activeTag} catalog={catalog} />
@@ -138,7 +145,14 @@ export function PostCard({ roomId, threadId, open, activeTag, drag }: CardProps)
         {...handle}
       >
         <span className="board-card-head">
-          {unread ? <span className="board-unread-dot" role="img" aria-label="Unread" /> : null}
+          {unread ? (
+            <span
+              className="board-unread-dot"
+              // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- the label names the whole graphic, including its children
+              role="img"
+              aria-label="Unread"
+            />
+          ) : null}
           <span className="board-card-title">{threadTitle(thread)}</span>
         </span>
         <Lifecycle threadId={threadId} />

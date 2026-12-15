@@ -7,6 +7,7 @@ import { useStore } from "../../store/store.ts";
 import { actions } from "../../sync/runtime.ts";
 import { Accordion } from "../../ui/accordion.tsx";
 import { Button } from "../../ui/button.tsx";
+import { LiveStatus } from "../../ui/live-status.tsx";
 import { toast } from "../../ui/toast-store.ts";
 import {
   BudgetEditor,
@@ -69,7 +70,6 @@ export function useSwarmWork(threadId: number) {
     roomId === null ? 0 : (state.boardAutomationsChanged[roomId] ?? 0),
   );
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a manual refresh or a board change reloads the snapshot
   useEffect(() => {
     if (roomId === null) return;
 
@@ -203,7 +203,7 @@ export function SwarmWorkPanel({
           </p>
           {!work.enabled ? <p>Managed execution is off for this board.</p> : null}
           {task.bureaucracy.held ? (
-            <div className="work-swarm-fields" role="status">
+            <LiveStatus as="div" className="work-swarm-fields">
               <strong>Bureaucracy hold</strong>
               <span>This task reached its talk limit. The worker can still submit a report.</span>
               {work.canManage && work.enabled ? (
@@ -216,7 +216,7 @@ export function SwarmWorkPanel({
                   Clear hold
                 </Button>
               ) : null}
-            </div>
+            </LiveStatus>
           ) : null}
           <SwarmRelationships
             roomId={roomId}

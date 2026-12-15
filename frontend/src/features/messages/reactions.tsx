@@ -117,7 +117,7 @@ function ReactionPill({ message, reaction, viewerId, fresh, canReact }: PillProp
           <span className="t-like-particles" aria-hidden="true">
             {particles.map((style, index) => (
               // The particles are a fixed ring; their order is their identity.
-              // biome-ignore lint/suspicious/noArrayIndexKey: a fixed set of eight decorative dots
+              // oxlint-disable-next-line react/no-array-index-key -- a fixed set of eight decorative dots
               <i key={index} style={style} />
             ))}
           </span>

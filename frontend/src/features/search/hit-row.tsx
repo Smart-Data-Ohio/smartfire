@@ -75,7 +75,7 @@ function HitAttachment({ message }: { readonly message: MessageDTO }) {
 
   if (files.length > 0) {
     return files.map((attachment, index) => (
-      // biome-ignore lint/suspicious/noArrayIndexKey: attachment-id order is stable, including shared blobs
+      // oxlint-disable-next-line react/no-array-index-key -- attachment-id order is stable, including shared blobs
       <span key={`${index}:${attachment.url}`} className="search-hit-file">
         <FileSpoiler spoiler={attachment.spoiler}>
           {attachment.thumbnailUrl === null ? (
@@ -213,7 +213,7 @@ export function HitRow({ hit, conversation, terms, now }: HitRowProps) {
             <div
               ref={bodyRef}
               className="search-hit-body message-body"
-              // biome-ignore lint/security/noDangerouslySetInnerHtml: the server's sanitized body; the marks are added as DOM nodes, never as markup text
+              // oxlint-disable-next-line react/no-danger -- the server's sanitized body; the marks are added as DOM nodes, never as markup text
               dangerouslySetInnerHTML={{ __html: html }}
             />
           )}

@@ -55,7 +55,6 @@ export function Popover({ trigger, label, placement = "bottom-start", children }
 
   useFloating(id, triggerRef, presence.ref, placement, presence.mounted && !sheet);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: where focus lands is settled on opening
   useLayoutEffect(() => {
     const surface = presence.ref.current;
 
@@ -72,6 +71,7 @@ export function Popover({ trigger, label, placement = "bottom-start", children }
     (first === null || (sheet && first.matches(TEXT_FIELD)) ? surface : first).focus({
       preventScroll: true,
     });
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- where focus lands is settled on opening
   }, [open, presence.ref]);
 
   useEffect(() => {
@@ -151,9 +151,11 @@ export function Popover({ trigger, label, placement = "bottom-start", children }
     <>
       {trigger(triggerProps)}
       {presence.mounted ? (
+        // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- handle keyboard dismissal from the popover contents
         <div
           ref={presence.ref}
           id={id}
+          // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- this nonmodal popover uses the Popover API for dismissal and focus
           role="dialog"
           aria-label={label}
           tabIndex={-1}

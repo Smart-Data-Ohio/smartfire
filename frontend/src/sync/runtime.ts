@@ -98,9 +98,9 @@ import type { UpdateWork } from "../gen/UpdateWork.ts";
 import type { WorkFilter } from "../gen/WorkFilter.ts";
 import type { WorkLinkForm } from "../gen/WorkLinkForm.ts";
 import type { WorkList } from "../gen/WorkList.ts";
-import type { WorkStatus } from "../gen/WorkStatus.ts";
 import type { WorkspaceCategory } from "../gen/WorkspaceCategory.ts";
 import type { WorkspaceWelcome } from "../gen/WorkspaceWelcome.ts";
+import type { WorkStatus } from "../gen/WorkStatus.ts";
 import type { ActivityAction } from "../store/activity.ts";
 import type { ApprovalFilter } from "../store/approvals.ts";
 import type { BoardQuery } from "../store/boards.ts";
@@ -185,6 +185,7 @@ export const runtime = ManagedRuntime.make(
   ),
 );
 
+// oxlint-disable-next-line react-hooks/rules-of-hooks -- Engine.use reads an Effect service
 const runEngine = Engine.use((engine) => engine.run);
 
 let started: Promise<void> | null = null;
@@ -193,7 +194,8 @@ let started: Promise<void> | null = null;
 const withBuiltPresence = <A>(read: (presence: Presence["Service"]) => A) =>
   runtime.cachedContext === undefined
     ? null
-    : runtime.runSyncExit(Presence.use((presence) => Effect.sync(() => read(presence))));
+    : // oxlint-disable-next-line react-hooks/rules-of-hooks -- Presence.use reads an Effect service
+      runtime.runSyncExit(Presence.use((presence) => Effect.sync(() => read(presence))));
 
 /** An `actions.onActive` listener, and how to stop it once `Presence` holds it. */
 interface ActiveRegistration {
@@ -961,11 +963,13 @@ export const actions = {
 
   /** Sends a failed message again with the same client id. */
   retry(clientMessageId: string): void {
+    // oxlint-disable-next-line react-hooks/rules-of-hooks -- Outbox.use reads an Effect service
     runtime.runFork(Outbox.use((outbox) => outbox.retry(clientMessageId)));
   },
 
   /** Drops a pending or failed message. */
   discard(clientMessageId: string): void {
+    // oxlint-disable-next-line react-hooks/rules-of-hooks -- Outbox.use reads an Effect service
     runtime.runFork(Outbox.use((outbox) => outbox.discard(clientMessageId)));
   },
 
@@ -983,12 +987,14 @@ export const actions = {
   setTyping(roomId: number, on: boolean, threadId: number | null = null): void {
     const conv = threadId === null ? `room:${roomId}` : `thread:${threadId}`;
 
+    // oxlint-disable-next-line react-hooks/rules-of-hooks -- Typing.use reads an Effect service
     runtime.runFork(Typing.use((typing) => typing.set(conv, on)));
   },
 
   /** The person did something (typed, clicked, scrolled): the next heartbeat says active. */
   noteActivity(): void {
     runtime.runFork(
+      // oxlint-disable-next-line react-hooks/rules-of-hooks -- Presence.use reads an Effect service
       Presence.use((presence) =>
         Effect.suspend(() => {
           attachQueuedActiveListeners(presence);

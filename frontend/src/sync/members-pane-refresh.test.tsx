@@ -64,7 +64,7 @@ function holdMemberReads() {
 
 async function renderPane() {
   const root = createRootRoute({
-    component: () => {
+    component: function RoomMembers() {
       const params = useParams({ strict: false });
 
       return <MembersPane roomId={Number(params.roomId)} />;

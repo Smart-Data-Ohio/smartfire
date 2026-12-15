@@ -112,7 +112,7 @@ function emojiError(emoji: string): string | undefined {
     return undefined;
   }
 
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: ASCII and whitespace are what a single emoji can't hold
+  // oxlint-disable-next-line eslint/no-control-regex -- ASCII and whitespace are what a single emoji can't hold
   const plain = /[\u0000-\u007f\s]/u.test(trimmed);
 
   return plain || length(trimmed) > EMOJI_MAX

@@ -1,9 +1,3 @@
-/**
- * The stage, in the right pane (the classic stage drawer): who's live and Go live or Stop
- * stream, the viewer's own place (raise or lower a hand), and the Hosts, Speakers and Listeners
- * roster with each manager's actions. Raised hands chime for managers, once a minute per person,
- * with an announcement. The roster stays live over the room's `stage.updated` events.
- */
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { StageState } from "../../gen/StageState.ts";
 import type { StreamQuality } from "../../gen/StreamQuality.ts";
@@ -13,6 +7,13 @@ import { ActionError } from "../../sync/run.ts";
 import { Button } from "../../ui/button.tsx";
 import { IconButton } from "../../ui/icon-button.tsx";
 import { Icon } from "../../ui/icons/icon.tsx";
+/**
+ * The stage, in the right pane (the classic stage drawer): who's live and Go live or Stop
+ * stream, the viewer's own place (raise or lower a hand), and the Hosts, Speakers and Listeners
+ * roster with each manager's actions. Raised hands chime for managers, once a minute per person,
+ * with an announcement. The roster stays live over the room's `stage.updated` events.
+ */
+import { LiveStatus } from "../../ui/live-status.tsx";
 import { Menu, MenuItem } from "../../ui/menu.tsx";
 import { toast } from "../../ui/toast-store.ts";
 import { PaneFrame, RoomName } from "../panes/pane-frame.tsx";
@@ -371,10 +372,10 @@ export function StageAudienceStatus({
   readonly stage: Pick<StageState, "audienceCount" | "audienceBudget" | "audienceAvailability">;
 }) {
   return (
-    <p role="status">
+    <LiveStatus>
       {stage.audienceCount} / {stage.audienceBudget} listening ·{" "}
       {stage.audienceAvailability === "full" ? "Full" : "Open"}
-    </p>
+    </LiveStatus>
   );
 }
 
@@ -389,7 +390,6 @@ export function StagePane({ roomId }: { readonly roomId: number }) {
   const manage = canManageStage(viewer);
   const announcement = useHandAnnouncements(roomId, manage);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: attempt is the Retry trigger, not an input
   useEffect(() => {
     if (kind !== "stage") {
       return;

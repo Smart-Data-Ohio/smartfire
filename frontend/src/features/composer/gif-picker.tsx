@@ -14,6 +14,7 @@ import { useReducedMotion } from "../../motion/reduced-motion.ts";
 import { gifActions } from "../../sync/gif-actions.ts";
 import { IconButton, type IconButtonProps } from "../../ui/icon-button.tsx";
 import { Icon } from "../../ui/icons/icon.tsx";
+import { LiveStatus } from "../../ui/live-status.tsx";
 import { Popover } from "../../ui/popover.tsx";
 import { toast } from "../../ui/toast-store.ts";
 import {
@@ -120,7 +121,6 @@ export function GifPicker({ onPick }: GifPickerProps) {
   }, [settled]);
 
   // The first page for the settled query (trending when it is blank): the grid starts over.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: retryCount is the Retry button's retrigger, read for nothing else
   useEffect(() => {
     sequence.current += 1;
 
@@ -159,7 +159,7 @@ export function GifPicker({ onPick }: GifPickerProps) {
     );
   }, [settled, retryCount]);
 
-  const loadMore = useEffectEvent(() => {
+  const loadMore = () => {
     const mine = sequence.current;
     const next = page + 1;
 
@@ -189,8 +189,9 @@ export function GifPicker({ onPick }: GifPickerProps) {
         setLoadingMore(false);
       },
     );
-  });
+  };
 
+  const onIntersect = useEffectEvent(loadMore);
   const armed = hasNext && !loading && !loadingMore && !moreFailed;
 
   // Endless paging: the sentinel after the grid asks for the next page as it nears.
@@ -204,7 +205,7 @@ export function GifPicker({ onPick }: GifPickerProps) {
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries.some((entry) => entry.isIntersecting)) {
-          loadMore();
+          onIntersect();
         }
       },
       { root: scrollRef.current, rootMargin: "0px 0px 240px 0px" },
@@ -326,9 +327,9 @@ export function GifPicker({ onPick }: GifPickerProps) {
       <div ref={scrollRef} className="gif-picker-scroll">
         {loading ? (
           <div className="gif-picker-columns" aria-busy="true">
-            <span className="visually-hidden" role="status">
+            <LiveStatus as="span" className="visually-hidden">
               Loading GIFs…
-            </span>
+            </LiveStatus>
             {[0, 1].map((column) => (
               <div key={column} className="gif-picker-column" aria-hidden="true">
                 {[0, 1, 2].map((cell) => (
@@ -378,23 +379,23 @@ export function GifPicker({ onPick }: GifPickerProps) {
               </div>
             )}
             {items.length === 0 ? (
-              <p className="gif-picker-status" role="status">
-                No GIFs found
-              </p>
+              <LiveStatus className="gif-picker-status">No GIFs found</LiveStatus>
             ) : (
               <div
                 id={`${id}-grid`}
                 className="gif-picker-columns"
+                // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- the input keeps focus while navigating these results
                 role="listbox"
                 aria-label={settled === "" ? "Trending GIFs" : "Search results"}
               >
                 {columns.map((column) => (
                   <div key={column[0]?.slug ?? "empty"} className="gif-picker-column">
                     {column.map((item) => (
-                      // biome-ignore lint/a11y/useKeyWithClickEvents: the search box drives the grid from the keyboard (aria-activedescendant)
+                      // oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- the search box drives the grid from the keyboard (aria-activedescendant)
                       <div
                         key={item.slug}
                         id={idFor(item.slug)}
+                        // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- the input tracks this option with aria-activedescendant
                         role="option"
                         tabIndex={-1}
                         aria-selected={item.slug === active?.slug}
@@ -438,9 +439,7 @@ export function GifPicker({ onPick }: GifPickerProps) {
               </div>
             )}
             {loadingMore ? (
-              <p className="gif-picker-more" role="status">
-                Loading more GIFs…
-              </p>
+              <LiveStatus className="gif-picker-more">Loading more GIFs…</LiveStatus>
             ) : null}
             {moreFailed ? (
               <div className="gif-picker-more" role="alert">

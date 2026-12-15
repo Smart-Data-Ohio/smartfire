@@ -153,13 +153,11 @@ export function useListMotion<T>(
     return () => window.clearTimeout(timer);
   }, [leaving]);
 
-  const rows = (items ?? []).map(
-    (item): MotionRow<T> => ({
-      key: keyOf(item),
-      value: item,
-      motion: entering.has(keyOf(item)) ? "enter" : undefined,
-    }),
-  );
+  const rows = (items ?? []).map((item): MotionRow<T> => ({
+    key: keyOf(item),
+    value: item,
+    motion: entering.has(keyOf(item)) ? "enter" : undefined,
+  }));
 
   return withLeaving(rows, leaving);
 }

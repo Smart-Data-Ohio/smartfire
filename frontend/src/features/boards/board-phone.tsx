@@ -98,7 +98,14 @@ export function PhonePostCard({
       >
         {showStatus ? <StatusChip status={work.status} /> : null}
         <span className="phone-card-head">
-          {unread ? <span className="board-unread-dot" role="img" aria-label="Unread" /> : null}
+          {unread ? (
+            <span
+              className="board-unread-dot"
+              // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- the label names the whole graphic, including its children
+              role="img"
+              aria-label="Unread"
+            />
+          ) : null}
           <span className="phone-card-title">{title}</span>
         </span>
         <Lifecycle threadId={threadId} />

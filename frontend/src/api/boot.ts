@@ -45,13 +45,10 @@ function inlineBootText(): string | null {
  */
 export function inlineBoot(): BootData | null {
   return Option.getOrNull(
-    Option.map(
-      parseWith(inlineBootText(), isBootData),
-      (data): BootData => ({
-        ...data,
-        textSize: isTextSize(data.textSize) ? data.textSize : "default",
-      }),
-    ),
+    Option.map(parseWith(inlineBootText(), isBootData), (data): BootData => ({
+      ...data,
+      textSize: isTextSize(data.textSize) ? data.textSize : "default",
+    })),
   );
 }
 

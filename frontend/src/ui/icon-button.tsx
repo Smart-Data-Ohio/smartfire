@@ -4,8 +4,10 @@ import type { IconName } from "./icons/icon.tsx";
 import { ariaKeyShortcuts } from "./kbd.tsx";
 import { Tooltip } from "./tooltip.tsx";
 
-export interface IconButtonProps
-  extends Omit<ButtonProps, "variant" | "children" | "icon" | "trailingIcon" | "aria-label"> {
+export interface IconButtonProps extends Omit<
+  ButtonProps,
+  "variant" | "children" | "icon" | "trailingIcon" | "aria-label"
+> {
   readonly icon: IconName;
   /** Required: it is the button's accessible name and its tooltip. */
   readonly label: string;

@@ -9,6 +9,7 @@ import { Button, Spinner } from "../../ui/button.tsx";
 import { IconButton } from "../../ui/icon-button.tsx";
 import { Icon } from "../../ui/icons/icon.tsx";
 import { Kbd } from "../../ui/kbd.tsx";
+import { LiveStatus } from "../../ui/live-status.tsx";
 import { toast } from "../../ui/toast-store.ts";
 import { DriveChip } from "../cards/link-cards.tsx";
 import { AttachmentTray } from "../composer/attachments/attachment-tray.tsx";
@@ -198,6 +199,7 @@ export function MessageEditor({ message, onClose, onRequestDelete }: MessageEdit
   }, [message.id, message.markdownSource]);
 
   // Grow with the text, and put the caret at the end once the text is in.
+  // oxlint-disable-next-line react-hooks/exhaustive-deps -- measure after each render and clear the selection once applied
   useLayoutEffect(() => {
     const textarea = textareaRef.current;
 
@@ -385,9 +387,9 @@ export function MessageEditor({ message, onClose, onRequestDelete }: MessageEdit
 
   if (text === null) {
     return (
-      <div className="message-editor message-editor-loading" role="status">
+      <LiveStatus as="div" className="message-editor message-editor-loading">
         <Spinner label="Loading the message" />
-      </div>
+      </LiveStatus>
     );
   }
 

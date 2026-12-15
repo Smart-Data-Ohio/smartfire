@@ -311,15 +311,13 @@ export function createHuddles(
       audienceCount: audienceCount(record),
       audienceBudget: audienceBudget(),
       audienceAvailability: occupied(record) >= audienceBudget() ? "full" : "open",
-      members: members.map(
-        (userId): StageMember => ({
-          membershipId: membershipId(record, userId),
-          userId,
-          role: stage.roles.get(userId) ?? "listener",
-          handRaisedAt: stage.hands.get(userId) ?? null,
-          serverMuted: muted.has(`${record.room.id}:${userId}`),
-        }),
-      ),
+      members: members.map((userId): StageMember => ({
+        membershipId: membershipId(record, userId),
+        userId,
+        role: stage.roles.get(userId) ?? "listener",
+        handRaisedAt: stage.hands.get(userId) ?? null,
+        serverMuted: muted.has(`${record.room.id}:${userId}`),
+      })),
       live: stage.live,
     };
   };
@@ -337,14 +335,14 @@ export function createHuddles(
     const entries = state.calls.get(record.room.id) ?? new Map<number, CallEntry>();
     const names = new Map([...entries.keys()].map((id) => [id, nameOf(id)]));
 
-    const participants = [...entries.keys()].sort(byName(names)).map(
-      (userId): HuddleParticipant => ({
+    const participants = [...entries.keys()]
+      .sort(byName(names))
+      .map((userId): HuddleParticipant => ({
         userId,
         membershipId: membershipId(record, userId),
         identities: [...(entries.get(userId)?.identities ?? [])],
         serverMuted: state.muted.has(`${record.room.id}:${userId}`),
-      }),
-    );
+      }));
 
     return {
       roomId: record.room.id,

@@ -46,7 +46,7 @@ export function WebhookEmbed({ embed }: { readonly embed: Embed }) {
         <dl className="webhook-embed-fields">
           {embed.fields.map((field, index) => (
             <div
-              // biome-ignore lint/suspicious/noArrayIndexKey: fields are an ordered list with no id
+              // oxlint-disable-next-line react/no-array-index-key -- fields are an ordered list with no id
               key={index}
               className="webhook-embed-field"
               data-inline={field.inline === true || undefined}

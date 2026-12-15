@@ -4,6 +4,7 @@ import type { SoundboardSound } from "../../gen/SoundboardSound.ts";
 import { soundboard } from "../../sync/huddles.ts";
 import { Button } from "../../ui/button.tsx";
 import { Dialog } from "../../ui/dialog.tsx";
+import { LiveStatus } from "../../ui/live-status.tsx";
 import { TextField } from "../../ui/text-field.tsx";
 import { toast } from "../../ui/toast-store.ts";
 import {
@@ -190,9 +191,9 @@ function NewSound({ full, onSaved, onRefused }: NewSoundProps) {
   return (
     <form className="settings-form" onSubmit={submit} aria-label="Add a sound">
       {full ? (
-        <p className="settings-callout text-muted" role="status">
+        <LiveStatus className="settings-callout text-muted">
           The soundboard is full. Delete a sound to add another.
-        </p>
+        </LiveStatus>
       ) : null}
       <FieldError message={elsewhere(fields)} />
       <SoundFields

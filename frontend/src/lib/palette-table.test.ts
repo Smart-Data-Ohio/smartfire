@@ -2,13 +2,13 @@
 
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { PALETTES, paletteTokens } from "./palette.ts";
 import {
   BASE_COLOURS_MARKER,
   inlinePaletteTable,
   PALETTE_TABLE_MARKER,
   RESOLVER_MARKER,
 } from "./palette-table.ts";
+import { PALETTES, paletteTokens } from "./palette.ts";
 
 describe("inlinePaletteTable", () => {
   it("puts every palette's own tokens where index.html's blocking script reads them", () => {

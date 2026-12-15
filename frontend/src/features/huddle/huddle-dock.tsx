@@ -1,6 +1,7 @@
 import { Component, type ReactNode, Suspense } from "react";
 import { lazyForUpdate as lazy } from "../../service-worker/lazy.ts";
 import { IconButton } from "../../ui/icon-button.tsx";
+import { LiveStatus } from "../../ui/live-status.tsx";
 import { callController } from "./call-controller.ts";
 import { useCall } from "./call-store.ts";
 
@@ -28,9 +29,9 @@ export function HuddleDockFallback({ compact = false }: HuddleDockProps) {
       aria-label="Call"
     >
       <div className="huddle-dock-head">
-        <span className="huddle-dock-status" role="status">
+        <LiveStatus as="span" className="huddle-dock-status">
           {status}
-        </span>
+        </LiveStatus>
         <IconButton
           icon={microphone ? "mic" : "mic-off"}
           label={microphone ? "Mute microphone" : "Unmute microphone"}

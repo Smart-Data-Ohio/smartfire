@@ -119,6 +119,7 @@ export function CallMark({ roomId }: { readonly roomId: number }) {
     <span
       className="sidebar-call-mark"
       title={`${count} in the call`}
+      // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- the label names the whole graphic, including its children
       role="img"
       aria-label={`${count} in the call`}
     >

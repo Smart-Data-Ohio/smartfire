@@ -6,6 +6,7 @@ import { admin } from "../../sync/admin.ts";
 import { ActionError } from "../../sync/run.ts";
 import { Button } from "../../ui/button.tsx";
 import { Dialog } from "../../ui/dialog.tsx";
+import { LiveStatus } from "../../ui/live-status.tsx";
 import { TextField } from "../../ui/text-field.tsx";
 import { toast } from "../../ui/toast-store.ts";
 import {
@@ -212,9 +213,9 @@ function NewSticker({ full, capacity, onSaved, onRefused }: NewStickerProps) {
   return (
     <form className="settings-form" onSubmit={submit} aria-label="Add a sticker">
       {full ? (
-        <p className="settings-callout text-muted" role="status">
+        <LiveStatus className="settings-callout text-muted">
           The sticker catalog is full. Delete a sticker to add another.
-        </p>
+        </LiveStatus>
       ) : null}
       <FieldError message={limit ?? elsewhere(fields)} />
       <StickerFields

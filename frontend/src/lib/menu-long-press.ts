@@ -1,5 +1,4 @@
 import { type PointerEvent, useEffect, useLayoutEffect, useRef } from "react";
-
 import { LONG_PRESS_MS } from "./long-press.ts";
 
 /*

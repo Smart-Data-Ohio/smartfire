@@ -8,6 +8,7 @@ import { useMessagesIn, useStore } from "../../store/store.ts";
 import { actions } from "../../sync/runtime.ts";
 import { Button, Spinner } from "../../ui/button.tsx";
 import { Icon } from "../../ui/icons/icon.tsx";
+import { LiveStatus } from "../../ui/live-status.tsx";
 import { Skeleton, SkeletonReveal } from "../../ui/skeleton.tsx";
 import { useCardsChunkLoaded } from "../cards/card-slot.tsx";
 import { useListEdges } from "../messages/list-edges.ts";
@@ -247,6 +248,7 @@ export function ThreadTimeline({
   });
 
   // Place each loaded window on its permalink, a post's work, or the newest reply.
+  // oxlint-disable-next-line react-hooks/exhaustive-deps -- the placement guard permits one update per loaded window
   useLayoutEffect(() => {
     const list = listRef.current;
 
@@ -303,13 +305,13 @@ export function ThreadTimeline({
 
   // As the room's timeline: a resync that leaves the window short of the latest reply, with the
   // reader at its end, pages on without waiting for a scroll.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: when the window's end moves, not on every render
   useEffect(() => {
     const list = listRef.current;
 
     if (loaded && list !== null && timeline.after !== null) {
       loadNewerNear(list.scrollSize - list.scrollOffset - list.viewportSize);
     }
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- when the window's end moves, not on every render
   }, [loaded, timeline.after]);
 
   const onScroll = (offset: number) => {
@@ -355,9 +357,9 @@ export function ThreadTimeline({
         );
       case "loading":
         return (
-          <div key={item.key} className="timeline-loading" role="status">
+          <LiveStatus as="div" key={item.key} className="timeline-loading">
             <Spinner label="Loading replies" />
-          </div>
+          </LiveStatus>
         );
       case "day":
         return <DayDivider key={item.key} label={item.label} />;

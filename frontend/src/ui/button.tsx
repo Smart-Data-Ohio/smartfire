@@ -42,7 +42,12 @@ export function Spinner({ label }: { readonly label?: string }) {
   return label === undefined ? (
     <span className="spinner" aria-hidden="true" />
   ) : (
-    <span className="spinner" role="img" aria-label={label} />
+    <span
+      className="spinner"
+      // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- the label names the whole graphic, including its children
+      role="img"
+      aria-label={label}
+    />
   );
 }
 
@@ -92,6 +97,7 @@ export function Button({
   const button = (metal: "static" | "live" | undefined) => (
     <button
       {...rest}
+      // oxlint-disable-next-line react/button-has-type -- the typed prop defaults to button
       type={type}
       className={className === undefined ? "button" : `button ${className}`}
       data-variant={variant}

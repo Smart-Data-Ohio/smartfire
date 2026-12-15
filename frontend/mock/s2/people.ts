@@ -55,19 +55,17 @@ export function createPeople(
         (a, b) => Number(world.stars.has(b.id)) - Number(world.stars.has(a.id)) || byName(a, b),
       );
 
-    const people = users.map(
-      (user): DirectoryPerson => ({
-        userId: user.id,
-        ignoredByMe: world.ignored.has(user.id),
-        // A live lease counts as online in the classic directory, whatever the presence says.
-        online:
-          user.role === "bot"
-            ? user.agent !== null && !user.agent.suspended
-            : (world.presence.get(user.id)?.presence ?? "offline") !== "offline",
-        starred: world.stars.has(user.id),
-        agent: user.agent !== null,
-      }),
-    );
+    const people = users.map((user): DirectoryPerson => ({
+      userId: user.id,
+      ignoredByMe: world.ignored.has(user.id),
+      // A live lease counts as online in the classic directory, whatever the presence says.
+      online:
+        user.role === "bot"
+          ? user.agent !== null && !user.agent.suspended
+          : (world.presence.get(user.id)?.presence ?? "offline") !== "offline",
+      starred: world.stars.has(user.id),
+      agent: user.agent !== null,
+    }));
 
     return { people, users };
   };

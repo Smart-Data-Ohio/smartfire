@@ -38,6 +38,7 @@ import { PALETTES } from "../../lib/palette.ts";
 import { useWorkspaceStylesRevision } from "../../lib/workspace-styles.ts";
 import { Button } from "../../ui/button.tsx";
 import { Icon } from "../../ui/icons/icon.tsx";
+import { LiveStatus } from "../../ui/live-status.tsx";
 import { type TabItem, Tabs } from "../../ui/tabs.tsx";
 
 const FULL_HEX = /^#?[\da-f]{6}$/i;
@@ -339,9 +340,9 @@ export function PaletteEditor({
           Reset {editingTheme} to {presetLabel}
         </Button>
         {dirty ? (
-          <span className="palette-editor-status text-muted" role="status">
+          <LiveStatus as="span" className="palette-editor-status text-muted">
             Unsaved changes
-          </span>
+          </LiveStatus>
         ) : null}
       </div>
     </div>

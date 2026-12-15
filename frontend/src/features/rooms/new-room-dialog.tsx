@@ -80,7 +80,6 @@ function useNewForms(open: boolean, kind: ManagedKind) {
 
   const loaded = forms[kind] !== undefined;
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a retry (`tries`) loads the form again
   useEffect(() => {
     if (!open || loaded) {
       return;
@@ -236,8 +235,7 @@ function OpenChannelMemberPicker({
 
   return (
     <div className="member-add">
-      {/* biome-ignore lint/a11y/noStaticElementInteractions: container forwards padding clicks to the combobox input */}
-      {/* biome-ignore lint/a11y/useKeyWithClickEvents: keyboard interaction lives on the combobox input */}
+      {/* oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions -- keyboard interaction lives on the combobox input. container forwards padding clicks to the combobox input */}
       <div
         className="picker-field room-open-picker-field"
         data-disabled={disabled || undefined}
@@ -297,16 +295,18 @@ function OpenChannelMemberPicker({
       {!disabled && candidates !== null && effectiveQuery.trim() !== "" ? (
         <div
           id={`${id}-matches`}
+          // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- the input keeps focus while navigating these results
           role="listbox"
           aria-label="People"
           className="member-matches enter-fade"
         >
           {matches.map((match) => (
             // The input owns the keyboard (aria-activedescendant); options take clicks.
-            // biome-ignore lint/a11y/useKeyWithClickEvents: the combobox input handles the keys.
+            // oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- the combobox input handles the keys.
             <div
               key={match.userId}
               id={`${id}-${match.userId}`}
+              // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- the input tracks this option with aria-activedescendant
               role="option"
               tabIndex={-1}
               aria-selected={false}

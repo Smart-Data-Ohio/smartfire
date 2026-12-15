@@ -6,6 +6,7 @@ import type { SlackRunChange } from "../../gen/SlackRunChange.ts";
 import { slack } from "../../sync/admin.ts";
 import { Button } from "../../ui/button.tsx";
 import { Icon } from "../../ui/icons/icon.tsx";
+import { LiveStatus } from "../../ui/live-status.tsx";
 import { toast } from "../../ui/toast-store.ts";
 import { auditTime } from "../admin/admin-format.ts";
 import { adminFailure, Confirm } from "../admin/admin-parts.tsx";
@@ -465,11 +466,11 @@ export function SlackRunView({
           <SettingsGroup title="Progress">
             <RunStatus run={load.run} focusRef={status} />
             {trouble === null ? null : (
-              <p className="settings-hint text-faint" role="status">
+              <LiveStatus className="settings-hint text-faint">
                 {trouble === "stopped"
                   ? "Can't refresh this run any more. Reload the page to see where it stands."
                   : "Can't refresh right now. Trying again…"}
-              </p>
+              </LiveStatus>
             )}
             <RunActions admin={admin} run={load.run} onChange={changed} />
           </SettingsGroup>

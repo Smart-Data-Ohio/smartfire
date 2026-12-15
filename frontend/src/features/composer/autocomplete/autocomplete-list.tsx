@@ -72,15 +72,17 @@ export function AutocompleteList({ autocomplete, onPick }: AutocompleteListProps
       </div>
       <div
         id={listboxId}
+        // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- the input keeps focus while navigating these results
         role="listbox"
         aria-label={MENU_TITLES[kind]}
         className="autocomplete-list"
       >
         {rows.map((item, index) => (
-          // biome-ignore lint/a11y/useKeyWithClickEvents: the textarea owns the keyboard (aria-activedescendant); a click only picks
+          // oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- the textarea owns the keyboard (aria-activedescendant); a click only picks
           <div
             key={item.key}
             id={optionId(index)}
+            // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- the input tracks this option with aria-activedescendant
             role="option"
             tabIndex={-1}
             aria-selected={open && index === activeIndex}

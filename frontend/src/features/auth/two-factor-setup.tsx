@@ -6,10 +6,11 @@ import { isSpaPath, spaUrlFor } from "../../lib/screens.ts";
 import { type SetupAnswer, type SetupState, twoFactorSetup } from "../../sync/two-factor-setup.ts";
 import { Button } from "../../ui/button.tsx";
 import { Dialog } from "../../ui/dialog.tsx";
+import { LiveStatus } from "../../ui/live-status.tsx";
 import { Skeleton } from "../../ui/skeleton.tsx";
 import { TextField } from "../../ui/text-field.tsx";
-import { Toaster } from "../../ui/toast.tsx";
 import { toast } from "../../ui/toast-store.ts";
+import { Toaster } from "../../ui/toast.tsx";
 import { svgDataUrl } from "../settings/settings-format.ts";
 import "./two-factor-setup.css";
 
@@ -311,12 +312,17 @@ function Title({
 /** The steps' shape while the key loads: the QR plate and the key, so nothing moves after. */
 function LoadingStep() {
   return (
-    <div className="two-factor-loading" role="status" aria-label="Loading your setup">
+    <LiveStatus
+      as="div"
+      className="two-factor-loading"
+
+      aria-label="Loading your setup"
+    >
       <Skeleton width="80%" height={14} />
       <Skeleton width={192} height={192} radius="md" />
       <Skeleton width="60%" height={14} />
       <Skeleton width={200} height={24} />
-    </div>
+    </LiveStatus>
   );
 }
 

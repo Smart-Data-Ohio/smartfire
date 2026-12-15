@@ -2,6 +2,7 @@ import { type ReactNode, useCallback, useEffect, useState } from "react";
 import type { PublicPageName } from "../../gen/PublicPageName.ts";
 import { auth, type PublicPageData } from "../../sync/auth.ts";
 import { Button, Spinner } from "../../ui/button.tsx";
+import { LiveStatus } from "../../ui/live-status.tsx";
 import { useDocumentTitle } from "./auth-parts.tsx";
 import { InviteSplash } from "./invite-splash.tsx";
 import "./auth.css";
@@ -74,7 +75,7 @@ function PageBody({ load, retry }: PublicPageState) {
     return (
       <article
         className="public-view-prose"
-        // biome-ignore lint/security/noDangerouslySetInnerHtml: the retained page's own Askama render (escaped LEGAL_* values, fixed text), the HTML /about, /privacy and /terms serve
+        // oxlint-disable-next-line react/no-danger -- the retained page's own Askama render (escaped LEGAL_* values, fixed text), the HTML /about, /privacy and /terms serve
         dangerouslySetInnerHTML={{ __html: load.page.html }}
       />
     );
@@ -92,10 +93,10 @@ function PageBody({ load, retry }: PublicPageState) {
   }
 
   return (
-    <p className="auth-view-wait public-view-state" role="status">
+    <LiveStatus className="auth-view-wait public-view-state">
       <Spinner />
       One moment…
-    </p>
+    </LiveStatus>
   );
 }
 
