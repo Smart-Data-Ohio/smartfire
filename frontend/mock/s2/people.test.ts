@@ -1,9 +1,4 @@
-import { Schema } from "effect";
 import { describe, expect, it } from "vitest";
-import {
-  PeopleDirectory as PeopleDirectorySchema,
-  PersonProfile as PersonProfileSchema,
-} from "../../src/api/schema/people.ts";
 import type { PeopleDirectory } from "../../src/gen/PeopleDirectory.ts";
 import type { PersonProfile } from "../../src/gen/PersonProfile.ts";
 import type { ThreadDetail } from "../../src/gen/ThreadDetail.ts";
@@ -21,8 +16,6 @@ describe("the mock's people pages", () => {
 
     const directory = await get<PeopleDirectory>(server, "/api/v1/people");
 
-    Schema.decodeUnknownSync(PeopleDirectorySchema)(directory);
-
     const ids = directory.people.map((person) => person.userId);
 
     const starred = directory.people.filter((person) => person.starred).map((p) => p.userId);
@@ -38,8 +31,6 @@ describe("the mock's people pages", () => {
   it("shows an administrator a person's email, sign-in link and ban button", async () => {
     const { server } = harness();
     const profile = await get<PersonProfile>(server, `/api/v1/people/${USER_IDS.theo}`);
-
-    Schema.decodeUnknownSync(PersonProfileSchema)(profile);
     expect(profile.emailAddress).toBe("theo@smartdata.example");
     expect(profile.transferUrl).not.toBeNull();
     expect(profile.transferQrSvg).not.toBeNull();
@@ -51,8 +42,6 @@ describe("the mock's people pages", () => {
   it("leaves the sign-in link out of a card's read, and keeps the email", async () => {
     const { server } = harness();
     const card = await get<PersonProfile>(server, `/api/v1/people/${USER_IDS.theo}?card=1`);
-
-    Schema.decodeUnknownSync(PersonProfileSchema)(card);
     expect(card.emailAddress).toBe("theo@smartdata.example");
     expect(card.transferUrl).toBeNull();
     expect(card.transferQrSvg).toBeNull();
@@ -84,8 +73,6 @@ describe("the mock's people pages", () => {
 
     await get(server, "/api/v1/admin/bots");
     const bot = await get<PersonProfile>(server, "/api/v1/people/900");
-
-    Schema.decodeUnknownSync(PersonProfileSchema)(bot);
     expect(bot.user.name).toBe("Deploy Bot");
     expect(bot.user.agent).toBeNull();
     expect(bot.canManageBot).toBe(true);

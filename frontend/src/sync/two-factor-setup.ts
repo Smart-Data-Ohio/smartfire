@@ -6,17 +6,17 @@
  */
 
 import { signOut } from "../api/auth-endpoints.ts";
-import type { TwoFactorSetupResponse } from "../api/schema/two-factor-setup.ts";
 import {
   onTwoFactorRequirement,
   type TwoFactorRequirementListener,
 } from "../api/two-factor-gate.ts";
 import { readTwoFactorSetup, submitTwoFactorSetup } from "../api/two-factor-setup-endpoints.ts";
+import type { TwoFactorSetupResponse } from "../gen/TwoFactorSetupResponse.ts";
 import { type SignedOutHere, signOutWithPushCleanup } from "./push-enrollment.ts";
 import { runAction } from "./runtime.ts";
 
 /** A setup answer: `ready`, `error` (with the setup to retry), `recoveryCodes` or `navigate`. */
-export type SetupAnswer = typeof TwoFactorSetupResponse.Type;
+export type SetupAnswer = TwoFactorSetupResponse;
 
 /** The provisioning material a `ready` or `error` answer carries. */
 export type SetupState = Extract<SetupAnswer, { readonly kind: "ready" }>["setup"];

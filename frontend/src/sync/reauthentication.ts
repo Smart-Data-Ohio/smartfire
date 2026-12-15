@@ -20,11 +20,24 @@
  * held, nothing replays on its own: the person's "Send again" in one tab is the claim. The rest
  * fail with their `SudoRequired` before the page goes, so their forms can keep what isn't secret.
  */
-import { Effect, Layer, Option, Schema } from "effect";
+import { Effect, Layer, Option } from "effect";
 import { ApiClient, type ApiRequest } from "../api/client.ts";
 import { type ApiFailure, ConfirmationCancelled, SudoRequired } from "../api/errors.ts";
+import {
+  arrayOf,
+  type Guarded,
+  isInt,
+  isJson,
+  isNumber,
+  isString,
+  type Json,
+  literal,
+  nullOr,
+  parseWith,
+  recordOf,
+  struct,
+} from "../api/json.ts";
 import { type ConfirmationTicket, Reauthentication } from "../api/reauthentication.ts";
-import type { SudoResponse, SudoRetry as SudoRetrySchema } from "../api/schema/sudo.ts";
 import { decodeGoogleConnect, GOOGLE_CONNECT_PATH } from "../api/settings-endpoints.ts";
 import {
   acknowledgeSudo,
@@ -34,6 +47,8 @@ import {
   submitSudo,
 } from "../api/sudo-endpoints.ts";
 import type { SudoMethod } from "../gen/SudoMethod.ts";
+import type { SudoResponse } from "../gen/SudoResponse.ts";
+import type { SudoRetry } from "../gen/SudoRetry.ts";
 import type { SudoSubmission } from "../gen/SudoSubmission.ts";
 
 /** What the confirmation dialog shows while writes wait on it. */
@@ -55,46 +70,49 @@ export interface ConfirmationPrompt {
 }
 
 /** A write kept for after the Google round trip: the request exactly as it was sent. */
-const KeptWrite = Schema.Struct({
-  method: Schema.Literals(["GET", "POST", "PATCH", "PUT", "DELETE"]),
-  path: Schema.String,
-  root: Schema.optionalKey(Schema.Literal(true)),
-  query: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
-  body: Schema.optionalKey(Schema.Json),
-});
+const isKeptWrite = struct(
+  { method: literal(["GET", "POST", "PATCH", "PUT", "DELETE"]), path: isString },
+  { root: literal([true]), query: recordOf(isString), body: isJson },
+);
+
+type KeptWrite = Guarded<typeof isKeptWrite>;
 
 /** What the page keeps across one Google round trip. */
-const Handoff = Schema.Struct({
-  /** The batch: its writes' marks across tabs and its lock are by this id. */
-  id: Schema.String,
-  /**
-   * The latest attempt Google was started with: the writes go only when the server says it
-   * confirmed this attempt, which it does only in the session that started it.
-   */
-  attempt: Schema.String,
-  /** The signed-in session that started it: in any other, the writes are dropped. */
-  session: Schema.NullOr(Schema.Number),
-  /** Who chose Google: nobody else's continuation replays these writes. */
-  user: Schema.Number,
-  /** When (ms since the epoch) the writes stop being worth sending. */
-  expiresAt: Schema.Number,
-  /** The first kept write's place in the batch: each write's mark across tabs. */
-  next: Schema.Int,
-  /** The SPA page the writes came from. */
-  returnTo: Schema.String,
-  /** The writes still to send, in order; each leaves as its replay begins. */
-  writes: Schema.Array(KeptWrite),
-  /** Writes left behind because they carried a credential: their forms ask again. */
-  dropped: Schema.Int,
-  /** Full-page actions that were waiting too: the person does them again. */
-  again: Schema.optionalKey(Schema.Int),
-});
+const isHandoff = struct(
+  {
+    /** The batch: its writes' marks across tabs and its lock are by this id. */
+    id: isString,
+    /**
+     * The latest attempt Google was started with: the writes go only when the server says it
+     * confirmed this attempt, which it does only in the session that started it.
+     */
+    attempt: isString,
+    /** The signed-in session that started it: in any other, the writes are dropped. */
+    session: nullOr(isNumber),
+    /** Who chose Google: nobody else's continuation replays these writes. */
+    user: isNumber,
+    /** When (ms since the epoch) the writes stop being worth sending. */
+    expiresAt: isNumber,
+    /** The first kept write's place in the batch: each write's mark across tabs. */
+    next: isInt,
+    /** The SPA page the writes came from. */
+    returnTo: isString,
+    /** The writes still to send, in order; each leaves as its replay begins. */
+    writes: arrayOf(isKeptWrite),
+    /** Writes left behind because they carried a credential: their forms ask again. */
+    dropped: isInt,
+  },
+  {
+    /** Full-page actions that were waiting too: the person does them again. */
+    again: isInt,
+  },
+);
 
-type Handoff = typeof Handoff.Type;
+type Handoff = Guarded<typeof isHandoff>;
 
 /** A kept write on its way, with its place in the batch. */
 interface KeptTurn {
-  readonly write: typeof KeptWrite.Type;
+  readonly write: KeptWrite;
   readonly index: number;
 }
 
@@ -103,8 +121,6 @@ interface HandoffClaim {
   readonly handoff: Handoff | null;
   readonly expired: number;
 }
-
-const decodeHandoff = Schema.decodeUnknownOption(Schema.fromJsonString(Handoff));
 
 /** The session storage key of the writes kept across the Google round trip. */
 export const KEPT_KEY = "smartfire:confirmation-pending";
@@ -117,13 +133,10 @@ export const SENT_PREFIX = "smartfire:confirmation-sent:";
  * Batch marks every tab reads: `sent` are the writes a tab claimed (none replays them again),
  * `delivered` those whose send the server answered.
  */
-const SentRecord = Schema.Struct({
-  expiresAt: Schema.Number,
-  sent: Schema.Array(Schema.Int),
-  delivered: Schema.optionalKey(Schema.Array(Schema.Int)),
-});
-
-const decodeSent = Schema.decodeUnknownOption(Schema.fromJsonString(SentRecord));
+const isSentRecord = struct(
+  { expiresAt: isNumber, sent: arrayOf(isInt) },
+  { delivered: arrayOf(isInt) },
+);
 
 /**
  * How long a hand-off lasts: a Google round trip, well inside the server's 15-minute confirmation
@@ -358,7 +371,7 @@ export function makeConfirmationGate({
     try {
       const raw = storage()?.getItem(KEPT_KEY) ?? null;
 
-      return raw === null ? null : Option.getOrNull(decodeHandoff(raw));
+      return Option.getOrNull(parseWith(raw, isHandoff));
     } catch {
       return null;
     }
@@ -389,7 +402,7 @@ export function makeConfirmationGate({
   const sentRecord = (id: string) => {
     const raw = shared()?.getItem(`${SENT_PREFIX}${id}`) ?? null;
 
-    return raw === null ? null : Option.getOrNull(decodeSent(raw));
+    return Option.getOrNull(parseWith(raw, isSentRecord));
   };
 
   /** Drops the marks of attempts whose writes are no longer worth sending anywhere. */
@@ -405,7 +418,7 @@ export function makeConfirmationGate({
 
       for (const key of keys) {
         if (key?.startsWith(SENT_PREFIX) === true) {
-          const record = Option.getOrNull(decodeSent(store.getItem(key) ?? ""));
+          const record = Option.getOrNull(parseWith(store.getItem(key), isSentRecord));
 
           if (record === null || now() >= record.expiresAt) {
             store.removeItem(key);
@@ -790,8 +803,6 @@ export const confirmFirst = Effect.fn("confirmation.confirmFirst")(function* (
   }
 });
 
-type SudoRetry = typeof SudoRetrySchema.Type;
-
 /** What `confirmFirst` came to. */
 export type ConfirmFirst =
   | { readonly kind: "go" }
@@ -800,13 +811,11 @@ export type ConfirmFirst =
   | { readonly kind: "unavailable"; readonly reason: string };
 
 /** What `/app/sudo/new` reads first: the server's answer, or why it couldn't be had. */
-export type SudoStatus =
-  | typeof SudoResponse.Type
-  | { readonly kind: "unreachable"; readonly message: string };
+export type SudoStatus = SudoResponse | { readonly kind: "unreachable"; readonly message: string };
 
 /** The server's answer, or why it couldn't be had. */
 const orUnreachable = <E extends { readonly message: string }, R>(
-  read: Effect.Effect<typeof SudoResponse.Type, E, R>,
+  read: Effect.Effect<SudoResponse, E, R>,
 ) =>
   read.pipe(
     Effect.catch((error) =>
@@ -1045,7 +1054,7 @@ export interface GoogleReturn {
   readonly unreachable: string | null;
 }
 
-const anyJson = (json: Schema.Json) => Effect.succeed(json);
+const anyJson = (json: Json) => Effect.succeed(json);
 
 /**
  * The SPA's `/app/sudo/continue`: asks the server about the hand-off's Google attempt and, if it
@@ -1115,7 +1124,7 @@ const resumeOnce = Effect.fnUntraced(function* (
  * to make again. Unconfirmed with something held, back to `/app/sudo/new` to confirm again.
  */
 export function afterConfirming(
-  reply: typeof SudoResponse.Type,
+  reply: SudoResponse,
   fallback: string,
 ): Pick<GoogleReturn, "returnTo" | "follow"> {
   if (reply.kind === "confirmed" && reply.retry !== null) {

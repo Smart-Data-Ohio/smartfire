@@ -1,14 +1,14 @@
-import { Schema } from "effect";
-import { DriveFileList } from "../src/api/schema/drive.ts";
 import type { DrivePick } from "../src/features/composer/drive-picker.ts";
+import type { DriveFileList } from "../src/gen/DriveFileList.ts";
 import type { DrivePickerConfig } from "../src/gen/DrivePickerConfig.ts";
 
-const PickerFiles = Schema.Struct({ ...DriveFileList.fields, accountEmail: Schema.String });
+type PickerFiles = DriveFileList & { readonly accountEmail: string };
 
 /** Local substitute for the external Picker; its catalog includes files search cannot see. */
 export async function preparePicker(config: DrivePickerConfig) {
   const response = await fetch("/__mock/drive-picker-files");
-  const list = Schema.decodeUnknownSync(PickerFiles)(await response.json());
+  // SAFETY: the mock server's own `/__mock/drive-picker-files` route answers `PickerFiles`.
+  const list = (await response.json()) as PickerFiles;
   let dialog: HTMLDialogElement | null = null;
   let cancel = () => {};
 

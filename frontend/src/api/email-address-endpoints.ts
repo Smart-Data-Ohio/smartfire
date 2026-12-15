@@ -3,25 +3,36 @@
  * and making one primary (each write may ask for a fresh confirmation), and the confirmation
  * link's own endpoints, which a signed-out browser can use.
  */
-import { Effect, Schema } from "effect";
+import { Effect } from "effect";
+import type { AuthResponse } from "../gen/AuthResponse.ts";
+import type { EmailAddressConfirmation } from "../gen/EmailAddressConfirmation.ts";
 import type { EmailAddressList } from "../gen/EmailAddressList.ts";
 import type { EmailAddressRequestResult } from "../gen/EmailAddressRequestResult.ts";
-import { call, get, noContent } from "./call.ts";
+import { authAnswers } from "./auth-endpoints.ts";
+import { call, get, guarded, isAnswer, noContent, wire } from "./call.ts";
 import { ApiClient } from "./client.ts";
-import {
-  EmailAddressConfirmationAnswer,
-  EmailAddressList as EmailAddressListSchema,
-  EmailAddressRequestResult as EmailAddressRequestResultSchema,
-} from "./schema/email-addresses.ts";
-import { wire } from "./wire.ts";
+import { type Guard, isBoolean, isString, struct, union } from "./json.ts";
+
+/** A confirmation endpoint's answer: the link's address, or a next action (a refusal, a page). */
+export type EmailAddressConfirmationAnswer = EmailAddressConfirmation | AuthResponse;
+
+const isConfirmation: Guard<EmailAddressConfirmation> = struct({
+  emailAddress: isString,
+  accountName: isString,
+  requiresSignIn: isBoolean,
+  accountMismatch: isBoolean,
+});
 
 const ROOT = "/email_addresses";
 
-const listReply = wire<EmailAddressList>(EmailAddressListSchema);
+const listReply = wire<EmailAddressList>();
 
-const requestReply = wire<EmailAddressRequestResult>(EmailAddressRequestResultSchema);
+const requestReply = wire<EmailAddressRequestResult>();
 
-const decodeConfirmation = Schema.decodeUnknownEffect(EmailAddressConfirmationAnswer);
+const decodeConfirmation = guarded<EmailAddressConfirmationAnswer>(
+  union(isConfirmation, isAnswer<AuthResponse>(authAnswers)),
+  "confirmation answer",
+);
 
 const confirmationPath = (token: string): string =>
   `${ROOT}/confirmations/${encodeURIComponent(token)}`;

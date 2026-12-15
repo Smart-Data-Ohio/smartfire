@@ -1,4 +1,5 @@
-import { Option, Schema } from "effect";
+import { Option } from "effect";
+import { arrayOf, isNumber, isString, parseWith, struct } from "../api/json.ts";
 import type { MessageNotified } from "../gen/MessageNotified.ts";
 import type { SyncEvent } from "../gen/SyncEvent.ts";
 import { COARSE_QUERY } from "../lib/breakpoints.ts";
@@ -63,19 +64,14 @@ const onScreen = new Map<Conversation, number>();
 
 const tabId = crypto.randomUUID();
 
-const decodeFocus = Schema.decodeUnknownOption(
-  Schema.fromJsonString(
-    Schema.Struct({
-      tab: Schema.String,
-      conversations: Schema.Array(Schema.String),
-      at: Schema.Number,
-    }),
-  ),
-);
+const isFocus = struct({ tab: isString, conversations: arrayOf(isString), at: isNumber });
 
-const decodeHandled = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Array(Schema.Tuple([Schema.Number, Schema.Number]))),
-);
+const decodeFocus = (text: string) => parseWith(text, isFocus);
+
+const isPair = (value: unknown): value is readonly [number, number] =>
+  Array.isArray(value) && value.length === 2 && value.every(isNumber);
+
+const decodeHandled = (text: string) => parseWith(text, arrayOf(isPair));
 
 /** Two accounts signed in on one origin keep separate records. */
 function scoped(key: string): string {

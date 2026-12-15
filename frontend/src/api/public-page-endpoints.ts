@@ -1,9 +1,10 @@
-import { Effect, Schema } from "effect";
+import { Effect } from "effect";
+import type { PublicPage } from "../gen/PublicPage.ts";
 import type { PublicPageName } from "../gen/PublicPageName.ts";
+import { wire } from "./call.ts";
 import { ApiClient } from "./client.ts";
-import { PublicPage } from "./schema/public-pages.ts";
 
-const decodePage = Schema.decodeUnknownEffect(PublicPage);
+const decodePage = wire<PublicPage>();
 
 /** `GET /public_pages/:page`: About, Privacy or Terms, for anyone, signed in or not. */
 export const readPublicPage = Effect.fn("readPublicPage")(function* (page: PublicPageName) {

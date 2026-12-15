@@ -1,6 +1,4 @@
-import { Schema } from "effect";
 import { describe, expect, it } from "vitest";
-import { WorkspaceLayout } from "../../src/api/schema/workspace-layout.ts";
 import type { Sidebar } from "../../src/gen/Sidebar.ts";
 import type { WorkspaceCategory } from "../../src/gen/WorkspaceCategory.ts";
 import type { WorkspaceLayout as WorkspaceLayoutType } from "../../src/gen/WorkspaceLayout.ts";
@@ -37,7 +35,6 @@ describe("mock shared workspace layout", () => {
     const { server } = harness();
     const layout = await layoutOf(server);
 
-    expect(() => Schema.decodeUnknownSync(WorkspaceLayout)(layout)).not.toThrow();
     expect(layout.categories).toEqual([]);
     expect(layout.rooms.every((room) => room.position === null)).toBe(true);
     expect(layout.rooms.map((room) => room.roomId)).not.toContain(ROOM_IDS.dmMaya);

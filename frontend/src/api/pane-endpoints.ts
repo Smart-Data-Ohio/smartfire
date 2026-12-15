@@ -4,24 +4,18 @@ import type { FileList } from "../gen/FileList.ts";
 import type { FileType } from "../gen/FileType.ts";
 import type { MemberList } from "../gen/MemberList.ts";
 import type { StarState } from "../gen/StarState.ts";
-import { call, get } from "./call.ts";
-import {
-  FileList as FileListSchema,
-  MemberList as MemberListSchema,
-  StarState as StarStateSchema,
-} from "./schema/panes.ts";
-import { wire } from "./wire.ts";
+import { call, get, wire } from "./call.ts";
 
 /** `GET /rooms/:id/members`: every active member with presence and the viewer's stars. */
 export const members = Effect.fn("api.members")(function* (roomId: number) {
-  return yield* call(get(`/rooms/${roomId}/members`), wire<MemberList>(MemberListSchema));
+  return yield* call(get(`/rooms/${roomId}/members`), wire<MemberList>());
 });
 
 /** `PUT` (star) or `DELETE` (unstar) `/users/:id/star`. */
 export const setStarred = Effect.fn("api.setStarred")(function* (userId: number, starred: boolean) {
   return yield* call(
     { method: starred ? "PUT" : "DELETE", path: `/users/${userId}/star` },
-    wire<StarState>(StarStateSchema),
+    wire<StarState>(),
   );
 });
 
@@ -38,5 +32,5 @@ export const files = Effect.fn("api.files")(function* (roomId: number, query: Fi
   const base = { type: query.type, page: String(query.page) };
   const params = query.filename === "" ? base : { ...base, filename: query.filename };
 
-  return yield* call(get(`/rooms/${roomId}/files`, params), wire<FileList>(FileListSchema));
+  return yield* call(get(`/rooms/${roomId}/files`, params), wire<FileList>());
 });

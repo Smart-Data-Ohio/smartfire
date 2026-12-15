@@ -8,21 +8,14 @@ import type { BlockList } from "../gen/BlockList.ts";
 import type { BlockState } from "../gen/BlockState.ts";
 import type { PeopleDirectory } from "../gen/PeopleDirectory.ts";
 import type { PersonProfile } from "../gen/PersonProfile.ts";
-import { call, get } from "./call.ts";
-import {
-  BlockList as BlockListSchema,
-  BlockState as BlockStateSchema,
-  PeopleDirectory as PeopleDirectorySchema,
-  PersonProfile as PersonProfileSchema,
-} from "./schema/people.ts";
-import { wire } from "./wire.ts";
+import { call, get, wire } from "./call.ts";
 
 /** `GET /people`: everyone active but the viewer, starred first, then by name. */
 export const peopleDirectory = Effect.fn("api.peopleDirectory")(function* () {
-  return yield* call(get("/people"), wire<PeopleDirectory>(PeopleDirectorySchema));
+  return yield* call(get("/people"), wire<PeopleDirectory>());
 });
 
-const profileReply = wire<PersonProfile>(PersonProfileSchema);
+const profileReply = wire<PersonProfile>();
 
 /**
  * `GET /people/:id`: what the classic page shows this viewer about them. `card` asks for the user
@@ -44,12 +37,12 @@ export const setBanned = Effect.fn("api.setBanned")(function* (userId: number, b
 });
 
 export const blocks = Effect.fn("api.blocks")(function* () {
-  return yield* call(get("/blocks"), wire<BlockList>(BlockListSchema));
+  return yield* call(get("/blocks"), wire<BlockList>());
 });
 
 export const setIgnored = Effect.fn("api.setIgnored")(function* (userId: number, ignored: boolean) {
   return yield* call(
     { method: ignored ? "PUT" : "DELETE", path: `/people/${userId}/block` },
-    wire<BlockState>(BlockStateSchema),
+    wire<BlockState>(),
   );
 });

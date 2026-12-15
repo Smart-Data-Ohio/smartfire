@@ -10,7 +10,7 @@ import { mutations, store } from "../store/store.ts";
 import { SyncLink } from "./link.ts";
 
 /** Network errors and 5xx are worth retrying; any 4xx is final. */
-const isTransient = (error: ApiFailure) =>
+export const isTransient = (error: ApiFailure) =>
   error instanceof NetworkError || (error instanceof ServerError && error.status >= 500);
 
 /**
@@ -133,6 +133,14 @@ export class Outbox extends Context.Service<
           const result = yield* Effect.result(attempt);
 
           if (Result.isSuccess(result)) {
+            // The store settles the pending row by the reply's `clientMessageId`; a reply for
+            // another one would leave this row sending for good.
+            if (result.success.clientMessageId !== pending.clientMessageId) {
+              return yield* Effect.fail(
+                new ServerError({ status: 200, message: "The reply was for another message" }),
+              );
+            }
+
             return result.success;
           }
 

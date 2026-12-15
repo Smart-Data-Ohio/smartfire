@@ -2,75 +2,118 @@
  * The `/api/v1/sync` wire protocol: decoding server frames (each batch event on its own, so one
  * the client doesn't know is dropped without losing the rest) and encoding client frames.
  */
-import { Effect, Option, Schema, Stream } from "effect";
+import { Effect, Option, Predicate, Stream } from "effect";
 import {
-  type ServerFrameWire as ServerFrame,
-  ServerFrame as ServerFrameSchema,
-  SyncEvent as SyncEventSchema,
-} from "../api/schema/sync.ts";
-import { wire } from "../api/wire.ts";
+  arrayOf,
+  type Guard,
+  isBoolean,
+  isInt,
+  isString,
+  type JsonArray,
+  literal,
+  parseJson,
+  struct,
+  union,
+} from "../api/json.ts";
 import type { ClientFrame } from "../gen/ClientFrame.ts";
+import type { ServerFrame as GeneratedServerFrame } from "../gen/ServerFrame.ts";
 import type { SyncEvent } from "../gen/SyncEvent.ts";
+import { payloads, withReadableCards } from "./payloads.ts";
 import { SyncSocketError } from "./socket-error.ts";
 
-/** Every server frame, with a batch's events left undecoded until they're taken one by one. */
-const Envelope = Schema.Union([
-  Schema.Struct({ t: Schema.Literal("batch"), events: Schema.Array(Schema.Json) }),
-  Schema.Struct({ t: Schema.Literals(["welcome", "resync", "bye", "ping"]) }),
-]);
+/**
+ * A server frame as this client takes it off the wire: the generated `ServerFrame`, except that
+ * `welcome`'s `viewerId` may be missing (a server from before it, mid rolling deploy).
+ */
+export type ServerFrame =
+  | Exclude<GeneratedServerFrame, { t: "welcome" }>
+  | (Omit<Extract<GeneratedServerFrame, { t: "welcome" }>, "viewerId"> & {
+      viewerId?: number;
+    });
 
-const decodeJsonText = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Json));
-
-const decodeEnvelope = Schema.decodeUnknownEffect(Envelope);
-
-const decodeEvent = wire<SyncEvent>(SyncEventSchema);
-
-const decodeOther = wire<ServerFrame>(ServerFrameSchema);
-
-const dropped = (what: string) => (error: Schema.SchemaError) =>
-  Effect.logWarning(`sync: dropped ${what}`, error.message);
+const isEventType = (type: unknown): type is SyncEvent["type"] =>
+  isString(type) && Object.hasOwn(payloads, type);
 
 /**
- * One text frame from the server, decoded and typed as the generated `ServerFrame` (the wire
- * value, as the store keeps it). A frame that doesn't decode is logged and dropped (`None`), and so
- * is each batch event of a type this client doesn't know yet: the server may deploy first. A
- * `welcome` that doesn't decode fails instead: nothing on that connection can be trusted without
- * it, so the engine closes the socket and reconnects.
+ * One batch event of a type this client knows, with that type's payload (see `payloads.ts`). An
+ * event of a type a newer server added, or with a payload that isn't its type's, is dropped.
+ */
+export const isSyncEvent = (value: unknown): value is SyncEvent =>
+  Predicate.isObject(value) &&
+  isInt(value.seq) &&
+  isString(value.topic) &&
+  isEventType(value.type) &&
+  payloads[value.type](value.data);
+
+/** Every server frame, with a batch's events left unchecked until they're taken one by one. */
+const isEnvelope = union(
+  struct({
+    t: literal(["batch"]),
+    events: (events: unknown): events is JsonArray => Array.isArray(events),
+  }),
+  struct({ t: literal(["welcome", "resync", "bye", "ping"]) }),
+);
+
+const isWelcome = struct(
+  {
+    t: literal(["welcome"]),
+    epoch: isString,
+    seq: isInt,
+    resumed: isBoolean,
+    replayThrough: isInt,
+  },
+  // Optional for rolling deploys: a server from before it was added sends none, and the client
+  // then takes the welcome without the check rather than failing or reloading in a loop.
+  { viewerId: isInt },
+);
+
+const isOtherFrame: Guard<Exclude<ServerFrame, { t: "welcome" | "batch" }>> = union(
+  struct({ t: literal(["resync"]), topics: arrayOf(isString), reason: isString }),
+  struct({ t: literal(["bye"]), reconnect: isBoolean, reason: isString }),
+  struct({ t: literal(["ping"]) }),
+);
+
+const dropped = (what: string, text: string) => Effect.logWarning(`sync: dropped ${what}`, text);
+
+/**
+ * One text frame from the server, checked and typed as the generated `ServerFrame` (the wire
+ * value, as the store keeps it, less the cards this build can't read). A frame that isn't one is
+ * logged and dropped (`None`), and so is each batch event of a type this client doesn't know yet:
+ * the server may deploy first. A `welcome` that isn't one fails instead: nothing on that
+ * connection can be trusted without it, so the engine closes the socket and reconnects.
  */
 export const decodeServerFrame = Effect.fnUntraced(function* (text: string) {
-  const decoded = yield* decodeJsonText(text).pipe(
-    Effect.flatMap((json) => Effect.map(decodeEnvelope(json), (envelope) => ({ json, envelope }))),
-    Effect.tapError(dropped("an undecodable frame")),
-    Effect.option,
-  );
+  const envelope = Option.filter(parseJson(text), isEnvelope);
 
-  if (Option.isNone(decoded)) {
+  if (Option.isNone(envelope)) {
+    yield* dropped("an undecodable frame", text);
+
     return Option.none<ServerFrame>();
   }
 
-  const { json, envelope } = decoded.value;
+  const frame = envelope.value;
 
-  if (!("events" in envelope)) {
-    if (envelope.t === "welcome") {
-      return Option.some(
-        yield* decodeOther(json).pipe(
-          Effect.mapError(
-            (error) => new SyncSocketError({ reason: `undecodable welcome: ${error.message}` }),
-          ),
-        ),
-      );
+  if (frame.t !== "batch") {
+    if (isWelcome(frame)) return Option.some<ServerFrame>(frame);
+
+    if (frame.t === "welcome") {
+      return yield* new SyncSocketError({ reason: `undecodable welcome: ${text}` });
     }
 
-    return yield* decodeOther(json).pipe(Effect.tapError(dropped("a frame")), Effect.option);
+    if (isOtherFrame(frame)) return Option.some<ServerFrame>(frame);
+
+    yield* dropped("a frame", text);
+
+    return Option.none<ServerFrame>();
   }
 
   const events: SyncEvent[] = [];
 
-  for (const raw of envelope.events) {
-    const event = yield* decodeEvent(raw).pipe(Effect.tapError(dropped("an event")), Effect.option);
-
-    if (Option.isSome(event)) {
-      events.push(event.value);
+  for (const raw of frame.events) {
+    if (isSyncEvent(raw)) {
+      events.push(withReadableCards(raw));
+    } else {
+      yield* dropped("an event", JSON.stringify(raw));
     }
   }
 

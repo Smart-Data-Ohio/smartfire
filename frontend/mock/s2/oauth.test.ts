@@ -1,7 +1,4 @@
-import { Schema } from "effect";
 import { describe, expect, it } from "vitest";
-import { PersonalAgentList } from "../../src/api/schema/me-agents.ts";
-import { AdminOAuthClientList, OAuthConsent, OAuthRedirect } from "../../src/api/schema/oauth.ts";
 import type { AdminOAuthClientList as ClientList } from "../../src/gen/AdminOAuthClientList.ts";
 import type { OAuthConsent as Consent } from "../../src/gen/OAuthConsent.ts";
 import type { PersonalAgentList as AgentList } from "../../src/gen/PersonalAgentList.ts";
@@ -38,7 +35,6 @@ describe("connecting an app (OAuth)", () => {
     const path = await authorize(server);
     const consent = await get<Consent>(server, path);
 
-    expect(() => Schema.decodeUnknownSync(OAuthConsent)(consent)).not.toThrow();
     expect(consent.clientName).toBe("Example Assistant");
     expect(consent.redirectHostname).toBe("client.example");
     expect(consent.badge).toBe("unverifiedApp");
@@ -53,7 +49,6 @@ describe("connecting an app (OAuth)", () => {
     });
 
     expect(approved.status).toBe(200);
-    expect(() => Schema.decodeUnknownSync(OAuthRedirect)(approved.json)).not.toThrow();
 
     const to = new URL(stringField(approved.json, "redirectTo") ?? "");
 
@@ -65,8 +60,6 @@ describe("connecting an app (OAuth)", () => {
     expect((await server.handle({ method: "GET", path })).status).toBe(404);
 
     const list = await get<AgentList>(server, AGENTS);
-
-    expect(() => Schema.decodeUnknownSync(PersonalAgentList)(list)).not.toThrow();
 
     const [agent] = list.agents;
 
@@ -140,7 +133,6 @@ describe("connecting an app (OAuth)", () => {
     const clientId = intField(connected.json, "clientId");
     const listed = await get<ClientList>(server, CLIENTS);
 
-    expect(() => Schema.decodeUnknownSync(AdminOAuthClientList)(listed)).not.toThrow();
     expect(listed.clients).toMatchObject([
       { id: clientId, clientName: "Claude", clientHost: "claude.ai", liveConnections: 1 },
     ]);
@@ -228,7 +220,6 @@ describe("connecting an app (OAuth)", () => {
     const agentId = intField(connected.json, "agentId");
     const consent = await get<Consent>(server, await authorize(server));
 
-    expect(() => Schema.decodeUnknownSync(OAuthConsent)(consent)).not.toThrow();
     expect(consent.roomAccess).toEqual([
       {
         agentId,

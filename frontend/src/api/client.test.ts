@@ -1,18 +1,22 @@
 import { afterEach, describe, expect, it } from "@effect/vitest";
-import { Effect, Layer, Schema } from "effect";
+import { Effect, Layer, Option } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { vi } from "vitest";
 import type { TwoFactorRequirement } from "../gen/TwoFactorRequirement.ts";
+import { applyEvents, applyPage } from "../store/reducers.ts";
+import { initialState } from "../store/state.ts";
+import { isTransient } from "../sync/outbox.ts";
+import { decodeServerFrame } from "../sync/protocol.ts";
 import { passwordSignIn, submitChallenge } from "./auth-endpoints.ts";
 import { readBoot } from "./boot.ts";
+import { guarded } from "./call.ts";
 import { ApiClient, ApiConfig, Navigation } from "./client.ts";
-import { markRead, me, messages, room } from "./endpoints.ts";
+import { createMessage, markRead, me, messages, room } from "./endpoints.ts";
 import {
   type ApiError,
-  ApiErrorResponse,
   InvalidAuthenticityToken,
   NetworkError,
   NotFound,
@@ -22,8 +26,10 @@ import {
   TwoFactorRequired,
   Unauthorized,
 } from "./errors.ts";
+import { isNumber, isString } from "./json.ts";
 import { resumeSudo, submitSudo } from "./sudo-endpoints.ts";
-import { meFixture, roomDetailFixture } from "./testing.ts";
+import { meFixture, messageFixture, pageFixture, roomDetailFixture } from "./testing.ts";
+import { createThreadMessage } from "./thread-endpoints.ts";
 import { completeTour } from "./tour-endpoints.ts";
 import { onTwoFactorRequirement } from "./two-factor-gate.ts";
 import { readTwoFactorSetup, submitTwoFactorSetup } from "./two-factor-setup-endpoints.ts";
@@ -41,11 +47,8 @@ type Reply = { readonly status: number; readonly body: string } | "network";
 
 const json = <Body>(status: number, body: Body): Reply => ({ status, body: JSON.stringify(body) });
 
-const encodeErrorBody = Schema.encodeSync(ApiErrorResponse);
-
-/** A typed error reply, encoded the way the server sends it. */
-const errorReply = (status: number, error: ApiError): Reply =>
-  json(status, encodeErrorBody({ error }));
+/** A typed error reply, encoded the way the server sends it (its `_tag` and fields). */
+const errorReply = (status: number, error: ApiError): Reply => json(status, { error });
 
 const bootJson = {
   user: { id: 7, name: "Ada Lovelace", avatarUrl: "/users/7/avatar" },
@@ -198,7 +201,7 @@ describe("two-factor setup HTTP statuses", () => {
         const error = yield* client
           .execute(
             { method: "GET", path: "/two_factor/setup", auth: true, ownsNavigation: true },
-            Schema.decodeUnknownEffect(Schema.Number),
+            guarded(isNumber, "number"),
           )
           .pipe(Effect.flip);
 
@@ -224,7 +227,7 @@ describe("two-factor enrollment gate", () => {
       const client = yield* ApiClient;
 
       const error = yield* client
-        .execute({ method: "GET", path: "/settings" }, Schema.decodeUnknownEffect(Schema.String))
+        .execute({ method: "GET", path: "/settings" }, guarded(isString, "string"))
         .pipe(Effect.flip);
 
       expect(error._tag).toBe("TwoFactorRequired");
@@ -364,6 +367,203 @@ describe("ApiClient", () => {
       );
     }).pipe(Effect.provide(layer));
   });
+
+  it.effect("keeps a write retryable when the token refresh gets an HTML 503", () => {
+    setCsrfMeta("old-token");
+
+    const { layer, seen } = harness((request) =>
+      request.url.pathname === "/api/v1/boot"
+        ? { status: 503, body: "<!DOCTYPE html><title>Restarting</title>" }
+        : errorReply(422, new InvalidAuthenticityToken({ message: "stale" })),
+    );
+
+    return Effect.gen(function* () {
+      const failure = yield* Effect.flip(markRead(12));
+
+      expect(failure).toBeInstanceOf(NetworkError);
+      expect(failure.message).toContain("503");
+      expect(isTransient(failure)).toBe(true);
+      expect(seen.map((request) => request.url.pathname)).toEqual([
+        "/api/v1/rooms/12/read",
+        "/api/v1/boot",
+      ]);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("gives the token refresh's own status to a JSON reply without a token", () => {
+    setCsrfMeta("old-token");
+
+    const { layer } = harness((request) =>
+      request.url.pathname === "/api/v1/boot"
+        ? json(503, { error: "restarting" })
+        : errorReply(422, new InvalidAuthenticityToken({ message: "stale" })),
+    );
+
+    return Effect.gen(function* () {
+      const failure = yield* Effect.flip(markRead(12));
+
+      expect(failure).toEqual(
+        new ServerError({ status: 503, message: "The boot reply had no token" }),
+      );
+      expect(isTransient(failure)).toBe(true);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("fails an empty 200 as an unusable reply rather than a message", () => {
+    setCsrfMeta("token");
+
+    const { layer } = harness(() => ({ status: 200, body: "" }));
+
+    return Effect.gen(function* () {
+      const failure = yield* Effect.flip(
+        createMessage(12, {
+          clientMessageId: "c1",
+          markdownSource: "hello",
+          replyToMessageId: null,
+          replyNotifyAuthor: null,
+          attachmentSignedId: null,
+        }),
+      );
+
+      expect(failure).toBeInstanceOf(ServerError);
+      expect(failure).toMatchObject({ status: 200 });
+      expect(isTransient(failure)).toBe(false);
+    }).pipe(Effect.provide(layer));
+  });
+
+  for (const [what, body] of [
+    ["{}", {}],
+    ["an error object", { error: "unavailable" }],
+  ] as const) {
+    it.effect(`fails a room or thread send whose 200 reply is ${what}`, () => {
+      setCsrfMeta("token");
+
+      const { layer } = harness(() => json(200, body));
+
+      const sent = {
+        clientMessageId: "c1",
+        markdownSource: "hello",
+        replyToMessageId: null,
+        replyNotifyAuthor: null,
+        attachmentSignedId: null,
+      };
+
+      return Effect.gen(function* () {
+        for (const failure of [
+          yield* Effect.flip(createMessage(12, sent)),
+          yield* Effect.flip(createThreadMessage(88, sent)),
+        ]) {
+          expect(failure).toEqual(
+            new ServerError({ status: 200, message: "Unexpected message reply" }),
+          );
+          expect(isTransient(failure)).toBe(false);
+        }
+      }).pipe(Effect.provide(layer));
+    });
+  }
+
+  for (const [name, heldCards] of [
+    ["a card without data", [{ kind: "github" }]],
+    ["a null card", [null]],
+  ] as const) {
+    it.effect(`applies a cards event over a sent or paged message with ${name}`, () => {
+      setCsrfMeta("token");
+
+      const github = {
+        kind: "github",
+        data: {
+          pullRequestId: 9,
+          owner: "acme",
+          repo: "app",
+          number: 9,
+          url: "https://github.com/acme/app/pull/9",
+        },
+      };
+
+      const held = { ...messageFixture(1, 12), cards: heldCards };
+
+      const { layer } = harness((request) =>
+        request.method === "GET"
+          ? json(200, { ...pageFixture([]), messages: [held] })
+          : json(200, held),
+      );
+
+      const sent = {
+        clientMessageId: "c1",
+        markdownSource: "hello",
+        replyToMessageId: null,
+        replyNotifyAuthor: null,
+        attachmentSignedId: null,
+      };
+
+      const cardsThenTyping = JSON.stringify({
+        t: "batch",
+        events: [
+          {
+            seq: 1,
+            topic: "room:12",
+            type: "message.cards",
+            data: {
+              messageId: 1,
+              roomId: 12,
+              threadId: null,
+              cards: [github],
+              asOf: "2099-01-01T00:00:00Z",
+            },
+          },
+          { seq: 2, topic: "room:12", type: "typing", data: { userId: 8, on: true } },
+        ],
+      });
+
+      return Effect.gen(function* () {
+        const replies = [yield* createMessage(12, sent), yield* createThreadMessage(88, sent)];
+
+        for (const reply of replies) {
+          expect(reply.cards).toEqual([]);
+        }
+
+        // A page read is taken unchecked, so the store may still hold the unreadable card.
+        const pages = [...replies.map((reply) => pageFixture([reply])), yield* messages(12, null)];
+
+        for (const page of pages) {
+          const frame = Option.getOrThrow(yield* decodeServerFrame(cardsThenTyping));
+
+          if (frame.t !== "batch") throw new Error(`Expected a batch, got ${frame.t}`);
+
+          const seeded = applyPage(initialState, 12, page, "replace");
+          const next = applyEvents(seeded, frame.events, 1_000);
+
+          expect(next.messages[1]?.cards).toEqual([github]);
+          expect(next.typing["room:12"]?.[8]).toBeDefined();
+        }
+      }).pipe(Effect.provide(layer));
+    });
+  }
+
+  for (const status of [200, 403]) {
+    it.effect(`fails a write for good when the token refresh's ${status} body is empty`, () => {
+      setCsrfMeta("old-token");
+
+      const { layer, seen } = harness((request) =>
+        request.url.pathname === "/api/v1/boot"
+          ? { status, body: "" }
+          : errorReply(422, new InvalidAuthenticityToken({ message: "stale" })),
+      );
+
+      return Effect.gen(function* () {
+        const failure = yield* Effect.flip(markRead(12));
+
+        expect(failure).toEqual(
+          new ServerError({ status, message: "The boot reply had no token" }),
+        );
+        expect(isTransient(failure)).toBe(false);
+        expect(seen.map((request) => request.url.pathname)).toEqual([
+          "/api/v1/rooms/12/read",
+          "/api/v1/boot",
+        ]);
+      }).pipe(Effect.provide(layer));
+    });
+  }
 
   it.effect("retries a stale token only once", () => {
     setCsrfMeta("old-token");
@@ -513,30 +713,36 @@ describe("ApiClient", () => {
     },
   );
 
-  it.effect("fails a success body that breaks its schema with ServerError", () => {
-    const { lastRoomId: _lastRoomId, ...broken } = meFixture;
+  it.effect(
+    "fails a success body that isn't JSON, or that its decoder refuses, with ServerError",
+    () => {
+      const replies: Reply[] = [
+        json(200, roomDetailFixture(12)),
+        { status: 200, body: "{" },
+        json(200, "not a number"),
+      ];
 
-    const replies: Reply[] = [
-      json(200, broken),
-      json(200, roomDetailFixture(12)),
-      { status: 200, body: "{" },
-    ];
+      const { layer } = harness((_request, index) => replies[index] ?? "network");
 
-    const { layer } = harness((_request, index) => replies[index] ?? "network");
+      return Effect.gen(function* () {
+        const client = yield* ApiClient;
 
-    return Effect.gen(function* () {
-      const missingField = yield* Effect.flip(me());
+        expect(yield* room(12)).toEqual(roomDetailFixture(12));
 
-      expect(missingField).toBeInstanceOf(ServerError);
-      expect(missingField).toMatchObject({ status: 200 });
-      expect((yield* room(12)).room.id).toBe(12);
+        const truncated = yield* Effect.flip(room(12));
 
-      const truncated = yield* Effect.flip(room(12));
+        expect(truncated).toBeInstanceOf(ServerError);
+        expect(truncated).toMatchObject({ status: 200 });
 
-      expect(truncated).toBeInstanceOf(ServerError);
-      expect(truncated).toMatchObject({ status: 200 });
-    }).pipe(Effect.provide(layer));
-  });
+        const refused = yield* Effect.flip(
+          client.execute({ method: "GET", path: "/count" }, guarded(isNumber, "count")),
+        );
+
+        expect(refused).toBeInstanceOf(ServerError);
+        expect(refused).toMatchObject({ status: 200, message: "Unexpected count" });
+      }).pipe(Effect.provide(layer));
+    },
+  );
 });
 
 describe("readBoot", () => {

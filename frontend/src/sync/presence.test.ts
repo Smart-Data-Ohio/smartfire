@@ -11,17 +11,12 @@ import {
   Random,
   Ref,
   References,
-  Schema,
   Stream,
 } from "effect";
 import type * as Socket from "effect/socket/Socket";
 import { TestClock } from "effect/testing";
 import { vi } from "vitest";
 import { NotFound } from "../api/errors.ts";
-import {
-  ClientFrame as ClientFrameSchema,
-  type ServerFrameWire as ServerFrame,
-} from "../api/schema/sync.ts";
 import {
   FakeApi,
   meFixture,
@@ -40,7 +35,7 @@ import { SyncServices } from "./layers.ts";
 import { Lifecycle } from "./lifecycle.ts";
 import { SyncLink } from "./link.ts";
 import { HEARTBEAT_MS, type HelloActivity, IDLE_AFTER_MS, Presence } from "./presence.ts";
-import { decodeFrames } from "./protocol.ts";
+import { decodeFrames, type ServerFrame } from "./protocol.ts";
 import * as session from "./session.ts";
 import { type SyncConnection, SyncSocket, SyncSocketError } from "./socket.ts";
 import { TestLifecycle } from "./testing.ts";
@@ -938,7 +933,7 @@ describe("room presence lifecycle", () => {
 
   it("never writes present after close on the real WebSocket adapter under fiber preemption", async () => {
     interface RecordedSend {
-      readonly frame: Schema.Schema.Type<typeof ClientFrameSchema>;
+      readonly frame: ClientFrame;
       readonly visitToken: number | null;
     }
 
@@ -961,7 +956,8 @@ describe("room presence lifecycle", () => {
 
       send(data: string): void {
         sends.push({
-          frame: Schema.decodeUnknownSync(ClientFrameSchema)(JSON.parse(data)),
+          // SAFETY: the socket sends only encoded `ClientFrame`s.
+          frame: JSON.parse(data) as ClientFrame,
           visitToken: session.roomVisitToken(12),
         });
       }

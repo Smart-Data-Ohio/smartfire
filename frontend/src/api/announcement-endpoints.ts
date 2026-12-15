@@ -6,11 +6,7 @@ import { Effect } from "effect";
 import type { AnnouncementFollows } from "../gen/AnnouncementFollows.ts";
 import type { MessageDTO } from "../gen/MessageDTO.ts";
 import type { Room } from "../gen/Room.ts";
-import { call, get, noContent } from "./call.ts";
-import { AnnouncementFollows as AnnouncementFollowsSchema } from "./schema/announcements.ts";
-import { MessageDTO as MessageSchema } from "./schema/message.ts";
-import { Room as RoomSchema } from "./schema/room.ts";
-import { wire } from "./wire.ts";
+import { call, get, noContent, wire } from "./call.ts";
 
 /** Makes the room an announcement room, or an ordinary one again. Its creator and administrators. */
 export const setAnnouncement = Effect.fn("api.setAnnouncement")(function* (
@@ -19,7 +15,7 @@ export const setAnnouncement = Effect.fn("api.setAnnouncement")(function* (
 ) {
   return yield* call(
     { method: "PUT", path: `/rooms/${roomId}/announcement`, body: { announcement } },
-    wire<Room>(RoomSchema),
+    wire<Room>(),
   );
 });
 
@@ -27,15 +23,12 @@ export const setAnnouncement = Effect.fn("api.setAnnouncement")(function* (
 export const publishMessage = Effect.fn("api.publishMessage")(function* (messageId: number) {
   return yield* call(
     { method: "POST", path: `/messages/${messageId}/publish` },
-    wire<MessageDTO>(MessageSchema),
+    wire<MessageDTO>(),
   );
 });
 
 export const announcementFollows = Effect.fn("api.announcementFollows")(function* (roomId: number) {
-  return yield* call(
-    get(`/rooms/${roomId}/announcement_follows`),
-    wire<AnnouncementFollows>(AnnouncementFollowsSchema),
-  );
+  return yield* call(get(`/rooms/${roomId}/announcement_follows`), wire<AnnouncementFollows>());
 });
 
 /** `targetRoomId` follows `sourceRoomId`. Answers the source room's follows. */
@@ -49,7 +42,7 @@ export const followAnnouncements = Effect.fn("api.followAnnouncements")(function
       path: `/rooms/${sourceRoomId}/announcement_follows`,
       body: { targetRoomId },
     },
-    wire<AnnouncementFollows>(AnnouncementFollowsSchema),
+    wire<AnnouncementFollows>(),
   );
 });
 

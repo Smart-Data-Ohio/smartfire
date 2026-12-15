@@ -6,16 +6,10 @@ import type { EventDetail } from "../gen/EventDetail.ts";
 import type { EventForm } from "../gen/EventForm.ts";
 import type { EventList } from "../gen/EventList.ts";
 import type { UpdateEvent } from "../gen/UpdateEvent.ts";
-import { call, get } from "./call.ts";
-import {
-  EventDetail as EventDetailSchema,
-  EventForm as EventFormSchema,
-  EventList as EventListSchema,
-} from "./schema/events.ts";
-import { wire } from "./wire.ts";
+import { call, get, wire } from "./call.ts";
 
 export const events = Effect.fn("api.events")(function* (roomId: number) {
-  return yield* call(get(`/rooms/${roomId}/events`), wire<EventList>(EventListSchema));
+  return yield* call(get(`/rooms/${roomId}/events`), wire<EventList>());
 });
 
 /**
@@ -46,21 +40,15 @@ export const newEvent = Effect.fn("api.newEvent")(function* (
     }
   }
 
-  return yield* call(get(`/rooms/${roomId}/events/new`, query), wire<EventForm>(EventFormSchema));
+  return yield* call(get(`/rooms/${roomId}/events/new`, query), wire<EventForm>());
 });
 
 export const event = Effect.fn("api.event")(function* (roomId: number, eventId: number) {
-  return yield* call(
-    get(`/rooms/${roomId}/events/${eventId}`),
-    wire<EventDetail>(EventDetailSchema),
-  );
+  return yield* call(get(`/rooms/${roomId}/events/${eventId}`), wire<EventDetail>());
 });
 
 export const editEvent = Effect.fn("api.editEvent")(function* (roomId: number, eventId: number) {
-  return yield* call(
-    get(`/rooms/${roomId}/events/${eventId}/edit`),
-    wire<EventForm>(EventFormSchema),
-  );
+  return yield* call(get(`/rooms/${roomId}/events/${eventId}/edit`), wire<EventForm>());
 });
 
 export const createEvent = Effect.fn("api.createEvent")(function* (
@@ -69,7 +57,7 @@ export const createEvent = Effect.fn("api.createEvent")(function* (
 ) {
   return yield* call(
     { method: "POST", path: `/rooms/${roomId}/events`, body },
-    wire<EventDetail>(EventDetailSchema),
+    wire<EventDetail>(),
   );
 });
 
@@ -80,7 +68,7 @@ export const updateEvent = Effect.fn("api.updateEvent")(function* (
 ) {
   return yield* call(
     { method: "PATCH", path: `/rooms/${roomId}/events/${eventId}`, body },
-    wire<EventDetail>(EventDetailSchema),
+    wire<EventDetail>(),
   );
 });
 
@@ -91,6 +79,6 @@ export const cancelEvent = Effect.fn("api.cancelEvent")(function* (
 ) {
   return yield* call(
     { method: "PATCH", path: `/rooms/${roomId}/events/${eventId}/cancel`, body },
-    wire<EventDetail>(EventDetailSchema),
+    wire<EventDetail>(),
   );
 });

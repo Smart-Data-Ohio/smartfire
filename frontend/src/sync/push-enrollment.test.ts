@@ -1,7 +1,5 @@
-import { Schema } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { addressBar } from "../api/client.ts";
-import { AuthResponse } from "../api/schema/auth.ts";
 import { meFixture } from "../api/testing.ts";
 import type { CreatePushSubscription } from "../gen/CreatePushSubscription.ts";
 import type { PushSubscriptionList } from "../gen/PushSubscriptionList.ts";
@@ -1051,13 +1049,11 @@ describe("signing this browser out", () => {
     localStorage.clear();
   });
 
-  /** The server's answer, decoded as the app decodes it; `ownerId` is whose row it removed. */
+  /** The server's answer; `ownerId` is whose row it removed. */
   const signedOut = (pushSubscriptionRemoved: boolean, ownerId?: number): SignOutAnswer => {
-    const wire = { kind: "navigate", location: "/session/new", pushSubscriptionRemoved };
+    const wire = { kind: "navigate", location: "/session/new", pushSubscriptionRemoved } as const;
 
-    return Schema.decodeUnknownSync(AuthResponse)(
-      ownerId === undefined ? wire : { ...wire, pushSubscriptionOwnerId: ownerId },
-    );
+    return ownerId === undefined ? wire : { ...wire, pushSubscriptionOwnerId: ownerId };
   };
 
   /** Lets every pending promise and timer callback run. */

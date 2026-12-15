@@ -1,7 +1,4 @@
-import { Schema } from "effect";
 import { describe, expect, it } from "vitest";
-import { GifCategoryList, GifConfig, GifList, GifSuggestions } from "../../src/api/schema/gif.ts";
-import { CreateMessage, MessageDTO as MessageSchema } from "../../src/api/schema/message.ts";
 import type { GifList as GifListWire } from "../../src/gen/GifList.ts";
 import type { MessageDTO } from "../../src/gen/MessageDTO.ts";
 import type { ThreadCreated } from "../../src/gen/ThreadCreated.ts";
@@ -16,23 +13,21 @@ describe("GIF picker API fixtures", () => {
   it("decodes config, search, categories and terms without a provider key", async () => {
     const { server } = harness();
 
-    expect(Schema.decodeUnknownSync(GifConfig)(await get(server, "/api/v1/gifs/config"))).toEqual({
+    expect(await get(server, "/api/v1/gifs/config")).toEqual({
       enabled: true,
     });
     const trending = await get<GifListWire>(server, "/api/v1/gifs/trending");
-
-    Schema.decodeUnknownSync(GifList)(trending);
     expect(trending.items).toEqual(GIF_FIXTURES);
     expect((await get<GifListWire>(server, "/api/v1/gifs/search?q=hello")).items).toEqual([
       GIF_FIXTURES[0],
     ]);
     expect((await get<GifListWire>(server, "/api/v1/gifs/trending?page=2")).items).toEqual([]);
-    Schema.decodeUnknownSync(GifCategoryList)(await get(server, "/api/v1/gifs/categories"));
+    await get(server, "/api/v1/gifs/categories");
 
     for (const path of ["suggestions", "autocomplete"]) {
-      expect(
-        Schema.decodeUnknownSync(GifSuggestions)(await get(server, `/api/v1/gifs/${path}?q=he`)),
-      ).toEqual({ suggestions: ["hello", "hello there", "cheer"] });
+      expect(await get(server, `/api/v1/gifs/${path}?q=he`)).toEqual({
+        suggestions: ["hello", "hello there", "cheer"],
+      });
     }
 
     for (const item of trending.items) {
@@ -62,8 +57,6 @@ describe("GIF picker API fixtures", () => {
       attachmentSignedId: null,
     });
 
-    Schema.decodeUnknownSync(CreateMessage)(body);
-
     const message = await expectStatus<MessageDTO>(
       server,
       "POST",
@@ -72,7 +65,6 @@ describe("GIF picker API fixtures", () => {
       201,
     );
 
-    Schema.decodeUnknownSync(MessageSchema)(message);
     const file = message.attachments?.[0];
 
     expect(file?.filename).toBe("Hello-Wave.gif");

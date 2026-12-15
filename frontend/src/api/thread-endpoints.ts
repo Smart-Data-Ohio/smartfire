@@ -3,7 +3,6 @@ import { Effect } from "effect";
 import type { AddThreadAccessMember } from "../gen/AddThreadAccessMember.ts";
 import type { CreateMessage } from "../gen/CreateMessage.ts";
 import type { CreateThread } from "../gen/CreateThread.ts";
-import type { MessageDTO } from "../gen/MessageDTO.ts";
 import type { MessagePage } from "../gen/MessagePage.ts";
 import type { ThreadAccessMembers } from "../gen/ThreadAccessMembers.ts";
 import type { ThreadCreated } from "../gen/ThreadCreated.ts";
@@ -13,29 +12,17 @@ import type { ThreadInvolvement } from "../gen/ThreadInvolvement.ts";
 import type { ThreadList } from "../gen/ThreadList.ts";
 import type { ThreadMembershipState } from "../gen/ThreadMembershipState.ts";
 import type { UpdateThread } from "../gen/UpdateThread.ts";
-import { call, get, noContent } from "./call.ts";
-import { cursorQuery, type PageCursor } from "./endpoints.ts";
-import { MessagePage as MessagePageSchema, MessageDTO as MessageSchema } from "./schema/message.ts";
-import {
-  ThreadAccessMembers as ThreadAccessMembersSchema,
-  ThreadCreated as ThreadCreatedSchema,
-  ThreadDetail as ThreadDetailSchema,
-  ThreadList as ThreadListSchema,
-  ThreadMembershipState as ThreadMembershipStateSchema,
-} from "./schema/thread.ts";
-import { wire } from "./wire.ts";
+import { call, get, noContent, wire } from "./call.ts";
+import { cursorQuery, type PageCursor, sentMessage } from "./endpoints.ts";
 
 /** `GET /rooms/:id/threads?state=`: the room's threads, most recently active first. */
 export const threads = Effect.fn("api.threads")(function* (roomId: number, state: ThreadFilter) {
-  return yield* call(
-    get(`/rooms/${roomId}/threads`, { state }),
-    wire<ThreadList>(ThreadListSchema),
-  );
+  return yield* call(get(`/rooms/${roomId}/threads`, { state }), wire<ThreadList>());
 });
 
 /** `GET /threads/:id`: the pane's header data. */
 export const thread = Effect.fn("api.thread")(function* (threadId: number) {
-  return yield* call(get(`/threads/${threadId}`), wire<ThreadDetail>(ThreadDetailSchema));
+  return yield* call(get(`/threads/${threadId}`), wire<ThreadDetail>());
 });
 
 /** `GET /threads/:id/messages`: a page of replies, paged like a room's timeline. */
@@ -45,7 +32,7 @@ export const threadMessages = Effect.fn("api.threadMessages")(function* (
 ) {
   return yield* call(
     get(`/threads/${threadId}/messages`, cursorQuery(cursor)),
-    wire<MessagePage>(MessagePageSchema),
+    wire<MessagePage>(),
   );
 });
 
@@ -54,10 +41,7 @@ export const createThreadMessage = Effect.fn("api.createThreadMessage")(function
   threadId: number,
   body: CreateMessage,
 ) {
-  return yield* call(
-    { method: "POST", path: `/threads/${threadId}/messages`, body },
-    wire<MessageDTO>(MessageSchema),
-  );
+  return yield* call({ method: "POST", path: `/threads/${threadId}/messages`, body }, sentMessage);
 });
 
 /** `POST /rooms/:id/threads`: starts a thread on a root message with its first reply. */
@@ -67,7 +51,7 @@ export const createThread = Effect.fn("api.createThread")(function* (
 ) {
   return yield* call(
     { method: "POST", path: `/rooms/${roomId}/threads`, body },
-    wire<ThreadCreated>(ThreadCreatedSchema),
+    wire<ThreadCreated>(),
   );
 });
 
@@ -76,10 +60,7 @@ export const updateThread = Effect.fn("api.updateThread")(function* (
   threadId: number,
   body: UpdateThread,
 ) {
-  return yield* call(
-    { method: "PATCH", path: `/threads/${threadId}`, body },
-    wire<ThreadDetail>(ThreadDetailSchema),
-  );
+  return yield* call({ method: "PATCH", path: `/threads/${threadId}`, body }, wire<ThreadDetail>());
 });
 
 /** `DELETE /threads/:id` (204): deletes it and its replies; `thread.removed` follows. */
@@ -96,7 +77,7 @@ export const joinThread = Effect.fn("api.joinThread")(function* (
     involvement === null
       ? { method: "DELETE", path: `/threads/${threadId}/join` }
       : { method: "POST", path: `/threads/${threadId}/join`, body: { involvement } },
-    wire<ThreadMembershipState>(ThreadMembershipStateSchema),
+    wire<ThreadMembershipState>(),
   );
 });
 
@@ -104,7 +85,7 @@ export const joinThread = Effect.fn("api.joinThread")(function* (
 export const markThreadRead = Effect.fn("api.markThreadRead")(function* (threadId: number) {
   return yield* call(
     { method: "POST", path: `/threads/${threadId}/read` },
-    wire<ThreadMembershipState>(ThreadMembershipStateSchema),
+    wire<ThreadMembershipState>(),
   );
 });
 
@@ -112,10 +93,7 @@ export const markThreadRead = Effect.fn("api.markThreadRead")(function* (threadI
 export const threadAccessMembers = Effect.fn("api.threadAccessMembers")(function* (
   threadId: number,
 ) {
-  return yield* call(
-    get(`/threads/${threadId}/members`),
-    wire<ThreadAccessMembers>(ThreadAccessMembersSchema),
-  );
+  return yield* call(get(`/threads/${threadId}/members`), wire<ThreadAccessMembers>());
 });
 
 export const addThreadAccessMember = Effect.fn("api.addThreadAccessMember")(function* (
@@ -124,7 +102,7 @@ export const addThreadAccessMember = Effect.fn("api.addThreadAccessMember")(func
 ) {
   return yield* call(
     { method: "POST", path: `/threads/${threadId}/members`, body },
-    wire<ThreadAccessMembers>(ThreadAccessMembersSchema),
+    wire<ThreadAccessMembers>(),
   );
 });
 

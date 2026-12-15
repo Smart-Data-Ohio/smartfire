@@ -1,12 +1,5 @@
-import { Schema } from "effect";
 import { describe, expect, it } from "vitest";
-import { ApiErrorResponse } from "../../src/api/errors.ts";
-import { CreateMessage, MessageDTO as MessageSchema } from "../../src/api/schema/message.ts";
-import {
-  StickerCatalog as CatalogSchema,
-  MessageSticker,
-  UpdateSticker,
-} from "../../src/api/schema/sticker.ts";
+import { isApiErrorResponse } from "../../src/api/errors.ts";
 import type { DirectUpload } from "../../src/gen/DirectUpload.ts";
 import type { MessageDTO } from "../../src/gen/MessageDTO.ts";
 import type { StickerCatalog } from "../../src/gen/StickerCatalog.ts";
@@ -48,8 +41,6 @@ describe("sticker contracts and mock routes", () => {
   it("seeds static, GIF and APNG media with usable private original and still URLs", async () => {
     const { server } = harness();
     const catalog = await get<StickerCatalog>(server, "/api/v1/stickers");
-
-    Schema.decodeUnknownSync(CatalogSchema)(catalog);
     expect(catalog.capacity).toBe(60);
     expect(catalog.stickers).toHaveLength(3);
 
@@ -71,17 +62,6 @@ describe("sticker contracts and mock routes", () => {
       expect(still.contentType).toBe("image/png");
       expect(still.bytes).toEqual(STICKER_PNG);
     }
-
-    Schema.decodeUnknownSync(CreateMessage)({
-      clientMessageId: "sticker-only",
-      markdownSource: "",
-      stickerId: 2,
-      replyToMessageId: null,
-      replyNotifyAuthor: null,
-      attachmentSignedId: null,
-    });
-    Schema.decodeUnknownSync(UpdateSticker)({ name: "Wave", description: "Hello", tags: "👋" });
-    expect(() => Schema.decodeUnknownSync(MessageSticker)({ kind: "deleted", id: 2 })).toThrow();
   });
 
   it("posts one sticker with or without text, validates ids, and publishes deleted placeholders", async () => {
@@ -106,7 +86,6 @@ describe("sticker contracts and mock routes", () => {
         201,
       );
 
-      Schema.decodeUnknownSync(MessageSchema)(message);
       expect(message.sticker).toMatchObject({
         kind: "available",
         id: 2,
@@ -134,7 +113,6 @@ describe("sticker contracts and mock routes", () => {
     );
 
     expect(again.sticker).toEqual({ kind: "deleted", name: "Waving" });
-    Schema.decodeUnknownSync(MessageSchema)(again);
 
     const edited = await expectStatus<MessageDTO>(
       server,
@@ -217,7 +195,7 @@ describe("sticker contracts and mock routes", () => {
     });
 
     expect(refused.status).toBe(422);
-    Schema.decodeUnknownSync(ApiErrorResponse)(refused.json);
+    expect(isApiErrorResponse(refused.json)).toBe(true);
     expect(field(field(refused.json, "error"), "_tag")).toBe("StickerLimitReached");
 
     await expectStatus(server, "DELETE", "/api/v1/admin/stickers/1", null, 200);

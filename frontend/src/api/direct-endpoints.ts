@@ -4,26 +4,18 @@ import type { DirectCandidateList } from "../gen/DirectCandidateList.ts";
 import type { RoomDetail } from "../gen/RoomDetail.ts";
 import type { SidebarRow } from "../gen/SidebarRow.ts";
 import type { Switcher } from "../gen/Switcher.ts";
-import { call, get, noContent } from "./call.ts";
-import { DirectCandidateList as DirectCandidateListSchema } from "./schema/direct.ts";
-import { RoomDetail as RoomDetailSchema } from "./schema/room.ts";
-import { SidebarRow as SidebarRowSchema } from "./schema/sidebar.ts";
-import { Switcher as SwitcherSchema } from "./schema/switcher.ts";
-import { wire } from "./wire.ts";
+import { call, get, noContent, wire } from "./call.ts";
 
 /** `GET /directs/candidates`: everyone the viewer can message. */
 export const directCandidates = Effect.fn("api.directCandidates")(function* () {
-  return yield* call(
-    get("/directs/candidates"),
-    wire<DirectCandidateList>(DirectCandidateListSchema),
-  );
+  return yield* call(get("/directs/candidates"), wire<DirectCandidateList>());
 });
 
 /** `POST /directs`: opens (or finds) the DM with exactly these people. */
 export const createDirect = Effect.fn("api.createDirect")(function* (userIds: readonly number[]) {
   return yield* call(
     { method: "POST", path: "/directs", body: { userIds: [...userIds] } },
-    wire<SidebarRow>(SidebarRowSchema),
+    wire<SidebarRow>(),
   );
 });
 
@@ -34,7 +26,7 @@ export const addDirectMembers = Effect.fn("api.addDirectMembers")(function* (
 ) {
   return yield* call(
     { method: "POST", path: `/directs/${roomId}/members`, body: { userIds: [...userIds] } },
-    wire<RoomDetail>(RoomDetailSchema),
+    wire<RoomDetail>(),
   );
 });
 
@@ -45,7 +37,7 @@ export const renameDirect = Effect.fn("api.renameDirect")(function* (
 ) {
   return yield* call(
     { method: "PATCH", path: `/directs/${roomId}`, body: { name } },
-    wire<RoomDetail>(RoomDetailSchema),
+    wire<RoomDetail>(),
   );
 });
 
@@ -59,13 +51,10 @@ export const closeDirect = Effect.fn("api.closeDirect")(function* (roomId: numbe
 
 /** `DELETE /directs/:id/close`: puts a closed DM back in the viewer's sidebar; answers its row. */
 export const reopenDirect = Effect.fn("api.reopenDirect")(function* (roomId: number) {
-  return yield* call(
-    { method: "DELETE", path: `/directs/${roomId}/close` },
-    wire<SidebarRow>(SidebarRowSchema),
-  );
+  return yield* call({ method: "DELETE", path: `/directs/${roomId}/close` }, wire<SidebarRow>());
 });
 
 /** `GET /switcher`: rooms, people and recent threads; the client ranks. */
 export const switcher = Effect.fn("api.switcher")(function* () {
-  return yield* call(get("/switcher"), wire<Switcher>(SwitcherSchema));
+  return yield* call(get("/switcher"), wire<Switcher>());
 });

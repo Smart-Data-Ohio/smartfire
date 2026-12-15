@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from "@effect/vitest";
-import { Deferred, Effect, Fiber, Layer, Option, Schema } from "effect";
+import { Deferred, Effect, Fiber, Layer, Option } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { ApiClient, ApiConfig, type ApiRequest, Navigation } from "../api/client.ts";
-import { ApiErrorResponse, SudoRequired, TwoFactorRequired } from "../api/errors.ts";
+import { SudoRequired, TwoFactorRequired } from "../api/errors.ts";
+import { isString, type Json, parseWith, struct } from "../api/json.ts";
 import { connectGoogle } from "../api/settings-endpoints.ts";
 import { onTwoFactorRequirement } from "../api/two-factor-gate.ts";
 import type { SudoMethod } from "../gen/SudoMethod.ts";
@@ -42,8 +43,6 @@ interface Reply {
   readonly truncated?: boolean;
 }
 
-const encodeErrorBody = Schema.encodeSync(ApiErrorResponse);
-
 /** The server's pending request for `seen`, as `require_sudo_mode` records it. */
 const retryOf = (seen: Seen | null): SudoRetry | null =>
   seen === null ? null : { method: seen.method, path: seen.path, returnTo: "/app/admin/styles" };
@@ -60,7 +59,7 @@ const required = (
 /** The 403 a guarded write (`seen`) answers while the confirmation has lapsed. */
 const held = (methods?: readonly SudoMethod[], seen: Seen | null = null): Reply => ({
   status: 403,
-  body: encodeErrorBody({ error: required(methods, seen) }),
+  body: { error: required(methods, seen) },
 });
 
 const refused: Reply = {
@@ -256,7 +255,7 @@ function harness(
   return { layer: layerOf(gate), seen, assigned, gate, page, duplicate };
 }
 
-const anyJson = (json: Schema.Json) => Effect.succeed(json);
+const anyJson = (json: Json) => Effect.succeed(json);
 
 /** Sends `request` on the client under test. */
 const send = (request: ApiRequest) =>
@@ -342,7 +341,7 @@ describe("the confirmation gate", () => {
       requirement: { kind: "setup", location: "http://campfire.test/two_factor_setup" },
     });
 
-    const gated: Reply = { status: 403, body: encodeErrorBody({ error: enroll }) };
+    const gated: Reply = { status: 403, body: { error: enroll } };
     const reported: unknown[] = [];
 
     // The first write meets the setup gate; the second is held, then meets it on its replay.
@@ -682,9 +681,8 @@ describe("the confirmation gate", () => {
   });
 });
 
-const decodeGoogleStart = Schema.decodeUnknownSync(
-  Schema.fromJsonString(Schema.Struct({ attempt: Schema.optionalKey(Schema.String) })),
-);
+const decodeGoogleStart = (text: string) =>
+  Option.getOrThrow(parseWith(text, struct({}, { attempt: isString })));
 
 /** The fake server's confirmation state, as `require_sudo_mode` and `sudos#continue` keep it. */
 interface Server {

@@ -4,7 +4,7 @@
  * belong to the composer that asked. Failures reject with an `ActionError` whose message is fit
  * to show. Scheduled messages live in the store: `actions.scheduled` in runtime.ts.
  */
-import { Schema } from "effect";
+import { Option } from "effect";
 import {
   previewMessage,
   runSlashCommand,
@@ -12,6 +12,7 @@ import {
   suggestIcons,
   suggestUsers,
 } from "../api/composer-endpoints.ts";
+import { arrayOf, type Guarded, isInt, isString, parseWith, struct } from "../api/json.ts";
 import { stickerCatalog } from "../api/sticker-endpoints.ts";
 import type { CommandValues } from "../gen/CommandValues.ts";
 import type { Icon } from "../gen/Icon.ts";
@@ -21,28 +22,21 @@ import type { StickerCatalog } from "../gen/StickerCatalog.ts";
 import type { UserSuggestion } from "../gen/UserSuggestion.ts";
 import { runAction } from "./runtime.ts";
 
-const DraftMention = Schema.Struct({
-  start: Schema.Int,
-  text: Schema.String,
-  token: Schema.String,
-});
+const isDraftMention = struct({ start: isInt, text: isString, token: isString });
 
-export type DraftMention = typeof DraftMention.Type;
+export type DraftMention = Guarded<typeof isDraftMention>;
 
-export const decodeDraftMentions = Schema.decodeUnknownSync(
-  Schema.fromJsonString(Schema.Array(DraftMention)),
-);
+/** The mention ranges a draft kept in storage; none when they aren't readable. */
+export const decodeDraftMentions = (text: string): readonly DraftMention[] =>
+  Option.getOrElse(parseWith(text, arrayOf(isDraftMention)), () => []);
 
-const DraftSuppressedEmoticon = Schema.Struct({
-  start: Schema.Int,
-  raw: Schema.String,
-});
+const isDraftSuppressedEmoticon = struct({ start: isInt, raw: isString });
 
-export type DraftSuppressedEmoticon = typeof DraftSuppressedEmoticon.Type;
+export type DraftSuppressedEmoticon = Guarded<typeof isDraftSuppressedEmoticon>;
 
-export const decodeDraftSuppressedEmoticons = Schema.decodeUnknownSync(
-  Schema.fromJsonString(Schema.Array(DraftSuppressedEmoticon)),
-);
+/** The reverted emoticon ranges a draft kept in storage; none when they aren't readable. */
+export const decodeDraftSuppressedEmoticons = (text: string): readonly DraftSuppressedEmoticon[] =>
+  Option.getOrElse(parseWith(text, arrayOf(isDraftSuppressedEmoticon)), () => []);
 
 export const composerActions = {
   /** People to `@`-mention in the room, matching `query` anywhere in the name. */

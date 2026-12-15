@@ -10,18 +10,11 @@ import type { AdminOAuthClientList } from "../gen/AdminOAuthClientList.ts";
 import type { ApproveOAuthAuthorization } from "../gen/ApproveOAuthAuthorization.ts";
 import type { OAuthConsent } from "../gen/OAuthConsent.ts";
 import type { OAuthRedirect } from "../gen/OAuthRedirect.ts";
-import { call, get } from "./call.ts";
-import {
-  AdminOAuthClientList as AdminOAuthClientListSchema,
-  AdminOAuthClient as AdminOAuthClientSchema,
-  OAuthConsent as OAuthConsentSchema,
-  OAuthRedirect as OAuthRedirectSchema,
-} from "./schema/oauth.ts";
-import { wire } from "./wire.ts";
+import { call, get, wire } from "./call.ts";
 
 const ROOT = "/oauth/authorizations";
 
-const redirectReply = wire<OAuthRedirect>(OAuthRedirectSchema);
+const redirectReply = wire<OAuthRedirect>();
 
 /** The authorization's path segment, kept to what the server mints (base64url). */
 function authorization(publicId: string): string {
@@ -30,7 +23,7 @@ function authorization(publicId: string): string {
 
 /** `GET /oauth/authorizations/:publicId`: 404 once it has expired, been used, or isn't yours. */
 export const oauthConsent = Effect.fn("api.oauthConsent")(function* (publicId: string) {
-  return yield* call(get(authorization(publicId)), wire<OAuthConsent>(OAuthConsentSchema));
+  return yield* call(get(authorization(publicId)), wire<OAuthConsent>());
 });
 
 /** `POST …/approve`: the agent, its access and the connection in one write; the client's callback. */
@@ -54,11 +47,11 @@ export const denyOAuth = Effect.fn("api.denyOAuth")(function* (publicId: string)
 
 const ADMIN = "/admin/oauth_clients";
 
-const clientReply = wire<AdminOAuthClient>(AdminOAuthClientSchema);
+const clientReply = wire<AdminOAuthClient>();
 
 /** `GET /admin/oauth_clients`: the clients that have connected, or are blocked. */
 export const oauthClients = Effect.fn("api.oauthClients")(function* () {
-  return yield* call(get(ADMIN), wire<AdminOAuthClientList>(AdminOAuthClientListSchema));
+  return yield* call(get(ADMIN), wire<AdminOAuthClientList>());
 });
 
 /** `PUT /admin/oauth_clients/:id/block`, or `DELETE` to unblock. */

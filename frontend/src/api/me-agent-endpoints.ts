@@ -15,33 +15,24 @@ import type { PersonalCredentialCreated } from "../gen/PersonalCredentialCreated
 import type { PersonalCredentialList } from "../gen/PersonalCredentialList.ts";
 import type { RotatePersonalCredential } from "../gen/RotatePersonalCredential.ts";
 import type { UpdatePersonalAgent } from "../gen/UpdatePersonalAgent.ts";
-import { call, get } from "./call.ts";
-import { BotRemoved as BotRemovedSchema } from "./schema/bots.ts";
-import {
-  PersonalAgentCreated as PersonalAgentCreatedSchema,
-  PersonalAgentList as PersonalAgentListSchema,
-  PersonalAgent as PersonalAgentSchema,
-  PersonalCredentialCreated as PersonalCredentialCreatedSchema,
-  PersonalCredentialList as PersonalCredentialListSchema,
-} from "./schema/me-agents.ts";
-import { wire } from "./wire.ts";
+import { call, get, wire } from "./call.ts";
 
 const ROOT = "/me/agents";
 
-const agentReply = wire<PersonalAgent>(PersonalAgentSchema);
+const agentReply = wire<PersonalAgent>();
 
-const issuedReply = wire<PersonalCredentialCreated>(PersonalCredentialCreatedSchema);
+const issuedReply = wire<PersonalCredentialCreated>();
 
 /** `GET /me/agents`: your agents, and the workspace's policy for them. */
 export const meAgents = Effect.fn("api.meAgents")(function* () {
-  return yield* call(get(ROOT), wire<PersonalAgentList>(PersonalAgentListSchema));
+  return yield* call(get(ROOT), wire<PersonalAgentList>());
 });
 
 /** `POST /me/agents`: the agent, its rooms and abilities and its first token, in one write. */
 export const createMeAgent = Effect.fn("api.createMeAgent")(function* (body: CreatePersonalAgent) {
   return yield* call(
     { method: "POST", path: ROOT, body, secret: true },
-    wire<PersonalAgentCreated>(PersonalAgentCreatedSchema),
+    wire<PersonalAgentCreated>(),
   );
 });
 
@@ -69,10 +60,7 @@ export const setMeAgentPaused = Effect.fn("api.setMeAgentPaused")(function* (
 
 /** `DELETE /me/agents/:id`: deactivates the agent's bot; its tokens stop working. */
 export const removeMeAgent = Effect.fn("api.removeMeAgent")(function* (agentId: number) {
-  return yield* call(
-    { method: "DELETE", path: `${ROOT}/${agentId}` },
-    wire<BotRemoved>(BotRemovedSchema),
-  );
+  return yield* call({ method: "DELETE", path: `${ROOT}/${agentId}` }, wire<BotRemoved>());
 });
 
 /** `PUT /me/agents/:id/access`: replaces its rooms and abilities. */
@@ -118,6 +106,6 @@ export const revokeMeAgentToken = Effect.fn("api.revokeMeAgentToken")(function* 
 ) {
   return yield* call(
     { method: "DELETE", path: `${ROOT}/${agentId}/credentials/${credentialId}` },
-    wire<PersonalCredentialList>(PersonalCredentialListSchema),
+    wire<PersonalCredentialList>(),
   );
 });

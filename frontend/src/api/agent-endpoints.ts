@@ -1,6 +1,6 @@
 /**
  * The S4 agent endpoints: the directory, an agent's profile, its approval requests (and deciding
- * one) and its event ledger. Each validates the reply with its pinned schema (see endpoints.ts).
+ * one) and its event ledger. Each types the reply as its generated DTO (see endpoints.ts).
  */
 import { Effect } from "effect";
 import type { AgentApproval } from "../gen/AgentApproval.ts";
@@ -11,19 +11,11 @@ import type { AgentDirectory } from "../gen/AgentDirectory.ts";
 import type { AgentLedgerPage } from "../gen/AgentLedgerPage.ts";
 import type { AgentProfile } from "../gen/AgentProfile.ts";
 import type { DecideApproval } from "../gen/DecideApproval.ts";
-import { call, get } from "./call.ts";
-import {
-  AgentApprovalPage as AgentApprovalPageSchema,
-  AgentApproval as AgentApprovalSchema,
-  AgentDirectory as AgentDirectorySchema,
-  AgentLedgerPage as AgentLedgerPageSchema,
-  AgentProfile as AgentProfileSchema,
-} from "./schema/agents.ts";
-import { wire } from "./wire.ts";
+import { call, get, wire } from "./call.ts";
 
 /** `GET /agents`: every agent, active ones first, then by name; not paged. A bot gets a 403. */
 export const agentDirectory = Effect.fn("api.agentDirectory")(function* () {
-  return yield* call(get("/agents"), wire<AgentDirectory>(AgentDirectorySchema));
+  return yield* call(get("/agents"), wire<AgentDirectory>());
 });
 
 /**
@@ -31,7 +23,7 @@ export const agentDirectory = Effect.fn("api.agentDirectory")(function* () {
  * administrator or the agent's owner; an unknown agent is a 404.
  */
 export const agentProfile = Effect.fn("api.agentProfile")(function* (agentId: number) {
-  return yield* call(get(`/agents/${agentId}`), wire<AgentProfile>(AgentProfileSchema));
+  return yield* call(get(`/agents/${agentId}`), wire<AgentProfile>());
 });
 
 /** A page's query: the filter when there is one, and `before` past the first page. */
@@ -65,7 +57,7 @@ export const agentApprovals = Effect.fn("api.agentApprovals")(function* (
 ) {
   return yield* call(
     get(`/agents/${agentId}/approvals`, pageQuery("status", status, before)),
-    wire<AgentApprovalPage>(AgentApprovalPageSchema),
+    wire<AgentApprovalPage>(),
   );
 });
 
@@ -79,7 +71,7 @@ export const decideApproval = Effect.fn("api.decideApproval")(function* (
 ) {
   return yield* call(
     { method: "PATCH", path: `/agent_approvals/${approvalId}`, body },
-    wire<AgentApproval>(AgentApprovalSchema),
+    wire<AgentApproval>(),
   );
 });
 
@@ -94,6 +86,6 @@ export const agentLedger = Effect.fn("api.agentLedger")(function* (
 ) {
   return yield* call(
     get(`/agents/${agentId}/events`, pageQuery("outcome", outcome, before)),
-    wire<AgentLedgerPage>(AgentLedgerPageSchema),
+    wire<AgentLedgerPage>(),
   );
 });

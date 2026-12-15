@@ -11,35 +11,24 @@ import type { StageState } from "../gen/StageState.ts";
 import type { StageStream } from "../gen/StageStream.ts";
 import type { StreamQuality } from "../gen/StreamQuality.ts";
 import { gatedFetch } from "../lib/network-gate.ts";
-import { call, get, noContent } from "./call.ts";
+import { call, get, noContent, wire } from "./call.ts";
 import { ApiClient, ApiConfig } from "./client.ts";
-import {
-  HuddleCredentials as HuddleCredentialsSchema,
-  HuddleDetail as HuddleDetailSchema,
-  HuddlePresenceList as HuddlePresenceListSchema,
-} from "./schema/huddle.ts";
-import {
-  StageDetail as StageDetailSchema,
-  StageState as StageStateSchema,
-  StageStream as StageStreamSchema,
-} from "./schema/stage.ts";
-import { wire } from "./wire.ts";
 
 /** `GET /huddles`: every call in the viewer's rooms (the sidebar's aggregate poll). */
 export const huddles = Effect.fn("api.huddles")(function* () {
-  return yield* call(get("/huddles"), wire<HuddlePresenceList>(HuddlePresenceListSchema));
+  return yield* call(get("/huddles"), wire<HuddlePresenceList>());
 });
 
 /** `GET /rooms/:id/huddle`: one room's call; a 401, 403 or 404 means the viewer's access ended. */
 export const huddle = Effect.fn("api.huddle")(function* (roomId: number) {
-  return yield* call(get(`/rooms/${roomId}/huddle`), wire<HuddleDetail>(HuddleDetailSchema));
+  return yield* call(get(`/rooms/${roomId}/huddle`), wire<HuddleDetail>());
 });
 
 /** `POST /rooms/:id/huddle`: a fresh grant and its LiveKit credentials. */
 export const joinHuddle = Effect.fn("api.joinHuddle")(function* (roomId: number) {
   return yield* call(
     { method: "POST", path: `/rooms/${roomId}/huddle`, body: {} },
-    wire<HuddleCredentials>(HuddleCredentialsSchema),
+    wire<HuddleCredentials>(),
   );
 });
 
@@ -74,7 +63,7 @@ export const moderateHuddle = Effect.fn("api.moderateHuddle")(function* (
 
 /** `GET /rooms/:id/stage`: the roster, the live stream and every member's profile. */
 export const stage = Effect.fn("api.stage")(function* (roomId: number) {
-  return yield* call(get(`/rooms/${roomId}/stage`), wire<StageDetail>(StageDetailSchema));
+  return yield* call(get(`/rooms/${roomId}/stage`), wire<StageDetail>());
 });
 
 /** `PATCH /rooms/:id/stage/members/:membershipId`: a host moves someone between roles. */
@@ -85,7 +74,7 @@ export const changeStageRole = Effect.fn("api.changeStageRole")(function* (
 ) {
   return yield* call(
     { method: "PATCH", path: `/rooms/${roomId}/stage/members/${membershipId}`, body: { role } },
-    wire<StageState>(StageStateSchema),
+    wire<StageState>(),
   );
 });
 
@@ -93,7 +82,7 @@ export const changeStageRole = Effect.fn("api.changeStageRole")(function* (
 export const raiseHand = Effect.fn("api.raiseHand")(function* (roomId: number) {
   return yield* call(
     { method: "POST", path: `/rooms/${roomId}/stage/hand`, body: {} },
-    wire<StageState>(StageStateSchema),
+    wire<StageState>(),
   );
 });
 
@@ -108,7 +97,7 @@ export const lowerHand = Effect.fn("api.lowerHand")(function* (
     membershipId === null
       ? { method: "DELETE", path }
       : { method: "DELETE", path, query: { membershipId: String(membershipId) } },
-    wire<StageState>(StageStateSchema),
+    wire<StageState>(),
   );
 });
 
@@ -119,7 +108,7 @@ export const startStream = Effect.fn("api.startStream")(function* (
 ) {
   return yield* call(
     { method: "POST", path: `/rooms/${roomId}/stage/stream`, body: { quality } },
-    wire<StageStream>(StageStreamSchema),
+    wire<StageStream>(),
   );
 });
 

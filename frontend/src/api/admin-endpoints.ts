@@ -21,25 +21,9 @@ import type { WorkspaceIconList } from "../gen/WorkspaceIconList.ts";
 import type { WorkspaceInvite } from "../gen/WorkspaceInvite.ts";
 import type { WorkspaceInviteCreated } from "../gen/WorkspaceInviteCreated.ts";
 import type { WorkspaceInviteList } from "../gen/WorkspaceInviteList.ts";
-import { call, get } from "./call.ts";
-import {
-  AuditLogPage as AuditLogPageSchema,
-  CustomStyles as CustomStylesSchema,
-  IntegrationsHealth as IntegrationsHealthSchema,
-  PeoplePage as PeoplePageSchema,
-  PersonChange as PersonChangeSchema,
-  PersonRemoved as PersonRemovedSchema,
-  WorkspaceIconList as WorkspaceIconListSchema,
-  Workspace as WorkspaceSchema,
-} from "./schema/admin.ts";
-import {
-  WorkspaceInviteCreated as WorkspaceInviteCreatedSchema,
-  WorkspaceInviteList as WorkspaceInviteListSchema,
-  WorkspaceInvite as WorkspaceInviteSchema,
-} from "./schema/invites.ts";
-import { wire } from "./wire.ts";
+import { call, get, wire } from "./call.ts";
 
-const workspaceReply = wire<Workspace>(WorkspaceSchema);
+const workspaceReply = wire<Workspace>();
 
 /** `GET /admin/workspace`: the name, logo, join link and room-creation rule. */
 export const workspace = Effect.fn("api.adminWorkspace")(function* () {
@@ -93,14 +77,14 @@ export const resetJoinCode = Effect.fn("api.resetJoinCode")(function* () {
   return yield* call({ method: "POST", path: "/admin/workspace/join_code" }, workspaceReply);
 });
 
-const peopleReply = wire<PeoplePage>(PeoplePageSchema);
+const peopleReply = wire<PeoplePage>();
 
 /** `GET /admin/people`: administrators first, then members; `page` from `nextPage`. */
 export const people = Effect.fn("api.adminPeople")(function* (page: string | null) {
   return yield* call(get("/admin/people", page === null ? undefined : { page }), peopleReply);
 });
 
-const changeReply = wire<PersonChange>(PersonChangeSchema);
+const changeReply = wire<PersonChange>();
 
 /** `PATCH /admin/people/:id`: administrator or member. */
 export const updatePerson = Effect.fn("api.updatePerson")(function* (
@@ -115,10 +99,7 @@ export const updatePerson = Effect.fn("api.updatePerson")(function* (
 
 /** `DELETE /admin/people/:id`: removes them from the workspace for good. */
 export const removePerson = Effect.fn("api.removePerson")(function* (userId: number) {
-  return yield* call(
-    { method: "DELETE", path: `/admin/people/${userId}` },
-    wire<PersonRemoved>(PersonRemovedSchema),
-  );
+  return yield* call({ method: "DELETE", path: `/admin/people/${userId}` }, wire<PersonRemoved>());
 });
 
 /** `POST /admin/people/:id/two_factor_reset`: they set two-step sign-in up again. */
@@ -140,7 +121,7 @@ export const setGoogleLink = Effect.fn("api.setGoogleLink")(function* (
   );
 });
 
-const stylesReply = wire<CustomStyles>(CustomStylesSchema);
+const stylesReply = wire<CustomStyles>();
 
 /** `GET /admin/custom_styles`: the workspace's custom CSS. */
 export const customStyles = Effect.fn("api.customStyles")(function* () {
@@ -154,7 +135,7 @@ export const updateCustomStyles = Effect.fn("api.updateCustomStyles")(function* 
   return yield* call({ method: "PATCH", path: "/admin/custom_styles", body: { css } }, stylesReply);
 });
 
-const iconsReply = wire<WorkspaceIconList>(WorkspaceIconListSchema);
+const iconsReply = wire<WorkspaceIconList>();
 
 /** `GET /admin/icons`: the workspace's `:shortcode:` icons. */
 export const icons = Effect.fn("api.workspaceIcons")(function* () {
@@ -196,30 +177,24 @@ export const auditLog = Effect.fn("api.auditLog")(function* (
   filters: AuditLogFilters,
   page: string | null,
 ) {
-  return yield* call(
-    get("/admin/audit_log", auditLogQuery(filters, page)),
-    wire<AuditLogPage>(AuditLogPageSchema),
-  );
+  return yield* call(get("/admin/audit_log", auditLogQuery(filters, page)), wire<AuditLogPage>());
 });
 
 /** `GET /admin/integrations_health`: GitHub, Google, Fizzy, agent delivery and email. */
 export const integrationsHealth = Effect.fn("api.integrationsHealth")(function* () {
-  return yield* call(
-    get("/admin/integrations_health"),
-    wire<IntegrationsHealth>(IntegrationsHealthSchema),
-  );
+  return yield* call(get("/admin/integrations_health"), wire<IntegrationsHealth>());
 });
 
 /** `GET /admin/invites`: every private invite, newest first, without their tokens. */
 export const invites = Effect.fn("api.invites")(function* () {
-  return yield* call(get("/admin/invites"), wire<WorkspaceInviteList>(WorkspaceInviteListSchema));
+  return yield* call(get("/admin/invites"), wire<WorkspaceInviteList>());
 });
 
 /** `POST /admin/invites`: a new invite, whose link this answer alone carries. */
 export const createInvite = Effect.fn("api.createInvite")(function* (body: CreateWorkspaceInvite) {
   return yield* call(
     { method: "POST", path: "/admin/invites", body, secret: true },
-    wire<WorkspaceInviteCreated>(WorkspaceInviteCreatedSchema),
+    wire<WorkspaceInviteCreated>(),
   );
 });
 
@@ -227,6 +202,6 @@ export const createInvite = Effect.fn("api.createInvite")(function* (body: Creat
 export const revokeInvite = Effect.fn("api.revokeInvite")(function* (inviteId: number) {
   return yield* call(
     { method: "DELETE", path: `/admin/invites/${inviteId}` },
-    wire<WorkspaceInvite>(WorkspaceInviteSchema),
+    wire<WorkspaceInvite>(),
   );
 });

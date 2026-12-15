@@ -1,6 +1,6 @@
 /**
- * The live store's data model: the wire DTOs exactly as ts-rs generates them (src/gen), already
- * validated by the pinned Effect Schemas in src/api, plus the client-only shapes below. Timestamps
+ * The live store's data model: the wire DTOs exactly as ts-rs generates them (src/gen), plus the
+ * client-only shapes below. Timestamps
  * stay RFC 3339 strings: the server's fixed `YYYY-MM-DDTHH:MM:SS.mmmZ` form sorts as text.
  */
 import type { AppearancePreferences } from "../gen/AppearancePreferences.ts";

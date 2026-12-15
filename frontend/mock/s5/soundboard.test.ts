@@ -1,6 +1,4 @@
-import { Schema } from "effect";
 import { describe, expect, it } from "vitest";
-import { SoundboardCatalog as SoundboardCatalogSchema } from "../../src/api/schema/soundboard.ts";
 import type { DirectUpload } from "../../src/gen/DirectUpload.ts";
 import type { HuddleCredentials } from "../../src/gen/HuddleCredentials.ts";
 import type { SoundboardCatalog } from "../../src/gen/SoundboardCatalog.ts";
@@ -40,8 +38,6 @@ describe("the mock soundboard catalog", () => {
   it("seeds a few sounds whose audio plays from the blob route", async () => {
     const { server } = harness();
     const catalog = await get<SoundboardCatalog>(server, "/api/v1/soundboard/sounds");
-
-    Schema.decodeUnknownSync(SoundboardCatalogSchema)(catalog);
     expect(catalog.capacity).toBe(SOUNDBOARD_CAPACITY);
     expect(catalog.sounds.map((sound) => sound.name)).toEqual(["Airhorn", "Applause", "Rimshot"]);
 

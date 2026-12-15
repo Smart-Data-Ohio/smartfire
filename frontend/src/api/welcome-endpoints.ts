@@ -7,18 +7,13 @@ import { Effect } from "effect";
 import type { WelcomeAdmin } from "../gen/WelcomeAdmin.ts";
 import type { WelcomeUpdate } from "../gen/WelcomeUpdate.ts";
 import type { WorkspaceWelcome } from "../gen/WorkspaceWelcome.ts";
-import { call, get } from "./call.ts";
-import {
-  WelcomeAdmin as WelcomeAdminSchema,
-  WorkspaceWelcome as WorkspaceWelcomeSchema,
-} from "./schema/welcome.ts";
-import { wire } from "./wire.ts";
+import { call, get, wire } from "./call.ts";
 
-const adminReply = wire<WelcomeAdmin>(WelcomeAdminSchema);
+const adminReply = wire<WelcomeAdmin>();
 
 /** `GET /welcome`: the welcome card and guide, with only the rooms the viewer can reach. */
 export const welcome = Effect.fn("api.welcome")(function* () {
-  return yield* call(get("/welcome"), wire<WorkspaceWelcome>(WorkspaceWelcomeSchema));
+  return yield* call(get("/welcome"), wire<WorkspaceWelcome>());
 });
 
 /** `GET /admin/welcome`: the configuration and the rooms the editor offers. */

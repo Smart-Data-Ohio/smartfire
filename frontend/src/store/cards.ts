@@ -298,6 +298,13 @@ function previewRefs(cards: readonly MessageCard[]): PreviewRefs {
   };
 
   for (const card of cards) {
+    // A page read keeps cards unchecked, so a held card may be null or come without its `data`.
+    const data: unknown = card?.data;
+
+    if (data === undefined || data === null) {
+      continue;
+    }
+
     switch (card.kind) {
       case "github":
         refs.github.add(card.data.pullRequestId);

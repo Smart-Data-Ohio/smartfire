@@ -21,23 +21,10 @@ import type { GrantList } from "../gen/GrantList.ts";
 import type { UpdateBot } from "../gen/UpdateBot.ts";
 import type { WorkspaceAgentCreated } from "../gen/WorkspaceAgentCreated.ts";
 import type { WorkspaceAgentSetup } from "../gen/WorkspaceAgentSetup.ts";
-import { call, get } from "./call.ts";
-import {
-  BotChange as BotChangeSchema,
-  BotKey as BotKeySchema,
-  BotList as BotListSchema,
-  BotRemoved as BotRemovedSchema,
-  Bot as BotSchema,
-  CredentialCreated as CredentialCreatedSchema,
-  CredentialList as CredentialListSchema,
-  GrantList as GrantListSchema,
-  WorkspaceAgentCreated as WorkspaceCreatedSchema,
-  WorkspaceAgentSetup as WorkspaceSetupSchema,
-} from "./schema/bots.ts";
-import { wire } from "./wire.ts";
+import { call, get, wire } from "./call.ts";
 
 export const workspaceSetup = Effect.fn("api.workspaceSetup")(function* () {
-  return yield* call(get("/admin/agents/new"), wire<WorkspaceAgentSetup>(WorkspaceSetupSchema));
+  return yield* call(get("/admin/agents/new"), wire<WorkspaceAgentSetup>());
 });
 
 export const createWorkspaceAgent = Effect.fn("api.createWorkspaceAgent")(function* (
@@ -45,21 +32,21 @@ export const createWorkspaceAgent = Effect.fn("api.createWorkspaceAgent")(functi
 ) {
   return yield* call(
     { method: "POST", path: "/admin/agents", body, secret: true },
-    wire<WorkspaceAgentCreated>(WorkspaceCreatedSchema),
+    wire<WorkspaceAgentCreated>(),
   );
 });
 
-const keyReply = wire<BotKey>(BotKeySchema);
+const keyReply = wire<BotKey>();
 
-const changeReply = wire<BotChange>(BotChangeSchema);
+const changeReply = wire<BotChange>();
 
-const credentialsReply = wire<CredentialList>(CredentialListSchema);
+const credentialsReply = wire<CredentialList>();
 
-const grantsReply = wire<GrantList>(GrantListSchema);
+const grantsReply = wire<GrantList>();
 
 /** `GET /admin/bots`: the active bots, by name, with the commands that post as each. */
 export const bots = Effect.fn("api.bots")(function* () {
-  return yield* call(get("/admin/bots"), wire<BotList>(BotListSchema));
+  return yield* call(get("/admin/bots"), wire<BotList>());
 });
 
 /** `POST /admin/bots`: a workspace agent the viewer owns; answers its key, shown once. */
@@ -69,7 +56,7 @@ export const createBot = Effect.fn("api.createBot")(function* (body: CreateBot) 
 
 /** `GET /admin/bots/:id`: one bot, as its classic edit page shows it. */
 export const bot = Effect.fn("api.bot")(function* (botId: number) {
-  return yield* call(get(`/admin/bots/${botId}`), wire<Bot>(BotSchema));
+  return yield* call(get(`/admin/bots/${botId}`), wire<Bot>());
 });
 
 /** `PATCH /admin/bots/:id`: `null` leaves a field alone. */
@@ -79,10 +66,7 @@ export const updateBot = Effect.fn("api.updateBot")(function* (botId: number, bo
 
 /** `DELETE /admin/bots/:id`: deactivates the bot and suspends its agent. */
 export const removeBot = Effect.fn("api.removeBot")(function* (botId: number) {
-  return yield* call(
-    { method: "DELETE", path: `/admin/bots/${botId}` },
-    wire<BotRemoved>(BotRemovedSchema),
-  );
+  return yield* call({ method: "DELETE", path: `/admin/bots/${botId}` }, wire<BotRemoved>());
 });
 
 /** `POST /admin/bots/:id/kill_switch`: suspends the agent and cancels its pending approvals. */
@@ -150,7 +134,7 @@ export const issueCredential = Effect.fn("api.issueCredential")(function* (
 ) {
   return yield* call(
     { method: "POST", path: `/admin/bots/${botId}/credentials`, body, secret: true },
-    wire<CredentialCreated>(CredentialCreatedSchema),
+    wire<CredentialCreated>(),
   );
 });
 

@@ -1,10 +1,33 @@
-import { Effect, Option, Schema } from "effect";
+import { Effect, Option } from "effect";
 import type { Boot as BootData } from "../store/model.ts";
+import { isTextSize, isTheme } from "./appearance.ts";
 import { ApiClient } from "./client.ts";
 import { boot } from "./endpoints.ts";
-import { Boot } from "./schema/boot.ts";
+import { isInt, isJson, isString, literal, nullOr, parseWith, struct } from "./json.ts";
 
-const decodeInlineBoot = Schema.decodeUnknownOption(Schema.fromJsonString(Boot));
+/** The boot JSON's shape; a text size this build doesn't know yet reads as `default`. */
+const isBootData = struct(
+  {
+    user: struct({ id: isInt, name: isString, avatarUrl: isString }),
+    customStyles: nullOr(isString),
+    account: struct({
+      name: nullOr(isString),
+      logoUrl: nullOr(isString),
+      logoStillUrl: nullOr(isString),
+      bannerUrl: nullOr(isString),
+      bannerStillUrl: nullOr(isString),
+      uploadLimitBytes: isInt,
+    }),
+    theme: isTheme,
+    textSize: isString,
+    cableUrl: isString,
+    serviceWorkerUrl: nullOr(isString),
+    version: isString,
+    revision: nullOr(isString),
+    appearancePreferences: isJson,
+  },
+  { flash: nullOr(struct({ kind: literal(["notice", "alert"]), message: isString })) },
+);
 
 /** The JSON in `<script type="application/json" id="boot">`, when the Rust shell inlined it. */
 function inlineBootText(): string | null {
@@ -17,11 +40,19 @@ function inlineBootText(): string | null {
 
 /**
  * The boot data the Rust shell inlined into this page, or null (the Vite dev server's page, or
- * one the shell rendered signed out). Screens outside the app's shell read it directly, since
- * the store's copy is loaded only once the shell starts.
+ * one the shell rendered signed out, or text that isn't boot JSON). Screens outside the app's
+ * shell read it directly, since the store's copy is loaded only once the shell starts.
  */
 export function inlineBoot(): BootData | null {
-  return Option.getOrNull(Option.flatMap(Option.fromNullishOr(inlineBootText()), decodeInlineBoot));
+  return Option.getOrNull(
+    Option.map(
+      parseWith(inlineBootText(), isBootData),
+      (data): BootData => ({
+        ...data,
+        textSize: isTextSize(data.textSize) ? data.textSize : "default",
+      }),
+    ),
+  );
 }
 
 /**

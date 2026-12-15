@@ -1,8 +1,7 @@
 import { Context, Effect, Layer, type Scope, Stream } from "effect";
 import * as Socket from "effect/socket/Socket";
-import type { ServerFrameWire as ServerFrame } from "../api/schema/sync.ts";
 import type { ClientFrame } from "../gen/ClientFrame.ts";
-import { decodeFrames, encodeClientFrame } from "./protocol.ts";
+import { decodeFrames, encodeClientFrame, type ServerFrame } from "./protocol.ts";
 import { SyncSocketError } from "./socket-error.ts";
 
 export { SyncSocketError } from "./socket-error.ts";

@@ -1,4 +1,4 @@
-import { Context, Data, Effect, Layer, Option, Ref, Schema } from "effect";
+import { Context, Data, Effect, Layer, Option, Ref } from "effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -6,14 +6,17 @@ import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { clearAppBadge } from "../lib/app-badge.ts";
 import { gatedFetch } from "../lib/network-gate.ts";
 import {
-  ApiErrorResponse,
   type ApiFailure,
+  type DecodeError,
   InvalidAuthenticityToken,
+  isApiErrorResponse,
   NetworkError,
   ServerError,
   TwoFactorRequired,
+  toApiError,
   Unauthorized,
 } from "./errors.ts";
+import { isString, type Json, literal, parseJson, parseWith, struct } from "./json.ts";
 import { Reauthentication } from "./reauthentication.ts";
 import { reportTwoFactorRequirement } from "./two-factor-gate.ts";
 
@@ -68,7 +71,7 @@ export interface ApiRequest {
    */
   readonly root?: true;
   readonly query?: Readonly<Record<string, string>>;
-  readonly body?: Schema.Json;
+  readonly body?: Json;
   /**
    * A `multipart/form-data` body instead of `body`, for the signed-out forms that carry a file
    * (the join form's and first run's avatar). Signed-in uploads go through direct uploads.
@@ -88,8 +91,8 @@ export interface ApiRequest {
   readonly ownsNavigation?: true;
 }
 
-/** Validates a success body; a failure becomes a `ServerError`. */
-export type ResponseDecoder<A> = (json: Schema.Json) => Effect.Effect<A, Schema.SchemaError>;
+/** Takes a success body as `A`; a `DecodeError` becomes a `ServerError`. */
+export type ResponseDecoder<A> = (json: Json) => Effect.Effect<A, DecodeError>;
 
 interface ApiResponse<A> {
   readonly status: number;
@@ -305,11 +308,13 @@ function toHttpRequest(
   return built;
 }
 
-const CsrfReply = Schema.Struct({ csrfToken: Schema.String });
+const isCsrfReply = struct({ csrfToken: isString });
 
-const decodeCsrfReply = Schema.decodeUnknownEffect(CsrfReply);
-
-/** Fetches a fresh CSRF token from the boot endpoint. */
+/**
+ * Fetches a fresh CSRF token from the boot endpoint. A body that isn't JSON (a proxy's or the
+ * server's HTML error page while it restarts) fails as a `NetworkError`, so a queued write retries;
+ * JSON without a token, or an empty body, is a `ServerError` with the reply's own status.
+ */
 function refreshCsrfToken(
   http: HttpClient.HttpClient,
   baseUrl: string,
@@ -318,15 +323,25 @@ function refreshCsrfToken(
   return http
     .get(`${baseUrl}${auth === true ? "/session/boot" : "/boot"}`, { acceptJson: true })
     .pipe(
-      Effect.flatMap((response) => response.json),
-      Effect.flatMap(decodeCsrfReply),
-      Effect.map((reply) => reply.csrfToken),
+      Effect.flatMap((response) =>
+        Effect.map(response.text, (text) => ({ status: response.status, text })),
+      ),
       Effect.catchTag("HttpClientError", (error) =>
         Effect.fail(new NetworkError({ message: error.message })),
       ),
-      Effect.catchTag("SchemaError", (error) =>
-        Effect.fail(new ServerError({ status: 200, message: error.message })),
-      ),
+      Effect.flatMap(({ status, text }): Effect.Effect<string, NetworkError | ServerError> => {
+        const json = text.trim() === "" ? Option.some(null) : parseJson(text);
+
+        if (Option.isNone(json)) {
+          return Effect.fail(
+            new NetworkError({ message: `The boot reply (HTTP ${status}) wasn't JSON` }),
+          );
+        }
+
+        return isCsrfReply(json.value)
+          ? Effect.succeed(json.value.csrfToken)
+          : Effect.fail(new ServerError({ status, message: "The boot reply had no token" }));
+      }),
     );
 }
 
@@ -338,20 +353,29 @@ function readSuccess<A>(
     Effect.fail(new ServerError({ status: response.status, message }));
 
   return response.text.pipe(
-    Effect.flatMap((text) => (text === "" ? Effect.succeed(null) : decodeJsonText(text))),
-    Effect.flatMap(decode),
     Effect.catchTag("HttpClientError", (error) => fail(error.message)),
-    Effect.catchTag("SchemaError", (error) => fail(error.message)),
+    Effect.flatMap((text) =>
+      text === ""
+        ? Effect.succeed(null)
+        : Option.match(parseJson(text), {
+            onNone: () => fail("The reply wasn't JSON"),
+            onSome: Effect.succeed,
+          }),
+    ),
+    Effect.flatMap((json) =>
+      decode(json).pipe(Effect.catchTag("DecodeError", (error) => fail(error.message))),
+    ),
   );
 }
 
-const decodeJsonText = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Json));
+const isNavigation = struct({ kind: literal(["navigate"]), location: isString });
 
-const decodeErrorBody = Schema.decodeUnknownEffect(Schema.fromJsonString(ApiErrorResponse));
+/** A credential answer's next page, when it names one. */
+const decodeNavigation = <A>(body: A) => (isNavigation(body) ? Option.some(body) : Option.none());
 
-const decodeNavigation = Schema.decodeUnknownOption(
-  Schema.Struct({ kind: Schema.Literal("navigate"), location: Schema.String }),
-);
+/** A failed response's typed error, when its body is one. */
+const decodeErrorBody = (text: string) =>
+  Option.map(parseWith(text, isApiErrorResponse), (body) => toApiError(body.error));
 
 /**
  * Turns a non-2xx response into its typed error; 401 also leaves for the sign-in page (unless the
@@ -365,10 +389,7 @@ function readFailure(
   return Effect.gen(function* () {
     const text = yield* response.text.pipe(Effect.orElseSucceed(() => ""));
 
-    const decoded = yield* decodeErrorBody(text).pipe(
-      Effect.map((body) => body.error),
-      Effect.option,
-    );
+    const decoded = decodeErrorBody(text);
 
     const fallback = new ServerError({
       status: response.status,

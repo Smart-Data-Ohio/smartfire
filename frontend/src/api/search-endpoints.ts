@@ -3,12 +3,7 @@ import { Effect } from "effect";
 import type { RecentSearchList } from "../gen/RecentSearchList.ts";
 import type { SearchFilters } from "../gen/SearchFilters.ts";
 import type { SearchResults } from "../gen/SearchResults.ts";
-import { call, get, noContent } from "./call.ts";
-import {
-  RecentSearchList as RecentSearchListSchema,
-  SearchResults as SearchResultsSchema,
-} from "./schema/search.ts";
-import { wire } from "./wire.ts";
+import { call, get, noContent, wire } from "./call.ts";
 
 /**
  * `GET /search?q=&before=`: one page of results, 40 messages newest-first by page (each page
@@ -33,12 +28,12 @@ export const search = Effect.fn("api.search")(function* (
     query.sort = filters.sort;
   }
 
-  return yield* call(get("/search", query), wire<SearchResults>(SearchResultsSchema));
+  return yield* call(get("/search", query), wire<SearchResults>());
 });
 
 /** `GET /search/recents`: at most 10, most recently searched first. */
 export const recentSearches = Effect.fn("api.recentSearches")(function* () {
-  return yield* call(get("/search/recents"), wire<RecentSearchList>(RecentSearchListSchema));
+  return yield* call(get("/search/recents"), wire<RecentSearchList>());
 });
 
 /**
@@ -48,7 +43,7 @@ export const recentSearches = Effect.fn("api.recentSearches")(function* () {
 export const recordSearch = Effect.fn("api.recordSearch")(function* (query: string) {
   return yield* call(
     { method: "POST", path: "/search/recents", body: { query } },
-    wire<RecentSearchList>(RecentSearchListSchema),
+    wire<RecentSearchList>(),
   );
 });
 

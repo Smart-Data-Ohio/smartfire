@@ -2,11 +2,9 @@ import { Effect } from "effect";
 import type { CreateSticker } from "../gen/CreateSticker.ts";
 import type { StickerCatalog } from "../gen/StickerCatalog.ts";
 import type { UpdateSticker } from "../gen/UpdateSticker.ts";
-import { call, get } from "./call.ts";
-import { StickerCatalog as StickerCatalogSchema } from "./schema/sticker.ts";
-import { wire } from "./wire.ts";
+import { call, get, wire } from "./call.ts";
 
-const catalogReply = wire<StickerCatalog>(StickerCatalogSchema);
+const catalogReply = wire<StickerCatalog>();
 
 export const stickerCatalog = Effect.fn("api.stickerCatalog")(function* () {
   return yield* call(get("/stickers"), catalogReply);

@@ -3,7 +3,7 @@
  * personal GitHub, Fizzy and Google Calendar connections, the rooms list, two-step sign-in and
  * the sign-in link.
  */
-import { Effect, Schema } from "effect";
+import { Effect } from "effect";
 import type { AccountSettings } from "../gen/AccountSettings.ts";
 import type { BackupCodes } from "../gen/BackupCodes.ts";
 import type { CreatePushSubscription } from "../gen/CreatePushSubscription.ts";
@@ -20,21 +20,11 @@ import type { UpdateCalls } from "../gen/UpdateCalls.ts";
 import type { UpdateNotifications } from "../gen/UpdateNotifications.ts";
 import type { UpdateProfile } from "../gen/UpdateProfile.ts";
 import type { UpdateStatus } from "../gen/UpdateStatus.ts";
-import { call, get, noContent } from "./call.ts";
+import { call, get, guarded, noContent, wire } from "./call.ts";
 import type { ApiRequest } from "./client.ts";
-import {
-  AccountSettings as AccountSettingsSchema,
-  BackupCodes as BackupCodesSchema,
-  IntegrationChange as IntegrationChangeSchema,
-  PushPublicKey as PushPublicKeySchema,
-  PushSubscriptionList as PushSubscriptionListSchema,
-  SessionList as SessionListSchema,
-  Settings as SettingsSchema,
-  TwoFactorChange as TwoFactorChangeSchema,
-} from "./schema/settings.ts";
-import { wire } from "./wire.ts";
+import { isString, literal, struct } from "./json.ts";
 
-const settingsReply = wire<Settings>(SettingsSchema);
+const settingsReply = wire<Settings>();
 
 /** Google's OAuth consent endpoint itself, with no credentials smuggled into the URL. */
 function isGoogleAuthorizeUrl(url: URL): boolean {
@@ -46,24 +36,16 @@ function isGoogleAuthorizeUrl(url: URL): boolean {
   );
 }
 
-const GoogleConnectNavigate = Schema.Struct({
-  kind: Schema.Literal("navigate"),
-  location: Schema.String.pipe(
-    Schema.check(
-      Schema.makeFilter((location: string) => {
-        try {
-          return isGoogleAuthorizeUrl(new URL(location));
-        } catch {
-          return false;
-        }
-      }),
-    ),
-  ),
-});
+/** A Google authorization URL, and nothing else, for the connect answer to leave for. */
+const isGoogleAuthorizeLocation = (location: unknown): location is string =>
+  isString(location) && URL.canParse(location) && isGoogleAuthorizeUrl(new URL(location));
 
 export const GOOGLE_CONNECT_PATH = "/google/connect";
 
-export const decodeGoogleConnect = Schema.decodeUnknownEffect(GoogleConnectNavigate);
+export const decodeGoogleConnect = guarded(
+  struct({ kind: literal(["navigate"]), location: isGoogleAuthorizeLocation }),
+  "Google authorization",
+);
 
 export const connectGoogle = (drive: boolean) =>
   call(
@@ -142,7 +124,7 @@ export const setDndAllowance = Effect.fn("api.setDndAllowance")(function* (
   );
 });
 
-const sessionsReply = wire<SessionList>(SessionListSchema);
+const sessionsReply = wire<SessionList>();
 
 /** `GET /settings/sessions`: every browser signed in to the account. */
 export const sessions = Effect.fn("api.sessions")(function* () {
@@ -172,7 +154,7 @@ export const revokeOtherSessions = Effect.fn("api.revokeOtherSessions")(function
   return yield* call({ method: "POST", path: "/settings/sessions/revoke_others" }, sessionsReply);
 });
 
-const pushReply = wire<PushSubscriptionList>(PushSubscriptionListSchema);
+const pushReply = wire<PushSubscriptionList>();
 
 /**
  * `GET /settings/push_subscriptions`: the devices that get push notifications. With
@@ -189,10 +171,7 @@ export const pushSubscriptions = Effect.fn("api.pushSubscriptions")(function* (
 
 /** `GET /settings/push_subscriptions/key`: the configured public VAPID key. */
 export const pushPublicKey = Effect.fn("api.pushPublicKey")(function* () {
-  return yield* call(
-    get("/settings/push_subscriptions/key"),
-    wire<PushPublicKey>(PushPublicKeySchema),
-  );
+  return yield* call(get("/settings/push_subscriptions/key"), wire<PushPublicKey>());
 });
 
 /** `POST /settings/push_subscriptions`: enroll this browser for the signed-in person. */
@@ -220,7 +199,7 @@ export const testPush = Effect.fn("api.testPush")(function* (subscriptionId: num
   );
 });
 
-const integrationReply = wire<IntegrationChange>(IntegrationChangeSchema);
+const integrationReply = wire<IntegrationChange>();
 
 /** A personal connection made with a pasted token. */
 export type TokenService = "github" | "fizzy";
@@ -252,16 +231,16 @@ export const disconnectService = Effect.fn("api.disconnectService")(function* (
   );
 });
 
-const accountReply = wire<AccountSettings>(AccountSettingsSchema);
+const accountReply = wire<AccountSettings>();
 
 /** `GET /settings/account`: the rooms you're in, two-step sign-in and the sign-in link. */
 export const accountSettings = Effect.fn("api.accountSettings")(function* () {
   return yield* call(get("/settings/account"), accountReply);
 });
 
-const codesReply = wire<BackupCodes>(BackupCodesSchema);
+const codesReply = wire<BackupCodes>();
 
-const twoFactorReply = wire<TwoFactorChange>(TwoFactorChangeSchema);
+const twoFactorReply = wire<TwoFactorChange>();
 
 /**
  * `POST /settings/two_factor/backup_codes`: replaces the backup codes. Each two-step write is

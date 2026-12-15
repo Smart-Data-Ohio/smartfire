@@ -250,13 +250,13 @@ export function MessageEditor({ message, onClose, onRequestDelete }: MessageEdit
 
     const changes: { -readonly [K in keyof AttachmentChanges]: AttachmentChanges[K] } = {};
 
-    if (removedAttachmentIds.length > 0) changes.removeAttachmentIds = removedAttachmentIds;
+    if (removedAttachmentIds.length > 0) changes.removeAttachmentIds = [...removedAttachmentIds];
 
     if (addAttachmentSignedIds.length > 0) changes.addAttachmentSignedIds = addAttachmentSignedIds;
 
     if (spoilersChanged) changes.attachmentSpoilers = attachmentSpoilers;
 
-    if (removedDrive.length > 0) changes.removeDriveFileIds = removedDrive;
+    if (removedDrive.length > 0) changes.removeDriveFileIds = [...removedDrive];
 
     if (addedDrive.length > 0) changes.addDriveFileIds = addedDrive.map((file) => file.id);
 

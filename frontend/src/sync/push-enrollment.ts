@@ -1,6 +1,7 @@
-import { Option, Schema } from "effect";
+import { Option } from "effect";
 import { inlineBoot } from "../api/boot.ts";
-import type { AuthResponse } from "../api/schema/auth.ts";
+import { type Guard, isInt, isString, parseWith, struct } from "../api/json.ts";
+import type { AuthResponse } from "../gen/AuthResponse.ts";
 import type { CreatePushSubscription } from "../gen/CreatePushSubscription.ts";
 import type { DeviceClass } from "../gen/DeviceClass.ts";
 import type { PushPublicKey } from "../gen/PushPublicKey.ts";
@@ -425,13 +426,9 @@ interface SignedOutPush {
   readonly endpoint: string;
 }
 
-const decodeRotation = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Struct({ oldId: Schema.Int, oldEndpoint: Schema.String })),
-);
+const isRotation = struct({ oldId: isInt, oldEndpoint: isString });
 
-const decodeSignedOut = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Struct({ userId: Schema.Int, endpoint: Schema.String })),
-);
+const isSignedOutPush: Guard<SignedOutPush> = struct({ userId: isInt, endpoint: isString });
 
 /** The stored record under `key`, or null when there's none or storage is out of reach. */
 function readRecord(key: string): string | null {
@@ -462,13 +459,13 @@ function clearRecord(key: string): void {
 function pendingRotation(ownerId: number): PendingRotation | null {
   const record = readRecord(rotationKey(ownerId));
 
-  return record === null ? null : Option.getOrNull(decodeRotation(record));
+  return Option.getOrNull(parseWith(record, isRotation));
 }
 
 function signedOutPush(): SignedOutPush | null {
   const record = readRecord(SIGNED_OUT_KEY);
 
-  return record === null ? null : Option.getOrNull(decodeSignedOut(record));
+  return Option.getOrNull(parseWith(record, isSignedOutPush));
 }
 
 /**
@@ -532,7 +529,7 @@ export async function releasePushAfterSignOut(
 }
 
 /** What the server answered signing this browser out (`DELETE /api/v1/session`). */
-export type SignOutAnswer = typeof AuthResponse.Type;
+export type SignOutAnswer = AuthResponse;
 
 /** A sign-out the server confirmed: where it sends the browser next, when it said. */
 export interface SignedOutHere {

@@ -5,7 +5,7 @@
  * if the server refuses (409 while it's sending); if the server no longer has it (404: it was
  * sent, dropped or cancelled meanwhile), the lists reload instead.
  */
-import { Effect, Predicate, Schema } from "effect";
+import { Data, Effect, Predicate } from "effect";
 import * as api from "../api/composer-endpoints.ts";
 import { messages, type PageCursor } from "../api/endpoints.ts";
 import { threadMessages } from "../api/thread-endpoints.ts";
@@ -94,9 +94,9 @@ export const update = Effect.fn("scheduled.update")(function* (
  * `send_now` dropped the message instead of sending it (its 422): `message` is the drop reason,
  * fit to show. Apart from other failures, so the page can say it won't go out at all.
  */
-export class ScheduledDropped extends Schema.TaggedError<ScheduledDropped>()("ScheduledDropped", {
-  message: Schema.String,
-}) {}
+export class ScheduledDropped extends Data.TaggedError("ScheduledDropped")<{
+  readonly message: string;
+}> {}
 
 /**
  * Posts it at once. Answers `"sent"` (it moved to Past) or `"held"` (202: another runner holds it
