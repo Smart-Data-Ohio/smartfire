@@ -1,32 +1,29 @@
-import { Schema } from "effect";
 import type { DrivePick } from "../features/composer/drive-picker.ts";
 import type { DrivePickerConfig } from "../gen/DrivePickerConfig.ts";
 import { gatedFetch } from "../lib/network-gate.ts";
+import { arrayOf, type Guard, type Guarded, isString, type Json, struct } from "./json.ts";
 
 const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
 
 const CANCEL_CODES = new Set(["popup_closed", "popup_failed_to_open", "access_denied"]);
 
-const TokenReply = Schema.Struct({
-  access_token: Schema.optional(Schema.String),
-  scope: Schema.optional(Schema.String),
-  error: Schema.optional(Schema.String),
-});
+const isTokenReply = struct({}, { access_token: isString, scope: isString, error: isString });
 
-const DriveAccount = Schema.Struct({ user: Schema.Struct({ emailAddress: Schema.String }) });
+type TokenReply = Guarded<typeof isTokenReply>;
 
-const PickerReply = Schema.Struct({
-  action: Schema.String,
-  docs: Schema.optional(
-    Schema.Array(
-      Schema.Struct({
-        id: Schema.String,
-        name: Schema.optional(Schema.String),
-        mimeType: Schema.optional(Schema.String),
-      }),
-    ),
-  ),
-});
+const isDriveAccount = struct({ user: struct({ emailAddress: isString }) });
+
+const isPickerReply = struct(
+  { action: isString },
+  { docs: arrayOf(struct({ id: isString }, { name: isString, mimeType: isString })) },
+);
+
+/** Returns `value` when `guard` accepts it, and throws otherwise. */
+function expect<T>(guard: Guard<T>, value: Json, what: string): T {
+  if (!guard(value)) throw new Error(`Unexpected ${what}`);
+
+  return value;
+}
 
 interface GoogleDocsView {
   setIncludeFolders(include: boolean): GoogleDocsView;
@@ -46,7 +43,7 @@ interface GooglePickerBuilder {
   setAppId(id: string): GooglePickerBuilder;
   setOrigin(origin: string): GooglePickerBuilder;
   setTitle(title: string): GooglePickerBuilder;
-  setCallback(callback: (reply: typeof PickerReply.Type) => void): GooglePickerBuilder;
+  setCallback(callback: (reply: Json) => void): GooglePickerBuilder;
   build(): GooglePickerWindow;
 }
 
@@ -57,10 +54,10 @@ interface GoogleOAuth {
     include_granted_scopes: boolean;
     login_hint?: string;
     hint?: string;
-    callback: (reply: typeof TokenReply.Type) => void;
+    callback: (reply: Json) => void;
     error_callback: (failure: { type: string }) => void;
   }): { requestAccessToken(config: { prompt: string }): void };
-  hasGrantedAllScopes(reply: typeof TokenReply.Type, scope: string): boolean;
+  hasGrantedAllScopes(reply: TokenReply, scope: string): boolean;
 }
 
 declare global {
@@ -169,7 +166,7 @@ async function tokenEmail(token: string, signal: AbortSignal): Promise<string> {
   );
 
   if (!response.ok) throw new Error("Drive account lookup failed");
-  const account = Schema.decodeUnknownSync(DriveAccount)(await response.json());
+  const account = expect(isDriveAccount, await response.json(), "Drive account");
   const email = account.user.emailAddress.trim();
 
   if (!email) throw new Error("Drive account email is missing");
@@ -249,7 +246,7 @@ export async function prepareGooglePicker(config: DrivePickerConfig): Promise<Pi
               if (disposed || settled) return;
 
               try {
-                const token = Schema.decodeUnknownSync(TokenReply)(response);
+                const token = expect(isTokenReply, response, "Google token reply");
 
                 if (token.error && CANCEL_CODES.has(token.error)) {
                   finish(null);
@@ -307,7 +304,7 @@ export async function prepareGooglePicker(config: DrivePickerConfig): Promise<Pi
                     if (disposed || settled) return;
 
                     try {
-                      const data = Schema.decodeUnknownSync(PickerReply)(reply);
+                      const data = expect(isPickerReply, reply, "Picker reply");
 
                       if (data.action === "cancel") {
                         finish(null);

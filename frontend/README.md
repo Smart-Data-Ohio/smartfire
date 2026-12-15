@@ -37,12 +37,14 @@ engine and the shared Effect runtime; `src/store/` holds client state, `src/rout
 ## API types
 
 `src/gen/` holds the TypeScript types ts-rs generates from the Rust DTOs in `crates/api_types`
-(`pnpm gen`); never edit it by hand. The Effect Schemas that decode the API's JSON are written by
-hand in `src/api/schema/` and `src/api/errors.ts`, and each exports a
-`...Pin = Assert<Pinned<typeof Schema, GeneratedType>>` type: `tsc` fails until a schema's wire
-(encoded) side matches its generated type both ways. The decoded side adds branded ids
-(`UserId`, `RoomId`, ...) and `DateTime.Utc` timestamps. After changing a Rust DTO, run
-`pnpm gen`, then update the schema until `pnpm typecheck` passes.
+(`pnpm gen`); never edit it by hand. They are the only definition of the API's wire shapes: each
+endpoint in `src/api/*-endpoints.ts` types its reply with `wire<GeneratedType>()` and trusts it.
+The few values whose shape decides what happens next are checked at runtime with the plain guards
+in `src/api/json.ts`: error bodies (`src/api/errors.ts`), sign-in and confirmation answers (by
+`kind`), sync frames and events (`src/sync/protocol.ts`), the boot data, and what the browser kept
+in storage. A guard declared as `const isX: Guard<GeneratedType> = struct(...)` fails `tsc` when
+the generated type drifts from it. After changing a Rust DTO, run `pnpm gen`, then
+`pnpm typecheck`.
 
 ## Coexistence with the classic UI
 

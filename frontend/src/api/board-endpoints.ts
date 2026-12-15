@@ -15,22 +15,10 @@ import type { UpdateBoardTagPolicy } from "../gen/UpdateBoardTagPolicy.ts";
 import type { UpdateWork } from "../gen/UpdateWork.ts";
 import type { WorkFilter } from "../gen/WorkFilter.ts";
 import type { WorkList } from "../gen/WorkList.ts";
-import { call, get } from "./call.ts";
-import {
-  BoardListing as BoardListingSchema,
-  BoardPostForm as BoardPostFormSchema,
-  BoardTagCatalog as BoardTagCatalogSchema,
-} from "./schema/board.ts";
-import { BoardAutomations as BoardAutomationsSchema } from "./schema/board-automations.ts";
-import { ThreadDetail as ThreadDetailSchema } from "./schema/thread.ts";
-import { WorkList as WorkListSchema } from "./schema/work.ts";
-import { wire } from "./wire.ts";
+import { call, get, wire } from "./call.ts";
 
 export const boardAutomations = Effect.fn("api.boardAutomations")(function* (roomId: number) {
-  return yield* call(
-    get(`/rooms/${roomId}/automations`),
-    wire<BoardAutomations>(BoardAutomationsSchema),
-  );
+  return yield* call(get(`/rooms/${roomId}/automations`), wire<BoardAutomations>());
 });
 
 export const createBoardTagRule = Effect.fn("api.createBoardTagRule")(function* (
@@ -39,7 +27,7 @@ export const createBoardTagRule = Effect.fn("api.createBoardTagRule")(function* 
 ) {
   return yield* call(
     { method: "POST", path: `/rooms/${roomId}/automations/tag_rules`, body },
-    wire<BoardAutomations>(BoardAutomationsSchema),
+    wire<BoardAutomations>(),
   );
 });
 
@@ -49,7 +37,7 @@ export const deleteBoardTagRule = Effect.fn("api.deleteBoardTagRule")(function* 
 ) {
   return yield* call(
     { method: "DELETE", path: `/rooms/${roomId}/automations/tag_rules/${ruleId}` },
-    wire<BoardAutomations>(BoardAutomationsSchema),
+    wire<BoardAutomations>(),
   );
 });
 
@@ -59,11 +47,11 @@ export const updateBoardSlaTimers = Effect.fn("api.updateBoardSlaTimers")(functi
 ) {
   return yield* call(
     { method: "PUT", path: `/rooms/${roomId}/automations/sla_timers`, body },
-    wire<BoardAutomations>(BoardAutomationsSchema),
+    wire<BoardAutomations>(),
   );
 });
 
-const catalogWire = wire<BoardTagCatalog>(BoardTagCatalogSchema);
+const catalogWire = wire<BoardTagCatalog>();
 
 /** The board's curated tags and tag policy; every member can read them. */
 export const boardTagCatalog = Effect.fn("api.boardTagCatalog")(function* (roomId: number) {
@@ -126,12 +114,12 @@ export const board = Effect.fn("api.board")(function* (
 ) {
   return yield* call(
     get(`/rooms/${roomId}/board`, { ...query, page: String(query.page) }),
-    wire<BoardListing>(BoardListingSchema),
+    wire<BoardListing>(),
   );
 });
 
 export const boardPostForm = Effect.fn("api.boardPostForm")(function* (roomId: number) {
-  return yield* call(get(`/rooms/${roomId}/posts/new`), wire<BoardPostForm>(BoardPostFormSchema));
+  return yield* call(get(`/rooms/${roomId}/posts/new`), wire<BoardPostForm>());
 });
 
 export const createBoardPost = Effect.fn("api.createBoardPost")(function* (
@@ -140,7 +128,7 @@ export const createBoardPost = Effect.fn("api.createBoardPost")(function* (
 ) {
   return yield* call(
     { method: "POST", path: `/rooms/${roomId}/posts`, body },
-    wire<ThreadDetail>(ThreadDetailSchema),
+    wire<ThreadDetail>(),
   );
 });
 
@@ -150,7 +138,7 @@ export const updateWork = Effect.fn("api.updateWork")(function* (
 ) {
   return yield* call(
     { method: "PATCH", path: `/threads/${threadId}/work`, body },
-    wire<ThreadDetail>(ThreadDetailSchema),
+    wire<ThreadDetail>(),
   );
 });
 
@@ -160,10 +148,10 @@ export const handoffWork = Effect.fn("api.handoffWork")(function* (
 ) {
   return yield* call(
     { method: "POST", path: `/threads/${threadId}/work/handoff`, body },
-    wire<ThreadDetail>(ThreadDetailSchema),
+    wire<ThreadDetail>(),
   );
 });
 
 export const workList = Effect.fn("api.workList")(function* (state: WorkFilter) {
-  return yield* call(get("/work", { state }), wire<WorkList>(WorkListSchema));
+  return yield* call(get("/work", { state }), wire<WorkList>());
 });

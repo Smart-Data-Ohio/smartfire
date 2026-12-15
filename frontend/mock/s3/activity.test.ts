@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ActivityItemMutation as ActivityItemChanged } from "../../src/api/schema/activity.ts";
+import type { ActivityItemMutation as ActivityItemChanged } from "../../src/api/activity-endpoints.ts";
 import type { ActivityItem } from "../../src/gen/ActivityItem.ts";
 import type { ActivityList } from "../../src/gen/ActivityList.ts";
 import type { ActivityTab } from "../../src/gen/ActivityTab.ts";

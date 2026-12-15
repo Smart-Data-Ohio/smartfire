@@ -1,21 +1,19 @@
 /**
  * The S3 activity inbox's endpoints: a page of the inbox, the unread badge, a state change and
- * `open`. Each validates the reply with its pinned schema (see endpoints.ts).
+ * `open`. Each types the reply as its generated DTO (see endpoints.ts).
  */
 import { Effect } from "effect";
 import type { ActivityAction } from "../gen/ActivityAction.ts";
+import type { ActivityItem } from "../gen/ActivityItem.ts";
+import type { ActivityItemChanged } from "../gen/ActivityItemChanged.ts";
 import type { ActivityList } from "../gen/ActivityList.ts";
 import type { ActivityState } from "../gen/ActivityState.ts";
 import type { ActivityTab } from "../gen/ActivityTab.ts";
 import type { ActivityUnreadCount } from "../gen/ActivityUnreadCount.ts";
-import { call, get } from "./call.ts";
-import type { ActivityItemMutation } from "./schema/activity.ts";
-import {
-  ActivityItemMutation as ActivityItemChangedSchema,
-  ActivityList as ActivityListSchema,
-  ActivityUnreadCount as ActivityUnreadCountSchema,
-} from "./schema/activity.ts";
-import { wire } from "./wire.ts";
+import { call, get, wire } from "./call.ts";
+
+/** A successful item mutation: the change, with the authorized item. */
+export type ActivityItemMutation = ActivityItemChanged & { readonly item: ActivityItem };
 
 /**
  * `GET /activity?status=&type=&before=`: up to 100 items in one state and tab, newest
@@ -28,15 +26,12 @@ export const activityList = Effect.fn("api.activityList")(function* (
 ) {
   const query = before === null ? { status, type: tab } : { status, type: tab, before };
 
-  return yield* call(get("/activity", query), wire<ActivityList>(ActivityListSchema));
+  return yield* call(get("/activity", query), wire<ActivityList>());
 });
 
 /** `GET /activity/unread_count`: the badge, across every type. */
 export const activityUnreadCount = Effect.fn("api.activityUnreadCount")(function* () {
-  return yield* call(
-    get("/activity/unread_count"),
-    wire<ActivityUnreadCount>(ActivityUnreadCountSchema),
-  );
+  return yield* call(get("/activity/unread_count"), wire<ActivityUnreadCount>());
 });
 
 /**
@@ -49,7 +44,7 @@ export const updateActivityItem = Effect.fn("api.updateActivityItem")(function* 
 ) {
   return yield* call(
     { method: "PATCH", path: `/activity/${activityItemId}`, body: { action } },
-    wire<ActivityItemMutation>(ActivityItemChangedSchema),
+    wire<ActivityItemMutation>(),
   );
 });
 
@@ -59,14 +54,11 @@ export const openActivityItem = Effect.fn("api.openActivityItem")(function* (
 ) {
   return yield* call(
     { method: "POST", path: `/activity/${activityItemId}/open` },
-    wire<ActivityItemMutation>(ActivityItemChangedSchema),
+    wire<ActivityItemMutation>(),
   );
 });
 
 /** `POST /activity/read`: marks every accessible unread activity item read. */
 export const markAllActivityRead = Effect.fn("api.markAllActivityRead")(function* () {
-  return yield* call(
-    { method: "POST", path: "/activity/read" },
-    wire<ActivityUnreadCount>(ActivityUnreadCountSchema),
-  );
+  return yield* call({ method: "POST", path: "/activity/read" }, wire<ActivityUnreadCount>());
 });

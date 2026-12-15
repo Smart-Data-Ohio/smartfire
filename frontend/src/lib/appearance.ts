@@ -1,9 +1,5 @@
 import { useSyncExternalStore } from "react";
-import {
-  appearanceBoot,
-  type PersonalAppearance,
-  personalAppearance,
-} from "../api/schema/appearance.ts";
+import { appearanceBoot, type PersonalAppearance, personalAppearance } from "../api/appearance.ts";
 import type { AppearancePreferences } from "../gen/AppearancePreferences.ts";
 import type { TextSize } from "../gen/TextSize.ts";
 import { prefersReducedMotion } from "../motion/reduced-motion.ts";

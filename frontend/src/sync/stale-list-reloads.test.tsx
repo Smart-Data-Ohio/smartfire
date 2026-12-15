@@ -13,10 +13,11 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
-import { Effect, ManagedRuntime, type Schema } from "effect";
+import { Effect, ManagedRuntime } from "effect";
 import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NotFound } from "../api/errors.ts";
+import type { Json } from "../api/json.ts";
 import { FakeApi, type FakeHandler, meFixture } from "../api/testing.ts";
 import { AgentApprovals } from "../features/agents/agent-approvals-tab.tsx";
 import { ScheduledPage } from "../features/scheduled/scheduled-page.tsx";
@@ -67,7 +68,7 @@ function fakeServer() {
 }
 
 /** Answers with `page` as the server held it when asked, held once while `hold` is set. */
-function answering<A extends Schema.Json>(page: A, hold: HeldRead) {
+function answering<A extends Json>(page: A, hold: HeldRead) {
   const held = hold.next;
 
   hold.next = null;

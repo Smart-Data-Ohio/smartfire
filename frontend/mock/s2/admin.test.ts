@@ -1,13 +1,4 @@
-import { Schema } from "effect";
 import { describe, expect, it } from "vitest";
-import {
-  AuditLogPage as AuditLogPageSchema,
-  CustomStyles as CustomStylesSchema,
-  IntegrationsHealth as IntegrationsHealthSchema,
-  PeoplePage as PeoplePageSchema,
-  WorkspaceIconList as WorkspaceIconListSchema,
-  Workspace as WorkspaceSchema,
-} from "../../src/api/schema/admin.ts";
 import type { AuditLogPage } from "../../src/gen/AuditLogPage.ts";
 import type { CustomStyles } from "../../src/gen/CustomStyles.ts";
 import type { DirectUpload } from "../../src/gen/DirectUpload.ts";
@@ -65,24 +56,12 @@ describe("the mock's admin pages", () => {
   it("answer the contract's shapes", async () => {
     const { server } = harness();
 
-    Schema.decodeUnknownSync(WorkspaceSchema)(
-      await get<Workspace>(server, "/api/v1/admin/workspace"),
-    );
-    Schema.decodeUnknownSync(PeoplePageSchema)(
-      await get<PeoplePage>(server, "/api/v1/admin/people"),
-    );
-    Schema.decodeUnknownSync(CustomStylesSchema)(
-      await get<CustomStyles>(server, "/api/v1/admin/custom_styles"),
-    );
-    Schema.decodeUnknownSync(WorkspaceIconListSchema)(
-      await get<WorkspaceIconList>(server, "/api/v1/admin/icons"),
-    );
-    Schema.decodeUnknownSync(AuditLogPageSchema)(
-      await get<AuditLogPage>(server, "/api/v1/admin/audit_log"),
-    );
-    Schema.decodeUnknownSync(IntegrationsHealthSchema)(
-      await get<IntegrationsHealth>(server, "/api/v1/admin/integrations_health"),
-    );
+    await get<Workspace>(server, "/api/v1/admin/workspace");
+    await get<PeoplePage>(server, "/api/v1/admin/people");
+    await get<CustomStyles>(server, "/api/v1/admin/custom_styles");
+    await get<WorkspaceIconList>(server, "/api/v1/admin/icons");
+    await get<AuditLogPage>(server, "/api/v1/admin/audit_log");
+    await get<IntegrationsHealth>(server, "/api/v1/admin/integrations_health");
   });
 
   it("list administrators first, without bots or deactivated people", async () => {

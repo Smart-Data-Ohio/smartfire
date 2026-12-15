@@ -2,12 +2,7 @@ import { Effect } from "effect";
 import type { CreatedFizzyCard } from "../gen/CreatedFizzyCard.ts";
 import type { CreateFizzyCard } from "../gen/CreateFizzyCard.ts";
 import type { FizzyMessageCardForm } from "../gen/FizzyMessageCardForm.ts";
-import { call, get } from "./call.ts";
-import {
-  CreatedFizzyCard as CreatedFizzyCardSchema,
-  FizzyMessageCardForm as FizzyMessageCardFormSchema,
-} from "./schema/fizzy.ts";
-import { wire } from "./wire.ts";
+import { call, get, wire } from "./call.ts";
 
 /** Use the message's room and thread ids. A room timeline always has threadId null. */
 export interface FizzyMessageScope {
@@ -26,10 +21,7 @@ function path(scope: FizzyMessageScope): string {
 export const fizzyMessageCardForm = Effect.fn("api.fizzyMessageCardForm")(function* (
   scope: FizzyMessageScope,
 ) {
-  return yield* call(
-    get(`${path(scope)}/new`),
-    wire<FizzyMessageCardForm>(FizzyMessageCardFormSchema),
-  );
+  return yield* call(get(`${path(scope)}/new`), wire<FizzyMessageCardForm>());
 });
 
 /** Creates once, without retrying network failures. Classic creation is not idempotent. */
@@ -39,6 +31,6 @@ export const createFizzyMessageCard = Effect.fn("api.createFizzyMessageCard")(fu
 ) {
   return yield* call(
     { method: "POST", path: path(scope), body: { ...body } },
-    wire<CreatedFizzyCard>(CreatedFizzyCardSchema),
+    wire<CreatedFizzyCard>(),
   );
 });

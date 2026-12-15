@@ -2,7 +2,7 @@
  * Test doubles for the API layer: wire fixtures typed as the generated DTOs, and `FakeApi`, an
  * `ApiClient` that answers from routes the test registers. Only tests import this module.
  */
-import { Context, Effect, Layer, Ref, type Schema } from "effect";
+import { Context, Effect, Layer, Ref } from "effect";
 import type { Me } from "../gen/Me.ts";
 import type { MessageDTO } from "../gen/MessageDTO.ts";
 import type { MessagePage } from "../gen/MessagePage.ts";
@@ -11,15 +11,15 @@ import type { Sidebar } from "../gen/Sidebar.ts";
 import type { SidebarRow } from "../gen/SidebarRow.ts";
 import type { User } from "../gen/User.ts";
 import { ApiClient, type ApiRequest } from "./client.ts";
+import type { Json } from "./json.ts";
 
 export { emitResync, emitSyncEvents } from "../sync/signals.ts";
 
 /** The address bar the app's real client leaves through: a test spies on its `assign`. */
 export { addressBar } from "./client.ts";
 
+import { wire } from "./call.ts";
 import { type ApiFailure, NotFound, ServerError } from "./errors.ts";
-import { Sidebar as SidebarSchema } from "./schema/sidebar.ts";
-import { wire } from "./wire.ts";
 
 export function userFixture(id: number, name = `User ${id}`): User {
   return {
@@ -195,7 +195,7 @@ export function roomDetailFixture(roomId: number, unread: RoomDetail["unread"] =
 }
 
 /** Answers one request, or fails like the real client would. */
-export type FakeHandler = (request: ApiRequest) => Effect.Effect<Schema.Json, ApiFailure>;
+export type FakeHandler = (request: ApiRequest) => Effect.Effect<Json, ApiFailure>;
 
 /** `ApiClient` backed by test routes, keyed `"GET /rooms/12"` (path only, query ignored). */
 export class FakeApi extends Context.Service<
@@ -204,11 +204,11 @@ export class FakeApi extends Context.Service<
     /** Answers `key` with `handler` from now on (replacing any earlier route). */
     readonly route: (key: string, handler: FakeHandler) => Effect.Effect<void>;
     /** Shorthand: answers `key` with `json`. */
-    readonly reply: (key: string, json: Schema.Json) => Effect.Effect<void>;
+    readonly reply: (key: string, json: Json) => Effect.Effect<void>;
     /** Every request so far, oldest first. */
     readonly requests: Effect.Effect<readonly ApiRequest[]>;
     /** Records `request` and runs its route; an unknown route is a 404. */
-    readonly dispatch: (request: ApiRequest) => Effect.Effect<Schema.Json, ApiFailure>;
+    readonly dispatch: (request: ApiRequest) => Effect.Effect<Json, ApiFailure>;
   }
 >()("smartfire/api/FakeApi") {
   static readonly layer = Layer.effect(
@@ -248,7 +248,7 @@ export class FakeApi extends Context.Service<
       const execute: ApiClient["Service"]["execute"] = (request, decode) =>
         fake.dispatch(request).pipe(
           Effect.flatMap(decode),
-          Effect.catchTag("SchemaError", (error) =>
+          Effect.catchTag("DecodeError", (error) =>
             Effect.fail(new ServerError({ status: 200, message: error.message })),
           ),
         );
@@ -264,6 +264,6 @@ export class FakeApi extends Context.Service<
   ).pipe(Layer.provideMerge(FakeApi.layer));
 }
 
-export function decodeSidebar(json: Schema.Json): Sidebar {
-  return Effect.runSync(wire<Sidebar>(SidebarSchema)(json));
+export function decodeSidebar(json: Json): Sidebar {
+  return Effect.runSync(wire<Sidebar>()(json));
 }

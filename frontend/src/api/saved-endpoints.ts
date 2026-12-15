@@ -7,10 +7,7 @@ import type { SavedFilter } from "../gen/SavedFilter.ts";
 import type { SavedItem } from "../gen/SavedItem.ts";
 import type { SavedItemList } from "../gen/SavedItemList.ts";
 import type { SavedStatus } from "../gen/SavedStatus.ts";
-import { call, get } from "./call.ts";
-import { SavedItem as SavedItemSchema } from "./schema/actions.ts";
-import { SavedItemList as SavedItemListSchema } from "./schema/saved.ts";
-import { wire } from "./wire.ts";
+import { call, get, wire } from "./call.ts";
 
 /**
  * `GET /saved?status=&before=`: 50 saved items, newest saved first, with their messages, the
@@ -22,7 +19,7 @@ export const savedList = Effect.fn("api.savedList")(function* (
 ) {
   const query = before === null ? { status } : { status, before };
 
-  return yield* call(get("/saved", query), wire<SavedItemList>(SavedItemListSchema));
+  return yield* call(get("/saved", query), wire<SavedItemList>());
 });
 
 /** `PATCH /saved/:id`: mark it done or reopen it. The reminder moves by saving again. */
@@ -32,6 +29,6 @@ export const updateSavedItem = Effect.fn("api.updateSavedItem")(function* (
 ) {
   return yield* call(
     { method: "PATCH", path: `/saved/${savedItemId}`, body: { status } },
-    wire<SavedItem>(SavedItemSchema),
+    wire<SavedItem>(),
   );
 });

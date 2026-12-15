@@ -1,9 +1,24 @@
-import { Effect, Schema } from "effect";
+import { Effect } from "effect";
+import type { TwoFactorSetupResponse } from "../gen/TwoFactorSetupResponse.ts";
+import type { TwoFactorSetupState } from "../gen/TwoFactorSetupState.ts";
 import type { TwoFactorSetupSubmission } from "../gen/TwoFactorSetupSubmission.ts";
+import { answer } from "./call.ts";
 import { ApiClient } from "./client.ts";
-import { TwoFactorSetupResponse } from "./schema/two-factor-setup.ts";
+import { arrayOf, type Guard, isInt, isString, struct } from "./json.ts";
 
-const decodeSetup = Schema.decodeUnknownEffect(TwoFactorSetupResponse);
+const isSetup: Guard<TwoFactorSetupState> = struct({
+  secret: isString,
+  manualKey: isString,
+  otpauthUri: isString,
+  qrSvg: isString,
+});
+
+const decodeSetup = answer<TwoFactorSetupResponse>({
+  ready: struct({ setup: isSetup }),
+  recoveryCodes: struct({ codes: arrayOf(isString), signedOut: isInt, continueUrl: isString }),
+  navigate: struct({ location: isString }),
+  error: struct({ message: isString, setup: isSetup }),
+});
 
 // The setup screen follows a `navigate` answer itself, once it has checked it's still on screen.
 

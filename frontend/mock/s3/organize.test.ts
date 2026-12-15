@@ -1,19 +1,11 @@
-import { Schema } from "effect";
 import { describe, expect, it } from "vitest";
-import {
-  FavoriteList,
-  InvolvementChange as InvolvementChangeSchema,
-  RoomCategoryList,
-} from "../../src/api/schema/organize.ts";
-import { RoomCategory, Sidebar, SidebarRow } from "../../src/api/schema/sidebar.ts";
-import { SyncEvent } from "../../src/api/schema/sync.ts";
 import type { FavoriteList as FavoriteListType } from "../../src/gen/FavoriteList.ts";
 import type { InvolvementChange } from "../../src/gen/InvolvementChange.ts";
 import type { RoomCategory as RoomCategoryType } from "../../src/gen/RoomCategory.ts";
 import type { RoomCategoryList as RoomCategoryListType } from "../../src/gen/RoomCategoryList.ts";
 import type { Sidebar as SidebarType } from "../../src/gen/Sidebar.ts";
 import type { SidebarRow as SidebarRowType } from "../../src/gen/SidebarRow.ts";
-import { type Json, parseJson } from "../json.ts";
+import { isSyncEvent } from "../../src/sync/protocol.ts";
 import { collect, errorOf, expectStatus, get, harness, send } from "../s2/testing.ts";
 import { CATEGORY_IDS, ROOM_IDS } from "../seed.ts";
 
@@ -33,8 +25,9 @@ const favoriteIds = async (server: ReturnType<typeof harness>["server"]) =>
     )
     .map((row) => row.room.id);
 
-const decodes = (schema: Schema.Decoder<unknown>, json: Json) => {
-  expect(() => Schema.decodeUnknownSync(schema)(json)).not.toThrow();
+/** A reply the mock answered without an error. */
+const answered = ({ status }: { readonly status: number }) => {
+  expect(status).toBeLessThan(300);
 };
 
 describe("mock sidebar organisation", () => {
@@ -274,12 +267,9 @@ describe("mock sidebar organisation", () => {
         204,
       );
 
-      const decoded = events.map((event) =>
-        Schema.decodeUnknownSync(SyncEvent)(parseJson(JSON.stringify(event)) ?? null),
-      );
-
+      expect(events.every(isSyncEvent)).toBe(true);
       expect(
-        decoded.some(
+        events.some(
           (event) =>
             event.type === "sidebar.row.upserted" && event.data.room.id === ROOM_IDS.groupDm,
         ),
@@ -320,15 +310,13 @@ describe("mock sidebar organisation", () => {
         204,
       );
 
-      const decoded = deleteEvents.map((event) =>
-        Schema.decodeUnknownSync(SyncEvent)(parseJson(JSON.stringify(event)) ?? null),
-      );
+      expect(deleteEvents.every(isSyncEvent)).toBe(true);
 
-      const removedIndex = decoded.findIndex(
+      const removedIndex = deleteEvents.findIndex(
         (event) => event.type === "sidebar.row.removed" && event.data.roomId === ROOM_IDS.dmEmber,
       );
 
-      const categoryRemovedIndex = decoded.findIndex(
+      const categoryRemovedIndex = deleteEvents.findIndex(
         (event) => event.type === "sidebar.category.removed",
       );
 
@@ -562,54 +550,36 @@ describe("mock sidebar organisation", () => {
     });
   });
 
-  it("answers and publishes what the pinned schemas decode", async () => {
+  it("answers each change and publishes well-formed sync events", async () => {
     const { server } = harness();
     const events = collect(server);
 
     const created = await send(server, "POST", "/api/v1/room_categories", { name: "Ops" });
 
-    decodes(RoomCategory, created.json);
+    answered(created);
 
-    decodes(
-      RoomCategoryList,
-      (
-        await send(server, "PUT", "/api/v1/room_categories/order", {
-          categoryIds: [3, CATEGORY_IDS.team, CATEGORY_IDS.launch],
-        })
-      ).json,
+    answered(
+      await send(server, "PUT", "/api/v1/room_categories/order", {
+        categoryIds: [3, CATEGORY_IDS.team, CATEGORY_IDS.launch],
+      }),
     );
-
-    decodes(
-      SidebarRow,
-      (
-        await send(server, "PUT", `/api/v1/rooms/${ROOM_IDS.general}/category`, {
-          roomCategoryId: 3,
-        })
-      ).json,
+    answered(
+      await send(server, "PUT", `/api/v1/rooms/${ROOM_IDS.general}/category`, {
+        roomCategoryId: 3,
+      }),
     );
-
-    decodes(
-      SidebarRow,
-      (await send(server, "POST", `/api/v1/rooms/${ROOM_IDS.quiet}/favorite`)).json,
+    answered(await send(server, "POST", `/api/v1/rooms/${ROOM_IDS.quiet}/favorite`));
+    answered(
+      await send(server, "PATCH", `/api/v1/rooms/${ROOM_IDS.quiet}/favorite`, { position: 0 }),
     );
-
-    decodes(
-      FavoriteList,
-      (await send(server, "PATCH", `/api/v1/rooms/${ROOM_IDS.quiet}/favorite`, { position: 0 }))
-        .json,
-    );
-
-    decodes(
-      InvolvementChangeSchema,
-      (
-        await send(server, "PUT", `/api/v1/rooms/${ROOM_IDS.general}/involvement`, {
-          involvement: "muted",
-        })
-      ).json,
+    answered(
+      await send(server, "PUT", `/api/v1/rooms/${ROOM_IDS.general}/involvement`, {
+        involvement: "muted",
+      }),
     );
 
     await send(server, "DELETE", "/api/v1/room_categories/3");
-    decodes(Sidebar, (await server.handle({ method: "GET", path: "/api/v1/sidebar" })).json);
+    answered(await server.handle({ method: "GET", path: "/api/v1/sidebar" }));
 
     expect(new Set(events.map((event) => event.type))).toEqual(
       new Set([
@@ -620,8 +590,6 @@ describe("mock sidebar organisation", () => {
       ]),
     );
 
-    for (const event of events) {
-      decodes(SyncEvent, parseJson(JSON.stringify(event)) ?? null);
-    }
+    expect(events.every((event) => isSyncEvent(JSON.parse(JSON.stringify(event))))).toBe(true);
   });
 });

@@ -1,11 +1,11 @@
 /**
- * Every search reply the mock sends decodes with the SPA's pinned wire schemas, so the mock
- * can't drift from the contract the client is built against.
+ * Every search reply the mock sends answers 200 and pages to its end, typed as the SPA's
+ * generated wire types.
  */
-import { Schema } from "effect";
 import { describe, expect, it } from "vitest";
-import { RecentSearchList, SearchResults } from "../../src/api/schema/search.ts";
-import { harness, send } from "../s2/testing.ts";
+import type { RecentSearchList } from "../../src/gen/RecentSearchList.ts";
+import type { SearchResults } from "../../src/gen/SearchResults.ts";
+import { expectStatus, get, harness } from "../s2/testing.ts";
 
 const QUERIES = [
   "onboarding",
@@ -25,35 +25,35 @@ const QUERIES = [
 ];
 
 describe("search replies", () => {
-  it("decode as SearchResults, every page of every query", async () => {
+  it("answer every page of every query", async () => {
     const { server } = harness();
-    const decode = Schema.decodeUnknownSync(SearchResults);
 
     for (const q of QUERIES) {
       let before: string | null = null;
 
       do {
         const query = new URLSearchParams(before === null ? { q } : { q, before });
-        const response = await server.handle({ method: "GET", path: `/api/v1/search?${query}` });
-
-        expect(response.status, q).toBe(200);
-
-        const page = decode(response.json);
+        const page = await get<SearchResults>(server, `/api/v1/search?${query}`);
 
         before = page.nextCursor;
       } while (before !== null);
     }
   });
 
-  it("decode as RecentSearchList when listed and recorded", async () => {
+  it("list recent searches, and record one", async () => {
     const { server } = harness();
-    const decode = Schema.decodeUnknownSync(RecentSearchList);
-    const listed = await server.handle({ method: "GET", path: "/api/v1/search/recents" });
+    const listed = await get<RecentSearchList>(server, "/api/v1/search/recents");
 
-    expect(decode(listed.json).searches).toHaveLength(3);
+    expect(listed.searches).toHaveLength(3);
 
-    const recorded = await send(server, "POST", "/api/v1/search/recents", { query: "launch" });
+    const recorded = await expectStatus<RecentSearchList>(
+      server,
+      "POST",
+      "/api/v1/search/recents",
+      { query: "launch" },
+      200,
+    );
 
-    expect(decode(recorded.json).searches[0]?.query).toBe("launch");
+    expect(recorded.searches[0]?.query).toBe("launch");
   });
 });

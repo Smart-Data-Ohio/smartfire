@@ -6,6 +6,7 @@
  */
 
 import { Effect } from "effect";
+import { personalAppearance } from "../api/appearance.ts";
 import { signOut } from "../api/auth-endpoints.ts";
 import {
   addEmailAddress,
@@ -26,7 +27,6 @@ import {
   updateMeAgentAccess,
 } from "../api/me-agent-endpoints.ts";
 import { approveOAuth, denyOAuth, oauthConsent } from "../api/oauth-endpoints.ts";
-import { personalAppearance } from "../api/schema/appearance.ts";
 import {
   accountSettings,
   connectGoogle,

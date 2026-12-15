@@ -1,110 +1,15 @@
-import { Effect, Schema } from "effect";
+import { Effect } from "effect";
 import type { CreateSwarmTask } from "../gen/CreateSwarmTask.ts";
 import type { ReopenSwarmTask } from "../gen/ReopenSwarmTask.ts";
 import type { ReplaceSwarmDependencies } from "../gen/ReplaceSwarmDependencies.ts";
 import type { SwarmBoard } from "../gen/SwarmBoard.ts";
 import type { SwarmBudgetInput } from "../gen/SwarmBudgetInput.ts";
 import type { SwarmWork } from "../gen/SwarmWork.ts";
-import { call, get } from "./call.ts";
-import type { Assert, Pinned } from "./schema/pin.ts";
-import { wire } from "./wire.ts";
+import { call, get, wire } from "./call.ts";
 
-const agent = Schema.Struct({ id: Schema.Int, name: Schema.String });
+const boardWire = wire<SwarmBoard>();
 
-const lease = Schema.Struct({
-  agentId: Schema.Int,
-  agentName: Schema.String,
-  untilMs: Schema.Int,
-});
-
-const phase = Schema.Literals(["open", "verifying", "review", "closed", "expired"]);
-
-const reportKind = Schema.Literals(["done", "partial", "infeasible", "failed", "blocked"]);
-
-const dependency = Schema.Struct({
-  threadId: Schema.Int,
-  name: Schema.String,
-  phase,
-  reportKind: Schema.NullOr(reportKind),
-  satisfied: Schema.Boolean,
-});
-
-const budget = Schema.Struct({
-  tokens: Schema.NullOr(Schema.Int),
-  tokensLeft: Schema.NullOr(Schema.Int),
-  wallSecs: Schema.Int,
-  wallSecsLeft: Schema.Int,
-  messages: Schema.Int,
-  messagesLeft: Schema.Int,
-  hops: Schema.Int,
-  hopsLeft: Schema.Int,
-  tokenMeter: Schema.Literals(["runner_attested", "unmetered"]),
-});
-
-const bureaucracy = Schema.Struct({
-  talkCount: Schema.Int,
-  outputCount: Schema.Int,
-  talkLimit: Schema.Int,
-  held: Schema.Boolean,
-});
-
-const task = Schema.Struct({
-  taskId: Schema.Int,
-  phase,
-  attempt: Schema.Int,
-  stakes: Schema.Literals(["low", "normal", "high"]),
-  deadlineMs: Schema.Int,
-  lease: Schema.NullOr(lease),
-  approvalId: Schema.NullOr(Schema.Int),
-  holdReason: Schema.NullOr(Schema.String),
-  started: Schema.Boolean,
-  name: Schema.String,
-  parentTaskId: Schema.NullOr(Schema.Int),
-  childTaskIds: Schema.Array(Schema.Int),
-  blockedBy: Schema.Array(dependency),
-  blocks: Schema.Array(Schema.Int),
-  unresolvedBlockerCount: Schema.Int,
-  budget: Schema.NullOr(budget),
-  bureaucracy,
-});
-
-const evidence = Schema.Struct({
-  obstacle: Schema.String,
-  attempted: Schema.String,
-  alternatives: Schema.String,
-});
-
-const report = Schema.Struct({
-  id: Schema.Int,
-  attempt: Schema.Int,
-  kind: reportKind,
-  body: Schema.NullOr(Schema.String),
-  evidence: Schema.NullOr(evidence),
-  submittedMs: Schema.Int,
-});
-
-const boardSchema = Schema.Struct({
-  enabled: Schema.Boolean,
-  canManage: Schema.Boolean,
-  enrolledAgents: Schema.Array(agent),
-  eligibleAgents: Schema.Array(agent),
-  tasks: Schema.Array(task),
-});
-
-const workSchema = Schema.Struct({
-  enabled: Schema.Boolean,
-  canManage: Schema.Boolean,
-  task: Schema.NullOr(task),
-  reports: Schema.Array(report),
-});
-
-export type SwarmBoardPin = Assert<Pinned<typeof boardSchema, SwarmBoard>>;
-
-export type SwarmWorkPin = Assert<Pinned<typeof workSchema, SwarmWork>>;
-
-const boardWire = wire<SwarmBoard>(boardSchema);
-
-const workWire = wire<SwarmWork>(workSchema);
+const workWire = wire<SwarmWork>();
 
 export const board = Effect.fn("api.swarm.board")(function* (roomId: number) {
   return yield* call(get(`/rooms/${roomId}/swarm`), boardWire);

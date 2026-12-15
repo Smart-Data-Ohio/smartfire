@@ -1,8 +1,8 @@
 /**
  * The S3 card endpoints: polls (results, create, vote), event attendance (read, respond), and the
  * per-viewer previews of GitHub pull requests, Fizzy cards and quoted messages. Every path is
- * room-scoped, as the contract has it (crates/api_types/src/cards.rs). Each validates the reply
- * with its pinned schema and returns the wire value.
+ * room-scoped, as the contract has it (crates/api_types/src/cards.rs). Each returns the reply
+ * typed as its generated DTO.
  */
 import { Effect } from "effect";
 import type { AttendanceResponse } from "../gen/AttendanceResponse.ts";
@@ -17,19 +17,7 @@ import type { GithubWriteResult } from "../gen/GithubWriteResult.ts";
 import type { MessageDTO } from "../gen/MessageDTO.ts";
 import type { PollResults } from "../gen/PollResults.ts";
 import type { QuotePreviewResult } from "../gen/QuotePreviewResult.ts";
-import { call, get } from "./call.ts";
-import {
-  EventAttendance as EventAttendanceSchema,
-  FizzyCardPreview as FizzyCardPreviewSchema,
-  GithubDiscussion as GithubDiscussionSchema,
-  GithubPullRequestActions as GithubPullRequestActionsSchema,
-  GithubPullRequestCard as GithubPullRequestCardSchema,
-  GithubWriteResult as GithubWriteResultSchema,
-  PollResults as PollResultsSchema,
-  QuotePreviewResult as QuotePreviewResultSchema,
-} from "./schema/cards.ts";
-import { MessageDTO as MessageSchema } from "./schema/message.ts";
-import { wire } from "./wire.ts";
+import { call, get, wire } from "./call.ts";
 
 /**
  * Which GitHub card to fetch: the one under a message, or the header of the pull request's
@@ -45,7 +33,7 @@ function githubScopeQuery(scope: GithubCardScope): Readonly<Record<string, strin
 
 /** `GET /rooms/:roomId/polls/:id`: the poll with the viewer's own choice. */
 export const pollResults = Effect.fn("api.pollResults")(function* (roomId: number, pollId: number) {
-  return yield* call(get(`/rooms/${roomId}/polls/${pollId}`), wire<PollResults>(PollResultsSchema));
+  return yield* call(get(`/rooms/${roomId}/polls/${pollId}`), wire<PollResults>());
 });
 
 /**
@@ -59,7 +47,7 @@ export const createPoll = Effect.fn("api.createPoll")(function* (roomId: number,
       path: `/rooms/${roomId}/polls`,
       body: { ...body, options: [...body.options] },
     },
-    wire<MessageDTO>(MessageSchema),
+    wire<MessageDTO>(),
   );
 });
 
@@ -75,7 +63,7 @@ export const votePoll = Effect.fn("api.votePoll")(function* (
       path: `/rooms/${roomId}/polls/${pollId}/vote`,
       body: { optionIds: [...optionIds] },
     },
-    wire<PollResults>(PollResultsSchema),
+    wire<PollResults>(),
   );
 });
 
@@ -83,7 +71,7 @@ export const votePoll = Effect.fn("api.votePoll")(function* (
 export const endPoll = Effect.fn("api.endPoll")(function* (roomId: number, pollId: number) {
   return yield* call(
     { method: "POST", path: `/rooms/${roomId}/polls/${pollId}/end`, body: {} },
-    wire<PollResults>(PollResultsSchema),
+    wire<PollResults>(),
   );
 });
 
@@ -92,10 +80,7 @@ export const eventAttendance = Effect.fn("api.eventAttendance")(function* (
   roomId: number,
   eventId: number,
 ) {
-  return yield* call(
-    get(`/rooms/${roomId}/events/${eventId}/attendance`),
-    wire<EventAttendance>(EventAttendanceSchema),
-  );
+  return yield* call(get(`/rooms/${roomId}/events/${eventId}/attendance`), wire<EventAttendance>());
 });
 
 /** `PUT /rooms/:roomId/events/:id/attendance`: going, maybe or declined. */
@@ -111,7 +96,7 @@ export const respondToEvent = Effect.fn("api.respondToEvent")(function* (
       path: `/rooms/${roomId}/events/${eventId}/attendance`,
       body: { response, applyToFuture },
     },
-    wire<EventAttendance>(EventAttendanceSchema),
+    wire<EventAttendance>(),
   );
 });
 
@@ -123,7 +108,7 @@ export const githubCard = Effect.fn("api.githubCard")(function* (
 ) {
   return yield* call(
     get(`/rooms/${roomId}/github/pull_requests/${pullRequestId}/card`, githubScopeQuery(scope)),
-    wire<GithubPullRequestCard>(GithubPullRequestCardSchema),
+    wire<GithubPullRequestCard>(),
   );
 });
 
@@ -142,7 +127,7 @@ export const discussGithub = Effect.fn("api.discussGithub")(function* (
       path: `/rooms/${roomId}/github/pull_requests/${pullRequestId}/discussion`,
       body: { messageId },
     },
-    wire<GithubDiscussion>(GithubDiscussionSchema),
+    wire<GithubDiscussion>(),
   );
 });
 
@@ -153,7 +138,7 @@ export const githubActions = Effect.fn("api.githubActions")(function* (
 ) {
   return yield* call(
     get(`/rooms/${roomId}/github/pull_requests/${pullRequestId}/actions`),
-    wire<GithubPullRequestActions>(GithubPullRequestActionsSchema),
+    wire<GithubPullRequestActions>(),
   );
 });
 
@@ -169,7 +154,7 @@ export const commentOnGithub = Effect.fn("api.commentOnGithub")(function* (
       path: `/rooms/${roomId}/github/pull_requests/${pullRequestId}/comments`,
       body: { body },
     },
-    wire<GithubWriteResult>(GithubWriteResultSchema),
+    wire<GithubWriteResult>(),
   );
 });
 
@@ -186,7 +171,7 @@ export const reviewGithub = Effect.fn("api.reviewGithub")(function* (
       path: `/rooms/${roomId}/github/pull_requests/${pullRequestId}/reviews`,
       body: { event, body },
     },
-    wire<GithubWriteResult>(GithubWriteResultSchema),
+    wire<GithubWriteResult>(),
   );
 });
 
@@ -202,7 +187,7 @@ export const requestGithubReviewers = Effect.fn("api.requestGithubReviewers")(fu
       path: `/rooms/${roomId}/github/pull_requests/${pullRequestId}/review_requests`,
       body: { reviewers },
     },
-    wire<GithubWriteResult>(GithubWriteResultSchema),
+    wire<GithubWriteResult>(),
   );
 });
 
@@ -214,7 +199,7 @@ export const fizzyCard = Effect.fn("api.fizzyCard")(function* (
 ) {
   return yield* call(
     get(`/rooms/${roomId}/fizzy/cards/${fizzyCardId}/card`, { messageId: String(messageId) }),
-    wire<FizzyCardPreview>(FizzyCardPreviewSchema),
+    wire<FizzyCardPreview>(),
   );
 });
 
@@ -225,6 +210,6 @@ export const quoteCard = Effect.fn("api.quoteCard")(function* (
 ) {
   return yield* call(
     get(`/rooms/${roomId}/message_links/${referenceId}/card`),
-    wire<QuotePreviewResult>(QuotePreviewResultSchema),
+    wire<QuotePreviewResult>(),
   );
 });

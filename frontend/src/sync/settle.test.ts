@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "@effect/vitest";
-import { Deferred, Effect, Fiber, Layer, type Schema } from "effect";
+import { Deferred, Effect, Fiber, Layer } from "effect";
 import { NotFound } from "../api/errors.ts";
+import type { Json } from "../api/json.ts";
 import { FakeApi, pageFixture } from "../api/testing.ts";
 import type { ThreadDetail } from "../gen/ThreadDetail.ts";
 import type { ThreadList } from "../gen/ThreadList.ts";
@@ -53,7 +54,7 @@ const listing = (): ThreadList => ({
  * Routes `key`: the first request waits until the test answers it, and `during` runs while each
  * request is in flight. Later requests answer `reply` at once.
  */
-const slowFirst = <A extends Schema.Json>(
+const slowFirst = <A extends Json>(
   key: string,
   reply: () => A,
   during: (call: number) => void = () => {},

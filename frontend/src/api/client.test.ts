@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "@effect/vitest";
-import { Effect, Layer, Schema } from "effect";
+import { Effect, Layer } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -8,11 +8,11 @@ import { vi } from "vitest";
 import type { TwoFactorRequirement } from "../gen/TwoFactorRequirement.ts";
 import { passwordSignIn, submitChallenge } from "./auth-endpoints.ts";
 import { readBoot } from "./boot.ts";
+import { guarded } from "./call.ts";
 import { ApiClient, ApiConfig, Navigation } from "./client.ts";
 import { markRead, me, messages, room } from "./endpoints.ts";
 import {
   type ApiError,
-  ApiErrorResponse,
   InvalidAuthenticityToken,
   NetworkError,
   NotFound,
@@ -22,6 +22,7 @@ import {
   TwoFactorRequired,
   Unauthorized,
 } from "./errors.ts";
+import { isNumber, isString } from "./json.ts";
 import { resumeSudo, submitSudo } from "./sudo-endpoints.ts";
 import { meFixture, roomDetailFixture } from "./testing.ts";
 import { completeTour } from "./tour-endpoints.ts";
@@ -41,11 +42,8 @@ type Reply = { readonly status: number; readonly body: string } | "network";
 
 const json = <Body>(status: number, body: Body): Reply => ({ status, body: JSON.stringify(body) });
 
-const encodeErrorBody = Schema.encodeSync(ApiErrorResponse);
-
-/** A typed error reply, encoded the way the server sends it. */
-const errorReply = (status: number, error: ApiError): Reply =>
-  json(status, encodeErrorBody({ error }));
+/** A typed error reply, encoded the way the server sends it (its `_tag` and fields). */
+const errorReply = (status: number, error: ApiError): Reply => json(status, { error });
 
 const bootJson = {
   user: { id: 7, name: "Ada Lovelace", avatarUrl: "/users/7/avatar" },
@@ -198,7 +196,7 @@ describe("two-factor setup HTTP statuses", () => {
         const error = yield* client
           .execute(
             { method: "GET", path: "/two_factor/setup", auth: true, ownsNavigation: true },
-            Schema.decodeUnknownEffect(Schema.Number),
+            guarded(isNumber, "number"),
           )
           .pipe(Effect.flip);
 
@@ -224,7 +222,7 @@ describe("two-factor enrollment gate", () => {
       const client = yield* ApiClient;
 
       const error = yield* client
-        .execute({ method: "GET", path: "/settings" }, Schema.decodeUnknownEffect(Schema.String))
+        .execute({ method: "GET", path: "/settings" }, guarded(isString, "string"))
         .pipe(Effect.flip);
 
       expect(error._tag).toBe("TwoFactorRequired");
@@ -513,30 +511,36 @@ describe("ApiClient", () => {
     },
   );
 
-  it.effect("fails a success body that breaks its schema with ServerError", () => {
-    const { lastRoomId: _lastRoomId, ...broken } = meFixture;
+  it.effect(
+    "fails a success body that isn't JSON, or that its decoder refuses, with ServerError",
+    () => {
+      const replies: Reply[] = [
+        json(200, roomDetailFixture(12)),
+        { status: 200, body: "{" },
+        json(200, "not a number"),
+      ];
 
-    const replies: Reply[] = [
-      json(200, broken),
-      json(200, roomDetailFixture(12)),
-      { status: 200, body: "{" },
-    ];
+      const { layer } = harness((_request, index) => replies[index] ?? "network");
 
-    const { layer } = harness((_request, index) => replies[index] ?? "network");
+      return Effect.gen(function* () {
+        const client = yield* ApiClient;
 
-    return Effect.gen(function* () {
-      const missingField = yield* Effect.flip(me());
+        expect(yield* room(12)).toEqual(roomDetailFixture(12));
 
-      expect(missingField).toBeInstanceOf(ServerError);
-      expect(missingField).toMatchObject({ status: 200 });
-      expect((yield* room(12)).room.id).toBe(12);
+        const truncated = yield* Effect.flip(room(12));
 
-      const truncated = yield* Effect.flip(room(12));
+        expect(truncated).toBeInstanceOf(ServerError);
+        expect(truncated).toMatchObject({ status: 200 });
 
-      expect(truncated).toBeInstanceOf(ServerError);
-      expect(truncated).toMatchObject({ status: 200 });
-    }).pipe(Effect.provide(layer));
-  });
+        const refused = yield* Effect.flip(
+          client.execute({ method: "GET", path: "/count" }, guarded(isNumber, "count")),
+        );
+
+        expect(refused).toBeInstanceOf(ServerError);
+        expect(refused).toMatchObject({ status: 200, message: "Unexpected count" });
+      }).pipe(Effect.provide(layer));
+    },
+  );
 });
 
 describe("readBoot", () => {

@@ -4,10 +4,12 @@
  * that never reached a decision (the network, an unreadable body) rejects with an `ActionError`.
  */
 
-import { type Effect, Option, Schema } from "effect";
+import { type Effect, Option } from "effect";
 import {
   consumeTransfer,
   googleSignIn,
+  isSignedOutBoot,
+  type JoinAnswer,
   type JoinTarget,
   passwordSignIn,
   readChallenge,
@@ -21,32 +23,33 @@ import {
   submitJoin,
   submitPasswordReset,
 } from "../api/auth-endpoints.ts";
-import { confirmEmailAddress, readEmailConfirmation } from "../api/email-address-endpoints.ts";
-import { readPublicPage } from "../api/public-page-endpoints.ts";
 import {
-  type AuthResponse,
-  type FirstRunState,
-  type JoinAnswer,
-  SignedOutBoot,
-} from "../api/schema/auth.ts";
-import type { EmailAddressConfirmationAnswer } from "../api/schema/email-addresses.ts";
-import type { PublicPage } from "../api/schema/public-pages.ts";
+  confirmEmailAddress,
+  type EmailAddressConfirmationAnswer,
+  readEmailConfirmation,
+} from "../api/email-address-endpoints.ts";
+import { parseWith } from "../api/json.ts";
+import { readPublicPage } from "../api/public-page-endpoints.ts";
+import type { AuthResponse } from "../gen/AuthResponse.ts";
+import type { FirstRunState } from "../gen/FirstRunState.ts";
 import type { FirstRunSubmission } from "../gen/FirstRunSubmission.ts";
+import type { PublicPage } from "../gen/PublicPage.ts";
 import type { PublicPageName } from "../gen/PublicPageName.ts";
+import type { SignedOutBoot } from "../gen/SignedOutBoot.ts";
 import type { WorkspaceJoin } from "../gen/WorkspaceJoin.ts";
 import { runAction } from "./runtime.ts";
 
 /** The public boot: the workspace's branding, the sign-in methods and the help line. */
-export type SignedOutBootData = typeof SignedOutBoot.Type;
+export type SignedOutBootData = SignedOutBoot;
 
 /** About, Privacy or Terms: the retained page's article and the policy it read. */
-export type PublicPageData = typeof PublicPage.Type;
+export type PublicPageData = PublicPage;
 
 /** A sign-in operation's next action. */
-export type AuthNext = typeof AuthResponse.Type;
+export type AuthNext = AuthResponse;
 
 /** A join endpoint's answer: the join page's state, or a next action. */
-export type JoinNext = typeof JoinAnswer.Type;
+export type JoinNext = JoinAnswer;
 
 export type { JoinTarget };
 
@@ -54,12 +57,10 @@ export type { JoinTarget };
 export type PasswordResetNext = Effect.Success<ReturnType<typeof readPasswordReset>>;
 
 /** An email confirmation link's answer: its address, or a next action. */
-export type EmailConfirmationNext = typeof EmailAddressConfirmationAnswer.Type;
+export type EmailConfirmationNext = EmailAddressConfirmationAnswer;
 
 /** Whether first run is still open. */
-export type FirstRunOpen = typeof FirstRunState.Type;
-
-const decodeInline = Schema.decodeUnknownOption(Schema.fromJsonString(SignedOutBoot));
+export type FirstRunOpen = FirstRunState;
 
 /**
  * The boot JSON the Rust shell inlined for a signed-out visitor, or `null` when the page has none
@@ -72,7 +73,7 @@ export function inlineSignedOutBoot(): SignedOutBootData | null {
     return null;
   }
 
-  return Option.getOrNull(decodeInline(text));
+  return Option.getOrNull(parseWith(text, isSignedOutBoot));
 }
 
 export const auth = {

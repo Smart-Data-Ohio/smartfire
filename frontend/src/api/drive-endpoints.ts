@@ -5,36 +5,25 @@ import type { DriveFileList } from "../gen/DriveFileList.ts";
 import type { DrivePickerConfig } from "../gen/DrivePickerConfig.ts";
 import type { DriveRecipientList } from "../gen/DriveRecipientList.ts";
 import type { DriveShare } from "../gen/DriveShare.ts";
-import { call, get } from "./call.ts";
-import {
-  DriveFileList as DriveFileListSchema,
-  DriveFile as DriveFileSchema,
-  DrivePickerConfig as DrivePickerConfigSchema,
-  DriveRecipientList as DriveRecipientListSchema,
-  DriveShare as DriveShareSchema,
-} from "./schema/drive.ts";
-import { wire } from "./wire.ts";
+import { call, get, wire } from "./call.ts";
 
 export const drivePickerConfig = Effect.fn("api.drivePickerConfig")(function* () {
-  return yield* call(get("/drive/picker"), wire<DrivePickerConfig>(DrivePickerConfigSchema));
+  return yield* call(get("/drive/picker"), wire<DrivePickerConfig>());
 });
 
 /** `GET /drive/files?q=`: the viewer's files, recent first, filtered by name. */
 export const searchDriveFiles = Effect.fn("api.searchDriveFiles")(function* (query: string) {
-  return yield* call(get("/drive/files", { q: query }), wire<DriveFileList>(DriveFileListSchema));
+  return yield* call(get("/drive/files", { q: query }), wire<DriveFileList>());
 });
 
 /** `GET /drive/files/:id`: one file's metadata, cached per viewer. */
 export const readDriveFile = Effect.fn("api.readDriveFile")(function* (fileId: string) {
-  return yield* call(get(`/drive/files/${fileId}`), wire<DriveFile>(DriveFileSchema));
+  return yield* call(get(`/drive/files/${fileId}`), wire<DriveFile>());
 });
 
 /** `GET /rooms/:id/drive/recipients`: members the viewer may grant, no Drive account required. */
 export const driveRecipients = Effect.fn("api.driveRecipients")(function* (roomId: number) {
-  return yield* call(
-    get(`/rooms/${roomId}/drive/recipients`),
-    wire<DriveRecipientList>(DriveRecipientListSchema),
-  );
+  return yield* call(get(`/rooms/${roomId}/drive/recipients`), wire<DriveRecipientList>());
 });
 
 /**
@@ -57,6 +46,6 @@ export const shareDriveFile = Effect.fn("api.shareDriveFile")(function* (
         attachedFileIds: [...attachedFileIds],
       },
     },
-    wire<DriveShare>(DriveShareSchema),
+    wire<DriveShare>(),
   );
 });

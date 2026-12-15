@@ -1,199 +1,256 @@
-import { Schema } from "effect";
-import type { ApiError as GeneratedApiError } from "../gen/ApiError.ts";
-import type { ApiErrorResponse as GeneratedApiErrorResponse } from "../gen/ApiErrorResponse.ts";
-import type { ThreadAccessRefusal as GeneratedThreadAccessRefusal } from "../gen/ThreadAccessRefusal.ts";
-import type { Assert, Pinned } from "./schema/pin.ts";
-import { SudoState } from "./schema/sudo.ts";
-import { TwoFactorRequirement } from "./schema/two-factor-setup.ts";
+import { Data, Match } from "effect";
+import type { ApiError as WireApiError } from "../gen/ApiError.ts";
+import type { ApiErrorResponse as WireApiErrorResponse } from "../gen/ApiErrorResponse.ts";
+import type { SudoRetry } from "../gen/SudoRetry.ts";
+import type { SudoState } from "../gen/SudoState.ts";
+import type { ThreadAccessRefusal } from "../gen/ThreadAccessRefusal.ts";
+import type { TwoFactorRequirement } from "../gen/TwoFactorRequirement.ts";
+import {
+  arrayOf,
+  type Guard,
+  isInt,
+  isString,
+  literal,
+  nullOr,
+  recordOf,
+  struct,
+  union,
+} from "./json.ts";
 
 /** 401: not signed in, or the session ended. The app sends the person to sign in. */
-export class Unauthorized extends Schema.TaggedError<Unauthorized>()("Unauthorized", {
-  message: Schema.String,
-}) {}
+export class Unauthorized extends Data.TaggedError("Unauthorized")<{ readonly message: string }> {}
 
 /** 403: signed in, but not allowed. */
-export class Forbidden extends Schema.TaggedError<Forbidden>()("Forbidden", {
-  message: Schema.String,
-}) {}
+export class Forbidden extends Data.TaggedError("Forbidden")<{ readonly message: string }> {}
 
-export const ThreadAccessRefusal = Schema.Literals([
-  "notPrivate",
-  "inviteForbidden",
-  "removeForbidden",
-  "parentRoomRequired",
-  "visibilityImmutable",
-]);
-
-export type ThreadAccessRefusalPin = Assert<
-  Pinned<typeof ThreadAccessRefusal, GeneratedThreadAccessRefusal>
->;
-
-export class ThreadAccess extends Schema.TaggedError<ThreadAccess>()("ThreadAccess", {
-  message: Schema.String,
-  reason: ThreadAccessRefusal,
-}) {}
+export class ThreadAccess extends Data.TaggedError("ThreadAccess")<{
+  readonly message: string;
+  readonly reason: ThreadAccessRefusal;
+}> {}
 
 /** 403: confirm one of the available credentials, then retry the pending write. */
-export class SudoRequired extends Schema.TaggedError<SudoRequired>()("SudoRequired", {
-  message: Schema.String,
-  reauthentication: SudoState,
-}) {}
+export class SudoRequired extends Data.TaggedError("SudoRequired")<{
+  readonly message: string;
+  readonly reauthentication: SudoState;
+}> {}
 
 /** 403: two-factor setup or verification comes first. */
-export class TwoFactorRequired extends Schema.TaggedError<TwoFactorRequired>()(
-  "TwoFactorRequired",
-  { message: Schema.String, requirement: TwoFactorRequirement },
-) {}
+export class TwoFactorRequired extends Data.TaggedError("TwoFactorRequired")<{
+  readonly message: string;
+  readonly requirement: TwoFactorRequirement;
+}> {}
 
-export class NotFound extends Schema.TaggedError<NotFound>()("NotFound", {
-  message: Schema.String,
-}) {}
+export class NotFound extends Data.TaggedError("NotFound")<{ readonly message: string }> {}
 
 /** 409: the record changed underneath the request. */
-export class Conflict extends Schema.TaggedError<Conflict>()("Conflict", {
-  message: Schema.String,
-}) {}
+export class Conflict extends Data.TaggedError("Conflict")<{ readonly message: string }> {}
 
-export class HuddleRoomFull extends Schema.TaggedError<HuddleRoomFull>()("HuddleRoomFull", {
-  message: Schema.String,
-}) {}
+export class HuddleRoomFull extends Data.TaggedError("HuddleRoomFull")<{
+  readonly message: string;
+}> {}
 
-export class StageAudienceFull extends Schema.TaggedError<StageAudienceFull>()(
-  "StageAudienceFull",
-  {
-    message: Schema.String,
-  },
-) {}
+export class StageAudienceFull extends Data.TaggedError("StageAudienceFull")<{
+  readonly message: string;
+}> {}
 
-export class StickerLimitReached extends Schema.TaggedError<StickerLimitReached>()(
-  "StickerLimitReached",
-  {
-    message: Schema.String,
-    capacity: Schema.Int,
-  },
-) {}
+export class StickerLimitReached extends Data.TaggedError("StickerLimitReached")<{
+  readonly message: string;
+  readonly capacity: number;
+}> {}
 
 /** 422: the CSRF token was missing or stale. The client refreshes it and retries once. */
-export class InvalidAuthenticityToken extends Schema.TaggedError<InvalidAuthenticityToken>()(
-  "InvalidAuthenticityToken",
-  { message: Schema.String },
-) {}
+export class InvalidAuthenticityToken extends Data.TaggedError("InvalidAuthenticityToken")<{
+  readonly message: string;
+}> {}
 
 /** 422: `fields` maps each attribute to its messages. */
-export class Validation extends Schema.TaggedError<Validation>()("Validation", {
-  message: Schema.String,
-  fields: Schema.Record(Schema.String, Schema.Array(Schema.String)),
-}) {}
+export class Validation extends Data.TaggedError("Validation")<{
+  readonly message: string;
+  readonly fields: { readonly [field: string]: readonly string[] };
+}> {}
 
 /** 429: try again after `retryAfter` seconds. */
-export class RateLimited extends Schema.TaggedError<RateLimited>()("RateLimited", {
-  message: Schema.String,
-  retryAfter: Schema.Int,
-}) {}
+export class RateLimited extends Data.TaggedError("RateLimited")<{
+  readonly message: string;
+  readonly retryAfter: number;
+}> {}
 
 /** 503: the feature isn't set up on this server ("Huddles are not configured"); hide it. */
-export class Unavailable extends Schema.TaggedError<Unavailable>()("Unavailable", {
-  message: Schema.String,
-}) {}
+export class Unavailable extends Data.TaggedError("Unavailable")<{ readonly message: string }> {}
 
-export class FizzyNotConnected extends Schema.TaggedError<FizzyNotConnected>()(
-  "FizzyNotConnected",
-  {
-    message: Schema.String,
-  },
-) {}
+export class FizzyNotConnected extends Data.TaggedError("FizzyNotConnected")<{
+  readonly message: string;
+}> {}
 
-export class FizzyUnreachable extends Schema.TaggedError<FizzyUnreachable>()("FizzyUnreachable", {
-  message: Schema.String,
-}) {}
+export class FizzyUnreachable extends Data.TaggedError("FizzyUnreachable")<{
+  readonly message: string;
+}> {}
 
-export class FizzyTokenRejected extends Schema.TaggedError<FizzyTokenRejected>()(
-  "FizzyTokenRejected",
-  {
-    message: Schema.String,
-  },
-) {}
+export class FizzyTokenRejected extends Data.TaggedError("FizzyTokenRejected")<{
+  readonly message: string;
+}> {}
 
-export class FizzyReadOnly extends Schema.TaggedError<FizzyReadOnly>()("FizzyReadOnly", {
-  message: Schema.String,
-}) {}
+export class FizzyReadOnly extends Data.TaggedError("FizzyReadOnly")<{
+  readonly message: string;
+}> {}
 
-export class FizzyRefused extends Schema.TaggedError<FizzyRefused>()("FizzyRefused", {
-  message: Schema.String,
-}) {}
+export class FizzyRefused extends Data.TaggedError("FizzyRefused")<{ readonly message: string }> {}
 
-export class FizzyThreadLocked extends Schema.TaggedError<FizzyThreadLocked>()(
-  "FizzyThreadLocked",
-  {
-    message: Schema.String,
-  },
-) {}
+export class FizzyThreadLocked extends Data.TaggedError("FizzyThreadLocked")<{
+  readonly message: string;
+}> {}
 
 /** The card already exists. Show this message without retrying card creation. */
-export class FizzyReplyFailed extends Schema.TaggedError<FizzyReplyFailed>()("FizzyReplyFailed", {
-  message: Schema.String,
-  number: Schema.String,
-  url: Schema.String,
-}) {}
+export class FizzyReplyFailed extends Data.TaggedError("FizzyReplyFailed")<{
+  readonly message: string;
+  readonly number: string;
+  readonly url: string;
+}> {}
 
 /** Every typed `/api/v1` error, told apart by `_tag`. */
-export const ApiError = Schema.Union([
-  Unauthorized,
-  Forbidden,
-  ThreadAccess,
-  SudoRequired,
-  TwoFactorRequired,
-  NotFound,
-  Conflict,
-  HuddleRoomFull,
-  StageAudienceFull,
-  StickerLimitReached,
-  InvalidAuthenticityToken,
-  Validation,
-  RateLimited,
-  Unavailable,
-  FizzyNotConnected,
-  FizzyUnreachable,
-  FizzyTokenRejected,
-  FizzyReadOnly,
-  FizzyRefused,
-  FizzyThreadLocked,
-  FizzyReplyFailed,
-]);
+export type ApiError =
+  | Unauthorized
+  | Forbidden
+  | ThreadAccess
+  | SudoRequired
+  | TwoFactorRequired
+  | NotFound
+  | Conflict
+  | HuddleRoomFull
+  | StageAudienceFull
+  | StickerLimitReached
+  | InvalidAuthenticityToken
+  | Validation
+  | RateLimited
+  | Unavailable
+  | FizzyNotConnected
+  | FizzyUnreachable
+  | FizzyTokenRejected
+  | FizzyReadOnly
+  | FizzyRefused
+  | FizzyThreadLocked
+  | FizzyReplyFailed;
 
-export type ApiError = typeof ApiError.Type;
+export const isSudoRetry: Guard<SudoRetry> = struct({
+  method: isString,
+  path: isString,
+  returnTo: isString,
+});
 
-export type ApiErrorPin = Assert<Pinned<typeof ApiError, GeneratedApiError>>;
+export const isSudoState: Guard<SudoState> = struct({
+  methods: arrayOf(literal(["password", "totp", "google"])),
+  retry: nullOr(isSudoRetry),
+});
+
+const isTwoFactorRequirement: Guard<TwoFactorRequirement> = struct({
+  kind: literal(["setup", "challenge"]),
+  location: isString,
+});
+
+const messageOnly = struct({
+  _tag: literal([
+    "Unauthorized",
+    "Forbidden",
+    "NotFound",
+    "Conflict",
+    "HuddleRoomFull",
+    "StageAudienceFull",
+    "InvalidAuthenticityToken",
+    "Unavailable",
+    "FizzyNotConnected",
+    "FizzyUnreachable",
+    "FizzyTokenRejected",
+    "FizzyReadOnly",
+    "FizzyRefused",
+    "FizzyThreadLocked",
+  ]),
+  message: isString,
+});
+
+const isWireApiError: Guard<WireApiError> = union(
+  messageOnly,
+  struct({
+    _tag: literal(["ThreadAccess"]),
+    message: isString,
+    reason: literal([
+      "notPrivate",
+      "inviteForbidden",
+      "removeForbidden",
+      "parentRoomRequired",
+      "visibilityImmutable",
+    ]),
+  }),
+  struct({ _tag: literal(["SudoRequired"]), message: isString, reauthentication: isSudoState }),
+  struct({
+    _tag: literal(["TwoFactorRequired"]),
+    message: isString,
+    requirement: isTwoFactorRequirement,
+  }),
+  struct({ _tag: literal(["StickerLimitReached"]), message: isString, capacity: isInt }),
+  struct({ _tag: literal(["Validation"]), message: isString, fields: recordOf(arrayOf(isString)) }),
+  struct({ _tag: literal(["RateLimited"]), message: isString, retryAfter: isInt }),
+  struct({
+    _tag: literal(["FizzyReplyFailed"]),
+    message: isString,
+    number: isString,
+    url: isString,
+  }),
+);
 
 /** The body of a failed `/api/v1` response. */
-export const ApiErrorResponse = Schema.Struct({ error: ApiError });
+export const isApiErrorResponse: Guard<WireApiErrorResponse> = struct({ error: isWireApiError });
 
-export type ApiErrorResponsePin = Assert<
-  Pinned<typeof ApiErrorResponse, GeneratedApiErrorResponse>
->;
+/** The typed error a failed response's `error` names. */
+export const toApiError = (error: WireApiError): ApiError =>
+  Match.value(error).pipe(
+    Match.tagsExhaustive({
+      Unauthorized: (wire) => new Unauthorized(wire),
+      Forbidden: (wire) => new Forbidden(wire),
+      ThreadAccess: (wire) => new ThreadAccess(wire),
+      SudoRequired: (wire) => new SudoRequired(wire),
+      TwoFactorRequired: (wire) => new TwoFactorRequired(wire),
+      NotFound: (wire) => new NotFound(wire),
+      Conflict: (wire) => new Conflict(wire),
+      HuddleRoomFull: (wire) => new HuddleRoomFull(wire),
+      StageAudienceFull: (wire) => new StageAudienceFull(wire),
+      StickerLimitReached: (wire) => new StickerLimitReached(wire),
+      InvalidAuthenticityToken: (wire) => new InvalidAuthenticityToken(wire),
+      Validation: (wire) => new Validation(wire),
+      RateLimited: (wire) => new RateLimited(wire),
+      Unavailable: (wire) => new Unavailable(wire),
+      FizzyNotConnected: (wire) => new FizzyNotConnected(wire),
+      FizzyUnreachable: (wire) => new FizzyUnreachable(wire),
+      FizzyTokenRejected: (wire) => new FizzyTokenRejected(wire),
+      FizzyReadOnly: (wire) => new FizzyReadOnly(wire),
+      FizzyRefused: (wire) => new FizzyRefused(wire),
+      FizzyThreadLocked: (wire) => new FizzyThreadLocked(wire),
+      FizzyReplyFailed: (wire) => new FizzyReplyFailed(wire),
+    }),
+  );
 
 /** The request got no response at all: offline, a dropped connection, DNS. Worth retrying. */
-export class NetworkError extends Schema.TaggedError<NetworkError>()("NetworkError", {
-  message: Schema.String,
-}) {}
+export class NetworkError extends Data.TaggedError("NetworkError")<{ readonly message: string }> {}
 
 /**
  * A response the client can't use: a 5xx, an error body outside the contract, or a success body
- * that fails its schema. `status` is the HTTP status (0 when there was none to speak of).
+ * that isn't the shape its caller checks for. `status` is the HTTP status (0 when there was none
+ * to speak of).
  */
-export class ServerError extends Schema.TaggedError<ServerError>()("ServerError", {
-  status: Schema.Int,
-  message: Schema.String,
-}) {}
+export class ServerError extends Data.TaggedError("ServerError")<{
+  readonly status: number;
+  readonly message: string;
+}> {}
+
+/** A success body that isn't the shape its caller checks for; the client reports a `ServerError`. */
+export class DecodeError extends Data.TaggedError("DecodeError")<{ readonly message: string }> {}
 
 /**
  * A write that needed a fresh confirmation, and the person closed the confirmation instead. The
  * write never reached the server; nothing changed. Client-side only: no response carries it.
  */
-export class ConfirmationCancelled extends Schema.TaggedError<ConfirmationCancelled>()(
-  "ConfirmationCancelled",
-  { message: Schema.String },
-) {}
+export class ConfirmationCancelled extends Data.TaggedError("ConfirmationCancelled")<{
+  readonly message: string;
+}> {}
 
 /** Everything an `/api/v1` call can fail with. */
 export type ApiFailure = ApiError | NetworkError | ServerError | ConfirmationCancelled;

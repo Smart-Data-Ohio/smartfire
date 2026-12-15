@@ -1,11 +1,18 @@
-import { Effect, Schema } from "effect";
+import { Effect } from "effect";
 import type { SudoGoogleStart } from "../gen/SudoGoogleStart.ts";
+import type { SudoResponse } from "../gen/SudoResponse.ts";
 import type { SudoSubmission } from "../gen/SudoSubmission.ts";
-import { noContent } from "./call.ts";
+import { answer, noContent } from "./call.ts";
 import { ApiClient, type ApiRequest } from "./client.ts";
-import { SudoResponse } from "./schema/sudo.ts";
+import { isSudoRetry, isSudoState } from "./errors.ts";
+import { isInt, isString, nullOr, struct } from "./json.ts";
 
-const decodeSudo = Schema.decodeUnknownEffect(SudoResponse);
+const decodeSudo = answer<SudoResponse>({
+  ready: struct({ reauthentication: isSudoState }, { session: isInt }),
+  confirmed: struct({ retry: nullOr(isSudoRetry) }, { attempt: isString, session: isInt }),
+  navigate: struct({ location: isString }, { session: isInt }),
+  error: struct({ message: isString }),
+});
 
 /**
  * How a caller takes a `navigate` answer: `ownsNavigation` when it follows the location itself

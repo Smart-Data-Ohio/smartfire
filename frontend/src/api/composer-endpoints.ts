@@ -14,17 +14,7 @@ import type { SlashCommandList } from "../gen/SlashCommandList.ts";
 import type { SlashCommandResult } from "../gen/SlashCommandResult.ts";
 import type { UpdateScheduledMessage } from "../gen/UpdateScheduledMessage.ts";
 import type { UserSuggestionList } from "../gen/UserSuggestionList.ts";
-import { call, get, noContent } from "./call.ts";
-import {
-  IconList as IconListSchema,
-  MessagePreview as MessagePreviewSchema,
-  ScheduledMessageList as ScheduledMessageListSchema,
-  ScheduledMessage as ScheduledMessageSchema,
-  SlashCommandList as SlashCommandListSchema,
-  SlashCommandResult as SlashCommandResultSchema,
-  UserSuggestionList as UserSuggestionListSchema,
-} from "./schema/composer.ts";
-import { wire } from "./wire.ts";
+import { call, get, noContent, wire } from "./call.ts";
 
 /** `GET /autocomplete/users?roomId=&query=`: people to `@`-mention, members of the room first. */
 export const suggestUsers = Effect.fn("api.suggestUsers")(function* (
@@ -33,18 +23,18 @@ export const suggestUsers = Effect.fn("api.suggestUsers")(function* (
 ) {
   return yield* call(
     get("/autocomplete/users", { roomId: String(roomId), query }),
-    wire<UserSuggestionList>(UserSuggestionListSchema),
+    wire<UserSuggestionList>(),
   );
 });
 
 /** `GET /autocomplete/icons?query=`: at most 8 emoji and workspace icons for `:`. */
 export const suggestIcons = Effect.fn("api.suggestIcons")(function* (query: string) {
-  return yield* call(get("/autocomplete/icons", { query }), wire<IconList>(IconListSchema));
+  return yield* call(get("/autocomplete/icons", { query }), wire<IconList>());
 });
 
 /** `GET /icons`: every brand and workspace icon (no emoji), for the picker's custom tab. */
 export const icons = Effect.fn("api.icons")(function* () {
-  return yield* call(get("/icons"), wire<IconList>(IconListSchema));
+  return yield* call(get("/icons"), wire<IconList>());
 });
 
 /** `GET /rooms/:id/slash_commands?threadId=`: the commands this composer offers. */
@@ -57,7 +47,7 @@ export const slashCommands = Effect.fn("api.slashCommands")(function* (
       `/rooms/${roomId}/slash_commands`,
       threadId === null ? undefined : { threadId: String(threadId) },
     ),
-    wire<SlashCommandList>(SlashCommandListSchema),
+    wire<SlashCommandList>(),
   );
 });
 
@@ -75,7 +65,7 @@ export const runSlashCommand = Effect.fn("api.runSlashCommand")(function* (
 
   return yield* call(
     { method: "POST", path: `/rooms/${roomId}/slash_commands`, body },
-    wire<SlashCommandResult>(SlashCommandResultSchema),
+    wire<SlashCommandResult>(),
   );
 });
 
@@ -86,7 +76,7 @@ export const previewMessage = Effect.fn("api.previewMessage")(function* (
 ) {
   return yield* call(
     { method: "POST", path: `/rooms/${roomId}/messages/preview`, body: { markdownSource } },
-    wire<MessagePreview>(MessagePreviewSchema),
+    wire<MessagePreview>(),
   );
 });
 
@@ -119,7 +109,7 @@ export const scheduledMessagePage = Effect.fn("api.scheduledMessagePage")(functi
 
   return yield* call(
     get("/scheduled_messages", Object.fromEntries(query)),
-    wire<ScheduledMessageList>(ScheduledMessageListSchema),
+    wire<ScheduledMessageList>(),
   );
 });
 
@@ -130,7 +120,7 @@ export const scheduleMessage = Effect.fn("api.scheduleMessage")(function* (
 ) {
   return yield* call(
     { method: "POST", path: `/rooms/${roomId}/scheduled_messages`, body },
-    wire<ScheduledMessage>(ScheduledMessageSchema),
+    wire<ScheduledMessage>(),
   );
 });
 
@@ -141,7 +131,7 @@ export const updateScheduledMessage = Effect.fn("api.updateScheduledMessage")(fu
 ) {
   return yield* call(
     { method: "PATCH", path: `/scheduled_messages/${scheduledMessageId}`, body },
-    wire<ScheduledMessage>(ScheduledMessageSchema),
+    wire<ScheduledMessage>(),
   );
 });
 
@@ -161,6 +151,6 @@ export const sendScheduledNow = Effect.fn("api.sendScheduledNow")(function* (
 ) {
   return yield* call(
     { method: "POST", path: `/scheduled_messages/${scheduledMessageId}/send_now` },
-    wire<ScheduledMessage>(ScheduledMessageSchema),
+    wire<ScheduledMessage>(),
   );
 });

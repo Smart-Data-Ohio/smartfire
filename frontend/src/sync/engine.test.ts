@@ -1,13 +1,11 @@
 import { beforeEach, describe, expect, it } from "@effect/vitest";
-import { Clock, Deferred, Effect, Fiber, Layer, Random, Ref, Schema } from "effect";
+import { Clock, Deferred, Effect, Fiber, Layer, Random, Ref } from "effect";
 import { TestClock } from "effect/testing";
 import { vi } from "vitest";
 import { sidebarDirectLabel } from "../../mock/direct-label.ts";
+import type { ApiRequest } from "../api/client.ts";
 import { NetworkError, NotFound, ServerError, Validation } from "../api/errors.ts";
-import {
-  CreateMessage as CreateMessageSchema,
-  type CreateMessage as DecodedCreateMessage,
-} from "../api/schema/message.ts";
+import type { Json } from "../api/json.ts";
 import {
   FakeApi,
   meFixture,
@@ -20,6 +18,7 @@ import {
 } from "../api/testing.ts";
 import type { ActivityItem } from "../gen/ActivityItem.ts";
 import type { ClientFrame } from "../gen/ClientFrame.ts";
+import type { CreateMessage } from "../gen/CreateMessage.ts";
 import type { MessageDTO } from "../gen/MessageDTO.ts";
 import type { Settings } from "../gen/Settings.ts";
 import type { SidebarRow } from "../gen/SidebarRow.ts";
@@ -52,6 +51,12 @@ import { onResync, onSyncEvents } from "./signals.ts";
 import { MemorySocket, TestLifecycle } from "./testing.ts";
 import * as threadActions from "./thread-actions.ts";
 import { Typing } from "./typing.ts";
+
+/** A posted message's body, as the engine sends it. */
+function postedMessage(request: ApiRequest): CreateMessage {
+  // SAFETY: the engine sends a `CreateMessage` to the message endpoints.
+  return request.body as CreateMessage;
+}
 
 const TestLayer = SyncServices.pipe(
   Layer.provideMerge(Layer.mergeAll(FakeApi.layerClient, MemorySocket.layer, TestLifecycle.layer)),
@@ -3803,12 +3808,12 @@ describe("outbox", () => {
     withSync(
       Effect.gen(function* () {
         const api = yield* FakeApi;
-        const posted = yield* Ref.make<DecodedCreateMessage | null>(null);
+        const posted = yield* Ref.make<CreateMessage | null>(null);
 
         yield* serve([messageFixture(1, 12)]);
         yield* api.route("POST /threads/88/messages", (request) =>
           Effect.gen(function* () {
-            const body = yield* Schema.decodeUnknownEffect(CreateMessageSchema)(request.body);
+            const body = postedMessage(request);
 
             yield* Ref.set(posted, body);
 
@@ -3841,13 +3846,13 @@ describe("outbox", () => {
     withSync(
       Effect.gen(function* () {
         const api = yield* FakeApi;
-        const posted = yield* Ref.make<DecodedCreateMessage | null>(null);
+        const posted = yield* Ref.make<CreateMessage | null>(null);
         const held = yield* Deferred.make<void>();
 
         yield* serve([messageFixture(1, 12)]);
         yield* api.route("POST /rooms/12/messages", (request) =>
           Effect.gen(function* () {
-            const body = yield* Schema.decodeUnknownEffect(CreateMessageSchema)(request.body);
+            const body = postedMessage(request);
 
             yield* Ref.set(posted, body);
             yield* Deferred.await(held);
@@ -4074,7 +4079,7 @@ describe("ignores", () => {
   const stale = () => ignoresStale(store.getState().ignores);
 
   /** Answers `GET /blocks` with `json` once `release` completes. */
-  const held = (release: Deferred.Deferred<void>, json: Schema.Json) =>
+  const held = (release: Deferred.Deferred<void>, json: Json) =>
     Effect.flatMap(FakeApi, (api) =>
       api.route("GET /blocks", () => Deferred.await(release).pipe(Effect.as(json))),
     );

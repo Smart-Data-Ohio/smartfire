@@ -24,7 +24,6 @@ import {
   users,
 } from "../api/endpoints.ts";
 import { blocks } from "../api/people-endpoints.ts";
-import type { ServerFrameWire as ServerFrame } from "../api/schema/sync.ts";
 import { threadMessages } from "../api/thread-endpoints.ts";
 import type { ClientFrame } from "../gen/ClientFrame.ts";
 import type { RoomDetail } from "../gen/RoomDetail.ts";
@@ -44,6 +43,7 @@ import { Cursor } from "./cursor.ts";
 import { Lifecycle } from "./lifecycle.ts";
 import { SyncLink, type SyncSender } from "./link.ts";
 import { Presence } from "./presence.ts";
+import type { ServerFrame } from "./protocol.ts";
 import {
   invalidateRoom,
   markRoomsChanged,

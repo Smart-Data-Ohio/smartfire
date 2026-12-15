@@ -9,11 +9,9 @@ import type { CreateSoundboardSound } from "../gen/CreateSoundboardSound.ts";
 import type { PlaySoundboardSound } from "../gen/PlaySoundboardSound.ts";
 import type { SoundboardCatalog } from "../gen/SoundboardCatalog.ts";
 import type { UpdateSoundboardSound } from "../gen/UpdateSoundboardSound.ts";
-import { call, get, noContent } from "./call.ts";
-import { SoundboardCatalog as SoundboardCatalogSchema } from "./schema/soundboard.ts";
-import { wire } from "./wire.ts";
+import { call, get, noContent, wire } from "./call.ts";
 
-const catalogReply = wire<SoundboardCatalog>(SoundboardCatalogSchema);
+const catalogReply = wire<SoundboardCatalog>();
 
 /** `GET /soundboard/sounds`: every sound, by name, and how many the workspace may hold. */
 export const soundboardCatalog = Effect.fn("api.soundboardCatalog")(function* () {

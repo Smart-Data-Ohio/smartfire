@@ -1,17 +1,17 @@
-import { Context, Effect, Layer, Option, Schema, SubscriptionRef } from "effect";
-import { ResumePoint as ResumePointSchema } from "../api/schema/sync.ts";
+import { Context, Effect, Layer, Option, SubscriptionRef } from "effect";
+import { type Guard, isInt, isString, parseWith, struct } from "../api/json.ts";
 import type { ResumePoint } from "../gen/ResumePoint.ts";
 
 /** Where this tab's resume point is kept, so a reload resumes too. */
 export const CURSOR_STORAGE_KEY = "smartfire.sync.cursor";
 
-const decodeStored = Schema.decodeUnknownOption(Schema.fromJsonString(ResumePointSchema));
+const isResumePoint: Guard<ResumePoint> = struct({ epoch: isString, seq: isInt });
 
 function load(): ResumePoint | null {
   try {
     const stored = sessionStorage.getItem(CURSOR_STORAGE_KEY);
 
-    return stored === null ? null : Option.getOrNull(decodeStored(stored));
+    return Option.getOrNull(parseWith(stored, isResumePoint));
   } catch {
     // Storage can be off (privacy modes); the cursor then lives for this page only.
     return null;

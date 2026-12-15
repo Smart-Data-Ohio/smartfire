@@ -428,7 +428,7 @@ export function isScheduledDropped(error: Error): boolean {
  * Whether a work URL from the server (a link, the run) is safe in an `href`: `https://` or
  * site-relative. The decoder drops the rest already; components check again.
  */
-export { isSafeWorkHref } from "../api/schema/work.ts";
+export { isSafeWorkHref } from "../lib/work-href.ts";
 
 /** Work tracking (S4). Loads and refreshes never reject; writes reject on failure. */
 const work = {

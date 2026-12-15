@@ -1,14 +1,8 @@
-import { Schema } from "effect";
 import { describe, expect, it } from "vitest";
-import {
-  AccountSettings as AccountSettingsSchema,
-  BackupCodes as BackupCodesSchema,
-  TwoFactorChange as TwoFactorChangeSchema,
-} from "../../src/api/schema/settings.ts";
-import { TwoFactorSetupResponse } from "../../src/api/schema/two-factor-setup.ts";
 import type { AccountSettings } from "../../src/gen/AccountSettings.ts";
 import type { BackupCodes } from "../../src/gen/BackupCodes.ts";
 import type { TwoFactorChange } from "../../src/gen/TwoFactorChange.ts";
+import type { TwoFactorSetupResponse } from "../../src/gen/TwoFactorSetupResponse.ts";
 import { field, type Json } from "../json.ts";
 import {
   MOCK_TOTP,
@@ -27,9 +21,7 @@ describe("the mock's account panels", () => {
   it("list the viewer's rooms by name, shared then direct, with live levels", async () => {
     const { server } = harness();
 
-    const account = Schema.decodeUnknownSync(AccountSettingsSchema)(
-      await get<AccountSettings>(server, ACCOUNT),
-    );
+    const account = await get<AccountSettings>(server, ACCOUNT);
 
     expect(account.sharedRooms.length).toBeGreaterThan(0);
     expect(account.directRooms.length).toBeGreaterThan(0);
@@ -75,14 +67,12 @@ describe("the mock's account panels", () => {
   it("make new codes, forget browsers, and turn two-step sign-in off", async () => {
     const { server } = harness();
 
-    const first = Schema.decodeUnknownSync(BackupCodesSchema)(
-      await expectStatus<BackupCodes>(
-        server,
-        "POST",
-        "/api/v1/settings/two_factor/backup_codes",
-        { reauth: MOCK_TOTP },
-        200,
-      ),
+    const first = await expectStatus<BackupCodes>(
+      server,
+      "POST",
+      "/api/v1/settings/two_factor/backup_codes",
+      { reauth: MOCK_TOTP },
+      200,
     );
 
     const second = await expectStatus<BackupCodes>(
@@ -96,14 +86,12 @@ describe("the mock's account panels", () => {
     expect(first.codes).toHaveLength(10);
     expect(second.codes).not.toEqual(first.codes);
 
-    const one = Schema.decodeUnknownSync(TwoFactorChangeSchema)(
-      await expectStatus<TwoFactorChange>(
-        server,
-        "DELETE",
-        "/api/v1/settings/two_factor/devices/1",
-        { reauth: MOCK_TOTP },
-        200,
-      ),
+    const one = await expectStatus<TwoFactorChange>(
+      server,
+      "DELETE",
+      "/api/v1/settings/two_factor/devices/1",
+      { reauth: MOCK_TOTP },
+      200,
     );
 
     expect(one.notice).toBe("Device forgotten. It will ask for a code at next sign-in.");
@@ -197,7 +185,7 @@ describe("the mock's two-step setup", () => {
       location: "/app/two_factor/setup",
     });
 
-    const ready = Schema.decodeUnknownSync(TwoFactorSetupResponse)(await get<Json>(server, SETUP));
+    const ready = await get<TwoFactorSetupResponse>(server, SETUP);
 
     if (ready.kind !== "ready") throw new Error(`expected ready, got ${ready.kind}`);
 

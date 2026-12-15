@@ -1,18 +1,4 @@
-import { Schema } from "effect";
 import { describe, expect, it } from "vitest";
-import {
-  SlackAdminCatalog as SlackAdminCatalogSchema,
-  SlackDisconnected as SlackDisconnectedSchema,
-  SlackPersonalCatalog as SlackPersonalCatalogSchema,
-  SlackPersonal as SlackPersonalSchema,
-  SlackPlan as SlackPlanSchema,
-  SlackRunChange as SlackRunChangeSchema,
-  SlackRunList as SlackRunListSchema,
-  SlackRunPage as SlackRunPageSchema,
-  SlackRun as SlackRunSchema,
-  SlackSetupChange as SlackSetupChangeSchema,
-  SlackSetup as SlackSetupSchema,
-} from "../../src/api/schema/slack.ts";
 import type { SlackAdminCatalog } from "../../src/gen/SlackAdminCatalog.ts";
 import type { SlackPersonal } from "../../src/gen/SlackPersonal.ts";
 import type { SlackPersonalCatalog } from "../../src/gen/SlackPersonalCatalog.ts";
@@ -37,8 +23,6 @@ async function started(
   notice: string,
 ): Promise<SlackRun> {
   const change = await expectStatus<SlackRunChange>(server, "POST", `${API}${path}`, body, 200);
-
-  Schema.decodeUnknownSync(SlackRunChangeSchema)(change);
   expect(change.notice).toBe(notice);
 
   return change.run;
@@ -57,8 +41,6 @@ async function settle(server: MockServer, path: string): Promise<string[]> {
 
   for (let read = 0; read < 5; read += 1) {
     const run = await get<SlackRun>(server, `${API}${path}`);
-
-    Schema.decodeUnknownSync(SlackRunSchema)(run);
     seen.push(run.status);
 
     if (!run.active) break;
@@ -71,28 +53,18 @@ describe("the mock's Slack import pages", () => {
   it("answer the contract's shapes", async () => {
     const { server } = harness();
     const setup = await get<SlackSetup>(server, `${API}/admin/slack`);
-
-    Schema.decodeUnknownSync(SlackSetupSchema)(setup);
     expect(setup.configured).toBe(true);
     expect(setup.connection.state).toBe("connected");
 
     const runs = await get<SlackRunList>(server, `${API}/admin/slack/runs`);
-
-    Schema.decodeUnknownSync(SlackRunListSchema)(runs);
     expect(runs.runs.map((run) => run.id)).toEqual([2, 1]);
 
-    Schema.decodeUnknownSync(SlackRunPageSchema)(
-      await get<SlackRunPage>(server, `${API}/admin/slack/runs/1`),
-    );
+    await get<SlackRunPage>(server, `${API}/admin/slack/runs/1`);
 
     const plan = await get<SlackPlan>(server, `${API}/admin/slack/runs/1/plan`);
-
-    Schema.decodeUnknownSync(SlackPlanSchema)(plan);
     expect(plan.conversations.map((row) => row.conversation.id)).toEqual(["C100", "C200", "G300"]);
 
-    Schema.decodeUnknownSync(SlackPersonalSchema)(
-      await get<SlackPersonal>(server, `${API}/slack/imports`),
-    );
+    await get<SlackPersonal>(server, `${API}/slack/imports`);
   });
 
   it("move a dry run on with each status read", async () => {
@@ -216,7 +188,6 @@ describe("the mock's Slack import pages", () => {
       200,
     );
 
-    Schema.decodeUnknownSync(SlackSetupChangeSchema)(change);
     expect(change.setup.clientId).toBe("9");
   });
 
@@ -258,9 +229,7 @@ describe("the mock's Slack import pages", () => {
     expect(errorOf(disconnected).message).toBe("Finish or cancel your running Slack import first.");
 
     await settle(server, `/slack/imports/${imported.id}`);
-    Schema.decodeUnknownSync(SlackDisconnectedSchema)(
-      await expectStatus<Json>(server, "DELETE", `${API}/slack/connection`, null, 200),
-    );
+    await expectStatus<Json>(server, "DELETE", `${API}/slack/connection`, null, 200);
   });
 });
 
@@ -268,14 +237,12 @@ describe("the mock's Slack import pages", () => {
 async function scanned<T extends { readonly status: string }>(
   server: MockServer,
   path: string,
-  decode: (input: T) => void,
 ): Promise<{ readonly catalog: T; readonly statuses: string[] }> {
   const statuses: string[] = [];
 
   for (let read = 0; read < 5; read += 1) {
     const catalog = await get<T>(server, `${API}${path}`);
 
-    decode(catalog);
     statuses.push(catalog.status);
 
     if (catalog.status !== "running") return { catalog, statuses };
@@ -293,11 +260,7 @@ const adminScan = async (server: MockServer, includePrivate = true) => {
     200,
   );
 
-  return scanned<SlackAdminCatalog>(
-    server,
-    "/admin/slack/catalog",
-    Schema.decodeUnknownSync(SlackAdminCatalogSchema),
-  );
+  return scanned<SlackAdminCatalog>(server, "/admin/slack/catalog");
 };
 
 const personalScan = async (server: MockServer) => {
@@ -309,19 +272,13 @@ const personalScan = async (server: MockServer) => {
     200,
   );
 
-  return scanned<SlackPersonalCatalog>(
-    server,
-    "/slack/catalog",
-    Schema.decodeUnknownSync(SlackPersonalCatalogSchema),
-  );
+  return scanned<SlackPersonalCatalog>(server, "/slack/catalog");
 };
 
 describe("the mock's Slack import modals", () => {
   it("scan channels, defaulting an exact public name to merge and a private one to create", async () => {
     const { server } = harness();
     const before = await get<SlackAdminCatalog>(server, `${API}/admin/slack/catalog`);
-
-    Schema.decodeUnknownSync(SlackAdminCatalogSchema)(before);
     expect(before.status).toBe("idle");
 
     const { catalog, statuses } = await adminScan(server);

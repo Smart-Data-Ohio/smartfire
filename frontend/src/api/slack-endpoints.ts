@@ -21,30 +21,17 @@ import type { StartAdminSlackImport } from "../gen/StartAdminSlackImport.ts";
 import type { StartPersonalCatalogScan } from "../gen/StartPersonalCatalogScan.ts";
 import type { StartPersonalDmImport } from "../gen/StartPersonalDmImport.ts";
 import type { StartSlackCatalogScan } from "../gen/StartSlackCatalogScan.ts";
-import { call, get } from "./call.ts";
-import {
-  SlackAdminCatalog as SlackAdminCatalogSchema,
-  SlackDisconnected as SlackDisconnectedSchema,
-  SlackPersonalCatalog as SlackPersonalCatalogSchema,
-  SlackPersonal as SlackPersonalSchema,
-  SlackRunChange as SlackRunChangeSchema,
-  SlackRunList as SlackRunListSchema,
-  SlackRunPage as SlackRunPageSchema,
-  SlackRun as SlackRunSchema,
-  SlackSetupChange as SlackSetupChangeSchema,
-  SlackSetup as SlackSetupSchema,
-} from "./schema/slack.ts";
-import { wire } from "./wire.ts";
+import { call, get, wire } from "./call.ts";
 
-const runReply = wire<SlackRun>(SlackRunSchema);
+const runReply = wire<SlackRun>();
 
-const changeReply = wire<SlackRunChange>(SlackRunChangeSchema);
+const changeReply = wire<SlackRunChange>();
 
-const setupChangeReply = wire<SlackSetupChange>(SlackSetupChangeSchema);
+const setupChangeReply = wire<SlackSetupChange>();
 
-const adminCatalogReply = wire<SlackAdminCatalog>(SlackAdminCatalogSchema);
+const adminCatalogReply = wire<SlackAdminCatalog>();
 
-const personalCatalogReply = wire<SlackPersonalCatalog>(SlackPersonalCatalogSchema);
+const personalCatalogReply = wire<SlackPersonalCatalog>();
 
 /** Where a run's pages are: an administrator's workspace pages, or the person's own. */
 const runPath = (admin: boolean, runId: number) =>
@@ -52,7 +39,7 @@ const runPath = (admin: boolean, runId: number) =>
 
 /** `GET /admin/slack`: the app credentials, the administrator's connection and the manifest. */
 export const slackSetup = Effect.fn("api.slackSetup")(function* () {
-  return yield* call(get("/admin/slack"), wire<SlackSetup>(SlackSetupSchema));
+  return yield* call(get("/admin/slack"), wire<SlackSetup>());
 });
 
 /** `PUT /admin/slack`: saves the Client ID and, when given, a new Client Secret. */
@@ -69,7 +56,7 @@ export const removeSlackCredentials = Effect.fn("api.removeSlackCredentials")(fu
 
 /** `GET /admin/slack/runs`: every run, newest first. */
 export const slackRuns = Effect.fn("api.slackRuns")(function* () {
-  return yield* call(get("/admin/slack/runs"), wire<SlackRunList>(SlackRunListSchema));
+  return yield* call(get("/admin/slack/runs"), wire<SlackRunList>());
 });
 
 /** `GET /admin/slack/runs/:id?page=`: the run and a page of its issues. */
@@ -79,7 +66,7 @@ export const slackRunPage = Effect.fn("api.slackRunPage")(function* (
 ) {
   return yield* call(
     get(runPath(true, runId), page === null ? undefined : { page: `${page}` }),
-    wire<SlackRunPage>(SlackRunPageSchema),
+    wire<SlackRunPage>(),
   );
 });
 
@@ -112,15 +99,12 @@ export const undoSlackRun = Effect.fn("api.undoSlackRun")(function* (
 
 /** `GET /slack/imports`: the person's connection and their own runs. */
 export const personalSlack = Effect.fn("api.personalSlack")(function* () {
-  return yield* call(get("/slack/imports"), wire<SlackPersonal>(SlackPersonalSchema));
+  return yield* call(get("/slack/imports"), wire<SlackPersonal>());
 });
 
 /** `DELETE /slack/connection`: drops the person's own Slack connection. */
 export const disconnectSlack = Effect.fn("api.disconnectSlack")(function* () {
-  return yield* call(
-    { method: "DELETE", path: "/slack/connection" },
-    wire<SlackDisconnected>(SlackDisconnectedSchema),
-  );
+  return yield* call({ method: "DELETE", path: "/slack/connection" }, wire<SlackDisconnected>());
 });
 
 /** `GET /admin/slack/catalog`: the administrator's latest channel scan, polled while it runs. */
