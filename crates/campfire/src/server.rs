@@ -469,6 +469,14 @@ fn router(app: &App, kit: Kit) -> Router {
 
 /// `ActionDispatch::Static`: serve `public/` (including digested `/assets`) before routing.
 async fn public_files(request: axum::extract::Request, next: Next) -> axum::response::Response {
+    let path = request.uri().path();
+    // Preserve the static handler's percent-decoding and dot-segment normalization.
+    if (path.starts_with("/api/") || path.starts_with("/app/"))
+        && !path.contains('%')
+        && !path.contains("..")
+    {
+        return next.run(request).await;
+    }
     match static_response(&request) {
         Some(response) => response,
         None => next.run(request).await,
@@ -486,8 +494,11 @@ fn static_response(request: &axum::extract::Request) -> Option<axum::response::R
     };
     let served = campfire_static_assets::serve(&static_request)?;
     let immutable = immutable_asset(request.uri().path(), served.status);
-    let mut response =
-        axum::response::Response::new(axum::body::Body::from(served.body.into_owned()));
+    let bytes = match served.body {
+        std::borrow::Cow::Borrowed(bytes) => axum::body::Bytes::from_static(bytes),
+        std::borrow::Cow::Owned(bytes) => axum::body::Bytes::from(bytes),
+    };
+    let mut response = axum::response::Response::new(axum::body::Body::from(bytes));
     *response.status_mut() =
         axum::http::StatusCode::from_u16(served.status).unwrap_or(axum::http::StatusCode::OK);
     response

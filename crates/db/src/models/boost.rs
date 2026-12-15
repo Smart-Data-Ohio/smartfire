@@ -59,6 +59,15 @@ impl Boost {
         )
     }
 
+    pub fn for_messages_ordered(conn: &Connection, ids: &[i64]) -> Result<Vec<Self>> {
+        query_all(
+            conn,
+            "SELECT * FROM boosts WHERE message_id IN (SELECT value FROM json_each(?)) ORDER BY message_id, created_at, id",
+            [serde_json::to_string(ids).expect("ids serialize")],
+            Self::from_row,
+        )
+    }
+
     /// `message.boosts.find_by!(id:, booster:)`
     pub fn find_by_message_and_booster(
         conn: &Connection,

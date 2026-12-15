@@ -142,8 +142,13 @@ impl campfire_presentation::helpers::IconSource for Presenter<'_> {
         }
         if let Some(data) = &self.search_preloads {
             return data
-                .custom_icons
+                .icons
+                .custom
                 .get(name)
+                .and_then(|icon| match icon {
+                    campfire_richtext::markdown::Icon::Custom { title, .. } => Some(title),
+                    _ => None,
+                })
                 .map(|title| AvatarIcon::Image {
                     title: title.clone(),
                     url: format!("/icons/{name}"),
@@ -609,7 +614,7 @@ impl<'a> Presenter<'a> {
         }
         if message.markdown() || message.forwarded_markdown_snapshot() {
             let html = if let Some(data) = &self.search_preloads {
-                campfire_richtext::markdown::presentation(&body, &ctx, &data.icons, None)
+                campfire_richtext::markdown::presentation(&body, &ctx, data.icons.as_ref(), None)
                     .map_err(|e| e.to_string())
             } else {
                 crate::rich_text::markdown_presentation(self.conn, &body, &ctx)
@@ -765,11 +770,59 @@ impl<'a> Presenter<'a> {
         let Some(body) = self.stored_body(message)? else {
             return Ok(String::new());
         };
-        self.render_body_html(
-            &body,
-            message.markdown() || message.forwarded_markdown_snapshot(),
-            true,
-        )
+        let markdown = message.markdown() || message.forwarded_markdown_snapshot();
+        self.cached_body(message, &body, markdown, "html", || {
+            self.render_body_html(&body, markdown, true)
+        })
+    }
+
+    fn cached_body(
+        &self,
+        message: &Message,
+        body: &str,
+        markdown: bool,
+        kind: &str,
+        render: impl FnOnce() -> Result<String>,
+    ) -> Result<String> {
+        // Attachments (including Trix and mentions) and icon images depend on live records.
+        // Include the source too: a frozen clock can give two edits the same updated_at.
+        let lower = body.to_ascii_lowercase();
+        if self.request_host.is_some()
+            || lower.contains("attachment")
+            || lower.contains("<img")
+            || lower.contains("<image")
+        {
+            return render();
+        }
+        let key = format!(
+            "message-{kind}:{}:{}:{markdown}:{body}",
+            message.id,
+            message.updated_at.as_microsecond()
+        );
+        self.app.json_cache.try_fetch_value(&key, render)
+    }
+
+    pub fn message_sound(&self, message: &Message) -> Result<Option<&'static campfire_db::Sound>> {
+        // A slash can be an entity or span markup. Closing tags alone cannot supply one.
+        if message.forward_note.is_none()
+            && let Some(data) = &self.search_preloads
+        {
+            let body = data
+                .records
+                .bodies
+                .get(&message.id)
+                .and_then(Option::as_deref)
+                .unwrap_or_default();
+            if !body.contains('&')
+                && !search_preloads::has_attachment(body)
+                && !body.split("</").any(|part| part.contains('/'))
+            {
+                return Ok(None);
+            }
+        }
+        Ok(campfire_db::message::sound_in(
+            &self.plain_text_body(message)?,
+        ))
     }
 
     fn render_body_html(&self, body: &str, markdown: bool, spa_mentions: bool) -> Result<String> {

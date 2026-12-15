@@ -1670,3 +1670,5 @@ CREATE TABLE swarm_output_counters (
   PRIMARY KEY (task_id, attempt),
   FOREIGN KEY (task_id, attempt) REFERENCES swarm_task_attempts(task_id, attempt) ON DELETE RESTRICT
 ) STRICT;
+CREATE INDEX index_messages_on_created_at_and_id ON messages (created_at, id);
+CREATE INDEX index_boosts_on_message_id_and_created_at ON boosts (message_id, created_at);

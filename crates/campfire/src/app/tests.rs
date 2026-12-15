@@ -864,11 +864,27 @@ async fn writes_proceed_while_a_variant_is_transformed() {
         .await
         .unwrap();
 
+    let follower = crate::active_storage::processed_variant_with(
+        &app,
+        blob.clone(),
+        variation.clone(),
+        |_, _, _| panic!("a waiter should reuse the first transform"),
+    );
+    tokio::pin!(follower);
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(100), &mut follower)
+            .await
+            .is_err()
+    );
     release.send(()).unwrap();
     let image = wait("released variant processing", processing)
         .await
         .unwrap()
         .unwrap();
+    assert_eq!(
+        wait("concurrent variant", follower).await.unwrap().id,
+        image.id
+    );
     assert!(app.storage.path_for(&image).exists());
     let storage = app.storage.clone();
     let recorded = app

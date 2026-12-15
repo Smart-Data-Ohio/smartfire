@@ -211,7 +211,7 @@ async fn queue_loop<C: Clone + Send + Sync + 'static>(
                         performing.spawn(perform(shared.clone(), job));
                     }
                     if !full && let Some(next_run_at) = next_run_at {
-                        wait = wait.min(until(next_run_at, shared.db.env().now()));
+                        wait = claim_wait(wait, next_run_at, shared.db.env().now());
                     }
                 }
                 Err(error) => {
@@ -553,6 +553,12 @@ pub(crate) fn decision_with_metadata(
     result: &JobResult,
     random: f64,
 ) -> (Decision, Option<String>) {
+    if !matches!(
+        result,
+        Err(JobError::RetryGroup { .. }) | Ok(Outcome::Again(_))
+    ) {
+        return (decide(policy, job.attempts, result, random), None);
+    }
     let mut state =
         crate::retry::State::from_value(serde_json::from_str(&job.arguments).unwrap_or_default());
     match result {
@@ -642,45 +648,70 @@ async fn recover<C: Send + Sync + 'static>(shared: &Shared<C>) -> campfire_db::R
         .iter()
         .copied()
         .collect();
+    let now = shared.db.env().now();
     let orphans = shared
         .db
-        .write(move |tx| store::orphans(tx.conn(), &runner, &performing, tx.now()))
+        .read(move |conn| store::orphans(conn, &runner, &performing, now))
+        .await?;
+    if orphans.is_empty() {
+        return Ok(Vec::new());
+    }
+    let decisions: Vec<_> = orphans
+        .into_iter()
+        .map(|orphan| {
+            let attempts = shared
+                .registry
+                .get(&orphan.class)
+                .map_or(1, |kind| kind.policy.attempts);
+            let state = crate::retry::State::from_value(
+                serde_json::from_str(&orphan.arguments).unwrap_or_default(),
+            );
+            let interrupted = state.interrupted_executions(orphan.attempts);
+            let retry = interrupted < attempts;
+            let error = format!(
+                "the process performing it stopped (execution {interrupted} of {attempts})"
+            );
+            (orphan.id, orphan.class, orphan.queue, retry, error)
+        })
+        .collect();
+    let recovered = shared
+        .db
+        .write(move |tx| {
+            let mut recovered = Vec::new();
+            for (id, class, queue, retry, error) in decisions {
+                if store::recover(tx.conn(), id, retry, &error, tx.now())? {
+                    recovered.push((id, class, queue, retry, error));
+                }
+            }
+            Ok(recovered)
+        })
         .await?;
     let mut due = Vec::new();
-    for orphan in orphans {
-        let attempts = shared
-            .registry
-            .get(&orphan.class)
-            .map_or(1, |kind| kind.policy.attempts);
-        let state = crate::retry::State::from_value(
-            serde_json::from_str(&orphan.arguments).unwrap_or_default(),
-        );
-        let interrupted = state.interrupted_executions(orphan.attempts);
-        let retry = interrupted < attempts;
-        let error =
-            format!("the process performing it stopped (execution {interrupted} of {attempts})");
-        let (id, message) = (orphan.id, error.clone());
-        if shared
-            .db
-            .write(move |tx| store::recover(tx.conn(), id, retry, &message, tx.now()))
-            .await?
-        {
-            if retry {
-                tracing::warn!(job = orphan.class, id, error, "recovered an orphaned job");
-                due.push(orphan.queue);
-            } else {
-                tracing::error!(
-                    job = orphan.class,
-                    id,
-                    error,
-                    "an orphaned job has no attempts left, failed"
-                );
-            }
+    for (id, class, queue, retry, error) in recovered {
+        if retry {
+            tracing::warn!(job = class, id, error, "recovered an orphaned job");
+            due.push(queue);
+        } else {
+            tracing::error!(
+                job = class,
+                id,
+                error,
+                "an orphaned job has no attempts left, failed"
+            );
         }
     }
     due.sort();
     due.dedup();
     Ok(due)
+}
+
+pub(crate) fn claim_wait(poll: Duration, next: Timestamp, now: Timestamp) -> Duration {
+    // Another runner can hold the last lease while ready work remains due.
+    if next <= now {
+        poll.min(Duration::from_millis(250))
+    } else {
+        poll.min(until(next, now))
+    }
 }
 
 /// How long from `now` until `at` (zero if it's past).

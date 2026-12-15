@@ -404,7 +404,10 @@ impl SearchQuery {
         values.push(user.into());
         sql.push_str(&format!(
             " AND (messages.thread_id IS NULL OR {})",
-            super::channel_thread::readable_by_sql("messages.thread_id", &user.to_string())
+            super::channel_thread::readable_by_sql(
+                "messages.thread_id",
+                &format!("?{}", values.len())
+            )
         ));
         if self.author_ids.is_empty() && self.from_names.is_empty() {
             sql.push_str(" AND ");
@@ -575,7 +578,7 @@ impl SearchQuery {
             if !events {
                 sql.push_str(&format!(
                     " AND {}",
-                    super::channel_thread::readable_by_sql("rec.id", &user.to_string())
+                    super::channel_thread::readable_by_sql("rec.id", "?1")
                 ));
             }
             let mut values: Vec<Value> = vec![user.into()];
@@ -650,6 +653,13 @@ fn register_mentions(conn: &Connection) -> Result<()> {
         FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
         |ctx| {
             let html = ctx.get::<String>(0)?;
+            // HTML tag names are case insensitive, including in imported messages.
+            static ATTACHMENT: LazyLock<regex::bytes::Regex> = LazyLock::new(|| {
+                regex::bytes::Regex::new("(?i-u:<action-text-attachment)").unwrap()
+            });
+            if !ATTACHMENT.is_match(html.as_bytes()) {
+                return Ok(false);
+            }
             let user = ctx.get::<i64>(1)?;
             let mut dom = Dom::new();
             let root = dom
@@ -671,6 +681,21 @@ fn register_mentions(conn: &Connection) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ordered_search_and_boosts_use_indexes_without_sorting() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::schema::prepare(&mut conn, "production", &crate::SystemClock).unwrap();
+        let (search, _) = SearchQuery::parse("has:pin").sql(&TimeZone::UTC).unwrap();
+        for (sql, index) in [
+            (format!("{search} ORDER BY messages.created_at DESC,messages.id DESC LIMIT 40"), "index_messages_on_created_at_and_id"),
+            ("SELECT * FROM boosts WHERE message_id=1 ORDER BY created_at".into(), "index_boosts_on_message_id_and_created_at"),
+            ("SELECT * FROM boosts WHERE message_id IN (SELECT value FROM json_each('[1,2]')) ORDER BY message_id,created_at,id".into(), "index_boosts_on_message_id_and_created_at"),
+        ] {
+            let plan = query_all(&conn, &format!("EXPLAIN QUERY PLAN {sql}"), [], |row| row.get::<_, String>(3)).unwrap().join("\n");
+            assert!(plan.contains(index) && !plan.contains("TEMP B-TREE"), "{plan}");
+        }
+    }
 
     #[test]
     fn legacy_has_operators_preserve_filters_and_literal_text() {

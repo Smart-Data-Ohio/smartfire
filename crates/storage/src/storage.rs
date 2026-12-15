@@ -229,6 +229,16 @@ impl Storage {
     /// [`Self::variation_for`]): transforms the blob and stages the variant image, already
     /// analyzed (Rails analyzes it in an `AnalyzeJob` after commit).
     pub fn transform_variant(&self, blob: &Blob, variation: &Variation) -> Result<Staged> {
+        self.stage_variant(blob, variation, true)
+    }
+
+    /// HTTP derivatives are analyzed by the attachment job after commit.
+    pub fn stage_variant(
+        &self,
+        blob: &Blob,
+        variation: &Variation,
+        analyze: bool,
+    ) -> Result<Staged> {
         let output = {
             let input = self.open(blob)?;
             process::transform(input.path(), variation)?
@@ -238,12 +248,16 @@ impl Storage {
             blob.filename.base(),
             variation.format()?.to_lowercase()
         ));
-        self.stage_analyzed(output.path(), filename, &variation.content_type()?)
+        self.stage_generated(output.path(), filename, &variation.content_type()?, analyze)
     }
 
     /// The file half of `Preview#process`: draws the video's frame with ffmpeg and stages it as
     /// `<base>.jpg` (`image/jpeg`), already analyzed.
     pub fn draw_preview_image(&self, blob: &Blob) -> Result<Staged> {
+        self.stage_preview_image(blob, true)
+    }
+
+    pub fn stage_preview_image(&self, blob: &Blob, analyze: bool) -> Result<Staged> {
         if !blob.is_previewable() {
             return Err(Error::Unpreviewable(blob.content_type().to_string()));
         }
@@ -256,21 +270,25 @@ impl Storage {
             .suffix(".jpg")
             .tempfile()?;
         std::io::Write::write_all(&mut output, &frame)?;
-        self.stage_analyzed(
+        self.stage_generated(
             output.path(),
             Filename::new(format!("{}.jpg", blob.filename.base())),
             "image/jpeg",
+            analyze,
         )
     }
 
-    /// Stages a generated image with the metadata its analysis would save.
-    pub(crate) fn stage_analyzed(
+    fn stage_generated(
         &self,
         path: &Path,
         filename: Filename,
         content_type: &str,
+        analyze: bool,
     ) -> Result<Staged> {
         let mut staged = self.stage_file(path, filename, Some(content_type))?;
+        if !analyze {
+            return Ok(staged);
+        }
         let analyzer =
             Analyzer::for_content_type(staged.blob.content_type.as_deref().unwrap_or(""));
         staged.blob.metadata = analyzed(&staged.blob.metadata, analyzer.metadata(path)?);

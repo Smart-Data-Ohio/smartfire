@@ -549,6 +549,19 @@ pub fn resolve_overdue_banners(tx: &mut Tx<'_>, user_id: Option<i64>) -> Result<
     Ok(())
 }
 
+pub fn overdue_for(
+    conn: &Connection,
+    env: &crate::Env,
+    viewer: i64,
+    now: Timestamp,
+) -> Result<bool> {
+    let cutoff = now.ago(SignedDuration::from_secs(45));
+    Ok(!env.huddle_banner_invitations.snapshot_overdue(cutoff, Some(viewer)).is_empty()
+        || conn.query_row_cached(
+            "SELECT EXISTS(SELECT 1 FROM activity_items WHERE user_id=? AND event_type='huddle_started' AND handled_at IS NULL AND created_at<?)",
+            params![viewer, cutoff], |row| row.get(0))?)
+}
+
 /// The in-process loop commits one item at a time, matching Rails' per-item transactions.
 pub fn overdue_ids(
     conn: &crate::Connection,

@@ -1324,3 +1324,25 @@ async fn exhaustion_blocks_follow_committed_owned_outcomes_and_skip_ordinary_dis
     );
     assert!(h.job(three).is_none());
 }
+
+#[tokio::test]
+async fn a_live_lease_blocking_a_due_job_does_not_spin() {
+    let (registry, _) = echo_registry();
+    let h = harness(&registry, &config());
+    h.enqueue(Echo { n: 1 }).await;
+    h.enqueue(Echo { n: 2 }).await;
+    h.db.write(|tx| {
+        let now = tx.now();
+        let lease = at("2026-09-29 12:00:30");
+        let claim = |owner| store::claim(tx.conn(), "default", 1, 1, owner, lease, now);
+        assert_eq!(claim("other")?.len(), 1);
+        assert!(claim("this")?.is_empty());
+        let next = store::next_run_at(tx.conn(), "default")?.unwrap();
+        assert_eq!(next, now);
+        let poll = config().poll;
+        assert_eq!(runner::claim_wait(poll, next, now), poll);
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
