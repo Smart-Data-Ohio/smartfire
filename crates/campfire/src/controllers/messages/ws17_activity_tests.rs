@@ -14,24 +14,14 @@ async fn ws17_keyword_http_records_inbox_during_dnd_and_mention_wins() {
         })
         .await
         .unwrap();
-    let rich_text = app.db().env().rich_text.clone();
-    let mention = app
-        .db()
-        .read(move |conn| {
-            campfire_db::RichText::render_markdown(&*rich_text, conn, "Deploy @[Jason]", ALL_TALK)
-                .map_err(campfire_db::Error::Other)
-        })
-        .await
-        .unwrap();
+    let mention = "Deploy @[Jason]".to_owned();
     for (body, event) in [
         ("Deploy now".to_owned(), "keyword_alert"),
         (mention, "mention"),
     ] {
         let reply = browser
             .write(
-                Req::new(Method::POST, &format!("/rooms/{ALL_TALK}/messages"))
-                    .header("accept", "text/vnd.turbo-stream.html")
-                    .form(&[("message[body]", body.as_str())]),
+                Req::new(Method::POST, &format!("/api/v1/rooms/{ALL_TALK}/messages")).json_body(&serde_json::json!({"clientMessageId":body.as_str(),"markdownSource":body.as_str()})),
             )
             .await;
         assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.text());
@@ -75,9 +65,9 @@ async fn ws17_keyword_http_insert_failure_rolls_back_message_index_and_jobs() {
     let before = app.db().read(snapshot).await.unwrap();
     let reply = browser
         .write(
-            Req::new(Method::POST, &format!("/rooms/{ALL_TALK}/messages"))
-                .header("accept", "text/vnd.turbo-stream.html")
-                .form(&[("message[body]", "Deploy now")]),
+            Req::new(Method::POST, &format!("/api/v1/rooms/{ALL_TALK}/messages")).json_body(
+                &serde_json::json!({"clientMessageId":"Deploy now","markdownSource":"Deploy now"}),
+            ),
         )
         .await;
     assert_eq!(reply.status, StatusCode::INTERNAL_SERVER_ERROR);

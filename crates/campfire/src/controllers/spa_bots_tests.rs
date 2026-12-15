@@ -7,7 +7,7 @@ use campfire_api_types as api;
 use serde_json::{Value, json};
 
 use super::admin_tests::{
-    app, assert_parity, audits, classic, dump, error, get, json_body, nothing, parse, spa, write,
+    admin_outcome, app, audits, dump, error, get, json_body, nothing, parse, spa, write,
 };
 use crate::controllers::presenters::test_support::{
     ALL_TALK, Browser, DAVID, HQ, KEVIN, Req, TestApp,
@@ -19,25 +19,6 @@ const BENDER: i64 = 394959859;
 const DEPLOY: i64 = 773523956;
 /// Old Bot: deactivated.
 const OLD: i64 = 773523957;
-
-/// A classic write that answers a page (a new bot's key, a new credential's secret).
-async fn classic_page(b: &mut Browser<'_>, method: Method, path: &str, fields: &[(&str, &str)]) {
-    let reply = b.write(Req::new(method, path).form(fields)).await;
-    assert!(
-        reply.status.is_success(),
-        "{path}: {}: {}",
-        reply.status,
-        reply.text()
-    );
-}
-
-/// A classic page read that must succeed (the credential and grant pages give a legacy bot its
-/// agent).
-async fn classic_read(b: &mut Browser<'_>, path: &str) {
-    let api_path = path.replacen("/account/bots/", "/api/v1/admin/bots/", 1);
-    let reply = b.send(get(&api_path)).await;
-    assert_eq!(reply.status, StatusCode::OK, "{path}: {}", reply.text());
-}
 
 /// Gives Deploy Bot a workspace agent Kevin (a member) owns.
 async fn kevin_owns_deploy(a: &TestApp) {
@@ -446,70 +427,45 @@ async fn guarded_writes_change_nothing_without_the_password() {
 // --- Writes, against the classic pages ---------------------------------------------------------
 
 #[tokio::test]
-async fn a_new_bot_matches_the_classic_form() {
-    let outcome = assert_parity(
-        nothing,
-        async |b: &mut Browser<'_>, _| {
-            classic_page(
-                b,
-                Method::POST,
-                "/account/bots",
-                &[
-                    ("user[name]", "Robo"),
-                    ("user[icon_name]", "robot"),
-                    ("user[webhook_url]", "https://example.com/robo"),
-                ],
-            )
-            .await;
-        },
-        async |b: &mut Browser<'_>, _| {
-            let key: api::BotKey = spa(
-                b,
-                Method::POST,
-                "/api/v1/admin/bots",
-                json!({
-                    "name": "Robo",
-                    "iconName": "robot",
-                    "webhookUrl": "https://example.com/robo",
-                    "avatar": null
-                }),
-            )
-            .await;
-            assert_eq!(key.name, "Robo");
-            assert!(key.key.starts_with(&format!("{}-", key.id)), "{}", key.key);
-            assert!(key.example_command.contains("/rooms/ROOM_ID/"));
-        },
-    )
+async fn a_new_bot_through_the_api() {
+    let outcome = admin_outcome(nothing, async |b: &mut Browser<'_>, _| {
+        let key: api::BotKey = spa(
+            b,
+            Method::POST,
+            "/api/v1/admin/bots",
+            json!({
+                "name": "Robo",
+                "iconName": "robot",
+                "webhookUrl": "https://example.com/robo",
+                "avatar": null
+            }),
+        )
+        .await;
+        assert_eq!(key.name, "Robo");
+        assert!(key.key.starts_with(&format!("{}-", key.id)), "{}", key.key);
+        assert!(key.example_command.contains("/rooms/ROOM_ID/"));
+    })
     .await;
     let Some(outcome) = outcome else { return };
     assert!(audits(&outcome).contains("agent.create"));
 }
 
 #[tokio::test]
-async fn a_new_bot_without_a_name_does_what_the_classic_form_does() {
+async fn a_new_bot_without_a_name_through_the_api() {
     let statuses = std::sync::Mutex::new(Vec::new());
-    assert_parity(
-        nothing,
-        async |b: &mut Browser<'_>, _| {
-            let reply = b
-                .write(Req::new(Method::POST, "/account/bots").form(&[("user[name]", "")]))
-                .await;
-            statuses.lock().unwrap().push(reply.status.is_success());
-        },
-        async |b: &mut Browser<'_>, _| {
-            let reply = write(
-                b,
-                Method::POST,
-                "/api/v1/admin/bots",
-                json!({"name": "", "iconName": null, "webhookUrl": null, "avatar": null}),
-            )
-            .await;
-            statuses
-                .lock()
-                .unwrap()
-                .push(reply.status == StatusCode::OK);
-        },
-    )
+    admin_outcome(nothing, async |b: &mut Browser<'_>, _| {
+        let reply = write(
+            b,
+            Method::POST,
+            "/api/v1/admin/bots",
+            json!({"name": "", "iconName": null, "webhookUrl": null, "avatar": null}),
+        )
+        .await;
+        statuses
+            .lock()
+            .unwrap()
+            .push(reply.status == StatusCode::OK);
+    })
     .await;
     let statuses = statuses.into_inner().unwrap();
     if let [classic, spa] = statuses[..] {
@@ -556,10 +512,6 @@ async fn a_new_bot_with_a_blank_name_is_refused_and_saves_nothing() {
             reply.text()
         );
         assert_eq!(error(&reply)["_tag"], "Validation", "{}", reply.text());
-        let reply = david
-            .write(Req::new(Method::POST, "/account/bots").form(&[("user[name]", name)]))
-            .await;
-        assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY, "{name:?}");
     }
     assert_eq!(bot_rows(&a).await, before, "no half-made bot");
 }
@@ -587,7 +539,12 @@ async fn a_new_bot_that_fails_part_way_leaves_nothing_behind() {
         json!({"name": "Robo", "iconName": null, "webhookUrl": "https://example.com/robo", "avatar": null}),
     )
     .await;
-    assert_eq!(reply.status, StatusCode::INTERNAL_SERVER_ERROR, "{}", reply.text());
+    assert_eq!(
+        reply.status,
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "{}",
+        reply.text()
+    );
     a.db()
         .write(|tx| {
             tx.conn().execute_batch("DROP TRIGGER refuse_agents")?;
@@ -595,7 +552,11 @@ async fn a_new_bot_that_fails_part_way_leaves_nothing_behind() {
         })
         .await
         .unwrap();
-    assert_eq!(bot_rows(&a).await, before, "the bot and its webhook rolled back");
+    assert_eq!(
+        bot_rows(&a).await,
+        before,
+        "the bot and its webhook rolled back"
+    );
     let key: api::BotKey = spa(
         &mut david,
         Method::POST,
@@ -607,54 +568,32 @@ async fn a_new_bot_that_fails_part_way_leaves_nothing_behind() {
 }
 
 #[tokio::test]
-async fn an_edit_matches_the_classic_form() {
-    let outcome = assert_parity(
-        nothing,
-        async |b: &mut Browser<'_>, _| {
-            classic(
-                b,
-                Method::PATCH,
-                &format!("/account/bots/{BENDER}"),
-                &[
-                    ("user[name]", "Bender Bending Rodriguez"),
-                    ("user[icon_name]", "robot"),
-                    ("user[webhook_url]", "https://example.com/bender2"),
-                    ("agent[provider]", "anthropic"),
-                    ("agent[runtime]", "claude"),
-                    ("agent[description]", "Bends things"),
-                    ("agent[daily_message_cap]", "50"),
-                    ("agent[daily_board_post_cap]", ""),
-                    ("agent[daily_external_action_cap]", "5"),
-                ],
-            )
-            .await;
-        },
-        async |b: &mut Browser<'_>, _| {
-            let change: api::BotChange = spa(
-                b,
-                Method::PATCH,
-                &format!("/api/v1/admin/bots/{BENDER}"),
-                json!({
-                    "name": "Bender Bending Rodriguez",
-                    "iconName": "robot",
-                    "webhookUrl": "https://example.com/bender2",
-                    "avatar": null,
-                    "agent": {
-                        "provider": "anthropic",
-                        "runtime": "claude",
-                        "description": "Bends things",
-                        "dailyMessageCap": "50",
-                        "dailyBoardPostCap": "",
-                        "dailyExternalActionCap": "5"
-                    }
-                }),
-            )
-            .await;
-            let agent = change.bot.agent.unwrap();
-            assert_eq!(agent.daily_message_cap, Some(50));
-            assert_eq!(agent.daily_board_post_cap, None);
-        },
-    )
+async fn an_edit_through_the_api() {
+    let outcome = admin_outcome(nothing, async |b: &mut Browser<'_>, _| {
+        let change: api::BotChange = spa(
+            b,
+            Method::PATCH,
+            &format!("/api/v1/admin/bots/{BENDER}"),
+            json!({
+                "name": "Bender Bending Rodriguez",
+                "iconName": "robot",
+                "webhookUrl": "https://example.com/bender2",
+                "avatar": null,
+                "agent": {
+                    "provider": "anthropic",
+                    "runtime": "claude",
+                    "description": "Bends things",
+                    "dailyMessageCap": "50",
+                    "dailyBoardPostCap": "",
+                    "dailyExternalActionCap": "5"
+                }
+            }),
+        )
+        .await;
+        let agent = change.bot.agent.unwrap();
+        assert_eq!(agent.daily_message_cap, Some(50));
+        assert_eq!(agent.daily_board_post_cap, None);
+    })
     .await;
     let Some(outcome) = outcome else { return };
     let audits = audits(&outcome);
@@ -663,88 +602,56 @@ async fn an_edit_matches_the_classic_form() {
 }
 
 #[tokio::test]
-async fn a_bad_budget_is_refused_as_the_classic_form_refuses_it() {
-    assert_parity(
-        nothing,
-        async |b: &mut Browser<'_>, _| {
-            let reply = b
-                .write(
-                    Req::new(Method::PATCH, &format!("/account/bots/{BENDER}")).form(&[
-                        ("user[name]", "Bender Bot"),
-                        ("agent[daily_message_cap]", "lots"),
-                    ]),
-                )
-                .await;
-            assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
-        },
-        async |b: &mut Browser<'_>, _| {
-            let reply = write(
-                b,
-                Method::PATCH,
-                &format!("/api/v1/admin/bots/{BENDER}"),
-                json!({"name": "Bender Bot", "agent": {"dailyMessageCap": "lots"}}),
-            )
-            .await;
-            assert_eq!(
-                reply.status,
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "{}",
-                reply.text()
-            );
-            let fields = &error(&reply)["fields"];
-            assert!(fields["dailyMessageCap"].is_array(), "{fields}");
-        },
-    )
+async fn a_bad_budget_through_the_api() {
+    admin_outcome(nothing, async |b: &mut Browser<'_>, _| {
+        let reply = write(
+            b,
+            Method::PATCH,
+            &format!("/api/v1/admin/bots/{BENDER}"),
+            json!({"name": "Bender Bot", "agent": {"dailyMessageCap": "lots"}}),
+        )
+        .await;
+        assert_eq!(
+            reply.status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{}",
+            reply.text()
+        );
+        let fields = &error(&reply)["fields"];
+        assert!(fields["dailyMessageCap"].is_array(), "{fields}");
+    })
     .await;
 }
 
 #[tokio::test]
-async fn removing_a_bot_matches_the_classic_page() {
-    assert_parity(
-        nothing,
-        async |b: &mut Browser<'_>, _| {
-            classic(b, Method::DELETE, &format!("/account/bots/{BENDER}"), &[]).await;
-        },
-        async |b: &mut Browser<'_>, _| {
-            let removed: api::BotRemoved = spa(
-                b,
-                Method::DELETE,
-                &format!("/api/v1/admin/bots/{BENDER}"),
-                Value::Null,
-            )
-            .await;
-            assert_eq!(removed.id, BENDER);
-        },
-    )
+async fn removing_a_bot_through_the_api() {
+    admin_outcome(nothing, async |b: &mut Browser<'_>, _| {
+        let removed: api::BotRemoved = spa(
+            b,
+            Method::DELETE,
+            &format!("/api/v1/admin/bots/{BENDER}"),
+            Value::Null,
+        )
+        .await;
+        assert_eq!(removed.id, BENDER);
+    })
     .await;
 }
 
 #[tokio::test]
-async fn the_kill_switch_matches_the_classic_page() {
-    assert_parity(
-        nothing,
-        async |b: &mut Browser<'_>, _| {
-            classic(
-                b,
-                Method::POST,
-                &format!("/account/bots/{BENDER}/kill_switch"),
-                &[],
-            )
-            .await;
-        },
-        async |b: &mut Browser<'_>, _| {
-            let change: api::BotChange = spa(
-                b,
-                Method::POST,
-                &format!("/api/v1/admin/bots/{BENDER}/kill_switch"),
-                Value::Null,
-            )
-            .await;
-            assert!(change.bot.agent.unwrap().suspended);
-            let notice = change.notice.unwrap();
-            assert!(notice.starts_with("Agent suspended; "), "{notice}");
-        },
-    )
+async fn the_kill_switch_through_the_api() {
+    admin_outcome(nothing, async |b: &mut Browser<'_>, _| {
+        let change: api::BotChange = spa(
+            b,
+            Method::POST,
+            &format!("/api/v1/admin/bots/{BENDER}/kill_switch"),
+            Value::Null,
+        )
+        .await;
+        assert!(change.bot.agent.unwrap().suspended);
+        let notice = change.notice.unwrap();
+        assert!(notice.starts_with("Agent suspended; "), "{notice}");
+    })
     .await;
 
     // A legacy bot has no agent to suspend.
@@ -761,50 +668,32 @@ async fn the_kill_switch_matches_the_classic_page() {
 }
 
 #[tokio::test]
-async fn a_new_key_matches_the_classic_page() {
-    assert_parity(
-        nothing,
-        async |b: &mut Browser<'_>, _| {
-            classic_page(b, Method::PUT, &format!("/account/bots/{BENDER}/key"), &[]).await;
-        },
-        async |b: &mut Browser<'_>, _| {
-            let key: api::BotKey = spa(
-                b,
-                Method::PUT,
-                &format!("/api/v1/admin/bots/{BENDER}/key"),
-                Value::Null,
-            )
-            .await;
-            assert_eq!(key.id, BENDER);
-        },
-    )
+async fn a_new_key_through_the_api() {
+    admin_outcome(nothing, async |b: &mut Browser<'_>, _| {
+        let key: api::BotKey = spa(
+            b,
+            Method::PUT,
+            &format!("/api/v1/admin/bots/{BENDER}/key"),
+            Value::Null,
+        )
+        .await;
+        assert_eq!(key.id, BENDER);
+    })
     .await;
 }
 
 #[tokio::test]
-async fn the_signing_secret_matches_the_classic_page() {
-    assert_parity(
-        nothing,
-        async |b: &mut Browser<'_>, _| {
-            classic(
-                b,
-                Method::POST,
-                &format!("/account/bots/{BENDER}/webhook_secret"),
-                &[],
-            )
-            .await;
-        },
-        async |b: &mut Browser<'_>, _| {
-            let change: api::BotChange = spa(
-                b,
-                Method::POST,
-                &format!("/api/v1/admin/bots/{BENDER}/webhook_secret"),
-                Value::Null,
-            )
-            .await;
-            assert!(change.bot.signing_secret.is_some());
-        },
-    )
+async fn the_signing_secret_through_the_api() {
+    admin_outcome(nothing, async |b: &mut Browser<'_>, _| {
+        let change: api::BotChange = spa(
+            b,
+            Method::POST,
+            &format!("/api/v1/admin/bots/{BENDER}/webhook_secret"),
+            Value::Null,
+        )
+        .await;
+        assert!(change.bot.signing_secret.is_some());
+    })
     .await;
 
     // A legacy bot with no webhook has nothing to sign: the classic alert, nothing written.
@@ -848,28 +737,16 @@ async fn a_blank_github_token_is_refused_and_a_disconnect_matches() {
     assert_eq!(dump(&a).await, before);
 
     // Nothing linked: both disconnect without a write.
-    assert_parity(
-        nothing,
-        async |b: &mut Browser<'_>, _| {
-            classic(
-                b,
-                Method::DELETE,
-                &format!("/account/bots/{BENDER}/github_connection"),
-                &[],
-            )
-            .await;
-        },
-        async |b: &mut Browser<'_>, _| {
-            let change: api::BotChange = spa(
-                b,
-                Method::DELETE,
-                &format!("/api/v1/admin/bots/{BENDER}/github_connection"),
-                Value::Null,
-            )
-            .await;
-            assert_eq!(change.notice.as_deref(), Some("GitHub disconnected."));
-        },
-    )
+    admin_outcome(nothing, async |b: &mut Browser<'_>, _| {
+        let change: api::BotChange = spa(
+            b,
+            Method::DELETE,
+            &format!("/api/v1/admin/bots/{BENDER}/github_connection"),
+            Value::Null,
+        )
+        .await;
+        assert_eq!(change.notice.as_deref(), Some("GitHub disconnected."));
+    })
     .await;
 }
 
@@ -877,85 +754,49 @@ async fn a_blank_github_token_is_refused_and_a_disconnect_matches() {
 
 #[tokio::test]
 async fn opening_a_legacy_bots_credentials_gives_it_an_agent_as_classic_does() {
-    let outcome = assert_parity(
-        nothing,
-        async |b: &mut Browser<'_>, _| {
-            classic_read(b, &format!("/account/bots/{DEPLOY}/credentials")).await;
-        },
-        async |b: &mut Browser<'_>, _| {
-            let list: api::CredentialList = parse(
-                &b.send(get(&format!("/api/v1/admin/bots/{DEPLOY}/credentials")))
-                    .await,
-            );
-            assert!(list.credentials.is_empty() && list.can_issue);
-        },
-    )
+    let outcome = admin_outcome(nothing, async |b: &mut Browser<'_>, _| {
+        let list: api::CredentialList = parse(
+            &b.send(get(&format!("/api/v1/admin/bots/{DEPLOY}/credentials")))
+                .await,
+        );
+        assert!(list.credentials.is_empty() && list.can_issue);
+    })
     .await;
     let Some(outcome) = outcome else { return };
     assert!(audits(&outcome).contains("agent.create"));
 
-    assert_parity(
-        nothing,
-        async |b: &mut Browser<'_>, _| {
-            classic_read(b, &format!("/account/bots/{DEPLOY}/grants")).await;
-        },
-        async |b: &mut Browser<'_>, _| {
-            let list: api::GrantList = parse(
-                &b.send(get(&format!("/api/v1/admin/bots/{DEPLOY}/grants")))
-                    .await,
-            );
-            assert!(list.legacy);
-            assert_eq!(list.capabilities.len(), 7);
-        },
-    )
+    admin_outcome(nothing, async |b: &mut Browser<'_>, _| {
+        let list: api::GrantList = parse(
+            &b.send(get(&format!("/api/v1/admin/bots/{DEPLOY}/grants")))
+                .await,
+        );
+        assert!(list.legacy);
+        assert_eq!(list.capabilities.len(), 7);
+    })
     .await;
 }
 
 #[tokio::test]
-async fn issuing_and_revoking_credentials_match_the_classic_pages() {
-    let outcome = assert_parity(
-        nothing,
-        async |b: &mut Browser<'_>, _| {
-            classic_page(
-                b,
-                Method::POST,
-                &format!("/account/bots/{BENDER}/credentials"),
-                &[
-                    ("agent_credential[name]", "ci"),
-                    ("agent_credential[expires_at]", "2030-01-02T03:04"),
-                ],
-            )
-            .await;
-        },
-        async |b: &mut Browser<'_>, _| {
-            let created: api::CredentialCreated = spa(
-                b,
-                Method::POST,
-                &format!("/api/v1/admin/bots/{BENDER}/credentials"),
-                json!({"name": "ci", "expiresAt": "2030-01-02T03:04"}),
-            )
-            .await;
-            assert!(!created.secret.is_empty());
-            let credential = &created.credentials.credentials[0];
-            assert_eq!(credential.state, api::CredentialState::Active);
-            assert_eq!(credential.last_four.len(), 4);
-        },
-    )
+async fn issuing_and_revoking_credentials_through_the_api() {
+    let outcome = admin_outcome(nothing, async |b: &mut Browser<'_>, _| {
+        let created: api::CredentialCreated = spa(
+            b,
+            Method::POST,
+            &format!("/api/v1/admin/bots/{BENDER}/credentials"),
+            json!({"name": "ci", "expiresAt": "2030-01-02T03:04"}),
+        )
+        .await;
+        assert!(!created.secret.is_empty());
+        let credential = &created.credentials.credentials[0];
+        assert_eq!(credential.state, api::CredentialState::Active);
+        assert_eq!(credential.last_four.len(), 4);
+    })
     .await;
     let Some(outcome) = outcome else { return };
     assert!(audits(&outcome).contains("agent.credential.create"));
 
-    assert_parity(
+    admin_outcome(
         bender_has_a_credential,
-        async |b: &mut Browser<'_>, id: Value| {
-            classic(
-                b,
-                Method::DELETE,
-                &format!("/account/bots/{BENDER}/credentials/{id}"),
-                &[],
-            )
-            .await;
-        },
         async |b: &mut Browser<'_>, id: Value| {
             let list: api::CredentialList = spa(
                 b,
@@ -996,74 +837,35 @@ async fn a_credential_without_a_name_is_refused() {
 }
 
 #[tokio::test]
-async fn granting_and_revoking_match_the_classic_pages() {
-    assert_parity(
-        benders_room,
-        async |b: &mut Browser<'_>, room: Value| {
-            classic(
-                b,
-                Method::POST,
-                &format!("/account/bots/{BENDER}/grants"),
-                &[
-                    ("agent_grant[capability]", "post_messages"),
-                    ("agent_grant[room_id]", &room.to_string()),
-                ],
-            )
-            .await;
-        },
-        async |b: &mut Browser<'_>, room: Value| {
-            let list: api::GrantList = spa(
-                b,
-                Method::POST,
-                &format!("/api/v1/admin/bots/{BENDER}/grants"),
-                json!({"capability": "post_messages", "roomId": room}),
-            )
-            .await;
-            assert_eq!(list.grants.len(), 1);
-            assert!(!list.legacy);
-        },
-    )
+async fn granting_and_revoking_through_the_api() {
+    admin_outcome(benders_room, async |b: &mut Browser<'_>, room: Value| {
+        let list: api::GrantList = spa(
+            b,
+            Method::POST,
+            &format!("/api/v1/admin/bots/{BENDER}/grants"),
+            json!({"capability": "post_messages", "roomId": room}),
+        )
+        .await;
+        assert_eq!(list.grants.len(), 1);
+        assert!(!list.legacy);
+    })
     .await;
 
     // Granting what's already granted changes nothing.
-    assert_parity(
-        bender_has_a_grant,
-        async |b: &mut Browser<'_>, _| {
-            classic(
-                b,
-                Method::POST,
-                &format!("/account/bots/{BENDER}/grants"),
-                &[
-                    ("agent_grant[capability]", "react"),
-                    ("agent_grant[room_id]", ""),
-                ],
-            )
-            .await;
-        },
-        async |b: &mut Browser<'_>, _| {
-            let list: api::GrantList = spa(
-                b,
-                Method::POST,
-                &format!("/api/v1/admin/bots/{BENDER}/grants"),
-                json!({"capability": "react", "roomId": null}),
-            )
-            .await;
-            assert_eq!(list.grants.len(), 1);
-        },
-    )
+    admin_outcome(bender_has_a_grant, async |b: &mut Browser<'_>, _| {
+        let list: api::GrantList = spa(
+            b,
+            Method::POST,
+            &format!("/api/v1/admin/bots/{BENDER}/grants"),
+            json!({"capability": "react", "roomId": null}),
+        )
+        .await;
+        assert_eq!(list.grants.len(), 1);
+    })
     .await;
 
-    assert_parity(
+    admin_outcome(
         bender_has_a_grant,
-        async |b: &mut Browser<'_>, id: Value| {
-            classic(
-                b,
-                Method::DELETE,
-                &format!("/account/bots/{BENDER}/grants/{id}"),
-                &[],
-            )
-            .await;
-        },
         async |b: &mut Browser<'_>, id: Value| {
             let list: api::GrantList = spa(
                 b,

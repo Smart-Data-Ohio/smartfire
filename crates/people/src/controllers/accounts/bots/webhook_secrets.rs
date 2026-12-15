@@ -1,8 +1,5 @@
 //! Rails secret rotation, authorized here and written by WS11's domain.
-use crate::{
-    app::AppCtx,
-    concerns::{self, Before},
-};
+use crate::app::AppCtx;
 use campfire_db::{
     Agent, User, Webhook,
     models::audit_log::{AuditLog, NewAuditLog, Target},
@@ -11,21 +8,6 @@ use campfire_kit::{Ctx, Error, Result};
 enum Rotation {
     NoWebhook,
     Reset(Target),
-}
-pub async fn create(c: &mut Ctx) -> Result {
-    concerns::before_actions(c, Before::default()).await?;
-    let bot = super::find_active_bot(c, "bot_id").await?;
-    super::ensure_can_manage_bot(c, &bot).await?;
-    concerns::sudo::require_sudo_mode(c).await?;
-    let id = bot.id;
-    if reset_signing_secret(c, bot).await? {
-        c.flash()
-            .set_notice("Signing secret reset. Update the receiving service with the new secret.");
-    } else {
-        c.flash()
-            .set_alert("Set a webhook URL before generating a signing secret.");
-    }
-    c.redirect_to(&c.url_for(&campfire_routes::edit_account_bot(id)))
 }
 
 /// `create`'s writes once the gates passed: a new signing secret (the agent's, else the legacy

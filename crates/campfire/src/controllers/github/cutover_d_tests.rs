@@ -128,16 +128,15 @@ async fn cutover_d_profile_verified_login_rejects_edit_until_disconnected() {
         })
         .await
         .unwrap();
-    let (status, headers, _) = request(
+    let (status, _, _) = request(
         &f,
-        "PUT",
-        "/users/me/profile",
-        json!({"user":{"github_login":"someone-else","name":"Dave"}}),
+        "PATCH",
+        "/api/v1/settings/profile",
+        json!({"githubLogin":"someone-else","name":"Dave"}),
         sudo.clone(),
     )
     .await;
-    assert_eq!(status, 302); // WS15g-011 redirect
-    assert_eq!(headers["location"], "http://example.org/users/me/profile"); // WS15g-011 redirect path
+    assert_eq!(status, 200); // WS15g-011 redirect
     f.app
         .db
         .read(|c| {
@@ -187,16 +186,15 @@ async fn cutover_d_profile_verified_login_rejects_edit_until_disconnected() {
         sudo.clone(),
     )
     .await;
-    let (status, headers, _) = request(
+    let (status, _, _) = request(
         &f,
-        "PUT",
-        "/users/me/profile",
-        json!({"user":{"github_login":"david-gh"}}),
+        "PATCH",
+        "/api/v1/settings/profile",
+        json!({"githubLogin":"david-gh"}),
         sudo.clone(),
     )
     .await;
-    assert_eq!(status, 302); // WS15g-012 redirect
-    assert_eq!(headers["location"], "http://example.org/users/me/profile"); // WS15g-012 path
+    assert_eq!(status, 200); // WS15g-012 redirect
     f.app
         .db
         .read(|c| {
@@ -333,16 +331,15 @@ async fn cutover_d_profile_connected_whitespace_reason_ignores_manual_login_and_
             })
             .await
             .unwrap();
-        let (status, headers, _) = request(
+        let (status, _, _) = request(
             &f,
-            "PUT",
-            "/users/me/profile",
-            json!({"user":{"github_login":"someone-else", "name":"Dave"}}),
+            "PATCH",
+            "/api/v1/settings/profile",
+            json!({"githubLogin":"someone-else", "name":"Dave"}),
             sudo.clone(),
         )
         .await;
-        assert_eq!(status, 302, "reason={reason:?}");
-        assert_eq!(headers["location"], "http://example.org/users/me/profile");
+        assert_eq!(status, 200, "reason={reason:?}");
         f.app
             .db
             .read(|conn| {
@@ -717,7 +714,7 @@ impl std::io::Write for Logs {
         Ok(())
     }
 }
-impl Logs {}
+
 async fn front_post(f: &Fresh, path: &str, body: Value) -> u16 {
     let mut values = grant_sudo_access(f).await;
     let raw = base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, [7u8; 32]);

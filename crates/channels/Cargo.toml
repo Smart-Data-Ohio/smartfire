@@ -11,7 +11,6 @@ test-support = ["campfire_runtime/test-support", "campfire_app/test-support", "c
 [dependencies]
 campfire_api_types.workspace = true
 campfire_runtime.workspace = true
-campfire_presentation.workspace = true
 httpdate.workspace = true
 rails_compat.workspace = true
 campfire_kit.workspace = true

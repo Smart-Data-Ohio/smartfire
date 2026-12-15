@@ -1,7 +1,7 @@
 use super::call_channel_tests::configured;
 use crate::controllers::presenters::{
     sql_probe::SqlProbe,
-    test_support::{ALL_TALK, DAVID, DIRECT_DAVID_JASON, JASON, KEVIN, Req, TestApp},
+    test_support::{ALL_TALK, DAVID, DIRECT_DAVID_JASON, JASON, Req, TestApp},
 };
 use axum::http::{Method, StatusCode};
 use campfire_db::models::{huddle_grant::HuddleGrant, room_delete::HuddleConfig};
@@ -147,74 +147,6 @@ async fn remaining_presence_uses_one_grants_query_and_one_batched_user_preload()
             .count(),
         1,
         "{statements:?}"
-    );
-}
-#[tokio::test]
-async fn remaining_stage_edit_checks_hosts_and_inserts_members_in_the_same_immediate_transaction() {
-    let Some(test) = TestApp::boot_with_huddle(configured()).await else {
-        return;
-    };
-    let test = test.without_job_runner().await;
-    let room = test
-        .db()
-        .write(|tx| {
-            Room::create_for(
-                tx,
-                RoomType::Stage,
-                Some("Town Hall"),
-                DAVID,
-                &[DAVID, JASON],
-            )
-        })
-        .await
-        .unwrap();
-    let mut browser = test.sign_in(DAVID).await;
-    let probe = SqlProbe::start(test.db(), test.booted.app.config.db_readers, None).await;
-    let response = browser
-        .write(
-            Req::new(Method::PUT, &format!("/rooms/stages/{}", room.id)).form(&[
-                ("room[name]", "Town Hall"),
-                ("user_ids[]", &DAVID.to_string()),
-                ("user_ids[]", &JASON.to_string()),
-                ("user_ids[]", &KEVIN.to_string()),
-            ]),
-        )
-        .await;
-    let statements = probe.finish().await;
-    assert_eq!(response.status, StatusCode::FOUND);
-    let begin = statements
-        .iter()
-        .position(|s| s.sql.starts_with("BEGIN IMMEDIATE"))
-        .unwrap();
-    let host_check = statements
-        .iter()
-        .enumerate()
-        .find(|(i, s)| {
-            *i > begin && s.sql.contains("FROM \"memberships\"") && s.sql.contains("room_id")
-        })
-        .unwrap();
-    let insert = statements
-        .iter()
-        .enumerate()
-        .find(|(_, s)| s.sql.starts_with("INSERT") && s.sql.contains("memberships"))
-        .unwrap();
-    let commit = statements
-        .iter()
-        .enumerate()
-        .find(|(i, s)| *i > begin && s.sql.starts_with("COMMIT"))
-        .unwrap();
-    assert!(
-        begin < host_check.0 && host_check.0 < insert.0 && insert.0 < commit.0,
-        "{statements:?}"
-    );
-    assert!(host_check.1.transaction && insert.1.transaction);
-    assert_eq!(
-        test.db()
-            .read(move |c| Room::find(c, room.id)?.user_ids(c))
-            .await
-            .unwrap()
-            .len(),
-        3
     );
 }
 #[tokio::test]

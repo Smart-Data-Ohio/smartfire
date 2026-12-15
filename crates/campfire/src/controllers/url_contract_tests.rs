@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 
-use campfire_db::models::user::ui_preference::{self, UiPreference};
+use crate::test_support::ui_preference::{self, UiPreference};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::controllers::presenters::test_support::{

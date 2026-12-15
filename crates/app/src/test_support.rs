@@ -211,3 +211,36 @@ pub async fn with_message_inputs<T>(
 pub fn message_inputs() -> Option<Arc<campfire_db::database::FixtureInputs>> {
     MESSAGE_INPUTS.try_with(Arc::clone).ok()
 }
+
+/// Legacy preference data used to prove that redirects ignore the old UI switch.
+pub mod ui_preference {
+    use campfire_db::{Connection, Result, Tx};
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum UiPreference {
+        Classic,
+        Next,
+    }
+    pub fn store(tx: &Tx<'_>, user: i64, preference: UiPreference) -> Result<()> {
+        let value = if preference == UiPreference::Next {
+            "true"
+        } else {
+            "false"
+        };
+        tx.conn().execute("UPDATE users SET inbox_preferences=json_set(coalesce(inbox_preferences,'{}'),'$.next_ui',json(?)) WHERE id=?", rusqlite::params![value,user])?;
+        Ok(())
+    }
+    pub fn stored(conn: &Connection, user: i64) -> Result<Option<UiPreference>> {
+        let value: Option<bool> = conn.query_row(
+            "SELECT json_extract(inbox_preferences,'$.next_ui') FROM users WHERE id=?",
+            [user],
+            |r| r.get(0),
+        )?;
+        Ok(value.map(|v| {
+            if v {
+                UiPreference::Next
+            } else {
+                UiPreference::Classic
+            }
+        }))
+    }
+}

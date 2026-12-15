@@ -223,11 +223,6 @@ impl CacheSize for campfire_presentation::messages::json::UserJson {
         serialized_size(self)
     }
 }
-impl CacheSize for campfire_presentation::messages::json::MessageJson {
-    fn cache_size(&self) -> usize {
-        serialized_size(self)
-    }
-}
 impl CacheSize for campfire_presentation::messages::json::BoostJson {
     fn cache_size(&self) -> usize {
         serialized_size(self)

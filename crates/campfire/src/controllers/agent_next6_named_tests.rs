@@ -183,6 +183,17 @@ async fn run_case(case: &Value) -> Vec<usize> {
         if let Some(body) = gold["request_body"].as_str() {
             req = req.body(body);
         }
+        if step["projection"] == "human_created" {
+            let thread = &step["body"]["thread"];
+            req = super::spa::api_tests::json_body(
+                Method::POST,
+                "/api/v1/rooms/486777696/posts",
+                &json!({
+                    "name":thread["name"],"ownerId":thread["work_owner_id"],"tags":[], "status":"planned",
+                    "message":{"clientMessageId":"human-followup","markdownSource":thread["first_message"]}
+                }),
+            );
+        }
         let log = app.db().capture_queries();
         let reply = if step["auth"] == "session" {
             app.david().write(req).await
@@ -206,7 +217,7 @@ async fn run_case(case: &Value) -> Vec<usize> {
         assert_eq!(
             reply.status.as_u16(),
             if step["projection"] == "human_created" {
-                302
+                201
             } else {
                 gold["status"].as_u64().unwrap() as u16
             },

@@ -19,7 +19,6 @@ campfire_richtext.workspace = true
 campfire_storage.workspace = true
 campfire_static_assets.workspace = true
 campfire_app.workspace = true
-campfire_channels.workspace = true
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true

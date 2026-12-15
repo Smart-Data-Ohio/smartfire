@@ -114,19 +114,8 @@ async fn audit_message_creation(defaults: bool) {
             .unwrap();
         let response = browser
             .write(
-                Req::new(axum::http::Method::POST, case["path"].as_str().unwrap())
-                    .header("accept", "text/vnd.turbo-stream.html")
-                    .form(&[
-                        (
-                            "message[client_message_id]",
-                            case["client_id"].as_str().unwrap(),
-                        ),
-                        ("message[markdown_source]", case["source"].as_str().unwrap()),
-                    ]),
-            )
-            .await;
-        assert_eq!(response.status, StatusCode::CREATED);
-
+                Req::new(axum::http::Method::POST, &format!("/api/v1{}",case["path"].as_str().unwrap().trim_end_matches(".turbo_stream"))).json_body(&serde_json::json!({"clientMessageId":case["client_id"],"markdownSource":case["source"]}))).await;
+        assert_eq!(response.status, StatusCode::CREATED, "{}", response.text());
         let id = case["message_id"].as_i64().unwrap();
         let stored = app
             .db()
@@ -139,17 +128,9 @@ async fn audit_message_creation(defaults: bool) {
             case["client_id"].as_str()
         );
         // Retries render in the current request zone without repeating the creation.
-        let retry = browser
-            .write(
-                Req::new(axum::http::Method::POST, case["path"].as_str().unwrap())
-                    .header("accept", "text/vnd.turbo-stream.html")
-                    .form(&[(
-                        "message[client_message_id]",
-                        case["client_id"].as_str().unwrap(),
-                    )]),
-            )
-            .await;
-        assert_eq!(retry.status, StatusCode::CREATED);
+        let retry=browser.write(Req::new(axum::http::Method::POST,&format!("/api/v1{}",case["path"].as_str().unwrap().trim_end_matches(".turbo_stream"))).json_body(&serde_json::json!({"clientMessageId":case["client_id"],"markdownSource":case["source"]}))).await;
+        assert_eq!(retry.json()["id"], id);
+        assert_eq!(retry.status, StatusCode::OK);
         assert_eq!(
             app.db()
                 .read(move |conn| Ok(campfire_db::Message::find(conn, id)?.client_message_id))

@@ -12,7 +12,7 @@ use campfire_presentation::accounts::{
     Bot, BotAgentForm, BotForm, BotGithubAccount, BotRoom, HelpContact,
 };
 use campfire_presentation::users::{
-    MentionUser, ProfileMembership, PushSubscription as PushSubscriptionView, UserSummary,
+    MentionUser, ProfileMembership, PushSubscription as PushSubscriptionView,
 };
 use rails_compat::Secrets;
 use rails_compat::global_id::{self, GlobalId};
@@ -505,22 +505,7 @@ pub fn is_record_not_unique(error: &campfire_db::Error) -> bool {
     )
 }
 
-/// A permitted string attribute: `Some` when the key was given (its value may be nil).
-pub fn string_attribute(params: &campfire_kit::ParamMap, key: &str) -> Option<Option<String>> {
-    if !params.contains_key(key) {
-        return None;
-    }
-    Some(params.get(key).and_then(|param| param.to_s()))
-}
-
-pub fn sidebar_direct_label(name: Option<&str>, members: &[UserSummary]) -> String {
-    sidebar_direct_label_for_names(
-        name,
-        &members.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(),
-    )
-}
-
-/// [`sidebar_direct_label`] from the members' names alone.
+/// Direct room label from the members’ names.
 pub fn sidebar_direct_label_for_names(name: Option<&str>, member_names: &[&str]) -> String {
     direct_label_for_names(name, member_names, |name| name)
 }

@@ -1,14 +1,8 @@
-//! The JSON twins of the broadcasts, for the single-page app's `/api/v1/sync` socket
-//! (`campfire_cable::sync`, `frontend-plan.md` §2.5). Each broadcast point that has a twin calls
-//! here independently of HTML rendering.
-//!
+//! Publications for the SPA sync socket.
 //! Payloads containing message HTML or viewer facts use the [`SyncRenderer`] installed at
 //! boot. Ordinary events skip DTO work when no sync socket is open. Digest acknowledgements
 //! and attachment completion still validate their DTOs while idle, preserving retry/claim
 //! semantics independently of subscriptions.
-//!
-//! [`TWINS`] lists which broadcasts have twins and [`NOT_YET_TWINNED`] the ones still to port;
-//! a test in the server crate fails when a broadcast is in neither.
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
@@ -211,223 +205,6 @@ impl RendererSlot {
         publication_lock(&self.0.indicators, parent_message_id)
     }
 }
-
-/// The broadcast points and the sync events they produce. A point is named as the server
-/// crate's coverage test finds it: a [`Broadcasts`](super::Broadcasts) method
-/// (`Broadcasts::<name>`), a free function here (`broadcasts::<name>`), a channel, or a kind the
-/// cable sink handles (its type's path, as the sink names it, without `campfire_db::models::`,
-/// `campfire_db::` or `crate::integrations::`).
-pub const TWINS: &[(&str, &[&str])] = &[
-    (
-        "Broadcasts::user_updated",
-        &["user.updated", "sidebar.row.upserted"],
-    ),
-    ("workspace_branding::publish", &["workspace.updated"]),
-    (
-        "sync::workspace_styles_updated",
-        &["workspace.styles.updated"],
-    ),
-    ("sync::settings_updated", &["settings.updated"]),
-    ("sync::blocks_updated", &["blocks.updated"]),
-    (
-        "Broadcasts::message_create",
-        &[
-            "message.created",
-            "room.files.changed",
-            "room.unread",
-            "sidebar.row.upserted",
-        ],
-    ),
-    (
-        "Broadcasts::unread_room",
-        &["room.unread", "sidebar.row.upserted"],
-    ),
-    (
-        "Broadcasts::mark_room_unread",
-        &["room.unread", "sidebar.row.upserted"],
-    ),
-    (
-        "Broadcasts::message_remove",
-        &[
-            "message.removed",
-            "room.files.changed",
-            "sidebar.row.upserted",
-        ],
-    ),
-    (
-        "Broadcasts::message_replace",
-        &[
-            "message.updated",
-            "room.files.changed",
-            "sidebar.row.upserted",
-        ],
-    ),
-    (
-        "Broadcasts::message_reactions_replace",
-        &["message.reactions"],
-    ),
-    ("Broadcasts::thread_refresh", &["thread.unread"]),
-    ("Broadcasts::thread_created", &["thread.created"]),
-    ("Broadcasts::thread_updated", &["thread.updated"]),
-    (
-        "Broadcasts::thread_removed",
-        &["thread.removed", "sidebar.row.upserted"],
-    ),
-    (
-        "Broadcasts::board_automations_changed",
-        &["board.automations.changed"],
-    ),
-    (
-        "Broadcasts::thread_read",
-        &["thread.read", "sidebar.row.upserted"],
-    ),
-    ("Broadcasts::room_remove", &["sidebar.row.removed"]),
-    (
-        "Broadcasts::sync_management_sidebar_rows",
-        &["sidebar.row.upserted"],
-    ),
-    ("Broadcasts::open_room_create", &["sidebar.row.upserted"]),
-    ("Broadcasts::open_room_update", &["sidebar.row.upserted"]),
-    ("Broadcasts::closed_room_create", &["sidebar.row.upserted"]),
-    ("Broadcasts::closed_room_update", &["sidebar.row.upserted"]),
-    ("Broadcasts::direct_room_create", &["sidebar.row.upserted"]),
-    (
-        "Broadcasts::involvement_change",
-        &["sidebar.row.upserted", "sidebar.row.removed"],
-    ),
-    // The joiner's new row, and every other member's row with `refreshRoom`.
-    ("Broadcasts::joined_open_room", &["sidebar.row.upserted"]),
-    ("broadcasts::read_room", &["room.read"]),
-    (
-        "messages::rendered::broadcast_tombstones",
-        &["message.updated"],
-    ),
-    ("link_embeds::broadcast_message", &["message.cards"]),
-    // No classic frame: the sink publishes these for the single-page app only.
-    (
-        "scheduled_message::ScheduledMessageChange",
-        &["scheduled.changed", "scheduled.removed"],
-    ),
-    ("activity_item::ActivityItemsRemoved", &["activity.removed"]),
-    (
-        "activity_item::ActivityItemsRead",
-        &["activity.read", "sidebar.row.upserted"],
-    ),
-    ("agent::AgentSyncChange", &["agent.status"]),
-    ("agent_approval::ApprovalChange", &["approval.updated"]),
-    ("channel_thread::ThreadBoardCreation", &["thread.created"]),
-    ("channel_thread::ThreadWorkChange", &["thread.updated"]),
-    (
-        "channel_thread::ThreadAccessChange",
-        &["thread.updated", "thread.removed", "sidebar.row.upserted"],
-    ),
-    (
-        "Broadcasts::thread_access_changed",
-        &["thread.updated", "thread.removed", "sidebar.row.upserted"],
-    ),
-    ("activity_item::ActivityItemRecorded", &["activity.item"]),
-    ("notification_push::MessageNotified", &["message.notified"]),
-    ("Broadcasts::sync_message_notified", &["message.notified"]),
-    (
-        "Broadcasts::sync_activity_recorded",
-        &[
-            "activity.item",
-            "sidebar.row.upserted",
-            "sidebar.row.removed",
-        ],
-    ),
-    ("membership::PresentRead", &["sidebar.row.upserted"]),
-    (
-        "room_category::SidebarOrganized",
-        &[
-            "sidebar.row.upserted",
-            "sidebar.category.upserted",
-            "sidebar.category.removed",
-            "activity.read",
-        ],
-    ),
-    (
-        "workspace_category::WorkspaceOrganized",
-        &[
-            "workspace.layout.updated",
-            "sidebar.row.upserted",
-            "activity.read",
-        ],
-    ),
-    (
-        "Broadcasts::sync_workspace_layout_for_user",
-        &["workspace.layout.updated"],
-    ),
-    ("poll::PollChanged", &["poll.updated", "poll.ballot"]),
-    ("calendar_event::EventsChanged", &["events.changed"]),
-    // The card slots' replaces after a fetch, a refresh or an event's change.
-    ("calendar_event::CardUpdate", &["message.cards"]),
-    ("link_embed::store::CardUpdate", &["message.cards"]),
-    ("fizzy::cards::CardUpdate", &["message.cards"]),
-    ("twitter::post::CardUpdate", &["message.cards"]),
-    (
-        "github::pull_requests::CardUpdated",
-        &["message.cards", "thread.github.updated"],
-    ),
-    ("TypingNotificationsChannel", &["typing"]),
-    // Committed messages, pins, indicators, memberships, activity and read/unread effects.
-    (
-        "broadcasts::Broadcast",
-        &[
-            "activity.item",
-            "message.created",
-            "message.updated",
-            "room.unread",
-            "room.files.changed",
-            "room.read",
-            "message.pinned",
-            "thread.unread",
-            "thread.indicator",
-            "thread.created",
-            "thread.updated",
-            "thread.removed",
-            "sidebar.row.upserted",
-            "huddle.notice",
-            "huddle.ring",
-            "message.cards",
-        ],
-    ),
-    // `POST /api/v1/saved` and `DELETE /api/v1/saved/:id` publish to the person's other tabs.
-    ("campfire_api::saved_items", &["saved.changed"]),
-    // `POST /api/v1/rooms/:room_id/huddle/soundboard` publishes to the people in the call.
-    ("campfire_api::huddles::play_sound", &["huddle.soundboard"]),
-    ("huddle_effects::Presence", &["huddle.presence"]),
-    (
-        "huddle_effects::StreamChanged",
-        &["stage.updated", "huddle.presence"],
-    ),
-    ("huddle_effects::StreamStopped", &["stage.stream.stopped"]),
-    ("huddle_effects::StageRoster", &["stage.updated"]),
-    ("huddle_effects::RoleEvent", &["huddle.role"]),
-    ("huddle_effects::AfkMoved", &["huddle.afk.moved"]),
-    ("huddle_effects::StageEndedNote", &["message.created"]),
-    ("RoomRemovalBroadcast", &["sidebar.row.removed"]),
-    (
-        "user_status_settings::updates::StatusBadgeBroadcast",
-        &["presence"],
-    ),
-    ("user::lifecycle::QuietStreamFinal", &["message.updated"]),
-    ("board_automations::DigestNotes", &["message.created"]),
-    (
-        "github::notifier::MessageCreated",
-        &["message.created", "room.unread"],
-    ),
-    // The message or its thread's agent steps.
-    ("agent_step::StepParentChange", &["agent.steps"]),
-];
-
-/// Broadcast points with no sync event yet: the SPA slices after S1 port them.
-pub const NOT_YET_TWINNED: &[&str] = &[];
-
-/// Sync events the contract defines that no broadcast point publishes yet: none since the S3 and
-/// S4 server work. The coverage test fails when an event is in neither this list nor [`TWINS`],
-/// or in both.
-pub const NOT_YET_EMITTED: &[&str] = &[];
 
 /// The conversation topic a message's events go to: its thread's, or its room's.
 pub fn message_topic(message: &Message) -> String {
@@ -2151,7 +1928,7 @@ pub fn workspace_updated(server: &Cable, branding: WorkspaceBranding) {
     );
 }
 
-/// Called after the workspace CSS save and audit commit, from both UIs.
+/// Called after the workspace CSS save and audit commit.
 pub fn workspace_styles_updated(server: &Cable, css: Option<String>) {
     if !server.sync_wanted() {
         return;
@@ -2541,29 +2318,5 @@ mod tests {
         drop(concurrent);
         let _next = slot.thread_lock(3);
         assert_eq!(slot.0.threads.lock().unwrap().len(), 1);
-    }
-
-    #[test]
-    fn twins_and_the_backlog_dont_overlap() {
-        for (kind, events) in TWINS {
-            assert!(!NOT_YET_TWINNED.contains(kind), "{kind} is in both lists");
-            assert!(!events.is_empty(), "{kind} has no events");
-        }
-    }
-
-    #[test]
-    fn board_row_frames_have_creation_update_and_removal_twins() {
-        let events = TWINS
-            .iter()
-            .find(|(kind, _)| *kind == "broadcasts::Broadcast")
-            .unwrap()
-            .1;
-        for event in ["thread.created", "thread.updated", "thread.removed"] {
-            assert!(events.contains(&event), "board rows need {event}");
-        }
-        assert!(TWINS.contains(&(
-            "channel_thread::ThreadBoardCreation",
-            &["thread.created"] as &[&str],
-        )));
     }
 }

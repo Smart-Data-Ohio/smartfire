@@ -1,58 +1,10 @@
+use crate::controllers::accounts::attachment_tests::owned_upload;
 use crate::controllers::presenters::test_support::*;
 use axum::http::{Method, StatusCode};
 use campfire_db::{ChannelThread, Message, NewChannelThread, ThreadMembership};
 use campfire_kit::clock::FrozenClock;
 use serde_json::{Value, json};
 use std::sync::Arc;
-
-fn oracle_row(name: &str) -> Value {
-    let oracle: Value = serde_json::from_str(include_str!(
-        "../../../../../vectors/messaging/thread-review.json"
-    ))
-    .unwrap();
-    oracle["rows"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|row| row["name"] == name)
-        .unwrap()
-        .clone()
-}
-
-fn assert_response(response: &Reply, row: &Value) {
-    if row["content_type"]
-        .as_str()
-        .is_some_and(|mime| mime.contains("turbo-stream"))
-    {
-        assert_eq!(
-            response.status,
-            if row["status"] == 200 {
-                StatusCode::CREATED
-            } else {
-                StatusCode::from_u16(row["status"].as_u64().unwrap() as u16).unwrap()
-            }
-        );
-        assert!(response.text().is_empty());
-        return;
-    }
-    assert_eq!(
-        response.status.as_u16(),
-        row["status"].as_u64().unwrap() as u16
-    );
-    assert_eq!(response.content_type(), row["content_type"].as_str());
-    assert_eq!(
-        response.header("cache-control"),
-        row["cache_control"].as_str()
-    );
-    assert_eq!(response.location(), row["location"].as_str());
-    if response.text() != row["body"].as_str().unwrap() {
-        rails_mismatch(
-            &response.text(),
-            row["body"].as_str().unwrap(),
-            row["name"].as_str().unwrap_or("response"),
-        );
-    }
-}
 
 async fn app() -> TestApp {
     TestApp::boot_with_test_clock(Arc::new(FrozenClock::new(SEED_NOW.parse().unwrap())))
@@ -78,15 +30,107 @@ async fn thread(app: &TestApp) -> i64 {
         .await
         .unwrap()
 }
-fn post(id: i64, body: Value) -> Req {
-    Req::new(
-        Method::POST,
-        &format!("/rooms/{ALL_TALK}/threads/{id}/messages.json"),
+fn signed_blob_id(app: &TestApp, signed: &str) -> i64 {
+    campfire_storage::paths::verify_signed_blob_id(
+        &*app.booted.app.storage.verifier,
+        signed,
+        app.booted.app.clock.now(),
     )
-    .header("content-type", "application/json")
-    .header("accept", "application/json")
-    .body(body.to_string())
+    .unwrap()
 }
+
+async fn jpeg(app: &TestApp) -> String {
+    let blob = app
+        .db()
+        .read(|c| Ok(campfire_storage::Blob::find(c, 1).unwrap().unwrap()))
+        .await
+        .unwrap();
+    owned_upload(
+        app,
+        &app.booted.app.storage.service.download(&blob.key).unwrap(),
+        "moon.jpg",
+        "image/jpeg",
+    )
+    .await
+}
+
+#[tokio::test]
+async fn jpeg_posts_and_retries_keep_one_set_of_variants() {
+    for kind in ["root", "initial", "reply"] {
+        let app = app().await;
+        let id = if kind == "reply" {
+            Some(thread(&app).await)
+        } else {
+            None
+        };
+        let signed = jpeg(&app).await;
+        let blob_id = signed_blob_id(&app, &signed);
+        let mut browser = app.david();
+        let request = || file_request(kind, id, &signed, "jpeg-retry");
+        let response = browser.write(request()).await;
+        assert_eq!(
+            response.status,
+            StatusCode::CREATED,
+            "{kind} {}",
+            response.text()
+        );
+        if kind != "root" {
+            super::attachment_processing_tests::perform_queued(&app, 1)
+                .await
+                .unwrap();
+        }
+        let files = file_snapshot(app.booted.app.storage.service.root());
+        let variants = async || {
+            app.db()
+                .read(move |c| {
+                    assert_eq!(
+                        c.query_row(
+                            "SELECT COUNT(*) FROM messages WHERE client_message_id='jpeg-retry'",
+                            [],
+                            |r| r.get::<_, i64>(0)
+                        )?,
+                        1
+                    );
+                    let mut query = c.prepare(
+                        "SELECT id FROM active_storage_variant_records WHERE blob_id=? ORDER BY id",
+                    )?;
+                    let ids = query
+                        .query_map([blob_id], |r| r.get::<_, i64>(0))?
+                        .collect::<rusqlite::Result<Vec<_>>>()?;
+                    Ok(ids
+                        .into_iter()
+                        .map(|id| {
+                            campfire_storage::Blob::attached(
+                                c,
+                                "ActiveStorage::VariantRecord",
+                                id,
+                                "image",
+                            )
+                            .unwrap()
+                            .unwrap()
+                            .key
+                        })
+                        .collect::<Vec<_>>())
+                })
+                .await
+                .unwrap()
+        };
+        let generated = variants().await;
+        assert!(!generated.is_empty(), "{kind}");
+        for key in &generated {
+            assert!(app.booted.app.storage.service.path_for(key).exists());
+        }
+        let retry = browser.write(request()).await;
+        assert_eq!(retry.status, StatusCode::OK, "{kind} {}", retry.text());
+        assert_eq!(variants().await, generated, "{kind}");
+        assert_eq!(
+            file_snapshot(app.booted.app.storage.service.root()),
+            files,
+            "{kind}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn missing_thread_original_fails_in_job_after_post_and_reopen_commit() {
     let app = app().await;
@@ -95,22 +139,31 @@ async fn missing_thread_original_fails_in_job_after_post_and_reopen_commit() {
         .write(move |tx| ChannelThread::find(tx.conn(), id)?.close(tx))
         .await
         .unwrap();
-    let blob = app
+    let signed = jpeg(&app).await;
+    let missing = signed_blob_id(&app, &signed);
+    let key = app
         .db()
-        .read(|c| Ok(campfire_storage::Blob::find(c, 1).unwrap().unwrap()))
+        .read(move |c| {
+            Ok(campfire_storage::Blob::find(c, missing)
+                .unwrap()
+                .unwrap()
+                .key)
+        })
         .await
         .unwrap();
-    app.booted.app.storage.service.delete(&blob.key).unwrap();
-    let signed =
-        campfire_storage::paths::signed_blob_id(&*app.booted.app.storage.verifier, 1, None);
-    let files = file_snapshot(app.booted.app.storage.service.root());
     let reply = app
         .david()
-        .write(post(
-            id,
-            json!({"message":{"client_message_id":"review-missing-file","attachment":signed}}),
+        .write(file_request(
+            "reply",
+            Some(id),
+            &signed,
+            "review-missing-file",
         ))
         .await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.text());
+    // The API requires a completed upload. Lose the original after commit, before the worker reads it.
+    app.booted.app.storage.service.delete(&key).unwrap();
+    let files = file_snapshot(app.booted.app.storage.service.root());
     let state = app
         .db()
         .read(move |c| {
@@ -122,11 +175,6 @@ async fn missing_thread_original_fails_in_job_after_post_and_reopen_commit() {
         })
         .await
         .unwrap();
-    println!(
-        "WS8bmr Rust missing-file: status {}; (messages, joined, closed) {:?}",
-        reply.status, state
-    );
-    assert_eq!(reply.status, StatusCode::CREATED);
     assert_eq!(state, (1, true, false));
     assert!(
         super::attachment_processing_tests::perform_queued(&app, 1)
@@ -208,34 +256,22 @@ async fn thread_media_failure_preserves_committed_upload_and_discards_failed_var
             tx.conn().execute_batch("CREATE TRIGGER ws8bm_reject_variant BEFORE INSERT ON active_storage_variant_records BEGIN SELECT RAISE(ABORT, 'thread variant persistence failed'); END;")?;
             Ok(())
         }).await.unwrap();
-        let source = app
-            .db()
-            .read(|conn| Ok(campfire_storage::Blob::find(conn, 1).unwrap().unwrap()))
-            .await
-            .unwrap();
-        let image = app
-            .booted
-            .app
-            .storage
-            .service
-            .download(&source.key)
-            .unwrap();
         let mut browser = app.david();
-        let path = if initial {
-            format!("/rooms/{ALL_TALK}/threads.json")
-        } else {
-            format!("/rooms/{ALL_TALK}/threads/{id}/messages.json")
-        };
+        let signed = jpeg(&app).await;
         let response = browser
-            .write(Req::new(Method::POST, &path).multipart(
-                &[
-                    ("thread[name]", "Failed image"),
-                    ("message[client_message_id]", "failed-variant"),
-                ],
-                ("message[attachment]", "upload.jpg", "image/jpeg", &image),
+            .write(file_request(
+                if initial { "initial" } else { "reply" },
+                Some(id),
+                &signed,
+                "failed-variant",
             ))
             .await;
-        assert_eq!(response.status, StatusCode::CREATED, "initial={initial}");
+        assert_eq!(
+            response.status,
+            StatusCode::CREATED,
+            "initial={initial} {}",
+            response.text()
+        );
         let files = file_snapshot(app.booted.app.storage.service.root());
         assert!(
             super::attachment_processing_tests::perform_queued(&app, 1)
@@ -254,199 +290,12 @@ async fn thread_media_failure_preserves_committed_upload_and_discards_failed_var
         }).await.unwrap();
     }
 }
-#[tokio::test]
-async fn review_boolean_client_retry_matches_rails_one_row() {
-    let app = app().await;
-    let id = thread(&app).await;
-    let mut browser = app.david();
-    let body = json!({"message":{"client_message_id":true,"markdown_source":"retry me"}});
-    let a = browser.write(post(id, body.clone())).await;
-    let b = browser.write(post(id, body)).await;
-    let ids = app
-        .db()
-        .read(move |c| {
-            Ok(Message::in_thread(c, id)?
-                .into_iter()
-                .map(|m| (m.id, m.client_message_id))
-                .collect::<Vec<_>>())
-        })
-        .await
-        .unwrap();
-    println!(
-        "WS8bmr Rust boolean retry: statuses {} {}; rows {:?}",
-        a.status, b.status, ids
-    );
-    assert_eq!(a.status, StatusCode::CREATED);
-    assert_eq!(b.status, StatusCode::CREATED);
-    assert_eq!(
-        ids.len(),
-        1,
-        "Rails writes one message on a true client ID retry"
-    );
-}
-#[tokio::test]
-async fn review_signed_initial_thread_attachment_matches_rails() {
-    let app = app().await;
-    let signed =
-        campfire_storage::paths::signed_blob_id(&*app.booted.app.storage.verifier, 13, None);
-    let response=app.david().write(Req::new(Method::POST,&format!("/rooms/{ALL_TALK}/threads.json")).header("content-type","application/json").header("accept","application/json").body(json!({"thread":{"name":"Signed initial"},"message":{"client_message_id":"review-initial","attachment":signed}}).to_string())).await;
-    println!("WS8bmr Rust signed initial: {}", response.status);
-    assert_eq!(response.status, StatusCode::CREATED);
-    let expected = oracle_row("signed_initial");
-    assert_response(&response, &expected["responses"][0]);
-    let state = app
-        .db()
-        .read(|conn| {
-            let message =
-                Message::find_duplicate(conn, ALL_TALK, DAVID, "review-initial")?.unwrap();
-            let blob = campfire_storage::Blob::attached(conn, "Message", message.id, "attachment")
-                .unwrap()
-                .unwrap();
-            assert!(blob.is_analyzed());
-            assert_eq!(
-                Message::in_thread(conn, message.thread_id.unwrap())?.len(),
-                1
-            );
-            Ok(blob)
-        })
-        .await
-        .unwrap();
-    assert_eq!(state.id, expected["blob_id"]);
-    assert!(
-        !app.booted
-            .app
-            .storage
-            .service
-            .download(&state.key)
-            .unwrap()
-            .is_empty()
-    );
-}
-
-#[tokio::test]
-async fn scalar_retry_paths_match_rails_bytes_and_rows() {
-    let oracle = crate::controllers::presenters::test_support::repo_json(
-        "vectors/messaging/client-retries.json",
-    );
-    let mut requests = 0;
-    for row in oracle["rows"].as_array().unwrap() {
-        let app = app().await;
-        let (last_message, last_thread) = app
-            .db()
-            .read(|conn| {
-                Ok((
-                    conn.query_row("SELECT MAX(id) FROM messages", [], |r| r.get::<_, i64>(0))?,
-                    conn.query_row("SELECT MAX(id) FROM channel_threads", [], |r| {
-                        r.get::<_, i64>(0)
-                    })?,
-                ))
-            })
-            .await
-            .unwrap();
-        if row["kind"] == "reply" {
-            thread(&app).await;
-        }
-        let mut browser = app.david();
-        for expected in row["responses"].as_array().unwrap() {
-            let response = browser
-                .write(
-                    Req::new(Method::POST, expected["path"].as_str().unwrap())
-                        .header("content-type", "application/json")
-                        .header("accept", "application/json")
-                        .body(expected["input"].to_string()),
-                )
-                .await;
-            let mut expected = expected.clone();
-            expected["name"] = row["name"].clone();
-            assert_response(&response, &expected);
-            requests += 1;
-        }
-        let state = app
-            .db()
-            .read(move |conn| {
-                let clients = conn
-                    .prepare("SELECT client_message_id FROM messages WHERE id > ? ORDER BY id")?
-                    .query_map([last_message], |r| r.get::<_, String>(0))?
-                    .collect::<rusqlite::Result<Vec<_>>>()?;
-                let count = conn.query_row(
-                    "SELECT COUNT(*) FROM channel_threads WHERE id > ?",
-                    [last_thread],
-                    |r| r.get::<_, i64>(0),
-                )?;
-                Ok(json!({"clients": clients, "thread_count": count}))
-            })
-            .await
-            .unwrap();
-        let name = row["name"].as_str().unwrap();
-        assert_eq!(state["clients"], row["clients"], "{name}");
-        assert_eq!(state["thread_count"], row["thread_count"], "{name}");
-    }
-    assert_eq!(requests, 48);
-    println!(
-        "WS8bm client retries: 24 scenarios; 48 Rails HTTP responses byte-identical; scalar IDs and saved rows checked"
-    );
-}
-
-#[tokio::test]
-async fn initial_jpeg_after_commit_matches_rails() {
-    let app = app().await;
-    let oracle = crate::controllers::presenters::test_support::repo_json(
-        "vectors/messaging/thread-upload-coverage.json",
-    );
-    let row = oracle["rows"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|row| row["name"] == "top_image")
-        .unwrap();
-    let input = &row["responses"][0];
-    let before = app
-        .db()
-        .read(|conn| {
-            Ok((
-                conn.query_row("SELECT COUNT(*) FROM messages", [], |r| r.get::<_, i64>(0))?,
-                conn.query_row("SELECT COUNT(*) FROM channel_threads", [], |r| {
-                    r.get::<_, i64>(0)
-                })?,
-            ))
-        })
-        .await
-        .unwrap();
-    let response = app
-        .david()
-        .write(
-            Req::new(Method::POST, input["path"].as_str().unwrap())
-                .header("content-type", "application/json")
-                .body(input["input"].to_string()),
-        )
-        .await;
-    let after = app
-        .db()
-        .read(|conn| {
-            Ok((
-                conn.query_row("SELECT COUNT(*) FROM messages", [], |r| r.get::<_, i64>(0))?,
-                conn.query_row("SELECT COUNT(*) FROM channel_threads", [], |r| {
-                    r.get::<_, i64>(0)
-                })?,
-            ))
-        })
-        .await
-        .unwrap();
-    println!(
-        "WS8bm merged JPEG: Rust {}; committed messages/threads {:?}; Rails {} / (1, 1)",
-        response.status,
-        (after.0 - before.0, after.1 - before.1),
-        input["status"]
-    );
-    assert_eq!((after.0 - before.0, after.1 - before.1), (1, 1));
-    assert_response(&response, input);
-}
 
 #[tokio::test]
 async fn human_attachment_edits_enqueue_atomically_on_roots_and_threads() {
     use base64::Engine as _;
     for in_thread in [false, true] {
-        for signed in [false, true] {
+        {
             let app = app().await;
             let thread_id = if in_thread {
                 Some(thread(&app).await)
@@ -476,43 +325,8 @@ async fn human_attachment_edits_enqueue_atomically_on_roots_and_threads() {
             let png = base64::engine::general_purpose::STANDARD
                 .decode(vectors["png_base64"].as_str().unwrap())
                 .unwrap();
-            let path = if let Some(id) = thread_id {
-                format!("/rooms/{ALL_TALK}/threads/{id}/messages/{}", message.id)
-            } else {
-                format!("/rooms/{ALL_TALK}/messages/{}", message.id)
-            };
-            let request = Req::new(Method::PATCH, &path);
-            let request = if signed {
-                let staged = app
-                    .booted
-                    .app
-                    .storage
-                    .stage_bytes(
-                        &png,
-                        campfire_storage::Filename::new("edit.png"),
-                        Some("image/png"),
-                    )
-                    .unwrap();
-                let blob = app
-                    .db()
-                    .write(move |tx| super::save_staged(tx, staged))
-                    .await
-                    .unwrap();
-                let capability = campfire_storage::paths::signed_blob_id(
-                    &*app.booted.app.storage.verifier,
-                    blob.id,
-                    None,
-                );
-                request.form(&[
-                    ("message[markdown_source]", "Reject this edit"),
-                    ("message[attachment]", &capability),
-                ])
-            } else {
-                request.multipart(
-                    &[("message[markdown_source]", "Reject this edit")],
-                    ("message[attachment]", "edit.png", "image/png", &png),
-                )
-            };
+            let capability = owned_upload(&app, &png, "edit.png", "image/png").await;
+            let request=Req::new(Method::PATCH,&format!("/api/v1/messages/{}",message.id)).json_body(&json!({"markdownSource":"Reject this edit","addAttachmentSignedIds":[capability]}));
             app.db().write(|tx| {
                 tx.conn().execute_batch("CREATE TRIGGER reject_message_edit_analysis BEFORE INSERT ON background_jobs WHEN NEW.job_class='ActiveStorage::AnalyzeJob' BEGIN SELECT RAISE(ABORT,'edit analysis must commit atomically'); END;")?;
                 Ok(())
@@ -523,172 +337,16 @@ async fn human_attachment_edits_enqueue_atomically_on_roots_and_threads() {
             assert_eq!(
                 response.status,
                 StatusCode::INTERNAL_SERVER_ERROR,
-                "thread={in_thread} signed={signed}"
+                "thread={in_thread}"
             );
-            assert_eq!(
-                row_snapshot(&app).await,
-                rows,
-                "thread={in_thread} signed={signed}"
-            );
+            assert_eq!(row_snapshot(&app).await, rows, "thread={in_thread}");
             assert_eq!(
                 file_snapshot(app.booted.app.storage.service.root()),
                 files,
-                "thread={in_thread} signed={signed}"
+                "thread={in_thread}"
             );
         }
     }
-    println!(
-        "WS8bm durable edit: 4 real HTTP enqueue failures; root/thread and signed/multipart; all request rows/files rolled back"
-    );
-}
-
-#[tokio::test]
-async fn initial_attachment_capability_and_media_matrix_matches_rails() {
-    let oracle = crate::controllers::presenters::test_support::repo_json(
-        "vectors/messaging/thread-upload-coverage.json",
-    );
-    let mut requests = 0;
-    for row in oracle["rows"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|r| r["kind"] == "upload")
-    {
-        let app = TestApp::boot_with_test_clock(Arc::new(FrozenClock::new(
-            row["now"].as_str().unwrap().parse().unwrap(),
-        )))
-        .await
-        .unwrap()
-        .without_job_runner()
-        .await;
-        let before = app
-            .db()
-            .read(|c| {
-                Ok((
-                    c.query_row("SELECT MAX(id) FROM messages", [], |r| r.get::<_, i64>(0))?,
-                    c.query_row("SELECT MAX(id) FROM channel_threads", [], |r| {
-                        r.get::<_, i64>(0)
-                    })?,
-                ))
-            })
-            .await
-            .unwrap();
-        if let Some(id) = row["delete_blob_file"].as_i64() {
-            let blob = app
-                .db()
-                .read(move |c| Ok(campfire_storage::Blob::find(c, id).unwrap().unwrap()))
-                .await
-                .unwrap();
-            app.booted.app.storage.service.delete(&blob.key).unwrap();
-        }
-        let input = &row["responses"][0];
-        let response = app
-            .david()
-            .write(
-                Req::new(Method::POST, input["path"].as_str().unwrap())
-                    .header("content-type", "application/json")
-                    .body(input["input"].to_string()),
-            )
-            .await;
-        println!(
-            "WS8bm initial attachment {}: Rust {} / Rails {}",
-            row["name"], response.status, input["status"]
-        );
-        assert_response(&response, input);
-        let state=app.db().read(move |c|{
-            let clients=c.prepare("SELECT client_message_id FROM messages WHERE id>? ORDER BY id")?.query_map([before.0],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
-            let threads=c.query_row("SELECT COUNT(*) FROM channel_threads WHERE id>?",[before.1],|r|r.get::<_,i64>(0))?;
-            let attachment=c.query_row("SELECT id FROM messages WHERE id>? ORDER BY id LIMIT 1",[before.0],|r|r.get::<_,i64>(0)).ok().map(|id|{
-                let blob=campfire_storage::Blob::attached(c,"Message",id,"attachment").unwrap().unwrap();
-                let note=Message::find(c,id)?.forward_note;
-                Ok::<_,campfire_db::Error>((json!({"id":blob.id,"metadata":serde_json::from_str::<Value>(&blob.metadata.encode()).unwrap()}),note))
-            }).transpose()?;
-            Ok((clients,threads,attachment))
-        }).await.unwrap();
-        assert_eq!(json!(state.0), row["clients"]);
-        assert_eq!(state.1, row["thread_count"].as_i64().unwrap());
-        if let Some((attachment, note)) = state.2 {
-            assert_eq!(attachment, row["attachment"]);
-            assert_eq!(json!(note), row["forward_note"]);
-        } else {
-            assert!(row["attachment"].is_null());
-        }
-        requests += 1;
-    }
-    assert_eq!(requests, 18);
-    println!(
-        "WS8bm initial attachments: 18 Rails requests byte-identical; top/nested; file/JPEG/video/BMP; invalid capabilities; committed and rolled-back rows"
-    );
-}
-
-#[tokio::test]
-async fn jpeg_new_and_reused_variants_match_rails_rows_files_and_lifecycle() {
-    let oracle: Value = serde_json::from_str(include_str!(
-        "../../../../../vectors/messaging/jpeg-boundary.json"
-    ))
-    .unwrap();
-    for row in oracle["rows"].as_array().unwrap() {
-        let app = app().await;
-        app.db().write(|tx| {
-            tx.conn().execute_batch("CREATE TRIGGER hold_variant_analysis AFTER INSERT ON background_jobs WHEN NEW.job_class='ActiveStorage::AnalyzeJob' BEGIN UPDATE background_jobs SET run_at='2099-01-01 00:00:00' WHERE id=NEW.id; END;")?;
-            Ok(())
-        }).await.unwrap();
-        let id = if row["kind"] == "reply" {
-            let id = thread(&app).await;
-            app.db()
-                .write(move |tx| ChannelThread::find(tx.conn(), id)?.close(tx))
-                .await
-                .unwrap();
-            Some(id)
-        } else {
-            None
-        };
-        let last = app
-            .db()
-            .read(|c| {
-                c.query_row("SELECT MAX(id) FROM messages", [], |r| r.get::<_, i64>(0))
-                    .map_err(Into::into)
-            })
-            .await
-            .unwrap();
-        let mut browser = app.david();
-        for input in row["responses"].as_array().unwrap() {
-            let response = browser
-                .write(
-                    Req::new(Method::POST, row["path"].as_str().unwrap())
-                        .header("content-type", "application/json")
-                        .body(input["input"].to_string()),
-                )
-                .await;
-            assert_response(&response, input);
-            let (mut state,original,variants)=app.db().read(move |c| {
-                let count=c.query_row("SELECT COUNT(*) FROM messages WHERE id>?",[last],|r|r.get::<_,i64>(0))?;
-                let mut state=json!({"message_count":count});
-                if let Some(id)=id {
-                    state["joined"]=json!(ThreadMembership::find_by_thread_and_user(c,id,DAVID)?.is_some());
-                    state["closed"]=json!(ChannelThread::find(c,id)?.closed_at.is_some());
-                }
-                let original=campfire_storage::Blob::find(c,1).unwrap().unwrap();
-                let mut stmt=c.prepare("SELECT id,variation_digest FROM active_storage_variant_records WHERE blob_id=1 ORDER BY id")?;
-                let records=stmt.query_map([],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
-                let variants=records.into_iter().map(|(id,digest)|Ok((digest,campfire_storage::Blob::attached(c,"ActiveStorage::VariantRecord",id,"image").unwrap().unwrap()))).collect::<campfire_db::Result<Vec<_>>>()?;
-                Ok((state,original,variants))
-            }).await.unwrap();
-            state["original_exists"] = json!(
-                app.booted
-                    .app
-                    .storage
-                    .service
-                    .path_for(&original.key)
-                    .exists()
-            );
-            state["variants"]=json!(variants.into_iter().map(|(digest,blob)|json!({"digest":digest,"filename":blob.filename.sanitized(),"metadata":serde_json::from_str::<Value>(&blob.metadata.encode()).unwrap(),"exists":app.booted.app.storage.service.path_for(&blob.key).exists()})).collect::<Vec<_>>());
-            assert_eq!(state, input["state"], "{}", row["kind"]);
-        }
-    }
-    println!(
-        "WS8bm JPEG boundaries: 6 Rails responses byte-identical; root success; initial/reply committed with processing pending; root variants remain usable"
-    );
 }
 
 #[tokio::test]
@@ -700,21 +358,24 @@ async fn variant_analysis_jobs_share_the_representation_transaction() {
         } else {
             None
         };
-        app.db().write(|tx| {
-            tx.conn().execute_batch("CREATE TRIGGER reject_variant_analysis BEFORE INSERT ON background_jobs WHEN NEW.job_class='ActiveStorage::AnalyzeJob' BEGIN SELECT RAISE(ABORT,'variant analysis must commit atomically'); END;")?;
-            Ok(())
-        }).await.unwrap();
+        let signed = jpeg(&app).await;
+        let original = signed_blob_id(&app, &signed);
+        app.db().write(move |tx| {
+    tx.conn().execute_batch(&format!("CREATE TRIGGER reject_variant_analysis BEFORE INSERT ON background_jobs WHEN NEW.job_class='ActiveStorage::AnalyzeJob' AND json_extract(NEW.arguments,'$.blob_id') <> {original} BEGIN SELECT RAISE(ABORT,'variant analysis must commit atomically'); END;"))?;
+    Ok(())
+ }).await.unwrap();
         let rows = row_snapshot(&app).await;
         let files = file_snapshot(app.booted.app.storage.service.root());
-        let signed =
-            campfire_storage::paths::signed_blob_id(&*app.booted.app.storage.verifier, 1, None);
-        let path = match id {
-            Some(id) => format!("/rooms/{ALL_TALK}/threads/{id}/messages.json"),
-            None if kind == "root" => format!("/rooms/{ALL_TALK}/messages.turbo_stream"),
-            None => format!("/rooms/{ALL_TALK}/threads.json"),
-        };
-        let response=app.david().write(Req::new(Method::POST,&path).header("content-type","application/json").body(json!({"thread":{"name":"Reject variant"},"message":{"markdown_source":"Keep boundaries","client_message_id":"reject-variant-analysis","attachment":signed}}).to_string())).await;
-        assert_eq!(response.status, StatusCode::CREATED, "{kind}");
+        let response = app
+            .david()
+            .write(file_request(kind, id, &signed, "reject-variant-analysis"))
+            .await;
+        assert_eq!(
+            response.status,
+            StatusCode::CREATED,
+            "{kind} {}",
+            response.text()
+        );
         if kind != "root" {
             assert!(
                 super::attachment_processing_tests::perform_queued(&app, 1)
@@ -767,7 +428,55 @@ async fn variant_analysis_jobs_share_the_representation_transaction() {
             "{kind}"
         );
     }
-    println!(
-        "WS8bm variant analysis: 3 HTTP enqueue rejections; atomic representation rollback; all primary messages retained"
+}
+
+fn file_request(kind: &str, id: Option<i64>, signed: &str, client: &str) -> Req {
+    let msg = json!({"clientMessageId":client,"markdownSource":"Keep boundaries","attachmentSignedIds":[signed]});
+    match kind {
+        "root" => {
+            Req::new(Method::POST, &format!("/api/v1/rooms/{ALL_TALK}/messages")).json_body(&msg)
+        }
+        "reply" => Req::new(
+            Method::POST,
+            &format!("/api/v1/threads/{}/messages", id.unwrap()),
+        )
+        .json_body(&msg),
+        "initial" => Req::new(Method::POST, "/api/v1/rooms/654632876/threads")
+            .json_body(&json!({"parentMessageId":935962057,"name":"Image","message":msg})),
+        _ => unreachable!(),
+    }
+}
+
+#[tokio::test]
+async fn rejected_job_keeps_the_upload_and_rolls_back_the_reply_join_and_reopening() {
+    let app = app().await;
+    let id = thread(&app).await;
+    let signed = jpeg(&app).await;
+    app.db().write(move |tx|{
+  ChannelThread::find(tx.conn(),id)?.close(tx)?;
+  tx.conn().execute_batch("CREATE TRIGGER reject_reply_job BEFORE INSERT ON background_jobs BEGIN SELECT RAISE(ABORT,'reject reply enqueue'); END;")?;
+  Ok(())
+ }).await.unwrap();
+    let before = row_snapshot(&app).await;
+    let files = file_snapshot(app.booted.app.storage.service.root());
+    let reply = app
+        .david()
+        .write(file_request("reply", Some(id), &signed, "signed-rollback"))
+        .await;
+    assert_eq!(
+        reply.status,
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "{}",
+        reply.text()
     );
+    assert_eq!(row_snapshot(&app).await, before);
+    assert_eq!(file_snapshot(app.booted.app.storage.service.root()), files);
+    app.db()
+        .read(move |c| {
+            assert!(ChannelThread::find(c, id)?.closed_at.is_some());
+            assert!(ThreadMembership::find_by_thread_and_user(c, id, DAVID)?.is_none());
+            Ok(())
+        })
+        .await
+        .unwrap();
 }

@@ -1,6 +1,6 @@
 //! Rails `preload(:source)`, `includes(:agent)` and explicit `head :not_found` contracts.
 use super::*;
-use crate::controllers::presenters::test_support::{ALL_TALK, BENDER, DAVID, KEVIN};
+use crate::controllers::presenters::test_support::{BENDER, DAVID, KEVIN};
 
 fn table_selects(log: &[String], table: &str) -> usize {
     let from = regex::Regex::new(r#"(?i)\bFROM\s+\"?([a-z_]+)"#).unwrap();
@@ -88,48 +88,6 @@ async fn ws11ui_review_inbox_preloads_message_sources_once_for_every_format() {
         failures.is_empty(),
         "Rails inbox query counts: {failures:?}"
     );
-}
-
-#[tokio::test]
-async fn ws11ui_review_member_polling_preloads_agents_once() {
-    let t = TestApp::boot_frozen()
-        .await
-        .unwrap()
-        .without_job_runner()
-        .await;
-    let mut browser = t.david();
-    for additional in [0, 10] {
-        t.db()
-            .write(move |tx| {
-                for i in 0..additional {
-                    let bot = campfire_db::User::create_bot(tx, &format!("Polling bot {i}"), None)?;
-                    campfire_db::Agent::create(
-                        tx,
-                        campfire_db::NewAgent {
-                            user_id: bot.id,
-                            owner_id: Some(DAVID),
-                            ..Default::default()
-                        },
-                    )?;
-                    campfire_db::Membership::create_default(tx, ALL_TALK, bot.id)?;
-                }
-                Ok(())
-            })
-            .await
-            .unwrap();
-        let log = t.db().capture_read_queries();
-        let response = browser
-            .get(&format!("/rooms/{ALL_TALK}/members.json"))
-            .await;
-        t.db().stop_capturing_read_queries();
-        assert_eq!(response.status, StatusCode::OK);
-        let count = table_selects(&log.lock().unwrap(), "agents");
-        println!("member polling +{additional} bots: agent_selects={count}; Rails=1");
-        assert_eq!(
-            count, 1,
-            "Rails preloads agents once regardless of member count"
-        );
-    }
 }
 
 #[tokio::test]

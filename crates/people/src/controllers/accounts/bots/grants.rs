@@ -1,44 +1,12 @@
 //! Accounts::Bots::GrantsController. Validation and revocation remain WS11 domain calls.
 use crate::{
     app::AppCtx,
-    concerns::{self, Before},
+    concerns::{self},
 };
 use campfire_db::models::audit_log::{AuditLog, NewAuditLog, Target};
 use campfire_db::{AgentGrant, NewGrant, User};
-use campfire_kit::{Ctx, Error, Param, Result, StatusCode, permit_keys};
+use campfire_kit::{Ctx, Error, Result};
 
-pub async fn create(c: &mut Ctx) -> Result {
-    concerns::before_actions(c, Before::default()).await?;
-    let bot = super::find_active_bot(c, "bot_id").await?;
-    super::ensure_can_manage_bot(c, &bot).await?;
-    concerns::ensure_can_administer(c)?;
-    concerns::sudo::require_sudo_mode(c).await?;
-    let agent = super::ensure_agent(c, &bot).await?;
-    let params = c
-        .params
-        .require("agent_grant")?
-        .permit(&permit_keys(&["capability", "room_id"]));
-    let capability = params
-        .get("capability")
-        .and_then(Param::to_s)
-        .unwrap_or_default();
-    let room = params
-        .get("room_id")
-        .filter(|p| p.is_present())
-        .and_then(Param::to_s);
-    let room_id = room
-        .as_deref()
-        .map(|s| crate::concerns::cast_integer(s).unwrap_or(0));
-    let result = grant(c, &bot, agent.id, capability, room_id).await?;
-    match result {
-        Ok(()) => redirect(c, bot.id),
-        Err(campfire_db::Error::RecordInvalid(_errors)) => {
-            Ok(c.head(StatusCode::UNPROCESSABLE_ENTITY))
-        }
-        Err(error) if error.is_record_not_unique() => redirect(c, bot.id),
-        Err(error) => Err(Error::internal(error)),
-    }
-}
 /// `create`'s writes once the gates passed and the agent exists: the grant, unless an active
 /// one is already there, then the audit. The inner result is the save's (`RecordInvalid` for
 /// the form; a uniqueness race counts as done, as the classic rescue does).
@@ -81,22 +49,6 @@ pub async fn grant(
         }
         Ok::<_, campfire_db::Error>(())
     }.await)
-}
-
-pub async fn destroy(c: &mut Ctx) -> Result {
-    concerns::before_actions(c, Before::default()).await?;
-    let bot = super::find_active_bot(c, "bot_id").await?;
-    super::ensure_can_manage_bot(c, &bot).await?;
-    concerns::sudo::require_sudo_mode(c).await?;
-    let agent = super::ensure_agent(c, &bot).await?;
-    let id = c
-        .param_str("id")
-        .and_then(crate::concerns::cast_integer)
-        .ok_or(Error::NotFound)?;
-    if !revoke(c, &bot, agent.id, id).await? {
-        return Err(Error::NotFound);
-    }
-    redirect(c, bot.id)
 }
 
 /// `destroy`'s writes once the gates passed and the agent exists: grant `id` revoked (once),
@@ -159,7 +111,4 @@ fn target(id: i64, capability: &str, bot: &str) -> Target {
         id,
         label: Some(format!("{capability} grant ({bot})")),
     }
-}
-fn redirect(c: &mut Ctx, bot_id: i64) -> Result {
-    c.redirect_to(&c.url_for(&campfire_routes::account_bot_grants(bot_id)))
 }

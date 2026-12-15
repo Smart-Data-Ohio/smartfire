@@ -2,7 +2,7 @@ use super::*;
 
 #[tokio::test]
 async fn slack_oauth_returns_to_validated_spa_screen_whatever_was_chosen() {
-    use campfire_db::models::user::ui_preference::{self, UiPreference};
+    use crate::test_support::ui_preference::{self, UiPreference};
     for preference in [UiPreference::Classic, UiPreference::Next] {
         for (role, classic, next) in [
             (1, "/account/slack_import", "/app/admin/slack"),

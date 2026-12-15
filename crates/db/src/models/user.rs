@@ -22,7 +22,6 @@ use crate::time::Timestamp;
 pub mod presentation;
 pub mod profile_settings;
 pub mod slack_placeholder;
-pub mod ui_preference;
 
 /// `enum :role, %i[ member administrator bot ]`
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -649,8 +648,11 @@ impl User {
         let token = generate_bot_token();
         attributes.role = Role::Bot;
         attributes.bot_token_digest = Some(digest_bot_token(&token));
-        let mut user =
-            Self::create_with_open_room_grant(tx, attributes, grants == OpenRoomGrants::AfterCommit)?;
+        let mut user = Self::create_with_open_room_grant(
+            tx,
+            attributes,
+            grants == OpenRoomGrants::AfterCommit,
+        )?;
         if grants == OpenRoomGrants::InTransaction {
             grant_membership_to_open_rooms(tx, user.id)?;
         }

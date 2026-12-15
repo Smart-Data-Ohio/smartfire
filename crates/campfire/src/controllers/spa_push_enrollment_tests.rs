@@ -69,24 +69,8 @@ async fn rows(app: &TestApp) -> Value {
     }).await.unwrap()
 }
 
-async fn create(
-    browser: &mut Browser<'_>,
-    classic: bool,
-    endpoint: &str,
-    p256dh: &str,
-    auth: &str,
-) -> Reply {
-    let request = if classic {
-        Req::new(Method::POST, "/users/me/push_subscriptions")
-            .header("user-agent", USER_AGENT)
-            .form(&[
-                ("push_subscription[endpoint]", endpoint),
-                ("push_subscription[p256dh_key]", p256dh),
-                ("push_subscription[auth_key]", auth),
-            ])
-    } else {
-        json_body(Method::POST, PATH, body(endpoint, p256dh, auth))
-    };
+async fn create(browser: &mut Browser<'_>, endpoint: &str, p256dh: &str, auth: &str) -> Reply {
+    let request = json_body(Method::POST, PATH, body(endpoint, p256dh, auth));
     browser.write(request).await
 }
 
@@ -120,16 +104,11 @@ async fn public_key_is_the_classic_presented_key_and_missing_or_invalid_config_i
 }
 
 #[tokio::test]
-async fn enrollment_matches_classic_rows_exact_deduplication_user_agent_and_user_scope() {
-    let Some((classic_app, classic_clock, _)) = app(&[]).await else {
-        return;
-    };
+async fn enrollment_preserves_exact_deduplication_user_agent_and_user_scope() {
     let Some((spa_app, spa_clock, _)) = app(&[]).await else {
         return;
     };
-    let mut classic = classic_app.sign_in(DAVID).await;
     let mut spa = spa_app.sign_in(DAVID).await;
-    let classic_capture = classic_app.booted.app.cable.capture_every_publication();
     let spa_capture = spa_app.booted.app.cable.capture_every_publication();
     let before = rows(&spa_app).await;
     for (p256dh, auth) in [
@@ -138,15 +117,9 @@ async fn enrollment_matches_classic_rows_exact_deduplication_user_agent_and_user
         ("rotated", "auth"),
         ("rotated", "rotated"),
     ] {
-        classic_clock.advance(jiff::SignedDuration::from_secs(60));
         spa_clock.advance(jiff::SignedDuration::from_secs(60));
-        assert_eq!(
-            create(&mut classic, true, ENDPOINT, p256dh, auth)
-                .await
-                .status,
-            StatusCode::OK
-        );
-        let reply = create(&mut spa, false, ENDPOINT, p256dh, auth).await;
+
+        let reply = create(&mut spa, ENDPOINT, p256dh, auth).await;
         assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
         let list: api::PushSubscriptionList = parse(&reply);
         assert!(
@@ -154,13 +127,9 @@ async fn enrollment_matches_classic_rows_exact_deduplication_user_agent_and_user
                 .iter()
                 .any(|row| row.endpoint == ENDPOINT && row.browser == "Firefox")
         );
-        assert_eq!(rows(&classic_app).await, rows(&spa_app).await);
     }
-    let mut classic_other = classic_app.sign_in(KEVIN).await;
     let mut spa_other = spa_app.sign_in(KEVIN).await;
-    create(&mut classic_other, true, ENDPOINT, "p256", "auth").await;
-    create(&mut spa_other, false, ENDPOINT, "p256", "auth").await;
-    assert_eq!(rows(&classic_app).await, rows(&spa_app).await);
+    create(&mut spa_other, ENDPOINT, "p256", "auth").await;
     let subscriptions = spa_app
         .db()
         .read(|conn| campfire_db::PushSubscription::for_user(conn, DAVID))
@@ -185,27 +154,17 @@ async fn enrollment_matches_classic_rows_exact_deduplication_user_agent_and_user
     assert_eq!(after["audit"], before["audit"]);
     assert_eq!(after["jobs"], before["jobs"]);
     tokio::task::yield_now().await;
-    assert!(classic_capture.take().is_empty());
     assert!(spa_capture.take().is_empty());
 }
 
 #[tokio::test]
-async fn invalid_endpoints_and_repeated_enrollment_with_private_dns_refuse_as_classic_does() {
-    let Some((classic_app, _, classic_dns)) = app(&[]).await else {
-        return;
-    };
+async fn invalid_endpoints_and_repeated_enrollment_with_private_dns_refuse_invalid_addresses() {
     let Some((spa_app, _, spa_dns)) = app(&[]).await else {
         return;
     };
-    let mut classic = classic_app.sign_in(DAVID).await;
     let mut spa = spa_app.sign_in(DAVID).await;
-    create(&mut classic, true, ENDPOINT, "p256", "auth").await;
-    create(&mut spa, false, ENDPOINT, "p256", "auth").await;
+    create(&mut spa, ENDPOINT, "p256", "auth").await;
     let before = rows(&spa_app).await;
-    classic_dns.set(
-        "fcm.googleapis.com",
-        vec![vec!["127.0.0.1".parse().unwrap()]],
-    );
     spa_dns.set(
         "fcm.googleapis.com",
         vec![vec!["127.0.0.1".parse().unwrap()]],
@@ -218,13 +177,7 @@ async fn invalid_endpoints_and_repeated_enrollment_with_private_dns_refuse_as_cl
         "https://example.com/push",
         ENDPOINT,
     ] {
-        assert_eq!(
-            create(&mut classic, true, endpoint, "p256", "auth")
-                .await
-                .status,
-            StatusCode::UNPROCESSABLE_ENTITY
-        );
-        let reply = create(&mut spa, false, endpoint, "p256", "auth").await;
+        let reply = create(&mut spa, endpoint, "p256", "auth").await;
         assert_eq!(
             reply.status,
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -233,7 +186,6 @@ async fn invalid_endpoints_and_repeated_enrollment_with_private_dns_refuse_as_cl
         );
         let error: api::ApiErrorResponse = parse(&reply);
         assert!(matches!(error.error, api::ApiError::Validation { .. }));
-        assert_eq!(rows(&classic_app).await, before);
         assert_eq!(rows(&spa_app).await, before);
     }
 }
@@ -328,16 +280,11 @@ async fn every_push_personal_route_refuses_anonymous_bot_sessions_bot_keys_and_w
 
 #[tokio::test]
 async fn delete_is_classic_scoped_and_idempotent_without_audit_jobs_or_broadcasts() {
-    let Some((classic_app, _, _)) = app(&[]).await else {
-        return;
-    };
     let Some((spa_app, _, _)) = app(&[]).await else {
         return;
     };
-    let mut classic = classic_app.sign_in(DAVID).await;
     let mut spa = spa_app.sign_in(DAVID).await;
-    create(&mut classic, true, ENDPOINT, "p256", "auth").await;
-    create(&mut spa, false, ENDPOINT, "p256", "auth").await;
+    create(&mut spa, ENDPOINT, "p256", "auth").await;
     let id = spa_app
         .db()
         .read(|conn| {
@@ -351,15 +298,7 @@ async fn delete_is_classic_scoped_and_idempotent_without_audit_jobs_or_broadcast
         .unwrap();
     let capture = spa_app.booted.app.cable.capture_every_publication();
     for viewer in [KEVIN, DAVID, DAVID] {
-        let mut classic = classic_app.sign_in(viewer).await;
         let mut spa = spa_app.sign_in(viewer).await;
-        let classic_reply = classic
-            .write(Req::new(
-                Method::DELETE,
-                &format!("/users/me/push_subscriptions/{id}"),
-            ))
-            .await;
-        assert_eq!(classic_reply.status, StatusCode::FOUND);
         let spa_reply = spa
             .write(json_body(
                 Method::DELETE,
@@ -368,7 +307,6 @@ async fn delete_is_classic_scoped_and_idempotent_without_audit_jobs_or_broadcast
             ))
             .await;
         assert_eq!(spa_reply.status, StatusCode::OK);
-        assert_eq!(rows(&classic_app).await, rows(&spa_app).await);
     }
     tokio::task::yield_now().await;
     assert!(capture.take().is_empty());
@@ -493,16 +431,13 @@ async fn overlapping_enrollments(
         tokio::time::timeout(std::time::Duration::from_secs(20), async {
             tokio::join!(
                 async {
-                    tokio::join!(
-                        create(&mut classic, true, ENDPOINT, "p256", "auth"),
-                        async {
-                            let mut input = body(ENDPOINT, "p256", "auth");
-                            if let Some(class) = device_class {
-                                input["deviceClass"] = json!(class);
-                            }
-                            spa.write(json_body(Method::POST, PATH, input)).await
-                        },
-                    )
+                    tokio::join!(create(&mut classic, ENDPOINT, "p256", "auth"), async {
+                        let mut input = body(ENDPOINT, "p256", "auth");
+                        if let Some(class) = device_class {
+                            input["deviceClass"] = json!(class);
+                        }
+                        spa.write(json_body(Method::POST, PATH, input)).await
+                    },)
                 },
                 async {
                     // The second lookup answers only after the first insert is committed.
@@ -538,7 +473,7 @@ async fn overlapping_enrollments(
 const OVERLAP_LOG: &str = "push subscription enrollment found the row an overlapping request saved";
 
 #[tokio::test]
-async fn overlapping_classic_and_spa_enrollments_save_one_subscription() {
+async fn overlapping_concurrent_enrollments_save_one_subscription() {
     let Some(overlap) = overlapping_enrollments(Some(PUBLIC), None).await else {
         return;
     };
@@ -620,7 +555,7 @@ async fn push_device_class_updates_on_enrollment_without_changing_subscription_i
 }
 
 #[tokio::test]
-async fn push_device_class_survives_overlapping_classic_and_explicit_enrollment() {
+async fn push_device_class_survives_overlapping_implicit_and_explicit_enrollment() {
     let Some(overlap) = overlapping_enrollments(Some(PUBLIC), Some("mobile")).await else {
         return;
     };
@@ -704,7 +639,7 @@ async fn a_refresh_after_the_device_was_removed_elsewhere_is_not_found_and_saves
     };
     without_davids_subscriptions(&app).await;
     let mut spa = app.sign_in(DAVID).await;
-    create(&mut spa, false, ENDPOINT, "p256", "auth").await;
+    create(&mut spa, ENDPOINT, "p256", "auth").await;
     let [(id, ..)] = davids_subscriptions(&app).await[..] else {
         panic!("one subscription");
     };
@@ -733,7 +668,7 @@ async fn a_refresh_after_the_device_was_removed_elsewhere_is_not_found_and_saves
 
     // Someone else's subscription can't be replaced either.
     let mut kevin = app.sign_in(KEVIN).await;
-    create(&mut kevin, false, ENDPOINT, "kevin", "auth").await;
+    create(&mut kevin, ENDPOINT, "kevin", "auth").await;
     let kevins = app
         .db()
         .read(|conn| campfire_db::PushSubscription::for_user(conn, KEVIN))
@@ -801,7 +736,7 @@ async fn a_list_expecting_someone_else_conflicts_and_without_it_lists_as_before(
         return;
     };
     let mut spa = app.sign_in(DAVID).await;
-    let reply = create(&mut spa, false, ENDPOINT, "p256", "auth").await;
+    let reply = create(&mut spa, ENDPOINT, "p256", "auth").await;
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
     let listed = |reply: &Reply| {
         assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
@@ -846,7 +781,7 @@ async fn a_replacing_save_swaps_the_saved_row_in_one_write() {
     };
     without_davids_subscriptions(&app).await;
     let mut spa = app.sign_in(DAVID).await;
-    create(&mut spa, false, ENDPOINT, "p256", "auth").await;
+    create(&mut spa, ENDPOINT, "p256", "auth").await;
     let [(old, ..)] = davids_subscriptions(&app).await[..] else {
         panic!("one subscription");
     };

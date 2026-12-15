@@ -23,22 +23,7 @@ async fn stock_uploaded_and_unresizable_logo_responses_match_rails_bytes_and_hea
         let name = case["file"].as_str();
         if name != uploaded {
             let name = name.unwrap();
-            let response = browser
-                .write(Req::new(Method::PATCH, "/account").multipart(
-                    &[],
-                    (
-                        "account[logo]",
-                        name,
-                        if name.ends_with("jpg") {
-                            "image/jpeg"
-                        } else {
-                            "image/bmp"
-                        },
-                        &file(name),
-                    ),
-                ))
-                .await;
-            assert_eq!(response.status, StatusCode::FOUND);
+            install(&app, name).await;
             uploaded = Some(name);
         }
         let path = format!(
@@ -88,7 +73,7 @@ async fn stock_uploaded_and_unresizable_logo_responses_match_rails_bytes_and_hea
     }
 }
 #[tokio::test]
-async fn logo_upload_replacement_deletion_audits_and_cache_validation_match_rails() {
+async fn logo_deletion_audits_and_cache_validation_match_rails() {
     let app = TestApp::boot_frozen().await.expect("seed required");
     let mut browser = app.david();
     let stock = browser.get("/account/logo").await;
@@ -103,31 +88,8 @@ async fn logo_upload_replacement_deletion_audits_and_cache_validation_match_rail
         StatusCode::NOT_MODIFIED
     );
     for name in ["moon.jpg", "pixel.bmp"] {
-        assert_eq!(
-            browser
-                .write(Req::new(Method::PATCH, "/account").multipart(
-                    &[],
-                    (
-                        "account[logo]",
-                        name,
-                        if name.ends_with("jpg") {
-                            "image/jpeg"
-                        } else {
-                            "image/bmp"
-                        },
-                        &file(name)
-                    )
-                ))
-                .await
-                .status,
-            StatusCode::FOUND
-        );
+        install(&app, name).await;
     }
-    app.db().read(|c|{
-        let account=Account::first(c)?.unwrap();let row= c.query_row("SELECT actor_id,target_id,target_type,details FROM audit_logs WHERE action='account.settings.change'",[],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?)))?;
-        assert_eq!((row.0,row.1,row.2.as_str()),(DAVID,account.id,"Account"));assert_eq!(serde_json::from_str::<Value>(&row.3).unwrap(),serde_json::json!({"logo":{"before":false,"after":true}}));
-        assert_eq!(c.query_row("SELECT COUNT(*) FROM audit_logs WHERE action='account.settings.change'",[],|r|r.get::<_,i64>(0))?,1);assert!(attachments::attached_blob(c,"Account",account.id,"logo")?.is_some());Ok(())
-    }).await.unwrap();
     let removed = browser
         .write(Req::new(Method::DELETE, "/account/logo"))
         .await;
@@ -148,11 +110,17 @@ async fn logo_upload_replacement_deletion_audits_and_cache_validation_match_rail
                     [],
                     |r| r.get::<_, i64>(0)
                 )?,
-                2,
-                "original delete adds exactly one logo settings audit after the first upload"
+                1,
+                "deleting the logo records one settings audit"
             );
             Ok(())
         })
         .await
         .unwrap();
+}
+
+async fn install(app: &TestApp, name: &str) {
+    use crate::controllers::accounts::attachment_tests::{assign_logo, direct_blob, signed};
+    let blob = direct_blob(app, &file(name), name).await;
+    assign_logo(app, &signed(app, &blob), None).await.unwrap();
 }

@@ -34,51 +34,11 @@
     },
     {
       "verb": "GET",
-      "spec": "/first_run/new(.:format)",
-      "endpoint": "first_runs#new",
-      "name": "new_first_run",
-      "defaults": {},
-      "action": "action_not_found"
-    },
-    {
-      "verb": "GET",
-      "spec": "/first_run/edit(.:format)",
-      "endpoint": "first_runs#edit",
-      "name": "edit_first_run",
-      "defaults": {},
-      "action": "action_not_found"
-    },
-    {
-      "verb": "GET",
       "spec": "/first_run(.:format)",
       "endpoint": "first_runs#show",
       "name": "first_run",
       "defaults": {},
       "action": "defined"
-    },
-    {
-      "verb": "PATCH",
-      "spec": "/first_run(.:format)",
-      "endpoint": "first_runs#update",
-      "name": null,
-      "defaults": {},
-      "action": "action_not_found"
-    },
-    {
-      "verb": "PUT",
-      "spec": "/first_run(.:format)",
-      "endpoint": "first_runs#update",
-      "name": null,
-      "defaults": {},
-      "action": "action_not_found"
-    },
-    {
-      "verb": "DELETE",
-      "spec": "/first_run(.:format)",
-      "endpoint": "first_runs#destroy",
-      "name": null,
-      "defaults": {},
-      "action": "action_not_found"
     },
     {
       "verb": "POST",
@@ -119,38 +79,6 @@
       "name": "new_session",
       "defaults": {},
       "action": "defined"
-    },
-    {
-      "verb": "GET",
-      "spec": "/session/edit(.:format)",
-      "endpoint": "sessions#edit",
-      "name": "edit_session",
-      "defaults": {},
-      "action": "action_not_found"
-    },
-    {
-      "verb": "GET",
-      "spec": "/session(.:format)",
-      "endpoint": "sessions#show",
-      "name": "session",
-      "defaults": {},
-      "action": "action_not_found"
-    },
-    {
-      "verb": "PATCH",
-      "spec": "/session(.:format)",
-      "endpoint": "sessions#update",
-      "name": null,
-      "defaults": {},
-      "action": "action_not_found"
-    },
-    {
-      "verb": "PUT",
-      "spec": "/session(.:format)",
-      "endpoint": "sessions#update",
-      "name": null,
-      "defaults": {},
-      "action": "action_not_found"
     },
     {
       "verb": "DELETE",
@@ -329,86 +257,6 @@
       "action": "defined"
     },
     {
-      "verb": "POST",
-      "spec": "/account/users(.:format)",
-      "endpoint": "accounts/users#create",
-      "name": null,
-      "defaults": {},
-      "action": "action_not_found"
-    },
-    {
-      "verb": "GET",
-      "spec": "/account/users/new(.:format)",
-      "endpoint": "accounts/users#new",
-      "name": "new_account_user",
-      "defaults": {},
-      "action": "action_not_found"
-    },
-    {
-      "verb": "GET",
-      "spec": "/account/users/:id/edit(.:format)",
-      "endpoint": "accounts/users#edit",
-      "name": "edit_account_user",
-      "defaults": {},
-      "action": "action_not_found"
-    },
-    {
-      "verb": "GET",
-      "spec": "/account/users/:id(.:format)",
-      "endpoint": "accounts/users#show",
-      "name": "account_user",
-      "defaults": {},
-      "action": "action_not_found"
-    },
-    {
-      "verb": "PATCH",
-      "spec": "/account/users/:id(.:format)",
-      "endpoint": "accounts/users#update",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "PUT",
-      "spec": "/account/users/:id(.:format)",
-      "endpoint": "accounts/users#update",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "DELETE",
-      "spec": "/account/users/:id(.:format)",
-      "endpoint": "accounts/users#destroy",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "POST",
-      "spec": "/account/bots/:id/kill_switch(.:format)",
-      "endpoint": "accounts/bots#kill_switch",
-      "name": "kill_switch_account_bot",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "PATCH",
-      "spec": "/account/bots/:bot_id/key(.:format)",
-      "endpoint": "accounts/bots/keys#update",
-      "name": "account_bot_key",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "PUT",
-      "spec": "/account/bots/:bot_id/key(.:format)",
-      "endpoint": "accounts/bots/keys#update",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
       "verb": "GET",
       "spec": "/account/bots/:bot_id/credentials(.:format)",
       "endpoint": "accounts/bots/credentials#index",
@@ -417,42 +265,10 @@
       "action": "defined"
     },
     {
-      "verb": "POST",
-      "spec": "/account/bots/:bot_id/credentials(.:format)",
-      "endpoint": "accounts/bots/credentials#create",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "DELETE",
-      "spec": "/account/bots/:bot_id/credentials/:id(.:format)",
-      "endpoint": "accounts/bots/credentials#destroy",
-      "name": "account_bot_credential",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
       "verb": "GET",
       "spec": "/account/bots/:bot_id/grants(.:format)",
       "endpoint": "accounts/bots/grants#index",
       "name": "account_bot_grants",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "POST",
-      "spec": "/account/bots/:bot_id/grants(.:format)",
-      "endpoint": "accounts/bots/grants#create",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "DELETE",
-      "spec": "/account/bots/:bot_id/grants/:id(.:format)",
-      "endpoint": "accounts/bots/grants#destroy",
-      "name": "account_bot_grant",
       "defaults": {},
       "action": "defined"
     },
@@ -473,26 +289,10 @@
       "action": "defined"
     },
     {
-      "verb": "POST",
-      "spec": "/account/bots/:bot_id/webhook_secret(.:format)",
-      "endpoint": "accounts/bots/webhook_secrets#create",
-      "name": "account_bot_webhook_secret",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
       "verb": "GET",
       "spec": "/account/bots(.:format)",
       "endpoint": "accounts/bots#index",
       "name": "account_bots",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "POST",
-      "spec": "/account/bots(.:format)",
-      "endpoint": "accounts/bots#create",
-      "name": null,
       "defaults": {},
       "action": "defined"
     },
@@ -509,38 +309,6 @@
       "spec": "/account/bots/:id/edit(.:format)",
       "endpoint": "accounts/bots#edit",
       "name": "edit_account_bot",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "GET",
-      "spec": "/account/bots/:id(.:format)",
-      "endpoint": "accounts/bots#show",
-      "name": "account_bot",
-      "defaults": {},
-      "action": "action_not_found"
-    },
-    {
-      "verb": "PATCH",
-      "spec": "/account/bots/:id(.:format)",
-      "endpoint": "accounts/bots#update",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "PUT",
-      "spec": "/account/bots/:id(.:format)",
-      "endpoint": "accounts/bots#update",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "DELETE",
-      "spec": "/account/bots/:id(.:format)",
-      "endpoint": "accounts/bots#destroy",
-      "name": null,
       "defaults": {},
       "action": "defined"
     },
@@ -565,14 +333,6 @@
       "spec": "/account/icons/:id(.:format)",
       "endpoint": "accounts/icons#destroy",
       "name": "account_icon",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "POST",
-      "spec": "/account/join_code(.:format)",
-      "endpoint": "accounts/join_codes#create",
-      "name": "account_join_code",
       "defaults": {},
       "action": "defined"
     },
@@ -705,22 +465,6 @@
       "action": "defined"
     },
     {
-      "verb": "PATCH",
-      "spec": "/account/custom_styles(.:format)",
-      "endpoint": "accounts/custom_styles#update",
-      "name": "account_custom_styles",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "PUT",
-      "spec": "/account/custom_styles(.:format)",
-      "endpoint": "accounts/custom_styles#update",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
       "verb": "GET",
       "spec": "/account/audit_log(.:format)",
       "endpoint": "accounts/audit_logs#show",
@@ -738,59 +482,11 @@
     },
     {
       "verb": "GET",
-      "spec": "/account/new(.:format)",
-      "endpoint": "accounts#new",
-      "name": "new_account",
-      "defaults": {},
-      "action": "action_not_found"
-    },
-    {
-      "verb": "GET",
       "spec": "/account/edit(.:format)",
       "endpoint": "accounts#edit",
       "name": "edit_account",
       "defaults": {},
       "action": "defined"
-    },
-    {
-      "verb": "GET",
-      "spec": "/account(.:format)",
-      "endpoint": "accounts#show",
-      "name": "account",
-      "defaults": {},
-      "action": "action_not_found"
-    },
-    {
-      "verb": "PATCH",
-      "spec": "/account(.:format)",
-      "endpoint": "accounts#update",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "PUT",
-      "spec": "/account(.:format)",
-      "endpoint": "accounts#update",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "DELETE",
-      "spec": "/account(.:format)",
-      "endpoint": "accounts#destroy",
-      "name": null,
-      "defaults": {},
-      "action": "action_not_found"
-    },
-    {
-      "verb": "POST",
-      "spec": "/account(.:format)",
-      "endpoint": "accounts#create",
-      "name": null,
-      "defaults": {},
-      "action": "action_not_found"
     },
     {
       "verb": "GET",
@@ -834,14 +530,6 @@
     },
     {
       "verb": "GET",
-      "spec": "/users/presence(.:format)",
-      "endpoint": "users/presences#show",
-      "name": "presence_users",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "GET",
       "spec": "/users/:user_id/avatar(.:format)",
       "endpoint": "users/avatars#show",
       "name": "user_avatar",
@@ -857,54 +545,6 @@
       "action": "defined"
     },
     {
-      "verb": "DELETE",
-      "spec": "/users/:user_id/ban(.:format)",
-      "endpoint": "users/bans#destroy",
-      "name": "user_ban",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "POST",
-      "spec": "/users/:user_id/ban(.:format)",
-      "endpoint": "users/bans#create",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "DELETE",
-      "spec": "/users/:user_id/dnd_allowance(.:format)",
-      "endpoint": "users/dnd_allowances#destroy",
-      "name": "user_dnd_allowance",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "POST",
-      "spec": "/users/:user_id/dnd_allowance(.:format)",
-      "endpoint": "users/dnd_allowances#create",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "DELETE",
-      "spec": "/users/:user_id/star(.:format)",
-      "endpoint": "users/stars#destroy",
-      "name": "user_star",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "POST",
-      "spec": "/users/:user_id/star(.:format)",
-      "endpoint": "users/stars#create",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
       "verb": "GET",
       "spec": "/users/:user_id/sidebar(.:format)",
       "endpoint": "users/sidebars#show",
@@ -913,16 +553,6 @@
         "user_id": "me"
       },
       "action": "defined"
-    },
-    {
-      "verb": "GET",
-      "spec": "/users/:user_id/profile/new(.:format)",
-      "endpoint": "users/profiles#new",
-      "name": "new_user_profile",
-      "defaults": {
-        "user_id": "me"
-      },
-      "action": "action_not_found"
     },
     {
       "verb": "GET",
@@ -945,70 +575,10 @@
       "action": "defined"
     },
     {
-      "verb": "PATCH",
-      "spec": "/users/:user_id/profile(.:format)",
-      "endpoint": "users/profiles#update",
-      "name": null,
-      "defaults": {
-        "user_id": "me"
-      },
-      "action": "defined"
-    },
-    {
-      "verb": "PUT",
-      "spec": "/users/:user_id/profile(.:format)",
-      "endpoint": "users/profiles#update",
-      "name": null,
-      "defaults": {
-        "user_id": "me"
-      },
-      "action": "defined"
-    },
-    {
-      "verb": "DELETE",
-      "spec": "/users/:user_id/profile(.:format)",
-      "endpoint": "users/profiles#destroy",
-      "name": null,
-      "defaults": {
-        "user_id": "me"
-      },
-      "action": "action_not_found"
-    },
-    {
-      "verb": "POST",
-      "spec": "/users/:user_id/profile(.:format)",
-      "endpoint": "users/profiles#create",
-      "name": null,
-      "defaults": {
-        "user_id": "me"
-      },
-      "action": "action_not_found"
-    },
-    {
-      "verb": "DELETE",
-      "spec": "/users/:user_id/sessions/revoke_others(.:format)",
-      "endpoint": "users/sessions#revoke_others",
-      "name": "revoke_others_user_sessions",
-      "defaults": {
-        "user_id": "me"
-      },
-      "action": "defined"
-    },
-    {
       "verb": "GET",
       "spec": "/users/:user_id/sessions(.:format)",
       "endpoint": "users/sessions#index",
       "name": "user_sessions",
-      "defaults": {
-        "user_id": "me"
-      },
-      "action": "defined"
-    },
-    {
-      "verb": "DELETE",
-      "spec": "/users/:user_id/sessions/:id(.:format)",
-      "endpoint": "users/sessions#destroy",
-      "name": "user_session",
       "defaults": {
         "user_id": "me"
       },
@@ -1045,150 +615,10 @@
       "action": "defined"
     },
     {
-      "verb": "PATCH",
-      "spec": "/users/:user_id/status(.:format)",
-      "endpoint": "users/statuses#update",
-      "name": "user_status",
-      "defaults": {
-        "user_id": "me"
-      },
-      "action": "defined"
-    },
-    {
-      "verb": "PUT",
-      "spec": "/users/:user_id/status(.:format)",
-      "endpoint": "users/statuses#update",
-      "name": null,
-      "defaults": {
-        "user_id": "me"
-      },
-      "action": "defined"
-    },
-    {
-      "verb": "PATCH",
-      "spec": "/users/:user_id/notification_settings(.:format)",
-      "endpoint": "users/notification_settings#update",
-      "name": "user_notification_settings",
-      "defaults": {
-        "user_id": "me"
-      },
-      "action": "defined"
-    },
-    {
-      "verb": "PUT",
-      "spec": "/users/:user_id/notification_settings(.:format)",
-      "endpoint": "users/notification_settings#update",
-      "name": null,
-      "defaults": {
-        "user_id": "me"
-      },
-      "action": "defined"
-    },
-    {
-      "verb": "PATCH",
-      "spec": "/users/:user_id/time_zone(.:format)",
-      "endpoint": "users/time_zones#update",
-      "name": "user_time_zone",
-      "defaults": {
-        "user_id": "me"
-      },
-      "action": "defined"
-    },
-    {
-      "verb": "PUT",
-      "spec": "/users/:user_id/time_zone(.:format)",
-      "endpoint": "users/time_zones#update",
-      "name": null,
-      "defaults": {
-        "user_id": "me"
-      },
-      "action": "defined"
-    },
-    {
-      "verb": "POST",
-      "spec": "/users/:user_id/push_subscriptions/:push_subscription_id/test_notifications(.:format)",
-      "endpoint": "users/push_subscriptions/test_notifications#create",
-      "name": "user_push_subscription_test_notifications",
-      "defaults": {
-        "user_id": "me"
-      },
-      "action": "defined"
-    },
-    {
       "verb": "GET",
       "spec": "/users/:user_id/push_subscriptions(.:format)",
       "endpoint": "users/push_subscriptions#index",
       "name": "user_push_subscriptions",
-      "defaults": {
-        "user_id": "me"
-      },
-      "action": "defined"
-    },
-    {
-      "verb": "POST",
-      "spec": "/users/:user_id/push_subscriptions(.:format)",
-      "endpoint": "users/push_subscriptions#create",
-      "name": null,
-      "defaults": {
-        "user_id": "me"
-      },
-      "action": "defined"
-    },
-    {
-      "verb": "GET",
-      "spec": "/users/:user_id/push_subscriptions/new(.:format)",
-      "endpoint": "users/push_subscriptions#new",
-      "name": "new_user_push_subscription",
-      "defaults": {
-        "user_id": "me"
-      },
-      "action": "action_not_found"
-    },
-    {
-      "verb": "GET",
-      "spec": "/users/:user_id/push_subscriptions/:id/edit(.:format)",
-      "endpoint": "users/push_subscriptions#edit",
-      "name": "edit_user_push_subscription",
-      "defaults": {
-        "user_id": "me"
-      },
-      "action": "action_not_found"
-    },
-    {
-      "verb": "GET",
-      "spec": "/users/:user_id/push_subscriptions/:id(.:format)",
-      "endpoint": "users/push_subscriptions#show",
-      "name": "user_push_subscription",
-      "defaults": {
-        "user_id": "me"
-      },
-      "action": "action_not_found"
-    },
-    {
-      "verb": "PATCH",
-      "spec": "/users/:user_id/push_subscriptions/:id(.:format)",
-      "endpoint": "users/push_subscriptions#update",
-      "name": null,
-      "defaults": {
-        "user_id": "me"
-      },
-      "action": "action_not_found"
-    },
-    {
-      "verb": "PUT",
-      "spec": "/users/:user_id/push_subscriptions/:id(.:format)",
-      "endpoint": "users/push_subscriptions#update",
-      "name": null,
-      "defaults": {
-        "user_id": "me"
-      },
-      "action": "action_not_found"
-    },
-    {
-      "verb": "DELETE",
-      "spec": "/users/:user_id/push_subscriptions/:id(.:format)",
-      "endpoint": "users/push_subscriptions#destroy",
-      "name": null,
       "defaults": {
         "user_id": "me"
       },
@@ -1207,22 +637,6 @@
       "spec": "/users/:id(.:format)",
       "endpoint": "users#show",
       "name": "user",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "GET",
-      "spec": "/autocompletable/users(.:format)",
-      "endpoint": "autocompletable/users#index",
-      "name": "autocompletable_users",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "GET",
-      "spec": "/autocompletable/icons(.:format)",
-      "endpoint": "autocompletable/icons#index",
-      "name": "autocompletable_icons",
       "defaults": {},
       "action": "defined"
     },
@@ -1656,70 +1070,6 @@
     },
     {
       "verb": "POST",
-      "spec": "/rooms/:id/join(.:format)",
-      "endpoint": "rooms#join",
-      "name": "join_room",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "DELETE",
-      "spec": "/rooms/:id/leave(.:format)",
-      "endpoint": "rooms#leave",
-      "name": "leave_room",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "POST",
-      "spec": "/rooms/:room_id/messages/preview(.:format)",
-      "endpoint": "messages#preview",
-      "name": "preview_room_messages",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "GET",
-      "spec": "/rooms/:room_id/messages/:id/actions(.:format)",
-      "endpoint": "messages#actions",
-      "name": "actions_room_message",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "GET",
-      "spec": "/rooms/:room_id/messages/:id/forward_source(.:format)",
-      "endpoint": "message_forward_sources#forward_source",
-      "name": "forward_source_room_message",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "POST",
-      "spec": "/rooms/:room_id/messages/:message_id/embed_suppression(.:format)",
-      "endpoint": "message_embed_suppressions#create",
-      "name": "room_message_embed_suppression",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "POST",
-      "spec": "/rooms/:room_id/messages/:message_id/forwards(.:format)",
-      "endpoint": "message_forwards#create",
-      "name": "room_message_forwards",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "GET",
-      "spec": "/rooms/:room_id/messages/:message_id/forwards/destinations(.:format)",
-      "endpoint": "message_forwards#destinations",
-      "name": "room_message_forward_destinations",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "POST",
       "spec": "/rooms/:room_id/messages/:message_id/fizzy_cards(.:format)",
       "endpoint": "rooms/fizzy/message_cards#create",
       "name": "room_message_fizzy_cards",
@@ -1743,22 +1093,6 @@
       "action": "defined"
     },
     {
-      "verb": "POST",
-      "spec": "/rooms/:room_id/messages(.:format)",
-      "endpoint": "messages#create",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "GET",
-      "spec": "/rooms/:room_id/messages/new(.:format)",
-      "endpoint": "messages#new",
-      "name": "new_room_message",
-      "defaults": {},
-      "action": "action_not_found"
-    },
-    {
       "verb": "GET",
       "spec": "/rooms/:room_id/messages/:id/edit(.:format)",
       "endpoint": "messages#edit",
@@ -1775,74 +1109,10 @@
       "action": "defined"
     },
     {
-      "verb": "PATCH",
-      "spec": "/rooms/:room_id/messages/:id(.:format)",
-      "endpoint": "messages#update",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "PUT",
-      "spec": "/rooms/:room_id/messages/:id(.:format)",
-      "endpoint": "messages#update",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "DELETE",
-      "spec": "/rooms/:room_id/messages/:id(.:format)",
-      "endpoint": "messages#destroy",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
       "verb": "GET",
       "spec": "/rooms/:room_id/threads/:id/content(.:format)",
       "endpoint": "channel_threads#content",
       "name": "content_room_thread",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "GET",
-      "spec": "/rooms/:room_id/threads/:thread_id/messages/:id/actions(.:format)",
-      "endpoint": "channel_thread_messages#actions",
-      "name": "actions_room_thread_message",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "GET",
-      "spec": "/rooms/:room_id/threads/:thread_id/messages/:id/forward_source(.:format)",
-      "endpoint": "message_forward_sources#forward_source",
-      "name": "forward_source_room_thread_message",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "POST",
-      "spec": "/rooms/:room_id/threads/:thread_id/messages/:message_id/embed_suppression(.:format)",
-      "endpoint": "message_embed_suppressions#create",
-      "name": "room_thread_message_embed_suppression",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "POST",
-      "spec": "/rooms/:room_id/threads/:thread_id/messages/:message_id/forwards(.:format)",
-      "endpoint": "message_forwards#create",
-      "name": "room_thread_message_forwards",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "GET",
-      "spec": "/rooms/:room_id/threads/:thread_id/messages/:message_id/forwards/destinations(.:format)",
-      "endpoint": "message_forwards#destinations",
-      "name": "room_thread_message_forward_destinations",
       "defaults": {},
       "action": "defined"
     },
@@ -1871,14 +1141,6 @@
       "action": "defined"
     },
     {
-      "verb": "POST",
-      "spec": "/rooms/:room_id/threads/:thread_id/messages(.:format)",
-      "endpoint": "channel_thread_messages#create",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
       "verb": "GET",
       "spec": "/rooms/:room_id/threads/:thread_id/messages/:id(.:format)",
       "endpoint": "channel_thread_messages#show",
@@ -1887,74 +1149,10 @@
       "action": "defined"
     },
     {
-      "verb": "PATCH",
-      "spec": "/rooms/:room_id/threads/:thread_id/messages/:id(.:format)",
-      "endpoint": "channel_thread_messages#update",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "PUT",
-      "spec": "/rooms/:room_id/threads/:thread_id/messages/:id(.:format)",
-      "endpoint": "channel_thread_messages#update",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "DELETE",
-      "spec": "/rooms/:room_id/threads/:thread_id/messages/:id(.:format)",
-      "endpoint": "channel_thread_messages#destroy",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "POST",
-      "spec": "/rooms/:room_id/threads/:id/join(.:format)",
-      "endpoint": "channel_threads#join",
-      "name": "join_room_thread",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "DELETE",
-      "spec": "/rooms/:room_id/threads/:id/leave(.:format)",
-      "endpoint": "channel_threads#leave",
-      "name": "leave_room_thread",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "POST",
-      "spec": "/rooms/:room_id/threads/:id/read(.:format)",
-      "endpoint": "channel_threads#read",
-      "name": "read_room_thread",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "PATCH",
-      "spec": "/rooms/:room_id/threads/:id/read(.:format)",
-      "endpoint": "channel_threads#read",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
       "verb": "GET",
       "spec": "/rooms/:room_id/threads(.:format)",
       "endpoint": "channel_threads#index",
       "name": "room_threads",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "POST",
-      "spec": "/rooms/:room_id/threads(.:format)",
-      "endpoint": "channel_threads#create",
-      "name": null,
       "defaults": {},
       "action": "defined"
     },
@@ -1971,30 +1169,6 @@
       "spec": "/rooms/:room_id/threads/:id(.:format)",
       "endpoint": "channel_threads#show",
       "name": "room_thread",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "PATCH",
-      "spec": "/rooms/:room_id/threads/:id(.:format)",
-      "endpoint": "channel_threads#update",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "PUT",
-      "spec": "/rooms/:room_id/threads/:id(.:format)",
-      "endpoint": "channel_threads#update",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "DELETE",
-      "spec": "/rooms/:room_id/threads/:id(.:format)",
-      "endpoint": "channel_threads#destroy",
-      "name": null,
       "defaults": {},
       "action": "defined"
     },
@@ -2070,14 +1244,6 @@
     },
     {
       "verb": "GET",
-      "spec": "/rooms/:room_id/members(.:format)",
-      "endpoint": "rooms/members#index",
-      "name": "room_members",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "GET",
       "spec": "/rooms/:room_id/message_links/:id(.:format)",
       "endpoint": "rooms/message_links#show",
       "name": "room_message_link",
@@ -2109,22 +1275,6 @@
       "action": "defined"
     },
     {
-      "verb": "POST",
-      "spec": "/rooms/:room_id/polls/:id/vote(.:format)",
-      "endpoint": "rooms/polls#vote",
-      "name": "vote_room_poll",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "POST",
-      "spec": "/rooms/:room_id/polls(.:format)",
-      "endpoint": "rooms/polls#create",
-      "name": "room_polls",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
       "verb": "GET",
       "spec": "/rooms/:room_id/polls/:id(.:format)",
       "endpoint": "rooms/polls#show",
@@ -2149,14 +1299,6 @@
       "action": "defined"
     },
     {
-      "verb": "PATCH",
-      "spec": "/rooms/:room_id/events/:id/cancel(.:format)",
-      "endpoint": "rooms/events#cancel",
-      "name": "cancel_room_event",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
       "verb": "GET",
       "spec": "/rooms/:room_id/events/:event_id/attendance(.:format)",
       "endpoint": "rooms/events/attendances#show",
@@ -2165,34 +1307,10 @@
       "action": "defined"
     },
     {
-      "verb": "PATCH",
-      "spec": "/rooms/:room_id/events/:event_id/attendance(.:format)",
-      "endpoint": "rooms/events/attendances#update",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "PUT",
-      "spec": "/rooms/:room_id/events/:event_id/attendance(.:format)",
-      "endpoint": "rooms/events/attendances#update",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
       "verb": "GET",
       "spec": "/rooms/:room_id/events(.:format)",
       "endpoint": "rooms/events#index",
       "name": "room_events",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "POST",
-      "spec": "/rooms/:room_id/events(.:format)",
-      "endpoint": "rooms/events#create",
-      "name": null,
       "defaults": {},
       "action": "defined"
     },
@@ -2217,22 +1335,6 @@
       "spec": "/rooms/:room_id/events/:id(.:format)",
       "endpoint": "rooms/events#show",
       "name": "room_event",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "PATCH",
-      "spec": "/rooms/:room_id/events/:id(.:format)",
-      "endpoint": "rooms/events#update",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "PUT",
-      "spec": "/rooms/:room_id/events/:id(.:format)",
-      "endpoint": "rooms/events#update",
-      "name": null,
       "defaults": {},
       "action": "defined"
     },
@@ -2357,86 +1459,6 @@
       "action": "defined"
     },
     {
-      "verb": "PATCH",
-      "spec": "/rooms/:room_id/involvement(.:format)",
-      "endpoint": "rooms/involvements#update",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "PUT",
-      "spec": "/rooms/:room_id/involvement(.:format)",
-      "endpoint": "rooms/involvements#update",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "DELETE",
-      "spec": "/rooms/:room_id/read(.:format)",
-      "endpoint": "rooms/reads#destroy",
-      "name": "room_read",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "POST",
-      "spec": "/rooms/:room_id/read(.:format)",
-      "endpoint": "rooms/reads#create",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "PATCH",
-      "spec": "/rooms/:room_id/favorite(.:format)",
-      "endpoint": "rooms/favorites#update",
-      "name": "room_favorite",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "PUT",
-      "spec": "/rooms/:room_id/favorite(.:format)",
-      "endpoint": "rooms/favorites#update",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "DELETE",
-      "spec": "/rooms/:room_id/favorite(.:format)",
-      "endpoint": "rooms/favorites#destroy",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "POST",
-      "spec": "/rooms/:room_id/favorite(.:format)",
-      "endpoint": "rooms/favorites#create",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "PATCH",
-      "spec": "/rooms/:room_id/category_assignment(.:format)",
-      "endpoint": "rooms/categories#update",
-      "name": "room_category_assignment",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "PUT",
-      "spec": "/rooms/:room_id/category_assignment(.:format)",
-      "endpoint": "rooms/categories#update",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
       "verb": "POST",
       "spec": "/rooms/:room_id/github_subscriptions(.:format)",
       "endpoint": "rooms/github_subscriptions#create",
@@ -2549,30 +1571,6 @@
       "action": "defined"
     },
     {
-      "verb": "POST",
-      "spec": "/rooms(.:format)",
-      "endpoint": "rooms#create",
-      "name": null,
-      "defaults": {},
-      "action": "action_not_found"
-    },
-    {
-      "verb": "GET",
-      "spec": "/rooms/new(.:format)",
-      "endpoint": "rooms#new",
-      "name": "new_room",
-      "defaults": {},
-      "action": "action_not_found"
-    },
-    {
-      "verb": "GET",
-      "spec": "/rooms/:id/edit(.:format)",
-      "endpoint": "rooms#edit",
-      "name": "edit_room",
-      "defaults": {},
-      "action": "action_not_found"
-    },
-    {
       "verb": "GET",
       "spec": "/rooms/:id(.:format)",
       "endpoint": "rooms#show",
@@ -2581,42 +1579,10 @@
       "action": "defined"
     },
     {
-      "verb": "PATCH",
-      "spec": "/rooms/:id(.:format)",
-      "endpoint": "rooms#update",
-      "name": null,
-      "defaults": {},
-      "action": "action_not_found"
-    },
-    {
-      "verb": "PUT",
-      "spec": "/rooms/:id(.:format)",
-      "endpoint": "rooms#update",
-      "name": null,
-      "defaults": {},
-      "action": "action_not_found"
-    },
-    {
-      "verb": "DELETE",
-      "spec": "/rooms/:id(.:format)",
-      "endpoint": "rooms#destroy",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
       "verb": "GET",
       "spec": "/rooms/opens(.:format)",
       "endpoint": "rooms/opens#index",
       "name": "rooms_opens",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "POST",
-      "spec": "/rooms/opens(.:format)",
-      "endpoint": "rooms/opens#create",
-      "name": null,
       "defaults": {},
       "action": "defined"
     },
@@ -2645,42 +1611,10 @@
       "action": "defined"
     },
     {
-      "verb": "PATCH",
-      "spec": "/rooms/opens/:id(.:format)",
-      "endpoint": "rooms/opens#update",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "PUT",
-      "spec": "/rooms/opens/:id(.:format)",
-      "endpoint": "rooms/opens#update",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "DELETE",
-      "spec": "/rooms/opens/:id(.:format)",
-      "endpoint": "rooms/opens#destroy",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
       "verb": "GET",
       "spec": "/rooms/closeds(.:format)",
       "endpoint": "rooms/closeds#index",
       "name": "rooms_closeds",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "POST",
-      "spec": "/rooms/closeds(.:format)",
-      "endpoint": "rooms/closeds#create",
-      "name": null,
       "defaults": {},
       "action": "defined"
     },
@@ -2709,58 +1643,10 @@
       "action": "defined"
     },
     {
-      "verb": "PATCH",
-      "spec": "/rooms/closeds/:id(.:format)",
-      "endpoint": "rooms/closeds#update",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "PUT",
-      "spec": "/rooms/closeds/:id(.:format)",
-      "endpoint": "rooms/closeds#update",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "DELETE",
-      "spec": "/rooms/closeds/:id(.:format)",
-      "endpoint": "rooms/closeds#destroy",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "POST",
-      "spec": "/rooms/directs/:id/add_members(.:format)",
-      "endpoint": "rooms/directs#add_members",
-      "name": "add_members_rooms_direct",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "DELETE",
-      "spec": "/rooms/directs/:id/leave(.:format)",
-      "endpoint": "rooms/directs#leave",
-      "name": "leave_rooms_direct",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
       "verb": "GET",
       "spec": "/rooms/directs(.:format)",
       "endpoint": "rooms/directs#index",
       "name": "rooms_directs",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "POST",
-      "spec": "/rooms/directs(.:format)",
-      "endpoint": "rooms/directs#create",
-      "name": null,
       "defaults": {},
       "action": "defined"
     },
@@ -2789,42 +1675,10 @@
       "action": "defined"
     },
     {
-      "verb": "PATCH",
-      "spec": "/rooms/directs/:id(.:format)",
-      "endpoint": "rooms/directs#update",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "PUT",
-      "spec": "/rooms/directs/:id(.:format)",
-      "endpoint": "rooms/directs#update",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "DELETE",
-      "spec": "/rooms/directs/:id(.:format)",
-      "endpoint": "rooms/directs#destroy",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
       "verb": "GET",
       "spec": "/rooms/voices(.:format)",
       "endpoint": "rooms/voices#index",
       "name": "rooms_voices",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "POST",
-      "spec": "/rooms/voices(.:format)",
-      "endpoint": "rooms/voices#create",
-      "name": null,
       "defaults": {},
       "action": "defined"
     },
@@ -2853,42 +1707,10 @@
       "action": "defined"
     },
     {
-      "verb": "PATCH",
-      "spec": "/rooms/voices/:id(.:format)",
-      "endpoint": "rooms/voices#update",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "PUT",
-      "spec": "/rooms/voices/:id(.:format)",
-      "endpoint": "rooms/voices#update",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "DELETE",
-      "spec": "/rooms/voices/:id(.:format)",
-      "endpoint": "rooms/voices#destroy",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
       "verb": "GET",
       "spec": "/rooms/stages(.:format)",
       "endpoint": "rooms/stages#index",
       "name": "rooms_stages",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "POST",
-      "spec": "/rooms/stages(.:format)",
-      "endpoint": "rooms/stages#create",
-      "name": null,
       "defaults": {},
       "action": "defined"
     },
@@ -2917,42 +1739,10 @@
       "action": "defined"
     },
     {
-      "verb": "PATCH",
-      "spec": "/rooms/stages/:id(.:format)",
-      "endpoint": "rooms/stages#update",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "PUT",
-      "spec": "/rooms/stages/:id(.:format)",
-      "endpoint": "rooms/stages#update",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "DELETE",
-      "spec": "/rooms/stages/:id(.:format)",
-      "endpoint": "rooms/stages#destroy",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
       "verb": "GET",
       "spec": "/rooms/boards(.:format)",
       "endpoint": "rooms/boards#index",
       "name": "rooms_boards",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "POST",
-      "spec": "/rooms/boards(.:format)",
-      "endpoint": "rooms/boards#create",
-      "name": null,
       "defaults": {},
       "action": "defined"
     },
@@ -2981,30 +1771,6 @@
       "action": "defined"
     },
     {
-      "verb": "PATCH",
-      "spec": "/rooms/boards/:id(.:format)",
-      "endpoint": "rooms/boards#update",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "PUT",
-      "spec": "/rooms/boards/:id(.:format)",
-      "endpoint": "rooms/boards#update",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "DELETE",
-      "spec": "/rooms/boards/:id(.:format)",
-      "endpoint": "rooms/boards#destroy",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
       "verb": "GET",
       "spec": "/rooms/boards/:board_id/automations(.:format)",
       "endpoint": "rooms/boards/automations#show",
@@ -3013,90 +1779,10 @@
       "action": "defined"
     },
     {
-      "verb": "POST",
-      "spec": "/rooms/boards/:board_id/automations/tag_assignments(.:format)",
-      "endpoint": "rooms/boards/automations#create_tag_assignment",
-      "name": "board_automation_tag_assignments",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "DELETE",
-      "spec": "/rooms/boards/:board_id/automations/tag_assignments/:id(.:format)",
-      "endpoint": "rooms/boards/automations#destroy_tag_assignment",
-      "name": "board_automation_tag_assignment",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "PATCH",
-      "spec": "/rooms/boards/:board_id/automations/sla_rules(.:format)",
-      "endpoint": "rooms/boards/automations#update_sla_rules",
-      "name": "board_automation_sla_rules",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "POST",
-      "spec": "/messages/:message_id/forwards(.:format)",
-      "endpoint": "message_forwards#create",
-      "name": "message_forwards",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "POST",
-      "spec": "/messages/:message_id/embed_suppression(.:format)",
-      "endpoint": "message_embed_suppressions#create",
-      "name": "message_embed_suppression",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "GET",
-      "spec": "/messages/:id/forward_source(.:format)",
-      "endpoint": "message_forward_sources#forward_source",
-      "name": "forward_source_message",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "GET",
-      "spec": "/messages/:message_id/forwards/destinations(.:format)",
-      "endpoint": "message_forwards#destinations",
-      "name": "message_forward_destinations",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "DELETE",
-      "spec": "/messages/:message_id/pin(.:format)",
-      "endpoint": "messages/pins#destroy",
-      "name": "message_pin",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "POST",
-      "spec": "/messages/:message_id/pin(.:format)",
-      "endpoint": "messages/pins#create",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
       "verb": "GET",
       "spec": "/messages/:message_id/boosts(.:format)",
       "endpoint": "messages/boosts#index",
       "name": "message_boosts",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "POST",
-      "spec": "/messages/:message_id/boosts(.:format)",
-      "endpoint": "messages/boosts#create",
-      "name": null,
       "defaults": {},
       "action": "defined"
     },
@@ -3110,67 +1796,11 @@
     },
     {
       "verb": "GET",
-      "spec": "/messages/:message_id/boosts/:id/edit(.:format)",
-      "endpoint": "messages/boosts#edit",
-      "name": "edit_message_boost",
-      "defaults": {},
-      "action": "action_not_found"
-    },
-    {
-      "verb": "GET",
-      "spec": "/messages/:message_id/boosts/:id(.:format)",
-      "endpoint": "messages/boosts#show",
-      "name": "message_boost",
-      "defaults": {},
-      "action": "action_not_found"
-    },
-    {
-      "verb": "PATCH",
-      "spec": "/messages/:message_id/boosts/:id(.:format)",
-      "endpoint": "messages/boosts#update",
-      "name": null,
-      "defaults": {},
-      "action": "action_not_found"
-    },
-    {
-      "verb": "PUT",
-      "spec": "/messages/:message_id/boosts/:id(.:format)",
-      "endpoint": "messages/boosts#update",
-      "name": null,
-      "defaults": {},
-      "action": "action_not_found"
-    },
-    {
-      "verb": "DELETE",
-      "spec": "/messages/:message_id/boosts/:id(.:format)",
-      "endpoint": "messages/boosts#destroy",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "GET",
       "spec": "/messages(.:format)",
       "endpoint": "messages#index",
       "name": "messages",
       "defaults": {},
       "action": "defined"
-    },
-    {
-      "verb": "POST",
-      "spec": "/messages(.:format)",
-      "endpoint": "messages#create",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "GET",
-      "spec": "/messages/new(.:format)",
-      "endpoint": "messages#new",
-      "name": "new_message",
-      "defaults": {},
-      "action": "action_not_found"
     },
     {
       "verb": "GET",
@@ -3189,74 +1819,10 @@
       "action": "defined"
     },
     {
-      "verb": "PATCH",
-      "spec": "/messages/:id(.:format)",
-      "endpoint": "messages#update",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "PUT",
-      "spec": "/messages/:id(.:format)",
-      "endpoint": "messages#update",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "DELETE",
-      "spec": "/messages/:id(.:format)",
-      "endpoint": "messages#destroy",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
       "verb": "GET",
       "spec": "/saved(.:format)",
       "endpoint": "saved_items#index",
       "name": "saved_items",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "POST",
-      "spec": "/saved(.:format)",
-      "endpoint": "saved_items#create",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "PATCH",
-      "spec": "/saved/:id(.:format)",
-      "endpoint": "saved_items#update",
-      "name": "saved_item",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "PUT",
-      "spec": "/saved/:id(.:format)",
-      "endpoint": "saved_items#update",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "DELETE",
-      "spec": "/saved/:id(.:format)",
-      "endpoint": "saved_items#destroy",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "POST",
-      "spec": "/scheduled_messages/:id/send_now(.:format)",
-      "endpoint": "scheduled_messages#send_now",
-      "name": "send_now_scheduled_message",
       "defaults": {},
       "action": "defined"
     },
@@ -3269,138 +1835,10 @@
       "action": "defined"
     },
     {
-      "verb": "PATCH",
-      "spec": "/scheduled_messages/:id(.:format)",
-      "endpoint": "scheduled_messages#update",
-      "name": "scheduled_message",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "PUT",
-      "spec": "/scheduled_messages/:id(.:format)",
-      "endpoint": "scheduled_messages#update",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "DELETE",
-      "spec": "/scheduled_messages/:id(.:format)",
-      "endpoint": "scheduled_messages#destroy",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "POST",
-      "spec": "/rooms/:room_id/scheduled_messages(.:format)",
-      "endpoint": "scheduled_messages#create",
-      "name": "room_scheduled_messages",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "DELETE",
-      "spec": "/searches/clear(.:format)",
-      "endpoint": "searches#clear",
-      "name": "clear_searches",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
       "verb": "GET",
       "spec": "/searches(.:format)",
       "endpoint": "searches#index",
       "name": "searches",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "POST",
-      "spec": "/searches(.:format)",
-      "endpoint": "searches#create",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "GET",
-      "spec": "/switcher(.:format)",
-      "endpoint": "switchers#show",
-      "name": "switcher",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "GET",
-      "spec": "/room_categories(.:format)",
-      "endpoint": "room_categories#index",
-      "name": "room_categories",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "POST",
-      "spec": "/room_categories(.:format)",
-      "endpoint": "room_categories#create",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "PATCH",
-      "spec": "/room_categories/:id(.:format)",
-      "endpoint": "room_categories#update",
-      "name": "room_category",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "PUT",
-      "spec": "/room_categories/:id(.:format)",
-      "endpoint": "room_categories#update",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "DELETE",
-      "spec": "/room_categories/:id(.:format)",
-      "endpoint": "room_categories#destroy",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "GET",
-      "spec": "/activity/unread_count(.:format)",
-      "endpoint": "activity_items#unread_count",
-      "name": "unread_count_activity_items",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "POST",
-      "spec": "/activity/:id/open(.:format)",
-      "endpoint": "activity_items#open",
-      "name": "open_activity_item",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "PATCH",
-      "spec": "/activity/:id/read(.:format)",
-      "endpoint": "activity_items#read",
-      "name": "read_activity_item",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "PATCH",
-      "spec": "/activity/:id/handled(.:format)",
-      "endpoint": "activity_items#handled",
-      "name": "handled_activity_item",
       "defaults": {},
       "action": "defined"
     },
@@ -3429,42 +1867,10 @@
       "action": "defined"
     },
     {
-      "verb": "POST",
-      "spec": "/threads/:thread_id/work/links(.:format)",
-      "endpoint": "threads/work/links#create",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "DELETE",
-      "spec": "/threads/:thread_id/work/links/:id(.:format)",
-      "endpoint": "threads/work/links#destroy",
-      "name": "thread_work_link",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
       "verb": "GET",
       "spec": "/threads/:thread_id/work/handoff/new(.:format)",
       "endpoint": "threads/work/handoffs#new",
       "name": "new_thread_work_handoff",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "POST",
-      "spec": "/threads/:thread_id/work/handoff(.:format)",
-      "endpoint": "threads/work/handoffs#create",
-      "name": "thread_work_handoff",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "POST",
-      "spec": "/unfurl_link(.:format)",
-      "endpoint": "unfurl_links#create",
-      "name": "unfurl_link",
       "defaults": {},
       "action": "defined"
     },
@@ -3701,138 +2107,10 @@
       "action": "defined"
     },
     {
-      "verb": "GET",
-      "spec": "/recede_historical_location(.:format)",
-      "endpoint": "turbo/native/navigation#recede",
-      "name": "turbo_recede_historical_location",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "GET",
-      "spec": "/resume_historical_location(.:format)",
-      "endpoint": "turbo/native/navigation#resume",
-      "name": "turbo_resume_historical_location",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "GET",
-      "spec": "/refresh_historical_location(.:format)",
-      "endpoint": "turbo/native/navigation#refresh",
-      "name": "turbo_refresh_historical_location",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "POST",
-      "spec": "/rails/action_mailbox/postmark/inbound_emails(.:format)",
-      "endpoint": "action_mailbox/ingresses/postmark/inbound_emails#create",
-      "name": "rails_postmark_inbound_emails",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
       "verb": "POST",
       "spec": "/rails/action_mailbox/relay/inbound_emails(.:format)",
       "endpoint": "action_mailbox/ingresses/relay/inbound_emails#create",
       "name": "rails_relay_inbound_emails",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "POST",
-      "spec": "/rails/action_mailbox/sendgrid/inbound_emails(.:format)",
-      "endpoint": "action_mailbox/ingresses/sendgrid/inbound_emails#create",
-      "name": "rails_sendgrid_inbound_emails",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "GET",
-      "spec": "/rails/action_mailbox/mandrill/inbound_emails(.:format)",
-      "endpoint": "action_mailbox/ingresses/mandrill/inbound_emails#health_check",
-      "name": "rails_mandrill_inbound_health_check",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "POST",
-      "spec": "/rails/action_mailbox/mandrill/inbound_emails(.:format)",
-      "endpoint": "action_mailbox/ingresses/mandrill/inbound_emails#create",
-      "name": "rails_mandrill_inbound_emails",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "POST",
-      "spec": "/rails/action_mailbox/mailgun/inbound_emails/mime(.:format)",
-      "endpoint": "action_mailbox/ingresses/mailgun/inbound_emails#create",
-      "name": "rails_mailgun_inbound_emails",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "GET",
-      "spec": "/rails/conductor/action_mailbox/inbound_emails(.:format)",
-      "endpoint": "rails/conductor/action_mailbox/inbound_emails#index",
-      "name": "rails_conductor_inbound_emails",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "POST",
-      "spec": "/rails/conductor/action_mailbox/inbound_emails(.:format)",
-      "endpoint": "rails/conductor/action_mailbox/inbound_emails#create",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "GET",
-      "spec": "/rails/conductor/action_mailbox/inbound_emails/new(.:format)",
-      "endpoint": "rails/conductor/action_mailbox/inbound_emails#new",
-      "name": "new_rails_conductor_inbound_email",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "GET",
-      "spec": "/rails/conductor/action_mailbox/inbound_emails/:id(.:format)",
-      "endpoint": "rails/conductor/action_mailbox/inbound_emails#show",
-      "name": "rails_conductor_inbound_email",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "GET",
-      "spec": "/rails/conductor/action_mailbox/inbound_emails/sources/new(.:format)",
-      "endpoint": "rails/conductor/action_mailbox/inbound_emails/sources#new",
-      "name": "new_rails_conductor_inbound_email_source",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "POST",
-      "spec": "/rails/conductor/action_mailbox/inbound_emails/sources(.:format)",
-      "endpoint": "rails/conductor/action_mailbox/inbound_emails/sources#create",
-      "name": "rails_conductor_inbound_email_sources",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "POST",
-      "spec": "/rails/conductor/action_mailbox/:inbound_email_id/reroute(.:format)",
-      "endpoint": "rails/conductor/action_mailbox/reroutes#create",
-      "name": "rails_conductor_inbound_email_reroute",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "POST",
-      "spec": "/rails/conductor/action_mailbox/:inbound_email_id/incinerate(.:format)",
-      "endpoint": "rails/conductor/action_mailbox/incinerates#create",
-      "name": "rails_conductor_inbound_email_incinerate",
       "defaults": {},
       "action": "defined"
     },
@@ -3946,41 +2224,6 @@
       ]
     },
     {
-      "name": "account",
-      "verb": "GET",
-      "spec": "/account(.:format)",
-      "endpoint": "accounts#show",
-      "arguments": [],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [],
-          "options": {},
-          "path": "/account"
-        },
-        {
-          "args": [],
-          "options": {
-            "format": "json"
-          },
-          "path": "/account.json"
-        },
-        {
-          "args": [],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/account?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
       "name": "account_audit_log",
       "verb": "GET",
       "spec": "/account/audit_log(.:format)",
@@ -4012,111 +2255,6 @@
             "gone": null
           },
           "path": "/account/audit_log?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "account_bot",
-      "verb": "GET",
-      "spec": "/account/bots/:id(.:format)",
-      "endpoint": "accounts/bots#show",
-      "arguments": [
-        "id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1"
-          ],
-          "options": {},
-          "path": "/account/bots/1"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0"
-          ],
-          "options": {},
-          "path": "/account/bots/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90"
-        },
-        {
-          "args": [
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/account/bots/7.json"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/account/bots/2?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "account_bot_credential",
-      "verb": "DELETE",
-      "spec": "/account/bots/:bot_id/credentials/:id(.:format)",
-      "endpoint": "accounts/bots/credentials#destroy",
-      "arguments": [
-        "bot_id",
-        "id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1",
-            "1"
-          ],
-          "options": {},
-          "path": "/account/bots/1/credentials/1"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0",
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é1"
-          ],
-          "options": {},
-          "path": "/account/bots/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/credentials/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A91"
-        },
-        {
-          "args": [
-            "7",
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/account/bots/7/credentials/7.json"
-        },
-        {
-          "args": [
-            "2",
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/account/bots/2/credentials/2?a=1&empty=&q=x+y%26z"
         }
       ]
     },
@@ -4221,61 +2359,6 @@
       ]
     },
     {
-      "name": "account_bot_grant",
-      "verb": "DELETE",
-      "spec": "/account/bots/:bot_id/grants/:id(.:format)",
-      "endpoint": "accounts/bots/grants#destroy",
-      "arguments": [
-        "bot_id",
-        "id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1",
-            "1"
-          ],
-          "options": {},
-          "path": "/account/bots/1/grants/1"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0",
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é1"
-          ],
-          "options": {},
-          "path": "/account/bots/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/grants/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A91"
-        },
-        {
-          "args": [
-            "7",
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/account/bots/7/grants/7.json"
-        },
-        {
-          "args": [
-            "2",
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/account/bots/2/grants/2?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
       "name": "account_bot_grants",
       "verb": "GET",
       "spec": "/account/bots/:bot_id/grants(.:format)",
@@ -4326,106 +2409,6 @@
       ]
     },
     {
-      "name": "account_bot_key",
-      "verb": "PATCH",
-      "spec": "/account/bots/:bot_id/key(.:format)",
-      "endpoint": "accounts/bots/keys#update",
-      "arguments": [
-        "bot_id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1"
-          ],
-          "options": {},
-          "path": "/account/bots/1/key"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0"
-          ],
-          "options": {},
-          "path": "/account/bots/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/key"
-        },
-        {
-          "args": [
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/account/bots/7/key.json"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/account/bots/2/key?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "account_bot_webhook_secret",
-      "verb": "POST",
-      "spec": "/account/bots/:bot_id/webhook_secret(.:format)",
-      "endpoint": "accounts/bots/webhook_secrets#create",
-      "arguments": [
-        "bot_id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1"
-          ],
-          "options": {},
-          "path": "/account/bots/1/webhook_secret"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0"
-          ],
-          "options": {},
-          "path": "/account/bots/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/webhook_secret"
-        },
-        {
-          "args": [
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/account/bots/7/webhook_secret.json"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/account/bots/2/webhook_secret?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
       "name": "account_bots",
       "verb": "GET",
       "spec": "/account/bots(.:format)",
@@ -4457,41 +2440,6 @@
             "gone": null
           },
           "path": "/account/bots?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "account_custom_styles",
-      "verb": "PATCH",
-      "spec": "/account/custom_styles(.:format)",
-      "endpoint": "accounts/custom_styles#update",
-      "arguments": [],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [],
-          "options": {},
-          "path": "/account/custom_styles"
-        },
-        {
-          "args": [],
-          "options": {
-            "format": "json"
-          },
-          "path": "/account/custom_styles.json"
-        },
-        {
-          "args": [],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/account/custom_styles?a=1&empty=&q=x+y%26z"
         }
       ]
     },
@@ -4612,41 +2560,6 @@
             "gone": null
           },
           "path": "/account/integrations_health?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "account_join_code",
-      "verb": "POST",
-      "spec": "/account/join_code(.:format)",
-      "endpoint": "accounts/join_codes#create",
-      "arguments": [],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [],
-          "options": {},
-          "path": "/account/join_code"
-        },
-        {
-          "args": [],
-          "options": {
-            "format": "json"
-          },
-          "path": "/account/join_code.json"
-        },
-        {
-          "args": [],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/account/join_code?a=1&empty=&q=x+y%26z"
         }
       ]
     },
@@ -4802,56 +2715,6 @@
             "gone": null
           },
           "path": "/account/slack_import/runs?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "account_user",
-      "verb": "GET",
-      "spec": "/account/users/:id(.:format)",
-      "endpoint": "accounts/users#show",
-      "arguments": [
-        "id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1"
-          ],
-          "options": {},
-          "path": "/account/users/1"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0"
-          ],
-          "options": {},
-          "path": "/account/users/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90"
-        },
-        {
-          "args": [
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/account/users/7.json"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/account/users/2?a=1&empty=&q=x+y%26z"
         }
       ]
     },
@@ -5065,121 +2928,6 @@
       ]
     },
     {
-      "name": "actions_room_message",
-      "verb": "GET",
-      "spec": "/rooms/:room_id/messages/:id/actions(.:format)",
-      "endpoint": "messages#actions",
-      "arguments": [
-        "room_id",
-        "id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1",
-            "1"
-          ],
-          "options": {},
-          "path": "/rooms/1/messages/1/actions"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0",
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é1"
-          ],
-          "options": {},
-          "path": "/rooms/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/messages/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A91/actions"
-        },
-        {
-          "args": [
-            "7",
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/rooms/7/messages/7/actions.json"
-        },
-        {
-          "args": [
-            "2",
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/rooms/2/messages/2/actions?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "actions_room_thread_message",
-      "verb": "GET",
-      "spec": "/rooms/:room_id/threads/:thread_id/messages/:id/actions(.:format)",
-      "endpoint": "channel_thread_messages#actions",
-      "arguments": [
-        "room_id",
-        "thread_id",
-        "id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1",
-            "1",
-            "1"
-          ],
-          "options": {},
-          "path": "/rooms/1/threads/1/messages/1/actions"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0",
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é1",
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é2"
-          ],
-          "options": {},
-          "path": "/rooms/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/threads/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A91/messages/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A92/actions"
-        },
-        {
-          "args": [
-            "7",
-            "7",
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/rooms/7/threads/7/messages/7/actions.json"
-        },
-        {
-          "args": [
-            "2",
-            "2",
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/rooms/2/threads/2/messages/2/actions?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
       "name": "activity_items",
       "verb": "GET",
       "spec": "/activity(.:format)",
@@ -5211,56 +2959,6 @@
             "gone": null
           },
           "path": "/activity?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "add_members_rooms_direct",
-      "verb": "POST",
-      "spec": "/rooms/directs/:id/add_members(.:format)",
-      "endpoint": "rooms/directs#add_members",
-      "arguments": [
-        "id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1"
-          ],
-          "options": {},
-          "path": "/rooms/directs/1/add_members"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0"
-          ],
-          "options": {},
-          "path": "/rooms/directs/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/add_members"
-        },
-        {
-          "args": [
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/rooms/directs/7/add_members.json"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/rooms/directs/2/add_members?a=1&empty=&q=x+y%26z"
         }
       ]
     },
@@ -6351,41 +4049,6 @@
       ]
     },
     {
-      "name": "autocompletable_icons",
-      "verb": "GET",
-      "spec": "/autocompletable/icons(.:format)",
-      "endpoint": "autocompletable/icons#index",
-      "arguments": [],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [],
-          "options": {},
-          "path": "/autocompletable/icons"
-        },
-        {
-          "args": [],
-          "options": {
-            "format": "json"
-          },
-          "path": "/autocompletable/icons.json"
-        },
-        {
-          "args": [],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/autocompletable/icons?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
       "name": "autocompletable_slash_commands",
       "verb": "GET",
       "spec": "/autocompletable/slash_commands(.:format)",
@@ -6417,196 +4080,6 @@
             "gone": null
           },
           "path": "/autocompletable/slash_commands?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "autocompletable_users",
-      "verb": "GET",
-      "spec": "/autocompletable/users(.:format)",
-      "endpoint": "autocompletable/users#index",
-      "arguments": [],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [],
-          "options": {},
-          "path": "/autocompletable/users"
-        },
-        {
-          "args": [],
-          "options": {
-            "format": "json"
-          },
-          "path": "/autocompletable/users.json"
-        },
-        {
-          "args": [],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/autocompletable/users?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "board_automation_sla_rules",
-      "verb": "PATCH",
-      "spec": "/rooms/boards/:board_id/automations/sla_rules(.:format)",
-      "endpoint": "rooms/boards/automations#update_sla_rules",
-      "arguments": [
-        "board_id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1"
-          ],
-          "options": {},
-          "path": "/rooms/boards/1/automations/sla_rules"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0"
-          ],
-          "options": {},
-          "path": "/rooms/boards/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/automations/sla_rules"
-        },
-        {
-          "args": [
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/rooms/boards/7/automations/sla_rules.json"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/rooms/boards/2/automations/sla_rules?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "board_automation_tag_assignment",
-      "verb": "DELETE",
-      "spec": "/rooms/boards/:board_id/automations/tag_assignments/:id(.:format)",
-      "endpoint": "rooms/boards/automations#destroy_tag_assignment",
-      "arguments": [
-        "board_id",
-        "id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1",
-            "1"
-          ],
-          "options": {},
-          "path": "/rooms/boards/1/automations/tag_assignments/1"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0",
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é1"
-          ],
-          "options": {},
-          "path": "/rooms/boards/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/automations/tag_assignments/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A91"
-        },
-        {
-          "args": [
-            "7",
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/rooms/boards/7/automations/tag_assignments/7.json"
-        },
-        {
-          "args": [
-            "2",
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/rooms/boards/2/automations/tag_assignments/2?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "board_automation_tag_assignments",
-      "verb": "POST",
-      "spec": "/rooms/boards/:board_id/automations/tag_assignments(.:format)",
-      "endpoint": "rooms/boards/automations#create_tag_assignment",
-      "arguments": [
-        "board_id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1"
-          ],
-          "options": {},
-          "path": "/rooms/boards/1/automations/tag_assignments"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0"
-          ],
-          "options": {},
-          "path": "/rooms/boards/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/automations/tag_assignments"
-        },
-        {
-          "args": [
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/rooms/boards/7/automations/tag_assignments.json"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/rooms/boards/2/automations/tag_assignments?a=1&empty=&q=x+y%26z"
         }
       ]
     },
@@ -6711,61 +4184,6 @@
       ]
     },
     {
-      "name": "cancel_room_event",
-      "verb": "PATCH",
-      "spec": "/rooms/:room_id/events/:id/cancel(.:format)",
-      "endpoint": "rooms/events#cancel",
-      "arguments": [
-        "room_id",
-        "id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1",
-            "1"
-          ],
-          "options": {},
-          "path": "/rooms/1/events/1/cancel"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0",
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é1"
-          ],
-          "options": {},
-          "path": "/rooms/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/events/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A91/cancel"
-        },
-        {
-          "args": [
-            "7",
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/rooms/7/events/7/cancel.json"
-        },
-        {
-          "args": [
-            "2",
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/rooms/2/events/2/cancel?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
       "name": "cancel_slack_import",
       "verb": "POST",
       "spec": "/slack/imports/:id/cancel(.:format)",
@@ -6862,41 +4280,6 @@
             "gone": null
           },
           "path": "/account/slack_import/runs/2/catch_up?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "clear_searches",
-      "verb": "DELETE",
-      "spec": "/searches/clear(.:format)",
-      "endpoint": "searches#clear",
-      "arguments": [],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [],
-          "options": {},
-          "path": "/searches/clear"
-        },
-        {
-          "args": [],
-          "options": {
-            "format": "json"
-          },
-          "path": "/searches/clear.json"
-        },
-        {
-          "args": [],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/searches/clear?a=1&empty=&q=x+y%26z"
         }
       ]
     },
@@ -7111,91 +4494,6 @@
       ]
     },
     {
-      "name": "edit_account_user",
-      "verb": "GET",
-      "spec": "/account/users/:id/edit(.:format)",
-      "endpoint": "accounts/users#edit",
-      "arguments": [
-        "id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1"
-          ],
-          "options": {},
-          "path": "/account/users/1/edit"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0"
-          ],
-          "options": {},
-          "path": "/account/users/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/edit"
-        },
-        {
-          "args": [
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/account/users/7/edit.json"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/account/users/2/edit?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "edit_first_run",
-      "verb": "GET",
-      "spec": "/first_run/edit(.:format)",
-      "endpoint": "first_runs#edit",
-      "arguments": [],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [],
-          "options": {},
-          "path": "/first_run/edit"
-        },
-        {
-          "args": [],
-          "options": {
-            "format": "json"
-          },
-          "path": "/first_run/edit.json"
-        },
-        {
-          "args": [],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/first_run/edit?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
       "name": "edit_message",
       "verb": "GET",
       "spec": "/messages/:id/edit(.:format)",
@@ -7242,61 +4540,6 @@
             "gone": null
           },
           "path": "/messages/2/edit?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "edit_message_boost",
-      "verb": "GET",
-      "spec": "/messages/:message_id/boosts/:id/edit(.:format)",
-      "endpoint": "messages/boosts#edit",
-      "arguments": [
-        "message_id",
-        "id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1",
-            "1"
-          ],
-          "options": {},
-          "path": "/messages/1/boosts/1/edit"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0",
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é1"
-          ],
-          "options": {},
-          "path": "/messages/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/boosts/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A91/edit"
-        },
-        {
-          "args": [
-            "7",
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/messages/7/boosts/7/edit.json"
-        },
-        {
-          "args": [
-            "2",
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/messages/2/boosts/2/edit?a=1&empty=&q=x+y%26z"
         }
       ]
     },
@@ -7761,41 +5004,6 @@
       ]
     },
     {
-      "name": "edit_session",
-      "verb": "GET",
-      "spec": "/session/edit(.:format)",
-      "endpoint": "sessions#edit",
-      "arguments": [],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [],
-          "options": {},
-          "path": "/session/edit"
-        },
-        {
-          "args": [],
-          "options": {
-            "format": "json"
-          },
-          "path": "/session/edit.json"
-        },
-        {
-          "args": [],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/session/edit?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
       "name": "edit_user_profile",
       "verb": "GET",
       "spec": "/users/:user_id/profile/edit(.:format)",
@@ -7847,80 +5055,6 @@
           },
           "default_override": "user_id",
           "path": "/users/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A9/profile/edit?q=kept"
-        }
-      ]
-    },
-    {
-      "name": "edit_user_push_subscription",
-      "verb": "GET",
-      "spec": "/users/:user_id/push_subscriptions/:id/edit(.:format)",
-      "endpoint": "users/push_subscriptions#edit",
-      "arguments": [
-        "id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {
-        "user_id": "me"
-      },
-      "samples": [
-        {
-          "args": [
-            "1"
-          ],
-          "options": {},
-          "path": "/users/me/push_subscriptions/1/edit"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0"
-          ],
-          "options": {},
-          "path": "/users/me/push_subscriptions/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/edit"
-        },
-        {
-          "args": [
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/users/me/push_subscriptions/7/edit.json"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/users/me/push_subscriptions/2/edit?a=1&empty=&q=x+y%26z"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "user_id": "7",
-            "q": "kept"
-          },
-          "default_override": "user_id",
-          "path": "/users/7/push_subscriptions/2/edit?q=kept"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "user_id": "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é",
-            "q": "kept"
-          },
-          "default_override": "user_id",
-          "path": "/users/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A9/push_subscriptions/2/edit?q=kept"
         }
       ]
     },
@@ -8170,171 +5304,6 @@
             "gone": null
           },
           "path": "/fizzy/connection?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "forward_source_message",
-      "verb": "GET",
-      "spec": "/messages/:id/forward_source(.:format)",
-      "endpoint": "message_forward_sources#forward_source",
-      "arguments": [
-        "id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1"
-          ],
-          "options": {},
-          "path": "/messages/1/forward_source"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0"
-          ],
-          "options": {},
-          "path": "/messages/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/forward_source"
-        },
-        {
-          "args": [
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/messages/7/forward_source.json"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/messages/2/forward_source?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "forward_source_room_message",
-      "verb": "GET",
-      "spec": "/rooms/:room_id/messages/:id/forward_source(.:format)",
-      "endpoint": "message_forward_sources#forward_source",
-      "arguments": [
-        "room_id",
-        "id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1",
-            "1"
-          ],
-          "options": {},
-          "path": "/rooms/1/messages/1/forward_source"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0",
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é1"
-          ],
-          "options": {},
-          "path": "/rooms/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/messages/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A91/forward_source"
-        },
-        {
-          "args": [
-            "7",
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/rooms/7/messages/7/forward_source.json"
-        },
-        {
-          "args": [
-            "2",
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/rooms/2/messages/2/forward_source?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "forward_source_room_thread_message",
-      "verb": "GET",
-      "spec": "/rooms/:room_id/threads/:thread_id/messages/:id/forward_source(.:format)",
-      "endpoint": "message_forward_sources#forward_source",
-      "arguments": [
-        "room_id",
-        "thread_id",
-        "id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1",
-            "1",
-            "1"
-          ],
-          "options": {},
-          "path": "/rooms/1/threads/1/messages/1/forward_source"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0",
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é1",
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é2"
-          ],
-          "options": {},
-          "path": "/rooms/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/threads/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A91/messages/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A92/forward_source"
-        },
-        {
-          "args": [
-            "7",
-            "7",
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/rooms/7/threads/7/messages/7/forward_source.json"
-        },
-        {
-          "args": [
-            "2",
-            "2",
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/rooms/2/threads/2/messages/2/forward_source?a=1&empty=&q=x+y%26z"
         }
       ]
     },
@@ -8704,56 +5673,6 @@
       ]
     },
     {
-      "name": "handled_activity_item",
-      "verb": "PATCH",
-      "spec": "/activity/:id/handled(.:format)",
-      "endpoint": "activity_items#handled",
-      "arguments": [
-        "id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1"
-          ],
-          "options": {},
-          "path": "/activity/1/handled"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0"
-          ],
-          "options": {},
-          "path": "/activity/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/handled"
-        },
-        {
-          "args": [
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/activity/7/handled.json"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/activity/2/handled?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
       "name": "huddle_presence_users",
       "verb": "GET",
       "spec": "/users/huddle_presence(.:format)",
@@ -8924,211 +5843,6 @@
       ]
     },
     {
-      "name": "join_room",
-      "verb": "POST",
-      "spec": "/rooms/:id/join(.:format)",
-      "endpoint": "rooms#join",
-      "arguments": [
-        "id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1"
-          ],
-          "options": {},
-          "path": "/rooms/1/join"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0"
-          ],
-          "options": {},
-          "path": "/rooms/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/join"
-        },
-        {
-          "args": [
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/rooms/7/join.json"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/rooms/2/join?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "join_room_thread",
-      "verb": "POST",
-      "spec": "/rooms/:room_id/threads/:id/join(.:format)",
-      "endpoint": "channel_threads#join",
-      "arguments": [
-        "room_id",
-        "id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1",
-            "1"
-          ],
-          "options": {},
-          "path": "/rooms/1/threads/1/join"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0",
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é1"
-          ],
-          "options": {},
-          "path": "/rooms/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/threads/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A91/join"
-        },
-        {
-          "args": [
-            "7",
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/rooms/7/threads/7/join.json"
-        },
-        {
-          "args": [
-            "2",
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/rooms/2/threads/2/join?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "kill_switch_account_bot",
-      "verb": "POST",
-      "spec": "/account/bots/:id/kill_switch(.:format)",
-      "endpoint": "accounts/bots#kill_switch",
-      "arguments": [
-        "id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1"
-          ],
-          "options": {},
-          "path": "/account/bots/1/kill_switch"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0"
-          ],
-          "options": {},
-          "path": "/account/bots/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/kill_switch"
-        },
-        {
-          "args": [
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/account/bots/7/kill_switch.json"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/account/bots/2/kill_switch?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "leave_room",
-      "verb": "DELETE",
-      "spec": "/rooms/:id/leave(.:format)",
-      "endpoint": "rooms#leave",
-      "arguments": [
-        "id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1"
-          ],
-          "options": {},
-          "path": "/rooms/1/leave"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0"
-          ],
-          "options": {},
-          "path": "/rooms/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/leave"
-        },
-        {
-          "args": [
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/rooms/7/leave.json"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/rooms/2/leave?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
       "name": "leave_room_huddle",
       "verb": "POST",
       "spec": "/rooms/:room_id/huddle/leave(.:format)",
@@ -9175,111 +5889,6 @@
             "gone": null
           },
           "path": "/rooms/2/huddle/leave?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "leave_room_thread",
-      "verb": "DELETE",
-      "spec": "/rooms/:room_id/threads/:id/leave(.:format)",
-      "endpoint": "channel_threads#leave",
-      "arguments": [
-        "room_id",
-        "id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1",
-            "1"
-          ],
-          "options": {},
-          "path": "/rooms/1/threads/1/leave"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0",
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é1"
-          ],
-          "options": {},
-          "path": "/rooms/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/threads/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A91/leave"
-        },
-        {
-          "args": [
-            "7",
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/rooms/7/threads/7/leave.json"
-        },
-        {
-          "args": [
-            "2",
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/rooms/2/threads/2/leave?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "leave_rooms_direct",
-      "verb": "DELETE",
-      "spec": "/rooms/directs/:id/leave(.:format)",
-      "endpoint": "rooms/directs#leave",
-      "arguments": [
-        "id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1"
-          ],
-          "options": {},
-          "path": "/rooms/directs/1/leave"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0"
-          ],
-          "options": {},
-          "path": "/rooms/directs/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/leave"
-        },
-        {
-          "args": [
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/rooms/directs/7/leave.json"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/rooms/directs/2/leave?a=1&empty=&q=x+y%26z"
         }
       ]
     },
@@ -9334,61 +5943,6 @@
       ]
     },
     {
-      "name": "message_boost",
-      "verb": "GET",
-      "spec": "/messages/:message_id/boosts/:id(.:format)",
-      "endpoint": "messages/boosts#show",
-      "arguments": [
-        "message_id",
-        "id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1",
-            "1"
-          ],
-          "options": {},
-          "path": "/messages/1/boosts/1"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0",
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é1"
-          ],
-          "options": {},
-          "path": "/messages/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/boosts/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A91"
-        },
-        {
-          "args": [
-            "7",
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/messages/7/boosts/7.json"
-        },
-        {
-          "args": [
-            "2",
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/messages/2/boosts/2?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
       "name": "message_boosts",
       "verb": "GET",
       "spec": "/messages/:message_id/boosts(.:format)",
@@ -9439,206 +5993,6 @@
       ]
     },
     {
-      "name": "message_embed_suppression",
-      "verb": "POST",
-      "spec": "/messages/:message_id/embed_suppression(.:format)",
-      "endpoint": "message_embed_suppressions#create",
-      "arguments": [
-        "message_id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1"
-          ],
-          "options": {},
-          "path": "/messages/1/embed_suppression"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0"
-          ],
-          "options": {},
-          "path": "/messages/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/embed_suppression"
-        },
-        {
-          "args": [
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/messages/7/embed_suppression.json"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/messages/2/embed_suppression?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "message_forward_destinations",
-      "verb": "GET",
-      "spec": "/messages/:message_id/forwards/destinations(.:format)",
-      "endpoint": "message_forwards#destinations",
-      "arguments": [
-        "message_id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1"
-          ],
-          "options": {},
-          "path": "/messages/1/forwards/destinations"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0"
-          ],
-          "options": {},
-          "path": "/messages/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/forwards/destinations"
-        },
-        {
-          "args": [
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/messages/7/forwards/destinations.json"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/messages/2/forwards/destinations?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "message_forwards",
-      "verb": "POST",
-      "spec": "/messages/:message_id/forwards(.:format)",
-      "endpoint": "message_forwards#create",
-      "arguments": [
-        "message_id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1"
-          ],
-          "options": {},
-          "path": "/messages/1/forwards"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0"
-          ],
-          "options": {},
-          "path": "/messages/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/forwards"
-        },
-        {
-          "args": [
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/messages/7/forwards.json"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/messages/2/forwards?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "message_pin",
-      "verb": "DELETE",
-      "spec": "/messages/:message_id/pin(.:format)",
-      "endpoint": "messages/pins#destroy",
-      "arguments": [
-        "message_id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1"
-          ],
-          "options": {},
-          "path": "/messages/1/pin"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0"
-          ],
-          "options": {},
-          "path": "/messages/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/pin"
-        },
-        {
-          "args": [
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/messages/7/pin.json"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/messages/2/pin?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
       "name": "messages",
       "verb": "GET",
       "spec": "/messages(.:format)",
@@ -9674,41 +6028,6 @@
       ]
     },
     {
-      "name": "new_account",
-      "verb": "GET",
-      "spec": "/account/new(.:format)",
-      "endpoint": "accounts#new",
-      "arguments": [],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [],
-          "options": {},
-          "path": "/account/new"
-        },
-        {
-          "args": [],
-          "options": {
-            "format": "json"
-          },
-          "path": "/account/new.json"
-        },
-        {
-          "args": [],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/account/new?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
       "name": "new_account_bot",
       "verb": "GET",
       "spec": "/account/bots/new(.:format)",
@@ -9740,111 +6059,6 @@
             "gone": null
           },
           "path": "/account/bots/new?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "new_account_user",
-      "verb": "GET",
-      "spec": "/account/users/new(.:format)",
-      "endpoint": "accounts/users#new",
-      "arguments": [],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [],
-          "options": {},
-          "path": "/account/users/new"
-        },
-        {
-          "args": [],
-          "options": {
-            "format": "json"
-          },
-          "path": "/account/users/new.json"
-        },
-        {
-          "args": [],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/account/users/new?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "new_first_run",
-      "verb": "GET",
-      "spec": "/first_run/new(.:format)",
-      "endpoint": "first_runs#new",
-      "arguments": [],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [],
-          "options": {},
-          "path": "/first_run/new"
-        },
-        {
-          "args": [],
-          "options": {
-            "format": "json"
-          },
-          "path": "/first_run/new.json"
-        },
-        {
-          "args": [],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/first_run/new?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "new_message",
-      "verb": "GET",
-      "spec": "/messages/new(.:format)",
-      "endpoint": "messages#new",
-      "arguments": [],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [],
-          "options": {},
-          "path": "/messages/new"
-        },
-        {
-          "args": [],
-          "options": {
-            "format": "json"
-          },
-          "path": "/messages/new.json"
-        },
-        {
-          "args": [],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/messages/new?a=1&empty=&q=x+y%26z"
         }
       ]
     },
@@ -9899,111 +6113,6 @@
       ]
     },
     {
-      "name": "new_rails_conductor_inbound_email",
-      "verb": "GET",
-      "spec": "/rails/conductor/action_mailbox/inbound_emails/new(.:format)",
-      "endpoint": "rails/conductor/action_mailbox/inbound_emails#new",
-      "arguments": [],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [],
-          "options": {},
-          "path": "/rails/conductor/action_mailbox/inbound_emails/new"
-        },
-        {
-          "args": [],
-          "options": {
-            "format": "json"
-          },
-          "path": "/rails/conductor/action_mailbox/inbound_emails/new.json"
-        },
-        {
-          "args": [],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/rails/conductor/action_mailbox/inbound_emails/new?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "new_rails_conductor_inbound_email_source",
-      "verb": "GET",
-      "spec": "/rails/conductor/action_mailbox/inbound_emails/sources/new(.:format)",
-      "endpoint": "rails/conductor/action_mailbox/inbound_emails/sources#new",
-      "arguments": [],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [],
-          "options": {},
-          "path": "/rails/conductor/action_mailbox/inbound_emails/sources/new"
-        },
-        {
-          "args": [],
-          "options": {
-            "format": "json"
-          },
-          "path": "/rails/conductor/action_mailbox/inbound_emails/sources/new.json"
-        },
-        {
-          "args": [],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/rails/conductor/action_mailbox/inbound_emails/sources/new?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "new_room",
-      "verb": "GET",
-      "spec": "/rooms/new(.:format)",
-      "endpoint": "rooms#new",
-      "arguments": [],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [],
-          "options": {},
-          "path": "/rooms/new"
-        },
-        {
-          "args": [],
-          "options": {
-            "format": "json"
-          },
-          "path": "/rooms/new.json"
-        },
-        {
-          "args": [],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/rooms/new?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
       "name": "new_room_event",
       "verb": "GET",
       "spec": "/rooms/:room_id/events/new(.:format)",
@@ -10050,56 +6159,6 @@
             "gone": null
           },
           "path": "/rooms/2/events/new?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "new_room_message",
-      "verb": "GET",
-      "spec": "/rooms/:room_id/messages/new(.:format)",
-      "endpoint": "messages#new",
-      "arguments": [
-        "room_id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1"
-          ],
-          "options": {},
-          "path": "/rooms/1/messages/new"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0"
-          ],
-          "options": {},
-          "path": "/rooms/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/messages/new"
-        },
-        {
-          "args": [
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/rooms/7/messages/new.json"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/rooms/2/messages/new?a=1&empty=&q=x+y%26z"
         }
       ]
     },
@@ -10599,166 +6658,6 @@
       ]
     },
     {
-      "name": "new_user_profile",
-      "verb": "GET",
-      "spec": "/users/:user_id/profile/new(.:format)",
-      "endpoint": "users/profiles#new",
-      "arguments": [],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {
-        "user_id": "me"
-      },
-      "samples": [
-        {
-          "args": [],
-          "options": {},
-          "path": "/users/me/profile/new"
-        },
-        {
-          "args": [],
-          "options": {
-            "format": "json"
-          },
-          "path": "/users/me/profile/new.json"
-        },
-        {
-          "args": [],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/users/me/profile/new?a=1&empty=&q=x+y%26z"
-        },
-        {
-          "args": [],
-          "options": {
-            "user_id": "7",
-            "q": "kept"
-          },
-          "default_override": "user_id",
-          "path": "/users/7/profile/new?q=kept"
-        },
-        {
-          "args": [],
-          "options": {
-            "user_id": "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é",
-            "q": "kept"
-          },
-          "default_override": "user_id",
-          "path": "/users/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A9/profile/new?q=kept"
-        }
-      ]
-    },
-    {
-      "name": "new_user_push_subscription",
-      "verb": "GET",
-      "spec": "/users/:user_id/push_subscriptions/new(.:format)",
-      "endpoint": "users/push_subscriptions#new",
-      "arguments": [],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {
-        "user_id": "me"
-      },
-      "samples": [
-        {
-          "args": [],
-          "options": {},
-          "path": "/users/me/push_subscriptions/new"
-        },
-        {
-          "args": [],
-          "options": {
-            "format": "json"
-          },
-          "path": "/users/me/push_subscriptions/new.json"
-        },
-        {
-          "args": [],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/users/me/push_subscriptions/new?a=1&empty=&q=x+y%26z"
-        },
-        {
-          "args": [],
-          "options": {
-            "user_id": "7",
-            "q": "kept"
-          },
-          "default_override": "user_id",
-          "path": "/users/7/push_subscriptions/new?q=kept"
-        },
-        {
-          "args": [],
-          "options": {
-            "user_id": "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é",
-            "q": "kept"
-          },
-          "default_override": "user_id",
-          "path": "/users/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A9/push_subscriptions/new?q=kept"
-        }
-      ]
-    },
-    {
-      "name": "open_activity_item",
-      "verb": "POST",
-      "spec": "/activity/:id/open(.:format)",
-      "endpoint": "activity_items#open",
-      "arguments": [
-        "id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1"
-          ],
-          "options": {},
-          "path": "/activity/1/open"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0"
-          ],
-          "options": {},
-          "path": "/activity/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/open"
-        },
-        {
-          "args": [
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/activity/7/open.json"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/activity/2/open?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
       "name": "participants_room_huddle",
       "verb": "GET",
       "spec": "/rooms/:room_id/huddle/participants(.:format)",
@@ -10855,91 +6754,6 @@
             "gone": null
           },
           "path": "/account/slack_import/runs/2/plan?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "presence_users",
-      "verb": "GET",
-      "spec": "/users/presence(.:format)",
-      "endpoint": "users/presences#show",
-      "arguments": [],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [],
-          "options": {},
-          "path": "/users/presence"
-        },
-        {
-          "args": [],
-          "options": {
-            "format": "json"
-          },
-          "path": "/users/presence.json"
-        },
-        {
-          "args": [],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/users/presence?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "preview_room_messages",
-      "verb": "POST",
-      "spec": "/rooms/:room_id/messages/preview(.:format)",
-      "endpoint": "messages#preview",
-      "arguments": [
-        "room_id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1"
-          ],
-          "options": {},
-          "path": "/rooms/1/messages/preview"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0"
-          ],
-          "options": {},
-          "path": "/rooms/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/messages/preview"
-        },
-        {
-          "args": [
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/rooms/7/messages/preview.json"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/rooms/2/messages/preview?a=1&empty=&q=x+y%26z"
         }
       ]
     },
@@ -11149,226 +6963,6 @@
       ]
     },
     {
-      "name": "rails_conductor_inbound_email",
-      "verb": "GET",
-      "spec": "/rails/conductor/action_mailbox/inbound_emails/:id(.:format)",
-      "endpoint": "rails/conductor/action_mailbox/inbound_emails#show",
-      "arguments": [
-        "id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1"
-          ],
-          "options": {},
-          "path": "/rails/conductor/action_mailbox/inbound_emails/1"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0"
-          ],
-          "options": {},
-          "path": "/rails/conductor/action_mailbox/inbound_emails/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90"
-        },
-        {
-          "args": [
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/rails/conductor/action_mailbox/inbound_emails/7.json"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/rails/conductor/action_mailbox/inbound_emails/2?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "rails_conductor_inbound_email_incinerate",
-      "verb": "POST",
-      "spec": "/rails/conductor/action_mailbox/:inbound_email_id/incinerate(.:format)",
-      "endpoint": "rails/conductor/action_mailbox/incinerates#create",
-      "arguments": [
-        "inbound_email_id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1"
-          ],
-          "options": {},
-          "path": "/rails/conductor/action_mailbox/1/incinerate"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0"
-          ],
-          "options": {},
-          "path": "/rails/conductor/action_mailbox/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/incinerate"
-        },
-        {
-          "args": [
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/rails/conductor/action_mailbox/7/incinerate.json"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/rails/conductor/action_mailbox/2/incinerate?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "rails_conductor_inbound_email_reroute",
-      "verb": "POST",
-      "spec": "/rails/conductor/action_mailbox/:inbound_email_id/reroute(.:format)",
-      "endpoint": "rails/conductor/action_mailbox/reroutes#create",
-      "arguments": [
-        "inbound_email_id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1"
-          ],
-          "options": {},
-          "path": "/rails/conductor/action_mailbox/1/reroute"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0"
-          ],
-          "options": {},
-          "path": "/rails/conductor/action_mailbox/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/reroute"
-        },
-        {
-          "args": [
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/rails/conductor/action_mailbox/7/reroute.json"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/rails/conductor/action_mailbox/2/reroute?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "rails_conductor_inbound_email_sources",
-      "verb": "POST",
-      "spec": "/rails/conductor/action_mailbox/inbound_emails/sources(.:format)",
-      "endpoint": "rails/conductor/action_mailbox/inbound_emails/sources#create",
-      "arguments": [],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [],
-          "options": {},
-          "path": "/rails/conductor/action_mailbox/inbound_emails/sources"
-        },
-        {
-          "args": [],
-          "options": {
-            "format": "json"
-          },
-          "path": "/rails/conductor/action_mailbox/inbound_emails/sources.json"
-        },
-        {
-          "args": [],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/rails/conductor/action_mailbox/inbound_emails/sources?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "rails_conductor_inbound_emails",
-      "verb": "GET",
-      "spec": "/rails/conductor/action_mailbox/inbound_emails(.:format)",
-      "endpoint": "rails/conductor/action_mailbox/inbound_emails#index",
-      "arguments": [],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [],
-          "options": {},
-          "path": "/rails/conductor/action_mailbox/inbound_emails"
-        },
-        {
-          "args": [],
-          "options": {
-            "format": "json"
-          },
-          "path": "/rails/conductor/action_mailbox/inbound_emails.json"
-        },
-        {
-          "args": [],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/rails/conductor/action_mailbox/inbound_emails?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
       "name": "rails_direct_uploads",
       "verb": "POST",
       "spec": "/rails/active_storage/direct_uploads(.:format)",
@@ -11494,146 +7088,6 @@
       ]
     },
     {
-      "name": "rails_mailgun_inbound_emails",
-      "verb": "POST",
-      "spec": "/rails/action_mailbox/mailgun/inbound_emails/mime(.:format)",
-      "endpoint": "action_mailbox/ingresses/mailgun/inbound_emails#create",
-      "arguments": [],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [],
-          "options": {},
-          "path": "/rails/action_mailbox/mailgun/inbound_emails/mime"
-        },
-        {
-          "args": [],
-          "options": {
-            "format": "json"
-          },
-          "path": "/rails/action_mailbox/mailgun/inbound_emails/mime.json"
-        },
-        {
-          "args": [],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/rails/action_mailbox/mailgun/inbound_emails/mime?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "rails_mandrill_inbound_emails",
-      "verb": "POST",
-      "spec": "/rails/action_mailbox/mandrill/inbound_emails(.:format)",
-      "endpoint": "action_mailbox/ingresses/mandrill/inbound_emails#create",
-      "arguments": [],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [],
-          "options": {},
-          "path": "/rails/action_mailbox/mandrill/inbound_emails"
-        },
-        {
-          "args": [],
-          "options": {
-            "format": "json"
-          },
-          "path": "/rails/action_mailbox/mandrill/inbound_emails.json"
-        },
-        {
-          "args": [],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/rails/action_mailbox/mandrill/inbound_emails?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "rails_mandrill_inbound_health_check",
-      "verb": "GET",
-      "spec": "/rails/action_mailbox/mandrill/inbound_emails(.:format)",
-      "endpoint": "action_mailbox/ingresses/mandrill/inbound_emails#health_check",
-      "arguments": [],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [],
-          "options": {},
-          "path": "/rails/action_mailbox/mandrill/inbound_emails"
-        },
-        {
-          "args": [],
-          "options": {
-            "format": "json"
-          },
-          "path": "/rails/action_mailbox/mandrill/inbound_emails.json"
-        },
-        {
-          "args": [],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/rails/action_mailbox/mandrill/inbound_emails?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "rails_postmark_inbound_emails",
-      "verb": "POST",
-      "spec": "/rails/action_mailbox/postmark/inbound_emails(.:format)",
-      "endpoint": "action_mailbox/ingresses/postmark/inbound_emails#create",
-      "arguments": [],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [],
-          "options": {},
-          "path": "/rails/action_mailbox/postmark/inbound_emails"
-        },
-        {
-          "args": [],
-          "options": {
-            "format": "json"
-          },
-          "path": "/rails/action_mailbox/postmark/inbound_emails.json"
-        },
-        {
-          "args": [],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/rails/action_mailbox/postmark/inbound_emails?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
       "name": "rails_relay_inbound_emails",
       "verb": "POST",
       "spec": "/rails/action_mailbox/relay/inbound_emails(.:format)",
@@ -11665,41 +7119,6 @@
             "gone": null
           },
           "path": "/rails/action_mailbox/relay/inbound_emails?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "rails_sendgrid_inbound_emails",
-      "verb": "POST",
-      "spec": "/rails/action_mailbox/sendgrid/inbound_emails(.:format)",
-      "endpoint": "action_mailbox/ingresses/sendgrid/inbound_emails#create",
-      "arguments": [],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [],
-          "options": {},
-          "path": "/rails/action_mailbox/sendgrid/inbound_emails"
-        },
-        {
-          "args": [],
-          "options": {
-            "format": "json"
-          },
-          "path": "/rails/action_mailbox/sendgrid/inbound_emails.json"
-        },
-        {
-          "args": [],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/rails/action_mailbox/sendgrid/inbound_emails?a=1&empty=&q=x+y%26z"
         }
       ]
     },
@@ -11810,166 +7229,6 @@
             "gone": null
           },
           "path": "/rails/active_storage/blobs/proxy/2/2?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "read_activity_item",
-      "verb": "PATCH",
-      "spec": "/activity/:id/read(.:format)",
-      "endpoint": "activity_items#read",
-      "arguments": [
-        "id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1"
-          ],
-          "options": {},
-          "path": "/activity/1/read"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0"
-          ],
-          "options": {},
-          "path": "/activity/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/read"
-        },
-        {
-          "args": [
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/activity/7/read.json"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/activity/2/read?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "read_room_thread",
-      "verb": "POST",
-      "spec": "/rooms/:room_id/threads/:id/read(.:format)",
-      "endpoint": "channel_threads#read",
-      "arguments": [
-        "room_id",
-        "id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1",
-            "1"
-          ],
-          "options": {},
-          "path": "/rooms/1/threads/1/read"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0",
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é1"
-          ],
-          "options": {},
-          "path": "/rooms/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/threads/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A91/read"
-        },
-        {
-          "args": [
-            "7",
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/rooms/7/threads/7/read.json"
-        },
-        {
-          "args": [
-            "2",
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/rooms/2/threads/2/read?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "revoke_others_user_sessions",
-      "verb": "DELETE",
-      "spec": "/users/:user_id/sessions/revoke_others(.:format)",
-      "endpoint": "users/sessions#revoke_others",
-      "arguments": [],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {
-        "user_id": "me"
-      },
-      "samples": [
-        {
-          "args": [],
-          "options": {},
-          "path": "/users/me/sessions/revoke_others"
-        },
-        {
-          "args": [],
-          "options": {
-            "format": "json"
-          },
-          "path": "/users/me/sessions/revoke_others.json"
-        },
-        {
-          "args": [],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/users/me/sessions/revoke_others?a=1&empty=&q=x+y%26z"
-        },
-        {
-          "args": [],
-          "options": {
-            "user_id": "7",
-            "q": "kept"
-          },
-          "default_override": "user_id",
-          "path": "/users/7/sessions/revoke_others?q=kept"
-        },
-        {
-          "args": [],
-          "options": {
-            "user_id": "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é",
-            "q": "kept"
-          },
-          "default_override": "user_id",
-          "path": "/users/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A9/sessions/revoke_others?q=kept"
         }
       ]
     },
@@ -12892,141 +8151,6 @@
       ]
     },
     {
-      "name": "room_categories",
-      "verb": "GET",
-      "spec": "/room_categories(.:format)",
-      "endpoint": "room_categories#index",
-      "arguments": [],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [],
-          "options": {},
-          "path": "/room_categories"
-        },
-        {
-          "args": [],
-          "options": {
-            "format": "json"
-          },
-          "path": "/room_categories.json"
-        },
-        {
-          "args": [],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/room_categories?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "room_category",
-      "verb": "PATCH",
-      "spec": "/room_categories/:id(.:format)",
-      "endpoint": "room_categories#update",
-      "arguments": [
-        "id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1"
-          ],
-          "options": {},
-          "path": "/room_categories/1"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0"
-          ],
-          "options": {},
-          "path": "/room_categories/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90"
-        },
-        {
-          "args": [
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/room_categories/7.json"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/room_categories/2?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "room_category_assignment",
-      "verb": "PATCH",
-      "spec": "/rooms/:room_id/category_assignment(.:format)",
-      "endpoint": "rooms/categories#update",
-      "arguments": [
-        "room_id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1"
-          ],
-          "options": {},
-          "path": "/rooms/1/category_assignment"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0"
-          ],
-          "options": {},
-          "path": "/rooms/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/category_assignment"
-        },
-        {
-          "args": [
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/rooms/7/category_assignment.json"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/rooms/2/category_assignment?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
       "name": "room_drive_recipients",
       "verb": "GET",
       "spec": "/rooms/:room_id/drive_recipients(.:format)",
@@ -13233,56 +8357,6 @@
             "gone": null
           },
           "path": "/rooms/2/events?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "room_favorite",
-      "verb": "PATCH",
-      "spec": "/rooms/:room_id/favorite(.:format)",
-      "endpoint": "rooms/favorites#update",
-      "arguments": [
-        "room_id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1"
-          ],
-          "options": {},
-          "path": "/rooms/1/favorite"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0"
-          ],
-          "options": {},
-          "path": "/rooms/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/favorite"
-        },
-        {
-          "args": [
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/rooms/7/favorite.json"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/rooms/2/favorite?a=1&empty=&q=x+y%26z"
         }
       ]
     },
@@ -13957,56 +9031,6 @@
       ]
     },
     {
-      "name": "room_members",
-      "verb": "GET",
-      "spec": "/rooms/:room_id/members(.:format)",
-      "endpoint": "rooms/members#index",
-      "arguments": [
-        "room_id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1"
-          ],
-          "options": {},
-          "path": "/rooms/1/members"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0"
-          ],
-          "options": {},
-          "path": "/rooms/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/members"
-        },
-        {
-          "args": [
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/rooms/7/members.json"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/rooms/2/members?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
       "name": "room_message",
       "verb": "GET",
       "spec": "/rooms/:room_id/messages/:id(.:format)",
@@ -14062,61 +9086,6 @@
       ]
     },
     {
-      "name": "room_message_embed_suppression",
-      "verb": "POST",
-      "spec": "/rooms/:room_id/messages/:message_id/embed_suppression(.:format)",
-      "endpoint": "message_embed_suppressions#create",
-      "arguments": [
-        "room_id",
-        "message_id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1",
-            "1"
-          ],
-          "options": {},
-          "path": "/rooms/1/messages/1/embed_suppression"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0",
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é1"
-          ],
-          "options": {},
-          "path": "/rooms/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/messages/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A91/embed_suppression"
-        },
-        {
-          "args": [
-            "7",
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/rooms/7/messages/7/embed_suppression.json"
-        },
-        {
-          "args": [
-            "2",
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/rooms/2/messages/2/embed_suppression?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
       "name": "room_message_fizzy_cards",
       "verb": "POST",
       "spec": "/rooms/:room_id/messages/:message_id/fizzy_cards(.:format)",
@@ -14168,116 +9137,6 @@
             "gone": null
           },
           "path": "/rooms/2/messages/2/fizzy_cards?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "room_message_forward_destinations",
-      "verb": "GET",
-      "spec": "/rooms/:room_id/messages/:message_id/forwards/destinations(.:format)",
-      "endpoint": "message_forwards#destinations",
-      "arguments": [
-        "room_id",
-        "message_id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1",
-            "1"
-          ],
-          "options": {},
-          "path": "/rooms/1/messages/1/forwards/destinations"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0",
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é1"
-          ],
-          "options": {},
-          "path": "/rooms/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/messages/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A91/forwards/destinations"
-        },
-        {
-          "args": [
-            "7",
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/rooms/7/messages/7/forwards/destinations.json"
-        },
-        {
-          "args": [
-            "2",
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/rooms/2/messages/2/forwards/destinations?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "room_message_forwards",
-      "verb": "POST",
-      "spec": "/rooms/:room_id/messages/:message_id/forwards(.:format)",
-      "endpoint": "message_forwards#create",
-      "arguments": [
-        "room_id",
-        "message_id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1",
-            "1"
-          ],
-          "options": {},
-          "path": "/rooms/1/messages/1/forwards"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0",
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é1"
-          ],
-          "options": {},
-          "path": "/rooms/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/messages/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A91/forwards"
-        },
-        {
-          "args": [
-            "7",
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/rooms/7/messages/7/forwards.json"
-        },
-        {
-          "args": [
-            "2",
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/rooms/2/messages/2/forwards?a=1&empty=&q=x+y%26z"
         }
       ]
     },
@@ -14492,106 +9351,6 @@
       ]
     },
     {
-      "name": "room_polls",
-      "verb": "POST",
-      "spec": "/rooms/:room_id/polls(.:format)",
-      "endpoint": "rooms/polls#create",
-      "arguments": [
-        "room_id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1"
-          ],
-          "options": {},
-          "path": "/rooms/1/polls"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0"
-          ],
-          "options": {},
-          "path": "/rooms/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/polls"
-        },
-        {
-          "args": [
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/rooms/7/polls.json"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/rooms/2/polls?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "room_read",
-      "verb": "DELETE",
-      "spec": "/rooms/:room_id/read(.:format)",
-      "endpoint": "rooms/reads#destroy",
-      "arguments": [
-        "room_id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1"
-          ],
-          "options": {},
-          "path": "/rooms/1/read"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0"
-          ],
-          "options": {},
-          "path": "/rooms/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/read"
-        },
-        {
-          "args": [
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/rooms/7/read.json"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/rooms/2/read?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
       "name": "room_refresh",
       "verb": "GET",
       "spec": "/rooms/:room_id/refresh(.:format)",
@@ -14638,56 +9397,6 @@
             "gone": null
           },
           "path": "/rooms/2/refresh?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "room_scheduled_messages",
-      "verb": "POST",
-      "spec": "/rooms/:room_id/scheduled_messages(.:format)",
-      "endpoint": "scheduled_messages#create",
-      "arguments": [
-        "room_id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1"
-          ],
-          "options": {},
-          "path": "/rooms/1/scheduled_messages"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0"
-          ],
-          "options": {},
-          "path": "/rooms/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/scheduled_messages"
-        },
-        {
-          "args": [
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/rooms/7/scheduled_messages.json"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/rooms/2/scheduled_messages?a=1&empty=&q=x+y%26z"
         }
       ]
     },
@@ -15062,66 +9771,6 @@
       ]
     },
     {
-      "name": "room_thread_message_embed_suppression",
-      "verb": "POST",
-      "spec": "/rooms/:room_id/threads/:thread_id/messages/:message_id/embed_suppression(.:format)",
-      "endpoint": "message_embed_suppressions#create",
-      "arguments": [
-        "room_id",
-        "thread_id",
-        "message_id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1",
-            "1",
-            "1"
-          ],
-          "options": {},
-          "path": "/rooms/1/threads/1/messages/1/embed_suppression"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0",
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é1",
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é2"
-          ],
-          "options": {},
-          "path": "/rooms/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/threads/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A91/messages/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A92/embed_suppression"
-        },
-        {
-          "args": [
-            "7",
-            "7",
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/rooms/7/threads/7/messages/7/embed_suppression.json"
-        },
-        {
-          "args": [
-            "2",
-            "2",
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/rooms/2/threads/2/messages/2/embed_suppression?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
       "name": "room_thread_message_fizzy_cards",
       "verb": "POST",
       "spec": "/rooms/:room_id/threads/:thread_id/messages/:message_id/fizzy_cards(.:format)",
@@ -15178,126 +9827,6 @@
             "gone": null
           },
           "path": "/rooms/2/threads/2/messages/2/fizzy_cards?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "room_thread_message_forward_destinations",
-      "verb": "GET",
-      "spec": "/rooms/:room_id/threads/:thread_id/messages/:message_id/forwards/destinations(.:format)",
-      "endpoint": "message_forwards#destinations",
-      "arguments": [
-        "room_id",
-        "thread_id",
-        "message_id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1",
-            "1",
-            "1"
-          ],
-          "options": {},
-          "path": "/rooms/1/threads/1/messages/1/forwards/destinations"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0",
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é1",
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é2"
-          ],
-          "options": {},
-          "path": "/rooms/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/threads/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A91/messages/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A92/forwards/destinations"
-        },
-        {
-          "args": [
-            "7",
-            "7",
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/rooms/7/threads/7/messages/7/forwards/destinations.json"
-        },
-        {
-          "args": [
-            "2",
-            "2",
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/rooms/2/threads/2/messages/2/forwards/destinations?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "room_thread_message_forwards",
-      "verb": "POST",
-      "spec": "/rooms/:room_id/threads/:thread_id/messages/:message_id/forwards(.:format)",
-      "endpoint": "message_forwards#create",
-      "arguments": [
-        "room_id",
-        "thread_id",
-        "message_id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1",
-            "1",
-            "1"
-          ],
-          "options": {},
-          "path": "/rooms/1/threads/1/messages/1/forwards"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0",
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é1",
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é2"
-          ],
-          "options": {},
-          "path": "/rooms/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/threads/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A91/messages/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A92/forwards"
-        },
-        {
-          "args": [
-            "7",
-            "7",
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/rooms/7/threads/7/messages/7/forwards.json"
-        },
-        {
-          "args": [
-            "2",
-            "2",
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/rooms/2/threads/2/messages/2/forwards?a=1&empty=&q=x+y%26z"
         }
       ]
     },
@@ -15978,56 +10507,6 @@
       ]
     },
     {
-      "name": "saved_item",
-      "verb": "PATCH",
-      "spec": "/saved/:id(.:format)",
-      "endpoint": "saved_items#update",
-      "arguments": [
-        "id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1"
-          ],
-          "options": {},
-          "path": "/saved/1"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0"
-          ],
-          "options": {},
-          "path": "/saved/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90"
-        },
-        {
-          "args": [
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/saved/7.json"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/saved/2?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
       "name": "saved_items",
       "verb": "GET",
       "spec": "/saved(.:format)",
@@ -16059,56 +10538,6 @@
             "gone": null
           },
           "path": "/saved?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "scheduled_message",
-      "verb": "PATCH",
-      "spec": "/scheduled_messages/:id(.:format)",
-      "endpoint": "scheduled_messages#update",
-      "arguments": [
-        "id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1"
-          ],
-          "options": {},
-          "path": "/scheduled_messages/1"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0"
-          ],
-          "options": {},
-          "path": "/scheduled_messages/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90"
-        },
-        {
-          "args": [
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/scheduled_messages/7.json"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/scheduled_messages/2?a=1&empty=&q=x+y%26z"
         }
       ]
     },
@@ -16179,56 +10608,6 @@
             "gone": null
           },
           "path": "/searches?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "send_now_scheduled_message",
-      "verb": "POST",
-      "spec": "/scheduled_messages/:id/send_now(.:format)",
-      "endpoint": "scheduled_messages#send_now",
-      "arguments": [
-        "id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1"
-          ],
-          "options": {},
-          "path": "/scheduled_messages/1/send_now"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0"
-          ],
-          "options": {},
-          "path": "/scheduled_messages/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/send_now"
-        },
-        {
-          "args": [
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/scheduled_messages/7/send_now.json"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/scheduled_messages/2/send_now?a=1&empty=&q=x+y%26z"
         }
       ]
     },
@@ -16833,41 +11212,6 @@
       ]
     },
     {
-      "name": "switcher",
-      "verb": "GET",
-      "spec": "/switcher(.:format)",
-      "endpoint": "switchers#show",
-      "arguments": [],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [],
-          "options": {},
-          "path": "/switcher"
-        },
-        {
-          "args": [],
-          "options": {
-            "format": "json"
-          },
-          "path": "/switcher.json"
-        },
-        {
-          "args": [],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/switcher?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
       "name": "terms",
       "verb": "GET",
       "spec": "/terms(.:format)",
@@ -16899,111 +11243,6 @@
             "gone": null
           },
           "path": "/terms?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "thread_work_handoff",
-      "verb": "POST",
-      "spec": "/threads/:thread_id/work/handoff(.:format)",
-      "endpoint": "threads/work/handoffs#create",
-      "arguments": [
-        "thread_id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1"
-          ],
-          "options": {},
-          "path": "/threads/1/work/handoff"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0"
-          ],
-          "options": {},
-          "path": "/threads/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/work/handoff"
-        },
-        {
-          "args": [
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/threads/7/work/handoff.json"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/threads/2/work/handoff?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "thread_work_link",
-      "verb": "DELETE",
-      "spec": "/threads/:thread_id/work/links/:id(.:format)",
-      "endpoint": "threads/work/links#destroy",
-      "arguments": [
-        "thread_id",
-        "id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1",
-            "1"
-          ],
-          "options": {},
-          "path": "/threads/1/work/links/1"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0",
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é1"
-          ],
-          "options": {},
-          "path": "/threads/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/work/links/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A91"
-        },
-        {
-          "args": [
-            "7",
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/threads/7/work/links/7.json"
-        },
-        {
-          "args": [
-            "2",
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/threads/2/work/links/2?a=1&empty=&q=x+y%26z"
         }
       ]
     },
@@ -17054,111 +11293,6 @@
             "gone": null
           },
           "path": "/threads/2/work/links?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "turbo_recede_historical_location",
-      "verb": "GET",
-      "spec": "/recede_historical_location(.:format)",
-      "endpoint": "turbo/native/navigation#recede",
-      "arguments": [],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [],
-          "options": {},
-          "path": "/recede_historical_location"
-        },
-        {
-          "args": [],
-          "options": {
-            "format": "json"
-          },
-          "path": "/recede_historical_location.json"
-        },
-        {
-          "args": [],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/recede_historical_location?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "turbo_refresh_historical_location",
-      "verb": "GET",
-      "spec": "/refresh_historical_location(.:format)",
-      "endpoint": "turbo/native/navigation#refresh",
-      "arguments": [],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [],
-          "options": {},
-          "path": "/refresh_historical_location"
-        },
-        {
-          "args": [],
-          "options": {
-            "format": "json"
-          },
-          "path": "/refresh_historical_location.json"
-        },
-        {
-          "args": [],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/refresh_historical_location?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "turbo_resume_historical_location",
-      "verb": "GET",
-      "spec": "/resume_historical_location(.:format)",
-      "endpoint": "turbo/native/navigation#resume",
-      "arguments": [],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [],
-          "options": {},
-          "path": "/resume_historical_location"
-        },
-        {
-          "args": [],
-          "options": {
-            "format": "json"
-          },
-          "path": "/resume_historical_location.json"
-        },
-        {
-          "args": [],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/resume_historical_location?a=1&empty=&q=x+y%26z"
         }
       ]
     },
@@ -17488,76 +11622,6 @@
       ]
     },
     {
-      "name": "unfurl_link",
-      "verb": "POST",
-      "spec": "/unfurl_link(.:format)",
-      "endpoint": "unfurl_links#create",
-      "arguments": [],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [],
-          "options": {},
-          "path": "/unfurl_link"
-        },
-        {
-          "args": [],
-          "options": {
-            "format": "json"
-          },
-          "path": "/unfurl_link.json"
-        },
-        {
-          "args": [],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/unfurl_link?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "unread_count_activity_items",
-      "verb": "GET",
-      "spec": "/activity/unread_count(.:format)",
-      "endpoint": "activity_items#unread_count",
-      "arguments": [],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [],
-          "options": {},
-          "path": "/activity/unread_count"
-        },
-        {
-          "args": [],
-          "options": {
-            "format": "json"
-          },
-          "path": "/activity/unread_count.json"
-        },
-        {
-          "args": [],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/activity/unread_count?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
       "name": "update_rails_disk_service",
       "verb": "PUT",
       "spec": "/rails/active_storage/disk/:encoded_token(.:format)",
@@ -17708,56 +11772,6 @@
       ]
     },
     {
-      "name": "user_ban",
-      "verb": "DELETE",
-      "spec": "/users/:user_id/ban(.:format)",
-      "endpoint": "users/bans#destroy",
-      "arguments": [
-        "user_id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1"
-          ],
-          "options": {},
-          "path": "/users/1/ban"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0"
-          ],
-          "options": {},
-          "path": "/users/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/ban"
-        },
-        {
-          "args": [
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/users/7/ban.json"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/users/2/ban?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
       "name": "user_card",
       "verb": "GET",
       "spec": "/users/:id/card(.:format)",
@@ -17808,56 +11822,6 @@
       ]
     },
     {
-      "name": "user_dnd_allowance",
-      "verb": "DELETE",
-      "spec": "/users/:user_id/dnd_allowance(.:format)",
-      "endpoint": "users/dnd_allowances#destroy",
-      "arguments": [
-        "user_id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1"
-          ],
-          "options": {},
-          "path": "/users/1/dnd_allowance"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0"
-          ],
-          "options": {},
-          "path": "/users/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/dnd_allowance"
-        },
-        {
-          "args": [
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/users/7/dnd_allowance.json"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/users/2/dnd_allowance?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
       "name": "user_google_sign_in_link",
       "verb": "POST",
       "spec": "/user/profile/google_sign_in_link(.:format)",
@@ -17889,61 +11853,6 @@
             "gone": null
           },
           "path": "/user/profile/google_sign_in_link?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "user_notification_settings",
-      "verb": "PATCH",
-      "spec": "/users/:user_id/notification_settings(.:format)",
-      "endpoint": "users/notification_settings#update",
-      "arguments": [],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {
-        "user_id": "me"
-      },
-      "samples": [
-        {
-          "args": [],
-          "options": {},
-          "path": "/users/me/notification_settings"
-        },
-        {
-          "args": [],
-          "options": {
-            "format": "json"
-          },
-          "path": "/users/me/notification_settings.json"
-        },
-        {
-          "args": [],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/users/me/notification_settings?a=1&empty=&q=x+y%26z"
-        },
-        {
-          "args": [],
-          "options": {
-            "user_id": "7",
-            "q": "kept"
-          },
-          "default_override": "user_id",
-          "path": "/users/7/notification_settings?q=kept"
-        },
-        {
-          "args": [],
-          "options": {
-            "user_id": "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é",
-            "q": "kept"
-          },
-          "default_override": "user_id",
-          "path": "/users/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A9/notification_settings?q=kept"
         }
       ]
     },
@@ -18003,154 +11912,6 @@
       ]
     },
     {
-      "name": "user_push_subscription",
-      "verb": "GET",
-      "spec": "/users/:user_id/push_subscriptions/:id(.:format)",
-      "endpoint": "users/push_subscriptions#show",
-      "arguments": [
-        "id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {
-        "user_id": "me"
-      },
-      "samples": [
-        {
-          "args": [
-            "1"
-          ],
-          "options": {},
-          "path": "/users/me/push_subscriptions/1"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0"
-          ],
-          "options": {},
-          "path": "/users/me/push_subscriptions/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90"
-        },
-        {
-          "args": [
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/users/me/push_subscriptions/7.json"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/users/me/push_subscriptions/2?a=1&empty=&q=x+y%26z"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "user_id": "7",
-            "q": "kept"
-          },
-          "default_override": "user_id",
-          "path": "/users/7/push_subscriptions/2?q=kept"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "user_id": "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é",
-            "q": "kept"
-          },
-          "default_override": "user_id",
-          "path": "/users/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A9/push_subscriptions/2?q=kept"
-        }
-      ]
-    },
-    {
-      "name": "user_push_subscription_test_notifications",
-      "verb": "POST",
-      "spec": "/users/:user_id/push_subscriptions/:push_subscription_id/test_notifications(.:format)",
-      "endpoint": "users/push_subscriptions/test_notifications#create",
-      "arguments": [
-        "push_subscription_id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {
-        "user_id": "me"
-      },
-      "samples": [
-        {
-          "args": [
-            "1"
-          ],
-          "options": {},
-          "path": "/users/me/push_subscriptions/1/test_notifications"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0"
-          ],
-          "options": {},
-          "path": "/users/me/push_subscriptions/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/test_notifications"
-        },
-        {
-          "args": [
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/users/me/push_subscriptions/7/test_notifications.json"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/users/me/push_subscriptions/2/test_notifications?a=1&empty=&q=x+y%26z"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "user_id": "7",
-            "q": "kept"
-          },
-          "default_override": "user_id",
-          "path": "/users/7/push_subscriptions/2/test_notifications?q=kept"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "user_id": "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é",
-            "q": "kept"
-          },
-          "default_override": "user_id",
-          "path": "/users/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A9/push_subscriptions/2/test_notifications?q=kept"
-        }
-      ]
-    },
-    {
       "name": "user_push_subscriptions",
       "verb": "GET",
       "spec": "/users/:user_id/push_subscriptions(.:format)",
@@ -18202,80 +11963,6 @@
           },
           "default_override": "user_id",
           "path": "/users/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A9/push_subscriptions?q=kept"
-        }
-      ]
-    },
-    {
-      "name": "user_session",
-      "verb": "DELETE",
-      "spec": "/users/:user_id/sessions/:id(.:format)",
-      "endpoint": "users/sessions#destroy",
-      "arguments": [
-        "id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {
-        "user_id": "me"
-      },
-      "samples": [
-        {
-          "args": [
-            "1"
-          ],
-          "options": {},
-          "path": "/users/me/sessions/1"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0"
-          ],
-          "options": {},
-          "path": "/users/me/sessions/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90"
-        },
-        {
-          "args": [
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/users/me/sessions/7.json"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/users/me/sessions/2?a=1&empty=&q=x+y%26z"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "user_id": "7",
-            "q": "kept"
-          },
-          "default_override": "user_id",
-          "path": "/users/7/sessions/2?q=kept"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "user_id": "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é",
-            "q": "kept"
-          },
-          "default_override": "user_id",
-          "path": "/users/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A9/sessions/2?q=kept"
         }
       ]
     },
@@ -18386,166 +12073,6 @@
           },
           "default_override": "user_id",
           "path": "/users/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A9/sidebar?q=kept"
-        }
-      ]
-    },
-    {
-      "name": "user_star",
-      "verb": "DELETE",
-      "spec": "/users/:user_id/star(.:format)",
-      "endpoint": "users/stars#destroy",
-      "arguments": [
-        "user_id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1"
-          ],
-          "options": {},
-          "path": "/users/1/star"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0"
-          ],
-          "options": {},
-          "path": "/users/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/star"
-        },
-        {
-          "args": [
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/users/7/star.json"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/users/2/star?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "user_status",
-      "verb": "PATCH",
-      "spec": "/users/:user_id/status(.:format)",
-      "endpoint": "users/statuses#update",
-      "arguments": [],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {
-        "user_id": "me"
-      },
-      "samples": [
-        {
-          "args": [],
-          "options": {},
-          "path": "/users/me/status"
-        },
-        {
-          "args": [],
-          "options": {
-            "format": "json"
-          },
-          "path": "/users/me/status.json"
-        },
-        {
-          "args": [],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/users/me/status?a=1&empty=&q=x+y%26z"
-        },
-        {
-          "args": [],
-          "options": {
-            "user_id": "7",
-            "q": "kept"
-          },
-          "default_override": "user_id",
-          "path": "/users/7/status?q=kept"
-        },
-        {
-          "args": [],
-          "options": {
-            "user_id": "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é",
-            "q": "kept"
-          },
-          "default_override": "user_id",
-          "path": "/users/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A9/status?q=kept"
-        }
-      ]
-    },
-    {
-      "name": "user_time_zone",
-      "verb": "PATCH",
-      "spec": "/users/:user_id/time_zone(.:format)",
-      "endpoint": "users/time_zones#update",
-      "arguments": [],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {
-        "user_id": "me"
-      },
-      "samples": [
-        {
-          "args": [],
-          "options": {},
-          "path": "/users/me/time_zone"
-        },
-        {
-          "args": [],
-          "options": {
-            "format": "json"
-          },
-          "path": "/users/me/time_zone.json"
-        },
-        {
-          "args": [],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/users/me/time_zone?a=1&empty=&q=x+y%26z"
-        },
-        {
-          "args": [],
-          "options": {
-            "user_id": "7",
-            "q": "kept"
-          },
-          "default_override": "user_id",
-          "path": "/users/7/time_zone?q=kept"
-        },
-        {
-          "args": [],
-          "options": {
-            "user_id": "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é",
-            "q": "kept"
-          },
-          "default_override": "user_id",
-          "path": "/users/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A9/time_zone?q=kept"
         }
       ]
     },
@@ -18686,61 +12213,6 @@
             "gone": null
           },
           "path": "/rooms/2/drive_recipients/validate?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "vote_room_poll",
-      "verb": "POST",
-      "spec": "/rooms/:room_id/polls/:id/vote(.:format)",
-      "endpoint": "rooms/polls#vote",
-      "arguments": [
-        "room_id",
-        "id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1",
-            "1"
-          ],
-          "options": {},
-          "path": "/rooms/1/polls/1/vote"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0",
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é1"
-          ],
-          "options": {},
-          "path": "/rooms/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/polls/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A91/vote"
-        },
-        {
-          "args": [
-            "7",
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/rooms/7/polls/7/vote.json"
-        },
-        {
-          "args": [
-            "2",
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/rooms/2/polls/2/vote?a=1&empty=&q=x+y%26z"
         }
       ]
     },

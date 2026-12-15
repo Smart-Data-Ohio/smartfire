@@ -546,88 +546,6 @@ async fn disk_uploads_require_a_session() {
 }
 
 #[tokio::test]
-async fn cable_handshake_with_a_rails_session_cookie() {
-    use futures_util::StreamExt;
-    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-
-    let Some(test) = boot_seeded().await else {
-        return;
-    };
-    let vectors = vectors();
-    let listener = crate::channels::tests::support::bind_listener().await;
-    let address = listener.local_addr().unwrap();
-    let router = test.booted.router.clone();
-    let service = campfire_kit::front::app_service(router);
-    let shutdown = campfire_kit::front::Shutdown::when(std::future::pending());
-    tokio::spawn(campfire_kit::front::serve_plain(
-        listener,
-        service,
-        campfire_kit::front::Protocol::Http1,
-        Default::default(),
-        shutdown,
-    ));
-
-    let connect = |cookie: Option<String>| async move {
-        let mut request = format!("ws://{address}/cable")
-            .into_client_request()
-            .unwrap();
-        request
-            .headers_mut()
-            .insert("origin", format!("http://{address}").parse().unwrap());
-        request.headers_mut().insert(
-            "sec-websocket-protocol",
-            "actioncable-v1-json".parse().unwrap(),
-        );
-        if let Some(cookie) = cookie {
-            request
-                .headers_mut()
-                .insert("cookie", cookie.parse().unwrap());
-        }
-        let (mut socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
-        let first = socket.next().await.unwrap().unwrap();
-        first.into_text().unwrap().to_string()
-    };
-
-    // WS19's seed is verified. Explicitly arrange an unverified session, then complete its
-    // second factor to cover rejection and acceptance with the same Rails-issued cookie.
-    let session_id = vectors.sessions[0].session_id;
-    test.booted
-        .app
-        .db
-        .write(move |tx| {
-            tx.conn().execute(
-                "UPDATE sessions SET two_factor_verified_at = NULL WHERE id = ?",
-                [session_id],
-            )?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-    let cookie = vectors.sessions[0].cookie_header.clone();
-    assert_eq!(
-        connect(Some(cookie.clone())).await,
-        r#"{"type":"disconnect","reason":"unauthorized","reconnect":false}"#
-    );
-    test.booted
-        .app
-        .db
-        .write(move |tx| {
-            tx.conn().execute(
-                "UPDATE sessions SET two_factor_verified_at = ? WHERE id = ?",
-                rusqlite::params![tx.now(), session_id],
-            )?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-    assert_eq!(connect(Some(cookie)).await, r#"{"type":"welcome"}"#);
-    assert_eq!(
-        connect(None).await,
-        r#"{"type":"disconnect","reason":"unauthorized","reconnect":false}"#
-    );
-}
-
-#[tokio::test]
 async fn backup_snapshots_the_live_database() {
     let Some(test) = boot_seeded().await else {
         return;
@@ -746,7 +664,7 @@ async fn concurrent_message_posts_all_complete() {
 
     let page = send(&router, get_with_cookie("/app/", &session.cookie_header)).await;
     assert_eq!(page.status, StatusCode::OK);
-    // The page gave the session an authenticity token; the posts carry it as Turbo does.
+    // The page gave the session an authenticity token; the posts carry it in a header.
     let session_cookie = page
         .headers
         .get_all(header::SET_COOKIE)
@@ -774,13 +692,13 @@ async fn concurrent_message_posts_all_complete() {
 
     let posts = (0..32).map(|n| {
         let router = router.clone();
-        let request = Request::post(format!("/rooms/{room_id}/messages"))
+        let request = Request::post(format!("/api/v1/rooms/{room_id}/messages"))
             .header(header::HOST, "campfire.test")
             .header(header::COOKIE, &cookie)
             .header("x-csrf-token", &token)
-            .header(header::ACCEPT, "text/vnd.turbo-stream.html, text/html, application/xhtml+xml")
-            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-            .body(Body::from(format!("message%5Bbody%5D=%3Cp%3EHello+{n}%3C%2Fp%3E&message%5Bclient_message_id%5D=concurrent-{n}")))
+            .header(header::ACCEPT,"application/json")
+            .header(header::CONTENT_TYPE,"application/json")
+            .body(Body::from(serde_json::json!({"markdownSource":format!("Hello {n}"),"clientMessageId":format!("concurrent-{n}")}).to_string()))
             .unwrap();
         tokio::spawn(async move { send(&router, request).await.status })
     });

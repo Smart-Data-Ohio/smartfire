@@ -1,6 +1,6 @@
 //! Remaining Rails behavior over the SPA APIs and retired-page aliases, using fresh fixtures.
 use super::google_api_tests::{self as google, Recorded};
-use crate::controllers::presenters::test_support::{DAVID, KEVIN, Req, TestApp};
+use crate::controllers::presenters::test_support::{DAVID, Req, TestApp};
 use axum::http::Method;
 use campfire_db::{Message, NewMessage, Timestamp, fixtures};
 use serde_json::json;
@@ -170,10 +170,10 @@ async fn cutover_c_sudo_password_confirmation_adds_one_success_audit_and_verifie
         json!({"kind":"confirmed","retry":null,"session":response.json()["session"]})
     );
     assert_eq!(response.status.as_u16(), 200);
-    let continued = b.write(Req::new(Method::POST, "/account/join_code")).await;
+    let continued = b.get("/account/audit_log.csv").await;
     assert_eq!(
         (continued.status.as_u16(), continued.location()),
-        (302, Some("http://campfire.test/account/edit"))
+        (200, None)
     );
 }
 #[tokio::test]
@@ -250,8 +250,8 @@ async fn cutover_c_sudo_signing_in_again_clears_the_held_request_and_defers_sudo
 
     let a = app().await;
     let mut b = a.sign_in(DAVID).await;
-    let held = b.write(Req::new(Method::POST, "/account/join_code")).await;
-    assert_eq!(held.location(), Some("http://campfire.test/app/sudo/new"));
+    let held = b.get("/account/audit_log.csv").await;
+    assert_eq!(held.location(), Some("http://campfire.test/sudo/new"));
     b.grant_sudo().await;
     assert!(browser_session(&a, &b)["sudo_pending_request"].is_object());
 
@@ -283,47 +283,8 @@ async fn cutover_c_sudo_signing_in_again_clears_the_held_request_and_defers_sudo
         })
         .await
         .unwrap();
-    let gated = b.write(Req::new(Method::POST, "/account/join_code")).await;
-    assert_eq!(gated.location(), Some("http://campfire.test/app/sudo/new"));
-}
-#[tokio::test]
-async fn cutover_c_sudo_held_nested_user_role_patch_is_named_for_the_retry() {
-    let a = app().await;
-    let mut b = a.sign_in(DAVID).await;
-    let path = format!("/account/users/{KEVIN}");
-    let gated = b
-        .write(Req::new(Method::PATCH, &path).form(&[("user[role]", "administrator")]))
-        .await;
-    assert_eq!(
-        (gated.status.as_u16(), gated.location()),
-        (302, Some("http://campfire.test/app/sudo/new"))
-    );
-    async fn role(a: &TestApp) -> rusqlite::Result<i64> {
-        Ok(a.db()
-            .read(|c| {
-                Ok(
-                    c.query_row("SELECT role FROM users WHERE id=?", [KEVIN], |r| {
-                        r.get::<_, i64>(0)
-                    })?,
-                )
-            })
-            .await
-            .unwrap())
-    }
-    let before = role(&a).await.unwrap();
-    // The confirmation names the held write for the SPA to send again; it runs nothing itself.
-    let r = b.confirm_sudo("secret123456").await;
-    assert_eq!(r.status, 200, "{}", r.text());
-    assert_eq!(
-        r.json()["retry"],
-        json!({"method":"PATCH","path":path,"returnTo":"/app/"})
-    );
-    assert_eq!(role(&a).await.unwrap(), before);
-    let resent = b
-        .write(Req::new(Method::PATCH, &path).form(&[("user[role]", "administrator")]))
-        .await;
-    assert!(resent.status.is_redirection(), "{}", resent.text());
-    assert_ne!(role(&a).await.unwrap(), before);
+    let gated = b.get("/account/audit_log.csv").await;
+    assert_eq!(gated.location(), Some("http://campfire.test/sudo/new"));
 }
 // Reaches the shared store through the same Ctx used by the production router.
 async fn clear_rate_limit(c: &mut campfire_kit::Ctx) -> campfire_kit::Result {

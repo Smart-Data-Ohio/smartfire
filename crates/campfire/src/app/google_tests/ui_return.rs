@@ -3,7 +3,7 @@ use super::*;
 #[tokio::test]
 async fn google_link_and_reauthentication_return_to_the_spa_with_the_same_flash_whatever_was_chosen()
  {
-    use campfire_db::models::user::ui_preference::{self, UiPreference};
+    use crate::test_support::ui_preference::{self, UiPreference};
     for preference in [UiPreference::Classic, UiPreference::Next] {
         let (a, r) = app_with_env(&[("SPA_ENABLED", "1")]).await;
         a.db()
@@ -125,7 +125,7 @@ async fn assert_flash_once(b: &mut Browser<'_>, kind: &str, message: &str) {
 
 #[tokio::test]
 async fn google_sign_in_returns_directly_to_the_spa_after_the_last_factor() {
-    use campfire_db::models::user::ui_preference::{self, UiPreference};
+    use crate::test_support::ui_preference::{self, UiPreference};
     for preference in [UiPreference::Classic, UiPreference::Next] {
         for (saved, next) in [
             ("/", "/app/"),

@@ -67,7 +67,7 @@ async fn reviewer_r3_real_handler_keeps_pending_ring_after_deduped_reissue() {
         assert!(rows.iter().find(|j| j.id == queued.id).unwrap().arguments["cancelled"] != 1);
 
         use campfire_kit::Crypto;
-        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+
         let session = app
             .db
             .write(|tx| {
@@ -87,52 +87,14 @@ async fn reviewer_r3_real_handler_keeps_pending_ring_after_deduped_reissue() {
             &session.token,
             None,
         );
-        let listener = crate::channels::tests::support::bind_listener().await;
-        let addr = listener.local_addr().unwrap();
-        let router = app.cable.router::<()>("/cable");
-        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-        let mut request = format!("ws://{addr}/cable").into_client_request().unwrap();
-        request
-            .headers_mut()
-            .insert("origin", format!("http://{addr}").parse().unwrap());
-        request.headers_mut().insert(
-            "cookie",
-            format!("session_token={}", campfire_kit::cookies::escape(&signed))
-                .parse()
-                .unwrap(),
-        );
-        request.headers_mut().insert(
-            "sec-websocket-protocol",
-            "actioncable-v1-json".parse().unwrap(),
-        );
-        let (socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
-        let mut client = crate::channels::tests::support::Client { socket };
-        assert_eq!(
-            serde_json::from_str::<serde_json::Value>(&client.next_text().await).unwrap()["type"],
-            "welcome"
-        );
-        client
-            .confirm(&serde_json::json!({"channel":"ActivityChannel"}).to_string())
-            .await;
+        let (mut client, server) = ring_matrix_tests::activity_client(&app, &signed).await;
         ring(app.clone(), Ring(retained), execution).await.unwrap();
-        app.cable.broadcast(
-            &format!("user_{JASON}_activity"),
-            &serde_json::json!({"reviewMarker":true}),
-        );
-        let mut delivered = 0;
-        loop {
-            let frame: serde_json::Value = serde_json::from_str(&client.next_text().await).unwrap();
-            if frame["message"]["reviewMarker"] == true {
-                break;
-            }
-            assert_eq!(
-                frame["message"]["huddleInvitation"]["eventType"],
-                "huddle_started"
-            );
-            assert_eq!(frame["message"]["huddleInvitation"]["state"], "unread");
-            delivered += 1;
+        let rings = ring_matrix_tests::frames(&app, &mut client).await;
+        let delivered = rings.len();
+        for ring in rings {
+            assert_eq!(ring.event, campfire_api_types::HuddleRingEvent::Started);
+            assert_eq!(ring.state, campfire_api_types::HuddleRingState::Unread);
         }
-        client.socket.close(None).await.unwrap();
         server.abort();
         let _ = server.await;
         assert_eq!(

@@ -47,28 +47,3 @@ async fn direct_forms_keep_human_membership_and_group_delete_gates() {
         Some(format!("http://campfire.test/app/r/{id}").as_str())
     );
 }
-#[tokio::test]
-async fn invalid_direct_rename_leaves_the_name_unchanged() {
-    let app = TestApp::boot_frozen().await.expect("seed required");
-    let id = app
-        .db()
-        .write(|tx| Ok(Room::find_or_create_direct_for(tx, &[DAVID, JASON, KEVIN], DAVID)?.id))
-        .await
-        .unwrap();
-    let attempted = "é".repeat(101);
-    let reply = app
-        .david()
-        .write(
-            Req::new(Method::PATCH, &format!("/rooms/directs/{id}"))
-                .form(&[("room[name]", &format!("  {attempted}  "))]),
-        )
-        .await;
-    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert_eq!(
-        app.db()
-            .read(move |conn| Ok(Room::find(conn, id)?.name))
-            .await
-            .unwrap(),
-        None
-    );
-}

@@ -1,22 +1,10 @@
 //! `Rooms::InvolvementsController` (reference/app/controllers/rooms/involvements_controller.rb).
 
 use campfire_db::{Involvement, Membership, Room};
-use campfire_kit::{Ctx, Error, Result, StatusCode};
+use campfire_kit::{Ctx, Result};
 
 use crate::app::AppCtx;
-use crate::concerns::{self, Before, before_actions};
 use crate::controllers::presenters::page::db_error;
-
-pub async fn update(c: &mut Ctx) -> Result {
-    before_actions(c, Before::default()).await?;
-    let (membership, room) = concerns::set_room(c).await?;
-    let involvement = involvement_param(c)?;
-    change(c, &room, membership.id, involvement).await?;
-    match c.respond_to(&[&campfire_kit::format::HTML, &campfire_kit::format::JSON])? {
-        f if *f == campfire_kit::format::JSON => Ok(c.head(StatusCode::OK)),
-        _ => c.redirect_to(&c.url_for(&campfire_routes::room_involvement(room.id))),
-    }
-}
 
 /// The body of `update`, shared with `PUT /api/v1/rooms/:id/involvement`: sets the viewer's
 /// involvement (marking the room read when it's now muted) and makes
@@ -53,19 +41,4 @@ pub fn change_in(
         membership.read_without_activity(tx)?;
     }
     Ok(())
-}
-
-/// Our fork uses `params.require(:involvement)` before the enum cast.
-fn involvement_param(c: &Ctx) -> Result<Option<Involvement>> {
-    let param = c.params.require("involvement")?;
-    param
-        .as_str()
-        .and_then(Involvement::from_name)
-        .map(Some)
-        .ok_or_else(|| {
-            Error::internal(anyhow::anyhow!(
-                "{:?} is not a valid involvement",
-                param.to_s()
-            ))
-        })
 }

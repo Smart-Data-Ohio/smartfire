@@ -557,23 +557,25 @@ async fn composer_accepts_a_100_mb_video_and_retains_the_rails_bytes() {
     ))
     .unwrap();
     bytes.resize(case["byte_size"].as_u64().unwrap() as usize, 0);
-    let reply = browser
-        .write(
-            Req::new(Method::POST, &format!("/rooms/{ALL_TALK}/messages"))
-                .header("accept", "text/vnd.turbo-stream.html")
-                .multipart(
-                    &[],
-                    (
-                        "message[attachment]",
-                        "large.mov",
-                        "video/quicktime",
-                        &bytes,
-                    ),
-                ),
+    use crate::controllers::spa::api_tests::json_body;
+    let created=browser.write(json_body(Method::POST,"/api/v1/uploads",&serde_json::json!({
+        "filename":"large.mov","byteSize":bytes.len(),"checksum":case["stored_checksum"],"contentType":"video/quicktime"
+    }))).await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.text());
+    let upload: campfire_api_types::DirectUpload = serde_json::from_value(created.json()).unwrap();
+    let put = browser
+        .send(
+            Req::new(Method::PUT, &upload.upload_url)
+                .header("content-type", "video/quicktime")
+                .header("content-length", &bytes.len().to_string())
+                .body(bytes.clone()),
         )
         .await;
+    assert!(put.status.is_success(), "{}", put.text());
+    let reply=browser.write(json_body(Method::POST,&format!("/api/v1/rooms/{ALL_TALK}/messages"),&serde_json::json!({
+        "clientMessageId":"large-movie","markdownSource":"","attachmentSignedId":upload.signed_id
+    }))).await;
     assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.text());
-    assert!(reply.body.is_empty());
     let (key, checksum): (String, String) = a.db().read(|c| {
         c.query_row("SELECT b.key,b.checksum FROM active_storage_blobs b JOIN active_storage_attachments a ON a.blob_id=b.id WHERE a.name='attachment' AND a.record_type='Message' ORDER BY a.record_id DESC LIMIT 1", [], |r| Ok((r.get(0)?, r.get(1)?))).map_err(Into::into)
     }).await.unwrap();

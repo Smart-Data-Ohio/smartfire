@@ -349,17 +349,6 @@ pub(crate) fn messaging(
     match change {
         Broadcast::SyncResync => cable.sync_resync(),
         Broadcast::Cable { stream, payload } => {
-            if payload["syncRecorded"].as_bool() == Some(true) {
-                let mut classic = payload.clone();
-                let fields = classic
-                    .as_object_mut()
-                    .expect("activity frame is an object");
-                fields.remove("syncRecorded");
-                fields.remove("recordingSource");
-                cable.broadcast(stream, &classic);
-            } else {
-                cable.broadcast(stream, payload);
-            }
             crate::cable::sync::cable_stream(cable, stream, payload);
             if let Some(app) = app {
                 app.broadcasts.sync_activity_stream(stream, payload);
@@ -371,12 +360,6 @@ pub(crate) fn messaging(
             message_id,
             author_id,
         } => {
-            for &user_id in user_ids {
-                cable.broadcast(
-                    &campfire_db::broadcasts::unread_rooms_stream_name(user_id),
-                    &serde_json::json!({"roomId":room_id}),
-                );
-            }
             crate::cable::sync::unread_room(
                 cable,
                 app.map(|app| &app.db),

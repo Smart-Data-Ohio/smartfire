@@ -1,5 +1,4 @@
-//! People reads and ban writes through the JSON twins. The S7 admin harness compares every
-//! database table, including audit rows and pending jobs, and every cable publication.
+//! People reads, ban writes, audit rows and pending jobs.
 
 use axum::http::{Method, StatusCode};
 use campfire_api_types as api;
@@ -8,12 +7,11 @@ use campfire_people::controllers::qr_code;
 use serde_json::{Value, json};
 
 use super::admin_tests::{
-    app, assert_parity, audits, classic, dump, error, get, json_body, nothing, parse, settle, spa,
-    write,
+    admin_outcome, app, audits, dump, error, get, json_body, nothing, parse, settle, spa, write,
 };
 use crate::controllers::presenters::{
     self,
-    test_support::{BENDER, BENDER_KEY, Browser, DAVID, JASON, KEVIN, Req, TestApp},
+    test_support::{BENDER, BENDER_KEY, Browser, DAVID, JASON, KEVIN, TestApp},
 };
 
 const RITA: i64 = 773523954;
@@ -151,50 +149,44 @@ async fn ban_and_remove_ban_match_classic() {
             "user.unban",
         ),
     ] {
-        let path = format!("/users/{id}/ban");
         let api_path = format!("/api/v1/people/{id}/ban");
-        let Some(outcome) = assert_parity(
-            public_sessions,
-            async |b, _| classic(b, method.clone(), &path, &[]).await,
-            async |b, _| {
-                let before = b
-                    .app()
-                    .db()
-                    .read(move |conn| User::find(conn, id))
-                    .await
-                    .unwrap();
-                let profile: api::PersonProfile =
-                    spa(b, method.clone(), &api_path, Value::Null).await;
-                assert_eq!(profile.user.id, id);
-                assert_eq!(profile.user.status, status);
-                assert!(profile.user.updated_at > updated_at(&before));
-                let after = b
-                    .app()
-                    .db()
-                    .read(move |conn| User::find(conn, id))
-                    .await
-                    .unwrap();
-                assert_eq!(profile.user.updated_at, updated_at(&after));
-                assert!(profile.status.is_some());
-                assert!(profile.email_address.is_some());
-                assert!(profile.can_ban);
-                assert_eq!(
-                    profile.transfer_url.is_some(),
-                    status == api::UserStatus::Active
-                );
-                assert_eq!(
-                    profile.transfer_qr_svg,
-                    profile
-                        .transfer_url
-                        .as_deref()
-                        .and_then(qr_code::transfer_svg)
-                );
-                assert_eq!(
-                    profile.dnd_allowed.is_some(),
-                    status == api::UserStatus::Active
-                );
-            },
-        )
+        let Some(outcome) = admin_outcome(public_sessions, async |b, _| {
+            let before = b
+                .app()
+                .db()
+                .read(move |conn| User::find(conn, id))
+                .await
+                .unwrap();
+            let profile: api::PersonProfile = spa(b, method.clone(), &api_path, Value::Null).await;
+            assert_eq!(profile.user.id, id);
+            assert_eq!(profile.user.status, status);
+            assert!(profile.user.updated_at > updated_at(&before));
+            let after = b
+                .app()
+                .db()
+                .read(move |conn| User::find(conn, id))
+                .await
+                .unwrap();
+            assert_eq!(profile.user.updated_at, updated_at(&after));
+            assert!(profile.status.is_some());
+            assert!(profile.email_address.is_some());
+            assert!(profile.can_ban);
+            assert_eq!(
+                profile.transfer_url.is_some(),
+                status == api::UserStatus::Active
+            );
+            assert_eq!(
+                profile.transfer_qr_svg,
+                profile
+                    .transfer_url
+                    .as_deref()
+                    .and_then(qr_code::transfer_svg)
+            );
+            assert_eq!(
+                profile.dnd_allowed.is_some(),
+                status == api::UserStatus::Active
+            );
+        })
         .await
         else {
             return;
@@ -219,25 +211,20 @@ async fn ban_and_remove_ban_match_classic() {
 async fn self_bot_and_deactivated_targets_keep_classic_behavior() {
     for id in [DAVID, BENDER, RITA] {
         for method in [Method::POST, Method::DELETE] {
-            let path = format!("/users/{id}/ban");
             let api_path = format!("/api/v1/people/{id}/ban");
-            assert_parity(
-                public_sessions,
-                async |b, _| classic(b, method.clone(), &path, &[]).await,
-                async |b, _| {
-                    let profile: api::PersonProfile =
-                        spa(b, method.clone(), &api_path, Value::Null).await;
-                    assert_eq!(profile.user.id, id);
-                    assert_eq!(
-                        profile.user.status,
-                        if method == Method::POST {
-                            api::UserStatus::Banned
-                        } else {
-                            api::UserStatus::Active
-                        }
-                    );
-                },
-            )
+            admin_outcome(public_sessions, async |b, _| {
+                let profile: api::PersonProfile =
+                    spa(b, method.clone(), &api_path, Value::Null).await;
+                assert_eq!(profile.user.id, id);
+                assert_eq!(
+                    profile.user.status,
+                    if method == Method::POST {
+                        api::UserStatus::Banned
+                    } else {
+                        api::UserStatus::Active
+                    }
+                );
+            })
             .await;
         }
     }
@@ -296,19 +283,6 @@ async fn ban_refusals_keep_classic_order_and_change_nothing() {
             }
             let before = dump(&a).await;
             let capture = a.booted.app.cable.capture_every_publication();
-            let classic_reply = b
-                .write(Req::new(method.clone(), &format!("/users/{id}/ban")))
-                .await;
-            if tag == "SudoRequired" {
-                assert_eq!(classic_reply.status, StatusCode::FOUND);
-                assert_eq!(
-                    classic_reply.location(),
-                    Some("http://campfire.test/app/sudo/new")
-                );
-            } else {
-                assert_eq!(classic_reply.status, status);
-            }
-            assert_eq!(dump(&a).await, before);
             let reply = write(
                 &mut b,
                 method.clone(),
@@ -346,34 +320,21 @@ async fn invalid_ban_is_bare_422_in_classic_and_validation_in_api() {
                 .unwrap();
             Value::Null
         };
-        let Some(outcome) = assert_parity(
-            prepare,
-            async |b, _| {
-                let reply = b
-                    .write(Req::new(method.clone(), &format!("/users/{KEVIN}/ban")))
-                    .await;
-                assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
-                assert_eq!(
-                    reply.body,
-                    include_bytes!("../../../static_assets/public/422.html")
-                );
-            },
-            async |b, _| {
-                let reply = write(
-                    b,
-                    method.clone(),
-                    &format!("/api/v1/people/{KEVIN}/ban"),
-                    Value::Null,
-                )
-                .await;
-                assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
-                assert_eq!(
-                    error(&reply),
-                    json!({"_tag": "Validation", "message": "Time zone is not a valid time zone",
+        let Some(outcome) = admin_outcome(prepare, async |b, _| {
+            let reply = write(
+                b,
+                method.clone(),
+                &format!("/api/v1/people/{KEVIN}/ban"),
+                Value::Null,
+            )
+            .await;
+            assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+            assert_eq!(
+                error(&reply),
+                json!({"_tag": "Validation", "message": "Time zone is not a valid time zone",
                     "fields": {"timeZone": ["is not a valid time zone"]}})
-                );
-            },
-        )
+            );
+        })
         .await
         else {
             return;
@@ -460,35 +421,22 @@ async fn directory_matches_classic_presenters_in_order() {
 
 #[tokio::test]
 async fn private_ip_bans_keep_classic_validation_and_roll_back() {
-    let Some(outcome) = assert_parity(
-        nothing,
-        async |b, _| {
-            let reply = b
-                .write(Req::new(Method::POST, &format!("/users/{KEVIN}/ban")))
-                .await;
-            assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
-            assert_eq!(
-                reply.body,
-                include_bytes!("../../../static_assets/public/422.html")
-            );
-        },
-        async |b, _| {
-            let reply = write(
-                b,
-                Method::POST,
-                &format!("/api/v1/people/{KEVIN}/ban"),
-                Value::Null,
-            )
-            .await;
-            assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
-            assert_eq!(
-                error(&reply),
-                json!({"_tag": "Validation",
+    let Some(outcome) = admin_outcome(nothing, async |b, _| {
+        let reply = write(
+            b,
+            Method::POST,
+            &format!("/api/v1/people/{KEVIN}/ban"),
+            Value::Null,
+        )
+        .await;
+        assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(
+            error(&reply),
+            json!({"_tag": "Validation",
                 "message": "Ip address cannot be a private or internal IP address",
                 "fields": {"ipAddress": ["cannot be a private or internal IP address"]}})
-            );
-        },
-    )
+        );
+    })
     .await
     else {
         return;

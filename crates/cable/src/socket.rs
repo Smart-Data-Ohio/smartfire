@@ -1,4 +1,4 @@
-//! The server side of a WebSocket (RFC 6455) for Action Cable connections, with per-message
+//! The server side of a WebSocket (RFC 6455) for sync connections, with per-message
 //! compression (RFC 7692, `permessage-deflate`) when the browser offers it, as browsers do.
 //!
 //! Written for fan-out to many sockets. A broadcast reaches every subscriber as the same
@@ -8,7 +8,7 @@
 //! its size). Compression is negotiated without context takeover, so every message is compressed
 //! on its own, and a broadcast is compressed once for all of its subscribers.
 //!
-//! Only what Action Cable needs from a client is supported: text messages, fragmented or not,
+//! Only what sync needs from a client is supported: text messages, fragmented or not,
 //! compressed or not, and control frames. Protocol errors close the connection.
 
 use std::io::{self, IoSlice};

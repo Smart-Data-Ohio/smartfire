@@ -91,7 +91,7 @@ struct App {
 }
 
 async fn app(config: SyncConfig) -> App {
-    let cable = start(test_config()).await;
+    let cable = start(test_config());
     let log = Log::default();
     cable.server.install_sync(Handler(log.clone()), config);
     let listener = bind_listener().await;
@@ -722,7 +722,7 @@ async fn pings_an_idle_connection() {
 
 #[tokio::test]
 async fn publishing_without_the_engine_does_nothing() {
-    let cable = start(test_config()).await;
+    let cable = start(test_config());
     assert!(!cable.server.sync_enabled());
     assert_eq!(
         cable

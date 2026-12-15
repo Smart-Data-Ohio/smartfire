@@ -790,27 +790,27 @@ async fn password_change_revokes_remembered_devices_but_name_change_keeps_them()
         .await
         .unwrap();
     let mut b = a.sign_in(DAVID).await;
-    assert_eq!(
-        b.write(Req::new(Method::PATCH, "/users/me/profile").form(&[("user[name]", "David WS9")]))
-            .await
-            .location(),
-        Some("http://campfire.test/users/me/profile")
-    );
+    let changed = b
+        .write(
+            Req::new(Method::PATCH, "/api/v1/settings/profile")
+                .json_body(&json!({"name":"David WS9"})),
+        )
+        .await;
+    assert_eq!(changed.status, StatusCode::OK, "{}", changed.text());
     assert!(
         !a.db()
             .read(|c| Ok(TwoFactorRememberedDevice::for_user(c, DAVID)?.is_empty()))
             .await
             .unwrap()
     );
-    assert_eq!(
-        b.write(
-            Req::new(Method::PATCH, "/users/me/profile")
-                .form(&[("user[password]", "new-secret-123456")])
+    let changed = b
+        .write(
+            Req::new(Method::PATCH, "/api/v1/settings/profile").json_body(
+                &json!({"currentPassword":"secret123456","password":"new-secret-123456"}),
+            ),
         )
-        .await
-        .location(),
-        Some("http://campfire.test/users/me/profile")
-    );
+        .await;
+    assert_eq!(changed.status, StatusCode::OK, "{}", changed.text());
     a.db().read(|c| {
         assert!(TwoFactorRememberedDevice::for_user(c,DAVID)?.is_empty());
         assert_eq!(c.query_row("SELECT details FROM audit_logs WHERE action='user.password.change' AND target_id=?",[DAVID],|r|r.get::<_,String>(0))?,"{}");Ok(())

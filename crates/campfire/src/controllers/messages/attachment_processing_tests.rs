@@ -242,41 +242,6 @@ impl Drop for AbortServer {
     }
 }
 
-pub(crate) async fn subscribe(
-    app: &TestApp,
-) -> (
-    crate::channels::tests::support::Client,
-    tokio::task::JoinHandle<()>,
-) {
-    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-    let listener = crate::integrations::test_support::ws15e_listener().await;
-    let address = listener.local_addr().unwrap();
-    let router = app.booted.app.cable.router::<()>("/cable");
-    let serving = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    let mut request = format!("ws://{address}/cable")
-        .into_client_request()
-        .unwrap();
-    request
-        .headers_mut()
-        .insert("origin", format!("http://{address}").parse().unwrap());
-    request.headers_mut().insert(
-        "sec-websocket-protocol",
-        "actioncable-v1-json".parse().unwrap(),
-    );
-    request
-        .headers_mut()
-        .insert("cookie", david_cookie().parse().unwrap());
-    let mut client = crate::channels::tests::support::Client {
-        socket: tokio_tungstenite::connect_async(request).await.unwrap().0,
-    };
-    assert_eq!(client.next_text().await, r#"{"type":"welcome"}"#);
-    let identifier = crate::channels::tests::support::identifier(
-        json!({"channel":"RoomChannel","room_id":ALL_TALK}),
-    );
-    client.confirm(&identifier).await;
-    (client, serving)
-}
-
 pub(crate) async fn json_subscribe(
     app: &TestApp,
 ) -> (
@@ -462,26 +427,28 @@ async fn attachment_processing_completion_render_failure_retries_like_rails() {
 }
 
 #[tokio::test]
-async fn attachment_processing_duplicate_composer_response_keeps_recovery_requests() {
-    let (app, _, _, blob) = setup(true).await;
-    // Duplicate submission skips broadcast_create: the response itself must drain intents,
-    // including intents recorded by a warm PR-card collection cache key.
+async fn attachment_processing_message_reads_after_duplicate_posts_queue_one_recovery() {
+    let (app, _, id, blob) = setup(true).await;
     for _ in 0..2 {
         let response = app
             .david()
             .write(
                 Req::new(
                     axum::http::Method::POST,
-                    &format!("/rooms/{ALL_TALK}/messages"),
+                    &format!("/api/v1/rooms/{ALL_TALK}/messages"),
                 )
-                .header("accept", "text/vnd.turbo-stream.html")
+                .header("accept", "application/json")
                 .header("content-type", "application/json")
                 .body(
-                    json!({"message":{"client_message_id":"attachment-processing-1"}}).to_string(),
+                    json!({"clientMessageId":"attachment-processing-1","markdownSource":"retry"})
+                        .to_string(),
                 ),
             )
             .await;
-        assert_eq!(response.status.as_u16(), 201, "{}", response.text());
+        assert_eq!(response.status.as_u16(), 200, "{}", response.text());
+        assert_eq!(response.json()["id"], id);
+        let message = render(&app, id).await;
+        assert_eq!(message["id"], id);
         assert_eq!(state(&app, blob).await.2, 1);
     }
 }
@@ -542,7 +509,7 @@ async fn agent_step_video() -> (TestApp, i64, i64) {
 #[tokio::test]
 async fn attachment_processing_step_create_retains_recovery_like_fresh_rails() {
     let (app, id, blob) = agent_step_video().await;
-    let (_client, server) = subscribe(&app).await;
+    let (_client, server) = json_subscribe(&app).await;
     app.publications().take();
     let reply = app
         .anonymous()
@@ -570,7 +537,7 @@ async fn attachment_processing_step_update_retains_recovery_like_fresh_rails() {
         tx.conn().execute("INSERT INTO agent_steps(agent_id,message_id,name,status,position,created_at,updated_at) VALUES(773018776,?,'Inspect video','running',0,?,?)", rusqlite::params![id,tx.now(),tx.now()])?;
         Ok(tx.conn().last_insert_rowid())
     }).await.unwrap();
-    let (_client, server) = subscribe(&app).await;
+    let (_client, server) = json_subscribe(&app).await;
     app.publications().take();
     let reply = app
         .anonymous()
@@ -618,7 +585,7 @@ async fn attachment_processing_full_render_event_sweep_matches_fresh_rails() {
                 .await
                 .unwrap();
         }
-        let (_client, server) = subscribe(&app).await;
+        let (_client, server) = json_subscribe(&app).await;
         app.publications().take();
         app.db()
             .write(move |tx| {
@@ -921,9 +888,9 @@ async fn bot_caption_edit_recovers_video_preview_after_enqueue_failure() {
 }
 
 #[tokio::test]
-async fn attachment_processing_replacements_cover_room_thread_multipart_and_direct() {
+async fn attachment_processing_replacements_cover_room_and_thread_uploads() {
     for thread in [false, true] {
-        for multipart in [false, true] {
+        {
             let (app, _, _, blob) = setup(false).await;
             let message = app
                 .db()
@@ -950,12 +917,12 @@ async fn attachment_processing_replacements_cover_room_thread_multipart_and_dire
                 })
                 .await
                 .unwrap();
-            let path = message.thread_id.map_or_else(
-                || format!("/rooms/{ALL_TALK}/messages/{}", message.id),
-                |t| format!("/rooms/{ALL_TALK}/threads/{t}/messages/{}", message.id),
-            );
-            let mut req =
-                Req::new(axum::http::Method::PATCH, &path).header("accept", "application/json");
+            use crate::controllers::spa::api_tests::json_body;
+            use axum::http::Method;
+            let path = format!("/api/v1/messages/{}", message.id);
+            let old_id = render(&app, message.id).await["attachment"]["id"]
+                .as_i64()
+                .unwrap();
             let bytes = app
                 .db()
                 .read({
@@ -969,27 +936,30 @@ async fn attachment_processing_replacements_cover_room_thread_multipart_and_dire
                 })
                 .await
                 .unwrap();
-            if multipart {
-                req = req.multipart(
-                    &[],
-                    (
-                        "message[attachment]",
-                        "alpha-centuri.mov",
-                        "video/quicktime",
-                        &bytes,
-                    ),
-                );
-            } else {
-                let signed = campfire_storage::paths::signed_blob_id(
-                    &*app.booted.app.storage.verifier,
-                    blob,
-                    None,
-                );
-                req = req
-                    .header("content-type", "application/json")
-                    .body(json!({"message":{"attachment":signed}}).to_string());
-            }
-            let response = app.david().write(req).await;
+            let checksum = app
+                .db()
+                .read(move |conn| Ok(Blob::find(conn, blob).unwrap().unwrap().checksum.unwrap()))
+                .await
+                .unwrap();
+            let mut viewer = app.david();
+            let created=viewer.write(json_body(Method::POST,"/api/v1/uploads",&json!({
+                "filename":"alpha-centuri.mov","byteSize":bytes.len(),"checksum":checksum,"contentType":"video/quicktime"
+            }))).await;
+            assert_eq!(created.status.as_u16(), 201, "{}", created.text());
+            let upload: campfire_api_types::DirectUpload =
+                serde_json::from_value(created.json()).unwrap();
+            let put = viewer
+                .send(
+                    Req::new(Method::PUT, &upload.upload_url)
+                        .header("content-type", "video/quicktime")
+                        .header("content-length", &bytes.len().to_string())
+                        .body(bytes),
+                )
+                .await;
+            assert!(put.status.is_success(), "{}", put.text());
+            let response=viewer.write(json_body(Method::PATCH,&path,&json!({
+                "markdownSource":"","removeAttachmentIds":[old_id],"addAttachmentSignedIds":[upload.signed_id]
+            }))).await;
             assert_eq!(response.status.as_u16(), 200, "{}", response.text());
             let replacement = app
                 .db()

@@ -1,25 +1,11 @@
-//! In-process replacement for the Redis subscription adapter: `tokio::sync::broadcast` channels
-//! per broadcasting, created on first subscribe and dropped with their last subscriber.
-//!
-//! Payloads are already-encoded JSON, as they are on the Redis wire. Subscribers that would wrap
-//! a payload identically (the same channel identifier) share one channel, and each broadcast
-//! builds their `{"identifier":…,"message":…}` frame once for all of them. Each channel's ring
-//! buffer is bounded; a subscriber that falls behind gets `Lagged` and its connection is closed
-//! with `reconnect: true` rather than silently skipping messages.
+//! Disconnect subscriptions share a sequence with the sync ring.
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use futures_util::stream::{Abortable, BoxStream, StreamExt};
+use futures_util::stream::{BoxStream, StreamExt};
 use tokio::sync::broadcast;
 
-use crate::protocol;
-
-/// A frame ready for the socket, shared by every subscriber that receives it.
-pub type Frame = crate::socket::Frame;
-
-/// One subscription's stream of frames, as a connection reads it: it ends when the stream is
-/// stopped.
-pub(crate) type Deliveries = Abortable<BoxStream<'static, Result<Delivery, RecvError>>>;
+use crate::socket::Frame;
 
 /// Publication order is assigned under the hub lock, shared across broadcastings (including
 /// the internal disconnect channel). It stays off the wire.
@@ -36,7 +22,7 @@ pub struct Hub {
 
 #[derive(Default)]
 struct State {
-    streams: HashMap<String, Vec<Group>>,
+    streams: HashMap<String, broadcast::Sender<Delivery>>,
     sequence: u64,
     #[cfg(feature = "test-support")]
     publications: Option<std::sync::Weak<Publications>>,
@@ -57,22 +43,6 @@ type Publications = Mutex<Vec<(String, String)>>;
 impl PublicationCapture {
     pub fn take(&self) -> Vec<(String, String)> {
         std::mem::take(&mut *self.0.lock().unwrap())
-    }
-}
-
-/// The subscribers of one broadcasting that receive identical frames: the payload wrapped for
-/// the same encoded channel identifier, or the raw payload when `identifier` is `None`.
-struct Group {
-    identifier: Option<Arc<str>>,
-    sender: broadcast::Sender<Delivery>,
-}
-
-impl Group {
-    fn frame(&self, payload: &str) -> Frame {
-        match &self.identifier {
-            Some(identifier) => protocol::message(identifier, payload).into(),
-            None => payload.into(),
-        }
     }
 }
 
@@ -109,26 +79,18 @@ impl Hub {
                 .unwrap()
                 .push((broadcasting.into(), payload.into()));
         }
-        let Some(groups) = state.streams.get_mut(broadcasting) else {
-            return 0;
-        };
-        let mut receivers = 0;
-        groups.retain(|group| {
-            match group.sender.send(Delivery {
-                sequence,
-                frame: group.frame(payload),
-            }) {
-                Ok(count) => {
-                    receivers += count;
-                    true
-                }
-                Err(_) => false,
-            }
-        });
-        if groups.is_empty() {
-            state.streams.remove(broadcasting);
-        }
-        receivers
+        state
+            .streams
+            .get(broadcasting)
+            .and_then(|sender| {
+                sender
+                    .send(Delivery {
+                        sequence,
+                        frame: payload.into(),
+                    })
+                    .ok()
+            })
+            .unwrap_or(0)
     }
 
     /// Takes the next publication sequence for something published outside the broadcastings
@@ -156,30 +118,16 @@ impl Hub {
         self.state.lock().unwrap().sequence
     }
 
-    /// Subscribes to `broadcasting`, receiving each payload wrapped as a message frame for the
-    /// encoded channel `identifier`, or raw when it's `None`.
-    pub fn subscribe(
-        self: &Arc<Self>,
-        broadcasting: &str,
-        identifier: Option<Arc<str>>,
-    ) -> Subscriber {
+    pub(crate) fn subscribe(self: &Arc<Self>, broadcasting: &str) -> Subscriber {
         let mut state = self.state.lock().unwrap();
-        let groups = state.streams.entry(broadcasting.to_string()).or_default();
-        let receiver = match groups.iter().find(|group| group.identifier == identifier) {
-            Some(group) => group.sender.subscribe(),
-            None => {
-                let (sender, receiver) = broadcast::channel(self.capacity);
-                groups.push(Group {
-                    identifier: identifier.clone(),
-                    sender,
-                });
-                receiver
-            }
-        };
+        let receiver = state
+            .streams
+            .entry(broadcasting.to_string())
+            .or_insert_with(|| broadcast::channel(self.capacity).0)
+            .subscribe();
         Subscriber {
             hub: self.clone(),
             broadcasting: broadcasting.to_string(),
-            identifier,
             receiver: Some(receiver),
         }
     }
@@ -205,30 +153,26 @@ impl Hub {
         capture
     }
 
-    fn release(&self, broadcasting: &str, identifier: &Option<Arc<str>>) {
+    fn release(&self, broadcasting: &str) {
         let mut state = self.state.lock().unwrap();
-        let Some(groups) = state.streams.get_mut(broadcasting) else {
-            return;
-        };
-        groups.retain(|group| group.identifier != *identifier || group.sender.receiver_count() > 0);
-        if groups.is_empty() {
+        if state
+            .streams
+            .get(broadcasting)
+            .is_some_and(|sender| sender.receiver_count() == 0)
+        {
             state.streams.remove(broadcasting);
         }
     }
 }
 
-pub struct Subscriber {
+pub(crate) struct Subscriber {
     hub: Arc<Hub>,
     broadcasting: String,
-    identifier: Option<Arc<str>>,
     receiver: Option<broadcast::Receiver<Delivery>>,
 }
 
 impl Subscriber {
-    pub fn broadcasting(&self) -> &str {
-        &self.broadcasting
-    }
-
+    #[cfg(test)]
     pub async fn recv(&mut self) -> Result<Frame, RecvError> {
         self.recv_delivery().await.map(|delivery| delivery.frame)
     }
@@ -247,14 +191,6 @@ impl Subscriber {
         }
     }
 
-    /// The frames as a stream, which ends if the hub goes away. It holds the subscription until
-    /// it's dropped.
-    pub fn deliveries(self) -> BoxStream<'static, Result<Frame, RecvError>> {
-        self.ordered_deliveries()
-            .map(|result| result.map(|delivery| delivery.frame))
-            .boxed()
-    }
-
     pub(crate) fn ordered_deliveries(self) -> BoxStream<'static, Result<Delivery, RecvError>> {
         futures_util::stream::unfold(self, |mut subscriber| async move {
             match subscriber.recv_delivery().await {
@@ -269,7 +205,7 @@ impl Subscriber {
 impl Drop for Subscriber {
     fn drop(&mut self) {
         drop(self.receiver.take());
-        self.hub.release(&self.broadcasting, &self.identifier);
+        self.hub.release(&self.broadcasting);
     }
 }
 
@@ -280,8 +216,8 @@ mod tests {
     #[tokio::test]
     async fn delivers_to_every_subscriber_and_cleans_up() {
         let hub = Hub::new(8);
-        let mut a = hub.subscribe("room", None);
-        let mut b = hub.subscribe("room", None);
+        let mut a = hub.subscribe("room");
+        let mut b = hub.subscribe("room");
         assert_eq!(hub.broadcast("room", "1"), 2);
         assert_eq!(a.recv().await.unwrap(), "1");
         assert_eq!(b.recv().await.unwrap(), "1");
@@ -293,40 +229,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn wraps_payloads_once_per_identifier() {
-        let hub = Hub::new(8);
-        let identifier: Arc<str> = r#""{\"channel\":\"RoomChannel\"}""#.into();
-        let mut a = hub.subscribe("room", Some(identifier.clone()));
-        let mut b = hub.subscribe("room", Some(identifier.clone()));
-        let mut other = hub.subscribe("room", Some(r#""other""#.into()));
-        let mut raw = hub.subscribe("room", None);
-        assert_eq!(hub.broadcast("room", r#"{"id":1}"#), 4);
-
-        let (a, b) = (a.recv().await.unwrap(), b.recv().await.unwrap());
-        assert_eq!(
-            a,
-            r#"{"identifier":"{\"channel\":\"RoomChannel\"}","message":{"id":1}}"#
-        );
-        assert_eq!(
-            a.as_str().as_ptr(),
-            b.as_str().as_ptr(),
-            "one frame shared by both subscribers"
-        );
-        assert_eq!(
-            other.recv().await.unwrap(),
-            r#"{"identifier":"other","message":{"id":1}}"#
-        );
-        assert_eq!(raw.recv().await.unwrap(), r#"{"id":1}"#);
-
-        drop(other);
-        drop(raw);
-        assert_eq!(hub.state.lock().unwrap().streams["room"].len(), 1);
-    }
-
-    #[tokio::test]
     async fn slow_subscribers_see_lag_instead_of_gaps() {
         let hub = Hub::new(2);
-        let mut slow = hub.subscribe("room", None);
+        let mut slow = hub.subscribe("room");
         for i in 0..5 {
             hub.broadcast("room", &i.to_string());
         }

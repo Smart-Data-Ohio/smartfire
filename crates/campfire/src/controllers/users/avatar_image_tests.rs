@@ -3,6 +3,7 @@ use crate::controllers::presenters::test_support::{DAVID, Req, TestApp};
 use axum::http::{Method, StatusCode};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use campfire_db::User;
+use campfire_kit::{Crypto, RailsCrypto, cookies, session::SESSION_KEY};
 use sha2::{Digest, Sha256};
 
 async fn check(file: &'static str) {
@@ -29,29 +30,38 @@ async fn check(file: &'static str) {
         case["input_sha256"].as_str().unwrap()
     );
     let mut browser = app.david();
-    let uploaded = browser
-        .write(Req::new(Method::PATCH, "/users/me/profile").multipart(
-            &[],
-            (
-                "user[avatar]",
-                file,
-                if file.ends_with("jpg") {
-                    "image/jpeg"
-                } else {
-                    "image/bmp"
-                },
-                &bytes,
-            ),
-        ))
-        .await;
-    assert_eq!(uploaded.status, StatusCode::FOUND);
-    assert_eq!(
-        uploaded.location(),
-        Some("http://campfire.test/users/me/profile")
-    );
+    use crate::controllers::presenters::attachments::{Record, attach};
+    let staged = app
+        .booted
+        .app
+        .storage
+        .stage_bytes(
+            &bytes,
+            campfire_storage::Filename::new(file),
+            Some(if file.ends_with("jpg") {
+                "image/jpeg"
+            } else {
+                "image/bmp"
+            }),
+        )
+        .unwrap();
+    app.db()
+        .write(move |tx| {
+            attach(tx, Record::user(DAVID), "avatar", staged)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
     let user = app.db().read(|conn| User::find(conn, DAVID)).await.unwrap();
     let path =
         crate::controllers::presenters::user_summary(&app.booted.app.secrets, &user).avatar_path;
+    // The recorded first GET follows a redirect with this notice in the flash.
+    let session = serde_json::json!({
+        "flash": {"discard": [], "flashes": {"notice": "It may take up to 30 minutes to change everywhere."}}
+    });
+    let crypto = RailsCrypto::new(app.booted.app.secrets.clone());
+    let cookie = crypto.encrypt_cookie(SESSION_KEY, &session, None);
+    browser.absorb_cookie_header(&format!("{SESSION_KEY}={}", cookies::escape(&cookie)));
     let shown = browser
         .send(Req::new(Method::GET, &path).header("accept", "image/svg+xml"))
         .await;

@@ -1,7 +1,7 @@
 //! Message-feature consumers of the real board writer, work recorder and inbox APIs.
 use crate::controllers::presenters::test_support::*;
 use axum::http::{Method, StatusCode};
-use campfire_db::{ActivityItem, Timestamp, models::saved_item::SavedItem};
+use campfire_db::ActivityItem;
 use serde_json::{Value, json};
 use std::{
     cell::RefCell,
@@ -42,60 +42,6 @@ async fn setup(app: &TestApp, commands: &Value) {
         })
         .await
         .unwrap();
-}
-#[tokio::test]
-async fn ws12_board_message_consumers_match_rails_through_the_real_inbox() {
-    let app = TestApp::boot_frozen()
-        .await
-        .unwrap()
-        .without_job_runner()
-        .await;
-    setup(&app, &oracle()["setup"]).await;
-    let mut browser = app.david();
-    let mut differences = Vec::new();
-    for step in oracle()["steps"].as_array().unwrap() {
-        if step["operation"] == "remind" {
-            let at = Timestamp::from_jiff(step["at"].as_str().unwrap().parse().unwrap());
-            app.db()
-                .write(move |tx| SavedItem::dispatch_due(tx, at))
-                .await
-                .unwrap();
-            continue;
-        }
-        let response = browser
-            .write(
-                Req::new(
-                    Method::from_bytes(step["method"].as_str().unwrap().to_uppercase().as_bytes())
-                        .unwrap(),
-                    step["path"].as_str().unwrap(),
-                )
-                .header("accept", "application/json")
-                .header("content-type", "application/json")
-                .body(serde_json::to_vec(&step["params"]).unwrap()),
-            )
-            .await;
-        let body = if response.text().is_empty() {
-            Value::Null
-        } else {
-            response.json()
-        };
-        if response.status.as_u16() != step["status"].as_u64().unwrap() as u16
-            || body != step["body"]
-            || response.header("content-type") != step["content_type"].as_str()
-        {
-            differences.push(format!(
-                "{}: status {}; body {body}; Rails {}",
-                step["label"], response.status, step["body"]
-            ));
-        }
-    }
-    assert!(
-        differences.is_empty(),
-        "WS12 consumer differences: {differences:?}"
-    );
-    println!(
-        "WS8bm2 WS12 message consumers: 15/15 Rails workflow steps; reminders, re-fire, pin, scheduled board reply, slash, wrong stream and dependent inbox deletion"
-    );
 }
 #[tokio::test]
 async fn ws12_populated_work_inbox_preloads_owner_events_in_constant_queries() {

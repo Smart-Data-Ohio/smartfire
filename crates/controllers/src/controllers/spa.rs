@@ -438,7 +438,7 @@ async fn load_boot(c: &mut Ctx) -> Result<(Boot, Favicon)> {
         },
         theme: campfire_spa::theme(settings.as_ref().map(|s| s.theme.as_str())),
         text_size: campfire_spa::text_size(settings.as_ref().map(|s| s.text_size.as_str())),
-        cable_url: campfire_cable::protocol::DEFAULT_MOUNT_PATH.to_string(),
+        cable_url: "/cable".to_string(),
         service_worker_url,
         version,
         revision,

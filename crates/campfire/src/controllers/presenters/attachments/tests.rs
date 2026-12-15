@@ -1,3 +1,4 @@
+use crate::controllers::accounts::attachment_tests::assign_logo;
 use axum::http::{Method, StatusCode};
 use base64::Engine as _;
 use campfire_storage::{Blob, Filename};
@@ -89,16 +90,7 @@ async fn filename_assignment(index: usize, reject_jobs: bool) {
     }
     let expected = filename_vectors()["assignments"][index].clone();
     let blob = analyzer_blob(&app, &expected).await;
-    let reply = app
-        .david()
-        .write(Req::new(Method::PATCH, "/account").form(&[("account[logo]", &signed(&app, &blob))]))
-        .await;
-    assert_eq!(
-        reply.status.as_u16(),
-        expected["status"].as_u64().unwrap() as u16,
-        "{}",
-        reply.text()
-    );
+    assign_logo(&app, &signed(&app, &blob), None).await.unwrap();
     let kind = expected["kind"].as_str().unwrap().to_string();
     let source = app
         .db()
@@ -172,14 +164,9 @@ async fn null_analyzer_signed_text_ignores_rejected_jobs() {
     hold_analysis(&app).await;
     let blob = analyzer_blob(&app, &analyzer_vectors()["cases"][0]).await;
     reject_analysis(&app).await;
-    let reply = app
-        .david()
-        .write(Req::new(Method::PATCH, "/account").form(&[
-            ("account[name]", "Null analyzer committed"),
-            ("account[logo]", &signed(&app, &blob)),
-        ]))
-        .await;
-    assert_eq!(reply.status, StatusCode::FOUND, "{}", reply.text());
+    assign_logo(&app, &signed(&app, &blob), Some("Null analyzer committed"))
+        .await
+        .unwrap();
     app.db()
         .read(move |conn| {
             let account = campfire_db::Account::first(conn)?.unwrap();
@@ -268,20 +255,10 @@ async fn null_analyzer_failure_preserves_attachment() {
         tx.conn().execute_batch("CREATE TRIGGER reject_null_analysis BEFORE UPDATE OF metadata ON active_storage_blobs WHEN json_extract(NEW.metadata, '$.analyzed') = 1 BEGIN SELECT RAISE(ABORT, 'reject inline analysis'); END;")?;
         Ok(())
     }).await.unwrap();
-    let reply = app
-        .david()
-        .write(Req::new(Method::PATCH, "/account").form(&[
-            ("account[name]", "Null analyzer committed"),
-            ("account[logo]", &signed(&app, &blob)),
-        ]))
-        .await;
+    assign_logo(&app, &signed(&app, &blob), Some("Null analyzer committed"))
+        .await
+        .unwrap_err();
     let expected = analyzer_vectors()["inline_failure"].clone();
-    assert_eq!(
-        reply.status.as_u16(),
-        expected["status"].as_u64().unwrap() as u16,
-        "{}",
-        reply.text()
-    );
     app.db()
         .read(move |conn| {
             let account = campfire_db::Account::first(conn)?.unwrap();
@@ -312,20 +289,7 @@ async fn attachment_analyzers_match_pinned_rails() {
         };
         hold_analysis(&app).await;
         let blob = analyzer_blob(&app, case).await;
-        let reply = app
-            .david()
-            .write(
-                Req::new(Method::PATCH, "/account")
-                    .form(&[("account[logo]", &signed(&app, &blob))]),
-            )
-            .await;
-        assert_eq!(
-            reply.status.as_u16(),
-            case["status"].as_u64().unwrap() as u16,
-            "{}: {}",
-            case["kind"],
-            reply.text()
-        );
+        assign_logo(&app, &signed(&app, &blob), None).await.unwrap();
         let expected = case.clone();
         app.db()
             .read(move |conn| {
@@ -361,19 +325,9 @@ async fn attachment_analyzers_match_pinned_rails() {
         if case["analyze_later"].as_bool().unwrap() {
             let replacement = analyzer_blob(&app, case).await;
             reject_analysis(&app).await;
-            let reply = app
-                .david()
-                .write(Req::new(Method::PATCH, "/account").form(&[
-                    ("account[name]", "must roll back"),
-                    ("account[logo]", &signed(&app, &replacement)),
-                ]))
-                .await;
-            assert_eq!(
-                reply.status,
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "{}",
-                case["kind"]
-            );
+            assign_logo(&app, &signed(&app, &replacement), Some("must roll back"))
+                .await
+                .unwrap_err();
             app.db()
                 .read(move |conn| {
                     let account = campfire_db::Account::first(conn)?.unwrap();
@@ -471,19 +425,20 @@ async fn durable_analysis_logo_upload_is_atomic() {
         .await
         .unwrap();
     reject_analysis(&app).await;
-    let reply = app
-        .david()
-        .write(Req::new(Method::PATCH, "/account").multipart(
-            &[("account[name]", "must roll back")],
-            ("account[logo]", "parity.png", "image/png", &png()),
-        ))
-        .await;
-    assert_eq!(
-        reply.status,
-        StatusCode::INTERNAL_SERVER_ERROR,
-        "{}",
-        reply.text()
-    );
+    let staged = app
+        .booted
+        .app
+        .storage
+        .stage_bytes(&png(), Filename::new("parity.png"), Some("image/png"))
+        .unwrap();
+    let secrets = app.booted.app.secrets.clone();
+    app.db()
+        .write(move |tx| {
+            let id = campfire_db::Account::first(tx.conn())?.unwrap().id;
+            attach(tx, Record::account(id, &secrets), "logo", staged)
+        })
+        .await
+        .unwrap_err();
     let after = app
         .db()
         .read(|conn| {
@@ -526,19 +481,14 @@ async fn durable_analysis_message_update_is_atomic() {
         .await
         .unwrap();
     reject_analysis(&app).await;
-    let reply = app
-        .david()
-        .write(
-            Req::new(
-                Method::PATCH,
-                &format!("/rooms/{ALL_TALK}/messages/{}", message.id),
-            )
-            .multipart(
-                &[("message[body]", "must roll back")],
-                ("message[attachment]", "parity.png", "image/png", &png()),
-            ),
-        )
-        .await;
+    let upload = crate::controllers::accounts::attachment_tests::owned_upload(
+        &app,
+        &png(),
+        "parity.png",
+        "image/png",
+    )
+    .await;
+    let reply=app.david().write(Req::new(Method::PATCH,&format!("/api/v1/messages/{}",message.id)).json_body(&serde_json::json!({"markdownSource":"must roll back","addAttachmentSignedIds":[upload]}))).await;
     assert_eq!(
         reply.status,
         StatusCode::INTERNAL_SERVER_ERROR,
@@ -559,68 +509,6 @@ async fn durable_analysis_message_update_is_atomic() {
         })
         .await
         .unwrap();
-}
-
-#[tokio::test]
-async fn signed_blob_logo_assignment_matches_rails() {
-    for case in vectors()["cases"].as_array().unwrap() {
-        let Some(app) = TestApp::boot().await else {
-            return;
-        };
-        let blob = blob(&app).await;
-        assert_eq!(blob.id, vectors()["blob_id"].as_i64().unwrap());
-        let before = app
-            .db()
-            .read(|conn| {
-                Ok(
-                    conn.query_row("SELECT count(*) FROM active_storage_blobs", [], |r| {
-                        r.get::<_, i64>(0)
-                    })?,
-                )
-            })
-            .await
-            .unwrap();
-        let reply = app
-            .david()
-            .write(
-                Req::new(Method::PATCH, "/account")
-                    .form(&[("account[logo]", case["signed_id"].as_str().unwrap())]),
-            )
-            .await;
-        assert_eq!(
-            reply.status.as_u16(),
-            case["statuses"]["logo"].as_u64().unwrap() as u16,
-            "{}: {}",
-            case["case"],
-            reply.text()
-        );
-        app.db()
-            .read(move |conn| {
-                assert_eq!(
-                    conn.query_row("SELECT count(*) FROM active_storage_blobs", [], |r| r
-                        .get::<_, i64>(0))?,
-                    before
-                );
-                Ok(())
-            })
-            .await
-            .unwrap();
-        if reply.status == StatusCode::FOUND {
-            app.db()
-                .read(move |conn| {
-                    let account = campfire_db::Account::first(conn)?.unwrap();
-                    assert_eq!(
-                        attached_blob(conn, "Account", account.id, "logo")?
-                            .unwrap()
-                            .id,
-                        blob.id
-                    );
-                    Ok(())
-                })
-                .await
-                .unwrap();
-        }
-    }
 }
 
 #[tokio::test]
@@ -781,21 +669,15 @@ async fn signed_blob_reassignment_preserves_rows_and_rails_can_read_them() {
         .as_str()
         .unwrap()
         .to_owned();
-    let mut david = app.david();
-    assert_eq!(
-        david
-            .write(Req::new(Method::PATCH, "/account").form(&[("account[logo]", &signed)]))
-            .await
-            .status,
-        StatusCode::FOUND
-    );
-    assert_eq!(
-        david
-            .write(Req::new(Method::PATCH, "/users/me/profile").form(&[("user[avatar]", &signed)]))
-            .await
-            .status,
-        StatusCode::FOUND
-    );
+    assign_logo(&app, &signed, None).await.unwrap();
+    let avatar = Assignment::Signed(signed.clone())
+        .stage(&app.booted.app)
+        .await
+        .unwrap();
+    app.db()
+        .write(move |tx| assign(tx, Record::user(DAVID), "avatar", avatar))
+        .await
+        .unwrap();
     let message = app
         .db()
         .write(|tx| {
@@ -811,14 +693,16 @@ async fn signed_blob_reassignment_preserves_rows_and_rails_can_read_them() {
         })
         .await
         .unwrap();
-    let path = format!("/rooms/{ALL_TALK}/messages/{}", message.id);
-    assert_eq!(
-        david
-            .write(Req::new(Method::PATCH, &path).form(&[("message[attachment]", &signed)]))
+    let id = message.id;
+    let assign_message = async || {
+        app.db()
+            .write(move |tx| {
+                campfire_db::Message::find(tx.conn(), id)?.replace_attachment(tx, Some(blob.id))
+            })
             .await
-            .status,
-        StatusCode::FOUND
-    );
+            .unwrap()
+    };
+    assign_message().await;
     let params = [(
         "image".to_string(),
         campfire_kit::Param::from(signed.clone()),
@@ -860,20 +744,8 @@ async fn signed_blob_reassignment_preserves_rows_and_rails_can_read_them() {
         tx.conn().execute_batch("CREATE TRIGGER reject_attachment_jobs BEFORE INSERT ON background_jobs WHEN NEW.job_class IN ('ActiveStorage::AnalyzeJob','ActiveStorage::PurgeJob') BEGIN SELECT RAISE(ABORT, 'unexpected reassignment job'); END;")?;
         Ok(())
     }).await.unwrap();
-    assert_eq!(
-        david
-            .write(Req::new(Method::PATCH, "/account").form(&[("account[logo]", &signed)]))
-            .await
-            .status,
-        StatusCode::FOUND
-    );
-    assert_eq!(
-        david
-            .write(Req::new(Method::PATCH, &path).form(&[("message[attachment]", &signed)]))
-            .await
-            .status,
-        StatusCode::FOUND
-    );
+    assign_logo(&app, &signed, None).await.unwrap();
+    assign_message().await;
     app.db()
         .read(move |conn| {
             let mut query = conn.prepare(
@@ -944,7 +816,7 @@ async fn counts(app: &TestApp) -> (i64, i64, i64, i64) {
 
 #[tokio::test]
 async fn durable_analysis_other_callers_roll_back() {
-    for kind in ["profile", "bot create", "bot update", "join", "first run"] {
+    for kind in ["join", "first run"] {
         let Some(app) = TestApp::boot_seed(if kind == "first run" {
             "first_run"
         } else {
@@ -955,34 +827,9 @@ async fn durable_analysis_other_callers_roll_back() {
             return;
         };
         let before = counts(&app).await;
-        let mut browser = if matches!(kind, "join" | "first run") {
-            app.anonymous()
-        } else {
-            app.david()
-        };
-        if kind == "bot create" {
-            assert_eq!(
-                browser.confirm_sudo("secret123456").await.status,
-                StatusCode::OK
-            );
-        }
+        let mut browser = app.anonymous();
         reject_analysis(&app).await;
         let (method, path, fields) = match kind {
-            "profile" => (
-                Method::PATCH,
-                "/users/me/profile".to_string(),
-                vec![("user[name]", "must roll back")],
-            ),
-            "bot create" => (
-                Method::POST,
-                "/account/bots".into(),
-                vec![("user[name]", "rollback bot")],
-            ),
-            "bot update" => (
-                Method::PATCH,
-                format!("/account/bots/{BENDER}"),
-                vec![("user[name]", "must roll back")],
-            ),
             "join" => {
                 let join_code = app
                     .db()
@@ -1057,16 +904,6 @@ async fn durable_analysis_other_callers_roll_back() {
                 .unwrap();
         } else {
             assert_eq!(counts(&app).await, before, "{kind}");
-        }
-        if matches!(kind, "profile" | "bot update") {
-            let id = if kind == "profile" { DAVID } else { BENDER };
-            assert_ne!(
-                app.db()
-                    .read(move |conn| Ok(campfire_db::User::find(conn, id)?.name))
-                    .await
-                    .unwrap(),
-                "must roll back"
-            );
         }
     }
 }

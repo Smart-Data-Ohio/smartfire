@@ -1,14 +1,8 @@
 //! `Rooms::VoicesController` / `Rooms::StagesController`. Membership and call
 //! callbacks remain in the existing domain; Stage edits use one immediate transaction.
-use super::{
-    Scope, ensure_can_administer, ensure_permission_to_create_rooms, existing_user_ids,
-    redirect_to_room, room_name_param, set_room, user_ids_param,
-};
+use super::existing_user_ids;
 use crate::controllers::presenters::{Presenter, page::db_error};
-use crate::{
-    app::AppCtx,
-    concerns::{Before, before_actions, require_current_user},
-};
+use crate::{app::AppCtx, concerns::require_current_user};
 use campfire_db::models::audit_log::{AuditLog, Context, NewAuditLog};
 use campfire_db::{CachedStatements, Membership, Room, RoomType, StageRole, User};
 use campfire_kit::{Ctx, Result, StatusCode};
@@ -18,26 +12,6 @@ use serde_json::json;
 type CreateOutcome = std::result::Result<Room, (Option<String>, Option<String>)>;
 type UpdateOutcome = std::result::Result<Room, (Room, Vec<String>)>;
 
-fn stage(c: &Ctx) -> bool {
-    c.current::<crate::concerns::MatchedRoute>()
-        .unwrap()
-        .endpoint
-        .starts_with("rooms/stages#")
-}
-fn kind(c: &Ctx) -> RoomType {
-    if stage(c) {
-        RoomType::Stage
-    } else {
-        RoomType::Voice
-    }
-}
-fn scope(c: &Ctx) -> Scope {
-    if stage(c) {
-        Scope::Stages
-    } else {
-        Scope::Voices
-    }
-}
 fn audit_context(c: &Ctx) -> Result<Context> {
     Ok(Context {
         actor: Some(require_current_user(c)?.into()),
@@ -45,42 +19,12 @@ fn audit_context(c: &Ctx) -> Result<Context> {
         user_agent: c.request.user_agent().map(str::to_string),
     })
 }
-fn icon_param(c: &Ctx) -> Result<Option<Option<String>>> {
-    let attrs = c
-        .params
-        .require("room")?
-        .permit(&campfire_kit::permit_keys(&["icon_name"]));
-    Ok(attrs.get("icon_name").map(|p| {
-        let value = p.to_s().unwrap_or_default();
-        let value = campfire_richtext::ruby::strip(&value).trim_matches(':');
-        let value = campfire_richtext::ruby::strip(value).to_lowercase();
-        (!value.is_empty()).then_some(value)
-    }))
-}
 fn valid_icon(conn: &campfire_db::Connection, app: &crate::app::App, icon: Option<&str>) -> bool {
     icon.is_none_or(|name| {
         Presenter::new(conn, app, None)
             .resolve_avatar_icon(name)
             .is_some()
     })
-}
-
-pub async fn create(c: &mut Ctx) -> Result {
-    before_actions(c, Before::default()).await?;
-    ensure_permission_to_create_rooms(c).await?;
-    let name = room_name_param(c)?.flatten();
-    let icon = icon_param(c)?.flatten();
-    let grantees = user_ids_param(c);
-    let kind = kind(c);
-    let result = create_room(c, kind, name, icon, grantees).await?;
-    let room = match result {
-        Ok(room) => room,
-        Err((_name, _icon_name)) => {
-            return Ok(c.head(StatusCode::UNPROCESSABLE_ENTITY));
-        }
-    };
-    broadcast(c, &room, false).await?;
-    redirect_to_room(c, room.id)
 }
 
 pub async fn create_room(
@@ -122,28 +66,6 @@ pub async fn create_room(
         })
         .await
         .map_err(db_error)
-}
-
-pub async fn update(c: &mut Ctx) -> Result {
-    before_actions(c, Before::default()).await?;
-    let room = set_room(c, scope(c)).await?;
-    ensure_can_administer(c, &room)?;
-    let name = room_name_param(c)?;
-    let icon = icon_param(c)?;
-    let ids = user_ids_param(c);
-    // Rails maps a present blank id to zero for its host guard, while its
-    // single-NULL `where.not(id:)` selects no revokees. A missing list is empty.
-    let values = c.param("user_ids").and_then(campfire_kit::Param::as_array);
-    let has_remaining_ids = values.is_some_and(|v| !v.is_empty()) || !ids.is_empty();
-    let blank_only = values.is_some_and(|v| v.len() == 1 && v[0].as_str() == Some(""));
-    let result = update_room(c, room, name, icon, ids, has_remaining_ids, blank_only).await?;
-    match result {
-        Ok(room) => {
-            broadcast(c, &room, true).await?;
-            redirect_to_room(c, room.id)
-        }
-        Err((_room, _errors)) => Ok(c.head(StatusCode::UNPROCESSABLE_ENTITY)),
-    }
 }
 
 pub async fn update_room(

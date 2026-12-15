@@ -630,38 +630,6 @@ async fn anonymous_polls_hide_voters_but_tell_the_voter_their_ballot() {
 }
 
 #[tokio::test]
-async fn a_classic_vote_tells_the_spa_tabs() {
-    let Some(a) = app(true).await else { return };
-    let (addr, server) = serve(&a).await;
-    let mut kevin = a.sign_in(KEVIN).await;
-    kevin.authenticity_token().await;
-    let mut sync =
-        Sync::connect(addr, &kevin.cookie_header(), &[format!("room:{DESIGNERS}")]).await;
-    sync.welcome().await;
-    let reply = kevin
-        .write(
-            Req::new(
-                Method::POST,
-                &format!("/rooms/{DESIGNERS}/polls/{OPEN_POLL}/vote"),
-            )
-            .header("accept", "application/json")
-            .header("content-type", "application/json")
-            .body(json!({"option_ids": [3]}).to_string()),
-        )
-        .await;
-    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
-    let event = sync.until(poll_updated(OPEN_POLL), any_ballot).await;
-    let api::SyncPayload::PollUpdated(updated) = event.payload else {
-        unreachable!()
-    };
-    assert_eq!(updated.poll.total_votes, 2);
-    sync.until(ballot(OPEN_POLL, vec![3]), |_| false).await;
-    server.abort();
-}
-
-/// The classic frames a run of poll changes sends to a classic tab on Designers.
-
-#[tokio::test]
 async fn messages_carry_their_cards() {
     let Some(a) = app(true).await else { return };
     let mut david = a.sign_in(DAVID).await;
@@ -2729,4 +2697,37 @@ async fn private_thread_link_previews_require_access_to_both_source_and_holder()
                 .unwrap();
         }
     }
+}
+
+#[tokio::test]
+async fn poll_creation_rolls_back_when_the_durable_job_insert_is_rejected() {
+    let app = app(true)
+        .await
+        .expect("default seed required")
+        .without_job_runner()
+        .await;
+    app.db().write(|tx| { tx.conn().execute_batch("CREATE TRIGGER feature_reject_job BEFORE INSERT ON background_jobs BEGIN SELECT RAISE(ABORT, 'rejected job'); END;")?; Ok(()) }).await.unwrap();
+    let before = app
+        .db()
+        .read(|conn| {
+            Ok(conn.query_row("SELECT COUNT(*) FROM messages", [], |r| r.get::<_, i64>(0))?)
+        })
+        .await
+        .unwrap();
+    let reply = send(
+        &mut app.sign_in(DAVID).await,
+        Method::POST,
+        &format!("/api/v1/rooms/{HQ}/polls"),
+        poll_body("poll-rollback", &["A", "B"]),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::INTERNAL_SERVER_ERROR);
+    let after = app
+        .db()
+        .read(|conn| {
+            Ok(conn.query_row("SELECT COUNT(*) FROM messages", [], |r| r.get::<_, i64>(0))?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(before, after);
 }

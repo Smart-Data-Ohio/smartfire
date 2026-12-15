@@ -291,11 +291,6 @@ async fn render_setup(c: &mut Ctx, status: StatusCode) -> Result {
     auth::json(c, status, &response)
 }
 
-/// Shared password/transfer/WS14 Google first-factor seam. Pending state grants no session.
-pub async fn begin_session_for(c: &mut Ctx, user: User, method: &str) -> Result {
-    begin_session_response(c, user, method, None, ResponseMode::Html).await
-}
-
 pub async fn begin_session_response(
     c: &mut Ctx,
     user: User,

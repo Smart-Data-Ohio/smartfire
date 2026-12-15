@@ -19,7 +19,7 @@ async fn queue_decision_keeps_atomic_http_failure_and_recovers_a_rails_tombstone
         Ok(())
     }).await.unwrap();
     let reply = browser
-        .write(Req::new(Method::DELETE, &format!("/rooms/{id}")))
+        .write(Req::new(Method::DELETE, &format!("/api/v1/rooms/{id}")))
         .await;
     assert_eq!(reply.status, StatusCode::INTERNAL_SERVER_ERROR);
     app.db()

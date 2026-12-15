@@ -54,7 +54,7 @@ pub(crate) mod huddle {
     mod review_tests;
     mod reviewer_probes;
     mod reviewer_r3_job_probes;
-    mod ring_matrix_tests;
+    pub(super) mod ring_matrix_tests;
 }
 
 #[cfg(test)]

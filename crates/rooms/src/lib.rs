@@ -5,7 +5,7 @@
 //! `campfire_rooms::controllers::rooms`.
 
 pub mod controllers {
-    pub mod room_categories;
+
     pub mod rooms;
 
     // The layers below, under the paths this code names them by.
@@ -15,5 +15,4 @@ pub mod controllers {
 
 // The app, web and channels layers, under the paths this code used inside the campfire crate.
 use campfire_app::app;
-use campfire_channels::channels;
 use campfire_runtime::{concerns, messaging, rich_text};

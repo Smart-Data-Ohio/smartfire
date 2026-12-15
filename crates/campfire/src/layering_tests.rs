@@ -47,15 +47,7 @@ const LAYERS: &[(&str, &[&str])] = &[
     ("controllers", &["controllers::*"]),
     (
         "server",
-        &[
-            "",
-            "admin",
-            "controllers",
-            "controllers::health",
-            "controllers::mailbox",
-            "controllers::turbo_native",
-            "server",
-        ],
+        &["", "admin", "controllers", "controllers::health", "server"],
     ),
     // The test harness, which boots the whole app: above everything, so only tests use it.
     (
@@ -70,9 +62,9 @@ const LAYERS: &[(&str, &[&str])] = &[
 #[test]
 fn modules_name_only_their_own_layer_and_below() {
     let tree = ModuleTree::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"));
-    // A walk that stopped early would pass vacuously. K15 deleted classic UI modules; 536 remain.
+    // Keep the walk from passing vacuously as controllers and their tests are retired.
     assert!(
-        tree.modules.len() > 535,
+        tree.modules.len() >= 480,
         "found only {} modules",
         tree.modules.len()
     );

@@ -1,5 +1,4 @@
 //! `Accounts::BotsController` (reference/app/controllers/accounts/bots_controller.rb).
-use campfire_runtime::presenters::bots::viewer_zone;
 
 pub mod credentials;
 pub mod github_connections;
@@ -10,55 +9,12 @@ pub mod webhook_secrets;
 
 use campfire_db::models::audit_log::{self, AuditLog, Context, NewAuditLog, Target};
 use campfire_db::{Agent, AgentChanges, AgentKind, NewAgent, NewUser, User, UserChanges};
-use campfire_kit::{Ctx, Error, Param, ParamMap, Result, StatusCode, permit_keys};
+use campfire_kit::{Ctx, Error, Result, StatusCode};
 use serde_json::{Value, json};
 
 use crate::app::AppCtx;
-use crate::concerns::{self, Before, cast_integer};
+use crate::concerns::{self, cast_integer};
 use crate::controllers::presenters::attachments::{self, Assignment, Record};
-
-/// Rails creates a workspace Agent and reveals the digest-backed key once.
-pub async fn create(c: &mut Ctx) -> Result {
-    before(c).await?;
-    concerns::sudo::require_sudo_mode(c).await?;
-    let params = bot_params(c)?;
-    let name = params.get("name").and_then(Param::to_s).ok_or_else(|| {
-        Error::internal(anyhow::anyhow!("NOT NULL constraint failed: users.name"))
-    })?;
-    if name.trim().is_empty() {
-        return Ok(c.head(StatusCode::UNPROCESSABLE_ENTITY));
-    }
-    let webhook_url = params.get("webhook_url").and_then(Param::to_s);
-    let icon_name = icon_attribute(&params).flatten();
-    let avatar = Assignment::from_params(&params, "avatar")?
-        .stage(c.app())
-        .await?;
-    let result = create_bot(
-        c,
-        NewBot {
-            name,
-            icon_name,
-            webhook_url,
-            avatar,
-            with_picture: None,
-        },
-    )
-    .await?;
-    match result {
-        Ok(bot) => {
-            c.no_store();
-            c.set_header("pragma", "no-cache");
-            c.json(
-                StatusCode::CREATED,
-                &serde_json::json!({"bot_key": bot.bot_key()}),
-            )
-        }
-        Err(campfire_db::Error::RecordInvalid(_errors)) => {
-            Ok(c.head(StatusCode::UNPROCESSABLE_ENTITY))
-        }
-        Err(error) => Err(Error::internal(error)),
-    }
-}
 
 /// A write the SPA makes alongside the bot's picture, in the transaction that attaches it (its
 /// picked bot avatar, which must never land apart from the picture rendered from it).
@@ -127,51 +83,6 @@ pub async fn create_bot(c: &Ctx, new: NewBot) -> Result<campfire_db::Result<User
             Ok(bot)
         })
         .await)
-}
-
-/// Authorization stays in the controller; validated writes use WS11's domain.
-pub async fn update(c: &mut Ctx) -> Result {
-    concerns::before_actions(c, Before::default()).await?;
-    let bot = set_bot(c).await?;
-    ensure_can_manage_bot(c, &bot).await?;
-    let submitted_url = c
-        .params
-        .get("user")
-        .and_then(Param::as_hash)
-        .filter(|params| params.contains_key("webhook_url"))
-        .map(|params| {
-            params
-                .get("webhook_url")
-                .and_then(Param::to_s)
-                .unwrap_or_default()
-        });
-    if webhook_url_changing(c, &bot, submitted_url.as_deref()).await? {
-        concerns::ensure_can_administer(c)?;
-        concerns::sudo::require_sudo_mode(c).await?;
-    }
-    let params = bot_params(c)?;
-    let agent_changes = agent_params(c);
-    let avatar = Assignment::from_params(&params, "avatar")?
-        .stage(c.app())
-        .await?;
-    let update = BotUpdate {
-        name: params.get("name").and_then(Param::to_s),
-        icon_name: icon_attribute(&params),
-        webhook_url: params
-            .contains_key("webhook_url")
-            .then(|| params.get("webhook_url").and_then(Param::to_s)),
-        agent: agent_changes,
-        avatar,
-        with_picture: None,
-    };
-    let result = update_bot(c, bot.clone(), update).await?;
-    match result {
-        Ok(()) => redirect_to_bots(c),
-        Err(campfire_db::Error::RecordInvalid(_errors)) => {
-            Ok(c.head(StatusCode::UNPROCESSABLE_ENTITY))
-        }
-        Err(error) => Err(Error::internal(error)),
-    }
 }
 
 /// What an edit gives, as `bot_params` and `agent_params` read the form: `None` where a key
@@ -337,13 +248,6 @@ fn agent_field_submitted(changes: &AgentChanges, field: &str) -> bool {
     }
 }
 
-pub async fn destroy(c: &mut Ctx) -> Result {
-    before(c).await?;
-    let bot = set_bot(c).await?;
-    remove_bot(c, bot).await?;
-    redirect_to_bots(c)
-}
-
 /// `destroy`'s writes once the gate passed: the bot deactivated, then its agent's suspension
 /// audited.
 pub async fn remove_bot(c: &Ctx, bot: User) -> Result<()> {
@@ -371,22 +275,6 @@ pub async fn remove_bot(c: &Ctx, bot: User) -> Result<()> {
         .await
         .map_err(Error::internal)?;
     Ok(())
-}
-
-/// Rails permits administrators and the owner without a sudo prompt.
-pub async fn kill_switch(c: &mut Ctx) -> Result {
-    concerns::before_actions(c, Before::default()).await?;
-    let bot = set_bot(c).await?;
-    ensure_can_manage_bot(c, &bot).await?;
-    let id = bot.id;
-    let Some(cancelled) = suspend_agent(c, &bot).await? else {
-        return Ok(c.head(StatusCode::NOT_FOUND));
-    };
-    let plural = if cancelled == 1 { "" } else { "s" };
-    c.flash().set_notice(format!(
-        "Agent suspended; {cancelled} approval{plural} cancelled."
-    ));
-    c.redirect_to(&c.url_for(&campfire_routes::edit_account_bot(id)))
 }
 
 /// `kill_switch`'s write once the gate passed: the agent suspended and its pending approvals
@@ -455,50 +343,6 @@ pub fn audit_target(bot: &User, agent: Option<&Agent>) -> Target {
         .unwrap_or_else(|| Target::from(bot))
 }
 
-/// Preserve strong-parameter scalars for WS11's before-type-cast validation.
-fn agent_params(c: &Ctx) -> AgentChanges {
-    let params = c
-        .params
-        .get("agent")
-        .map(|p| {
-            p.permit(&permit_keys(&[
-                "provider",
-                "runtime",
-                "description",
-                "daily_message_cap",
-                "daily_board_post_cap",
-                "daily_external_action_cap",
-            ]))
-        })
-        .unwrap_or_default();
-    let string = |key| {
-        params
-            .get(key)
-            .map(|p| if p.is_null() { None } else { p.to_s() })
-    };
-    let cap = |key| params.get(key).map(Param::to_json);
-    AgentChanges {
-        provider: string("provider"),
-        runtime: string("runtime"),
-        description: string("description"),
-        daily_message_cap_before_type_cast: cap("daily_message_cap"),
-        daily_board_post_cap_before_type_cast: cap("daily_board_post_cap"),
-        daily_external_action_cap_before_type_cast: cap("daily_external_action_cap"),
-        ..Default::default()
-    }
-}
-
-/// ApplicationController's chain, then `ensure_can_administer`.
-async fn before(c: &mut Ctx) -> Result<()> {
-    concerns::before_actions(c, Before::default()).await?;
-    concerns::ensure_can_administer(c)
-}
-
-/// `User.active_bots.find(params[:id])`
-async fn set_bot(c: &Ctx) -> Result<User> {
-    find_active_bot(c, "id").await
-}
-
 pub async fn find_active_bot(c: &Ctx, key: &str) -> Result<User> {
     let id = c
         .param_str(key)
@@ -514,28 +358,6 @@ pub async fn find_active_bot(c: &Ctx, key: &str) -> Result<User> {
         .await
         .map_err(Error::internal)?
         .ok_or(Error::NotFound)
-}
-
-/// `params.require(:user).permit(:name, :avatar, :icon_name, :webhook_url)`.
-fn bot_params(c: &Ctx) -> Result<ParamMap> {
-    Ok(c.params.require("user")?.permit(&permit_keys(&[
-        "name",
-        "avatar",
-        "icon_name",
-        "webhook_url",
-    ])))
-}
-
-/// String casting and normalization belong to the User owner; absent differs from nil.
-fn icon_attribute(params: &ParamMap) -> Option<Option<String>> {
-    params
-        .get("icon_name")
-        .map(|input| campfire_db::models::user::icon::normalize_input(&input.to_json()))
-}
-
-fn redirect_to_bots(c: &mut Ctx) -> Result {
-    let location = c.url_for(&campfire_routes::account_bots());
-    c.redirect_to(&location)
 }
 
 /// Rails converts a legacy bot only after the caller has authorized this management visit.
@@ -579,7 +401,4 @@ pub async fn ensure_agent(c: &Ctx, bot: &User) -> Result<Agent> {
             .map_err(Error::internal)?;
     }
     Ok(agent)
-}
-pub fn error_sentence(errors: &campfire_db::Errors) -> String {
-    campfire_presentation::helpers::to_sentence(&errors.full_messages(), " and ")
 }

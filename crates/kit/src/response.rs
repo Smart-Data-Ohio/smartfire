@@ -15,10 +15,6 @@ pub struct Response {
     pub status: StatusCode,
     pub headers: HeaderMap,
     pub body: Body,
-    /// Cached fragments in the body, in order: the ETag and gzip reuse their digests and
-    /// compressed pieces instead of working through the whole body.
-    pub cached_fragments: Vec<std::sync::Arc<String>>,
-    /// The body split at `cached_fragments`, once the kit has finished the response.
     pub(crate) page_parts: Option<std::sync::Arc<crate::deflater::splice::PageParts>>,
 }
 
@@ -55,19 +51,12 @@ impl Response {
             status,
             headers: HeaderMap::new(),
             body: Body::Empty,
-            cached_fragments: Vec::new(),
             page_parts: None,
         }
     }
 
     pub fn with_body(status: StatusCode, content_type: &str, body: impl Into<Bytes>) -> Self {
         Self::new(status).content_type(content_type).body(body)
-    }
-
-    /// Marks `fragments` (cached HTML, in body order) as appearing in the body as they are.
-    pub fn with_cached_fragments(mut self, fragments: Vec<std::sync::Arc<String>>) -> Self {
-        self.cached_fragments = fragments;
-        self
     }
 
     pub fn body(mut self, body: impl Into<Bytes>) -> Self {

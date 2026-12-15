@@ -11,18 +11,18 @@
 pub mod board_automations;
 pub mod boards;
 pub mod call_moderation;
-pub mod categories;
+
 pub mod closeds;
 pub mod directs;
 pub mod events;
-pub mod favorites;
+
 pub mod inbound_email_addresses;
 pub mod involvements;
-pub mod members;
+
 pub mod opens;
 pub mod operations;
 pub mod polls;
-pub mod reads;
+
 pub mod stage_participation;
 pub mod stage_streams;
 
@@ -31,10 +31,10 @@ pub mod slash_commands;
 
 use campfire_db::models::huddle_effects::StageRoster;
 use campfire_db::{Account, Event, Room, RoomType, User};
-use campfire_kit::{Ctx, Error, Redirect, Result, StatusCode, halt};
+use campfire_kit::{Ctx, Redirect, Result, StatusCode, halt};
 
 use crate::app::AppCtx;
-use crate::concerns::{self, Before, before_actions, cast_integer, require_current_user};
+use crate::concerns::{self, cast_integer, require_current_user};
 use crate::controllers::presenters::page::db_error;
 
 /// `room_scope`: which of `Current.user.rooms` a controller may act on.
@@ -65,20 +65,6 @@ impl Scope {
 }
 
 // --- Actions ------------------------------------------------------------------------------------
-
-/// `join`: open rooms can be rejoined by link; creation restrictions do not restrict joins.
-pub async fn join(c: &mut Ctx) -> Result {
-    before_actions(c, Before::default()).await?;
-    let id = c.param_str("id").and_then(cast_integer);
-    let joined = match id {
-        Some(id) => join_open_room(c, id).await?,
-        None => None,
-    };
-    let Some((room, _)) = joined else {
-        return inaccessible_room(c);
-    };
-    redirect_to_room(c, room.id)
-}
 
 /// `Membership::join_open` plus the joiner's sidebar and shared-layout broadcasts. `None` when
 /// the room is not an alive open room.
@@ -115,51 +101,6 @@ pub async fn join_open_room(
     Ok(Some((room, membership)))
 }
 
-/// `destroy` (RoomsController and `Rooms::DirectsController`).
-pub async fn destroy(c: &mut Ctx) -> Result {
-    before_actions(c, Before::default()).await?;
-    let room = set_room(c, Scope::All).await?;
-    ensure_can_delete(c, &room).await?;
-    if room.voice() || room.stage() {
-        return call_channels::destroy(c, room).await;
-    }
-    destroy_room(c, room).await
-}
-
-/// `destroy` inherited by `Rooms::OpensController` and `Rooms::ClosedsController`, whose
-/// `set_room` doesn't run for it: `nil.destroy` raises NoMethodError.
-pub async fn destroy_without_room(c: &mut Ctx) -> Result {
-    before_actions(c, Before::default()).await?;
-    Err(Error::internal(anyhow::anyhow!(
-        "undefined method 'destroy' for nil"
-    )))
-}
-
-pub(crate) async fn destroy_room(c: &mut Ctx, room: Room) -> Result {
-    destroy_operation(c, &room).await?;
-    match c.respond_to(&[&campfire_kit::format::HTML, &campfire_kit::format::JSON])? {
-        f if *f == campfire_kit::format::JSON => c.json(
-            StatusCode::OK,
-            &serde_json::json!({"deleted": true, "room_id": room.id}),
-        ),
-        _ => {
-            let root = c.url_for(&campfire_routes::root());
-            let notice = room
-                .name
-                .as_deref()
-                .filter(|name| !campfire_richtext::ruby::is_blank(name))
-                .map(|name| format!("Deleted #{name}"));
-            c.redirect_to_with(
-                &root,
-                Redirect {
-                    notice,
-                    ..Redirect::default()
-                },
-            )
-        }
-    }
-}
-
 pub async fn destroy_operation(c: &Ctx, room: &Room) -> Result<()> {
     if room.voice() || room.stage() {
         return call_channels::destroy_operation(c, room).await;
@@ -179,23 +120,6 @@ pub async fn destroy_operation(c: &Ctx, room: &Room) -> Result<()> {
     .await?;
     c.app().broadcasts.room_remove(room);
     Ok(())
-}
-
-pub async fn leave(c: &mut Ctx) -> Result {
-    before_actions(c, Before::default()).await?;
-    let room = set_room(c, Scope::All).await?;
-    leave_room(c, room).await
-}
-
-pub(crate) async fn leave_room(c: &mut Ctx, room: Room) -> Result {
-    leave_operation(c, &room).await?;
-    match c.respond_to(&[&campfire_kit::format::HTML, &campfire_kit::format::JSON])? {
-        f if *f == campfire_kit::format::JSON => c.json(
-            StatusCode::OK,
-            &serde_json::json!({"left":true,"room_id":room.id}),
-        ),
-        _ => c.redirect_to(&c.url_for(&campfire_routes::root())),
-    }
 }
 
 pub async fn leave_operation(c: &Ctx, room: &Room) -> Result<bool> {
@@ -324,25 +248,6 @@ pub fn ensure_can_administer(c: &mut Ctx, room: &Room) -> Result<()> {
     Ok(())
 }
 
-/// `User#can_delete_room?`: shared group history may only be deleted by an administrator.
-pub(crate) async fn ensure_can_delete(c: &mut Ctx, room: &Room) -> Result<()> {
-    let id = room.id;
-    let group = c
-        .app()
-        .db
-        .read(move |conn| Room::find(conn, id)?.direct_group_capable(conn))
-        .await
-        .map_err(db_error)?;
-    if group {
-        if !require_current_user(c)?.is_administrator() {
-            return halt(concerns::head(StatusCode::FORBIDDEN));
-        }
-        Ok(())
-    } else {
-        ensure_can_administer(c, room)
-    }
-}
-
 /// Rails audits these actions after their domain transaction commits. Audit failure must not
 /// undo a completed write; durable job insertion still belongs to the domain transaction.
 pub async fn audit_room(
@@ -405,72 +310,6 @@ pub async fn ensure_permission_to_create_rooms(c: &mut Ctx) -> Result<()> {
 }
 
 // --- Helpers ------------------------------------------------------------------------------------
-
-pub(crate) fn redirect_to_room(c: &mut Ctx, room_id: i64) -> Result {
-    let url = c.url_for(&campfire_routes::room(room_id));
-    c.redirect_to(&url)
-}
-
-/// `params.require(:room).permit(:name)`: `Some(name)` when the name was submitted.
-pub(crate) fn room_name_param(c: &Ctx) -> Result<Option<Option<String>>> {
-    room_string_param(c, "name")
-}
-
-pub(super) fn room_icon_param(c: &Ctx) -> Result<Option<Option<String>>> {
-    room_string_param(c, "icon_name")
-}
-
-fn room_string_param(c: &Ctx, attribute: &str) -> Result<Option<Option<String>>> {
-    let room = c.params.require("room")?;
-    let permitted = room.permit(&campfire_kit::permit_keys(&[attribute]));
-    // ActiveModel::Type::String uses "t"/"f" for booleans; nil remains nil, and a
-    // collection rejected by permit is absent (so updates leave the old value alone).
-    Ok(permitted.get(attribute).map(|name| match name {
-        campfire_kit::Param::Null => None,
-        campfire_kit::Param::Bool(true) => Some("t".into()),
-        campfire_kit::Param::Bool(false) => Some("f".into()),
-        value => value.to_s(),
-    }))
-}
-
-/// `params.fetch(:user_ids, [])` as ids `User.where(id:)` can match.
-pub(crate) fn user_ids_param(c: &Ctx) -> Vec<i64> {
-    c.param("user_ids")
-        .map(user_ids_from_param)
-        .unwrap_or_default()
-}
-
-/// Active Record PredicateBuilder::ArrayHandler delegates a single non-null operand
-/// back to the builder, but casts multiple operands individually as integers for IN.
-pub(super) fn user_ids_from_param(value: &campfire_kit::Param) -> Vec<i64> {
-    fn scalar(value: &campfire_kit::Param) -> Option<i64> {
-        match value {
-            campfire_kit::Param::Str(value) => cast_integer(value),
-            campfire_kit::Param::Number(value) => value.as_i64().or_else(|| {
-                value
-                    .as_f64()
-                    .filter(|id| *id >= i64::MIN as f64 && *id < -(i64::MIN as f64))
-                    .map(|id| id as i64)
-            }),
-            campfire_kit::Param::Bool(value) => Some(i64::from(*value)),
-            _ => None,
-        }
-    }
-    match value {
-        campfire_kit::Param::Array(values) => {
-            let values = values
-                .iter()
-                .filter(|value| !matches!(value, campfire_kit::Param::Null))
-                .collect::<Vec<_>>();
-            if values.len() == 1 {
-                user_ids_from_param(values[0])
-            } else {
-                values.into_iter().filter_map(scalar).collect()
-            }
-        }
-        value => scalar(value).into_iter().collect(),
-    }
-}
 
 /// `User.where(id: ids)`, as ids of existing users (in id order, like the query).
 pub(crate) fn existing_user_ids(

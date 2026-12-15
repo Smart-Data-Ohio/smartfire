@@ -49,7 +49,7 @@ async fn request(app: &TestApp, secret: &str, method: Method, path: &str) -> Rep
 }
 
 #[tokio::test]
-async fn oauth_data_mcp_accepts_access_and_rest_search_and_cable_refuse_it() {
+async fn oauth_data_mcp_accepts_access_and_rest_search_and_sync_refuse_it() {
     let app = setup().await;
     let accepted = request(&app, ACCESS, Method::POST, "/agents/mcp").await;
     assert_eq!(accepted.status.as_u16(), 200, "{}", accepted.text());
@@ -95,7 +95,7 @@ async fn oauth_data_mcp_accepts_access_and_rest_search_and_cable_refuse_it() {
     }
     use futures_util::StreamExt;
     use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-    let listener = crate::channels::tests::support::bind_listener().await;
+    let listener = crate::test_support::bind_listener().await;
     let address = listener.local_addr().unwrap();
     let service = campfire_kit::front::app_service(app.booted.router.clone());
     let shutdown = campfire_kit::front::Shutdown::when(std::future::pending());
@@ -106,16 +106,12 @@ async fn oauth_data_mcp_accepts_access_and_rest_search_and_cable_refuse_it() {
         Default::default(),
         shutdown,
     ));
-    let mut upgrade = format!("ws://{address}/cable")
+    let mut upgrade = format!("ws://{address}/api/v1/sync")
         .into_client_request()
         .unwrap();
     upgrade
         .headers_mut()
         .insert("origin", format!("http://{address}").parse().unwrap());
-    upgrade.headers_mut().insert(
-        "sec-websocket-protocol",
-        "actioncable-v1-json".parse().unwrap(),
-    );
     upgrade.headers_mut().insert(
         "authorization",
         ["Bearer", ACCESS].join(" ").parse().unwrap(),
@@ -127,8 +123,12 @@ async fn oauth_data_mcp_accepts_access_and_rest_search_and_cable_refuse_it() {
         .unwrap()
         .unwrap();
     assert_eq!(
-        frame.into_text().unwrap(),
-        r#"{"type":"disconnect","reason":"unauthorized","reconnect":false}"#
+        serde_json::from_str::<campfire_api_types::ServerFrame>(&frame.into_text().unwrap())
+            .unwrap(),
+        campfire_api_types::ServerFrame::Bye {
+            reason: "unauthorized".into(),
+            reconnect: false
+        }
     );
     server.abort();
 }

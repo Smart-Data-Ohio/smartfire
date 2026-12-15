@@ -122,11 +122,6 @@ async fn compare(key: &str) {
 }
 
 #[tokio::test]
-async fn ws12_inbox_c001_complete_named_rails_http_sequence() {
-    compare("c001").await;
-}
-
-#[tokio::test]
 async fn ws12_inbox_c005_complete_named_rails_http_sequence() {
     compare("c005").await;
 }
@@ -134,11 +129,6 @@ async fn ws12_inbox_c005_complete_named_rails_http_sequence() {
 #[tokio::test]
 async fn ws12_inbox_c010_complete_named_rails_http_sequence() {
     compare("c010").await;
-}
-
-#[tokio::test]
-async fn ws12_inbox_c013_complete_named_rails_http_sequence() {
-    compare("c013").await;
 }
 
 #[tokio::test]
@@ -159,11 +149,6 @@ async fn ws12_inbox_c017_complete_named_rails_http_sequence() {
 #[tokio::test]
 async fn ws12_inbox_c018_complete_named_rails_http_sequence() {
     compare("c018").await;
-}
-
-#[tokio::test]
-async fn ws12_inbox_c020_complete_named_rails_http_sequence() {
-    compare("c020").await;
 }
 
 fn all(

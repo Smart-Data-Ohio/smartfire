@@ -211,14 +211,6 @@ pub struct ReactionGroup<'a> {
     pub reactors: Vec<&'a UserView>,
 }
 
-/// `dom_id(room)` / `dom_id(room, prefix)`.
-pub fn room_dom_id(kind: RoomKind, id: i64, prefix: &str) -> String {
-    if prefix.is_empty() {
-        format!("{}_{id}", kind.param_key())
-    } else {
-        format!("{prefix}_{}_{id}", kind.param_key())
-    }
-}
 impl UserView {
     pub fn path(&self) -> String {
         routes::user(self.id)
@@ -307,9 +299,5 @@ impl MessageView {
 impl BoostView {
     pub fn dom_id(&self) -> String {
         format!("boost_{}", self.id)
-    }
-
-    pub fn path(&self) -> String {
-        routes::message_boost(self.message_id, self.id)
     }
 }

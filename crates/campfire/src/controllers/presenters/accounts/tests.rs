@@ -27,18 +27,10 @@ mod agent_histories;
 mod approval_decisions;
 #[path = "tests/bot_access.rs"]
 mod bot_access;
-#[path = "tests/bot_mutations.rs"]
-mod bot_mutations;
 #[path = "tests/github_connections.rs"]
 mod github_connections;
-#[path = "tests/kill_switch.rs"]
-mod kill_switch;
-#[path = "tests/member_polling.rs"]
-mod member_polling;
 #[path = "tests/navigation_inbox.rs"]
 mod navigation_inbox;
-#[path = "tests/owner_inputs.rs"]
-mod owner_inputs;
 #[path = "tests/page_read_boundaries.rs"]
 mod page_read_boundaries;
 #[path = "tests/webhook_secrets.rs"]
@@ -46,25 +38,7 @@ mod webhook_secrets;
 
 #[test]
 fn unicode_parity_sidebar_direct_names_use_ruby_sort_order() {
-    let t = crate::integrations::test_support::TestDb::new();
     let names = ["ΟΣ", "οςa"];
-    let secrets = rails_compat::Secrets::new("unicode-fixture-secret");
-    let members =
-        t.db.read_blocking(|c| {
-            ["david", "jason"]
-                .into_iter()
-                .zip(names)
-                .map(|(label, name)| {
-                    let mut user = campfire_db::User::find(
-                        c,
-                        crate::integrations::test_support::TestDb::id(label),
-                    )?;
-                    user.name = name.into();
-                    Ok(super::super::user_summary(&secrets, &user))
-                })
-                .collect::<campfire_db::Result<Vec<_>>>()
-        })
-        .unwrap();
     let oracle: serde_json::Value = serde_json::from_str(include_str!(
         "../../../../../../vectors/unicode_casing_parity.json"
     ))
@@ -76,7 +50,10 @@ fn unicode_parity_sidebar_direct_names_use_ruby_sort_order() {
         .map(|v| v.as_str().unwrap())
         .collect::<Vec<_>>()
         .join(", ");
-    assert_eq!(super::sidebar_direct_label(None, &members), expected);
+    assert_eq!(
+        super::sidebar_direct_label_for_names(None, &names),
+        expected
+    );
 }
 
 struct Test {
@@ -323,12 +300,6 @@ impl Browser<'_> {
             .await;
     }
 
-    async fn expire_sudo_access(&mut self) {
-        let now = self.test.booted.app.clock.now().as_second();
-        self.set_sudo_verified_at(now - crate::concerns::session_keys::SUDO_TIMEOUT.as_secs())
-            .await;
-    }
-
     // Preserve the browser's CSRF state and the signed session.
     async fn set_sudo_verified_at(&mut self, epoch: i64) {
         use campfire_kit::Crypto;
@@ -432,16 +403,6 @@ impl Browser<'_> {
             Some(("application/json", "{}".into())),
         )
         .await
-    }
-
-    async fn confirm_sudo(&mut self) {
-        let reply = self
-            .json(
-                "/api/v1/sudo",
-                serde_json::json!({"kind": "password", "password": PASSWORD}),
-            )
-            .await;
-        assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
     }
 }
 
@@ -902,224 +863,6 @@ async fn first_run_sets_up_the_account() {
 // --- Account ---------------------------------------------------------------------------------------
 
 #[tokio::test]
-async fn administers_the_account() {
-    let test = boot_seed("default").await.expect("seed");
-    let mut admin = test.browser("198.51.100.11");
-    admin.sign_in(&test.label("emails.david")).await;
-    admin.confirm_sudo().await;
-    let action = format!("/account.{}", test.label("accounts.signal"));
-    assert_redirect(
-        &admin
-            .form("patch", &action, &[("account[name]", "Renamed")])
-            .await,
-        "http://campfire.test/account/edit",
-    );
-    assert_redirect(
-        &admin.form("post", "/account/join_code", &[]).await,
-        "http://campfire.test/account/edit",
-    );
-    assert_redirect(
-        &admin
-            .form(
-                "patch",
-                "/account/custom_styles",
-                &[("account[custom_styles]", "body { --x: 1 }")],
-            )
-            .await,
-        "http://campfire.test/account/custom_styles/edit",
-    );
-    let account = test
-        .booted
-        .app
-        .db
-        .read(campfire_db::Account::first)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(account.name, "Renamed");
-    assert_eq!(account.custom_styles.as_deref(), Some("body { --x: 1 }"));
-    assert_ne!(account.join_code, test.label("join_codes.signal"));
-    let mut member = test.browser("198.51.100.12");
-    member.sign_in(&test.label("emails.kevin")).await;
-    assert_eq!(
-        member
-            .form("patch", &action, &[("account[name]", "Mine")])
-            .await
-            .status,
-        StatusCode::FORBIDDEN
-    );
-}
-
-#[tokio::test]
-async fn ws11_key_rotation_requires_sudo_and_shows_the_key_once() {
-    let test = boot_seed("default")
-        .await
-        .expect("build default parity seed");
-    let mut admin = test.browser("198.51.100.113");
-    admin.sign_in(&test.label("emails.david")).await;
-    admin.expire_sudo_access().await;
-    let bot_id: i64 = test.label("users.bender").parse().unwrap();
-    let path = format!("/account/bots/{bot_id}/key");
-    let old_key = test.label("bot_keys.bender");
-    let response = admin.form("put", &path, &[]).await;
-    assert_redirect(&response, "http://campfire.test/app/sudo/new");
-    assert!(
-        test.booted
-            .app
-            .db
-            .read({
-                let old_key = old_key.clone();
-                move |conn| campfire_db::User::authenticate_bot(conn, &old_key)
-            })
-            .await
-            .unwrap()
-            .is_some()
-    );
-    assert_redirect(
-        &admin.get("/sudo/new").await,
-        "http://campfire.test/app/sudo/new",
-    );
-    let confirmed = admin
-        .json(
-            "/api/v1/sudo",
-            serde_json::json!({"kind": "password", "password": PASSWORD}),
-        )
-        .await;
-    assert_eq!(confirmed.status, StatusCode::OK, "{}", confirmed.text());
-    assert_eq!(
-        json(&confirmed)["retry"],
-        serde_json::json!({"method": "PUT", "path": path, "returnTo": "/app/"})
-    );
-    // The held write runs only when it's sent again.
-    assert!(
-        test.booted
-            .app
-            .db
-            .read({
-                let old_key = old_key.clone();
-                move |conn| campfire_db::User::authenticate_bot(conn, &old_key)
-            })
-            .await
-            .unwrap()
-            .is_some()
-    );
-    let response = admin.form("put", &path, &[]).await;
-    assert_eq!(response.status, StatusCode::OK);
-    assert_eq!(response.headers.get("cache-control").unwrap(), "no-store");
-    assert_eq!(response.headers.get("pragma").unwrap(), "no-cache");
-    let payload: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
-    let new_key = payload["bot_key"].as_str().unwrap().to_owned();
-    assert_ne!(new_key, old_key);
-    let (new_valid, old_valid, plaintext, audit) = test
-        .booted
-        .app
-        .db
-        .read({
-            let new_key = new_key.clone();
-            let old_key = old_key.clone();
-            move |conn| {
-                Ok((
-                    campfire_db::User::authenticate_bot(conn, &new_key)?.is_some(),
-                    campfire_db::User::authenticate_bot(conn, &old_key)?.is_some(),
-                    conn.query_row("SELECT bot_token FROM users WHERE id=?", [bot_id], |r| {
-                        r.get::<_, Option<String>>(0)
-                    })?,
-                    conn.query_row(
-                        "SELECT COUNT(*) FROM audit_logs WHERE action='agent.credential.reset'",
-                        [],
-                        |r| r.get::<_, i64>(0),
-                    )?,
-                ))
-            }
-        })
-        .await
-        .unwrap();
-    assert!(new_valid);
-    assert!(!old_valid);
-    assert_eq!(plaintext, None);
-    assert_eq!(audit, 1);
-    for page in [
-        "/account/bots".to_string(),
-        format!("/account/bots/{bot_id}/edit"),
-        format!("/account/bots/{bot_id}/credentials"),
-        format!("/account/bots/{bot_id}/grants"),
-    ] {
-        let response = admin.get(&page).await;
-        assert_eq!(response.status, StatusCode::FOUND, "{page}");
-        for secret in [&old_key, &new_key] {
-            assert!(
-                !response.text().contains(secret),
-                "{page} reveals a bot key after rotation"
-            );
-        }
-    }
-}
-
-#[tokio::test]
-async fn manages_bots() {
-    let test = boot_seed("default").await.expect("seed");
-    let mut admin = test.browser("198.51.100.13");
-    admin.sign_in(&test.label("emails.david")).await;
-    admin.grant_sudo_access().await;
-    let created = admin
-        .form(
-            "post",
-            "/account/bots",
-            &[
-                ("user[name]", "Robo"),
-                ("user[webhook_url]", "https://example.com/robo"),
-            ],
-        )
-        .await;
-    assert_eq!(created.status, StatusCode::CREATED);
-    assert_eq!(created.header("cache-control"), Some("no-store"));
-    let payload: serde_json::Value = serde_json::from_slice(&created.body).unwrap();
-    assert!(payload["bot_key"].as_str().is_some());
-    let bender = test.label("users.bender");
-    let id = bender.parse::<i64>().unwrap();
-    let action = format!("/account/bots/{bender}");
-    assert_redirect(
-        &admin
-            .form("patch", &action, &[("user[name]", "Bender 2")])
-            .await,
-        "http://campfire.test/account/bots",
-    );
-    let old = test
-        .booted
-        .app
-        .db
-        .read(move |conn| campfire_db::User::find(conn, id))
-        .await
-        .unwrap();
-    assert_eq!(old.name, "Bender 2");
-    let reset = admin.form("put", &format!("{action}/key"), &[]).await;
-    assert_eq!(reset.status, StatusCode::OK);
-    assert_eq!(reset.header("cache-control"), Some("no-store"));
-    let new = test
-        .booted
-        .app
-        .db
-        .read(move |conn| campfire_db::User::find(conn, id))
-        .await
-        .unwrap();
-    assert_ne!(old.bot_token_digest, new.bot_token_digest);
-    assert_redirect(
-        &admin.form("delete", &action, &[]).await,
-        "http://campfire.test/account/bots",
-    );
-    assert!(
-        !test
-            .booted
-            .app
-            .db
-            .read(move |conn| campfire_db::User::find(conn, id))
-            .await
-            .unwrap()
-            .is_active()
-    );
-}
-
-#[tokio::test]
 async fn serves_the_account_logo_and_avatars() {
     let Some(test) = boot_seed("default").await else {
         return;
@@ -1183,76 +926,6 @@ async fn serves_the_account_logo_and_avatars() {
 }
 
 // --- Users -----------------------------------------------------------------------------------------
-
-#[tokio::test]
-async fn bans_and_unbans() {
-    let Some(test) = boot_seed("default").await else {
-        return;
-    };
-    let mut admin = test.browser("198.51.100.16");
-    admin.sign_in(&test.label("emails.david")).await;
-    admin.confirm_sudo().await;
-    let jz = test.label("users.jz");
-
-    // WS19's verified sessions use loopback addresses. This scenario bans a public client;
-    // Rails rejects private/internal IPs before applying the ban.
-    let user_id: i64 = jz.parse().unwrap();
-    test.booted
-        .app
-        .db
-        .write(move |tx| {
-            tx.conn().execute(
-                "UPDATE sessions SET ip_address = ? WHERE user_id = ?",
-                rusqlite::params!["198.51.100.160", user_id],
-            )?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-    let action = format!("/users/{jz}/ban");
-
-    assert_redirect(
-        &admin.form("post", &action, &[]).await,
-        &format!("http://campfire.test/users/{jz}"),
-    );
-
-    assert_redirect(
-        &admin.form("delete", &action, &[]).await,
-        &format!("http://campfire.test/users/{jz}"),
-    );
-}
-
-#[tokio::test]
-async fn autocompletes_users() {
-    let Some(test) = boot_seed("default").await else {
-        return;
-    };
-    let mut browser = test.browser("198.51.100.17");
-    browser.sign_in(&test.label("emails.david")).await;
-    let html = browser.get("/autocompletable/users?filter=a").await;
-    // WS8bm2: the pinned Markdown endpoint has only JSON templates (slash.json oracle).
-    assert_eq!(html.status, StatusCode::NOT_ACCEPTABLE);
-    let json = browser.get("/autocompletable/users.json?query=a").await;
-    assert_eq!(
-        json.header("content-type"),
-        Some("application/json; charset=utf-8")
-    );
-    assert!(json.header("x-total-count").is_some());
-    let users: serde_json::Value = serde_json::from_slice(&json.body).unwrap();
-    assert!(users.as_array().unwrap().iter().all(|user| {
-        user["avatar_url"]
-            .as_str()
-            .unwrap()
-            .starts_with("http://campfire.test/users/")
-    }));
-    assert_eq!(
-        browser
-            .get("/autocompletable/users?room_id=999999")
-            .await
-            .status,
-        StatusCode::NOT_FOUND
-    );
-}
 
 #[tokio::test]
 async fn qr_codes_and_the_pwa() {
@@ -1390,9 +1063,3 @@ fn browser_cookie_deletion_requires_real_attribute() {
         "session_token=; expires=Thu, 01 Jan 1970 00:00:00 GMT"
     ));
 }
-
-#[path = "tests/sidebar_review.rs"]
-mod sidebar_review;
-
-#[path = "tests/navigation_followups.rs"]
-mod navigation_followups;

@@ -1,6 +1,4 @@
-//! The S2 thread endpoints on `/api/v1` (`campfire_api::threads`). Each answers in the
-//! contract's shape and publishes its JSON twin, and the classic frames of every thread broadcast
-//! these touch are byte-for-byte the same with the sync engine on.
+//! Thread membership, permissions and sync events.
 
 use axum::http::{Method, StatusCode};
 use campfire_api_types as api;
@@ -882,10 +880,6 @@ async fn deleting_a_thread_clears_its_parents_indicator() {
     assert_eq!(changed.thread, None);
     server.abort();
 }
-
-/// The classic frames of the thread actions: joining, a reply (its append, the parent's
-/// indicator and the member's unread ping), a reply's deletion (the refresh pings), and a
-/// thread's creation, change and deletion.
 
 #[tokio::test]
 async fn a_board_posts_owner_may_rename_it_and_boards_take_no_threads() {
@@ -2091,19 +2085,6 @@ async fn private_thread_creation_conflicts_do_not_reveal_hidden_children() {
             },
             "{}",
             response.text()
-        );
-        let classic = kevin.write(json_body(Method::POST, &format!("/rooms/{DESIGNERS}/threads.json"),
-            &json!({"thread":{"parent_message_id":UNTHREADED,"name":"Fresh child"},
-                "message":{"client_message_id":format!("private-classic-conflict-{n}"),"markdown_source":"Fresh reply"}}))).await;
-        assert_eq!(
-            classic.status,
-            if visible {
-                StatusCode::CONFLICT
-            } else {
-                StatusCode::NOT_FOUND
-            },
-            "{}",
-            classic.text()
         );
         if visible {
             a.db()

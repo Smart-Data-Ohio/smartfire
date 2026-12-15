@@ -1,7 +1,4 @@
-//! Channel event JSON reads and writes against the classic controller over identical frozen
-//! databases. Real writer callbacks and durable jobs run; remote job workers are stopped.
-
-use std::time::Duration;
+//! Channel event API responses, writer callbacks and durable jobs on the frozen seed.
 
 use axum::http::{Method, StatusCode};
 use campfire_api_types as api;
@@ -87,46 +84,6 @@ fn fields(reply: &Reply) -> std::collections::BTreeMap<String, Vec<String>> {
     fields
 }
 
-/// Use actual classic form encoding, including its hidden false checkbox and optional scope.
-fn classic_form(method: Method, path: &str, body: &Value) -> Req {
-    let names = [
-        ("title", "title"),
-        ("description", "description"),
-        ("startsAt", "starts_at"),
-        ("endsAt", "ends_at"),
-        ("timeZone", "time_zone"),
-        ("venueRoomId", "venue_room_id"),
-        ("recurrenceRule", "recurrence_rule"),
-        ("recurrenceUntil", "recurrence_until"),
-        ("meetLinkRequested", "meet_link_requested"),
-    ];
-    let mut owned = Vec::new();
-    for (json_key, form_key) in names {
-        if let Some(value) = body.get(json_key) {
-            let text = match value {
-                Value::Null => String::new(),
-                Value::Bool(value) => if *value { "1" } else { "0" }.to_string(),
-                Value::String(value) => value.clone(),
-                other => other.to_string(),
-            };
-            owned.push((format!("event[{form_key}]"), text));
-        }
-    }
-    for (json_key, form_key) in [
-        ("updateScope", "update_scope"),
-        ("cancelScope", "cancel_scope"),
-    ] {
-        if let Some(value) = body[json_key].as_str() {
-            owned.push((form_key.to_string(), value.to_string()));
-        }
-    }
-    let pairs: Vec<_> = owned
-        .iter()
-        .map(|(name, value)| (name.as_str(), value.as_str()))
-        .collect();
-    Req::new(method, path).form(&pairs)
-}
-
 fn rows(conn: &Connection, query: &str) -> campfire_db::Result<Value> {
     let mut statement = conn.prepare(query)?;
     let columns = statement.column_count();
@@ -161,60 +118,11 @@ async fn snapshot(a: &TestApp) -> Value {
             "calendarCopies": rows(conn, "SELECT * FROM event_calendar_entries ORDER BY id")?,
             "activity": rows(conn, "SELECT * FROM activity_items WHERE source_type='Event' ORDER BY id")?,
             "references": rows(conn, "SELECT * FROM event_references ORDER BY id")?,
-            // A normal message allocates a random client id; every persisted content field is
-            // compared, and the capture replaces only that corresponding random DOM key.
             "messages": rows(conn, "SELECT id,room_id,creator_id,markdown_source,created_at,updated_at FROM messages WHERE markdown_source LIKE 'Scheduled an event:%' ORDER BY id")?,
             "richtext": rows(conn, "SELECT * FROM action_text_rich_texts WHERE record_type='Message' ORDER BY id")?,
             "jobs": rows(conn, "SELECT job_class,arguments,queue_name,payload_version,status,run_at FROM background_jobs ORDER BY id")?,
         }))
     }).await.unwrap()
-}
-
-async fn frames(
-    a: &TestApp,
-    capture: &campfire_cable::pubsub::PublicationCapture,
-) -> Vec<(String, String)> {
-    tokio::time::timeout(
-        Duration::from_secs(5),
-        a.booted.app.broadcasts.settle_sync(),
-    )
-    .await
-    .expect("deferred sync readers settled");
-    let keys = a.db().read(|conn| {
-        Ok(conn.prepare("SELECT client_message_id FROM messages WHERE markdown_source LIKE 'Scheduled an event:%' ORDER BY id")?
-            .query_map([], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?)
-    }).await.unwrap();
-    capture
-        .take()
-        .into_iter()
-        .map(|(stream, mut frame)| {
-            for (index, key) in keys.iter().enumerate() {
-                frame = frame.replace(key, &format!("announcement-{index}"));
-            }
-            (stream, frame)
-        })
-        .collect()
-}
-
-async fn same_state(
-    classic: &TestApp,
-    next: &TestApp,
-    classic_capture: &campfire_cable::pubsub::PublicationCapture,
-    next_capture: &campfire_cable::pubsub::PublicationCapture,
-    step: &str,
-) -> Vec<(String, String)> {
-    assert_eq!(
-        snapshot(classic).await,
-        snapshot(next).await,
-        "{step}: persisted rows and durable jobs"
-    );
-    let expected = frames(classic, classic_capture).await;
-    assert_eq!(
-        expected,
-        frames(next, next_capture).await,
-        "{step}: real classic broadcasts"
-    );
-    expected
 }
 
 async fn arrange_callbacks(a: &TestApp) {
@@ -227,49 +135,22 @@ async fn arrange_callbacks(a: &TestApp) {
         .await;
 }
 
-async fn create_pair(classic: &mut Browser<'_>, next: &mut Browser<'_>, body: &Value) -> i64 {
+async fn create_event(next: &mut Browser<'_>, body: &Value) -> i64 {
     let path = format!("/rooms/{DESIGNERS}/events");
-    let expected = classic.write(classic_form(Method::POST, &path, body)).await;
-    assert_eq!(expected.status, StatusCode::FOUND, "{}", expected.text());
     let created = send(next, Method::POST, &format!("/api/v1{path}"), body).await;
     assert_eq!(created.status, StatusCode::CREATED, "{}", created.text());
     let detail: Value = parse(&created);
-    let id = detail["event"]["id"].as_i64().expect("created event id");
-    assert!(
-        expected
-            .location()
-            .unwrap()
-            .ends_with(&format!("{path}/{id}"))
-    );
-    id
+    detail["event"]["id"].as_i64().expect("created event id")
 }
 
-async fn update_pair(classic: &mut Browser<'_>, next: &mut Browser<'_>, id: i64, body: &Value) {
+async fn update_event(next: &mut Browser<'_>, id: i64, body: &Value) {
     let path = format!("/rooms/{DESIGNERS}/events/{id}");
-    let expected = classic
-        .write(classic_form(Method::PATCH, &path, body))
-        .await;
-    assert_eq!(expected.status, StatusCode::FOUND, "{}", expected.text());
-    assert!(expected.location().unwrap().ends_with(&path));
     let detail = ok(&send(next, Method::PATCH, &format!("/api/v1{path}"), body).await);
     assert_eq!(detail["event"]["id"], id);
 }
 
-async fn respond_pair(
-    classic: &mut Browser<'_>,
-    next: &mut Browser<'_>,
-    id: i64,
-    response: &str,
-    future: bool,
-) {
+async fn respond_event(next: &mut Browser<'_>, id: i64, response: &str, future: bool) {
     let path = format!("/rooms/{DESIGNERS}/events/{id}/attendance");
-    let expected = classic
-        .write(Req::new(Method::PATCH, &path).form(&[
-            ("response", response),
-            ("apply_to_future", if future { "1" } else { "0" }),
-        ]))
-        .await;
-    assert_eq!(expected.status, StatusCode::FOUND, "{}", expected.text());
     let attendance = ok(&send(
         next,
         Method::PUT,
@@ -280,38 +161,24 @@ async fn respond_pair(
     assert_eq!(attendance["response"], response);
 }
 
-async fn cancel_pair(classic: &mut Browser<'_>, next: &mut Browser<'_>, id: i64, scope: &str) {
+async fn cancel_event(next: &mut Browser<'_>, id: i64, scope: &str) {
     let path = format!("/rooms/{DESIGNERS}/events/{id}/cancel");
     let body = json!({"cancelScope": scope});
-    let expected = classic
-        .write(classic_form(Method::PATCH, &path, &body))
-        .await;
-    assert_eq!(expected.status, StatusCode::FOUND, "{}", expected.text());
     let detail = ok(&send(next, Method::PATCH, &format!("/api/v1{path}"), &body).await);
     assert_eq!(detail["event"]["cancelled"], true);
 }
 
 #[tokio::test]
-async fn spa_api_events_create_update_cancel_and_respond_match_classic_side_effects() {
-    let (Some(classic), Some(next)) = (app().await, app().await) else {
+async fn spa_api_events_create_update_cancel_and_respond_side_effects() {
+    let Some(next) = app().await else {
         return;
     };
-    arrange_callbacks(&classic).await;
     arrange_callbacks(&next).await;
-    let mut old_david = classic.sign_in(DAVID).await;
     let mut new_david = next.sign_in(DAVID).await;
-    let mut old_kevin = classic.sign_in(KEVIN).await;
     let mut new_kevin = next.sign_in(KEVIN).await;
-    for browser in [
-        &mut old_david,
-        &mut new_david,
-        &mut old_kevin,
-        &mut new_kevin,
-    ] {
+    for browser in [&mut new_david, &mut new_kevin] {
         browser.authenticity_token().await;
     }
-    let old_capture = classic.booted.app.cable.capture_every_publication();
-    let new_capture = next.booted.app.cable.capture_every_publication();
     let mut body = event_body(
         "API parity planning",
         "2026-03-10T09:00",
@@ -319,13 +186,14 @@ async fn spa_api_events_create_update_cancel_and_respond_match_classic_side_effe
     );
     body["venueRoomId"] = json!(VENUE);
     body["meetLinkRequested"] = json!(true);
-    let id = create_pair(&mut old_david, &mut new_david, &body).await;
-    let publications = same_state(&classic, &next, &old_capture, &new_capture, "create").await;
-    assert!(
-        !publications.is_empty(),
-        "creation publishes activity and channel announcement"
-    );
+    let id = create_event(&mut new_david, &body).await;
     let state = snapshot(&next).await;
+    for key in ["messages", "activity", "references"] {
+        assert!(
+            !state[key].as_array().unwrap().is_empty(),
+            "missing event {key}"
+        );
+    }
     assert!(
         state["jobs"]
             .as_array()
@@ -345,23 +213,14 @@ async fn spa_api_events_create_update_cancel_and_respond_match_classic_side_effe
         "announcement has an event card reference"
     );
 
-    respond_pair(&mut old_kevin, &mut new_kevin, id, "maybe", false).await;
-    same_state(&classic, &next, &old_capture, &new_capture, "respond").await;
+    respond_event(&mut new_kevin, id, "maybe", false).await;
     let before_repeat = snapshot(&next).await;
-    respond_pair(&mut old_kevin, &mut new_kevin, id, "maybe", false).await;
+    respond_event(&mut new_kevin, id, "maybe", false).await;
     assert_eq!(
         snapshot(&next).await,
         before_repeat,
         "identical response enqueues nothing and changes no rows"
     );
-    same_state(
-        &classic,
-        &next,
-        &old_capture,
-        &new_capture,
-        "repeat response",
-    )
-    .await;
 
     body["title"] = json!("Revised planning");
     body["description"] = Value::Null;
@@ -369,37 +228,27 @@ async fn spa_api_events_create_update_cancel_and_respond_match_classic_side_effe
     body["endsAt"] = json!("2026-03-10T12:00");
     // Classic edits ignore supplied zone and parse local times in the event's stored zone.
     body["timeZone"] = json!("Hawaii");
-    update_pair(&mut old_david, &mut new_david, id, &body).await;
-    same_state(&classic, &next, &old_capture, &new_capture, "update").await;
+    update_event(&mut new_david, id, &body).await;
 
-    for a in [&classic, &next] {
+    {
+        let a = &next;
         a.db().write(move |tx| {
             tx.conn().execute("INSERT INTO event_calendar_entries (event_id,user_id,google_event_id,created_at,updated_at) VALUES (?,?,'private-copy','2026-03-02 16:00:00','2026-03-02 16:00:00')", rusqlite::params![id,KEVIN])?;
             Ok(())
         }).await.unwrap();
     }
-    cancel_pair(&mut old_david, &mut new_david, id, "this_event").await;
-    same_state(&classic, &next, &old_capture, &new_capture, "cancel").await;
+    cancel_event(&mut new_david, id, "this_event").await;
     let before_repeat = snapshot(&next).await;
-    cancel_pair(&mut old_david, &mut new_david, id, "this_event").await;
+    cancel_event(&mut new_david, id, "this_event").await;
     assert_eq!(
         snapshot(&next).await,
         before_repeat,
         "repeat cancellation is a no-op"
     );
-    same_state(&classic, &next, &old_capture, &new_capture, "repeat cancel").await;
 
     let mut empty_description = event_body("Blank description", "2026-03-11T09:00", None);
     empty_description["description"] = Value::Null;
-    let blank_id = create_pair(&mut old_david, &mut new_david, &empty_description).await;
-    same_state(
-        &classic,
-        &next,
-        &old_capture,
-        &new_capture,
-        "blank textarea create",
-    )
-    .await;
+    let blank_id = create_event(&mut new_david, &empty_description).await;
     let saved = next
         .db()
         .read(move |conn| Ok(CalendarEvent::find(conn, blank_id)?.description))
@@ -545,7 +394,7 @@ async fn spa_api_events_list_and_details_match_every_classic_presenter_fact() {
 }
 
 #[tokio::test]
-async fn spa_api_events_form_defaults_values_and_scopes_match_classic_forms() {
+async fn spa_api_events_form_defaults_values_and_scopes_forms() {
     let Some(a) = app().await else { return };
     arrange_reads(&a).await;
     let mut david = a.sign_in(DAVID).await;
@@ -688,26 +537,16 @@ async fn editable_body(browser: &mut Browser<'_>, id: i64, scope: &str) -> Value
 }
 
 #[tokio::test]
-async fn spa_api_events_series_scopes_and_response_propagation_match_classic() {
-    let (Some(classic), Some(next)) = (app().await, app().await) else {
+async fn spa_api_events_series_scopes_and_response_propagation() {
+    let Some(next) = app().await else {
         return;
     };
-    arrange_callbacks(&classic).await;
     arrange_callbacks(&next).await;
-    let mut old_david = classic.sign_in(DAVID).await;
     let mut new_david = next.sign_in(DAVID).await;
-    let mut old_kevin = classic.sign_in(KEVIN).await;
     let mut new_kevin = next.sign_in(KEVIN).await;
-    for browser in [
-        &mut old_david,
-        &mut new_david,
-        &mut old_kevin,
-        &mut new_kevin,
-    ] {
+    for browser in [&mut new_david, &mut new_kevin] {
         browser.authenticity_token().await;
     }
-    let old_capture = classic.booted.app.cable.capture_every_publication();
-    let new_capture = next.booted.app.cable.capture_every_publication();
     let mut body = event_body(
         "Weekly parity",
         "2026-03-03T09:00",
@@ -715,15 +554,7 @@ async fn spa_api_events_series_scopes_and_response_propagation_match_classic() {
     );
     body["recurrenceRule"] = json!("weekly");
     body["recurrenceUntil"] = json!("2026-03-24");
-    let head = create_pair(&mut old_david, &mut new_david, &body).await;
-    same_state(
-        &classic,
-        &next,
-        &old_capture,
-        &new_capture,
-        "create weekly series",
-    )
-    .await;
+    let head = create_event(&mut new_david, &body).await;
     let ids = series_ids(&next, head).await;
     assert_eq!(ids.len(), 4);
     let invitations=next.db().read(move |conn| {
@@ -733,30 +564,14 @@ async fn spa_api_events_series_scopes_and_response_propagation_match_classic() {
         invitations, 0,
         "a series sends invitations only for its head"
     );
-    respond_pair(&mut old_kevin, &mut new_kevin, head, "maybe", false).await;
-    same_state(
-        &classic,
-        &next,
-        &old_capture,
-        &new_capture,
-        "head automatically responds to all future",
-    )
-    .await;
+    respond_event(&mut new_kevin, head, "maybe", false).await;
     assert!(
         event_responses(&next, head, KEVIN)
             .await
             .iter()
             .all(|(_, response)| response.as_deref() == Some("maybe"))
     );
-    respond_pair(&mut old_kevin, &mut new_kevin, ids[1], "declined", false).await;
-    same_state(
-        &classic,
-        &next,
-        &old_capture,
-        &new_capture,
-        "follower responds only to itself",
-    )
-    .await;
+    respond_event(&mut new_kevin, ids[1], "declined", false).await;
     assert_eq!(
         event_responses(&next, head, KEVIN)
             .await
@@ -765,15 +580,7 @@ async fn spa_api_events_series_scopes_and_response_propagation_match_classic() {
             .collect::<Vec<_>>(),
         ["maybe", "declined", "maybe", "maybe"]
     );
-    respond_pair(&mut old_kevin, &mut new_kevin, ids[2], "going", true).await;
-    same_state(
-        &classic,
-        &next,
-        &old_capture,
-        &new_capture,
-        "follower applies to later occurrences",
-    )
-    .await;
+    respond_event(&mut new_kevin, ids[2], "going", true).await;
     assert_eq!(
         event_responses(&next, head, KEVIN)
             .await
@@ -785,21 +592,12 @@ async fn spa_api_events_series_scopes_and_response_propagation_match_classic() {
 
     let mut changes = editable_body(&mut new_david, ids[1], "this_event").await;
     changes["title"] = json!("One exception");
-    update_pair(&mut old_david, &mut new_david, ids[1], &changes).await;
-    same_state(&classic, &next, &old_capture, &new_capture, "local edit").await;
+    update_event(&mut new_david, ids[1], &changes).await;
     let mut changes = editable_body(&mut new_david, ids[2], "this_and_following").await;
     changes["title"] = json!("Later planning");
     changes["startsAt"] = json!("2026-03-17T11:00");
     changes["endsAt"] = json!("2026-03-17T12:00");
-    update_pair(&mut old_david, &mut new_david, ids[2], &changes).await;
-    same_state(
-        &classic,
-        &next,
-        &old_capture,
-        &new_capture,
-        "following edit shifts later rows",
-    )
-    .await;
+    update_event(&mut new_david, ids[2], &changes).await;
     let earlier = ok(&new_david
         .send(get(&format!("/api/v1/rooms/{DESIGNERS}/events/{head}")))
         .await);
@@ -813,29 +611,13 @@ async fn spa_api_events_series_scopes_and_response_propagation_match_classic() {
     let mut changes = editable_body(&mut new_david, head, "this_and_following").await;
     changes["recurrenceRule"] = json!("biweekly");
     changes["recurrenceUntil"] = json!("2026-03-31");
-    update_pair(&mut old_david, &mut new_david, head, &changes).await;
-    same_state(
-        &classic,
-        &next,
-        &old_capture,
-        &new_capture,
-        "head changes recurrence and preserves response exceptions",
-    )
-    .await;
+    update_event(&mut new_david, head, &changes).await;
     let following = series_ids(&next, head).await;
     assert!(
         following.contains(&ids[1]),
         "differently-responded follower identity survives rematerialization"
     );
-    cancel_pair(&mut old_david, &mut new_david, head, "this_and_following").await;
-    same_state(
-        &classic,
-        &next,
-        &old_capture,
-        &new_capture,
-        "cancel following",
-    )
-    .await;
+    cancel_event(&mut new_david, head, "this_and_following").await;
     let cancelled = next
         .db()
         .read(move |conn| {
@@ -850,15 +632,12 @@ async fn spa_api_events_series_scopes_and_response_propagation_match_classic() {
 }
 
 #[tokio::test]
-async fn spa_api_events_create_validation_keys_messages_and_no_writes_match_classic() {
-    let (Some(classic), Some(next)) = (app().await, app().await) else {
+async fn spa_api_events_create_validation_keys_messages_and_no_writes() {
+    let Some(next) = app().await else {
         return;
     };
-    let mut old = classic.sign_in(DAVID).await;
     let mut new = next.sign_in(DAVID).await;
-    old.authenticity_token().await;
     new.authenticity_token().await;
-    let old_before = snapshot(&classic).await;
     let new_before = snapshot(&next).await;
     let base = event_body("Validation", "2026-03-03T09:00", Some("2026-03-03T10:00"));
     let mut cases = Vec::new();
@@ -910,19 +689,6 @@ async fn spa_api_events_create_validation_keys_messages_and_no_writes_match_clas
         "would create 53 occurrences (maximum 52); pick an earlier end date",
     ));
     for (body, field, message) in cases {
-        let expected = old
-            .write(classic_form(
-                Method::POST,
-                &format!("/rooms/{DESIGNERS}/events"),
-                &body,
-            ))
-            .await;
-        assert_eq!(
-            expected.status,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "{}",
-            expected.text()
-        );
         let actual = send(
             &mut new,
             Method::POST,
@@ -938,11 +704,6 @@ async fn spa_api_events_create_validation_keys_messages_and_no_writes_match_clas
             "field {field}: {errors:?}"
         );
         assert_eq!(
-            snapshot(&classic).await,
-            old_before,
-            "classic rejected create has no side effects"
-        );
-        assert_eq!(
             snapshot(&next).await,
             new_before,
             "API rejected create has no side effects"
@@ -952,18 +713,6 @@ async fn spa_api_events_create_validation_keys_messages_and_no_writes_match_clas
     // Both writers reject unknown zones without committing any rows.
     let mut unknown_zone = base.clone();
     unknown_zone["timeZone"] = json!("Not/AZone");
-    let expected = old
-        .write(classic_form(
-            Method::POST,
-            &format!("/rooms/{DESIGNERS}/events"),
-            &unknown_zone,
-        ))
-        .await;
-    assert_eq!(
-        expected.status,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "legacy invalid-zone write"
-    );
     let actual = send(
         &mut new,
         Method::POST,
@@ -972,20 +721,16 @@ async fn spa_api_events_create_validation_keys_messages_and_no_writes_match_clas
     )
     .await;
     assert_eq!(fields(&actual)["timeZone"], vec!["is invalid".to_string()]);
-    assert_eq!(snapshot(&classic).await, old_before);
     assert_eq!(snapshot(&next).await, new_before);
 }
 
 #[tokio::test]
 async fn spa_api_events_series_invalid_edits_preserve_classic_guards() {
-    let (Some(classic), Some(next)) = (app().await, app().await) else {
+    let Some(next) = app().await else {
         return;
     };
-    arrange_reads(&classic).await;
     arrange_reads(&next).await;
-    let mut old = classic.sign_in(DAVID).await;
     let mut new = next.sign_in(DAVID).await;
-    old.authenticity_token().await;
     new.authenticity_token().await;
     let mut cases = Vec::new();
     let mut body = editable_body(&mut new, HEAD, "this_event").await;
@@ -1038,17 +783,9 @@ async fn spa_api_events_series_invalid_edits_preserve_classic_guards() {
         "recurrence_rule",
         "can only be set when scheduling a new event",
     ));
-    let old_before = snapshot(&classic).await;
     let new_before = snapshot(&next).await;
     for (id, body, field, message) in cases {
         let path = format!("/rooms/{DESIGNERS}/events/{id}");
-        let expected = old.write(classic_form(Method::PATCH, &path, &body)).await;
-        assert_eq!(
-            expected.status,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "{}",
-            expected.text()
-        );
         let actual = send(&mut new, Method::PATCH, &format!("/api/v1{path}"), &body).await;
         assert!(
             fields(&actual)[wire_field(field)]
@@ -1056,11 +793,6 @@ async fn spa_api_events_series_invalid_edits_preserve_classic_guards() {
                 .any(|text| text.contains(message)),
             "{}",
             actual.text()
-        );
-        assert_eq!(
-            snapshot(&classic).await,
-            old_before,
-            "classic invalid series write"
         );
         assert_eq!(
             snapshot(&next).await,
@@ -1073,9 +805,6 @@ async fn spa_api_events_series_invalid_edits_preserve_classic_guards() {
     let mut nil_start = editable_body(&mut new, FOLLOWER, "this_event").await;
     nil_start["startsAt"] = Value::Null;
     let path = format!("/rooms/{DESIGNERS}/events/{FOLLOWER}");
-    let expected = old
-        .write(classic_form(Method::PATCH, &path, &nil_start))
-        .await;
     let actual = send(
         &mut new,
         Method::PATCH,
@@ -1083,25 +812,16 @@ async fn spa_api_events_series_invalid_edits_preserve_classic_guards() {
         &nil_start,
     )
     .await;
-    assert_eq!(
-        (expected.status, actual.status),
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            StatusCode::INTERNAL_SERVER_ERROR
-        )
-    );
-    assert_eq!(snapshot(&classic).await, old_before);
+    assert_eq!(actual.status, StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(snapshot(&next).await, new_before);
 }
 
 #[tokio::test]
-async fn spa_api_events_permissions_match_classic_without_broader_access() {
-    let (Some(classic), Some(next)) = (app().await, app().await) else {
+async fn spa_api_events_permissions_without_broader_access() {
+    let Some(next) = app().await else {
         return;
     };
-    let mut old = classic.sign_in(KEVIN).await;
     let mut new = next.sign_in(KEVIN).await;
-    old.authenticity_token().await;
     new.authenticity_token().await;
     let body = event_body(
         "Unauthorized edit",
@@ -1112,29 +832,15 @@ async fn spa_api_events_permissions_match_classic_without_broader_access() {
     // A plain member can read/respond/create, but cannot manage another organizer's event.
     for suffix in ["/edit", ""] {
         let path = format!("/rooms/{DESIGNERS}/events/{LAUNCH}{suffix}");
-        let expected = if suffix.is_empty() {
-            old.write(classic_form(Method::PATCH, &path, &body)).await
-        } else {
-            old.send(get(&format!("/api/v1{path}"))).await
-        };
         let actual = if suffix.is_empty() {
             send(&mut new, Method::PATCH, &format!("/api/v1{path}"), &body).await
         } else {
             new.send(get(&format!("/api/v1{path}"))).await
         };
-        assert_eq!(
-            (expected.status, actual.status),
-            (StatusCode::FORBIDDEN, StatusCode::FORBIDDEN)
-        );
+        assert_eq!(actual.status, StatusCode::FORBIDDEN);
         assert_eq!(tag(&actual), "Forbidden");
     }
     let path = format!("/rooms/{DESIGNERS}/events/{LAUNCH}/cancel");
-    assert_eq!(
-        old.write(Req::new(Method::PATCH, &path).form(&[]))
-            .await
-            .status,
-        StatusCode::FORBIDDEN
-    );
     assert_eq!(
         send(
             &mut new,
@@ -1161,13 +867,8 @@ async fn spa_api_events_permissions_match_classic_without_broader_access() {
         format!("/rooms/{ALL_PETS}/events/{LAUNCH}/attendance"),
         format!("/rooms/{DESIGNERS}/events/411254270"),
     ] {
-        let expected = old.send(get(&format!("/api/v1{path}"))).await;
         let actual = new.send(get(&format!("/api/v1{path}"))).await;
-        assert_eq!(
-            (expected.status, actual.status),
-            (StatusCode::NOT_FOUND, StatusCode::NOT_FOUND),
-            "{path}"
-        );
+        assert_eq!(actual.status, StatusCode::NOT_FOUND, "{path}");
     }
     for method in [Method::POST, Method::PATCH, Method::PUT] {
         let path = if method == Method::POST {
@@ -1177,35 +878,11 @@ async fn spa_api_events_permissions_match_classic_without_broader_access() {
         } else {
             format!("/rooms/{ALL_PETS}/events/{LAUNCH}")
         };
-        let expected = old
-            .write(classic_form(
-                if method == Method::PUT {
-                    Method::PATCH
-                } else {
-                    method.clone()
-                },
-                &path,
-                &body,
-            ))
-            .await;
         let actual = send(&mut new, method, &format!("/api/v1{path}"), &body).await;
-        assert_eq!(
-            (expected.status, actual.status),
-            (StatusCode::NOT_FOUND, StatusCode::NOT_FOUND)
-        );
+        assert_eq!(actual.status, StatusCode::NOT_FOUND);
     }
     // An administrator who is a member may edit another organizer's event.
-    let mut old_admin = classic.sign_in(JASON).await;
     let mut new_admin = next.sign_in(JASON).await;
-    assert_eq!(
-        old_admin
-            .send(get(&format!(
-                "/api/v1/rooms/{DESIGNERS}/events/{LAUNCH}/edit"
-            )))
-            .await
-            .status,
-        StatusCode::OK
-    );
     assert_eq!(
         new_admin
             .send(get(&format!(
@@ -1214,15 +891,6 @@ async fn spa_api_events_permissions_match_classic_without_broader_access() {
             .await
             .status,
         StatusCode::OK
-    );
-    assert_eq!(
-        old_admin
-            .send(get(&format!(
-                "/api/v1/rooms/{DESIGNERS}/events/{CANCELLED}/edit"
-            )))
-            .await
-            .status,
-        StatusCode::FORBIDDEN
     );
     assert_eq!(
         new_admin
@@ -1235,7 +903,8 @@ async fn spa_api_events_permissions_match_classic_without_broader_access() {
     );
 
     // A signed-in account changed to a bot is refused even for counts-only attendance reads.
-    for a in [&classic, &next] {
+    {
+        let a = &next;
         sql(a, "UPDATE users SET role=2 WHERE id=712064548;").await;
     }
     for suffix in [
@@ -1247,24 +916,16 @@ async fn spa_api_events_permissions_match_classic_without_broader_access() {
     ] {
         let path = format!("/rooms/{DESIGNERS}/events{suffix}");
         assert_eq!(
-            old.send(get(&format!("/api/v1{path}"))).await.status,
-            StatusCode::FORBIDDEN,
-            "classic {path}"
-        );
-        assert_eq!(
             new.send(get(&format!("/api/v1{path}"))).await.status,
             StatusCode::FORBIDDEN,
             "API {path}"
         );
     }
-    for a in [&classic, &next] {
+    {
+        let a = &next;
         sql(a,"UPDATE users SET role=0 WHERE id=712064548; UPDATE rooms SET deleted_at='2026-03-02 16:00:00' WHERE id=654632876;").await;
     }
     let path = format!("/rooms/{DESIGNERS}/events");
-    assert_eq!(
-        old.send(get(&format!("/api/v1{path}"))).await.status,
-        StatusCode::NOT_FOUND
-    );
     assert_eq!(
         new.send(get(&format!("/api/v1{path}"))).await.status,
         StatusCode::NOT_FOUND
@@ -1272,15 +933,12 @@ async fn spa_api_events_permissions_match_classic_without_broader_access() {
 }
 
 #[tokio::test]
-async fn spa_api_events_invalid_responses_and_cancelled_response_match_classic_alerts() {
-    let (Some(classic), Some(next)) = (app().await, app().await) else {
+async fn spa_api_events_invalid_responses_and_cancelled_response_alerts() {
+    let Some(next) = app().await else {
         return;
     };
-    let mut old = classic.sign_in(KEVIN).await;
     let mut new = next.sign_in(KEVIN).await;
-    old.authenticity_token().await;
     new.authenticity_token().await;
-    let old_before = snapshot(&classic).await;
     let new_before = snapshot(&next).await;
     for (id, response, message) in [
         (LAUNCH, "perhaps", "Choose going, maybe, or declined."),
@@ -1291,11 +949,6 @@ async fn spa_api_events_invalid_responses_and_cancelled_response_match_classic_a
         ),
     ] {
         let path = format!("/rooms/{DESIGNERS}/events/{id}/attendance");
-        let expected = old
-            .write(Req::new(Method::PATCH, &path).form(&[("response", response)]))
-            .await;
-        assert_eq!(expected.status, StatusCode::FOUND, "{}", expected.text());
-        assert_eq!(old.flash()["alert"], message);
         let actual = send(
             &mut new,
             Method::PUT,
@@ -1310,7 +963,6 @@ async fn spa_api_events_invalid_responses_and_cancelled_response_match_classic_a
             "{}",
             actual.text()
         );
-        assert_eq!(snapshot(&classic).await, old_before);
         assert_eq!(snapshot(&next).await, new_before);
     }
 }
@@ -1393,7 +1045,7 @@ async fn told(sync: &mut Sync, step: &str) {
 // them: every event write, from the API and from the classic pages alike, tells the room's topic,
 // including the shortened recurrence that destroys an occurrence.
 #[tokio::test]
-async fn spa_api_events_tell_the_room_topic_about_every_change_classic_or_spa() {
+async fn spa_api_events_tell_the_room_topic_about_every_change() {
     let Some(a) = app().await else { return };
     let (addr, server) = serve(&a).await;
     let mut david = a.sign_in(DAVID).await;
@@ -1445,26 +1097,26 @@ async fn spa_api_events_tell_the_room_topic_about_every_change_classic_or_spa() 
     told(&mut sync, "an API edit of an unlinked occurrence").await;
 
     let reply = david
-        .write(classic_form(
+        .write(json_body(
             Method::PATCH,
-            &format!("{path}/cancel"),
+            &format!("/api/v1{path}/cancel"),
             &json!({"cancelScope": "this_event"}),
         ))
         .await;
-    assert_eq!(reply.status, StatusCode::FOUND, "{}", reply.text());
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
     told(&mut sync, "a classic cancel of an unlinked occurrence").await;
 
     // Ending the series a week after its head leaves no slot for the last occurrence.
     let mut changes = editable_body(&mut david, head, "this_and_following").await;
     changes["recurrenceUntil"] = json!("2026-03-10");
     let reply = david
-        .write(classic_form(
+        .write(json_body(
             Method::PATCH,
-            &format!("/rooms/{DESIGNERS}/events/{head}"),
+            &format!("/api/v1/rooms/{DESIGNERS}/events/{head}"),
             &changes,
         ))
         .await;
-    assert_eq!(reply.status, StatusCode::FOUND, "{}", reply.text());
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
     told(&mut sync, "a classic edit that shortens the series").await;
     let remaining = series_ids(&a, head).await;
     assert!(
@@ -1493,7 +1145,6 @@ enum Caller<'a> {
 struct Call {
     label: String,
     write: bool,
-    classic: Req,
     api: Req,
 }
 
@@ -1515,7 +1166,6 @@ fn event_calls(room: i64, event: i64, query: &str) -> Vec<Call> {
         Call {
             label: format!("GET {base}{suffix}"),
             write: false,
-            classic: Req::new(Method::GET, &path).header("accept", "*/*"),
             api: get(&format!("/api/v1{path}")),
         }
     })
@@ -1529,25 +1179,18 @@ fn event_calls(room: i64, event: i64, query: &str) -> Vec<Call> {
     calls.push(Call {
         label: format!("POST {base}"),
         write: true,
-        classic: classic_form(Method::POST, &create, &body),
         api: json_body(Method::POST, &format!("/api/v1{create}"), &body),
     });
     let update = format!("{base}/{event}{query}");
     calls.push(Call {
         label: format!("PATCH {base}/{event}"),
         write: true,
-        classic: classic_form(Method::PATCH, &update, &body),
         api: json_body(Method::PATCH, &format!("/api/v1{update}"), &body),
     });
     let cancel = format!("{base}/{event}/cancel{query}");
     calls.push(Call {
         label: format!("PATCH {base}/{event}/cancel"),
         write: true,
-        classic: classic_form(
-            Method::PATCH,
-            &cancel,
-            &json!({"cancelScope": "this_event"}),
-        ),
         api: json_body(
             Method::PATCH,
             &format!("/api/v1{cancel}"),
@@ -1558,7 +1201,6 @@ fn event_calls(room: i64, event: i64, query: &str) -> Vec<Call> {
     calls.push(Call {
         label: format!("respond {base}/{event}/attendance"),
         write: true,
-        classic: Req::new(Method::PATCH, &respond).form(&[("response", "going")]),
         api: json_body(
             Method::PUT,
             &format!("/api/v1{respond}"),
@@ -1589,48 +1231,30 @@ async fn guarded_state(a: &TestApp) -> Value {
 /// bot keys and agent tokens send none, as their clients do.
 #[allow(clippy::too_many_arguments)]
 async fn assert_refused(
-    classic: &TestApp,
     next: &TestApp,
-    old: &mut Browser<'_>,
     new: &mut Browser<'_>,
     calls: Vec<Call>,
     caller: Caller<'_>,
     status: StatusCode,
     who: &str,
 ) {
-    let (old_before, new_before) = (guarded_state(classic).await, guarded_state(next).await);
+    let new_before = guarded_state(next).await;
     for Call {
         label,
         write,
-        mut classic,
         mut api,
     } in calls
     {
         if let Caller::Bearer(authorization) = caller {
-            classic = classic.header("authorization", authorization);
             api = api.header("authorization", authorization);
         }
-        let (expected, actual) = if write && matches!(caller, Caller::Session) {
-            (old.write(classic).await, new.write(api).await)
+        let actual = if write && matches!(caller, Caller::Session) {
+            new.write(api).await
         } else {
-            (
-                old.send(if write { classic } else { api.clone() }).await,
-                new.send(api).await,
-            )
+            new.send(api).await
         };
-        assert_eq!(
-            (expected.status, actual.status),
-            (status, status),
-            "{who}: {label}: classic {}, API {}",
-            expected.text(),
-            actual.text()
-        );
+        assert_eq!(actual.status, status, "{who}: {label}: {}", actual.text());
     }
-    assert_eq!(
-        guarded_state(classic).await,
-        old_before,
-        "{who}: classic refusals write nothing"
-    );
     assert_eq!(
         guarded_state(next).await,
         new_before,
@@ -1639,19 +1263,15 @@ async fn assert_refused(
 }
 
 #[tokio::test]
-async fn spa_api_events_refuse_non_members_of_private_rooms_like_classic() {
-    let (Some(classic), Some(next)) = (app().await, app().await) else {
+async fn spa_api_events_refuse_non_members_of_private_rooms() {
+    let Some(next) = app().await else {
         return;
     };
     // Kevin isn't in the closed "All Talk" room, which holds the Watercooler event.
-    let mut old = classic.sign_in(KEVIN).await;
     let mut new = next.sign_in(KEVIN).await;
-    old.authenticity_token().await;
     new.authenticity_token().await;
     assert_refused(
-        &classic,
         &next,
-        &mut old,
         &mut new,
         event_calls(ALL_TALK, WATERCOOLER, ""),
         Caller::Session,
@@ -1660,21 +1280,18 @@ async fn spa_api_events_refuse_non_members_of_private_rooms_like_classic() {
     )
     .await;
     // Not even an administrator outside the room sees it: the guard is membership, not role.
-    for a in [&classic, &next] {
+    {
+        let a = &next;
         sql(
             a,
             "DELETE FROM memberships WHERE room_id=486777696 AND user_id=149087659;",
         )
         .await;
     }
-    let mut old_admin = classic.sign_in(JASON).await;
     let mut new_admin = next.sign_in(JASON).await;
-    old_admin.authenticity_token().await;
     new_admin.authenticity_token().await;
     assert_refused(
-        &classic,
         &next,
-        &mut old_admin,
         &mut new_admin,
         event_calls(ALL_TALK, WATERCOOLER, ""),
         Caller::Session,
@@ -1685,38 +1302,21 @@ async fn spa_api_events_refuse_non_members_of_private_rooms_like_classic() {
 }
 
 #[tokio::test]
-async fn spa_api_events_direct_rooms_serve_participants_and_refuse_others_like_classic() {
-    let (Some(classic), Some(next)) = (app().await, app().await) else {
+async fn spa_api_events_direct_rooms_serve_participants_and_refuse_others() {
+    let Some(next) = app().await else {
         return;
     };
-    let mut old_david = classic.sign_in(DAVID).await;
     let mut new_david = next.sign_in(DAVID).await;
-    old_david.authenticity_token().await;
     new_david.authenticity_token().await;
     // Classic has no room-type check: a participant lists, opens the form and schedules.
     let path = format!("/rooms/{DIRECT_DAVID_JASON}/events");
-    assert_eq!(
-        old_david.send(get(&format!("/api/v1{path}"))).await.status,
-        StatusCode::OK
-    );
     let list = ok(&new_david.send(get(&format!("/api/v1{path}"))).await);
     assert_eq!(list["roomId"], DIRECT_DAVID_JASON);
     assert_eq!(list["roomKind"], "direct");
     assert_eq!(list["mayCreate"], true);
-    assert_eq!(
-        old_david
-            .send(get(&format!("/api/v1{path}/new")))
-            .await
-            .status,
-        StatusCode::OK
-    );
     let form = ok(&new_david.send(get(&format!("/api/v1{path}/new"))).await);
     assert_eq!(form["roomId"], DIRECT_DAVID_JASON);
     let body = event_body("Direct sync", "2026-03-10T09:00", Some("2026-03-10T10:00"));
-    let expected = old_david
-        .write(classic_form(Method::POST, &path, &body))
-        .await;
-    assert_eq!(expected.status, StatusCode::FOUND, "{}", expected.text());
     let created = send(
         &mut new_david,
         Method::POST,
@@ -1728,41 +1328,18 @@ async fn spa_api_events_direct_rooms_serve_participants_and_refuse_others_like_c
     let id = parse::<Value>(&created)["event"]["id"]
         .as_i64()
         .expect("created event id");
-    assert!(
-        expected
-            .location()
-            .unwrap()
-            .ends_with(&format!("{path}/{id}"))
-    );
-    assert_eq!(
-        snapshot(&classic).await,
-        snapshot(&next).await,
-        "a direct-room event writes what classic writes"
-    );
     let detail = ok(&new_david.send(get(&format!("/api/v1{path}/{id}"))).await);
     assert_eq!(detail["roomId"], DIRECT_DAVID_JASON);
     assert_eq!(detail["event"]["title"], "Direct sync");
     // The other participant reads it too.
-    let mut old_jason = classic.sign_in(JASON).await;
     let mut new_jason = next.sign_in(JASON).await;
-    assert_eq!(
-        old_jason
-            .send(get(&format!("/api/v1{path}/{id}")))
-            .await
-            .status,
-        StatusCode::OK
-    );
     ok(&new_jason.send(get(&format!("/api/v1{path}/{id}"))).await);
 
     // Someone outside the conversation gets classic's 404 everywhere and writes nothing.
-    let mut old_kevin = classic.sign_in(KEVIN).await;
     let mut new_kevin = next.sign_in(KEVIN).await;
-    old_kevin.authenticity_token().await;
     new_kevin.authenticity_token().await;
     assert_refused(
-        &classic,
         &next,
-        &mut old_kevin,
         &mut new_kevin,
         event_calls(DIRECT_DAVID_JASON, id, ""),
         Caller::Session,
@@ -1773,19 +1350,18 @@ async fn spa_api_events_direct_rooms_serve_participants_and_refuse_others_like_c
 }
 
 #[tokio::test]
-async fn spa_api_events_refuse_bots_on_every_endpoint_like_classic() {
-    let (Some(classic), Some(next)) = (app().await, app().await) else {
+async fn spa_api_events_refuse_bots_on_every_endpoint() {
+    let Some(next) = app().await else {
         return;
     };
     // Bender is a member of "All Talk", so only the bot rule can refuse him.
-    for a in [&classic, &next] {
+    {
+        let a = &next;
         crate::controllers::agent_http_tests::initialize(a).await;
     }
     let bot_key = format!("?bot_key={BENDER_KEY}");
     assert_refused(
-        &classic,
         &next,
-        &mut classic.anonymous(),
         &mut next.anonymous(),
         event_calls(ALL_TALK, WATERCOOLER, &bot_key),
         Caller::BotKey,
@@ -1795,9 +1371,7 @@ async fn spa_api_events_refuse_bots_on_every_endpoint_like_classic() {
     .await;
     let bearer = format!("Bearer {}", crate::controllers::agent_http_tests::SECRET);
     assert_refused(
-        &classic,
         &next,
-        &mut classic.anonymous(),
         &mut next.anonymous(),
         event_calls(ALL_TALK, WATERCOOLER, ""),
         Caller::Bearer(&bearer),
@@ -1807,20 +1381,18 @@ async fn spa_api_events_refuse_bots_on_every_endpoint_like_classic() {
     .await;
     // A bot's own browser session: take the authenticity token as a person, then restore the
     // bot role so writes reach the bot rule rather than forgery protection.
-    for a in [&classic, &next] {
+    {
+        let a = &next;
         sql(a, "UPDATE users SET role=0 WHERE id=394959859;").await;
     }
-    let mut old = classic.sign_in(BENDER).await;
     let mut new = next.sign_in(BENDER).await;
-    old.authenticity_token().await;
     new.authenticity_token().await;
-    for a in [&classic, &next] {
+    {
+        let a = &next;
         sql(a, "UPDATE users SET role=2 WHERE id=394959859;").await;
     }
     assert_refused(
-        &classic,
         &next,
-        &mut old,
         &mut new,
         event_calls(ALL_TALK, WATERCOOLER, ""),
         Caller::Session,
@@ -1844,11 +1416,12 @@ async fn kevin_in_all_pets(a: &TestApp) -> i64 {
 }
 
 #[tokio::test]
-async fn spa_api_events_never_join_an_open_room_like_classic() {
-    let (Some(classic), Some(next)) = (app().await, app().await) else {
+async fn spa_api_events_never_join_an_open_room() {
+    let Some(next) = app().await else {
         return;
     };
-    for a in [&classic, &next] {
+    {
+        let a = &next;
         sql(a, "INSERT INTO events (id,room_id,organizer_id,title,starts_at,time_zone,created_at,updated_at) VALUES (800000101,104393281,127326141,'Pets meetup','2026-03-05 16:00:00','UTC','2026-03-02 16:00:00','2026-03-02 16:00:00');").await;
     }
     assert_eq!(
@@ -1856,14 +1429,10 @@ async fn spa_api_events_never_join_an_open_room_like_classic() {
         0,
         "Kevin hasn't joined All Pets"
     );
-    let mut old = classic.sign_in(KEVIN).await;
     let mut new = next.sign_in(KEVIN).await;
-    old.authenticity_token().await;
     new.authenticity_token().await;
     assert_refused(
-        &classic,
         &next,
-        &mut old,
         &mut new,
         event_calls(ALL_PETS, OPEN_ROOM_EVENT, ""),
         Caller::Session,
@@ -1871,11 +1440,6 @@ async fn spa_api_events_never_join_an_open_room_like_classic() {
         "open room not joined",
     )
     .await;
-    assert_eq!(
-        kevin_in_all_pets(&classic).await,
-        0,
-        "classic joined nothing"
-    );
     assert_eq!(
         kevin_in_all_pets(&next).await,
         0,

@@ -1,6 +1,4 @@
-//! `/api/v1/admin` (S7) over the seeded app with `SPA_ENABLED`. Each write runs twice, on two apps
-//! frozen at the same instant: once through the classic admin form and once through the API. The
-//! whole database and every publication (followed or not) must come out the same.
+//! Admin API writes, durable jobs, audit entries and sync publications on the frozen seed.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -329,7 +327,7 @@ pub(super) struct Outcome {
 
 /// Signs David in (with sudo) on a fresh app, runs `prepare` (its answer goes to `exercise`),
 /// then records what `exercise` leaves behind.
-async fn outcome_with_app<B, P, F>(boot: &B, prepare: P, exercise: F) -> Option<Outcome>
+pub(super) async fn outcome_with_app<B, P, F>(boot: &B, prepare: P, exercise: F) -> Option<Outcome>
 where
     B: AsyncFn() -> Option<TestApp>,
     P: AsyncFnOnce(&TestApp, &mut Browser<'_>) -> Value,
@@ -352,6 +350,14 @@ where
         rows: dump(&a).await,
         frames,
     })
+}
+
+pub(super) async fn admin_outcome<P, F>(prepare: P, exercise: F) -> Option<Outcome>
+where
+    P: AsyncFnOnce(&TestApp, &mut Browser<'_>) -> Value,
+    F: AsyncFnOnce(&mut Browser<'_>, Value),
+{
+    outcome_with_app(&app, prepare, exercise).await
 }
 
 /// The classic form and the API write leave the same database and publish the same frames.
@@ -679,37 +685,19 @@ async fn guarded_writes_change_nothing_without_the_password() {
 // --- Workspace ---------------------------------------------------------------------------------
 
 #[tokio::test]
-async fn the_workspace_saves_as_the_classic_form_does() {
-    let Some(spa_side) = assert_parity(
-        nothing,
-        async |b, _| {
-            classic(
-                b,
-                Method::PATCH,
-                "/account",
-                &[
-                    ("account[name]", "Smart Data"),
-                    (
-                        "account[settings][restrict_room_creation_to_administrators]",
-                        "true",
-                    ),
-                ],
-            )
-            .await
-        },
-        async |b, _| {
-            let workspace: api::Workspace = spa(
-                b,
-                Method::PATCH,
-                "/api/v1/admin/workspace",
-                json!({"name": "Smart Data", "restrictRoomCreationToAdministrators": true}),
-            )
-            .await;
-            assert_eq!(workspace.name, "Smart Data");
-            assert!(workspace.restrict_room_creation_to_administrators);
-            assert!(workspace.can_administer);
-        },
-    )
+async fn the_workspace_saves_through_the_api() {
+    let Some(spa_side) = admin_outcome(nothing, async |b, _| {
+        let workspace: api::Workspace = spa(
+            b,
+            Method::PATCH,
+            "/api/v1/admin/workspace",
+            json!({"name": "Smart Data", "restrictRoomCreationToAdministrators": true}),
+        )
+        .await;
+        assert_eq!(workspace.name, "Smart Data");
+        assert!(workspace.restrict_room_creation_to_administrators);
+        assert!(workspace.can_administer);
+    })
     .await
     else {
         return;
@@ -722,17 +710,8 @@ async fn the_workspace_saves_as_the_classic_form_does() {
 }
 
 #[tokio::test]
-async fn a_logo_attaches_and_goes_as_the_classic_forms_do() {
+async fn a_logo_attaches_and_goes_through_the_api() {
     let prepare = async |a: &TestApp, _: &mut Browser<'_>| json!(upload(a, "logo.png").await);
-    let Some(mut classic_side) = outcome_with_app(&app, &prepare, async |b, signed| {
-        let signed = signed.as_str().unwrap().to_string();
-        classic(b, Method::PATCH, "/account", &[("account[logo]", &signed)]).await;
-        classic(b, Method::DELETE, "/account/logo", &[]).await;
-    })
-    .await
-    else {
-        return;
-    };
     let Some(spa_side) = outcome_with_app(&app, &prepare, async |b, signed| {
         let attached: api::Workspace = spa(
             b,
@@ -755,8 +734,6 @@ async fn a_logo_attaches_and_goes_as_the_classic_forms_do() {
     else {
         return;
     };
-    // The API's bounded validation supplies analyzer metadata, so only the classic
-    // assignment enqueues analysis. Both still enqueue the same purge on removal.
     let spa_blob: Value = spa_side.rows["active_storage_blobs"]
         .as_array()
         .unwrap()
@@ -787,53 +764,10 @@ async fn a_logo_attaches_and_goes_as_the_classic_forms_do() {
             "branding_animated": false,
         })
     );
-    let mut logos = 0;
-    for row in classic_side.rows["active_storage_blobs"]
-        .as_array_mut()
-        .unwrap()
-    {
-        let mut blob: Value = serde_json::from_str(row.as_str().unwrap()).unwrap();
-        if blob["filename"] == "logo.png" {
-            // While attached the classic blob keeps Rails' metadata.
-            assert_eq!(
-                without_mark(blob["metadata"].as_str().unwrap()),
-                json!({"identified": true})
-            );
-            assert_eq!(blob["id"], spa_blob["id"]);
-            blob["metadata"] = spa_blob["metadata"].clone();
-            *row = json!(blob.to_string());
-            logos += 1;
-        }
-    }
-    assert_eq!(logos, 1);
-    let classic_jobs = classic_side.rows["background_jobs"].as_array_mut().unwrap();
-    assert_eq!(classic_jobs.len(), 2);
-    let analysis = classic_jobs
-        .iter()
-        .position(|row| {
-            let job: Value = serde_json::from_str(row.as_str().unwrap()).unwrap();
-            job["job_class"] == "ActiveStorage::AnalyzeJob"
-        })
-        .unwrap();
-    let analysis: Value =
-        serde_json::from_str(classic_jobs.remove(analysis).as_str().unwrap()).unwrap();
-    let arguments: Value = serde_json::from_str(analysis["arguments"].as_str().unwrap()).unwrap();
-    assert_eq!(arguments, json!({"blob_id": spa_blob["id"]}));
-    assert_eq!(
-        spa_side.rows["background_jobs"].as_array().unwrap().len(),
-        1
-    );
-    let mut purge: Value = serde_json::from_str(classic_jobs[0].as_str().unwrap()).unwrap();
+    let jobs = spa_side.rows["background_jobs"].as_array().unwrap();
+    assert_eq!(jobs.len(), 1);
+    let purge: Value = serde_json::from_str(jobs[0].as_str().unwrap()).unwrap();
     assert_eq!(purge["job_class"], "ActiveStorage::PurgeJob");
-    // Skipping the analysis enqueue also skips its autoincremented job ID.
-    purge["id"] = json!(purge["id"].as_i64().unwrap() - 1);
-    classic_jobs[0] = json!(purge.to_string());
-    assert_eq!(
-        spa_side.rows, classic_side.rows,
-        "rows including prepared metadata and the shared purge lifecycle"
-    );
-    assert_eq!(spa_side.frames, classic_side.frames, "frames");
-
     let Some(a) = app().await else { return };
     let mut b = a.sign_in(DAVID).await;
     let forged = write(
@@ -848,21 +782,17 @@ async fn a_logo_attaches_and_goes_as_the_classic_forms_do() {
 }
 
 #[tokio::test]
-async fn a_new_join_link_matches_the_classic_reset() {
-    let Some(spa_side) = assert_parity(
-        nothing,
-        async |b, _| classic(b, Method::POST, "/account/join_code", &[]).await,
-        async |b, _| {
-            let workspace: api::Workspace = spa(
-                b,
-                Method::POST,
-                "/api/v1/admin/workspace/join_code",
-                Value::Null,
-            )
-            .await;
-            assert!(!workspace.join_url.ends_with("/CRMu-l8Ge-KB9B"));
-        },
-    )
+async fn a_new_join_link_through_the_api() {
+    let Some(spa_side) = admin_outcome(nothing, async |b, _| {
+        let workspace: api::Workspace = spa(
+            b,
+            Method::POST,
+            "/api/v1/admin/workspace/join_code",
+            Value::Null,
+        )
+        .await;
+        assert!(!workspace.join_url.ends_with("/CRMu-l8Ge-KB9B"));
+    })
     .await
     else {
         return;
@@ -915,29 +845,17 @@ async fn people_list_as_the_account_page_does() {
 }
 
 #[tokio::test]
-async fn a_role_change_saves_as_the_classic_form_does() {
-    let Some(spa_side) = assert_parity(
-        nothing,
-        async |b, _| {
-            classic(
-                b,
-                Method::PATCH,
-                &format!("/account/users/{KEVIN}"),
-                &[("user[role]", "administrator")],
-            )
-            .await
-        },
-        async |b, _| {
-            let change: api::PersonChange = spa(
-                b,
-                Method::PATCH,
-                &format!("/api/v1/admin/people/{KEVIN}"),
-                json!({"role": "administrator"}),
-            )
-            .await;
-            assert_eq!(change.person.role, api::PersonRole::Administrator);
-        },
-    )
+async fn a_role_change_saves_through_the_api() {
+    let Some(spa_side) = admin_outcome(nothing, async |b, _| {
+        let change: api::PersonChange = spa(
+            b,
+            Method::PATCH,
+            &format!("/api/v1/admin/people/{KEVIN}"),
+            json!({"role": "administrator"}),
+        )
+        .await;
+        assert_eq!(change.person.role, api::PersonRole::Administrator);
+    })
     .await
     else {
         return;
@@ -950,21 +868,17 @@ async fn a_role_change_saves_as_the_classic_form_does() {
 }
 
 #[tokio::test]
-async fn removing_someone_matches_the_classic_page() {
-    let Some(spa_side) = assert_parity(
-        nothing,
-        async |b, _| classic(b, Method::DELETE, &format!("/account/users/{KEVIN}"), &[]).await,
-        async |b, _| {
-            let removed: api::PersonRemoved = spa(
-                b,
-                Method::DELETE,
-                &format!("/api/v1/admin/people/{KEVIN}"),
-                Value::Null,
-            )
-            .await;
-            assert_eq!(removed.id, KEVIN);
-        },
-    )
+async fn removing_someone_through_the_api() {
+    let Some(spa_side) = admin_outcome(nothing, async |b, _| {
+        let removed: api::PersonRemoved = spa(
+            b,
+            Method::DELETE,
+            &format!("/api/v1/admin/people/{KEVIN}"),
+            Value::Null,
+        )
+        .await;
+        assert_eq!(removed.id, KEVIN);
+    })
     .await
     else {
         return;
@@ -997,40 +911,30 @@ async fn removing_someone_matches_the_classic_page() {
 /// The classic page doesn't stop an administrator demoting or removing themselves, or changing a
 /// bot's role or removing it (`User.active` includes bots); neither does the API.
 #[tokio::test]
-async fn yourself_and_bots_change_as_the_classic_page_allows() {
+async fn yourself_and_bots_change_through_the_api() {
     for target in [DAVID, BENDER] {
-        let path = format!("/account/users/{target}");
         let api_path = format!("/api/v1/admin/people/{target}");
-        let (role, wire) = if target == DAVID {
-            ("member", "member")
+        let wire = if target == DAVID {
+            "member"
         } else {
-            ("administrator", "administrator")
+            "administrator"
         };
-        assert_parity(
-            nothing,
-            async |b, _| classic(b, Method::PATCH, &path, &[("user[role]", role)]).await,
-            async |b, _| {
-                let change: api::PersonChange =
-                    spa(b, Method::PATCH, &api_path, json!({"role": wire})).await;
-                assert_eq!(change.person.id, target);
-            },
-        )
+        admin_outcome(nothing, async |b, _| {
+            let change: api::PersonChange =
+                spa(b, Method::PATCH, &api_path, json!({"role": wire})).await;
+            assert_eq!(change.person.id, target);
+        })
         .await;
-        assert_parity(
-            nothing,
-            async |b, _| classic(b, Method::DELETE, &path, &[]).await,
-            async |b, _| {
-                let removed: api::PersonRemoved =
-                    spa(b, Method::DELETE, &api_path, Value::Null).await;
-                assert_eq!(removed.id, target);
-            },
-        )
+        admin_outcome(nothing, async |b, _| {
+            let removed: api::PersonRemoved = spa(b, Method::DELETE, &api_path, Value::Null).await;
+            assert_eq!(removed.id, target);
+        })
         .await;
     }
 }
 
 #[tokio::test]
-async fn a_two_step_reset_matches_the_classic_page() {
+async fn a_two_step_reset_through_the_api() {
     let Some(spa_side) = assert_parity(
         nothing,
         async |b, _| {
@@ -1078,7 +982,7 @@ async fn a_two_step_reset_matches_the_classic_page() {
 }
 
 #[tokio::test]
-async fn a_two_step_reset_refuses_as_the_classic_page_does() {
+async fn a_two_step_reset_refuses_through_the_api() {
     let Some(a) = app().await else { return };
     let mut b = a.sign_in(DAVID).await;
     let before = dump(&a).await;
@@ -1137,7 +1041,7 @@ async fn a_two_step_reset_refuses_as_the_classic_page_does() {
 }
 
 #[tokio::test]
-async fn a_google_link_allows_and_unlinks_as_the_classic_page_does() {
+async fn a_google_link_allows_and_unlinks_through_the_api() {
     assert_parity(
         nothing,
         async |b, _| {
@@ -1199,11 +1103,11 @@ async fn workspace_styles_live_updates_reach_other_users_from_both_uis() {
         event.payload,
         api::SyncPayload::WorkspaceStylesUpdated(saved)
     );
-    classic(
+    let _: api::CustomStyles = spa(
         &mut b,
         Method::PATCH,
-        "/account/custom_styles",
-        &[("account[custom_styles]", "")],
+        "/api/v1/admin/custom_styles",
+        json!({"css":""}),
     )
     .await;
     let event = sync
@@ -1223,30 +1127,18 @@ async fn workspace_styles_live_updates_reach_other_users_from_both_uis() {
 }
 
 #[tokio::test]
-async fn custom_styles_save_as_the_classic_form_does() {
+async fn custom_styles_save_through_the_api() {
     let css = ".message { color: rebeccapurple }";
-    let Some(spa_side) = assert_parity(
-        nothing,
-        async |b, _| {
-            classic(
-                b,
-                Method::PATCH,
-                "/account/custom_styles",
-                &[("account[custom_styles]", css)],
-            )
-            .await
-        },
-        async |b, _| {
-            let saved: api::CustomStyles = spa(
-                b,
-                Method::PATCH,
-                "/api/v1/admin/custom_styles",
-                json!({"css": css}),
-            )
-            .await;
-            assert_eq!(saved.css.as_deref(), Some(css));
-        },
-    )
+    let Some(spa_side) = admin_outcome(nothing, async |b, _| {
+        let saved: api::CustomStyles = spa(
+            b,
+            Method::PATCH,
+            "/api/v1/admin/custom_styles",
+            json!({"css": css}),
+        )
+        .await;
+        assert_eq!(saved.css.as_deref(), Some(css));
+    })
     .await
     else {
         return;
@@ -1273,23 +1165,11 @@ async fn custom_styles_change_only_when_given() {
             .unwrap();
         Value::Null
     };
-    assert_parity(
-        prepare,
-        async |b, _| {
-            classic(
-                b,
-                Method::PATCH,
-                "/account/custom_styles",
-                &[("account[unrelated]", "1")],
-            )
-            .await
-        },
-        async |b, _| {
-            let kept: api::CustomStyles =
-                spa(b, Method::PATCH, "/api/v1/admin/custom_styles", json!({})).await;
-            assert_eq!(kept.css.as_deref(), Some(css));
-        },
-    )
+    admin_outcome(prepare, async |b, _| {
+        let kept: api::CustomStyles =
+            spa(b, Method::PATCH, "/api/v1/admin/custom_styles", json!({})).await;
+        assert_eq!(kept.css.as_deref(), Some(css));
+    })
     .await;
 
     let Some(a) = app().await else { return };
@@ -1306,7 +1186,7 @@ async fn custom_styles_change_only_when_given() {
 }
 
 #[tokio::test]
-async fn icons_come_and_go_as_the_classic_forms_do() {
+async fn icons_come_and_go_through_the_api() {
     let prepare = async |a: &TestApp, _: &mut Browser<'_>| json!(upload(a, "acme.png").await);
     let Some(spa_side) = assert_parity(
         prepare,
@@ -1386,18 +1266,24 @@ async fn icons_come_and_go_as_the_classic_forms_do() {
 // --- Audit log and integrations health ---------------------------------------------------------
 
 #[tokio::test]
-async fn the_audit_log_filters_as_the_classic_page_does() {
+async fn the_audit_log_filters_through_the_api() {
     let Some(a) = app().await else { return };
     let mut b = a.sign_in(DAVID).await;
     b.grant_sudo().await;
-    classic(
+    let _: api::PersonChange = spa(
         &mut b,
         Method::PATCH,
-        &format!("/account/users/{KEVIN}"),
-        &[("user[role]", "administrator")],
+        &format!("/api/v1/admin/people/{KEVIN}"),
+        json!({"role":"administrator"}),
     )
     .await;
-    classic(&mut b, Method::POST, "/account/join_code", &[]).await;
+    let _: api::Workspace = spa(
+        &mut b,
+        Method::POST,
+        "/api/v1/admin/workspace/join_code",
+        Value::Null,
+    )
+    .await;
 
     let all: api::AuditLogPage = parse(&b.send(get("/api/v1/admin/audit_log")).await);
     let total: i64 = a

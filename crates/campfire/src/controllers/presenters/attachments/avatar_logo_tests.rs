@@ -1,6 +1,5 @@
 use super::*;
 use crate::controllers::presenters::test_support::*;
-use axum::http::Method;
 use base64::Engine as _;
 use campfire_kit::clock::FrozenClock;
 use campfire_storage::Filename;
@@ -32,22 +31,29 @@ async fn avatar_bot_logo_uploads_match_pinned_rails() {
             .unwrap();
         let filename = input["filename"].as_str().unwrap();
         let mime = input["content_type"].as_str().unwrap();
-        let field = if expected["kind"] == "logo" {
-            "account[logo]"
-        } else {
-            "user[avatar]"
-        };
-        let name_field = if expected["kind"] == "logo" {
-            "account[name]"
-        } else {
-            "user[name]"
-        };
-        let request = Req::new(Method::PATCH, expected["path"].as_str().unwrap());
-        let request = if expected["mode"] == "multipart" {
-            request.multipart(
-                &[(name_field, "Attachment parity")],
-                (field, filename, mime, &bytes),
+        let assignment = if expected["mode"] == "multipart" {
+            let req = Req::new(axum::http::Method::POST, "/")
+                .multipart(&[], ("file", filename, mime, &bytes));
+            let mut headers = axum::http::HeaderMap::new();
+            for (name, value) in req.headers {
+                headers.insert(
+                    axum::http::HeaderName::from_bytes(name.as_bytes()).unwrap(),
+                    value.parse().unwrap(),
+                );
+            }
+            let parsed = campfire_kit::body::parse(
+                &req.method,
+                &headers,
+                axum::body::Body::from(req.body),
+                None,
             )
+            .await
+            .unwrap();
+            Assignment::from_params(&parsed.params.unwrap(), "file")
+                .unwrap()
+                .stage(&app.booted.app)
+                .await
+                .unwrap()
         } else {
             let staged = app
                 .booted
@@ -75,25 +81,30 @@ async fn avatar_bot_logo_uploads_match_pinned_rails() {
                 blob.id,
                 None,
             );
-            request.form(&[(name_field, "Attachment parity"), (field, &signed)])
+            Assignment::Signed(signed)
+                .stage(&app.booted.app)
+                .await
+                .unwrap()
         };
-        let response = app.david().write(request).await;
-        let expected_response = &expected["response"];
-        assert_eq!(
-            response.status.as_u16(),
-            expected_response["status"].as_u64().unwrap() as u16,
-            "{expected}"
-        );
-        assert_eq!(response.text(), expected_response["body"].as_str().unwrap());
-        assert_eq!(
-            response.content_type(),
-            expected_response["content_type"].as_str()
-        );
-        assert_eq!(
-            response.header("cache-control"),
-            expected_response["cache_control"].as_str()
-        );
-        assert_eq!(response.location(), expected_response["location"].as_str());
+        let kind = expected["kind"].as_str().unwrap().to_owned();
+        let secrets = app.booted.app.secrets.clone();
+        app.db()
+            .write(move |tx| {
+                let (record, name) = match kind.as_str() {
+                    "avatar" => (Record::user(DAVID), "avatar"),
+                    "bot" => (Record::user(BENDER), "avatar"),
+                    _ => (
+                        Record::account(
+                            campfire_db::Account::first(tx.conn())?.unwrap().id,
+                            &secrets,
+                        ),
+                        "logo",
+                    ),
+                };
+                assign(tx, record, name, assignment)
+            })
+            .await
+            .unwrap();
         let kind = expected["kind"].as_str().unwrap().to_owned();
         let secrets = app.booted.app.secrets.clone();
         let snapshot=app.db().read(move |conn| {
@@ -102,13 +113,11 @@ async fn avatar_bot_logo_uploads_match_pinned_rails() {
                 "bot" => (Record::user(BENDER),"avatar"),
                 _ => (Record::account(campfire_db::Account::first(conn)?.unwrap().id, &secrets),"logo"),
             };
-            let record_name:String=conn.query_row(&format!("SELECT name FROM {} WHERE id=?",record.table),[record.id],|r|r.get(0))?;
-            let blob=attached_blob(conn,record.record_type,record.id,name)?.unwrap_or_else(|| panic!("missing {kind} attachment; name={record_name}"));
+            let blob=attached_blob(conn,record.record_type,record.id,name)?.unwrap_or_else(|| panic!("missing {kind} attachment"));
             let jobs:i64=conn.query_row("SELECT COUNT(*) FROM background_jobs WHERE job_class='ActiveStorage::AnalyzeJob'",[],|r|r.get(0))?;
-            Ok((blob,record_name,jobs))
+            Ok((blob,jobs))
         }).await.unwrap();
-        assert_eq!(snapshot.1, expected["record_name"]);
-        assert_eq!(snapshot.2, expected["analysis_jobs"].as_i64().unwrap());
+        assert_eq!(snapshot.1, expected["analysis_jobs"].as_i64().unwrap());
         assert_eq!(snapshot.0.filename.raw(), expected["raw_filename"]);
         assert_eq!(snapshot.0.filename.sanitized(), expected["filename"]);
         assert_eq!(snapshot.0.content_type(), expected["content_type"]);
@@ -126,7 +135,4 @@ async fn avatar_bot_logo_uploads_match_pinned_rails() {
             bytes
         );
     }
-    println!(
-        "WS8bm avatar/bot/logo: 18 Rails responses byte-identical; attachment bytes/filenames/MIME/metadata/job counts match"
-    );
 }

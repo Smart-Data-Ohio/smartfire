@@ -101,9 +101,12 @@ async fn sudo_password_prompt_and_rejection_statuses() {
         json!({"kind":"error","message":"Confirmation failed. Try again."})
     );
     assert_eq!(
-        b.write(Req::new(Method::POST, "/account/join_code"))
-            .await
-            .redirect_location(),
+        b.write(Req::new(
+            Method::POST,
+            "/account/bots/394959859/github_connection"
+        ))
+        .await
+        .redirect_location(),
         Some("http://campfire.test/app/sudo/new")
     );
     let unsupported = confirm(&mut b, json!({"kind":"other"})).await;
@@ -149,17 +152,17 @@ async fn sudo_gate_holds_the_write_until_confirmed_and_names_it_once() {
         .unwrap()
         .unwrap()
         .join_code;
-    let gated = b.write(Req::new(Method::POST, "/account/join_code")).await;
-    assert_eq!(
-        gated.redirect_location(),
-        Some("http://campfire.test/app/sudo/new")
-    );
+    let gated = b
+        .write(Req::new(Method::POST, "/api/v1/admin/workspace/join_code"))
+        .await;
+    assert_eq!(gated.status, StatusCode::FORBIDDEN);
     // The retained page goes to the SPA's, keeping its query and the held request.
     assert_eq!(
         b.get("/sudo/new?from=mail").await.redirect_location(),
         Some("http://campfire.test/app/sudo/new?from=mail")
     );
-    let held = json!({"method":"POST","path":"/account/join_code","returnTo":"/app/"});
+    let held =
+        json!({"method":"POST","path":"/api/v1/admin/workspace/join_code","returnTo":"/app/"});
     assert_eq!(
         b.get("/api/v1/sudo").await.json()["reauthentication"]["retry"],
         held
@@ -187,11 +190,10 @@ async fn sudo_gate_holds_the_write_until_confirmed_and_names_it_once() {
             .join_code,
         before
     );
-    let resumed = b.write(Req::new(Method::POST, "/account/join_code")).await;
-    assert_eq!(
-        resumed.redirect_location(),
-        Some("http://campfire.test/account/edit")
-    );
+    let resumed = b
+        .write(Req::new(Method::POST, "/api/v1/admin/workspace/join_code"))
+        .await;
+    assert_eq!(resumed.status, StatusCode::OK, "{}", resumed.text());
     assert_ne!(
         a.db()
             .read(Account::first)
@@ -216,44 +218,29 @@ async fn sudo_authorization_and_record_lookup_run_before_the_gate() {
     let a = app().await;
     let mut member = a.sign_in(KEVIN).await;
     let denied = member
-        .write(Req::new(Method::POST, "/account/join_code"))
+        .write(Req::new(
+            Method::POST,
+            "/account/bots/394959859/github_connection",
+        ))
         .await;
     assert_eq!(denied.status, StatusCode::FORBIDDEN);
     let mut admin = a.sign_in(DAVID).await;
     let missing = admin
-        .write(
-            Req::new(Method::PATCH, "/account/users/999999999").form(&[("user[role]", "member")]),
-        )
+        .write(Req::new(
+            Method::POST,
+            "/account/bots/999999999/github_connection",
+        ))
         .await;
     assert_eq!(missing.status, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]
-async fn sudo_applies_to_all_present_rails_sensitive_actions() {
+async fn bot_github_link_and_unlink_require_sudo() {
     let a = app().await;
-    for (method, path, pairs) in [
-        (
-            Method::POST,
-            "/account/bots".into(),
-            vec![("user[name]", "Sudo test")],
-        ),
-        (Method::PUT, format!("/account/bots/{BENDER}/key"), vec![]),
-        (
-            Method::PATCH,
-            "/account/custom_styles".into(),
-            vec![("account[custom_styles]", "body{}")],
-        ),
-        (
-            Method::PATCH,
-            format!("/account/users/{JASON}"),
-            vec![("user[role]", "member")],
-        ),
-        (Method::DELETE, format!("/account/users/{JASON}"), vec![]),
-        (Method::POST, format!("/users/{KEVIN}/ban"), vec![]),
-        (Method::DELETE, format!("/users/{KEVIN}/ban"), vec![]),
-    ] {
+    for method in [Method::POST, Method::DELETE] {
+        let path = format!("/account/bots/{BENDER}/github_connection");
         let mut b = a.sign_in(DAVID).await;
-        let reply = b.write(Req::new(method.clone(), &path).form(&pairs)).await;
+        let reply = b.write(Req::new(method.clone(), &path)).await;
         assert_eq!(
             reply.redirect_location(),
             Some("http://campfire.test/app/sudo/new"),
@@ -278,7 +265,7 @@ async fn sudo_secret_and_large_bodies_return_to_the_origin_and_never_replay() {
         let mut b = a.sign_in(DAVID).await;
         let gated = b
             .write(
-                Req::new(Method::POST, "/account/bots")
+                Req::new(Method::POST, "/account/bots/394959859/github_connection")
                     .header("referer", "http://campfire.test/account/bots/new?ignored=1")
                     .form(&pairs),
             )
@@ -294,7 +281,7 @@ async fn sudo_secret_and_large_bodies_return_to_the_origin_and_never_replay() {
         assert_eq!(confirmed.status, StatusCode::OK, "{}", confirmed.text());
         assert_eq!(
             confirmed.json()["retry"],
-            json!({"method":"POST","path":"/account/bots","returnTo":"/app/"})
+            json!({"method":"POST","path":"/account/bots/394959859/github_connection","returnTo":"/app/"})
         );
         // The retained continuation of the same held request goes back to where it was made.
         let (status, headers, _) = probe(&a, "/continue", state).await;
@@ -545,53 +532,6 @@ async fn sudo_confirmations_require_authentication_and_csrf() {
 }
 
 #[tokio::test]
-async fn sudo_bot_webhook_gate_compares_the_stripped_value_and_leaves_name_edits_open() {
-    let a = app().await;
-    let existing = a
-        .db()
-        .read(|c| campfire_db::Webhook::find_by_user(c, BENDER))
-        .await
-        .unwrap()
-        .unwrap()
-        .url
-        .unwrap();
-    let action = format!("/account/bots/{BENDER}");
-    for pairs in [
-        vec![("user[name]", "Bender renamed")],
-        vec![
-            ("user[name]", "Bender renamed"),
-            ("user[webhook_url]", existing.as_str()),
-        ],
-    ] {
-        let mut b = a.sign_in(DAVID).await;
-        assert_eq!(
-            b.write(Req::new(Method::PATCH, &action).form(&pairs))
-                .await
-                .redirect_location(),
-            Some("http://campfire.test/account/bots")
-        );
-        assert_eq!(
-            a.db()
-                .read(|c| campfire_db::User::find(c, BENDER))
-                .await
-                .unwrap()
-                .name,
-            "Bender renamed"
-        );
-    }
-    let mut b = a.sign_in(DAVID).await;
-    assert_eq!(
-        b.write(
-            Req::new(Method::PATCH, &action)
-                .form(&[("user[webhook_url]", "https://example.com/changed")])
-        )
-        .await
-        .redirect_location(),
-        Some("http://campfire.test/app/sudo/new")
-    );
-}
-
-#[tokio::test]
 async fn sudo_uploaded_files_are_never_stashed_or_staged_before_confirmation() {
     let a = app().await;
     let before = a
@@ -608,7 +548,7 @@ async fn sudo_uploaded_files_are_never_stashed_or_staged_before_confirmation() {
     let mut b = a.sign_in(DAVID).await;
     let gated = b
         .write(
-            Req::new(Method::POST, "/account/bots")
+            Req::new(Method::POST, "/account/bots/394959859/github_connection")
                 .header("referer", "http://campfire.test/account/bots/new")
                 .multipart(
                     &[("user[name]", "Uploaded bot")],
@@ -637,7 +577,7 @@ async fn sudo_uploaded_files_are_never_stashed_or_staged_before_confirmation() {
     assert_eq!(confirmed.status, StatusCode::OK, "{}", confirmed.text());
     assert_eq!(
         confirmed.json()["retry"],
-        json!({"method":"POST","path":"/account/bots","returnTo":"/app/"})
+        json!({"method":"POST","path":"/account/bots/394959859/github_connection","returnTo":"/app/"})
     );
     let (status, headers, _) = probe(&a, "/continue", state).await;
     assert_eq!(status, StatusCode::FOUND);

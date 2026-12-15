@@ -2,12 +2,10 @@
 use crate::app::AppCtx;
 use crate::concerns::{Before, before_actions, head, require_current_user};
 use crate::controllers::{messages, presenters::page::db_error};
-use campfire_db::{Agent, ChannelThread, HandoffPackage, Room, User, WorkHandoff};
+use campfire_db::{ChannelThread, Room};
 use campfire_kit::{Ctx, Param, Result, StatusCode, format, halt};
 use rusqlite::OptionalExtension;
-use serde_json::{Value, json};
-pub mod links;
-pub use links::{create as create_link, destroy as destroy_link};
+use serde_json::json;
 
 // ActiveRecord integer predicates, including ArrayHandler's single-value recursion.
 // Multi-value arrays cast each member, without flattening nested collections.
@@ -149,102 +147,9 @@ pub(super) async fn scope(c: &mut Ctx, manager: bool) -> Result<(Room, ChannelTh
     }
     Ok((room, thread))
 }
-pub async fn create_handoff(c: &mut Ctx) -> Result {
-    before_actions(c, Before::default()).await?;
-    let (_, mut thread) = scope(c, true).await?;
-    let original = thread.clone();
-    let sender = require_current_user(c)?.clone();
-    let receiver_ids = finder_ids(c.params.get("receiver_agent_id"));
-    let context = super::two_factor::audit_context(c)?;
-    let package = HandoffPackage {
-        summary: scalar(c, "summary"),
-        links: list(c, "links"),
-        open_questions: list(c, "open_questions"),
-    };
-    let result = c
-        .app()
-        .db
-        .write(move |tx| {
-            let receiver = find_id(tx.conn(), "agents", &receiver_ids)?
-                .map(|id| Agent::find(tx.conn(), id))
-                .transpose()?
-                .flatten();
-            if let Some(error) = WorkHandoff::receiver_error(tx.conn(), &thread, receiver.as_ref())?
-            {
-                return Ok(Err(error.to_string()));
-            }
-            let receiver = receiver.expect("receiver policy passed");
-            match thread.hand_off(tx, &sender, &receiver, package, &context) {
-                Ok(handoff) => Ok(Ok((
-                    thread,
-                    handoff,
-                    User::find(tx.conn(), receiver.user_id)?
-                        .display_name()
-                        .to_owned(),
-                ))),
-                Err(campfire_db::Error::RecordInvalid(errors)) => Ok(Err(
-                    campfire_presentation::helpers::to_sentence(&errors.full_messages(), " and "),
-                )),
-                Err(error) => Err(error),
-            }
-        })
-        .await;
-    let (thread, handoff, receiver) = match result {
-        Ok(Ok(result)) => result,
-        Ok(Err(error)) => return handoff_invalid(c, original, error).await,
-        Err(campfire_db::Error::Other(error))
-            if error == campfire_db::models::channel_thread::WORK_UPDATE_FORBIDDEN =>
-        {
-            return Ok(c.head(StatusCode::FORBIDDEN));
-        }
-        Err(error) => return Err(db_error(error)),
-    };
-    if *c.respond_to(&[&format::HTML, &format::JSON])? == format::JSON {
-        let payload = messages::present(c, move |p| {
-            let fresh = ChannelThread::find(p.conn, thread.id)?;
-            let mut payload = campfire_db::models::agent_payloads::work_payload(
-                p.conn,
-                &fresh,
-                None,
-                &Default::default(),
-            )?;
-            payload["handoff"] = handoff.payload(p.conn)?;
-            Ok(payload)
-        })
-        .await?;
-        return super::channel_threads::render_json(c, StatusCode::CREATED, &payload);
-    }
-    c.flash()
-        .set_notice(format!("Work handed off to {receiver}."));
-    c.redirect_to(&format!("/rooms/{}/threads/{}", thread.room_id, thread.id))
-}
-async fn handoff_invalid(c: &mut Ctx, _thread: ChannelThread, error: String) -> Result {
-    if *c.respond_to(&[&format::HTML, &format::JSON])? == format::JSON {
-        super::channel_threads::render_json(
-            c,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            &json!({"error":error}),
-        )
-    } else {
-        Ok(c.head(StatusCode::UNPROCESSABLE_ENTITY))
-    }
-}
 fn scalar(c: &Ctx, key: &str) -> String {
     c.params
         .get(key)
         .map(|value| campfire_richtext::ruby::json_value_to_s(&value.to_json()))
         .unwrap_or_default()
-}
-fn list(c: &Ctx, key: &str) -> Value {
-    match c.params.get(key) {
-        None => Value::Null,
-        Some(value) if value.is_blank() => Value::Null,
-        Some(Param::Array(items)) => json!(items.iter().map(Param::to_json).collect::<Vec<_>>()),
-        Some(value) => json!(
-            campfire_richtext::ruby::json_value_to_s(&value.to_json())
-                .split(['\r', '\n'])
-                .filter(|s| !s.is_empty())
-                .collect::<Vec<_>>()
-        ),
-    }
 }

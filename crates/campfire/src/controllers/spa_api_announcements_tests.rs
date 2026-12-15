@@ -243,7 +243,7 @@ async fn replay_announcement(revoked_room: Option<i64>) {
             .await
             .unwrap();
     }
-    campfire_app::cable::broadcasts::read_room(&a.booted.app.cable, DAVID, ALL_TALK);
+    campfire_app::cable::sync::room_read(&a.booted.app.cable, DAVID, ALL_TALK);
     let mut resumed = Sync::open(
         addr,
         &david.cookie_header(),

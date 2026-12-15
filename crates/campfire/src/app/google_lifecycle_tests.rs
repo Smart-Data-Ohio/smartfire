@@ -131,7 +131,7 @@ async fn exercise(
         .write(Req::new(
             Method::DELETE,
             &if deactivation {
-                format!("/account/users/{DAVID}")
+                format!("/api/v1/admin/people/{DAVID}")
             } else {
                 "/google/connection".into()
             },
@@ -145,7 +145,11 @@ async fn google_lifecycle_matches_pinned_rails_state_jobs_and_remote_stop_order(
         let (a, client) = fixture(case).await;
         let name = case["spec"]["name"].as_str().unwrap();
         let response = exercise(&a, case).await;
-        let expected = if case["error"].is_null() {
+        let expected = if name == "deactivate_invalid" {
+            StatusCode::UNPROCESSABLE_ENTITY
+        } else if case["error"].is_null() && case["spec"]["kind"] == "deactivate" {
+            StatusCode::OK
+        } else if case["error"].is_null() {
             StatusCode::FOUND
         } else {
             StatusCode::INTERNAL_SERVER_ERROR
@@ -972,7 +976,7 @@ async fn google_legacy_deactivation_cleanup_revokes_with_its_kept_account_row() 
         .unwrap();
     let (a, _) = fixture(case).await;
     let client = Interleaved::recording(&a);
-    assert_eq!(exercise(&a, case).await.status, StatusCode::FOUND);
+    assert_eq!(exercise(&a, case).await.status, StatusCode::OK);
     a.db()
         .write(|tx| {
             tx.conn().execute(

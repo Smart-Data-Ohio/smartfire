@@ -4,17 +4,12 @@
 pub mod avatars;
 pub mod banners;
 pub mod bans;
-pub mod dnd_allowances;
-pub mod notification_settings;
+
 pub mod presences;
 pub mod profiles;
 pub mod push_subscriptions;
-pub mod stars;
-pub mod statuses;
-pub mod time_zones;
-pub mod tours;
 
-pub mod sessions;
+pub mod tours;
 
 use campfire_api_types::{
     InviteRefusal, JoinPage, SignInHelpContact, SignInWorkspace, WorkspaceJoin,

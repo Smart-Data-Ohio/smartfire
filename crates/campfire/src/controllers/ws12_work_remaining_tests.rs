@@ -243,11 +243,6 @@ async fn compare(key: &str) -> Vec<usize> {
 }
 
 #[tokio::test]
-async fn ws12_work_c111_complete_named_rails_http_sequence() {
-    compare("c111").await;
-}
-
-#[tokio::test]
 async fn ws12_work_c112_complete_named_rails_http_sequence() {
     compare("c112").await;
 }
@@ -258,28 +253,8 @@ async fn ws12_work_c113_complete_named_rails_http_sequence() {
 }
 
 #[tokio::test]
-async fn ws12_work_c114_complete_named_rails_http_sequence() {
-    compare("c114").await;
-}
-
-#[tokio::test]
-async fn ws12_work_c115_complete_named_rails_http_sequence() {
-    compare("c115").await;
-}
-
-#[tokio::test]
 async fn ws12_work_c120_complete_named_rails_http_sequence() {
     compare("c120").await;
-}
-
-#[tokio::test]
-async fn ws12_work_c121_complete_named_rails_http_sequence() {
-    compare("c121").await;
-}
-
-#[tokio::test]
-async fn ws12_work_c125_complete_named_rails_http_sequence() {
-    compare("c125").await;
 }
 
 #[tokio::test]
@@ -305,11 +280,6 @@ async fn ws12_work_c136_complete_named_rails_http_sequence() {
 #[tokio::test]
 async fn ws12_work_c138_complete_named_rails_http_sequence() {
     compare("c138").await;
-}
-
-#[tokio::test]
-async fn ws12_work_c140_complete_named_rails_http_sequence() {
-    compare("c140").await;
 }
 
 #[tokio::test]

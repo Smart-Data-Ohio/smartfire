@@ -1,20 +1,7 @@
-//! Action Cable for Axum: the `actioncable-v1-json` protocol server, channels, and the in-process
-//! pub/sub that replaces Redis.
-//!
-//! The app builds a [`Server`] with its connection authenticator and channel classes, mounts
-//! [`Server::router`] at `/cable`, and broadcasts through [`Server::broadcast`]. The retained JSON channels mirror Action Cable at the version in
-//! `reference/Gemfile.lock`.
-pub mod channel;
-mod connection;
-pub mod json;
-pub mod naming;
-pub mod protocol;
+//! WebSocket transport and ordered delivery for the SPA sync API.
 pub mod pubsub;
 mod server;
 pub mod socket;
 pub mod sync;
 
-pub use channel::{Channel, ChannelError, ChannelResult, EmptyChannel, Params, Subscription};
-pub use server::{
-    Authenticate, Config, ConnectRequest, Identified, Server, ServerBuilder, WeakServer,
-};
+pub use server::{Authenticate, Config, ConnectRequest, Identified, Server, WeakServer};

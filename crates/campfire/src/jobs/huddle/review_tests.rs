@@ -43,7 +43,7 @@ async fn ws13b_review_queued_and_already_claimed_rings_cannot_follow_explicit_le
         // Subscribe after the ended frame. A marker detects extra frames
         // deterministically, including a worker retaining its pre-leave payload.
         use campfire_kit::Crypto;
-        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+
         let session = app
             .db
             .write(|tx| {
@@ -63,43 +63,14 @@ async fn ws13b_review_queued_and_already_claimed_rings_cannot_follow_explicit_le
             &session.token,
             None,
         );
-        let listener = crate::channels::tests::support::bind_listener().await;
-        let addr = listener.local_addr().unwrap();
-        let router = app.cable.router::<()>("/cable");
-        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-        let mut request = format!("ws://{addr}/cable").into_client_request().unwrap();
-        request
-            .headers_mut()
-            .insert("origin", format!("http://{addr}").parse().unwrap());
-        request.headers_mut().insert(
-            "cookie",
-            format!("session_token={}", campfire_kit::cookies::escape(&signed))
-                .parse()
-                .unwrap(),
-        );
-        request.headers_mut().insert(
-            "sec-websocket-protocol",
-            "actioncable-v1-json".parse().unwrap(),
-        );
-        let (socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
-        let mut client = crate::channels::tests::support::Client { socket };
-        assert_eq!(
-            serde_json::from_str::<serde_json::Value>(&client.next_text().await).unwrap()["type"],
-            "welcome"
-        );
-        let identifier = serde_json::json!({"channel":"ActivityChannel"}).to_string();
-        client.confirm(&identifier).await;
-        let stream = format!("user_{JASON}_activity");
+        let (mut client, server) = ring_matrix_tests::activity_client(&app, &signed).await;
         ring(app.clone(), Ring(retained), execution.clone())
             .await
             .unwrap();
-        app.cable
-            .broadcast(&stream, &serde_json::json!({"reviewMarker":true}));
-        let frame: serde_json::Value = serde_json::from_str(&client.next_text().await).unwrap();
-        assert_eq!(
-            frame["message"],
-            serde_json::json!({"reviewMarker":true}),
-            "suppressed={suppressed}: claimed ring restarted an ended call"
+        assert!(
+            ring_matrix_tests::frames(&app, &mut client)
+                .await
+                .is_empty()
         );
         let execution_id = execution.id;
         let queued = app
@@ -115,11 +86,12 @@ async fn ws13b_review_queued_and_already_claimed_rings_cannot_follow_explicit_le
         )
         .await
         .unwrap();
-        app.cable
-            .broadcast(&stream, &serde_json::json!({"reviewMarker":true}));
-        let frame: serde_json::Value = serde_json::from_str(&client.next_text().await).unwrap();
-        assert_eq!(frame["message"], serde_json::json!({"reviewMarker":true}));
-        client.socket.close(None).await.unwrap();
+        assert!(
+            ring_matrix_tests::frames(&app, &mut client)
+                .await
+                .is_empty()
+        );
+        drop(client);
         server.abort();
         let _ = server.await;
     }

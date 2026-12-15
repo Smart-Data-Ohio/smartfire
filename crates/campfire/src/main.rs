@@ -89,7 +89,6 @@ mod app {
     #[cfg(test)]
     mod profile_security_tests;
     #[cfg(test)]
-    mod round_four_security_tests;
     #[cfg(test)]
     mod round_three_security_tests;
     #[cfg(test)]
@@ -390,7 +389,7 @@ mod layering_tests;
 #[cfg(test)]
 mod slash_commands_tests;
 #[cfg(test)]
-mod sync_twin_tests;
+mod sync_approval_tests;
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {

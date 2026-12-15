@@ -342,29 +342,6 @@ async fn linking_again_after_a_disconnect_replaces_the_token_and_clears_the_reas
     assert_eq!(server.received.lock().unwrap().len(), 1);
 }
 #[tokio::test]
-async fn deactivating_the_bot_disconnects_its_github_account_like_a_humans() {
-    let (test, _server) = fixture(200, "{}").await;
-    link(&test, "deactivate-token").await;
-    let mut browser = admin(&test).await;
-    assert_redirect(
-        &browser
-            .form("delete", &format!("/account/bots/{}", bot(&test)), &[])
-            .await,
-        &format!("http://{HOST}/account/bots"),
-    );
-    let account = stored(&test).await.unwrap();
-    assert_eq!(account.3.as_deref(), Some("Account deactivated"));
-    assert!(
-        !test
-            .booted
-            .app
-            .github_accounts
-            .usable(account.0)
-            .await
-            .unwrap()
-    );
-}
-#[tokio::test]
 async fn github_mutations_require_sudo_before_any_external_call_or_write() {
     let (test, server) = fixture(200, r#"{"login":"machine"}"#).await;
     link(&test, "unchanged").await;

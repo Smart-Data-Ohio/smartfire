@@ -1,25 +1,9 @@
-//! JSON sync publications and the retained Action Cable channel notifications.
+//! JSON sync publications.
+use super::Cable;
+use super::sync::{self, RendererSlot, SyncRenderer};
 use campfire_db::models::activity_item::{ActivityItemsRead, ActivityItemsRemoved};
 use campfire_db::rich_text::RichText;
 use campfire_db::{Connection, Involvement, Membership, Message, Room, UserStatusSettings};
-use serde::Serialize;
-
-use campfire_db::broadcasts::unread_rooms_stream_name;
-
-use super::sync::{self, RendererSlot, SyncRenderer};
-use super::{Cable, read_rooms_stream_name};
-
-/// `ActionCable.server.broadcast "user_#{id}_reads", { room_id: }`
-/// (reference/app/channels/presence_channel.rb, reference/app/controllers/rooms/reads_controller.rb).
-pub fn read_room(server: &Cable, user_id: i64, room_id: i64) -> usize {
-    #[derive(Serialize)]
-    struct ReadRoom {
-        room_id: i64,
-    }
-    let reached = server.broadcast(&read_rooms_stream_name(user_id), &ReadRoom { room_id });
-    sync::room_read(server, user_id, room_id);
-    reached
-}
 
 #[derive(Clone)]
 pub struct Broadcasts {
@@ -37,7 +21,7 @@ impl Broadcasts {
         }
     }
 
-    /// Lets the twins that carry rendered DTOs publish ([`sync`]).
+    /// Installs the renderer for sync payloads.
     pub fn install_sync_renderer(&self, renderer: std::sync::Arc<dyn SyncRenderer>) {
         self.sync.install(renderer);
     }
@@ -49,7 +33,7 @@ impl Broadcasts {
         }
     }
 
-    /// Drains this app's deferred twins before test assertions count socket publications.
+    /// Drains deferred sync events before test assertions count socket publications.
     #[cfg(feature = "test-support")]
     pub async fn settle_sync(&self) {
         self.sync.settle().await;
@@ -57,7 +41,7 @@ impl Broadcasts {
 
     /// `sidebar.row.upserted` after an open-room join. The joiner's row is new. Every other
     /// member's row carries `refreshRoom`, so a room they have open reloads its member count and
-    /// members pane. The classic page only prepends HTML on the joiner's sidebar.
+    /// members pane.
     pub fn joined_open_room(&self, conn: &Connection, membership_id: i64) {
         sync::joined_open_room(&self.server, &self.sync, conn, membership_id);
     }
@@ -220,38 +204,16 @@ impl Broadcasts {
         sync::sidebar_row_removed_later(&self.server, &self.sync, user_id, room_id);
     }
 
-    /// `ActionCable.server.broadcast broadcasting, payload`, for the channels' own streams
-    /// (`UnreadThreadsChannel.stream_name_for`, `ActivityChannel.stream_name_for`, ...).
-    pub fn channel<T: Serialize + ?Sized>(&self, broadcasting: &str, payload: &T) -> usize {
-        self.server.broadcast(broadcasting, payload)
-    }
-
     /// `Rooms::ReadsController#destroy`: the requester's other sessions mark the row unread.
-    pub fn mark_room_unread(&self, user_id: i64, room_id: i64) -> usize {
-        #[derive(Serialize)]
-        struct UnreadRoom {
-            #[serde(rename = "roomId")]
-            room_id: i64,
-        }
-        let reached = self.channel(&unread_rooms_stream_name(user_id), &UnreadRoom { room_id });
+    pub fn mark_room_unread(&self, user_id: i64, room_id: i64) {
         sync::room_unread(&self.server, user_id, room_id, None, false);
         // Its red count now takes in the pings after the new read position.
         self.sync_read_row(user_id, room_id);
-        reached
     }
 
-    // Channel threads. Only the refresh has a classic frame; the others are the sync socket's
-    // alone (the classic pages reload the thread list and pane).
-
-    /// `UnreadThreadsChannel.broadcast_to(user, thread_id:, room_id:, refresh_only: true)`: a
-    /// reply or the parent was deleted, so the member's row needs refreshing.
-    pub fn thread_refresh(&self, user_id: i64, room_id: i64, thread_id: i64) -> usize {
-        let reached = self.channel(
-            &format!("user_{user_id}_unread_threads"),
-            &serde_json::json!({"threadId": thread_id, "roomId": room_id, "refreshOnly": true}),
-        );
+    /// Refresh the unread row after a reply or its parent was deleted.
+    pub fn thread_refresh(&self, user_id: i64, room_id: i64, thread_id: i64) {
         sync::thread_unread(&self.server, user_id, thread_id, room_id, true);
-        reached
     }
 
     /// A thread was started.
@@ -328,18 +290,7 @@ impl Broadcasts {
         message: &Message,
         rich_text: &dyn RichText,
     ) -> campfire_db::Result<()> {
-        #[derive(Serialize)]
-        struct UnreadRoom {
-            #[serde(rename = "roomId")]
-            room_id: i64,
-        }
         let user_ids = unread_user_ids(conn, room, message, rich_text, self.clock.now())?;
-        for &user_id in &user_ids {
-            self.channel(
-                &unread_rooms_stream_name(user_id),
-                &UnreadRoom { room_id: room.id },
-            );
-        }
         if self.server.sync_wanted() {
             let mentioned: Vec<i64> = message
                 .mentionees(conn, rich_text)?
@@ -348,9 +299,7 @@ impl Broadcasts {
                 .collect();
             let blockers =
                 campfire_db::models::ignore_policy::blockers_of(conn, message.creator_id)?;
-            // The author's own message never makes the room unread for them (`unread_memberships`
-            // leaves them out), so their other devices hear nothing either; the classic stream
-            // above keeps every member, as `broadcast_unread_room` did.
+            // Authors still need their sidebar refreshed, but never get an unread ping.
             for &user_id in user_ids.iter().filter(|id| **id != message.creator_id) {
                 sync::room_unread_with_policy(
                     &self.server,

@@ -9,7 +9,7 @@ fn vectors() -> Value {
     ))
     .unwrap()
 }
-pub(super) async fn direct_blob(app: &TestApp, bytes: &[u8], filename: &str) -> Blob {
+pub(crate) async fn direct_blob(app: &TestApp, bytes: &[u8], filename: &str) -> Blob {
     let staged = app
         .booted
         .app
@@ -28,7 +28,7 @@ pub(super) async fn direct_blob(app: &TestApp, bytes: &[u8], filename: &str) -> 
         Ok(blob)
     }).await.unwrap()
 }
-pub(super) fn signed(app: &TestApp, blob: &Blob) -> String {
+pub(crate) fn signed(app: &TestApp, blob: &Blob) -> String {
     campfire_storage::paths::signed_blob_id(&*app.booted.app.storage.verifier, blob.id, None)
 }
 async fn hold(app: &TestApp) {
@@ -38,7 +38,7 @@ async fn hold(app: &TestApp) {
     }).await.unwrap();
 }
 #[tokio::test]
-async fn signed_icon_and_logo_http_assignments_match_rails_filenames_metadata_and_jobs() {
+async fn signed_icon_http_assignments_match_rails_filenames_metadata_and_jobs() {
     let app = TestApp::boot_frozen().await.expect("seed required");
     hold(&app).await;
     let mut browser = app.david();
@@ -64,11 +64,10 @@ async fn signed_icon_and_logo_http_assignments_match_rails_filenames_metadata_an
             .unwrap();
         let signature = signed(&app, &blob);
         let logo = row["kind"] == "logo";
-        let reply = if logo {
-            browser
-                .write(Req::new(Method::PATCH, "/account").form(&[("account[logo]", &signature)]))
-                .await
-        } else {
+        if logo {
+            continue;
+        }
+        let reply = {
             browser
                 .write(Req::new(Method::POST, "/account/icons").form(&[
                     ("workspace_icon[name]", row["name"].as_str().unwrap()),
@@ -166,54 +165,58 @@ async fn signed_icon_analysis_enqueue_failure_rolls_back_icon_identification_and
         .unwrap();
 }
 
-#[tokio::test]
-async fn logo_null_analysis_and_audit_failures_match_rails_after_commit_boundaries() {
-    for row in vectors()["null_analysis"].as_array().unwrap() {
-        let app = TestApp::boot_frozen().await.expect("seed required");
-        let blob = direct_blob(&app, b"plain logo fixture\n", "notes.txt ").await;
-        let fail = row["fail_analysis"].as_bool().unwrap();
-        let fail_audit = row["fail_audit"].as_bool().unwrap();
-        app.db().write(move |tx| {
-            tx.conn().execute("DELETE FROM audit_logs", [])?;
-            if fail {
-                tx.conn().execute_batch("CREATE TRIGGER ws8br2_reject_null_analysis BEFORE UPDATE OF metadata ON active_storage_blobs WHEN json_extract(NEW.metadata,'$.analyzed')=1 BEGIN SELECT RAISE(ABORT,'deliberate null analysis failure'); END;")?;
+pub(crate) async fn assign_logo(
+    app: &TestApp,
+    signed: &str,
+    rename: Option<&'static str>,
+) -> campfire_db::Result<()> {
+    let assignment = attachments::Assignment::Signed(signed.to_owned())
+        .stage(&app.booted.app)
+        .await
+        .unwrap();
+    let secrets = app.booted.app.secrets.clone();
+    app.db()
+        .write(move |tx| {
+            let account = campfire_db::Account::first(tx.conn())?.unwrap();
+            if let Some(name) = rename {
+                tx.conn().execute(
+                    "UPDATE accounts SET name=? WHERE id=?",
+                    rusqlite::params![name, account.id],
+                )?;
             }
-            if fail_audit {
-                tx.conn().execute_batch("CREATE TRIGGER ws8br2_reject_logo_audit BEFORE INSERT ON audit_logs WHEN NEW.action='account.settings.change' BEGIN SELECT RAISE(ABORT,'deliberate audit failure'); END;")?;
-            }
-            Ok(())
-        }).await.unwrap();
-        let response = app
-            .david()
-            .write(
-                Req::new(Method::PATCH, "/account")
-                    .header("user-agent", "ws8br2-attachment-fixture")
-                    .header("x-forwarded-for", "127.0.0.1")
-                    .form(&[("account[logo]", &signed(&app, &blob))]),
+            attachments::assign(
+                tx,
+                attachments::Record::account(account.id, &secrets),
+                "logo",
+                assignment,
             )
-            .await;
-        assert_eq!(
-            response.status.as_u16(),
-            row["status"].as_u64().unwrap() as u16
-        );
-        assert_eq!(response.location(), row["location"].as_str());
-        let row = row.clone();
-        app.db().read(move |c| {
-            let account = campfire_db::Account::first(c)?.unwrap();
-            let attached = attachments::attached_blob(c, "Account", account.id, "logo")?.unwrap();
-            assert_eq!(attached.id == blob.id, row["blob_reused"].as_bool().unwrap());
-            assert_eq!(attached.filename.raw(), row["raw_filename"]);
-            assert_eq!(attached.filename.sanitized(), row["sanitized"]);
-            assert_eq!(attached.content_type(), row["content_type"]);
-            assert_eq!(serde_json::from_str::<Value>(&attached.metadata.encode()).unwrap(), row["metadata"]);
-            let jobs: i64 = c.query_row("SELECT COUNT(*) FROM background_jobs WHERE job_class='ActiveStorage::AnalyzeJob'", [], |r| r.get(0))?;
-            assert_eq!(jobs, row["analysis_jobs"].as_i64().unwrap());
-            let mut q = c.prepare("SELECT id FROM audit_logs ORDER BY id")?;
-            let ids = q.query_map([], |r| r.get::<_, i64>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
-            let audits = ids.into_iter().map(|id| campfire_db::models::audit_log::AuditLog::find(c,id).map(|a|a.snapshot())).collect::<campfire_db::Result<Vec<_>>>()?;
-            assert_eq!(audits.len(), row["audits"].as_array().unwrap().len(), "successful save callbacks reach the WS9 audit; failures preserve the logo and write no audit");
-            assert_eq!(serde_json::json!(audits), row["audits"]);
-            Ok(())
-        }).await.unwrap();
-    }
+        })
+        .await
+}
+
+pub(crate) async fn owned_upload(
+    app: &TestApp,
+    bytes: &[u8],
+    name: &str,
+    content_type: &str,
+) -> String {
+    let staged = app
+        .booted
+        .app
+        .storage
+        .stage_bytes(bytes, Filename::new(name), Some(content_type))
+        .unwrap();
+    let blob = app
+        .db()
+        .write(move |tx| {
+            let mut blob = crate::controllers::messages::save_staged(tx, staged)?;
+            let mut metadata = blob.metadata.clone();
+            metadata.set("uploader_id", Json::Int(DAVID));
+            blob.update_metadata(tx.conn(), metadata)
+                .map_err(attachments::storage_error)?;
+            Ok(blob)
+        })
+        .await
+        .unwrap();
+    signed(app, &blob)
 }

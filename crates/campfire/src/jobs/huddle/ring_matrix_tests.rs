@@ -10,8 +10,7 @@ use campfire_db::{ActivityItem, Job, Membership, Session};
 use campfire_jobs::Execution;
 use campfire_kit::Crypto;
 use campfire_kit::clock::Clock;
-use serde_json::{Value, json};
-use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use serde_json::json;
 
 fn config() -> HuddleConfig {
     HuddleConfig {
@@ -20,53 +19,46 @@ fn config() -> HuddleConfig {
     }
 }
 
-async fn frames(app: &App, client: &mut crate::channels::tests::support::Client) -> Vec<Value> {
-    app.cable.broadcast(
-        &format!("user_{JASON}_activity"),
-        &json!({"matrixMarker":true}),
-    );
+use crate::controllers::spa::api_tests::Sync;
+use campfire_api_types::{HuddleRing, HuddleRingState, SyncPayload};
+
+// A marker on the same user's topic bounds each assertion, including silence.
+pub(super) async fn frames(app: &App, client: &mut Sync) -> Vec<HuddleRing> {
+    campfire_app::cable::sync::room_read(&app.cable, JASON, DIRECT_DAVID_JASON);
     let mut result = Vec::new();
     loop {
-        let frame: Value = serde_json::from_str(&client.next_text().await).unwrap();
-        let message = &frame["message"];
-        if message["matrixMarker"] == true {
-            break;
-        }
-        if !message["huddleInvitation"].is_null() {
-            result.push(message.clone());
+        let event = client
+            .until(
+                |event| {
+                    matches!(
+                        &event.payload,
+                        SyncPayload::HuddleRing(_) | SyncPayload::RoomRead(_)
+                    )
+                },
+                |_| false,
+            )
+            .await;
+        match event.payload {
+            SyncPayload::RoomRead(read) if read.room_id == DIRECT_DAVID_JASON => return result,
+            SyncPayload::HuddleRing(ring) => result.push(ring),
+            _ => {}
         }
     }
-    result
 }
 
-async fn activity_client(
-    addr: std::net::SocketAddr,
+pub(crate) async fn activity_client(
+    app: &App,
     signed: &str,
-) -> crate::channels::tests::support::Client {
-    let mut request = format!("ws://{addr}/cable").into_client_request().unwrap();
-    request
-        .headers_mut()
-        .insert("origin", format!("http://{addr}").parse().unwrap());
-    request.headers_mut().insert(
-        "cookie",
-        format!("session_token={}", campfire_kit::cookies::escape(signed))
-            .parse()
-            .unwrap(),
-    );
-    request.headers_mut().insert(
-        "sec-websocket-protocol",
-        "actioncable-v1-json".parse().unwrap(),
-    );
-    let (socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
-    let mut client = crate::channels::tests::support::Client { socket };
-    assert_eq!(
-        serde_json::from_str::<Value>(&client.next_text().await).unwrap()["type"],
-        "welcome"
-    );
-    client
-        .confirm(&json!({"channel":"ActivityChannel"}).to_string())
-        .await;
-    client
+) -> (Sync, tokio::task::JoinHandle<()>) {
+    campfire_api::install(app);
+    let listener = crate::test_support::bind_listener().await;
+    let addr = listener.local_addr().unwrap();
+    let router = app.cable.sync_router::<()>(campfire_api::SYNC_PATH);
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let cookie = format!("session_token={}", campfire_kit::cookies::escape(signed));
+    let mut client = Sync::connect(addr, &cookie, &[]).await;
+    client.welcome().await;
+    (client, server)
 }
 
 #[tokio::test]
@@ -164,11 +156,7 @@ async fn ring_supersession_and_replacement_enqueue_roll_back_together() {
             &viewer.token,
             None,
         );
-        let listener = crate::channels::tests::support::bind_listener().await;
-        let addr = listener.local_addr().unwrap();
-        let router = app.cable.router::<()>("/cable");
-        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-        let mut client = activity_client(addr, &signed).await;
+        let (mut client, server) = activity_client(&app, &signed).await;
         let execution = Execution {
             id: old.id,
             executions: 1,
@@ -186,11 +174,9 @@ async fn ring_supersession_and_replacement_enqueue_roll_back_together() {
         invitation["silent"] = json!(false);
         assert_eq!(
             frames(&app, &mut client).await,
-            vec![
-                json!({"activityItemId":invitation["activityItemId"],"huddleInvitation":invitation})
-            ]
+            vec![campfire_app::cable::huddle_sync::ring(&invitation).unwrap()]
         );
-        client.socket.close(None).await.unwrap();
+        drop(client);
         server.abort();
         let _ = server.await;
     }
@@ -200,7 +186,7 @@ async fn reviewer_r4_cross_form_case(
     banner: bool,
     newest_first: bool,
     dismiss_retry: bool,
-) -> Vec<Value> {
+) -> Vec<HuddleRing> {
     let clock = std::sync::Arc::new(campfire_kit::clock::FrozenClock::new(
         "2026-01-01T12:00:00Z".parse().unwrap(),
     ));
@@ -326,11 +312,7 @@ async fn reviewer_r4_cross_form_case(
         &viewer.token,
         None,
     );
-    let listener = crate::channels::tests::support::bind_listener().await;
-    let addr = listener.local_addr().unwrap();
-    let router = app.cable.router::<()>("/cable");
-    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    let mut client = activity_client(addr, &signed).await;
+    let (mut client, server) = activity_client(&app, &signed).await;
     for row in pending {
         let execution = Execution {
             id: row.id,
@@ -355,7 +337,7 @@ async fn reviewer_r4_cross_form_case(
             .unwrap();
     }
     let delivered = frames(&app, &mut client).await;
-    client.socket.close(None).await.unwrap();
+    drop(client);
     server.abort();
     let _ = server.await;
     println!(
@@ -389,7 +371,7 @@ async fn reviewer_r4_dismissed_retry_must_not_revive_its_old_banner() {
         let delivered = reviewer_r4_cross_form_case(true, newest_first, true).await;
         let starts = delivered
             .iter()
-            .filter(|f| f["huddleInvitation"]["state"] == "unread")
+            .filter(|f| f.state == HuddleRingState::Unread)
             .count();
         if starts != 0 {
             failures.push((newest_first, starts));
@@ -444,11 +426,7 @@ async fn reviewer_r4_call_end_must_preserve_pending_handled_notification() {
         &viewer.token,
         None,
     );
-    let listener = crate::channels::tests::support::bind_listener().await;
-    let addr = listener.local_addr().unwrap();
-    let router = app.cable.router::<()>("/cable");
-    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    let mut client = activity_client(addr, &signed).await;
+    let (mut client, server) = activity_client(&app, &signed).await;
     app.db.write(|tx| {tx.conn().execute("UPDATE background_jobs SET arguments=json_remove(arguments,'$.delivered') WHERE job_class='Notifications::HuddleRingJob'", [])?; Ok(())}).await.unwrap();
     let initial = app
         .db
@@ -539,7 +517,7 @@ async fn reviewer_r4_call_end_must_preserve_pending_handled_notification() {
     .await
     .unwrap();
     let delivered = frames(&app, &mut client).await;
-    client.socket.close(None).await.unwrap();
+    drop(client);
     server.abort();
     let _ = server.await;
     println!("handled_then_end delivered: {}", json!(delivered));
@@ -548,5 +526,5 @@ async fn reviewer_r4_call_end_must_preserve_pending_handled_notification() {
         1,
         "call end discarded the only handled activity notification"
     );
-    assert_eq!(delivered[0]["huddleInvitation"]["state"], "handled");
+    assert_eq!(delivered[0].state, HuddleRingState::Handled);
 }

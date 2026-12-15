@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 
 #[tokio::test]
-async fn google_drive_message_requests_and_attachment_socket_frames_match_rails() {
+async fn google_drive_writes_preserve_attachment_rows_and_order() {
     let oracle: Value = serde_json::from_str(include_str!(
         "../../../../vectors/google_message_drive.json"
     ))
@@ -61,30 +61,32 @@ async fn google_drive_message_requests_and_attachment_socket_frames_match_rails(
             .unwrap();
         let mut b = a.sign_in(actor).await;
         b.get("/users/me/profile").await;
-        let method = if create {
-            Method::POST
-        } else if thread_scope {
-            Method::PATCH
-        } else {
-            Method::PUT
-        };
-        let reply = b
-            .write(
-                Req::new(method, row["path"].as_str().unwrap())
-                    .header("content-type", "application/json")
-                    .header(
-                        "accept",
-                        if row["path"].as_str().unwrap().ends_with("turbo_stream") {
-                            "text/vnd.turbo-stream.html"
-                        } else if row["path"].as_str().unwrap().ends_with("json") {
-                            "application/json"
-                        } else {
-                            "text/html"
-                        },
-                    )
-                    .body(serde_json::to_vec(&json!({"message":row["params"]})).unwrap()),
+        let params = &row["params"];
+        let source = params["markdown_source"].as_str().unwrap_or_default();
+        let (method, path, body) = if create {
+            let path = match thread {
+                Some(id) => format!("/api/v1/threads/{id}/messages"),
+                None => format!("/api/v1/rooms/{room}/messages"),
+            };
+            (
+                Method::POST,
+                path,
+                json!({"clientMessageId":row["client_id"],"markdownSource":source,"driveFileIds":params["drive_file_ids"]}),
             )
-            .await;
+        } else {
+            let mut body = json!({"markdownSource":source});
+            if let Some(ids) = params.get("drive_file_ids") {
+                body["removeDriveFileIds"] =
+                    json!(["1AbcDefGhIjKlMnOpQrSt", "2BcdEfgHiJkLmNoPqRsTu"]);
+                body["addDriveFileIds"] = ids.clone();
+            }
+            (
+                Method::PATCH,
+                format!("/api/v1/messages/{}", message.unwrap()),
+                body,
+            )
+        };
+        let reply = b.write(Req::new(method, &path).json_body(&body)).await;
         let client = row["client_id"].as_str().unwrap().to_owned();
         let state = a
             .db()
@@ -118,19 +120,36 @@ async fn google_drive_message_requests_and_attachment_socket_frames_match_rails(
             })
             .await
             .unwrap();
-        let json_drive =
-            if row["path"].as_str().unwrap().ends_with("json") && reply.status.as_u16() < 400 {
-                reply.json()["drive_attachments"].clone()
-            } else {
+        let expected = &row["result"];
+        let status = match (expected["status"].as_u64().unwrap(), create) {
+            (200 | 302, true) => 201,
+            (200 | 302, false) => 200,
+            (code, _) => code,
+        };
+        assert_eq!(
+            u64::from(reply.status.as_u16()),
+            status,
+            "{} {}: {}",
+            row["scope"],
+            row["scenario"],
+            reply.text()
+        );
+        assert_eq!(
+            json!([state.2.0 - before.0, state.2.1 - before.1]),
+            expected["delta"]
+        );
+        assert_eq!(json!(state.0), expected["files"]);
+        assert_eq!(
+            json!(state.1),
+            if create && expected["source"] == "" {
                 Value::Null
-            };
-        let observed = json!({"status":reply.status.as_u16(),"location":reply.location(),"delta":[state.2.0-before.0,state.2.1-before.1],"files":state.0,"source":state.1,"json_drive":json_drive});
-        let mut expected = row["result"].clone();
-        expected.as_object_mut().unwrap().remove("frames");
-        if create && !thread_scope && expected["status"] == 200 {
-            expected["status"] = json!(201);
-        }
-        assert_eq!(observed, expected, "{} {}", row["scope"], row["scenario"]);
+            } else {
+                expected["source"].clone()
+            },
+            "{} {}",
+            row["scope"],
+            row["scenario"]
+        );
         assert!(
             r.calls.lock().unwrap().is_empty(),
             "attaching files requires room authority, never a Google grant"

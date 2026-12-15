@@ -9,201 +9,6 @@ fn blob_id(a: &TestApp, file: &api::DirectUpload) -> i64 {
     .unwrap()
 }
 
-async fn legacy_attachment_edit(thread: bool, grouped: bool) {
-    let a = app(true)
-        .await
-        .expect("restored default seed")
-        .without_job_runner()
-        .await;
-    let mut david = a.sign_in(DAVID).await;
-    let file = upload(&mut david, "current.txt").await;
-    let file_id = blob_id(&a, &file);
-    let message = a
-        .db()
-        .write(move |tx| {
-            let thread_id = if thread {
-                Some(
-                    campfire_db::ChannelThread::create(
-                        tx,
-                        campfire_db::NewChannelThread {
-                            room_id: ALL_TALK,
-                            creator_id: DAVID,
-                            ..Default::default()
-                        },
-                    )?
-                    .id,
-                )
-            } else {
-                None
-            };
-            campfire_db::Message::create(
-                tx,
-                campfire_db::NewMessage {
-                    room_id: ALL_TALK,
-                    creator_id: DAVID,
-                    thread_id,
-                    markdown_source: Some("Original".into()),
-                    attachment_blob_id: (!grouped).then_some(file_id),
-                    attachment_blob_ids: if grouped { vec![file_id] } else { Vec::new() },
-                    ..Default::default()
-                },
-            )
-        })
-        .await
-        .unwrap();
-    let base = message.thread_id.map_or_else(
-        || format!("/rooms/{ALL_TALK}/messages"),
-        |id| format!("/rooms/{ALL_TALK}/threads/{id}/messages"),
-    );
-    let path = format!("{base}/{}.json", message.id);
-    let reply = david
-        .write(json_body(
-            Method::PATCH,
-            &path,
-            &json!({"message": {"attachment": file.signed_id, "markdown_source": "Changed"}}),
-        ))
-        .await;
-    assert_eq!(reply.status, StatusCode::OK, "{path}: {}", reply.text());
-    a.db()
-        .read(move |conn| {
-            let saved = campfire_db::Message::find(conn, message.id)?;
-            assert_eq!(saved.markdown_source.as_deref(), Some("Changed"));
-            assert_eq!(saved.attachments(conn)?.len(), 1);
-            assert!(
-                saved
-                    .attachments(conn)?
-                    .iter()
-                    .all(|(_, blob)| blob.id == file_id)
-            );
-            Ok(())
-        })
-        .await
-        .unwrap();
-
-    a.db().write(move |tx| {
-        tx.conn().execute("UPDATE active_storage_blobs SET metadata=json_set(metadata,'$.uploader_id',?) WHERE id=?", [KEVIN, file_id])?;
-        Ok(())
-    }).await.unwrap();
-    let reply = david
-        .write(json_body(
-            Method::PATCH,
-            &path,
-            &json!({"message": {"attachment": file.signed_id, "markdown_source": "Changed"}}),
-        ))
-        .await;
-    assert_eq!(
-        reply.status,
-        StatusCode::OK,
-        "a current attachment keeps its original uploader: {}",
-        reply.text()
-    );
-
-    a.db()
-        .write(move |tx| {
-            campfire_db::Message::create(
-                tx,
-                campfire_db::NewMessage {
-                    room_id: ALL_TALK,
-                    creator_id: DAVID,
-                    attachment_blob_id: Some(file_id),
-                    ..Default::default()
-                },
-            )?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-    let before = write_counts(&a).await;
-    let reply = david
-        .write(json_body(
-            Method::PATCH,
-            &path,
-            &json!({"message": {"attachment": file.signed_id, "markdown_source": "Shared"}}),
-        ))
-        .await;
-    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
-    assert_eq!(write_counts(&a).await, before);
-    a.db()
-        .read(move |conn| {
-            assert_eq!(
-                campfire_db::Message::find(conn, message.id)?
-                    .markdown_source
-                    .as_deref(),
-                Some("Shared")
-            );
-            Ok(())
-        })
-        .await
-        .unwrap();
-}
-
-#[tokio::test]
-async fn grouped_files_round4_legacy_room_edit_keeps_current_attachment() {
-    legacy_attachment_edit(false, false).await;
-}
-
-#[tokio::test]
-async fn grouped_files_round4_legacy_thread_edit_keeps_current_attachment() {
-    legacy_attachment_edit(true, false).await;
-}
-
-#[tokio::test]
-async fn grouped_files_round4_legacy_edit_accepts_current_grouped_attachment() {
-    legacy_attachment_edit(false, true).await;
-}
-
-#[tokio::test]
-async fn grouped_files_round5_legacy_edit_retains_ten_grouped_files_and_text() {
-    let a = app(true)
-        .await
-        .expect("restored default seed")
-        .without_job_runner()
-        .await;
-    let mut david = a.sign_in(DAVID).await;
-    let mut files = Vec::new();
-    for index in 0..10 {
-        files.push(
-            upload(&mut david, &format!("retain-{index}.txt"))
-                .await
-                .signed_id,
-        );
-    }
-    let created = david.write(json_body(Method::POST,
-        &format!("/api/v1/rooms/{ALL_TALK}/messages"),
-        &json!({"clientMessageId": "retain-ten-grouped", "markdownSource": "Original", "attachmentSignedIds": files}))).await;
-    assert_eq!(created.status, StatusCode::CREATED, "{}", created.text());
-    let message: api::MessageDTO = parse(&created);
-    let id = message.id;
-    let original = a
-        .db()
-        .read(move |conn| campfire_db::Message::find(conn, id)?.attachments(conn))
-        .await
-        .unwrap();
-    let before = write_counts(&a).await;
-    let reply = david
-        .write(json_body(
-            Method::PATCH,
-            &format!("/rooms/{ALL_TALK}/messages/{id}.json"),
-            &json!({"message": {"attachment": files[0], "markdown_source": "Changed"}}),
-        ))
-        .await;
-    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
-    assert_eq!(write_counts(&a).await, before);
-    let read: api::MessageRead = parse(&david.send(get(&format!("/api/v1/messages/{id}"))).await);
-    assert_eq!(read.message.markdown_source.as_deref(), Some("Changed"));
-    assert_eq!(read.message.attachments, message.attachments);
-    a.db()
-        .read(move |conn| {
-            let saved = campfire_db::Message::find(conn, id)?;
-            assert_eq!(saved.markdown_source.as_deref(), Some("Changed"));
-            assert!(saved.edited_at.is_some());
-            assert_eq!(saved.attachments(conn)?, original);
-            Ok(())
-        })
-        .await
-        .unwrap();
-}
-
 #[tokio::test]
 async fn grouped_files_round4_bot_edit_keeps_current_attachment() {
     use crate::controllers::presenters::test_support::{BENDER, BENDER_KEY};
@@ -241,7 +46,8 @@ async fn grouped_files_round4_bot_edit_keeps_current_attachment() {
         .unwrap();
 }
 
-async fn legacy_attachment_edit_limit(thread: bool, bot: bool) {
+#[tokio::test]
+async fn grouped_files_round4_bot_edit_enforces_total_limit() {
     use crate::controllers::presenters::test_support::{BENDER, BENDER_KEY};
     let a = app(true)
         .await
@@ -255,61 +61,24 @@ async fn legacy_attachment_edit_limit(thread: bool, bot: bool) {
     }
     let extra = upload(&mut david, "eleventh.txt").await;
     let extra_id = blob_id(&a, &extra);
-    let creator = if bot { BENDER } else { DAVID };
-    let thread_id = if thread {
-        Some(
-            a.db()
-                .write(|tx| {
-                    Ok(campfire_db::ChannelThread::create(
-                        tx,
-                        campfire_db::NewChannelThread {
-                            room_id: ALL_TALK,
-                            creator_id: DAVID,
-                            ..Default::default()
-                        },
-                    )?
-                    .id)
-                })
-                .await
-                .unwrap(),
-        )
-    } else {
-        None
-    };
-    let create_path = thread_id.map_or_else(
-        || format!("/api/v1/rooms/{ALL_TALK}/messages"),
-        |id| format!("/api/v1/threads/{id}/messages"),
-    );
+    let creator = BENDER;
+    let create_path = format!("/api/v1/rooms/{ALL_TALK}/messages");
     let created = david.write(json_body(Method::POST, &create_path,
         &json!({"clientMessageId": "ten-files-edit", "markdownSource": "Original", "attachmentSignedIds": files}))).await;
     assert_eq!(created.status, StatusCode::CREATED, "{}", created.text());
     let id = parse::<api::MessageDTO>(&created).id;
-    if bot {
+    {
         a.db().write(move |tx| {
             tx.conn().execute("UPDATE messages SET creator_id=? WHERE id=?", [creator, id])?;
             tx.conn().execute("UPDATE active_storage_blobs SET metadata=json_set(metadata,'$.uploader_id',?) WHERE id=?", [creator, extra_id])?;
             Ok(())
         }).await.unwrap();
     }
-    let path = if bot {
-        format!("/rooms/{ALL_TALK}/{BENDER_KEY}/messages/{id}")
-    } else if let Some(thread_id) = thread_id {
-        format!("/rooms/{ALL_TALK}/threads/{thread_id}/messages/{id}.json")
-    } else {
-        format!("/rooms/{ALL_TALK}/messages/{id}.json")
-    };
+    let path = format!("/rooms/{ALL_TALK}/{BENDER_KEY}/messages/{id}");
     let before = write_counts(&a).await;
-    let input = if bot {
-        json!({"attachment": extra.signed_id})
-    } else {
-        json!({"message": {"attachment": extra.signed_id, "markdown_source": "Rejected"}})
-    };
+    let input = json!({"attachment": extra.signed_id});
     let request = json_body(Method::PATCH, &path, &input);
-    let reply = if bot {
-        a.anonymous().send(request).await
-    } else {
-        david.write(request).await
-    };
+    let reply = a.anonymous().send(request).await;
     assert_eq!(
         reply.status,
         StatusCode::UNPROCESSABLE_ENTITY,
@@ -346,11 +115,7 @@ async fn legacy_attachment_edit_limit(thread: bool, bot: bool) {
         .unwrap();
     for _ in 0..2 {
         let request = json_body(Method::PATCH, &path, &input);
-        let reply = if bot {
-            a.anonymous().send(request).await
-        } else {
-            david.write(request).await
-        };
+        let reply = a.anonymous().send(request).await;
         assert_eq!(
             reply.status,
             StatusCode::OK,
@@ -367,168 +132,6 @@ async fn legacy_attachment_edit_limit(thread: bool, bot: bool) {
             .await
             .unwrap();
     }
-}
-
-#[tokio::test]
-async fn grouped_files_round4_legacy_room_edit_enforces_total_limit() {
-    legacy_attachment_edit_limit(false, false).await;
-}
-
-#[tokio::test]
-async fn grouped_files_round4_legacy_thread_edit_enforces_total_limit() {
-    legacy_attachment_edit_limit(true, false).await;
-}
-
-#[tokio::test]
-async fn grouped_files_round4_bot_edit_enforces_total_limit() {
-    legacy_attachment_edit_limit(false, true).await;
-}
-
-async fn legacy_attachment_reuse(thread: bool, edit: bool) {
-    let a = app(true)
-        .await
-        .expect("restored default seed")
-        .without_job_runner()
-        .await;
-    let mut david = a.sign_in(DAVID).await;
-    let foreign = upload(&mut a.sign_in(KEVIN).await, "foreign.txt").await;
-    let used = upload(&mut david, "used.txt").await;
-    let owned = upload(&mut david, "owned.txt").await;
-    let used_id = blob_id(&a, &used);
-    let (thread_id, message_id) = a
-        .db()
-        .write(move |tx| {
-            campfire_db::Message::create(
-                tx,
-                campfire_db::NewMessage {
-                    room_id: ALL_TALK,
-                    creator_id: DAVID,
-                    attachment_blob_id: Some(used_id),
-                    ..Default::default()
-                },
-            )?;
-            let thread_id = if thread {
-                Some(
-                    campfire_db::ChannelThread::create(
-                        tx,
-                        campfire_db::NewChannelThread {
-                            room_id: ALL_TALK,
-                            creator_id: DAVID,
-                            ..Default::default()
-                        },
-                    )?
-                    .id,
-                )
-            } else {
-                None
-            };
-            let message = campfire_db::Message::create(
-                tx,
-                campfire_db::NewMessage {
-                    room_id: ALL_TALK,
-                    creator_id: DAVID,
-                    thread_id,
-                    markdown_source: Some("Keep me".into()),
-                    ..Default::default()
-                },
-            )?;
-            Ok((thread_id, message.id))
-        })
-        .await
-        .unwrap();
-    let base = thread_id.map_or_else(
-        || format!("/rooms/{ALL_TALK}/messages"),
-        |id| format!("/rooms/{ALL_TALK}/threads/{id}/messages"),
-    );
-    let path = if edit {
-        format!("{base}/{message_id}")
-    } else {
-        base
-    };
-    let method = if edit { Method::PATCH } else { Method::POST };
-    for file in [&foreign, &used] {
-        let file_id = blob_id(&a, file);
-        let client = format!("legacy-reuse-{file_id}");
-        let reply = david.write(Req::new(method.clone(), &path)
-            .header("accept", if !edit && !thread { "text/vnd.turbo-stream.html" } else { "application/json" })
-            .header("content-type", "application/json")
-            .body(json!({"message": {"attachment": file.signed_id, "markdown_source": "Changed", "client_message_id": client}}).to_string())).await;
-        assert_eq!(
-            reply.status,
-            if !edit {
-                StatusCode::CREATED
-            } else {
-                StatusCode::OK
-            },
-            "{path}: {}",
-            reply.text()
-        );
-        a.db()
-            .read(move |conn| {
-                let saved =
-                    campfire_db::Message::find_duplicate(conn, ALL_TALK, DAVID, &client)?.unwrap();
-                assert_eq!(saved.attachment(conn)?.unwrap().1.id, file_id);
-                assert_eq!(saved.markdown_source.as_deref(), Some("Changed"));
-                assert_eq!(saved.thread_id, thread_id);
-                if edit {
-                    assert_eq!(saved.id, message_id);
-                }
-                Ok(())
-            })
-            .await
-            .unwrap();
-    }
-    let reply = david
-        .write(
-            Req::new(method, &path)
-                .header(
-                    "accept",
-                    if !edit && !thread {
-                        "text/vnd.turbo-stream.html"
-                    } else {
-                        "application/json"
-                    },
-                )
-                .header("content-type", "application/json")
-                .body(
-                    json!({"message": {"attachment": owned.signed_id, "markdown_source": "Owned"}})
-                        .to_string(),
-                ),
-        )
-        .await;
-    assert!(reply.status.is_success(), "{}", reply.text());
-    let owned_id = blob_id(&a, &owned);
-    assert_eq!(
-        a.db()
-            .read(move |conn| Ok(conn.query_row(
-                "SELECT COUNT(*) FROM active_storage_attachments WHERE blob_id=?",
-                [owned_id],
-                |row| row.get::<_, i64>(0)
-            )?))
-            .await
-            .unwrap(),
-        1
-    );
-}
-
-#[tokio::test]
-async fn grouped_files_round3_legacy_room_posts_reuse_signed_blobs() {
-    legacy_attachment_reuse(false, false).await;
-}
-
-#[tokio::test]
-async fn grouped_files_round3_legacy_thread_posts_reuse_signed_blobs() {
-    legacy_attachment_reuse(true, false).await;
-}
-
-#[tokio::test]
-async fn grouped_files_round3_legacy_room_edits_reuse_signed_blobs() {
-    legacy_attachment_reuse(false, true).await;
-}
-
-#[tokio::test]
-async fn grouped_files_round3_legacy_thread_edits_reuse_signed_blobs() {
-    legacy_attachment_reuse(true, true).await;
 }
 
 async fn agent_attachment_reuse(bot_key: bool, thread: bool) {
@@ -669,25 +272,6 @@ async fn grouped_files_round3_bot_edits_reuse_signed_blobs() {
         })
         .await
         .unwrap();
-}
-
-#[tokio::test]
-async fn grouped_files_round3_legacy_thread_openers_accept_signed_blobs() {
-    let a = app(true)
-        .await
-        .expect("restored default seed")
-        .without_job_runner()
-        .await;
-    let file = upload(&mut a.sign_in(KEVIN).await, "foreign.txt").await;
-    let before = write_counts(&a).await;
-    let reply = a.sign_in(DAVID).await.write(json_body(Method::POST,
-        &format!("/rooms/{ALL_TALK}/threads"),
-        &json!({"channel_thread": {"name": "Files"}, "message": {"attachment": file.signed_id}}))).await;
-    assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.text());
-    assert_eq!(
-        write_counts(&a).await,
-        (before.0 + 1, before.1 + 1, before.2 + 1)
-    );
 }
 
 #[tokio::test]
@@ -1047,60 +631,6 @@ async fn grouped_files_reject_already_attached_uploads_in_both_slots() {
             &json!({"clientMessageId": format!("fresh-{slot}"), "attachmentSignedIds": [fresh.signed_id]}))).await;
         assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.text());
     }
-}
-
-#[tokio::test]
-async fn grouped_files_round7_legacy_signed_blobs_remain_shareable() {
-    let a = app(true)
-        .await
-        .expect("restored default seed")
-        .without_job_runner()
-        .await;
-    let mut david = a.sign_in(DAVID).await;
-    let file = upload(&mut david, "legacy.txt").await;
-    let file_id = blob_id(&a, &file);
-    let original_id = a
-        .db()
-        .write(move |tx| {
-            tx.conn().execute(
-                "UPDATE active_storage_blobs SET metadata='{}' WHERE id=?",
-                [file_id],
-            )?;
-            let message = campfire_db::Message::create(
-                tx,
-                campfire_db::NewMessage {
-                    room_id: ALL_TALK,
-                    creator_id: DAVID,
-                    attachment_blob_id: Some(file_id),
-                    ..Default::default()
-                },
-            )?;
-            Ok(message.attachments(tx.conn())?[0].0.id)
-        })
-        .await
-        .unwrap();
-    let reply = david
-        .write(
-            Req::new(Method::POST, &format!("/rooms/{ALL_TALK}/messages"))
-                .header("accept", "text/vnd.turbo-stream.html")
-                .header("content-type", "application/json")
-                .body(json!({"message": {"attachment": file.signed_id}}).to_string()),
-        )
-        .await;
-    assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.text());
-    a.db()
-        .read(move |conn| {
-            let mut query = conn
-                .prepare("SELECT id FROM active_storage_attachments WHERE blob_id=? ORDER BY id")?;
-            let ids = query
-                .query_map([file_id], |row| row.get::<_, i64>(0))?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            assert_eq!(ids.len(), 2);
-            assert_eq!(ids[0], original_id);
-            Ok(())
-        })
-        .await
-        .unwrap();
 }
 
 #[tokio::test]
@@ -1543,32 +1073,17 @@ async fn grouped_files_followups_bot_json_keeps_every_file_and_appends_fields() 
         &json!({"clientMessageId": "grouped-bot-json", "attachmentSignedIds": [second.signed_id, first.signed_id]}))).await;
     assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.text());
     let id = parse::<api::MessageDTO>(&reply).id;
-    for path in [
-        format!("/rooms/{ALL_TALK}/{BENDER_KEY}/messages"),
-        format!("/rooms/{ALL_TALK}/messages/{id}.json"),
-    ] {
-        let reply = if path.ends_with(".json") {
-            david
-                .write(json_body(
-                    Method::PATCH,
-                    &path,
-                    &json!({"message": {"markdown_source": ""}}),
-                ))
-                .await
-        } else {
-            a.anonymous().send(get(&path)).await
-        };
-        assert_eq!(reply.status, StatusCode::OK, "{path}: {}", reply.text());
+    {
+        let path = format!("/rooms/{ALL_TALK}/{BENDER_KEY}/messages");
+        let reply = a.anonymous().send(get(&path)).await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
         let data: Value = parse(&reply);
-        let message = if path.ends_with(".json") {
-            &data
-        } else {
-            data.as_array()
-                .unwrap()
-                .iter()
-                .find(|row| row["id"] == id)
-                .unwrap()
-        };
+        let message = data
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == id)
+            .unwrap();
         assert_eq!(
             message["body"]["plain_text"],
             "second-bot.txt, first-bot.txt"

@@ -1,7 +1,4 @@
-//! The S2 directory endpoints on `/api/v1` (`campfire_api::directory`): direct messages, a
-//! room's members and files, stars and the switcher. Each answers in the contract's shape; the
-//! direct room changes and new messages publish `sidebar.row.upserted`, and the classic frames of
-//! the broadcasts these touch are byte-for-byte the same with the sync engine on.
+//! Direct messages, members, files, stars, the switcher and sidebar updates.
 
 use std::time::Duration;
 

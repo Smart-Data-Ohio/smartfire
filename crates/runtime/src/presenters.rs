@@ -8,12 +8,11 @@ pub mod bots;
 pub mod calls;
 pub mod current;
 pub mod events;
-pub mod fizzy_profile;
+
 pub mod github;
 pub mod icons;
 pub mod layout_preferences;
-pub mod message_freshness;
-pub mod message_parts;
+
 pub mod message_payload;
 pub mod page;
 pub mod pagination;
@@ -77,12 +76,6 @@ pub fn all_emoji_with_icons(text: &str, is_icon: impl Fn(&str) -> bool) -> bool 
         && SHORTCODES
             .captures_iter(text)
             .all(|capture| is_icon(&capture[1]))
-}
-
-/// `Time#to_fs(:number)`: `%Y%m%d%H%M%S` in UTC (the app's time zone).
-#[cfg(any(test, feature = "test-support"))]
-pub fn to_fs_number(time: jiff::Timestamp) -> String {
-    time.strftime("%Y%m%d%H%M%S").to_string()
 }
 
 /// `record.cache_key_with_version`: `"messages/1-20240601120000000000"`.

@@ -614,7 +614,7 @@ async fn create_rooms_read(c: &mut Ctx) -> Result {
         campfire_app::cable::sync::thread_read(&c.app().cable, user_id, thread_id, room_id);
     }
     for &room_id in &read_rooms {
-        campfire_app::cable::broadcasts::read_room(&c.app().cable, user_id, room_id);
+        campfire_app::cable::sync::room_read(&c.app().cable, user_id, room_id);
         c.app().broadcasts.sync_read_row(user_id, room_id);
     }
     c.json(
@@ -634,7 +634,7 @@ async fn create_read(c: &mut Ctx) -> Result {
         .await
         .map_err(db_error)?;
     let user_id = concerns::require_current_user(c)?.id;
-    campfire_app::cable::broadcasts::read_room(&c.app().cable, user_id, room.id);
+    campfire_app::cable::sync::room_read(&c.app().cable, user_id, room.id);
     c.app().broadcasts.sync_read_row(user_id, room.id);
     c.json(
         StatusCode::OK,

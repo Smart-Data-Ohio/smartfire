@@ -2,22 +2,10 @@
 
 use campfire_db::User;
 use campfire_db::models::audit_log::{AuditLog, Context, NewAuditLog, Target};
-use campfire_kit::{Ctx, Error, Result, StatusCode};
+use campfire_kit::{Ctx, Error, Result};
 
 use crate::app::AppCtx;
-use crate::concerns::{self, Before, require_current_user};
-
-/// Reset requires sudo, audits the rotation, and displays the key once without caching it.
-pub async fn update(c: &mut Ctx) -> Result {
-    concerns::before_actions(c, Before::default()).await?;
-    concerns::ensure_can_administer(c)?;
-    concerns::sudo::require_sudo_mode(c).await?;
-    let bot = super::find_active_bot(c, "bot_id").await?;
-    let key = reset_key(c, bot).await?;
-    c.set_header("cache-control", "no-store");
-    c.set_header("pragma", "no-cache");
-    c.json(StatusCode::OK, &serde_json::json!({"bot_key": key}))
-}
+use crate::concerns::require_current_user;
 
 /// `update`'s writes once the gates passed: a new key, then the audit. Answers the key.
 pub async fn reset_key(c: &Ctx, bot: User) -> Result<String> {

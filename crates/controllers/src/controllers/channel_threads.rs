@@ -1,13 +1,9 @@
 //! ChannelThreadsController, ported in coherent endpoint slices.
-mod writes;
-pub use writes::{create, destroy, update};
 
 use crate::app::AppCtx;
 use crate::concerns::{self, Before, before_actions, cast_integer, require_current_user};
 use crate::controllers::{messages, presenters::page::db_error};
-use campfire_db::{
-    ChannelThread, Message, Room, ThreadInvolvement, ThreadMembership, Timeline, Timestamp,
-};
+use campfire_db::{ChannelThread, Message, Room, Timeline, Timestamp};
 use campfire_kit::{Ctx, Error, Result, StatusCode, format};
 use serde_json::{Value, json};
 
@@ -131,140 +127,6 @@ pub(super) async fn scope(c: &mut Ctx) -> Result<(Room, ChannelThread)> {
         .await
         .map_err(db_error)?;
     Ok((room, thread))
-}
-
-pub async fn join(c: &mut Ctx) -> Result {
-    before_actions(c, Before::default()).await?;
-    let (room, thread) = scope(c).await?;
-    c.no_store();
-    c.set_header("pragma", "no-cache");
-    let involvement = match c.params.get("involvement") {
-        None => None,
-        Some(value) => match value
-            .to_s()
-            .as_deref()
-            .and_then(ThreadInvolvement::from_name)
-        {
-            Some(value) => Some(value),
-            None => {
-                return render_error(
-                    c,
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    "Involvement must be one of nothing, mentions, or everything",
-                );
-            }
-        },
-    };
-    let (thread_id, user_id) = (thread.id, require_current_user(c)?.id);
-    let member = match c
-        .app()
-        .db
-        .write(move |tx| {
-            let mut member = ThreadMembership::join(tx, thread_id, user_id)?;
-            if let Some(involvement) = involvement {
-                member.update_involvement(tx, involvement)?;
-            }
-            Ok(member)
-        })
-        .await
-    {
-        Ok(member) => member,
-        Err(campfire_db::Error::RecordNotFound(_)) => {
-            return render_error(
-                c,
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "Thread is inaccessible",
-            );
-        }
-        Err(error) => return Err(db_error(error)),
-    };
-    if *c.respond_to(&[&format::HTML, &format::JSON])? == format::HTML {
-        return c.redirect_to(&c.url_for(&format!("/rooms/{}/threads/{}", room.id, thread.id)));
-    }
-    render_membership(c, thread, member).await
-}
-
-pub async fn leave(c: &mut Ctx) -> Result {
-    before_actions(c, Before::default()).await?;
-    let (room, thread) = scope(c).await?;
-    let (thread_id, user_id) = (thread.id, require_current_user(c)?.id);
-    c.app()
-        .db
-        .write(move |tx| {
-            let thread = ChannelThread::find(tx.conn(), thread_id)?;
-            if thread.visibility == campfire_db::models::channel_thread::ThreadVisibility::Private {
-                return thread.remove_access_member(tx, user_id, user_id);
-            }
-            // ThreadMembership has no destroy callbacks; this is the scoped find_by(user)&.destroy!.
-            tx.conn().execute(
-                "DELETE FROM thread_memberships WHERE thread_id = ? AND user_id = ?",
-                (thread_id, user_id),
-            )?;
-            Ok(())
-        })
-        .await
-        .map_err(db_error)?;
-    // Single-page app only: its pings no longer count once the thread is left.
-    c.app().broadcasts.sync_read_row(user_id, room.id);
-    c.expires_now();
-    if c.format()? == Some(&format::HTML) {
-        c.redirect_to(&c.url_for(&format!("/rooms/{}/threads/{}", room.id, thread.id)))
-    } else {
-        Ok(c.head(StatusCode::NO_CONTENT))
-    }
-}
-
-pub async fn read(c: &mut Ctx) -> Result {
-    before_actions(c, Before::default()).await?;
-    let (_, thread) = scope(c).await?;
-    c.no_store();
-    c.set_header("pragma", "no-cache");
-    let (thread_id, user_id) = (thread.id, require_current_user(c)?.id);
-    let member = c
-        .app()
-        .db
-        .write(move |tx| {
-            let Some(mut member) =
-                ThreadMembership::find_by_thread_and_user(tx.conn(), thread_id, user_id)?
-            else {
-                return Ok(None);
-            };
-            member.read(tx)?;
-            Ok(Some(member))
-        })
-        .await
-        .map_err(db_error)?;
-    let Some(member) = member else {
-        return render_error(
-            c,
-            StatusCode::NOT_FOUND,
-            "Join the thread before marking it read",
-        );
-    };
-    c.app()
-        .broadcasts
-        .thread_read(user_id, thread_id, thread.room_id);
-    render_membership(c, thread, member).await
-}
-
-async fn render_membership(c: &mut Ctx, thread: ChannelThread, member: ThreadMembership) -> Result {
-    let viewer = require_current_user(c)?.clone();
-    let base = c.url_for("");
-    let payload = messages::present(c, move |p| Ok(json!({
-        "thread": messages::payload::thread(p, &thread, &viewer, &base)?,
-        "membership": {"id": member.id, "user_id": member.user_id, "involvement": member.involvement.name(),
-            "unread_at": member.unread_at.map(|time| campfire_presentation::messages::support::json_time(time.jiff())),
-            "joined_at": campfire_presentation::messages::support::json_time(member.joined_at.jiff())}
-    }))).await?;
-    render_json(c, StatusCode::OK, &payload)
-}
-
-fn render_error(c: &mut Ctx, status: StatusCode, message: &str) -> Result {
-    match c.respond_to(&[&format::HTML, &format::JSON]) {
-        Ok(chosen) if *chosen == format::JSON => render_json(c, status, &json!({"error": message})),
-        Ok(_) | Err(Error::UnknownFormat) => Ok(c.head(status)),
-        Err(error) => Err(error),
-    }
 }
 
 pub(super) fn render_json(c: &mut Ctx, status: StatusCode, payload: &Value) -> Result {

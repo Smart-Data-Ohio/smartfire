@@ -1,6 +1,6 @@
 use super::google_api_tests::{self as support, Recorded};
 use crate::{
-    controllers::presenters::test_support::{ALL_TALK, DAVID, Req, TestApp},
+    controllers::presenters::test_support::{ALL_TALK, DAVID, TestApp},
     integrations::google::{api, calendar_sync, entry_sync},
 };
 use campfire_db::{
@@ -269,63 +269,6 @@ async fn google_consumer_meet_save_failure_keeps_committed_entry_and_rolls_back_
         })
         .await
         .unwrap();
-}
-
-#[tokio::test]
-async fn google_compound_attendance_attributes_match_rails_bytes() {
-    let mut a = TestApp::boot().await.unwrap();
-    a.booted.jobs.stop(Duration::from_secs(5)).await;
-    let v: Value = serde_json::from_str(include_str!(
-        "../../../../vectors/google_attendance_params.json"
-    ))
-    .unwrap();
-    let id = v["event_id"].as_i64().unwrap();
-    a.db().write(move |tx| {
-        tx.conn().execute("INSERT INTO events(id,room_id,organizer_id,title,starts_at,time_zone,created_at,updated_at) VALUES(?,?,?,'Compound response',?,'UTC',?,?)",rusqlite::params![id,ALL_TALK,DAVID,Timestamp::parse_db("2026-03-03 09:00:00").unwrap(),tx.now(),tx.now()])?;
-        tx.conn().execute("INSERT INTO event_attendances(event_id,user_id,response,created_at,updated_at) VALUES(?,?,'going',?,?)",rusqlite::params![id,DAVID,tx.now(),tx.now()])?;
-        Ok(())
-    }).await.unwrap();
-    let mut browser = a.david();
-    for case in v["cases"].as_array().unwrap() {
-        let get = case["location"] == "show";
-        // Compound parameters must leave an existing response intact when the supplied
-        // response is invalid.
-        let path = format!("/rooms/{ALL_TALK}/events/{id}/attendance");
-        let req = Req::new(if get { Method::GET } else { Method::PATCH }, &path)
-            .header("content-type", "application/json")
-            .body(serde_json::to_vec(&case["params"]).unwrap());
-        let response = if get {
-            browser.send(req).await
-        } else {
-            browser.write(req).await
-        };
-        let label = format!("{} {}", case["name"], case["location"]);
-        if get {
-            assert_eq!(response.status, 302, "{label}");
-            assert_eq!(
-                response.location(),
-                Some(
-                    format!("http://campfire.test/app/r/{ALL_TALK}/events/{id}/attendance")
-                        .as_str()
-                ),
-                "{label}"
-            );
-        } else {
-            assert_eq!(response.status, 302, "{label}");
-        }
-        let attendance = browser
-            .get(&format!("/api/v1/rooms/{ALL_TALK}/events/{id}/attendance"))
-            .await;
-        assert_eq!(attendance.status, 200, "{label}: {}", attendance.text());
-        assert_eq!(
-            attendance.json(),
-            json!({
-                "eventId": id, "response": "going", "goingCount": 1, "maybeCount": 0,
-                "declinedCount": 0, "respondable": true, "canApplyToFuture": false
-            }),
-            "{label}: response and counts"
-        );
-    }
 }
 
 #[tokio::test]

@@ -39,47 +39,6 @@ async fn image_upload(a: &TestApp) -> (campfire_storage::Blob, String) {
 }
 
 #[tokio::test]
-async fn scheduled_files_cannot_be_assigned_as_legacy_avatars() {
-    let a = app(true)
-        .await
-        .expect("restored default seed")
-        .without_job_runner()
-        .await;
-    let (_, signed) = image_upload(&a).await;
-    let mut author = a.sign_in(DAVID).await;
-    let mut other = a.sign_in(KEVIN).await;
-    schedule_files(&mut author, std::slice::from_ref(&signed)).await;
-    for browser in [&mut other, &mut author] {
-        let reply = browser
-            .write(json_body(
-                Method::PATCH,
-                "/users/me/profile",
-                &json!({"user": {"avatar": signed}}),
-            ))
-            .await;
-        assert_eq!(
-            reply.status,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "{}",
-            reply.text()
-        );
-    }
-    a.db()
-        .read(|conn| {
-            for user in [DAVID, KEVIN] {
-                assert!(
-                    campfire_storage::Blob::attached(conn, "User", user, "avatar")
-                        .unwrap()
-                        .is_none()
-                );
-            }
-            Ok(())
-        })
-        .await
-        .unwrap();
-}
-
-#[tokio::test]
 async fn scheduled_files_cannot_be_assigned_to_public_api_image_slots() {
     let a = app(true)
         .await
@@ -517,20 +476,6 @@ async fn scheduled_files_are_private_on_original_thumbnail_proxy_and_disk_urls()
             StatusCode::NOT_FOUND
         );
     }
-    let stolen = other
-        .write(
-            Req::new(Method::POST, &format!("/rooms/{ALL_TALK}/messages"))
-                .header("accept", "text/vnd.turbo-stream.html")
-                .header("content-type", "application/json")
-                .body(json!({"message": {"attachment": signed}}).to_string()),
-        )
-        .await;
-    assert_eq!(
-        stolen.status,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "{}",
-        stolen.text()
-    );
     let cancelled = author
         .write(json_body(Method::DELETE, &path, &json!({})))
         .await;

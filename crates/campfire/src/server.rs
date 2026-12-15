@@ -4,7 +4,7 @@
 //!
 //! Request flow (mirroring the Rails middleware order): `Rack::Deflater` (config.ru) → kit's
 //! pre-routing middleware (`ActionDispatch::SSL`, request id, `_method` override) → public files
-//! (`ActionDispatch::Static`, from the static asset crates) → `/cable` (Action Cable) or the Rails route
+//! (`ActionDispatch::Static`, from the static asset crates) → `/api/v1/sync` or the Rails route
 //! table (`controllers::dispatch`).
 
 use std::sync::Arc;
@@ -338,7 +338,7 @@ async fn open_database(
     Ok(tokio::task::spawn_blocking(move || Database::open(db_config, env)).await??)
 }
 
-/// The HTTP service: public files, then `/cable`, then the Rails route table.
+/// The HTTP service: public files, then the API, then the Rails route table.
 fn router(app: &App, kit: Kit) -> Router {
     let github_webhook = || {
         axum::routing::post(campfire_kit::unparsed_action(
@@ -355,10 +355,6 @@ fn router(app: &App, kit: Kit) -> Router {
         )
     };
     let routes = Router::new()
-        .merge(
-            app.cable
-                .router::<Kit>(campfire_cable::protocol::DEFAULT_MOUNT_PATH),
-        )
         // `post "csp_reports"`: an `ActionController::API`, outside the ApplicationController
         // routes, which reads its own body after its rate limit.
         .route(
