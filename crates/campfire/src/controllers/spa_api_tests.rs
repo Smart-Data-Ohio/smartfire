@@ -1484,3 +1484,77 @@ async fn a_database_unread_carries_its_message_and_mention() {
     cable.abort();
     server.abort();
 }
+
+#[tokio::test]
+async fn message_page_batches_bodies_and_boosts_and_keeps_live_mentions() {
+    let Some(a) = app(true).await else { return };
+    let a = a.without_job_runner().await;
+    let mut david = a.sign_in(DAVID).await;
+    let id = a
+        .db()
+        .write(|tx| {
+            let mut id = 0;
+            for n in 0..40 {
+                let source = match n {
+                    0 => "/**play** bell".to_owned(),
+                    1 => format!("<@{KEVIN}>"),
+                    _ => format!("Batch message {n}"),
+                };
+                let message = campfire_db::Message::create(
+                    tx,
+                    campfire_db::NewMessage {
+                        room_id: HQ,
+                        creator_id: DAVID,
+                        markdown_source: Some(source),
+                        ..Default::default()
+                    },
+                )?;
+                if n == 1 {
+                    id = message.id;
+                }
+            }
+            Ok(id)
+        })
+        .await
+        .unwrap();
+    a.booted.app.broadcasts.settle_sync().await;
+    let path = format!("/api/v1/rooms/{HQ}/messages");
+    for renamed in [false, true] {
+        if renamed {
+            a.db()
+                .write(|tx| {
+                    tx.conn().execute(
+                        "UPDATE users SET nickname='Renamed member' WHERE id=?",
+                        [KEVIN],
+                    )?;
+                    Ok(())
+                })
+                .await
+                .unwrap();
+        }
+        let queries = a.db().capture_read_queries();
+        let response = david.send(get(&path)).await;
+        a.db().stop_capturing_read_queries();
+        let page: api::MessagePage = parse(&response);
+        assert_eq!(page.messages.len(), 40);
+        assert!(page.messages.iter().any(|message| message.sound.is_some()));
+        let mention = &page.messages.iter().find(|m| m.id == id).unwrap().body_html;
+        assert!(mention.contains("data-user-id"), "{mention}");
+        assert_eq!(mention.contains("Renamed member"), renamed, "{mention}");
+        let queries = queries.lock().unwrap();
+        let count = |table: &str| {
+            queries
+                .iter()
+                .filter(|sql| sql.to_ascii_lowercase().replace('"', "").contains(table))
+                .count()
+        };
+        println!(
+            "40 messages: {} statements, {} body reads, {} boost reads",
+            queries.len(),
+            count("from action_text_rich_texts"),
+            count("from boosts")
+        );
+        assert_eq!(count("from action_text_rich_texts"), 1);
+        assert_eq!(count("from boosts"), 1);
+    }
+}

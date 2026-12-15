@@ -345,8 +345,8 @@ async fn post_message(c: &mut Ctx) -> Result {
         .read(move |conn| Message::find_duplicate(conn, room_id, creator_id, &lookup))
         .await
         .map_err(db_error)?;
-    let (message, status) = match duplicate {
-        Some(message) => (message, StatusCode::OK),
+    let message = match duplicate {
+        Some(message) => message,
         None => {
             #[cfg(feature = "test-support")]
             crate::test_hooks::after_duplicate_check(&client_message_id).await;
@@ -402,13 +402,39 @@ async fn post_message(c: &mut Ctx) -> Result {
                 drive_file_ids,
                 ..MessageParams::default()
             };
-            match posting::create_or_find_message(c, &room, attributes).await? {
+            let (outcome, held) = posting::create_or_find_message(c, &room, attributes).await?;
+            match outcome {
                 PostingOutcome::Created(message) => {
-                    posting::broadcast_create(c, &room, &message).await?;
-                    posting::release_webhooks(c, &message).await;
-                    (message, StatusCode::CREATED)
+                    let app = c.app().clone();
+                    let posted = message.clone();
+                    let (refreshes, mut dto) = c
+                        .app()
+                        .db
+                        .read(move |conn| dto::publish_created(conn, &app, &room, &posted))
+                        .await
+                        .map_err(db_error)?;
+                    campfire_runtime::presenters::refresh_after_render(&c.app().db, refreshes)
+                        .await;
+                    if held {
+                        posting::release_webhooks(c, &message).await;
+                    }
+                    let dto = c
+                        .app()
+                        .db
+                        .read(move |conn| {
+                            dto::mark_ignored(conn, creator_id, std::slice::from_mut(&mut dto))?;
+                            dto::announcement_sources(
+                                conn,
+                                std::slice::from_mut(&mut dto),
+                                creator_id,
+                            )?;
+                            Ok(dto)
+                        })
+                        .await
+                        .map_err(db_error)?;
+                    return c.json(StatusCode::CREATED, &dto);
                 }
-                PostingOutcome::Replay(message) => (message, StatusCode::OK),
+                PostingOutcome::Replay(message) => message,
                 PostingOutcome::Budget(_) => {
                     unreachable!("human posting does not run agent policy")
                 }
@@ -423,7 +449,7 @@ async fn post_message(c: &mut Ctx) -> Result {
         .read(move |conn| dto::message_for_viewer(conn, &app, &message, viewer_id))
         .await
         .map_err(db_error)?;
-    c.json(status, &dto)
+    c.json(StatusCode::OK, &dto)
 }
 
 pub(crate) fn grouped_signed_ids(

@@ -29,6 +29,11 @@ pub const ATTACHMENTS_PER_MESSAGE: usize = 10;
 
 const RECORD_TYPE: &str = "Message";
 
+struct PreparedBody {
+    html: String,
+    plain: String,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Message {
     pub id: i64,
@@ -591,7 +596,8 @@ impl Message {
         loaded_associations: bool,
     ) -> Result<Self> {
         let importing = imported_time.is_some();
-        let body = Self::rendered_body(tx, &attributes)?;
+        let prepared = Self::rendered_body(tx, &attributes)?;
+        let body = prepared.as_ref().map(|body| body.html.as_str());
         Self::validate_with_associations(tx.conn(), &attributes, true, loaded_associations)?
             .into_result()?;
         for blob_id in attributes
@@ -663,7 +669,7 @@ impl Message {
         }
 
         let mut touched = false;
-        if let Some(body) = &body {
+        if let Some(body) = body {
             RichTextRecord::create(tx, RECORD_TYPE, id, "body", body)?;
             touched = true;
         }
@@ -718,7 +724,7 @@ impl Message {
             }
             // Bookkeeping commits with the message (lead decision, round 2). Receive only
             // queues its broadcasts here; push persistence stays in this same transaction.
-            message.create_in_index(tx)?;
+            message.create_in_index(tx, prepared.as_ref())?;
             if !importing {
                 let received_at = message.receive_in_conversation(tx)?;
                 if !message.system_note {
@@ -735,7 +741,7 @@ impl Message {
                 message.sync_external_references(tx, false)?;
             } else if loaded_associations {
                 // A new quiet note still owns the exact body just persisted above.
-                message.sync_all_references_with_body(tx, Some(body.as_deref().unwrap_or("")))?;
+                message.sync_all_references_with_body(tx, Some(body.unwrap_or("")))?;
             } else {
                 message.sync_all_references(tx)?;
             }
@@ -795,7 +801,7 @@ impl Message {
 
     /// `render_markdown_body`: the body a Markdown source renders to, when it's within the
     /// limit (a longer one fails validation instead); otherwise the body given.
-    fn rendered_body(tx: &Tx<'_>, attributes: &NewMessage) -> Result<Option<String>> {
+    fn rendered_body(tx: &Tx<'_>, attributes: &NewMessage) -> Result<Option<PreparedBody>> {
         match &attributes.markdown_source {
             Some(source) if source.chars().count() <= SOURCE_LIMIT => {
                 let rendered = tx
@@ -814,7 +820,7 @@ impl Message {
         }
     }
 
-    fn prepare_body(tx: &Tx<'_>, body: &str, markdown: bool) -> Result<String> {
+    fn prepare_body(tx: &Tx<'_>, body: &str, markdown: bool) -> Result<PreparedBody> {
         let text = tx.rich_text();
         let body = text
             .try_canonicalize_html(tx.conn(), body)
@@ -827,16 +833,15 @@ impl Message {
                 .flatten()
                 .map(|u| u.display_name().to_owned())
         };
-        if markdown {
+        let plain = if markdown {
             text.try_markdown_plain_text(tx.conn(), &body, &names)
-                .map_err(crate::Error::Other)?;
         } else {
             text.try_to_plain_text(tx.conn(), &body, &names)
-                .map_err(crate::Error::Other)?;
         }
+        .map_err(crate::Error::Other)?;
         text.try_mentioned_user_ids(tx.conn(), &body)
             .map_err(crate::Error::Other)?;
-        Ok(body)
+        Ok(PreparedBody { html: body, plain })
     }
 
     /// The validations of `app/models/message.rb` for a new message.
@@ -1052,7 +1057,7 @@ impl Message {
     /// the search index follows after commit. A streaming message is saved even when the body
     /// is unchanged, which restarts its activity clock and touches the room.
     pub fn update_body(&mut self, tx: &mut Tx<'_>, body: &str) -> Result<()> {
-        let body = Self::prepare_body(tx, body, self.markdown())?;
+        let body = Self::prepare_body(tx, body, self.markdown())?.html;
         let body = body.as_str();
         self.touch_streaming_activity(tx)?;
         let (record, publication) = self.body_with_publication(tx.conn())?;
@@ -1209,7 +1214,10 @@ impl Message {
         };
         let body = body
             .as_deref()
-            .map(|body| Self::prepare_body(tx, body, markdown_source.is_some()))
+            .map(|body| {
+                Self::prepare_body(tx, body, markdown_source.is_some())
+                    .map(|prepared| prepared.html)
+            })
             .transpose()?;
         let (current_body, publication) = self.body_with_publication(conn)?;
         let current_body = current_body.and_then(|record| record.body);
@@ -1705,11 +1713,26 @@ impl Message {
     }
 
     /// `create_in_index`: never for a system note.
-    fn create_in_index(&self, tx: &Tx<'_>) -> Result<()> {
+    fn create_in_index(&self, tx: &Tx<'_>, prepared: Option<&PreparedBody>) -> Result<()> {
         if self.system_note {
             return Ok(());
         }
-        let body = self.plain_text_body(tx.conn(), tx.rich_text())?;
+        let html = self.body_html(tx.conn())?;
+        // Keep the callback's read and the blank-body filename fallback. Reuse validation's
+        // plain text only when the persisted body is identical and has no live dependencies.
+        let body = match prepared {
+            Some(body)
+                if html.as_deref() == Some(&body.html)
+                    && !body.plain.trim().is_empty()
+                    && !body.html.to_ascii_lowercase().contains("attachment")
+                    && !body.html.to_ascii_lowercase().contains("<im") =>
+            {
+                self.display_text(body.plain.clone())
+            }
+            _ => {
+                self.plain_text_body_from_html(tx.conn(), tx.rich_text(), html.as_deref(), None)?
+            }
+        };
         tx.conn().execute_cached(
             "insert into message_search_index(rowid, body) values (?, ?)",
             params![self.id, body],
@@ -2136,7 +2159,7 @@ impl Message {
                 return self.finalize_claimed_stream_quietly(tx);
             }
             self.invite_mentionees(tx, self.creator_id)?;
-            self.create_in_index(tx)?;
+            self.create_in_index(tx, None)?;
             let received_at = self.receive_in_conversation(tx)?;
             self.push_later_in_conversation(tx);
             if !self.system_note {

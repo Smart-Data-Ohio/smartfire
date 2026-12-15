@@ -243,10 +243,13 @@ fn html(p: &Presenter<'_>, message: &Message) -> Result<String> {
         let body = p.stored_body(message)?.unwrap_or_default();
         let context = resolver.render_context(p.request_host.clone());
         match &p.search_preloads {
-            Some(data) => {
-                campfire_richtext::markdown::presentation(&body, &context, &data.icons, None)
-                    .map_err(|error| campfire_db::Error::Other(error.to_string()))
-            }
+            Some(data) => campfire_richtext::markdown::presentation(
+                &body,
+                &context,
+                data.icons.as_ref(),
+                None,
+            )
+            .map_err(|error| campfire_db::Error::Other(error.to_string())),
             None => crate::rich_text::markdown_presentation(p.conn, &body, &context)
                 .map_err(campfire_db::Error::Other),
         }

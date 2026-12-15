@@ -1035,6 +1035,64 @@ async fn a_claim_its_runner_stopped_performing_is_recovered() {
     runner.shutdown(Duration::from_secs(5)).await;
 }
 
+#[tokio::test]
+async fn shutdown_waits_for_the_recovery_read_even_without_grace() {
+    let (registry, _) = echo_registry();
+    let h = harness(&registry, &config());
+    let id = h.enqueue(Echo { n: 1 }).await;
+    h.db.write(|tx| {
+        let now = tx.now();
+        assert_eq!(
+            store::claim(tx.conn(), "default", 1, 1, "dead", now, now)?.len(),
+            1
+        );
+        Ok(())
+    })
+    .await
+    .unwrap();
+
+    // Startup recovery is the first reader. Pause SQLite inside its SELECT.
+    let (entered, reading) = tokio::sync::oneshot::channel();
+    let (release, resume) = tokio::sync::oneshot::channel();
+    let mut gate = Some((entered, resume));
+    h.db.read_with_connection_blocking(move |conn| {
+        conn.progress_handler(
+            1,
+            Some(move || {
+                if let Some((entered, resume)) = gate.take() {
+                    let _ = entered.send(());
+                    let _ = resume.blocking_recv();
+                }
+                false
+            }),
+        )?;
+        Ok(())
+    })
+    .unwrap();
+
+    let runner = start(h.db.clone(), h.queue.clone(), registry, (), config());
+    tokio::time::timeout(Duration::from_secs(5), reading)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut shutdown = std::pin::pin!(runner.shutdown(Duration::ZERO));
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), &mut shutdown)
+            .await
+            .is_err(),
+        "shutdown returned while SQLite was still reading expired leases"
+    );
+    release.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(5), shutdown)
+        .await
+        .unwrap();
+    assert_eq!(
+        h.job(id).unwrap().claimed_by.as_deref(),
+        Some("dead"),
+        "shutdown must skip the recovery write"
+    );
+}
+
 /// Shutdown stops claiming, lets running jobs finish within the grace period, and leaves waiting
 /// jobs in the queue for the next process.
 #[tokio::test]
@@ -1323,4 +1381,49 @@ async fn exhaustion_blocks_follow_committed_owned_outcomes_and_skip_ordinary_dis
         Some("other-runner")
     );
     assert!(h.job(three).is_none());
+}
+
+#[tokio::test]
+async fn a_live_lease_blocking_a_due_job_does_not_spin() {
+    let (registry, _) = echo_registry();
+    let h = harness(&registry, &config());
+    h.enqueue(Echo { n: 1 }).await;
+    h.enqueue(Echo { n: 2 }).await;
+    h.db.write(|tx| {
+        let now = tx.now();
+        let lease = at("2026-09-29 12:00:30");
+        let claim = |owner| store::claim(tx.conn(), "default", 1, 1, owner, lease, now);
+        assert_eq!(claim("other")?.len(), 1);
+        assert!(claim("this")?.is_empty());
+        let next = store::next_run_at(tx.conn(), "default")?.unwrap();
+        assert_eq!(next, now);
+        let poll = config().poll;
+        assert_eq!(runner::claim_wait(poll, next, now), poll);
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn startup_recovers_expired_jobs_before_claiming_ready_work() {
+    let (registry, mut performed) = echo_registry();
+    let config = RunnerConfig::new(vec![QueueConfig::new("default", 1)]);
+    let h = harness(&registry, &config);
+    h.enqueue(Echo { n: 1 }).await;
+    h.db.write(|tx| {
+        let now = tx.now();
+        let claimed = store::claim(tx.conn(), "default", 1, 1, "dead", now, now)?;
+        assert_eq!(claimed.len(), 1);
+        Ok(())
+    })
+    .await
+    .unwrap();
+    h.enqueue(Echo { n: 2 }).await;
+
+    let runner = start(h.db.clone(), h.queue.clone(), registry, (), config);
+    let first = next(&mut performed).await;
+    let second = next(&mut performed).await;
+    runner.shutdown(Duration::from_secs(5)).await;
+    assert_eq!([first, second], [(1, 2), (2, 1)]);
 }

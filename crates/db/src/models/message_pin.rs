@@ -113,9 +113,9 @@ impl MessagePin {
             conn,
             &format!(
                 "SELECT COUNT(*) FROM message_pins p JOIN messages m ON m.id=p.message_id WHERE p.room_id=? AND (m.thread_id IS NULL OR {})",
-                crate::channel_thread::readable_by_sql("m.thread_id", &viewer.to_string())
+                crate::channel_thread::readable_by_sql("m.thread_id", "?2")
             ),
-            [room_id],
+            [room_id, viewer],
         )
     }
 

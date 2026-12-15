@@ -472,22 +472,28 @@ fn messages_and_fetches_inner(
     conn: &Connection,
     app: &AppState,
     messages: &[Message],
-    preload: bool,
+    digest: bool,
 ) -> Result<(Vec<api::MessageDTO>, crate::cards::Fetches)> {
     // When the read began: orders the polls and cards against `poll.updated` and
     // `message.cards` (`Poll::as_of`, `MessageDTO::cards_as_of`).
     let now = app.db.env().now();
     let as_of = time(now);
     let presenter = Presenter::new(conn, app, None);
-    let presenter = if preload {
+    let page = if digest {
         presenter.preload_payload(messages)?
     } else {
-        presenter
+        presenter.preload_plain_text(messages)?
     };
     let ids: Vec<i64> = messages.iter().map(|message| message.id).collect();
     let mut polls = crate::cards::polls(conn, &ids, now, &*app.storage.verifier)?;
     let mut fetches = crate::cards::Fetches::default();
+    // A quoted source may be outside this page.
     let mut cards = crate::cards::cards(&presenter, conn, messages, now, &mut fetches)?;
+    let presenter = page;
+    let mut page_boosts = HashMap::<_, Vec<_>>::new();
+    for boost in campfire_db::Boost::for_messages_ordered(conn, &ids)? {
+        page_boosts.entry(boost.message_id).or_default().push(boost);
+    }
     // Publication and delivery state share the pin batch; ordinary dispatches add no read
     // statements. Each join is on a unique key, so a message stays one row.
     let flags: Vec<(i64, bool, bool, bool)> = ids_query(
@@ -537,14 +543,15 @@ fn messages_and_fetches_inner(
             ))
         },
     )?;
-    let blobs = campfire_storage::Blob::find_many(
-        conn,
-        &file_rows
-            .iter()
-            .map(|(_, row)| row.blob_id)
-            .collect::<Vec<_>>(),
-    )
-    .map_err(campfire_runtime::presenters::storage_error)?;
+    let blobs: HashMap<_, _> = presenter
+        .search_preloads
+        .as_ref()
+        .expect("both page presenters preload message files")
+        .attachments
+        .values()
+        .flat_map(|files| &files.files)
+        .map(|file| (file.blob.id, &file.blob))
+        .collect();
     let mut files = HashMap::<i64, Vec<_>>::new();
     for (message_id, row) in file_rows {
         files.entry(message_id).or_default().push(row);
@@ -572,10 +579,12 @@ fn messages_and_fetches_inner(
                 .iter()
                 .any(|row| row.name == "attachments")
                 .then_some(attachments);
-            let (reactions, boosts) = reactions_and_boosts(conn, &presenter, message.id)?;
+            let (reactions, boosts) = reactions_and_boosts(
+                &presenter,
+                page_boosts.get(&message.id).map_or(&[], Vec::as_slice),
+            );
             let sound = if attachment.is_none() {
-                campfire_db::message::sound_in(&presenter.plain_text_body(message)?)
-                    .map(message_sound)
+                presenter.message_sound(message)?.map(message_sound)
             } else {
                 None
             };
@@ -713,9 +722,9 @@ pub(crate) fn ids_query<T>(
     if ids.is_empty() {
         return Ok(Vec::new());
     }
-    let sql = sql.replace("{}", &vec!["?"; ids.len()].join(", "));
-    let mut statement = conn.prepare(&sql)?;
-    let rows = statement.query_map(rusqlite::params_from_iter(ids), row)?;
+    let sql = sql.replace("{}", "SELECT value FROM json_each(?1)");
+    let mut statement = conn.prepare_cached(&sql)?;
+    let rows = statement.query_map([serde_json::to_string(ids).expect("ids serialize")], row)?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
@@ -758,20 +767,19 @@ pub(crate) fn attachment(
 /// `message.boosts.ordered`: the reactions grouped by content, in order of first reaction, with
 /// each group's distinct reactors (`MessageView#reaction_groups`), and the free-text boosts.
 fn reactions_and_boosts(
-    conn: &Connection,
     presenter: &Presenter<'_>,
-    message_id: i64,
-) -> Result<(Vec<api::Reaction>, Vec<api::Boost>)> {
+    rows: &[campfire_db::Boost],
+) -> (Vec<api::Reaction>, Vec<api::Boost>) {
     use campfire_presentation::helpers::AvatarIcon;
     let (mut reactions, mut boosts) = (Vec::<api::Reaction>::new(), Vec::new());
-    for boost in campfire_db::Boost::for_message_ordered(conn, message_id)? {
+    for boost in rows {
         let Some(reaction) =
             campfire_presentation::messages::reactions::resolve(&boost.content, presenter)
         else {
             boosts.push(api::Boost {
                 id: boost.id,
                 booster_id: boost.booster_id,
-                content: boost.content,
+                content: boost.content.clone(),
                 created_at: time(boost.created_at),
             });
             continue;
@@ -786,7 +794,7 @@ fn reactions_and_boosts(
                 }
             }
             None => reactions.push(api::Reaction {
-                content: boost.content,
+                content: boost.content.clone(),
                 title: sentence_case(&reaction.title),
                 image_url: match reaction.icon {
                     Some(AvatarIcon::Image { url, .. }) => Some(url),
@@ -796,7 +804,7 @@ fn reactions_and_boosts(
             }),
         }
     }
-    Ok((reactions, boosts))
+    (reactions, boosts)
 }
 
 /// A reaction's tooltip name read alike for every kind: a quick reaction's label ("Thumbs up"),
@@ -875,7 +883,10 @@ pub fn message_reactions(
     message: &Message,
 ) -> Result<api::MessageReactions> {
     let presenter = Presenter::new(conn, app, None);
-    let (reactions, boosts) = reactions_and_boosts(conn, &presenter, message.id)?;
+    let (reactions, boosts) = reactions_and_boosts(
+        &presenter,
+        &campfire_db::Boost::for_message_ordered(conn, message.id)?,
+    );
     Ok(api::MessageReactions {
         message_id: message.id,
         room_id: message.room_id,
@@ -906,20 +917,20 @@ pub fn pin_list(
     now: Timestamp,
 ) -> Result<api::PinList> {
     let mut statement = conn.prepare_cached(
-        &format!(r#"SELECT message_pins.message_id,message_pins.pinner_id,message_pins.created_at FROM message_pins JOIN messages m ON m.id=message_pins.message_id WHERE message_pins.room_id=? AND (m.thread_id IS NULL OR {}) ORDER BY message_pins.created_at DESC,message_pins.id DESC LIMIT ?"#, campfire_db::channel_thread::readable_by_sql("m.thread_id", &viewer_id.to_string())),
+        &format!(r#"SELECT message_pins.message_id,message_pins.pinner_id,message_pins.created_at FROM message_pins JOIN messages m ON m.id=message_pins.message_id WHERE message_pins.room_id=? AND (m.thread_id IS NULL OR {}) ORDER BY message_pins.created_at DESC,message_pins.id DESC LIMIT ?"#, campfire_db::channel_thread::readable_by_sql("m.thread_id", "?2")),
     )?;
     let pins: Vec<(i64, i64, Timestamp)> = statement
         .query_map(
-            rusqlite::params![room_id, campfire_db::message_pin::MAX_PER_ROOM],
+            rusqlite::params![room_id, viewer_id, campfire_db::message_pin::MAX_PER_ROOM],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )?
         .collect::<rusqlite::Result<_>>()?;
-    let mut pinned = Vec::with_capacity(pins.len());
-    for (message_id, _, _) in &pins {
-        if let Some(message) = Message::find_by_id(conn, *message_id)? {
-            pinned.push(message);
-        }
-    }
+    let ids: Vec<_> = pins.iter().map(|pin| pin.0).collect();
+    let mut by_id: HashMap<_, _> = Message::for_ids(conn, &ids)?
+        .into_iter()
+        .map(|m| (m.id, m))
+        .collect();
+    let pinned: Vec<_> = ids.iter().filter_map(|id| by_id.remove(id)).collect();
     let messages = messages_for_viewer(conn, app, &pinned, viewer_id)?;
     // A pin whose message is gone (or doesn't render) is left out, so every pin has its message.
     let listed: BTreeSet<i64> = messages.iter().map(|message| message.id).collect();
@@ -1051,8 +1062,37 @@ pub fn saved(
         .collect())
 }
 
+tokio::task_local! {
+    static CREATED: (i64, std::cell::Cell<Option<api::MessageDTO>>);
+}
+
+// The sync renderer calls message() synchronously on this connection. Retain its neutral
+// projection only for this publication, before any per-recipient changes.
+pub(crate) fn publish_created(
+    conn: &Connection,
+    app: &AppState,
+    room: &Room,
+    message: &Message,
+) -> Result<(presenters::RenderRefreshes, api::MessageDTO)> {
+    CREATED.sync_scope((message.id, Default::default()), || {
+        let refreshes =
+            campfire_messages::controllers::messages::publish_create(conn, app, room, message)?;
+        let dto = match CREATED.with(|(_, cell)| cell.take()) {
+            Some(dto) => dto,
+            None => self::message(conn, app, message)?,
+        };
+        Ok((refreshes, dto))
+    })
+}
+
 pub fn message(conn: &Connection, app: &AppState, message: &Message) -> Result<api::MessageDTO> {
-    Ok(messages(conn, app, std::slice::from_ref(message))?.remove(0))
+    let dto = messages(conn, app, std::slice::from_ref(message))?.remove(0);
+    let _ = CREATED.try_with(|(id, cell)| {
+        if *id == message.id {
+            cell.set(Some(dto.clone()));
+        }
+    });
+    Ok(dto)
 }
 
 pub(crate) fn mark_ignored(
@@ -1120,8 +1160,18 @@ fn readable_message(conn: &Connection, message: &Message, viewer: i64) -> Result
 
 fn readable_messages(conn: &Connection, messages: &[Message], viewer: i64) -> Result<Vec<Message>> {
     let mut visible = Vec::with_capacity(messages.len());
+    let mut access = HashMap::new();
     for message in messages {
-        if readable_message(conn, message, viewer)? {
+        let readable = match message.thread_id {
+            None => true,
+            Some(id) => match access.entry((id, message.room_id)) {
+                std::collections::hash_map::Entry::Occupied(entry) => *entry.get(),
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    *entry.insert(readable_message(conn, message, viewer)?)
+                }
+            },
+        };
+        if readable {
             visible.push(message.clone());
         }
     }
@@ -1356,13 +1406,28 @@ pub fn sidebar(
         .filter(|(_, room)| room.direct())
         .map(|(_, room)| room.id)
         .collect();
+    let mut direct = HashMap::<i64, Vec<_>>::new();
+    for (id, member) in ids_query(
+        conn,
+        "SELECT memberships.room_id AS member_room_id, users.* FROM memberships JOIN users ON users.id=memberships.user_id WHERE memberships.room_id IN ({}) ORDER BY memberships.id",
+        &direct_ids,
+        |row| {
+            let user = User::from_row(row)?;
+            Ok((
+                row.get("member_room_id")?,
+                (user.id, user.display_name().to_owned()),
+            ))
+        },
+    )? {
+        direct.entry(id).or_default().push(member);
+    }
     let mut last_messages = last_direct_messages(conn, &direct_ids)?;
     let note_to_self = Room::note_to_self_for(conn, viewer.id)?.map(|room| room.id);
     let mut user_ids = BTreeSet::new();
     let mut rows = Vec::with_capacity(all.len());
     for (membership, room) in &all {
         let members = if room.direct() {
-            Some(members(conn, room.id)?)
+            Some(direct.remove(&room.id).unwrap_or_default())
         } else {
             None
         };
@@ -1420,7 +1485,11 @@ pub fn room_detail(
     now: Timestamp,
 ) -> Result<api::RoomDetail> {
     let membership = Membership::find(conn, membership.id)?;
-    let members = members(conn, room.id)?;
+    let members = if room.direct() {
+        members(conn, room.id)?
+    } else {
+        Vec::new()
+    };
     let member_count: i64 = conn.query_row_cached(
         r#"SELECT COUNT(*) FROM "memberships" WHERE "memberships"."room_id" = ?"#,
         [room.id],
@@ -1438,7 +1507,12 @@ pub fn room_detail(
     } else {
         room.name.clone().unwrap_or_default()
     };
-    let member_preview_ids: Vec<i64> = members.iter().take(5).map(|(id, _)| *id).collect();
+    let member_preview_ids: Vec<i64> = if room.direct() {
+        members.iter().take(5).map(|(id, _)| *id).collect()
+    } else {
+        conn.prepare_cached("SELECT users.id FROM memberships JOIN users ON users.id=memberships.user_id WHERE memberships.room_id=? ORDER BY memberships.id LIMIT 5")?
+            .query_map([room.id], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?
+    };
     let unread =
         room_unread::first_unread(conn, &membership)?.map(|(first_unread_message_id, count)| {
             api::UnreadDivider {
@@ -1968,6 +2042,9 @@ pub(crate) fn announcement_sources(
     viewer: i64,
 ) -> Result<()> {
     for message in messages {
+        if !message.announcement_copy {
+            continue;
+        }
         message.announcement_source = campfire_db::models::announcement::source_for_viewer(
             conn, message.id, viewer,
         )?

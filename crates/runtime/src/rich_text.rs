@@ -15,7 +15,7 @@ use campfire_richtext::{AttachableResolver, GidLookup, MentionUser, RenderContex
 use rails_compat::Secrets;
 
 use crate::controllers::presenters::DbResolver;
-pub use crate::icons::{builtin_icon, client_icon_names, icons, room_icon_resolves};
+pub use crate::icons::{builtin_icon, client_icon_names, icons, room_icon_resolves, shared_icons};
 
 pub struct AppRichText {
     secrets: Arc<Secrets>,
@@ -68,7 +68,8 @@ pub fn markdown_presentation(
     body: &str,
     ctx: &RenderContext<'_>,
 ) -> Result<String, String> {
-    markdown::presentation(body, ctx, &icons(conn)?, None).map_err(|error| error.to_string())
+    markdown::presentation(body, ctx, shared_icons(conn)?.as_ref(), None)
+        .map_err(|error| error.to_string())
 }
 
 impl RichText for AppRichText {
@@ -88,7 +89,7 @@ impl RichText for AppRichText {
                         .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
             });
         if let Some(name) = name {
-            match icons(conn)?.find(name) {
+            match shared_icons(conn)?.find(name) {
                 Some(Icon::Emoji(character)) => return Ok(character),
                 Some(Icon::Brand { name, .. } | Icon::Custom { name, .. }) => {
                     return Ok(format!(":{name}:"));
@@ -118,7 +119,7 @@ impl RichText for AppRichText {
             members: &members,
             resolver: DbResolver::new(conn, &self.secrets, self.clock.now()),
         };
-        markdown::render(source, &mentions, &icons(conn)?).map_err(|e| e.to_string())
+        markdown::render(source, &mentions, shared_icons(conn)?.as_ref()).map_err(|e| e.to_string())
     }
     fn try_rendered_html(&self, conn: &Connection, html: &str) -> Result<String, String> {
         self.with_context(conn, |ctx| {
@@ -148,11 +149,18 @@ impl RichText for AppRichText {
         html: &str,
         _: campfire_db::rich_text::UserNames<'_>,
     ) -> Result<String, String> {
-        let icons = icons(conn)?;
-        self.with_context(conn, |ctx| markdown::plain_text(html, ctx, &icons))
+        let icons = shared_icons(conn)?;
+        self.with_context(conn, |ctx| markdown::plain_text(html, ctx, icons.as_ref()))
             .map_err(|e| e.to_string())
     }
     fn try_mentioned_user_ids(&self, conn: &Connection, html: &str) -> Result<Vec<i64>, String> {
+        // Keep the parser's depth and attribute errors for inputs large enough to reach them.
+        use campfire_richtext::dom::{MAX_ATTRIBUTES, MAX_TREE_DEPTH};
+        if html.len() < MAX_ATTRIBUTES.min(MAX_TREE_DEPTH)
+            && !html.to_ascii_lowercase().contains("attachment")
+        {
+            return Ok(Vec::new());
+        }
         self.with_context(conn, |ctx| campfire_richtext::mentioned_users(html, ctx))
             .map(|users| users.into_iter().map(|u| u.id).collect())
             .map_err(|e| e.to_string())
@@ -174,8 +182,8 @@ impl RichText for AppRichText {
         html: &str,
         names: campfire_db::rich_text::UserNames<'_>,
     ) -> String {
-        let text = icons(conn).and_then(|icons| {
-            self.with_context(conn, |ctx| markdown::plain_text(html, ctx, &icons))
+        let text = shared_icons(conn).and_then(|icons| {
+            self.with_context(conn, |ctx| markdown::plain_text(html, ctx, icons.as_ref()))
                 .map_err(|e| e.to_string())
         });
         match text {

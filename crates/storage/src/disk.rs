@@ -9,9 +9,10 @@ use std::path::{Path, PathBuf};
 use crate::disposition::{content_disposition_with, escape_path, escape_segment};
 use crate::filename::Filename;
 use crate::json::Json;
-use crate::key::checksum_file;
 use crate::verifier::Verifier;
 use crate::{Error, Result};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use md5::{Digest, Md5};
 
 #[derive(Clone, Debug)]
 pub struct DiskService {
@@ -36,6 +37,19 @@ pub struct DiskToken {
     pub content_length: i64,
     pub checksum: String,
     pub service_name: String,
+}
+
+struct Checksummed<R> {
+    reader: R,
+    digest: Md5,
+}
+
+impl<R: Read> Read for Checksummed<R> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let n = self.reader.read(buffer)?;
+        self.digest.update(&buffer[..n]);
+        Ok(n)
+    }
 }
 
 impl DiskService {
@@ -74,7 +88,16 @@ impl DiskService {
         }
         // NamedTempFile removes the staged path on every error, including persist failure.
         let mut file = builder.tempfile_in(path.parent().expect("blob path has a parent"))?;
-        if let Err(error) = io::copy(&mut reader, &mut file) {
+        let mut source = Checksummed {
+            reader: &mut reader,
+            digest: Md5::new(),
+        };
+        let copy = if checksum.is_some() {
+            io::copy(&mut source, &mut file)
+        } else {
+            io::copy(source.reader, &mut file)
+        };
+        if let Err(error) = copy {
             // DiskService#upload's IO.copy_stream leaves the destination bytes on I/O
             // failure. Publish that partial copy, but still remove staging if rename fails.
             file.persist(&path).map_err(|error| error.error)?;
@@ -82,7 +105,7 @@ impl DiskService {
         }
         file.flush()?;
         if let Some(checksum) = checksum
-            && checksum_file(file.path())? != checksum
+            && STANDARD.encode(source.digest.finalize()) != checksum
         {
             // DiskService#ensure_integrity_of deletes even a previously completed blob.
             self.delete(key)?;
@@ -243,4 +266,23 @@ fn not_found(e: io::Error) -> Error {
     } else {
         e.into()
     }
+}
+
+#[test]
+fn upload_checks_the_entire_stream_before_publishing() {
+    let dir = tempfile::tempdir().unwrap();
+    let service = DiskService::new(dir.path(), "local");
+    let key = "abcdefgh";
+    let mut bytes = vec![42; 131073];
+    let checksum = crate::key::checksum(&bytes);
+    service
+        .upload(key, bytes.as_slice(), Some(&checksum))
+        .unwrap();
+    assert_eq!(service.download(key).unwrap(), bytes);
+    *bytes.last_mut().unwrap() ^= 1;
+    assert!(matches!(
+        service.upload(key, bytes.as_slice(), Some(&checksum)),
+        Err(Error::Integrity)
+    ));
+    assert!(!service.exist(key));
 }

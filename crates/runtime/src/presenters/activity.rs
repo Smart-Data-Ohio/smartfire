@@ -8,6 +8,7 @@ pub struct Sources {
     sessions: HashMap<i64, campfire_db::Session>,
     saved: HashMap<i64, i64>,
     messages: HashMap<i64, campfire_db::Message>,
+    excerpts: HashMap<i64, String>,
     rooms: HashMap<i64, campfire_db::Room>,
     work_events: HashMap<i64, campfire_db::WorkThreadEvent>,
     nudges: HashMap<i64, campfire_db::BoardSlaNudge>,
@@ -36,8 +37,21 @@ impl Sources {
     }
     /// [`Self::load`] plus every other source, room, thread and person the rows name, read in
     /// one query each, for the single-page app's list ([`spa_row`]).
-    pub fn load_spa(conn: &Connection, rows: &[ActivityItem]) -> Result<Self> {
+    pub fn load_spa(
+        conn: &Connection,
+        app: &crate::app::AppState,
+        rows: &[ActivityItem],
+    ) -> Result<Self> {
         let mut sources = Self::load_for(conn, rows, true)?;
+        if !sources.messages.is_empty() {
+            let messages: Vec<_> = sources.messages.values().cloned().collect();
+            let presenter = super::Presenter::new(conn, app, None).preload_plain_text(&messages)?;
+            for message in &messages {
+                sources
+                    .excerpts
+                    .insert(message.id, presenter.plain_text_body(message)?);
+            }
+        }
         let ids = |kind: &str| {
             rows.iter()
                 .filter(|row| row.source_type == kind)
@@ -250,6 +264,7 @@ impl Sources {
             .collect();
         Ok(Self {
             sessions,
+            excerpts: HashMap::new(),
             saved,
             messages,
             rooms,
@@ -632,7 +647,10 @@ fn item_with(
                     result.title += &format!(" · {}", messages.thread_name(conn, id)?);
                 }
                 result.author = messages.user_name(conn, message.creator_id)?;
-                result.body = message.plain_text_body(conn, &*app.db.env().rich_text)?;
+                result.body = match messages.excerpts.get(&message.id) {
+                    Some(text) => text.clone(),
+                    None => message.plain_text_body(conn, &*app.db.env().rich_text)?,
+                };
                 if item.event_type == "message_reminder" {
                     result.body = format!(
                         "You asked to be reminded about this message: {}",

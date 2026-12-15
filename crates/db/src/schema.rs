@@ -113,6 +113,7 @@ pub fn configure_connection(conn: &Connection) -> Result<()> {
     conn.pragma_update(None, "mmap_size", 134_217_728)?;
     conn.pragma_update(None, "journal_size_limit", 67_108_864)?;
     conn.pragma_update(None, "cache_size", 2000)?;
+    conn.pragma_update(None, "temp_store", "memory")?;
     Ok(())
 }
 

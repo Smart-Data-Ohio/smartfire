@@ -2266,8 +2266,11 @@ async fn mark_all_activity_read_clears_unread_and_muted_items_refreshes_sidebar_
         parse(&david.send(get("/api/v1/activity/unread_count")).await);
     // Designers mention + new_sign_in = 2 (muted_room mention excluded from badge count).
     assert_eq!(before_count.unread_count, 2);
-    let before_list: api::ActivityList =
-        parse(&david.send(get("/api/v1/activity?status=unread&type=all")).await);
+    let before_list: api::ActivityList = parse(
+        &david
+            .send(get("/api/v1/activity?status=unread&type=all"))
+            .await,
+    );
     assert_eq!(before_list.items.len(), 3);
     assert_eq!(designers_row(&mut david).await.mention_count, 1);
 
@@ -2283,8 +2286,11 @@ async fn mark_all_activity_read_clears_unread_and_muted_items_refreshes_sidebar_
     assert!(after.unread_revision > before_count.unread_revision);
 
     // Unread list is completely empty — including the item from the muted room!
-    let after_list: api::ActivityList =
-        parse(&david.send(get("/api/v1/activity?status=unread&type=all")).await);
+    let after_list: api::ActivityList = parse(
+        &david
+            .send(get("/api/v1/activity?status=unread&type=all"))
+            .await,
+    );
     assert!(after_list.items.is_empty(), "{:?}", after_list.items);
     assert_eq!(after_list.unread_count, 0);
 
@@ -2490,7 +2496,10 @@ async fn bulk_rooms_read_clears_root_threads_and_activity_items_atomically() {
 
     // Designers root, Designers thread, and second_room are all read and all 3 activity items cleared!
     let designers = designers_row(&mut david).await;
-    assert_eq!((counts(&designers), designers.mention_count), ((0, 0, 0), 0));
+    assert_eq!(
+        (counts(&designers), designers.mention_count),
+        ((0, 0, 0), 0)
+    );
     let thread_unread_at: Option<String> = a
         .db()
         .read(|conn| {
@@ -2787,8 +2796,11 @@ async fn activity_list_and_item_reads_use_single_sqlite_snapshot() {
     let msg_a = designers_message(&a, None, false, 10).await;
     item(&a, DAVID, ("Message", msg_a), "mention", 5).await;
 
-    let before: api::ActivityUnreadCount =
-        parse(&david_writer.send(get("/api/v1/activity/unread_count")).await);
+    let before: api::ActivityUnreadCount = parse(
+        &david_writer
+            .send(get("/api/v1/activity/unread_count"))
+            .await,
+    );
     assert_eq!(before.unread_count, 1);
 
     // Part A: hold GET /api/v1/activity?status=unread after rows are read and commit POST /activity/read
@@ -2833,8 +2845,11 @@ async fn activity_list_and_item_reads_use_single_sqlite_snapshot() {
     let item_b = item(&a, DAVID, ("Message", msg_b), "mention", 5).await;
     let item_c = item(&a, DAVID, ("Message", msg_c), "mention", 6).await;
 
-    let before_patch: api::ActivityUnreadCount =
-        parse(&david_writer.send(get("/api/v1/activity/unread_count")).await);
+    let before_patch: api::ActivityUnreadCount = parse(
+        &david_writer
+            .send(get("/api/v1/activity/unread_count"))
+            .await,
+    );
     assert_eq!(before_patch.unread_count, 2);
 
     let patch_hold = campfire_api::test_hooks::hold_after_activity_rows(a.db().path(), DAVID);
@@ -2953,5 +2968,32 @@ async fn board_sla_nudge_exposes_thread_creator_id_for_ignore_filtering() {
     assert!(
         hidden.items.is_empty(),
         "BoardSlaNudge from ignored thread creator must be filtered out"
+    );
+}
+
+#[tokio::test]
+async fn listing_current_activity_batches_excerpts_without_a_writer() {
+    let Some(a) = app(true).await else { return };
+    let a = a.without_job_runner().await;
+    let mut david = a.sign_in(DAVID).await;
+    item(&a, DAVID, ("Message", JASONS_REPLY), "mention", 60).await;
+    item(&a, DAVID, ("Message", ROOT_MESSAGE), "reply", 30).await;
+    a.booted.app.broadcasts.settle_sync().await;
+    let before = a.db().write_generation();
+    let queries = a.db().capture_read_queries();
+    let response = david.send(get("/api/v1/activity")).await;
+    a.db().stop_capturing_read_queries();
+    let page: api::ActivityList = parse(&response);
+    assert!(page.items.len() >= 2);
+    assert_eq!(before, a.db().write_generation());
+    let queries = queries.lock().unwrap();
+    assert_eq!(
+        queries
+            .iter()
+            .filter(|sql| sql
+                .to_ascii_lowercase()
+                .contains("from action_text_rich_texts"))
+            .count(),
+        1
     );
 }

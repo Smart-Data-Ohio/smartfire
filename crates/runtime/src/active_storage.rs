@@ -425,6 +425,30 @@ async fn set_representation(c: &mut Ctx, blob: Blob) -> Result<Blob> {
     processed_representation(c.app(), blob, variation).await
 }
 
+// Only in-flight keys retain a lock. Waiters recheck the database after the leader
+// commits, and a failed or cancelled leader leaves the next request free to retry.
+async fn derivative_lock(blob: &Blob, digest: Option<String>) -> tokio::sync::OwnedMutexGuard<()> {
+    use std::{
+        collections::HashMap,
+        sync::{Mutex, Weak},
+    };
+    type Flights = HashMap<(i64, String, Option<String>), Weak<tokio::sync::Mutex<()>>>;
+    static FLIGHTS: LazyLock<Mutex<Flights>> = LazyLock::new(Mutex::default);
+    let lock = {
+        let mut flights = FLIGHTS.lock().unwrap_or_else(|e| e.into_inner());
+        flights.retain(|_, lock| lock.strong_count() != 0);
+        let entry = flights
+            .entry((blob.id, blob.key.clone(), digest))
+            .or_default();
+        entry.upgrade().unwrap_or_else(|| {
+            let lock = Arc::new(tokio::sync::Mutex::new(()));
+            *entry = Arc::downgrade(&lock);
+            lock
+        })
+    };
+    lock.lock_owned().await
+}
+
 /// `blob.representation(variation).processed`, reusing an existing variant or preview.
 pub async fn processed_representation(app: &App, blob: Blob, variation: Variation) -> Result<Blob> {
     if blob.is_previewable() {
@@ -460,7 +484,7 @@ pub async fn processed_preview(app: &App, blob: Blob, transformations: Variation
 /// one transformed off the writer and then recorded.
 async fn processed_variant(app: &App, blob: Blob, variation: Variation) -> Result<Blob> {
     processed_variant_with(app, blob, variation, |storage, blob, variation| {
-        storage.transform_variant(blob, variation)
+        storage.stage_variant(blob, variation, false)
     })
     .await
 }
@@ -473,6 +497,7 @@ pub async fn processed_variant_with(
     + Send
     + 'static,
 ) -> Result<Blob> {
+    let _flight = derivative_lock(&blob, Some(variation.digest())).await;
     processed_variant_using(
         app,
         blob,
@@ -610,6 +635,7 @@ async fn processed_variant_using<F: std::future::Future<Output = Result<Staged>>
 
 /// `blob.preview_image`, drawing it with ffmpeg off the writer when it's missing.
 async fn preview_image(app: &App, blob: Blob) -> Result<Blob> {
+    let _flight = derivative_lock(&blob, None).await;
     let storage = app.storage.clone();
     let source = blob.clone();
     let existing = app
@@ -626,7 +652,7 @@ async fn preview_image(app: &App, blob: Blob) -> Result<Blob> {
 
     let storage = app.storage.clone();
     let source = blob.clone();
-    let image = process_media(move || storage.draw_preview_image(&source))
+    let image = process_media(move || storage.stage_preview_image(&source, false))
         .await?
         .defer_analysis();
 
@@ -1178,6 +1204,7 @@ pub async fn disk_show(c: &mut Ctx) -> Result {
     let Some(key) = disk::decode_verified_key(&*c.app().storage.verifier, encoded, c.now()) else {
         return Ok(c.head(StatusCode::NOT_FOUND));
     };
+    let blob_key = key.key.clone();
     let blob_id = c
         .app()
         .db
@@ -1186,7 +1213,7 @@ pub async fn disk_show(c: &mut Ctx) -> Result {
             Ok(conn
                 .query_row(
                     "SELECT id FROM active_storage_blobs WHERE key=?",
-                    [key.key],
+                    [blob_key],
                     |r| r.get::<_, i64>(0),
                 )
                 .optional()?)
@@ -1195,7 +1222,7 @@ pub async fn disk_show(c: &mut Ctx) -> Result {
         .map_err(Error::internal)?
         .ok_or(Error::NotFound)?;
     let restricted = authorize_private_media(c, blob_id).await?;
-    let response = disk_serve(c)?;
+    let response = disk_serve(c, key)?;
     Ok(response.header(
         header::CACHE_CONTROL,
         if restricted {
@@ -1206,12 +1233,8 @@ pub async fn disk_show(c: &mut Ctx) -> Result {
     ))
 }
 
-fn disk_serve(c: &mut Ctx) -> Result {
+fn disk_serve(c: &mut Ctx, key: disk::DiskKey) -> Result {
     let storage = c.app().storage.clone();
-    let encoded_key = c.param_str("encoded_key").unwrap_or("").to_string();
-    let Some(key) = disk::decode_verified_key(&*storage.verifier, &encoded_key, c.now()) else {
-        return Ok(c.head(StatusCode::NOT_FOUND));
-    };
     let request = file_server::Request {
         method: c.request.method.as_str(),
         range: c.request.header("range"),

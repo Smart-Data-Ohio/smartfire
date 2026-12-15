@@ -110,8 +110,13 @@ pub fn start<C: Clone + Send + Sync + 'static>(
         performing: Mutex::new(HashSet::new()),
     });
 
+    let (recovered, startup) = watch::channel(());
     let background = vec![
-        tokio::spawn(recovery_loop(shared.clone(), stopping.subscribe())),
+        tokio::spawn(recovery_loop(
+            shared.clone(),
+            stopping.subscribe(),
+            recovered,
+        )),
         tokio::spawn(heartbeat_loop(
             shared.clone(),
             background_stopping.subscribe(),
@@ -122,6 +127,7 @@ pub fn start<C: Clone + Send + Sync + 'static>(
         queues.spawn(queue_loop(
             shared.clone(),
             queue.clone(),
+            startup.clone(),
             stopping.subscribe(),
             abandoning.subscribe(),
         ));
@@ -160,8 +166,8 @@ impl Runner {
             while queues.join_next().await.is_some() {}
         }
         let _ = self.background_stopping.send(true);
+        // Aborting recovery would leave its blocking SQLite read running after shutdown.
         for task in self.background {
-            task.abort();
             let _ = task.await;
         }
         let id = self.id.clone();
@@ -187,9 +193,14 @@ impl Runner {
 async fn queue_loop<C: Clone + Send + Sync + 'static>(
     shared: Arc<Shared<C>>,
     queue: QueueConfig,
+    mut startup: watch::Receiver<()>,
     mut stopping: watch::Receiver<bool>,
     mut abandoning: watch::Receiver<bool>,
 ) {
+    tokio::select! {
+        _ = startup.changed() => {}
+        () = stopped(&mut stopping) => return,
+    }
     let waker = shared.queue.waker(&queue.name);
     let mut performing = JoinSet::new();
     loop {
@@ -211,7 +222,7 @@ async fn queue_loop<C: Clone + Send + Sync + 'static>(
                         performing.spawn(perform(shared.clone(), job));
                     }
                     if !full && let Some(next_run_at) = next_run_at {
-                        wait = wait.min(until(next_run_at, shared.db.env().now()));
+                        wait = claim_wait(wait, next_run_at, shared.db.env().now());
                     }
                 }
                 Err(error) => {
@@ -553,6 +564,12 @@ pub(crate) fn decision_with_metadata(
     result: &JobResult,
     random: f64,
 ) -> (Decision, Option<String>) {
+    if !matches!(
+        result,
+        Err(JobError::RetryGroup { .. }) | Ok(Outcome::Again(_))
+    ) {
+        return (decide(policy, job.attempts, result, random), None);
+    }
     let mut state =
         crate::retry::State::from_value(serde_json::from_str(&job.arguments).unwrap_or_default());
     match result {
@@ -575,8 +592,9 @@ async fn heartbeat_loop<C: Send + Sync + 'static>(
 ) {
     loop {
         tokio::select! {
-            () = tokio::time::sleep(shared.config.heartbeat) => {}
+            biased;
             () = stopped(&mut stopping) => return,
+            () = tokio::time::sleep(shared.config.heartbeat) => {}
         }
         let ids: Vec<i64> = shared
             .performing
@@ -585,6 +603,9 @@ async fn heartbeat_loop<C: Send + Sync + 'static>(
             .iter()
             .copied()
             .collect();
+        if *stopping.borrow() {
+            return;
+        }
         if ids.is_empty() {
             continue;
         }
@@ -611,15 +632,20 @@ async fn heartbeat_loop<C: Send + Sync + 'static>(
 async fn recovery_loop<C: Send + Sync + 'static>(
     shared: Arc<Shared<C>>,
     mut stopping: watch::Receiver<bool>,
+    recovered: watch::Sender<()>,
 ) {
-    loop {
-        match recover(&shared).await {
+    let mut startup = Some(recovered);
+    while !*stopping.borrow() {
+        match recover(&shared, &stopping).await {
             Ok(queues) => {
                 for queue in queues {
                     shared.queue.wake_queue(&queue);
                 }
             }
             Err(error) => tracing::error!(%error, "recovering jobs with expired leases failed"),
+        }
+        if let Some(ready) = startup.take() {
+            let _ = ready.send(());
         }
         tokio::select! {
             () = tokio::time::sleep(shared.config.recovery) => {}
@@ -633,7 +659,10 @@ async fn recovery_loop<C: Send + Sync + 'static>(
 /// execution counts as an attempt, so a job with attempts left is due again now, and one without
 /// (a job that kills its process every time, or one that must not run twice) fails for good.
 /// Returns the queues with jobs due again.
-async fn recover<C: Send + Sync + 'static>(shared: &Shared<C>) -> campfire_db::Result<Vec<String>> {
+async fn recover<C: Send + Sync + 'static>(
+    shared: &Shared<C>,
+    stopping: &watch::Receiver<bool>,
+) -> campfire_db::Result<Vec<String>> {
     let runner = shared.id.clone();
     let performing: Vec<i64> = shared
         .performing
@@ -642,45 +671,73 @@ async fn recover<C: Send + Sync + 'static>(shared: &Shared<C>) -> campfire_db::R
         .iter()
         .copied()
         .collect();
+    let now = shared.db.env().now();
     let orphans = shared
         .db
-        .write(move |tx| store::orphans(tx.conn(), &runner, &performing, tx.now()))
+        .read(move |conn| store::orphans(conn, &runner, &performing, now))
+        .await?;
+    if orphans.is_empty() || *stopping.borrow() {
+        return Ok(Vec::new());
+    }
+    let decisions: Vec<_> = orphans
+        .into_iter()
+        .map(|orphan| {
+            let attempts = shared
+                .registry
+                .get(&orphan.class)
+                .map_or(1, |kind| kind.policy.attempts);
+            let state = crate::retry::State::from_value(
+                serde_json::from_str(&orphan.arguments).unwrap_or_default(),
+            );
+            let interrupted = state.interrupted_executions(orphan.attempts);
+            let retry = interrupted < attempts;
+            let error = format!(
+                "the process performing it stopped (execution {interrupted} of {attempts})"
+            );
+            (orphan.id, orphan.class, orphan.queue, retry, error)
+        })
+        .collect();
+    if *stopping.borrow() {
+        return Ok(Vec::new());
+    }
+    let recovered = shared
+        .db
+        .write(move |tx| {
+            let mut recovered = Vec::new();
+            for (id, class, queue, retry, error) in decisions {
+                if store::recover(tx.conn(), id, retry, &error, tx.now())? {
+                    recovered.push((id, class, queue, retry, error));
+                }
+            }
+            Ok(recovered)
+        })
         .await?;
     let mut due = Vec::new();
-    for orphan in orphans {
-        let attempts = shared
-            .registry
-            .get(&orphan.class)
-            .map_or(1, |kind| kind.policy.attempts);
-        let state = crate::retry::State::from_value(
-            serde_json::from_str(&orphan.arguments).unwrap_or_default(),
-        );
-        let interrupted = state.interrupted_executions(orphan.attempts);
-        let retry = interrupted < attempts;
-        let error =
-            format!("the process performing it stopped (execution {interrupted} of {attempts})");
-        let (id, message) = (orphan.id, error.clone());
-        if shared
-            .db
-            .write(move |tx| store::recover(tx.conn(), id, retry, &message, tx.now()))
-            .await?
-        {
-            if retry {
-                tracing::warn!(job = orphan.class, id, error, "recovered an orphaned job");
-                due.push(orphan.queue);
-            } else {
-                tracing::error!(
-                    job = orphan.class,
-                    id,
-                    error,
-                    "an orphaned job has no attempts left, failed"
-                );
-            }
+    for (id, class, queue, retry, error) in recovered {
+        if retry {
+            tracing::warn!(job = class, id, error, "recovered an orphaned job");
+            due.push(queue);
+        } else {
+            tracing::error!(
+                job = class,
+                id,
+                error,
+                "an orphaned job has no attempts left, failed"
+            );
         }
     }
     due.sort();
     due.dedup();
     Ok(due)
+}
+
+pub(crate) fn claim_wait(poll: Duration, next: Timestamp, now: Timestamp) -> Duration {
+    // Another runner can hold the last lease while ready work remains due.
+    if next <= now {
+        poll.min(Duration::from_millis(250))
+    } else {
+        poll.min(until(next, now))
+    }
 }
 
 /// How long from `now` until `at` (zero if it's past).

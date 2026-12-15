@@ -15,10 +15,22 @@ pub struct Preloads {
     pub users: HashMap<i64, RenderingUser>,
     pub attachments: HashMap<i64, campfire_storage::blob::MessageAttachments>,
     pub previewed_blobs: std::collections::HashSet<i64>,
-    pub icons: IconCatalog,
-    pub custom_icons: HashMap<String, String>,
+    pub icons: std::sync::Arc<IconCatalog>,
 }
 impl Preloads {
+    fn previewed(
+        p: &Presenter<'_>,
+        attachments: &HashMap<i64, campfire_storage::blob::MessageAttachments>,
+    ) -> Result<std::collections::HashSet<i64>> {
+        let videos = attachments
+            .values()
+            .flat_map(|files| &files.files)
+            .filter(|file| file.blob.is_video())
+            .map(|file| file.blob.id)
+            .collect::<Vec<_>>();
+        campfire_storage::Blob::previewed_blob_ids(p.conn, &videos).map_err(super::storage_error)
+    }
+
     /// Pin excerpts use the same plain-text resolver, without provider/cache/card facts.
     pub fn load_plain_text(p: &Presenter<'_>, messages: &[Message]) -> Result<Self> {
         let records = RenderingRecords::load_plain_text(p.conn, messages)?;
@@ -47,15 +59,15 @@ impl Preloads {
             .collect();
         let attachments = campfire_storage::Blob::attached_messages(p.conn, &ids)
             .map_err(super::storage_error)?;
-        let icons = crate::rich_text::icons(p.conn).map_err(campfire_db::Error::Other)?;
+        let icons = crate::rich_text::shared_icons(p.conn).map_err(campfire_db::Error::Other)?;
+        let previewed_blobs = Self::previewed(p, &attachments)?;
         Ok(Self {
             records,
             users,
             attachments,
             icons,
-            previewed_blobs: Default::default(),
+            previewed_blobs,
             threads: None,
-            custom_icons: Default::default(),
         })
     }
     pub fn load_payload(p: &Presenter<'_>, messages: &[Message]) -> Result<Self> {
@@ -87,26 +99,8 @@ impl Preloads {
         let attachments =
             campfire_storage::Blob::attached_messages(p.conn, &records.body_ids(messages))
                 .map_err(super::storage_error)?;
-        let videos = attachments
-            .values()
-            .flat_map(|files| &files.files)
-            .filter(|file| !file.spoiler && file.blob.is_video())
-            .map(|file| file.blob.id)
-            .collect::<Vec<_>>();
-        let previewed_blobs = campfire_storage::Blob::previewed_blob_ids(p.conn, &videos)
-            .map_err(super::storage_error)?;
-        let icons = crate::rich_text::icons(p.conn).map_err(campfire_db::Error::Other)?;
-        let custom_icons = icons
-            .custom
-            .iter()
-            .filter_map(|(name, icon)| {
-                if let markdown::Icon::Custom { title, .. } = icon {
-                    Some((name.clone(), title.clone()))
-                } else {
-                    None
-                }
-            })
-            .collect();
+        let previewed_blobs = Self::previewed(p, &attachments)?;
+        let icons = crate::rich_text::shared_icons(p.conn).map_err(campfire_db::Error::Other)?;
         Ok(Self {
             threads,
             records,
@@ -114,7 +108,6 @@ impl Preloads {
             attachments,
             previewed_blobs,
             icons,
-            custom_icons,
         })
     }
     pub fn plain_text(&self, p: &Presenter<'_>, m: &Message) -> Result<String> {
@@ -122,12 +115,14 @@ impl Preloads {
         let ctx = resolver.render_context(p.request_host.clone());
         let mut text = if let Some(body) = self.records.bodies.get(&m.id).and_then(Option::as_deref)
         {
-            if m.markdown() {
-                markdown::plain_text(body, &ctx, &self.icons)
-            } else {
-                campfire_richtext::to_plain_text(body, &ctx)
-            }
-            .map_err(|e| campfire_db::Error::Other(e.to_string()))?
+            p.cached_body(m, body, m.markdown(), "text", || {
+                if m.markdown() {
+                    markdown::plain_text(body, &ctx, self.icons.as_ref())
+                } else {
+                    campfire_richtext::to_plain_text(body, &ctx)
+                }
+                .map_err(|e| campfire_db::Error::Other(e.to_string()))
+            })?
         } else {
             String::new()
         };
@@ -148,10 +143,14 @@ impl Preloads {
         Ok(m.display_text(text))
     }
 }
+pub(super) fn has_attachment(body: &str) -> bool {
+    body.to_ascii_lowercase().contains("attachment")
+}
+
 // Stored ActionText nodes are canonicalized, but also scan Trix JSON and nested content.
 // Decoding is the established, User-only unverified-SGID fallback, never Marshal loading.
 pub fn mention_ids(body: &str, depth: usize) -> Vec<i64> {
-    if depth > 32 {
+    if depth > 32 || !has_attachment(body) {
         return vec![];
     }
     let Ok(content) = campfire_richtext::Content::wrap(body) else {

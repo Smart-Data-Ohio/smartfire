@@ -127,9 +127,10 @@ impl ChannelThread {
         let mut sql = "SELECT channel_threads.* FROM channel_threads WHERE room_id=?".to_string();
         let mut values = vec![Value::Integer(room_id)];
         if let Some(viewer) = viewer_id {
+            values.push(viewer.into());
             sql.push_str(&format!(
                 " AND {}",
-                super::readable_by_sql("channel_threads.id", &viewer.to_string())
+                super::readable_by_sql("channel_threads.id", "?2")
             ));
         } else {
             sql.push_str(" AND visibility='public'");
@@ -184,14 +185,14 @@ impl ChannelThread {
     ) -> Result<Vec<(String, i64)>> {
         let readable = viewer_id.map_or_else(
             || "channel_threads.visibility='public'".into(),
-            |viewer| super::readable_by_sql("channel_threads.id", &viewer.to_string()),
+            |_| super::readable_by_sql("channel_threads.id", "?2"),
         );
         query_all(
             conn,
             &format!(
                 "SELECT name, COUNT(*) FROM thread_tags WHERE channel_thread_id IN (SELECT id FROM channel_threads WHERE room_id=? AND {readable}) GROUP BY name ORDER BY name"
             ),
-            [room_id],
+            rusqlite::params_from_iter(std::iter::once(room_id).chain(viewer_id)),
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
     }
@@ -200,9 +201,9 @@ impl ChannelThread {
         Ok(conn.query_row(
             &format!(
                 "SELECT EXISTS(SELECT 1 FROM channel_threads WHERE room_id=? AND {})",
-                super::readable_by_sql("channel_threads.id", &viewer_id.to_string())
+                super::readable_by_sql("channel_threads.id", "?2")
             ),
-            [room_id],
+            [room_id, viewer_id],
             |row| row.get(0),
         )?)
     }

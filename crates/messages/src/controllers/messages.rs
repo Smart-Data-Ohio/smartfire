@@ -108,9 +108,11 @@ async fn create_action(c: &mut Ctx) -> Result {
         duplicate
     } else {
         let attributes = human_message_params_with_client_id(c, Some(&room), client_id).await?;
-        let message = create_message(c, &room, attributes).await?;
+        let (message, held) = create_message(c, &room, attributes).await?;
         broadcast_create(c, &room, &message).await?;
-        release_webhooks(c, &message).await;
+        if held {
+            release_webhooks(c, &message).await;
+        }
         message
     };
 
@@ -746,8 +748,9 @@ pub(crate) async fn create_message(
     c: &Ctx,
     room: &Room,
     attributes: MessageParams,
-) -> Result<Message> {
-    created_message(create_message_outcome(c, room, None, attributes, false, false).await?)
+) -> Result<(Message, bool)> {
+    let (outcome, held) = create_message_outcome(c, room, None, attributes, false, false).await?;
+    Ok((created_message(outcome)?, held))
 }
 
 pub async fn create_message_into(
@@ -756,7 +759,11 @@ pub async fn create_message_into(
     thread: Option<campfire_db::ChannelThread>,
     attributes: MessageParams,
 ) -> Result<Message> {
-    created_message(create_message_outcome(c, room, thread, attributes, false, false).await?)
+    created_message(
+        create_message_outcome(c, room, thread, attributes, false, false)
+            .await?
+            .0,
+    )
 }
 
 /// [`create_message`], unless the creator already posted the message's `client_message_id` in
@@ -766,7 +773,7 @@ pub async fn create_or_find_message(
     c: &Ctx,
     room: &Room,
     attributes: MessageParams,
-) -> Result<campfire_db::models::agent_posting::PostingOutcome> {
+) -> Result<(campfire_db::models::agent_posting::PostingOutcome, bool)> {
     create_message_outcome(c, room, None, attributes, false, true).await
 }
 
@@ -777,7 +784,9 @@ pub async fn create_or_find_reply(
     thread: campfire_db::ChannelThread,
     attributes: MessageParams,
 ) -> Result<campfire_db::models::agent_posting::PostingOutcome> {
-    create_message_outcome(c, room, Some(thread), attributes, false, true).await
+    create_message_outcome(c, room, Some(thread), attributes, false, true)
+        .await
+        .map(|(outcome, _)| outcome)
 }
 
 /// What [`create_or_find_thread`] did.
@@ -934,7 +943,9 @@ pub(crate) async fn create_message_with_agent_policy(
     attributes: MessageParams,
     agent_policy: bool,
 ) -> Result<campfire_db::models::agent_posting::PostingOutcome> {
-    create_message_outcome(c, room, None, attributes, agent_policy, false).await
+    create_message_outcome(c, room, None, attributes, agent_policy, false)
+        .await
+        .map(|(outcome, _)| outcome)
 }
 
 async fn create_message_outcome(
@@ -944,7 +955,7 @@ async fn create_message_outcome(
     mut attributes: MessageParams,
     agent_policy: bool,
     replay_duplicate: bool,
-) -> Result<campfire_db::models::agent_posting::PostingOutcome> {
+) -> Result<(campfire_db::models::agent_posting::PostingOutcome, bool)> {
     use campfire_db::models::agent_posting::{PostingCheck, PostingOutcome};
     let creator_id = require_current_user(c)?.id;
     let room_id = room.id;
@@ -972,7 +983,7 @@ async fn create_message_outcome(
         None => None,
     };
     let storage = c.app().storage.clone();
-    let (message, blobs) = c
+    let (message, blobs, held) = c
         .app()
         .db
         .write(move |tx| {
@@ -1002,7 +1013,7 @@ async fn create_message_outcome(
                 && let Some(duplicate) =
                     Message::find_duplicate(tx.conn(), room_id, creator_id, client_message_id)?
             {
-                return Ok((PostingOutcome::Replay(duplicate), Vec::new()));
+                return Ok((PostingOutcome::Replay(duplicate), Vec::new(), false));
             }
             if agent_policy {
                 campfire_db::models::swarm::boards::require_unmanaged(tx.conn(), room_id)?;
@@ -1014,10 +1025,10 @@ async fn create_message_outcome(
                     &attributes.client_message_lookup,
                 )? {
                     Some(PostingCheck::Replay(message)) => {
-                        return Ok((PostingOutcome::Replay(*message), Vec::new()));
+                        return Ok((PostingOutcome::Replay(*message), Vec::new(), false));
                     }
                     Some(PostingCheck::Budget(payload)) => {
-                        return Ok((PostingOutcome::Budget(payload), Vec::new()));
+                        return Ok((PostingOutcome::Budget(payload), Vec::new(), false));
                     }
                     Some(PostingCheck::Allowed) => {}
                     None => attributes.client_message_id = None,
@@ -1056,25 +1067,27 @@ async fn create_message_outcome(
                 ..Default::default()
             };
             files.extend(blob);
-            let message = if let Some(mut thread) = thread {
+            if let Some(mut thread) = thread {
                 let message = thread.post_message(tx, creator_id, attributes)?;
                 for blob in &files {
                     attachments::enqueue_analysis(tx, blob);
                 }
                 crate::messaging::process_message_attachment(tx, storage, &message)?;
-                return Ok((PostingOutcome::Created(message), Vec::new()));
-            } else {
-                let message = Message::create(tx, attributes)?;
-                deliver_webhooks_to_bots(tx, &room, &message)?;
-                message
-            };
+                return Ok((PostingOutcome::Created(message), Vec::new(), false));
+            }
+            let message = Message::create(tx, attributes)?;
+            let held = deliver_webhooks_to_bots(tx, &room, &message)?;
             for blob in &files {
                 attachments::enqueue_analysis(tx, blob);
             }
-            Ok((PostingOutcome::Created(message), files))
+            Ok((PostingOutcome::Created(message), files, held))
         })
         .await
         .map_err(db_error)?;
+    // Only processing attachments after commit can have touched the saved message again.
+    if blobs.is_empty() {
+        return Ok((message, held));
+    }
     for blob in blobs {
         process_attachment(c.app(), blob).await?;
     }
@@ -1087,9 +1100,9 @@ async fn create_message_outcome(
                 .read(move |conn| Message::find(conn, id))
                 .await
                 .map_err(db_error)?;
-            Ok(PostingOutcome::Created(message))
+            Ok((PostingOutcome::Created(message), held))
         }
-        outcome => Ok(outcome),
+        outcome => Ok((outcome, held)),
     }
 }
 
@@ -1323,17 +1336,23 @@ pub async fn broadcast_create(c: &Ctx, room: &Room, message: &Message) -> Result
     let refreshes = c
         .app()
         .db
-        .read(move |conn| {
-            let refreshes =
-                campfire_runtime::presenters::broadcast_refreshes(conn, &app, &message)?;
-            app.broadcasts
-                .message_create(conn, &room, &message, &*app.db.env().rich_text)?;
-            Ok(refreshes)
-        })
+        .read(move |conn| publish_create(conn, &app, &room, &message))
         .await
         .map_err(db_error)?;
     campfire_runtime::presenters::refresh_after_render(&c.app().db, refreshes).await;
     Ok(())
+}
+
+pub fn publish_create(
+    conn: &campfire_db::Connection,
+    app: &campfire_app::app::AppState,
+    room: &Room,
+    message: &Message,
+) -> campfire_db::Result<campfire_runtime::presenters::RenderRefreshes> {
+    let refreshes = campfire_runtime::presenters::broadcast_refreshes(conn, app, message)?;
+    app.broadcasts
+        .message_create(conn, room, message, &*app.db.env().rich_text)?;
+    Ok(refreshes)
 }
 
 /// `broadcast_replace_to @room, :messages, target: [ @message, :presentation ], partial:
@@ -1353,10 +1372,12 @@ pub fn deliver_webhooks_to_bots(
     tx: &mut campfire_db::Tx<'_>,
     room: &Room,
     message: &Message,
-) -> campfire_db::Result<()> {
+) -> campfire_db::Result<bool> {
     let _ = room;
+    let mut held = false;
     for bot in campfire_db::models::bot_webhook_fanout::recipients(tx, message)? {
         if bot.webhook(tx.conn())?.is_some() {
+            held = true;
             tx.emit_after_commit(campfire_db::Event::job_in(
                 WEBHOOK_HOLD,
                 &WebhookJob {
@@ -1366,7 +1387,7 @@ pub fn deliver_webhooks_to_bots(
             ));
         }
     }
-    Ok(())
+    Ok(held)
 }
 
 /// Releases the webhooks [`create_message`] held, now that the message has been broadcast. A
