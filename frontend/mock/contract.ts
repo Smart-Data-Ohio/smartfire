@@ -9,11 +9,12 @@ import {
   type Guard,
   isBoolean,
   isInt,
-  isRecord,
   isString,
+  literal,
   nullOr,
   optional,
 } from "../src/api/json.ts";
+import type { AfkPolicy } from "../src/gen/AfkPolicy.ts";
 import type { AuditLogEntry } from "../src/gen/AuditLogEntry.ts";
 import type { AuditLogFilters } from "../src/gen/AuditLogFilters.ts";
 import type { AuditLogPage } from "../src/gen/AuditLogPage.ts";
@@ -24,11 +25,13 @@ import type { FavoriteList } from "../src/gen/FavoriteList.ts";
 import type { FizzyHealth } from "../src/gen/FizzyHealth.ts";
 import type { GithubHealth } from "../src/gen/GithubHealth.ts";
 import type { GoogleHealth } from "../src/gen/GoogleHealth.ts";
+import type { HealthIssue } from "../src/gen/HealthIssue.ts";
 import type { IntegrationChange } from "../src/gen/IntegrationChange.ts";
 import type { IntegrationsHealth } from "../src/gen/IntegrationsHealth.ts";
 import type { InvolvementChange } from "../src/gen/InvolvementChange.ts";
 import type { PeoplePage } from "../src/gen/PeoplePage.ts";
 import type { Person } from "../src/gen/Person.ts";
+import type { PushChannelExpiry } from "../src/gen/PushChannelExpiry.ts";
 import type { PushPublicKey } from "../src/gen/PushPublicKey.ts";
 import type { PushSubscriptionInfo } from "../src/gen/PushSubscriptionInfo.ts";
 import type { PushSubscriptionList } from "../src/gen/PushSubscriptionList.ts";
@@ -38,6 +41,7 @@ import type { RoomCategoryList } from "../src/gen/RoomCategoryList.ts";
 import type { SearchChip } from "../src/gen/SearchChip.ts";
 import type { SearchResults } from "../src/gen/SearchResults.ts";
 import type { SearchSection } from "../src/gen/SearchSection.ts";
+import type { SearchSectionRow } from "../src/gen/SearchSectionRow.ts";
 import type { SessionInfo } from "../src/gen/SessionInfo.ts";
 import type { SessionList } from "../src/gen/SessionList.ts";
 import type { Sidebar } from "../src/gen/Sidebar.ts";
@@ -53,7 +57,11 @@ const ints = arrayOf(isInt);
 
 const strings = arrayOf(isString);
 
-const issues = arrayOf(isRecord);
+const nullableInt = nullOr(isInt);
+
+const issues = arrayOf(fieldsOf<HealthIssue>({ subject: isString, detail: isString }));
+
+const afkPolicy = fieldsOf<AfkPolicy>({ roomId: nullableInt, timeoutMinutes: isInt });
 
 export const isUser = payloads["user.updated"];
 
@@ -68,7 +76,7 @@ export const isRoomCategory = payloads["sidebar.category.upserted"];
 export const isSidebarRow = payloads["sidebar.row.upserted"];
 
 export const isWorkspace = fieldsOf<Workspace>({
-  afkPolicy: isRecord,
+  afkPolicy,
   name: isString,
   logoUrl: isString,
   logoStillUrl: nullableString,
@@ -171,7 +179,13 @@ export const isIntegrationsHealth = fieldsOf<IntegrationsHealth>({
     pushChannels: isInt,
     disconnected: issues,
     entryErrors: issues,
-    expiring: issues,
+    expiring: arrayOf(
+      fieldsOf<PushChannelExpiry>({
+        userId: isInt,
+        expiresAt: nullableString,
+        error: nullableString,
+      }),
+    ),
   }),
   fizzy: fieldsOf<FizzyHealth>({ configured: isBoolean, note: nullableString }),
   agentDelivery: fieldsOf<DeliveryHealth>({
@@ -253,7 +267,20 @@ const conversationName = fieldsOf<ConversationName>({
   threadName: nullableString,
 });
 
-const searchSection = fieldsOf<SearchSection>({ kind: isString, rows: arrayOf(isRecord) });
+const searchSectionRow = fieldsOf<SearchSectionRow>({
+  id: isInt,
+  roomId: isInt,
+  roomKind: isString,
+  title: isString,
+  time: isString,
+  workStatus: nullableString,
+  cancelled: isBoolean,
+});
+
+const searchSection = fieldsOf<SearchSection>({
+  kind: literal(["board_posts", "work_threads", "events"]),
+  rows: arrayOf(searchSectionRow),
+});
 
 export const isSearchResults = fieldsOf<SearchResults>({
   query: isString,

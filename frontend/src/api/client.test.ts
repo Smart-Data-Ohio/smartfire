@@ -26,6 +26,7 @@ import {
 import { isNumber, isString } from "./json.ts";
 import { resumeSudo, submitSudo } from "./sudo-endpoints.ts";
 import { meFixture, roomDetailFixture } from "./testing.ts";
+import { createThreadMessage } from "./thread-endpoints.ts";
 import { completeTour } from "./tour-endpoints.ts";
 import { onTwoFactorRequirement } from "./two-factor-gate.ts";
 import { readTwoFactorSetup, submitTwoFactorSetup } from "./two-factor-setup-endpoints.ts";
@@ -426,6 +427,62 @@ describe("ApiClient", () => {
       expect(isTransient(failure)).toBe(false);
     }).pipe(Effect.provide(layer));
   });
+
+  for (const [what, body] of [
+    ["{}", {}],
+    ["an error object", { error: "unavailable" }],
+  ] as const) {
+    it.effect(`fails a room or thread send whose 200 reply is ${what}`, () => {
+      setCsrfMeta("token");
+
+      const { layer } = harness(() => json(200, body));
+
+      const sent = {
+        clientMessageId: "c1",
+        markdownSource: "hello",
+        replyToMessageId: null,
+        replyNotifyAuthor: null,
+        attachmentSignedId: null,
+      };
+
+      return Effect.gen(function* () {
+        for (const failure of [
+          yield* Effect.flip(createMessage(12, sent)),
+          yield* Effect.flip(createThreadMessage(88, sent)),
+        ]) {
+          expect(failure).toEqual(
+            new ServerError({ status: 200, message: "Unexpected message reply" }),
+          );
+          expect(isTransient(failure)).toBe(false);
+        }
+      }).pipe(Effect.provide(layer));
+    });
+  }
+
+  for (const status of [200, 403]) {
+    it.effect(`fails a write for good when the token refresh's ${status} body is empty`, () => {
+      setCsrfMeta("old-token");
+
+      const { layer, seen } = harness((request) =>
+        request.url.pathname === "/api/v1/boot"
+          ? { status, body: "" }
+          : errorReply(422, new InvalidAuthenticityToken({ message: "stale" })),
+      );
+
+      return Effect.gen(function* () {
+        const failure = yield* Effect.flip(markRead(12));
+
+        expect(failure).toEqual(
+          new ServerError({ status, message: "The boot reply had no token" }),
+        );
+        expect(isTransient(failure)).toBe(false);
+        expect(seen.map((request) => request.url.pathname)).toEqual([
+          "/api/v1/rooms/12/read",
+          "/api/v1/boot",
+        ]);
+      }).pipe(Effect.provide(layer));
+    });
+  }
 
   it.effect("retries a stale token only once", () => {
     setCsrfMeta("old-token");

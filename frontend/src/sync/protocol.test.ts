@@ -1,7 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Exit, Option } from "effect";
 import type { JsonObject } from "../api/json.ts";
-import { applyEvents } from "../store/reducers.ts";
+import { messageFixture, pageFixture } from "../api/testing.ts";
+import { applyEvents, applyPage } from "../store/reducers.ts";
 import { initialState } from "../store/state.ts";
 import { decodeServerFrame, type ServerFrame } from "./protocol.ts";
 
@@ -12,6 +13,17 @@ const decoded = (json: JsonObject) =>
   Effect.map(decodeServerFrame(JSON.stringify(json)), (frame) =>
     Option.getOrThrowWith(frame, () => new Error("The frame was dropped")),
   );
+
+const github = {
+  kind: "github",
+  data: {
+    pullRequestId: 9,
+    owner: "acme",
+    repo: "app",
+    number: 9,
+    url: "https://github.com/acme/app/pull/9",
+  },
+};
 
 const batchOf = (frame: ServerFrame) => {
   if (frame.t !== "batch") throw new Error(`Expected a batch, got ${frame.t}`);
@@ -36,6 +48,46 @@ describe("decodeServerFrame", () => {
 
       const next = applyEvents(initialState, events, 1_000);
 
+      expect(next.typing["room:12"]?.[8]).toBeDefined();
+    }),
+  );
+
+  it.effect("drops the cards it cannot read and applies the events after them", () =>
+    Effect.gen(function* () {
+      const frame = yield* decoded({
+        t: "batch",
+        events: [
+          {
+            seq: 1,
+            topic: "room:12",
+            type: "message.cards",
+            data: {
+              messageId: 1,
+              roomId: 12,
+              threadId: null,
+              cards: [
+                github,
+                { kind: "github" },
+                { kind: "fizzy", data: {} },
+                { kind: "quote", data: { preview: null } },
+                { kind: "event", data: { eventId: "4" } },
+                { kind: "hologram", data: {} },
+              ],
+              asOf: "2099-01-01T00:00:00Z",
+            },
+          },
+          { seq: 2, topic: "room:12", type: "typing", data: { userId: 8, on: true } },
+        ],
+      });
+
+      const events = batchOf(frame);
+
+      expect(events.map((event) => event.type)).toEqual(["message.cards", "typing"]);
+
+      const seeded = applyPage(initialState, 12, pageFixture([messageFixture(1, 12)]), "replace");
+      const next = applyEvents(seeded, events, 1_000);
+
+      expect(next.messages[1]?.cards).toEqual([github]);
       expect(next.typing["room:12"]?.[8]).toBeDefined();
     }),
   );

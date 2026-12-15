@@ -313,7 +313,7 @@ const isCsrfReply = struct({ csrfToken: isString });
 /**
  * Fetches a fresh CSRF token from the boot endpoint. A body that isn't JSON (a proxy's or the
  * server's HTML error page while it restarts) fails as a `NetworkError`, so a queued write retries;
- * JSON without a token is a `ServerError` with the reply's own status.
+ * JSON without a token, or an empty body, is a `ServerError` with the reply's own status.
  */
 function refreshCsrfToken(
   http: HttpClient.HttpClient,
@@ -330,7 +330,7 @@ function refreshCsrfToken(
         Effect.fail(new NetworkError({ message: error.message })),
       ),
       Effect.flatMap(({ status, text }): Effect.Effect<string, NetworkError | ServerError> => {
-        const json = parseJson(text);
+        const json = text.trim() === "" ? Option.some(null) : parseJson(text);
 
         if (Option.isNone(json)) {
           return Effect.fail(

@@ -14,6 +14,7 @@ import {
   isJson,
   isRecord,
   isString,
+  literal,
   nullOr,
   optional,
   recordOf,
@@ -36,8 +37,13 @@ import type { BlockState } from "../gen/BlockState.ts";
 import type { BoardAutomationsChanged } from "../gen/BoardAutomationsChanged.ts";
 import type { Boost } from "../gen/Boost.ts";
 import type { CallSettings } from "../gen/CallSettings.ts";
+import type { Connection } from "../gen/Connection.ts";
 import type { CustomStyles } from "../gen/CustomStyles.ts";
+import type { DriveFileCard } from "../gen/DriveFileCard.ts";
+import type { EventCard } from "../gen/EventCard.ts";
 import type { EventsChanged } from "../gen/EventsChanged.ts";
+import type { FizzyCardRef } from "../gen/FizzyCardRef.ts";
+import type { GithubCardRef } from "../gen/GithubCardRef.ts";
 import type { GoogleIntegration } from "../gen/GoogleIntegration.ts";
 import type { HuddleAfkMoved } from "../gen/HuddleAfkMoved.ts";
 import type { HuddleNotice } from "../gen/HuddleNotice.ts";
@@ -47,7 +53,10 @@ import type { HuddleRing } from "../gen/HuddleRing.ts";
 import type { HuddleRoleChanged } from "../gen/HuddleRoleChanged.ts";
 import type { HuddleSoundboardPlayed } from "../gen/HuddleSoundboardPlayed.ts";
 import type { IntegrationSettings } from "../gen/IntegrationSettings.ts";
+import type { LinkCard } from "../gen/LinkCard.ts";
+import type { LinkedinCard } from "../gen/LinkedinCard.ts";
 import type { Membership } from "../gen/Membership.ts";
+import type { MessageCard } from "../gen/MessageCard.ts";
 import type { MessageCards } from "../gen/MessageCards.ts";
 import type { MessageDTO } from "../gen/MessageDTO.ts";
 import type { MessageNotified } from "../gen/MessageNotified.ts";
@@ -62,6 +71,7 @@ import type { PollBallot } from "../gen/PollBallot.ts";
 import type { PollOption } from "../gen/PollOption.ts";
 import type { PollUpdated } from "../gen/PollUpdated.ts";
 import type { ProfileSettings } from "../gen/ProfileSettings.ts";
+import type { QuoteCard } from "../gen/QuoteCard.ts";
 import type { QuotePreview } from "../gen/QuotePreview.ts";
 import type { Reaction } from "../gen/Reaction.ts";
 import type { Room } from "../gen/Room.ts";
@@ -100,6 +110,9 @@ import type { WorkspaceBranding } from "../gen/WorkspaceBranding.ts";
 import type { WorkspaceCategory } from "../gen/WorkspaceCategory.ts";
 import type { WorkspaceLayout } from "../gen/WorkspaceLayout.ts";
 import type { WorkspaceRoomPosition } from "../gen/WorkspaceRoomPosition.ts";
+import type { XMedia } from "../gen/XMedia.ts";
+import type { XPostCard } from "../gen/XPostCard.ts";
+import type { XQuote } from "../gen/XQuote.ts";
 
 const nullableString = nullOr(isString);
 
@@ -115,8 +128,8 @@ const object = isRecord;
 const nullableObject = nullOr(isRecord);
 
 /**
- * A tagged object whose kinds the server may grow (cards, stickers, a connection's state): the
- * views fall back on a kind they don't know, so only the tag is checked.
+ * A tagged object whose kinds the server may grow (cards, stickers): the views fall back on a
+ * kind they don't know, so only the tag is checked.
  */
 const tagged = struct({ kind: isString });
 
@@ -229,9 +242,11 @@ const messageWebhook = fieldsOf<MessageWebhook>({
   avatarUrl: nullableString,
 });
 
+/** A message's cards as sent; `withReadableCards` keeps a sync event's readable ones. */
 const cards = arrayOf(tagged);
 
-const message = fieldsOf<MessageDTO>({
+/** A message as sync events and the send endpoints carry it. */
+export const isMessage = fieldsOf<MessageDTO>({
   id: isInt,
   roomId: isInt,
   threadId: nullableInt,
@@ -369,6 +384,107 @@ const quotePreview = fieldsOf<QuotePreview>({
   createdAt: isString,
 });
 
+/** A card of kind `K`: its `data` checked with `data`. */
+const cardOf = <K extends MessageCard["kind"]>(
+  data: Guard<Extract<MessageCard, { kind: K }>["data"]>,
+) => struct({ data });
+
+const xMedia = fieldsOf<XMedia>({
+  kind: literal(["photo", "video", "gif"]),
+  url: isString,
+  thumbnailUrl: nullableString,
+  width: nullableInt,
+  height: nullableInt,
+  alt: nullableString,
+});
+
+const xQuote = fieldsOf<XQuote>({
+  url: nullableString,
+  authorName: nullableString,
+  authorHandle: nullableString,
+  text: nullableString,
+});
+
+/**
+ * A card this build can read: a kind it knows, with every field of that kind's `data`. A newer
+ * kind, or a known kind whose `data` is malformed, is skipped (`MessageCard`'s contract), so a
+ * reducer that reads a card's ids can't throw on it.
+ */
+const isReadableCard = byKind<MessageCard>({
+  drive: cardOf<"drive">(fieldsOf<DriveFileCard>({ fileId: isString, url: isString })),
+  github: cardOf<"github">(
+    fieldsOf<GithubCardRef>({
+      pullRequestId: isInt,
+      owner: isString,
+      repo: isString,
+      number: isInt,
+      url: isString,
+    }),
+  ),
+  x: cardOf<"x">(
+    fieldsOf<XPostCard>({
+      fetch: literal(["loading", "loaded", "failed"]),
+      postId: isString,
+      url: isString,
+      authorName: isString,
+      authorHandle: nullableString,
+      authorAvatarUrl: nullableString,
+      text: nullableString,
+      postedAt: nullableString,
+      replies: nullableInt,
+      reposts: nullableInt,
+      likes: nullableInt,
+      media: arrayOf(xMedia),
+      quote: nullOr(xQuote),
+    }),
+  ),
+  event: cardOf<"event">(
+    fieldsOf<EventCard>({
+      eventId: isInt,
+      roomId: isInt,
+      title: isString,
+      organizerId: isInt,
+      startsAt: isString,
+      endsAt: nullableString,
+      timeZone: isString,
+      recurring: isBoolean,
+      cancelled: isBoolean,
+      venueRoomId: nullableInt,
+      venueName: nullableString,
+      meetLink: nullableString,
+    }),
+  ),
+  fizzy: cardOf<"fizzy">(
+    fieldsOf<FizzyCardRef>({
+      fizzyCardId: isInt,
+      accountId: isString,
+      number: isInt,
+      url: isString,
+    }),
+  ),
+  quote: cardOf<"quote">(
+    fieldsOf<QuoteCard>({ referenceId: isInt, preview: nullOr(quotePreview) }),
+  ),
+  linkedin: cardOf<"linkedin">(
+    fieldsOf<LinkedinCard>({
+      url: isString,
+      title: nullableString,
+      description: nullableString,
+      imageUrl: nullableString,
+      embedUrl: nullableString,
+    }),
+  ),
+  link: cardOf<"link">(
+    fieldsOf<LinkCard>({
+      url: isString,
+      siteName: nullableString,
+      title: nullableString,
+      description: nullableString,
+      imageUrl: nullableString,
+    }),
+  ),
+});
+
 const scheduledAttachment = fieldsOf<ScheduledAttachment>({ attachment, signedId: isString });
 
 const scheduledMessage = fieldsOf<ScheduledMessage>({
@@ -462,7 +578,32 @@ const googleIntegration = fieldsOf<GoogleIntegration>({
   email: nullableString,
 });
 
-const connection = struct({ state: isString });
+type ConnectionIn<State extends Connection["state"]> = Extract<Connection, { state: State }>;
+
+const connectionStates = {
+  missing: fieldsOf<ConnectionIn<"missing">>({ state: isString }),
+  rejected: fieldsOf<ConnectionIn<"rejected">>({ state: isString, reason: nullableString }),
+  connected: fieldsOf<ConnectionIn<"connected">>({
+    state: isString,
+    name: isString,
+    workspace: nullableString,
+    appToken: isBoolean,
+  }),
+} as const satisfies { readonly [State in Connection["state"]]: Guard<ConnectionIn<State>> };
+
+const hasState = struct({ state: isString });
+
+/**
+ * A GitHub or Fizzy connection: a state this build knows has that state's fields; a newer state
+ * passes on its tag alone (the settings screen falls back on a state it doesn't know).
+ */
+const connection: Guard<Connection> = (value): value is Connection => {
+  if (!hasState(value)) return false;
+
+  const known = Object.entries(connectionStates).find(([state]) => state === value.state);
+
+  return known === undefined || known[1](value);
+};
 
 export const integrationSettings = fieldsOf<IntegrationSettings>({
   google: googleIntegration,
@@ -685,7 +826,7 @@ export const payloads = {
     cards,
     asOf: isString,
   }),
-  "message.created": message,
+  "message.created": isMessage,
   "message.notified": fieldsOf<MessageNotified>({
     messageId: isInt,
     roomId: isInt,
@@ -707,7 +848,7 @@ export const payloads = {
     updatedAt: isString,
   }),
   "message.removed": fieldsOf<MessageRemoved>({ id: isInt, roomId: isInt, threadId: nullableInt }),
-  "message.updated": message,
+  "message.updated": isMessage,
   "poll.ballot": fieldsOf<PollBallot>({
     pollId: isInt,
     messageId: isInt,
@@ -791,3 +932,34 @@ export const payloads = {
 } as const satisfies { readonly [Type in SyncEvent["type"]]: Guard<PayloadOf<Type>> };
 
 type PayloadOf<Type extends SyncEvent["type"]> = Extract<SyncEvent, { type: Type }>["data"];
+
+/** The cards among `held` this build can read, or `held` itself when it can read them all. */
+function readable(held: readonly MessageCard[]): MessageCard[] | null {
+  const kept = held.filter(isReadableCard);
+
+  return kept.length === held.length ? null : kept;
+}
+
+/**
+ * A checked event with only the cards this build can read (see `isReadableCard`): the store reads
+ * a card's ids when it applies `message.cards`, so one it can't read must not reach it.
+ */
+export function withReadableCards(event: SyncEvent): SyncEvent {
+  switch (event.type) {
+    case "message.cards": {
+      const cards = readable(event.data.cards);
+
+      return cards === null ? event : { ...event, data: { ...event.data, cards } };
+    }
+
+    case "message.created":
+    case "message.updated": {
+      const cards = readable(event.data.cards);
+
+      return cards === null ? event : { ...event, data: { ...event.data, cards } };
+    }
+
+    default:
+      return event;
+  }
+}

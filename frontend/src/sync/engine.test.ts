@@ -3708,6 +3708,60 @@ describe("outbox", () => {
     ),
   );
 
+  for (const [where, path, threadId] of [
+    ["room", "POST /rooms/12/messages", null],
+    ["thread", "POST /threads/88/messages", 88],
+  ] as const) {
+    for (const [what, reply] of [
+      ["{}", {}],
+      ["an error object", { error: "unavailable" }],
+    ] as const) {
+      it.effect(
+        `fails a ${where} send whose 200 reply is ${what} instead of leaving it sending`,
+        () =>
+          withSync(
+            Effect.gen(function* () {
+              const api = yield* FakeApi;
+
+              yield* serve([messageFixture(1, 12)]);
+              yield* api.reply(path, reply);
+              yield* startEngine;
+              yield* session.openRoom(12, null);
+
+              const id = yield* session.send(12, "hello", { threadId });
+
+              yield* settle;
+
+              expect(store.getState().pending[id]?.state).toBe("failed");
+              expect(timelineIds(12)).toEqual([1]);
+            }),
+          ),
+      );
+    }
+
+    it.effect(`fails a ${where} send whose reply is another message's`, () =>
+      withSync(
+        Effect.gen(function* () {
+          const api = yield* FakeApi;
+
+          yield* serve([messageFixture(1, 12)]);
+          yield* api.reply(path, messageFixture(5, 12, { threadId, clientMessageId: "other" }));
+          yield* startEngine;
+          yield* session.openRoom(12, null);
+
+          const id = yield* session.send(12, "hello", { threadId });
+
+          yield* settle;
+
+          expect(store.getState().pending[id]).toMatchObject({
+            state: "failed",
+            error: "The reply was for another message",
+          });
+        }),
+      ),
+    );
+  }
+
   it.effect("posts a sticker by id and shows it on the pending row meanwhile", () =>
     withSync(
       Effect.gen(function* () {

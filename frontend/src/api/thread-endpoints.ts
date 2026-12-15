@@ -3,7 +3,6 @@ import { Effect } from "effect";
 import type { AddThreadAccessMember } from "../gen/AddThreadAccessMember.ts";
 import type { CreateMessage } from "../gen/CreateMessage.ts";
 import type { CreateThread } from "../gen/CreateThread.ts";
-import type { MessageDTO } from "../gen/MessageDTO.ts";
 import type { MessagePage } from "../gen/MessagePage.ts";
 import type { ThreadAccessMembers } from "../gen/ThreadAccessMembers.ts";
 import type { ThreadCreated } from "../gen/ThreadCreated.ts";
@@ -14,7 +13,7 @@ import type { ThreadList } from "../gen/ThreadList.ts";
 import type { ThreadMembershipState } from "../gen/ThreadMembershipState.ts";
 import type { UpdateThread } from "../gen/UpdateThread.ts";
 import { call, get, noContent, wire } from "./call.ts";
-import { cursorQuery, type PageCursor } from "./endpoints.ts";
+import { cursorQuery, type PageCursor, sentMessage } from "./endpoints.ts";
 
 /** `GET /rooms/:id/threads?state=`: the room's threads, most recently active first. */
 export const threads = Effect.fn("api.threads")(function* (roomId: number, state: ThreadFilter) {
@@ -42,10 +41,7 @@ export const createThreadMessage = Effect.fn("api.createThreadMessage")(function
   threadId: number,
   body: CreateMessage,
 ) {
-  return yield* call(
-    { method: "POST", path: `/threads/${threadId}/messages`, body },
-    wire<MessageDTO>(),
-  );
+  return yield* call({ method: "POST", path: `/threads/${threadId}/messages`, body }, sentMessage);
 });
 
 /** `POST /rooms/:id/threads`: starts a thread on a root message with its first reply. */

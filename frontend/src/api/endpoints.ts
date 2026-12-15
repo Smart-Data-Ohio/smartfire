@@ -6,7 +6,6 @@ import { Effect } from "effect";
 import type { ChannelDirectory } from "../gen/ChannelDirectory.ts";
 import type { CreateMessage } from "../gen/CreateMessage.ts";
 import type { Me } from "../gen/Me.ts";
-import type { MessageDTO } from "../gen/MessageDTO.ts";
 import type { MessagePage } from "../gen/MessagePage.ts";
 import type { OpenRoomPreview } from "../gen/OpenRoomPreview.ts";
 import type { PresenceList } from "../gen/PresenceList.ts";
@@ -17,7 +16,8 @@ import type { RoomsRead } from "../gen/RoomsRead.ts";
 import type { Sidebar } from "../gen/Sidebar.ts";
 import type { UserList } from "../gen/UserList.ts";
 import type { Boot } from "../store/model.ts";
-import { call, get, wire } from "./call.ts";
+import { isMessage } from "../sync/payloads.ts";
+import { call, get, guarded, wire } from "./call.ts";
 
 /** `GET /boot`'s reply: the boot JSON plus a fresh CSRF token, without a reload. */
 type BootReply = Boot & { readonly csrfToken: string };
@@ -110,15 +110,19 @@ export const messages = Effect.fn("api.messages")(function* (roomId: number, cur
   return yield* call(get(`/rooms/${roomId}/messages`, cursorQuery(cursor)), wire<MessagePage>());
 });
 
+/**
+ * A send's reply, checked whole: the outbox settles its pending row by this message's
+ * `clientMessageId`, so a body that isn't a message (`{}`, an error object under a 200) fails
+ * the send rather than leaving it sending.
+ */
+export const sentMessage = guarded(isMessage, "message reply");
+
 /** `POST /rooms/:id/messages`: idempotent on `clientMessageId`. */
 export const createMessage = Effect.fn("api.createMessage")(function* (
   roomId: number,
   body: CreateMessage,
 ) {
-  return yield* call(
-    { method: "POST", path: `/rooms/${roomId}/messages`, body },
-    wire<MessageDTO>(),
-  );
+  return yield* call({ method: "POST", path: `/rooms/${roomId}/messages`, body }, sentMessage);
 });
 
 /** `POST /rooms/:id/read`: the room is read up to its newest message. */

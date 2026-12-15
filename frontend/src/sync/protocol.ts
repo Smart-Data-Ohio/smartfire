@@ -18,7 +18,7 @@ import {
 import type { ClientFrame } from "../gen/ClientFrame.ts";
 import type { ServerFrame as GeneratedServerFrame } from "../gen/ServerFrame.ts";
 import type { SyncEvent } from "../gen/SyncEvent.ts";
-import { payloads } from "./payloads.ts";
+import { payloads, withReadableCards } from "./payloads.ts";
 import { SyncSocketError } from "./socket-error.ts";
 
 /**
@@ -77,10 +77,10 @@ const dropped = (what: string, text: string) => Effect.logWarning(`sync: dropped
 
 /**
  * One text frame from the server, checked and typed as the generated `ServerFrame` (the wire
- * value, as the store keeps it). A frame that isn't one is logged and dropped (`None`), and so is
- * each batch event of a type this client doesn't know yet: the server may deploy first. A
- * `welcome` that isn't one fails instead: nothing on that connection can be trusted without it,
- * so the engine closes the socket and reconnects.
+ * value, as the store keeps it, less the cards this build can't read). A frame that isn't one is
+ * logged and dropped (`None`), and so is each batch event of a type this client doesn't know yet:
+ * the server may deploy first. A `welcome` that isn't one fails instead: nothing on that
+ * connection can be trusted without it, so the engine closes the socket and reconnects.
  */
 export const decodeServerFrame = Effect.fnUntraced(function* (text: string) {
   const envelope = Option.filter(parseJson(text), isEnvelope);
@@ -111,7 +111,7 @@ export const decodeServerFrame = Effect.fnUntraced(function* (text: string) {
 
   for (const raw of frame.events) {
     if (isSyncEvent(raw)) {
-      events.push(raw);
+      events.push(withReadableCards(raw));
     } else {
       yield* dropped("an event", JSON.stringify(raw));
     }
