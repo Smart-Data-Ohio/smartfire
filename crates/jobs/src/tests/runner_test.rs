@@ -1346,3 +1346,26 @@ async fn a_live_lease_blocking_a_due_job_does_not_spin() {
     .await
     .unwrap();
 }
+
+#[tokio::test]
+async fn startup_recovers_expired_jobs_before_claiming_ready_work() {
+    let (registry, mut performed) = echo_registry();
+    let config = RunnerConfig::new(vec![QueueConfig::new("default", 1)]);
+    let h = harness(&registry, &config);
+    h.enqueue(Echo { n: 1 }).await;
+    h.db.write(|tx| {
+        let now = tx.now();
+        let claimed = store::claim(tx.conn(), "default", 1, 1, "dead", now, now)?;
+        assert_eq!(claimed.len(), 1);
+        Ok(())
+    })
+    .await
+    .unwrap();
+    h.enqueue(Echo { n: 2 }).await;
+
+    let runner = start(h.db.clone(), h.queue.clone(), registry, (), config);
+    let first = next(&mut performed).await;
+    let second = next(&mut performed).await;
+    runner.shutdown(Duration::from_secs(5)).await;
+    assert_eq!([first, second], [(1, 2), (2, 1)]);
+}

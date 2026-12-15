@@ -110,8 +110,13 @@ pub fn start<C: Clone + Send + Sync + 'static>(
         performing: Mutex::new(HashSet::new()),
     });
 
+    let (recovered, startup) = watch::channel(());
     let background = vec![
-        tokio::spawn(recovery_loop(shared.clone(), stopping.subscribe())),
+        tokio::spawn(recovery_loop(
+            shared.clone(),
+            stopping.subscribe(),
+            recovered,
+        )),
         tokio::spawn(heartbeat_loop(
             shared.clone(),
             background_stopping.subscribe(),
@@ -122,6 +127,7 @@ pub fn start<C: Clone + Send + Sync + 'static>(
         queues.spawn(queue_loop(
             shared.clone(),
             queue.clone(),
+            startup.clone(),
             stopping.subscribe(),
             abandoning.subscribe(),
         ));
@@ -187,9 +193,14 @@ impl Runner {
 async fn queue_loop<C: Clone + Send + Sync + 'static>(
     shared: Arc<Shared<C>>,
     queue: QueueConfig,
+    mut startup: watch::Receiver<()>,
     mut stopping: watch::Receiver<bool>,
     mut abandoning: watch::Receiver<bool>,
 ) {
+    tokio::select! {
+        _ = startup.changed() => {}
+        () = stopped(&mut stopping) => return,
+    }
     let waker = shared.queue.waker(&queue.name);
     let mut performing = JoinSet::new();
     loop {
@@ -617,7 +628,9 @@ async fn heartbeat_loop<C: Send + Sync + 'static>(
 async fn recovery_loop<C: Send + Sync + 'static>(
     shared: Arc<Shared<C>>,
     mut stopping: watch::Receiver<bool>,
+    recovered: watch::Sender<()>,
 ) {
+    let mut startup = Some(recovered);
     loop {
         match recover(&shared).await {
             Ok(queues) => {
@@ -626,6 +639,9 @@ async fn recovery_loop<C: Send + Sync + 'static>(
                 }
             }
             Err(error) => tracing::error!(%error, "recovering jobs with expired leases failed"),
+        }
+        if let Some(ready) = startup.take() {
+            let _ = ready.send(());
         }
         tokio::select! {
             () = tokio::time::sleep(shared.config.recovery) => {}
