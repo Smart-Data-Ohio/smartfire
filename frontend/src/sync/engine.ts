@@ -357,6 +357,30 @@ export class Engine extends Context.Service<
         return true;
       }, Effect.scoped);
 
+      /** The room's detail and newest page, merged in; `false` when the room is not shown. */
+      const resyncNewest = Effect.fnUntraced(function* (roomId: number, revision: number) {
+        const [available, newest] = yield* Effect.all(
+          [resyncRoomDetail(roomId, revision), Effect.result(messages(roomId, null))],
+          { concurrency: 2 },
+        );
+
+        if (available !== true) {
+          if (available === false) {
+            mutations.setPageFailed(roomId);
+          }
+
+          return false;
+        }
+
+        if (Result.isFailure(newest)) {
+          return yield* Effect.fail(newest.failure);
+        }
+
+        mutations.applyPage(roomId, newest.success, "resync");
+
+        return true;
+      });
+
       /**
        * A room's newest page, merged into the window the reader is on (`resync`); then, for a
        * window away from the present, the page around its middle re-read in place.
@@ -408,26 +432,17 @@ export class Engine extends Context.Service<
           return;
         }
 
-        mutations.setPageReplacing(roomId);
+        // Ended however the newest page does not land (unavailable, failed, interrupted), so
+        // live messages are never held for a window that will not come.
+        const claim = mutations.setPageReplacing(roomId);
 
-        const [available, newest] = yield* Effect.all(
-          [resyncRoomDetail(roomId, revision), Effect.result(messages(roomId, null))],
-          { concurrency: 2 },
+        const landed = yield* resyncNewest(roomId, revision).pipe(
+          Effect.ensuring(Effect.sync(() => mutations.releasePageReplacing(roomId, claim))),
         );
 
-        if (available !== true) {
-          if (available === false) {
-            mutations.setPageFailed(roomId);
-          }
-
+        if (!landed) {
           return;
         }
-
-        if (Result.isFailure(newest)) {
-          return yield* Effect.fail(newest.failure);
-        }
-
-        mutations.applyPage(roomId, newest.success, "resync");
 
         const anchor = middleOf(store.getState().timelines[roomId]);
 

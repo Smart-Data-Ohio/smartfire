@@ -552,6 +552,9 @@ export const mutations = {
   setPageReplacing: (roomId: number) => {
     const claim = ++replacingClaim;
 
+    // Nothing lands once the account changed: a claim that holds nothing is never current.
+    if (store.getState().accountChanged) return claim;
+
     replacingClaims.set(roomId, claim);
     apply((state) => reduce.setPageReplacing(state, roomId));
 
