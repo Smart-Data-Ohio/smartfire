@@ -174,7 +174,7 @@ pub fn runner_config(config: &Config) -> RunnerConfig {
 /// them with the cable server.
 #[derive(Clone, Copy)]
 pub struct Delivery {
-    pub broadcast: fn(&Cable, Option<&App>, &Event) -> bool,
+    pub broadcast: fn(&Cable, Option<&App>, &Event, Option<&campfire_db::Connection>) -> bool,
     pub digest_notes: fn(&Cable, &App, &DigestNotes) -> anyhow::Result<Vec<i64>>,
 }
 
@@ -364,9 +364,9 @@ impl EventSink for Jobs {
 
     fn emit_committed(&self, after: &mut Tx<'_>, event: Event) {
         let message_ids = attachment_render_message_ids(&event);
-        self.emit(event);
-        // Detached message broadcasts render on the committing thread. Use its connection
-        // after the reader is released; enqueueing through Database::write would deadlock.
+        self.dispatch(event, Some(after.conn()));
+        // Schedule recovery directly on the committing thread. Re-entering Database::write
+        // from this callback would deadlock.
         if !message_ids.is_empty() {
             let result = (|| {
                 // Digest events can render many messages. One bound JSON list keeps recovery
@@ -398,6 +398,12 @@ impl EventSink for Jobs {
     }
 
     fn emit(&self, event: Event) {
+        self.dispatch(event, None);
+    }
+}
+
+impl Jobs {
+    fn dispatch(&self, event: Event, committed: Option<&campfire_db::Connection>) {
         match (request_for(&event), event) {
             // Committed (or emitted after commit): the runner can claim it now.
             (Some(request), _) => self.queue.wake(request.class),
@@ -412,7 +418,7 @@ impl EventSink for Jobs {
                     && let Some(delivery) = self.delivery.get()
                 {
                     let app = self.current_app();
-                    (delivery.broadcast)(&cable, app.as_ref(), &event);
+                    (delivery.broadcast)(&cable, app.as_ref(), &event, committed);
                 }
             }
             (None, event) => tracing::warn!(?event, "not a job, dropping event"),

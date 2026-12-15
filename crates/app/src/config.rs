@@ -211,9 +211,13 @@ impl Config {
                 .or_else(|| present("GIT_REVISION"))
                 .unwrap_or_else(|| "0".into()),
             git_revision: get("GIT_REVISION"),
+            db_readers: number(
+                "RAILS_MAX_THREADS",
+                if environment == "production" { 16 } else { 5 },
+            )?
+            .max(1),
             environment,
             storage,
-            db_readers: number("RAILS_MAX_THREADS", 5)?.max(1),
             job_concurrency: number("JOB_CONCURRENCY", 2)?.max(1),
             log_level: present("RAILS_LOG_LEVEL").unwrap_or_else(|| "info".into()),
             livekit_url: get("LIVEKIT_URL"),
@@ -294,7 +298,14 @@ mod tests {
 
     #[test]
     fn production_defaults() {
+        assert_eq!(
+            config(&[("SECRET_KEY_BASE", "abc"), ("RAILS_MAX_THREADS", "3")])
+                .unwrap()
+                .db_readers,
+            3
+        );
         let config = config(&[("SECRET_KEY_BASE", "abc")]).unwrap();
+        assert_eq!(config.db_readers, 16);
         assert!(config.mcp_oauth);
         assert!(!config.disable_ssl);
         assert_eq!(config.app_version, "0");

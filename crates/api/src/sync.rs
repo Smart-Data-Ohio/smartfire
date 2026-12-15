@@ -3,7 +3,8 @@
 //! `WorkspacePresenceChannel`), and how the broadcast points render their JSON twins
 //! ([`Renderer`]).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 #[cfg(feature = "test-support")]
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
@@ -12,7 +13,7 @@ use campfire_api_types as api;
 use campfire_app::app::AppState;
 use campfire_app::cable::sync::{self as twins, SyncRenderer};
 use campfire_app::cable::{CableUser, room_gid, thread_gid};
-use campfire_cable::sync::{SyncHandler, SyncSession};
+use campfire_cable::sync::{Delivery, SyncHandler, SyncSession, Wire};
 use campfire_db::{
     Connection, Membership, Message, Room, RoomCounts, Timestamp, WorkspacePresenceLease,
 };
@@ -20,6 +21,8 @@ use campfire_runtime::concerns::expire_idle_timed_out_session;
 use jiff::SignedDuration;
 
 use crate::dto;
+
+mod sidebar;
 
 /// Renders the twins the broadcast points publish. Holds the app weakly: the app holds it.
 pub struct Renderer {
@@ -102,24 +105,35 @@ impl SyncRenderer for Renderer {
             .ok()
     }
 
-    fn sidebar_row(
+    fn sidebar_rows(
         &self,
         conn: &campfire_db::Snapshot<'_>,
         room: &Room,
-        membership: &Membership,
-    ) -> campfire_db::Result<Option<api::SidebarRow>> {
+        memberships: &[&Membership],
+    ) -> Vec<campfire_db::Result<Option<api::SidebarRow>>> {
         let Some(app) = self.app.upgrade() else {
-            return Ok(None);
+            return memberships.iter().map(|_| Ok(None)).collect();
         };
-        let row = dto::sidebar_row(conn, room, membership, app.db.env().now());
+        let now = app.db.env().now();
+        let rows = match sidebar::rows(conn, room, memberships, now) {
+            Ok(rows) => rows.into_iter().map(Ok).collect(),
+            Err(error) => {
+                // Isolate bad records without suppressing other members' rows.
+                tracing::warn!(%error, room_id=room.id, "sync: retrying sidebar rows individually");
+                memberships
+                    .iter()
+                    .map(|member| dto::sidebar_row(conn, room, member, now))
+                    .collect()
+            }
+        };
         #[cfg(feature = "test-support")]
-        {
+        for membership in memberships {
             crate::test_hooks::after_sidebar_snapshot(app.db.path(), room.id);
             if crate::test_hooks::read_after_sidebar_snapshot(app.db.path(), room.id) {
-                campfire_app::cable::sync::room_read(&app.cable, membership.user_id, room.id);
+                twins::room_read(&app.cable, membership.user_id, room.id);
             }
         }
-        row
+        rows
     }
 
     fn workspace_layout(
@@ -557,47 +571,32 @@ impl Session {
             .is_some_and(|lease| lease.is_active(now))
     }
 
-    /// Brings the open rooms' membership connections in line with the tab's activity: a tab
-    /// that went idle releases them, one used again takes them back without reading the rooms
-    /// (the app marks them read once the person is looking), and an active one renews them. A
-    /// room the person is no longer a member of is forgotten, by an idle tab too, so it doesn't
-    /// take one of the [`MAX_PRESENT_ROOMS`].
-    async fn sync_room_connections(&mut self, app: &AppState) {
-        let active = self.lease_active(app);
-        self.room_connections_active = active;
-        let rooms: Vec<_> = self
-            .present
-            .iter()
-            .map(|(&id, &counted)| (id, counted))
-            .collect();
-        for (room_id, counted) in rooms {
-            let change = match (active, counted) {
-                (true, _) => self.count_room(app, room_id, false).await,
-                (false, true) => self.release_room(app, room_id).await,
-                (false, false) => continue,
-            };
-            match change {
-                MembershipChange::NotMember => self.forget_room(room_id),
-                MembershipChange::Applied => {
-                    self.present.insert(room_id, active);
-                }
-                // Unchanged, as `room_counts` is: the next heartbeat tries again.
-                MembershipChange::Failed => {}
-            }
-        }
-        if !active {
-            self.forget_departed_rooms(app).await;
+    fn room_update(&self) -> RoomUpdate {
+        RoomUpdate {
+            counts: self.room_counts.clone(),
+            connection: self.connection,
+            user_id: self.user.id,
+            rooms: self.present.clone(),
         }
     }
 
-    /// Counts this connection in the room's membership connections, or renews the count it
-    /// already holds. With `read`, as `PresenceChannel#subscribed` does, it also reads the room.
-    /// A count that lapsed (nobody renewed the room within `CONNECTION_TTL`) is reset: the
-    /// connection then holds the only one.
-    async fn count_room(&self, app: &AppState, room_id: i64, read: bool) -> MembershipChange {
+    async fn sync_room_connections(&mut self, app: &AppState) {
+        let active = self.lease_active(app);
+        let update = self.room_update();
+        match app.db.write(move |tx| update.apply(tx, active)).await {
+            Ok(rooms) => {
+                self.present = rooms;
+                self.room_connections_active = active;
+            }
+            Err(error) => tracing::warn!(%error, "sync: room presence not saved"),
+        }
+    }
+
+    /// Entering a room also marks it read, as PresenceChannel#subscribed does.
+    async fn count_room(&self, app: &AppState, room_id: i64) -> MembershipChange {
         let (counts, connection) = (self.room_counts.clone(), self.connection);
         self.with_membership(app, room_id, move |membership, tx| {
-            counts.count(tx, membership, connection, read)
+            counts.count(tx, membership, connection, true)
         })
         .await
     }
@@ -610,43 +609,6 @@ impl Session {
             counts.release(tx, membership, connection)
         })
         .await
-    }
-
-    /// Forgets a room the person is no longer a member of.
-    fn forget_room(&mut self, room_id: i64) {
-        self.present.remove(&room_id);
-        self.room_counts.forget(self.connection, Some(room_id));
-    }
-
-    /// Forgets the open rooms the person has left, in one read.
-    async fn forget_departed_rooms(&mut self, app: &AppState) {
-        if self.present.is_empty() {
-            return;
-        }
-        let (user_id, rooms) = (
-            self.user.id,
-            self.present.keys().copied().collect::<Vec<_>>(),
-        );
-        let departed = app
-            .db
-            .read(move |conn| {
-                let mut departed = Vec::new();
-                for room_id in rooms {
-                    if Membership::find_by_room_and_user(conn, room_id, user_id)?.is_none() {
-                        departed.push(room_id);
-                    }
-                }
-                Ok(departed)
-            })
-            .await;
-        match departed {
-            Ok(departed) => departed
-                .into_iter()
-                .for_each(|room_id| self.forget_room(room_id)),
-            Err(error) => {
-                tracing::warn!(%error, user_id, "sync: open rooms' memberships not read")
-            }
-        }
     }
 
     /// Whether the person is a member of `room_id`, read without changing anything.
@@ -687,6 +649,54 @@ impl Session {
             tracing::warn!(%error, room_id, user_id, "sync: membership presence not saved");
             MembershipChange::Failed
         })
+    }
+}
+
+/// Applied in the lease transaction. Only install the returned state after commit, just
+/// as RoomCounts updates its holders after commit. Renewing a room never marks it read.
+struct RoomUpdate {
+    counts: Arc<RoomCounts>,
+    connection: u64,
+    user_id: i64,
+    rooms: BTreeMap<i64, bool>,
+}
+
+impl RoomUpdate {
+    fn apply(
+        self,
+        tx: &mut campfire_db::Tx<'_>,
+        active: bool,
+    ) -> campfire_db::Result<BTreeMap<i64, bool>> {
+        let Self {
+            counts,
+            connection,
+            user_id,
+            mut rooms,
+        } = self;
+        let mut departed = Vec::new();
+        for (&room_id, counted) in &mut rooms {
+            let Some(mut membership) =
+                Membership::find_by_room_and_user(tx.conn(), room_id, user_id)?
+            else {
+                departed.push(room_id);
+                continue;
+            };
+            if active {
+                counts.count(tx, &mut membership, connection, false)?;
+            } else if *counted {
+                counts.release(tx, &mut membership, connection)?;
+            }
+            *counted = active;
+        }
+        for room in departed {
+            rooms.remove(&room);
+            let counts = counts.clone();
+            tx.after_commit(move |_| {
+                counts.forget(connection, Some(room));
+                Ok(())
+            });
+        }
+        Ok(rooms)
     }
 }
 
@@ -789,154 +799,255 @@ fn event_thread_id(event: &api::SyncEvent) -> Option<i64> {
     }
 }
 
+#[derive(Default)]
+struct ViewerAccess {
+    messages: campfire_db::models::announcement::ReplayAccess,
+    readable: BTreeSet<i64>,
+    pins: HashMap<i64, (i64, i64)>,
+    scheduled: HashMap<i64, api::ScheduledMessage>,
+}
+
+#[derive(Default)]
+struct BatchIds {
+    rooms: BTreeSet<i64>,
+    copies: BTreeSet<i64>,
+    threads: BTreeSet<i64>,
+    pins: BTreeSet<i64>,
+    scheduled: BTreeSet<i64>,
+}
+
+impl ViewerAccess {
+    fn load(
+        conn: &campfire_db::Snapshot<'_>,
+        app: &AppState,
+        viewer: i64,
+        ids: BatchIds,
+    ) -> campfire_db::Result<Self> {
+        // A room removal can still be queued behind a paused sidebar snapshot.
+        // Recheck the grant even for unchanged messages, including replay.
+        let messages = if !ids.copies.is_empty() {
+            campfire_db::models::announcement::replay_access(conn, viewer, ids.rooms, ids.copies)?
+        } else {
+            let mut access = campfire_db::models::announcement::ReplayAccess::default();
+            if !ids.rooms.is_empty() {
+                let mut statement = conn.prepare_cached(
+                    "SELECT r.id FROM rooms r JOIN memberships m ON m.room_id=r.id
+                     WHERE m.user_id=?1 AND r.deleted_at IS NULL
+                     AND r.id IN (SELECT value FROM json_each(?2))",
+                )?;
+                access.rooms = statement
+                    .query_map(
+                        rusqlite::params![viewer, serde_json::json!(ids.rooms).to_string()],
+                        |row| row.get(0),
+                    )?
+                    .collect::<rusqlite::Result<_>>()?;
+            }
+            access
+        };
+        let readable = if ids.threads.is_empty() {
+            BTreeSet::new()
+        } else {
+            let predicate =
+                campfire_db::models::channel_thread::readable_by_sql("channel_threads.id", "?2");
+            let mut statement = conn.prepare_cached(&format!(
+                "SELECT id FROM channel_threads
+                 WHERE id IN (SELECT value FROM json_each(?1)) AND {predicate}"
+            ))?;
+            statement
+                .query_map(
+                    rusqlite::params![serde_json::json!(ids.threads).to_string(), viewer],
+                    |row| row.get::<_, i64>(0),
+                )?
+                .collect::<rusqlite::Result<BTreeSet<_>>>()?
+        };
+        let mut pins = HashMap::new();
+        if !ids.pins.is_empty() {
+            let pin_access =
+                campfire_db::models::channel_thread::readable_by_sql("m.thread_id", "?2");
+            let mut statement = conn.prepare_cached(&format!(
+                "SELECT m.id, m.room_id FROM messages m
+                 JOIN memberships mm ON mm.room_id=m.room_id AND mm.user_id=?2
+                 JOIN rooms r ON r.id=m.room_id AND r.deleted_at IS NULL
+                 WHERE m.id IN (SELECT value FROM json_each(?1))
+                 AND (m.thread_id IS NULL OR {pin_access})"
+            ))?;
+            let pin_messages = statement
+                .query_map(
+                    rusqlite::params![serde_json::json!(ids.pins).to_string(), viewer],
+                    |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+                )?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            let mut counts = std::collections::HashMap::new();
+            for (message_id, room_id) in pin_messages {
+                let count = match counts.get(&room_id) {
+                    Some(count) => *count,
+                    None => {
+                        let count =
+                            campfire_db::MessagePin::count_for_viewer(conn, room_id, viewer)?;
+                        counts.insert(room_id, count);
+                        count
+                    }
+                };
+                pins.insert(message_id, (room_id, count));
+            }
+        }
+        let mut scheduled_rows = Vec::new();
+        for id in ids.scheduled {
+            if let Some(row) = campfire_db::ScheduledMessage::find_by_id(conn, id)?
+                && row.user_id == viewer
+            {
+                scheduled_rows.push(row);
+            }
+        }
+        let scheduled = if scheduled_rows.is_empty() {
+            HashMap::new()
+        } else {
+            crate::composer::scheduled_rows(conn, &scheduled_rows, app.db.env().now(), app)?
+                .into_iter()
+                .map(|message| (message.id, message))
+                .collect()
+        };
+        Ok(Self {
+            messages,
+            readable,
+            pins,
+            scheduled,
+        })
+    }
+}
+
 #[async_trait::async_trait]
 impl SyncSession for Session {
-    async fn events_for_viewer(&mut self, wires: &[&str]) -> Vec<String> {
+    async fn events_for_viewer<'a>(&mut self, wires: &[Wire<'a>]) -> Vec<Cow<'a, str>> {
+        #[cfg(feature = "test-support")]
+        if let Some(app) = self.app.upgrade() {
+            crate::test_hooks::before_sync_delivery(app.db.path(), self.user.id, wires).await;
+        }
+        if wires
+            .iter()
+            .all(|wire| matches!(wire.delivery, Delivery::Shared))
+        {
+            return wires.iter().map(|wire| Cow::Borrowed(wire.json)).collect();
+        }
+        let mut ids = BatchIds::default();
         let events: Vec<_> = wires
             .iter()
             .filter_map(|wire| {
-                serde_json::from_str::<api::SyncEvent>(wire)
-                    .ok()
-                    .map(|event| (*wire, event))
+                let event = match wire.delivery {
+                    Delivery::Shared => None,
+                    Delivery::Room(id) => {
+                        ids.rooms.insert(id);
+                        None
+                    }
+                    Delivery::Inspect => {
+                        Some(serde_json::from_str::<Box<api::SyncEvent>>(wire.json).ok()?)
+                    }
+                };
+                Some((*wire, event))
             })
             .collect();
-        #[cfg(feature = "test-support")]
-        if let Some(app) = self.app.upgrade() {
-            crate::test_hooks::before_sync_delivery(app.db.path(), self.user.id, &events).await;
-        }
-        let mut room_ids = BTreeSet::new();
-        let mut message_ids = BTreeSet::new();
-        let mut thread_ids = BTreeSet::new();
-        let mut pin_ids = BTreeSet::new();
-        let mut scheduled_ids = BTreeSet::new();
-        for (_, event) in &events {
+        for event in events.iter().filter_map(|(_, event)| event.as_deref()) {
             if let api::SyncPayload::ScheduledChanged(message) = &event.payload {
-                scheduled_ids.insert(message.id);
+                ids.scheduled.insert(message.id);
             }
             if let api::SyncPayload::MessagePinned(state) = &event.payload {
-                pin_ids.insert(state.message_id);
+                ids.pins.insert(state.message_id);
             }
             if let Some(id) = event_thread_id(event) {
-                thread_ids.insert(id);
+                ids.threads.insert(id);
             }
             if let api::SyncPayload::MessageCreated(message)
             | api::SyncPayload::MessageUpdated(message) = &event.payload
             {
-                room_ids.insert(message.room_id);
-                message_ids.insert(message.id);
+                ids.rooms.insert(message.room_id);
+                if message.announcement_copy || message.announcement_source.is_some() {
+                    ids.copies.insert(message.id);
+                }
                 if let Some(indicator) = &message.thread {
-                    thread_ids.insert(indicator.thread_id);
+                    ids.threads.insert(indicator.thread_id);
                 }
             }
         }
-        if message_ids.is_empty()
-            && thread_ids.is_empty()
-            && pin_ids.is_empty()
-            && scheduled_ids.is_empty()
+        if ids.rooms.is_empty()
+            && ids.threads.is_empty()
+            && ids.pins.is_empty()
+            && ids.scheduled.is_empty()
         {
             return events
                 .into_iter()
-                .map(|(wire, _)| wire.to_owned())
+                .map(|(wire, _)| Cow::Borrowed(wire.json))
                 .collect();
         }
         let viewer = self.user.id;
         let access = if let Some(app) = self.app.upgrade() {
             let render_app = app.clone();
-            app.db.read_snapshot(move |conn| {
-                let messages = campfire_db::models::announcement::replay_access(
-                    conn, viewer, room_ids, message_ids,
-                )?;
-                let predicate = campfire_db::models::channel_thread::readable_by_sql("channel_threads.id", "?2");
-                let mut statement = conn.prepare_cached(&format!(
-                    "SELECT id FROM channel_threads WHERE id IN (SELECT value FROM json_each(?1)) AND {predicate}"
-                ))?;
-                let readable = statement.query_map(
-                    rusqlite::params![serde_json::json!(thread_ids).to_string(), viewer],
-                    |row| row.get::<_, i64>(0),
-                )?.collect::<rusqlite::Result<BTreeSet<_>>>()?;
-                let mut pins = std::collections::HashMap::new();
-                let pin_access = campfire_db::models::channel_thread::readable_by_sql("m.thread_id", "?2");
-                let mut statement = conn.prepare_cached(&format!(
-                    "SELECT m.id, m.room_id FROM messages m JOIN memberships mm ON mm.room_id=m.room_id AND mm.user_id=?2 JOIN rooms r ON r.id=m.room_id AND r.deleted_at IS NULL WHERE m.id IN (SELECT value FROM json_each(?1)) AND (m.thread_id IS NULL OR {pin_access})"
-                ))?;
-                let pin_messages = statement.query_map(
-                    rusqlite::params![serde_json::json!(pin_ids).to_string(), viewer],
-                    |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
-                )?.collect::<rusqlite::Result<Vec<_>>>()?;
-                let mut counts = std::collections::HashMap::new();
-                for (message_id, room_id) in pin_messages {
-                    let count = match counts.get(&room_id) {
-                        Some(count) => *count,
-                        None => {
-                            let count = campfire_db::MessagePin::count_for_viewer(conn, room_id, viewer)?;
-                            counts.insert(room_id, count);
-                            count
-                        },
-                    };
-                    pins.insert(message_id, (room_id, count));
-                }
-                let mut scheduled_rows = Vec::new();
-                for id in scheduled_ids {
-                    if let Some(row) = campfire_db::ScheduledMessage::find_by_id(conn, id)?
-                        && row.user_id == viewer {
-                        scheduled_rows.push(row);
-                    }
-                }
-                let scheduled = crate::composer::scheduled_rows(conn, &scheduled_rows, render_app.db.env().now(), &render_app)?
-                    .into_iter().map(|message| (message.id, message)).collect::<std::collections::HashMap<_, _>>();
-                Ok((messages, readable, pins, scheduled))
-            }).await.unwrap_or_else(|error| {
-                tracing::warn!(%error, "sync: batch delivery not authorized");
-                app.cable.sync_skipped_for(viewer);
-                Default::default()
-            })
+            app.db
+                .read_snapshot(move |conn| ViewerAccess::load(conn, &render_app, viewer, ids))
+                .await
+                .unwrap_or_else(|error| {
+                    tracing::warn!(%error, "sync: batch delivery not authorized");
+                    app.cable.sync_skipped_for(viewer);
+                    Default::default()
+                })
         } else {
             Default::default()
         };
         events
             .into_iter()
-            .filter_map(|(wire, mut event)| {
+            .filter_map(|(wire, event)| {
+                let original = Cow::Borrowed(wire.json);
+                let Some(mut event) = event else {
+                    return match wire.delivery {
+                        Delivery::Shared => Some(original),
+                        Delivery::Room(room) if access.messages.rooms.contains(&room) => {
+                            Some(original)
+                        }
+                        _ => None,
+                    };
+                };
                 // Removal is a control event: it must reach a revoked viewer to clear their pane
                 // and unsubscribe even though their access has already gone.
                 if let Some(id) = event_thread_id(&event)
-                    && !access.1.contains(&id)
+                    && !access.readable.contains(&id)
                 {
                     return None;
                 }
                 match &mut event.payload {
                     api::SyncPayload::ScheduledChanged(message) => {
-                        *message = access.3.get(&message.id)?.clone();
-                        serde_json::to_string(&event).ok()
+                        *message = access.scheduled.get(&message.id)?.clone();
+                        serde_json::to_string(&event).ok().map(Cow::Owned)
                     }
                     api::SyncPayload::MessagePinned(state) => {
-                        let (room_id, count) = access.2.get(&state.message_id)?;
+                        let (room_id, count) = access.pins.get(&state.message_id)?;
                         state.room_id = *room_id;
                         state.pin_count = *count;
-                        serde_json::to_string(&event).ok()
+                        serde_json::to_string(&event).ok().map(Cow::Owned)
                     }
                     api::SyncPayload::MessageCreated(message)
                     | api::SyncPayload::MessageUpdated(message) => {
-                        if !access.0.rooms.contains(&message.room_id) {
+                        if !access.messages.rooms.contains(&message.room_id) {
                             return None;
                         }
-                        if message
-                            .thread
-                            .as_ref()
-                            .is_some_and(|indicator| !access.1.contains(&indicator.thread_id))
-                        {
+                        let hide_thread = message.thread.as_ref().is_some_and(|indicator| {
+                            !access.readable.contains(&indicator.thread_id)
+                        });
+                        if hide_thread {
                             message.thread = None;
                         }
-                        message.announcement_source =
-                            access.0.sources.get(&message.id).map(|source| {
-                                api::AnnouncementSource {
-                                    room_id: source.room_id,
-                                    message_id: source.message_id,
-                                    room_name: source.room_name.clone(),
-                                }
-                            });
-                        serde_json::to_string(&event).ok()
+                        let source = access.messages.sources.get(&message.id).map(|source| {
+                            api::AnnouncementSource {
+                                room_id: source.room_id,
+                                message_id: source.message_id,
+                                room_name: source.room_name.clone(),
+                            }
+                        });
+                        if !hide_thread && message.announcement_source == source {
+                            return Some(original);
+                        }
+                        message.announcement_source = source;
+                        serde_json::to_string(&event).ok().map(Cow::Owned)
                     }
-                    _ => Some(wire.to_owned()),
+                    _ => Some(original),
                 }
             })
             .collect()
@@ -1018,7 +1129,7 @@ impl SyncSession for Session {
             }
             return;
         }
-        if let MembershipChange::Applied = self.count_room(&app, room_id, true).await {
+        if let MembershipChange::Applied = self.count_room(&app, room_id).await {
             self.present.insert(room_id, true);
             campfire_app::cable::broadcasts::read_room(&app.cable, self.user.id, room_id);
             app.broadcasts.sync_read_row(self.user.id, room_id);
@@ -1052,6 +1163,8 @@ impl SyncSession for Session {
         );
         let user = self.user.clone();
         let presence_app = self.app.clone();
+        let update = self.room_update();
+        let device_class = self.device_class;
         let result = app
             .db
             .write(move |tx| {
@@ -1061,33 +1174,45 @@ impl SyncSession for Session {
                     Err(campfire_db::Error::RecordNotFound(_)) => return Ok(None),
                     Err(error) => return Err(error),
                 }
-                match lease {
-                    Some(mut lease) => {
-                        let refreshed = lease.refresh(tx, active)?;
-                        if refreshed || lease.destroyed {
-                            publish_presence_after_commit(tx, presence_app, &user);
-                        }
-                        Ok(Some((Some(lease), refreshed)))
-                    }
-                    None => Ok(Some((None, false))),
+                let mut lease = lease;
+                let previous = lease.as_ref().and_then(|lease| lease.last_active_at);
+                let refreshed = match &mut lease {
+                    Some(lease) => lease.refresh(tx, active)?,
+                    None => false,
+                };
+                let deleted = lease.as_ref().is_some_and(|lease| lease.destroyed);
+                if !refreshed {
+                    lease = WorkspacePresenceLease::reestablish_for_device(
+                        tx,
+                        user.id,
+                        session_id,
+                        device_class,
+                        active,
+                        SignedDuration::ZERO,
+                        previous,
+                    )?;
                 }
+                if deleted || lease.is_some() {
+                    publish_presence_after_commit(tx, presence_app, &user);
+                }
+                let online = lease
+                    .as_ref()
+                    .is_some_and(|lease| lease.is_active(tx.now()));
+                let rooms = update.apply(tx, online)?;
+                Ok(Some((lease, online, rooms)))
             })
             .await;
         match result {
             Ok(None) => return false,
-            Ok(Some((lease, true))) => self.lease = lease,
-            Ok(Some((_, false))) => {
-                let previous_active_at = self.lease.as_ref().and_then(|lease| lease.last_active_at);
-                self.establish(&app, active, SignedDuration::ZERO, previous_active_at)
-                    .await;
+            Ok(Some((lease, online, rooms))) => {
+                self.lease = lease;
+                self.room_connections_active = online;
+                self.present = rooms;
             }
             Err(error) => {
                 tracing::warn!(%error, user_id = self.user.id, "sync: heartbeat not saved")
             }
         }
-        // A window left open and unattended past `IDLE_AFTER` stops counting as looking at its
-        // rooms, so their messages push to the person's phone and mark them unread.
-        self.sync_room_connections(&app).await;
         true
     }
 
@@ -1095,25 +1220,28 @@ impl SyncSession for Session {
         let Some(app) = self.app.upgrade() else {
             return;
         };
-        for (room_id, counted) in std::mem::take(&mut self.present) {
-            if counted {
-                self.release_room(&app, room_id).await;
-            }
+        let mut update = self.room_update();
+        update.rooms.retain(|_, counted| *counted);
+        self.present.clear();
+        let lease = self.lease.take();
+        if lease.is_none() && update.rooms.is_empty() {
+            return;
         }
-        if let Some(mut lease) = self.lease.take() {
-            let user = self.user.clone();
-            let presence_app = self.app.clone();
-            if let Err(error) = app
-                .db
-                .write(move |tx| {
+        let user = self.user.clone();
+        let presence_app = self.app.clone();
+        if let Err(error) = app
+            .db
+            .write(move |tx| {
+                update.apply(tx, false)?;
+                if let Some(mut lease) = lease {
                     lease.delete(tx)?;
                     publish_presence_after_commit(tx, presence_app, &user);
-                    Ok(())
-                })
-                .await
-            {
-                tracing::warn!(%error, user_id = self.user.id, "sync: presence lease not removed");
-            }
+                }
+                Ok(())
+            })
+            .await
+        {
+            tracing::warn!(%error, user_id = self.user.id, "sync: presence not removed");
         }
     }
 }

@@ -38,14 +38,14 @@ pub trait SyncRenderer: Send + Sync + 'static {
     }
     /// The message's reactions and boosts, as `POST /api/v1/messages/:id/boosts` answers them.
     fn reactions(&self, conn: &Connection, message: &Message) -> Option<MessageReactions>;
-    /// The membership's sidebar row, or `None` when the room isn't in that sidebar (an
-    /// invisible membership, a deleted room). Read in the snapshot the membership came from.
-    fn sidebar_row(
+    /// One result per connected membership, in order, from the caller's snapshot.
+    /// A hidden row is None, a read error must never be interpreted as removal.
+    fn sidebar_rows(
         &self,
         conn: &Snapshot<'_>,
         room: &Room,
-        membership: &Membership,
-    ) -> campfire_db::Result<Option<SidebarRow>>;
+        memberships: &[&Membership],
+    ) -> Vec<campfire_db::Result<Option<SidebarRow>>>;
     /// Shared organization filtered for one viewer, read from the publication's snapshot.
     fn workspace_layout(
         &self,
@@ -459,8 +459,7 @@ fn send(
     payload: &SyncPayload,
     adjust: impl FnOnce(SyncPublication) -> SyncPublication,
 ) {
-    let payload = serde_json::to_string(payload).expect("sync payloads serialize");
-    server.sync_publish(adjust(SyncPublication::new(audience, payload)));
+    server.sync_publish(adjust(SyncPublication::typed(audience, payload)));
 }
 
 /// `message.notified` on the `user` topic of each person the message's push policy notifies,
@@ -561,17 +560,17 @@ fn publish_message(
     if !server.sync_wanted() {
         return;
     }
-    let mut publication = SyncPublication::new(
-        Audience::Topic(message_topic(message)),
-        serde_json::to_string(&payload(dto.clone())).expect("sync payloads serialize"),
-    );
-    if !blockers.is_empty() {
-        dto.ignored = Some(true);
-        publication.personalized = Some((
+    let personalized = (!blockers.is_empty()).then(|| {
+        let mut ignored = dto.clone();
+        ignored.ignored = Some(true);
+        (
             blockers.iter().copied().collect(),
-            serde_json::to_string(&payload(dto)).expect("sync payloads serialize"),
-        ));
-    }
+            serde_json::to_string(&payload(ignored)).expect("sync payloads serialize"),
+        )
+    });
+    let mut publication =
+        SyncPublication::typed(Audience::Topic(message_topic(message)), &payload(dto));
+    publication.personalized = personalized;
     server.sync_publish(publication);
     if let Some(thread_id) = message.thread_id {
         room_files_changed(server, conn, thread_id);
@@ -798,6 +797,7 @@ pub fn room_unread_with_policy(
 pub fn unread_room(
     server: &Cable,
     db: Option<&Database>,
+    committed: Option<&Connection>,
     user_ids: &[i64],
     room_id: i64,
     message_id: Option<i64>,
@@ -808,7 +808,7 @@ pub fn unread_room(
     }
     let facts = db
         .map(|db| {
-            db.read_blocking(|conn| {
+            let read = |conn: &Connection| -> campfire_db::Result<_> {
                 let blockers = campfire_db::models::ignore_policy::blockers_of(conn, author_id)?;
                 let mentioned = message_id
                     .map(|id| {
@@ -819,7 +819,11 @@ pub fn unread_room(
                     .transpose()?
                     .unwrap_or_default();
                 Ok((blockers, mentioned))
-            })
+            };
+            match committed {
+                Some(conn) => read(conn),
+                None => db.read_blocking(read),
+            }
         })
         .transpose();
     match facts {
@@ -864,9 +868,8 @@ fn unread_fence(user_id: i64, room_id: i64) -> String {
 /// it: a row read before it is refused and read again ([`RoomRows::row`]), so no row can undo
 /// the change on the client however long its publication waited.
 fn send_unread_change(server: &Cable, user_id: i64, room_id: i64, payload: &SyncPayload) {
-    let payload = serde_json::to_string(payload).expect("sync payloads serialize");
     server.sync_publish_fencing(
-        SyncPublication::new(Audience::User(user_id), payload),
+        SyncPublication::typed(Audience::User(user_id), payload),
         unread_fence(user_id, room_id),
     );
 }
@@ -1772,41 +1775,57 @@ impl RoomRows {
             },
             None => Vec::new(),
         };
-        let mut refused = Vec::new();
-        let mut row = |membership: &Membership| match (&room, renderer) {
-            (Some(room), Some(renderer)) => {
-                let published = self.row(
-                    server,
-                    renderer.as_ref(),
-                    conn,
-                    (room, membership),
-                    since,
-                    refresh_room,
-                );
-                if !published {
-                    refused.push(membership.user_id);
-                }
+        let mut connected = Vec::new();
+        let mut select = |member| {
+            let member: &Membership = member;
+            if room.as_ref().is_none_or(Room::deleted) || renderer.is_none() {
+                self.removed(server, member.user_id);
+            } else if server.sync_connected(member.user_id) {
+                connected.push(member);
+            } else {
+                server.sync_skipped_for(member.user_id);
             }
-            _ => self.removed(server, membership.user_id),
         };
         match viewers {
-            Viewers::Members => memberships.iter().for_each(&mut row),
+            Viewers::Members => memberships.iter().for_each(&mut select),
             Viewers::Users(user_ids) => {
-                for &user_id in user_ids {
-                    match memberships.iter().find(|m| m.user_id == user_id) {
-                        Some(membership) => row(membership),
-                        None => self.removed(server, user_id),
+                let by_user: HashMap<_, _> = memberships.iter().map(|m| (m.user_id, m)).collect();
+                for user_id in user_ids {
+                    match by_user.get(user_id) {
+                        Some(member) => select(member),
+                        None => self.removed(server, *user_id),
                     }
                 }
             }
             Viewers::MembersIn(user_ids) => {
-                for membership in &memberships {
-                    if membership
+                let users: std::collections::HashSet<_> = user_ids.iter().copied().collect();
+                for member in &memberships {
+                    if member
                         .involvement
                         .is_some_and(|inv| inv != campfire_db::Involvement::Invisible)
-                        && user_ids.contains(&membership.user_id)
+                        && users.contains(&member.user_id)
                     {
-                        row(membership);
+                        select(member);
+                    }
+                }
+            }
+        }
+        let mut refused = Vec::new();
+        if !connected.is_empty()
+            && let (Some(room), Some(renderer)) = (room, renderer)
+        {
+            let rows = renderer.sidebar_rows(conn, &room, &connected);
+            for (member, row) in connected.into_iter().zip(rows) {
+                let user_id = member.user_id;
+                match row {
+                    Ok(Some(row)) => {
+                        if !self.row(server, user_id, row, since, refresh_room) {
+                            refused.push(user_id);
+                        }
+                    }
+                    Ok(None) => self.hidden(server, user_id, refresh_room),
+                    Err(error) => {
+                        tracing::warn!(%error, room_id, user_id, "sync: sidebar row not rendered")
                     }
                 }
             }
@@ -1814,52 +1833,22 @@ impl RoomRows {
         refused
     }
 
-    /// The person's row, read from `membership` in the caller's snapshot, which started after
-    /// `since` (a [`Cable::sync_head`](campfire_cable::Server::sync_head)). A `room.read` or
-    /// `room.unread` of theirs published after that has already changed the row's unread state
-    /// on the client, and this row may predate it: the publication is refused, and `false` asks
-    /// the caller to read it again from a fresh snapshot. `true` otherwise (published, hidden,
-    /// skipped, or not rendered).
+    /// A newer room.read or room.unread invalidates just this viewer's snapshot.
     fn row(
         &self,
         server: &Cable,
-        renderer: &dyn SyncRenderer,
-        conn: &Snapshot<'_>,
-        (room, membership): (&Room, &Membership),
+        user_id: i64,
+        mut row: SidebarRow,
         since: u64,
         refresh_room: Option<bool>,
     ) -> bool {
-        let user_id = membership.user_id;
-        if room.deleted() {
-            self.removed(server, user_id);
-            return true;
-        }
-        if !server.sync_connected(user_id) {
-            server.sync_skipped_for(user_id);
-            return true;
-        }
-        let mut row = match renderer.sidebar_row(conn, room, membership) {
-            Ok(Some(row)) => row,
-            Ok(None) => {
-                self.hidden(server, user_id, refresh_room);
-                return true;
-            }
-            Err(error) => {
-                tracing::warn!(
-                    %error,
-                    room_id = room.id,
-                    user_id,
-                    "sync: sidebar row not rendered"
-                );
-                return true;
-            }
-        };
         row.refresh_room = refresh_room;
-        let payload = serde_json::to_string(&SyncPayload::SidebarRowUpserted(row))
-            .expect("sync payloads serialize");
-        let publication = SyncPublication::new(Audience::User(user_id), payload);
+        let publication = SyncPublication::typed(
+            Audience::User(user_id),
+            &SyncPayload::SidebarRowUpserted(row),
+        );
         server
-            .sync_publish_fresh(publication, &unread_fence(user_id, room.id), since)
+            .sync_publish_fresh(publication, &unread_fence(user_id, self.room_id), since)
             .is_ok()
     }
 
@@ -2399,7 +2388,12 @@ pub fn workspace_organized_later(
         return;
     }
     for &room_id in &change.affected_room_ids {
-        sidebar_member_rows_later(server, slot, room_id, change.refresh_activity_user_ids.clone());
+        sidebar_member_rows_later(
+            server,
+            slot,
+            room_id,
+            change.refresh_activity_user_ids.clone(),
+        );
     }
     let Some(renderer) = slot.get(server) else {
         return;

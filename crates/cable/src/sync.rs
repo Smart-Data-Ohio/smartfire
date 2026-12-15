@@ -25,11 +25,13 @@
 //! the app's: [`SyncHandler`] opens a [`SyncSession`] per connection.
 mod connection;
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use tokio::sync::watch;
+use tokio::sync::Notify;
 
 /// The ring, batching and keep-alive settings.
 #[derive(Debug, Clone)]
@@ -68,7 +70,7 @@ impl Default for SyncConfig {
 }
 
 /// Who an event is for.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Audience {
     /// One person's implicit `user` topic, on each of their connections.
     User(i64),
@@ -90,12 +92,27 @@ impl Audience {
 /// The implicit per-person topic.
 pub const USER_TOPIC: &str = "user";
 
+/// Which viewer checks remain after selecting the audience and personalized wire.
+#[derive(Debug, Clone, Copy)]
+pub enum Delivery {
+    Shared,
+    Room(i64),
+    Inspect,
+}
+
+#[derive(Clone, Copy)]
+pub struct Wire<'a> {
+    pub json: &'a str,
+    pub delivery: Delivery,
+}
+
 /// One event to publish.
 #[derive(Debug, Clone)]
 pub struct SyncPublication {
     pub audience: Audience,
     /// The serialized `SyncPayload`: a JSON object `{"type":…,"data":…}`.
     pub payload: String,
+    pub delivery: Delivery,
     /// These recipients receive this payload instead, under the same sequence and audience.
     pub personalized: Option<(HashSet<i64>, String)>,
     /// Not delivered to this person's connections (typing isn't echoed to the typist).
@@ -110,10 +127,51 @@ pub struct SyncPublication {
 }
 
 impl SyncPublication {
+    pub fn typed(audience: Audience, payload: &campfire_api_types::SyncPayload) -> Self {
+        use campfire_api_types::SyncPayload::*;
+        let mut publication = Self::new(
+            audience,
+            serde_json::to_string(payload).expect("sync payloads serialize"),
+        );
+        if matches!(&publication.audience, Audience::Topic(topic) if topic.starts_with("thread:")) {
+            return publication;
+        }
+        publication.delivery = match payload {
+            MessageCreated(m) | MessageUpdated(m)
+                if m.thread_id.is_none()
+                    && m.thread.is_none()
+                    && !m.announcement_copy
+                    && m.announcement_source.is_none() =>
+            {
+                Delivery::Room(m.room_id)
+            }
+            Typing(_)
+            | Presence(_)
+            | RoomRead(_)
+            | RoomUnread(_)
+            | SidebarRowUpserted(_)
+            | SidebarRowRemoved(_)
+            | ActivityRead(_)
+            | ActivityRemoved(_) => Delivery::Shared,
+            MessageReactions(m) if m.thread_id.is_none() => Delivery::Shared,
+            ActivityItem(change)
+                if change
+                    .item
+                    .as_ref()
+                    .is_none_or(|item| item.source.thread_id.is_none()) =>
+            {
+                Delivery::Shared
+            }
+            _ => Delivery::Inspect,
+        };
+        publication
+    }
+
     pub fn new(audience: Audience, payload: String) -> Self {
         Self {
             audience,
             payload,
+            delivery: Delivery::Inspect,
             personalized: None,
             except_user: None,
             coalesce: None,
@@ -129,12 +187,14 @@ pub(crate) struct Entry {
     pub seq: u64,
     pub audience: Audience,
     pub except_user: Option<i64>,
-    pub coalesce: Option<String>,
+    pub coalesce: Option<Arc<str>>,
     pub unsubscribe: Option<String>,
     pub ephemeral: bool,
     pub at: Instant,
     /// `{"seq":…,"topic":…,"type":…,"data":…}`
     pub json: Box<str>,
+    delivery: Delivery,
+    frame: OnceLock<crate::socket::Frame>,
     pub personalized: Option<(HashSet<i64>, Box<str>)>,
     /// A marker, not an event: the audience's events were skipped here, so a connection that
     /// reads it refetches instead ([`Ring::push_gap`]).
@@ -167,11 +227,40 @@ pub(crate) struct Ring {
     config: SyncConfig,
     epoch: String,
     state: Mutex<RingState>,
-    head: watch::Sender<u64>,
+}
+
+/// One permit per socket. Remember the head before the first matching publication so a
+/// quiet socket can skip unrelated traffic, even if that traffic filled the entire ring.
+struct Wake {
+    user: i64,
+    ready: Notify,
+    since: AtomicU64,
+}
+
+impl Wake {
+    fn new(user: i64) -> Arc<Self> {
+        Arc::new(Self {
+            user,
+            ready: Notify::new(),
+            since: AtomicU64::new(u64::MAX),
+        })
+    }
+
+    fn signal(&self, since: u64) {
+        if self.since.fetch_min(since, Ordering::Relaxed) == u64::MAX {
+            self.ready.notify_one();
+        }
+    }
+
+    async fn changed(&self) -> u64 {
+        self.ready.notified().await;
+        self.since.swap(u64::MAX, Ordering::Relaxed)
+    }
 }
 
 #[derive(Default)]
 struct RingState {
+    listeners: HashMap<Audience, Vec<Arc<Wake>>>,
     entries: VecDeque<Arc<Entry>>,
     /// The latest sequence published here (0 before any).
     head: u64,
@@ -192,12 +281,10 @@ pub(crate) enum Read {
 
 impl Ring {
     pub fn new(config: SyncConfig) -> Self {
-        let (head, _) = watch::channel(0);
         Self {
             config,
             epoch: new_epoch(),
             state: Mutex::new(RingState::default()),
-            head,
         }
     }
 
@@ -213,8 +300,27 @@ impl Ring {
         self.state.lock().unwrap().head
     }
 
-    pub fn watch(&self) -> watch::Receiver<u64> {
-        self.head.subscribe()
+    fn watch(&self, audience: Audience, wake: &Arc<Wake>, since: u64) {
+        let mut state = self.state.lock().unwrap();
+        state
+            .listeners
+            .entry(audience)
+            .or_default()
+            .push(wake.clone());
+        // Don't lose publications made during session setup or topic authorization.
+        if state.head > since {
+            wake.signal(since);
+        }
+    }
+
+    fn unwatch(&self, audience: Audience, wake: &Arc<Wake>) {
+        let mut state = self.state.lock().unwrap();
+        if let Some(listeners) = state.listeners.get_mut(&audience) {
+            listeners.retain(|other| !Arc::ptr_eq(other, wake));
+            if listeners.is_empty() {
+                state.listeners.remove(&audience);
+            }
+        }
     }
 
     /// Appends the event published at `seq`. The caller holds the hub lock, so calls come in
@@ -223,6 +329,7 @@ impl Ring {
         let SyncPublication {
             audience,
             payload,
+            delivery,
             personalized,
             except_user,
             coalesce,
@@ -237,11 +344,13 @@ impl Ring {
             seq,
             audience,
             except_user,
-            coalesce,
+            coalesce: coalesce.map(Into::into),
             unsubscribe,
             ephemeral,
             at: now,
             json,
+            delivery,
+            frame: OnceLock::new(),
             personalized,
             gap: false,
         });
@@ -262,6 +371,8 @@ impl Ring {
             ephemeral: false,
             at: now,
             json: "".into(),
+            delivery: Delivery::Inspect,
+            frame: OnceLock::new(),
             personalized: None,
             gap: true,
         });
@@ -271,11 +382,16 @@ impl Ring {
     fn append(&self, entry: Arc<Entry>, now: Instant) {
         let seq = entry.seq;
         let mut state = self.state.lock().unwrap();
+        if let Some(listeners) = state.listeners.get(&entry.audience) {
+            for wake in listeners {
+                if entry.except_user != Some(wake.user) {
+                    wake.signal(state.head);
+                }
+            }
+        }
         state.entries.push_back(entry);
         state.head = seq;
         self.evict(&mut state, now);
-        drop(state);
-        self.head.send_replace(seq);
     }
 
     /// The events after `cursor`, or `Lost` if the ring no longer holds all of them.
@@ -303,12 +419,15 @@ impl Ring {
     /// the hub lock, as for [`Ring::push`].
     pub fn skip(&self, seq: u64) {
         let mut state = self.state.lock().unwrap();
+        if let Some(listeners) = state.listeners.get(&Audience::Everyone) {
+            for wake in listeners {
+                wake.signal(state.head);
+            }
+        }
         state.entries.clear();
         state.head = seq;
         state.evicted_through = seq;
         state.handed_out = false;
-        drop(state);
-        self.head.send_replace(seq);
     }
 
     /// Where a `hello` starts reading: `(cursor, resumed)`. A resume point from this epoch that
@@ -371,8 +490,11 @@ pub trait SyncSession: Send {
     async fn authorize(&mut self, topic: &str) -> bool;
     /// Apply current viewer permissions to a batch before live delivery or replay.
     /// Omit events this connection may no longer receive, retaining sequence order.
-    async fn events_for_viewer(&mut self, events: &[&str]) -> Vec<String> {
-        events.iter().map(|event| (*event).to_owned()).collect()
+    async fn events_for_viewer<'a>(&mut self, events: &[Wire<'a>]) -> Vec<Cow<'a, str>> {
+        events
+            .iter()
+            .map(|event| Cow::Borrowed(event.json))
+            .collect()
     }
     /// `typing`: the person started or stopped typing in `conversation`.
     async fn typing(&mut self, conversation: &str, on: bool);
@@ -699,6 +821,8 @@ mod tests {
             ephemeral: false,
             at: Instant::now(),
             json: "{}".into(),
+            delivery: Delivery::Inspect,
+            frame: OnceLock::new(),
             personalized: None,
             gap: false,
         };

@@ -890,13 +890,13 @@ async fn ignore_unread_fanout_batches_policy_through_the_real_sync_sink() {
     let (addr, server) = serve(&a).await;
     let mut sync = Sync::connect(addr, &david.cookie_header(), &[format!("room:{room}")]).await;
     sync.welcome().await;
-    let queries = a.db().capture_read_queries();
+    let queries = a.db().capture_queries();
     a.db()
         .write(move |tx| campfire_db::models::agent_posting::broadcast_unread_room(tx, &message))
         .await
         .unwrap();
-    // Sink delivery is synchronous; deferred sidebar readers are outside this policy budget.
-    a.db().stop_capturing_read_queries();
+    // The ordered sink reads the policy on the committing connection.
+    a.db().stop_capturing_queries();
     let count = queries
         .lock()
         .unwrap()

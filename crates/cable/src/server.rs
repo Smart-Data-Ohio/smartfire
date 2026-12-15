@@ -460,10 +460,10 @@ impl<U: Send + Sync + 'static> Server<U> {
         if state.last_by_user.get(&presence.user_id) == Some(&presence) {
             return None;
         }
-        let payload =
-            serde_json::to_string(&campfire_api_types::SyncPayload::Presence(presence.clone()))
-                .expect("sync payloads serialize");
-        let mut publication = SyncPublication::new(crate::sync::Audience::Everyone, payload);
+        let mut publication = SyncPublication::typed(
+            crate::sync::Audience::Everyone,
+            &campfire_api_types::SyncPayload::Presence(presence.clone()),
+        );
         publication.coalesce = Some(format!("presence:{}", presence.user_id));
         let seq = self.sync_publish(publication)?;
         state.last_by_user.insert(presence.user_id, presence);

@@ -2234,3 +2234,44 @@ async fn classic_pin_responses_count_only_the_viewers_readable_pins() {
     assert_eq!(response.status, StatusCode::CREATED, "{}", response.text());
     assert_eq!(response.json()["pin_count"], 2);
 }
+
+#[tokio::test]
+async fn sync_message_commits_while_the_only_reader_is_busy() {
+    let Some(a) = TestApp::boot_frozen_with_env(&[("RAILS_MAX_THREADS", "1")]).await else {
+        return;
+    };
+    let a = a.without_job_runner().await;
+    assert_eq!(a.booted.app.config.db_readers, 1);
+    let (addr, server) = serve(&a).await;
+    let david = a.sign_in(DAVID).await;
+    let mut sync = Sync::connect(addr, &david.cookie_header(), &[format!("room:{ALL_TALK}")]).await;
+    sync.welcome().await;
+    let (entered, busy) = tokio::sync::oneshot::channel();
+    let (release, released) = std::sync::mpsc::channel();
+    let reader = a.db().read(move |_| {
+        entered.send(()).unwrap();
+        Ok(released.recv_timeout(Duration::from_secs(10)))
+    });
+    let write = async {
+        busy.await.unwrap();
+        let before = a.booted.app.cable.sync_head();
+        let result = tokio::time::timeout(
+            Duration::from_secs(5),
+            a.db().write(|tx| {
+                tx.emit_after_commit(campfire_db::Event::broadcast(
+                    &campfire_db::broadcasts::Broadcast::MessageUpdated { message_id: DAVIDS },
+                ));
+                Ok(())
+            }),
+        )
+        .await;
+        let after = a.booted.app.cable.sync_head();
+        release.send(()).unwrap();
+        result.expect("writer must not borrow a reader").unwrap();
+        assert!(after > before, "published before the writer returned");
+    };
+    let (reader, ()) = tokio::join!(reader, write);
+    reader.unwrap().unwrap();
+    sync.until(updated(DAVIDS), |_| false).await;
+    server.abort();
+}

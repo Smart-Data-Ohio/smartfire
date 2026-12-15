@@ -95,8 +95,8 @@ async fn perform_owned(app: App, job: AttachmentProcessingJob) -> JobResult {
                 let app = app.clone();
                 // Rails calls broadcast_replace_to directly here. Ordinary model callbacks
                 // report and swallow failures, but this job must retry a failed completion.
-                tx.after_commit(move |_| {
-                    match crate::channels::sink::messaging(&app.cable, Some(&app), &broadcast) {
+                tx.after_commit(move |after| {
+                    match crate::channels::sink::messaging(&app.cable, Some(&app), &broadcast, Some(after.conn())) {
                         Ok(()) => Ok(()),
                         Err(error) if error.chain().any(|cause| matches!(
                             cause.downcast_ref::<campfire_db::Error>(),
