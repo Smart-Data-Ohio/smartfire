@@ -1,5 +1,5 @@
 import { useNavigate, useParams, useRouter } from "@tanstack/react-router";
-import { Suspense, useEffect } from "react";
+import { Suspense, useEffect, useLayoutEffect } from "react";
 import { lazyForUpdate as lazy } from "../../service-worker/lazy.ts";
 import { store, useStore } from "../../store/store.ts";
 import { actions } from "../../sync/runtime.ts";
@@ -65,7 +65,9 @@ export function RoomRoute() {
 
   useRoomPaneLifecycle(roomId);
 
-  useEffect(() => {
+  // A layout effect, so the visit begins before any pane's passive effects run: a cached room's
+  // new-thread pane mounts in this commit and looks its parent up inside that visit.
+  useLayoutEffect(() => {
     let opened = false;
 
     const open = (focus: number | null) => {
