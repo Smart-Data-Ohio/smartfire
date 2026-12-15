@@ -1035,6 +1035,64 @@ async fn a_claim_its_runner_stopped_performing_is_recovered() {
     runner.shutdown(Duration::from_secs(5)).await;
 }
 
+#[tokio::test]
+async fn shutdown_waits_for_the_recovery_read_even_without_grace() {
+    let (registry, _) = echo_registry();
+    let h = harness(&registry, &config());
+    let id = h.enqueue(Echo { n: 1 }).await;
+    h.db.write(|tx| {
+        let now = tx.now();
+        assert_eq!(
+            store::claim(tx.conn(), "default", 1, 1, "dead", now, now)?.len(),
+            1
+        );
+        Ok(())
+    })
+    .await
+    .unwrap();
+
+    // Startup recovery is the first reader. Pause SQLite inside its SELECT.
+    let (entered, reading) = tokio::sync::oneshot::channel();
+    let (release, resume) = tokio::sync::oneshot::channel();
+    let mut gate = Some((entered, resume));
+    h.db.read_with_connection_blocking(move |conn| {
+        conn.progress_handler(
+            1,
+            Some(move || {
+                if let Some((entered, resume)) = gate.take() {
+                    let _ = entered.send(());
+                    let _ = resume.blocking_recv();
+                }
+                false
+            }),
+        )?;
+        Ok(())
+    })
+    .unwrap();
+
+    let runner = start(h.db.clone(), h.queue.clone(), registry, (), config());
+    tokio::time::timeout(Duration::from_secs(5), reading)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut shutdown = std::pin::pin!(runner.shutdown(Duration::ZERO));
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), &mut shutdown)
+            .await
+            .is_err(),
+        "shutdown returned while SQLite was still reading expired leases"
+    );
+    release.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(5), shutdown)
+        .await
+        .unwrap();
+    assert_eq!(
+        h.job(id).unwrap().claimed_by.as_deref(),
+        Some("dead"),
+        "shutdown must skip the recovery write"
+    );
+}
+
 /// Shutdown stops claiming, lets running jobs finish within the grace period, and leaves waiting
 /// jobs in the queue for the next process.
 #[tokio::test]
