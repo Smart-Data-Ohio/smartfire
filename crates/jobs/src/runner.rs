@@ -166,8 +166,8 @@ impl Runner {
             while queues.join_next().await.is_some() {}
         }
         let _ = self.background_stopping.send(true);
+        // Aborting recovery would leave its blocking SQLite read running after shutdown.
         for task in self.background {
-            task.abort();
             let _ = task.await;
         }
         let id = self.id.clone();
@@ -592,8 +592,9 @@ async fn heartbeat_loop<C: Send + Sync + 'static>(
 ) {
     loop {
         tokio::select! {
-            () = tokio::time::sleep(shared.config.heartbeat) => {}
+            biased;
             () = stopped(&mut stopping) => return,
+            () = tokio::time::sleep(shared.config.heartbeat) => {}
         }
         let ids: Vec<i64> = shared
             .performing
@@ -602,6 +603,9 @@ async fn heartbeat_loop<C: Send + Sync + 'static>(
             .iter()
             .copied()
             .collect();
+        if *stopping.borrow() {
+            return;
+        }
         if ids.is_empty() {
             continue;
         }
@@ -631,8 +635,8 @@ async fn recovery_loop<C: Send + Sync + 'static>(
     recovered: watch::Sender<()>,
 ) {
     let mut startup = Some(recovered);
-    loop {
-        match recover(&shared).await {
+    while !*stopping.borrow() {
+        match recover(&shared, &stopping).await {
             Ok(queues) => {
                 for queue in queues {
                     shared.queue.wake_queue(&queue);
@@ -655,7 +659,10 @@ async fn recovery_loop<C: Send + Sync + 'static>(
 /// execution counts as an attempt, so a job with attempts left is due again now, and one without
 /// (a job that kills its process every time, or one that must not run twice) fails for good.
 /// Returns the queues with jobs due again.
-async fn recover<C: Send + Sync + 'static>(shared: &Shared<C>) -> campfire_db::Result<Vec<String>> {
+async fn recover<C: Send + Sync + 'static>(
+    shared: &Shared<C>,
+    stopping: &watch::Receiver<bool>,
+) -> campfire_db::Result<Vec<String>> {
     let runner = shared.id.clone();
     let performing: Vec<i64> = shared
         .performing
@@ -669,7 +676,7 @@ async fn recover<C: Send + Sync + 'static>(shared: &Shared<C>) -> campfire_db::R
         .db
         .read(move |conn| store::orphans(conn, &runner, &performing, now))
         .await?;
-    if orphans.is_empty() {
+    if orphans.is_empty() || *stopping.borrow() {
         return Ok(Vec::new());
     }
     let decisions: Vec<_> = orphans
@@ -690,6 +697,9 @@ async fn recover<C: Send + Sync + 'static>(shared: &Shared<C>) -> campfire_db::R
             (orphan.id, orphan.class, orphan.queue, retry, error)
         })
         .collect();
+    if *stopping.borrow() {
+        return Ok(Vec::new());
+    }
     let recovered = shared
         .db
         .write(move |tx| {
