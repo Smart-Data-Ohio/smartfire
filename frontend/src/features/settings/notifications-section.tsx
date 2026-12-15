@@ -9,6 +9,7 @@ import { toast } from "../../ui/toast-store.ts";
 import { Toggle } from "../../ui/toggle.tsx";
 import { useCandidates } from "../directs/use-candidates.ts";
 import { UserAvatar } from "../people/user-avatar.tsx";
+import { NotificationSounds } from "./notification-sounds.tsx";
 import { fieldError, keywordLines, MAX_KEYWORDS } from "./settings-format.ts";
 import {
   FieldError,
@@ -227,6 +228,12 @@ export function NotificationsSection() {
           description="A soft chime on your computer when a message would notify you. Silent while DND is on."
           onCheckedChange={(messageSound) => save("message-sound", { messageSound })}
         />
+      </SettingsGroup>
+      <SettingsGroup
+        title="Notification sound"
+        description="What plays for a new message: the built-in chime or a sound you upload."
+      >
+        <NotificationSounds />
       </SettingsGroup>
       <SettingsGroup
         title="Do not disturb"

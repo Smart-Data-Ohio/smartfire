@@ -6,6 +6,7 @@
  * gesture: a ring waits for one instead of failing (the banner shows meanwhile).
  */
 import type { Me } from "../../gen/Me.ts";
+import { store } from "../../store/store.ts";
 import { chime } from "./chime.ts";
 import incomingUrl from "./sounds/incoming.mp3";
 
@@ -144,7 +145,40 @@ export function playHandChime(): void {
 
 const CHIME_LATE_MS = 1000;
 
+/** The person's chosen sound at its own volume, or the built-in chime at the chime's. */
 export function playMessageChime(): void {
+  const preferences = store.getState().sidebar.notificationPreferences;
+  const url = preferences?.messageSoundUrl ?? null;
+  const chimeVolume = preferences?.messageChimeVolume ?? 100;
+
+  if (url === null) {
+    playBuiltInChime(chimeVolume);
+
+    return;
+  }
+
+  // A sound that can't play (deleted, unsupported, still locked) falls back to the chime.
+  playSoundFile(url, preferences?.messageSoundVolume ?? 100).catch(() =>
+    playBuiltInChime(chimeVolume),
+  );
+}
+
+/** Plays an uploaded sound at `volume` percent; rejects when it can't play. */
+export function playSoundFile(url: string, volume: number): Promise<void> {
+  try {
+    const audio = new Audio(url);
+
+    audio.volume = Math.min(1, Math.max(0, volume / 100));
+
+    return audio.play();
+  } catch (error) {
+    return Promise.reject(error);
+  }
+}
+
+/** The synthesized two-note chime at `volume` percent, waiting briefly for a suspended context. */
+export function playBuiltInChime(volume = 100): void {
+  const gain = Math.min(1, Math.max(0, volume / 100));
   const audio = audioContext();
 
   if (audio === null) {
@@ -152,7 +186,7 @@ export function playMessageChime(): void {
   }
 
   if (audio.state !== "suspended") {
-    chime(audio, audio.currentTime);
+    chime(audio, audio.currentTime, gain);
 
     return;
   }
@@ -164,7 +198,7 @@ export function playMessageChime(): void {
     .then(() => {
       // A resume held until a later gesture would sound a stale chime then.
       if (performance.now() - asked < CHIME_LATE_MS) {
-        chime(audio, audio.currentTime);
+        chime(audio, audio.currentTime, gain);
       }
     })
     .catch(() => undefined);

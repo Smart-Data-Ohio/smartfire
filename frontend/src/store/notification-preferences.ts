@@ -202,6 +202,9 @@ export function sameNotificationSettings(
     left.meetingDndEnabled === right.meetingDndEnabled &&
     left.oooNotifyEnabled === right.oooNotifyEnabled &&
     left.messageSound === right.messageSound &&
+    left.messageSoundUrl === right.messageSoundUrl &&
+    left.messageSoundVolume === right.messageSoundVolume &&
+    left.messageChimeVolume === right.messageChimeVolume &&
     sameEntries(left.roomNotificationLevels, right.roomNotificationLevels) &&
     sameEntries(left.roomMuteUntil, right.roomMuteUntil) &&
     sameEntries(left.roomCategoryMuteUntil, right.roomCategoryMuteUntil) &&

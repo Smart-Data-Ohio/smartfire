@@ -26,6 +26,13 @@ import {
   updateMeAgent,
   updateMeAgentAccess,
 } from "../api/me-agent-endpoints.ts";
+import {
+  createNotificationSound,
+  notificationSounds as listNotificationSounds,
+  removeNotificationSound,
+  selectNotificationSound,
+  updateNotificationSound,
+} from "../api/notification-sound-endpoints.ts";
 import { approveOAuth, denyOAuth, oauthConsent } from "../api/oauth-endpoints.ts";
 import {
   accountSettings,
@@ -66,6 +73,7 @@ import type { CreatePushSubscription } from "../gen/CreatePushSubscription.ts";
 import type { EmailAddressList } from "../gen/EmailAddressList.ts";
 import type { EmailAddressRequestResult } from "../gen/EmailAddressRequestResult.ts";
 import type { IntegrationChange } from "../gen/IntegrationChange.ts";
+import type { NotificationSoundLibrary } from "../gen/NotificationSoundLibrary.ts";
 import type { OAuthConsent } from "../gen/OAuthConsent.ts";
 import type { OAuthRedirect } from "../gen/OAuthRedirect.ts";
 import type { PersonalAgent } from "../gen/PersonalAgent.ts";
@@ -188,6 +196,12 @@ async function write<A>(run: Promise<A>): Promise<A> {
 
 export type { TokenService };
 
+/** A sound write that may have changed the chime: the library and the settings after it. */
+export interface SoundChange {
+  readonly library: NotificationSoundLibrary;
+  readonly settings: Settings;
+}
+
 async function settingsSnapshot(run: () => Promise<Settings>): Promise<Settings> {
   const epoch = settingsEpoch();
   const next = await run();
@@ -239,6 +253,31 @@ export const settings = {
   /** Lets someone's messages through DND (`true`), or stops (`false`). */
   setDndAllowance: (userId: number, allowed: boolean): Promise<Settings> =>
     settingsSnapshot(() => runAction(setDndAllowance(userId, allowed))),
+
+  notificationSounds: (): Promise<NotificationSoundLibrary> => runAction(listNotificationSounds()),
+
+  addNotificationSound: (name: string, signedId: string): Promise<NotificationSoundLibrary> =>
+    runAction(createNotificationSound({ name, signedId })),
+
+  /** Deleting the chosen sound changes the chime, so the settings come back with the library. */
+  removeNotificationSound: async (soundId: number): Promise<SoundChange> => {
+    const library = await runAction(removeNotificationSound(soundId));
+
+    return { library, settings: await settings.load() };
+  },
+
+  /** A sound's volume; the chosen sound's is in the settings every tab plays from. */
+  setNotificationSoundVolume: async (soundId: number, volume: number): Promise<SoundChange> => {
+    const library = await runAction(updateNotificationSound(soundId, volume));
+
+    return { library, settings: await settings.load() };
+  },
+
+  selectNotificationSound: async (soundId: number | null): Promise<SoundChange> => {
+    const library = await runAction(selectNotificationSound(soundId));
+
+    return { library, settings: await settings.load() };
+  },
 
   sessions: (): Promise<SessionList> => runAction(sessions()),
 

@@ -225,14 +225,16 @@ pub use search::{
 };
 pub use settings::{
     AccountSettings, AppearancePreferences, AppearanceSettings, BackupCodes, CallSettings,
-    CategoryMuteUpdate, Connection, CreatePushSubscription, DeviceClass, DndAllowedPerson,
-    GoogleIntegration, InboxSwitch, IntegrationChange, IntegrationSettings, IntegrationToken,
-    NotificationLevel, NotificationSettings, OooPreset, ProfileSettings, PushPublicKey,
-    PushSubscriptionInfo, PushSubscriptionList, Reauthentication, RememberedDevice,
-    RoomMembershipRow, RoomMuteDuration, RoomMuteUpdate, RoomNotificationUpdate, SessionInfo,
-    SessionList, Settings, StatusExpiry, StatusSettings, TimeZoneChoice, TwoFactorChange,
-    TwoFactorSettings, UpdateAppearance, UpdateAvatar, UpdateCalls, UpdateNotifications,
-    UpdateProfile, UpdateProfileBanner, UpdateStatus,
+    CategoryMuteUpdate, Connection, CreateNotificationSound, CreatePushSubscription, DeviceClass,
+    DndAllowedPerson, GoogleIntegration, InboxSwitch, IntegrationChange, IntegrationSettings,
+    IntegrationToken, NotificationLevel, NotificationSettings, NotificationSound,
+    NotificationSoundLibrary, OooPreset, ProfileSettings, PushPublicKey, PushSubscriptionInfo,
+    PushSubscriptionList, Reauthentication, RememberedDevice, RoomMembershipRow, RoomMuteDuration,
+    RoomMuteUpdate, RoomNotificationUpdate, SelectNotificationSound, SessionInfo, SessionList,
+    Settings, StatusExpiry, StatusSettings, TimeZoneChoice, TwoFactorChange, TwoFactorSettings,
+    UpdateAppearance, UpdateAvatar, UpdateCalls, UpdateNotificationSound, UpdateNotifications,
+    UpdateProfile,
+    UpdateProfileBanner, UpdateStatus,
 };
 pub use sidebar::{RoomCategory, Sidebar, SidebarLastMessage, SidebarRow, SidebarRowRemoved};
 pub use slack::{

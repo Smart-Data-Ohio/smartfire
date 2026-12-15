@@ -143,6 +143,12 @@ pub struct NotificationPreferences {
     pub workspace_category_mute_until: BTreeMap<i64, Option<jiff::Timestamp>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message_sound: Option<bool>,
+    /// The person's own `notification_sounds` row that replaces the chime; none plays the chime.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message_sound_id: Option<i64>,
+    /// How loud the built-in chime plays, 0–100 percent; full volume until set.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message_chime_volume: Option<i64>,
     #[serde(flatten)]
     pub legacy: BTreeMap<String, serde_json::Value>,
 }
@@ -166,6 +172,10 @@ impl NotificationPreferences {
 
     pub fn plays_message_sound(&self) -> bool {
         self.message_sound.unwrap_or(true)
+    }
+
+    pub fn chime_volume(&self) -> i64 {
+        self.message_chime_volume.unwrap_or(100).clamp(0, 100)
     }
 
     fn deadline_active(
@@ -242,6 +252,8 @@ pub const NOTIFICATION_PREFERENCE_KEYS: &[&str] = &[
     "room_category_mute_until",
     "workspace_category_mute_until",
     "message_sound",
+    "message_sound_id",
+    "message_chime_volume",
 ];
 
 pub fn valid_preference(key: &str, value: &serde_json::Value) -> bool {
@@ -258,6 +270,8 @@ pub fn valid_preference(key: &str, value: &serde_json::Value) -> bool {
                 .is_ok_and(|mutes| mutes.keys().all(|id| *id > 0))
         }
         "message_sound" => value.is_boolean(),
+        "message_sound_id" => value.is_null() || value.as_i64().is_some_and(|id| id > 0),
+        "message_chime_volume" => value.as_i64().is_some_and(|volume| (0..=100).contains(&volume)),
         _ => false,
     }
 }

@@ -23,9 +23,14 @@ function strike(
   oscillator.stop(at + decay + 0.02);
 }
 
-export function chime(audio: BaseAudioContext, at: number): void {
-  strike(audio, B5_HZ, at, 0.09, 0.5);
-  strike(audio, B5_HZ * 2, at, 0.012, 0.18);
-  strike(audio, E6_HZ, at + 0.09, 0.08, 0.6);
-  strike(audio, E6_HZ * 2, at + 0.09, 0.01, 0.2);
+/** The two-note chime at `gain` (0–1) of its full level; exponential ramps can't start from 0. */
+export function chime(audio: BaseAudioContext, at: number, gain = 1): void {
+  if (gain <= 0) {
+    return;
+  }
+
+  strike(audio, B5_HZ, at, 0.09 * gain, 0.5);
+  strike(audio, B5_HZ * 2, at, 0.012 * gain, 0.18);
+  strike(audio, E6_HZ, at + 0.09, 0.08 * gain, 0.6);
+  strike(audio, E6_HZ * 2, at + 0.09, 0.01 * gain, 0.2);
 }

@@ -61,6 +61,9 @@ fn settings() -> Settings {
                 enabled: true,
             }],
             message_sound: true,
+            message_sound_url: None,
+            message_sound_volume: 100,
+            message_chime_volume: 100,
         },
         status: StatusSettings {
             presence_setting: PresenceSetting::Auto,
@@ -153,7 +156,10 @@ fn settings_wire() {
                     "description": "When someone asks you to review a pull request.",
                     "enabled": true
                 }],
-                "messageSound": true
+                "messageSound": true,
+                "messageSoundUrl": null,
+                "messageSoundVolume": 100,
+                "messageChimeVolume": 100
             },
             "status": {
                 "presenceSetting": "auto",

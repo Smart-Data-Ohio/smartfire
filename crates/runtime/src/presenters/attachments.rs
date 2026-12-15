@@ -344,6 +344,15 @@ impl Record {
         }
     }
 
+    pub fn notification_sound(id: i64) -> Self {
+        Self {
+            record_type: "NotificationSound",
+            table: "notification_sounds",
+            id,
+            branding: None,
+        }
+    }
+
     pub fn account(id: i64, secrets: &rails_compat::Secrets) -> Self {
         Self {
             record_type: "Account",

@@ -195,6 +195,9 @@ function initialState(world: World, now: number): State {
         keywordAlerts: ["deploy freeze"],
         inbox: INBOX.map((entry) => ({ ...entry, enabled: entry.key !== "agent_work" })),
         messageSound: true,
+        messageSoundUrl: null,
+        messageSoundVolume: 100,
+        messageChimeVolume: 100,
       },
       status: {
         presenceSetting: "auto",

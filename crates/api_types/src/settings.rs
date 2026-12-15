@@ -305,6 +305,66 @@ pub struct NotificationSettings {
     pub inbox: Vec<InboxSwitch>,
     /// The SPA's chime on desktop for a new message that would notify you; on until turned off.
     pub message_sound: bool,
+    /// The chosen [`NotificationSound`]'s audio, played instead of the chime; `null` plays the
+    /// built-in chime.
+    pub message_sound_url: Option<String>,
+    /// How loud the chosen sound plays, 0–100 percent (100 when the chime is chosen).
+    pub message_sound_volume: i64,
+    /// How loud the built-in chime plays, 0–100 percent. Set with
+    /// [`UpdateNotifications::message_chime_volume`].
+    pub message_chime_volume: i64,
+}
+
+/// One of the viewer's own uploaded sounds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct NotificationSound {
+    pub id: i64,
+    pub name: String,
+    pub audio_url: String,
+    /// Playback volume, 0–100 percent.
+    pub volume: i64,
+    pub created_at: Timestamp,
+}
+
+/// `PATCH /api/v1/settings/notification_sounds/:id`: how loud the sound plays, 0–100 percent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct UpdateNotificationSound {
+    pub volume: i64,
+}
+
+/// `GET /api/v1/settings/notification_sounds`, and the answer to every write on them: the
+/// viewer's sounds (oldest first), which one replaces the chime (`null` for the chime), and how
+/// many they may keep.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct NotificationSoundLibrary {
+    pub sounds: Vec<NotificationSound>,
+    pub selected_id: Option<i64>,
+    pub capacity: i64,
+}
+
+/// `POST /api/v1/settings/notification_sounds`: a sound from a finished direct upload
+/// (`/api/v1/uploads`): an MP3, Ogg, WAV or audio-only WebM file of at most 512 KB.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CreateNotificationSound {
+    pub name: String,
+    pub signed_id: String,
+}
+
+/// `PUT /api/v1/settings/notification_sound`: the viewer's sound to play for new messages, or
+/// `null` for the built-in chime.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SelectNotificationSound {
+    pub sound_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -349,6 +409,10 @@ pub struct UpdateNotifications {
     /// Inbox switches by key; keys not named keep their value.
     pub inbox: Option<BTreeMap<String, bool>>,
     pub message_sound: Option<bool>,
+    /// The built-in chime's volume, 0–100 percent.
+    #[ts(optional)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_chime_volume: Option<i64>,
 }
 
 /// Presence, custom status, meeting status and out of office (the status form).

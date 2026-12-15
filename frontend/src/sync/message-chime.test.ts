@@ -24,6 +24,9 @@ const PREFERENCES: NotificationSettings = {
   roomNotificationLevels: {},
   roomMuteUntil: {},
   messageSound: true,
+  messageSoundUrl: null,
+  messageSoundVolume: 100,
+  messageChimeVolume: 100,
 };
 
 function row(

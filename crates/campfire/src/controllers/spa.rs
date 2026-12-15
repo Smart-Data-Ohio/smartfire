@@ -189,6 +189,10 @@ mod welcome_tests;
 mod api_soundboard_tests;
 
 #[cfg(test)]
+#[path = "spa_api_notification_sound_tests.rs"]
+mod api_notification_sound_tests;
+
+#[cfg(test)]
 #[path = "spa_api_sticker_tests.rs"]
 mod api_sticker_tests;
 

@@ -44,6 +44,7 @@ pub mod invites;
 pub mod join;
 pub mod me_agents;
 pub mod message_actions;
+pub mod notification_sounds;
 pub mod oauth;
 pub mod organize;
 pub mod people;
@@ -643,6 +644,7 @@ pub fn routes(app: &AppState) -> Router<Kit> {
         .merge(admin::routes())
         .merge(templates::routes())
         .merge(soundboard::routes())
+        .merge(notification_sounds::routes())
         .merge(stickers::routes())
         .merge(gifs::routes())
         .merge(invites::routes())
