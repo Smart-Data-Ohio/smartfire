@@ -10,6 +10,7 @@ use crate::models::{
 };
 use crate::{ActivityItem, Event, Job, Membership, Session, Timestamp};
 use serde_json::{Value, json};
+use std::borrow::Cow;
 
 fn config() -> HuddleConfig {
     HuddleConfig {
@@ -361,13 +362,15 @@ fn run_case_with_duplicate(case: &Value, duplicate: bool) -> Vec<Value> {
     }
     phases
 }
-fn oracle() -> Value {
+fn oracle() -> Cow<'static, Value> {
     if let Ok(path) = std::env::var("WS13B_OBSERVED_ORACLE") {
         let input =
             std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("failed to read {path}: {e}"));
-        return serde_json::from_str(&input).unwrap();
+        return Cow::Owned(serde_json::from_str(&input).unwrap());
     }
-    crate::tests::repo_json("crates/db/src/models/huddle_observed_matrix.json").clone()
+    Cow::Borrowed(crate::tests::repo_json(
+        "crates/db/src/models/huddle_observed_matrix.json",
+    ))
 }
 /// Projects the intentional immediate-missed change onto the frozen Rails oracle phases:
 /// `call_ended` now flips unhandled `huddle_started` items to `huddle_missed` right away

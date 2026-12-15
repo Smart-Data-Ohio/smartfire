@@ -28,8 +28,8 @@ fn reads(sql: &[String]) -> usize {
 #[tokio::test]
 async fn older_generic_and_linkedin_network_jobs_match_rails_and_flat_reads() {
     let mut counts = HashMap::new();
-    for group in embed_groups(oracle().clone()) {
-        let app = app_rows(group["rows"].clone()).await;
+    for (group, rows) in embed_groups(oracle()) {
+        let app = app_rows(rows).await;
 
         for path in [
             format!("/api/v1/rooms/{QUIET_CORNER}/messages"),

@@ -54,8 +54,8 @@ fn expected_json() -> &'static Value {
     })
 }
 
-fn fixtures() -> (Value, Oracle, IconCatalog, Vec<RoomMember>) {
-    let json: Value = expected_json().clone();
+fn fixtures() -> (&'static Value, Oracle, IconCatalog, Vec<RoomMember>) {
+    let json = expected_json();
     let users = json["users"]
         .as_array()
         .unwrap()
