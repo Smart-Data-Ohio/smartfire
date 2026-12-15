@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import { Deferred, Effect, Layer } from "effect";
+import { ServerError } from "../api/errors.ts";
 import {
   FakeApi,
   messageFixture,
@@ -86,6 +87,68 @@ describe("opening a room", () => {
 
       expect(asked).toEqual(["detail", "page around 4"]);
       expect(store.getState().timelines[ROOM]?.ids).toEqual([4]);
+    }).pipe(Effect.provide(navigation)),
+  );
+
+  /**
+   * The early page (holding message 9) has come back, and message 10 arrives live before the
+   * detail does: the window the page opens must still hold 10.
+   */
+  const openWithLateArrival = Effect.gen(function* () {
+    const fake = yield* FakeApi;
+    const pageReturned = yield* Deferred.make<void>();
+
+    yield* fake.route(`GET /rooms/${ROOM}`, () =>
+      Deferred.await(pageReturned).pipe(
+        Effect.andThen(Effect.sync(() => mutations.receiveMessage(messageFixture(10, ROOM)))),
+        Effect.as(roomDetailFixture(ROOM)),
+      ),
+    );
+    yield* fake.route(`GET /rooms/${ROOM}/messages`, () =>
+      Deferred.succeed(pageReturned, undefined).pipe(
+        Effect.as(pageFixture([messageFixture(9, ROOM)], 8, null)),
+      ),
+    );
+
+    yield* session.openRoom(ROOM, null);
+  });
+
+  it.effect("keeps a message that arrives after the early page and before the detail", () =>
+    Effect.gen(function* () {
+      showRow(2);
+      yield* openWithLateArrival;
+
+      expect(store.getState().timelines[ROOM]?.ids).toEqual([9, 10]);
+      expect(store.getState().timelines[ROOM]?.arrived).toBeNull();
+    }).pipe(Effect.provide(navigation)),
+  );
+
+  it.effect("keeps that message when the room was open before", () =>
+    Effect.gen(function* () {
+      showRow(2);
+      mutations.applyPage(ROOM, pageFixture([messageFixture(8, ROOM)], null, null), "replace");
+      yield* openWithLateArrival;
+
+      expect(store.getState().timelines[ROOM]?.ids).toEqual([9, 10]);
+    }).pipe(Effect.provide(navigation)),
+  );
+
+  it.effect("stops holding live messages when the room read fails", () =>
+    Effect.gen(function* () {
+      const fake = yield* FakeApi;
+
+      showRow(2);
+      mutations.applyPage(ROOM, pageFixture([messageFixture(8, ROOM)], null, null), "replace");
+      yield* fake.route(`GET /rooms/${ROOM}`, () =>
+        Effect.fail(new ServerError({ status: 500, message: "down" })),
+      );
+      yield* fake.route(`GET /rooms/${ROOM}/messages`, () =>
+        Effect.succeed(pageFixture([messageFixture(9, ROOM)], 8, null)),
+      );
+
+      yield* session.openRoom(ROOM, null);
+
+      expect(store.getState().timelines[ROOM]?.arrived).toBeNull();
     }).pipe(Effect.provide(navigation)),
   );
 });

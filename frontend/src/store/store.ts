@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { useStore as useZustandStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import { createStore } from "zustand/vanilla";
@@ -130,40 +131,51 @@ export function useStore<T>(selector: (state: State) => T): T {
   return useZustandStore(store, selector);
 }
 
-/** Each id list's last pick, with the messages it was picked from. */
-const pickedMessages = new WeakMap<
-  readonly number[],
-  { readonly messages: State["messages"]; readonly picked: Readonly<Record<number, MessageDTO>> }
->();
-
-/** The messages among `ids` the store holds; picked again only when the store's messages change. */
-function messagesIn(state: State, ids: readonly number[]) {
-  const held = pickedMessages.get(ids);
-
-  if (held !== undefined && held.messages === state.messages) {
-    return held.picked;
-  }
-
+/** The messages among `ids` that `messages` holds. */
+function pickMessages(messages: State["messages"], ids: readonly number[]) {
   const picked: Record<number, MessageDTO> = {};
 
   for (const id of ids) {
-    const message = state.messages[id];
+    const message = messages[id];
 
     if (message !== undefined) {
       picked[id] = message;
     }
   }
 
-  pickedMessages.set(ids, { messages: state.messages, picked });
-
   return picked;
 }
 
-/** The messages among `ids` the store holds, as a record that only changes when one of them does. */
+/** A hook's last pick: the ids and the messages it was picked from. */
+interface MessagePick {
+  readonly ids: readonly number[];
+  readonly messages: State["messages"];
+  readonly picked: Readonly<Record<number, MessageDTO>>;
+}
+
+/**
+ * The messages among `ids` the store holds, as a record that only changes when one of them does.
+ * Picked again only when the ids or the store's messages change. Each mounted hook keeps its own
+ * last pick, so no older message map outlives the next change or the view.
+ */
 export function useMessagesIn(ids: readonly number[]): Readonly<Record<number, MessageDTO>> {
+  const last = useRef<MessagePick | null>(null);
+
   return useZustandStore(
     store,
-    useShallow((state: State) => messagesIn(state, ids)),
+    useShallow((state: State) => {
+      const held = last.current;
+
+      if (held !== null && held.ids === ids && held.messages === state.messages) {
+        return held.picked;
+      }
+
+      const picked = pickMessages(state.messages, ids);
+
+      last.current = { ids, messages: state.messages, picked };
+
+      return picked;
+    }),
   );
 }
 
@@ -181,6 +193,11 @@ const settle = settleWith(
   { pruneTouches, reconcileAgentBadges: agents.reconcileAgentBadges },
   () => heldTickets[0],
 );
+
+/** Each room's latest hold on live arrivals (`setPageReplacing`). */
+const replacingClaims = new Map<number, number>();
+
+let replacingClaim = 0;
 
 /** Applies one change; none lands once the account changed under the page (see `accountChanged`). */
 const apply = (change: (state: State) => State) =>
@@ -353,12 +370,13 @@ export const mutations = {
         },
       };
     }),
-  tickNotificationClock: () =>
+  /** Server time now, or `atLeast` (a deadline whose timer fired) when that is later. */
+  tickNotificationClock: (atLeast = 0) =>
     apply((state) => ({
       ...state,
       sidebar: {
         ...state.sidebar,
-        notificationClock: serverNow(state.sidebar.serverClock),
+        notificationClock: Math.max(serverNow(state.sidebar.serverClock), atLeast),
       },
     })),
   /**
@@ -527,7 +545,28 @@ export const mutations = {
   },
   setPageFailed: (roomId: number, direction?: "older" | "newer", request?: number) =>
     apply((state) => reduce.setPageFailed(state, roomId, direction, request)),
-  setPageReplacing: (roomId: number) => apply((state) => reduce.setPageReplacing(state, roomId)),
+  /**
+   * Holds live arrivals for a fresh window on its way. Answers this hold's claim: a later hold
+   * supersedes it, and `releasePageReplacing` ends only a hold still current.
+   */
+  setPageReplacing: (roomId: number) => {
+    const claim = ++replacingClaim;
+
+    replacingClaims.set(roomId, claim);
+    apply((state) => reduce.setPageReplacing(state, roomId));
+
+    return claim;
+  },
+  /** Whether `claim` is still the room's hold on live arrivals, and nothing has ended it. */
+  holdsPageReplacing: (roomId: number, claim: number) =>
+    replacingClaims.get(roomId) === claim && store.getState().timelines[roomId]?.arrived != null,
+  /** Ends the hold `claim` took when its page will never land; a newer hold is left alone. */
+  releasePageReplacing: (roomId: number, claim: number) => {
+    if (replacingClaims.get(roomId) !== claim) return;
+
+    replacingClaims.delete(roomId);
+    apply((state) => reduce.clearPageReplacing(state, roomId));
+  },
   clearUnreadDivider: (roomId: number) =>
     apply((state) => reduce.clearUnreadDivider(state, roomId)),
   moveUnreadDivider: (roomId: number, fromId: number) =>
@@ -911,6 +950,7 @@ export const mutations = {
   /** Back to an empty store (tests). */
   reset: () => {
     heldTickets.length = 0;
+    replacingClaims.clear();
     store.setState(() => settle(initialState), true);
   },
 };

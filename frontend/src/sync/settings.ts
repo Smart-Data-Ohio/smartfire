@@ -455,7 +455,11 @@ export function saveAccountPersonalAppearance(
 export function followNotificationPreferences(): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let viewerId = store.getState().me?.user.id;
+  // The settings revision the viewer's boot read saw: preferences at it are what the boot's
+  // sidebar counted.
+  let bootRevision = store.getState().me?.preferences.settingsRevision;
   let held = store.getState().sidebar.notificationPreferences;
+  let heldClock = store.getState().sidebar.serverClock;
 
   const refreshSidebar = () => {
     const clock = sidebarRowClock();
@@ -475,7 +479,9 @@ export function followNotificationPreferences(): () => void {
 
   const schedule = () => {
     clearTimeout(timer);
-    const now = serverNow(store.getState().sidebar.serverClock);
+    const { serverClock, notificationClock = 0 } = store.getState().sidebar;
+    // Deadlines the clock already reached (a timer's own) are past.
+    const now = Math.max(serverNow(serverClock), notificationClock);
 
     const ends = [
       ...Object.values(held?.roomMuteUntil ?? {}),
@@ -486,13 +492,15 @@ export function followNotificationPreferences(): () => void {
       .filter((end) => end > now);
 
     if (ends.length === 0) return;
+    const next = Math.min(...ends);
     timer = setTimeout(
       () => {
-        mutations.tickNotificationClock();
+        // A timer can fire a fraction of a millisecond early: the mute it was set for has ended.
+        mutations.tickNotificationClock(next);
         refreshSidebar();
         schedule();
       },
-      Math.min(Math.min(...ends) - now, 2_147_483_647),
+      Math.min(next - now, 2_147_483_647),
     );
   };
 
@@ -501,21 +509,32 @@ export function followNotificationPreferences(): () => void {
 
     if (currentId !== viewerId) {
       viewerId = currentId;
+      bootRevision = state.me?.preferences.settingsRevision;
       refresh();
     }
 
     // An unchanged reread keeps the held object (`setNotificationPreferences`), so a tab focus or
-    // resync that changed nothing reads no sidebar. The first preferences after boot change nothing
-    // the boot's own sidebar read (landed or on its way) didn't already count.
+    // resync that changed nothing reads no sidebar. The first preferences change nothing the
+    // boot's own sidebar read (landed or on its way) didn't already count, unless settings moved
+    // past the revision the boot saw (a mute before the first settings read answered).
     if (state.sidebar.notificationPreferences !== held) {
-      const first = held === undefined;
+      const counted =
+        held === undefined &&
+        bootRevision !== undefined &&
+        state.me?.preferences.settingsRevision === bootRevision &&
+        (state.sidebar.status === "loading" || state.sidebar.status === "ready");
 
       held = state.sidebar.notificationPreferences;
+      heldClock = state.sidebar.serverClock;
       schedule();
 
-      if (!first || state.sidebar.status === "idle" || state.sidebar.status === "error") {
+      if (!counted) {
         refreshSidebar();
       }
+    } else if (state.sidebar.serverClock !== heldClock) {
+      // A new server time sample moves when the held mutes end.
+      heldClock = state.sidebar.serverClock;
+      schedule();
     }
   });
 

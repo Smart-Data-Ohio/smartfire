@@ -21,6 +21,36 @@
     }
   }
 
+  /* The dock's minimum while the full dock (huddle.css) loads, or when it can't: the status,
+     mute and leave in one row. */
+  .huddle-dock-fallback {
+    margin: 0 var(--space-2) var(--space-2);
+    padding: var(--space-2);
+    border-radius: 10px;
+    box-shadow: inset 0 0 0 1px var(--border);
+    font-size: var(--text-meta);
+  }
+
+  .huddle-dock-fallback[data-compact] {
+    margin: 0;
+    padding: 2px var(--space-1) 2px var(--space-3);
+    border-radius: 0;
+  }
+
+  .huddle-dock-fallback .huddle-dock-head {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+  }
+
+  .huddle-dock-fallback .huddle-dock-status {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   /* ── The header launcher ────────────────────────────────────────────────── */
 
   .huddle-launch {

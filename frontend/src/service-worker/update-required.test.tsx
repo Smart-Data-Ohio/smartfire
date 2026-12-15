@@ -51,6 +51,25 @@ describe("module-load update recovery", () => {
     expect(state.result.current).toBe(true);
   });
 
+  it("renders the given stand-in when a lazy module's resource is missing", async () => {
+    const { lazyForUpdate } = await import("./lazy.ts");
+
+    const Missing = lazyForUpdate<{ readonly name: string }>(
+      () => Promise.reject(new TypeError("Failed to fetch dynamically imported module")),
+      ({ name }) => <p>Stand-in for {name}</p>,
+    );
+
+    await act(async () => {
+      render(
+        <Suspense fallback={<span>Loading feature</span>}>
+          <Missing name="the dock" />
+        </Suspense>,
+      );
+    });
+
+    expect(screen.getByText("Stand-in for the dock").isConnected).toBe(true);
+  });
+
   it("signals failed non-React loaders while preserving their existing error handling", async () => {
     const update = await import("./update-required.ts");
     const failure = new TypeError("Failed to fetch dynamically imported module");

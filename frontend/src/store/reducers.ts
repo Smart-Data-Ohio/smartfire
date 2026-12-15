@@ -851,6 +851,17 @@ export function setPageReplacing(state: State, roomId: number): State {
   return withTimeline(state, roomId, { ...timelineOf(state, roomId), arrived: [] });
 }
 
+/** The fresh window will not land: live messages are no longer held for it. */
+export function clearPageReplacing(state: State, roomId: number): State {
+  const timeline = state.timelines[roomId];
+
+  if (timeline === undefined || timeline.arrived === null) {
+    return state;
+  }
+
+  return withTimeline(state, roomId, { ...timeline, arrived: null });
+}
+
 /** As `setPageReplacing`, for a thread's replies. */
 export function setThreadPageReplacing(state: State, threadId: number): State {
   const timeline = state.threadTimelines[threadId] ?? emptyTimeline;

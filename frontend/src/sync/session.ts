@@ -254,6 +254,8 @@ const readPresence = Effect.fnUntraced(function* (ids: readonly number[]) {
  */
 interface EarlyPage {
   readonly cursor: PageCursor;
+  /** The hold on live arrivals taken before the read went out, which its page lands with. */
+  readonly claim: number;
   readonly fiber: Fiber.Fiber<
     Effect.Success<ReturnType<typeof messages>>,
     Effect.Error<ReturnType<typeof messages>>
@@ -309,10 +311,19 @@ const loadFirstPage = Effect.fnUntraced(function* (
     cursor = { around: unread.firstUnreadMessageId };
   }
 
+  // The early page keeps the arrivals held since it went out, unless a newer fresh window took
+  // the hold or something ended it; then it may miss them, so the page is asked for again.
+  const earlyHeld =
+    early !== null &&
+    sameCursor(early.cursor, cursor) &&
+    mutations.holdsPageReplacing(roomId, early.claim);
+
+  if (!earlyHeld) {
+    mutations.setPageReplacing(roomId);
+  }
+
   const firstPage =
-    early !== null && sameCursor(early.cursor, cursor)
-      ? Fiber.join(early.fiber)
-      : messages(roomId, cursor);
+    early !== null && earlyHeld ? Fiber.join(early.fiber) : messages(roomId, cursor);
 
   yield* firstPage.pipe(
     // A send from here while the page loaded lands at the present, beyond a window opened at the
@@ -361,7 +372,6 @@ const loadTimeline = Effect.fnUntraced(function* (
     return;
   }
 
-  mutations.setPageReplacing(roomId);
   yield* loadFirstPage(roomId, token, detail.unread, load, early);
 });
 
@@ -405,6 +415,31 @@ let retryRejectedLoad: (roomId: number, token: number) => Effect.Effect<void, ne
 const readRoom = Effect.fnUntraced(function* (roomId: number, token: number) {
   if (!sameVisit(roomId, token)) return;
 
+  // The first page goes out beside the detail when its cursor is already known; it is left
+  // (and interrupted with this read) when the detail puts the page elsewhere.
+  const open = visits.get(roomId);
+  const cursor = open === undefined ? undefined : expectedCursor(roomId, open.focusMessageId);
+
+  if (cursor === undefined) {
+    return yield* readRoomDetail(roomId, token, null);
+  }
+
+  // Live messages are held from before the page goes out, so one posted after the server read
+  // the page joins it. A read that ends without landing it lets them go.
+  const claim = mutations.setPageReplacing(roomId);
+
+  yield* Effect.forkChild(messages(roomId, cursor)).pipe(
+    Effect.flatMap((fiber) => readRoomDetail(roomId, token, { cursor, claim, fiber })),
+    Effect.ensuring(Effect.sync(() => mutations.releasePageReplacing(roomId, claim))),
+  );
+});
+
+/** `readRoom` after its early page (if any) went out. */
+const readRoomDetail = Effect.fnUntraced(function* (
+  roomId: number,
+  token: number,
+  early: EarlyPage | null,
+) {
   const rowsSince = yield* rowTicket;
 
   const open = visits.get(roomId);
@@ -414,15 +449,6 @@ const readRoom = Effect.fnUntraced(function* (roomId: number, token: number) {
   if (open !== undefined && open.token === token) {
     visits.set(roomId, { ...open, load, sendRevision: roomSendRevision(roomId) });
   }
-
-  // The first page goes out beside the detail when its cursor is already known; it is left
-  // (and interrupted with this read) when the detail puts the page elsewhere.
-  const cursor = open === undefined ? undefined : expectedCursor(roomId, open.focusMessageId);
-
-  const early: EarlyPage | null =
-    cursor === undefined
-      ? null
-      : { cursor, fiber: yield* Effect.forkChild(messages(roomId, cursor)) };
 
   const loaded = yield* Effect.result(room(roomId));
 
