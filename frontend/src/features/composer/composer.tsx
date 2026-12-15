@@ -415,7 +415,9 @@ export function Composer({
     requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }));
   }, [replySeq]);
 
-  // Grow with the text; CSS caps it at half the viewport and scrolls beyond that.
+  // Grow with the text; CSS caps it at half the viewport and scrolls beyond that. Only what
+  // changes the textarea's content (or remounts it, `entry`) re-measures: the reflow is forced.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: text, placeholder and entry change what scrollHeight measures
   useLayoutEffect(() => {
     const textarea = textareaRef.current;
 
@@ -431,7 +433,7 @@ export function Composer({
       setCaret(restore);
       setRestore(null);
     }
-  });
+  }, [text, placeholder, entry, restore]);
 
   // The text comes back when a typed command's fields close (sent, or Esc to plain text).
   const hadEntry = useRef(false);

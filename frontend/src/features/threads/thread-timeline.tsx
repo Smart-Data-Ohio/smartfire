@@ -12,6 +12,7 @@ import { Skeleton, SkeletonReveal } from "../../ui/skeleton.tsx";
 import { useCardsChunkLoaded } from "../cards/card-slot.tsx";
 import { useListEdges } from "../messages/list-edges.ts";
 import { IgnoredGate, IgnoredNotice, useIgnoredReveal } from "../messages/message-content.tsx";
+import { useToday } from "../messages/use-today.ts";
 import { useViewportAnchor } from "../messages/viewport-anchor.ts";
 import { PaneError } from "../panes/pane-states.tsx";
 import { DayDivider } from "../room/dividers.tsx";
@@ -189,7 +190,7 @@ export function ThreadTimeline({
     return entry === undefined ? [] : [entry];
   });
 
-  const now = Date.now();
+  const today = useToday();
   const loaded = ready && timeline.status === "ready";
   const introFirst = intro !== undefined;
 
@@ -205,7 +206,7 @@ export function ThreadTimeline({
         timeline,
         messages,
         pending,
-        now,
+        now: today,
         introFirst,
         revealed: reveal.revealed,
         focusId: reveal.focusId,
@@ -384,7 +385,7 @@ export function ThreadTimeline({
             groupStart={item.groupStart}
             mentionsMe={mentionsViewer(item.message.bodyHtml, viewerId)}
             focused={item.message.id === focusMessageId}
-            live={created > openedAt && now - created < LIVE_WINDOW_MS}
+            live={created > openedAt && Date.now() - created < LIVE_WINDOW_MS}
             inThread
             onNavigate={takeControl}
           />

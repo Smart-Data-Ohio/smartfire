@@ -382,7 +382,23 @@ describe("sidebarTotals", () => {
     );
 
     // "ops" reads as unread too: its ping bolds it, so the rail's dot agrees with the row.
-    expect(totals).toEqual({ unreadRooms: 5, mentions: 1 + 2 + 4 + 1 + 1 });
+    expect(totals).toEqual({
+      unreadRooms: 5,
+      mentions: 1 + 2 + 4 + 1 + 1,
+      directMentions: 2 + 1,
+    });
+  });
+
+  it("counts each sidebar state once, however many selectors ask", () => {
+    const sidebar = sidebarOf([row(1, "alpha", { unread: 3, mentions: 1 })]);
+    const first = sidebarTotals(sidebar);
+
+    expect(sidebarTotals(sidebar)).toBe(first);
+
+    const changed = { ...sidebar, rows: { ...sidebar.rows } };
+
+    expect(sidebarTotals(changed)).not.toBe(first);
+    expect(sidebarTotals(changed)).toEqual(first);
   });
 });
 
@@ -410,8 +426,8 @@ describe("sidebarTotals through pending changes", () => {
       overlay: { memberships: { 3: { involvement: "nothing" } }, categories: {} },
     };
 
-    expect(sidebarTotals(base)).toEqual({ unreadRooms: 3, mentions: 5 });
-    expect(sidebarTotals(pending)).toEqual({ unreadRooms: 1, mentions: 2 });
+    expect(sidebarTotals(base)).toEqual({ unreadRooms: 3, mentions: 5, directMentions: 2 });
+    expect(sidebarTotals(pending)).toEqual({ unreadRooms: 1, mentions: 2, directMentions: 0 });
     expect(sidebarTotals(quiet).mentions).toBe(3);
   });
 });
@@ -441,7 +457,11 @@ describe("rowUnread", () => {
     expect(rowPillCount(mutedPing)).toBe(1);
     expect(rowState(mutedPing, false)).toBe("unread");
     expect(sectionUnread([pinged])).toEqual({ unread: true, count: 1 });
-    expect(sidebarTotals(sidebarOf([pinged, mutedPing]))).toEqual({ unreadRooms: 2, mentions: 2 });
+    expect(sidebarTotals(sidebarOf([pinged, mutedPing]))).toEqual({
+      unreadRooms: 2,
+      mentions: 2,
+      directMentions: 0,
+    });
     // "nothing" never notifies, so a stale server count neither bolds nor counts.
     expect(rowUnread(row(6, "quiet", { involvement: "nothing", notifications: 2 }))).toBe(false);
     expect(rowUnread(row(1, "general"))).toBe(false);

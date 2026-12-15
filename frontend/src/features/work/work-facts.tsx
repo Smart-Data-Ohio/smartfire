@@ -22,7 +22,7 @@ import {
   WORK_STATUSES,
   workStatusLabel,
 } from "./work-format.ts";
-import "./work.css";
+import "./work-facts.css";
 
 // The four real labels hold the pill's width; the rare unknown one simply widens it.
 const STATUS_LABELS = WORK_STATUSES.map((status) => WORK_STATUS_LABEL[status]);

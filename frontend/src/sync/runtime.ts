@@ -887,15 +887,17 @@ export const actions = {
     runAction(messageViewActions.ensureUsers(ids)),
 
   /**
-   * Loads boot data, me, the sidebar and presence, then starts the sync engine. Idempotent; the
-   * promise rejects (and a later call tries again) only when boot data or `me` can't be had.
+   * Loads boot data, me and the sidebar, then starts the sync engine while presence loads.
+   * Idempotent; the promise rejects (and a later call tries again) only when boot data or `me`
+   * can't be had.
    */
   start(): Promise<void> {
     started ??= runtime.runPromise(session.start()).then(
-      () => {
+      (readPresence) => {
         // Before the engine's first `hello`, which counts as input.
         withBuiltPresence(attachQueuedActiveListeners);
         runtime.runFork(runEngine);
+        runtime.runFork(readPresence);
         // Runs once per page: `started` is kept after it succeeds.
         keepPushSubscriptionFresh();
       },

@@ -58,14 +58,46 @@ describe("the welcome store", () => {
     expect(store.getState().welcome?.messageHtml).toBeNull();
   });
 
-  it("follows changes once however often it's asked", () => {
+  it("follows changes once however often it's asked", async () => {
     const fake = source();
     const { ensure } = createWelcomeStore(fake);
 
     ensure();
+    fake.reads[0]?.resolve(welcome(null));
+    await Promise.resolve();
     ensure();
     fake.stale();
     expect(fake.reads).toHaveLength(3);
+  });
+
+  it("shares one read among views mounting together", async () => {
+    const fake = source();
+    const { store, ensure } = createWelcomeStore(fake);
+
+    // The home view, the sidebar's welcome and its destinations mount in one commit.
+    ensure();
+    ensure();
+    ensure();
+    expect(fake.reads).toHaveLength(1);
+
+    fake.reads[0]?.resolve(welcome("<p>Hi</p>"));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(store.getState().status).toBe("ready");
+
+    // A view mounting later reads it again.
+    ensure();
+    expect(fake.reads).toHaveLength(2);
+  });
+
+  it("still reads again on a change while a mount's read is on its way", () => {
+    const fake = source();
+    const { ensure } = createWelcomeStore(fake);
+
+    ensure();
+    fake.stale();
+    ensure();
+    expect(fake.reads).toHaveLength(2);
   });
 
   it("keeps the newest answer when reads overlap", async () => {

@@ -1,18 +1,19 @@
 import { useNavigate, useParams, useRouter } from "@tanstack/react-router";
-import { useEffect } from "react";
+import { Suspense, useEffect } from "react";
+import { lazyForUpdate as lazy } from "../../service-worker/lazy.ts";
 import { store, useStore } from "../../store/store.ts";
 import { actions } from "../../sync/runtime.ts";
 import { Button } from "../../ui/button.tsx";
-import { BoardView } from "../boards/board-view.tsx";
 import { Composer } from "../composer/composer.tsx";
 import { FizzyCardOverlay } from "../fizzy/fizzy-card-overlay.tsx";
 import { JoinBanner } from "../huddle/call-alerts.tsx";
-import { CallView } from "../huddle/call-view.tsx";
 import { useCallViewCovers } from "../huddle/call-view-cover.ts";
+import { LazyCallView } from "../huddle/lazy-call-view.tsx";
 import { useTheaterChat } from "../huddle/theater-chat.ts";
 import { RightPane } from "../panes/right-pane.tsx";
 import { usePhoneLayout, useRightPaneView, useRoomPaneLifecycle } from "../panes/use-right-pane.ts";
 import { RoomSettingsHost } from "../rooms/room-settings-host.tsx";
+import { PageLoading } from "../shell/page-loading.tsx";
 import { prefetchThreadMemberships } from "../threads/prefetch.ts";
 import { JoinRoom } from "./join-preview.tsx";
 import type { RoomAccess } from "./message-destination.ts";
@@ -20,6 +21,13 @@ import { followPermalink } from "./permalink-follow.ts";
 import { RoomHeader } from "./room-header.tsx";
 import { Timeline } from "./timeline.tsx";
 import "./room.css";
+
+/** A board's posts, in their own chunk (with boards.css) so chat rooms never load them. */
+const BoardView = lazy(async () => {
+  const module = await import("../boards/board-view.tsx");
+
+  return { default: module.BoardView };
+});
 
 /**
  * Member when the sidebar or the room detail says so. A ready sidebar that omits the room, or a
@@ -177,11 +185,13 @@ function RoomPane({ roomId, focusMessageId }: RoomPaneProps) {
         <div className="room-part" inert={callCovers}>
           <RoomHeader roomId={roomId} />
         </div>
-        <CallView roomId={roomId} />
+        <LazyCallView roomId={roomId} />
         <div className="room-part" inert={callCovers && !chatBeside}>
           <JoinBanner roomId={roomId} />
           {kind === "board" ? (
-            <BoardView roomId={roomId} />
+            <Suspense fallback={<PageLoading />}>
+              <BoardView roomId={roomId} />
+            </Suspense>
           ) : (
             <>
               <Timeline roomId={roomId} focusMessageId={focusMessageId} />

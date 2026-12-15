@@ -8,6 +8,7 @@ import { focusSiblingRow, ListRow } from "../destinations/list-row.tsx";
 import { threadTitle, timeAgo } from "../threads/thread-format.ts";
 import { WorkLinks, WorkOwner, WorkStatusPill } from "./work-facts.tsx";
 import { workStatusLabel } from "./work-format.ts";
+import "./work.css";
 
 interface WorkRowProps {
   readonly row: WorkListRow;

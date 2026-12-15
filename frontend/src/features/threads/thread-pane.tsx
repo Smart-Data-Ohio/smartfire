@@ -30,6 +30,7 @@ import {
 import { THREAD_STATUS_LABEL, threadTitle } from "./thread-format.ts";
 import { foreignThreadHref } from "./thread-target.ts";
 import { ThreadTimeline } from "./thread-timeline.tsx";
+import "./threads.css";
 
 const DELETED = "This thread was deleted.";
 

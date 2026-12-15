@@ -14,6 +14,7 @@ import { PaneFrame } from "../panes/pane-frame.tsx";
 import { PaneEmpty } from "../panes/pane-states.tsx";
 import { MessageRow } from "../room/message-row.tsx";
 import { ThreadSkeleton } from "./thread-timeline.tsx";
+import "./threads.css";
 
 /** A thread's default name, as the server makes it: the parent's first line, up to 100 characters. */
 export function defaultThreadName(markdown: string | null, bodyHtml: string): string {

@@ -123,6 +123,19 @@ it("refuses files above the workspace limit before adding them to the attachment
   expect(toastSnapshot().at(-1)?.description).toBe('"large.bin" exceeds the 1 MB upload limit.');
 });
 
+it("re-measures the textarea's height when its text changes, not on unrelated renders", () => {
+  render(<Composer roomId={ROOM} placeholder="Message" />);
+  const input = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+  const height = vi.spyOn(input.style, "height", "set");
+
+  fireEvent.focus(input);
+  fireEvent.blur(input);
+  expect(height).not.toHaveBeenCalled();
+
+  fireEvent.change(input, { target: { value: "Grow" } });
+  expect(height).toHaveBeenCalledWith("auto");
+});
+
 describe("polls in the composer", () => {
   it("posts a poll to the active thread and preserves its draft on refusal", async () => {
     store.setState({ threads: { 7: pollThread("active") } });

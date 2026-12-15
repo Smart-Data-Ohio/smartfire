@@ -10,6 +10,7 @@ import { useNow } from "../threads/use-now.ts";
 import { useAgentLedger } from "./agent-hooks.ts";
 import { LEDGER_FILTERS, ledgerEmptyText, ledgerFilterOf } from "./ledger-format.ts";
 import { LedgerRow } from "./ledger-row.tsx";
+import "./agents.css";
 
 interface AgentLedgerProps {
   readonly agentId: number;

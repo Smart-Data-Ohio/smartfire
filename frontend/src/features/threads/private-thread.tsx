@@ -1,7 +1,7 @@
 /** The private-thread mark: a lock wherever a private thread is listed or shown. */
 import { useStore } from "../../store/store.ts";
 import { Icon } from "../../ui/icons/icon.tsx";
-import "./threads.css";
+import "./thread-marks.css";
 
 /** Whether the thread is held and private. */
 export function usePrivateThread(threadId: number | null): boolean {

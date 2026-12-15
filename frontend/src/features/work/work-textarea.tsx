@@ -1,4 +1,5 @@
 import { type ComponentPropsWithRef, useId } from "react";
+import "./work.css";
 
 interface WorkTextAreaProps extends Omit<ComponentPropsWithRef<"textarea">, "id"> {
   readonly label: string;

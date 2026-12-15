@@ -8,7 +8,7 @@ import { useEnsureUsers } from "./ensure-users.ts";
 import { PrivateGlyph } from "./private-thread.tsx";
 import { lastReplyLabel, replyCountLabel, threadTitle } from "./thread-format.ts";
 import { useNow } from "./use-now.ts";
-import "./threads.css";
+import "./thread-marks.css";
 
 const NO_IDS: readonly number[] = [];
 

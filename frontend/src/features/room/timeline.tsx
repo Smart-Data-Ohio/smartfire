@@ -15,6 +15,7 @@ import { useListEdges } from "../messages/list-edges.ts";
 import { IgnoredNotice, useIgnoredReveal } from "../messages/message-content.tsx";
 import { isUnreadHeld, releaseUnread } from "../messages/unread-hold.ts";
 import { useChatSounds } from "../messages/use-chat-sounds.ts";
+import { useToday } from "../messages/use-today.ts";
 import { useViewportAnchor } from "../messages/viewport-anchor.ts";
 import { DayDivider, RoomIntro, UnreadDivider } from "./dividers.tsx";
 import { useFollowPosted } from "./follow-posted.ts";
@@ -169,7 +170,7 @@ export function Timeline({ roomId, focusMessageId }: TimelineProps) {
     return entry === undefined ? [] : [entry];
   });
 
-  const now = Date.now();
+  const today = useToday();
 
   const navigation = useLocation({
     select: (location) => location.state.__TSR_key ?? location.href,
@@ -182,7 +183,7 @@ export function Timeline({ roomId, focusMessageId }: TimelineProps) {
     timeline,
     messages,
     pending,
-    now,
+    now: today,
     revealed: reveal.revealed,
     focusId: reveal.focusId,
     ignores,
@@ -765,7 +766,7 @@ export function Timeline({ roomId, focusMessageId }: TimelineProps) {
             groupStart={item.groupStart}
             mentionsMe={mentionsViewer(item.message.bodyHtml, viewerId)}
             focused={item.message.id === focusMessageId}
-            live={created > openedAt && now - created < LIVE_WINDOW_MS}
+            live={created > openedAt && Date.now() - created < LIVE_WINDOW_MS}
             onNavigate={(allowEnd) => {
               claimReader();
               takeControl(allowEnd);

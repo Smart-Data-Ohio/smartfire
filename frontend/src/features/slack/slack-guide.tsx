@@ -3,7 +3,7 @@ import type { SlackPersonal } from "../../gen/SlackPersonal.ts";
 import type { SlackRunMode } from "../../gen/SlackRunMode.ts";
 import type { SlackRunStatus } from "../../gen/SlackRunStatus.ts";
 import { Icon } from "../../ui/icons/icon.tsx";
-import "./slack.css";
+import "./slack-prompt.css";
 
 export type GuideStepNumber = 1 | 2 | 3 | 4;
 

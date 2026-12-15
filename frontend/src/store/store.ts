@@ -69,6 +69,7 @@ import type {
   User,
   UserPresence,
 } from "./model.ts";
+import { sameNotificationSettings } from "./notification-preferences.ts";
 import * as organize from "./organize.ts";
 import * as reduce from "./reducers.ts";
 import {
@@ -82,6 +83,7 @@ import {
 import * as savedList from "./saved-list.ts";
 import * as scheduled from "./scheduled.ts";
 import { sampleServerClock, serverNow } from "./server-clock.ts";
+import { settleWith } from "./settle.ts";
 import { initialState, type State } from "./state.ts";
 import * as threads from "./threads.ts";
 import * as work from "./work.ts";
@@ -128,23 +130,40 @@ export function useStore<T>(selector: (state: State) => T): T {
   return useZustandStore(store, selector);
 }
 
+/** Each id list's last pick, with the messages it was picked from. */
+const pickedMessages = new WeakMap<
+  readonly number[],
+  { readonly messages: State["messages"]; readonly picked: Readonly<Record<number, MessageDTO>> }
+>();
+
+/** The messages among `ids` the store holds; picked again only when the store's messages change. */
+function messagesIn(state: State, ids: readonly number[]) {
+  const held = pickedMessages.get(ids);
+
+  if (held !== undefined && held.messages === state.messages) {
+    return held.picked;
+  }
+
+  const picked: Record<number, MessageDTO> = {};
+
+  for (const id of ids) {
+    const message = state.messages[id];
+
+    if (message !== undefined) {
+      picked[id] = message;
+    }
+  }
+
+  pickedMessages.set(ids, { messages: state.messages, picked });
+
+  return picked;
+}
+
 /** The messages among `ids` the store holds, as a record that only changes when one of them does. */
 export function useMessagesIn(ids: readonly number[]): Readonly<Record<number, MessageDTO>> {
   return useZustandStore(
     store,
-    useShallow((state: State) => {
-      const picked: Record<number, MessageDTO> = {};
-
-      for (const id of ids) {
-        const message = state.messages[id];
-
-        if (message !== undefined) {
-          picked[id] = message;
-        }
-      }
-
-      return picked;
-    }),
+    useShallow((state: State) => messagesIn(state, ids)),
   );
 }
 
@@ -154,8 +173,14 @@ export function useMessagesIn(ids: readonly number[]): Readonly<Record<number, M
  */
 const heldTickets: number[] = [];
 
-/** Every change ends by forgetting the row touches no request in flight is older than. */
-const settle = (state: State) => agents.reconcileAgentBadges(pruneTouches(state, heldTickets[0]));
+/**
+ * Every change ends by forgetting the row touches no request in flight is older than, and
+ * squaring agent badges with their statuses.
+ */
+const settle = settleWith(
+  { pruneTouches, reconcileAgentBadges: agents.reconcileAgentBadges },
+  () => heldTickets[0],
+);
 
 /** Applies one change; none lands once the account changed under the page (see `accountChanged`). */
 const apply = (change: (state: State) => State) =>
@@ -312,12 +337,17 @@ export const mutations = {
   ) =>
     apply((state) => {
       const serverClock = sampleServerClock(evaluatedAt, state.sidebar.serverClock);
+      const held = state.sidebar.notificationPreferences;
 
       return {
         ...state,
         sidebar: {
           ...state.sidebar,
-          notificationPreferences,
+          // An unchanged reread keeps the held object, so what follows it sees no change.
+          notificationPreferences:
+            held !== undefined && sameNotificationSettings(held, notificationPreferences)
+              ? held
+              : notificationPreferences,
           serverClock,
           notificationClock: serverClock.serverAt,
         },

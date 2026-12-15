@@ -160,3 +160,66 @@ export function notificationRow(
     threadNotificationCount: muted ? 0 : row.threadNotificationCount,
   };
 }
+
+function sameEntries<Value extends string | null>(
+  left: Readonly<Record<string, Value>>,
+  right: Readonly<Record<string, Value>>,
+): boolean {
+  const keys = Object.keys(left);
+
+  return (
+    keys.length === Object.keys(right).length &&
+    keys.every((key) => Object.hasOwn(right, key) && left[key] === right[key])
+  );
+}
+
+function sameList<Item>(
+  left: readonly Item[],
+  right: readonly Item[],
+  same: (left: Item, right: Item) => boolean,
+): boolean {
+  return (
+    left.length === right.length &&
+    left.every((item, index) => {
+      const other = right[index];
+
+      return other !== undefined && same(item, other);
+    })
+  );
+}
+
+/** Whether two reads of the notification settings say the same thing. */
+export function sameNotificationSettings(
+  left: NotificationSettings,
+  right: NotificationSettings,
+): boolean {
+  return (
+    left.defaultNotificationLevel === right.defaultNotificationLevel &&
+    left.dndEnabled === right.dndEnabled &&
+    left.quietHoursEnabled === right.quietHoursEnabled &&
+    left.quietHoursStart === right.quietHoursStart &&
+    left.quietHoursEnd === right.quietHoursEnd &&
+    left.meetingDndEnabled === right.meetingDndEnabled &&
+    left.oooNotifyEnabled === right.oooNotifyEnabled &&
+    left.messageSound === right.messageSound &&
+    sameEntries(left.roomNotificationLevels, right.roomNotificationLevels) &&
+    sameEntries(left.roomMuteUntil, right.roomMuteUntil) &&
+    sameEntries(left.roomCategoryMuteUntil, right.roomCategoryMuteUntil) &&
+    sameEntries(left.workspaceCategoryMuteUntil, right.workspaceCategoryMuteUntil) &&
+    sameList(left.keywordAlerts, right.keywordAlerts, (a, b) => a === b) &&
+    sameList(
+      left.allowedPeople,
+      right.allowedPeople,
+      (a, b) => a.userId === b.userId && a.name === b.name,
+    ) &&
+    sameList(
+      left.inbox,
+      right.inbox,
+      (a, b) =>
+        a.key === b.key &&
+        a.label === b.label &&
+        a.description === b.description &&
+        a.enabled === b.enabled,
+    )
+  );
+}

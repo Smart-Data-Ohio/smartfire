@@ -856,3 +856,48 @@ it("persists personal category mutes, unmutes without touching room mutes, and s
     true,
   );
 });
+
+it("reads the sidebar again only when a settings reread changes the preferences", async () => {
+  const roomId = SEED_IDS.rooms.general;
+  await settings.updateNotifications({ roomMute: { roomId, duration: "off" } });
+  mutations.reset();
+  mutations.setSidebarLoading();
+  mutations.loadSidebar(await runAction(sidebar()), sidebarRowClock());
+  mutations.setMe(await runAction(me()));
+
+  const reads: string[] = [];
+  intercept = async (input, init) => {
+    const path = new URL(String(input), "http://campfire.test").pathname;
+
+    if (path.endsWith("/sidebar") || path.endsWith("/activity/unread_count")) reads.push(path);
+
+    return fetch(input, init);
+  };
+
+  const stop = followNotificationPreferences();
+
+  try {
+    // The boot's first settings read: the boot's sidebar already counted these preferences.
+    await vi.waitFor(() => expect(store.getState().sidebar.notificationPreferences).toBeDefined());
+    const first = store.getState().sidebar.notificationPreferences;
+
+    // A tab focus rereads unchanged settings: the held preferences stay the same object.
+    document.dispatchEvent(new Event("visibilitychange"));
+    await settings.load();
+    emitResync(["user"]);
+    await settings.load();
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    expect(store.getState().sidebar.notificationPreferences).toBe(first);
+    expect(reads).toEqual([]);
+
+    // A real change (a new mute deadline) reads the sidebar and the badge again.
+    await settings.updateNotifications({ roomMute: { roomId, duration: "minutes15" } });
+    await vi.waitFor(() =>
+      expect(reads.toSorted()).toEqual(["/api/v1/activity/unread_count", "/api/v1/sidebar"]),
+    );
+  } finally {
+    stop();
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    await settings.updateNotifications({ roomMute: { roomId, duration: "off" } });
+  }
+});

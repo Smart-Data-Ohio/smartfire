@@ -12,6 +12,7 @@ import { audioOutputSupported, type DeviceLists, EMPTY_LABEL } from "./engine/de
 import { type DevicePreferences, loadShareQuality } from "./engine/preferences.ts";
 import { knownStreamQuality, STREAM_QUALITIES } from "./engine/screen-quality.ts";
 import type { DeviceKind } from "./engine/transport.ts";
+import "./huddle.css";
 
 const LABELS: Readonly<Record<DeviceKind, string>> = {
   audioinput: "Microphone",

@@ -504,10 +504,18 @@ export function followNotificationPreferences(): () => void {
       refresh();
     }
 
+    // An unchanged reread keeps the held object (`setNotificationPreferences`), so a tab focus or
+    // resync that changed nothing reads no sidebar. The first preferences after boot change nothing
+    // the boot's own sidebar read (landed or on its way) didn't already count.
     if (state.sidebar.notificationPreferences !== held) {
+      const first = held === undefined;
+
       held = state.sidebar.notificationPreferences;
       schedule();
-      refreshSidebar();
+
+      if (!first || state.sidebar.status === "idle" || state.sidebar.status === "error") {
+        refreshSidebar();
+      }
     }
   });
 

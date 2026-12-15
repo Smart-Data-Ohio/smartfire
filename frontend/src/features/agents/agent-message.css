@@ -1,0 +1,188 @@
+/* Agents in the conversation: links to a profile and the steps under an agent's message. */
+@layer app {
+  /* ── Links to a profile ─────────────────────────────────────────────── */
+
+  .agent-link {
+    color: inherit;
+    text-decoration: none;
+  }
+
+  .agent-link:hover .message-author {
+    text-decoration: underline;
+  }
+
+  /* ── Steps under an agent's message ─────────────────────────────────── */
+
+  .steps {
+    margin-top: var(--space-1);
+    max-width: 640px;
+  }
+
+  .steps-toggle.button {
+    height: auto;
+    min-height: 24px;
+    max-width: 100%;
+    padding: 2px var(--space-1-5);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+    font-weight: var(--weight-regular);
+  }
+
+  .steps-summary {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1-5);
+    min-width: 0;
+  }
+
+  .steps-count {
+    color: var(--text);
+    font-weight: var(--weight-medium);
+    white-space: nowrap;
+  }
+
+  .steps-current {
+    min-width: 0;
+    overflow: hidden;
+    color: var(--agent-text);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .steps-failed {
+    color: var(--danger-text);
+    white-space: nowrap;
+  }
+
+  .steps-total {
+    color: var(--text-faint);
+  }
+
+  .steps-chevron {
+    color: var(--text-faint);
+  }
+
+  .steps-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1-5);
+    margin: var(--space-1-5) 0 0;
+    padding: var(--space-1-5) var(--space-3);
+    border-left: 2px solid var(--agent-soft);
+    list-style: none;
+  }
+
+  .step {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-2);
+    font-size: var(--text-meta);
+  }
+
+  .step-icon {
+    display: inline-grid;
+    flex-shrink: 0;
+    place-items: center;
+    height: 18px;
+    color: var(--text-faint);
+  }
+
+  .step-icon[data-status="running"] {
+    color: var(--agent);
+  }
+
+  .step-icon[data-status="done"] {
+    color: var(--success-text);
+  }
+
+  .step-icon[data-status="failed"] {
+    color: var(--danger-text);
+  }
+
+  /* A running step's ring turns slowly; a transform only, and still under reduced motion. */
+  .step-icon[data-status="running"] svg {
+    animation: step-turn calc(var(--duration-spin) * 2) linear infinite;
+  }
+
+  @keyframes step-turn {
+    to {
+      rotate: 1turn;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    :root:not([data-motion="full"]) .step-icon[data-status="running"] svg {
+      animation: none;
+    }
+  }
+
+  :root[data-motion="reduce"] .step-icon[data-status="running"] svg {
+    animation: none;
+  }
+
+  .step-main {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .step-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: var(--space-2);
+    line-height: 18px;
+  }
+
+  .step-name {
+    color: var(--text);
+    font-weight: var(--weight-medium);
+    overflow-wrap: anywhere;
+  }
+
+  .step-status,
+  .step-duration {
+    color: var(--text-faint);
+  }
+
+  .step[data-status="failed"] .step-status {
+    color: var(--danger-text);
+  }
+
+  .step[data-status="running"] .step-status {
+    color: var(--agent-text);
+  }
+
+  .step-io {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin: 0;
+    color: var(--text-muted);
+  }
+
+  .step-io > div {
+    display: flex;
+    gap: var(--space-1-5);
+  }
+
+  .step-io dt {
+    flex-shrink: 0;
+    width: 28px;
+    color: var(--text-faint);
+    font-weight: var(--weight-medium);
+  }
+
+  .step-io dd {
+    display: -webkit-box;
+    margin: 0;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+}

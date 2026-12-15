@@ -2,7 +2,7 @@
  * What the UI asks for, as Effect programs. `runtime.ts` runs them for React as `actions`.
  * Failures land in the store (room errors, failed pages, failed sends), so these rarely fail.
  */
-import { Clock, Effect, Option, Predicate, Result } from "effect";
+import { Clock, Effect, Fiber, Option, Predicate, Result } from "effect";
 import { readBoot } from "../api/boot.ts";
 import type { ApiClient } from "../api/client.ts";
 import {
@@ -199,40 +199,89 @@ export function storePresenceIds(state: State, viewerId?: number): readonly numb
 }
 
 /**
- * Boots the store: boot data, me, the sidebar (its failure is shown, not thrown) and presence
- * for the people the sidebar shows. Fails only when boot data or `me` can't be had.
+ * Boots the store: boot data, me and the sidebar (its failure is shown, not thrown). Fails only
+ * when boot data or `me` can't be had. Answers the presence read for the people the sidebar
+ * shows, for the caller to run beside the sync engine's connection rather than before it.
  */
 export const start = Effect.fn("session.start")(function* () {
   mutations.setBoot(yield* readBoot());
   const epoch = settingsEpoch();
-  const account = yield* me();
 
-  if (settingsEpoch() === epoch) mutations.setMe(account);
   mutations.setSidebarLoading();
 
-  const loaded = yield* withRowTicket((since) =>
-    sidebar().pipe(
-      Effect.tap((data) => Effect.sync(() => mutations.loadSidebar(data, since))),
-      Effect.tapError(() => Effect.sync(() => mutations.setSidebarFailed())),
-      Effect.option,
-    ),
+  // Neither read needs the other: `me` and the sidebar go out together. A failed `me` fails the
+  // boot and interrupts the sidebar read.
+  const [account, loaded] = yield* Effect.all(
+    [
+      me().pipe(
+        Effect.tap((account) =>
+          Effect.sync(() => {
+            if (settingsEpoch() === epoch) mutations.setMe(account);
+          }),
+        ),
+      ),
+      withRowTicket((since) =>
+        sidebar().pipe(
+          Effect.tap((data) => Effect.sync(() => mutations.loadSidebar(data, since))),
+          Effect.tapError(() => Effect.sync(() => mutations.setSidebarFailed())),
+          Effect.option,
+        ),
+      ),
+    ],
+    { concurrency: "unbounded" },
   );
 
-  if (Option.isNone(loaded)) {
-    return;
-  }
+  const ids = Option.isNone(loaded) ? [] : presenceIds(loaded.value, account.user.id);
 
-  const ids = presenceIds(loaded.value, account.user.id);
-
-  if (ids.length > 0) {
-    const readGen = mutations.beginPresenceRead();
-
-    yield* presence(ids).pipe(
-      Effect.tap((list) => Effect.sync(() => mutations.setPresence(list.presences, readGen))),
-      Effect.catch((error) => Effect.logWarning("presence lookup failed", error.message)),
-    );
-  }
+  return readPresence(ids);
 });
+
+/** Presence for `ids`; a read that lands after a newer one (a resync's) changes nothing. */
+const readPresence = Effect.fnUntraced(function* (ids: readonly number[]) {
+  if (ids.length === 0) return;
+
+  const readGen = mutations.beginPresenceRead();
+
+  yield* presence(ids).pipe(
+    Effect.tap((list) => Effect.sync(() => mutations.setPresence(list.presences, readGen))),
+    Effect.catch((error) => Effect.logWarning("presence lookup failed", error.message)),
+  );
+});
+
+/**
+ * A first page read started beside the room's own read, at the cursor the visit was expected to
+ * open at (`expectedCursor`); used only when the room's detail agrees.
+ */
+interface EarlyPage {
+  readonly cursor: PageCursor;
+  readonly fiber: Fiber.Fiber<
+    Effect.Success<ReturnType<typeof messages>>,
+    Effect.Error<ReturnType<typeof messages>>
+  >;
+}
+
+/** Expected cursors are the end (`null`) or around a message, so only those can match. */
+function sameCursor(expected: PageCursor, cursor: PageCursor): boolean {
+  if (expected === null || cursor === null) return expected === cursor;
+
+  return "around" in expected && "around" in cursor && expected.around === cursor.around;
+}
+
+/**
+ * Where a chat room's first page will be, when it's known before its detail arrives: around the
+ * visit's focused message, or at the end when the sidebar row has too few unread messages to open
+ * at the divider. `undefined` when only the detail can say (a board, a room without a row, many
+ * unread).
+ */
+function expectedCursor(roomId: number, focusMessageId: number | null): PageCursor | undefined {
+  const row = store.getState().sidebar.rows[roomId];
+
+  if (row === undefined || row.room.kind === "board") return undefined;
+
+  if (focusMessageId !== null) return { around: focusMessageId };
+
+  return row.unreadCount > OPEN_AT_UNREAD_ABOVE ? undefined : null;
+}
 
 /** The first page: at the visit's focused message, the unread divider or the end. */
 const loadFirstPage = Effect.fnUntraced(function* (
@@ -240,6 +289,7 @@ const loadFirstPage = Effect.fnUntraced(function* (
   token: number,
   unread: { readonly firstUnreadMessageId: number; readonly count: number } | null,
   load: number | null,
+  early: EarlyPage | null,
 ) {
   // A newer read of this visit (a recovery) loads its own page: this one's page, or its
   // failure, no longer counts.
@@ -259,7 +309,12 @@ const loadFirstPage = Effect.fnUntraced(function* (
     cursor = { around: unread.firstUnreadMessageId };
   }
 
-  yield* messages(roomId, cursor).pipe(
+  const firstPage =
+    early !== null && sameCursor(early.cursor, cursor)
+      ? Fiber.join(early.fiber)
+      : messages(roomId, cursor);
+
+  yield* firstPage.pipe(
     // A send from here while the page loaded lands at the present, beyond a window opened at the
     // first unread or a permalink: open at the present instead, where the reader sees it.
     Effect.flatMap((page) =>
@@ -300,13 +355,14 @@ const loadTimeline = Effect.fnUntraced(function* (
   token: number,
   detail: RoomDetail,
   load: number | null,
+  early: EarlyPage | null = null,
 ) {
   if (detail.room.kind === "board") {
     return;
   }
 
   mutations.setPageReplacing(roomId);
-  yield* loadFirstPage(roomId, token, detail.unread, load);
+  yield* loadFirstPage(roomId, token, detail.unread, load, early);
 });
 
 /** Whether `load` is still the visit's latest room read. */
@@ -359,6 +415,15 @@ const readRoom = Effect.fnUntraced(function* (roomId: number, token: number) {
     visits.set(roomId, { ...open, load, sendRevision: roomSendRevision(roomId) });
   }
 
+  // The first page goes out beside the detail when its cursor is already known; it is left
+  // (and interrupted with this read) when the detail puts the page elsewhere.
+  const cursor = open === undefined ? undefined : expectedCursor(roomId, open.focusMessageId);
+
+  const early: EarlyPage | null =
+    cursor === undefined
+      ? null
+      : { cursor, fiber: yield* Effect.forkChild(messages(roomId, cursor)) };
+
   const loaded = yield* Effect.result(room(roomId));
 
   if (!sameVisit(roomId, token)) {
@@ -370,7 +435,7 @@ const readRoom = Effect.fnUntraced(function* (roomId: number, token: number) {
 
     if (mutations.setRoomDetail(detail, started)) {
       clearRoomJoin(roomId);
-      yield* loadTimeline(roomId, token, detail, load);
+      yield* loadTimeline(roomId, token, detail, load, early);
 
       return;
     }

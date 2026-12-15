@@ -27,6 +27,7 @@ import {
   visibleThreads,
 } from "./thread-list.ts";
 import { useNow } from "./use-now.ts";
+import "./threads.css";
 
 /** The tab last picked, for the next time the pane opens in this tab. */
 let lastTab: ThreadTab = "active";

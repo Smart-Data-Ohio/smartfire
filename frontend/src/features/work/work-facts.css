@@ -1,0 +1,202 @@
+/* Work tracking (S4): facts on thread rows and indicators. */
+@layer app {
+  /* ── Facts ─────────────────────────────────────────────────────────────── */
+
+  .work-status {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: var(--space-1);
+    height: 18px;
+    padding: 0 var(--space-1-5);
+    border-radius: var(--radius-pill);
+    background: var(--bg-sunken);
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+    font-weight: var(--weight-medium);
+    line-height: 1;
+    white-space: nowrap;
+  }
+
+  .work-status-dot {
+    flex-shrink: 0;
+    width: 6px;
+    height: 6px;
+    border-radius: var(--radius-pill);
+    background: currentcolor;
+    transition: background-color var(--duration-micro) var(--ease-enter);
+  }
+
+  .work-status[data-status="planned"] .work-status-dot {
+    background: transparent;
+    box-shadow: inset 0 0 0 1.5px currentcolor;
+  }
+
+  .work-status[data-status="in_progress"] {
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+
+  .work-status[data-status="blocked"] {
+    background: color-mix(in oklch, var(--warning), transparent 84%);
+    color: var(--warning-text);
+  }
+
+  .work-status[data-status="done"] {
+    background: color-mix(in oklch, var(--success), transparent 84%);
+    color: var(--success-text);
+  }
+
+  /* A status this build doesn't know: neutral, with a dashed ring. */
+  .work-status[data-status="unknown"] .work-status-dot {
+    background: transparent;
+    box-shadow: inset 0 0 0 1px currentcolor;
+  }
+
+  .work-owner {
+    display: inline-flex;
+    min-width: 0;
+    align-items: center;
+    gap: var(--space-1);
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+    line-height: var(--leading-meta);
+    white-space: nowrap;
+  }
+
+  .work-owner .avatar {
+    border-radius: var(--radius-xs);
+  }
+
+  .work-owner-name {
+    min-width: 0;
+    overflow: hidden;
+    color: var(--text);
+    text-overflow: ellipsis;
+  }
+
+  .work-owner[data-inactive] .work-owner-name {
+    color: var(--text-muted);
+    text-decoration: line-through;
+    text-decoration-color: var(--text-faint);
+  }
+
+  .work-owner-inactive {
+    flex-shrink: 0;
+    color: var(--warning-text);
+  }
+
+  .work-summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1) var(--space-2);
+    min-width: 0;
+    margin-top: 3px;
+  }
+
+  .work-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1);
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .work-links > li {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .work-link {
+    display: inline-flex;
+    min-width: 0;
+    max-width: 100%;
+    align-items: center;
+    gap: var(--space-1);
+    height: 22px;
+    padding: 0 var(--space-1-5);
+    border-radius: var(--radius-sm);
+    box-shadow: inset 0 0 0 1px var(--border);
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+    line-height: 1;
+    white-space: nowrap;
+    transition:
+      background-color var(--duration-micro-exit) var(--ease-exit),
+      color var(--duration-micro-exit) var(--ease-exit);
+  }
+
+  a.work-link:hover {
+    background: var(--bg-hover);
+    color: var(--text);
+    transition-duration: var(--duration-micro);
+  }
+
+  a.work-link:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 1px;
+  }
+
+  .work-link-label {
+    min-width: 0;
+    overflow: hidden;
+    color: var(--text);
+    text-overflow: ellipsis;
+  }
+
+  .work-link-detail {
+    flex-shrink: 0;
+    padding-left: var(--space-1);
+    border-left: 1px solid var(--border);
+  }
+
+  .work-link[data-kind="pull_request"][data-state="open"] .icon {
+    color: var(--success-text);
+  }
+
+  .work-link[data-kind="pull_request"][data-state="merged"] .icon {
+    color: var(--accent);
+  }
+
+  .work-link[data-kind="pull_request"][data-state="closed"] .icon {
+    color: var(--danger-text);
+  }
+
+  .work-link[data-cancelled] .work-link-label {
+    text-decoration: line-through;
+  }
+
+  .work-link[data-cancelled] .work-link-detail {
+    color: var(--danger-text);
+  }
+
+  .work-link[data-kind="run"] {
+    color: var(--accent);
+  }
+
+  /* Under a thread row: aligned with the row's text, past the avatar. */
+  .thread-row-work {
+    padding: 0 var(--space-2) var(--space-1) calc(var(--space-2) + 32px + var(--space-3));
+  }
+
+  .thread-indicator-row:has(.thread-indicator-work) {
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1) var(--space-2);
+  }
+
+  .thread-indicator-work {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1) var(--space-2);
+    min-width: 0;
+  }
+
+  .thread-indicator-work .work-summary {
+    margin-top: 0;
+  }
+}

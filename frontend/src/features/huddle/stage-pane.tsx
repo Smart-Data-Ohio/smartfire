@@ -34,6 +34,7 @@ import {
   stageActions,
   stageGroups,
 } from "./stage.ts";
+import "./huddle.css";
 
 type Load =
   | { readonly status: "loading" }

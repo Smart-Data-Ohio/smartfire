@@ -18,6 +18,7 @@ import { useNow } from "../threads/use-now.ts";
 import { FORMER_MEMBER, historyIcon, historyText } from "./work-format.ts";
 import { WorkSteps } from "./work-steps.tsx";
 import { WorkTextArea } from "./work-textarea.tsx";
+import "./work.css";
 
 /** The server's limit on a result's Markdown. */
 export const RESULT_LIMIT = 20_000;

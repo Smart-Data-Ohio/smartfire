@@ -16,6 +16,7 @@ import {
   SwarmRelationships,
   useBudgetDraft,
 } from "./swarm-controls.tsx";
+import "./work.css";
 
 const REPORT_LABELS = {
   done: "Done",
