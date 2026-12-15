@@ -443,6 +443,27 @@ async fn board_lists_posts_and_new_posts_redirect_to_the_spa() {
 }
 
 #[tokio::test]
+async fn retired_paths_do_not_redirect_as_record_ids() {
+    let Some(a) = enabled().await else { return };
+    let mut guest = a.anonymous();
+    for path in [
+        "/rooms/new",
+        "/messages/new",
+        "/rooms/1/messages/new",
+        "/users/presence",
+    ] {
+        for suffix in ["", ".html"] {
+            let path = format!("{path}{suffix}");
+            assert_eq!(
+                guest.get(&path).await.status,
+                StatusCode::NOT_FOUND,
+                "{path}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn message_aliases_and_room_tools_redirect_to_the_new_ui() {
     let a = enabled()
         .await

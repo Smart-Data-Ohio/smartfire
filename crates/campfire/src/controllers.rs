@@ -516,8 +516,15 @@ pub fn recognize(method: &Method, path: &str) -> Result<Option<(&'static Route, 
     } else {
         method
     };
-    // The reserved form URL must not resolve as a room id.
-    if matches!(path, "/rooms/new" | "/rooms/new.html") {
+    // Retired paths must not match record IDs and redirect guests to sign in.
+    let page = path.strip_suffix(".html").unwrap_or(path);
+    if matches!(page, "/rooms/new" | "/messages/new" | "/users/presence")
+        || matches!(
+            page.strip_prefix("/rooms/")
+                .and_then(|rest| rest.split_once('/')),
+            Some((_, "messages/new"))
+        )
+    {
         return Ok(None);
     }
     // Collection bookmarks take precedence over the generic /rooms/:id path.

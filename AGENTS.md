@@ -25,7 +25,7 @@ The app's static inputs live at the repository root:
   `livekit-local` live in `huddle-gateway/`.
 - `fixtures/`: the Rails app's `test/fixtures`, which the tests load.
 - `test-support/`: data the tests read that reference tools once held (attachment analyzer inputs,
-  agents UI cast inputs, legacy contracts, shared test helpers).
+  agents UI cast inputs, and shared test helpers).
 
 In the tests, `campfire_db::fixtures::reference_root()` is `crates/static_assets`, `reference_dir()` is
 `fixtures`, and `reference_path("public/500.html")` / `reference_path("test/fixtures/files/...")`
@@ -55,7 +55,7 @@ rejects it anywhere else. Run `pnpm check` in `frontend/` before finishing front
 | `crates/db` | `campfire_db` | rusqlite over the existing schema, models, queries, fixtures loader |
 | `crates/richtext` | `campfire_richtext` | Action Text content pipeline: sanitize, attachments, autolink, plain text |
 | `crates/storage` | `campfire_storage` | Active Storage-compatible blobs, disk service, variants (libvips), previews (ffmpeg) |
-| `crates/cable` | `campfire_cable` | Action Cable protocol server, its WebSocket implementation, and in-process pub/sub |
+| `crates/cable` | `campfire_cable` | WebSocket server for `/api/v1/sync` and in-process pub/sub |
 | `crates/presentation` | `campfire_presentation` | Template-free facts, formatting, JSON serializers and freshness keys |
 | `crates/static_assets` | `campfire_static_assets` | Media and public bytes with historical digest aliases |
 | `crates/runtime` | `campfire_runtime` | Authentication, request support, storage adapters, mail and database presenters |
