@@ -1,12 +1,15 @@
 import { afterEach, describe, expect, it } from "@effect/vitest";
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Option } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { vi } from "vitest";
 import type { TwoFactorRequirement } from "../gen/TwoFactorRequirement.ts";
+import { applyEvents, applyPage } from "../store/reducers.ts";
+import { initialState } from "../store/state.ts";
 import { isTransient } from "../sync/outbox.ts";
+import { decodeServerFrame } from "../sync/protocol.ts";
 import { passwordSignIn, submitChallenge } from "./auth-endpoints.ts";
 import { readBoot } from "./boot.ts";
 import { guarded } from "./call.ts";
@@ -25,7 +28,7 @@ import {
 } from "./errors.ts";
 import { isNumber, isString } from "./json.ts";
 import { resumeSudo, submitSudo } from "./sudo-endpoints.ts";
-import { meFixture, roomDetailFixture } from "./testing.ts";
+import { meFixture, messageFixture, pageFixture, roomDetailFixture } from "./testing.ts";
 import { createThreadMessage } from "./thread-endpoints.ts";
 import { completeTour } from "./tour-endpoints.ts";
 import { onTwoFactorRequirement } from "./two-factor-gate.ts";
@@ -458,6 +461,79 @@ describe("ApiClient", () => {
       }).pipe(Effect.provide(layer));
     });
   }
+
+  it.effect("applies a cards event over a sent or paged message with an unreadable card", () => {
+    setCsrfMeta("token");
+
+    const github = {
+      kind: "github",
+      data: {
+        pullRequestId: 9,
+        owner: "acme",
+        repo: "app",
+        number: 9,
+        url: "https://github.com/acme/app/pull/9",
+      },
+    };
+
+    const held = { ...messageFixture(1, 12), cards: [{ kind: "github" }] };
+
+    const { layer } = harness((request) =>
+      request.method === "GET"
+        ? json(200, { ...pageFixture([]), messages: [held] })
+        : json(200, held),
+    );
+
+    const sent = {
+      clientMessageId: "c1",
+      markdownSource: "hello",
+      replyToMessageId: null,
+      replyNotifyAuthor: null,
+      attachmentSignedId: null,
+    };
+
+    const cardsThenTyping = JSON.stringify({
+      t: "batch",
+      events: [
+        {
+          seq: 1,
+          topic: "room:12",
+          type: "message.cards",
+          data: {
+            messageId: 1,
+            roomId: 12,
+            threadId: null,
+            cards: [github],
+            asOf: "2099-01-01T00:00:00Z",
+          },
+        },
+        { seq: 2, topic: "room:12", type: "typing", data: { userId: 8, on: true } },
+      ],
+    });
+
+    return Effect.gen(function* () {
+      const replies = [yield* createMessage(12, sent), yield* createThreadMessage(88, sent)];
+
+      for (const reply of replies) {
+        expect(reply.cards).toEqual([]);
+      }
+
+      // A page read is taken unchecked, so the store may still hold the unreadable card.
+      const pages = [...replies.map((reply) => pageFixture([reply])), yield* messages(12, null)];
+
+      for (const page of pages) {
+        const frame = Option.getOrThrow(yield* decodeServerFrame(cardsThenTyping));
+
+        if (frame.t !== "batch") throw new Error(`Expected a batch, got ${frame.t}`);
+
+        const seeded = applyPage(initialState, 12, page, "replace");
+        const next = applyEvents(seeded, frame.events, 1_000);
+
+        expect(next.messages[1]?.cards).toEqual([github]);
+        expect(next.typing["room:12"]?.[8]).toBeDefined();
+      }
+    }).pipe(Effect.provide(layer));
+  });
 
   for (const status of [200, 403]) {
     it.effect(`fails a write for good when the token refresh's ${status} body is empty`, () => {

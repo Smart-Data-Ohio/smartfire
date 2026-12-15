@@ -92,6 +92,36 @@ describe("decodeServerFrame", () => {
     }),
   );
 
+  for (const type of ["message.created", "message.updated", "message.cards"] as const) {
+    it.effect(`keeps a ${type} event and drops only its cards without a kind`, () =>
+      Effect.gen(function* () {
+        const data =
+          type === "message.cards"
+            ? {
+                messageId: 1,
+                roomId: 12,
+                threadId: null,
+                cards: [{}, github],
+                asOf: "2099-01-01T00:00:00Z",
+              }
+            : { ...messageFixture(1, 12), cards: [{}, github] };
+
+        const frame = yield* decoded({
+          t: "batch",
+          events: [{ seq: 1, topic: "room:12", type, data }],
+        });
+
+        const [event, ...rest] = batchOf(frame);
+
+        expect(rest).toEqual([]);
+        expect(event?.type).toBe(type);
+        expect(event !== undefined && "cards" in event.data ? event.data.cards : null).toEqual([
+          github,
+        ]);
+      }),
+    );
+  }
+
   it.effect("drops an event whose nested payload is malformed", () =>
     Effect.gen(function* () {
       const frame = yield* decoded({

@@ -242,8 +242,11 @@ const messageWebhook = fieldsOf<MessageWebhook>({
   avatarUrl: nullableString,
 });
 
-/** A message's cards as sent; `withReadableCards` keeps a sync event's readable ones. */
-const cards = arrayOf(tagged);
+/**
+ * A message's cards as sent, each left unchecked: `withReadableCards` and `withReadableMessageCards`
+ * keep the readable ones, so one malformed card is skipped without dropping its message.
+ */
+const cards = arrayOf(isJson);
 
 /** A message as sync events and the send endpoints carry it. */
 export const isMessage = fieldsOf<MessageDTO>({
@@ -410,7 +413,7 @@ const xQuote = fieldsOf<XQuote>({
  * kind, or a known kind whose `data` is malformed, is skipped (`MessageCard`'s contract), so a
  * reducer that reads a card's ids can't throw on it.
  */
-const isReadableCard = byKind<MessageCard>({
+export const isReadableCard = byKind<MessageCard>({
   drive: cardOf<"drive">(fieldsOf<DriveFileCard>({ fileId: isString, url: isString })),
   github: cardOf<"github">(
     fieldsOf<GithubCardRef>({
@@ -933,11 +936,18 @@ export const payloads = {
 
 type PayloadOf<Type extends SyncEvent["type"]> = Extract<SyncEvent, { type: Type }>["data"];
 
-/** The cards among `held` this build can read, or `held` itself when it can read them all. */
-function readable(held: readonly MessageCard[]): MessageCard[] | null {
+/** The cards among `held` this build can read, or `null` when it can read them all. */
+function readable(held: readonly unknown[]): MessageCard[] | null {
   const kept = held.filter(isReadableCard);
 
   return kept.length === held.length ? null : kept;
+}
+
+/** A checked message with only the cards this build can read, copied when any is dropped. */
+export function withReadableMessageCards(message: MessageDTO): MessageDTO {
+  const cards = readable(message.cards);
+
+  return cards === null ? message : { ...message, cards };
 }
 
 /**
@@ -954,9 +964,9 @@ export function withReadableCards(event: SyncEvent): SyncEvent {
 
     case "message.created":
     case "message.updated": {
-      const cards = readable(event.data.cards);
+      const data = withReadableMessageCards(event.data);
 
-      return cards === null ? event : { ...event, data: { ...event.data, cards } };
+      return data === event.data ? event : { ...event, data };
     }
 
     default:

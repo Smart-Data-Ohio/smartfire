@@ -6,6 +6,7 @@ import { Effect } from "effect";
 import type { ChannelDirectory } from "../gen/ChannelDirectory.ts";
 import type { CreateMessage } from "../gen/CreateMessage.ts";
 import type { Me } from "../gen/Me.ts";
+import type { MessageDTO } from "../gen/MessageDTO.ts";
 import type { MessagePage } from "../gen/MessagePage.ts";
 import type { OpenRoomPreview } from "../gen/OpenRoomPreview.ts";
 import type { PresenceList } from "../gen/PresenceList.ts";
@@ -16,8 +17,9 @@ import type { RoomsRead } from "../gen/RoomsRead.ts";
 import type { Sidebar } from "../gen/Sidebar.ts";
 import type { UserList } from "../gen/UserList.ts";
 import type { Boot } from "../store/model.ts";
-import { isMessage } from "../sync/payloads.ts";
+import { isMessage, withReadableMessageCards } from "../sync/payloads.ts";
 import { call, get, guarded, wire } from "./call.ts";
+import type { ResponseDecoder } from "./client.ts";
 
 /** `GET /boot`'s reply: the boot JSON plus a fresh CSRF token, without a reload. */
 type BootReply = Boot & { readonly csrfToken: string };
@@ -110,12 +112,15 @@ export const messages = Effect.fn("api.messages")(function* (roomId: number, cur
   return yield* call(get(`/rooms/${roomId}/messages`, cursorQuery(cursor)), wire<MessagePage>());
 });
 
+const isMessageReply = guarded(isMessage, "message reply");
+
 /**
  * A send's reply, checked whole: the outbox settles its pending row by this message's
  * `clientMessageId`, so a body that isn't a message (`{}`, an error object under a 200) fails
- * the send rather than leaving it sending.
+ * the send rather than leaving it sending. Its unreadable cards are dropped, as a sync event's are.
  */
-export const sentMessage = guarded(isMessage, "message reply");
+export const sentMessage: ResponseDecoder<MessageDTO> = (json) =>
+  Effect.map(isMessageReply(json), withReadableMessageCards);
 
 /** `POST /rooms/:id/messages`: idempotent on `clientMessageId`. */
 export const createMessage = Effect.fn("api.createMessage")(function* (
