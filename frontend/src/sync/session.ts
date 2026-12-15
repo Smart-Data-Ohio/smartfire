@@ -285,22 +285,13 @@ function expectedCursor(roomId: number, focusMessageId: number | null): PageCurs
   return row.unreadCount > OPEN_AT_UNREAD_ABOVE ? undefined : null;
 }
 
-/** The first page: at the visit's focused message, the unread divider or the end. */
-const loadFirstPage = Effect.fnUntraced(function* (
+/** One attempt at the first page; `false` when a newer fresh window took its hold. */
+const requestFirstPage = Effect.fnUntraced(function* (
   roomId: number,
-  token: number,
   unread: { readonly firstUnreadMessageId: number; readonly count: number } | null,
-  load: number | null,
   early: EarlyPage | null,
+  current: () => boolean,
 ) {
-  // A newer read of this visit (a recovery) loads its own page: this one's page, or its
-  // failure, no longer counts.
-  const current = () => sameVisit(roomId, token) && (load === null || latestLoad(roomId, load));
-
-  if (!current()) {
-    return;
-  }
-
   const focusMessageId = visits.get(roomId)?.focusMessageId ?? null;
   const sendRevision = visits.get(roomId)?.sendRevision ?? roomSendRevision(roomId);
   let cursor: PageCursor = null;
@@ -318,43 +309,80 @@ const loadFirstPage = Effect.fnUntraced(function* (
     sameCursor(early.cursor, cursor) &&
     mutations.holdsPageReplacing(roomId, early.claim);
 
-  if (!earlyHeld) {
-    mutations.setPageReplacing(roomId);
-  }
+  // The hold this page lands with. A newer fresh window (a jump to the present, a message
+  // lookup, a resync) takes the hold; then this page, or its failure, no longer counts.
+  const claim = earlyHeld ? early.claim : mutations.setPageReplacing(roomId);
+  const owned = () => current() && mutations.holdsPageReplacing(roomId, claim);
 
   const firstPage =
     early !== null && earlyHeld ? Fiber.join(early.fiber) : messages(roomId, cursor);
 
-  yield* firstPage.pipe(
+  return yield* firstPage.pipe(
     // A send from here while the page loaded lands at the present, beyond a window opened at the
     // first unread or a permalink: open at the present instead, where the reader sees it.
     Effect.flatMap((page) =>
-      page.after !== null && current() && roomSendRevision(roomId) !== sendRevision
+      page.after !== null && owned() && roomSendRevision(roomId) !== sendRevision
         ? messages(roomId, null)
         : Effect.succeed(page),
     ),
-    Effect.tap((page) =>
-      Effect.sync(() => {
-        if (!current()) {
-          return;
-        }
+    Effect.result,
+    Effect.map((outcome) => {
+      if (!owned()) {
+        return false;
+      }
 
-        mutations.applyPage(roomId, page, "replace");
-      }),
-    ),
-    Effect.catch((error) =>
-      Effect.sync(() => {
-        // The room left the screen meanwhile (unavailable, or a preview): that outcome stays.
-        if (!current() || store.getState().rooms[roomId]?.detail == null) {
-          return;
-        }
-
+      if (Result.isSuccess(outcome)) {
+        mutations.applyPage(roomId, outcome.success, "replace");
+      } else if (store.getState().rooms[roomId]?.detail != null) {
+        // A room that left the screen meanwhile (unavailable, or a preview) keeps that outcome.
         mutations.setPageFailed(roomId);
-        mutations.setRoomError(roomId, error.message);
-      }),
-    ),
+        mutations.setRoomError(roomId, outcome.failure.message);
+      }
+
+      return true;
+    }),
+    // A page that will never land (superseded, or its visit closed) lets the held arrivals go.
+    Effect.ensuring(Effect.sync(() => mutations.releasePageReplacing(roomId, claim))),
   );
 });
+
+/** The first page: at the visit's focused message, the unread divider or the end. */
+const loadFirstPage = Effect.fnUntraced(function* (
+  roomId: number,
+  token: number,
+  unread: { readonly firstUnreadMessageId: number; readonly count: number } | null,
+  load: number | null,
+  early: EarlyPage | null,
+) {
+  // A newer read of this visit (a recovery) loads its own page: this one's page, or its
+  // failure, no longer counts.
+  const current = () => sameVisit(roomId, token) && (load === null || latestLoad(roomId, load));
+
+  if (!current()) {
+    return;
+  }
+
+  // A page that lost its hold is asked again only while the visit still has no window.
+  let attempt = early;
+
+  while (!(yield* requestFirstPage(roomId, unread, attempt, current))) {
+    if (!needsFirstPage(roomId, current)) {
+      return;
+    }
+
+    attempt = null;
+  }
+});
+
+/**
+ * Whether a visit whose first page lost its hold should ask again: it is still the visit's
+ * latest read, no window has landed, and no other fresh window is on its way.
+ */
+function needsFirstPage(roomId: number, current: () => boolean): boolean {
+  const timeline = store.getState().timelines[roomId];
+
+  return current() && timeline?.status !== "ready" && timeline?.arrived == null;
+}
 
 /**
  * Boards keep their posts. A chat room replaces the window with this visit's first page. `load`
