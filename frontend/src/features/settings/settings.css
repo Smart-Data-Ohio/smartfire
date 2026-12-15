@@ -1064,7 +1064,7 @@
 
   /* Wide rows share columns (name, volume, actions), so the sliders line up even though only
      uploaded sounds have Delete. */
-  @media (width >= 720px) {
+  @media (720px <= width) {
     .settings-sound-list {
       display: grid;
       grid-template-columns: minmax(0, 1fr) auto auto;
