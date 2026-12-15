@@ -2,6 +2,8 @@ use crate::controllers::presenters::{attachments, test_support::*};
 use axum::http::{Method, StatusCode};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use campfire_db::Account;
+use campfire_kit::{Crypto, Flash, RailsCrypto, cookies, session::SESSION_KEY};
+use campfire_storage::Filename;
 use serde_json::Value;
 fn vectors() -> &'static Value {
     crate::controllers::presenters::test_support::repo_json("vectors/users_logos.json")
@@ -23,7 +25,7 @@ async fn stock_uploaded_and_unresizable_logo_responses_match_rails_bytes_and_hea
         let name = case["file"].as_str();
         if name != uploaded {
             let name = name.unwrap();
-            install(&app, name).await;
+            install(&mut browser, name).await;
             uploaded = Some(name);
         }
         let path = format!(
@@ -88,7 +90,7 @@ async fn logo_deletion_audits_and_cache_validation_match_rails() {
         StatusCode::NOT_MODIFIED
     );
     for name in ["moon.jpg", "pixel.bmp"] {
-        install(&app, name).await;
+        install(&mut browser, name).await;
     }
     let removed = browser
         .write(Req::new(Method::DELETE, "/account/logo"))
@@ -119,8 +121,34 @@ async fn logo_deletion_audits_and_cache_validation_match_rails() {
         .unwrap();
 }
 
-async fn install(app: &TestApp, name: &str) {
-    use crate::controllers::accounts::attachment_tests::{assign_logo, direct_blob, signed};
-    let blob = direct_blob(app, &file(name), name).await;
-    assign_logo(app, &signed(app, &blob), None).await.unwrap();
+async fn install(browser: &mut Browser<'_>, name: &str) {
+    let app = browser.app();
+    let content_type = match name {
+        "moon.jpg" => "image/jpeg",
+        "pixel.bmp" => "image/bmp",
+        _ => panic!("unknown logo fixture {name}"),
+    };
+    let staged = app
+        .booted
+        .app
+        .storage
+        .stage_bytes(&file(name), Filename::new(name), Some(content_type))
+        .unwrap();
+    let secrets = app.booted.app.secrets.clone();
+    app.db()
+        .write(move |tx| {
+            let account = Account::first_in(tx)?;
+            let record = attachments::Record::account(account.id, &secrets);
+            attachments::attach(tx, record, "logo", staged)
+        })
+        .await
+        .unwrap();
+
+    // The recorded PATCH /account redirect left a notice in the first logo GET's ETag.
+    let mut flash = Flash::default();
+    flash.set_notice("✓");
+    let session = serde_json::json!({"flash": flash.to_session_value()});
+    let crypto = RailsCrypto::new(app.booted.app.secrets.clone());
+    let cookie = crypto.encrypt_cookie(SESSION_KEY, &session, None);
+    browser.absorb_cookie_header(&format!("{SESSION_KEY}={}", cookies::escape(&cookie)));
 }
