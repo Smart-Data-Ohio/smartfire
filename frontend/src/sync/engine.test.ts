@@ -5801,14 +5801,17 @@ describe("room access refresh", () => {
         const releaseFollow = yield* Deferred.make<void>();
         const row = sidebarRowFixture(12, "general");
         let reads = 0;
-        let messageReads = 0;
+        // The page read held is the first one the re-read makes: a first page read may go out
+        // beside the refused read's detail, and that one doesn't count.
+        let refused = false;
+        let held = false;
 
         yield* api.reply("GET /sidebar", sidebarFixture([row]));
         yield* api.reply("GET /users", { users: [] });
         yield* api.route("GET /rooms/12/messages", () => {
-          messageReads += 1;
+          if (refused && !held) {
+            held = true;
 
-          if (messageReads === 1) {
             return Deferred.succeed(messagesStarted, undefined).pipe(
               Effect.andThen(Deferred.await(releaseMessages)),
               Effect.as(pageFixture([])),
@@ -5843,6 +5846,7 @@ describe("room access refresh", () => {
 
         yield* Deferred.await(firstStarted);
         yield* pushEvents(membershipUpsert(1, { involvement: "muted" }));
+        refused = true;
         yield* Deferred.succeed(releaseFirst, undefined);
         yield* Deferred.await(messagesStarted);
         expect(store.getState().rooms[12]?.status).toBe("ready");

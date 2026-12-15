@@ -1148,4 +1148,44 @@ describe("reading on arrival", () => {
 
     expect(markRead).toHaveBeenCalledWith(ROOM);
   });
+
+  it("reads nothing before the visit's first page lands", async () => {
+    const markRead = vi.spyOn(actions, "markRead").mockResolvedValue(undefined);
+
+    vi.spyOn(actions, "isRecentlyActive").mockReturnValue(true);
+    vi.spyOn(actions, "loadNewer").mockResolvedValue(undefined);
+    installUnread();
+    // The sidebar row is in, but the room's window is still loading: an empty list starts at
+    // the bottom, which is not the reader having seen the unread messages.
+    patchTimeline({ ...emptyTimeline, status: "loading", arrived: [] });
+    await renderTimeline(null);
+
+    await act(async () => {
+      // A cached window at the present, with a fresh first page on its way.
+      patchTimeline({ status: "ready", ids: [1, 2], after: null });
+    });
+    expect(markRead).not.toHaveBeenCalled();
+
+    await act(async () => {
+      patchTimeline({ arrived: null });
+    });
+    expect(markRead).toHaveBeenCalledWith(ROOM);
+  });
+
+  it("reads nothing while the window is still loading, with no fresh page held", async () => {
+    const markRead = vi.spyOn(actions, "markRead").mockResolvedValue(undefined);
+
+    vi.spyOn(actions, "isRecentlyActive").mockReturnValue(true);
+    vi.spyOn(actions, "loadNewer").mockResolvedValue(undefined);
+    installUnread();
+    // Nothing is held (`arrived` is `null`), but the window has not landed.
+    patchTimeline({ ...emptyTimeline, status: "loading", arrived: null, after: null });
+    await renderTimeline(null);
+    expect(markRead).not.toHaveBeenCalled();
+
+    await act(async () => {
+      patchTimeline({ status: "ready", ids: [1, 2], after: null });
+    });
+    expect(markRead).toHaveBeenCalledWith(ROOM);
+  });
 });

@@ -1,0 +1,129 @@
+/* Threads in the conversation: the reply indicator under a message and the private-thread lock.
+   The thread pane, the Threads pane and private-thread access are threads.css. */
+@layer app {
+  /* ── The indicator under a message ─────────────────────────────────────── */
+
+  .thread-indicator-row {
+    display: flex;
+    margin-top: var(--space-1);
+  }
+
+  .thread-indicator {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    max-width: min(100%, 520px);
+    min-height: 30px;
+    margin-left: calc(var(--space-1) * -1);
+    padding: var(--space-1) var(--space-2) var(--space-1) var(--space-1);
+    border-radius: var(--radius-md);
+    box-shadow: inset 0 0 0 1px transparent;
+    font-size: var(--text-sidebar);
+    line-height: var(--leading-sidebar);
+    text-align: left;
+    transition:
+      background-color var(--duration-micro-exit) var(--ease-exit),
+      box-shadow var(--duration-micro-exit) var(--ease-exit);
+  }
+
+  .thread-indicator:hover,
+  .thread-indicator:focus-visible,
+  .thread-indicator[data-open] {
+    background: var(--bg-pane);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
+    transition-duration: var(--duration-micro);
+  }
+
+  .thread-indicator[data-open] {
+    box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--accent), transparent 55%);
+  }
+
+  .thread-indicator:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 1px;
+  }
+
+  .thread-indicator .avatar-group .avatar {
+    border-radius: var(--radius-xs);
+  }
+
+  .thread-indicator-count {
+    flex-shrink: 0;
+    color: var(--accent);
+    font-weight: var(--weight-semibold);
+  }
+
+  .thread-indicator:hover .thread-indicator-count {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+
+  .thread-indicator-dot {
+    flex-shrink: 0;
+    width: 7px;
+    height: 7px;
+    margin-left: calc(var(--space-1) * -1);
+    border-radius: var(--radius-pill);
+    background: var(--accent-solid);
+  }
+
+  .thread-indicator[data-unread] .thread-indicator-count {
+    color: var(--text);
+  }
+
+  /*
+   * "Last reply" and "View thread" share one grid cell and hover swaps which is visible. Both
+   * always take up space, so the button keeps the wider one's width: if it narrowed on hover,
+   * a pointer at its right edge would leave it and the labels would swap back and forth.
+   */
+  .thread-indicator-swap {
+    display: inline-grid;
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
+  }
+
+  .thread-indicator-last,
+  .thread-indicator-view {
+    grid-area: 1 / 1;
+    min-width: 0;
+    overflow: hidden;
+    color: var(--text-muted);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .thread-indicator-view {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    visibility: hidden;
+  }
+
+  .thread-indicator:hover .thread-indicator-last,
+  .thread-indicator:focus-visible .thread-indicator-last {
+    visibility: hidden;
+  }
+
+  .thread-indicator:hover .thread-indicator-view,
+  .thread-indicator:focus-visible .thread-indicator-view {
+    visibility: visible;
+  }
+
+  @media (hover: none) {
+    .thread-indicator:hover .thread-indicator-last {
+      visibility: visible;
+    }
+
+    .thread-indicator:hover .thread-indicator-view {
+      visibility: hidden;
+    }
+  }
+
+  /* The lock before a private thread's name, in lists and on reply summaries. */
+  .thread-private-glyph {
+    display: inline-grid;
+    flex-shrink: 0;
+    place-items: center;
+    color: var(--text-muted);
+  }
+}

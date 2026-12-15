@@ -1,0 +1,374 @@
+/* Huddles outside a call: the phone's call bar slot, the header launcher, sidebar call presence,
+   incoming calls and join notices. The call's own UI is huddle.css, loaded with it. */
+@layer app {
+  /* The phone bar sits over the conversation; the sidebar's own dock covers wider screens. */
+  .app-main-dock {
+    display: none;
+  }
+
+  @media (width < 720px) {
+    .app-main-dock {
+      display: block;
+      flex-shrink: 0;
+    }
+
+    .app-main-dock:empty {
+      display: none;
+    }
+
+    .sidebar .huddle-dock {
+      display: none;
+    }
+  }
+
+  /* The dock's minimum while the full dock (huddle.css) loads, or when it can't: the status,
+     mute and leave in one row. */
+  .huddle-dock-fallback {
+    margin: 0 var(--space-2) var(--space-2);
+    padding: var(--space-2);
+    border-radius: 10px;
+    box-shadow: inset 0 0 0 1px var(--border);
+    font-size: var(--text-meta);
+  }
+
+  .huddle-dock-fallback[data-compact] {
+    margin: 0;
+    padding: 2px var(--space-1) 2px var(--space-3);
+    border-radius: 0;
+  }
+
+  .huddle-dock-fallback .huddle-dock-head {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+  }
+
+  .huddle-dock-fallback .huddle-dock-status {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* ── The header launcher ────────────────────────────────────────────────── */
+
+  .huddle-launch {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+  }
+
+  .huddle-launcher[data-active] {
+    --button-fg: var(--success-text);
+  }
+
+  .huddle-stack {
+    display: inline-flex;
+    align-items: center;
+    padding-left: 4px;
+  }
+
+  .huddle-stack .avatar {
+    --avatar-ring: var(--bg-pane);
+
+    margin-left: -4px;
+    box-shadow: 0 0 0 2px var(--bg-pane);
+  }
+
+  .huddle-stack-more {
+    margin-left: var(--space-1);
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+  }
+
+  @media (width < 720px) {
+    .huddle-launcher-label {
+      display: none;
+    }
+
+    .huddle-stack {
+      display: none;
+    }
+  }
+
+  /* ── Sidebar call presence (plain CSS rings, never voice-glow) ──────────── */
+
+  .voice-participants {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin: 2px 0 var(--space-1);
+    padding: 0 0 0 28px;
+    list-style: none;
+  }
+
+  .voice-participant {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1-5);
+    min-height: 24px;
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+  }
+
+  .voice-participant-avatar {
+    position: relative;
+    display: inline-flex;
+    border-radius: 50%;
+  }
+
+  .voice-participant-avatar .avatar {
+    --avatar-ring: var(--bg-sidebar);
+  }
+
+  .voice-participant-avatar::after {
+    content: "";
+    position: absolute;
+    inset: -2px;
+    border-radius: 50%;
+    box-shadow: 0 0 0 2px var(--presence-online);
+    opacity: 0;
+    transition: opacity var(--duration-micro) var(--ease-enter);
+  }
+
+  .voice-participant[data-speaking] .voice-participant-avatar::after {
+    opacity: 1;
+  }
+
+  .voice-participant[data-speaking] {
+    color: var(--text);
+  }
+
+  .voice-participant-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .voice-participant-muted {
+    display: grid;
+    margin-right: var(--space-2);
+    color: var(--danger-text);
+  }
+
+  .sidebar-call-mark {
+    display: grid;
+    flex-shrink: 0;
+    place-items: center;
+    color: var(--success-text);
+  }
+
+  .sidebar-live-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--danger-solid);
+    box-shadow: 0 0 0 3px var(--danger-soft);
+  }
+
+  /* ── Incoming call, join notices ────────────────────────────────────────── */
+
+  .huddle-ring-stack {
+    position: fixed;
+    z-index: 60;
+    top: var(--space-3);
+    right: var(--space-3);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    width: min(440px, calc(100vw - var(--space-6)));
+    pointer-events: none;
+  }
+
+  .huddle-ring {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    width: 100%;
+    padding: var(--space-3);
+    border-radius: var(--radius-lg);
+    background: var(--bg-raised);
+    box-shadow: var(--shadow-overlay);
+    pointer-events: auto;
+    animation: huddle-ring-in var(--duration-medium) var(--ease-enter);
+  }
+
+  .huddle-ring-icon {
+    position: relative;
+    display: grid;
+    flex-shrink: 0;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    background: color-mix(in oklch, var(--success), transparent 86%);
+    color: var(--success-text);
+  }
+
+  .huddle-ring:not([data-ended]) .huddle-ring-icon::after {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    box-shadow: 0 0 0 0 color-mix(in oklch, var(--success), transparent 86%);
+    animation: huddle-ring-pulse 1.5s var(--ease-move) infinite;
+    content: "";
+  }
+
+  .huddle-ring[data-ended] .huddle-ring-icon {
+    background: var(--danger-soft);
+    color: var(--danger-text);
+  }
+
+  .huddle-ring-text {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .huddle-ring-title {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow-wrap: anywhere;
+    font-weight: var(--weight-semibold);
+  }
+
+  .huddle-ring-description {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow-wrap: anywhere;
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+  }
+
+  .huddle-ring-actions {
+    display: flex;
+    flex-shrink: 0;
+    gap: var(--space-1);
+  }
+
+  @keyframes huddle-ring-in {
+    from {
+      opacity: 0;
+      translate: 0 -8px;
+    }
+  }
+
+  @keyframes huddle-ring-pulse {
+    to {
+      box-shadow: 0 0 0 10px transparent;
+    }
+  }
+
+  .huddle-join-banner {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    margin: var(--space-2) var(--space-4) 0;
+    padding: var(--space-1-5) var(--space-1-5) var(--space-1-5) var(--space-3);
+    border-radius: var(--radius-md);
+    background: color-mix(in oklch, var(--success), transparent 86%);
+    color: var(--text);
+    font-size: var(--text-meta);
+  }
+
+  .huddle-join-banner > .icon {
+    flex-shrink: 0;
+    color: var(--success-text);
+  }
+
+  .huddle-join-banner-text {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .huddle-join-pill {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1-5);
+    margin: 2px var(--space-2) var(--space-1) calc(var(--space-2) + 24px);
+    padding: var(--space-1) var(--space-1) var(--space-1) var(--space-2);
+    border-radius: var(--radius-md);
+    background: color-mix(in oklch, var(--success), transparent 86%);
+    font-size: var(--text-meta);
+  }
+
+  .huddle-join-pill-text {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow-wrap: anywhere;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .huddle-toasts {
+    position: fixed;
+    z-index: 55;
+    top: var(--space-3);
+    left: 50%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--space-1-5);
+    translate: -50% 0;
+    pointer-events: none;
+  }
+
+  .huddle-toast {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3);
+    border-radius: 999px;
+    background: var(--bg-raised);
+    box-shadow: var(--shadow-raised);
+    color: var(--text);
+    font-size: var(--text-meta);
+    pointer-events: auto;
+    animation: huddle-ring-in var(--duration-small) var(--ease-enter);
+  }
+
+  .huddle-toast[data-kind="join"] > .icon {
+    color: var(--success-text);
+  }
+
+  .huddle-toast[data-kind="leave"] > .icon {
+    color: var(--text-muted);
+  }
+
+  /* Reduced motion: the OS setting applies unless the user chose "full" in Smartfire;
+     choosing "reduce" there reduces motion whatever the OS says. */
+  @media (prefers-reduced-motion: reduce) {
+    :root:not([data-motion="full"]) .voice-participant-avatar::after {
+      transition: none;
+    }
+
+    :root:not([data-motion="full"]) .huddle-ring,
+    :root:not([data-motion="full"]) .huddle-toast,
+    :root:not([data-motion="full"]) .huddle-ring:not([data-ended]) .huddle-ring-icon::after {
+      animation: none;
+    }
+  }
+
+  :root[data-motion="reduce"] .voice-participant-avatar::after {
+    transition: none;
+  }
+
+  :root[data-motion="reduce"] .huddle-ring,
+  :root[data-motion="reduce"] .huddle-toast,
+  :root[data-motion="reduce"] .huddle-ring:not([data-ended]) .huddle-ring-icon::after {
+    animation: none;
+  }
+}

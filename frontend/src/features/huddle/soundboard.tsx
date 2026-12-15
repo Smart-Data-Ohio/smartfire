@@ -20,6 +20,7 @@ import {
   setSoundboardVolume,
   useSoundboard,
 } from "./soundboard-store.ts";
+import "./huddle.css";
 
 /** What a sound without an emoji shows. */
 const NO_EMOJI = "🔊";

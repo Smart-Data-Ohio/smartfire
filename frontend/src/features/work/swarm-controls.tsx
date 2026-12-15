@@ -7,6 +7,7 @@ import { parseBoardSearch } from "../../lib/board-search.ts";
 import { ActionError } from "../../sync/run.ts";
 import { actions } from "../../sync/runtime.ts";
 import { Button } from "../../ui/button.tsx";
+import "./work.css";
 
 interface TaskReference {
   readonly threadId: number;

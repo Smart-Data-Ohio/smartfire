@@ -123,6 +123,104 @@ it("refuses files above the workspace limit before adding them to the attachment
   expect(toastSnapshot().at(-1)?.description).toBe('"large.bin" exceeds the 1 MB upload limit.');
 });
 
+it("re-measures the textarea's height when its text changes, not on unrelated renders", () => {
+  render(<Composer roomId={ROOM} placeholder="Message" />);
+  const input = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+  const height = vi.spyOn(input.style, "height", "set");
+
+  fireEvent.focus(input);
+  fireEvent.blur(input);
+  expect(height).not.toHaveBeenCalled();
+
+  fireEvent.change(input, { target: { value: "Grow" } });
+  expect(height).toHaveBeenCalledWith("auto");
+});
+
+it("re-measures the textarea's height when its width changes, not when only its height does", () => {
+  const observed: { callback: () => void; target: Element; width: number }[] = [];
+  vi.stubGlobal(
+    "ResizeObserver",
+    class implements ResizeObserver {
+      readonly callback: ResizeObserverCallback;
+
+      constructor(callback: ResizeObserverCallback) {
+        this.callback = callback;
+      }
+
+      observe(target: Element) {
+        const watch = {
+          target,
+          width: 0,
+          callback: () => {
+            const { width } = watch;
+
+            const contentRect = {
+              x: 0,
+              y: 0,
+              width,
+              height: 0,
+              top: 0,
+              left: 0,
+              right: width,
+              bottom: 0,
+              toJSON: () => ({}),
+            };
+
+            this.callback(
+              [
+                {
+                  target,
+                  contentRect,
+                  borderBoxSize: [],
+                  contentBoxSize: [],
+                  devicePixelContentBoxSize: [],
+                },
+              ],
+              this,
+            );
+          },
+        };
+
+        observed.push(watch);
+      }
+
+      unobserve() {}
+
+      disconnect() {}
+    },
+  );
+
+  render(<Composer roomId={ROOM} placeholder="Message" />);
+  const input = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+  const watch = observed.find((entry) => entry.target === input);
+  expect(watch).toBeDefined();
+
+  const resize = (width: number) =>
+    act(() => {
+      if (watch === undefined) return;
+
+      watch.width = width;
+      watch.callback();
+    });
+
+  let scrollHeight = 88;
+  Object.defineProperty(input, "scrollHeight", { configurable: true, get: () => scrollHeight });
+  fireEvent.change(input, { target: { value: "A line long enough to wrap when narrowed" } });
+  expect(input.style.height).toBe("88px");
+
+  resize(400);
+  const height = vi.spyOn(input.style, "height", "set");
+
+  // The height it set resizes the textarea at the same width: nothing to measure.
+  resize(400);
+  expect(height).not.toHaveBeenCalled();
+
+  // Narrowed: the text wraps onto more lines.
+  scrollHeight = 136;
+  resize(240);
+  expect(input.style.height).toBe("136px");
+});
+
 describe("polls in the composer", () => {
   it("posts a poll to the active thread and preserves its draft on refusal", async () => {
     store.setState({ threads: { 7: pollThread("active") } });

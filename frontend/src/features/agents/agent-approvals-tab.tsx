@@ -23,6 +23,7 @@ import {
   decisionAnnouncement,
 } from "./approval-format.ts";
 import { useLiveDecisionAnnouncements } from "./approval-live.ts";
+import "./agents.css";
 
 /** What a refused decision's toast says. */
 function failureTitle(decision: ApprovalDecision): string {

@@ -272,6 +272,12 @@ const loadedName: NameOf = (type, id) => {
     : (state.sidebar.rows[id]?.displayName ?? null);
 };
 
+/** Sizes the textarea to its text; CSS caps it at half the viewport and scrolls beyond that. */
+function fitHeight(textarea: HTMLTextAreaElement): void {
+  textarea.style.height = "auto";
+  textarea.style.height = `${textarea.scrollHeight}px`;
+}
+
 /**
  * The Markdown composer: a card that grows with its text (to half the viewport), sends on Enter
  * (Shift+Enter for a new line), formats with the toolbar or the chords, completes `@` `:` `/`
@@ -415,7 +421,9 @@ export function Composer({
     requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }));
   }, [replySeq]);
 
-  // Grow with the text; CSS caps it at half the viewport and scrolls beyond that.
+  // Grow with the text; CSS caps it at half the viewport and scrolls beyond that. Only what
+  // changes the textarea's content (or remounts it, `entry`) re-measures: the reflow is forced.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: text, placeholder and entry change what scrollHeight measures
   useLayoutEffect(() => {
     const textarea = textareaRef.current;
 
@@ -423,15 +431,41 @@ export function Composer({
       return;
     }
 
-    textarea.style.height = "auto";
-    textarea.style.height = `${textarea.scrollHeight}px`;
+    fitHeight(textarea);
 
     if (restore !== null) {
       textarea.setSelectionRange(restore.start, restore.end);
       setCaret(restore);
       setRestore(null);
     }
-  });
+  }, [text, placeholder, entry, restore]);
+
+  // A narrower or wider textarea wraps its text again, so it is measured again. Only a width
+  // change counts: the height this sets resizes the textarea too.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new entry remounts the textarea
+  useLayoutEffect(() => {
+    const textarea = textareaRef.current;
+
+    if (textarea === null || typeof ResizeObserver === "undefined") {
+      return;
+    }
+
+    let width: number | null = null;
+
+    const observer = new ResizeObserver((entries) => {
+      const next = entries.at(-1)?.contentRect.width ?? textarea.clientWidth;
+
+      if (width !== null && next !== width) {
+        fitHeight(textarea);
+      }
+
+      width = next;
+    });
+
+    observer.observe(textarea);
+
+    return () => observer.disconnect();
+  }, [entry]);
 
   // The text comes back when a typed command's fields close (sent, or Esc to plain text).
   const hadEntry = useRef(false);

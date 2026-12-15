@@ -3,7 +3,7 @@ import type { AgentStep } from "../../gen/AgentStep.ts";
 import { Button } from "../../ui/button.tsx";
 import { Icon, type IconName } from "../../ui/icons/icon.tsx";
 import { humanize } from "../people/agent-identity.ts";
-import "./agents.css";
+import "./agent-message.css";
 
 /** A step's glyph; an unknown status gets a dotted circle. */
 function stepIcon(status: string): IconName {

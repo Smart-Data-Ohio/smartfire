@@ -28,6 +28,7 @@ import type { CallParticipant, ViewerQuality } from "./engine/transport.ts";
 import { ParticipantMenu } from "./participant-menu.tsx";
 import { SoundboardButton } from "./soundboard.tsx";
 import { setTheaterChat, useTheaterChat, useTheaterChatOpen } from "./theater-chat.ts";
+import "./huddle.css";
 
 const GLOWS = 3;
 

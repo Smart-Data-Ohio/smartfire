@@ -3,7 +3,6 @@ import { type KeyboardEvent, type MouseEvent, type ReactNode, useRef, useState }
 import { useLongPress } from "../../lib/menu-long-press.ts";
 import { useReducedMotion } from "../../motion/reduced-motion.ts";
 import { useActivityUnread, useCanMarkAllActivityRead } from "../../store/inbox-hooks.ts";
-import { organizedSidebar } from "../../store/organize.ts";
 import { useStore } from "../../store/store.ts";
 import { actions } from "../../sync/runtime.ts";
 import { Badge } from "../../ui/badge.tsx";
@@ -18,7 +17,7 @@ import {
   requestMenu,
 } from "../destinations/point-menu.tsx";
 import { UserAvatar } from "../people/user-avatar.tsx";
-import { rowPillCount, sidebarTotals } from "../sidebar/sections.ts";
+import { sidebarTotals } from "../sidebar/sections.ts";
 import { UserMenu } from "./user-menu.tsx";
 import { type Destination, setDestination, useDestination } from "./view-store.ts";
 
@@ -179,25 +178,8 @@ function WorkspaceTile({ name, logoUrl, stillUrl }: WorkspaceTileProps) {
 
 /** Unread direct messages across the sidebar, for the DMs destination. */
 function useDirectUnread(): number {
-  return useStore((state) => {
-    // Through pending changes, like the other totals: a DM being muted or hidden stops counting.
-    const view = organizedSidebar(state.sidebar);
-    let total = 0;
-
-    for (const roomId of view.order) {
-      const row = view.rows[roomId];
-
-      if (
-        row !== undefined &&
-        row.room.kind === "direct" &&
-        row.membership.involvement !== "invisible"
-      ) {
-        total += rowPillCount(row);
-      }
-    }
-
-    return total;
-  });
+  // Through pending changes, like the other totals: a DM being muted or hidden stops counting.
+  return useStore((state) => sidebarTotals(state.sidebar).directMentions);
 }
 
 /**

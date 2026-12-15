@@ -157,6 +157,9 @@ export function claimDivider(state: State, roomId: number): State {
 
 function pruned(touches: Touches, oldest: number | undefined): Touches {
   const entries = Object.entries(touches);
+
+  if (entries.length === 0) return touches;
+
   const kept = entries.filter(([, clock]) => oldest !== undefined && clock > oldest);
 
   return kept.length === entries.length ? touches : Object.fromEntries(kept);

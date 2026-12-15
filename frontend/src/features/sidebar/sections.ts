@@ -364,7 +364,12 @@ export function sectionStatus({ unread, count }: SectionUnread): string | null {
 export interface SidebarTotals {
   readonly unreadRooms: number;
   readonly mentions: number;
+  /** The mentions in direct messages, the rail's own tab. */
+  readonly directMentions: number;
 }
+
+/** Each sidebar state's totals: several selectors read them on every store change. */
+const totals = new WeakMap<SidebarState, SidebarTotals>();
 
 /**
  * Read through the pending organising changes, so muting or hiding a room updates the rail and
@@ -372,9 +377,16 @@ export interface SidebarTotals {
  * mentioned, and then it counts, as the classic app badge counts every `unread` row.
  */
 export function sidebarTotals(sidebar: SidebarState): SidebarTotals {
+  const cached = totals.get(sidebar);
+
+  if (cached !== undefined) {
+    return cached;
+  }
+
   const view = organizedSidebar(sidebar);
   let unreadRooms = 0;
   let mentions = 0;
+  let directMentions = 0;
 
   for (const roomId of view.order) {
     const row = view.rows[roomId];
@@ -387,8 +399,18 @@ export function sidebarTotals(sidebar: SidebarState): SidebarTotals {
       unreadRooms += 1;
     }
 
-    mentions += rowPillCount(row);
+    const count = rowPillCount(row);
+
+    mentions += count;
+
+    if (row.room.kind === "direct") {
+      directMentions += count;
+    }
   }
 
-  return { unreadRooms, mentions };
+  const result = { unreadRooms, mentions, directMentions };
+
+  totals.set(sidebar, result);
+
+  return result;
 }

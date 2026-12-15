@@ -15,6 +15,7 @@ import {
   outcomeLabel,
   webhookLine,
 } from "./ledger-format.ts";
+import "./agents.css";
 
 interface LedgerRowProps {
   readonly event: AgentLedgerEvent;

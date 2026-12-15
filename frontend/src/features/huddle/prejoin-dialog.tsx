@@ -9,6 +9,7 @@ import { Dialog } from "../../ui/dialog.tsx";
 import { callController } from "./call-controller.ts";
 import { useCall } from "./call-store.ts";
 import { DevicePickers, MeterBar } from "./device-pickers.tsx";
+import "./huddle.css";
 
 function Preview({ stream }: { readonly stream: MediaStream | null }) {
   const video = useRef<HTMLVideoElement>(null);

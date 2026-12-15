@@ -15,6 +15,7 @@ import { UNKNOWN_NAME } from "../people/people.ts";
 import { callController } from "./call-controller.ts";
 import { useCall } from "./call-store.ts";
 import { loadParticipantVolume } from "./engine/preferences.ts";
+import "./huddle.css";
 
 /** Whether the viewer may moderate this room's call: an administrator, or a stage's host. */
 export function useCanModerate(roomId: number | null): boolean {

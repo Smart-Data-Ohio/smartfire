@@ -21,6 +21,7 @@ import {
 } from "./handoff-form.ts";
 import { pushedOverState, useClosePushedOver } from "./pushed-over.ts";
 import { WorkTextArea } from "./work-textarea.tsx";
+import "./work.css";
 
 /**
  * The handoff dialog follows `/app/r/$roomId/t/$threadId/handoff` (a board's query stays put).

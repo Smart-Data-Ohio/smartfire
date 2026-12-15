@@ -21,7 +21,7 @@ function noticeBanners() {
   return noticeStore.getState().banners;
 }
 
-import "./huddle.css";
+import "./huddle-presence.css";
 
 const PrejoinDialog = lazy(() => import("./prejoin-dialog.tsx"));
 

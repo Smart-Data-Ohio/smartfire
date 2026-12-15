@@ -24,13 +24,17 @@ export interface WelcomeStore {
   readonly store: StoreApi<WelcomeState>;
   /** Reads it now; overlapping reads settle in order, so the newest answer wins. */
   readonly refresh: () => Promise<void>;
-  /** The first call reads it and starts following changes; later calls just read it again. */
+  /**
+   * The first call reads it and starts following changes; later calls read it again, unless a
+   * read is already on its way: views mounting together share that one.
+   */
   readonly ensure: () => void;
 }
 
 export function createWelcomeStore(source: WelcomeSource): WelcomeStore {
   const store = createStore<WelcomeState>()(() => ({ status: "idle", welcome: null }));
   let latest = 0;
+  let settled = 0;
   let following = false;
 
   const refresh = async () => {
@@ -51,6 +55,8 @@ export function createWelcomeStore(source: WelcomeSource): WelcomeStore {
       if (ticket === latest && store.getState().welcome === null) {
         store.setState({ status: "failed" });
       }
+    } finally {
+      settled = Math.max(settled, ticket);
     }
   };
 
@@ -60,7 +66,7 @@ export function createWelcomeStore(source: WelcomeSource): WelcomeStore {
       source.onStale(() => void refresh());
     }
 
-    void refresh();
+    if (settled === latest) void refresh();
   };
 
   return { store, refresh, ensure };
@@ -71,7 +77,7 @@ export const welcomeStore = createWelcomeStore({
   onStale: onWelcomeStale,
 });
 
-/** The viewer's welcome, read again each time a component using it mounts. */
+/** The viewer's welcome, read again when a component using it mounts and no read is on its way. */
 export function useWelcome(): WelcomeState {
   useEffect(() => welcomeStore.ensure(), []);
 

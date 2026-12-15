@@ -1,9 +1,13 @@
 import { lazy, type ReactNode } from "react";
 import { isModuleResourceLoadError, loadForUpdate } from "./update-required.ts";
 
-/** A missing lazy resource renders nothing; ordinary module errors keep their error handling. */
+/**
+ * A missing lazy resource renders `missing` (nothing by default); ordinary module errors keep
+ * their error handling.
+ */
 export function lazyForUpdate<Props>(
   load: () => Promise<{ readonly default: (props: Props) => ReactNode }>,
+  missing?: (props: Props) => ReactNode,
 ) {
   return lazy(async (): Promise<{ default: (props: Props) => ReactNode }> => {
     try {
@@ -15,7 +19,7 @@ export function lazyForUpdate<Props>(
 
       const Empty = (_props: Props) => null;
 
-      return { default: Empty };
+      return { default: missing ?? Empty };
     }
   });
 }

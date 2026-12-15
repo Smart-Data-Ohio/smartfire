@@ -4,6 +4,7 @@
  */
 import type { AgentStep } from "../../gen/AgentStep.ts";
 import { Icon, type IconName } from "../../ui/icons/icon.tsx";
+import "./work.css";
 
 /** How a step's status shows. */
 interface StepLook {

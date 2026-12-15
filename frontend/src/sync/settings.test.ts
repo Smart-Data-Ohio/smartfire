@@ -856,3 +856,113 @@ it("persists personal category mutes, unmutes without touching room mutes, and s
     true,
   );
 });
+
+it("reads the sidebar again only when a settings reread changes the preferences", async () => {
+  const roomId = SEED_IDS.rooms.general;
+  await settings.updateNotifications({ roomMute: { roomId, duration: "off" } });
+  mutations.reset();
+  mutations.setSidebarLoading();
+  mutations.loadSidebar(await runAction(sidebar()), sidebarRowClock());
+  mutations.setMe(await runAction(me()));
+
+  const reads: string[] = [];
+  intercept = async (input, init) => {
+    const path = new URL(String(input), "http://campfire.test").pathname;
+
+    if (path.endsWith("/sidebar") || path.endsWith("/activity/unread_count")) reads.push(path);
+
+    return fetch(input, init);
+  };
+
+  const stop = followNotificationPreferences();
+
+  try {
+    // The boot's first settings read: the boot's sidebar already counted these preferences.
+    await vi.waitFor(() => expect(store.getState().sidebar.notificationPreferences).toBeDefined());
+    const first = store.getState().sidebar.notificationPreferences;
+
+    // A tab focus rereads unchanged settings: the held preferences stay the same object.
+    document.dispatchEvent(new Event("visibilitychange"));
+    await settings.load();
+    emitResync(["user"]);
+    await settings.load();
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    expect(store.getState().sidebar.notificationPreferences).toBe(first);
+    expect(reads).toEqual([]);
+
+    // A real change (a new mute deadline) reads the sidebar and the badge again.
+    await settings.updateNotifications({ roomMute: { roomId, duration: "minutes15" } });
+    await vi.waitFor(() =>
+      expect(reads.toSorted()).toEqual(["/api/v1/activity/unread_count", "/api/v1/sidebar"]),
+    );
+  } finally {
+    stop();
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    await settings.updateNotifications({ roomMute: { roomId, duration: "off" } });
+  }
+});
+
+it("reads the sidebar again when a mute lands before the boot's settings read", async () => {
+  const categoryId = SEED_IDS.categories.team;
+  await settings.updateNotifications({ roomCategoryMute: { categoryId, duration: "off" } });
+  mutations.reset();
+  mutations.setSidebarLoading();
+  mutations.loadSidebar(await runAction(sidebar()), sidebarRowClock());
+  mutations.setMe(await runAction(me()));
+
+  const bootRead = held<void>();
+  const reads: string[] = [];
+  intercept = async (input, init) => {
+    const path = new URL(String(input), "http://campfire.test").pathname;
+
+    if (path.endsWith("/sidebar") || path.endsWith("/activity/unread_count")) reads.push(path);
+
+    if (path.endsWith("/settings") && (init?.method ?? "GET") === "GET") {
+      await bootRead.promise;
+    }
+
+    return fetch(input, init);
+  };
+
+  const stop = followNotificationPreferences();
+
+  try {
+    // The mute is the first preferences the page sees: the boot's sidebar counted none of it.
+    await settings.updateNotifications({ roomCategoryMute: { categoryId, duration: "forever" } });
+    await vi.waitFor(() =>
+      expect(reads.toSorted()).toEqual(["/api/v1/activity/unread_count", "/api/v1/sidebar"]),
+    );
+  } finally {
+    bootRead.release();
+    stop();
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    await settings.updateNotifications({ roomCategoryMute: { categoryId, duration: "off" } });
+  }
+});
+
+it("ends a timed mute on time when a new server time sample moves its deadline closer", async () => {
+  const roomId = SEED_IDS.rooms.general;
+  await settings.updateNotifications({ roomMute: { roomId, duration: "minutes15" } });
+  const stop = followNotificationPreferences();
+
+  try {
+    const preferences = store.getState().sidebar.notificationPreferences;
+
+    if (preferences === undefined) throw new Error("the mute left no preferences");
+
+    const until = Date.parse(preferences.roomMuteUntil[String(roomId)] ?? "");
+    expect(Number.isNaN(until)).toBe(false);
+
+    // The same preferences, read when the server says the mute ends 150ms from now.
+    mutations.setNotificationPreferences({ ...preferences }, new Date(until - 150).toISOString());
+    expect(store.getState().sidebar.notificationPreferences).toBe(preferences);
+
+    await new Promise<void>((resolve) => setTimeout(resolve, 320));
+    const clock = store.getState().sidebar.notificationClock ?? 0;
+    expect(clock).toBeGreaterThanOrEqual(until);
+    expect(roomMuted(store.getState().sidebar.notificationPreferences, roomId, clock)).toBe(false);
+  } finally {
+    stop();
+    await settings.updateNotifications({ roomMute: { roomId, duration: "off" } });
+  }
+});

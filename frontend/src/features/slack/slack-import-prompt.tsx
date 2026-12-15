@@ -16,7 +16,7 @@ import {
   SlackImportGuideList,
   shouldOfferSlackPrompt,
 } from "./slack-guide.tsx";
-import "./slack.css";
+import "./slack-prompt.css";
 
 const LoadedModal = lazy(async () => {
   const module = await import("./personal-slack-import-modal.tsx");

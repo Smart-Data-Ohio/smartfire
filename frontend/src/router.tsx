@@ -7,22 +7,6 @@ import {
 } from "@tanstack/react-router";
 import type { ComponentType } from "react";
 import { parseActivitySearch } from "./features/activity/activity-search.ts";
-import { AdminView } from "./features/admin/admin-view.tsx";
-import { AuditLogSection } from "./features/admin/audit-log-section.tsx";
-import { BotCredentialsSection } from "./features/admin/bot-credentials-section.tsx";
-import { BotGrantsSection } from "./features/admin/bot-grants-section.tsx";
-import { BotNewSection } from "./features/admin/bot-new-section.tsx";
-import { BotSection } from "./features/admin/bot-section.tsx";
-import { BotsSection } from "./features/admin/bots-section.tsx";
-import { IconsSection } from "./features/admin/icons-section.tsx";
-import { IntegrationsSection as AdminIntegrationsSection } from "./features/admin/integrations-section.tsx";
-import { InvitesSection } from "./features/admin/invites-section.tsx";
-import { PeopleSection } from "./features/admin/people-section.tsx";
-import { SoundsSection } from "./features/admin/sounds-section.tsx";
-import { StickersSection } from "./features/admin/stickers-section.tsx";
-import { StylesSection } from "./features/admin/styles-section.tsx";
-import { TemplatesSection } from "./features/admin/templates-section.tsx";
-import { WorkspaceSection } from "./features/admin/workspace-section.tsx";
 import { parseApprovalsSearch, parseLedgerSearch } from "./features/agents/agent-search.ts";
 import { parseSignInSearch } from "./features/auth/auth-navigation.ts";
 import { SudoContinue } from "./features/auth/sudo-continue.tsx";
@@ -35,19 +19,6 @@ import { RoomRoute } from "./features/room/room-route.tsx";
 import { NewRoomRoute } from "./features/rooms/new-room-route.tsx";
 import { NEW_ROOM_SLUGS } from "./features/rooms/room-forms.ts";
 import { parseSavedSearch } from "./features/saved/saved-search.ts";
-import { AgentsSection } from "./features/settings/agents-section.tsx";
-import { AppearanceSection } from "./features/settings/appearance-section.tsx";
-import { BlockedSection } from "./features/settings/blocked-section.tsx";
-import { CallsSection } from "./features/settings/calls-section.tsx";
-import { DevicesSection } from "./features/settings/devices-section.tsx";
-import { IntegrationsSection } from "./features/settings/integrations-section.tsx";
-import { NotificationsSection } from "./features/settings/notifications-section.tsx";
-import { ProfileSection } from "./features/settings/profile-section.tsx";
-import { RoomsSection } from "./features/settings/rooms-section.tsx";
-import { SecuritySection } from "./features/settings/security-section.tsx";
-import { SessionsSection } from "./features/settings/sessions-section.tsx";
-import { SettingsView } from "./features/settings/settings-view.tsx";
-import { StatusSection } from "./features/settings/status-section.tsx";
 import { AppShell } from "./features/shell/app-shell.tsx";
 import { HomeView } from "./features/shell/home-view.tsx";
 import { NotFound } from "./features/shell/not-found.tsx";
@@ -56,17 +27,7 @@ import {
   ROUTE_PENDING_MIN_MS,
   RoutePending,
 } from "./features/shell/route-pending.tsx";
-import {
-  PersonalSlackRunSection,
-  PersonalSlackSection,
-} from "./features/slack/personal-slack-section.tsx";
 import { parseRunSearch } from "./features/slack/slack-format.ts";
-import {
-  SlackPlanRedirect,
-  SlackRunSection,
-  SlackRunsSection,
-} from "./features/slack/slack-runs-section.tsx";
-import { SlackSetupSection } from "./features/slack/slack-setup-section.tsx";
 import { parseWorkSearch } from "./features/work/work-search.ts";
 import { parseRoomSearch } from "./lib/board-search.ts";
 import { isModuleResourceLoadError, loadForUpdate } from "./service-worker/update-required.ts";
@@ -497,11 +458,15 @@ const threadFizzyCardRoute = createRoute({
   component: () => null,
 });
 
-/** `/app/settings`: the classic profile page's sections, the profile first. */
+/** `/app/settings`: the classic profile page's sections, the profile first (each its own chunk). */
 const settingsRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "settings",
-  component: SettingsView,
+  ...chunked(() =>
+    import("./features/settings/settings-view.tsx").then((module) => ({
+      default: module.SettingsView,
+    })),
+  ),
 });
 
 /**
@@ -510,56 +475,150 @@ const settingsRoute = createRoute({
  * profile is pushed at `…/profile`.
  */
 const settingsSections = [
-  createRoute({ getParentRoute: () => settingsRoute, path: "/", component: ProfileSection }),
-  createRoute({ getParentRoute: () => settingsRoute, path: "profile", component: ProfileSection }),
-  createRoute({ getParentRoute: () => settingsRoute, path: "status", component: StatusSection }),
+  createRoute({
+    getParentRoute: () => settingsRoute,
+    path: "/",
+    ...chunked(() =>
+      import("./features/settings/profile-section.tsx").then((module) => ({
+        default: module.ProfileSection,
+      })),
+    ),
+  }),
+  createRoute({
+    getParentRoute: () => settingsRoute,
+    path: "profile",
+    ...chunked(() =>
+      import("./features/settings/profile-section.tsx").then((module) => ({
+        default: module.ProfileSection,
+      })),
+    ),
+  }),
+  createRoute({
+    getParentRoute: () => settingsRoute,
+    path: "status",
+    ...chunked(() =>
+      import("./features/settings/status-section.tsx").then((module) => ({
+        default: module.StatusSection,
+      })),
+    ),
+  }),
   createRoute({
     getParentRoute: () => settingsRoute,
     path: "notifications",
-    component: NotificationsSection,
+    ...chunked(() =>
+      import("./features/settings/notifications-section.tsx").then((module) => ({
+        default: module.NotificationsSection,
+      })),
+    ),
   }),
-  createRoute({ getParentRoute: () => settingsRoute, path: "rooms", component: RoomsSection }),
+  createRoute({
+    getParentRoute: () => settingsRoute,
+    path: "rooms",
+    ...chunked(() =>
+      import("./features/settings/rooms-section.tsx").then((module) => ({
+        default: module.RoomsSection,
+      })),
+    ),
+  }),
   createRoute({
     getParentRoute: () => settingsRoute,
     path: "appearance",
-    component: AppearanceSection,
+    ...chunked(() =>
+      import("./features/settings/appearance-section.tsx").then((module) => ({
+        default: module.AppearanceSection,
+      })),
+    ),
   }),
-  createRoute({ getParentRoute: () => settingsRoute, path: "calls", component: CallsSection }),
+  createRoute({
+    getParentRoute: () => settingsRoute,
+    path: "calls",
+    ...chunked(() =>
+      import("./features/settings/calls-section.tsx").then((module) => ({
+        default: module.CallsSection,
+      })),
+    ),
+  }),
   createRoute({
     getParentRoute: () => settingsRoute,
     path: "security",
-    component: SecuritySection,
+    ...chunked(() =>
+      import("./features/settings/security-section.tsx").then((module) => ({
+        default: module.SecuritySection,
+      })),
+    ),
   }),
   createRoute({
     getParentRoute: () => settingsRoute,
     path: "sessions",
-    component: SessionsSection,
+    ...chunked(() =>
+      import("./features/settings/sessions-section.tsx").then((module) => ({
+        default: module.SessionsSection,
+      })),
+    ),
   }),
-  createRoute({ getParentRoute: () => settingsRoute, path: "ignored", component: BlockedSection }),
-  createRoute({ getParentRoute: () => settingsRoute, path: "devices", component: DevicesSection }),
+  createRoute({
+    getParentRoute: () => settingsRoute,
+    path: "ignored",
+    ...chunked(() =>
+      import("./features/settings/blocked-section.tsx").then((module) => ({
+        default: module.BlockedSection,
+      })),
+    ),
+  }),
+  createRoute({
+    getParentRoute: () => settingsRoute,
+    path: "devices",
+    ...chunked(() =>
+      import("./features/settings/devices-section.tsx").then((module) => ({
+        default: module.DevicesSection,
+      })),
+    ),
+  }),
   createRoute({
     getParentRoute: () => settingsRoute,
     path: "integrations",
-    component: IntegrationsSection,
+    ...chunked(() =>
+      import("./features/settings/integrations-section.tsx").then((module) => ({
+        default: module.IntegrationsSection,
+      })),
+    ),
   }),
   createRoute({
     getParentRoute: () => settingsRoute,
     path: "slack",
-    component: PersonalSlackSection,
+    ...chunked(() =>
+      import("./features/slack/personal-slack-section.tsx").then((module) => ({
+        default: module.PersonalSlackSection,
+      })),
+    ),
   }),
-  createRoute({ getParentRoute: () => settingsRoute, path: "agents", component: AgentsSection }),
+  createRoute({
+    getParentRoute: () => settingsRoute,
+    path: "agents",
+    ...chunked(() =>
+      import("./features/settings/agents-section.tsx").then((module) => ({
+        default: module.AgentsSection,
+      })),
+    ),
+  }),
   createRoute({
     getParentRoute: () => settingsRoute,
     path: "slack/$runId",
-    component: PersonalSlackRunSection,
+    ...chunked(() =>
+      import("./features/slack/personal-slack-section.tsx").then((module) => ({
+        default: module.PersonalSlackRunSection,
+      })),
+    ),
   }),
 ] as const;
 
-/** `/app/admin`: the classic account pages, the workspace first. */
+/** `/app/admin`: the classic account pages, the workspace first (each its own chunk). */
 const adminRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "admin",
-  component: AdminView,
+  ...chunked(() =>
+    import("./features/admin/admin-view.tsx").then((module) => ({ default: module.AdminView })),
+  ),
 });
 
 /**
@@ -568,51 +627,185 @@ const adminRoute = createRoute({
  * workspace is pushed at `…/workspace`.
  */
 const adminSections = [
-  createRoute({ getParentRoute: () => adminRoute, path: "/", component: WorkspaceSection }),
-  createRoute({ getParentRoute: () => adminRoute, path: "workspace", component: WorkspaceSection }),
-  createRoute({ getParentRoute: () => adminRoute, path: "invites", component: InvitesSection }),
-  createRoute({ getParentRoute: () => adminRoute, path: "templates", component: TemplatesSection }),
-  createRoute({ getParentRoute: () => adminRoute, path: "people", component: PeopleSection }),
-  createRoute({ getParentRoute: () => adminRoute, path: "icons", component: IconsSection }),
-  createRoute({ getParentRoute: () => adminRoute, path: "sounds", component: SoundsSection }),
-  createRoute({ getParentRoute: () => adminRoute, path: "stickers", component: StickersSection }),
-  createRoute({ getParentRoute: () => adminRoute, path: "styles", component: StylesSection }),
-  createRoute({ getParentRoute: () => adminRoute, path: "audit-log", component: AuditLogSection }),
+  createRoute({
+    getParentRoute: () => adminRoute,
+    path: "/",
+    ...chunked(() =>
+      import("./features/admin/workspace-section.tsx").then((module) => ({
+        default: module.WorkspaceSection,
+      })),
+    ),
+  }),
+  createRoute({
+    getParentRoute: () => adminRoute,
+    path: "workspace",
+    ...chunked(() =>
+      import("./features/admin/workspace-section.tsx").then((module) => ({
+        default: module.WorkspaceSection,
+      })),
+    ),
+  }),
+  createRoute({
+    getParentRoute: () => adminRoute,
+    path: "invites",
+    ...chunked(() =>
+      import("./features/admin/invites-section.tsx").then((module) => ({
+        default: module.InvitesSection,
+      })),
+    ),
+  }),
+  createRoute({
+    getParentRoute: () => adminRoute,
+    path: "templates",
+    ...chunked(() =>
+      import("./features/admin/templates-section.tsx").then((module) => ({
+        default: module.TemplatesSection,
+      })),
+    ),
+  }),
+  createRoute({
+    getParentRoute: () => adminRoute,
+    path: "people",
+    ...chunked(() =>
+      import("./features/admin/people-section.tsx").then((module) => ({
+        default: module.PeopleSection,
+      })),
+    ),
+  }),
+  createRoute({
+    getParentRoute: () => adminRoute,
+    path: "icons",
+    ...chunked(() =>
+      import("./features/admin/icons-section.tsx").then((module) => ({
+        default: module.IconsSection,
+      })),
+    ),
+  }),
+  createRoute({
+    getParentRoute: () => adminRoute,
+    path: "sounds",
+    ...chunked(() =>
+      import("./features/admin/sounds-section.tsx").then((module) => ({
+        default: module.SoundsSection,
+      })),
+    ),
+  }),
+  createRoute({
+    getParentRoute: () => adminRoute,
+    path: "stickers",
+    ...chunked(() =>
+      import("./features/admin/stickers-section.tsx").then((module) => ({
+        default: module.StickersSection,
+      })),
+    ),
+  }),
+  createRoute({
+    getParentRoute: () => adminRoute,
+    path: "styles",
+    ...chunked(() =>
+      import("./features/admin/styles-section.tsx").then((module) => ({
+        default: module.StylesSection,
+      })),
+    ),
+  }),
+  createRoute({
+    getParentRoute: () => adminRoute,
+    path: "audit-log",
+    ...chunked(() =>
+      import("./features/admin/audit-log-section.tsx").then((module) => ({
+        default: module.AuditLogSection,
+      })),
+    ),
+  }),
   createRoute({
     getParentRoute: () => adminRoute,
     path: "integrations",
-    component: AdminIntegrationsSection,
+    ...chunked(() =>
+      import("./features/admin/integrations-section.tsx").then((module) => ({
+        default: module.IntegrationsSection,
+      })),
+    ),
   }),
-  createRoute({ getParentRoute: () => adminRoute, path: "bots", component: BotsSection }),
-  createRoute({ getParentRoute: () => adminRoute, path: "bots/new", component: BotNewSection }),
-  createRoute({ getParentRoute: () => adminRoute, path: "bots/$botId", component: BotSection }),
+  createRoute({
+    getParentRoute: () => adminRoute,
+    path: "bots",
+    ...chunked(() =>
+      import("./features/admin/bots-section.tsx").then((module) => ({
+        default: module.BotsSection,
+      })),
+    ),
+  }),
+  createRoute({
+    getParentRoute: () => adminRoute,
+    path: "bots/new",
+    ...chunked(() =>
+      import("./features/admin/bot-new-section.tsx").then((module) => ({
+        default: module.BotNewSection,
+      })),
+    ),
+  }),
+  createRoute({
+    getParentRoute: () => adminRoute,
+    path: "bots/$botId",
+    ...chunked(() =>
+      import("./features/admin/bot-section.tsx").then((module) => ({ default: module.BotSection })),
+    ),
+  }),
   createRoute({
     getParentRoute: () => adminRoute,
     path: "bots/$botId/credentials",
-    component: BotCredentialsSection,
+    ...chunked(() =>
+      import("./features/admin/bot-credentials-section.tsx").then((module) => ({
+        default: module.BotCredentialsSection,
+      })),
+    ),
   }),
   createRoute({
     getParentRoute: () => adminRoute,
     path: "bots/$botId/grants",
-    component: BotGrantsSection,
+    ...chunked(() =>
+      import("./features/admin/bot-grants-section.tsx").then((module) => ({
+        default: module.BotGrantsSection,
+      })),
+    ),
   }),
-  createRoute({ getParentRoute: () => adminRoute, path: "slack", component: SlackSetupSection }),
+  createRoute({
+    getParentRoute: () => adminRoute,
+    path: "slack",
+    ...chunked(() =>
+      import("./features/slack/slack-setup-section.tsx").then((module) => ({
+        default: module.SlackSetupSection,
+      })),
+    ),
+  }),
   createRoute({
     getParentRoute: () => adminRoute,
     path: "slack/runs",
-    component: SlackRunsSection,
+    ...chunked(() =>
+      import("./features/slack/slack-runs-section.tsx").then((module) => ({
+        default: module.SlackRunsSection,
+      })),
+    ),
   }),
   createRoute({
     getParentRoute: () => adminRoute,
     path: "slack/runs/$runId",
     validateSearch: parseRunSearch,
-    component: SlackRunSection,
+    ...chunked(() =>
+      import("./features/slack/slack-runs-section.tsx").then((module) => ({
+        default: module.SlackRunSection,
+      })),
+    ),
   }),
   // The import plan is now the setup page's import modal; old links and the classic plan URL land there.
   createRoute({
     getParentRoute: () => adminRoute,
     path: "slack/runs/$runId/plan",
-    component: SlackPlanRedirect,
+    ...chunked(() =>
+      import("./features/slack/slack-runs-section.tsx").then((module) => ({
+        default: module.SlackPlanRedirect,
+      })),
+    ),
   }),
 ] as const;
 

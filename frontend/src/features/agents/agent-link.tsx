@@ -1,7 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { useStore } from "../../store/store.ts";
-import "./agents.css";
+import "./agent-message.css";
 
 interface AgentProfileLinkProps {
   readonly userId: number;

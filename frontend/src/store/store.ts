@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { useStore as useZustandStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import { createStore } from "zustand/vanilla";
@@ -69,6 +70,7 @@ import type {
   User,
   UserPresence,
 } from "./model.ts";
+import { sameNotificationSettings } from "./notification-preferences.ts";
 import * as organize from "./organize.ts";
 import * as reduce from "./reducers.ts";
 import {
@@ -82,6 +84,7 @@ import {
 import * as savedList from "./saved-list.ts";
 import * as scheduled from "./scheduled.ts";
 import { sampleServerClock, serverNow } from "./server-clock.ts";
+import { settleWith } from "./settle.ts";
 import { initialState, type State } from "./state.ts";
 import * as threads from "./threads.ts";
 import * as work from "./work.ts";
@@ -128,20 +131,48 @@ export function useStore<T>(selector: (state: State) => T): T {
   return useZustandStore(store, selector);
 }
 
-/** The messages among `ids` the store holds, as a record that only changes when one of them does. */
+/** The messages among `ids` that `messages` holds. */
+function pickMessages(messages: State["messages"], ids: readonly number[]) {
+  const picked: Record<number, MessageDTO> = {};
+
+  for (const id of ids) {
+    const message = messages[id];
+
+    if (message !== undefined) {
+      picked[id] = message;
+    }
+  }
+
+  return picked;
+}
+
+/** A hook's last pick: the ids and the messages it was picked from. */
+interface MessagePick {
+  readonly ids: readonly number[];
+  readonly messages: State["messages"];
+  readonly picked: Readonly<Record<number, MessageDTO>>;
+}
+
+/**
+ * The messages among `ids` the store holds, as a record that only changes when one of them does.
+ * Picked again only when the ids or the store's messages change. Each mounted hook keeps its own
+ * last pick, so no older message map outlives the next change or the view.
+ */
 export function useMessagesIn(ids: readonly number[]): Readonly<Record<number, MessageDTO>> {
+  const last = useRef<MessagePick | null>(null);
+
   return useZustandStore(
     store,
     useShallow((state: State) => {
-      const picked: Record<number, MessageDTO> = {};
+      const held = last.current;
 
-      for (const id of ids) {
-        const message = state.messages[id];
-
-        if (message !== undefined) {
-          picked[id] = message;
-        }
+      if (held !== null && held.ids === ids && held.messages === state.messages) {
+        return held.picked;
       }
+
+      const picked = pickMessages(state.messages, ids);
+
+      last.current = { ids, messages: state.messages, picked };
 
       return picked;
     }),
@@ -154,8 +185,25 @@ export function useMessagesIn(ids: readonly number[]): Readonly<Record<number, M
  */
 const heldTickets: number[] = [];
 
-/** Every change ends by forgetting the row touches no request in flight is older than. */
-const settle = (state: State) => agents.reconcileAgentBadges(pruneTouches(state, heldTickets[0]));
+/**
+ * Every change ends by forgetting the row touches no request in flight is older than, and
+ * squaring agent badges with their statuses.
+ */
+const settle = settleWith(
+  { pruneTouches, reconcileAgentBadges: agents.reconcileAgentBadges },
+  () => heldTickets[0],
+);
+
+/** Each room's latest hold on live arrivals (`setPageReplacing`). */
+const replacingClaims = new Map<number, number>();
+
+let replacingClaim = 0;
+
+/**
+ * Each room's count of fresh windows landed (a replace, or a resync that changed the window). It
+ * only grows, so a reader that noted it can tell whether any window has landed since.
+ */
+const landedPages = new Map<number, number>();
 
 /** Applies one change; none lands once the account changed under the page (see `accountChanged`). */
 const apply = (change: (state: State) => State) =>
@@ -312,23 +360,29 @@ export const mutations = {
   ) =>
     apply((state) => {
       const serverClock = sampleServerClock(evaluatedAt, state.sidebar.serverClock);
+      const held = state.sidebar.notificationPreferences;
 
       return {
         ...state,
         sidebar: {
           ...state.sidebar,
-          notificationPreferences,
+          // An unchanged reread keeps the held object, so what follows it sees no change.
+          notificationPreferences:
+            held !== undefined && sameNotificationSettings(held, notificationPreferences)
+              ? held
+              : notificationPreferences,
           serverClock,
           notificationClock: serverClock.serverAt,
         },
       };
     }),
-  tickNotificationClock: () =>
+  /** Server time now, or `atLeast` (a deadline whose timer fired) when that is later. */
+  tickNotificationClock: (atLeast = 0) =>
     apply((state) => ({
       ...state,
       sidebar: {
         ...state.sidebar,
-        notificationClock: serverNow(state.sidebar.serverClock),
+        notificationClock: Math.max(serverNow(state.sidebar.serverClock), atLeast),
       },
     })),
   /**
@@ -487,7 +541,22 @@ export const mutations = {
       return reduce.setRoomUnavailable(state, roomId, removalIsStale(state, roomId, rowsSince));
     }),
   applyPage: (roomId: number, page: MessagePage, mode: reduce.PageMode, request?: number) =>
-    apply((state) => reduce.applyPage(state, roomId, page, mode, request)),
+    apply((state) => {
+      const next = reduce.applyPage(state, roomId, page, mode, request);
+
+      // Counted before subscribers hear of the window, so any of them sees it landed. A resync
+      // that leaves a window away from the present as it was lands nothing new.
+      if (
+        mode === "replace" ||
+        (mode === "resync" && next.timelines[roomId] !== state.timelines[roomId])
+      ) {
+        landedPages.set(roomId, (landedPages.get(roomId) ?? 0) + 1);
+      }
+
+      return next;
+    }),
+  /** How many fresh windows the room has landed (`applyPage`); compare against an earlier count. */
+  landedPageVersion: (roomId: number) => landedPages.get(roomId) ?? 0,
   setPageLoading: (roomId: number, direction: "older" | "newer") => {
     apply((state) => reduce.setPageLoading(state, roomId, direction));
 
@@ -497,7 +566,31 @@ export const mutations = {
   },
   setPageFailed: (roomId: number, direction?: "older" | "newer", request?: number) =>
     apply((state) => reduce.setPageFailed(state, roomId, direction, request)),
-  setPageReplacing: (roomId: number) => apply((state) => reduce.setPageReplacing(state, roomId)),
+  /**
+   * Holds live arrivals for a fresh window on its way. Answers this hold's claim: a later hold
+   * supersedes it, and `releasePageReplacing` ends only a hold still current.
+   */
+  setPageReplacing: (roomId: number) => {
+    const claim = ++replacingClaim;
+
+    // Nothing lands once the account changed: a claim that holds nothing is never current.
+    if (store.getState().accountChanged) return claim;
+
+    replacingClaims.set(roomId, claim);
+    apply((state) => reduce.setPageReplacing(state, roomId));
+
+    return claim;
+  },
+  /** Whether `claim` is still the room's hold on live arrivals, and nothing has ended it. */
+  holdsPageReplacing: (roomId: number, claim: number) =>
+    replacingClaims.get(roomId) === claim && store.getState().timelines[roomId]?.arrived != null,
+  /** Ends the hold `claim` took when its page will never land; a newer hold is left alone. */
+  releasePageReplacing: (roomId: number, claim: number) => {
+    if (replacingClaims.get(roomId) !== claim) return;
+
+    replacingClaims.delete(roomId);
+    apply((state) => reduce.clearPageReplacing(state, roomId));
+  },
   clearUnreadDivider: (roomId: number) =>
     apply((state) => reduce.clearUnreadDivider(state, roomId)),
   moveUnreadDivider: (roomId: number, fromId: number) =>
@@ -881,6 +974,8 @@ export const mutations = {
   /** Back to an empty store (tests). */
   reset: () => {
     heldTickets.length = 0;
+    replacingClaims.clear();
+    landedPages.clear();
     store.setState(() => settle(initialState), true);
   },
 };

@@ -18,6 +18,7 @@ import {
   decisionLine,
   shownStatus,
 } from "./approval-format.ts";
+import "./agents.css";
 
 /** The longest note a decision may carry (the server's limit). */
 const NOTE_MAX = 200;
