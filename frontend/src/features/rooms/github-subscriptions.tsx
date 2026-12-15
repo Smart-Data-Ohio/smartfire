@@ -7,7 +7,6 @@ import { actions } from "../../sync/runtime.ts";
 import { Button } from "../../ui/button.tsx";
 import { Checkbox } from "../../ui/checkbox.tsx";
 import { Dialog } from "../../ui/dialog.tsx";
-import { LiveStatus } from "../../ui/live-status.tsx";
 import { Skeleton } from "../../ui/skeleton.tsx";
 import { TextField } from "../../ui/text-field.tsx";
 import { toast } from "../../ui/toast-store.ts";
@@ -149,16 +148,11 @@ function draftsFrom(subscriptions: readonly GithubSubscription[]): Draft[] {
 
 function Loading() {
   return (
-    <LiveStatus
-      as="div"
-      className="room-settings-skeleton"
-
-      aria-label="Loading repositories"
-    >
+    <div className="room-settings-skeleton" role="status" aria-label="Loading repositories">
       <Skeleton width="80%" height={12} />
       <Skeleton width="55%" height={12} />
       <Skeleton width="40%" height={32} />
-    </LiveStatus>
+    </div>
   );
 }
 
@@ -376,9 +370,9 @@ export function GithubSubscriptions({
 
   if (load.status === "forbidden") {
     return (
-      <LiveStatus className="room-readonly-note">
+      <p className="room-readonly-note" role="status">
         Only the person who made this room and administrators can manage GitHub subscriptions.
-      </LiveStatus>
+      </p>
     );
   }
 

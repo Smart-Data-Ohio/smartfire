@@ -2,7 +2,6 @@ import { Outlet } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Settings } from "../../gen/Settings.ts";
 import { settings as settingsActions } from "../../sync/settings.ts";
-import { LiveStatus } from "../../ui/live-status.tsx";
 import { Skeleton } from "../../ui/skeleton.tsx";
 import { PaneError } from "../panes/pane-states.tsx";
 import { SectionsLayout } from "./sections-layout.tsx";
@@ -18,13 +17,7 @@ type Load =
 
 function SettingsSkeleton() {
   return (
-    <LiveStatus
-      as="div"
-      className="settings-page"
-
-      aria-busy="true"
-      aria-label="Loading settings"
-    >
+    <div className="settings-page" role="status" aria-busy="true" aria-label="Loading settings">
       <Skeleton width={180} height={22} />
       {[0, 1, 2].map((group) => (
         <div key={group} className="settings-group">
@@ -33,7 +26,7 @@ function SettingsSkeleton() {
           <Skeleton width="60%" height={32} radius="md" />
         </div>
       ))}
-    </LiveStatus>
+    </div>
   );
 }
 

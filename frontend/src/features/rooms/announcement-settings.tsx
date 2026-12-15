@@ -6,7 +6,6 @@ import { useStore } from "../../store/store.ts";
 import type { ActionError } from "../../sync/run.ts";
 import { actions } from "../../sync/runtime.ts";
 import { Button } from "../../ui/button.tsx";
-import { LiveStatus } from "../../ui/live-status.tsx";
 import { Skeleton } from "../../ui/skeleton.tsx";
 import { toast } from "../../ui/toast-store.ts";
 import { Toggle } from "../../ui/toggle.tsx";
@@ -73,15 +72,10 @@ function FollowsState({
 }) {
   if (load.status === "loading") {
     return (
-      <LiveStatus
-        as="div"
-        className="room-settings-skeleton"
-
-        aria-label="Loading follows"
-      >
+      <div className="room-settings-skeleton" role="status" aria-label="Loading follows">
         <Skeleton width="50%" height={12} />
         <Skeleton width="35%" height={12} />
-      </LiveStatus>
+      </div>
     );
   }
 

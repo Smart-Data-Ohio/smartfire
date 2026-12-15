@@ -2,7 +2,6 @@ import { Link, useSearch } from "@tanstack/react-router";
 import { type FormEvent, useId, useRef, useState } from "react";
 import { auth, type PasswordResetNext, type SignedOutBootData } from "../../sync/auth.ts";
 import { Button, Spinner } from "../../ui/button.tsx";
-import { LiveStatus } from "../../ui/live-status.tsx";
 import { TextField } from "../../ui/text-field.tsx";
 import {
   AuthFooter,
@@ -49,10 +48,10 @@ export function NewPasswordPage() {
           </Button>
         </div>
       ) : (
-        <LiveStatus className="auth-view-wait">
+        <p className="auth-view-wait" role="status">
           <Spinner />
           One moment…
-        </LiveStatus>
+        </p>
       )}
     </AuthScreen>
   );
@@ -109,7 +108,7 @@ function RequestForm({
     return (
       <AuthScreen labelledBy={titleId} below={<AuthFooter boot={boot} />} flash={flash}>
         <AuthHeader titleId={titleId} title="Check your email" logoUrl={workspace.logoUrl} />
-        <LiveStatus as="div" className="auth-view-stack">
+        <div className="auth-view-stack" role="status">
           <p className="auth-view-lede">
             If {sentTo} uses a password to sign in, we've sent a reset link. Open it to choose a new
             password. It works once and expires in 15 minutes.
@@ -122,7 +121,7 @@ function RequestForm({
             </Button>
             . If you sign in with Google, use Google sign-in instead.
           </p>
-        </LiveStatus>
+        </div>
       </AuthScreen>
     );
   }

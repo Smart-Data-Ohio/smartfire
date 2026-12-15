@@ -281,7 +281,7 @@ export function CommandOptions({
 
   // Focus follows what the keys asked for, once the field it names is on screen; a refused send
   // asks for where the keyboard starts (the first field in error).
-  // oxlint-disable-next-line react-hooks/exhaustive-deps -- each focus request is handled once, after its input mounts
+  // oxlint-disable-next-line react/exhaustive-deps -- each focus request is handled once, after its input mounts
   useLayoutEffect(() => {
     if (focusRequest !== handledRequest.current) {
       handledRequest.current = focusRequest;

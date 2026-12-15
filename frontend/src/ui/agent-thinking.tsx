@@ -43,7 +43,6 @@ export function AgentThinking({
   return (
     <span
       className="agent-thinking"
-      // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- the label names the whole graphic, including its children
       role="img"
       aria-label={label}
       style={{ "--orb-size": `${size}px` }}

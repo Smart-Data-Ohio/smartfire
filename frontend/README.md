@@ -28,6 +28,8 @@ Run from `frontend/`, with Node 24 or later and pnpm (pnpm switches itself to th
 | `pnpm motion:scan`  | Score the motion locally with `transitions-agent scan` (static analysis, no upload). Never run its `fix` or `--pr` modes: they upload code                                                                           |
 | `pnpm check`        | Check formatting, lint, typecheck, run unit tests and build                                                                                                                                                          |
 
+Leave a blank line after each file header comment so Oxfmt keeps it above the imports when sorting.
+
 Oxfmt skips `index.html` because the first-paint tests read the theme-color tags and parse
 the inline text-size list as JSON. Reflowing the tags or adding a trailing comma breaks those checks.
 

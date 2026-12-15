@@ -2,7 +2,6 @@ import { Outlet } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Workspace } from "../../gen/Workspace.ts";
 import { admin } from "../../sync/admin.ts";
-import { LiveStatus } from "../../ui/live-status.tsx";
 import { Skeleton } from "../../ui/skeleton.tsx";
 import { PaneError } from "../panes/pane-states.tsx";
 import { SectionsLayout } from "../settings/sections-layout.tsx";
@@ -19,13 +18,7 @@ type Load =
 
 function AdminSkeleton() {
   return (
-    <LiveStatus
-      as="div"
-      className="settings-page"
-
-      aria-busy="true"
-      aria-label="Loading workspace"
-    >
+    <div className="settings-page" role="status" aria-busy="true" aria-label="Loading workspace">
       <Skeleton width={180} height={22} />
       {[0, 1].map((group) => (
         <div key={group} className="settings-group">
@@ -34,7 +27,7 @@ function AdminSkeleton() {
           <Skeleton width="60%" height={32} radius="md" />
         </div>
       ))}
-    </LiveStatus>
+    </div>
   );
 }
 

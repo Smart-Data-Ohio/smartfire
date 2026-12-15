@@ -72,7 +72,6 @@ export function AutocompleteList({ autocomplete, onPick }: AutocompleteListProps
       </div>
       <div
         id={listboxId}
-        // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- the input keeps focus while navigating these results
         role="listbox"
         aria-label={MENU_TITLES[kind]}
         className="autocomplete-list"
@@ -82,7 +81,6 @@ export function AutocompleteList({ autocomplete, onPick }: AutocompleteListProps
           <div
             key={item.key}
             id={optionId(index)}
-            // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- the input tracks this option with aria-activedescendant
             role="option"
             tabIndex={-1}
             aria-selected={open && index === activeIndex}

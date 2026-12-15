@@ -7,7 +7,6 @@ import { useStore } from "../../store/store.ts";
 import { actions } from "../../sync/runtime.ts";
 import { Accordion } from "../../ui/accordion.tsx";
 import { Button } from "../../ui/button.tsx";
-import { LiveStatus } from "../../ui/live-status.tsx";
 import { toast } from "../../ui/toast-store.ts";
 import {
   BudgetEditor,
@@ -203,7 +202,7 @@ export function SwarmWorkPanel({
           </p>
           {!work.enabled ? <p>Managed execution is off for this board.</p> : null}
           {task.bureaucracy.held ? (
-            <LiveStatus as="div" className="work-swarm-fields">
+            <div className="work-swarm-fields" role="status">
               <strong>Bureaucracy hold</strong>
               <span>This task reached its talk limit. The worker can still submit a report.</span>
               {work.canManage && work.enabled ? (
@@ -216,7 +215,7 @@ export function SwarmWorkPanel({
                   Clear hold
                 </Button>
               ) : null}
-            </LiveStatus>
+            </div>
           ) : null}
           <SwarmRelationships
             roomId={roomId}

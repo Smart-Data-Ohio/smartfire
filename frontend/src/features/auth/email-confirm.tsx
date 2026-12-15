@@ -2,7 +2,6 @@ import { useParams } from "@tanstack/react-router";
 import { useEffect, useId, useState } from "react";
 import { auth, type EmailConfirmationNext, inlineSignedOutBoot } from "../../sync/auth.ts";
 import { Button, Spinner } from "../../ui/button.tsx";
-import { LiveStatus } from "../../ui/live-status.tsx";
 import { pageExit } from "./auth-navigation.ts";
 import {
   AuthHeader,
@@ -102,10 +101,10 @@ export function ConfirmEmailPage({ token }: { readonly token: string }) {
     return (
       <AuthScreen labelledBy={titleId} busy flash={flash}>
         <AuthHeader titleId={titleId} title={TITLE} logoUrl={logoUrl} />
-        <LiveStatus className="auth-view-wait">
+        <p className="auth-view-wait" role="status">
           <Spinner />
           One moment…
-        </LiveStatus>
+        </p>
       </AuthScreen>
     );
   }

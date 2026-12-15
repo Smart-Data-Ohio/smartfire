@@ -1,13 +1,13 @@
-import { useStore } from "zustand";
-import { Button } from "../../ui/button.tsx";
-import { IconButton } from "../../ui/icon-button.tsx";
-import { Icon } from "../../ui/icons/icon.tsx";
 /**
  * What call notices and rings look like: the incoming-call card (Join, Dismiss; "left the
  * huddle" once the caller hangs up), the join and leave toasts beside the dock, and the banner
  * and sidebar pill for a call going on elsewhere ("Maya is in your huddle", Join).
  */
-import { LiveStatus } from "../../ui/live-status.tsx";
+
+import { useStore } from "zustand";
+import { Button } from "../../ui/button.tsx";
+import { IconButton } from "../../ui/icon-button.tsx";
+import { Icon } from "../../ui/icons/icon.tsx";
 import { callNotices, goJoin, goRoom, incomingCalls } from "./alerts.ts";
 import { activePhase, useCall } from "./call-store.ts";
 import { bannerText, noticeStore } from "./notices.ts";
@@ -90,12 +90,11 @@ export function RingBanner() {
         </section>
       )}
       {visibleMissed.map((entry) => (
-        <LiveStatus
-          as="section"
+        <section
           key={entry.roomId}
           className="huddle-ring"
           data-ended
-
+          role="status"
           aria-label={`Missed huddle from ${entry.callerName}`}
         >
           <span className="huddle-ring-icon" aria-hidden="true">
@@ -123,7 +122,7 @@ export function RingBanner() {
               onClick={() => incomingCalls.dismissMissed(entry.roomId)}
             />
           </span>
-        </LiveStatus>
+        </section>
       ))}
     </div>
   );
@@ -168,7 +167,7 @@ export function JoinBanner({ roomId }: { readonly roomId: number }) {
   }
 
   return (
-    <LiveStatus as="div" className="huddle-join-banner">
+    <div className="huddle-join-banner" role="status">
       <Icon name="headphones" size={16} />
       <span className="huddle-join-banner-text">{bannerText(banner.joiners)}</span>
       <Button
@@ -182,7 +181,7 @@ export function JoinBanner({ roomId }: { readonly roomId: number }) {
         Join
       </Button>
       <IconButton icon="x" label="Dismiss" size="sm" onClick={() => callNotices.dismiss(roomId)} />
-    </LiveStatus>
+    </div>
   );
 }
 

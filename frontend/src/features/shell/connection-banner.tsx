@@ -2,7 +2,6 @@ import { type ReactNode, useEffect, useState } from "react";
 import { useStore } from "../../store/store.ts";
 import { Spinner } from "../../ui/button.tsx";
 import { Icon } from "../../ui/icons/icon.tsx";
-import { LiveStatus } from "../../ui/live-status.tsx";
 
 /** A blip shorter than this never shows a banner. */
 const GRACE_MS = 1500;
@@ -65,8 +64,8 @@ export function ConnectionBanner() {
   const open = banner !== "hidden";
 
   return (
-    <LiveStatus as="div" className="connection-banner" data-open={open} data-tone={banner}>
+    <div className="connection-banner" data-open={open} data-tone={banner} role="status">
       <div className="connection-banner-inner">{BANNER_CONTENT[banner]}</div>
-    </LiveStatus>
+    </div>
   );
 }

@@ -14,7 +14,7 @@
     "preview": "vite preview",
     "gen": "rm -f src/gen/*.ts && cargo test -p campfire_api_types export_bindings -j 4 --locked && UPDATE_SCREENS=1 cargo test -p campfire_spa export_screens -j 4 --locked && node tools/trim-generated.mjs",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tools/oxlint-anti-slop",
-    "lint": "oxlint --deny-warnings",
+    "lint": "oxlint --deny-warnings --report-unused-disable-directives-severity=error",
     "format": "oxfmt",
     "format:check": "oxfmt --check",
     "test": "vitest run",

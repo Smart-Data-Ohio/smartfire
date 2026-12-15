@@ -2,7 +2,6 @@ import { Link, useParams } from "@tanstack/react-router";
 import { useEffect, useId, useRef, useState } from "react";
 import { type AuthNext, auth, inlineSignedOutBoot } from "../../sync/auth.ts";
 import { Button, Spinner } from "../../ui/button.tsx";
-import { LiveStatus } from "../../ui/live-status.tsx";
 import {
   AuthHeader,
   AuthScreen,
@@ -57,7 +56,7 @@ export function TransferPage({ transferId }: { readonly transferId: string }) {
   // Once per link: development's double effect would sign in twice.
   useEffect(() => {
     if (sent.current !== transferId) consume(transferId);
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- keyed on the link alone
+    // oxlint-disable-next-line react/exhaustive-deps -- keyed on the link alone
   }, [transferId]);
 
   // Back from the app restores the "Signing you in" state. The link is still good and each use
@@ -75,10 +74,10 @@ export function TransferPage({ transferId }: { readonly transferId: string }) {
     return (
       <AuthScreen labelledBy={titleId} busy flash={flash}>
         <AuthHeader titleId={titleId} title="Signing you in" logoUrl={logoUrl} />
-        <LiveStatus className="auth-view-wait">
+        <p className="auth-view-wait" role="status">
           <Spinner />
           One moment…
-        </LiveStatus>
+        </p>
       </AuthScreen>
     );
   }

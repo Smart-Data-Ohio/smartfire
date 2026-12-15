@@ -1,11 +1,11 @@
-import { useStore } from "../../store/store.ts";
-import { Button } from "../../ui/button.tsx";
 /**
  * The room header's call button, with who's already in the call: "Join huddle" in channels and
  * direct messages ("In huddle" once joined, which opens the call), "Join voice" and "Join stage"
  * in voice and stage rooms, which toggle ("Leave voice", "Leave stage").
  */
-import { LiveStatus } from "../../ui/live-status.tsx";
+
+import { useStore } from "../../store/store.ts";
+import { Button } from "../../ui/button.tsx";
 import { Tooltip } from "../../ui/tooltip.tsx";
 import { UNKNOWN_NAME } from "../people/people.ts";
 import { UserAvatar } from "../people/user-avatar.tsx";
@@ -50,12 +50,7 @@ function CallStack({ roomId }: { readonly roomId: number }) {
 
   return (
     <Tooltip content={`In the call: ${names}`} placement="bottom">
-      <span
-        className="huddle-stack"
-        // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- the label names the whole graphic, including its children
-        role="img"
-        aria-label={`In the call: ${names}`}
-      >
+      <span className="huddle-stack" role="img" aria-label={`In the call: ${names}`}>
         {participants.slice(0, STACK).map((entry) => (
           <UserAvatar key={entry.userId} userId={entry.userId} size={20} decorative />
         ))}
@@ -99,14 +94,13 @@ export function HuddleLauncher({ roomId }: { readonly roomId: number }) {
     <span className="huddle-launch">
       <CallStack roomId={roomId} />
       {row.room.voiceUserLimit !== null ? (
-        <LiveStatus
-          as="span"
+        <span
           className="field-hint"
-
+          role="status"
           aria-label={`${participants.length} of ${row.room.voiceUserLimit} voice participants`}
         >
           {participants.length}/{row.room.voiceUserLimit}
-        </LiveStatus>
+        </span>
       ) : null}
       <Button
         variant={active ? "secondary" : "ghost"}

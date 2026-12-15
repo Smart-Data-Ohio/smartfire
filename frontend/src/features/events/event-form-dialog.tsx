@@ -8,7 +8,6 @@ import { Button } from "../../ui/button.tsx";
 import { Checkbox } from "../../ui/checkbox.tsx";
 import { Dialog, focusOnOpen } from "../../ui/dialog.tsx";
 import { Icon } from "../../ui/icons/icon.tsx";
-import { LiveStatus } from "../../ui/live-status.tsx";
 import { Skeleton } from "../../ui/skeleton.tsx";
 import { TextField } from "../../ui/text-field.tsx";
 import {
@@ -274,19 +273,13 @@ function FormPending({ load, onRetry }: { readonly load: Load; readonly onRetry:
   }
 
   return (
-    <LiveStatus
-      as="div"
-      className="ev-form-skeleton"
-
-      aria-busy="true"
-      aria-label="Loading the form"
-    >
+    <div className="ev-form-skeleton" role="status" aria-busy="true" aria-label="Loading the form">
       <Skeleton width="30%" height={12} />
       <Skeleton width="100%" height={36} radius="md" />
       <Skeleton width="30%" height={12} />
       <Skeleton width="100%" height={72} radius="md" />
       <Skeleton width="60%" height={36} radius="md" />
-    </LiveStatus>
+    </div>
   );
 }
 
@@ -397,7 +390,7 @@ function EventFormBody({ formId, form, onBusy, onDirty, onSubmit, touched }: Eve
     if (input !== null && (lost || !touched.current)) {
       focusOnOpen(input);
     }
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- once, when the loaded form mounts
+    // oxlint-disable-next-line react/exhaustive-deps -- once, when the loaded form mounts
   }, []);
 
   const edit = (patch: Partial<EventDraft>) => {

@@ -114,7 +114,7 @@ function Ghost({ trigger, origin, keyboard, onClosed }: GhostProps) {
         new MouseEvent("click", { bubbles: true, cancelable: true, detail: keyboard ? 0 : 1 }),
       );
     }
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- opens once, at mount
+    // oxlint-disable-next-line react/exhaustive-deps -- opens once, at mount
   }, []);
 
   useEffect(() => {

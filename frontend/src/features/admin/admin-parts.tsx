@@ -9,7 +9,6 @@ import { store } from "../../store/store.ts";
 import { actions } from "../../sync/runtime.ts";
 import { Button } from "../../ui/button.tsx";
 import { Dialog } from "../../ui/dialog.tsx";
-import { LiveStatus } from "../../ui/live-status.tsx";
 import { toast } from "../../ui/toast-store.ts";
 import { stoppedAtConfirmation } from "../auth/confirmation.ts";
 import { type RowParts, useKeepRowFocus } from "../destinations/row-focus.ts";
@@ -196,9 +195,9 @@ export function Confirm({
 /** A section only administrators may open, for anyone else who lands on its URL. */
 export function AdministratorsOnly() {
   return (
-    <LiveStatus className="settings-callout text-muted">
+    <p className="settings-callout text-muted" role="status">
       Only administrators can see this page.
-    </LiveStatus>
+    </p>
   );
 }
 

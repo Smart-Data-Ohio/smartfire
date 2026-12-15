@@ -6,7 +6,6 @@ import { actions } from "../../sync/runtime.ts";
 import { Button } from "../../ui/button.tsx";
 import { Dialog, focusOnOpen } from "../../ui/dialog.tsx";
 import { Icon } from "../../ui/icons/icon.tsx";
-import { LiveStatus } from "../../ui/live-status.tsx";
 import { Skeleton } from "../../ui/skeleton.tsx";
 import { TextField } from "../../ui/text-field.tsx";
 import {
@@ -160,7 +159,7 @@ export default function FizzyCardDialog({
     return () => {
       live = false;
     };
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- `scope` and `read` are fixed per opening
+    // oxlint-disable-next-line react/exhaustive-deps -- `scope` and `read` are fixed per opening
   }, [open, tries]);
 
   // The dialog focused its close button while the form loaded: the board takes focus now.
@@ -513,19 +512,13 @@ function Pending({ load, onRetry }: { readonly load: Load; readonly onRetry: () 
   }
 
   return (
-    <LiveStatus
-      as="div"
-      className="fz-skeleton"
-
-      aria-busy="true"
-      aria-label="Loading the form"
-    >
+    <div className="fz-skeleton" role="status" aria-busy="true" aria-label="Loading the form">
       <Skeleton width="100%" height={56} radius="md" />
       <Skeleton width="20%" height={12} />
       <Skeleton width="100%" height={36} radius="md" />
       <Skeleton width="20%" height={12} />
       <Skeleton width="100%" height={36} radius="md" />
       <Skeleton width="100%" height={120} radius="md" />
-    </LiveStatus>
+    </div>
   );
 }

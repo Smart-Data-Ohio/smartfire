@@ -127,7 +127,7 @@ function Anchor({ trigger, request, onClosed }: AnchorProps) {
         }),
       );
     }
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- opens once, at mount
+    // oxlint-disable-next-line react/exhaustive-deps -- opens once, at mount
   }, []);
 
   useEffect(() => {

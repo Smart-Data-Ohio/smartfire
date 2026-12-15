@@ -2,7 +2,6 @@ import { type ReactNode, useCallback, useEffect, useState } from "react";
 import type { PublicPageName } from "../../gen/PublicPageName.ts";
 import { auth, type PublicPageData } from "../../sync/auth.ts";
 import { Button, Spinner } from "../../ui/button.tsx";
-import { LiveStatus } from "../../ui/live-status.tsx";
 import { useDocumentTitle } from "./auth-parts.tsx";
 import { InviteSplash } from "./invite-splash.tsx";
 import "./auth.css";
@@ -93,10 +92,10 @@ function PageBody({ load, retry }: PublicPageState) {
   }
 
   return (
-    <LiveStatus className="auth-view-wait public-view-state">
+    <p className="auth-view-wait public-view-state" role="status">
       <Spinner />
       One moment…
-    </LiveStatus>
+    </p>
   );
 }
 

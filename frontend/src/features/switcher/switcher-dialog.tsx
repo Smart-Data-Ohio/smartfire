@@ -99,7 +99,6 @@ function Option({ item, id, active, busy, query, onHover, onChoose }: OptionProp
     // oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- the combobox input handles the keys.
     <div
       id={id}
-      // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- the input tracks this option with aria-activedescendant
       role="option"
       tabIndex={-1}
       aria-selected={active}
@@ -124,12 +123,7 @@ function Option({ item, id, active, busy, query, onHover, onChoose }: OptionProp
           <Badge count={item.count} label={notificationLabel(item.count)} />
         ) : null}
         {!busy && item.count === 0 && item.unread ? (
-          <span
-            className="switcher-unread-dot"
-            aria-label="Unread"
-            // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- the label names the whole graphic, including its children
-            role="img"
-          />
+          <span className="switcher-unread-dot" aria-label="Unread" role="img" />
         ) : null}
         {item.kind === "joinable" && !busy ? <span className="switcher-join">Join</span> : null}
         <Kbd keys={["⏎"]} className="switcher-enter" />
@@ -365,18 +359,11 @@ export default function SwitcherDialog({ open, onOpenChange }: SwitcherDialogPro
           />
           {loading && trimmed !== "" ? <Spinner label="Searching" /> : null}
         </div>
-        <div
-          id={`${id}-list`}
-          // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- the input keeps focus while navigating these results
-          role="listbox"
-          aria-label="Results"
-          className="switcher-results"
-        >
+        <div id={`${id}-list`} role="listbox" aria-label="Results" className="switcher-results">
           {sections.map((section) => (
             // A listbox groups its options with role="group"; a fieldset would be a form part.
             <div
               key={section.key}
-              // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- ARIA listbox grouping.
               role="group"
               aria-labelledby={`${id}-${section.key}`}
               className="switcher-section"

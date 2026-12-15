@@ -24,6 +24,6 @@ export function readTokenRgb(token: string, fallback: string): string {
 export function useTokenRgb(token: string, fallback: string): string {
   const theme = useResolvedTheme();
 
-  // oxlint-disable-next-line react-hooks/exhaustive-deps -- the token resolves differently per theme
+  // oxlint-disable-next-line react/exhaustive-deps -- the token resolves differently per theme
   return useMemo(() => readTokenRgb(token, fallback), [token, fallback, theme]);
 }

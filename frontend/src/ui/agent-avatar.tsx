@@ -131,7 +131,6 @@ export function AgentAvatar({
       className="avatar agent-avatar"
       data-agent-state={state}
       data-bot-avatar={spec?.type}
-      // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- the label names the whole graphic, including its children
       role="img"
       aria-label={label}
       style={style}
@@ -188,7 +187,7 @@ function useBotBitmap(
     return () => {
       current = false;
     };
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- `key` covers seed, spec, size, theme and pose
+    // oxlint-disable-next-line react/exhaustive-deps -- `key` covers seed, spec, size, theme and pose
   }, [drawn, key]);
 
   return bitmap?.key === key ? bitmap.src : null;

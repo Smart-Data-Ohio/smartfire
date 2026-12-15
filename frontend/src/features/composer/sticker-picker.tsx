@@ -5,7 +5,6 @@ import { moveActive } from "../../lib/emoji/picker-layout.ts";
 import { useActionSheet } from "../../ui/action-sheet.tsx";
 import { IconButton, type IconButtonProps } from "../../ui/icon-button.tsx";
 import { Icon } from "../../ui/icons/icon.tsx";
-import { LiveStatus } from "../../ui/live-status.tsx";
 import { Popover } from "../../ui/popover.tsx";
 import {
   loadStickerCatalog,
@@ -115,15 +114,14 @@ export function StickerPicker({ onPick }: StickerPickerProps) {
         />
       </div>
       {shown.length === 0 ? (
-        <LiveStatus className="sticker-picker-status">
+        <p className="sticker-picker-status" role="status">
           {all.length === 0 ? "No stickers yet" : `No stickers match “${query.trim()}”`}
-        </LiveStatus>
+        </p>
       ) : (
         <div
           ref={gridRef}
           id={`${id}-grid`}
           className="sticker-picker-grid"
-          // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- the input keeps focus while navigating these results
           role="listbox"
           aria-label={query.trim() === "" ? "Stickers" : "Search results"}
         >
@@ -132,7 +130,6 @@ export function StickerPicker({ onPick }: StickerPickerProps) {
             <div
               key={sticker.id}
               id={idFor(index)}
-              // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- the input tracks this option with aria-activedescendant
               role="option"
               tabIndex={-1}
               aria-selected={index === current}

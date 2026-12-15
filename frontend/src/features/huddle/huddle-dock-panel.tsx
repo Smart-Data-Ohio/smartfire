@@ -1,9 +1,3 @@
-import { Link, useNavigate, useParams } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
-import { Beam } from "../../ui/beam.tsx";
-import { Button } from "../../ui/button.tsx";
-import { IconButton } from "../../ui/icon-button.tsx";
-import { Icon } from "../../ui/icons/icon.tsx";
 /**
  * The huddle dock, Discord's "Voice connected" panel: pinned above your own panel at the bottom
  * of the sidebar while in a call (on phones, a bar over the conversation). Status and timer,
@@ -11,7 +5,13 @@ import { Icon } from "../../ui/icons/icon.tsx";
  * soundboard, the call view, settings (devices, noise suppression, connection details) and leave. A failed call keeps
  * the dock up with the reason and Retry until it's closed.
  */
-import { LiveStatus } from "../../ui/live-status.tsx";
+
+import { Link, useNavigate, useParams } from "@tanstack/react-router";
+import { useEffect, useState } from "react";
+import { Beam } from "../../ui/beam.tsx";
+import { Button } from "../../ui/button.tsx";
+import { IconButton } from "../../ui/icon-button.tsx";
+import { Icon } from "../../ui/icons/icon.tsx";
 import { SpeakingRing } from "../../ui/speaking-ring.tsx";
 import { Toggle } from "../../ui/toggle.tsx";
 import { usePhoneLayout } from "../panes/use-right-pane.ts";
@@ -286,12 +286,12 @@ export default function HuddleDockPanel({ compact = false }: HuddleDockProps) {
                 <Icon name={phase === "reconnecting" ? "wifi-off" : "signal"} size={14} />
               </span>
               <span className="huddle-dock-text">
-                <LiveStatus as="span" className="huddle-dock-status">
+                <span className="huddle-dock-status" role="status">
                   {statusLine}
                   {elapsed === null ? null : (
                     <span className="huddle-dock-elapsed"> · {elapsed}</span>
                   )}
-                </LiveStatus>
+                </span>
                 <Link
                   to="/r/$roomId"
                   params={{ roomId }}

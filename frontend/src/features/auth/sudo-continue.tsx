@@ -3,7 +3,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { store, useStore } from "../../store/store.ts";
 import { actions, type GoogleReturn } from "../../sync/runtime.ts";
 import { Button } from "../../ui/button.tsx";
-import { LiveStatus } from "../../ui/live-status.tsx";
 import { toast } from "../../ui/toast-store.ts";
 import { RoutePending } from "../shell/route-pending.tsx";
 import { pageExit } from "./auth-navigation.ts";
@@ -243,11 +242,11 @@ export function SudoContinue() {
         <p className="text-title">
           {shown.waiting ? `Another tab is finishing this ${change}` : `Finishing your ${change}`}
         </p>
-        <LiveStatus className="text-muted">
+        <p className="text-muted" role="status">
           {shown.waiting
             ? "That tab may still send it. This page goes on once it's done; discarding here stops only this page."
             : "Checking your confirmation…"}
-        </LiveStatus>
+        </p>
         <div className="room-error-actions">{discardButton(kept.writes, kept.returnTo)}</div>
       </section>
     );

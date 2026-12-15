@@ -451,7 +451,6 @@ export function RightPane({ roomId }: { readonly roomId: number }) {
       {phone ? null : (
         <div
           className="right-pane-resize"
-          // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a focusable separator is the WAI-ARIA window splitter; <hr> can't take focus or keys
           role="separator"
           aria-orientation="vertical"
           aria-label="Resize the side pane"

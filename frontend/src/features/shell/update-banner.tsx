@@ -4,7 +4,6 @@ import {
   useAppUpdateKind,
 } from "../../service-worker/update-required.ts";
 import { Icon } from "../../ui/icons/icon.tsx";
-import { LiveStatus } from "../../ui/live-status.tsx";
 
 const COPY: Readonly<Record<AppUpdateKind, string>> = {
   updated: "Smartfire has been updated. Reload to get the latest version.",
@@ -22,12 +21,11 @@ export function UpdateBanner() {
   const open = kind !== null;
 
   return (
-    <LiveStatus
-      as="div"
+    <div
       className="update-banner"
       data-open={open}
       data-kind={kind ?? undefined}
-
+      role="status"
       aria-hidden={!open}
     >
       <div className="update-banner-inner">
@@ -42,6 +40,6 @@ export function UpdateBanner() {
           Reload
         </button>
       </div>
-    </LiveStatus>
+    </div>
   );
 }

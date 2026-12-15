@@ -71,7 +71,7 @@ export function Popover({ trigger, label, placement = "bottom-start", children }
     (first === null || (sheet && first.matches(TEXT_FIELD)) ? surface : first).focus({
       preventScroll: true,
     });
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- where focus lands is settled on opening
+    // oxlint-disable-next-line react/exhaustive-deps -- where focus lands is settled on opening
   }, [open, presence.ref]);
 
   useEffect(() => {
@@ -155,7 +155,6 @@ export function Popover({ trigger, label, placement = "bottom-start", children }
         <div
           ref={presence.ref}
           id={id}
-          // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- this nonmodal popover uses the Popover API for dismissal and focus
           role="dialog"
           aria-label={label}
           tabIndex={-1}

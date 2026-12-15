@@ -6,7 +6,6 @@ import { useStore } from "../../store/store.ts";
 import { Button, Spinner } from "../../ui/button.tsx";
 import { Dialog } from "../../ui/dialog.tsx";
 import { Icon } from "../../ui/icons/icon.tsx";
-import { LiveStatus } from "../../ui/live-status.tsx";
 import { Highlighted } from "../switcher/highlighted.tsx";
 import { timeAgo } from "../threads/thread-format.ts";
 import { useNow } from "../threads/use-now.ts";
@@ -213,13 +212,13 @@ export default function BrowseChannelsDialog({ open, onOpenChange }: BrowseChann
             />
           )}
           {directory.status === "failed" ? (
-            <LiveStatus as="div" className="browse-empty">
+            <div className="browse-empty" role="status">
               <span className="browse-empty-title">Couldn't load channels</span>
               <span>Check your connection and try the search again.</span>
-            </LiveStatus>
+            </div>
           ) : null}
           {empty ? (
-            <LiveStatus as="div" className="browse-empty enter-fade">
+            <div className="browse-empty enter-fade" role="status">
               <span className="browse-empty-title">
                 {trimmed === "" ? "No channels yet" : `No channels match “${trimmed}”`}
               </span>
@@ -236,7 +235,7 @@ export default function BrowseChannelsDialog({ open, onOpenChange }: BrowseChann
                   Create a channel
                 </Button>
               ) : null}
-            </LiveStatus>
+            </div>
           ) : null}
         </div>
       </div>

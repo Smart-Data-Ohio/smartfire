@@ -278,7 +278,7 @@ function MenuSurface({
     } else if (focusOnOpen === "menu") {
       surface.focus({ preventScroll: true });
     }
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- runs as the menu opens only, by design
+    // oxlint-disable-next-line react/exhaustive-deps -- runs as the menu opens only, by design
   }, [surfaceRef, state]);
 
   // Light dismiss: the browser closes auto popovers on an outside click; without the Popover
@@ -518,12 +518,7 @@ interface MenuQuickRowProps {
 /** A row of compact items across a menu (the message sheet's quick reactions). */
 export function MenuQuickRow({ label, children }: MenuQuickRowProps) {
   return (
-    <div
-      // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a <fieldset> isn't allowed inside role="menu"; ARIA groups are
-      role="group"
-      aria-label={label}
-      className="menu-quick-row"
-    >
+    <div role="group" aria-label={label} className="menu-quick-row">
       {children}
     </div>
   );
@@ -659,12 +654,7 @@ export function MenuGroup({
   const id = useId();
 
   return (
-    <div
-      // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a <fieldset> isn't allowed inside role="menu"; ARIA groups are
-      role="group"
-      aria-labelledby={id}
-      className="menu-group"
-    >
+    <div role="group" aria-labelledby={id} className="menu-group">
       <div id={id} className="menu-group-label" aria-hidden="true">
         {label}
       </div>

@@ -4,7 +4,6 @@ import type { SlackPersonal } from "../../gen/SlackPersonal.ts";
 import { slack } from "../../sync/admin.ts";
 import { Button } from "../../ui/button.tsx";
 import { Icon } from "../../ui/icons/icon.tsx";
-import { LiveStatus } from "../../ui/live-status.tsx";
 import { toast } from "../../ui/toast-store.ts";
 import { adminFailure, Confirm } from "../admin/admin-parts.tsx";
 import { useConfirmFirst } from "../auth/confirm-first.ts";
@@ -112,9 +111,9 @@ export function PersonalSlackSection() {
       {load.status === "loading" ? <PaneListSkeleton rows={3} /> : null}
       {load.status === "error" ? <PaneError message={load.message} onRetry={reload} /> : null}
       {page !== null && !page.teamKnown ? (
-        <LiveStatus className="settings-callout text-muted">
+        <p className="settings-callout text-muted" role="status">
           An administrator needs to set up Slack import first.
-        </LiveStatus>
+        </p>
       ) : null}
       {page?.teamKnown === true ? (
         <>

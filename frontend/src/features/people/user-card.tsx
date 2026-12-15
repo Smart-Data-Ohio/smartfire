@@ -614,7 +614,6 @@ export function UserCardHost() {
     <div
       ref={presence.ref}
       id={floatingId}
-      // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- this nonmodal popover uses the Popover API for dismissal and focus
       role="dialog"
       aria-labelledby={titleId}
       tabIndex={-1}

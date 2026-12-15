@@ -81,13 +81,7 @@ export function Avatar({
       {content}
     </span>
   ) : (
-    <span
-      className="avatar"
-      // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- the label names the whole graphic, including its children
-      role="img"
-      aria-label={label}
-      style={style}
-    >
+    <span className="avatar" role="img" aria-label={label} style={style}>
       {content}
     </span>
   );

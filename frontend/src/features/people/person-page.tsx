@@ -478,7 +478,7 @@ export function PersonPage({
     // Leaving (or Strict Mode's rehearsal) drops the reply of the load in flight and stops it
     // fetching again.
     return () => {
-      // oxlint-disable-next-line react-hooks/exhaustive-deps -- invalidate the latest request, including any reload since mount
+      // oxlint-disable-next-line react/exhaustive-deps -- invalidate the latest request, including any reload since mount
       generation.current++;
       loading.current?.abort();
     };

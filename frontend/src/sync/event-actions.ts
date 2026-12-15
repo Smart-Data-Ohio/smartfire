@@ -65,9 +65,7 @@ export function changesRoomEvents(event: SyncEvent, roomId: number): boolean {
 
 /** Keeps a room's topic subscribed while a calendar screen shows it: its card changes come there. */
 export const holdRoom = (roomId: number) =>
-  // oxlint-disable-next-line react-hooks/rules-of-hooks -- Topics.use reads an Effect service
   Topics.use((topics) => topics.acquire(`room:${roomId}`));
 
 export const releaseRoom = (roomId: number) =>
-  // oxlint-disable-next-line react-hooks/rules-of-hooks -- Topics.use reads an Effect service
   Topics.use((topics) => topics.release(`room:${roomId}`));

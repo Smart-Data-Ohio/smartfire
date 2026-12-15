@@ -1,4 +1,3 @@
-import wasmUrl from "@sapphi-red/web-noise-suppressor/rnnoise.wasm?url";
 /**
  * RNNoise microphone noise suppression (the classic `lib/huddle_noise_suppressor.js`). LiveKit
  * Cloud's Krisp filter isn't available to a self-hosted deployment, so the call runs RNNoise as
@@ -8,6 +7,8 @@ import wasmUrl from "@sapphi-red/web-noise-suppressor/rnnoise.wasm?url";
  * RNNoise is trained for 48 kHz mono speech: when LiveKit hands over a context at another rate,
  * a dedicated 48 kHz context is opened instead of feeding the model the wrong sample rate.
  */
+
+import wasmUrl from "@sapphi-red/web-noise-suppressor/rnnoise.wasm?url";
 import simdWasmUrl from "@sapphi-red/web-noise-suppressor/rnnoise_simd.wasm?url";
 import workletUrl from "@sapphi-red/web-noise-suppressor/rnnoiseWorklet.js?url";
 import type { AudioProcessorOptions, Track, TrackProcessor } from "livekit-client";

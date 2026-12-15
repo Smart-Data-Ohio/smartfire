@@ -476,7 +476,7 @@ export function FilesPane({ roomId }: { readonly roomId: number }) {
       refreshRequest.current = null;
       request.current += 1;
     };
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- a new room, type or search starts over at page 1
+    // oxlint-disable-next-line react/exhaustive-deps -- a new room, type or search starts over at page 1
   }, [roomId, type, query]);
 
   const jump = (file: RoomFile) => {

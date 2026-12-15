@@ -142,7 +142,6 @@ export function ProgressBar({
   return (
     <div
       className="slack-progress"
-      // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- the progress indicator uses a custom fill
       role="progressbar"
       aria-label={label}
       aria-valuemin={0}

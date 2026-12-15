@@ -14,7 +14,6 @@ import { useReducedMotion } from "../../motion/reduced-motion.ts";
 import { gifActions } from "../../sync/gif-actions.ts";
 import { IconButton, type IconButtonProps } from "../../ui/icon-button.tsx";
 import { Icon } from "../../ui/icons/icon.tsx";
-import { LiveStatus } from "../../ui/live-status.tsx";
 import { Popover } from "../../ui/popover.tsx";
 import { toast } from "../../ui/toast-store.ts";
 import {
@@ -327,9 +326,9 @@ export function GifPicker({ onPick }: GifPickerProps) {
       <div ref={scrollRef} className="gif-picker-scroll">
         {loading ? (
           <div className="gif-picker-columns" aria-busy="true">
-            <LiveStatus as="span" className="visually-hidden">
+            <span className="visually-hidden" role="status">
               Loading GIFs…
-            </LiveStatus>
+            </span>
             {[0, 1].map((column) => (
               <div key={column} className="gif-picker-column" aria-hidden="true">
                 {[0, 1, 2].map((cell) => (
@@ -379,12 +378,13 @@ export function GifPicker({ onPick }: GifPickerProps) {
               </div>
             )}
             {items.length === 0 ? (
-              <LiveStatus className="gif-picker-status">No GIFs found</LiveStatus>
+              <p className="gif-picker-status" role="status">
+                No GIFs found
+              </p>
             ) : (
               <div
                 id={`${id}-grid`}
                 className="gif-picker-columns"
-                // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- the input keeps focus while navigating these results
                 role="listbox"
                 aria-label={settled === "" ? "Trending GIFs" : "Search results"}
               >
@@ -395,7 +395,6 @@ export function GifPicker({ onPick }: GifPickerProps) {
                       <div
                         key={item.slug}
                         id={idFor(item.slug)}
-                        // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- the input tracks this option with aria-activedescendant
                         role="option"
                         tabIndex={-1}
                         aria-selected={item.slug === active?.slug}
@@ -439,7 +438,9 @@ export function GifPicker({ onPick }: GifPickerProps) {
               </div>
             )}
             {loadingMore ? (
-              <LiveStatus className="gif-picker-more">Loading more GIFs…</LiveStatus>
+              <p className="gif-picker-more" role="status">
+                Loading more GIFs…
+              </p>
             ) : null}
             {moreFailed ? (
               <div className="gif-picker-more" role="alert">

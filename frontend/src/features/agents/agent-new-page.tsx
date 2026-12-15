@@ -37,7 +37,7 @@ function useSetup<T>(read: () => Promise<T>) {
     reload();
 
     return () => {
-      // oxlint-disable-next-line react-hooks/exhaustive-deps -- invalidate the latest request, including any reload since mount
+      // oxlint-disable-next-line react/exhaustive-deps -- invalidate the latest request, including any reload since mount
       generation.current++;
     };
   }, [reload]);

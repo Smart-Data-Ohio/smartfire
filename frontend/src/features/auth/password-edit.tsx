@@ -2,7 +2,6 @@ import { Link, useParams } from "@tanstack/react-router";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { auth, inlineSignedOutBoot, type PasswordResetNext } from "../../sync/auth.ts";
 import { Button, Spinner } from "../../ui/button.tsx";
-import { LiveStatus } from "../../ui/live-status.tsx";
 import { TextField } from "../../ui/text-field.tsx";
 import { pageExit } from "./auth-navigation.ts";
 import {
@@ -90,10 +89,10 @@ export function EditPasswordPage({ token }: { readonly token: string }) {
     return (
       <AuthScreen labelledBy={titleId} busy flash={flash}>
         <AuthHeader titleId={titleId} title={TITLE} logoUrl={logoUrl} />
-        <LiveStatus className="auth-view-wait">
+        <p className="auth-view-wait" role="status">
           <Spinner />
           One moment…
-        </LiveStatus>
+        </p>
       </AuthScreen>
     );
   }

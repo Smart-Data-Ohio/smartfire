@@ -13,7 +13,6 @@ import { useStore } from "../../store/store.ts";
 import { peoplePages } from "../../sync/admin.ts";
 import { directs, validationMessage } from "../../sync/directs.ts";
 import { Button } from "../../ui/button.tsx";
-import { LiveStatus } from "../../ui/live-status.tsx";
 import { toast } from "../../ui/toast-store.ts";
 import { PageFrame } from "../destinations/page-frame.tsx";
 import { goJoin } from "../huddle/alerts.ts";
@@ -103,7 +102,6 @@ function DirectoryRow({
       {person.starred ? (
         <span
           className="people-badge"
-          // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- the label names the whole graphic, including its children
           role="img"
           aria-label="Starred by you"
           title="Starred by you"
@@ -202,7 +200,7 @@ export function PeoplePage() {
     fetchPeople();
 
     return () => {
-      // oxlint-disable-next-line react-hooks/exhaustive-deps -- invalidate the latest request, including any reload since mount
+      // oxlint-disable-next-line react/exhaustive-deps -- invalidate the latest request, including any reload since mount
       generation.current++;
     };
   }, [fetchPeople]);
@@ -296,9 +294,9 @@ export function PeoplePage() {
           </ul>
         ) : null}
       </div>
-      <LiveStatus as="span" className="visually-hidden">
+      <span className="visually-hidden" role="status">
         {selected.length} selected
-      </LiveStatus>
+      </span>
       <SelectionBar
         selected={selected}
         isBot={isBot}

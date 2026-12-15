@@ -1,7 +1,3 @@
-import { useEffect, useId, useState } from "react";
-import { useStore } from "../../store/store.ts";
-import { Button } from "../../ui/button.tsx";
-import { IconButton } from "../../ui/icon-button.tsx";
 /**
  * The in-call soundboard, Discord's: a button among the call controls opens the workspace's
  * sounds (emoji and name) beside it, or as a bottom sheet on a touch phone. Pressing one plays it
@@ -9,7 +5,11 @@ import { IconButton } from "../../ui/icon-button.tsx";
  * volume and the switch that turns soundboard sounds off: then the button stays, saying so, and
  * the panel explains it and offers the switch back.
  */
-import { LiveStatus } from "../../ui/live-status.tsx";
+
+import { useEffect, useId, useState } from "react";
+import { useStore } from "../../store/store.ts";
+import { Button } from "../../ui/button.tsx";
+import { IconButton } from "../../ui/icon-button.tsx";
 import { Popover } from "../../ui/popover.tsx";
 import { Toggle } from "../../ui/toggle.tsx";
 import { PaneError, PaneListSkeleton } from "../panes/pane-states.tsx";
@@ -148,9 +148,9 @@ export function SoundboardPanel() {
     <div className="soundboard">
       <h2 className="soundboard-title">Soundboard</h2>
       {enabled ? null : (
-        <LiveStatus className="soundboard-note">
+        <p className="soundboard-note" role="status">
           Soundboard sounds are off. Turn them on below to hear sounds and play them.
-        </LiveStatus>
+        </p>
       )}
       <SoundGrid />
       <SoundboardPreferences />

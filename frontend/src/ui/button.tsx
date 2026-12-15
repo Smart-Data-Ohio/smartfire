@@ -42,12 +42,7 @@ export function Spinner({ label }: { readonly label?: string }) {
   return label === undefined ? (
     <span className="spinner" aria-hidden="true" />
   ) : (
-    <span
-      className="spinner"
-      // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- the label names the whole graphic, including its children
-      role="img"
-      aria-label={label}
-    />
+    <span className="spinner" role="img" aria-label={label} />
   );
 }
 

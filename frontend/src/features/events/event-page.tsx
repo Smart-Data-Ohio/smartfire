@@ -9,7 +9,6 @@ import { Button } from "../../ui/button.tsx";
 import { Checkbox } from "../../ui/checkbox.tsx";
 import { Dialog } from "../../ui/dialog.tsx";
 import { Icon, type IconName } from "../../ui/icons/icon.tsx";
-import { LiveStatus } from "../../ui/live-status.tsx";
 import { MenuItem } from "../../ui/menu.tsx";
 import { Skeleton } from "../../ui/skeleton.tsx";
 import { toast } from "../../ui/toast-store.ts";
@@ -407,13 +406,7 @@ function DetailPending({
 
 function DetailSkeleton() {
   return (
-    <LiveStatus
-      as="div"
-      className="ev-detail"
-
-      aria-busy="true"
-      aria-label="Loading the event"
-    >
+    <div className="ev-detail" role="status" aria-busy="true" aria-label="Loading the event">
       <div className="ev-hero">
         <Skeleton width={56} height={60} radius="md" />
         <div className="ev-hero-text">
@@ -423,7 +416,7 @@ function DetailSkeleton() {
       </div>
       <Skeleton width="100%" height={96} radius="md" />
       <Skeleton width="50%" height={28} radius="pill" />
-    </LiveStatus>
+    </div>
   );
 }
 
@@ -543,10 +536,10 @@ export function EventRoute() {
         ) : (
           <article key={detail.event.id} className="ev-detail enter-fade">
             {detail.event.cancelled ? (
-              <LiveStatus className="ev-banner">
+              <p className="ev-banner" role="status">
                 <Icon name="ban" size={16} />
                 This event was cancelled.
-              </LiveStatus>
+              </p>
             ) : null}
             <header className="ev-hero">
               <EventTileMark startsAt={detail.event.startsAt} size="lg" />

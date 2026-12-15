@@ -176,7 +176,6 @@ export function MemberList({
           {query.trim() === "" ? null : (
             <div
               id={`${id}-matches`}
-              // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- the input keeps focus while navigating these results
               role="listbox"
               aria-label="People"
               className="member-matches enter-fade"
@@ -187,7 +186,6 @@ export function MemberList({
                 <div
                   key={match.userId}
                   id={`${id}-${match.userId}`}
-                  // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- the input tracks this option with aria-activedescendant
                   role="option"
                   tabIndex={-1}
                   aria-selected={false}

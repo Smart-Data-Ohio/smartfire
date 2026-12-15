@@ -6,7 +6,6 @@ import type { BotKey } from "../../gen/BotKey.ts";
 import { bots } from "../../sync/admin.ts";
 import { Button } from "../../ui/button.tsx";
 import { Icon } from "../../ui/icons/icon.tsx";
-import { LiveStatus } from "../../ui/live-status.tsx";
 import { TextField } from "../../ui/text-field.tsx";
 import { toast } from "../../ui/toast-store.ts";
 import { leftToConfirm, writeMayHaveLanded } from "../auth/confirmation.ts";
@@ -140,10 +139,10 @@ function GithubGroup({
             threads as {github.login} on GitHub.
           </p>
           {github.usable ? null : (
-            <LiveStatus className="settings-callout">
+            <p className="settings-callout" role="status">
               GitHub rejected the connection
               {github.disconnectedReason === null ? "." : `: ${github.disconnectedReason}`}
-            </LiveStatus>
+            </p>
           )}
           {bot.canAdminister ? (
             <div className="settings-actions">
@@ -553,13 +552,15 @@ export function BotSection() {
             </Link>
           </div>
           {!agent.suspended && agent.paused ? (
-            <LiveStatus className="settings-callout agents-paused">
+            <p className="settings-callout agents-paused" role="status">
               <strong>This agent is paused.</strong> It keeps its rooms, grants and credentials, but
               gets no deliveries and its actions fail until it's resumed.
-            </LiveStatus>
+            </p>
           ) : null}
           {agent.suspended ? (
-            <LiveStatus className="settings-callout">This agent is suspended.</LiveStatus>
+            <p className="settings-callout" role="status">
+              This agent is suspended.
+            </p>
           ) : (
             <div className="settings-actions">
               {bot.canAdminister ? (

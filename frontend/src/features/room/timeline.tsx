@@ -8,7 +8,6 @@ import { emptyTimeline } from "../../store/state.ts";
 import { store, useMessagesIn, useStore } from "../../store/store.ts";
 import { actions } from "../../sync/runtime.ts";
 import { Button, Spinner } from "../../ui/button.tsx";
-import { LiveStatus } from "../../ui/live-status.tsx";
 import { Skeleton, SkeletonReveal } from "../../ui/skeleton.tsx";
 import { hasCards, useCardsChunkLoaded, useCardsChunkSettled } from "../cards/card-slot.tsx";
 import { useEditingId } from "../messages/editing-store.ts";
@@ -341,7 +340,7 @@ export function Timeline({ roomId, focusMessageId }: TimelineProps) {
   // divider (clamped, so a short unread run just lands at the bottom), or at the bottom.
   // A new generation re-centres only when the reader has not taken this focus. Every attempt
   // either retries for a few frames or ends, which releases newer paging.
-  // oxlint-disable-next-line react-hooks/exhaustive-deps -- placement updates stop once this window is placed
+  // oxlint-disable-next-line react/exhaustive-deps -- placement updates stop once this window is placed
   useLayoutEffect(() => {
     const list = listRef.current;
     let frame = 0;
@@ -498,7 +497,7 @@ export function Timeline({ roomId, focusMessageId }: TimelineProps) {
   });
 
   // Follow new rows at the bottom; count them when scrolled up.
-  // oxlint-disable-next-line react-hooks/exhaustive-deps -- only count rows appended since the previous commit
+  // oxlint-disable-next-line react/exhaustive-deps -- only count rows appended since the previous commit
   useLayoutEffect(() => {
     const previous = committedRef.current;
 
@@ -552,7 +551,7 @@ export function Timeline({ roomId, focusMessageId }: TimelineProps) {
     }
 
     loadNewerNear(list.scrollSize - list.scrollOffset - list.viewportSize);
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- when placement ends or the window's end moves, not every render
+    // oxlint-disable-next-line react/exhaustive-deps -- when placement ends or the window's end moves, not every render
   }, [ready, timeline.after, timeline.generation, focusMessageId, settledKey]);
 
   // An edit opened from elsewhere (the composer's ↑) brings its row into view.
@@ -572,7 +571,7 @@ export function Timeline({ roomId, focusMessageId }: TimelineProps) {
       takeControl();
       scrollList(index, { align: "nearest" });
     }
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- only when a new edit starts, not on every new message
+    // oxlint-disable-next-line react/exhaustive-deps -- only when a new edit starts, not on every new message
   }, [editingId]);
 
   useEffect(() => () => cancelAnimationFrame(jumpFrameRef.current), []);
@@ -741,9 +740,9 @@ export function Timeline({ roomId, focusMessageId }: TimelineProps) {
         return <RoomIntro key={item.key} roomId={roomId} />;
       case "loading":
         return (
-          <LiveStatus as="div" key={item.key} className="timeline-loading">
+          <div key={item.key} className="timeline-loading" role="status">
             <Spinner label="Loading messages" />
-          </LiveStatus>
+          </div>
         );
       case "day":
         return <DayDivider key={item.key} label={item.label} />;

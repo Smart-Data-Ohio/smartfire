@@ -48,7 +48,6 @@ export function BotPicture({
     return (
       <span
         className="admin-bot-emoji"
-        // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- the label names the whole graphic, including its children
         role="img"
         aria-label={icon.title}
         style={{ fontSize: size * 0.75, width: size, height: size }}

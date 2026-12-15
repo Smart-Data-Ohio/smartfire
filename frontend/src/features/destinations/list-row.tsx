@@ -45,7 +45,6 @@ export function ListRow({
     // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- the row handles keys and context menus from its controls
     <div
       ref={rowRef}
-      // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- virtua renders its rows inside divs, so the list semantics come from roles
       role="listitem"
       className={motion === "enter" ? "list-row enter-rise" : "list-row"}
       data-motion={motion}

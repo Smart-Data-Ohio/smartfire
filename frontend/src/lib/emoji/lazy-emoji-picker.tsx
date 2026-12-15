@@ -5,7 +5,6 @@ import {
   loadForUpdate,
 } from "../../service-worker/update-required.ts";
 import { Spinner } from "../../ui/button.tsx";
-import { LiveStatus } from "../../ui/live-status.tsx";
 import type { EmojiPickerProps } from "./emoji-picker.tsx";
 import "./lazy-emoji-picker.css";
 
@@ -15,9 +14,9 @@ const EmojiPicker = lazy(() => import("./emoji-picker.tsx"));
 /** Holds the picker's size while its chunk arrives, so the popover doesn't jump. */
 function PickerFallback() {
   return (
-    <LiveStatus as="div" className="emoji-picker-fallback">
+    <div className="emoji-picker-fallback" role="status">
       <Spinner label="Loading emoji" />
-    </LiveStatus>
+    </div>
   );
 }
 

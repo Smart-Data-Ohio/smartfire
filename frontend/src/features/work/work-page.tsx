@@ -6,7 +6,6 @@ import { snapshotReloadSignal, useListReload } from "../../store/list-reload.ts"
 import { useStore } from "../../store/store.ts";
 import { WORK_FILTERS, workListOf } from "../../store/work.ts";
 import { actions } from "../../sync/runtime.ts";
-import { LiveStatus } from "../../ui/live-status.tsx";
 import { Tabs, tabId } from "../../ui/tabs.tsx";
 import { PageFrame } from "../destinations/page-frame.tsx";
 import { PagedList, type PagedState } from "../destinations/paged-list.tsx";
@@ -114,9 +113,9 @@ export function WorkPage({ filter, onFilterChange }: WorkPageProps) {
         className="page-panel"
       >
         {list.status === "ready" && list.error !== null ? (
-          <LiveStatus className="work-page-stale">
+          <p className="work-page-stale" role="status">
             Couldn't refresh the list: {list.error}
-          </LiveStatus>
+          </p>
         ) : null}
         <PagedList
           state={state}

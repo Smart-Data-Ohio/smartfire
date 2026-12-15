@@ -7,7 +7,6 @@ import { oauth } from "../../sync/settings.ts";
 import { AgentAvatar } from "../../ui/agent-avatar.tsx";
 import { Button } from "../../ui/button.tsx";
 import { Icon } from "../../ui/icons/icon.tsx";
-import { LiveStatus } from "../../ui/live-status.tsx";
 import { toast } from "../../ui/toast-store.ts";
 import { keepDraft, takeDraft } from "../admin/admin-parts.tsx";
 import { pageExit } from "../auth/auth-navigation.ts";
@@ -123,7 +122,9 @@ export function ConsentPage({ publicId }: { readonly publicId: string }) {
       return (
         <PageFrame title="Connect an app" icon="bot" back>
           <div className="oauth-page">
-            <LiveStatus className="text-muted">Taking you back to the app…</LiveStatus>
+            <p className="text-muted" role="status">
+              Taking you back to the app…
+            </p>
           </div>
         </PageFrame>
       );
@@ -473,10 +474,10 @@ function ApprovalForm({
                   }}
                 />
                 {reselectUpload ? (
-                  <LiveStatus className="settings-hint">
+                  <p className="settings-hint" role="status">
                     Choose your image again if you want a custom picture; uploads aren't kept across
                     Google confirmation.
-                  </LiveStatus>
+                  </p>
                 ) : null}
               </>
             ) : null}

@@ -6,7 +6,6 @@ import { actions } from "../../sync/runtime.ts";
 import { Avatar } from "../../ui/avatar.tsx";
 import { Button } from "../../ui/button.tsx";
 import { Dialog } from "../../ui/dialog.tsx";
-import { LiveStatus } from "../../ui/live-status.tsx";
 import { Skeleton } from "../../ui/skeleton.tsx";
 import { TextField } from "../../ui/text-field.tsx";
 import { toast } from "../../ui/toast-store.ts";
@@ -65,12 +64,7 @@ function CredentialNotice({
   const code = useRef<HTMLElement>(null);
 
   return (
-    <LiveStatus
-      as="div"
-      className="room-webhook-secret"
-
-      aria-label={`${shown.name}'s webhook URL`}
-    >
+    <div className="room-webhook-secret" role="status" aria-label={`${shown.name}'s webhook URL`}>
       <p className="room-webhook-secret-title">Copy the URL for {shown.name} now</p>
       <p className="room-integration-note">
         You won't see this URL again. Anyone who has it can post here as {shown.name}; if it's lost
@@ -92,7 +86,7 @@ function CredentialNotice({
           Done
         </Button>
       </div>
-    </LiveStatus>
+    </div>
   );
 }
 
@@ -451,23 +445,18 @@ export function WebhooksSection({ roomId, open }: WebhooksSectionProps) {
 
   if (load.status === "loading") {
     return (
-      <LiveStatus
-        as="div"
-        className="room-settings-skeleton"
-
-        aria-label="Loading webhooks"
-      >
+      <div className="room-settings-skeleton" role="status" aria-label="Loading webhooks">
         <Skeleton width="40%" height={12} />
         <Skeleton width="90%" height={12} />
-      </LiveStatus>
+      </div>
     );
   }
 
   if (load.status === "forbidden") {
     return (
-      <LiveStatus className="room-readonly-note">
+      <p className="room-readonly-note" role="status">
         Only the person who made this channel and administrators can manage its webhooks.
-      </LiveStatus>
+      </p>
     );
   }
 

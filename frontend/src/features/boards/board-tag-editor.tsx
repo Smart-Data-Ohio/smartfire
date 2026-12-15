@@ -16,7 +16,6 @@ import { Button } from "../../ui/button.tsx";
 import { Dialog } from "../../ui/dialog.tsx";
 import { IconButton } from "../../ui/icon-button.tsx";
 import { Icon } from "../../ui/icons/icon.tsx";
-import { LiveStatus } from "../../ui/live-status.tsx";
 import { Menu, MenuItem, MenuSeparator } from "../../ui/menu.tsx";
 import { Popover } from "../../ui/popover.tsx";
 import { Skeleton } from "../../ui/skeleton.tsx";
@@ -736,9 +735,9 @@ export function BoardTagEditor({ roomId }: { readonly roomId: number }) {
           </p>
         </div>
         {pending > 0 ? (
-          <LiveStatus as="span" className="tag-editor-saving">
+          <span className="tag-editor-saving" role="status">
             Saving…
-          </LiveStatus>
+          </span>
         ) : null}
       </section>
       {region}

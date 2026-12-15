@@ -13,13 +13,7 @@ export function usePrivateThread(threadId: number | null): boolean {
 /** The lock before a private thread's name in a list or on a message's reply summary. */
 export function PrivateGlyph({ size = 12 }: { readonly size?: number }) {
   return (
-    <span
-      className="thread-private-glyph"
-      // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- the label names the whole graphic, including its children
-      role="img"
-      aria-label="Private"
-      title="Private thread"
-    >
+    <span className="thread-private-glyph" role="img" aria-label="Private" title="Private thread">
       <Icon name="lock" size={size} />
     </span>
   );

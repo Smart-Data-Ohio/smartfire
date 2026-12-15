@@ -89,7 +89,7 @@ export function useLoad<T>(key: string, read: () => Promise<T>) {
         settled();
       },
     );
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- `key` names what `read` reads; a retry (`tries`) reads it again
+    // oxlint-disable-next-line react/exhaustive-deps -- `key` names what `read` reads; a retry (`tries`) reads it again
   }, [key, tries]);
 
   // Unmounting ends every turn, so nothing lands afterwards.
