@@ -25,7 +25,7 @@ impl Preloads {
         let videos = attachments
             .values()
             .flat_map(|files| &files.files)
-            .filter(|file| !file.spoiler && file.blob.is_video())
+            .filter(|file| file.blob.is_video())
             .map(|file| file.blob.id)
             .collect::<Vec<_>>();
         campfire_storage::Blob::previewed_blob_ids(p.conn, &videos).map_err(super::storage_error)

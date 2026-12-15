@@ -10,6 +10,38 @@ use std::{sync::Arc, time::Duration};
 const CLASS: &str = "Message::AttachmentProcessingJob";
 
 #[tokio::test]
+async fn spoiler_video_keeps_an_existing_poster_without_requesting_a_missing_one() {
+    let (app, _, id, blob) = setup(false).await;
+    app.db()
+        .write(move |tx| {
+            tx.conn().execute(
+                "UPDATE active_storage_attachments SET spoiler=1 WHERE record_type='Message' AND record_id=?",
+                [id],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let message = render(&app, id).await;
+    assert_eq!(message["attachment"]["spoiler"], true);
+    assert!(message["attachment"]["thumbnailUrl"].is_null());
+    assert_eq!(state(&app, blob).await, (None, None, 0));
+
+    app.db()
+        .write(move |tx| {
+            // Blob 10 is the poster for the seed video copied by setup.
+            campfire_db::Attachment::create(tx, "ActiveStorage::Blob", blob, "preview_image", 10)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let message = render(&app, id).await;
+    assert_eq!(message["attachment"]["spoiler"], true);
+    assert!(message["attachment"]["thumbnailUrl"].is_string());
+}
+
+#[tokio::test]
 async fn attachment_processing_round3_grouped_slot_is_processed() {
     let (app, _, id, blob) = setup(false).await;
     app.db().write(move |tx| {
