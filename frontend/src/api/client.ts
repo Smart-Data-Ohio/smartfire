@@ -310,7 +310,11 @@ function toHttpRequest(
 
 const isCsrfReply = struct({ csrfToken: isString });
 
-/** Fetches a fresh CSRF token from the boot endpoint. */
+/**
+ * Fetches a fresh CSRF token from the boot endpoint. A body that isn't JSON (a proxy's or the
+ * server's HTML error page while it restarts) fails as a `NetworkError`, so a queued write retries;
+ * JSON without a token is a `ServerError` with the reply's own status.
+ */
 function refreshCsrfToken(
   http: HttpClient.HttpClient,
   baseUrl: string,
@@ -319,17 +323,25 @@ function refreshCsrfToken(
   return http
     .get(`${baseUrl}${auth === true ? "/session/boot" : "/boot"}`, { acceptJson: true })
     .pipe(
-      Effect.flatMap((response) => response.text),
+      Effect.flatMap((response) =>
+        Effect.map(response.text, (text) => ({ status: response.status, text })),
+      ),
       Effect.catchTag("HttpClientError", (error) =>
         Effect.fail(new NetworkError({ message: error.message })),
       ),
-      Effect.flatMap((text) =>
-        Option.match(parseWith(text, isCsrfReply), {
-          onNone: () =>
-            Effect.fail(new ServerError({ status: 200, message: "The boot reply had no token" })),
-          onSome: (reply) => Effect.succeed(reply.csrfToken),
-        }),
-      ),
+      Effect.flatMap(({ status, text }): Effect.Effect<string, NetworkError | ServerError> => {
+        const json = parseJson(text);
+
+        if (Option.isNone(json)) {
+          return Effect.fail(
+            new NetworkError({ message: `The boot reply (HTTP ${status}) wasn't JSON` }),
+          );
+        }
+
+        return isCsrfReply(json.value)
+          ? Effect.succeed(json.value.csrfToken)
+          : Effect.fail(new ServerError({ status, message: "The boot reply had no token" }));
+      }),
     );
 }
 

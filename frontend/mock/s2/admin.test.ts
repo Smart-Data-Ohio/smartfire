@@ -1,9 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AuditLogPage } from "../../src/gen/AuditLogPage.ts";
-import type { CustomStyles } from "../../src/gen/CustomStyles.ts";
 import type { DirectUpload } from "../../src/gen/DirectUpload.ts";
 import type { IconList } from "../../src/gen/IconList.ts";
-import type { IntegrationsHealth } from "../../src/gen/IntegrationsHealth.ts";
 import type { JoinPage } from "../../src/gen/JoinPage.ts";
 import type { MessageReactions } from "../../src/gen/MessageReactions.ts";
 import type { PeoplePage } from "../../src/gen/PeoplePage.ts";
@@ -11,6 +9,15 @@ import type { PersonChange } from "../../src/gen/PersonChange.ts";
 import type { PublicPage } from "../../src/gen/PublicPage.ts";
 import type { Workspace } from "../../src/gen/Workspace.ts";
 import type { WorkspaceIconList } from "../../src/gen/WorkspaceIconList.ts";
+import {
+  expectWire,
+  isAuditLogPage,
+  isCustomStyles,
+  isIntegrationsHealth,
+  isPeoplePage,
+  isWorkspace,
+  isWorkspaceIconList,
+} from "../contract.ts";
 import { field, type Json } from "../json.ts";
 import { BOT_ID, DEACTIVATED_ID, USER_IDS, VIEWER_ID } from "../seed.ts";
 import { type MockServer, SEED_IDS } from "../server.ts";
@@ -56,12 +63,18 @@ describe("the mock's admin pages", () => {
   it("answer the contract's shapes", async () => {
     const { server } = harness();
 
-    await get<Workspace>(server, "/api/v1/admin/workspace");
-    await get<PeoplePage>(server, "/api/v1/admin/people");
-    await get<CustomStyles>(server, "/api/v1/admin/custom_styles");
-    await get<WorkspaceIconList>(server, "/api/v1/admin/icons");
-    await get<AuditLogPage>(server, "/api/v1/admin/audit_log");
-    await get<IntegrationsHealth>(server, "/api/v1/admin/integrations_health");
+    const answers = [
+      [isWorkspace, "/api/v1/admin/workspace"],
+      [isPeoplePage, "/api/v1/admin/people"],
+      [isCustomStyles, "/api/v1/admin/custom_styles"],
+      [isWorkspaceIconList, "/api/v1/admin/icons"],
+      [isAuditLogPage, "/api/v1/admin/audit_log"],
+      [isIntegrationsHealth, "/api/v1/admin/integrations_health"],
+    ] as const;
+
+    for (const [guard, path] of answers) {
+      expectWire<unknown>(guard, await get<Json>(server, path), path);
+    }
   });
 
   it("list administrators first, without bots or deactivated people", async () => {

@@ -10,7 +10,7 @@ import { mutations, store } from "../store/store.ts";
 import { SyncLink } from "./link.ts";
 
 /** Network errors and 5xx are worth retrying; any 4xx is final. */
-const isTransient = (error: ApiFailure) =>
+export const isTransient = (error: ApiFailure) =>
   error instanceof NetworkError || (error instanceof ServerError && error.status >= 500);
 
 /**

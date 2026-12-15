@@ -1,0 +1,92 @@
+import { describe, expect, it } from "@effect/vitest";
+import { Effect, Exit, Option } from "effect";
+import type { JsonObject } from "../api/json.ts";
+import { applyEvents } from "../store/reducers.ts";
+import { initialState } from "../store/state.ts";
+import { decodeServerFrame, type ServerFrame } from "./protocol.ts";
+
+const welcome = { t: "welcome", epoch: "e1", seq: 4, resumed: false, replayThrough: 4 };
+
+/** The frame `json` decodes to; fails the test when it's dropped or fails. */
+const decoded = (json: JsonObject) =>
+  Effect.map(decodeServerFrame(JSON.stringify(json)), (frame) =>
+    Option.getOrThrowWith(frame, () => new Error("The frame was dropped")),
+  );
+
+const batchOf = (frame: ServerFrame) => {
+  if (frame.t !== "batch") throw new Error(`Expected a batch, got ${frame.t}`);
+
+  return frame.events;
+};
+
+describe("decodeServerFrame", () => {
+  it.effect("drops a malformed event and keeps the valid ones after it", () =>
+    Effect.gen(function* () {
+      const frame = yield* decoded({
+        t: "batch",
+        events: [
+          { seq: 1, topic: "user", type: "activity.item", data: {} },
+          { seq: 2, topic: "room:12", type: "typing", data: { userId: 8, on: true } },
+        ],
+      });
+
+      const events = batchOf(frame);
+
+      expect(events.map((event) => event.type)).toEqual(["typing"]);
+
+      const next = applyEvents(initialState, events, 1_000);
+
+      expect(next.typing["room:12"]?.[8]).toBeDefined();
+    }),
+  );
+
+  it.effect("drops an event whose nested payload is malformed", () =>
+    Effect.gen(function* () {
+      const frame = yield* decoded({
+        t: "batch",
+        events: [
+          {
+            seq: 1,
+            topic: "user",
+            type: "activity.item",
+            data: {
+              item: { id: 3 },
+              unreadCount: 1,
+              unreadRevision: 1,
+              evaluatedAt: "2026-12-15T00:00:00Z",
+            },
+          },
+        ],
+      });
+
+      expect(batchOf(frame)).toEqual([]);
+    }),
+  );
+
+  it.effect("fails on a welcome that carries a batch's events", () =>
+    Effect.gen(function* () {
+      const exit = yield* Effect.exit(decodeServerFrame('{"t":"welcome","events":[]}'));
+
+      expect(Exit.isFailure(exit)).toBe(true);
+      expect(String(exit)).toContain("SyncSocketError");
+    }),
+  );
+
+  it.effect("takes a welcome with an extra events field as a welcome", () =>
+    Effect.gen(function* () {
+      const frame = yield* decoded({ ...welcome, events: null });
+
+      expect(frame).toMatchObject({ t: "welcome", epoch: "e1", seq: 4 });
+    }),
+  );
+
+  it.effect("fails on a welcome whose seq lost precision", () =>
+    Effect.gen(function* () {
+      const text = JSON.stringify(welcome).replace('"seq":4', '"seq":9007199254740993');
+      const exit = yield* Effect.exit(decodeServerFrame(text));
+
+      expect(Exit.isFailure(exit)).toBe(true);
+      expect(String(exit)).toContain("SyncSocketError");
+    }),
+  );
+});

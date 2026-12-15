@@ -50,7 +50,12 @@ export const isNumber: Guard<number> = Predicate.isNumber;
 
 export const isBoolean: Guard<boolean> = Predicate.isBoolean;
 
-export const isInt: Guard<number> = (value): value is number => Number.isInteger(value);
+/** An integer `number` holds exactly: one past `Number.MAX_SAFE_INTEGER` may stand for another. */
+export const isInt: Guard<number> = (value): value is number => Number.isSafeInteger(value);
+
+/** A JSON object: not `null`, and not an array. */
+export const isRecord: Guard<object> = (value): value is object =>
+  Predicate.isObject(value) && !Array.isArray(value);
 
 /** Any value inside parsed JSON: only that it's there is checked. */
 export const isJson: Guard<Json> = (value): value is Json => value !== undefined;
@@ -103,3 +108,76 @@ export const struct =
     Object.entries(optional ?? {}).every(
       ([key, guard]) => value[key] === undefined || guard(value[key]),
     );
+
+/** A field's JSON kind: string literals widen to `string`, nested objects and arrays to `object`. */
+type Kind<T> = T extends string
+  ? string
+  : T extends number
+    ? number
+    : T extends boolean
+      ? boolean
+      : T extends null
+        ? null
+        : T extends readonly unknown[]
+          ? readonly unknown[]
+          : T extends object
+            ? object
+            : T;
+
+/** The check for a field `T` may leave out. */
+export interface Optional<T> {
+  readonly optional: Guard<T>;
+}
+
+/** Checks a field with `guard` when it's there. */
+export const optional = <T>(guard: Guard<T>): Optional<T> => ({ optional: guard });
+
+type OptionalKeys<T> = {
+  [K in keyof T]-?: Record<never, never> extends Pick<T, K> ? K : never;
+}[keyof T];
+
+/**
+ * A check for every field of the generated type `T`: a guard of the field's JSON kind for a
+ * required field, `optional(guard)` for one `T` may leave out. A field `T` adds, drops or retypes
+ * fails to compile until its check follows.
+ */
+export type FieldChecks<T> = {
+  readonly [K in keyof T]-?: K extends OptionalKeys<T>
+    ? Optional<Kind<Exclude<T[K], undefined>>>
+    : Guard<Kind<T[K]>>;
+};
+
+/**
+ * An object with every field of the generated type `T`, each of its JSON kind. A nested object or
+ * array is checked as deep as its field's guard goes; below that the value is taken as `T` says.
+ * Other fields are allowed: a newer server may send more than this client reads.
+ */
+export const fieldsOf = <T extends object>(fields: FieldChecks<T>): Guard<T> => {
+  const checks: ReadonlyArray<readonly [string, Guard<unknown> | Optional<unknown>]> =
+    Object.entries(fields);
+
+  return (value): value is T =>
+    Predicate.isObject(value) &&
+    !Array.isArray(value) &&
+    checks.every(([key, check]) =>
+      "optional" in check
+        ? value[key] === undefined || check.optional(value[key])
+        : check(value[key]),
+    );
+};
+
+/** For each `kind` of a tagged union `A`, the guard for the rest of that kind's fields. */
+export type KindGuards<A extends { readonly kind: string }> = {
+  readonly [K in A["kind"]]: Guard<Omit<Extract<A, { readonly kind: K }>, "kind">>;
+};
+
+/** One of the kinds the tagged union `A` names, with that kind's fields. */
+export const byKind = <A extends { readonly kind: string }>(kinds: KindGuards<A>): Guard<A> => {
+  const guards = new Map<string, Guard<unknown>>(Object.entries(kinds));
+
+  return (value): value is A => {
+    if (!Predicate.isObject(value) || !isString(value.kind)) return false;
+
+    return guards.get(value.kind)?.(value) === true;
+  };
+};

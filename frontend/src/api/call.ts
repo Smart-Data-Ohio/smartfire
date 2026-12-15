@@ -1,8 +1,8 @@
-import { Effect, Predicate } from "effect";
+import { Effect } from "effect";
 import { nextObservation, observeResponse } from "../lib/request-observation.ts";
 import { ApiClient, type ApiRequest, type ResponseDecoder } from "./client.ts";
 import { DecodeError } from "./errors.ts";
-import { type Guard, isString } from "./json.ts";
+import { byKind, type Guard, isRecord, type KindGuards } from "./json.ts";
 
 /** Runs one `/api/v1` request on the app's client. */
 export const call = <A>(request: ApiRequest, decode: ResponseDecoder<A>) =>
@@ -24,14 +24,18 @@ export const get = (path: string, query?: Readonly<Record<string, string>>): Api
 export const noContent: ResponseDecoder<void> = () => Effect.void;
 
 /**
- * A reply taken as the generated wire type `Wire`, unchecked: the server and `src/gen` are built
- * from the same Rust types, and the store keeps wire DTOs as they arrive.
+ * A reply taken as the generated wire type `Wire`: the server and `src/gen` are built from the
+ * same Rust types, and the store keeps wire DTOs as they arrive. Every such reply is a JSON
+ * object, so anything else (an empty 200, a proxy's stray body) fails as undecodable rather than
+ * reaching the store.
  */
 export const wire =
-  <Wire>(): ResponseDecoder<Wire> =>
+  <Wire extends object>(): ResponseDecoder<Wire> =>
   (json) =>
-    // SAFETY: `/api/v1` serializes the Rust type `Wire` is generated from.
-    Effect.succeed(json as Wire);
+    isRecord(json)
+      ? // SAFETY: `/api/v1` serializes the Rust type `Wire` is generated from.
+        Effect.succeed(json as Wire)
+      : Effect.fail(new DecodeError({ message: "The reply wasn't a JSON object" }));
 
 /** A reply checked with `guard`, for one whose shape decides what the caller does next. */
 export const guarded =
@@ -42,9 +46,7 @@ export const guarded =
       : Effect.fail(new DecodeError({ message: `Unexpected ${what}` }));
 
 /** For each kind of a credential answer `A`, the guard for the rest of its fields. */
-export type AnswerKinds<A extends { readonly kind: string }> = {
-  readonly [K in A["kind"]]: Guard<Omit<Extract<A, { readonly kind: K }>, "kind">>;
-};
+export type AnswerKinds<A extends { readonly kind: string }> = KindGuards<A>;
 
 /**
  * A credential endpoint's answer: one of the kinds its type `A` names, with that kind's fields.
@@ -52,15 +54,8 @@ export type AnswerKinds<A extends { readonly kind: string }> = {
  * a whole answer is taken as one; anything else is an error the client still has to turn into a
  * typed failure.
  */
-export const isAnswer = <A extends { readonly kind: string }>(kinds: AnswerKinds<A>): Guard<A> => {
-  const byKind = new Map<string, Guard<unknown>>(Object.entries(kinds));
-
-  return (value): value is A => {
-    if (!Predicate.isObject(value) || !isString(value.kind)) return false;
-
-    return byKind.get(value.kind)?.(value) === true;
-  };
-};
+export const isAnswer: <A extends { readonly kind: string }>(kinds: AnswerKinds<A>) => Guard<A> =
+  byKind;
 
 /** Takes a credential endpoint's answer (see `isAnswer`). */
 export const answer = <A extends { readonly kind: string }>(kinds: AnswerKinds<A>) =>

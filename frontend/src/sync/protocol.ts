@@ -18,6 +18,7 @@ import {
 import type { ClientFrame } from "../gen/ClientFrame.ts";
 import type { ServerFrame as GeneratedServerFrame } from "../gen/ServerFrame.ts";
 import type { SyncEvent } from "../gen/SyncEvent.ts";
+import { payloads } from "./payloads.ts";
 import { SyncSocketError } from "./socket-error.ts";
 
 /**
@@ -30,73 +31,19 @@ export type ServerFrame =
       viewerId?: number;
     });
 
-/** Every event type this client applies; a newer server's others are dropped one by one. */
-const eventTypes = {
-  "activity.item": true,
-  "activity.read": true,
-  "activity.removed": true,
-  "agent.status": true,
-  "agent.steps": true,
-  "approval.updated": true,
-  "blocks.updated": true,
-  "board.automations.changed": true,
-  "events.changed": true,
-  "huddle.afk.moved": true,
-  "huddle.notice": true,
-  "huddle.presence": true,
-  "huddle.ring": true,
-  "huddle.role": true,
-  "huddle.soundboard": true,
-  "message.cards": true,
-  "message.created": true,
-  "message.notified": true,
-  "message.pinned": true,
-  "message.reactions": true,
-  "message.removed": true,
-  "message.updated": true,
-  "poll.ballot": true,
-  "poll.updated": true,
-  presence: true,
-  "room.files.changed": true,
-  "room.read": true,
-  "room.unread": true,
-  "saved.changed": true,
-  "scheduled.changed": true,
-  "scheduled.removed": true,
-  "settings.updated": true,
-  "sidebar.category.removed": true,
-  "sidebar.category.upserted": true,
-  "sidebar.row.removed": true,
-  "sidebar.row.upserted": true,
-  "stage.stream.stopped": true,
-  "stage.updated": true,
-  "thread.created": true,
-  "thread.github.updated": true,
-  "thread.indicator": true,
-  "thread.read": true,
-  "thread.removed": true,
-  "thread.unread": true,
-  "thread.updated": true,
-  typing: true,
-  "user.updated": true,
-  "workspace.layout.updated": true,
-  "workspace.styles.updated": true,
-  "workspace.updated": true,
-} as const satisfies { readonly [Type in SyncEvent["type"]]: true };
-
 const isEventType = (type: unknown): type is SyncEvent["type"] =>
-  isString(type) && Object.hasOwn(eventTypes, type);
+  isString(type) && Object.hasOwn(payloads, type);
 
 /**
- * One batch event of a type this client knows, with its payload. The payload itself is the
- * server's own serialization of the type `src/gen` names for it, and is taken as such.
+ * One batch event of a type this client knows, with that type's payload (see `payloads.ts`). An
+ * event of a type a newer server added, or with a payload that isn't its type's, is dropped.
  */
 export const isSyncEvent = (value: unknown): value is SyncEvent =>
   Predicate.isObject(value) &&
   isInt(value.seq) &&
   isString(value.topic) &&
   isEventType(value.type) &&
-  Predicate.isObject(value.data);
+  payloads[value.type](value.data);
 
 /** Every server frame, with a batch's events left unchecked until they're taken one by one. */
 const isEnvelope = union(
@@ -146,7 +93,7 @@ export const decodeServerFrame = Effect.fnUntraced(function* (text: string) {
 
   const frame = envelope.value;
 
-  if (!("events" in frame)) {
+  if (frame.t !== "batch") {
     if (isWelcome(frame)) return Option.some<ServerFrame>(frame);
 
     if (frame.t === "welcome") {

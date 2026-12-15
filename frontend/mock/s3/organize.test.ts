@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { Guard } from "../../src/api/json.ts";
 import type { FavoriteList as FavoriteListType } from "../../src/gen/FavoriteList.ts";
 import type { InvolvementChange } from "../../src/gen/InvolvementChange.ts";
 import type { RoomCategory as RoomCategoryType } from "../../src/gen/RoomCategory.ts";
@@ -6,6 +7,16 @@ import type { RoomCategoryList as RoomCategoryListType } from "../../src/gen/Roo
 import type { Sidebar as SidebarType } from "../../src/gen/Sidebar.ts";
 import type { SidebarRow as SidebarRowType } from "../../src/gen/SidebarRow.ts";
 import { isSyncEvent } from "../../src/sync/protocol.ts";
+import {
+  expectWire,
+  isFavoriteList,
+  isInvolvementChange,
+  isRoomCategory,
+  isRoomCategoryList,
+  isSidebar,
+  isSidebarRow,
+} from "../contract.ts";
+import type { Json } from "../json.ts";
 import { collect, errorOf, expectStatus, get, harness, send } from "../s2/testing.ts";
 import { CATEGORY_IDS, ROOM_IDS } from "../seed.ts";
 
@@ -25,9 +36,13 @@ const favoriteIds = async (server: ReturnType<typeof harness>["server"]) =>
     )
     .map((row) => row.room.id);
 
-/** A reply the mock answered without an error. */
-const answered = ({ status }: { readonly status: number }) => {
-  expect(status).toBeLessThan(300);
+/** A reply the mock answered without an error, in the shape `guard` checks. */
+const answered = <T>(
+  guard: Guard<T>,
+  { status, json }: { readonly status: number; readonly json: Json },
+) => {
+  expect(status, JSON.stringify(json)).toBeLessThan(300);
+  expectWire(guard, json, "the reply");
 };
 
 describe("mock sidebar organisation", () => {
@@ -556,30 +571,34 @@ describe("mock sidebar organisation", () => {
 
     const created = await send(server, "POST", "/api/v1/room_categories", { name: "Ops" });
 
-    answered(created);
+    answered(isRoomCategory, created);
 
     answered(
+      isRoomCategoryList,
       await send(server, "PUT", "/api/v1/room_categories/order", {
         categoryIds: [3, CATEGORY_IDS.team, CATEGORY_IDS.launch],
       }),
     );
     answered(
+      isSidebarRow,
       await send(server, "PUT", `/api/v1/rooms/${ROOM_IDS.general}/category`, {
         roomCategoryId: 3,
       }),
     );
-    answered(await send(server, "POST", `/api/v1/rooms/${ROOM_IDS.quiet}/favorite`));
+    answered(isSidebarRow, await send(server, "POST", `/api/v1/rooms/${ROOM_IDS.quiet}/favorite`));
     answered(
+      isFavoriteList,
       await send(server, "PATCH", `/api/v1/rooms/${ROOM_IDS.quiet}/favorite`, { position: 0 }),
     );
     answered(
+      isInvolvementChange,
       await send(server, "PUT", `/api/v1/rooms/${ROOM_IDS.general}/involvement`, {
         involvement: "muted",
       }),
     );
 
     await send(server, "DELETE", "/api/v1/room_categories/3");
-    answered(await server.handle({ method: "GET", path: "/api/v1/sidebar" }));
+    answered(isSidebar, await server.handle({ method: "GET", path: "/api/v1/sidebar" }));
 
     expect(new Set(events.map((event) => event.type))).toEqual(
       new Set([

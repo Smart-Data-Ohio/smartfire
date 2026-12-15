@@ -3688,6 +3688,26 @@ describe("outbox", () => {
     ),
   );
 
+  it.effect("fails a send whose reply is an empty 200 instead of leaving it sending", () =>
+    withSync(
+      Effect.gen(function* () {
+        const api = yield* FakeApi;
+
+        yield* serve([messageFixture(1, 12)]);
+        yield* api.reply("POST /rooms/12/messages", null);
+        yield* startEngine;
+        yield* session.openRoom(12, null);
+
+        const id = yield* session.send(12, "hello");
+
+        yield* settle;
+
+        expect(store.getState().pending[id]?.state).toBe("failed");
+        expect(timelineIds(12)).toEqual([1]);
+      }),
+    ),
+  );
+
   it.effect("posts a sticker by id and shows it on the pending row meanwhile", () =>
     withSync(
       Effect.gen(function* () {

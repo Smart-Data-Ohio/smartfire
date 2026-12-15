@@ -1,10 +1,17 @@
 import { describe, expect, it } from "vitest";
 import type { IntegrationChange } from "../../src/gen/IntegrationChange.ts";
-import type { PushPublicKey } from "../../src/gen/PushPublicKey.ts";
 import type { PushSubscriptionList } from "../../src/gen/PushSubscriptionList.ts";
 import type { SessionList } from "../../src/gen/SessionList.ts";
 import type { Settings } from "../../src/gen/Settings.ts";
 import type { SidebarRow } from "../../src/gen/SidebarRow.ts";
+import {
+  expectWire,
+  isIntegrationChange,
+  isPushPublicKey,
+  isPushSubscriptionList,
+  isSessionList,
+  isSettings,
+} from "../contract.ts";
 import type { Json } from "../json.ts";
 import { USER_IDS } from "../seed.ts";
 import { MOCK_PASSWORD } from "./settings.ts";
@@ -133,10 +140,16 @@ describe("the mock's settings", () => {
   it("answer the contract's shapes", async () => {
     const { server } = harness();
 
-    await get<Settings>(server, "/api/v1/settings");
-    await get<SessionList>(server, "/api/v1/settings/sessions");
-    await get<PushSubscriptionList>(server, "/api/v1/settings/push_subscriptions");
-    await get<PushPublicKey>(server, "/api/v1/settings/push_subscriptions/key");
+    const answers = [
+      [isSettings, "/api/v1/settings"],
+      [isSessionList, "/api/v1/settings/sessions"],
+      [isPushSubscriptionList, "/api/v1/settings/push_subscriptions"],
+      [isPushPublicKey, "/api/v1/settings/push_subscriptions/key"],
+    ] as const;
+
+    for (const [guard, path] of answers) {
+      expectWire<unknown>(guard, await get<Json>(server, path), path);
+    }
   });
 
   it("need the current password to change the email", async () => {
@@ -287,6 +300,7 @@ describe("the mock's settings", () => {
       200,
     );
 
+    expectWire(isIntegrationChange, linked, "the Fizzy link");
     expect(linked.notice).toBe("Fizzy connected as Riel (Smart Data).");
     expect(linked.integrations.fizzy.state).toBe("connected");
 

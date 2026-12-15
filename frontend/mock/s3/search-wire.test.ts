@@ -1,10 +1,10 @@
 /**
- * Every search reply the mock sends answers 200 and pages to its end, typed as the SPA's
- * generated wire types.
+ * Every search reply the mock sends matches the SPA's generated wire types (see `contract.ts`),
+ * so the mock can't drift from the contract the client is built against.
  */
 import { describe, expect, it } from "vitest";
-import type { RecentSearchList } from "../../src/gen/RecentSearchList.ts";
-import type { SearchResults } from "../../src/gen/SearchResults.ts";
+import { expectWire, isRecentSearchList, isSearchResults } from "../contract.ts";
+import type { Json } from "../json.ts";
 import { expectStatus, get, harness } from "../s2/testing.ts";
 
 const QUERIES = [
@@ -25,7 +25,7 @@ const QUERIES = [
 ];
 
 describe("search replies", () => {
-  it("answer every page of every query", async () => {
+  it("match SearchResults, every page of every query", async () => {
     const { server } = harness();
 
     for (const q of QUERIES) {
@@ -33,25 +33,33 @@ describe("search replies", () => {
 
       do {
         const query = new URLSearchParams(before === null ? { q } : { q, before });
-        const page = await get<SearchResults>(server, `/api/v1/search?${query}`);
+
+        const page = expectWire(
+          isSearchResults,
+          await get<Json>(server, `/api/v1/search?${query}`),
+          `search ${query}`,
+        );
 
         before = page.nextCursor;
       } while (before !== null);
     }
   });
 
-  it("list recent searches, and record one", async () => {
+  it("match RecentSearchList when listed and recorded", async () => {
     const { server } = harness();
-    const listed = await get<RecentSearchList>(server, "/api/v1/search/recents");
+
+    const listed = expectWire(
+      isRecentSearchList,
+      await get<Json>(server, "/api/v1/search/recents"),
+      "recent searches",
+    );
 
     expect(listed.searches).toHaveLength(3);
 
-    const recorded = await expectStatus<RecentSearchList>(
-      server,
-      "POST",
-      "/api/v1/search/recents",
-      { query: "launch" },
-      200,
+    const recorded = expectWire(
+      isRecentSearchList,
+      await expectStatus<Json>(server, "POST", "/api/v1/search/recents", { query: "launch" }, 200),
+      "the recorded search",
     );
 
     expect(recorded.searches[0]?.query).toBe("launch");

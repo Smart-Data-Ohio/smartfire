@@ -6,11 +6,12 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { vi } from "vitest";
 import type { TwoFactorRequirement } from "../gen/TwoFactorRequirement.ts";
+import { isTransient } from "../sync/outbox.ts";
 import { passwordSignIn, submitChallenge } from "./auth-endpoints.ts";
 import { readBoot } from "./boot.ts";
 import { guarded } from "./call.ts";
 import { ApiClient, ApiConfig, Navigation } from "./client.ts";
-import { markRead, me, messages, room } from "./endpoints.ts";
+import { createMessage, markRead, me, messages, room } from "./endpoints.ts";
 import {
   type ApiError,
   InvalidAuthenticityToken,
@@ -360,6 +361,69 @@ describe("ApiClient", () => {
       expect(document.querySelector('meta[name="csrf-token"]')?.getAttribute("content")).toBe(
         "new-token",
       );
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("keeps a write retryable when the token refresh gets an HTML 503", () => {
+    setCsrfMeta("old-token");
+
+    const { layer, seen } = harness((request) =>
+      request.url.pathname === "/api/v1/boot"
+        ? { status: 503, body: "<!DOCTYPE html><title>Restarting</title>" }
+        : errorReply(422, new InvalidAuthenticityToken({ message: "stale" })),
+    );
+
+    return Effect.gen(function* () {
+      const failure = yield* Effect.flip(markRead(12));
+
+      expect(failure).toBeInstanceOf(NetworkError);
+      expect(failure.message).toContain("503");
+      expect(isTransient(failure)).toBe(true);
+      expect(seen.map((request) => request.url.pathname)).toEqual([
+        "/api/v1/rooms/12/read",
+        "/api/v1/boot",
+      ]);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("gives the token refresh's own status to a JSON reply without a token", () => {
+    setCsrfMeta("old-token");
+
+    const { layer } = harness((request) =>
+      request.url.pathname === "/api/v1/boot"
+        ? json(503, { error: "restarting" })
+        : errorReply(422, new InvalidAuthenticityToken({ message: "stale" })),
+    );
+
+    return Effect.gen(function* () {
+      const failure = yield* Effect.flip(markRead(12));
+
+      expect(failure).toEqual(
+        new ServerError({ status: 503, message: "The boot reply had no token" }),
+      );
+      expect(isTransient(failure)).toBe(true);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("fails an empty 200 as an unusable reply rather than a message", () => {
+    setCsrfMeta("token");
+
+    const { layer } = harness(() => ({ status: 200, body: "" }));
+
+    return Effect.gen(function* () {
+      const failure = yield* Effect.flip(
+        createMessage(12, {
+          clientMessageId: "c1",
+          markdownSource: "hello",
+          replyToMessageId: null,
+          replyNotifyAuthor: null,
+          attachmentSignedId: null,
+        }),
+      );
+
+      expect(failure).toBeInstanceOf(ServerError);
+      expect(failure).toMatchObject({ status: 200 });
+      expect(isTransient(failure)).toBe(false);
     }).pipe(Effect.provide(layer));
   });
 

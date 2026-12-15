@@ -1,0 +1,793 @@
+/**
+ * The checks a sync event's `data` passes before the store applies it: one per event type, each
+ * covering every field of the payload type `src/gen` names for it and the nested objects the store
+ * reads. A payload that fails is dropped on its own, so one malformed event can't throw inside a
+ * reducer and take the rest of its batch with it.
+ */
+import {
+  arrayOf,
+  byKind,
+  fieldsOf,
+  type Guard,
+  isBoolean,
+  isInt,
+  isJson,
+  isRecord,
+  isString,
+  nullOr,
+  optional,
+  recordOf,
+  struct,
+} from "../api/json.ts";
+import type { ActivityItem } from "../gen/ActivityItem.ts";
+import type { ActivityItemChanged } from "../gen/ActivityItemChanged.ts";
+import type { ActivityItemRemoved } from "../gen/ActivityItemRemoved.ts";
+import type { ActivityItemsRead } from "../gen/ActivityItemsRead.ts";
+import type { ActivitySource } from "../gen/ActivitySource.ts";
+import type { AgentApproval } from "../gen/AgentApproval.ts";
+import type { AgentStatusChanged } from "../gen/AgentStatusChanged.ts";
+import type { AgentStep } from "../gen/AgentStep.ts";
+import type { AgentStepsChanged } from "../gen/AgentStepsChanged.ts";
+import type { AnnouncementSource } from "../gen/AnnouncementSource.ts";
+import type { AppearanceSettings } from "../gen/AppearanceSettings.ts";
+import type { ApprovalUpdated } from "../gen/ApprovalUpdated.ts";
+import type { Attachment } from "../gen/Attachment.ts";
+import type { BlockState } from "../gen/BlockState.ts";
+import type { BoardAutomationsChanged } from "../gen/BoardAutomationsChanged.ts";
+import type { Boost } from "../gen/Boost.ts";
+import type { CallSettings } from "../gen/CallSettings.ts";
+import type { CustomStyles } from "../gen/CustomStyles.ts";
+import type { EventsChanged } from "../gen/EventsChanged.ts";
+import type { GoogleIntegration } from "../gen/GoogleIntegration.ts";
+import type { HuddleAfkMoved } from "../gen/HuddleAfkMoved.ts";
+import type { HuddleNotice } from "../gen/HuddleNotice.ts";
+import type { HuddleParticipant } from "../gen/HuddleParticipant.ts";
+import type { HuddlePresence } from "../gen/HuddlePresence.ts";
+import type { HuddleRing } from "../gen/HuddleRing.ts";
+import type { HuddleRoleChanged } from "../gen/HuddleRoleChanged.ts";
+import type { HuddleSoundboardPlayed } from "../gen/HuddleSoundboardPlayed.ts";
+import type { IntegrationSettings } from "../gen/IntegrationSettings.ts";
+import type { Membership } from "../gen/Membership.ts";
+import type { MessageCards } from "../gen/MessageCards.ts";
+import type { MessageDTO } from "../gen/MessageDTO.ts";
+import type { MessageNotified } from "../gen/MessageNotified.ts";
+import type { MessageReactions } from "../gen/MessageReactions.ts";
+import type { MessageRemoved } from "../gen/MessageRemoved.ts";
+import type { MessageSound } from "../gen/MessageSound.ts";
+import type { MessageWebhook } from "../gen/MessageWebhook.ts";
+import type { NotificationSettings } from "../gen/NotificationSettings.ts";
+import type { PinState } from "../gen/PinState.ts";
+import type { Poll } from "../gen/Poll.ts";
+import type { PollBallot } from "../gen/PollBallot.ts";
+import type { PollOption } from "../gen/PollOption.ts";
+import type { PollUpdated } from "../gen/PollUpdated.ts";
+import type { ProfileSettings } from "../gen/ProfileSettings.ts";
+import type { QuotePreview } from "../gen/QuotePreview.ts";
+import type { Reaction } from "../gen/Reaction.ts";
+import type { Room } from "../gen/Room.ts";
+import type { RoomCategory } from "../gen/RoomCategory.ts";
+import type { RoomCategoryRemoved } from "../gen/RoomCategoryRemoved.ts";
+import type { RoomFilesChanged } from "../gen/RoomFilesChanged.ts";
+import type { RoomRead } from "../gen/RoomRead.ts";
+import type { RoomUnread } from "../gen/RoomUnread.ts";
+import type { SavedChanged } from "../gen/SavedChanged.ts";
+import type { SavedItem } from "../gen/SavedItem.ts";
+import type { ScheduledAttachment } from "../gen/ScheduledAttachment.ts";
+import type { ScheduledMessage } from "../gen/ScheduledMessage.ts";
+import type { ScheduledMessageRemoved } from "../gen/ScheduledMessageRemoved.ts";
+import type { Settings } from "../gen/Settings.ts";
+import type { SidebarLastMessage } from "../gen/SidebarLastMessage.ts";
+import type { SidebarRow } from "../gen/SidebarRow.ts";
+import type { SidebarRowRemoved } from "../gen/SidebarRowRemoved.ts";
+import type { StageMember } from "../gen/StageMember.ts";
+import type { StageState } from "../gen/StageState.ts";
+import type { StageStream } from "../gen/StageStream.ts";
+import type { StageStreamStopped } from "../gen/StageStreamStopped.ts";
+import type { StatusSettings } from "../gen/StatusSettings.ts";
+import type { SyncEvent } from "../gen/SyncEvent.ts";
+import type { Thread } from "../gen/Thread.ts";
+import type { ThreadGithubUpdated } from "../gen/ThreadGithubUpdated.ts";
+import type { ThreadIndicator } from "../gen/ThreadIndicator.ts";
+import type { ThreadIndicatorChanged } from "../gen/ThreadIndicatorChanged.ts";
+import type { ThreadRead } from "../gen/ThreadRead.ts";
+import type { ThreadRemoved } from "../gen/ThreadRemoved.ts";
+import type { ThreadUnread } from "../gen/ThreadUnread.ts";
+import type { Typing } from "../gen/Typing.ts";
+import type { User } from "../gen/User.ts";
+import type { UserPresence } from "../gen/UserPresence.ts";
+import type { WorkFacts } from "../gen/WorkFacts.ts";
+import type { WorkspaceBranding } from "../gen/WorkspaceBranding.ts";
+import type { WorkspaceCategory } from "../gen/WorkspaceCategory.ts";
+import type { WorkspaceLayout } from "../gen/WorkspaceLayout.ts";
+import type { WorkspaceRoomPosition } from "../gen/WorkspaceRoomPosition.ts";
+
+const nullableString = nullOr(isString);
+
+const nullableInt = nullOr(isInt);
+
+const ints = arrayOf(isInt);
+
+const strings = arrayOf(isString);
+
+/** A nested object the store passes along without reading into. */
+const object = isRecord;
+
+const nullableObject = nullOr(isRecord);
+
+/**
+ * A tagged object whose kinds the server may grow (cards, stickers, a connection's state): the
+ * views fall back on a kind they don't know, so only the tag is checked.
+ */
+const tagged = struct({ kind: isString });
+
+const user = fieldsOf<User>({
+  id: isInt,
+  name: isString,
+  role: isString,
+  status: isString,
+  bio: nullableString,
+  avatarUrl: isString,
+  hasAvatar: isBoolean,
+  customStatus: nullableObject,
+  avatarIcon: nullableObject,
+  agent: nullableObject,
+  botAvatar: nullableObject,
+  createdAt: isString,
+  updatedAt: isString,
+  accountName: isString,
+  pronouns: nullableString,
+  bannerUrl: nullableString,
+  bannerStillUrl: nullableString,
+});
+
+const attachment = fieldsOf<Attachment>({
+  id: optional(isInt),
+  spoiler: isBoolean,
+  filename: isString,
+  contentType: isString,
+  byteSize: isInt,
+  width: nullableInt,
+  height: nullableInt,
+  preview: isString,
+  url: isString,
+  downloadUrl: isString,
+  thumbnailUrl: nullableString,
+});
+
+const reaction = fieldsOf<Reaction>({
+  content: isString,
+  title: isString,
+  imageUrl: nullableString,
+  reactorIds: ints,
+});
+
+const boost = fieldsOf<Boost>({
+  id: isInt,
+  boosterId: isInt,
+  content: isString,
+  createdAt: isString,
+});
+
+const threadIndicator = fieldsOf<ThreadIndicator>({
+  threadId: isInt,
+  visibility: isString,
+  replyCount: isInt,
+  lastReplyAt: isString,
+  replierIds: ints,
+});
+
+const pollOption = fieldsOf<PollOption>({
+  id: isInt,
+  label: isString,
+  votes: isInt,
+  voterIds: ints,
+  media: optional(tagged),
+});
+
+const poll = fieldsOf<Poll>({
+  id: isInt,
+  messageId: isInt,
+  asOf: isString,
+  multiple: isBoolean,
+  anonymous: isBoolean,
+  closesAt: nullableString,
+  closedAt: nullableString,
+  closed: isBoolean,
+  totalVotes: isInt,
+  options: arrayOf(pollOption),
+});
+
+const agentStep = fieldsOf<AgentStep>({
+  id: isInt,
+  messageId: nullableInt,
+  threadId: nullableInt,
+  name: isString,
+  status: isString,
+  inputSummary: nullableString,
+  outputSummary: nullableString,
+  durationMs: nullableInt,
+  position: isInt,
+  createdAt: isString,
+  updatedAt: isString,
+});
+
+const messageSound = fieldsOf<MessageSound>({
+  name: isString,
+  url: isString,
+  presentation: tagged,
+});
+
+const announcementSource = fieldsOf<AnnouncementSource>({
+  roomId: isInt,
+  messageId: isInt,
+  roomName: nullableString,
+});
+
+const messageWebhook = fieldsOf<MessageWebhook>({
+  name: isString,
+  username: nullableString,
+  avatarUrl: nullableString,
+});
+
+const cards = arrayOf(tagged);
+
+const message = fieldsOf<MessageDTO>({
+  id: isInt,
+  roomId: isInt,
+  threadId: nullableInt,
+  creatorId: isInt,
+  ignored: optional(isBoolean),
+  clientMessageId: isString,
+  bodyHtml: isString,
+  sticker: optional(tagged),
+  sound: nullOr(messageSound),
+  markdownSource: nullableString,
+  systemNote: isBoolean,
+  action: isBoolean,
+  streaming: isBoolean,
+  embedsSuppressed: isBoolean,
+  replyToMessageId: nullableInt,
+  replyTargetDeletedAt: optional(nullableString),
+  forwardedFromMessageId: nullableInt,
+  forwardedAt: nullableString,
+  forwardNote: nullableString,
+  editedAt: nullableString,
+  attachment: nullOr(attachment),
+  attachments: optional(arrayOf(attachment)),
+  reactions: arrayOf(reaction),
+  boosts: arrayOf(boost),
+  pinned: isBoolean,
+  thread: nullOr(threadIndicator),
+  poll: nullOr(poll),
+  cards,
+  cardsAsOf: isString,
+  steps: arrayOf(agentStep),
+  createdAt: isString,
+  updatedAt: isString,
+  published: optional(isBoolean),
+  announcementCopy: optional(isBoolean),
+  announcementSource: optional(nullOr(announcementSource)),
+  embeds: nullOr(arrayOf(object)),
+  webhook: nullOr(messageWebhook),
+});
+
+const workFacts = fieldsOf<WorkFacts>({
+  status: isString,
+  owner: nullOr(user),
+  ownerActive: isBoolean,
+  runUrl: nullableString,
+  resultUpdatedAt: nullableString,
+  links: arrayOf(object),
+  tags: strings,
+  messageCount: isInt,
+  unresolvedBlockerCount: optional(isInt),
+  updatedAt: isString,
+});
+
+const thread = fieldsOf<Thread>({
+  id: isInt,
+  roomId: isInt,
+  parentMessageId: nullableInt,
+  creatorId: isInt,
+  name: isString,
+  status: isString,
+  visibility: isString,
+  replyCount: isInt,
+  lastActivityAt: isString,
+  autoArchiveAfterMinutes: isInt,
+  createdAt: isString,
+  work: nullOr(workFacts),
+});
+
+const activitySource = fieldsOf<ActivitySource>({
+  sourceType: isString,
+  sourceId: isInt,
+  roomId: nullableInt,
+  threadId: nullableInt,
+  messageId: nullableInt,
+  eventId: nullableInt,
+  creatorId: nullableInt,
+  ignored: optional(isBoolean),
+  title: isString,
+  body: isString,
+  occurredAt: isString,
+  approvalStatus: nullableString,
+  budgetCap: nullableString,
+  path: isString,
+});
+
+const activityItem = fieldsOf<ActivityItem>({
+  id: isInt,
+  eventType: isString,
+  state: isString,
+  readAt: nullableString,
+  handledAt: nullableString,
+  createdAt: isString,
+  updatedAt: isString,
+  source: activitySource,
+});
+
+const agentApproval = fieldsOf<AgentApproval>({
+  id: isInt,
+  agentId: isInt,
+  agentUserId: isInt,
+  roomId: nullableInt,
+  roomName: nullableString,
+  action: isString,
+  summary: isString,
+  status: isString,
+  expiresAt: isString,
+  createdAt: isString,
+  decidedById: nullableInt,
+  decidedAt: nullableString,
+  decisionNote: nullableString,
+  githubLogin: nullableString,
+  fizzyUserName: nullableString,
+  adminOnly: isBoolean,
+  approvable: isBoolean,
+  deniable: isBoolean,
+  updatedAt: isString,
+});
+
+const savedItem = fieldsOf<SavedItem>({
+  id: isInt,
+  messageId: isInt,
+  status: isString,
+  remindAt: nullableString,
+  remindedAt: nullableString,
+  createdAt: isString,
+});
+
+const quotePreview = fieldsOf<QuotePreview>({
+  messageId: isInt,
+  roomId: isInt,
+  threadId: nullableInt,
+  creatorId: isInt,
+  authorName: isString,
+  roomLabel: isString,
+  excerpt: isString,
+  createdAt: isString,
+});
+
+const scheduledAttachment = fieldsOf<ScheduledAttachment>({ attachment, signedId: isString });
+
+const scheduledMessage = fieldsOf<ScheduledMessage>({
+  id: isInt,
+  roomId: isInt,
+  threadId: nullableInt,
+  replyToMessageId: nullableInt,
+  replyTarget: nullOr(quotePreview),
+  markdownSource: isString,
+  excerpt: isString,
+  sendAt: isString,
+  state: isString,
+  sendable: isBoolean,
+  sentAt: nullableString,
+  sentMessageId: nullableInt,
+  droppedAt: nullableString,
+  dropReason: nullableString,
+  createdAt: isString,
+  attachments: arrayOf(scheduledAttachment),
+});
+
+const profileSettings = fieldsOf<ProfileSettings>({
+  userId: isInt,
+  name: isString,
+  emailAddress: nullableString,
+  bio: nullableString,
+  avatarUrl: isString,
+  avatarAttached: isBoolean,
+  hasPassword: isBoolean,
+  githubLogin: nullableString,
+  githubVerified: isBoolean,
+  bot: isBoolean,
+  pronouns: nullableString,
+  nickname: nullableString,
+  bannerUrl: nullableString,
+  bannerStillUrl: nullableString,
+});
+
+const appearanceSettings = fieldsOf<AppearanceSettings>({
+  theme: isString,
+  textSize: isString,
+  timeZone: nullableString,
+  timeZones: arrayOf(struct({ label: isString, value: isString })),
+  appearancePreferences: isJson,
+});
+
+const nullableStrings = recordOf(nullableString);
+
+const notificationSettings = fieldsOf<NotificationSettings>({
+  defaultNotificationLevel: isString,
+  roomNotificationLevels: nullableStrings,
+  roomMuteUntil: nullableStrings,
+  roomCategoryMuteUntil: nullableStrings,
+  workspaceCategoryMuteUntil: nullableStrings,
+  dndEnabled: isBoolean,
+  quietHoursEnabled: isBoolean,
+  quietHoursStart: nullableString,
+  quietHoursEnd: nullableString,
+  meetingDndEnabled: isBoolean,
+  oooNotifyEnabled: isBoolean,
+  allowedPeople: arrayOf(struct({ userId: isInt, name: isString })),
+  keywordAlerts: strings,
+  inbox: arrayOf(
+    struct({ key: isString, label: isString, description: isString, enabled: isBoolean }),
+  ),
+  messageSound: isBoolean,
+});
+
+const statusSettings = fieldsOf<StatusSettings>({
+  presenceSetting: isString,
+  customStatusEmoji: nullableString,
+  customStatusText: nullableString,
+  customStatusExpiresAt: nullableString,
+  meetingStatusEnabled: isBoolean,
+  oooCalendarEnabled: isBoolean,
+  oooUntil: nullableString,
+  oooManual: isBoolean,
+  oooNote: nullableString,
+  calendarError: nullableString,
+});
+
+const callSettings = fieldsOf<CallSettings>({ voiceMode: isString, pushToTalkKey: nullableString });
+
+const googleIntegration = fieldsOf<GoogleIntegration>({
+  signInConfigured: isBoolean,
+  identityEmail: nullableString,
+  calendarConfigured: isBoolean,
+  connected: isBoolean,
+  calendar: isBoolean,
+  drive: isBoolean,
+  email: nullableString,
+});
+
+const connection = struct({ state: isString });
+
+export const integrationSettings = fieldsOf<IntegrationSettings>({
+  google: googleIntegration,
+  github: connection,
+  githubAppConfigured: isBoolean,
+  fizzy: connection,
+  managePath: isString,
+  slackImportPath: isString,
+});
+
+const settings = fieldsOf<Settings>({
+  revision: isInt,
+  evaluatedAt: isString,
+  profile: profileSettings,
+  appearance: appearanceSettings,
+  notifications: notificationSettings,
+  status: statusSettings,
+  calls: callSettings,
+  integrations: integrationSettings,
+});
+
+const room = fieldsOf<Room>({
+  id: isInt,
+  kind: isString,
+  name: nullableString,
+  iconName: nullableString,
+  creatorId: isInt,
+  createdAt: isString,
+  updatedAt: isString,
+  topic: nullableString,
+  voiceBitrate: nullableInt,
+  voiceUserLimit: nullableInt,
+  announcement: optional(isBoolean),
+});
+
+export const membership = fieldsOf<Membership>({
+  id: isInt,
+  roomId: isInt,
+  userId: isInt,
+  involvement: isString,
+  unreadAt: nullableString,
+  lastReadMessageId: nullableInt,
+  roomCategoryId: nullableInt,
+  favoritePosition: nullableInt,
+  stageRole: nullableString,
+});
+
+const sidebarLastMessage = fieldsOf<SidebarLastMessage>({
+  creatorId: isInt,
+  excerpt: isString,
+  createdAt: isString,
+});
+
+const sidebarRow = fieldsOf<SidebarRow>({
+  revision: isInt,
+  evaluatedAt: isString,
+  room,
+  membership,
+  displayName: isString,
+  sidebarDisplayName: isString,
+  directMemberIds: ints,
+  unreadCount: isInt,
+  mentionCount: isInt,
+  notificationCount: isInt,
+  threadNotificationCount: isInt,
+  lastMessage: optional(sidebarLastMessage),
+  refreshRoom: optional(isBoolean),
+  noteToSelf: optional(isBoolean),
+  groupCapable: optional(isBoolean),
+});
+
+const stageMember = fieldsOf<StageMember>({
+  membershipId: isInt,
+  userId: isInt,
+  role: isString,
+  handRaisedAt: nullableString,
+  serverMuted: isBoolean,
+});
+
+const stageStream = fieldsOf<StageStream>({
+  id: isInt,
+  membershipId: isInt,
+  userId: isInt,
+  identity: nullableString,
+  quality: isString,
+  startedAt: isString,
+});
+
+const huddleParticipant = fieldsOf<HuddleParticipant>({
+  userId: isInt,
+  membershipId: isInt,
+  identities: strings,
+  serverMuted: isBoolean,
+});
+
+const huddleNotice = byKind<HuddleNotice>({
+  joined: fieldsOf<Omit<Extract<HuddleNotice, { kind: "joined" }>, "kind">>({
+    roomId: isInt,
+    roomName: isString,
+    userId: isInt,
+    userName: isString,
+    inCall: isBoolean,
+    rejoin: isBoolean,
+    unchanged: optional(isBoolean),
+  }),
+  left: fieldsOf<Omit<Extract<HuddleNotice, { kind: "left" }>, "kind">>({
+    roomId: isInt,
+    roomName: isString,
+    userId: isInt,
+    userName: isString,
+    unchanged: optional(isBoolean),
+  }),
+  ended: fieldsOf<Omit<Extract<HuddleNotice, { kind: "ended" }>, "kind">>({ roomId: isInt }),
+});
+
+const workspaceCategory = fieldsOf<WorkspaceCategory>({
+  id: isInt,
+  name: isString,
+  position: isInt,
+});
+
+const workspaceRoomPosition = fieldsOf<WorkspaceRoomPosition>({
+  roomId: isInt,
+  workspaceCategoryId: nullableInt,
+  position: nullableInt,
+});
+
+/** Only `roomId` changes for these: the store refetches what they name. */
+const roomOnly = { roomId: isInt } as const;
+
+/** For each event type, the check its payload passes; `tsc` keeps it in step with `SyncEvent`. */
+export const payloads = {
+  "activity.item": fieldsOf<ActivityItemChanged>({
+    item: nullOr(activityItem),
+    unreadCount: isInt,
+    unreadRevision: isInt,
+    evaluatedAt: isString,
+  }),
+  "activity.read": fieldsOf<ActivityItemsRead>({
+    itemIds: nullOr(ints),
+    readAt: isString,
+    readRevision: isInt,
+    unreadCount: isInt,
+    unreadRevision: isInt,
+    evaluatedAt: isString,
+  }),
+  "activity.removed": fieldsOf<ActivityItemRemoved>({
+    id: isInt,
+    additionalIds: optional(ints),
+    unreadCount: isInt,
+    unreadRevision: isInt,
+    evaluatedAt: isString,
+  }),
+  "agent.status": fieldsOf<AgentStatusChanged>({
+    agentId: isInt,
+    userId: isInt,
+    status: isString,
+    statusNote: nullableString,
+    statusChangedAt: nullableString,
+    suspended: isBoolean,
+    paused: isBoolean,
+    workingPresence: nullableString,
+    workingPresenceExpiresAt: nullableString,
+    updatedAt: isString,
+  }),
+  "agent.steps": fieldsOf<AgentStepsChanged>({
+    roomId: isInt,
+    messageId: nullableInt,
+    threadId: nullableInt,
+    steps: arrayOf(agentStep),
+  }),
+  "approval.updated": fieldsOf<ApprovalUpdated>({ approval: agentApproval, users: arrayOf(user) }),
+  "blocks.updated": fieldsOf<BlockState>({
+    viewerId: isInt,
+    userId: isInt,
+    ignoredByMe: isBoolean,
+    revision: isInt,
+  }),
+  "board.automations.changed": fieldsOf<BoardAutomationsChanged>(roomOnly),
+  "events.changed": fieldsOf<EventsChanged>(roomOnly),
+  "huddle.afk.moved": fieldsOf<HuddleAfkMoved>({
+    identity: isString,
+    sourceRoomId: isInt,
+    roomId: isInt,
+    roomName: isString,
+    timeoutMinutes: isInt,
+  }),
+  "huddle.notice": huddleNotice,
+  "huddle.presence": fieldsOf<HuddlePresence>({
+    roomId: isInt,
+    participants: arrayOf(huddleParticipant),
+    live: isBoolean,
+  }),
+  "huddle.ring": fieldsOf<HuddleRing>({
+    activityItemId: nullableInt,
+    event: isString,
+    state: isString,
+    roomId: isInt,
+    roomName: isString,
+    callerName: isString,
+    silent: isBoolean,
+    unchanged: optional(isBoolean),
+  }),
+  "huddle.role": fieldsOf<HuddleRoleChanged>({
+    roomId: isInt,
+    stageRole: nullableString,
+    serverMuted: isBoolean,
+  }),
+  "huddle.soundboard": fieldsOf<HuddleSoundboardPlayed>({
+    roomId: isInt,
+    soundId: isInt,
+    userId: isInt,
+    identity: isString,
+    playedAt: isString,
+  }),
+  "message.cards": fieldsOf<MessageCards>({
+    messageId: isInt,
+    roomId: isInt,
+    threadId: nullableInt,
+    cards,
+    asOf: isString,
+  }),
+  "message.created": message,
+  "message.notified": fieldsOf<MessageNotified>({
+    messageId: isInt,
+    roomId: isInt,
+    threadId: nullableInt,
+    ignored: optional(isBoolean),
+  }),
+  "message.pinned": fieldsOf<PinState>({
+    messageId: isInt,
+    roomId: isInt,
+    pinned: isBoolean,
+    pinCount: isInt,
+  }),
+  "message.reactions": fieldsOf<MessageReactions>({
+    messageId: isInt,
+    roomId: isInt,
+    threadId: nullableInt,
+    reactions: arrayOf(reaction),
+    boosts: arrayOf(boost),
+    updatedAt: isString,
+  }),
+  "message.removed": fieldsOf<MessageRemoved>({ id: isInt, roomId: isInt, threadId: nullableInt }),
+  "message.updated": message,
+  "poll.ballot": fieldsOf<PollBallot>({
+    pollId: isInt,
+    messageId: isInt,
+    roomId: isInt,
+    threadId: nullableInt,
+    myOptionIds: ints,
+    asOf: isString,
+  }),
+  "poll.updated": fieldsOf<PollUpdated>({ roomId: isInt, threadId: nullableInt, poll }),
+  presence: fieldsOf<UserPresence>({
+    userId: isInt,
+    presence: isString,
+    statusText: nullableString,
+  }),
+  "room.files.changed": fieldsOf<RoomFilesChanged>({ roomId: isInt, threadId: isInt }),
+  "room.read": fieldsOf<RoomRead>(roomOnly),
+  "room.unread": fieldsOf<RoomUnread>({
+    roomId: isInt,
+    messageId: nullableInt,
+    mentioned: isBoolean,
+    unchanged: optional(isBoolean),
+  }),
+  "saved.changed": fieldsOf<SavedChanged>({ messageId: isInt, item: nullOr(savedItem) }),
+  "scheduled.changed": scheduledMessage,
+  "scheduled.removed": fieldsOf<ScheduledMessageRemoved>({ id: isInt, roomId: isInt }),
+  "settings.updated": settings,
+  "sidebar.category.removed": fieldsOf<RoomCategoryRemoved>({ id: isInt }),
+  "sidebar.category.upserted": fieldsOf<RoomCategory>({
+    id: isInt,
+    name: isString,
+    collapsed: isBoolean,
+    position: isInt,
+  }),
+  "sidebar.row.removed": fieldsOf<SidebarRowRemoved>({
+    roomId: isInt,
+    refreshRoom: optional(isBoolean),
+  }),
+  "sidebar.row.upserted": sidebarRow,
+  "stage.stream.stopped": fieldsOf<StageStreamStopped>(roomOnly),
+  "stage.updated": fieldsOf<StageState>({
+    roomId: isInt,
+    audienceCount: isInt,
+    audienceBudget: isInt,
+    audienceAvailability: isString,
+    members: arrayOf(stageMember),
+    live: nullOr(stageStream),
+  }),
+  "thread.created": thread,
+  "thread.github.updated": fieldsOf<ThreadGithubUpdated>({
+    roomId: isInt,
+    threadId: isInt,
+    pullRequestId: isInt,
+  }),
+  "thread.indicator": fieldsOf<ThreadIndicatorChanged>({
+    roomId: isInt,
+    parentMessageId: isInt,
+    thread: nullOr(threadIndicator),
+  }),
+  "thread.read": fieldsOf<ThreadRead>({ threadId: isInt, roomId: isInt }),
+  "thread.removed": fieldsOf<ThreadRemoved>({ threadId: isInt, roomId: isInt }),
+  "thread.unread": fieldsOf<ThreadUnread>({
+    threadId: isInt,
+    roomId: isInt,
+    refreshOnly: isBoolean,
+  }),
+  "thread.updated": thread,
+  typing: fieldsOf<Typing>({ userId: isInt, on: isBoolean }),
+  "user.updated": user,
+  "workspace.layout.updated": fieldsOf<WorkspaceLayout>({
+    categories: arrayOf(workspaceCategory),
+    rooms: arrayOf(workspaceRoomPosition),
+  }),
+  "workspace.styles.updated": fieldsOf<CustomStyles>({ css: nullableString }),
+  "workspace.updated": fieldsOf<WorkspaceBranding>({
+    name: isString,
+    logoUrl: nullableString,
+    logoStillUrl: nullableString,
+    bannerUrl: nullableString,
+    bannerStillUrl: nullableString,
+  }),
+} as const satisfies { readonly [Type in SyncEvent["type"]]: Guard<PayloadOf<Type>> };
+
+type PayloadOf<Type extends SyncEvent["type"]> = Extract<SyncEvent, { type: Type }>["data"];
