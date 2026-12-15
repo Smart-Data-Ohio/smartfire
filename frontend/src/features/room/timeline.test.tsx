@@ -1171,4 +1171,21 @@ describe("reading on arrival", () => {
     });
     expect(markRead).toHaveBeenCalledWith(ROOM);
   });
+
+  it("reads nothing while the window is still loading, with no fresh page held", async () => {
+    const markRead = vi.spyOn(actions, "markRead").mockResolvedValue(undefined);
+
+    vi.spyOn(actions, "isRecentlyActive").mockReturnValue(true);
+    vi.spyOn(actions, "loadNewer").mockResolvedValue(undefined);
+    installUnread();
+    // Nothing is held (`arrived` is `null`), but the window has not landed.
+    patchTimeline({ ...emptyTimeline, status: "loading", arrived: null, after: null });
+    await renderTimeline(null);
+    expect(markRead).not.toHaveBeenCalled();
+
+    await act(async () => {
+      patchTimeline({ status: "ready", ids: [1, 2], after: null });
+    });
+    expect(markRead).toHaveBeenCalledWith(ROOM);
+  });
 });

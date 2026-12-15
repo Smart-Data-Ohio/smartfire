@@ -1115,6 +1115,68 @@ describe("a jump or lookup overtaken by a resync", () => {
       expect(store.getState().timelines[ROOM]?.arrived).toBeNull();
     }).pipe(Effect.provide(syncing), Effect.provideService(Random.Random, noJitter)),
   );
+
+  it.effect("drops a lookup waiting on the resync once a newer jump lands the present", () =>
+    Effect.gen(function* () {
+      const fake = yield* FakeApi;
+      const lookupAsked = yield* Deferred.make<void>();
+      const lookupGate = yield* Deferred.make<void>();
+      const resyncAsked = yield* Deferred.make<void>();
+      const resyncGate = yield* Deferred.make<void>();
+      const around = pageFixture([messageFixture(7, ROOM)], 6, 8);
+
+      const history = pageFixture(
+        [messageFixture(3, ROOM), messageFixture(4, ROOM), messageFixture(5, ROOM)],
+        2,
+        6,
+      );
+
+      const pages = pagesByCursor({
+        "4": [Effect.succeed(history), Effect.succeed(history)],
+        "7": [heldReply(lookupAsked, lookupGate, Effect.succeed(around)), Effect.succeed(around)],
+        present: [
+          heldReply(
+            resyncAsked,
+            resyncGate,
+            Effect.succeed(pageFixture([messageFixture(9, ROOM)], 8, null)),
+          ),
+          Effect.succeed(pageFixture([messageFixture(10, ROOM)], 9, null)),
+        ],
+      });
+
+      yield* fake.route(`GET /rooms/${ROOM}`, () => Effect.succeed(roomDetailFixture(ROOM)));
+      yield* fake.route(`GET /rooms/${ROOM}/messages`, pages.handler);
+
+      const socket = yield* startEngine(2);
+
+      yield* session.openRoom(ROOM, 4);
+      expect(store.getState().timelines[ROOM]?.ids).toEqual([3, 4, 5]);
+
+      const lookup = yield* Effect.forkChild(session.loadAround(ROOM, 7));
+
+      yield* Deferred.await(lookupAsked);
+      yield* socket.push({ t: "resync", topics: [`room:${ROOM}`], reason: "skipped" });
+      yield* settleSync;
+      yield* Deferred.await(resyncAsked);
+
+      // The resync holds the arrivals, so the lookup's page waits for its window.
+      yield* Deferred.succeed(lookupGate, undefined);
+      yield* settleSync;
+
+      yield* session.jumpToPresent(ROOM);
+      expect(store.getState().timelines[ROOM]?.ids).toEqual([10]);
+
+      yield* Deferred.succeed(resyncGate, undefined);
+      yield* settleSync;
+      yield* Fiber.await(lookup);
+      yield* settleSync;
+
+      expect(pages.asked.filter((cursor) => cursor === "7")).toEqual(["7"]);
+      expect(store.getState().timelines[ROOM]?.ids).toEqual([10]);
+      expect(store.getState().timelines[ROOM]?.after).toBeNull();
+      expect(store.getState().timelines[ROOM]?.arrived).toBeNull();
+    }).pipe(Effect.provide(syncing), Effect.provideService(Random.Random, noJitter)),
+  );
 });
 
 describe("a jump to the present before the detail, with no early page", () => {

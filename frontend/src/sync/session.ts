@@ -102,6 +102,14 @@ function endVisitReplacement(roomId: number): void {
   mutations.releasePageReplacing(roomId, claim);
 }
 
+/**
+ * Each room's latest jump to the present or message lookup, across all its attempts and waits. A
+ * newer one supersedes it at once; a resync or the visit's first page does not.
+ */
+let nextExplicitReplacement = 0;
+
+const explicitReplacements = new Map<number, number>();
+
 /** Rooms whose `room:<id>` topic this room-view lifecycle currently holds (at most once each). */
 const heldTopics = new Set<number>();
 
@@ -123,6 +131,7 @@ function beginVisit(
   };
 
   endVisitReplacement(roomId);
+  explicitReplacements.delete(roomId);
   visits.set(roomId, visit);
   visitsChanged();
 
@@ -172,6 +181,8 @@ export function roomVisitToken(roomId: number): number | null {
 export function resetRoomVisits(): void {
   visits.clear();
   visitReplacements.clear();
+  explicitReplacements.clear();
+  nextExplicitReplacement = 0;
   visitWatchers.clear();
   heldTopics.clear();
   roomLifecycle = keyedSerial<number>();
@@ -1047,6 +1058,7 @@ export const closeRoom = Effect.fn("session.closeRoom")(function* (roomId: numbe
         () => {
           visits.delete(roomId);
           endVisitReplacement(roomId);
+          explicitReplacements.delete(roomId);
           visitsChanged();
           presenceService.cancelNow(roomId);
           mutations.clearUnreadDivider(roomId);
@@ -1089,20 +1101,20 @@ const loadPage = Effect.fnUntraced(function* (roomId: number, direction: "older"
 
 /**
  * One attempt at a jump or lookup: holds the room's arrivals for `page`, which lands only while
- * that hold is still current and the visit (`token`) is still on screen. A newer jump or lookup
+ * that hold is still current and the jump or lookup is (`current`: its visit is on screen and no
+ * newer jump or lookup started). A newer jump or lookup
  * supersedes it and keeps the arrivals held for it; a visit that ended let them go. Answers `true`
  * when a resync or the visit's first page took the hold instead: their window is not the one this
  * attempt was asked for.
  */
 const replaceOnce = <E, R>(
   roomId: number,
-  token: number | null,
+  current: () => boolean,
   page: Effect.Effect<MessagePage, E, R>,
 ) =>
   Effect.suspend(() => {
     const claim = mutations.setPageReplacing(roomId);
-    const shown = () => roomVisitToken(roomId) === token;
-    const owned = () => shown() && mutations.holdsPageReplacing(roomId, claim);
+    const owned = () => current() && mutations.holdsPageReplacing(roomId, claim);
 
     visitReplacements.set(roomId, claim);
 
@@ -1112,7 +1124,7 @@ const replaceOnce = <E, R>(
         if (!owned()) {
           // A newer jump or lookup takes this one's place in `visitReplacements`; anything else
           // that took the hold leaves it there.
-          const yielded = shown() && visitReplacements.get(roomId) === claim;
+          const yielded = current() && visitReplacements.get(roomId) === claim;
 
           return Result.isFailure(outcome) && !yielded
             ? Effect.fail(outcome.failure)
@@ -1141,27 +1153,43 @@ const replaceOnce = <E, R>(
 /**
  * A jump or lookup (`replaceOnce`). When a resync or the visit's first page takes its hold, it
  * waits for that window to land or end, then asks again while the visit is still on screen and
- * `wanted` says the window still lacks what was asked for.
+ * `wanted` says the window still lacks what was asked for. A newer jump or lookup ends it, even
+ * while it waits.
  */
 const replaceWindow = <E, R>(
   roomId: number,
   page: Effect.Effect<MessagePage, E, R>,
   wanted: (timeline: Timeline) => boolean,
 ) =>
-  Effect.gen(function* () {
+  Effect.suspend(() => {
     const token = roomVisitToken(roomId);
-    const shown = () => roomVisitToken(roomId) === token;
+    const op = ++nextExplicitReplacement;
 
-    while (yield* replaceOnce(roomId, token, page)) {
-      yield* replacementSettled(roomId, shown);
+    const current = () =>
+      roomVisitToken(roomId) === token && explicitReplacements.get(roomId) === op;
 
-      const state = store.getState();
-      const timeline = state.timelines[roomId];
+    explicitReplacements.set(roomId, op);
+    // An older jump or lookup waiting on a resync stops waiting.
+    visitsChanged();
 
-      if (!shown() || state.accountChanged || state.rooms[roomId]?.detail == null) return;
+    return Effect.gen(function* () {
+      while (current() && (yield* replaceOnce(roomId, current, page))) {
+        yield* replacementSettled(roomId, current);
 
-      if (timeline?.status === "ready" && !wanted(timeline)) return;
-    }
+        const state = store.getState();
+        const timeline = state.timelines[roomId];
+
+        if (!current() || state.accountChanged || state.rooms[roomId]?.detail == null) return;
+
+        if (timeline?.status === "ready" && !wanted(timeline)) return;
+      }
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          if (explicitReplacements.get(roomId) === op) explicitReplacements.delete(roomId);
+        }),
+      ),
+    );
   });
 
 /**
