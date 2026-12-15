@@ -74,7 +74,7 @@ function PageBody({ load, retry }: PublicPageState) {
     return (
       <article
         className="public-view-prose"
-        // biome-ignore lint/security/noDangerouslySetInnerHtml: the retained page's own Askama render (escaped LEGAL_* values, fixed text), the HTML /about, /privacy and /terms serve
+        // oxlint-disable-next-line react/no-danger -- the retained page's own Askama render (escaped LEGAL_* values, fixed text), the HTML /about, /privacy and /terms serve
         dangerouslySetInnerHTML={{ __html: load.page.html }}
       />
     );

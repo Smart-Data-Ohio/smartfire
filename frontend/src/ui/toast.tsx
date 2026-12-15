@@ -62,6 +62,7 @@ export function Toaster() {
   };
 
   return (
+    // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- expand the stack when its controls gain focus or the pointer enters
     <section
       ref={regionRef}
       className="toaster"
@@ -72,11 +73,9 @@ export function Toaster() {
       onPointerLeave={() => setExpanded(false)}
       onFocus={() => setExpanded(true)}
       onBlur={(event) => {
-        if (
-          !(
-            event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)
-          )
-        ) {
+        if (!(
+          event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)
+        )) {
           setExpanded(false);
         }
       }}

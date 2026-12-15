@@ -13,7 +13,6 @@ import { adminFailure, Confirm } from "../admin/admin-parts.tsx";
 import { PageFrame } from "../destinations/page-frame.tsx";
 import { PaneError, PaneListSkeleton } from "../panes/pane-states.tsx";
 import { svgDataUrl } from "../settings/settings-format.ts";
-import { useIgnored, usePresenceStatus } from "./people.ts";
 import {
   BAN_CONFIRMATION,
   botPage,
@@ -27,6 +26,7 @@ import {
   UNBAN_CONFIRMATION,
 } from "./people-format.ts";
 import { useHasAgentPage } from "./people-page.tsx";
+import { useIgnored, usePresenceStatus } from "./people.ts";
 import { ProfileHero } from "./profile-banner.tsx";
 import { UserAvatar } from "./user-avatar.tsx";
 import "./people.css";
@@ -478,6 +478,7 @@ export function PersonPage({
     // Leaving (or Strict Mode's rehearsal) drops the reply of the load in flight and stops it
     // fetching again.
     return () => {
+      // oxlint-disable-next-line react/exhaustive-deps -- invalidate the latest request, including any reload since mount
       generation.current++;
       loading.current?.abort();
     };

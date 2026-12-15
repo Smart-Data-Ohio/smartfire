@@ -85,7 +85,6 @@ function Dropdown({
     >
       <div id={listId} role="listbox" aria-label="Suggestions" className="search-dropdown-list">
         {rows.map((section) => (
-          // biome-ignore lint/a11y/useSemanticElements: ARIA listbox grouping, as in the switcher.
           <div
             key={section.key}
             role="group"
@@ -99,7 +98,7 @@ function Dropdown({
               </div>
             )}
             {section.items.map((item) => (
-              // biome-ignore lint/a11y/useKeyWithClickEvents: the input owns the keyboard (aria-activedescendant); a click only picks
+              // oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- the input owns the keyboard (aria-activedescendant); a click only picks
               <div
                 key={item.key}
                 id={optionId(item)}

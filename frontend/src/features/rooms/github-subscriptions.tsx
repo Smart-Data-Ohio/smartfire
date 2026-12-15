@@ -214,7 +214,6 @@ export function GithubSubscriptions({
     setDrafts((current) => mergeDrafts(current, list.subscriptions));
   }, [session.list, session.revision]);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: attempt is the Try again trigger
   useEffect(() => {
     let live = true;
     const seenRevision = readGithubSession(roomId).revision;

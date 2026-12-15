@@ -12,8 +12,8 @@ import { messageFixture, pageFixture } from "../../api/testing.ts";
 import type { MessageDTO } from "../../store/model.ts";
 import { initialState } from "../../store/state.ts";
 import { mutations, store, useStore } from "../../store/store.ts";
-import { Timeline } from "../room/timeline.tsx";
 import { type TimelineItem, timelineItems } from "../room/timeline-items.ts";
+import { Timeline } from "../room/timeline.tsx";
 import { useViewportAnchor } from "./viewport-anchor.ts";
 
 type AnchorApi = ReturnType<typeof useViewportAnchor>;

@@ -111,8 +111,8 @@ import { AGENT_IDS, createAgents, HIDDEN_ROOM, statusControl } from "./s4/agents
 import { createApprovals } from "./s4/approvals.ts";
 import { createLedger, UNKNOWN_LEDGER_TYPE } from "./s4/ledger.ts";
 import { S4_BOARD, S4_BOARD_POST_IDS, S4_WORK_IDS, seedWork } from "./s4/seed.ts";
-import { createWork } from "./s4/work.ts";
 import { WORK_STATUSES } from "./s4/work-model.ts";
+import { createWork } from "./s4/work.ts";
 import { createHuddles } from "./s5/huddles.ts";
 import { createSoundboard } from "./s5/soundboard.ts";
 import { createBoards } from "./s6/boards.ts";

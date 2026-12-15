@@ -72,7 +72,6 @@ function useEventForm(roomId: number, eventId: number | null, open: boolean, sea
   const [load, setLoad] = useState<Load>({ status: "loading" });
   const [tries, setTries] = useState(0);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a retry (`tries`) reads the form again
   useEffect(() => {
     if (!open) {
       return;
@@ -377,7 +376,6 @@ function EventFormBody({ formId, form, onBusy, onDirty, onSubmit, touched }: Eve
 
   // The dialog took focus (its Close button) while the form loaded; the title gets it now, unless
   // the viewer has already moved on to something that's still there.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: once, when the loaded form mounts
   useLayoutEffect(() => {
     const input = titleRef.current;
     const dialog = input?.closest("dialog") ?? null;
@@ -392,6 +390,7 @@ function EventFormBody({ formId, form, onBusy, onDirty, onSubmit, touched }: Eve
     if (input !== null && (lost || !touched.current)) {
       focusOnOpen(input);
     }
+    // oxlint-disable-next-line react/exhaustive-deps -- once, when the loaded form mounts
   }, []);
 
   const edit = (patch: Partial<EventDraft>) => {

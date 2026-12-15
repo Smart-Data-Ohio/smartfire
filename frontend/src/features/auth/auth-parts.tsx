@@ -156,9 +156,9 @@ export function useSignedOutBoot(): SignedOutBootState {
     );
   }, []);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: fetched once, unless it came inline
   useEffect(() => {
     if (load.status === "loading") fetchBoot();
+    // oxlint-disable-next-line react/exhaustive-deps -- fetched once, unless it came inline
   }, []);
 
   const retry = useCallback(() => {

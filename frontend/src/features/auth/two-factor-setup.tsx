@@ -8,8 +8,8 @@ import { Button } from "../../ui/button.tsx";
 import { Dialog } from "../../ui/dialog.tsx";
 import { Skeleton } from "../../ui/skeleton.tsx";
 import { TextField } from "../../ui/text-field.tsx";
-import { Toaster } from "../../ui/toast.tsx";
 import { toast } from "../../ui/toast-store.ts";
+import { Toaster } from "../../ui/toast.tsx";
 import { svgDataUrl } from "../settings/settings-format.ts";
 import "./two-factor-setup.css";
 

@@ -4,7 +4,7 @@ The React 19 application UI. The Rust app always serves its production build und
 production runs no Node. Authentication and public pages retain their server-rendered shell.
 
 Stack: Vite 8 (Rolldown), React 19 with the React Compiler (Babel preset), typescript@7, Effect 4
-in the data layer, Biome, the vendored anti-slop Oxlint rules, Vitest and Playwright. pnpm, with
+in the data layer, Oxfmt, Oxlint with the vendored anti-slop rules, Vitest and Playwright. pnpm, with
 the versions pinned in `package.json` and `pnpm-lock.yaml`.
 
 ## Commands
@@ -12,20 +12,26 @@ the versions pinned in `package.json` and `pnpm-lock.yaml`.
 Run from `frontend/`, with Node 24 or later and pnpm (pnpm switches itself to the version in
 `package.json`'s `packageManager` field):
 
-| Command | What |
-| --- | --- |
-| `pnpm install` | Install the locked dependencies |
-| `pnpm dev` | Vite dev server on http://localhost:5173/app/; it proxies `/api`, `/cable`, `/rails` and `/session` to `cargo run` on :3000 |
-| `pnpm build` | Production build into `dist/` (asset URLs under `/app/`) |
-| `pnpm preview` | Serve `dist/` |
-| `pnpm gen` | Regenerate `src/gen/` from the Rust API types (`crates/api_types`, through `cargo test -p campfire_api_types export_bindings`; needs the Rust toolchain). Commit the result: CI fails if it differs |
-| `pnpm lint` | Biome lint and format check (`pnpm format` applies fixes) |
-| `pnpm lint:anti-slop` | The anti-slop Oxlint rules |
-| `pnpm typecheck` | `tsc --noEmit` for the app, then for the vendored plugin |
-| `pnpm test` | Vitest unit tests (`src/**/*.test.ts(x)`) |
-| `pnpm test:e2e` | Playwright specs in `e2e/` against `vite preview` (first run: `pnpm exec playwright install chromium`); set `SHOTS_DIR=/some/dir` to also write kitchen-sink screenshots there (light, dark, compact; not committed) |
-| `pnpm motion:scan` | Score the motion locally with `transitions-agent scan` (static analysis, no upload). Never run its `fix` or `--pr` modes: they upload code |
-| `pnpm check` | lint, anti-slop, typecheck, test and build: what the `Frontend` CI check runs |
+| Command             | What                                                                                                                                                                                                                 |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm install`      | Install the locked dependencies                                                                                                                                                                                      |
+| `pnpm dev`          | Vite dev server on http://localhost:5173/app/; it proxies `/api`, `/cable`, `/rails` and `/session` to `cargo run` on :3000                                                                                          |
+| `pnpm build`        | Production build into `dist/` (asset URLs under `/app/`)                                                                                                                                                             |
+| `pnpm preview`      | Serve `dist/`                                                                                                                                                                                                        |
+| `pnpm gen`          | Regenerate `src/gen/` from the Rust API types (`crates/api_types`, through `cargo test -p campfire_api_types export_bindings`; needs the Rust toolchain). Commit the result: CI fails if it differs                  |
+| `pnpm format`       | Format files and sort imports with Oxfmt                                                                                                                                                                             |
+| `pnpm format:check` | Check formatting without writing files                                                                                                                                                                               |
+| `pnpm lint`         | Run Oxlint, including the import restrictions and anti-slop rules                                                                                                                                                    |
+| `pnpm typecheck`    | `tsc --noEmit` for the app, then for the vendored plugin                                                                                                                                                             |
+| `pnpm test`         | Vitest unit tests (`src/**/*.test.ts(x)`)                                                                                                                                                                            |
+| `pnpm test:e2e`     | Playwright specs in `e2e/` against `vite preview` (first run: `pnpm exec playwright install chromium`); set `SHOTS_DIR=/some/dir` to also write kitchen-sink screenshots there (light, dark, compact; not committed) |
+| `pnpm motion:scan`  | Score the motion locally with `transitions-agent scan` (static analysis, no upload). Never run its `fix` or `--pr` modes: they upload code                                                                           |
+| `pnpm check`        | Check formatting, lint, typecheck, run unit tests and build                                                                                                                                                          |
+
+Leave a blank line after each file header comment so Oxfmt keeps it above the imports when sorting.
+
+Oxfmt skips `index.html` because the first-paint tests read the theme-color tags and parse
+the inline text-size list as JSON. Reflowing the tags or adding a trailing comma breaks those checks.
 
 ## Layout
 
@@ -138,15 +144,17 @@ component's styles beat a recipe's without specificity fights.
 Effect is used only in `src/api/` and `src/sync/`. Everything else in `src/` (components, routes,
 the store, the design system) is plain TypeScript and React, and calls the plain async functions
 in `src/sync/runtime.ts` (`actions`), which run Effect programs on the app's one
-`ManagedRuntime`. Biome's `noRestrictedImports` (the override in `biome.json`) rejects `effect`,
-`effect/*` and `@effect/*` imports anywhere else in `src/`. Test Effect code with
-`@effect/vitest`.
+`ManagedRuntime`. The `eslint/no-restricted-imports` override in `.oxlintrc.json` rejects
+`effect`, its subpaths and `@effect/*` elsewhere in `src/`. It allows only the listed sync
+facades and the API helpers `testing.ts` and `appearance.ts`. Import `actions` from
+`sync/runtime.ts`. The override checks `runtime` and `runAction` by name before allowing
+the facade. Keep that regex before the sync glob because the glob exempts the entire file.
+Test Effect code with `@effect/vitest` inside `src/api/` or `src/sync/`.
 
 ## Anti-slop
 
 `tools/oxlint-anti-slop/` is a vendored copy of
 [dmmulroy/anti-slop](https://github.com/dmmulroy/anti-slop) (MIT; commit and update steps in
-its `UPSTREAM.md`). Oxlint runs only these rules, configured in `.oxlintrc.json`: every generic
-rule plus the optional Effect rules, all at `error`. Biome does the general linting. The rules
-are repository-owned code: change them deliberately, and fix findings rather than disabling a
-rule or casting around it.
+its `UPSTREAM.md`). Oxlint runs the generic and Effect rules alongside its built-in
+checks. All vendored rules are set to `error` in `.oxlintrc.json`. We maintain these rules
+in the repository. Fix findings without disabling a rule or casting around it.

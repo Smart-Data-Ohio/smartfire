@@ -340,6 +340,7 @@ export function Timeline({ roomId, focusMessageId }: TimelineProps) {
   // divider (clamped, so a short unread run just lands at the bottom), or at the bottom.
   // A new generation re-centres only when the reader has not taken this focus. Every attempt
   // either retries for a few frames or ends, which releases newer paging.
+  // oxlint-disable-next-line react/exhaustive-deps -- placement updates stop once this window is placed
   useLayoutEffect(() => {
     const list = listRef.current;
     let frame = 0;
@@ -496,6 +497,7 @@ export function Timeline({ roomId, focusMessageId }: TimelineProps) {
   });
 
   // Follow new rows at the bottom; count them when scrolled up.
+  // oxlint-disable-next-line react/exhaustive-deps -- only count rows appended since the previous commit
   useLayoutEffect(() => {
     const previous = committedRef.current;
 
@@ -535,7 +537,6 @@ export function Timeline({ roomId, focusMessageId }: TimelineProps) {
   // posted than a page holds while they were away): page on and offer the jump without a scroll.
   // Until this focus and generation finish placing, an unmeasured list looks like the bottom and
   // paging newer walks off the message. Once the attempt ends, this follows the present.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: when placement ends or the window's end moves, not every render
   useEffect(() => {
     const list = listRef.current;
 
@@ -550,12 +551,12 @@ export function Timeline({ roomId, focusMessageId }: TimelineProps) {
     }
 
     loadNewerNear(list.scrollSize - list.scrollOffset - list.viewportSize);
+    // oxlint-disable-next-line react/exhaustive-deps -- when placement ends or the window's end moves, not every render
   }, [ready, timeline.after, timeline.generation, focusMessageId, settledKey]);
 
   // An edit opened from elsewhere (the composer's ↑) brings its row into view.
   const editingId = useEditingId();
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: only when a new edit starts, not on every new message
   useEffect(() => {
     if (editingId === null) {
       return;
@@ -570,6 +571,7 @@ export function Timeline({ roomId, focusMessageId }: TimelineProps) {
       takeControl();
       scrollList(index, { align: "nearest" });
     }
+    // oxlint-disable-next-line react/exhaustive-deps -- only when a new edit starts, not on every new message
   }, [editingId]);
 
   useEffect(() => () => cancelAnimationFrame(jumpFrameRef.current), []);

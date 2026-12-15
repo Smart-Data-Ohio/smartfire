@@ -116,7 +116,6 @@ function Anchor({ trigger, request, onClosed }: AnchorProps) {
     onClosedRef.current = onClosed;
   });
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: opens once, at mount
   useLayoutEffect(() => {
     if (!clicked.current) {
       clicked.current = true;
@@ -128,6 +127,7 @@ function Anchor({ trigger, request, onClosed }: AnchorProps) {
         }),
       );
     }
+    // oxlint-disable-next-line react/exhaustive-deps -- opens once, at mount
   }, []);
 
   useEffect(() => {

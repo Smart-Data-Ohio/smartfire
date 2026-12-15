@@ -126,7 +126,7 @@ export function StickerPicker({ onPick }: StickerPickerProps) {
           aria-label={query.trim() === "" ? "Stickers" : "Search results"}
         >
           {shown.map((sticker, index) => (
-            // biome-ignore lint/a11y/useKeyWithClickEvents: the search box drives the grid from the keyboard (aria-activedescendant)
+            // oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- the search box drives the grid from the keyboard (aria-activedescendant)
             <div
               key={sticker.id}
               id={idFor(index)}

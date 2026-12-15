@@ -449,7 +449,6 @@ export function RightPane({ roomId }: { readonly roomId: number }) {
       style={{ "--right-pane-width": `${width}px` }}
     >
       {phone ? null : (
-        // biome-ignore lint/a11y/useSemanticElements: a focusable separator is the WAI-ARIA window splitter; <hr> can't take focus or keys
         <div
           className="right-pane-resize"
           role="separator"

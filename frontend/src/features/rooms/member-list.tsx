@@ -182,7 +182,7 @@ export function MemberList({
             >
               {matches.map((match) => (
                 // The input owns the keyboard (aria-activedescendant); options take clicks.
-                // biome-ignore lint/a11y/useKeyWithClickEvents: the combobox input handles the keys.
+                // oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- the combobox input handles the keys.
                 <div
                   key={match.userId}
                   id={`${id}-${match.userId}`}

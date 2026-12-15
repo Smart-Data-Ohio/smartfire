@@ -5,6 +5,7 @@
  * volume and the switch that turns soundboard sounds off: then the button stays, saying so, and
  * the panel explains it and offers the switch back.
  */
+
 import { useEffect, useId, useState } from "react";
 import { useStore } from "../../store/store.ts";
 import { Button } from "../../ui/button.tsx";

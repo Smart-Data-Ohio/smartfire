@@ -20,13 +20,13 @@ import { installMockNetwork } from "../test/mock-network.ts";
 import * as activity from "./activity-actions.ts";
 import { setInvolvement } from "./organize-actions.ts";
 import { runAction } from "./runtime.ts";
+import { applySettingsSnapshot, beginSettingsEpoch } from "./settings-snapshot.ts";
 import {
   followAccountAppearance,
   followNotificationPreferences,
   saveAccountPersonalAppearance,
   settings,
 } from "./settings.ts";
-import { applySettingsSnapshot, beginSettingsEpoch } from "./settings-snapshot.ts";
 import { emitResync } from "./signals.ts";
 
 const network = installMockNetwork();

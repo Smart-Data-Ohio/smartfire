@@ -152,13 +152,15 @@ export function SudoContinue() {
   const kept = actions.confirmation.kept();
 
   useEffect(() => {
+    const controller = stop.current;
+
     mounted.current = true;
 
     return () => {
       mounted.current = false;
       // Strict Mode mounts again at once; only a page really left stops.
       queueMicrotask(() => {
-        if (!mounted.current) stop.current.abort();
+        if (!mounted.current) controller.abort();
       });
     };
   }, []);

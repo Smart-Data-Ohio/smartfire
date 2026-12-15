@@ -268,12 +268,14 @@ function CreatePollForm({
   const uploaded = useRef(new Map<File, string>());
   const live = useRef(true);
   useEffect(() => {
+    const pending = uploads.current;
+
     live.current = true;
 
     return () => {
       live.current = false;
 
-      for (const task of uploads.current) task.cancel();
+      for (const task of pending) task.cancel();
     };
   }, []);
   const [multiple, setMultiple] = useState(false);
@@ -423,7 +425,7 @@ function CreatePollForm({
         <legend className="create-poll-legend">Options</legend>
         {options.map((option, index) => (
           // Options have no identity but their place while drafting.
-          // biome-ignore lint/suspicious/noArrayIndexKey: rows are positional in a draft
+          // oxlint-disable-next-line react/no-array-index-key -- rows are positional in a draft
           <div className="create-poll-option" key={index}>
             <TextField
               label={`Option ${index + 1}`}

@@ -75,6 +75,18 @@ function hasInteraction(element: HTMLElement | null | undefined): boolean {
   );
 }
 
+// Scroll handlers and observers share these callbacks. Both need the latest committed
+// placement, but React reserves Effect Events for calls from effects.
+function useCommittedCallback<Args extends unknown[], Result>(callback: (...args: Args) => Result) {
+  const latest = useRef(callback);
+
+  useInsertionEffect(() => {
+    latest.current = callback;
+  });
+
+  return useCallback((...args: Args) => latest.current(...args), []);
+}
+
 /** Keep a visible message through the cards reveal, and a bottom reader through later growth. */
 export function useViewportAnchor({
   containerRef,
@@ -190,7 +202,7 @@ export function useViewportAnchor({
     };
   }, [indices, itemIndices, placed, placement, containerRef, listRef]);
 
-  const interacting = useEffectEvent(() => hasInteraction(viewport()));
+  const interacting = useCommittedCallback(() => hasInteraction(viewport()));
 
   const isPlacing = useCallback(() => {
     const state = placementRef.current;
@@ -242,7 +254,7 @@ export function useViewportAnchor({
     anchorRef.current = { kind: "end", placement, scroll, row: endRow(scroll) };
   };
 
-  const checkFollow = useEffectEvent(() => {
+  const checkFollow = useCommittedCallback(() => {
     if (anchorRef.current?.placement !== placement || anchorRef.current.kind !== "end")
       return false;
 
@@ -672,7 +684,7 @@ export function useViewportAnchor({
     }
   };
 
-  const settleAfterCommit = useEffectEvent((preferredId: number | null) =>
+  const settleAfterCommit = useCommittedCallback((preferredId: number | null) =>
     settle(preferredId, false, true),
   );
 
@@ -704,12 +716,12 @@ export function useViewportAnchor({
     if (element) element.dataset.placementSettled = "false";
   };
 
-  const cancelPlacement = useEffectEvent(
+  const cancelPlacement = useCommittedCallback(
     (
-      readerInput = false,
-      allowEnd = true,
+      readerInput: boolean = false,
+      allowEnd: boolean = true,
       preferredId: number | null = null,
-      awaitEndInput = false,
+      awaitEndInput: boolean = false,
     ) => {
       cancelAnimationFrame(settlementFrameRef.current);
       settlementFrameRef.current = 0;
@@ -724,7 +736,7 @@ export function useViewportAnchor({
     },
   );
 
-  const noteReaderInput = useEffectEvent(() => {
+  const noteReaderInput = useCommittedCallback(() => {
     prependHoldRef.current = false;
     onTakeControl?.();
   });
@@ -843,7 +855,7 @@ export function useViewportAnchor({
         (state.kind === "settled" && state.messageId !== null && !indices.has(state.messageId)))
     )
       cancelPlacement();
-  }, [placed, placement, itemIndices, indices]);
+  }, [placed, placement, itemIndices, indices, cancelPlacement]);
 
   const isNewest = useEffectEvent(
     (id: number) => indices.get(id) === Math.max(...indices.values()),
@@ -1219,17 +1231,26 @@ export function useViewportAnchor({
 
       if (placementRef.current?.placement === placement) placementRef.current = null;
     };
-  }, [placed, placement, containerRef, isPlacing]);
+  }, [
+    placed,
+    placement,
+    containerRef,
+    isPlacing,
+    interacting,
+    noteReaderInput,
+    checkFollow,
+    cancelPlacement,
+  ]);
 
   const chunkLoaded = useEffectEvent(() => cardsLoaded);
 
-  const holdsPrepend = useEffectEvent(() => {
+  const holdsPrepend = useCommittedCallback(() => {
     const anchor = anchorRef.current;
 
     return prependHoldRef.current && anchor?.kind === "message" && anchor.placement === placement;
   });
 
-  const correct = useEffectEvent(() => {
+  const correct = useCommittedCallback(() => {
     const anchor = anchorRef.current;
     const list = listRef.current;
     const element = viewport();
@@ -1482,7 +1503,7 @@ export function useViewportAnchor({
     observeRows();
 
     return stop;
-  }, [placed, placement, containerRef]);
+  }, [placed, placement, containerRef, holdsPrepend, interacting, correct]);
 
   useLayoutEffect(() => {
     const anchor = anchorRef.current;

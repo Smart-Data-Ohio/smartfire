@@ -57,13 +57,13 @@ interface Reachable {
 
 const length = (text: string) => [...text].length;
 
-// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it finds
+// oxlint-disable-next-line eslint/no-control-regex -- control characters are what it finds
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/u;
 
-// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it finds
+// oxlint-disable-next-line eslint/no-control-regex -- control characters are what it finds
 const CONTROL_EXCEPT_BREAKS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/u;
 
-// biome-ignore lint/suspicious/noControlCharactersInRegex: ASCII is what a single emoji can't hold
+// oxlint-disable-next-line eslint/no-control-regex -- ASCII is what a single emoji can't hold
 const PLAIN = /[\u0000-\u007f\s]/u;
 
 /** The settings a body carries, or `null` for one that isn't settings-shaped at all. */

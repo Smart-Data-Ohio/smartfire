@@ -554,7 +554,7 @@ export function EventRoute() {
             {detail.descriptionHtml === null ? null : (
               <div
                 className="ev-description"
-                // biome-ignore lint/security/noDangerouslySetInnerHtml: descriptionHtml is the server's sanitized simple_format output, the HTML the classic show page renders
+                // oxlint-disable-next-line react/no-danger -- descriptionHtml is the server's sanitized simple_format output, the HTML the classic show page renders
                 dangerouslySetInnerHTML={{ __html: detail.descriptionHtml }}
               />
             )}

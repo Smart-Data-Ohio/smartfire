@@ -1,7 +1,7 @@
 import { type MouseEvent, type ReactNode, useEffect, useEffectEvent, useRef } from "react";
 import type { MessageDTO } from "../../store/model.ts";
-import { conversationKey } from "../../store/search.ts";
 import type { SearchResultsView } from "../../store/search-hooks.ts";
+import { conversationKey } from "../../store/search.ts";
 import { Button } from "../../ui/button.tsx";
 import { Icon } from "../../ui/icons/icon.tsx";
 import { Skeleton, SkeletonReveal } from "../../ui/skeleton.tsx";

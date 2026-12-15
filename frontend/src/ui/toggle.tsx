@@ -23,6 +23,7 @@ export function Toggle({ checked, onCheckedChange, label, description, disabled 
         <span className="field-label">{label}</span>
         {description === undefined ? null : <span className="field-hint">{description}</span>}
       </span>
+      {/* oxlint-disable-next-line jsx-a11y/control-has-associated-label -- the enclosing label names the switch */}
       <button
         type="button"
         role="switch"

@@ -139,7 +139,6 @@ export function AdminSlackImportModal({
     onChanged,
   );
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: "Try again" bumps loadAttempt to load again
   useEffect(() => {
     if (!open || !loading) return;
 

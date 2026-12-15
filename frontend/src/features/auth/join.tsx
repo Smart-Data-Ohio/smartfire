@@ -85,12 +85,12 @@ export function JoinPage({ target }: { readonly target: JoinTarget }) {
   };
 
   // Once per page: development's double effect would ask twice.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: keyed on the code or token
   useEffect(() => {
     if (asked.current) return;
 
     asked.current = true;
     ask();
+    // oxlint-disable-next-line react/exhaustive-deps -- keyed on the code or token
   }, []);
 
   const workspace = load.status === "ready" ? load.page.workspace : inline?.workspace;

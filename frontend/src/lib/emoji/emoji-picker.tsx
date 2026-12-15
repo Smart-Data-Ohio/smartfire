@@ -138,7 +138,7 @@ function GridRow({ row, activeIndex, idFor, onHover, onPick }: GridRowProps) {
   return (
     <div className="emoji-picker-row" role="presentation">
       {row.cells.map((cell) => (
-        // biome-ignore lint/a11y/useKeyWithClickEvents: the search box drives the grid from the keyboard (aria-activedescendant)
+        // oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- the search box drives the grid from the keyboard (aria-activedescendant)
         <div
           key={cell.index}
           id={idFor(cell.index)}

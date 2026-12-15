@@ -285,7 +285,7 @@ function Toggled({ html }: { readonly html: string }) {
         <div
           ref={ref}
           className="message-body"
-          // biome-ignore lint/security/noDangerouslySetInnerHtml: fixed test markup
+          // oxlint-disable-next-line react/no-danger -- fixed test markup
           dangerouslySetInnerHTML={{ __html: html }}
         />
       ) : null}

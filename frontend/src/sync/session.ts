@@ -547,8 +547,10 @@ function currentJoinDetail(roomId: number): RoomDetail | null {
  * new sequence, fills what that fact did not (member counts, or the first detail). Losses while
  * that re-read is in flight share one follow-up. Confirmed mutations are not reads.
  */
-let retryRejectedLoad: (roomId: number, token: number) => Effect.Effect<void, never, ApiClient> =
-  () => Effect.void;
+let retryRejectedLoad: (
+  roomId: number,
+  token: number,
+) => Effect.Effect<void, never, ApiClient> = () => Effect.void;
 
 /**
  * The room's detail, then its first page. A 404 fetches the join preview; a preview 404 means the

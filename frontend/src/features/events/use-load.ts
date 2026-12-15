@@ -39,7 +39,6 @@ export function useLoad<T>(key: string, read: () => Promise<T>) {
   const reading = useRef<number | null>(null);
   const stale = useRef(false);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `key` names what `read` reads; a retry (`tries`) reads it again
   useEffect(() => {
     turn.current += 1;
 
@@ -90,6 +89,7 @@ export function useLoad<T>(key: string, read: () => Promise<T>) {
         settled();
       },
     );
+    // oxlint-disable-next-line react/exhaustive-deps -- `key` names what `read` reads; a retry (`tries`) reads it again
   }, [key, tries]);
 
   // Unmounting ends every turn, so nothing lands afterwards.

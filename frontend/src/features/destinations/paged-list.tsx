@@ -171,7 +171,7 @@ export function PagedList({ state, label, errorText, empty, isEmpty, children }:
     ) : null;
 
   return (
-    // biome-ignore lint/a11y/noStaticElementInteractions: it only hears Home and End bubbling up from a row's open button
+    // oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- it only hears Home and End bubbling up from a row's open button
     <div ref={rootRef} className="page-list" onKeyDown={onKeyDown}>
       <SkeletonReveal
         loading={status !== "ready" || (starved && error === null)}

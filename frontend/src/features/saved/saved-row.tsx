@@ -239,7 +239,7 @@ export function SavedRow({
                 <div
                   ref={bodyRef}
                   className="saved-body message-body"
-                  // biome-ignore lint/security/noDangerouslySetInnerHtml: bodyHtml is the server's sanitizer output (crates/richtext), the HTML the classic views render
+                  // oxlint-disable-next-line react/no-danger -- bodyHtml is the server's sanitizer output (crates/richtext), the HTML the classic views render
                   dangerouslySetInnerHTML={{ __html: bodyHtml }}
                 />
               )}
@@ -249,7 +249,7 @@ export function SavedRow({
           {files.length === 0 && reminder === null && !done ? null : (
             <div className="saved-chips">
               {files.map((file, index) => (
-                // biome-ignore lint/suspicious/noArrayIndexKey: attachment-id order is stable, including shared blobs
+                // oxlint-disable-next-line react/no-array-index-key -- attachment-id order is stable, including shared blobs
                 <span key={`${index}:${file.url}`} className="saved-chip">
                   <Icon name="paperclip" size={12} />
                   <span className="saved-chip-text">{file.filename}</span>

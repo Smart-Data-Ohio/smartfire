@@ -69,7 +69,6 @@ export function useSwarmWork(threadId: number) {
     roomId === null ? 0 : (state.boardAutomationsChanged[roomId] ?? 0),
   );
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a manual refresh or a board change reloads the snapshot
   useEffect(() => {
     if (roomId === null) return;
 

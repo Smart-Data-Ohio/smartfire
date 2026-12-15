@@ -113,9 +113,9 @@ function fixture(permission: NotificationPermission = "default") {
     async (_expectedUserId?: number): Promise<PushSubscriptionList> => LIST,
   );
 
-  const removePushSubscription = vi.fn(
-    async (_id: number): Promise<PushSubscriptionList> => ({ pushSubscriptions: [] }),
-  );
+  const removePushSubscription = vi.fn(async (_id: number): Promise<PushSubscriptionList> => ({
+    pushSubscriptions: [],
+  }));
 
   const api: PushEnrollmentApi = {
     pushPublicKey,

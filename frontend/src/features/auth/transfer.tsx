@@ -54,9 +54,9 @@ export function TransferPage({ transferId }: { readonly transferId: string }) {
   };
 
   // Once per link: development's double effect would sign in twice.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: keyed on the link alone
   useEffect(() => {
     if (sent.current !== transferId) consume(transferId);
+    // oxlint-disable-next-line react/exhaustive-deps -- keyed on the link alone
   }, [transferId]);
 
   // Back from the app restores the "Signing you in" state. The link is still good and each use

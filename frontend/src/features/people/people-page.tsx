@@ -17,8 +17,8 @@ import { toast } from "../../ui/toast-store.ts";
 import { PageFrame } from "../destinations/page-frame.tsx";
 import { goJoin } from "../huddle/alerts.ts";
 import { PaneError, PaneListSkeleton } from "../panes/pane-states.tsx";
-import { UNKNOWN_NAME, useUser } from "./people.ts";
 import { botPage, directoryBadge, selectionPlan, toggleSelection } from "./people-format.ts";
+import { UNKNOWN_NAME, useUser } from "./people.ts";
 import { UserAvatar } from "./user-avatar.tsx";
 import "./people.css";
 
@@ -200,6 +200,7 @@ export function PeoplePage() {
     fetchPeople();
 
     return () => {
+      // oxlint-disable-next-line react/exhaustive-deps -- invalidate the latest request, including any reload since mount
       generation.current++;
     };
   }, [fetchPeople]);

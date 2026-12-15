@@ -164,7 +164,6 @@ function useBotBitmap(
 ): string | null {
   const [bitmap, setBitmap] = useState<{ key: string; src: string } | null>(null);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `key` covers seed, spec, size, theme and pose
   useEffect(() => {
     if (!drawn) {
       return;
@@ -188,6 +187,7 @@ function useBotBitmap(
     return () => {
       current = false;
     };
+    // oxlint-disable-next-line react/exhaustive-deps -- `key` covers seed, spec, size, theme and pose
   }, [drawn, key]);
 
   return bitmap?.key === key ? bitmap.src : null;

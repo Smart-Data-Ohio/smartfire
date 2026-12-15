@@ -94,7 +94,7 @@ function PinCard({ entry, now, onJump, onUnpin }: PinCardProps) {
       </header>
       <BodyHtml html={message.bodyHtml} className="pin-card-body message-body" />
       {messageFiles(message).map((file, index) => (
-        // biome-ignore lint/suspicious/noArrayIndexKey: attachment-id order is stable, including shared blobs
+        // oxlint-disable-next-line react/no-array-index-key -- attachment-id order is stable, including shared blobs
         <p key={`${index}:${file.url}`} className="pin-card-file">
           {file.filename}
         </p>
@@ -146,7 +146,6 @@ export function PinsPane({ roomId }: { readonly roomId: number }) {
   );
 
   // First load, then a quiet refresh whenever the room's pin count changes.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: pinsCount is the trigger, not an input
   useEffect(() => {
     reload(loadedOnce.current);
   }, [reload, pinsCount]);

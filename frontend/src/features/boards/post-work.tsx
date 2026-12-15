@@ -385,7 +385,7 @@ function ResultSection({
             maxLength={RESULT_MAX}
             rows={6}
             value={text}
-            // biome-ignore lint/a11y/noAutofocus: the editor replaces the button that opened it
+            // oxlint-disable-next-line jsx-a11y/no-autofocus -- the editor replaces the button that opened it
             autoFocus
             onChange={(event) => setText(event.target.value)}
             onKeyDown={(event) => {

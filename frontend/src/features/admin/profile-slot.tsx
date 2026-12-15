@@ -122,7 +122,6 @@ export function ProfileSlot({
   };
 
   return (
-    // biome-ignore lint/a11y/noStaticElementInteractions: a drop target for mice; the buttons inside are the keyboard's way
     <div
       className="profile-slot"
       data-kind={thumbnail}

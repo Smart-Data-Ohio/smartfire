@@ -72,13 +72,13 @@ export default function MessageCards({
       )}
       {cards.map((card, index) => (
         // Cards have no id of their own; their place in the slot order is stable per message.
-        // biome-ignore lint/suspicious/noArrayIndexKey: the server's slot order is the identity
+        // oxlint-disable-next-line react/no-array-index-key -- the server's slot order is the identity
         <CardBoundary key={`${index}:${card.kind}`}>
           <CardView message={message} card={card} threadId={threadId} />
         </CardBoundary>
       ))}
       {embeds.map((embed, index) => (
-        // biome-ignore lint/suspicious/noArrayIndexKey: embeds have no id; their order is fixed
+        // oxlint-disable-next-line react/no-array-index-key -- embeds have no id; their order is fixed
         <CardBoundary key={`embed:${index}`}>
           <WebhookEmbed embed={embed} />
         </CardBoundary>

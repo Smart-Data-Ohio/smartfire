@@ -92,6 +92,7 @@ export function Button({
   const button = (metal: "static" | "live" | undefined) => (
     <button
       {...rest}
+      // oxlint-disable-next-line react/button-has-type -- the typed prop defaults to button
       type={type}
       className={className === undefined ? "button" : `button ${className}`}
       data-variant={variant}

@@ -95,7 +95,6 @@ export function DrivePicker({
 
   reviewRef.current = review;
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: pickerTries requests another preparation after a load failure
   useEffect(() => {
     if (!open) return;
     let cancelled = false;

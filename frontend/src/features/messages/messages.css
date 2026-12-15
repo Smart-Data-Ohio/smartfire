@@ -698,16 +698,15 @@
 
     display: grid;
     grid-template-columns: repeat(
-        auto-fill,
-        minmax(
-          max(
-            calc(var(--image-floor) * 1px),
-            (100% - (var(--columns) - 1) * var(--space-1)) /
-            var(--columns)
-          ),
-          1fr
-        )
-      );
+      auto-fill,
+      minmax(
+        max(
+          calc(var(--image-floor) * 1px),
+          (100% - (var(--columns) - 1) * var(--space-1)) / var(--columns)
+        ),
+        1fr
+      )
+    );
     gap: var(--space-1);
     width: min(100%, 480px);
     margin: var(--message-accessory-gap, var(--space-1-5)) 0 0;
