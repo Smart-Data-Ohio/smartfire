@@ -1,7 +1,5 @@
 //! #201: real SQLite bind-limit boundaries and every shared user-payload caller.
 use super::*;
-use crate::controllers::presenters::Presenter;
-use campfire_db::Message;
 use std::io::Read;
 
 #[tokio::test]
@@ -78,86 +76,6 @@ async fn pr201_work_batches_respect_lowered_sqlite_limit_for_threads_rooms_users
     assert!(
         failed.is_empty(),
         "real bind-variable limit broke batches: {failed:?}"
-    );
-}
-
-#[tokio::test]
-async fn pr201_shared_brand_icon_json_callers_match_complete_rails_outputs() {
-    let golden =
-        crate::controllers::presenters::test_support::repo_json("vectors/pr201_icons.json");
-    let mut failed = Vec::new();
-    for row in golden["rows"].as_array().unwrap() {
-        let app = TestApp::boot_frozen()
-            .await
-            .unwrap()
-            .without_job_runner()
-            .await;
-        setup(&app, row).await;
-        let name = format!(
-            "{} {}",
-            row["kind"],
-            row["path"].as_str().unwrap_or("agent-adapter")
-        );
-        if row["helper"] == "agent-adapter" {
-            let copy = app.booted.app.clone();
-            let actual = app
-                .db()
-                .read(move |conn| {
-                    let mut p = Presenter::new(conn, &copy, Some("campfire.test".into()));
-                    p.current_user_id = Some(DAVID);
-                    p.cache_base_url = Some("http://campfire.test".into());
-                    let message = Message::find(conn, 970000004)?;
-                    Ok((
-                        p.agent_message_payload(&message)?,
-                        p.agent_message_payloads(std::slice::from_ref(&message))?,
-                        crate::controllers::presenters::message_payload::user(
-                            &p,
-                            &p.user(DAVID)?,
-                            "http://campfire.test",
-                        )?,
-                    ))
-                })
-                .await
-                .unwrap();
-            if actual.0 != row["payload"]
-                || actual.1.as_slice() != std::slice::from_ref(&row["payload"])
-                || actual.2 != row["payload"]["creator"]
-            {
-                failed.push(name);
-            }
-            continue;
-        }
-        let mut browser = app.david();
-        browser.authenticity_token().await;
-        let response = if row["method"] == "POST" {
-            browser
-                .write(
-                    Req::new(Method::POST, row["path"].as_str().unwrap())
-                        .header("content-type", "application/json")
-                        .header(
-                            "x-ws8bm-forward-client-ids",
-                            row["client_id"].as_str().unwrap(),
-                        )
-                        .body(row["input"].to_string()),
-                )
-                .await
-        } else {
-            browser.get(row["path"].as_str().unwrap()).await
-        };
-        if response.status.as_u16() != row["status"].as_u64().unwrap() as u16
-            || response.text() != row["body"].as_str().unwrap()
-        {
-            failed.push(name);
-        }
-    }
-    println!(
-        "WS12 PR201 icon callers: {} complete Rails responses/helper payloads; {} differences; 0 masks",
-        golden["rows"].as_array().unwrap().len(),
-        failed.len()
-    );
-    assert!(
-        failed.is_empty(),
-        "shared icon payload differences: {failed:?}"
     );
 }
 

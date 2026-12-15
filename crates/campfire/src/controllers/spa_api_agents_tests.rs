@@ -1,7 +1,4 @@
-//! The S4 agent endpoints on `/api/v1` (`campfire_api::agents`): the directory, a profile, the
-//! approvals page and a decision, each with the classic page's audience; the agent identity on
-//! `User`; and the twins `agent.status`, `agent.steps` and `approval.updated`, with the classic
-//! frames of the broadcasts they sit beside byte for byte the same with the sync engine on.
+//! Agent directory, profile and approval access, including sync delivery to decision makers.
 
 use std::sync::Arc;
 
@@ -674,7 +671,10 @@ async fn agent_status_revisions_cover_each_change_and_change_back_on_every_read(
         assert_eq!(row.updated_at, profile.agent.updated_at, "change {change}");
         assert_eq!(changed.updated_at, row.updated_at, "change {change}");
         let paused = matches!(change, 11 | 13);
-        assert_eq!((changed.paused, row.paused, profile.agent.paused), (paused, paused, paused));
+        assert_eq!(
+            (changed.paused, row.paused, profile.agent.paused),
+            (paused, paused, paused)
+        );
         assert_eq!(
             revision(&row.updated_at),
             written.updated_at.jiff(),

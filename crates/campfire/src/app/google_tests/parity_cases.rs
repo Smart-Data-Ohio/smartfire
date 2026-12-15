@@ -736,11 +736,12 @@ async fn run_cases(oracle: &Value) {
                 }).await.unwrap();
                 let response = b
                     .write(
-                        Req::new(Method::PUT, "/users/me/profile")
-                            .form(&[("user[email_address]", "changed@smartdata.net")]),
+                        Req::new(Method::PATCH, "/api/v1/settings/profile").json_body(
+                            &serde_json::json!({"emailAddress": "changed@smartdata.net"}),
+                        ),
                     )
                     .await;
-                assert_eq!(response.status, StatusCode::FOUND);
+                assert_eq!(response.status, StatusCode::OK);
                 assert!(
                     a.db()
                         .read(move |conn| Ok(conn.query_row(

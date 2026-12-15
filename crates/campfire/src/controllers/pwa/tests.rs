@@ -63,7 +63,7 @@ async fn ws17_service_worker_is_served_byte_identical_to_rails() {
 #[tokio::test]
 async fn pwa_three_stable_urls_keep_identity_whatever_the_old_switches_and_choices_say() {
     use crate::controllers::presenters::test_support::DAVID;
-    use campfire_db::models::user::ui_preference::{self, UiPreference};
+    use crate::test_support::ui_preference::{self, UiPreference};
 
     let vectors: serde_json::Value = serde_json::from_str(include_str!(
         "../../../../../vectors/users_pwa_default.json"
@@ -189,7 +189,7 @@ async fn pwa_three_stable_urls_keep_identity_whatever_the_old_switches_and_choic
 #[tokio::test]
 async fn old_notification_paths_use_server_aliases_and_ignore_a_classic_choice() {
     use crate::controllers::presenters::test_support::DAVID;
-    use campfire_db::models::user::ui_preference::{self, UiPreference};
+    use crate::test_support::ui_preference::{self, UiPreference};
     let Some(app) =
         TestApp::boot_seed_with_env("default", seed_clock(), &[("SPA_ENABLED", "1")]).await
     else {

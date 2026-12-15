@@ -235,7 +235,7 @@ async fn the_inbox_lists_changes_and_publishes_items() {
 }
 
 #[tokio::test]
-async fn activity_count_persists_in_both_uis_across_fresh_sessions() {
+async fn activity_count_persists_across_fresh_sessions() {
     let a = app(true)
         .await
         .expect("activity count test requires the default seed");
@@ -254,7 +254,7 @@ async fn activity_count_persists_in_both_uis_across_fresh_sessions() {
         parse(&david.send(get("/api/v1/activity/unread_count")).await);
     assert_eq!(count.unread_count, 2);
 
-    // SPA "Mark handled" and classic "Mark read" must clear the same persisted count.
+    // "Mark handled" and "Mark read" must clear the same persisted count.
     let changed: api::ActivityItemChanged = parse(
         &david
             .write(json_body(
@@ -272,7 +272,8 @@ async fn activity_count_persists_in_both_uis_across_fresh_sessions() {
     );
     let response = david
         .write(
-            Req::new(Method::PATCH, &format!("/activity/{read}/read"))
+            Req::new(Method::PATCH, &format!("/api/v1/activity/{read}"))
+                .json_body(&json!({"action":"read"}))
                 .header("accept", "application/json"),
         )
         .await;
@@ -283,18 +284,13 @@ async fn activity_count_persists_in_both_uis_across_fresh_sessions() {
         parse(&reopened.send(get("/api/v1/activity/unread_count")).await);
     assert_eq!(final_count.unread_count, 0);
     assert_eq!(final_count.unread_revision, changed.unread_revision + 1);
-    for path in ["/api/v1/activity/unread_count", "/activity/unread_count"] {
+    {
+        let path = "/api/v1/activity/unread_count";
         let response = reopened.send(get(path)).await;
         assert_eq!(response.status, StatusCode::OK, "{}", response.text());
         assert_eq!(response.header("cache-control"), Some("no-store"));
         let count = serde_json::from_slice::<serde_json::Value>(&response.body).unwrap();
-        assert_eq!(
-            count
-                .get("unreadCount")
-                .or_else(|| count.get("unread_count")),
-            Some(&json!(0)),
-            "{path}"
-        );
+        assert_eq!(count.get("unreadCount"), Some(&json!(0)), "{path}");
     }
     let page: api::ActivityList = parse(&reopened.send(get("/api/v1/activity")).await);
     assert!(page.items.is_empty());
@@ -1990,30 +1986,6 @@ async fn a_read_thread_ping_stays_read_when_a_reply_follows() {
     server.abort();
 }
 
-/// The classic thread read (`ChannelThreadsController#read`) records the same boundary.
-#[tokio::test]
-async fn the_classic_thread_read_keeps_read_pings_read() {
-    let Some(a) = app(true).await else { return };
-    let mut david = a.sign_in(DAVID).await;
-    quiet_designers(&a, "mentions").await;
-    let mention = designers_message(&a, Some(THREAD), false, 1).await;
-    item(&a, DAVID, ("Message", mention), "mention", 0).await;
-    thread_receives(&a).await;
-    assert_eq!(counts(&designers_row(&mut david).await), (0, 1, 1));
-
-    let path = format!("/rooms/{DESIGNERS}/threads/{THREAD}/read.json");
-    let response = david.write(Req::new(Method::POST, &path)).await;
-    assert!(
-        response.status.is_success(),
-        "{} {}",
-        response.status,
-        response.text()
-    );
-    designers_message(&a, Some(THREAD), false, 2).await;
-    thread_receives(&a).await;
-    assert_eq!(counts(&designers_row(&mut david).await), (0, 0, 0));
-}
-
 #[tokio::test]
 async fn deleting_the_only_ping_republishes_the_row() {
     let Some(a) = app(true).await else { return };
@@ -2167,25 +2139,6 @@ async fn leaving_a_thread_republishes_the_row() {
 }
 
 #[tokio::test]
-async fn leaving_a_thread_in_the_classic_app_republishes_the_row() {
-    let Some(a) = app(true).await else { return };
-    let (addr, server) = serve(&a).await;
-    let (mut david, mut sync) = thread_ping(&a, addr).await;
-    let path = format!("/rooms/{DESIGNERS}/threads/{THREAD}/leave");
-    let response = david
-        .write(Req::new(Method::DELETE, &path).header("accept", "application/json"))
-        .await;
-    assert_eq!(
-        response.status,
-        StatusCode::NO_CONTENT,
-        "{}",
-        response.text()
-    );
-    assert_eq!(counts(&next_designers_row(&mut sync).await), (0, 0, 0));
-    server.abort();
-}
-
-#[tokio::test]
 async fn being_present_in_the_classic_app_republishes_the_read_row() {
     let Some(a) = app(true).await else { return };
     let (addr, server) = serve(&a).await;
@@ -2197,14 +2150,7 @@ async fn being_present_in_the_classic_app_republishes_the_read_row() {
 
     let mut sync = Sync::connect(addr, &david.cookie_header(), &[]).await;
     sync.welcome().await;
-    let mut cable =
-        crate::channels::tests::support::classic_cable(addr, &david.cookie_header()).await;
-    cable
-        .confirm(&crate::channels::tests::support::room_identifier(
-            "PresenceChannel",
-            DESIGNERS,
-        ))
-        .await;
+    sync.send(json!({"t":"present","room":DESIGNERS})).await;
     // `present` reads the room: an authoritative row follows, so a row read before the read
     // can't leave the badge up.
     assert_eq!(counts(&next_designers_row(&mut sync).await), (0, 0, 0));

@@ -284,7 +284,6 @@ async fn leaving_a_direct_thread_sticks_through_later_replies() {
     let room = group(&a, DAVID, &[JASON, KEVIN]).await;
     let thread = thread_in(&a, DAVID, room, "Leaving").await;
 
-    // Jason leaves on `/api/v1`, Kevin on the classic route.
     let mut jason = a.sign_in(JASON).await;
     let reply = jason
         .write(
@@ -296,11 +295,8 @@ async fn leaving_a_direct_thread_sticks_through_later_replies() {
     let mut kevin = a.sign_in(KEVIN).await;
     let reply = kevin
         .write(
-            Req::new(
-                Method::DELETE,
-                &format!("/rooms/{room}/threads/{thread}/leave"),
-            )
-            .header("accept", "application/json"),
+            Req::new(Method::DELETE, &format!("/api/v1/threads/{thread}/join"))
+                .header("accept", "application/json"),
         )
         .await;
     assert_eq!(reply.status, StatusCode::NO_CONTENT, "{}", reply.text());
@@ -377,13 +373,6 @@ async fn direct_threads_are_moderated_by_their_creator_and_administrators() {
         .write(Req::new(Method::DELETE, &detail_path).header("accept", "application/json"))
         .await;
     assert_eq!(reply.status, StatusCode::FORBIDDEN, "{}", reply.text());
-    let reply = kevin
-        .write(
-            Req::new(Method::DELETE, &format!("/rooms/{room}/threads/{thread}"))
-                .header("accept", "application/json"),
-        )
-        .await;
-    assert_eq!(reply.status, StatusCode::FORBIDDEN, "{}", reply.text());
 
     // JZ started it: she may lock and unlock it.
     let detail: api::ThreadDetail = read(&a, JZ, &detail_path).await;
@@ -436,14 +425,6 @@ async fn administrators_outside_a_conversation_get_not_found() {
         .await;
     assert_eq!(reply.status, StatusCode::NOT_FOUND, "{}", reply.text());
     // A visibility change is refused only after the lookup, so it's a 404 here too.
-    let reply = david
-        .write(
-            Req::new(Method::PATCH, &format!("/rooms/{room}/threads/{thread}"))
-                .header("accept", "application/json")
-                .form(&[("thread[visibility]", "private")]),
-        )
-        .await;
-    assert_eq!(reply.status, StatusCode::NOT_FOUND, "{}", reply.text());
 }
 
 #[tokio::test]

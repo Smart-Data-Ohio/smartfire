@@ -2,7 +2,7 @@
 pub mod accounts;
 pub mod activity;
 pub mod agents;
-pub mod autocompletable;
+
 pub mod context;
 pub mod events;
 pub mod fizzy_cards;
@@ -16,7 +16,7 @@ pub mod message_providers;
 pub mod messages;
 pub mod room_files;
 pub mod rooms;
-pub mod searches;
+
 pub mod slack;
 pub mod time;
 pub mod two_factor;

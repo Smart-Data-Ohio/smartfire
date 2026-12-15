@@ -275,7 +275,7 @@ async fn private_thread_media_urls_and_signed_reuse_require_current_access_even_
             "removed {path}"
         );
     }
-    let reuse = outsider.write(json_body(Method::POST, &format!("/rooms/{DESIGNERS}/messages.json"), &json!({"message":{"attachment": original.signed_id, "markdown_source":"Reuse private file"}}))).await;
+    let reuse = outsider.write(json_body(Method::POST, &format!("/api/v1/rooms/{DESIGNERS}/messages"),&json!({"attachmentSignedIds":[original.signed_id],"markdownSource":"Reuse private file","clientMessageId":"file-reuse"}))).await;
     assert_eq!(
         reuse.status,
         StatusCode::UNPROCESSABLE_ENTITY,
@@ -283,10 +283,11 @@ async fn private_thread_media_urls_and_signed_reuse_require_current_access_even_
         reuse.text()
     );
     let avatar = outsider
-        .write(
-            Req::new(Method::PATCH, &campfire_routes::user_profile())
-                .form(&[("user[avatar]", &original.signed_id)]),
-        )
+        .write(json_body(
+            Method::PUT,
+            "/api/v1/settings/avatar",
+            &json!({"signedId":original.signed_id}),
+        ))
         .await;
     assert_eq!(
         avatar.status,
@@ -295,7 +296,11 @@ async fn private_thread_media_urls_and_signed_reuse_require_current_access_even_
         avatar.text()
     );
     let logo = admin
-        .write(Req::new(Method::PATCH, "/account").form(&[("account[logo]", &original.signed_id)]))
+        .write(json_body(
+            Method::PUT,
+            "/api/v1/admin/workspace/logo",
+            &json!({"signedId":original.signed_id}),
+        ))
         .await;
     assert_eq!(
         logo.status,
@@ -418,8 +423,7 @@ async fn private_poll_media_cannot_be_reattached_after_deletion_or_while_purge_i
         .await
         .unwrap();
     for signed in [&original.signed_id, &derivative.signed_id] {
-        let response = outsider.write(json_body(Method::POST, &format!("/rooms/{DESIGNERS}/messages.json"),
-            &json!({"message":{"attachment":signed,"markdown_source":"Reuse deleted private poll"}}))).await;
+        let response = outsider.write(json_body(Method::POST, &format!("/api/v1/rooms/{DESIGNERS}/messages"),&json!({"attachmentSignedIds":[signed],"markdownSource":"Reuse deleted private poll","clientMessageId":"file-reuse"}))).await;
         assert_eq!(
             response.status,
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -445,8 +449,7 @@ async fn private_poll_media_cannot_be_reattached_after_deletion_or_while_purge_i
     crate::active_storage::purge(&a.booted.app, original_id)
         .await
         .unwrap();
-    let response = outsider.write(json_body(Method::POST, &format!("/rooms/{DESIGNERS}/messages.json"),
-        &json!({"message":{"attachment":derivative.signed_id,"markdown_source":"Reuse queued private poll derivative"}}))).await;
+    let response = outsider.write(json_body(Method::POST, &format!("/api/v1/rooms/{DESIGNERS}/messages"),&json!({"attachmentSignedIds":[derivative.signed_id],"markdownSource":"Reuse queued private poll derivative","clientMessageId":"file-reuse"}))).await;
     assert_eq!(
         response.status,
         StatusCode::UNPROCESSABLE_ENTITY,

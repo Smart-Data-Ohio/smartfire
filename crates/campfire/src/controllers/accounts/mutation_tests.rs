@@ -1,93 +1,7 @@
 use crate::controllers::presenters::test_support::*;
-use axum::http::{Method, StatusCode};
+use axum::http::StatusCode;
 use campfire_db::models::audit_log::AuditLog;
 use campfire_db::{Account, User};
-
-#[tokio::test]
-async fn account_and_ban_mutations_authorize_before_writes_and_audits() {
-    let app = TestApp::boot_frozen().await.expect("seed required");
-    assert!(
-        app.db()
-            .read(|conn| Ok(User::find(conn, KEVIN)?.is_member()))
-            .await
-            .unwrap()
-    );
-    let mut member = app.sign_in(KEVIN).await;
-    let (count, before_account, before_user) = app
-        .db()
-        .read(|conn| {
-            Ok((
-                conn.query_row("SELECT COUNT(*) FROM audit_logs", [], |r| {
-                    r.get::<_, i64>(0)
-                })?,
-                Account::first(conn)?.unwrap(),
-                User::find(conn, KEVIN)?,
-            ))
-        })
-        .await
-        .unwrap();
-    for (method, path) in [
-        (Method::PUT, "/account"),
-        (Method::PUT, "/account/custom_styles"),
-        (Method::POST, "/account/join_code"),
-        (Method::PUT, "/account/users/712064548"),
-        (Method::DELETE, "/account/users/712064548"),
-        (Method::DELETE, "/account/logo"),
-        (Method::POST, "/users/712064548/ban"),
-        (Method::DELETE, "/users/712064548/ban"),
-    ] {
-        let response = member
-            .write(Req::new(method, path).form(&[
-                ("account[name]", "must not save"),
-                ("account[custom_styles]", "must not save"),
-                ("user[role]", "administrator"),
-            ]))
-            .await;
-        assert_eq!(response.status, StatusCode::FORBIDDEN, "{path}");
-    }
-    let mut admin = app.david();
-    for (method, path) in [
-        (Method::PUT, "/account/custom_styles"),
-        (Method::POST, "/account/join_code"),
-        (Method::PUT, "/account/users/712064548"),
-        (Method::DELETE, "/account/users/712064548"),
-        (Method::POST, "/users/712064548/ban"),
-        (Method::DELETE, "/users/712064548/ban"),
-    ] {
-        let response = admin
-            .write(Req::new(method, path).form(&[
-                ("account[custom_styles]", "must not save"),
-                ("user[role]", "administrator"),
-            ]))
-            .await;
-        assert_eq!(
-            response.location(),
-            Some("http://campfire.test/app/sudo/new"),
-            "{path}"
-        );
-    }
-    let (after, account, user) = app
-        .db()
-        .read(|conn| {
-            Ok((
-                conn.query_row("SELECT COUNT(*) FROM audit_logs", [], |r| {
-                    r.get::<_, i64>(0)
-                })?,
-                Account::first(conn)?.unwrap(),
-                User::find(conn, KEVIN)?,
-            ))
-        })
-        .await
-        .unwrap();
-    assert_eq!(after, count);
-    assert_eq!(account, before_account);
-    assert_eq!(user, before_user);
-}
-
-#[tokio::test]
-async fn account_mutations_and_audits_match_pinned_rails_http_vectors() {
-    run_mutation_cases(None).await;
-}
 
 async fn run_mutation_cases(selected: Option<&str>) {
     let app = TestApp::boot_frozen().await.expect("seed required");
@@ -205,51 +119,6 @@ async fn run_mutation_cases(selected: Option<&str>) {
 }
 
 #[tokio::test]
-async fn settings_name_writes_exactly_one_rails_audit_row() {
-    run_mutation_cases(Some("settings_name")).await;
-}
-
-#[tokio::test]
-async fn settings_restrict_writes_exactly_one_rails_audit_row() {
-    run_mutation_cases(Some("settings_restrict")).await;
-}
-
-#[tokio::test]
-async fn custom_styles_writes_exactly_one_rails_audit_row() {
-    run_mutation_cases(Some("custom_styles")).await;
-}
-
-#[tokio::test]
 async fn logo_removal_writes_exactly_one_rails_audit_row() {
     run_mutation_cases(Some("logo_delete")).await;
-}
-
-#[tokio::test]
-async fn join_code_reset_writes_exactly_one_rails_audit_row() {
-    run_mutation_cases(Some("join_reset")).await;
-}
-
-#[tokio::test]
-async fn role_change_writes_exactly_one_rails_audit_row() {
-    run_mutation_cases(Some("role_promote")).await;
-}
-
-#[tokio::test]
-async fn deactivation_writes_exactly_one_rails_audit_row() {
-    run_mutation_cases(Some("deactivate")).await;
-}
-
-#[tokio::test]
-async fn ban_writes_exactly_one_rails_audit_row() {
-    run_mutation_cases(Some("ban_active")).await;
-}
-
-#[tokio::test]
-async fn unban_writes_exactly_one_rails_audit_row() {
-    run_mutation_cases(Some("unban_banned")).await;
-}
-
-#[tokio::test]
-async fn deactivating_the_signed_in_agent_owner_matches_rails_and_suspends_the_agent() {
-    run_mutation_cases(Some("deactivate_self")).await;
 }

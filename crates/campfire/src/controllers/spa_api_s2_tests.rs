@@ -1,7 +1,4 @@
-//! The S2 message actions on `/api/v1` (`campfire_api::message_actions`): edit, delete, reactions
-//! and boosts, pins, saved items and forwards. Each answers in the contract's shape and publishes
-//! its JSON twin, and the classic frames of every broadcast these touch are byte-for-byte the
-//! same with the sync engine on.
+//! Message edits, reactions, pins, saves, forwards and their sync events.
 
 use std::time::Duration;
 
@@ -1301,8 +1298,6 @@ async fn a_client_resuming_after_a_leave_sees_the_removal() {
 /// their classic subscription nor their sync socket.
 #[tokio::test]
 async fn a_revocation_disconnects_at_once_while_a_row_of_the_room_is_paused() {
-    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-
     let Some(a) = app(true).await else { return };
     let (addr, server) = serve(&a).await;
     let mut david = a.sign_in(DAVID).await;
@@ -1321,34 +1316,10 @@ async fn a_revocation_disconnects_at_once_while_a_row_of_the_room_is_paused() {
         Sync::connect(addr, &david.cookie_header(), &[format!("room:{room}")]).await;
     remaining_viewer.welcome().await;
 
-    // Kevin follows the room on a sync socket past its hello, and on a classic subscription.
+    // Kevin follows the room on a sync socket past its hello.
     let mut sync = Sync::connect(addr, &kevin.cookie_header(), &[format!("room:{room}")]).await;
     sync.welcome().await;
     remaining_row_events(&a, &mut sync, room).await;
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let cable_addr = listener.local_addr().unwrap();
-    let router = a.booted.app.cable.router::<()>("/cable");
-    let cable_server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    let mut request = format!("ws://{cable_addr}/cable")
-        .into_client_request()
-        .unwrap();
-    let headers = request.headers_mut();
-    headers.insert("origin", format!("http://{cable_addr}").parse().unwrap());
-    headers.insert(
-        "sec-websocket-protocol",
-        "actioncable-v1-json".parse().unwrap(),
-    );
-    headers.insert("cookie", kevin.cookie_header().parse().unwrap());
-    let mut classic = crate::channels::tests::support::Client {
-        socket: tokio_tungstenite::connect_async(request).await.unwrap().0,
-    };
-    assert_eq!(classic.next_text().await, r#"{"type":"welcome"}"#);
-    let identifier = crate::channels::tests::support::identifier(json!({
-        "channel": "RoomChannel",
-        "room_id": room,
-    }));
-    classic.confirm(&identifier).await;
-
     // A row of the room is rendered and paused, holding the room's lock.
     let hold = campfire_api::test_hooks::hold_after_sidebar_snapshot(a.db().path(), room);
     let post = |client: &str| {
@@ -1387,38 +1358,12 @@ async fn a_revocation_disconnects_at_once_while_a_row_of_the_room_is_paused() {
             && broadcasting.ends_with(&kevins)
             && payload.contains(r#""type":"disconnect""#)
     });
-    let posted = published
-        .iter()
-        .position(|(stream, _)| stream == &format!("user_{DAVID}_unreads"));
-    assert!(
-        disconnect.is_some() && posted.is_some() && disconnect < posted,
-        "the disconnect goes out when the revocation commits: {:?}",
-        published
-            .iter()
-            .map(|(broadcasting, _)| broadcasting)
-            .collect::<Vec<_>>()
-    );
-
+    assert!(disconnect.is_some(), "{published:?}");
     remaining_viewer.until(
         |event| matches!(&event.payload, api::SyncPayload::MessageCreated(message) if message.client_message_id == "after-revocation"),
         |_| false,
     ).await;
 
-    // Both revoked sockets close, still with the row paused, and neither got the later message.
-    let frames = tokio::time::timeout(Duration::from_secs(5), classic.until_closed())
-        .await
-        .expect("the classic socket is disconnected while the row is paused");
-    assert_eq!(
-        frames.last().map(String::as_str),
-        Some(r#"{"type":"disconnect","reason":"remote","reconnect":true}"#),
-        "{frames:?}"
-    );
-    assert!(
-        frames
-            .iter()
-            .all(|frame| !frame.contains("after-revocation")),
-        "{frames:?}"
-    );
     let mut events = Vec::new();
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
@@ -1444,7 +1389,7 @@ async fn a_revocation_disconnects_at_once_while_a_row_of_the_room_is_paused() {
 
     hold.release.send(()).unwrap();
     a.booted.app.broadcasts.settle_sync().await;
-    cable_server.abort();
+
     server.abort();
 }
 
@@ -1976,14 +1921,7 @@ async fn deleting_reply_sources_publishes_root_and_thread_tombstones() {
         let mut sync =
             Sync::connect(addr, &david.cookie_header(), std::slice::from_ref(&topic)).await;
         sync.welcome().await;
-        let path = if threaded {
-            format!(
-                "/rooms/{ALL_TALK}/threads/{}/messages/{source_id}.turbo_stream",
-                thread_id.unwrap()
-            )
-        } else {
-            format!("/api/v1/messages/{source_id}")
-        };
+        let path = format!("/api/v1/messages/{source_id}");
         let reply = david
             .write(Req::new(Method::DELETE, &path).header("accept", "application/json"))
             .await;
@@ -2176,63 +2114,6 @@ async fn private_pins_use_viewer_counts_and_revoked_socket_replay_drops_private_
         "public pin event excludes the retained private pin"
     );
     server.abort();
-}
-
-#[tokio::test]
-async fn classic_pin_responses_count_only_the_viewers_readable_pins() {
-    let Some(a) = app(true).await else { return };
-    let private_id = a
-        .db()
-        .write(|tx| {
-            tx.conn()
-                .execute("DELETE FROM message_pins WHERE room_id=?", [ALL_TALK])?;
-            campfire_db::Membership::create_default(tx, ALL_TALK, KEVIN)?;
-            let thread = campfire_db::ChannelThread::create(
-                tx,
-                campfire_db::NewChannelThread {
-                    room_id: ALL_TALK,
-                    creator_id: DAVID,
-                    name: Some("Hidden classic pin".into()),
-                    visibility: campfire_db::channel_thread::ThreadVisibility::Private,
-                    ..Default::default()
-                },
-            )?;
-            let message = campfire_db::Message::create(
-                tx,
-                campfire_db::NewMessage {
-                    room_id: ALL_TALK,
-                    thread_id: Some(thread.id),
-                    creator_id: DAVID,
-                    markdown_source: Some("Hidden pin".into()),
-                    ..Default::default()
-                },
-            )?;
-            campfire_db::MessagePin::create(tx, &message, ALL_TALK, DAVID)?;
-            Ok(thread.id)
-        })
-        .await
-        .unwrap();
-    let mut kevin = a.sign_in(KEVIN).await;
-    let path = format!("/messages/{DAVIDS}/pin.json");
-    for (method, status, count) in [
-        (Method::POST, StatusCode::CREATED, 1),
-        (Method::DELETE, StatusCode::OK, 0),
-    ] {
-        let response = kevin.write(Req::new(method, &path)).await;
-        assert_eq!(response.status, status, "{}", response.text());
-        assert_eq!(response.json()["pin_count"], count);
-    }
-    a.db()
-        .write(move |tx| {
-            campfire_db::ChannelThread::find(tx.conn(), private_id)?
-                .add_access_member(tx, DAVID, KEVIN)?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-    let response = kevin.write(Req::new(Method::POST, &path)).await;
-    assert_eq!(response.status, StatusCode::CREATED, "{}", response.text());
-    assert_eq!(response.json()["pin_count"], 2);
 }
 
 #[tokio::test]

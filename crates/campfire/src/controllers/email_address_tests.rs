@@ -669,10 +669,10 @@ async fn email_address_deactivation_retires_another_owners_links_and_jobs() {
             let removed = owner
                 .write(Req::new(
                     Method::DELETE,
-                    &format!("/account/bots/{removed_id}"),
+                    &format!("/api/v1/admin/bots/{removed_id}"),
                 ))
                 .await;
-            assert!(removed.status.is_redirection(), "{}", removed.text());
+            assert!(removed.status.is_success(), "{}", removed.text());
         } else {
             a.db()
                 .write(move |tx| User::find(tx.conn(), removed_id)?.deactivate(tx))

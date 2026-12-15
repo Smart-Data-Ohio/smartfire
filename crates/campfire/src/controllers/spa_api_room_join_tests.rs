@@ -146,22 +146,16 @@ async fn join_creates_a_membership_is_idempotent_and_matches_classic() {
         .unwrap();
 
     let mut david = app.sign_in(DAVID).await;
-    let classic = david
-        .write(crate::controllers::presenters::test_support::Req::new(
-            Method::POST,
-            &format!("/rooms/{HQ}/join"),
-        ))
+    let first = david
+        .write(post_join(&format!("/api/v1/rooms/{HQ}/join")))
         .await;
+    assert_eq!(first.status, StatusCode::OK, "{}", first.text());
+    let first_membership = member(&app, HQ, DAVID).await.expect("first join");
     assert_eq!(
-        classic.location(),
-        oracle()["cases"]["join"]["location"].as_str()
-    );
-    let classic_membership = member(&app, HQ, DAVID).await.expect("classic join");
-    assert_eq!(
-        classic_membership.involvement.unwrap().name(),
+        first_membership.involvement.unwrap().name(),
         oracle()["cases"]["join"]["involvement"].as_str().unwrap()
     );
-    assert!(!classic_membership.unread());
+    assert!(!first_membership.unread());
 
     let mut kevin = app.sign_in(KEVIN).await;
     let path = format!("/api/v1/rooms/{HQ}/join");
@@ -183,7 +177,7 @@ async fn join_creates_a_membership_is_idempotent_and_matches_classic() {
     assert!(joined.detail.member_count >= 2);
     let created = member(&app, HQ, KEVIN).await.expect("api join");
     assert_eq!(created.id, joined.detail.membership.id);
-    assert_eq!(created.involvement, classic_membership.involvement);
+    assert_eq!(created.involvement, first_membership.involvement);
     assert!(!created.unread());
 
     let again = kevin.write(post_join(&path)).await;
@@ -308,26 +302,6 @@ async fn joining_a_hidden_room_brings_it_back_at_the_default_involvement() {
         .unwrap();
 
     let mut david = app.sign_in(DAVID).await;
-    let classic = david
-        .write(crate::controllers::presenters::test_support::Req::new(
-            Method::POST,
-            &format!("/rooms/{HQ}/join"),
-        ))
-        .await;
-    assert_eq!(
-        classic.location(),
-        Some(format!("http://campfire.test/rooms/{HQ}").as_str()),
-        "classic redirects an invisible member into the room"
-    );
-    assert_eq!(
-        member(&app, HQ, DAVID)
-            .await
-            .expect("still a member")
-            .involvement,
-        Some(campfire_db::Involvement::Invisible),
-        "classic leaves the membership hidden"
-    );
-
     let (addr, server) = serve(&app).await;
     let mut sync = Sync::connect(addr, &david.cookie_header(), &[]).await;
     sync.welcome().await;

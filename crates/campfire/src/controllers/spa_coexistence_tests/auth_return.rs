@@ -4,7 +4,7 @@ use super::*;
 /// a stored choice of the classic UI, and with `?classic=1` (which no longer escapes the mapping).
 #[tokio::test]
 async fn spa_only_password_and_challenge_success_map_returns_to_the_spa_for_every_ui() {
-    use campfire_db::{TwoFactorCredential, models::user::ui_preference};
+    use campfire_db::TwoFactorCredential;
     use rails_compat::{ar_encryption::ArEncryption, totp};
     for preference in [None, Some(UiPreference::Classic)] {
         for challenge in [false, true] {

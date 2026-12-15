@@ -189,7 +189,7 @@ impl Drop for Server {
 impl Server {
     async fn start(status: u16, delay: Duration) -> Self {
         let listener = if std::env::var_os("CABLE_TEST_PORT_RANGE").is_some() {
-            crate::channels::tests::support::bind_listener().await
+            crate::test_support::bind_listener().await
         } else {
             let mut listener = None;
             for port in 52300..=52399 {
@@ -931,7 +931,7 @@ async fn cleanup_background_queue_and_http_enqueue_rollback() {
         .david()
         .write(Req::new(
             axum::http::Method::DELETE,
-            &format!("/rooms/{ALL_TALK}"),
+            &format!("/api/v1/rooms/{ALL_TALK}"),
         ))
         .await;
     assert_eq!(reply.status, axum::http::StatusCode::INTERNAL_SERVER_ERROR);

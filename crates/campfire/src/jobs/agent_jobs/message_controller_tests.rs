@@ -59,14 +59,14 @@ async fn post(app: &TestApp, input: &Value) -> i64 {
         .write(
             Req::new(
                 Method::POST,
-                &format!("/rooms/{ALL_TALK}/messages.turbo_stream"),
+                &format!("/api/v1/rooms/{ALL_TALK}/messages"),
             )
             .header("content-type", "application/json")
-            .body(json!({"message":input}).to_string()),
+            .body(json!({"markdownSource":input["markdown_source"],"clientMessageId":input["client_message_id"]}).to_string()),
         )
         .await;
     assert_eq!(response.status, StatusCode::CREATED, "{}", response.text());
-    assert!(response.body.is_empty());
+
     let client = input["client_message_id"].as_str().unwrap().to_owned();
     app.db()
         .read(move |conn| {
@@ -91,24 +91,15 @@ async fn event(app: &TestApp, message: i64) -> i64 {
 }
 
 #[tokio::test]
-async fn rich_text_and_markdown_root_mentions_enqueue_exactly_one_agent_job_and_no_legacy_job() {
+async fn markdown_root_mentions_enqueue_exactly_one_agent_job_and_no_legacy_job() {
     let app = app().await;
     let mut previous = 0;
     for row in oracle()["rows"].as_array().unwrap() {
         let input = &row["input"];
-        let response = app
-            .david()
-            .write(
-                Req::new(
-                    Method::POST,
-                    &format!("/rooms/{ALL_TALK}/messages.turbo_stream"),
-                )
-                .header("content-type", "application/json")
-                .body(json!({"message":input}).to_string()),
-            )
-            .await;
-        assert_eq!(response.status, StatusCode::CREATED);
-        assert!(response.body.is_empty());
+        if input["markdown_source"].is_null() {
+            continue;
+        }
+        post(&app, input).await;
         let jobs = app
             .db()
             .read(|conn| {

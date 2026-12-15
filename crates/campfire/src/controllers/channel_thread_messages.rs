@@ -6,6 +6,3 @@ pub use campfire_controllers::controllers::channel_thread_messages::*;
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-pub(crate) mod write_tests;

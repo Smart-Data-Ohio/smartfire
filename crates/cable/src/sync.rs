@@ -1,5 +1,4 @@
-//! The single-page app's `/api/v1/sync` socket: a small JSON protocol beside Action Cable, fed by
-//! the same hub (`frontend-plan.md` §2.5, frames in `campfire_api_types::sync`).
+//! Replay and live delivery for `/api/v1/sync`. Frame types live in `campfire_api_types::sync`.
 //!
 //! Every event is published once into a bounded in-memory replay ring, under the hub lock that
 //! assigns the global publication sequence, so ring order is sequence order. Connections read the

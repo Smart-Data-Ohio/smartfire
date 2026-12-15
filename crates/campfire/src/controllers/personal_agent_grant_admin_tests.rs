@@ -128,20 +128,6 @@ async fn legacy_personal_duplicate_grant_requests_validate_before_noop() {
             )
             .await;
         assert_eq!(reply.status.as_u16(), 422, "{capability}: {}", reply.text());
-        let reply = owner
-            .write(
-                Req::new(Method::POST, &format!("/account/bots/{BENDER}/grants")).form(&[
-                    ("agent_grant[capability]", capability),
-                    ("agent_grant[room_id]", ""),
-                ]),
-            )
-            .await;
-        assert_eq!(
-            reply.status.as_u16(),
-            422,
-            "classic {capability}: {}",
-            reply.text()
-        );
     }
     // A compatible duplicate is still an idempotent success.
     let reply = owner

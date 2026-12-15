@@ -606,13 +606,9 @@ async fn spa_workspace_branding_animated_sources_and_png_stills() {
         "image/bmp",
     )
     .await;
-    classic(
-        &mut b,
-        Method::PATCH,
-        "/account",
-        &[("account[logo]", &legacy)],
-    )
-    .await;
+    crate::controllers::accounts::attachment_tests::assign_logo(b.app(), &legacy, None)
+        .await
+        .unwrap();
     let workspace: api::Workspace = parse(&b.send(get("/api/v1/admin/workspace")).await);
     assert!(workspace.logo_attached);
     assert_eq!(workspace.logo_still_url, None);
@@ -1013,13 +1009,9 @@ async fn spa_workspace_branding_legacy_tiff_and_large_png_render_uncached_static
         (png(5000, 10, false), "legacy.png", "image/png", 512),
     ] {
         let (signed, id) = upload_bytes(&a, &bytes, filename, content_type).await;
-        classic(
-            &mut admin,
-            Method::PATCH,
-            "/account",
-            &[("account[logo]", &signed)],
-        )
-        .await;
+        crate::controllers::accounts::attachment_tests::assign_logo(admin.app(), &signed, None)
+            .await
+            .unwrap();
         a.db()
             .read(move |conn| {
                 let blob = campfire_storage::Blob::find(conn, id).unwrap().unwrap();
@@ -1075,13 +1067,9 @@ async fn spa_workspace_branding_legacy_pixel_budget_falls_back_to_stock_logo() {
     png_chunk(&mut bytes, b"IDAT", &[0]);
     png_chunk(&mut bytes, b"IEND", &[]);
     let (signed, id) = upload_bytes(&a, &bytes, "huge.png", "image/png").await;
-    classic(
-        &mut admin,
-        Method::PATCH,
-        "/account",
-        &[("account[logo]", &signed)],
-    )
-    .await;
+    crate::controllers::accounts::attachment_tests::assign_logo(admin.app(), &signed, None)
+        .await
+        .unwrap();
     let boot: Value = parse(&admin.get("/api/v1/boot").await);
     let response = admin
         .get(boot["account"]["logoUrl"].as_str().unwrap())
@@ -1130,13 +1118,9 @@ async fn spa_workspace_branding_legacy_byte_cap_skips_decode_and_uses_existing_f
     let mut bytes = png(2, 2, false);
     bytes.resize(campfire_storage::branding::MAX_BYTES as usize + 1, 0);
     let (signed, id) = upload_bytes(&a, &bytes, "padded.png", "image/png").await;
-    classic(
-        &mut admin,
-        Method::PATCH,
-        "/account",
-        &[("account[logo]", &signed)],
-    )
-    .await;
+    crate::controllers::accounts::attachment_tests::assign_logo(admin.app(), &signed, None)
+        .await
+        .unwrap();
     let secrets = a.booted.app.secrets.clone();
     let key = a
         .db()
@@ -1244,13 +1228,9 @@ async fn spa_workspace_branding_legacy_cache_miss_cancels_with_stock_fallback() 
     let mut admin = a.sign_in(DAVID).await;
     let stock = admin.get("/account/logo").await.body;
     let (signed, id) = upload_bytes(&a, &png(2, 2, false), "legacy.png", "image/png").await;
-    classic(
-        &mut admin,
-        Method::PATCH,
-        "/account",
-        &[("account[logo]", &signed)],
-    )
-    .await;
+    crate::controllers::accounts::attachment_tests::assign_logo(admin.app(), &signed, None)
+        .await
+        .unwrap();
     let key = a
         .db()
         .read(move |conn| Ok(campfire_storage::Blob::find(conn, id).unwrap().unwrap().key))
@@ -1372,7 +1352,7 @@ async fn updated(sync: &mut Sync) -> api::WorkspaceBranding {
 }
 
 #[tokio::test]
-async fn spa_workspace_branding_updates_reach_other_users_and_classic_writes() {
+async fn spa_workspace_branding_updates_reach_other_users_and_logo_delete() {
     let _branding = BRANDING_TESTS.lock().await;
     let Some(a) = app().await else { return };
     let (addr, server) = serve(&a).await;
@@ -1430,16 +1410,16 @@ async fn spa_workspace_branding_updates_reach_other_users_and_classic_writes() {
     )
     .await;
     assert_eq!(updated(&mut sync).await.banner_url, None);
-    let signed = upload(&a, "classic.png").await;
-    classic(
+    let signed = upload(&a, "replacement.png").await;
+    let _: api::Workspace = spa(
         &mut b,
-        Method::PATCH,
-        "/account",
-        &[("account[name]", "Classic"), ("account[logo]", &signed)],
+        Method::PUT,
+        "/api/v1/admin/workspace/logo",
+        json!({"signedId":signed}),
     )
     .await;
     let event = updated(&mut sync).await;
-    assert_eq!(event.name, "Classic");
+    assert_eq!(event.name, "Renamed");
     assert!(event.logo_url.is_some());
     classic(&mut b, Method::DELETE, "/account/logo", &[]).await;
     assert_eq!(updated(&mut sync).await.logo_url, None);

@@ -1,6 +1,6 @@
 //! PR196 R4 boundaries, captured from pinned Rails by render_replay.sh.
 use super::input_casts;
-use crate::controllers::presenters::test_support::{BENDER, DAVID, Req, TestApp};
+use crate::controllers::presenters::test_support::{BENDER, Req, TestApp};
 use crate::server::json_params;
 use campfire_db::Timestamp;
 use campfire_kit::{Method, Param};
@@ -118,82 +118,6 @@ fn pr196_r4_extreme_exponents_match_rails() {
 #[test]
 fn pr196_r4_generated_exponent_boundaries_match_rails() {
     tokens("generated_tokens");
-}
-
-#[tokio::test]
-async fn pr196_r4_http_save_boundary_expiries_matches_rails() {
-    let t = TestApp::boot_frozen()
-        .await
-        .unwrap()
-        .without_job_runner()
-        .await;
-    let mut browser = t.david();
-    browser.grant_sudo().await;
-    let path = format!("/account/bots/{BENDER}/credentials");
-    let mut failures = Vec::new();
-    let oracle = oracle();
-    let cases = oracle["save_list"].as_array().unwrap();
-    for (index, case) in cases.iter().enumerate() {
-        let zone = case["zone"].as_str().unwrap().to_owned();
-        t.db()
-            .write(move |tx| {
-                tx.conn().execute(
-                    "UPDATE users SET time_zone=? WHERE id=?",
-                    rusqlite::params![zone, DAVID],
-                )?;
-                Ok(())
-            })
-            .await
-            .unwrap();
-        let name = format!("R4 boundary {index}");
-        let saved = browser
-            .write(
-                Req::new(Method::POST, &path)
-                    .header("content-type", "application/json")
-                    .body(
-                        json!({"agent_credential":{"name":name,"expires_at":case["input"]}})
-                            .to_string(),
-                    ),
-            )
-            .await;
-        let row_name = name.clone();
-        let stored = t
-            .db()
-            .read(move |conn| {
-                Ok(conn.query_row(
-                    "SELECT expires_at FROM agent_credentials WHERE name=?",
-                    [row_name],
-                    |r| r.get::<_, String>(0),
-                )?)
-            })
-            .await
-            .unwrap();
-        assert_eq!(saved.status.as_u16(), 201);
-        assert!(saved.json()["secret"].as_str().is_some());
-        let actual = json!({"stored":stored});
-        let expected = json!({"stored":case["stored"]});
-        if actual != expected {
-            failures.push(json!({"case":case,"actual":actual}));
-        }
-        t.db()
-            .write(move |tx| {
-                tx.conn()
-                    .execute("DELETE FROM agent_credentials WHERE name=?", [name])?;
-                Ok(())
-            })
-            .await
-            .unwrap();
-    }
-    println!(
-        "R4 HTTP expiry save differential: {} compared; {} mismatches",
-        cases.len(),
-        failures.len()
-    );
-    assert!(
-        failures.is_empty(),
-        "{:?}",
-        &failures[..failures.len().min(8)]
-    );
 }
 
 #[tokio::test]

@@ -9,8 +9,6 @@ mod bounded_provider_tests;
 #[cfg(test)]
 mod calendar_retry_consumer_tests;
 #[cfg(test)]
-mod coercion_tests;
-#[cfg(test)]
 mod comparison_support;
 #[cfg(test)]
 mod date_tests;
@@ -43,12 +41,6 @@ mod periodic_delivery_tests;
 mod quote_integration_tests;
 #[cfg(test)]
 mod reminder_tests;
-#[cfg(test)]
-mod rescue_format_tests;
-#[cfg(test)]
-mod review_229_tests;
-#[cfg(test)]
-mod review_tests;
 #[cfg(test)]
 mod saved_tests;
 #[cfg(test)]

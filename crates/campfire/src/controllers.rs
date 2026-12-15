@@ -1,6 +1,4 @@
-//! The route table from our `config/routes.rb` (plus the framework routes `bin/rails routes`
-//! lists: Active Storage, Turbo Native navigation, Action Mailbox, `/up`), and a router that
-//! matches the way Rails' Journey does.
+//! Ordered routes for server-rendered pages, historic redirects, media and integrations.
 //!
 //! Axum only sees one catch-all route; [`dispatch`] then picks the *first* route in table order
 //! whose verb and pattern match, exactly as Rails does. That matters: `GET /rooms/opens` is
@@ -10,26 +8,13 @@
 //! `params[:format]`). Path params are percent-decoded and merged over query and body params,
 //! together with `controller` and `action`.
 //!
-//! The rows come from `campfire_routes::TABLE`, which is generated from our Rails
-//! (`reference-tools/routes/routes.rb`), so they can't drift from `config/routes.rb`. Only the
-//! action each row runs is chosen here:
-//! - a declared route whose action our Rails doesn't define answers 404, like
-//!   `AbstractController::ActionNotFound` ([`action_not_found`]);
-//! - one whose controller doesn't exist answers 500 ([`missing_controller`]);
-//! - a real action runs its port from [`ported`], or [`not_yet_ported`], a 501 that names the
-//!   endpoint, so an unported page never passes for a Rails 404.
-//!
-//! ## Porting a controller
-//!
-//! Add `pub mod rooms;` (etc.) below, write `pub async fn show(c: &mut Ctx) -> Result` actions
-//! that start with their before-action chain (see `crate::concerns`), and add the endpoint to
-//! [`ported`]. The tests below check the table against `vectors/campfire_routes.json` (from
-//! `reference-tools/campfire/routes.rb`) and every [`ported`] endpoint against the table.
+//! Every row in `campfire_routes::TABLE` maps to an action here. The recorded Rails
+//! routes pin the order, path parameters and defaults for the retained endpoints.
 
 use std::sync::{Arc, LazyLock};
 
 use campfire_kit::{Ctx, Error, Method, Param, ParamMap, Result, StatusCode};
-use campfire_routes::{ActionStatus, TableRoute};
+use campfire_routes::TableRoute;
 use futures_util::future::BoxFuture;
 use regex::Regex;
 
@@ -54,10 +39,9 @@ pub mod google_calendar;
 pub mod google_connections;
 pub mod google_drive;
 pub mod google_sign_in;
-pub mod message_embed_suppressions;
 #[cfg(test)]
 pub(crate) mod message_features;
-mod message_forwards;
+
 #[cfg(test)]
 pub(crate) mod message_forwards_tests;
 pub mod messages;
@@ -118,18 +102,15 @@ pub mod navigation;
 pub mod public_pages;
 pub mod pwa;
 pub mod qr_code;
-pub mod room_categories;
+
 pub mod rooms;
-pub mod saved_items;
-pub mod scheduled_messages;
-pub mod searches;
+
 pub mod sessions;
 pub mod slack;
 pub mod spa;
 pub mod sudos;
-pub mod switchers;
+
 pub mod two_factor;
-pub mod unfurl_links;
 pub mod users;
 pub mod work_threads;
 pub mod workspace_icons;
@@ -219,23 +200,7 @@ pub fn routes() -> &'static [Route] {
 static ROUTES: LazyLock<Vec<Route>> = LazyLock::new(|| {
     campfire_routes::TABLE
         .iter()
-        .map(|spec| {
-            let action = match spec.action {
-                ActionStatus::ActionNotFound if spec.endpoint == "users/profiles#edit" => {
-                    arc(users::profiles::edit)
-                }
-                ActionStatus::ActionNotFound => arc(action_not_found),
-                // Declared, with no classic controller. Redirects to the room's settings.
-                ActionStatus::MissingController if spec.endpoint == "rooms/settings#show" => {
-                    arc(rooms::settings::show)
-                }
-                ActionStatus::MissingController => arc(missing_controller),
-                ActionStatus::Defined | ActionStatus::Implicit => {
-                    ported(spec.endpoint).unwrap_or_else(|| arc(not_yet_ported))
-                }
-            };
-            Route::new(spec, action)
-        })
+        .map(|spec| Route::new(spec, handler(spec.endpoint)))
         .collect()
 });
 
@@ -243,13 +208,10 @@ fn arc(action: impl Action) -> Arc<dyn Action> {
     Arc::new(action)
 }
 
-/// The Rust action for each endpoint that has been ported. An endpoint serves every route that
-/// names it (`rooms#show` is both `/rooms/:id` and `/rooms/:room_id/@:message_id`).
-///
-/// Many of these are still upstream Campfire's actions, which the domain workstreams replace
-/// with ports of ours.
-fn ported(endpoint: &str) -> Option<Arc<dyn Action>> {
-    Some(match endpoint {
+fn handler(endpoint: &str) -> Arc<dyn Action> {
+    match endpoint {
+        "users/profiles#edit" => arc(users::profiles::edit),
+        "rooms/settings#show" => arc(rooms::settings::show),
         "accounts#edit"
         | "accounts/users#index"
         | "accounts/bots#edit"
@@ -308,12 +270,6 @@ fn ported(endpoint: &str) -> Option<Arc<dyn Action>> {
         | "rooms/boards#index"
         | "rooms/voices#index"
         | "rooms/stages#index" => arc(navigation::room_index),
-        "rooms/voices#create" => arc(rooms::call_channels::create),
-        "rooms/voices#update" => arc(rooms::call_channels::update),
-        "rooms/voices#destroy" => arc(rooms::destroy_without_room),
-        "rooms/stages#create" => arc(rooms::call_channels::create),
-        "rooms/stages#update" => arc(rooms::call_channels::update),
-        "rooms/stages#destroy" => arc(rooms::destroy_without_room),
 
         "rooms/huddles#show" => arc(rooms::huddles::show),
         "rooms/huddles#create" => arc(rooms::huddles::create),
@@ -404,113 +360,61 @@ fn ported(endpoint: &str) -> Option<Arc<dyn Action>> {
         "sudos#create" => arc(sudos::create),
         "sudos#google" => arc(sudos::google),
         "content_security_policy_reports#create" => arc(csp_reports::create),
-        "accounts/users#update" => arc(accounts::users::update),
-        "accounts/users#destroy" => arc(accounts::users::destroy),
-        "accounts/bots/keys#update" => arc(accounts::bots::keys::update),
-        "accounts/bots/webhook_secrets#create" => arc(accounts::bots::webhook_secrets::create),
+
         "agent_approvals#update" => arc(agent_approvals::update),
-        "accounts/bots/credentials#create" => arc(accounts::bots::credentials::create),
-        "accounts/bots/credentials#destroy" => arc(accounts::bots::credentials::destroy),
+
         "accounts/bots/github_connections#create" => {
             arc(accounts::bots::github_connections::create)
         }
         "accounts/bots/github_connections#destroy" => {
             arc(accounts::bots::github_connections::destroy)
         }
-        "accounts/bots/grants#create" => arc(accounts::bots::grants::create),
-        "accounts/bots/grants#destroy" => arc(accounts::bots::grants::destroy),
+
         "activity_items#index" => arc(activity_items::index),
-        "activity_items#unread_count" => arc(activity_items::unread_count),
-        "activity_items#read" => arc(activity_items::read),
-        "activity_items#handled" => arc(activity_items::handled),
-        "activity_items#open" => arc(activity_items::open),
-        "accounts/bots#create" => arc(accounts::bots::create),
-        "accounts/bots#update" => arc(accounts::bots::update),
-        "accounts/bots#destroy" => arc(accounts::bots::destroy),
-        "accounts/bots#kill_switch" => arc(accounts::bots::kill_switch),
-        "accounts/join_codes#create" => arc(accounts::join_codes::create),
+
         "accounts/icons#create" => arc(accounts::icons::create),
         "accounts/icons#destroy" => arc(accounts::icons::destroy),
         "workspace_icons#show" => arc(workspace_icons::show),
         "accounts/logos#show" => arc(accounts::logos::show),
         "accounts/logos#destroy" => arc(accounts::logos::destroy),
-        "accounts/custom_styles#update" => arc(accounts::custom_styles::update),
-        "accounts#update" => arc(accounts::update),
+
         "users#new" => arc(users::new),
-        "users/stars#create" => arc(users::stars::create),
-        "users/stars#destroy" => arc(users::stars::destroy),
+
         "users#create" => arc(users::create),
         "qr_code#show" => arc(qr_code::show),
         "users/avatars#show" => arc(users::avatars::show),
         "users/avatars#destroy" => arc(users::avatars::destroy),
-        "users/bans#create" => arc(users::bans::create),
-        "users/bans#destroy" => arc(users::bans::destroy),
+
         "users/profiles#show" => arc(navigation::page),
-        "users/profiles#update" => arc(users::profiles::update),
-        "users/time_zones#update" => arc(users::time_zones::update),
+
         "users/tours#update" => arc(users::tours::update),
-        "users/push_subscriptions/test_notifications#create" => {
-            arc(users::push_subscriptions::test_notifications::create)
-        }
-        "users/sessions#destroy" => arc(users::sessions::destroy),
-        "users/sessions#revoke_others" => arc(users::sessions::revoke_others),
+
         "accounts/users/two_factor_resets#create" => {
             arc(accounts::users::two_factor_resets::create)
         }
-        "users/push_subscriptions#create" => arc(users::push_subscriptions::create),
-        "users/push_subscriptions#destroy" => arc(users::push_subscriptions::destroy),
-        "users/presences#show" => arc(users::presences::show),
-        "users/dnd_allowances#create" => arc(users::dnd_allowances::create),
-        "users/dnd_allowances#destroy" => arc(users::dnd_allowances::destroy),
-        "users/notification_settings#update" => arc(users::notification_settings::update),
-        "users/statuses#update" => arc(users::statuses::update),
+
         "rooms/slash_commands#create" => arc(rooms::slash_commands::create),
-        "autocompletable/icons#index" => arc(autocompletable::icons::index),
+
         "autocompletable/slash_commands#index" => arc(autocompletable::slash_commands::index),
-        "autocompletable/users#index" => arc(autocompletable::users::index),
-        "scheduled_messages#create" => arc(scheduled_messages::create),
-        "scheduled_messages#update" => arc(scheduled_messages::update),
-        "scheduled_messages#destroy" => arc(scheduled_messages::destroy),
-        "scheduled_messages#send_now" => arc(scheduled_messages::send_now),
-        "saved_items#create" => arc(saved_items::create),
-        "saved_items#update" => arc(saved_items::update),
-        "saved_items#destroy" => arc(saved_items::destroy),
-        "rooms/polls#create" => arc(rooms::polls::create),
+
         "rooms/polls#show" => arc(rooms::polls::show),
-        "rooms/polls#vote" => arc(rooms::polls::vote),
-        "messages/pins#create" => arc(messages::pins::create),
-        "messages/pins#destroy" => arc(messages::pins::destroy),
+
         "messages#index" => arc(messages::index),
-        "messages#create" => arc(messages::create),
-        "messages#preview" => arc(messages::preview),
-        "messages#actions" => arc(messages::actions),
+
         "messages#edit" => arc(navigation::page),
         "messages#show" => arc(navigation::page),
-        "messages#update" => arc(messages::update),
-        "messages#destroy" => arc(messages::destroy),
+
         "channel_threads#index" => arc(channel_threads::index),
         "channel_threads#show" => arc(channel_threads::show),
-        "channel_threads#create" => arc(channel_threads::create),
-        "channel_threads#update" => arc(channel_threads::update),
-        "channel_threads#destroy" => arc(channel_threads::destroy),
-        "channel_threads#join" => arc(channel_threads::join),
-        "channel_threads#leave" => arc(channel_threads::leave),
-        "channel_threads#read" => arc(channel_threads::read),
+
         "work_threads#index" => arc(work_threads::index),
         "threads/work/handoffs#new" => arc(navigation::page),
-        "threads/work/handoffs#create" => arc(work_threads::create_handoff),
+
         "threads/work/links#index" => arc(navigation::page),
-        "threads/work/links#create" => arc(work_threads::create_link),
-        "threads/work/links#destroy" => arc(work_threads::destroy_link),
-        "message_forwards#create" => arc(message_forwards::create),
-        "message_forwards#destinations" => arc(message_forwards::destinations),
-        "message_forward_sources#forward_source" => arc(message_forwards::forward_source),
+
         "channel_thread_messages#index" => arc(channel_thread_messages::index),
         "channel_thread_messages#show" => arc(channel_thread_messages::show),
-        "channel_thread_messages#actions" => arc(channel_thread_messages::actions),
-        "channel_thread_messages#create" => arc(channel_thread_messages::create),
-        "channel_thread_messages#update" => arc(channel_thread_messages::update),
-        "channel_thread_messages#destroy" => arc(channel_thread_messages::destroy),
+
         "messages/boosts/by_bots#create" => arc(messages::boosts::by_bots::create),
         "messages/boosts/by_bots#destroy" => arc(messages::boosts::by_bots::destroy),
         "agents/contexts#show" => arc(agents::pending::contexts_show),
@@ -554,90 +458,30 @@ fn ported(endpoint: &str) -> Option<Arc<dyn Action>> {
         "messages/by_bots#update" => arc(messages::by_bots::update),
         "messages/by_bots#destroy" => arc(messages::by_bots::destroy),
         "messages/boosts#index" => arc(navigation::page),
-        "messages/boosts#create" => arc(messages::boosts::create),
+
         "messages/boosts#new" => arc(navigation::page),
-        "messages/boosts#destroy" => arc(messages::boosts::destroy),
-        "switchers#show" => arc(switchers::show),
-        "rooms/members#index" => arc(rooms::members::index),
+
         "rooms/events#index" => arc(navigation::page),
         "rooms/events#show" => arc(navigation::page),
         "rooms/events#new" => arc(navigation::page),
-        "rooms/events#create" => arc(rooms::events::create),
+
         "rooms/events#edit" => arc(navigation::page),
-        "rooms/events#update" => arc(rooms::events::update),
-        "rooms/events#cancel" => arc(rooms::events::cancel),
+
         "rooms/events/attendances#show" => arc(navigation::page),
-        "rooms/events/attendances#update" => arc(rooms::events::attendance_update),
-        "rooms/reads#create" => arc(rooms::reads::create),
-        "rooms/reads#destroy" => arc(rooms::reads::destroy),
-        "room_categories#index" => arc(room_categories::index),
-        "room_categories#create" => arc(room_categories::create),
-        "room_categories#update" => arc(room_categories::update),
-        "room_categories#destroy" => arc(room_categories::destroy),
-        "rooms/categories#update" => arc(rooms::categories::update),
-        "rooms/favorites#create" => arc(rooms::favorites::create),
-        "rooms/favorites#update" => arc(rooms::favorites::update),
-        "rooms/favorites#destroy" => arc(rooms::favorites::destroy),
+
         "rooms/inbound_email_addresses#create" => arc(rooms::inbound_email_addresses::create),
-        "rooms/involvements#update" => arc(rooms::involvements::update),
-        "rooms#leave" => arc(rooms::leave),
-        "rooms#join" => arc(rooms::join),
-        "rooms#destroy" => arc(rooms::destroy),
-        "rooms/opens#create" => arc(rooms::opens::create),
-        "rooms/opens#update" => arc(rooms::opens::update),
-        "rooms/opens#destroy" | "rooms/closeds#destroy" => arc(rooms::destroy_without_room),
-        "rooms/closeds#create" => arc(rooms::closeds::create),
-        "rooms/closeds#update" => arc(rooms::closeds::update),
-        "rooms/boards#create" => arc(rooms::boards::create),
-        "rooms/boards#update" => arc(rooms::boards::update),
-        "rooms/boards#destroy" => arc(rooms::boards::destroy),
+
         // The live router also binds this as an unparsed API webhook (app.rs).
         "google/calendar_notifications#create" => arc(google_calendar::notifications),
         "rooms/boards/automations#show" => arc(navigation::page),
-        "rooms/boards/automations#create_tag_assignment" => {
-            arc(rooms::board_automations::create_tag_assignment)
-        }
-        "rooms/boards/automations#destroy_tag_assignment" => {
-            arc(rooms::board_automations::destroy_tag_assignment)
-        }
-        "rooms/boards/automations#update_sla_rules" => {
-            arc(rooms::board_automations::update_sla_rules)
-        }
-        "rooms/directs#update" => arc(rooms::directs::update),
-        "rooms/directs#add_members" => arc(rooms::directs::add_members),
-        "rooms/directs#leave" => arc(rooms::directs::leave),
-        "rooms/directs#create" => arc(rooms::directs::create),
-        "rooms/directs#destroy" => arc(rooms::directs::destroy),
-        "searches#create" => arc(searches::create),
-        "searches#clear" => arc(searches::clear),
+
         "embeds/images#show" => arc(embeds::show),
-        "unfurl_links#create" => arc(unfurl_links::create),
-        "message_embed_suppressions#create" => arc(message_embed_suppressions::create),
+
         "pwa#manifest" => arc(pwa::manifest),
         "pwa#service_worker" => arc(pwa::service_worker),
         "rails/health#show" => arc(health::show),
-        // The retired Turbo Native stubs keep their route rows and answer like an undefined action.
-        "turbo/native/navigation#recede"
-        | "turbo/native/navigation#resume"
-        | "turbo/native/navigation#refresh" => arc(action_not_found),
-        // `config.action_mailbox.ingress = :relay`: the other ingresses aren't configured. The
-        // relay endpoint is wired to WS10 below.
         "action_mailbox/ingresses/relay/inbound_emails#create" => arc(crate::mail::relay),
-        "action_mailbox/ingresses/postmark/inbound_emails#create"
-        | "action_mailbox/ingresses/sendgrid/inbound_emails#create"
-        | "action_mailbox/ingresses/mandrill/inbound_emails#health_check"
-        | "action_mailbox/ingresses/mandrill/inbound_emails#create"
-        | "action_mailbox/ingresses/mailgun/inbound_emails#create" => {
-            arc(mailbox::ingress_not_configured)
-        }
-        "rails/conductor/action_mailbox/inbound_emails#index"
-        | "rails/conductor/action_mailbox/inbound_emails#create"
-        | "rails/conductor/action_mailbox/inbound_emails#new"
-        | "rails/conductor/action_mailbox/inbound_emails#show"
-        | "rails/conductor/action_mailbox/inbound_emails/sources#new"
-        | "rails/conductor/action_mailbox/inbound_emails/sources#create"
-        | "rails/conductor/action_mailbox/reroutes#create"
-        | "rails/conductor/action_mailbox/incinerates#create" => arc(mailbox::conductor),
+
         "active_storage/blobs/redirect#show" => arc(active_storage::blobs_redirect),
         "active_storage/blobs/proxy#show" => arc(active_storage::blobs_proxy),
         "active_storage/representations/redirect#show" => {
@@ -647,8 +491,8 @@ fn ported(endpoint: &str) -> Option<Arc<dyn Action>> {
         "active_storage/disk#show" => arc(active_storage::disk_show),
         "active_storage/disk#update" => arc(active_storage::disk_update),
         "active_storage/direct_uploads#create" => arc(active_storage::direct_uploads_create),
-        _ => return None,
-    })
+        _ => panic!("missing handler for {endpoint}"),
+    }
 }
 
 /// The single Axum entry point: find the route, install its path params, run its action.
@@ -672,6 +516,17 @@ pub fn recognize(method: &Method, path: &str) -> Result<Option<(&'static Route, 
     } else {
         method
     };
+    // Retired paths must not match record IDs and redirect guests to sign in.
+    let page = path.strip_suffix(".html").unwrap_or(path);
+    if matches!(page, "/rooms/new" | "/messages/new" | "/users/presence")
+        || matches!(
+            page.strip_prefix("/rooms/")
+                .and_then(|rest| rest.split_once('/')),
+            Some((_, "messages/new"))
+        )
+    {
+        return Ok(None);
+    }
     // Collection bookmarks take precedence over the generic /rooms/:id path.
     let collections = routes().iter().filter(|route| {
         matches!(
@@ -754,37 +609,6 @@ fn compile(pattern: &str) -> (Regex, Vec<String>) {
     (Regex::new(&regex).expect("valid route pattern"), names)
 }
 
-/// A route whose Rails action exists but hasn't been ported yet: a 501 naming the endpoint (also
-/// in the `x-campfire-not-ported` header), never a 404 that could pass for Rails' answer.
-pub async fn not_yet_ported(c: &mut Ctx) -> Result {
-    let endpoint = c
-        .current::<MatchedRoute>()
-        .map_or("?", |route| route.endpoint);
-    tracing::warn!(endpoint, "route not yet ported");
-    c.set_header("x-campfire-not-ported", endpoint);
-    Ok(c.render_as(
-        StatusCode::NOT_IMPLEMENTED,
-        "text/plain",
-        format!("Not yet ported: {endpoint}\n"),
-    ))
-}
-
-/// A declared route whose action the controller doesn't define (`AbstractController::ActionNotFound`).
-pub async fn action_not_found(_c: &mut Ctx) -> Result {
-    Err(Error::NotFound)
-}
-
-/// A declared route whose controller doesn't exist, e.g. `resource :settings` under rooms: the
-/// reference answers 500 (the controller constant fails to load).
-pub async fn missing_controller(c: &mut Ctx) -> Result {
-    let endpoint = c
-        .current::<MatchedRoute>()
-        .map_or("?", |route| route.endpoint);
-    Err(Error::internal(anyhow::anyhow!(
-        "uninitialized constant for {endpoint}"
-    )))
-}
-
 /// `Rails::HealthController`
 mod health {
     use campfire_kit::format;
@@ -805,22 +629,6 @@ mod health {
                 r#"<!DOCTYPE html><html><body style="background-color: green"></body></html>"#,
             )),
         }
-    }
-}
-
-/// Action Mailbox's ingress and conductor routes, which Campfire doesn't use.
-mod mailbox {
-    use super::*;
-
-    /// `ActionMailbox::BaseController#ensure_configured`: no ingress is configured.
-    pub async fn ingress_not_configured(c: &mut Ctx) -> Result {
-        Ok(c.head(StatusCode::NOT_FOUND))
-    }
-
-    /// `Rails::Conductor::BaseController`: CSRF first, then `ensure_development_env`.
-    pub async fn conductor(c: &mut Ctx) -> Result {
-        c.verify_authenticity_token()?;
-        Ok(c.head(StatusCode::FORBIDDEN))
     }
 }
 
@@ -864,8 +672,16 @@ mod tests {
     const MISSING_CONTROLLERS: &[&str] = &["rooms/settings"];
 
     #[test]
-    fn the_table_is_rails_routes_in_order() {
-        let rails = vectors().routes;
+    fn retained_routes_keep_their_order_and_defaults() {
+        let rails: Vec<_> = vectors()
+            .routes
+            .into_iter()
+            .filter(|record| {
+                routes()
+                    .iter()
+                    .any(|route| route.endpoint == record.endpoint)
+            })
+            .collect();
         let ours = routes();
         for (i, (rails, ours)) in rails.iter().zip(ours).enumerate() {
             let defaults: std::collections::BTreeMap<String, String> = ours
@@ -887,13 +703,20 @@ mod tests {
         assert_eq!(
             rails.len(),
             ours.len(),
-            "every Rails route is in the table, and nothing else"
+            "every retained route matches the recorded table"
         );
     }
 
     #[test]
     fn recognizes_paths_like_rails() {
         for mut sample in vectors().recognitions {
+            if sample
+                .endpoint
+                .as_ref()
+                .is_some_and(|endpoint| !routes().iter().any(|route| route.endpoint == endpoint))
+            {
+                continue;
+            }
             if matches!(sample.verb.as_str(), "GET" | "HEAD")
                 && let Some(kind) = sample
                     .path
@@ -941,351 +764,23 @@ mod tests {
     }
 
     #[test]
-    fn every_defined_route_has_a_handler() {
-        let missing: Vec<_> = campfire_routes::TABLE
-            .iter()
-            .filter(|route| matches!(route.action, ActionStatus::Defined | ActionStatus::Implicit))
-            .filter(|route| ported(route.endpoint).is_none())
-            .map(|route| format!("{} {} -> {}", route.verb, route.spec, route.endpoint))
-            .collect();
-        assert!(
-            missing.is_empty(),
-            "defined Rails routes reach not_yet_ported: {missing:#?}"
-        );
-    }
-
-    #[test]
-    fn every_ported_endpoint_is_a_real_rails_action() {
-        let actions: std::collections::HashMap<&str, ActionStatus> = campfire_routes::TABLE
-            .iter()
-            .map(|route| (route.endpoint, route.action))
-            .collect();
-        let mut ported_count = 0;
-        for route in campfire_routes::TABLE {
-            if ported(route.endpoint).is_some() {
-                ported_count += 1;
-                assert!(
-                    matches!(
-                        actions[route.endpoint],
-                        ActionStatus::Defined | ActionStatus::Implicit
-                    ),
-                    "{} is ported but Rails answers {:?}",
-                    route.endpoint,
-                    route.action
-                );
-            }
-        }
-        assert!(ported_count > 0);
-        // A typo in `ported` would silently leave the endpoint on `not_yet_ported`.
-        for endpoint in PORTED_ENDPOINTS {
+    fn superseded_writes_and_framework_stubs_are_not_routed() {
+        for (method, path) in [
+            (Method::POST, "/rooms/1/messages"),
+            (Method::PATCH, "/rooms/1/messages/2.json"),
+            (Method::POST, "/rooms/1/reads"),
+            (Method::DELETE, "/rooms/1"),
+            (
+                Method::GET,
+                "/rails/conductor/action_mailbox/inbound_emails",
+            ),
+            (Method::GET, "/cable"),
+        ] {
             assert!(
-                actions.contains_key(endpoint),
-                "{endpoint} isn't in config/routes.rb"
+                recognize(&method, path).unwrap().is_none(),
+                "{method} {path}"
             );
-            assert!(ported(endpoint).is_some(), "{endpoint}");
         }
-    }
-
-    /// Every endpoint `ported` maps, so the test above can check each exists in the table.
-    const PORTED_ENDPOINTS: &[&str] = &[
-        "rooms/boards#destroy",
-        "google/calendar_notifications#create",
-        "agents#me",
-        "agents#update",
-        "agents/events#index",
-        "agents/events#ack",
-        "agents/steps#create",
-        "agents/steps#update",
-        "agents/slash_commands#create",
-        "agents/slash_commands#destroy",
-        "agents/mcp#create",
-        "agents/mcp#method_not_allowed",
-        "rooms/voices#index",
-        "rooms/voices#show",
-        "rooms/voices#new",
-        "rooms/voices#create",
-        "rooms/voices#edit",
-        "rooms/voices#update",
-        "rooms/voices#destroy",
-        "rooms/stages#index",
-        "rooms/stages#show",
-        "rooms/stages#new",
-        "rooms/stages#create",
-        "rooms/stages#edit",
-        "rooms/stages#update",
-        "rooms/stages#destroy",
-        "rooms/huddles#show",
-        "rooms/huddles#create",
-        "rooms/huddles#participants",
-        "rooms/huddles#leave",
-        "users/huddle_presence#show",
-        "accounts/slack_import_runs#index",
-        "accounts/slack_import_runs#create",
-        "accounts/slack_import_runs#show",
-        "accounts/slack_import_runs#status",
-        "accounts/slack_import_runs#plan",
-        "accounts/slack_import_runs#start_import",
-        "accounts/slack_import_runs#catch_up",
-        "accounts/slack_import_runs#cancel",
-        "accounts/slack_import_runs#undo",
-        "slack/imports#index",
-        "slack/imports#create",
-        "slack/imports#show",
-        "slack/imports#status",
-        "slack/imports#cancel",
-        "slack/imports#undo",
-        "slack/oauth#start",
-        "slack/oauth#callback",
-        "slack/connections#destroy",
-        "accounts/slack_imports#show",
-        "accounts/slack_imports#update",
-        "accounts/slack_imports#destroy",
-        "embeds/images#show",
-        "users/presences#show",
-        "users/dnd_allowances#create",
-        "users/stars#create",
-        "users/stars#destroy",
-        "users/dnd_allowances#destroy",
-        "users/notification_settings#update",
-        "switchers#show",
-        "rooms#leave",
-        "rooms/directs#update",
-        "rooms/directs#add_members",
-        "rooms/directs#leave",
-        "room_categories#index",
-        "room_categories#create",
-        "room_categories#update",
-        "room_categories#destroy",
-        "rooms/categories#update",
-        "rooms/favorites#create",
-        "rooms/favorites#update",
-        "rooms/favorites#destroy",
-        "rooms/inbound_email_addresses#create",
-        "welcome#show",
-        "first_runs#show",
-        "first_runs#create",
-        "sessions/transfers#show",
-        "sessions/transfers#update",
-        "sessions#new",
-        "sessions#create",
-        "sessions#destroy",
-        "content_security_policy_reports#create",
-        "accounts/users#index",
-        "accounts/users#update",
-        "accounts/users#destroy",
-        "accounts/bots/keys#update",
-        "accounts/bots#index",
-        "accounts/bots#create",
-        "accounts/bots#new",
-        "accounts/bots#edit",
-        "accounts/bots#update",
-        "accounts/bots#destroy",
-        "accounts/join_codes#create",
-        "accounts/logos#show",
-        "accounts/logos#destroy",
-        "accounts/custom_styles#edit",
-        "accounts/custom_styles#update",
-        "accounts#edit",
-        "accounts#update",
-        "users#new",
-        "users#create",
-        "users#show",
-        "qr_code#show",
-        "users/avatars#show",
-        "users/avatars#destroy",
-        "users/bans#create",
-        "users/bans#destroy",
-        "users/sidebars#show",
-        "users/profiles#show",
-        "users/profiles#update",
-        "users/statuses#edit",
-        "users/statuses#update",
-        "users/push_subscriptions/test_notifications#create",
-        "users/push_subscriptions#index",
-        "users/push_subscriptions#create",
-        "users/push_subscriptions#destroy",
-        "autocompletable/users#index",
-        "messages#index",
-        "messages#create",
-        "messages#edit",
-        "messages#show",
-        "messages#update",
-        "messages#destroy",
-        "messages/boosts/by_bots#create",
-        "messages/boosts/by_bots#destroy",
-        "messages/by_bots#index",
-        "messages/by_bots#create",
-        "messages/by_bots#update",
-        "messages/by_bots#destroy",
-        "messages/boosts#index",
-        "messages/boosts#create",
-        "messages/boosts#new",
-        "messages/boosts#destroy",
-        "rooms/refreshes#show",
-        "rooms/involvements#show",
-        "rooms/involvements#update",
-        "rooms#index",
-        "rooms#show",
-        "rooms#destroy",
-        "rooms/opens#index",
-        "rooms/closeds#index",
-        "rooms/directs#index",
-        "rooms/opens#create",
-        "rooms/opens#new",
-        "rooms/opens#edit",
-        "rooms/opens#show",
-        "rooms/opens#update",
-        "rooms/opens#destroy",
-        "rooms/closeds#destroy",
-        "rooms/closeds#create",
-        "rooms/closeds#new",
-        "rooms/closeds#edit",
-        "rooms/closeds#show",
-        "rooms/closeds#update",
-        "rooms/directs#create",
-        "rooms/directs#new",
-        "rooms/directs#edit",
-        "rooms/directs#show",
-        "rooms/directs#destroy",
-        "searches#index",
-        "searches#create",
-        "searches#clear",
-        "unfurl_links#create",
-        "pwa#manifest",
-        "pwa#service_worker",
-        "rails/health#show",
-        "turbo/native/navigation#recede",
-        "turbo/native/navigation#resume",
-        "turbo/native/navigation#refresh",
-        "action_mailbox/ingresses/postmark/inbound_emails#create",
-        "rooms/events#index",
-        "rooms/events#show",
-        "rooms/events#new",
-        "rooms/events#create",
-        "rooms/events#edit",
-        "rooms/events#update",
-        "rooms/events#cancel",
-        "rooms/events/attendances#show",
-        "rooms/events/attendances#update",
-        "rooms#join",
-        "rooms/reads#create",
-        "rooms/reads#destroy",
-        "scheduled_messages#index",
-        "scheduled_messages#create",
-        "scheduled_messages#update",
-        "scheduled_messages#destroy",
-        "scheduled_messages#send_now",
-        "saved_items#index",
-        "saved_items#create",
-        "saved_items#update",
-        "saved_items#destroy",
-        "rooms/polls#create",
-        "rooms/polls#show",
-        "rooms/polls#vote",
-        "messages/pins#create",
-        "messages/pins#destroy",
-        "rooms/pins#index",
-        "rooms/message_links#show",
-        "rooms/files#index",
-        "rooms/slash_commands#create",
-        "autocompletable/icons#index",
-        "autocompletable/slash_commands#index",
-        "action_mailbox/ingresses/sendgrid/inbound_emails#create",
-        "action_mailbox/ingresses/mandrill/inbound_emails#health_check",
-        "action_mailbox/ingresses/mandrill/inbound_emails#create",
-        "action_mailbox/ingresses/mailgun/inbound_emails#create",
-        "rails/conductor/action_mailbox/inbound_emails#index",
-        "rails/conductor/action_mailbox/inbound_emails#create",
-        "rails/conductor/action_mailbox/inbound_emails#new",
-        "rails/conductor/action_mailbox/inbound_emails#show",
-        "rails/conductor/action_mailbox/inbound_emails/sources#new",
-        "rails/conductor/action_mailbox/inbound_emails/sources#create",
-        "rails/conductor/action_mailbox/reroutes#create",
-        "rails/conductor/action_mailbox/incinerates#create",
-        "active_storage/blobs/redirect#show",
-        "active_storage/blobs/proxy#show",
-        "active_storage/representations/redirect#show",
-        "active_storage/representations/proxy#show",
-        "active_storage/disk#show",
-        "active_storage/disk#update",
-        "active_storage/direct_uploads#create",
-    ];
-
-    fn dispatch_router() -> axum::Router {
-        use campfire_kit::{Kit, KitConfig, testing};
-        let kit = Kit::new(
-            KitConfig::default(),
-            testing::crypto(),
-            testing::frozen_clock(),
-            (),
-        );
-        let routes = axum::Router::new()
-            .route("/", axum::routing::any(campfire_kit::action(dispatch)))
-            .route(
-                "/{*path}",
-                axum::routing::any(campfire_kit::action(dispatch)),
-            );
-        campfire_kit::app(routes, kit)
-    }
-
-    async fn request(method: &str, path: &str) -> (StatusCode, Option<String>, String) {
-        use tower::ServiceExt;
-        let request = axum::http::Request::builder()
-            .method(method)
-            .uri(path)
-            .header("host", "campfire.test")
-            .body(axum::body::Body::empty())
-            .unwrap();
-        let response = dispatch_router().oneshot(request).await.unwrap();
-        let status = response.status();
-        let header = response
-            .headers()
-            .get("x-campfire-not-ported")
-            .map(|v| v.to_str().unwrap().to_string());
-        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
-            .await
-            .unwrap();
-        (status, header, String::from_utf8_lossy(&body).into_owned())
-    }
-
-    #[tokio::test]
-    async fn unported_actions_say_so_instead_of_404ing() {
-        let unported: Vec<_> = campfire_routes::TABLE
-            .iter()
-            .filter(|route| {
-                route.verb == "GET"
-                    && route.action == ActionStatus::Defined
-                    && ported(route.endpoint).is_none()
-            })
-            .collect();
-        // As actions are ported, the remaining real routes can all have parameters
-        // (or there can be none). Keep exercising every available unported GET.
-        for route in &unported {
-            let path = route
-                .spec
-                .trim_end_matches("(.:format)")
-                .split('/')
-                .map(|part| {
-                    if part.starts_with([':', '*']) {
-                        "1"
-                    } else {
-                        part
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join("/");
-            let (status, header, body) = request("GET", &path).await;
-            assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{path}");
-            assert_eq!(header.as_deref(), Some(route.endpoint));
-            assert_eq!(body, format!("Not yet ported: {}\n", route.endpoint));
-        }
-        println!("Dispatch unported GET routes: {} checked", unported.len());
-
-        // A route Rails declares without the action stays Rails' 404, and unknown paths too.
-        let (status, header, _) = request("GET", "/first_run/new").await;
-        assert_eq!((status, header), (StatusCode::NOT_FOUND, None));
-        let (status, header, _) = request("GET", "/nope/nope").await;
-        assert_eq!((status, header), (StatusCode::NOT_FOUND, None));
     }
 
     #[test]
@@ -1375,9 +870,6 @@ mod agent_array_shape_tests;
 
 #[cfg(test)]
 mod agent_budget_notice_tests;
-
-#[cfg(test)]
-mod ws12_handled_sequence_tests;
 
 #[cfg(test)]
 mod ws12_private_pr_owner_tests;

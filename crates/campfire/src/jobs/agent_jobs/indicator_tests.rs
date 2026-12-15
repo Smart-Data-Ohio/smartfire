@@ -1,8 +1,8 @@
 //! Actual production sink/rendering over a socket, including a rejected after-commit ledger.
-use crate::channels::tests::support::bind_listener;
 use crate::controllers::presenters::test_support::{
     ALL_TALK, BENDER, DAVID, TestApp, david_cookie,
 };
+use crate::test_support::bind_listener;
 use campfire_db::{ChannelThread, Message, NewChannelThread, NewMessage, Room};
 use serde_json::{Value, json};
 

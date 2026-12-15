@@ -26,10 +26,6 @@ impl Element {
             .find(|(n, _)| n == name)
             .map(|(_, v)| v.as_str())
     }
-
-    pub fn has_attr(&self, name: &str) -> bool {
-        self.attributes.iter().any(|(n, _)| n == name)
-    }
 }
 
 /// libxml2 reading a UTF-8 buffer: valid sequences decode, any other byte is taken as Latin-1.
@@ -341,29 +337,6 @@ impl Scanner<'_> {
     }
 }
 
-/// `Nokogiri::HTML4::Document#meta_encoding`: the first `meta[@charset]`, else the charset in
-/// the first `http-equiv="Content-Type"` meta with a `content`.
-pub fn meta_encoding(metas: &[Element]) -> Option<String> {
-    if let Some(meta) = metas.iter().find(|m| m.has_attr("charset")) {
-        return meta.attr("charset").map(str::to_string);
-    }
-    let meta = metas.iter().find(|m| {
-        m.has_attr("content")
-            && m.attr("http-equiv")
-                .is_some_and(|v| v.eq_ignore_ascii_case("content-type"))
-    })?;
-    charset_in(meta.attr("content")?)
-}
-
-/// `content[/charset\s*=\s*([\w-]+)/i, 1]`
-fn charset_in(content: &str) -> Option<String> {
-    static CHARSET: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"(?i-u)charset[ \t\n\x0B\x0C\r]*=[ \t\n\x0B\x0C\r]*([A-Za-z0-9_-]+)")
-            .unwrap()
-    });
-    CHARSET.captures(content).map(|c| c[1].to_string())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -533,32 +506,5 @@ mod tests {
         assert_eq!(decode(b"\xff caf\xc3\xa9 x"), "ÿ café x");
         assert_eq!(decode(b"\x93q\x94"), "\u{93}q\u{94}");
         assert_eq!(decode(b"\x82\xa0"), "\u{82}\u{a0}");
-    }
-
-    #[test]
-    fn finds_the_meta_encoding_like_nokogiri() {
-        let encoding = |html: &str| meta_encoding(&meta_elements(html));
-        assert_eq!(
-            encoding("<meta charset=\"iso-8859-1\">"),
-            Some("iso-8859-1".into())
-        );
-        assert_eq!(encoding("<meta charset=\"\">"), Some("".into()));
-        assert_eq!(
-            encoding(
-                "<meta http-equiv=\"content-type\" content=\"text/html; charset=iso-8859-1\">"
-            ),
-            Some("iso-8859-1".into())
-        );
-        assert_eq!(
-            encoding(
-                "<meta http-equiv=\"Content-Type\" content=\"text/html\"><meta http-equiv=\"Content-Type\" content=\"charset=utf-8\">"
-            ),
-            None
-        );
-        assert_eq!(
-            encoding("<meta http-equiv=\"refresh\" content=\"charset=utf-8\">"),
-            None
-        );
-        assert_eq!(encoding("<meta property=\"og:title\" content=\"x\">"), None);
     }
 }

@@ -12,8 +12,8 @@ use campfire_db::{Database, Session, User};
 use campfire_kit::{CookieJar, SharedClock, SharedCrypto};
 use jiff::SignedDuration;
 
-use super::CableUser;
 use crate::concerns::session_expired;
+use campfire_app::cable::CableUser;
 
 pub struct SessionAuthenticator {
     db: Database,
@@ -155,7 +155,7 @@ mod tests {
                 .unwrap(),
         );
         ConnectRequest {
-            uri: "/cable".parse().unwrap(),
+            uri: "/api/v1/sync".parse().unwrap(),
             headers,
         }
     }

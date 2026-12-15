@@ -416,49 +416,6 @@ async fn favourites_count_only_shown_ones_and_tell_the_other_tabs() {
 }
 
 #[tokio::test]
-async fn the_classic_drag_counts_only_shown_favourites_too() {
-    let Some(a) = app(true).await else { return };
-    clean_slate(&a).await;
-    let mut david = a.sign_in(DAVID).await;
-    for room in [ALL_TALK, QUIET_CORNER, DESIGNERS, ALL_PETS] {
-        let reply = david
-            .write(Req::new(
-                Method::POST,
-                &format!("/rooms/{room}/favorite.json"),
-            ))
-            .await;
-        assert_eq!(reply.status, StatusCode::OK);
-    }
-    let hidden = david
-        .write(
-            Req::new(
-                Method::PATCH,
-                &format!("/rooms/{QUIET_CORNER}/involvement.json"),
-            )
-            .form(&[("involvement", "invisible")]),
-        )
-        .await;
-    assert_eq!(hidden.status, StatusCode::OK);
-    // `sidebar_organize_controller.js` sends the index among the rows it shows.
-    let reply = david
-        .write(
-            Req::new(Method::PATCH, &format!("/rooms/{ALL_TALK}/favorite.json"))
-                .form(&[("position", "1")]),
-        )
-        .await;
-    assert_eq!(reply.status, StatusCode::OK);
-    assert_eq!(
-        favorite_positions(&a).await,
-        [
-            (QUIET_CORNER, Some(0)),
-            (DESIGNERS, Some(1)),
-            (ALL_TALK, Some(2)),
-            (ALL_PETS, Some(3))
-        ]
-    );
-}
-
-#[tokio::test]
 async fn involvement_answers_the_membership_and_mutes_read() {
     let Some(a) = app(true).await else { return };
     let (addr, server) = serve(&a).await;
@@ -664,48 +621,6 @@ async fn another_persons_tab_hears_none_of_davids_organising() {
         .await;
     server.abort();
 }
-
-#[tokio::test]
-async fn classic_organising_tells_the_spa_tabs() {
-    let Some(a) = app(true).await else { return };
-    clean_slate(&a).await;
-    let (addr, server) = serve(&a).await;
-    let mut david = a.sign_in(DAVID).await;
-    let mut sync = Sync::connect(addr, &david.cookie_header(), &[]).await;
-    sync.welcome().await;
-
-    let created = david
-        .write(
-            Req::new(Method::POST, "/room_categories").form(&[("room_category[name]", "Classic")]),
-        )
-        .await;
-    assert!(created.status.is_redirection(), "{}", created.status);
-    let category = a
-        .db()
-        .read(|conn| RoomCategory::ordered_for_user(conn, DAVID))
-        .await
-        .unwrap()
-        .pop()
-        .expect("the category");
-    sync.until(category_upserted(category.id), |_| false).await;
-
-    let favorited = david
-        .write(Req::new(
-            Method::POST,
-            &format!("/rooms/{ALL_TALK}/favorite.json"),
-        ))
-        .await;
-    assert_eq!(favorited.status, StatusCode::OK);
-    sync.until(
-        |e| matches!(&e.payload, api::SyncPayload::SidebarRowUpserted(r) if r.room.id == ALL_TALK && r.membership.favorite_position.is_some()),
-        |_| false,
-    )
-    .await;
-    server.abort();
-}
-
-/// The classic frames for a run of classic organising, with or without the SPA and a sync
-/// socket open.
 
 #[tokio::test]
 async fn a_favourite_in_a_deleted_room_isnt_counted() {
@@ -1650,9 +1565,7 @@ async fn personal_categories_accept_directs_boards_voice_and_stages_while_shared
         |_| false,
     )
     .await;
-    let reopened: api::SidebarRow = ok(&david
-        .write(Req::new(Method::DELETE, &close_path))
-        .await);
+    let reopened: api::SidebarRow = ok(&david.write(Req::new(Method::DELETE, &close_path)).await);
     assert_eq!(reopened.membership.room_category_id, Some(admin_cat.id));
     sync.until(
         |e| matches!(&e.payload, api::SyncPayload::SidebarRowUpserted(r) if r.room.id == DIRECT_DAVID_JASON && r.membership.room_category_id == Some(admin_cat.id)),

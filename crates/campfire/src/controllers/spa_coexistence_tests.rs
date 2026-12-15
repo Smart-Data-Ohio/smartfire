@@ -4,8 +4,8 @@
 //! `POST /app/ui_preference` switch and the `SPA_ENABLED` / `SPA_DEFAULT` env vars change nothing.
 //! Scripts, Turbo frames, bot keys, agent tokens and writes still get the classic responses.
 
+use crate::test_support::ui_preference::{self, UiPreference};
 use axum::http::{Method, StatusCode};
-use campfire_db::models::user::ui_preference::{self, UiPreference};
 use campfire_db::{ChannelThread, Message, NewChannelThread, NewMessage, Room};
 
 use crate::controllers::presenters::test_support::{
@@ -443,6 +443,27 @@ async fn board_lists_posts_and_new_posts_redirect_to_the_spa() {
 }
 
 #[tokio::test]
+async fn retired_paths_do_not_redirect_as_record_ids() {
+    let Some(a) = enabled().await else { return };
+    let mut guest = a.anonymous();
+    for path in [
+        "/rooms/new",
+        "/messages/new",
+        "/rooms/1/messages/new",
+        "/users/presence",
+    ] {
+        for suffix in ["", ".html"] {
+            let path = format!("{path}{suffix}");
+            assert_eq!(
+                guest.get(&path).await.status,
+                StatusCode::NOT_FOUND,
+                "{path}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn message_aliases_and_room_tools_redirect_to_the_new_ui() {
     let a = enabled()
         .await
@@ -696,21 +717,22 @@ async fn a_pending_flash_follows_the_redirect_into_the_spa_shell() {
     let path = format!("/rooms/{room}");
     let spa = format!("/app/r/{room}");
     let mut b = a.sign_in(DAVID).await;
-    save_profile(&mut b).await;
+    leave_notice(&mut b).await;
     let flashed = b.get(&path).await;
     assert_eq!(flashed.status, StatusCode::FOUND);
     assert_eq!(flashed.location(), Some(to(&spa).as_str()));
     assert_shell_flash(&mut b, &spa).await;
 }
 
-/// The profile save's classic form post, which leaves `notice: "✓"` for the next page.
-async fn save_profile(b: &mut Browser<'_>) {
+async fn leave_notice(b: &mut Browser<'_>) {
     let saved = b
-        .write(Req::new(Method::PATCH, "/users/me/profile").form(&[("user[time_zone]", "")]))
+        .write(Req::new(
+            Method::POST,
+            &format!("/rooms/{WATERCOOLER}/inbound_email_address"),
+        ))
         .await;
-    assert_eq!(saved.status, StatusCode::FOUND);
+    assert_eq!(saved.status, StatusCode::FOUND, "{}", saved.text());
 }
-
 /// The shell's boot JSON in a page.
 fn boot_json(page: &str) -> serde_json::Value {
     let pattern =
@@ -719,7 +741,7 @@ fn boot_json(page: &str) -> serde_json::Value {
     serde_json::from_str(&pattern.captures(page).expect("the shell's boot JSON")[1]).unwrap()
 }
 
-/// The SPA shell at `spa` shows the profile notice in its boot JSON, then not on the next load.
+/// The SPA shell at `spa` shows the notice in its boot JSON, then not on the next load.
 async fn assert_shell_flash(b: &mut Browser<'_>, spa: &str) {
     let shell = b.get(spa).await;
     assert_eq!(
@@ -730,7 +752,7 @@ async fn assert_shell_flash(b: &mut Browser<'_>, spa: &str) {
     );
     assert_eq!(
         boot_json(&shell.text())["flash"],
-        serde_json::json!({"kind": "notice", "message": "✓"}),
+        serde_json::json!({"kind": "notice", "message": "Room email address rotated."}),
         "{spa}"
     );
     let again = b.get(spa).await;
@@ -836,7 +858,7 @@ async fn keys_tokens_and_posts_are_never_redirected() {
 }
 
 #[tokio::test]
-async fn the_admin_pages_redirect_but_their_saves_stay_classic() {
+async fn the_admin_pages_redirect() {
     let Some(a) = enabled().await else { return };
     let mut david = a.sign_in(DAVID).await;
     for (classic, spa) in [
@@ -850,26 +872,10 @@ async fn the_admin_pages_redirect_but_their_saves_stay_classic() {
         assert_eq!(reply.status, StatusCode::FOUND, "{classic}");
         assert_eq!(reply.location(), Some(to(spa).as_str()), "{classic}");
     }
-
-    // The classic form's save runs as before and answers with the classic redirect, once sudo
-    // is confirmed (its gate is the SPA's page now).
-    assert_eq!(
-        david.confirm_sudo("secret123456").await.status,
-        StatusCode::OK
-    );
-    let save = david
-        .write(
-            Req::new(Method::PATCH, "/account/custom_styles")
-                .header("accept", "text/html")
-                .form(&[("account[custom_styles]", "body { color: red; }")]),
-        )
-        .await;
-    assert!(save.status.is_redirection(), "{:?}", save.status);
-    assert!(!redirected_to_spa(&save), "{:?}", save.location());
 }
 
 #[tokio::test]
-async fn the_bot_pages_redirect_but_their_saves_stay_classic() {
+async fn the_bot_pages_redirect() {
     let Some(a) = enabled().await else { return };
     let mut david = a.sign_in(DAVID).await;
     let bender = crate::controllers::presenters::test_support::BENDER;
@@ -893,17 +899,6 @@ async fn the_bot_pages_redirect_but_their_saves_stay_classic() {
         assert_eq!(reply.status, StatusCode::FOUND, "{classic}");
         assert_eq!(reply.location(), Some(to(&spa).as_str()), "{classic}");
     }
-
-    // The classic form's save runs as before and answers with the classic redirect.
-    let save = david
-        .write(
-            Req::new(Method::PATCH, &format!("/account/bots/{bender}"))
-                .header("accept", "text/html")
-                .form(&[("user[name]", "Bender")]),
-        )
-        .await;
-    assert!(save.status.is_redirection(), "{:?}", save.status);
-    assert!(!redirected_to_spa(&save), "{:?}", save.location());
 }
 
 const WATERCOOLER: i64 = 486777696;
@@ -1112,13 +1107,13 @@ async fn settings_and_profile_aliases_stay_classic_for_xhr_and_turbo_frames_but_
         assert_eq!(profile_reply.location(), Some(to("/app/settings").as_str()));
     }
 
-    save_profile(&mut b).await;
+    leave_notice(&mut b).await;
     let flashed = b.get(&settings).await;
     let spa_settings = format!("/app/r/{closed}/settings");
     assert_eq!(flashed.location(), Some(to(&spa_settings).as_str()));
     assert_shell_flash(&mut b, &spa_settings).await;
 
-    save_profile(&mut b).await;
+    leave_notice(&mut b).await;
     let flashed_profile = b.get(&profile).await;
     assert_eq!(
         flashed_profile.location(),

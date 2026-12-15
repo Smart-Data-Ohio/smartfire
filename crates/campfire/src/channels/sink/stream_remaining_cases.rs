@@ -1,21 +1,15 @@
-//! Remaining MessageStreamingTest names: real callbacks, durable jobs and rendered socket frames.
-use crate::channels::tests::support::{Client, bind_listener};
-use crate::controllers::presenters::test_support::{SEED_NOW, TestApp, david_cookie};
+//! Remaining MessageStreamingTest names: real callbacks, durable jobs and indexing.
+
+use crate::controllers::presenters::test_support::{SEED_NOW, TestApp};
 use campfire_db::models::{agent_posting, agent_streaming};
 use campfire_db::{Agent, AgentKind, Message, MessageChanges, NewAgent, NewMessage, Room, User};
 use serde_json::{Value, json};
 use std::sync::Arc;
-use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+
 const ROOM: i64 = 486777696;
 const BOT: i64 = 394959859;
 const DAVID: i64 = 127326141;
 const JASON: i64 = 149087659;
-struct Listener(tokio::task::JoinHandle<()>);
-impl Drop for Listener {
-    fn drop(&mut self) {
-        self.0.abort();
-    }
-}
 fn gold(name: &str) -> Value {
     let value: Value = serde_json::from_str(include_str!(
         "../../../../../vectors/agents_stream_remaining.json"
@@ -34,21 +28,7 @@ fn query_all<T, P: rusqlite::Params>(
         .query_map(params, read)?
         .collect::<std::result::Result<Vec<_>, _>>()?)
 }
-struct Observer {
-    client: Client,
-    other: Client,
-    identifier: String,
-    frames: Vec<Value>,
-    badges: Vec<Value>,
-    other_badges: Vec<Value>,
-}
-async fn snapshot(
-    app: &crate::app::App,
-    id: i64,
-    frames: Vec<Value>,
-    badges: Vec<Value>,
-    other_badges: Vec<Value>,
-) -> Value {
+async fn snapshot(app: &crate::app::App, id: i64) -> Value {
     app.db.read(move|conn| {
         let message=Message::find(conn,id)?;
         let activity=query_all(conn,"SELECT user_id,event_type FROM activity_items WHERE source_type='Message' AND source_id=? ORDER BY user_id",[id],|r|Ok(json!([r.get::<_,i64>(0)?,r.get::<_,String>(1)?])))?;
@@ -66,48 +46,18 @@ async fn snapshot(
         })?;
         Ok(json!({"streaming":message.streaming,"source":message.markdown_source,"activity":activity,"ledger":ledger,
             "indexed":conn.query_row("SELECT EXISTS(SELECT 1 FROM message_search_index WHERE rowid=? AND message_search_index MATCH 'hovercraft')",[id],|r|r.get::<_,bool>(0))?,
-            "unread":unread,"jobs":jobs,"frames":frames,"badges":{DAVID.to_string():badges,JASON.to_string():other_badges}}))
+            "unread":unread,"jobs":jobs}))
     }).await.unwrap()
 }
-async fn compare_phase(app: &crate::app::App, id: i64, observer: &mut Observer, expected: &Value) {
-    let expected_frames: Vec<Value> = Vec::new();
-    let expected_badges = expected["badges"][DAVID.to_string()].as_array().unwrap();
-    let new_count = expected_frames.len() - observer.frames.len() + expected_badges.len()
-        - observer.badges.len();
-    for _ in 0..new_count {
-        let envelope: Value = serde_json::from_str(&observer.client.next_text().await).unwrap();
-        if envelope["identifier"] == observer.identifier {
-            observer.frames.push(envelope["message"].clone());
-        } else {
-            observer.badges.push(envelope["message"].clone());
-        }
-    }
-    for _ in observer.other_badges.len()
-        ..expected["badges"][JASON.to_string()]
-            .as_array()
-            .unwrap()
-            .len()
-    {
-        let envelope: Value = serde_json::from_str(&observer.other.next_text().await).unwrap();
-        observer.other_badges.push(envelope["message"].clone());
-    }
-    observer.client.assert_silent().await;
-    observer.other.assert_silent().await;
+async fn compare_phase(app: &crate::app::App, id: i64, expected: &Value) {
     let mut expected = expected.clone();
-    expected["frames"] = json!([]);
-    let mut expected = expected.clone();
-    expected["frames"] = json!([]);
-    let observed = snapshot(
-        app,
-        id,
-        observer.frames.clone(),
-        observer.badges.clone(),
-        observer.other_badges.clone(),
-    )
-    .await;
+    let fields = expected.as_object_mut().unwrap();
+    fields.remove("frames");
+    fields.remove("badges");
     assert_eq!(
-        observed, expected,
-        "state, jobs and complete rendered frames"
+        snapshot(app, id).await,
+        expected,
+        "state, jobs, search and unread effects"
     );
 }
 async fn case(name: &'static str) {
@@ -164,84 +114,6 @@ async fn case(name: &'static str) {
         })
         .await
         .unwrap();
-    let listener = bind_listener().await;
-    let addr = listener.local_addr().unwrap();
-    let router = app.cable.router::<()>("/cable");
-    let _listener = Listener(tokio::spawn(async move {
-        axum::serve(listener, router).await.unwrap();
-    }));
-    let mut request = format!("ws://{addr}/cable").into_client_request().unwrap();
-    request.headers_mut().insert(
-        "origin",
-        format!(
-            "{}://{addr}",
-            if app.cable.config().assume_ssl {
-                "https"
-            } else {
-                "http"
-            }
-        )
-        .parse()
-        .unwrap(),
-    );
-    request
-        .headers_mut()
-        .insert("cookie", david_cookie().parse().unwrap());
-    request.headers_mut().insert(
-        "sec-websocket-protocol",
-        "actioncable-v1-json".parse().unwrap(),
-    );
-    let (socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
-    let mut client = Client { socket };
-    assert_eq!(client.next_text().await, r#"{"type":"welcome"}"#);
-    let identifier = json!({"channel":"ReadRoomsChannel"}).to_string();
-    client.confirm(&identifier).await;
-    client
-        .confirm(&json!({"channel":"UnreadRoomsChannel"}).to_string())
-        .await;
-    let vectors: Value = serde_json::from_str(include_str!(
-        "../../../../../vectors/campfire_sessions.json"
-    ))
-    .unwrap();
-    let cookie = vectors["sessions"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|v| v["user_id"] == JASON)
-        .unwrap()["cookie_header"]
-        .as_str()
-        .unwrap();
-    let mut other_request = format!("ws://{addr}/cable").into_client_request().unwrap();
-    other_request.headers_mut().insert(
-        "origin",
-        format!(
-            "{}://{addr}",
-            if app.cable.config().assume_ssl {
-                "https"
-            } else {
-                "http"
-            }
-        )
-        .parse()
-        .unwrap(),
-    );
-    other_request
-        .headers_mut()
-        .insert("cookie", cookie.parse().unwrap());
-    other_request.headers_mut().insert(
-        "sec-websocket-protocol",
-        "actioncable-v1-json".parse().unwrap(),
-    );
-    let (other_socket, _) = tokio_tungstenite::connect_async(other_request)
-        .await
-        .unwrap();
-    let mut other = Client {
-        socket: other_socket,
-    };
-    assert_eq!(other.next_text().await, r#"{"type":"welcome"}"#);
-    other
-        .confirm(&json!({"channel":"UnreadRoomsChannel"}).to_string())
-        .await;
     let source = match name {
         "start" => "Starting",
         "finalize" => "Hey @[David] and @[Stream Watcher] and @[Legacy Stream] hovercraft",
@@ -269,16 +141,8 @@ async fn case(name: &'static str) {
         .unwrap();
     let gold = gold(name);
     assert_eq!(id, gold["message_id"].as_i64().unwrap());
-    let mut observer = Observer {
-        client,
-        other,
-        identifier,
-        frames: vec![],
-        badges: vec![],
-        other_badges: vec![],
-    };
     let mut returns = vec![];
-    compare_phase(&app, id, &mut observer, &gold["snapshots"][0]).await;
+    compare_phase(&app, id, &gold["snapshots"][0]).await;
     match name {
         "start" => {
             app.db
@@ -287,7 +151,7 @@ async fn case(name: &'static str) {
                 })
                 .await
                 .unwrap();
-            compare_phase(&app, id, &mut observer, &gold["snapshots"][1]).await;
+            compare_phase(&app, id, &gold["snapshots"][1]).await;
         }
         "finalize" => {
             for phase in 1..=2 {
@@ -297,7 +161,7 @@ async fn case(name: &'static str) {
                         .await
                         .unwrap(),
                 );
-                compare_phase(&app, id, &mut observer, &gold["snapshots"][phase]).await;
+                compare_phase(&app, id, &gold["snapshots"][phase]).await;
             }
         }
         "append" => {
@@ -322,7 +186,7 @@ async fn case(name: &'static str) {
                     })
                     .await
                     .unwrap();
-                compare_phase(&app, id, &mut observer, &gold["snapshots"][phase]).await;
+                compare_phase(&app, id, &gold["snapshots"][phase]).await;
             }
             returns.push(
                 app.db
@@ -330,7 +194,7 @@ async fn case(name: &'static str) {
                     .await
                     .unwrap(),
             );
-            compare_phase(&app, id, &mut observer, &gold["snapshots"][3]).await;
+            compare_phase(&app, id, &gold["snapshots"][3]).await;
         }
         "trailing" => {
             returns.push(
@@ -357,19 +221,16 @@ async fn case(name: &'static str) {
                     .await
                     .unwrap(),
             );
-            compare_phase(&app, id, &mut observer, &gold["snapshots"][1]).await;
+            compare_phase(&app, id, &gold["snapshots"][1]).await;
             let job:agent_streaming::StreamTrailingBroadcastJob=app.db.read(|conn|{let args:Value=conn.query_row("SELECT arguments FROM background_jobs WHERE job_class='Message::StreamTrailingBroadcastJob'",[],|r|r.get(0))?;Ok(serde_json::from_value(args).unwrap())}).await.unwrap();
             clock.advance(jiff::SignedDuration::from_millis(350));
             // Run the actual registered handler with the real queued arguments.
             crate::integrations::run_trailing_fixture(app.clone(), job).await;
-            compare_phase(&app, id, &mut observer, &gold["snapshots"][2]).await;
+            compare_phase(&app, id, &gold["snapshots"][2]).await;
         }
         _ => unreachable!(),
     }
     assert_eq!(json!(returns), gold["returns"]);
-    observer.client.socket.close(None).await.unwrap();
-    observer.other.socket.close(None).await.unwrap();
-    println!("WS11 remaining streaming: {name}; state/jobs/complete socket frames match Rails");
 }
 #[tokio::test]
 async fn ws11_next2_stream_start_without_unreads() {

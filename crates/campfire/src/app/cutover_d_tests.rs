@@ -94,9 +94,9 @@ async fn cutover_d_wrong_totp_audits_failure_and_initial_session_stays_gated() {
     let verifier = a.db().read(|conn| Ok(conn.query_row(
         "SELECT json_extract(details,'$.verifier') FROM audit_logs WHERE action='sudo.confirm.failure' ORDER BY id DESC LIMIT 1", [], |r| r.get::<_,String>(0))?)).await.unwrap();
     assert_eq!(verifier, "totp");
-    let gated = b.write(Req::new(Method::POST, "/account/join_code")).await;
+    let gated = b.get("/account/audit_log.csv").await;
     assert_eq!(gated.status, StatusCode::FOUND);
-    assert_eq!(gated.location(), Some("http://campfire.test/app/sudo/new"));
+    assert_eq!(gated.location(), Some("http://campfire.test/sudo/new"));
 }
 
 #[tokio::test]
@@ -144,25 +144,18 @@ async fn sudo_at_minutes(minutes: i64) -> crate::controllers::presenters::test_s
     assert_eq!(confirmed.status, StatusCode::OK);
     assert_eq!(confirmed.json()["retry"], Value::Null);
     clock.advance(SignedDuration::from_mins(minutes));
-    b.write(Req::new(Method::POST, "/account/join_code")).await
+    b.get("/account/audit_log.csv").await
 }
 #[tokio::test]
-async fn cutover_d_fourteen_minute_confirmation_allows_real_join_code_post() {
+async fn cutover_d_fourteen_minute_confirmation_allows_audit_csv_download() {
     let response = sudo_at_minutes(14).await;
-    assert_eq!(response.status, StatusCode::FOUND);
-    assert_eq!(
-        response.location(),
-        Some("http://campfire.test/account/edit")
-    );
+    assert_eq!(response.status, StatusCode::OK);
 }
 #[tokio::test]
-async fn cutover_d_sixteen_minute_confirmation_gates_real_join_code_post() {
+async fn cutover_d_sixteen_minute_confirmation_gates_audit_csv_download() {
     let response = sudo_at_minutes(16).await;
     assert_eq!(response.status, StatusCode::FOUND);
-    assert_eq!(
-        response.location(),
-        Some("http://campfire.test/app/sudo/new")
-    );
+    assert_eq!(response.location(), Some("http://campfire.test/sudo/new"));
 }
 
 #[tokio::test]

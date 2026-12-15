@@ -1,40 +1,5 @@
 //! Users::PresencesController: a read-only, batched workspace presence/status poll.
-use crate::app::AppCtx;
-use crate::concerns::{self, Before};
-use campfire_db::models::workspace_presence_lease::Presence;
-use campfire_db::{UserStatusSettings, WorkspacePresenceLease};
-use campfire_kit::{Ctx, Error, Result, StatusCode};
-use serde_json::{Value, json};
-
-pub async fn show(c: &mut Ctx) -> Result {
-    concerns::before_actions(c, Before::default()).await?;
-    let value = c.param("ids").map(|p| p.to_json()).unwrap_or(Value::Null);
-    let values = match &value {
-        Value::Array(items) => items.as_slice(),
-        Value::Null => &[],
-        _ => std::slice::from_ref(&value),
-    };
-    // Ruby applies first(100) before SQL coercion/deduplication. Huge valid integers still
-    // consume a slot even though SQLite cannot have a matching primary key.
-    let ids: Vec<i64> = values
-        .iter()
-        .filter_map(integer_id)
-        .take(100)
-        .flatten()
-        .collect();
-    let now = c.app().db.env().now();
-    let presences = c.app().db.read(move |conn| {
-        let mut users = UserStatusSettings::for_ids(conn, &ids)?.into_values().filter(UserStatusSettings::active_human).collect::<Vec<_>>();
-        // Rails' primary-key IN query returns users in id order, independent of requested order.
-        users.sort_by_key(|user| user.user.id);
-        let ids: Vec<i64> = users.iter().map(|u| u.user.id).collect();
-        let states = WorkspacePresenceLease::presence_by_user_id(conn, &ids, now)?;
-        Ok(users.into_iter().map(|user| json!({"id":user.user.id,
-            "presence":user.effective_presence(states.get(&user.user.id).copied().unwrap_or(Presence::Offline)),
-            "status":user.status_text_display(now)})).collect::<Vec<_>>())
-    }).await.map_err(Error::internal)?;
-    c.json(StatusCode::OK, &json!({"presences":presences}))
-}
+use serde_json::Value;
 
 /// Integer(value, exception: false), including Ruby's base autodetection. Some(None) is a
 /// valid integer outside SQLite's signed-64-bit key range; None is invalid input.

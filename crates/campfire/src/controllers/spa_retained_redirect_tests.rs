@@ -377,7 +377,10 @@ async fn gates_send_only_page_navigations_to_the_spa_pages() {
     let mut david = app.sign_in(DAVID).await;
     assert_eq!(
         david
-            .write(Req::new(Method::POST, "/account/join_code"))
+            .write(Req::new(
+                Method::POST,
+                "/account/bots/394959859/github_connection"
+            ))
             .await
             .location(),
         Some("http://campfire.test/app/sudo/new")

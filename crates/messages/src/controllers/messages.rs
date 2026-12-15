@@ -5,14 +5,13 @@
 
 pub mod boosts;
 pub mod by_bots;
-pub mod pins;
+
 pub mod rendered;
-pub use crate::controllers::presenters::message_freshness as freshness;
 pub use crate::controllers::presenters::message_payload as payload;
 
 use campfire_db::{Job as _, Message, NewMessage, Room, Timeline};
 use campfire_kit::format;
-use campfire_kit::{Ctx, Error, Param, Result, StatusCode, halt, permit_keys};
+use campfire_kit::{Ctx, Error, Param, Result, StatusCode, halt};
 use campfire_storage::{Blob, Staged};
 
 use crate::app::AppCtx;
@@ -54,138 +53,6 @@ pub async fn index(c: &mut Ctx) -> Result {
     c.redirect_to(&c.url_for(&format!("/app/r/{}", room.id)))
 }
 
-/// `create`: `set_room` runs inside the action, and a room that's gone renders `room_not_found`.
-pub async fn create(c: &mut Ctx) -> Result {
-    before_actions(c, Before::default()).await?;
-    match create_action(c).await {
-        Err(Error::NotFound) => render_room_not_found(c).await,
-        Err(error) => render_record_invalid(c, error),
-        response => response,
-    }
-}
-
-async fn create_action(c: &mut Ctx) -> Result {
-    let room = set_root_room(c).await?;
-    if c.params
-        .get("message")
-        .is_some_and(|value| !matches!(value, Param::Null | Param::Hash(_)))
-    {
-        return Err(Error::internal(anyhow::anyhow!(
-            "message parameters do not support dig"
-        )));
-    }
-    // Rails checks retries before validating or staging the new payload.
-    let raw_client_id = c
-        .params
-        .get("message")
-        .and_then(|message| message.get("client_message_id"));
-    let client_id = raw_client_id.and_then(string_column);
-    let lookup_id = raw_client_id
-        .filter(|value| value.is_present())
-        .and(client_id.clone());
-    let (room_id, creator_id) = (room.id, require_current_user(c)?.id);
-    let duplicate = match lookup_id {
-        Some(id) => c
-            .app()
-            .db
-            .read(move |conn| Message::find_duplicate(conn, room_id, creator_id, &id))
-            .await
-            .map_err(db_error)?,
-        None => None,
-    };
-    let _message = if let Some(duplicate) = duplicate {
-        let app = c.app().clone();
-        let message = duplicate.clone();
-        let refreshes = c
-            .app()
-            .db
-            .read(move |conn| {
-                campfire_runtime::presenters::broadcast_refreshes(conn, &app, &message)
-            })
-            .await
-            .map_err(db_error)?;
-        campfire_runtime::presenters::refresh_after_render(&c.app().db, refreshes).await;
-        duplicate
-    } else {
-        let attributes = human_message_params_with_client_id(c, Some(&room), client_id).await?;
-        let (message, held) = create_message(c, &room, attributes).await?;
-        broadcast_create(c, &room, &message).await?;
-        if held {
-            release_webhooks(c, &message).await;
-        }
-        message
-    };
-
-    Ok(c.head(StatusCode::CREATED))
-}
-
-pub async fn update(c: &mut Ctx) -> Result {
-    before_actions(c, Before::default()).await?;
-    let room = set_root_room(c).await?;
-    let message = set_message(c, &room).await?;
-    ensure_can_edit(c, &message)?;
-    let message = match update_root_message(c, &room, message).await {
-        Ok(message) => message,
-        Err(error) => return render_record_invalid(c, error),
-    };
-    let drive_given = c
-        .params
-        .get("message")
-        .and_then(|params| params.get("drive_file_ids"))
-        .is_some();
-    rendered::broadcast_edit(c, &room, &message, drive_given).await?;
-
-    match c.respond_to(&[&format::HTML, &format::JSON])? {
-        f if *f == format::JSON => {
-            let viewer = require_current_user(c)?.clone();
-            let base = c.url_for("");
-            let data = present(c, move |presenter| {
-                payload::message(presenter, &message, &viewer, &base)
-            })
-            .await?;
-            // This human `render json:` response leaves HTML entities raw (root Rails oracle).
-            Ok(c.render(
-                StatusCode::OK,
-                &format::JSON,
-                serde_json::to_string(&data).map_err(Error::internal)?,
-            ))
-        }
-        _ => {
-            let url = c.url_for(&campfire_routes::room_message(room.id, message.id));
-            c.redirect_to(&url)
-        }
-    }
-}
-
-/// The actions menu reads viewer capabilities and saved/reaction state on every request.
-pub async fn actions(c: &mut Ctx) -> Result {
-    before_actions(c, Before::default()).await?;
-    let room = set_root_room(c).await?;
-    let message = set_message(c, &room).await?;
-    let viewer = require_current_user(c)?.clone();
-    let base = c.url_for("");
-    c.set_header("cache-control", "no-store");
-    let data = present(c, move |presenter| {
-        payload::actions(presenter, &message, &viewer, &base)
-    })
-    .await?;
-    Ok(c.render(
-        StatusCode::OK,
-        &format::JSON,
-        serde_json::to_string(&serde_json::json!({"actions": data})).map_err(Error::internal)?,
-    ))
-}
-
-pub async fn destroy(c: &mut Ctx) -> Result {
-    before_actions(c, Before::default()).await?;
-    let room = set_root_room(c).await?;
-    let message = set_message(c, &room).await?;
-    ensure_can_delete(c, &message)?;
-    destroy_message(c, &room, &message).await?;
-
-    Ok(c.head(StatusCode::NO_CONTENT))
-}
-
 // --- Before-actions and params --------------------------------------------------------------------
 
 /// `RoomScoped`: a membership in an alive room, including during deferred deletion.
@@ -195,31 +62,6 @@ pub async fn set_root_room(c: &mut Ctx) -> Result<Room> {
         return Err(Error::NotFound);
     }
     Ok(room)
-}
-
-/// Preview renders the normal Markdown presentation without persisting any rows.
-pub async fn preview(c: &mut Ctx) -> Result {
-    before_actions(c, Before::default()).await?;
-    let room = set_root_room(c).await?;
-    let message = c.params.require("message")?;
-    let permitted = message.permit(&permit_keys(&["markdown_source"]));
-    let source = permitted
-        .get("markdown_source")
-        .ok_or_else(|| Error::ParameterMissing("markdown_source".into()))?;
-    let source = source
-        .as_str()
-        .ok_or_else(|| Error::internal(anyhow::anyhow!("markdown_source has no length")))?
-        .to_owned();
-    if source.chars().count() > campfire_db::message::SOURCE_LIMIT {
-        let body = campfire_presentation::helpers::to_rails_json(
-            &serde_json::json!({"error": "Markdown is limited to 50,000 characters"}),
-        );
-        return Ok(c.render(StatusCode::UNPROCESSABLE_ENTITY, &format::JSON, body));
-    }
-    let html = render_preview(c, room.id, source).await?;
-    let body =
-        serde_json::to_string(&serde_json::json!({"html": html})).map_err(Error::internal)?;
-    Ok(c.render(StatusCode::OK, &format::JSON, body))
 }
 
 /// `messages#preview`'s rendering: `source` as a message in `room_id` would present it.
@@ -321,180 +163,6 @@ pub struct MessageParams {
 }
 
 /// `params.require(:message).permit(:body, :attachment, :client_message_id)`
-fn message_params(c: &Ctx) -> Result<MessageParams> {
-    let message = c.params.require("message")?;
-    let permitted = message.permit(&permit_keys(&[
-        "body",
-        "attachment",
-        "client_message_id",
-        "markdown_source",
-    ]));
-    let text = |key: &str| {
-        permitted
-            .get(key)
-            .and_then(Param::as_str)
-            .map(str::to_string)
-    };
-    Ok(MessageParams {
-        body: text("body"),
-        markdown_source: text("markdown_source"),
-        attachment: attachment_assignment(&permitted)?,
-        attachment_policy: AttachmentPolicy::SignedBlob {
-            actor_id: Some(require_current_user(c)?.id),
-        },
-        client_message_id: text("client_message_id"),
-        ..Default::default()
-    })
-}
-
-/// Threads let the model validate their reply target; roots first scope it to root_messages.
-pub(crate) async fn human_message_params(
-    c: &Ctx,
-    root_room: Option<&Room>,
-) -> Result<MessageParams> {
-    let client_id = c
-        .params
-        .get("message")
-        .and_then(|message| message.get("client_message_id"))
-        .and_then(string_column);
-    human_message_params_with_client_id(c, root_room, client_id).await
-}
-
-/// Create callers cast once before the retry lookup and pass that same column value here.
-/// Raw `blank?` still controls lookup: false persists as "f" but never deduplicates.
-pub async fn human_message_params_with_client_id(
-    c: &Ctx,
-    root_room: Option<&Room>,
-    client_id: Option<String>,
-) -> Result<MessageParams> {
-    let message = c.params.require("message")?;
-    if message.as_hash().is_none() {
-        return Err(Error::internal(anyhow::anyhow!(
-            "message parameters do not support permit"
-        )));
-    }
-    let mut attributes = message_params(c)?;
-    let permitted = message.permit(&permit_keys(&[
-        "markdown_source",
-        "client_message_id",
-        "reply_to_message_id",
-        "reply_notify_author",
-    ]));
-    attributes.markdown_source = permitted.get("markdown_source").and_then(string_column);
-    attributes.client_message_id = client_id;
-    if attributes.markdown_source.is_some() {
-        attributes.body = None;
-    }
-    if let Some(value) = permitted
-        .get("reply_to_message_id")
-        .filter(|value| value.is_present())
-    {
-        attributes.reply_to_message_id = if let Some(room) = root_room {
-            let id = value
-                .to_s()
-                .as_deref()
-                .and_then(cast_integer)
-                .ok_or(Error::NotFound)?;
-            let room_id = room.id;
-            Some(
-                c.app()
-                    .db
-                    .read(move |conn| Message::find_in(conn, Timeline::Room(room_id), id))
-                    .await
-                    .map_err(db_error)?
-                    .id,
-            )
-        } else {
-            Some(value.to_s().as_deref().and_then(cast_integer).unwrap_or(0))
-        };
-    }
-    if let Some(value) = permitted.get("reply_notify_author") {
-        if value.is_null() || value.as_str() == Some("") {
-            return Err(Error::internal(anyhow::anyhow!(
-                "reply_notify_author violates NOT NULL"
-            )));
-        }
-        attributes.reply_notify_author = Some(!matches!(
-            value.to_s().as_deref(),
-            Some("false" | "FALSE" | "f" | "F" | "0" | "off" | "OFF")
-        ));
-    }
-    if let Some(raw) = message.get("drive_file_ids") {
-        let Param::Array(ids) = raw else {
-            return Err(invalid_drive_file_ids());
-        };
-        for id in ids {
-            let Some(id) = id.to_s() else {
-                return Err(invalid_drive_file_ids());
-            };
-            // Ruby String#strip removes ASCII whitespace and NUL, not Unicode spaces.
-            let id = id.trim_matches([' ', '\t', '\r', '\n', '\x0b', '\x0c', '\0']);
-            if id.chars().all(char::is_whitespace) {
-                continue;
-            }
-            if !campfire_db::message::valid_drive_file_id(id) {
-                return Err(invalid_drive_file_ids());
-            }
-            if !attributes.drive_file_ids.iter().any(|stored| stored == id) {
-                attributes.drive_file_ids.push(id.to_owned());
-            }
-        }
-    }
-    Ok(attributes)
-}
-
-/// `assign_attributes` + `save!` on the human edit endpoint. Bot updates keep their own seam.
-async fn update_root_message(c: &Ctx, room: &Room, message: Message) -> Result<Message> {
-    update_human_message(c, Some(room), None, message).await
-}
-
-pub async fn update_human_message(
-    c: &Ctx,
-    root_room: Option<&Room>,
-    thread_id: Option<i64>,
-    message: Message,
-) -> Result<Message> {
-    let attributes = human_message_params(c, root_room).await?;
-    let params = c.params.require("message")?;
-    let scalar = params.permit(&permit_keys(&[
-        "client_message_id",
-        "reply_to_message_id",
-        "reply_notify_author",
-    ]));
-    let attachment = if let Some(assignment) = attributes.attachment {
-        let staged = stage_attachment(c, assignment).await?;
-        if matches!(staged, Assignment::Invalid) {
-            return Err(invalid_attachment());
-        }
-        Some(staged)
-    } else {
-        None
-    };
-    let changes = campfire_db::MessageChanges {
-        mention_inviter_id: Some(require_current_user(c)?.id),
-        clear_markdown_source: attributes.markdown_source.is_none(),
-        markdown_source: attributes.markdown_source,
-        body: attributes.body,
-        client_message_id: scalar.get("client_message_id").map(string_column),
-        reply_to_message_id: scalar
-            .get("reply_to_message_id")
-            .map(|_| attributes.reply_to_message_id),
-        reply_notify_author: attributes.reply_notify_author,
-        drive_file_ids: params
-            .get("drive_file_ids")
-            .map(|_| attributes.drive_file_ids),
-        ..Default::default()
-    };
-    apply_human_edit(
-        c,
-        thread_id,
-        message.id,
-        changes,
-        EditFiles::Legacy(attachment),
-    )
-    .await
-}
-
 /// The SPA's Markdown edit with an optional diff to its files and Drive attachments.
 pub async fn update_markdown_source(
     c: &Ctx,
@@ -510,41 +178,15 @@ pub async fn update_markdown_source(
         actor_id,
     )
     .await?;
-    apply_human_edit(
-        c,
-        message.thread_id,
-        message.id,
-        changes,
-        EditFiles::Add(files),
-    )
-    .await
-}
-
-enum EditFiles {
-    Legacy(Option<Assignment<Staged>>),
-    Add(Vec<Assignment<Staged>>),
-}
-
-/// The write half of [`update_human_message`]: a locked thread refuses, a rich-text message
-/// edited into Markdown keeps its attachments, then `assign_attributes` + `save!`.
-async fn apply_human_edit(
-    c: &Ctx,
-    thread_id: Option<i64>,
-    id: i64,
-    mut changes: campfire_db::MessageChanges,
-    files: EditFiles,
-) -> Result<Message> {
+    let thread_id = message.thread_id;
+    let id = message.id;
     let app = c.app().clone();
     let host = Some(c.request.host());
-    let actor_id = require_current_user(c)?.id;
     let id = c
         .app()
         .db
         .write(move |tx| {
-            let mut message = match &files {
-                EditFiles::Legacy(_) => Message::find(tx.conn(), id)?,
-                EditFiles::Add(_) => Message::find_reachable(tx.conn(), actor_id, id)?,
-            };
+            let mut message = Message::find_reachable(tx.conn(), actor_id, id)?;
             if let Some(thread_id) = thread_id {
                 let thread = campfire_db::ChannelThread::find(tx.conn(), thread_id)?;
                 if !thread.readable_by(tx.conn(), actor_id)? {
@@ -568,36 +210,14 @@ async fn apply_human_edit(
                         .map_err(|error| campfire_db::Error::Other(error.to_string()))?,
                 );
             }
-            let blobs = match files {
-                EditFiles::Legacy(None) => Vec::new(),
-                EditFiles::Legacy(Some(assignment)) => {
-                    let blob = attachment_blob(
-                        tx,
-                        assignment,
-                        AttachmentPolicy::SignedBlob {
-                            actor_id: Some(actor_id),
-                        },
-                        "attachment",
-                    )?;
-                    message.replace_attachment_for(
-                        tx,
-                        blob.as_ref().map(|blob| blob.id),
-                        actor_id,
-                    )?;
-                    blob.into_iter().collect()
-                }
-                EditFiles::Add(files) => {
-                    let blobs = attachment_blobs(
-                        tx,
-                        files,
-                        AttachmentPolicy::OwnedUpload {
-                            uploader_id: actor_id,
-                        },
-                    )?;
-                    changes.add_attachment_blob_ids = blobs.iter().map(|blob| blob.id).collect();
-                    blobs
-                }
-            };
+            let blobs = attachment_blobs(
+                tx,
+                files,
+                AttachmentPolicy::OwnedUpload {
+                    uploader_id: actor_id,
+                },
+            )?;
+            changes.add_attachment_blob_ids = blobs.iter().map(|blob| blob.id).collect();
             message.edit(tx, changes)?;
             for blob in &blobs {
                 attachments::enqueue_analysis(tx, blob);
@@ -611,12 +231,6 @@ async fn apply_human_edit(
         .read(move |conn| Message::find(conn, id))
         .await
         .map_err(db_error)
-}
-
-fn invalid_drive_file_ids() -> Error {
-    let mut errors = campfire_db::Errors::default();
-    errors.add("drive_attachments", "includes an invalid file id");
-    db_error(campfire_db::Error::RecordInvalid(errors))
 }
 
 /// Active Record string/text column assignment (verified by the Rails model probes).
@@ -737,21 +351,6 @@ pub fn paging_anchor(
 }
 
 // --- Creating, updating, destroying ---------------------------------------------------------------
-
-/// `@room.messages.create_with_attachment!(attributes)`: the message (with its uploaded blob, in
-/// one transaction), then `process_attachment`. The upload's file is copied into storage and the
-/// body canonicalized before the transaction. Root media processing follows the commit;
-/// thread media processing stays inside `post_message!`'s transaction, as in Rails.
-/// `@room.messages.create!` and, in its transaction, `deliver_webhooks_to_bots`: the webhook
-/// jobs are held until the caller has broadcast the message ([`release_webhooks`]).
-pub(crate) async fn create_message(
-    c: &Ctx,
-    room: &Room,
-    attributes: MessageParams,
-) -> Result<(Message, bool)> {
-    let (outcome, held) = create_message_outcome(c, room, None, attributes, false, false).await?;
-    Ok((created_message(outcome)?, held))
-}
 
 pub async fn create_message_into(
     c: &Ctx,
@@ -1470,15 +1069,4 @@ impl Presentation {
         crate::controllers::presenters::refresh_after_render(&self.app.db, refreshes).await;
         Ok(value)
     }
-}
-
-async fn render_room_not_found(c: &mut Ctx) -> Result {
-    if c.format()?
-        .is_some_and(|requested| *requested != format::HTML)
-    {
-        return Err(Error::internal(anyhow::anyhow!(
-            "Unsupported missing-room response format"
-        )));
-    }
-    Ok(c.head(StatusCode::OK))
 }

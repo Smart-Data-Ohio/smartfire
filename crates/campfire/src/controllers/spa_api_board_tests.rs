@@ -1,5 +1,4 @@
-//! The board API follows the classic board relation and write authority, and every writer
-//! publishes the JSON twin of the classic board row on the room's sync topic.
+//! Board posts, work filters and sync events.
 
 use std::time::Duration;
 
@@ -1638,22 +1637,6 @@ async fn spa_api_board_ordinary_thread_tags_follow_classic_settings_authority_an
     sql(&a, format!("UPDATE users SET role=0 WHERE id={KEVIN}; UPDATE channel_threads SET work_status='planned',work_owner_id={KEVIN} WHERE id=1")).await;
     let mut david = a.sign_in(DAVID).await;
     let mut kevin = a.sign_in(KEVIN).await;
-    let classic = format!("/rooms/{DESIGNERS}/threads/1.json");
-    let reply = david
-        .write(json_body(
-            Method::PATCH,
-            &classic,
-            &json!({"thread": {"tags": "Classic, api"}}),
-        ))
-        .await;
-    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
-    assert_eq!(
-        a.db()
-            .read(|conn| ChannelThread::find(conn, 1)?.tag_names(conn))
-            .await
-            .unwrap(),
-        ["api", "classic"]
-    );
     let api_path = "/api/v1/threads/1/work";
     let reply = kevin
         .write(json_body(
@@ -1747,12 +1730,13 @@ async fn spa_api_board_reply_publishes_updated_reply_count_and_activity_on_room_
 }
 
 #[tokio::test]
-async fn spa_api_board_classic_html_json_agent_and_mcp_creation_publish_created_once() {
+async fn spa_api_board_agent_and_mcp_creation_publish_created_once() {
     let a = app(true).await.expect("the frozen default seed");
     crate::controllers::agent_http_tests::initialize(&a).await;
     grant_bender(&a).await;
     let (addr, server) = serve(&a).await;
     let mut david = a.sign_in(DAVID).await;
+
     let jason = a.sign_in(JASON).await;
     let mut sync = Sync::connect(
         addr,
@@ -1761,28 +1745,16 @@ async fn spa_api_board_classic_html_json_agent_and_mcp_creation_publish_created_
     )
     .await;
     sync.welcome().await;
-    for (index, name) in [
-        "Classic HTML post",
-        "Classic JSON post",
-        "Agent REST post",
-        "MCP post",
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    for (index, name) in ["Agent REST post", "MCP post"].into_iter().enumerate() {
         let reply = match index {
-            0 => david.write(Req::new(Method::POST, &format!("/rooms/{BOARD}/threads")).header("accept", "text/html").form(&[("thread[name]", name), ("thread[tags]", "classic, rust")])).await,
-            1 => david.write(json_body(Method::POST, &format!("/rooms/{BOARD}/threads.json"), &json!({"thread": {"name": name, "tags": "classic, rust"}}))).await,
-            2 => a.anonymous().send(json_body(Method::POST, &format!("/rooms/{BOARD}/agents/posts"), &json!({"title": name, "tags": ["agent", "rust"]})).header("authorization", &format!("Bearer {}", crate::controllers::agent_http_tests::SECRET))).await,
-            3 => a.anonymous().send(json_body(Method::POST, "/agents/mcp", &json!({"jsonrpc": "2.0", "id": 13, "method": "tools/call", "params": {"name": "create_board_post", "arguments": {"room_id": BOARD, "title": name, "tags": ["agent", "rust"]}}})).header("authorization", &format!("Bearer {}", crate::controllers::agent_http_tests::SECRET))).await,
+            0 => a.anonymous().send(json_body(Method::POST, &format!("/rooms/{BOARD}/agents/posts"), &json!({"title": name, "tags": ["agent", "rust"]})).header("authorization", &format!("Bearer {}", crate::controllers::agent_http_tests::SECRET))).await,
+            1 => a.anonymous().send(json_body(Method::POST, "/agents/mcp", &json!({"jsonrpc": "2.0", "id": 13, "method": "tools/call", "params": {"name": "create_board_post", "arguments": {"room_id": BOARD, "title": name, "tags": ["agent", "rust"]}}})).header("authorization", &format!("Bearer {}", crate::controllers::agent_http_tests::SECRET))).await,
             _ => unreachable!(),
         };
-        if index == 0 {
-            assert!(reply.status.is_redirection(), "{}", reply.text());
-        } else {
+        {
             assert_eq!(
                 reply.status,
-                if index == 3 {
+                if index == 1 {
                     StatusCode::OK
                 } else {
                     StatusCode::CREATED
@@ -1808,15 +1780,8 @@ async fn spa_api_board_classic_html_json_agent_and_mcp_creation_publish_created_
             unreachable!()
         };
         assert_eq!(thread.name, name);
-        assert_eq!(thread.creator_id, if index < 2 { DAVID } else { BENDER });
-        assert_eq!(
-            thread.work.as_ref().unwrap().tags,
-            if index < 2 {
-                vec!["classic", "rust"]
-            } else {
-                vec!["agent", "rust"]
-            }
-        );
+        assert_eq!(thread.creator_id, BENDER);
+        assert_eq!(thread.work.as_ref().unwrap().tags, vec!["agent", "rust"]);
         no_more(
             &a,
             &mut david,
@@ -1830,7 +1795,7 @@ async fn spa_api_board_classic_html_json_agent_and_mcp_creation_publish_created_
 }
 
 #[tokio::test]
-async fn spa_api_board_classic_and_agent_tag_writes_publish_new_tags_once() {
+async fn spa_api_board_agent_tag_writes_publish_new_tags_once() {
     let a = app(true).await.expect("the frozen default seed");
     crate::controllers::agent_http_tests::initialize(&a).await;
     grant_bender(&a).await;
@@ -1839,25 +1804,6 @@ async fn spa_api_board_classic_and_agent_tag_writes_publish_new_tags_once() {
     let jason = a.sign_in(JASON).await;
     let mut sync = Sync::connect(addr, &jason.cookie_header(), &topics(BLOCKED)).await;
     sync.welcome().await;
-    let reply = david
-        .write(json_body(
-            Method::PATCH,
-            &format!("/rooms/{BOARD}/threads/{BLOCKED}.json"),
-            &json!({"thread": {"tags": "Classic, api"}}),
-        ))
-        .await;
-    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
-    for thread in both_updates(&mut sync, BLOCKED).await {
-        assert_eq!(thread.work.as_ref().unwrap().tags, ["api", "classic"]);
-    }
-    no_more(
-        &a,
-        &mut david,
-        &mut sync,
-        updated(BLOCKED),
-        "board-classic-tags-marker",
-    )
-    .await;
     let reply = a
         .anonymous()
         .send(
@@ -2125,4 +2071,50 @@ async fn private_board_posts_filter_tags_counts_and_pagination_before_serializat
             assert!(!reply.text().contains("Hidden board"));
         }
     }
+}
+
+#[tokio::test]
+async fn board_creation_rolls_back_every_row_when_the_atomic_job_insert_fails() {
+    async fn counts(app: &TestApp) -> Vec<i64> {
+        app.db()
+            .read(|conn| {
+                [
+                    "channel_threads",
+                    "messages",
+                    "thread_memberships",
+                    "thread_tags",
+                    "work_thread_events",
+                    "agent_events",
+                    "activity_items",
+                    "background_jobs",
+                ]
+                .iter()
+                .map(|table| {
+                    Ok(conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))?)
+                })
+                .collect()
+            })
+            .await
+            .unwrap()
+    }
+    let app = app(true)
+        .await
+        .expect("default seed required")
+        .without_job_runner()
+        .await;
+    let mut browser = app.sign_in(DAVID).await;
+    app.db().write(|tx| {
+        tx.conn().execute("UPDATE memberships SET involvement='everything' WHERE room_id=? AND user_id=?",(BOARD,JASON))?;
+        tx.conn().execute_batch("CREATE TRIGGER ws12_reject_job BEFORE INSERT ON background_jobs BEGIN SELECT RAISE(ABORT,'WS12 rejects atomic job'); END")?;
+        Ok(())
+    }).await.unwrap();
+    let before = counts(&app).await;
+    let response=browser.write(json_body(Method::POST,&format!("/api/v1/rooms/{BOARD}/posts"),&json!({"name":"Rollback post","ownerId":BENDER,"status":"planned","tags":["atomic"],"message":brief("board-rollback","Brief")}))).await;
+    assert_eq!(
+        response.status,
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "{}",
+        response.text()
+    );
+    assert_eq!(counts(&app).await, before);
 }

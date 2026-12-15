@@ -1052,13 +1052,10 @@ async fn ws17_durable_test_notification_decrypts_with_the_rails_payload_even_in_
     let reply = browser
         .write(Req::new(
             Method::POST,
-            &format!("/users/me/push_subscriptions/{id}/test_notifications"),
+            &format!("/api/v1/settings/push_subscriptions/{id}/test"),
         ))
         .await;
-    assert_eq!(
-        reply.location(),
-        Some("http://campfire.test/users/me/push_subscriptions")
-    );
+    assert_eq!(reply.status.as_u16(), 204);
     let body: String=db.read(|c|Ok(c.query_row("SELECT json_extract(arguments,'$.body') FROM background_jobs WHERE job_class='Push::Subscription::TestNotificationJob'",[],|r|r.get(0))?)).await.unwrap();
     test.booted.jobs.shutdown(Duration::from_secs(5)).await;
     db.write(|tx|{tx.conn().execute_batch("DROP TRIGGER ws17_hold_test_push")?;tx.conn().execute("UPDATE background_jobs SET run_at=? WHERE job_class='Push::Subscription::TestNotificationJob'",[tx.now()])?;Ok(())}).await.unwrap();

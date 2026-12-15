@@ -1,18 +1,7 @@
 //! The nine previously deferred poll/quote controller behaviors with integrated WS11 invocation.
 use crate::controllers::presenters::test_support::*;
-use axum::http::{Method, StatusCode};
-use campfire_db::Message;
-use serde_json::{Value, json};
+use serde_json::Value;
 
-fn oracle() -> Value {
-    serde_json::from_str(include_str!(
-        "../../../../../vectors/messaging/quote_integration.json"
-    ))
-    .unwrap()
-}
-async fn app() -> TestApp {
-    app_rows(oracle()["rows"].clone()).await
-}
 pub(super) async fn app_rows(rows: Value) -> TestApp {
     app_rows_with_job_runner(rows, false).await
 }
@@ -84,90 +73,6 @@ pub(super) async fn insert_rows(app: &TestApp, rows: Value) {
                     )?;
                 }
             }
-            Ok(())
-        })
-        .await
-        .unwrap();
-}
-fn id(key: &str, i: usize) -> i64 {
-    oracle()[key][i].as_i64().unwrap()
-}
-
-fn write(method: Method, path: String, body: Value) -> Req {
-    Req::new(method, &path)
-        .header("content-type", "application/json")
-        .body(serde_json::to_vec(&body).unwrap())
-}
-
-#[tokio::test]
-async fn deleting_source_clears_cards_and_touches_quoting_message() {
-    let app = app().await;
-    let source = id("sources", 1);
-    let quote = id("quotes", 1);
-    app.db()
-        .write(move |tx| {
-            tx.conn().execute(
-                "UPDATE messages SET updated_at='2026-03-01 16:00:00' WHERE id=?",
-                [quote],
-            )?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-
-    let response = app
-        .david()
-        .write(
-            Req::new(
-                Method::DELETE,
-                &format!("/rooms/{ALL_TALK}/messages/{source}"),
-            )
-            .header("accept", "text/vnd.turbo-stream.html"),
-        )
-        .await;
-    assert_eq!(
-        response.status,
-        StatusCode::NO_CONTENT,
-        "{}",
-        response.text()
-    );
-    app.db()
-        .read(move |conn| {
-            assert_eq!(
-                conn.query_row(
-                    "SELECT count(*) FROM message_references WHERE message_id=?",
-                    [quote],
-                    |r| r.get::<_, i64>(0)
-                )?,
-                0
-            );
-            assert!(
-                Message::find(conn, quote)?.updated_at.jiff()
-                    > "2026-03-01T16:00:00Z".parse().unwrap()
-            );
-            Ok(())
-        })
-        .await
-        .unwrap();
-}
-#[tokio::test]
-async fn editing_plain_message_to_add_permalink_replaces_its_own_container() {
-    let app = app().await;
-    let message = oracle()["empty"].as_i64().unwrap();
-    let source = id("sources", 1);
-
-    let response=app.david().write(write(Method::PATCH,format!("/rooms/{QUIET_CORNER}/messages/{message}"),json!({"message":{"markdown_source":format!("now quoting /rooms/{ALL_TALK}/@{source}")}}))).await;
-    assert_eq!(response.status, StatusCode::FOUND, "{}", response.text());
-    app.db()
-        .read(move |conn| {
-            assert_eq!(
-                conn.query_row(
-                    "SELECT referenced_message_id FROM message_references WHERE message_id=?",
-                    [message],
-                    |r| r.get::<_, i64>(0)
-                )?,
-                source
-            );
             Ok(())
         })
         .await

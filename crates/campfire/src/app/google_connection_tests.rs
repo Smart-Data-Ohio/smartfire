@@ -928,7 +928,7 @@ async fn spa_boot(b: &mut Browser<'_>) -> Value {
 
 #[tokio::test]
 async fn google_connection_outcomes_return_to_the_spa_with_their_flash_whatever_was_chosen() {
-    use campfire_db::models::user::ui_preference::{self, UiPreference};
+    use crate::test_support::ui_preference::{self, UiPreference};
     for preference in [UiPreference::Classic, UiPreference::Next] {
         let a = TestApp::boot_seed_with_env(
             "default",

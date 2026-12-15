@@ -38,12 +38,7 @@ async fn email_and_new_password_require_the_existing_password_before_any_write()
     b.get("/users/me/profile").await;
     let before = a.db().read(|c| User::find(c, DAVID)).await.unwrap();
     let response = b
-        .write(Req::new(Method::PATCH, "/users/me/profile").form(&[
-            ("user[email_address]", "ws9-reviewed@example.test"),
-            ("user[password]", "proposed-password"),
-            ("user[name]", "Submitted name"),
-            ("user[bio]", "Submitted bio"),
-        ]))
+        .write(Req::new(Method::PATCH, "/api/v1/settings/profile").json_body(&serde_json::json!({"emailAddress": "ws9-reviewed@example.test", "password": "proposed-password", "name": "Submitted name", "bio": "Submitted bio"})))
         .await;
     assert_eq!(
         response.status,
@@ -52,7 +47,6 @@ async fn email_and_new_password_require_the_existing_password_before_any_write()
         response.text()
     );
     assert_eq!(a.db().read(|c| User::find(c, DAVID)).await.unwrap(), before);
-    assert!(response.body.is_empty());
 }
 
 #[tokio::test]
@@ -61,12 +55,9 @@ async fn self_changed_email_persists_marker_and_audit_for_rails_rollback() {
     let mut b = a.sign_in(DAVID).await;
     b.get("/users/me/profile").await;
     let response = b
-        .write(Req::new(Method::PATCH, "/users/me/profile").form(&[
-            ("user[email_address]", "ws9-reviewed@example.test"),
-            ("user[current_password]", "secret123456"),
-        ]))
+        .write(Req::new(Method::PATCH, "/api/v1/settings/profile").json_body(&serde_json::json!({"emailAddress": "ws9-reviewed@example.test", "currentPassword": "secret123456"})))
         .await;
-    assert_eq!(response.status, StatusCode::FOUND);
+    assert_eq!(response.status, StatusCode::OK);
     if let Ok(path) = std::env::var("WS9_PROFILE_ROLLBACK_DB") {
         let source: String = a
             .db()
@@ -188,138 +179,6 @@ async fn audits(a: &TestApp) -> Value {
         .unwrap()
 }
 #[tokio::test]
-async fn profile_guard_fields_errors_and_security_writes_match_pinned_rails() {
-    for method in [Method::PUT, Method::PATCH] {
-        for (name, case) in vectors()["profile"].as_object().unwrap() {
-            let a = app().await;
-            a.db()
-                .write(|tx| {
-                    tx.conn().execute("DELETE FROM audit_logs", [])?;
-                    TwoFactorRememberedDevice::revoke_all(tx, DAVID)?;
-                    TwoFactorRememberedDevice::create_for(
-                        tx,
-                        DAVID,
-                        Some(CHROME),
-                        Some("127.0.0.1"),
-                    )?;
-                    Ok(())
-                })
-                .await
-                .unwrap();
-            if name == "passwordless" || name == "unicode_case_only" {
-                let passwordless = name == "passwordless";
-                a.db()
-                    .write(move |tx| {
-                        if passwordless {
-                            tx.conn().execute(
-                                "UPDATE users SET password_digest=NULL WHERE id=?",
-                                [DAVID],
-                            )?;
-                        } else {
-                            tx.conn().execute(
-                                "UPDATE users SET email_address='STRASSE@example.test' WHERE id=?",
-                                [DAVID],
-                            )?;
-                        }
-                        Ok(())
-                    })
-                    .await
-                    .unwrap();
-            }
-            let before = a.db().read(|c| User::find(c, DAVID)).await.unwrap();
-            let mut b = a.sign_in(DAVID).await;
-            let mut request = Req::new(method.clone(), "/users/me/profile")
-                .header("user-agent", CHROME)
-                .header("x-forwarded-for", "127.0.0.1");
-            if case["params"]
-                .as_object()
-                .unwrap()
-                .values()
-                .any(|v| !v.is_string())
-            {
-                request = request
-                    .header("content-type", "application/json")
-                    .body(json!({"user": case["params"]}).to_string());
-            } else {
-                let fields: Vec<(String, String)> = case["params"]
-                    .as_object()
-                    .unwrap()
-                    .iter()
-                    .map(|(k, v)| (format!("user[{k}]"), v.as_str().unwrap().into()))
-                    .collect();
-                let pairs: Vec<_> = fields
-                    .iter()
-                    .map(|(k, v)| (k.as_str(), v.as_str()))
-                    .collect();
-                request = request.form(&pairs);
-            }
-            let response = b.write(request).await;
-            assert_eq!(
-                response.status.as_u16(),
-                case["status"].as_u64().unwrap() as u16,
-                "{name}: {}",
-                response.text()
-            );
-            if response.status == StatusCode::FOUND {
-                assert_eq!(
-                    response.location(),
-                    Some("http://campfire.test/users/me/profile"),
-                    "{name}"
-                );
-            }
-            let saved = a.db().read(|c| User::find(c, DAVID)).await.unwrap();
-            if name == "new_is_not_current" || name == "original_new_is_not_current" {
-                assert!(
-                    saved.authenticate("secret123456"),
-                    "existing password remains authenticatable after refused profile write"
-                );
-            }
-            assert_eq!(json!(saved.email_address), case["email"], "{name}");
-            assert_eq!(json!(saved.name), case["name"], "{name}");
-            assert_eq!(json!(saved.bio), case["bio"], "{name}");
-            assert_eq!(
-                json!(saved.password_digest != before.password_digest),
-                case["password_changed"],
-                "{name}"
-            );
-            let (marker, allowed): (Option<campfire_db::Timestamp>, bool) = a
-                .db()
-                .read(|c| {
-                    Ok(c.query_row(
-                        "SELECT email_self_changed_at,google_email_link_allowed FROM users WHERE id=?",
-                        [DAVID],
-                        |r| Ok((r.get(0)?, r.get(1)?)),
-                    )?)
-                })
-                .await
-                .unwrap();
-            assert_eq!(
-                marker.map(|t| t.jiff()),
-                case["marker"]
-                    .as_str()
-                    .map(|v| v.parse::<jiff::Timestamp>().unwrap()),
-                "{name}"
-            );
-            assert_eq!(json!(allowed), case["allowed"], "{name}");
-            assert_eq!(audits(&a).await, case["audits"], "{name}");
-            let device_count = a
-                .db()
-                .read(|c| Ok(TwoFactorRememberedDevice::for_user(c, DAVID)?.len()))
-                .await
-                .unwrap();
-            assert_eq!(
-                device_count,
-                if case["password_changed"] == true {
-                    0
-                } else {
-                    1
-                },
-                "{name}"
-            );
-        }
-    }
-}
-#[tokio::test]
 async fn password_failure_rows_collapse_filter_and_cap_exactly_like_rails() {
     let a = app().await;
     a.db()
@@ -424,13 +283,7 @@ async fn rejected_profile_security_audit_rolls_back_every_change_and_marker() {
         let mut b = a.sign_in(DAVID).await;
         b.get("/users/me/profile").await;
         let response = b
-            .write(Req::new(Method::PATCH, "/users/me/profile").form(&[
-                ("user[email_address]", "ws9-reviewed@example.test"),
-                ("user[current_password]", "secret123456"),
-                ("user[password]", "proposed-password"),
-                ("user[name]", "Submitted name"),
-                ("user[bio]", "Submitted bio"),
-            ]))
+            .write(Req::new(Method::PATCH, "/api/v1/settings/profile").json_body(&serde_json::json!({"emailAddress": "ws9-reviewed@example.test", "currentPassword": "secret123456", "password": "proposed-password", "name": "Submitted name", "bio": "Submitted bio"})))
             .await;
         assert_eq!(
             response.status,

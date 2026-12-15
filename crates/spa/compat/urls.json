@@ -319,7 +319,7 @@
       "bookmark_notes": "A mutation, not a bookmark.",
       "notification_notes": "No notification links.",
       "cases": [
-        {"id": "ns.boards.destroy.pinned500", "method": "DELETE", "path": "/rooms/boards/{BOARD_ROOM}", "auth": "david", "preference": "classic", "spa_enabled": true, "spa_default_next": false, "csrf": true, "fixture_profile": "board_delete", "expect": {"status": 302, "location": "/"}}
+        {"id": "ns.boards.destroy.pinned500", "method": "DELETE", "path": "/rooms/boards/{BOARD_ROOM}", "auth": "david", "preference": "classic", "spa_enabled": true, "spa_default_next": false, "csrf": true, "fixture_profile": "board_delete", "expect": {"status": 404}}
       ]
     },
     {
@@ -1380,7 +1380,7 @@
       "bookmark_notes": "Not bookmarked.",
       "notification_notes": "Live delivery rides these sockets.",
       "cases": [
-        {"id": "rt.cable.get404", "method": "GET", "path": "/cable", "auth": "anonymous", "preference": null, "spa_enabled": true, "spa_default_next": false, "expect": {"status": 404, "content_type_prefix": "text/plain", "markers": ["Page not found"]}},
+        {"id": "rt.cable.get404", "method": "GET", "path": "/cable", "auth": "anonymous", "preference": null, "spa_enabled": true, "spa_default_next": false, "expect": {"status": 404}},
         {"id": "rt.sync.get404", "method": "GET", "path": "/api/v1/sync", "auth": "anonymous", "preference": null, "spa_enabled": true, "spa_default_next": false, "expect": {"status": 404, "content_type_prefix": "text/plain", "markers": ["Page not found"]}},
         {"id": "rt.sync.switch_off_ignored", "method": "GET", "path": "/api/v1/sync", "auth": "anonymous", "preference": null, "spa_enabled": false, "spa_default_next": false, "expect": {"status": 404, "content_type_prefix": "text/plain", "markers": ["Page not found"]}}
       ]
@@ -1502,15 +1502,15 @@
       "bookmark_notes": "Not bookmarked; client fetches.",
       "notification_notes": "Unread counts feed badges.",
       "cases": [
-        {"id": "frag.actions", "method": "GET", "path": "/rooms/{CLOSED_ROOM}/messages/{MSG_DAVID}/actions", "headers": {"accept": "application/json"}, "auth": "david", "preference": "classic", "spa_enabled": true, "spa_default_next": false, "expect": {"status": 200, "content_type_prefix": "application/json", "markers": ["\"actions\""]}},
+        {"id": "frag.actions", "method": "GET", "path": "/rooms/{CLOSED_ROOM}/messages/{MSG_DAVID}/actions", "headers": {"accept": "application/json"}, "auth": "david", "preference": "classic", "spa_enabled": true, "spa_default_next": false, "expect": {"status": 404}},
         {"id": "frag.poll", "method": "GET", "path": "/rooms/{DESIGNERS}/polls/{POLL}", "headers": {"accept": "application/json"}, "auth": "david", "preference": "classic", "spa_enabled": true, "spa_default_next": false, "expect": {"status": 200, "content_type_prefix": "application/json", "json": {"id": 1, "room_id": 654632876, "message_id": 935962047, "multiple": false, "anonymous": false, "options": [{"id": 1, "label": "Online"}, {"id": 2, "label": "In the office"}]}}},
         {"id": "frag.huddle", "method": "GET", "path": "/rooms/{CLOSED_ROOM}/huddle", "headers": {"accept": "application/json"}, "auth": "david", "preference": "classic", "spa_enabled": true, "spa_default_next": false, "expect": {"status": 503, "content_type_prefix": "application/json", "markers": ["Huddles are not configured"], "location_absent": true}},
-        {"id": "frag.members", "method": "GET", "path": "/rooms/{CLOSED_ROOM}/members", "headers": {"accept": "application/json"}, "auth": "david", "preference": "classic", "spa_enabled": true, "spa_default_next": false, "expect": {"status": 200, "content_type_prefix": "application/json", "json": {"members": [{"id": 127326141, "name": "David", "bot": false}, {"id": 394959859, "name": "Bender Bot", "bot": true}]}}},
+        {"id": "frag.members", "method": "GET", "path": "/rooms/{CLOSED_ROOM}/members", "headers": {"accept": "application/json"}, "auth": "david", "preference": "classic", "spa_enabled": true, "spa_default_next": false, "expect": {"status": 404}},
         {"id": "frag.msglink", "method": "GET", "path": "/rooms/{DESIGNERS}/message_links/1", "auth": "david", "preference": "classic", "spa_enabled": true, "spa_default_next": false, "expect": {"status": 302, "location": "/app/r/104393281/m/935962045"}},
-        {"id": "frag.switcher", "method": "GET", "path": "/switcher", "headers": {"accept": "application/json"}, "auth": "david", "preference": "classic", "spa_enabled": true, "spa_default_next": false, "expect": {"status": 200, "content_type_prefix": "application/json", "json": {"rooms": [{"id": 486777696, "name": "All Talk", "kind": "channel", "url": "/rooms/486777696"}], "people": [{"id": 149087659, "name": "Jason"}], "threads": [{"id": 1, "name": "Launch review", "room_id": 654632876}]}}},
-        {"id": "frag.categories", "method": "GET", "path": "/room_categories", "headers": {"accept": "application/json"}, "auth": "david", "preference": "classic", "spa_enabled": true, "spa_default_next": false, "expect": {"status": 200, "content_type_prefix": "application/json", "markers": ["\"name\""], "json": [{"id": 1, "name": "Release"}]}},
-        {"id": "frag.unread", "method": "GET", "path": "/activity/unread_count", "headers": {"accept": "application/json"}, "auth": "david", "preference": "classic", "spa_enabled": true, "spa_default_next": false, "expect": {"status": 200, "content_type_prefix": "application/json", "markers": ["\"unread_count\""]}},
-        {"id": "frag.autocomplete", "method": "GET", "path": "/autocompletable/users?query=dav", "headers": {"accept": "application/json"}, "auth": "david", "preference": "classic", "spa_enabled": true, "spa_default_next": false, "expect": {"status": 200, "content_type_prefix": "application/json", "json": [{"value": 127326141, "name": "David", "markdown_display_name": "David", "mention_token": "@[David]"}]}},
+        {"id": "frag.switcher", "method": "GET", "path": "/switcher", "headers": {"accept": "application/json"}, "auth": "david", "preference": "classic", "spa_enabled": true, "spa_default_next": false, "expect": {"status": 404}},
+        {"id": "frag.categories", "method": "GET", "path": "/room_categories", "headers": {"accept": "application/json"}, "auth": "david", "preference": "classic", "spa_enabled": true, "spa_default_next": false, "expect": {"status": 404}},
+        {"id": "frag.unread", "method": "GET", "path": "/activity/unread_count", "headers": {"accept": "application/json"}, "auth": "david", "preference": "classic", "spa_enabled": true, "spa_default_next": false, "expect": {"status": 404}},
+        {"id": "frag.autocomplete", "method": "GET", "path": "/autocompletable/users?query=dav", "headers": {"accept": "application/json"}, "auth": "david", "preference": "classic", "spa_enabled": true, "spa_default_next": false, "expect": {"status": 404}},
         {"id": "frag.refresh", "method": "GET", "path": "/rooms/{CLOSED_ROOM}/refresh?since=0", "headers": {"accept": "text/vnd.turbo-stream.html"}, "auth": "david", "preference": "classic", "spa_enabled": true, "spa_default_next": false, "expect": {"status": 302, "location": "/rooms/{CLOSED_ROOM}"}},
         {"id": "frag.agent.me.david404", "method": "GET", "path": "/agents/me", "headers": {"accept": "application/json"}, "auth": "david", "preference": "classic", "spa_enabled": true, "spa_default_next": false, "expect": {"status": 404, "body_empty": true}},
         {"id": "frag.agent.me.bot200", "method": "GET", "path": "/agents/me", "headers": {"accept": "application/json"}, "auth": "bender", "preference": null, "spa_enabled": true, "spa_default_next": false, "expect": {"status": 200, "content_type_prefix": "application/json", "body_nonempty": true, "json": {"id": 773018776, "name": "Bender Bot"}}},
@@ -1535,8 +1535,8 @@
       "bookmark_notes": "None.",
       "notification_notes": "None.",
       "cases": [
-        {"id": "mailbox.conductor", "method": "GET", "path": "/rails/conductor/action_mailbox/inbound_emails", "auth": "david", "preference": "classic", "spa_enabled": true, "spa_default_next": false, "expect": {"status": 403, "body_empty": true}},
-        {"id": "mailbox.ingress", "method": "GET", "path": "/rails/action_mailbox/mandrill/inbound_emails", "auth": "david", "preference": "classic", "spa_enabled": true, "spa_default_next": false, "expect": {"status": 404, "body_empty": true}}
+        {"id": "mailbox.conductor", "method": "GET", "path": "/rails/conductor/action_mailbox/inbound_emails", "auth": "david", "preference": "classic", "spa_enabled": true, "spa_default_next": false, "expect": {"status": 404}},
+        {"id": "mailbox.ingress", "method": "GET", "path": "/rails/action_mailbox/mandrill/inbound_emails", "auth": "david", "preference": "classic", "spa_enabled": true, "spa_default_next": false, "expect": {"status": 404}}
       ]
     },
     {

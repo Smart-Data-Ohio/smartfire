@@ -138,9 +138,7 @@ fn direct_routes_build_what_rails_does() {
 
 #[test]
 fn the_table_has_every_route() {
-    // Approved Rails #163 adds status edit to the pin's 469 routes. The full JSON is
-    // regenerated from 2e20b24c by reference-tools/users/verify_goldens.py.
-    assert_eq!(TABLE.len(), 470);
+    assert_eq!(TABLE.len(), 260);
     let status_edit = TABLE
         .iter()
         .find(|r| r.name == Some("edit_user_status"))
@@ -198,8 +196,4 @@ fn default_parameters_match_rails_positional_and_nil_semantics() {
     assert!(failed.is_empty(), "{failed:#?}");
     // Exercise both entry points: the reviewer also calls path(), without keyword options.
     assert_eq!(USER_PROFILE.path(&[&7]), "/users/7/profile");
-    assert_eq!(
-        USER_PUSH_SUBSCRIPTION.path(&[&42, &9]),
-        "/users/42/push_subscriptions/9"
-    );
 }

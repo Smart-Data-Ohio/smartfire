@@ -11,15 +11,7 @@ use campfire_kit::{Ctx, Error, ParamMap, Result, StatusCode, permit_keys};
 use rusqlite::types::Value;
 
 use crate::app::AppCtx;
-use crate::concerns::{self, Before, cast_integer};
 use crate::net::{Network, guard};
-
-pub async fn create(c: &mut Ctx) -> Result {
-    c.wrap_parameters("push_subscription", None);
-    concerns::before_actions(c, Before::default()).await?;
-    let user_id = concerns::require_current_user(c)?.id;
-    enroll(c, user_id).await
-}
 
 /// The classic save path after the caller has authenticated the owner and supplied its params.
 pub async fn enroll(c: &mut Ctx, user_id: i64) -> Result {
@@ -178,25 +170,6 @@ enum Enrolled {
     Inserted,
     OverlapTouched,
     OverlapRefused,
-}
-
-/// `@push_subscriptions.destroy_by(id: params[:id])`
-pub async fn destroy(c: &mut Ctx) -> Result {
-    concerns::before_actions(c, Before::default()).await?;
-    let user_id = concerns::require_current_user(c)?.id;
-    if let Some(id) = c.param_str("id").and_then(cast_integer) {
-        c.app()
-            .db
-            .write(move |tx| match PushSubscription::find(tx.conn(), id) {
-                Ok(subscription) if subscription.user_id == user_id => subscription.destroy(tx),
-                Ok(_) | Err(campfire_db::Error::RecordNotFound(_)) => Ok(()),
-                Err(error) => Err(error),
-            })
-            .await
-            .map_err(Error::internal)?;
-    }
-    let location = c.url_for(&campfire_routes::user_push_subscriptions());
-    c.redirect_to(&location)
 }
 
 /// `params.require(:push_subscription).permit(:endpoint, :p256dh_key, :auth_key)`

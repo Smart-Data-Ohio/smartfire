@@ -1,11 +1,10 @@
 //! Shared HTTP seams for the message features, kept separate from message-root ownership.
 
 use crate::app::AppCtx;
-use crate::concerns::{self, cast_integer, require_current_user};
-pub use crate::controllers::presenters::message_parts::poll_view;
+use crate::concerns::{self, require_current_user};
 use crate::controllers::presenters::page::db_error;
 pub use crate::controllers::presenters::params::param_string;
-use campfire_db::{Message, Role, Room, Timestamp};
+use campfire_db::{Role, Room, Timestamp};
 use campfire_kit::{Ctx, Error, Param, Redirect, Result, StatusCode, halt};
 
 pub async fn room(c: &mut Ctx) -> Result<Room> {
@@ -23,21 +22,6 @@ pub fn active_human(c: &Ctx) -> Result<()> {
         return halt(concerns::head(StatusCode::FORBIDDEN));
     }
     Ok(())
-}
-
-pub async fn reachable_message(c: &mut Ctx) -> Result<Message> {
-    c.rescue_not_found();
-    let user_id = require_current_user(c)?.id;
-    let id = c
-        .param("message_id")
-        .and_then(Param::to_s)
-        .and_then(|raw| cast_integer(&raw))
-        .ok_or(Error::NotFound)?;
-    c.app()
-        .db
-        .read(move |conn| Message::find_reachable(conn, user_id, id))
-        .await
-        .map_err(db_error)
 }
 
 pub fn redirect(
@@ -64,18 +48,6 @@ pub fn redirect(
             ..Default::default()
         },
     )
-}
-
-pub fn errors_json(errors: &campfire_db::Errors) -> serde_json::Value {
-    let mut map = serde_json::Map::new();
-    for (attribute, message) in &errors.0 {
-        map.entry((*attribute).to_owned())
-            .or_insert_with(|| serde_json::json!([]))
-            .as_array_mut()
-            .unwrap()
-            .push(message.clone().into());
-    }
-    serde_json::json!({"errors": map})
 }
 
 pub fn sentence(errors: &campfire_db::Errors) -> String {
@@ -146,15 +118,3 @@ pub fn json_time_in_zone(time: Timestamp, zone: &jiff::tz::TimeZone) -> String {
 
 #[cfg(test)]
 mod relative_split_input_tests;
-
-/// Presentation strings use WS11's shared wide-time renderer; view models never
-/// narrow an accepted database timestamp through Jiff.
-pub fn html_datetime(
-    at: campfire_db::Timestamp,
-    zone: &campfire_presentation::time::Zone,
-) -> String {
-    rails_compat::datetime::render(at, zone.tz(), true)
-}
-pub fn html_long(at: campfire_db::Timestamp, zone: &campfire_presentation::time::Zone) -> String {
-    rails_compat::datetime::format(at, zone.tz(), "%B %d, %Y %H:%M")
-}

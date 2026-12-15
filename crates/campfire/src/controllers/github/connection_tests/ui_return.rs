@@ -3,7 +3,7 @@ use super::*;
 #[tokio::test]
 async fn github_callback_returns_to_the_spa_integrations_whatever_was_chosen_in_every_handled_outcome()
  {
-    use campfire_db::models::user::ui_preference::{self, UiPreference};
+    use crate::test_support::ui_preference::{self, UiPreference};
     for enabled in [false, true] {
         for preference in [UiPreference::Classic, UiPreference::Next] {
             for outcome in ["success", "expired", "cancelled", "rejected", "unreachable"] {

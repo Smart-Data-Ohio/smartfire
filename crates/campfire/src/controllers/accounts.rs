@@ -7,10 +7,7 @@ pub use campfire_people::controllers::accounts::*;
 mod mutation_tests;
 
 #[cfg(test)]
-mod attachment_tests;
-
-#[cfg(test)]
-mod original_control_tests;
+pub(crate) mod attachment_tests;
 
 #[cfg(test)]
 pub(crate) mod audit_logs {
@@ -25,11 +22,8 @@ pub(crate) mod audit_logs {
 pub(crate) mod bots {
     pub(crate) use campfire_people::controllers::accounts::bots::*;
 
-    mod access_boundary_tests;
     mod casting_followups_tests;
     mod coercion_tests;
-    mod interleaving_tests;
-    mod mutation_boundary_tests;
     mod normalized_tests;
     mod render_replay_tests;
 }

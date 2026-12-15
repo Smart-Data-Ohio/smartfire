@@ -1025,39 +1025,6 @@ impl Browser {
         .await
     }
 
-    async fn post(
-        &mut self,
-        path: &str,
-        accept: &str,
-        fields: &[(&str, &str)],
-    ) -> (axum::http::StatusCode, String) {
-        let body = fields
-            .iter()
-            .map(|(k, v)| {
-                format!(
-                    "{}={}",
-                    campfire_presentation::helpers::url::cgi_escape(k),
-                    campfire_presentation::helpers::url::cgi_escape(v)
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("&");
-        let session = self
-            .cookies
-            .get(campfire_kit::session::SESSION_KEY)
-            .expect("a page established the browser's session");
-        let token = crate::controllers::presenters::test_support::masked_session_token(
-            &self.secrets,
-            session,
-        )
-        .expect("the page gave the session a CSRF token");
-        let request = axum::http::Request::post(path)
-            .header(campfire_kit::csrf::HEADER, token)
-            .header("accept", accept)
-            .header("content-type", "application/x-www-form-urlencoded");
-        self.send(request, body).await
-    }
-
     /// A JSON call as the SPA makes it, with the session's token in `X-CSRF-Token`.
     async fn post_json(
         &mut self,
@@ -1187,13 +1154,8 @@ async fn a_posted_message_and_its_webhooks_commit_together() {
         axum::http::StatusCode::OK,
         "completed enrollment: {body}"
     );
-    let path = format!("/rooms/{room}/messages");
-    let post = |n: &'static str| {
-        [
-            ("message[body]", "<p>Hello bot</p>"),
-            ("message[client_message_id]", n),
-        ]
-    };
+    let path = format!("/api/v1/rooms/{room}/messages");
+    let post = |n: &str| serde_json::json!({"markdownSource":"Hello bot","clientMessageId":n});
     let messages = || count(&app, "SELECT count(*) FROM messages");
 
     const REJECT: &str = "CREATE TRIGGER ws3_reject_webhooks BEFORE INSERT ON background_jobs WHEN NEW.job_class = 'Bot::WebhookJob' BEGIN SELECT RAISE(ABORT, 'webhooks rejected'); END";
@@ -1201,9 +1163,7 @@ async fn a_posted_message_and_its_webhooks_commit_together() {
         .write(|tx| Ok(tx.conn().execute_batch(REJECT)?))
         .await
         .unwrap();
-    let (status, _) = browser
-        .post(&path, "text/vnd.turbo-stream.html", &post("rejected"))
-        .await;
+    let (status, _) = browser.post_json(&path, post("rejected")).await;
     assert!(status.is_server_error(), "{status}");
     assert_eq!(
         (messages(), jobs(&app).len()),
@@ -1219,9 +1179,7 @@ async fn a_posted_message_and_its_webhooks_commit_together() {
         .await
         .unwrap();
 
-    let (status, body) = browser
-        .post(&path, "text/vnd.turbo-stream.html", &post("posted"))
-        .await;
+    let (status, body) = browser.post_json(&path, post("posted")).await;
     assert_eq!(status, axum::http::StatusCode::CREATED, "{body}");
     assert_eq!(messages(), 1);
     let now = app.db.env().now();
@@ -1245,9 +1203,7 @@ async fn a_posted_message_and_its_webhooks_commit_together() {
         .write(|tx| Ok(tx.conn().execute_batch(KEEP_HELD)?))
         .await
         .unwrap();
-    let (status, body) = browser
-        .post(&path, "text/vnd.turbo-stream.html", &post("held"))
-        .await;
+    let (status, body) = browser.post_json(&path, post("held")).await;
     assert_eq!(status, axum::http::StatusCode::CREATED, "{body}");
     assert_eq!(messages(), 2);
     let webhook = jobs(&app)
@@ -2242,18 +2198,18 @@ fn event_sink_does_not_keep_a_stopped_cable_server_alive() {
         }
     }
     #[async_trait::async_trait]
-    impl campfire_cable::Authenticate<crate::channels::CableUser> for Auth {
+    impl campfire_cable::Authenticate<campfire_app::cable::CableUser> for Auth {
         async fn connect(
             &self,
             _: &campfire_cable::ConnectRequest,
-        ) -> Option<crate::channels::CableUser> {
+        ) -> Option<campfire_app::cable::CableUser> {
             None
         }
     }
     let dropped = Arc::new(AtomicBool::new(false));
     let config = RunnerConfig::new(vec![campfire_jobs::QueueConfig::new("default", 1)]);
     let (sink, _pending) = Jobs::new(&Registry::new(), &config).unwrap();
-    let cable = Cable::builder(campfire_cable::Config::default(), Auth(dropped.clone())).build();
+    let cable = Cable::new(campfire_cable::Config::default(), Auth(dropped.clone()));
     sink.set_cable(cable.clone());
     assert!(!dropped.load(Ordering::SeqCst));
     drop(cable);

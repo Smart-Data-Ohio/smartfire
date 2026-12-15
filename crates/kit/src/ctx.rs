@@ -1185,27 +1185,15 @@ fn rack_etag(response: &mut Response, digestible: bool, session_bound: bool) {
         || response.headers.contains_key(header::ETAG)
         || response.headers.contains_key(header::LAST_MODIFIED);
     let digests = matches!(response.status.as_u16(), 200 | 201) && !skip;
-    if let Body::Bytes(bytes) = &response.body {
-        // A page with cached fragments splits at them. Any other page that's digested anyway is one
-        // text part, so the SHA-256 it already needs also keys its stored gzip piece: a page that
-        // renders the same (the sidebar, say) compresses once instead of on every request.
-        let parts = if response.cached_fragments.is_empty() {
-            None
-        } else {
-            PageParts::new(bytes, &response.cached_fragments)
-        };
-        let whole = digests && !session_bound;
-        response.page_parts = parts
-            .or_else(|| if whole { PageParts::whole(bytes) } else { None })
-            .map(std::sync::Arc::new);
-    }
     if digests
         && let Body::Bytes(bytes) = &response.body
         && !bytes.is_empty()
     {
-        // A page of cached fragments hashes its parts' digests rather than the whole body.
+        if !session_bound {
+            response.page_parts = PageParts::whole(bytes).map(std::sync::Arc::new);
+        }
         let hex = match &response.page_parts {
-            Some(parts) => parts.etag(bytes),
+            Some(parts) => parts.etag(),
             None => hex::encode(Sha256::digest(bytes)),
         };
         response.headers.insert(

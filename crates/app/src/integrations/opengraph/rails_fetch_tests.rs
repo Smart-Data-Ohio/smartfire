@@ -1,8 +1,10 @@
-//! One native case for each pinned test/models/opengraph/fetch_test.rb test.
+//! Native cases for test/models/opengraph/fetch_test.rb and local fetch regressions.
 use super::*;
 use crate::integrations::{
     net::{BoxFuture, Dialer},
-    test_support::{FakeResolver, FakeServer, MappingDialer, Route, network},
+    test_support::{
+        FakeResolver, FakeServer, MappingDialer, Route, network, trickling_server_with_ready,
+    },
 };
 use std::{
     collections::HashSet,
@@ -314,4 +316,281 @@ async fn ws15e_rails_opengraph_head_content_type() {
         Some("image/png".into())
     );
     assert_eq!(server.received()[0].method, "HEAD");
+}
+
+/// www.example.com, at a fake public address that connects to `server`.
+fn network_to(server: SocketAddr) -> Network {
+    let resolver = Arc::new(FakeResolver::new([(
+        "www.example.com",
+        vec!["93.184.216.34"],
+    )]));
+    let dialer = Arc::new(MappingDialer {
+        public: HashSet::from(["93.184.216.34".parse().unwrap()]),
+        to: server,
+        dialed: Mutex::new(Vec::new()),
+    });
+    network(resolver, dialer)
+}
+
+// Regression tests for our fork's fetch contract (local sockets only).
+#[tokio::test]
+async fn ws15e_follows_relative_redirects() {
+    let server = FakeServer::start_ws15e(vec![
+        Route::new("GET", "www.example.com", "/start", 302).header("Location", "/final"),
+        Route::new("GET", "www.example.com", "/final", 200)
+            .header("Content-Type", "text/html")
+            .body("ok"),
+    ])
+    .await;
+    let url = campfire_richtext::uri::parse("http://www.example.com/start").unwrap();
+    assert_eq!(
+        fetch_document(
+            &network_to(server.addr),
+            &url,
+            "93.184.216.34".parse().unwrap()
+        )
+        .await
+        .unwrap(),
+        Some(b"ok".to_vec())
+    );
+}
+
+#[tokio::test]
+async fn ws15e_denies_missing_and_invalid_redirect_locations() {
+    for location in [
+        None,
+        Some(""),
+        Some(" "),
+        Some("http://bad host/"),
+        Some("javascript:alert(1)"),
+    ] {
+        let mut route = Route::new("GET", "www.example.com", "/", 302);
+        if let Some(location) = location {
+            route = route.header("Location", location);
+        }
+        let server = FakeServer::start_ws15e(vec![route]).await;
+        let url = campfire_richtext::uri::parse("http://www.example.com/").unwrap();
+        assert!(
+            matches!(
+                fetch_document(
+                    &network_to(server.addr),
+                    &url,
+                    "93.184.216.34".parse().unwrap()
+                )
+                .await,
+                Err(FetchError::RedirectDenied)
+            ),
+            "{location:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn ws15e_honors_zero_and_three_redirect_budgets() {
+    let routes = (0..=4)
+        .map(|i| {
+            if i == 3 {
+                Route::new("GET", "www.example.com", &format!("/{i}"), 200)
+                    .header("Content-Type", "text/html")
+                    .body("ok")
+            } else {
+                Route::new("GET", "www.example.com", &format!("/{i}"), 302)
+                    .header("Location", &format!("http://www.example.com/{}", i + 1))
+            }
+        })
+        .collect();
+    let server = FakeServer::start_ws15e(routes).await;
+    let net = network_to(server.addr);
+    let ip = "93.184.216.34".parse().unwrap();
+    let start = campfire_richtext::uri::parse("http://www.example.com/0").unwrap();
+    let options = FetchOptions {
+        max_redirects: 0,
+        deadline: None,
+    };
+    assert!(matches!(
+        fetch_document_with(&net, &start, ip, options).await,
+        Err(FetchError::TooManyRedirects)
+    ));
+    assert_eq!(server.received().len(), 1);
+    let options = FetchOptions {
+        max_redirects: 3,
+        deadline: None,
+    };
+    assert_eq!(
+        fetch_document_with(&net, &start, ip, options)
+            .await
+            .unwrap(),
+        Some(b"ok".to_vec())
+    );
+    assert_eq!(server.received().len(), 5);
+}
+
+#[test]
+fn ws15e_deadline_covers_body_reads() {
+    use futures_util::FutureExt;
+    use std::time::Duration;
+    crate::integrations::test_support::with_paused_time("OpenGraph body-read deadline", async {
+        let (server, ready) = trickling_server_with_ready(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n",
+        )
+        .await;
+        let net = network_to(server);
+        let url = campfire_richtext::uri::parse("http://www.example.com/").unwrap();
+        let deadline = Duration::from_millis(150);
+        let options = FetchOptions {
+            max_redirects: 3,
+            deadline: Some(deadline),
+        };
+        let started = tokio::time::Instant::now();
+        let fetching = fetch_document_with(&net, &url, "93.184.216.34".parse().unwrap(), options);
+        tokio::pin!(fetching);
+        tokio::select! {
+            biased;
+            outcome = &mut fetching => panic!("trickling body fetch finished before its deadline: {outcome:?}"),
+            ready = ready => ready.expect("trickling server must send its first response byte"),
+        }
+        assert_eq!(
+            started.elapsed(),
+            Duration::ZERO,
+            "clock advanced during TCP setup"
+        );
+        tokio::time::advance(deadline - Duration::from_millis(1)).await;
+        tokio::time::sleep_until(started + deadline - Duration::from_millis(1)).await;
+        assert!(
+            fetching.as_mut().now_or_never().is_none(),
+            "body fetch finished before 150 ms"
+        );
+        tokio::time::advance(Duration::from_millis(1)).await;
+        tokio::time::sleep_until(started + deadline).await;
+        assert!(
+            matches!(
+                fetching.as_mut().now_or_never(),
+                Some(Err(FetchError::Deadline))
+            ),
+            "body fetch ignored its 150 ms deadline"
+        );
+        assert_eq!(started.elapsed(), deadline);
+    });
+}
+
+#[tokio::test]
+async fn ws15e_pins_each_redirect_and_refuses_private_targets() {
+    let server = FakeServer::start_ws15e(vec![
+        Route::new("GET", "www.example.com", "/", 302)
+            .header("Location", "http://cdn.example.com/image"),
+        Route::new("GET", "cdn.example.com", "/image", 200)
+            .header("Content-Type", "text/html")
+            .body("ok"),
+        Route::new("GET", "www.example.com", "/private", 302)
+            .header("Location", "http://2130706433/secret"),
+        Route::new("GET", "127.0.0.1", "/secret", 200)
+            .header("Content-Type", "text/html")
+            .body("secret"),
+    ])
+    .await;
+    let resolver = Arc::new(FakeResolver::new([(
+        "www.example.com",
+        vec!["93.184.216.34"],
+    )]));
+    resolver.set(
+        "cdn.example.com",
+        vec![
+            vec!["93.184.216.35".parse().unwrap()],
+            vec!["127.0.0.1".parse().unwrap()],
+        ],
+    );
+    let dialer = Arc::new(MappingDialer {
+        public: HashSet::from([
+            "93.184.216.34".parse().unwrap(),
+            "93.184.216.35".parse().unwrap(),
+        ]),
+        to: server.addr,
+        dialed: Mutex::new(Vec::new()),
+    });
+    let net = network(resolver.clone(), dialer.clone());
+    let url = campfire_richtext::uri::parse("http://www.example.com/").unwrap();
+    assert_eq!(
+        fetch_document(&net, &url, "93.184.216.34".parse().unwrap())
+            .await
+            .unwrap(),
+        Some(b"ok".to_vec())
+    );
+    assert_eq!(resolver.lookups(), ["cdn.example.com"]);
+    let dialed: Vec<String> = dialer
+        .dialed
+        .lock()
+        .unwrap()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(dialed, ["93.184.216.34:80", "93.184.216.35:80"]);
+    let url = campfire_richtext::uri::parse("http://www.example.com/private").unwrap();
+    assert!(matches!(
+        fetch_document(&net, &url, "93.184.216.34".parse().unwrap()).await,
+        Err(FetchError::Guard(_))
+    ));
+    assert_eq!(server.received().len(), 3);
+}
+
+#[tokio::test]
+async fn ws15e_rejects_private_redirect_before_dialing() {
+    let server = FakeServer::start_ws15e(vec![
+        Route::new("GET", "www.example.com", "/", 302)
+            .header("Location", "http://2130706433/secret"),
+        Route::new("GET", "2130706433", "/secret", 200)
+            .header("Content-Type", "text/html")
+            .body("secret"),
+    ])
+    .await;
+    let net = network_to(server.addr);
+    let url = campfire_richtext::uri::parse("http://www.example.com/").unwrap();
+    assert!(matches!(
+        fetch_document(&net, &url, "93.184.216.34".parse().unwrap()).await,
+        Err(FetchError::Guard(_))
+    ));
+    assert_eq!(server.received().len(), 1);
+}
+
+#[test]
+fn ws15e_retries_header_eof_once_unless_a_deadline_is_armed() {
+    crate::integrations::test_support::with_paused_time("header EOF retry policy", async {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        for deadline in [None, Some(std::time::Duration::from_secs(1))] {
+            let listener = crate::integrations::test_support::ws15e_listener().await;
+            let address = listener.local_addr().unwrap();
+            let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let log = count.clone();
+            let server = tokio::spawn(async move {
+                while let Ok((mut stream, _)) = listener.accept().await {
+                    let _ = stream.read(&mut [0; 4096]).await;
+                    if log.fetch_add(1, std::sync::atomic::Ordering::SeqCst) > 0 {
+                        let _ = stream
+                            .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+                            .await;
+                    }
+                    let _ = stream.shutdown().await;
+                }
+            });
+            let url = campfire_richtext::uri::parse("http://www.example.com/").unwrap();
+            let options = FetchOptions {
+                max_redirects: 3,
+                deadline,
+            };
+            let result = fetch_document_with(
+                &network_to(address),
+                &url,
+                "93.184.216.34".parse().unwrap(),
+                options,
+            )
+            .await;
+            if deadline.is_some() {
+                assert!(result.is_err());
+                assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 1);
+            } else {
+                assert_eq!(result.unwrap(), Some(b"ok".to_vec()));
+                assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 2);
+            }
+            server.abort();
+        }
+    });
 }

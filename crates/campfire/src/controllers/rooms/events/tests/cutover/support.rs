@@ -1,6 +1,5 @@
 use super::super::*;
-use campfire_db::models::calendar_event::changes::EventChanges;
-use campfire_db::{ActivityItem, Room, RoomType, fixtures};
+use campfire_db::{ActivityItem, fixtures};
 use std::sync::Arc;
 pub(super) fn id(label: &str) -> i64 {
     fixtures::identify(label)
@@ -51,98 +50,12 @@ pub(super) async fn rows(app: &TestApp, eid: i64) -> Vec<CalendarEvent> {
         .await
         .unwrap()
 }
-pub(super) async fn count(app: &TestApp) -> i64 {
-    app.db()
-        .read(|c| Ok(c.query_row("SELECT COUNT(*) FROM events", [], |r| r.get(0))?))
-        .await
-        .unwrap()
-}
 pub(super) async fn item(app: &TestApp, eid: i64, user: i64) -> ActivityItem {
     app.db()
         .read(move |c| ActivityItem::find_by_user_and_source(c, user, "Event", eid))
         .await
         .unwrap()
         .unwrap()
-}
-pub(super) async fn series(app: &TestApp, title: &str, organizer: i64) -> CalendarEvent {
-    series_at(
-        app,
-        title,
-        organizer,
-        "2026-09-24 15:30:00",
-        "2026-09-24 16:30:00",
-        "2026-10-08",
-    )
-    .await
-}
-pub(super) async fn series_at(
-    app: &TestApp,
-    title: &str,
-    organizer: i64,
-    start: &str,
-    end: &str,
-    until: &str,
-) -> CalendarEvent {
-    let title = title.to_owned();
-    let start = Timestamp::parse_db(start);
-    let end = Timestamp::parse_db(end);
-    let until = until.parse().unwrap();
-    app.db()
-        .write(move |tx| {
-            CalendarEvent::create(
-                tx,
-                NewCalendarEvent {
-                    room_id: id("designers"),
-                    organizer_id: organizer,
-                    title,
-                    starts_at: start,
-                    ends_at: end,
-                    time_zone: "UTC".into(),
-                    recurrence_rule: Some("weekly".into()),
-                    recurrence_until: Some(until),
-                    ..Default::default()
-                },
-            )
-        })
-        .await
-        .unwrap()
-}
-pub(super) async fn venue(
-    app: &TestApp,
-    kind: RoomType,
-    name: &str,
-    creator: i64,
-    users: &[i64],
-) -> i64 {
-    let name = name.to_owned();
-    let users = users.to_vec();
-    app.db()
-        .write(move |tx| Room::create_for(tx, kind, Some(&name), creator, &users))
-        .await
-        .unwrap()
-        .id
-}
-pub(super) async fn set_venue(app: &TestApp, eid: i64, vid: i64) {
-    app.db()
-        .write(move |tx| {
-            CalendarEvent::update(
-                tx,
-                eid,
-                EventChanges {
-                    venue_room_id: Some(Some(vid)),
-                    ..Default::default()
-                },
-            )
-        })
-        .await
-        .unwrap();
-}
-pub(super) async fn respond(app: &TestApp, eid: i64, user: i64, response: &str) {
-    let response = response.to_owned();
-    app.db()
-        .write(move |tx| CalendarEvent::respond(tx, eid, user, &response, false))
-        .await
-        .unwrap();
 }
 pub(super) async fn item_rows(
     app: &TestApp,
@@ -152,16 +65,4 @@ pub(super) async fn item_rows(
 ) -> Vec<(i64, String)> {
     let kind = kind.map(str::to_owned);
     app.db().read(move |c|{let mut q=c.prepare("SELECT source_id,event_type FROM activity_items WHERE source_type='Event' AND user_id=? AND source_id IN (SELECT id FROM events WHERE series_id=?) AND (? IS NULL OR event_type=?) ORDER BY source_id")?;Ok(q.query_map(rusqlite::params![user,head,kind,kind],|r|Ok((r.get(0)?,r.get(1)?)))?.collect::<rusqlite::Result<_>>()?)}).await.unwrap()
-}
-pub(super) fn json(method: Method, path: &str, value: serde_json::Value) -> Req {
-    Req::new(method, path)
-        .header("content-type", "application/json")
-        .body(serde_json::to_vec(&value).unwrap())
-}
-pub(super) fn redirected(reply: &Reply, eid: i64) {
-    assert_eq!(reply.status, StatusCode::FOUND);
-    assert_eq!(
-        reply.location(),
-        Some(format!("http://campfire.test{}", path(eid)).as_str())
-    );
 }

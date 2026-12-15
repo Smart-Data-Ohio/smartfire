@@ -1025,7 +1025,7 @@ async fn a_personal_import_undoes_as_the_classic_button_undoes_it() {
 /// it once.
 #[tokio::test]
 async fn the_slack_pages_redirect_and_legacy_starts_flash_once() {
-    use campfire_db::models::user::ui_preference::{self, UiPreference};
+    use crate::test_support::ui_preference::{self, UiPreference};
 
     let Some(a) = app().await else { return };
     set_up(&a, true).await;
@@ -2617,7 +2617,9 @@ mod modal {
             server
                 .received()
                 .iter()
-                .filter(|req| req.target.starts_with("/api/conversations.replies?channel=GTEAM&"))
+                .filter(|req| req
+                    .target
+                    .starts_with("/api/conversations.replies?channel=GTEAM&"))
                 .count(),
             1,
             "probe only the file-only parent newer than the standalone text message",
@@ -4030,7 +4032,10 @@ mod modal {
             let open_text = text_at(RECENT, "UOPEN", "Public channel post");
             let second_text = text_at(RECENT, "ULATER", "Second channel post");
             vec![
-                slack("/api/users.list?limit=1000", json!({"ok":true,"members":members})),
+                slack(
+                    "/api/users.list?limit=1000",
+                    json!({"ok":true,"members":members}),
+                ),
                 slack(
                     "/api/conversations.list?types=public_channel%2Cprivate_channel&exclude_archived=true&limit=1000",
                     json!({"ok":true,"channels":[
@@ -4109,7 +4114,12 @@ mod modal {
             {"id":"UOPEN","real_name":"First Placeholder","profile":{"email":"first-placeholder@example.test"}},
             {"id":"ULATER","real_name":"Later Placeholder","profile":{"email":"later-placeholder@example.test"}}
         ])));
-        scan(&mut admin, ADMIN, json!({"includePrivate":true,"refresh":true})).await;
+        scan(
+            &mut admin,
+            ADMIN,
+            json!({"includePrivate":true,"refresh":true}),
+        )
+        .await;
         let second_catalog = catalog_finished(&mut admin, ADMIN).await;
         let second = import_closed_channel(&a, &mut admin, &second_catalog, "CSECOND").await;
         let later_placeholder = a
@@ -4183,7 +4193,10 @@ mod modal {
         a.db()
             .read(move |conn| {
                 assert!(campfire_db::User::find_by_id(conn, placeholder)?.is_some());
-                assert_eq!(mapped_id(conn, workspace, "user", "UGUEST")?, Some(placeholder));
+                assert_eq!(
+                    mapped_id(conn, workspace, "user", "UGUEST")?,
+                    Some(placeholder)
+                );
                 let stars: i64 = conn.query_row(
                     "SELECT count(*) FROM user_stars WHERE user_id=? AND starred_user_id=?",
                     params![DAVID, placeholder],
@@ -4233,7 +4246,10 @@ mod modal {
                 let user = campfire_db::User::find_by_id(conn, placeholder)?
                     .expect("promoted placeholder survives creating-run undo");
                 assert_eq!(user.role, campfire_db::Role::Administrator);
-                assert_eq!(mapped_id(conn, workspace, "user", "UGUEST")?, Some(placeholder));
+                assert_eq!(
+                    mapped_id(conn, workspace, "user", "UGUEST")?,
+                    Some(placeholder)
+                );
                 Ok(())
             })
             .await

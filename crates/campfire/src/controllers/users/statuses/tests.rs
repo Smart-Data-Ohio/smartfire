@@ -1,10 +1,9 @@
-use crate::controllers::presenters::test_support::{DAVID, Req, TestApp, spa_auth_location};
+use crate::controllers::presenters::test_support::{DAVID, Req, TestApp};
 use axum::http::{Method, StatusCode};
 use campfire_db::{Timestamp, UserStatusSettings};
 use rusqlite::types::Value as SqlValue;
 use serde_json::{Value, json};
 
-const PATH: &str = "/users/me/status";
 async fn boot() -> TestApp {
     // The request vectors were recorded with --freeze. A ticking seed clock adds
     // setup/scheduling time to relative expiries and makes them depend on CI load.
@@ -66,232 +65,6 @@ async fn settings(app: &TestApp) -> UserStatusSettings {
 
 // Real socket on the seeded HTTP app, so this checks sink registration and broadcast guards too.
 
-async fn replay(names: &[&str]) {
-    let golden: Value = serde_json::from_str(include_str!(
-        "../../../../../../vectors/ws17_status_requests.json"
-    ))
-    .unwrap();
-    let app = boot().await.without_job_runner().await;
-
-    for name in names {
-        let row = golden["rows"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|r| r["name"] == *name)
-            .unwrap()
-            .clone();
-        let setup = row.clone();
-        app.db().write(move |tx|{
-            tx.conn().execute("DELETE FROM calendar_meeting_caches WHERE user_id=?",[DAVID])?;
-            tx.conn().execute("DELETE FROM background_jobs WHERE job_class='Calendar::MeetingRefreshJob'",[])?;
-            tx.conn().execute("UPDATE users SET presence_setting='auto',custom_status_emoji=NULL,custom_status_text=NULL,custom_status_expires_at=NULL,dnd_enabled=0,quiet_hours_enabled=0,meeting_status_enabled=0,meeting_dnd_enabled=0,ooo_until=NULL,ooo_note=NULL,ooo_calendar_enabled=0,ooo_notify_enabled=0,ooo_broadcast=NULL,time_zone='UTC' WHERE id=?",[DAVID])?;
-            if let Some(attrs)=setup["attrs"].as_object(){for(key,value)in attrs{
-                let value=match value {Value::Bool(b)=>SqlValue::Integer(i64::from(*b)),Value::String(s) if key.ends_with("_at")||key=="ooo_until"=>SqlValue::Text(Timestamp::from_jiff(s.parse().unwrap()).to_db()),Value::String(s)=>SqlValue::Text(s.clone()),Value::Null=>SqlValue::Null,_=>panic!("unexpected fixture {value}")};
-                tx.conn().execute(&format!("UPDATE users SET {key}=? WHERE id=?"),rusqlite::params![value,DAVID])?;
-            }}
-            if setup.get("busy").is_some()||setup.get("ooo").is_some(){
-                tx.conn().execute("INSERT INTO calendar_meeting_caches(user_id,busy_intervals,ooo_intervals,fetched_at,created_at,updated_at) VALUES (?,?,?,?,?,?)",rusqlite::params![DAVID,setup.get("busy").unwrap_or(&json!([])).to_string(),setup.get("ooo").unwrap_or(&json!([])).to_string(),tx.now(),tx.now(),tx.now()])?;
-            }
-            Ok(())
-        }).await.unwrap();
-        let mut browser = if row["anonymous"] == true {
-            app.anonymous()
-        } else {
-            app.david()
-        };
-        let reply = browser
-            .write(
-                Req::new(Method::PATCH, PATH)
-                    .header("content-type", "application/json")
-                    .header("accept", "text/html")
-                    .body(json!({"user":row["params"]}).to_string()),
-            )
-            .await;
-        assert_eq!(
-            reply.status.as_u16(),
-            row["status"].as_u64().unwrap() as u16,
-            "{name}: {}",
-            reply.text()
-        );
-        assert_eq!(
-            reply.location().map(str::to_owned),
-            row["location"].as_str().map(spa_auth_location),
-            "{name}"
-        );
-        let current = settings(&app).await;
-        let stored = json!({"presence_setting":current.presence_setting,"custom_status_emoji":current.custom_status_emoji,"custom_status_text":current.custom_status_text,"meeting_status_enabled":current.meeting_status_enabled,"ooo_calendar_enabled":current.ooo_calendar_enabled,"ooo_note":current.ooo_note,"ooo_broadcast":current.ooo_broadcast});
-        for (key, value) in stored.as_object().unwrap() {
-            assert_eq!(value, &row["stored"][key], "{name}/{key}");
-        }
-        for (key, time) in [
-            ("custom_status_expires_at", current.custom_status_expires_at),
-            ("ooo_until", current.ooo_until),
-        ] {
-            if let Some(expected) = row["stored"][key].as_str() {
-                let expected = Timestamp::from_jiff(expected.parse().unwrap());
-                let actual = time.unwrap();
-                assert_eq!(actual, expected, "{name}/{key}");
-            } else {
-                assert!(time.is_none(), "{name}/{key}");
-            }
-        }
-        let cache = current
-            .meeting_cache
-            .map(|c| json!({"busy_intervals":c.busy_intervals,"ooo_intervals":c.ooo_intervals}));
-        assert_eq!(json!(cache), row["cache"], "{name}");
-        let jobs:Vec<Value>=app.db().read(|conn|{
-            let mut q=conn.prepare("SELECT arguments FROM background_jobs WHERE job_class='Calendar::MeetingRefreshJob' ORDER BY id")?;
-            Ok(q.query_map([],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?.iter().map(|s|json!({"class":"Calendar::MeetingRefreshJob","args":[serde_json::from_str::<Value>(s).unwrap()["user_id"]]})).collect())
-        }).await.unwrap();
-        assert_eq!(json!(jobs), row["jobs"], "{name}");
-    }
-}
-
-macro_rules! scenario{($test:ident,$($name:literal),+)=>{#[tokio::test]async fn $test(){replay(&[$($name),+]).await;}};}
-scenario!(
-    ws17_updates_presence_and_the_custom_status_with_an_expiry,
-    "updates_presence"
-);
-scenario!(ws17_clears_the_custom_status, "clears_custom");
-scenario!(
-    ws17_rejects_an_unknown_presence_with_errors,
-    "invalid_presence"
-);
-scenario!(ws17_statuses_requires_sign_in, "requires_sign_in");
-scenario!(
-    ws17_opting_into_meeting_status_enqueues_a_first_refresh,
-    "meeting_on"
-);
-scenario!(
-    ws17_opting_out_of_meeting_status_drops_the_cached_intervals,
-    "meeting_off"
-);
-scenario!(
-    ws17_opting_out_while_in_a_meeting_broadcasts_the_cleared_badge,
-    "meeting_off_badge"
-);
-scenario!(
-    ws17_opting_out_without_cached_intervals_broadcasts_nothing,
-    "meeting_off_no_cache"
-);
-scenario!(
-    ws17_saving_other_status_settings_leaves_meeting_refreshes_alone,
-    "unrelated_meeting"
-);
-scenario!(
-    ws17_sets_out_of_office_with_a_preset_and_a_note_and_broadcasts_it,
-    "manual_on"
-);
-scenario!(
-    ws17_sets_out_of_office_with_a_custom_date_and_time_in_the_members_zone,
-    "custom_zone"
-);
-scenario!(
-    ws17_rejects_an_unknown_ooo_preset_without_saving_anything,
-    "unknown_ooo"
-);
-scenario!(
-    ws17_rejects_a_blank_or_past_custom_ooo_end_without_saving_anything,
-    "blank_ooo",
-    "past_ooo"
-);
-scenario!(ws17_rejects_an_ooo_note_over_140_characters, "long_note");
-scenario!(
-    ws17_clears_out_of_office_early_and_broadcasts_the_cleared_state,
-    "manual_clear"
-);
-scenario!(
-    ws17_clearing_early_ends_only_the_manual_ooo_while_calendar_ooo_covers,
-    "manual_clear_calendar"
-);
-scenario!(ws17_edits_the_ooo_note_alone, "note_edit");
-scenario!(
-    ws17_opting_into_calendar_ooo_enqueues_a_first_refresh,
-    "calendar_on"
-);
-scenario!(
-    ws17_opting_out_of_calendar_ooo_clears_its_intervals_and_broadcasts,
-    "calendar_off"
-);
-scenario!(
-    ws17_opting_out_of_calendar_ooo_keeps_the_row_while_meeting_status_is_on,
-    "calendar_off_keep"
-);
-scenario!(
-    ws17_opting_out_of_meeting_status_keeps_the_row_while_calendar_ooo_is_on,
-    "meeting_off_keep"
-);
-scenario!(
-    ws17_saving_other_status_settings_leaves_calendar_ooo_refreshes_alone,
-    "unrelated_calendar"
-);
-scenario!(
-    ws17_combined_status_edits_match_rails_dirty_callbacks,
-    "both_on",
-    "both_off",
-    "calendar_off_and_note",
-    "blank_note_clears"
-);
-scenario!(
-    ws17_invalid_status_setters_keep_submitted_edits_and_do_not_persist,
-    "unknown_expiry",
-    "invalid_lengths"
-);
-scenario!(
-    ws17_clear_buttons_follow_rails_present_not_boolean_cast,
-    "clear_zero_is_present"
-);
-scenario!(
-    ws17_nil_calendar_boolean_fails_without_saving,
-    "nil_boolean"
-);
-scenario!(
-    ws17_status_parameter_scalar_and_compound_casts_match_rails,
-    "boolean_status",
-    "false_note",
-    "hash_note",
-    "unknown_compound_preset",
-    "unpermitted_flags"
-);
-
-#[tokio::test]
-async fn ws17_seeded_enabled_2fa_settings_errors_match_the_actual_rails_failure() {
-    // The request vectors were recorded with --freeze. A ticking seed clock adds
-    // setup/scheduling time to relative expiries and makes them depend on CI load.
-    let clock = std::sync::Arc::new(campfire_kit::clock::FrozenClock::new(
-        crate::controllers::presenters::test_support::SEED_NOW
-            .parse()
-            .unwrap(),
-    ));
-    let app = TestApp::boot_with_clock(clock)
-        .await
-        .expect("WS17 requires the actual Rails parity seed");
-    let before = settings(&app).await;
-    let mut browser = app.david();
-    for (endpoint, fields) in [
-        ("status", vec![("user[presence_setting]", "away")]),
-        (
-            "notification_settings",
-            vec![
-                ("user[quiet_hours_enabled]", "1"),
-                ("user[quiet_hours_start]", ""),
-                ("user[quiet_hours_end]", ""),
-            ],
-        ),
-    ] {
-        let reply = browser
-            .write(Req::new(Method::PATCH, &format!("/users/me/{endpoint}")).form(&fields))
-            .await;
-        assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
-        assert_eq!(settings(&app).await.presence_setting, "auto");
-        assert_eq!(
-            settings(&app).await.quiet_hours_enabled,
-            before.quiet_hours_enabled
-        );
-    }
-}
-
 #[tokio::test]
 async fn ws17_failed_status_refresh_enqueue_rolls_back_the_entire_http_write() {
     let app = boot().await.without_job_runner().await;
@@ -299,11 +72,7 @@ async fn ws17_failed_status_refresh_enqueue_rolls_back_the_entire_http_write() {
 
     let mut browser = app.david();
     let reply = browser
-        .write(Req::new(Method::PATCH, PATH).form(&[
-            ("user[meeting_status_enabled]", "1"),
-            ("user[presence_setting]", "invisible"),
-            ("user[ooo_preset]", "tomorrow"),
-        ]))
+        .write(Req::new(Method::PATCH,"/api/v1/settings/status").json_body(&serde_json::json!({"meetingStatusEnabled":true,"presenceSetting":"invisible","oooPreset":"tomorrow"})))
         .await;
     assert_eq!(reply.status, StatusCode::INTERNAL_SERVER_ERROR);
     let u = settings(&app).await;
@@ -328,11 +97,11 @@ async fn ws17_failed_calendar_cache_reconciliation_rolls_back_status_and_sends_n
 
     let mut browser = app.david();
     let reply = browser
-        .write(Req::new(Method::PATCH, PATH).form(&[
-            ("user[meeting_status_enabled]", "0"),
-            ("user[custom_status_text]", "Changed"),
-            ("user[ooo_note]", "Changed"),
-        ]))
+        .write(
+            Req::new(Method::PATCH, "/api/v1/settings/status").json_body(
+                &serde_json::json!({"meetingStatusEnabled":false,"customStatusText":"Changed"}),
+            ),
+        )
         .await;
     assert_eq!(reply.status, StatusCode::INTERNAL_SERVER_ERROR);
     let u = settings(&app).await;

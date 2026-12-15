@@ -85,8 +85,8 @@ async fn ws14g_269_opting_in_shows_in_a_meeting_for_a_busy_interval_then_clears_
     let mut david = app.sign_in(DAVID).await;
     let reply = david
         .write(
-            Req::new(Method::PATCH, "/users/me/status")
-                .form(&[("user[meeting_status_enabled]", "1")]),
+            Req::new(Method::PATCH, "/api/v1/settings/status")
+                .json_body(&serde_json::json!({"meetingStatusEnabled": true})),
         )
         .await;
     assert!(
@@ -162,10 +162,10 @@ async fn ws14g_271_out_of_office_badge_and_dm_notice_show_for_another_user_then_
     };
     let mut david = app.sign_in(DAVID).await;
     david
-        .write(Req::new(Method::PATCH, "/users/me/status").form(&[
-            ("user[ooo_preset]", "tomorrow"),
-            ("user[ooo_note]", "Back soon"),
-        ]))
+        .write(
+            Req::new(Method::PATCH, "/api/v1/settings/status")
+                .json_body(&serde_json::json!({"oooPreset": "tomorrow", "oooNote": "Back soon"})),
+        )
         .await;
     assert!(manual_ooo().await, "OOO was not set");
 
@@ -190,7 +190,10 @@ async fn ws14g_271_out_of_office_badge_and_dm_notice_show_for_another_user_then_
     );
 
     david
-        .write(Req::new(Method::PATCH, "/users/me/status").form(&[("user[clear_ooo]", "1")]))
+        .write(
+            Req::new(Method::PATCH, "/api/v1/settings/status")
+                .json_body(&serde_json::json!({"clearOoo": true})),
+        )
         .await;
     assert!(!manual_ooo().await, "OOO was not cleared");
     let profile = david.get(&format!("/api/v1/people/{DAVID}")).await;

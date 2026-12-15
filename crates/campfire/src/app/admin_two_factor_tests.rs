@@ -228,15 +228,15 @@ async fn failed_audit_rolls_back_reset_credentials_codes_devices_and_sessions() 
 #[tokio::test]
 async fn admin_reset_disconnects_real_sockets_and_reset_still_works_without_a_listener() {
     let a = app().await;
-    let listener = crate::channels::tests::support::bind_listener().await;
+    let listener = crate::test_support::bind_listener().await;
     let addr = listener.local_addr().unwrap();
     let router = a.booted.router.clone();
     let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
     let member = a.sign_in(KEVIN).await;
     let mut admin = a.sign_in(DAVID).await;
     let cookie = member.cookie_header();
-    let mut client = super::session_management_tests::socket(&a, &cookie, addr).await;
-    assert_eq!(client.next_text().await, r#"{"type":"welcome"}"#);
+    let mut client = crate::controllers::spa::api_tests::Sync::connect(addr, &cookie, &[]).await;
+    client.welcome().await;
     assert_eq!(
         admin
             .write(Req::new(Method::POST, &path(KEVIN)))
@@ -244,13 +244,18 @@ async fn admin_reset_disconnects_real_sockets_and_reset_still_works_without_a_li
             .location(),
         Some("http://campfire.test/account/edit")
     );
-    assert!(
-        client
-            .until_closed()
-            .await
-            .iter()
-            .any(|s| s.contains("\"reconnect\":true"))
-    );
+    loop {
+        match client.next().await {
+            Some(campfire_api_types::ServerFrame::Bye {
+                reconnect: true, ..
+            }) => break,
+            Some(
+                campfire_api_types::ServerFrame::Ping
+                | campfire_api_types::ServerFrame::Batch { .. },
+            ) => {}
+            frame => panic!("expected disconnect after admin reset, got {frame:?}"),
+        }
+    }
     server.abort();
     // There is no external realtime RPC in Rust: a stopped listener cannot prevent the reset.
     assert_eq!(

@@ -3,13 +3,12 @@ use crate::controllers::presenters::test_support::TestApp;
 use campfire_db::models::huddle_invitations::RingRequest;
 use campfire_db::{Event, Session};
 use campfire_kit::Crypto;
-use futures_util::{SinkExt, StreamExt};
-use serde_json::{Value, json};
+
+use serde_json::Value;
 use std::{sync::Arc, time::Duration};
-use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
 
 #[tokio::test]
-async fn registered_ring_worker_uses_current_ws17_policy_and_exact_rails_frames() {
+async fn registered_ring_worker_uses_current_ws17_policy_and_sync_frames() {
     let fixture: Value = serde_json::from_str(include_str!(
         "../../../db/src/tests/huddle_ring_policy_seam.json"
     ))
@@ -62,54 +61,8 @@ async fn registered_ring_worker_uses_current_ws17_policy_and_exact_rails_frames(
         &session.token,
         None,
     );
-    let listener = crate::channels::tests::support::bind_listener().await;
-    let addr = listener.local_addr().unwrap();
-    let router = app.cable.router::<()>("/cable");
-    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    let mut request = format!("ws://{addr}/cable").into_client_request().unwrap();
-    request
-        .headers_mut()
-        .insert("origin", format!("http://{addr}").parse().unwrap());
-    request.headers_mut().insert(
-        "cookie",
-        format!("session_token={}", campfire_kit::cookies::escape(&signed))
-            .parse()
-            .unwrap(),
-    );
-    request.headers_mut().insert(
-        "sec-websocket-protocol",
-        "actioncable-v1-json".parse().unwrap(),
-    );
-    let (mut socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
-    macro_rules! next {
-        () => {
-            tokio::time::timeout(Duration::from_secs(3), async {
-                loop {
-                    if let Message::Text(text) =
-                        socket.next().await.expect("socket closed").unwrap()
-                    {
-                        let value: Value = serde_json::from_str(&text).unwrap();
-                        if value["type"] != "ping" {
-                            break value;
-                        }
-                    }
-                }
-            })
-            .await
-            .expect("ring worker did not deliver a frame")
-        };
-    }
-    assert_eq!(next!()["type"], "welcome");
-    let identifier = json!({"channel":"ActivityChannel"}).to_string();
-    socket
-        .send(Message::Text(
-            json!({"command":"subscribe","identifier":identifier})
-                .to_string()
-                .into(),
-        ))
-        .await
-        .unwrap();
-    assert_eq!(next!()["type"], "confirm_subscription");
+    let (mut socket, server) =
+        super::huddle::ring_matrix_tests::activity_client(&app, &signed).await;
     let mut outcomes = 0;
     for case in fixture["cases"].as_array().unwrap() {
         // The per-call quiet-check override is exercised by both persisted recipients
@@ -141,10 +94,24 @@ async fn registered_ring_worker_uses_current_ws17_policy_and_exact_rails_frames(
                 })
                 .await
                 .unwrap();
-            let frame = next!();
-            assert_eq!(frame["identifier"], identifier);
+            let frame = socket
+                .until(
+                    |event| {
+                        matches!(
+                            &event.payload,
+                            campfire_api_types::SyncPayload::HuddleRing(_)
+                        )
+                    },
+                    |_| false,
+                )
+                .await;
+            let expected = campfire_app::cable::huddle_sync::ring(
+                &outcome["broadcast"]["payload"]["huddleInvitation"],
+            )
+            .unwrap();
             assert_eq!(
-                frame["message"], outcome["broadcast"]["payload"],
+                frame.payload,
+                campfire_api_types::SyncPayload::HuddleRing(expected),
                 "{}",
                 case["title"]
             );
@@ -160,7 +127,7 @@ async fn registered_ring_worker_uses_current_ws17_policy_and_exact_rails_frames(
             .any(|row| row.class == "Notifications::HuddleRingJob"),
         "ring intents were not acknowledged: {rows:?}"
     );
-    socket.close(None).await.unwrap();
+    drop(socket);
     server.abort();
     let _ = server.await;
 }

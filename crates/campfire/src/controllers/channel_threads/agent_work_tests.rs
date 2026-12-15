@@ -10,65 +10,6 @@ const BOARD: i64 = 699448332;
 const BENDER: i64 = 394959859;
 const BENDER_AGENT: i64 = 773018776;
 
-#[tokio::test]
-async fn tag_auto_assignment_matches_rails_committed_http_response_bytes() {
-    let oracle: Value = serde_json::from_str(include_str!(
-        "../../../../../vectors/board_tag_assignment_http.json"
-    ))
-    .unwrap();
-    for row in oracle["rows"].as_array().unwrap() {
-        let app = TestApp::boot_frozen()
-            .await
-            .expect("default seed required")
-            .without_job_runner()
-            .await;
-        let setup = row["setup"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|s| s.as_str().unwrap().to_owned())
-            .collect::<Vec<_>>();
-        app.db()
-            .write(move |tx| {
-                for statement in setup {
-                    tx.conn().execute_batch(&statement)?;
-                }
-                Ok(())
-            })
-            .await
-            .unwrap();
-        let mut browser = app.sign_in(DAVID).await;
-        let response = browser
-            .write(
-                Req::new(
-                    row["method"]
-                        .as_str()
-                        .unwrap()
-                        .to_ascii_uppercase()
-                        .parse::<axum::http::Method>()
-                        .unwrap(),
-                    row["path"].as_str().unwrap(),
-                )
-                .header("content-type", "application/json")
-                .header("user-agent", "Mozilla")
-                .body(row["input"].to_string()),
-            )
-            .await;
-        assert_eq!(
-            response.status.as_u16(),
-            row["status"].as_u64().unwrap() as u16,
-            "{}",
-            row["name"]
-        );
-        assert_eq!(
-            response.text(),
-            row["body"].as_str().unwrap(),
-            "{}",
-            row["name"]
-        );
-    }
-}
-
 async fn setup(app: &TestApp) -> (i64, i64) {
     app.db()
         .write(|tx| {

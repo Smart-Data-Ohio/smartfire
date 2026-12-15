@@ -574,67 +574,7 @@ async fn sudo_contract_all_retained_callers_negotiate_json_before_mutation() {
     )
     .await;
     for (method, path, pairs) in [
-        (Method::POST, "/account/join_code".into(), vec![]),
-        (
-            Method::PATCH,
-            "/account/custom_styles".into(),
-            vec![("account[custom_styles]", "body{}")],
-        ),
-        (
-            Method::POST,
-            "/account/bots".into(),
-            vec![("user[name]", "New bot")],
-        ),
-        (
-            Method::PATCH,
-            format!("/account/bots/{BENDER}"),
-            vec![("user[webhook_url]", "https://example.test/changed")],
-        ),
-        (Method::PUT, format!("/account/bots/{BENDER}/key"), vec![]),
-        (
-            Method::POST,
-            format!("/account/bots/{BENDER}/webhook_secret"),
-            vec![],
-        ),
-        (
-            Method::POST,
-            format!("/account/bots/{BENDER}/credentials"),
-            vec![],
-        ),
-        (
-            Method::DELETE,
-            format!("/account/bots/{BENDER}/credentials/1"),
-            vec![],
-        ),
-        (
-            Method::POST,
-            format!("/account/bots/{BENDER}/grants"),
-            vec![],
-        ),
-        (
-            Method::DELETE,
-            format!("/account/bots/{BENDER}/grants/1"),
-            vec![],
-        ),
-        (
-            Method::POST,
-            format!("/account/bots/{BENDER}/github_connection"),
-            vec![],
-        ),
-        (
-            Method::DELETE,
-            format!("/account/bots/{BENDER}/github_connection"),
-            vec![],
-        ),
-        (
-            Method::PATCH,
-            format!("/account/users/{JASON}"),
-            vec![("user[role]", "member")],
-        ),
-        (Method::DELETE, format!("/account/users/{JASON}"), vec![]),
-        (Method::POST, format!("/users/{KEVIN}/ban"), vec![]),
-        (Method::DELETE, format!("/users/{KEVIN}/ban"), vec![]),
-        (Method::GET, "/account/audit_log.csv".into(), vec![]),
+        (Method::GET, "/account/audit_log.csv".to_owned(), vec![]),
         (
             Method::POST,
             "/fizzy/connection".into(),

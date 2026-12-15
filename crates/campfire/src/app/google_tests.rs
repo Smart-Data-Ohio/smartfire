@@ -232,9 +232,14 @@ async fn sudo_review_google_flow_survives_a_second_gated_request() {
         let path = if second_json {
             "/api/v1/admin/custom_styles"
         } else {
-            "/account/custom_styles"
+            "/account/bots/394959859/github_connection"
         };
-        let mut req = Req::new(Method::PATCH, path)
+        let method = if second_json {
+            Method::PATCH
+        } else {
+            Method::POST
+        };
+        let mut req = Req::new(method.clone(), path)
             .header("referer", "http://campfire.test/app/admin")
             .form(&[("account[custom_styles]", "body{}")]);
         if second_json {
@@ -257,7 +262,7 @@ async fn sudo_review_google_flow_survives_a_second_gated_request() {
         );
         assert_eq!(
             without_session(b.get("/api/v1/sudo/continue").await.json()),
-            json!({"kind":"confirmed","retry":{"method":"PATCH","path":path,"returnTo":"/app/admin"}})
+            json!({"kind":"confirmed","retry":{"method":method.as_str(),"path":path,"returnTo":"/app/admin"}})
         );
         assert_eq!(
             without_session(b.get("/api/v1/sudo/continue").await.json()),
@@ -288,7 +293,7 @@ async fn sudo_contract_google_round_trip_resumes_json_once_with_identical_audit(
         let path = if json_mode {
             "/api/v1/admin/workspace/join_code"
         } else {
-            "/account/join_code"
+            "/account/bots/394959859/github_connection"
         };
         let mut req =
             Req::new(Method::POST, path).header("referer", "http://campfire.test/app/admin");
@@ -398,7 +403,7 @@ async fn sudo_contract_google_refusals_keep_pending_write_and_never_mark_confirm
                 if json_mode {
                     "/api/v1/admin/workspace/join_code"
                 } else {
-                    "/account/join_code"
+                    "/account/bots/394959859/github_connection"
                 },
             );
             if json_mode {
@@ -1792,7 +1797,7 @@ async fn sudo_attempt_retained_form_and_unnamed_google_flows_record_no_attempt()
     let (a, r, _) = linked_app().await;
     let mut b = a.sign_in(DAVID).await;
     b.write(
-        Req::new(Method::POST, "/account/join_code")
+        Req::new(Method::POST, "/account/bots/394959859/github_connection")
             .header("referer", "http://campfire.test/app/admin"),
     )
     .await;
@@ -1808,7 +1813,7 @@ async fn sudo_attempt_retained_form_and_unnamed_google_flows_record_no_attempt()
     finish(&a, &r, &mut b, &q).await;
     assert_eq!(
         continuation(&mut b, ATTEMPT).await,
-        json!({"kind":"confirmed","retry":{"method":"POST","path":"/account/join_code","returnTo":"/app/admin"}})
+        json!({"kind":"confirmed","retry":{"method":"POST","path":"/account/bots/394959859/github_connection","returnTo":"/app/admin"}})
     );
     assert_eq!(
         continuation(&mut b, ATTEMPT).await,

@@ -1,15 +1,12 @@
-//! Room management over the frozen app: classic writes and JSON writes leave identical rows,
-//! audit records, jobs and publications. Missing seeds fail rather than silently skip.
+//! Room management API responses, audit records, jobs and sync publications.
 use axum::http::{Method, StatusCode};
 use campfire_api_types as api;
 use campfire_db::{CachedStatements, Membership, Room, RoomType, StageRole};
 use serde_json::{Value, json};
 
-use super::admin_tests::{
-    app, assert_parity, audits, classic, dump, error, get, nothing, parse, write,
-};
+use super::admin_tests::{admin_outcome, app, audits, dump, error, get, nothing, parse, write};
 use crate::controllers::presenters::test_support::{
-    BENDER_KEY, Browser, DAVID, JASON, KEVIN, Req, TestApp,
+    BENDER_KEY, Browser, DAVID, JASON, KEVIN, TestApp,
 };
 
 const RITA: i64 = 773523954;
@@ -524,18 +521,6 @@ fn kind(name: &str) -> RoomType {
     }
 }
 
-fn namespace(name: &str) -> &str {
-    match name {
-        "open" => "opens",
-        "closed" => "closeds",
-        "direct" => "directs",
-        "voice" => "voices",
-        "stage" => "stages",
-        "board" => "boards",
-        _ => unreachable!(),
-    }
-}
-
 async fn room(a: &TestApp, name: &str) -> Room {
     let kind = kind(name);
     a.db()
@@ -553,68 +538,35 @@ async fn created(b: &mut Browser<'_>, name: &str, ids: &[i64]) -> api::RoomMutat
 }
 
 async fn create_parity(name: &str) {
-    let outcome = assert_parity(
-        nothing,
-        async |b, _| {
-            let path = format!("/rooms/{}", namespace(name));
-            let mut fields = vec![("room[name]", "API room"), ("room[icon_name]", "smile")];
-            let david = DAVID.to_string();
-            let kevin = KEVIN.to_string();
-            let rita = RITA.to_string();
-            if name != "open" {
-                fields.extend([
-                    ("user_ids[]", david.as_str()),
-                    ("user_ids[]", &kevin),
-                    ("user_ids[]", &rita),
-                ]);
-            }
-            classic(b, Method::POST, &path, &fields).await;
-        },
-        async |b, _| {
-            let result = if name == "open" {
-                let body = json!({
-                    "type": "open",
-                    "clientRoomId": uuid::Uuid::new_v4().to_string(),
-                    "name": "API room",
-                    "iconName": "smile",
-                    "addEveryone": true,
-                });
-                let reply = write(b, Method::POST, "/api/v1/rooms", body).await;
-                assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.text());
-                parse(&reply)
-            } else {
-                created(b, name, &[DAVID, KEVIN, RITA]).await
-            };
-            assert_eq!(serde_json::to_value(result.room.kind).unwrap(), name);
-            assert_eq!(result.room.name.as_deref(), Some("API room"));
-            assert_eq!(result.room.icon_name.as_deref(), Some("smile"));
-            assert!(result.detail.is_some());
-            assert!(result.row.is_some());
-        },
-    )
+    let outcome = admin_outcome(nothing, async |b, _| {
+        let result = if name == "open" {
+            let body = json!({
+                "type": "open",
+                "clientRoomId": uuid::Uuid::new_v4().to_string(),
+                "name": "API room",
+                "iconName": "smile",
+                "addEveryone": true,
+            });
+            let reply = write(b, Method::POST, "/api/v1/rooms", body).await;
+            assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.text());
+            parse(&reply)
+        } else {
+            created(b, name, &[DAVID, KEVIN, RITA]).await
+        };
+        assert_eq!(serde_json::to_value(result.room.kind).unwrap(), name);
+        assert_eq!(result.room.name.as_deref(), Some("API room"));
+        assert_eq!(result.room.icon_name.as_deref(), Some("smile"));
+        assert!(result.detail.is_some());
+        assert!(result.row.is_some());
+    })
     .await
     .expect("frozen seeds required");
     assert!(audits(&outcome).contains("room.create"));
 }
 
 async fn update_parity(name: &str) {
-    let outcome = assert_parity(
+    let outcome = admin_outcome(
         async |a, _| json!(room(a, name).await.id),
-        async |b, id| {
-            let path = format!("/rooms/{}/{}", namespace(name), id.as_i64().unwrap());
-            let david = DAVID.to_string();
-            let jason = JASON.to_string();
-            let rita = RITA.to_string();
-            let mut fields = vec![("room[name]", "After"), ("room[icon_name]", "github")];
-            if name != "open" {
-                fields.extend([
-                    ("user_ids[]", david.as_str()),
-                    ("user_ids[]", &jason),
-                    ("user_ids[]", &rita),
-                ]);
-            }
-            classic(b, Method::PATCH, &path, &fields).await;
-        },
         async |b, id| {
             let mut body = json!({"type":name,"name":"After","iconName":"github"});
             if name != "open" {
@@ -637,16 +589,8 @@ async fn update_parity(name: &str) {
 }
 
 async fn delete_parity(name: &str) {
-    let outcome = assert_parity(
+    let outcome = admin_outcome(
         async |a, _| json!(room(a, name).await.id),
-        async |b, id| {
-            let path = if name == "direct" {
-                format!("/rooms/directs/{id}")
-            } else {
-                format!("/rooms/{id}")
-            };
-            classic(b, Method::DELETE, &path, &[]).await;
-        },
         async |b, id| {
             let reply = write(b, Method::DELETE, &format!("/api/v1/rooms/{id}"), json!({})).await;
             assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
@@ -677,95 +621,60 @@ macro_rules! parity_tests {
     };
 }
 parity_tests!(
-    spa_api_rooms_open_create_matches_classic,
-    spa_api_rooms_open_update_matches_classic,
-    spa_api_rooms_open_delete_matches_classic,
+    spa_api_rooms_open_create_persists_changes,
+    spa_api_rooms_open_update_persists_changes,
+    spa_api_rooms_open_delete_persists_changes,
     "open"
 );
 parity_tests!(
-    spa_api_rooms_closed_create_matches_classic,
-    spa_api_rooms_closed_update_matches_classic,
-    spa_api_rooms_closed_delete_matches_classic,
+    spa_api_rooms_closed_create_persists_changes,
+    spa_api_rooms_closed_update_persists_changes,
+    spa_api_rooms_closed_delete_persists_changes,
     "closed"
 );
 parity_tests!(
-    spa_api_rooms_board_create_matches_classic,
-    spa_api_rooms_board_update_matches_classic,
-    spa_api_rooms_board_delete_matches_classic,
+    spa_api_rooms_board_create_persists_changes,
+    spa_api_rooms_board_update_persists_changes,
+    spa_api_rooms_board_delete_persists_changes,
     "board"
 );
 parity_tests!(
-    spa_api_rooms_voice_create_matches_classic,
-    spa_api_rooms_voice_update_matches_classic,
-    spa_api_rooms_voice_delete_matches_classic,
+    spa_api_rooms_voice_create_persists_changes,
+    spa_api_rooms_voice_update_persists_changes,
+    spa_api_rooms_voice_delete_persists_changes,
     "voice"
 );
 parity_tests!(
-    spa_api_rooms_stage_create_matches_classic,
-    spa_api_rooms_stage_update_matches_classic,
-    spa_api_rooms_stage_delete_matches_classic,
+    spa_api_rooms_stage_create_persists_changes,
+    spa_api_rooms_stage_update_persists_changes,
+    spa_api_rooms_stage_delete_persists_changes,
     "stage"
 );
 
 #[tokio::test]
-async fn spa_api_rooms_direct_create_matches_classic() {
-    let outcome = assert_parity(
-        nothing,
-        async |b, _| {
-            classic(
-                b,
-                Method::POST,
-                "/rooms/directs",
-                &[
-                    ("user_ids[]", &KEVIN.to_string()),
-                    ("user_ids[]", &LOU.to_string()),
-                    ("user_ids[]", &RITA.to_string()),
-                ],
-            )
-            .await;
-        },
-        async |b, _| {
-            let reply = write(
-                b,
-                Method::POST,
-                "/api/v1/directs",
-                json!({"userIds":[KEVIN,LOU,RITA]}),
-            )
-            .await;
-            assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.text());
-            let row: api::SidebarRow = parse(&reply);
-            assert_eq!(row.direct_member_ids.len(), 2);
-            assert!(!row.direct_member_ids.contains(&RITA));
-        },
-    )
+async fn spa_api_rooms_direct_create_persists_changes() {
+    let outcome = admin_outcome(nothing, async |b, _| {
+        let reply = write(
+            b,
+            Method::POST,
+            "/api/v1/directs",
+            json!({"userIds":[KEVIN,LOU,RITA]}),
+        )
+        .await;
+        assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.text());
+        let row: api::SidebarRow = parse(&reply);
+        assert_eq!(row.direct_member_ids.len(), 2);
+        assert!(!row.direct_member_ids.contains(&RITA));
+    })
     .await
     .expect("frozen seeds required");
     assert!(audits(&outcome).contains("room.create"));
 }
 
 #[tokio::test]
-async fn spa_api_rooms_direct_rename_and_add_matches_classic() {
-    assert_parity(
+async fn spa_api_rooms_direct_rename_and_add_persists_changes() {
+    admin_outcome(
         async |a, _| json!(room(a, "direct").await.id),
-        async |b, id| {
-            classic(
-                b,
-                Method::PATCH,
-                &format!("/rooms/directs/{id}"),
-                &[("room[name]", "  Group  ")],
-            )
-            .await;
-            classic(
-                b,
-                Method::POST,
-                &format!("/rooms/directs/{id}/add_members"),
-                &[
-                    ("user_ids[]", &LOU.to_string()),
-                    ("user_ids[]", &RITA.to_string()),
-                ],
-            )
-            .await;
-        },
         async |b, id| {
             let reply = write(
                 b,
@@ -795,23 +704,14 @@ async fn spa_api_rooms_direct_rename_and_add_matches_classic() {
 }
 
 #[tokio::test]
-async fn spa_api_rooms_direct_delete_matches_classic() {
+async fn spa_api_rooms_direct_delete_persists_changes() {
     delete_parity("direct").await;
 }
 
 #[tokio::test]
-async fn spa_api_rooms_direct_leave_matches_classic() {
-    let outcome = assert_parity(
+async fn spa_api_rooms_direct_leave_persists_changes() {
+    let outcome = admin_outcome(
         async |a, _| json!(room(a, "direct").await.id),
-        async |b, id| {
-            classic(
-                b,
-                Method::DELETE,
-                &format!("/rooms/directs/{id}/leave"),
-                &[],
-            )
-            .await
-        },
         async |b, id| {
             let reply = write(
                 b,
@@ -1068,35 +968,6 @@ async fn spa_api_room_management_rejoin_restores_shared_workspace_category() {
         |event| matches!(&event.payload, api::SyncPayload::WorkspaceLayoutUpdated(_)),
     )
     .await;
-
-    // Classic POST /rooms/:id/join shares `join_open_room` and must restore the same placement.
-    let left_again = write(
-        &mut kevin,
-        Method::DELETE,
-        &format!("/api/v1/rooms/{id}/membership"),
-        json!({}),
-    )
-    .await;
-    assert_eq!(left_again.status, StatusCode::OK, "{}", left_again.text());
-    a.booted.app.broadcasts.settle_sync().await;
-    let mut classic_sync = Sync::in_process(&a, &kevin.cookie_header(), &[], Value::Null).await;
-    classic_sync.welcome().await;
-    let classic_path = format!("/rooms/{id}/join");
-    let classic_join = write(&mut kevin, Method::POST, &classic_path, json!({})).await;
-    assert_eq!(
-        classic_join.status,
-        StatusCode::FOUND,
-        "{}",
-        classic_join.text()
-    );
-    let event = classic_sync
-        .until(
-            |event| matches!(&event.payload, api::SyncPayload::WorkspaceLayoutUpdated(layout)
-                if has_placement(layout) && layout.categories.iter().any(|category| category.id == category_id)),
-            |_| false,
-        )
-        .await;
-    assert_eq!(event.topic, "user");
 }
 
 #[tokio::test]
@@ -1290,28 +1161,8 @@ async fn spa_api_rooms_creation_restriction_and_access_match_classic() {
 #[tokio::test]
 async fn spa_api_rooms_icon_errors_match_classic_without_writes() {
     for name in ["open", "closed", "board", "voice", "stage"] {
-        let outcome = assert_parity(
+        let outcome = admin_outcome(
             async |a, _| json!(room(a, name).await.id),
-            async |b, id| {
-                for (method, path) in [
-                    (Method::POST, format!("/rooms/{}", namespace(name))),
-                    (Method::PATCH, format!("/rooms/{}/{id}", namespace(name))),
-                ] {
-                    let reply = b
-                        .write(Req::new(method, &path).form(&[
-                            ("room[name]", "Attempted"),
-                            ("room[icon_name]", "not_an_icon_s8"),
-                            ("user_ids[]", &DAVID.to_string()),
-                        ]))
-                        .await;
-                    assert_eq!(
-                        reply.status,
-                        StatusCode::UNPROCESSABLE_ENTITY,
-                        "{}",
-                        reply.text()
-                    );
-                }
-            },
             async |b, id| {
                 let mut body = json!({"type":name,"name":"Attempted","iconName":"not_an_icon_s8"});
                 if name != "open" {
@@ -1347,20 +1198,9 @@ async fn spa_api_rooms_icon_errors_match_classic_without_writes() {
 }
 
 #[tokio::test]
-async fn spa_api_rooms_stage_host_guard_matches_classic_atomically() {
-    let outcome = assert_parity(
+async fn spa_api_rooms_stage_host_guard_persists_changes_atomically() {
+    let outcome = admin_outcome(
         async |a, _| json!(room(a, "stage").await.id),
-        async |b, id| {
-            let reply = b
-                .write(
-                    Req::new(Method::PATCH, &format!("/rooms/stages/{id}")).form(&[
-                        ("room[name]", "Stranded"),
-                        ("user_ids[]", &JASON.to_string()),
-                    ]),
-                )
-                .await;
-            assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
-        },
         async |b, id| {
             let reply = write(
                 b,
@@ -1607,19 +1447,9 @@ async fn spa_api_rooms_non_admin_creators_can_create_edit_and_delete_each_type()
 }
 
 #[tokio::test]
-async fn spa_api_rooms_direct_name_validation_matches_classic_unicode_length() {
-    let outcome = assert_parity(
+async fn spa_api_rooms_direct_name_validation_persists_changes_unicode_length() {
+    let outcome = admin_outcome(
         async |a, _| json!(room(a, "direct").await.id),
-        async |b, id| {
-            let name = "界".repeat(101);
-            let reply = b
-                .write(
-                    Req::new(Method::PATCH, &format!("/rooms/directs/{id}"))
-                        .form(&[("room[name]", &name)]),
-                )
-                .await;
-            assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
-        },
         async |b, id| {
             let reply = write(
                 b,

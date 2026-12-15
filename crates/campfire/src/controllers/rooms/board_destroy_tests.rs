@@ -1,9 +1,7 @@
-//! `DELETE /rooms/boards/:id` deletes the board the way `DELETE /rooms/:id` does.
+//! Board deletion and durable cleanup through the room API.
 use crate::controllers::presenters::test_support::*;
 use axum::http::{Method, StatusCode};
 use campfire_db::{Room, RoomType};
-use rusqlite::OptionalExtension;
-use serde_json::json;
 const JZ: i64 = 773523953;
 
 async fn app() -> TestApp {
@@ -22,174 +20,6 @@ async fn board(app: &TestApp, creator: i64, members: &[i64]) -> i64 {
         .await
         .unwrap()
 }
-fn delete(id: i64, format: &str) -> Req {
-    Req::new(Method::DELETE, &format!("/rooms/boards/{id}{format}"))
-}
-// All fields and rows are compared, rather than only row counts or soft-delete flags.
-const UNCHANGED_TABLES: &[&str] = &[
-    "rooms",
-    "memberships",
-    "messages",
-    "channel_threads",
-    "audit_logs",
-    "background_jobs",
-    "active_storage_attachments",
-    "active_storage_blobs",
-    "active_storage_variant_records",
-    "activity_items",
-    "board_tag_assignments",
-    "board_sla_rules",
-    "board_sla_nudges",
-    "board_stale_digests",
-    "boosts",
-];
-type DomainSnapshot = Vec<Vec<Vec<rusqlite::types::Value>>>;
-
-async fn snapshot(app: &TestApp) -> DomainSnapshot {
-    app.db()
-        .read(|conn| {
-            UNCHANGED_TABLES
-                .iter()
-                .map(|table| {
-                    let mut statement =
-                        conn.prepare(&format!("SELECT * FROM {table} ORDER BY id"))?;
-                    let columns = statement.column_count();
-                    Ok(statement
-                        .query_map([], |row| {
-                            (0..columns)
-                                .map(|index| row.get(index))
-                                .collect::<rusqlite::Result<Vec<_>>>()
-                        })?
-                        .collect::<rusqlite::Result<Vec<_>>>()?)
-                })
-                .collect::<campfire_db::Result<_>>()
-        })
-        .await
-        .unwrap()
-}
-
-async fn board_route(name: &str) {
-    let oracle: serde_json::Value =
-        serde_json::from_str(include_str!("../../../../../vectors/board_destroy.json")).unwrap();
-    assert_eq!(oracle["cases"].as_array().unwrap().len(), 7);
-    let case = oracle["cases"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|case| case["name"] == name)
-        .unwrap();
-    let app = app().await;
-    let id = case["id"].as_i64().unwrap();
-    let creator = case["creator"].as_i64().unwrap();
-    let members: Vec<i64> = case["members"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|id| id.as_i64().unwrap())
-        .collect();
-    let kind = if name == "wrong_type" {
-        "Rooms::Closed"
-    } else {
-        "Rooms::Board"
-    };
-    app.db().write(move |tx| {
-        tx.conn().execute("INSERT INTO rooms(id,type,name,creator_id,created_at,updated_at) VALUES(?1,?2,'Launch',?3,?4,?4)", rusqlite::params![id,kind,creator,tx.now()])?;
-        Room::find(tx.conn(),id)?.grant_to(tx,&members)?;
-        Ok(())
-    }).await.unwrap();
-    let mut browser = app.sign_in(case["actor"].as_i64().unwrap()).await;
-    let token = browser.authenticity_token().await;
-    let deleted = matches!(name, "admin_json" | "creator_html" | "admin_turbo");
-    let before = if deleted {
-        None
-    } else {
-        Some(snapshot(&app).await)
-    };
-
-    let accept = match case["format"].as_str().unwrap() {
-        "json" => "application/json",
-        "turbo_stream" => "text/vnd.turbo-stream.html, text/html",
-        _ => "text/html",
-    };
-    let reply = browser
-        .send(
-            Req::new(Method::DELETE, case["path"].as_str().unwrap())
-                .header("accept", accept)
-                .header(campfire_kit::csrf::HEADER, &token),
-        )
-        .await;
-    match name {
-        "admin_json" => {
-            assert_eq!(reply.status, StatusCode::OK, "{name}");
-            assert_eq!(reply.json()["deleted"], true);
-            assert_eq!(reply.json()["room_id"], id);
-        }
-        "creator_html" | "admin_turbo" => {
-            assert_eq!(reply.status, StatusCode::FOUND, "{name}");
-            assert_eq!(reply.location(), Some("http://campfire.test/"), "{name}");
-        }
-        "forbidden_member" => assert_eq!(reply.status, StatusCode::FORBIDDEN, "{name}"),
-        "inaccessible_admin" | "missing" | "wrong_type" => {
-            assert_eq!(reply.status, StatusCode::FOUND, "{name}");
-            assert_eq!(reply.location(), Some("http://campfire.test/"), "{name}");
-        }
-        other => panic!("unknown board destroy case {other}"),
-    }
-    if name != "missing" {
-        let marked = app
-            .db()
-            .read(move |conn| Ok(Room::find(conn, id)?.deleted_at.is_some()))
-            .await
-            .unwrap();
-        assert_eq!(marked, deleted, "{name}");
-    }
-    if let Some(before) = before {
-        assert_eq!(
-            snapshot(&app).await,
-            before,
-            "{name}: domain or queue rows changed"
-        );
-        let state = app.db().read(move |conn| {
-            let room = Room::find(conn, id)?;
-            let audit = conn.query_row("SELECT action,actor_id,target_type,target_id,target_label,details FROM audit_logs WHERE action='room.destroy' AND target_id=? ORDER BY id DESC LIMIT 1", [id], |row| Ok(json!({"action":row.get::<_,String>(0)?,"actor_id":row.get::<_,i64>(1)?,"target_type":row.get::<_,String>(2)?,"target_id":row.get::<_,i64>(3)?,"target_label":row.get::<_,String>(4)?,"details":serde_json::from_str::<serde_json::Value>(&row.get::<_,String>(5)?).unwrap()}))).optional()?;
-            Ok(json!({"deleted":room.deleted_at.is_some(),"claimed":room.destroy_enqueued_at.is_some(),"memberships":room.user_ids(conn)?.len(),"audit":audit}))
-        }).await.unwrap();
-        assert_eq!(state, case["state"], "{name}");
-    }
-}
-
-macro_rules! board_route_case {
-    ($name:ident) => {
-        #[tokio::test]
-        async fn $name() {
-            board_route(stringify!($name)).await;
-        }
-    };
-}
-board_route_case!(admin_json);
-board_route_case!(creator_html);
-board_route_case!(admin_turbo);
-board_route_case!(forbidden_member);
-board_route_case!(inaccessible_admin);
-board_route_case!(missing);
-board_route_case!(wrong_type);
-
-#[tokio::test]
-async fn board_destroy_still_requires_session_and_csrf_before_the_reference_error() {
-    let app = app().await;
-    let id = board(&app, DAVID, &[DAVID, JZ]).await;
-    let before = snapshot(&app).await;
-    assert_eq!(
-        app.anonymous().send(delete(id, ".json")).await.location(),
-        Some("http://campfire.test/session/new")
-    );
-    assert_eq!(
-        app.david().send(delete(id, ".json")).await.status,
-        StatusCode::UNPROCESSABLE_ENTITY
-    );
-    assert_eq!(snapshot(&app).await, before);
-}
-
 #[tokio::test]
 async fn boards_route_deletes_posts_tags_and_work() {
     let app = app().await;
@@ -256,13 +86,10 @@ async fn boards_route_deletes_posts_tags_and_work() {
     assert_eq!(before, (1, 1, 1, 1, 1));
     let reply = app
         .david()
-        .write(Req::new(
-            Method::DELETE,
-            &format!("/rooms/boards/{id}.json"),
-        ))
+        .write(Req::new(Method::DELETE, &format!("/api/v1/rooms/{id}")))
         .await;
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
-    assert_eq!(reply.json()["room_id"], id);
+    assert_eq!(reply.json()["roomId"], id);
     super::directs_rails_cases::pending_destroy(&app, id).await;
     campfire_db::models::room_delete::perform(app.db(), id)
         .await
@@ -306,7 +133,7 @@ async fn base_board_destroy_durable_worker_cleans_board_rows_and_purges_attachme
     assert!(path.exists());
     assert_eq!(
         app.david()
-            .write(Req::new(Method::DELETE, &format!("/rooms/{id}.json")))
+            .write(Req::new(Method::DELETE, &format!("/api/v1/rooms/{id}")))
             .await
             .status,
         StatusCode::OK

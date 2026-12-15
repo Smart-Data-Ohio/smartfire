@@ -524,7 +524,7 @@ async fn embedded_assets_are_served_by_path_and_unknown_ones_are_not_found() {
 /// of the classic UI say, signed in or out.
 #[tokio::test]
 async fn pwa_worker_selection_ignores_the_old_switches_and_choices() {
-    use campfire_db::models::user::ui_preference::{self, UiPreference};
+    use crate::test_support::ui_preference::{self, UiPreference};
 
     for (enabled, default_next, preference) in [
         (false, true, Some(UiPreference::Next)),
@@ -690,13 +690,11 @@ async fn pages_and_favicon_ico_show_smartfires_mark_until_a_logo_is_attached() {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vectors/users_logos/moon.jpg"),
     )
     .unwrap();
-    let upload = david
-        .write(
-            Req::new(Method::PATCH, "/account")
-                .multipart(&[], ("account[logo]", "moon.jpg", "image/jpeg", &logo)),
-        )
-        .await;
-    assert_eq!(upload.status, StatusCode::FOUND);
+    {
+        use crate::controllers::accounts::attachment_tests::{assign_logo, direct_blob, signed};
+        let blob = direct_blob(&a, &logo, "moon.jpg").await;
+        assign_logo(&a, &signed(&a, &blob), None).await.unwrap();
+    }
     let manifest = a.anonymous().get("/webmanifest.json").await.json();
     let small = manifest["icons"][0]["src"]
         .as_str()
@@ -761,13 +759,11 @@ async fn a_wide_logos_apple_touch_icon_is_a_180_square_with_the_logo_centred_on_
             .write_image_data(&[200, 0, 0, 255].repeat((width * height) as usize))
             .unwrap();
     }
-    let upload = david
-        .write(
-            Req::new(Method::PATCH, "/account")
-                .multipart(&[], ("account[logo]", "wide.png", "image/png", &wide)),
-        )
-        .await;
-    assert_eq!(upload.status, StatusCode::FOUND);
+    {
+        use crate::controllers::accounts::attachment_tests::{assign_logo, direct_blob, signed};
+        let blob = direct_blob(&a, &wide, "wide.png").await;
+        assign_logo(&a, &signed(&a, &blob), None).await.unwrap();
+    }
     let page = david.get("/app/").await.text();
     let touch = link_href(&page, "apple-touch-icon", None).expect("an apple-touch-icon");
     let icon = a.anonymous().get(&touch).await;
@@ -847,13 +843,11 @@ async fn icons_are_images_for_an_old_browser_and_answer_head_and_conditional_req
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vectors/users_logos/moon.jpg"),
     )
     .unwrap();
-    let upload = david
-        .write(
-            Req::new(Method::PATCH, "/account")
-                .multipart(&[], ("account[logo]", "moon.jpg", "image/jpeg", &logo)),
-        )
-        .await;
-    assert_eq!(upload.status, StatusCode::FOUND);
+    {
+        use crate::controllers::accounts::attachment_tests::{assign_logo, direct_blob, signed};
+        let blob = direct_blob(&a, &logo, "moon.jpg").await;
+        assign_logo(&a, &signed(&a, &blob), None).await.unwrap();
+    }
     let page = david.get("/app/").await.text();
     let (icon, touch) = (
         link_href(&page, "icon", Some("image/png")).unwrap(),

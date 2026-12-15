@@ -1,6 +1,4 @@
-//! The S2 composer endpoints on `/api/v1` (`campfire_api::composer`): uploads, autocomplete,
-//! slash commands, preview and scheduled messages. Each answers in the contract's shape, and the
-//! writes publish the classic broadcasts' JSON twins.
+//! Composer reads, message writes and sync delivery.
 
 use axum::http::{Method, StatusCode};
 use campfire_api_types as api;
@@ -1408,7 +1406,7 @@ async fn an_html_body_written_over_a_forwarded_markdown_snapshot_shows_as_html()
     let Some(a) = app(true).await else { return };
     let mut david = a.sign_in(DAVID).await;
     let html = "<table><tr><td>cell</td></tr></table><ul><li><input type=\"checkbox\" disabled>task</li></ul>";
-    for path in ["human", "bot", "spa"] {
+    for path in ["bot", "spa"] {
         let creator = if path == "bot" { BENDER } else { DAVID };
         let id = a
             .db()
@@ -1448,15 +1446,6 @@ async fn an_html_body_written_over_a_forwarded_markdown_snapshot_shows_as_html()
         );
 
         let reply = match path {
-            "human" => {
-                david
-                    .write(json_body(
-                        Method::PATCH,
-                        &format!("/rooms/{ALL_TALK}/messages/{id}.json"),
-                        &json!({"message": {"body": html}}),
-                    ))
-                    .await
-            }
             "bot" => {
                 a.anonymous()
                     .send(
@@ -1591,8 +1580,8 @@ async fn a_forward_edited_with_html_before_the_fix_shows_as_html() {
     let reply = david
         .write(json_body(
             Method::POST,
-            &format!("/rooms/{ALL_TALK}/messages/{stale}/forwards.json"),
-            &json!({"destinations": [{"room_id": QUIET_CORNER}]}),
+            &format!("/api/v1/messages/{stale}/forwards"),
+            &json!({"destinations": [{"roomId": QUIET_CORNER}]}),
         ))
         .await;
     assert!(

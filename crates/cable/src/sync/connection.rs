@@ -12,13 +12,81 @@ use tokio::time::{Instant, sleep_until};
 
 use super::{Audience, Engine, Entry, Read, USER_TOPIC, Wake, Wire};
 use crate::Server;
-use crate::connection::{
-    InternalMessages, Io, close_socket, poll_remote_reconnect, process_internal_reconnect,
-    spawn_reader,
-};
-use crate::pubsub::Frame;
+use crate::pubsub::{Delivery, RecvError};
 use crate::server::{ConnectRequest, Identified, internal_channel};
+use crate::socket::{Frame, Reader};
 use crate::socket::{Incoming, Writer};
+use futures_util::{
+    FutureExt,
+    stream::{BoxStream, SelectAll},
+};
+use tokio::{io::ReadHalf, task::JoinHandle};
+
+type InternalMessages = SelectAll<BoxStream<'static, Result<Delivery, RecvError>>>;
+type Io = hyper_util::rt::TokioIo<hyper::upgrade::Upgraded>;
+const INCOMING_CAPACITY: usize = 16;
+
+fn process_internal_reconnect(message: &str) -> Option<bool> {
+    let message: serde_json::Value = serde_json::from_str(message).ok()?;
+    (message.get("type")? == "disconnect").then(|| message["reconnect"] != false)
+}
+
+// Poll at most one ring and a lag notification. A cooperative yield must not
+// hide a queued disconnect while the next batch is being prepared.
+fn poll_remote_reconnect(internal: &mut InternalMessages, capacity: usize) -> Option<(u64, bool)> {
+    for _ in 0..=capacity.next_power_of_two() {
+        let message = tokio::task::unconstrained(internal.next())
+            .now_or_never()
+            .flatten()?;
+        if let Ok(message) = message
+            && let Some(remote) = process_internal_reconnect(message.frame.as_str())
+        {
+            return Some((message.sequence, remote));
+        }
+    }
+    None
+}
+
+/// Reads the socket until it closes or errors, handing each message to the connection. It stops
+/// after a close frame, as the connection does.
+pub(crate) fn spawn_reader(
+    mut reader: Reader<ReadHalf<Io>>,
+) -> (JoinHandle<()>, mpsc::Receiver<Incoming>) {
+    let (sender, receiver) = mpsc::channel(INCOMING_CAPACITY);
+    let reader = tokio::spawn(async move {
+        loop {
+            let message = match reader.next().await {
+                Ok(message) => message,
+                Err(error) if error.kind() == std::io::ErrorKind::InvalidData => Incoming::Invalid,
+                Err(_) => break,
+            };
+            let close = matches!(message, Incoming::Close(_) | Incoming::Invalid);
+            if sender.send(message).await.is_err() || close {
+                break;
+            }
+        }
+    });
+    (reader, receiver)
+}
+
+/// Sends a normal close (1000, no reason, as `ClientSocket#close` defaults) and waits briefly
+/// for the client to finish the handshake.
+pub(crate) async fn close_socket(
+    sink: &mut Sink,
+    incoming: &mut mpsc::Receiver<Incoming>,
+    timeout: std::time::Duration,
+) {
+    if sink.close(1000).await.is_ok() {
+        let _ = tokio::time::timeout(timeout, async {
+            while let Some(message) = incoming.recv().await {
+                if matches!(message, Incoming::Close(_) | Incoming::Invalid) {
+                    break;
+                }
+            }
+        })
+        .await;
+    }
+}
 
 type Sink = Writer<WriteHalf<Io>>;
 
@@ -57,7 +125,7 @@ pub(crate) async fn run<U: Identified + Send + Sync + 'static>(
         internal.push(
             server
                 .hub()
-                .subscribe(&internal_channel(&identifier), None)
+                .subscribe(&internal_channel(&identifier))
                 .ordered_deliveries(),
         );
         // A sign-out or ban between the check above and that subscription went unheard.
@@ -1026,10 +1094,7 @@ mod tests {
     fn internal_channel_for_user_1() -> (Arc<crate::pubsub::Hub>, InternalMessages) {
         let hub = crate::pubsub::Hub::new(16);
         let mut internal = InternalMessages::new();
-        internal.push(
-            hub.subscribe(&internal_channel("1"), None)
-                .ordered_deliveries(),
-        );
+        internal.push(hub.subscribe(&internal_channel("1")).ordered_deliveries());
         (hub, internal)
     }
 
@@ -1077,7 +1142,7 @@ mod tests {
         assert!(connection.catch_up(false).is_none());
         // The next turn's select takes the disconnect itself.
         let message = internal.next().await.unwrap().unwrap();
-        let reconnect = crate::connection::process_internal_reconnect(message.frame.as_str());
+        let reconnect = process_internal_reconnect(message.frame.as_str());
         let seen = reconnect.map(|reconnect| (message.sequence, reconnect));
         assert_eq!(seen, Some((2, false)));
         let bye = connection

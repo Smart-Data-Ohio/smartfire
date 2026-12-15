@@ -11,8 +11,8 @@ use std::sync::{Arc, Weak};
 
 use campfire_api_types as api;
 use campfire_app::app::AppState;
+use campfire_app::cable::CableUser;
 use campfire_app::cable::sync::{self as twins, SyncRenderer};
-use campfire_app::cable::{CableUser, room_gid, thread_gid};
 use campfire_cable::sync::{Delivery, SyncHandler, SyncSession, Wire};
 use campfire_db::{
     Connection, Membership, Message, Room, RoomCounts, Timestamp, WorkspacePresenceLease,
@@ -1067,39 +1067,13 @@ impl SyncSession for Session {
             .is_some()
     }
 
-    /// `TypingNotificationsChannel#start`/`#stop`: the classic stream (so the classic pages see
-    /// it) and its twin.
     async fn typing(&mut self, topic: &str, on: bool) {
-        let (Some(app), Some(conversation)) = (self.app.upgrade(), Conversation::parse(topic))
-        else {
+        if !self.authorize(topic).await {
+            return;
+        }
+        let Some(app) = self.app.upgrade() else {
             return;
         };
-        let user_id = self.user.id;
-        let Ok(Some((room, name))) = app
-            .db
-            .read(move |conn| {
-                let Some(room) = conversation.room(conn, user_id)? else {
-                    return Ok(None);
-                };
-                let name = campfire_db::User::find(conn, user_id)?
-                    .display_name()
-                    .to_owned();
-                Ok(Some((room, name)))
-            })
-            .await
-        else {
-            return;
-        };
-        let gid = match conversation {
-            Conversation::Room(_) => room_gid(&room),
-            Conversation::Thread(thread_id) => thread_gid(thread_id),
-        };
-        let payload = serde_json::json!({
-            "action": if on { "start" } else { "stop" },
-            "user": { "id": self.user.id, "name": name },
-        });
-        app.cable
-            .broadcast_to("TypingNotificationsChannel", &[&gid.to_param()], &payload);
         twins::typing(&app.cable, topic, self.user.id, on);
     }
 
@@ -1131,7 +1105,7 @@ impl SyncSession for Session {
         }
         if let MembershipChange::Applied = self.count_room(&app, room_id).await {
             self.present.insert(room_id, true);
-            campfire_app::cable::broadcasts::read_room(&app.cable, self.user.id, room_id);
+            campfire_app::cable::sync::room_read(&app.cable, self.user.id, room_id);
             app.broadcasts.sync_read_row(self.user.id, room_id);
         }
     }

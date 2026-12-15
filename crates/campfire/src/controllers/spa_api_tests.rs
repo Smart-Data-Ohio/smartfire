@@ -1,6 +1,4 @@
-//! `/api/v1` and the `/api/v1/sync` socket (`campfire_api`) over the seeded app with
-//! `SPA_ENABLED`: the contract's shapes, the envelope for every failure, idempotent posting, and
-//! the JSON twins arriving alongside (never instead of) the classic broadcasts.
+//! SPA response shapes, error envelopes, idempotent posting and sync delivery.
 
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -850,7 +848,7 @@ impl<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin> Sync<S> {
         sync
     }
 
-    async fn send(&mut self, frame: Value) {
+    pub(crate) async fn send(&mut self, frame: Value) {
         self.socket
             .send(WsMessage::Text(frame.to_string().into()))
             .await
@@ -920,7 +918,7 @@ pub(crate) fn created_in(room_id: i64) -> impl Fn(&api::SyncEvent) -> bool {
 }
 
 #[tokio::test]
-async fn a_classic_post_reaches_the_sync_socket_and_an_api_post_too() {
+async fn posts_reach_the_sync_socket_and_update_unread_counts() {
     let Some(a) = app(true).await else { return };
     let (addr, server) = serve(&a).await;
     let kevin = a.sign_in(KEVIN).await;
@@ -928,15 +926,14 @@ async fn a_classic_post_reaches_the_sync_socket_and_an_api_post_too() {
     sync.welcome().await;
 
     let mut david = a.sign_in(DAVID).await;
-    let classic = david
-        .write(
-            Req::new(Method::POST, &format!("/rooms/{HQ}/messages"))
-                .header("accept", "text/vnd.turbo-stream.html")
-                .header("content-type", "application/json")
-                .body(json!({"message": {"markdown_source": "From the classic page", "client_message_id": "classic-1"}}).to_string()),
-        )
+    let first = david
+        .write(json_body(
+            Method::POST,
+            &format!("/api/v1/rooms/{HQ}/messages"),
+            &json!({"markdownSource":"First post","clientMessageId":"first-1"}),
+        ))
         .await;
-    assert_eq!(classic.status, StatusCode::CREATED, "{}", classic.text());
+    assert_eq!(first.status, StatusCode::CREATED, "{}", first.text());
     let event = sync.until(created_in(HQ), |_| false).await;
     assert_eq!(event.topic, format!("room:{HQ}"));
     let api::SyncPayload::MessageCreated(message) = event.payload else {
@@ -944,9 +941,9 @@ async fn a_classic_post_reaches_the_sync_socket_and_an_api_post_too() {
     };
     assert_eq!(
         (message.creator_id, message.client_message_id.as_str()),
-        (DAVID, "classic-1")
+        (DAVID, "first-1")
     );
-    assert!(message.body_html.contains("From the classic page"));
+    assert!(message.body_html.contains("First post"));
     // Kevin's sidebar row went unread too.
     sync.until(
         |event| {
@@ -1037,13 +1034,10 @@ async fn revoking_the_session_closes_the_sync_socket() {
     let revoked = owner
         .write(Req::new(
             Method::DELETE,
-            &format!("/users/me/sessions/{session_id}"),
+            &format!("/api/v1/settings/sessions/{session_id}"),
         ))
         .await;
-    assert_eq!(
-        revoked.location(),
-        Some("http://campfire.test/users/me/sessions")
-    );
+    assert!(revoked.status.is_success(), "{}", revoked.text());
     loop {
         match sync.next().await {
             Some(api::ServerFrame::Bye { reason, .. }) => {
@@ -1128,7 +1122,7 @@ async fn a_cursor_on_a_deleted_message_still_pages() {
     let deleted = david
         .write(Req::new(
             Method::DELETE,
-            &format!("/rooms/{ALL_TALK}/messages/{}.turbo_stream", ids[1]),
+            &format!("/api/v1/messages/{}", ids[1]),
         ))
         .await;
     assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.text());
@@ -1209,10 +1203,10 @@ async fn hiding_a_room_keeps_its_messages_coming() {
     let hidden = david
         .write(
             Req::new(
-                Method::PATCH,
-                &format!("/rooms/{ALL_TALK}/involvement.json"),
+                Method::PUT,
+                &format!("/api/v1/rooms/{ALL_TALK}/involvement"),
             )
-            .form(&[("involvement", "invisible")]),
+            .json_body(&json!({"involvement":"invisible"})),
         )
         .await;
     assert_eq!(hidden.status, StatusCode::OK, "{}", hidden.text());
@@ -1339,19 +1333,10 @@ async fn a_database_unread_carries_its_message_and_mention() {
     const ROOM: i64 = 654632876;
     let Some(a) = app(true).await else { return };
     let (addr, server) = serve(&a).await;
-    // David's classic page, listening for unreads, beside his sync socket.
-    let (mut client, cable) =
-        crate::controllers::messages::attachment_processing_tests::subscribe(&a).await;
-    client
-        .confirm(&crate::channels::tests::support::identifier(
-            json!({ "channel": "UnreadRoomsChannel" }),
-        ))
-        .await;
     let david = a.sign_in(DAVID).await;
     let mut sync = Sync::connect(addr, &david.cookie_header(), &[]).await;
     sync.welcome().await;
-    let capture = a.publications();
-    capture.take();
+
     let sgid = rails_compat::global_id::attachable_sgid(
         &a.booted.app.secrets,
         &rails_compat::global_id::GlobalId::new("User", DAVID),
@@ -1461,27 +1446,6 @@ async fn a_database_unread_carries_its_message_and_mention() {
             },
         ]
     );
-    // The classic frames are unchanged: `{roomId}` on the person's unreads stream.
-    let stream = campfire_db::broadcasts::unread_rooms_stream_name(DAVID);
-    let mut classic = Vec::new();
-    for _ in 0..100 {
-        classic.extend(
-            capture
-                .take()
-                .into_iter()
-                .filter(|(name, _)| *name == stream)
-                .map(|(_, frame)| serde_json::from_str::<Value>(&frame).unwrap()),
-        );
-        if classic.len() >= 4 {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    assert_eq!(
-        classic,
-        [ROOM, ALL_TALK, HQ, ALL_TALK].map(|room_id| json!({ "roomId": room_id }))
-    );
-    cable.abort();
     server.abort();
 }
 

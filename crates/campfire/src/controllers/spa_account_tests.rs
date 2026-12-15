@@ -1,5 +1,4 @@
-//! The classic profile's account panels and writes, through both transports on one frozen seed.
-//! Whole database, audit rows and cable publications use the S7 integration parity comparison.
+//! Account settings and the authentication flows shared with server-rendered forms.
 
 use axum::http::{Method, StatusCode};
 use campfire_api_types as api;
@@ -11,8 +10,8 @@ use rails_compat::{ar_encryption::ArEncryption, totp};
 use serde_json::{Value, json};
 
 use super::admin_tests::{
-    Outcome, PASSWORD, app, assert_parity_with_app, audits, dump, error, get, json_body, parse,
-    settle, write,
+    Outcome, PASSWORD, app, audits, dump, error, get, json_body, outcome_with_app, parse, settle,
+    write,
 };
 use crate::controllers::presenters::{
     accounts,
@@ -883,8 +882,8 @@ async fn check_devices(a: &TestApp, context: &Value, case: &'static str, all: bo
 #[tokio::test]
 async fn test_push_matches_owned_job_and_refuses_another_users_or_missing_subscription() {
     for owner in [DAVID, JASON, -1] {
-        let Some(outcome) = assert_parity_with_app(
-            stopped_app,
+        let Some(outcome) = outcome_with_app(
+            &stopped_app,
             async |a, _| {
                 a.db()
                     .write(|tx| {
@@ -907,24 +906,6 @@ async fn test_push_matches_owned_job_and_refuses_another_users_or_missing_subscr
                             .await
                             .unwrap()
                     )
-                }
-            },
-            async |b, id| {
-                let reply = b
-                    .write(Req::new(
-                        Method::POST,
-                        &format!("/users/me/push_subscriptions/{id}/test_notifications"),
-                    ))
-                    .await;
-                if owner == DAVID {
-                    assert_eq!(reply.status, StatusCode::FOUND);
-                    assert_eq!(
-                        reply.location(),
-                        Some("http://campfire.test/users/me/push_subscriptions")
-                    );
-                    check_job(b.app(), id.as_i64().unwrap()).await;
-                } else {
-                    assert_eq!(reply.status, StatusCode::NOT_FOUND);
                 }
             },
             async |b, id| {
@@ -1055,8 +1036,8 @@ async fn account_read_uses_classic_membership_order_device_rows_transfer_and_nul
         // Choosing Mentions from no level is a real change: it is stored and reads back.
         let reply = browser
             .write(
-                Req::new(Method::PUT, &format!("/rooms/{unset}/involvement.json"))
-                    .form(&[("involvement", "mentions")]),
+                Req::new(Method::PUT, &format!("/api/v1/rooms/{unset}/involvement"))
+                    .json_body(&json!({"involvement":"mentions"})),
             )
             .await;
         assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());

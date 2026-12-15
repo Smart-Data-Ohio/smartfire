@@ -4,57 +4,11 @@
 pub mod by_bots;
 
 use campfire_db::{Boost, Message};
-use campfire_kit::{Ctx, Error, Result, StatusCode, permit_keys};
-use campfire_presentation::messages as views;
+use campfire_kit::{Ctx, Error, Result};
 
 use crate::app::AppCtx;
-use crate::concerns::{Before, before_actions, cast_integer, require_current_user};
+use crate::concerns::{cast_integer, require_current_user};
 use crate::controllers::presenters::page::db_error;
-
-pub async fn create(c: &mut Ctx) -> Result {
-    before_actions(c, Before::default()).await?;
-    let message = set_message(c).await?;
-    // params.require(:boost).permit(:content)
-    let content = c
-        .params
-        .require("boost")?
-        .permit(&permit_keys(&["content"]))
-        .get("content")
-        .and_then(super::string_column)
-        .unwrap_or_default();
-    let (message_id, booster_id, app) = (message.id, require_current_user(c)?.id, c.app().clone());
-    let result = c
-        .app()
-        .db
-        .write(move |tx| {
-            let p = crate::controllers::presenters::Presenter::new(tx.conn(), &app, None);
-            let content = views::reactions::resolve_content(&content, &p);
-            let reaction = views::reactions::resolve(&content, &p).is_some();
-            Boost::toggle_reaction(tx, message_id, booster_id, &content, reaction)
-        })
-        .await;
-    match result {
-        Ok(()) => broadcast_reactions(c, &message).await?,
-        Err(campfire_db::Error::RecordInvalid(_)) => (), // Rails redirects after failed validation.
-        Err(error) => return Err(db_error(error)),
-    }
-    let url = c.url_for(&campfire_routes::message_boosts(message.id));
-    c.redirect_to(&url)
-}
-
-pub async fn destroy(c: &mut Ctx) -> Result {
-    before_actions(c, Before::default()).await?;
-    let message = set_message(c).await?;
-    let boost = set_boost(c, &message).await?;
-    c.app()
-        .db
-        .write(move |tx| boost.destroy(tx))
-        .await
-        .map_err(db_error)?;
-    broadcast_reactions(c, &message).await?;
-    // No destroy template: `head :no_content`.
-    Ok(c.head(StatusCode::NO_CONTENT))
-}
 
 /// Message#broadcast_reactions_replace, shared by human, bot and agent reactions.
 pub async fn broadcast_reactions(c: &Ctx, message: &Message) -> Result<()> {

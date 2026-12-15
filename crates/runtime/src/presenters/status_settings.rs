@@ -35,21 +35,6 @@ pub fn presences(
         .collect())
 }
 
-pub fn profile_status(
-    conn: &Connection,
-    user_id: i64,
-    viewer_id: i64,
-    now: Timestamp,
-) -> campfire_db::Result<campfire_presentation::users::statuses::ProfileStatus> {
-    profile_status_in_zone(
-        conn,
-        user_id,
-        viewer_id,
-        now,
-        crate::context::renderer_time_zone().tz(),
-    )
-}
-
 pub fn profile_status_in_zone(
     conn: &Connection,
     user_id: i64,

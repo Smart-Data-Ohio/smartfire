@@ -1,4 +1,3 @@
-//! Compare complete human work responses, including permission denials, against real Rails.
 use super::presenters::test_support::*;
 use axum::http::{Method, StatusCode};
 use serde_json::Value;
@@ -30,9 +29,9 @@ async fn human_pr_link_and_fetch_claim_roll_back_when_the_durable_job_is_rejecte
     let response = app
         .david()
         .write(
-            Req::new(Method::POST, row["path"].as_str().unwrap())
+            Req::new(Method::POST, "/api/v1/threads/90/work/links")
                 .header("content-type", "application/json")
-                .body(row["input"].to_string()),
+                .body(serde_json::json!({"kind":row["input"]["kind"],"driveUrl":row["input"]["drive_url"],"pullRequestUrl":row["input"]["pull_request_url"]}).to_string()),
         )
         .await;
     assert_eq!(response.status, 500);
@@ -80,18 +79,13 @@ async fn human_links_save_no_activity_and_claim_one_real_pr_fetch_across_threads
             .write(
                 Req::new(
                     Method::POST,
-                    &format!("/threads/{thread}/work/links.turbo_stream"),
+                    &format!("/api/v1/threads/{thread}/work/links"),
                 )
                 .header("content-type", "application/json")
-                .body(row["input"].to_string()),
+                .body(serde_json::json!({"kind":row["input"]["kind"],"driveUrl":row["input"]["drive_url"],"pullRequestUrl":row["input"]["pull_request_url"]}).to_string()),
             )
             .await;
-        assert_eq!(response.status, StatusCode::FOUND, "{}", response.text());
-        let room = if thread == 90 { 699448332 } else { ALL_TALK };
-        assert_eq!(
-            response.location(),
-            Some(format!("http://campfire.test/rooms/{room}/threads/{thread}").as_str())
-        );
+        assert_eq!(response.status, StatusCode::CREATED, "{}", response.text());
     }
     let id=app.db().read(move |conn| {
         let id:i64=conn.query_row("SELECT id FROM github_pull_requests WHERE owner='rails' AND repo='rails' AND number=12",[],|r|r.get(0))?;
@@ -114,14 +108,10 @@ async fn human_links_save_no_activity_and_claim_one_real_pr_fetch_across_threads
     let response = browser
         .write(Req::new(
             Method::DELETE,
-            &format!("/threads/90/work/links/{link}.turbo_stream"),
+            &format!("/api/v1/threads/90/work/links/{link}"),
         ))
         .await;
-    assert_eq!(response.status, StatusCode::FOUND);
-    assert_eq!(
-        response.location(),
-        Some("http://campfire.test/rooms/699448332/threads/90")
-    );
+    assert_eq!(response.status, StatusCode::OK);
     app.db()
         .read(move |conn| {
             assert!(campfire_db::WorkThreadLink::find(conn, link)?.is_none());
@@ -185,16 +175,12 @@ async fn human_drive_title_uses_the_real_google_api_and_linkers_encrypted_accoun
         let response = app
             .david()
             .write(
-                Req::new(Method::POST, row["path"].as_str().unwrap())
+                Req::new(Method::POST, "/api/v1/threads/90/work/links")
                     .header("content-type", "application/json")
-                    .body(row["input"].to_string()),
+                    .body(serde_json::json!({"kind":row["input"]["kind"],"driveUrl":row["input"]["drive_url"],"pullRequestUrl":row["input"]["pull_request_url"]}).to_string()),
             )
             .await;
-        assert_eq!(response.status, StatusCode::FOUND, "{}", response.text());
-        assert_eq!(
-            response.location(),
-            Some("http://campfire.test/rooms/699448332/threads/90")
-        );
+        assert_eq!(response.status, StatusCode::CREATED, "{}", response.text());
         let title = app
             .db()
             .read(|conn| {
@@ -242,75 +228,6 @@ async fn setup(app: &TestApp, row: &Value) {
 }
 
 #[tokio::test]
-async fn human_handoff_authorization_precedes_receiver_validation_and_creates_nothing() {
-    let oracle =
-        crate::controllers::presenters::test_support::repo_json("vectors/human_work_http.json");
-    for name in [
-        "handoff-plain-member",
-        "handoff-nonmember",
-        "handoff-untracked",
-        "handoff-create-forbidden",
-        "handoff-create-hidden",
-        "handoff-receiver-read",
-    ] {
-        let row = oracle["rows"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|r| r["name"] == name)
-            .unwrap();
-        let app = TestApp::boot_frozen()
-            .await
-            .expect("default seed required")
-            .without_job_runner()
-            .await;
-        setup(&app, row).await;
-        let mut browser = app.sign_in(row["user_id"].as_i64().unwrap()).await;
-        if row["method"] == "get" {
-            continue;
-        }
-        let response = if row["method"] == "get" {
-            browser.get(row["path"].as_str().unwrap()).await
-        } else {
-            browser
-                .write(
-                    Req::new(Method::POST, row["path"].as_str().unwrap())
-                        .header("content-type", "application/json")
-                        .body(row["input"].to_string()),
-                )
-                .await
-        };
-        assert_eq!(
-            response.status.as_u16(),
-            row["status"].as_u64().unwrap() as u16,
-            "{name}"
-        );
-        app.db()
-            .read(|conn| {
-                for (table, clause) in [
-                    ("work_handoffs", "channel_thread_id=90"),
-                    ("work_thread_events", "channel_thread_id=90"),
-                    ("audit_logs", "action='work.handoff' AND target_id=90"),
-                    ("agent_events", "json_extract(metadata,'$.thread_id')=90"),
-                ] {
-                    assert_eq!(
-                        conn.query_row(
-                            &format!("SELECT COUNT(*) FROM {table} WHERE {clause}"),
-                            [],
-                            |row| row.get::<_, i64>(0)
-                        )?,
-                        0,
-                        "{table}"
-                    );
-                }
-                Ok(())
-            })
-            .await
-            .unwrap();
-    }
-}
-
-#[tokio::test]
 async fn human_handoff_http_commits_history_audit_ledger_and_job_together() {
     let oracle =
         crate::controllers::presenters::test_support::repo_json("vectors/human_work_http.json");
@@ -331,14 +248,15 @@ async fn human_handoff_http_commits_history_audit_ledger_and_job_together() {
         Ok(())
     }).await.unwrap();
     let mut browser = app.david();
-    let mut package = row["input"].clone();
-    package["summary"] = serde_json::json!("<script>alert(1)</script>");
+    let mut package = serde_json::json!({"receiverAgentId": row["input"]["receiver_agent_id"], "links":["https://example.com/spec"], "openQuestions":["Which API?"]});
+    package["summary"] = serde_json::json!("Halfway there");
     let request = || {
-        Req::new(Method::POST, "/threads/90/work/handoff.json")
+        Req::new(Method::POST, "/api/v1/threads/90/work/handoff")
             .header("content-type", "application/json")
             .body(package.to_string())
     };
-    assert_eq!(browser.write(request()).await.status, 500);
+    let rejected = browser.write(request()).await;
+    assert_eq!(rejected.status, 500, "{}", rejected.text());
     app.db()
         .read(|conn| {
             assert_eq!(
@@ -382,172 +300,4 @@ async fn human_handoff_http_commits_history_audit_ledger_and_job_together() {
         }
         Ok(())
     }).await.unwrap();
-}
-
-#[tokio::test]
-async fn human_work_http_matches_complete_rails_responses() {
-    let env = std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../parity/.env.reference"
-    ))
-    .unwrap();
-    let vapid = env
-        .lines()
-        .filter_map(|line| line.split_once('='))
-        .filter(|(key, _)| matches!(*key, "VAPID_PUBLIC_KEY" | "VAPID_PRIVATE_KEY"))
-        .collect::<Vec<_>>();
-    let oracle =
-        crate::controllers::presenters::test_support::repo_json("vectors/human_work_http.json");
-    let mut mismatches = Vec::new();
-    for row in oracle["rows"].as_array().unwrap().iter().filter(|row| {
-        row["method"] != "get"
-            || row["content_type"]
-                .as_str()
-                .is_some_and(|value| value.starts_with("application/json"))
-    }) {
-        let app = TestApp::boot_frozen_with_env(&vapid)
-            .await
-            .expect("default seed required")
-            .without_job_runner()
-            .await;
-        let setup = row["setup"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|sql| sql.as_str().unwrap().to_string())
-            .collect::<Vec<_>>();
-        app.db()
-            .write(move |tx| {
-                for sql in setup {
-                    tx.conn().execute_batch(&sql)?;
-                }
-                Ok(())
-            })
-            .await
-            .unwrap();
-        if let Some(reply) = row["google_reply"].as_array() {
-            use crate::app::google_api_tests as support;
-            let transport = support::Recorded::new(vec![]);
-            transport.answer(reply[0].as_u64().unwrap() as u16, reply[1].clone());
-            support::install(&app, transport).await;
-            let expires = campfire_db::Timestamp::from_jiff(app.booted.app.clock.now())
-                .since(jiff::SignedDuration::from_hours(1));
-            support::grant(&app, row["user_id"].as_i64().unwrap(), expires, true).await;
-        }
-        let mut browser = app.sign_in(row["user_id"].as_i64().unwrap()).await;
-        let method = row["method"]
-            .as_str()
-            .unwrap()
-            .to_ascii_uppercase()
-            .parse::<Method>()
-            .unwrap();
-        let mut request =
-            Req::new(method.clone(), row["path"].as_str().unwrap()).header("user-agent", "Mozilla");
-        for (key, value) in row["headers"].as_object().unwrap() {
-            request = request.header(key, value.as_str().unwrap());
-        }
-        if method != Method::GET {
-            request = request
-                .header("content-type", "application/json")
-                .body(row["input"].to_string());
-        }
-        let response = with_fixed_render_secrets(async {
-            if method == Method::GET {
-                browser.send(request).await
-            } else {
-                browser.write(request).await
-            }
-        })
-        .await;
-        let name = row["name"].as_str().unwrap();
-        if row["content_type"] == "text/vnd.turbo-stream.html; charset=utf-8" {
-            if matches!(row["status"].as_u64(), Some(200 | 422)) {
-                assert_eq!(
-                    response.status,
-                    StatusCode::FOUND,
-                    "{name}: {}",
-                    response.text()
-                );
-                let thread_id = row["path"]
-                    .as_str()
-                    .unwrap()
-                    .split('/')
-                    .nth(2)
-                    .unwrap()
-                    .parse::<i64>()
-                    .unwrap();
-                let room_id = app
-                    .db()
-                    .read(
-                        move |conn| Ok(campfire_db::ChannelThread::find(conn, thread_id)?.room_id),
-                    )
-                    .await
-                    .unwrap();
-                let location = format!("http://campfire.test/rooms/{room_id}/threads/{thread_id}");
-                assert_eq!(response.location(), Some(location.as_str()), "{name}");
-                assert!(response.body.is_empty(), "{name}");
-            } else {
-                assert_eq!(
-                    response.status.as_u16(),
-                    row["status"].as_u64().unwrap() as u16,
-                    "{name}"
-                );
-                assert!(response.body.is_empty(), "{name}");
-            }
-            continue;
-        }
-        assert_eq!(
-            response.status.as_u16(),
-            if row["content_type"]
-                .as_str()
-                .is_some_and(|kind| kind.starts_with("text/vnd.turbo-stream"))
-                && matches!(row["status"].as_u64(), Some(200 | 422))
-            {
-                302
-            } else {
-                row["status"].as_u64().unwrap() as u16
-            },
-            "{name}: {}",
-            response.text()
-        );
-        if row["content_type"]
-            .as_str()
-            .is_some_and(|kind| kind.starts_with("text/vnd.turbo-stream"))
-            && response.status.as_u16() == 302
-        {
-            assert!(response.location().is_some());
-        } else {
-            assert_eq!(response.location(), row["location"].as_str(), "{name}");
-        }
-
-        if row["content_type"]
-            .as_str()
-            .is_some_and(|kind| kind.starts_with("application/json"))
-        {
-            assert_eq!(
-                response.header("cache-control"),
-                row["cache_control"].as_str(),
-                "{name}"
-            );
-        }
-        let actual = response.text();
-        let expected = row["body"].as_str().unwrap();
-        if row["content_type"]
-            .as_str()
-            .is_some_and(|value| value.starts_with("application/json"))
-            && actual != expected
-        {
-            let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join(std::env::var_os("TMPDIR").expect("scratch directory"))
-                .join("human-work-diffs");
-            std::fs::create_dir_all(&directory).unwrap();
-            std::fs::write(directory.join(format!("{name}-actual.html")), actual).unwrap();
-            std::fs::write(directory.join(format!("{name}-expected.html")), expected).unwrap();
-            mismatches.push(name.to_string());
-        }
-    }
-    assert!(
-        mismatches.is_empty(),
-        "Rails full response mismatches: {mismatches:?}"
-    );
 }

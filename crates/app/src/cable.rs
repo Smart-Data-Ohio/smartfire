@@ -1,7 +1,4 @@
-//! The cable server's vocabulary, shared by everything that broadcasts: the connection's user
-//! ([`CableUser`]), the GlobalIDs and stream names streams are built from, and the typed
-//! broadcasts ([`broadcasts`]). The channels themselves are `crate::channels`.
-
+//! Identity and publications shared by sync sessions and the event sink.
 pub mod broadcasts;
 pub mod huddle_sync;
 pub mod sync;
@@ -46,19 +43,4 @@ impl Identified for CableUser {
 
 pub fn user_gid(user_id: i64) -> GlobalId {
     GlobalId::new("User", user_id)
-}
-
-/// A room's GlobalID names its STI class (`gid://campfire/Rooms::Open/1`).
-pub fn room_gid(room: &campfire_db::Room) -> GlobalId {
-    GlobalId::new(room.room_type.class_name(), room.id)
-}
-
-/// A thread's GlobalID (`gid://campfire/ChannelThread/1`).
-pub fn thread_gid(thread_id: i64) -> GlobalId {
-    GlobalId::new("ChannelThread", thread_id)
-}
-
-/// `ReadRoomsChannel`'s stream: the user's own stream of rooms read in another window.
-pub fn read_rooms_stream_name(user_id: i64) -> String {
-    format!("user_{user_id}_reads")
 }

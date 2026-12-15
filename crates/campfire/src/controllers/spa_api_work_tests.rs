@@ -1,8 +1,4 @@
-//! The S4 work endpoints on `/api/v1` (`campfire_api::work`): the work facts on every thread,
-//! the work section of a thread's detail, the work list, a work change and a handoff, each with
-//! `channel_threads#update`'s and `work_threads#create_handoff`'s checks; `thread.updated` on
-//! every work change; and the board's classic frames byte for byte the same with the sync
-//! engine on.
+//! Work reads, handoffs, permissions and ordered thread updates.
 
 use std::time::Duration;
 
@@ -111,19 +107,16 @@ async fn no_more_thread_updates(
     .expect("all deferred sync publications settled");
     let path = if room_id == BOARD {
         assert_ne!(thread_id, DONE_POST, "the marker uses a different post");
-        format!("/rooms/{room_id}/threads/{DONE_POST}/messages")
+        format!("/api/v1/threads/{DONE_POST}/messages")
     } else {
-        format!("/rooms/{room_id}/messages")
+        format!("/api/v1/rooms/{room_id}/messages")
     };
     let reply = browser
         .write(
             Req::new(Method::POST, &path)
                 .header("accept", "application/json")
                 .header("content-type", "application/json")
-                .body(
-                    json!({"message": {"markdown_source": marker, "client_message_id": marker}})
-                        .to_string(),
-                ),
+                .body(json!({"markdownSource": marker, "clientMessageId": marker}).to_string()),
         )
         .await;
     assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.text());
@@ -849,54 +842,7 @@ async fn a_handoff_takes_the_classic_checks_and_moves_the_owner() {
     server.abort();
 }
 
-#[tokio::test]
-async fn a_classic_thread_update_publishes_thread_updated_once() {
-    let Some(a) = app(true).await else { return };
-    let (addr, server) = serve(&a).await;
-    let mut david = a.sign_in(DAVID).await;
-    david.authenticity_token().await;
-    let kevin = a.sign_in(KEVIN).await;
-    let mut kevins_tab =
-        Sync::connect(addr, &kevin.cookie_header(), &[format!("room:{DESIGNERS}")]).await;
-    kevins_tab.welcome().await;
-    let path = format!("/rooms/{DESIGNERS}/threads/{THREAD}");
-    let mut marker = 0;
-
-    // A work change (the model publishes it), a work change with a rename beside it, and a
-    // rename alone (the controller publishes it): one `thread.updated` each, then nothing up to
-    // a message posted after it.
-    for form in [
-        vec![("thread[work_status]", "planned")],
-        vec![
-            ("thread[work_status]", "in_progress"),
-            ("thread[name]", "Work and a name"),
-        ],
-        vec![("thread[name]", "Only a name")],
-    ] {
-        let reply = david
-            .write(
-                Req::new(Method::PATCH, &path)
-                    .header("accept", "text/html")
-                    .form(&form),
-            )
-            .await;
-        assert!(reply.status.is_redirection(), "{form:?}: {}", reply.text());
-        kevins_tab.until(thread_updated(THREAD), |_| false).await;
-        marker += 1;
-        no_more_thread_updates(
-            &a,
-            &mut david,
-            &mut kevins_tab,
-            DESIGNERS,
-            THREAD,
-            &format!("classic-update-marker-{marker}"),
-        )
-        .await;
-    }
-    server.abort();
-}
-
-async fn a_classic_tag_update_auto_assigns_once(status: Option<&'static str>) {
+async fn a_tag_update_auto_assigns_once(status: Option<&'static str>) {
     use campfire_db::{BoardTagAssignment, ChannelThread, NewBoardTagAssignment, NewChannelThread};
 
     let a = app(true).await.expect("the frozen default seed");
@@ -930,21 +876,18 @@ async fn a_classic_tag_update_auto_assigns_once(status: Option<&'static str>) {
     let mut david = a.sign_in(DAVID).await;
     let mut tab = Sync::connect(addr, &david.cookie_header(), &board_topics()).await;
     tab.welcome().await;
-    let mut form = vec![("thread[tags]", "release")];
+    let mut form = json!({"tags":["release"]});
     if let Some(status) = status {
-        form.push(("thread[work_status]", status));
+        form["status"] = json!(status);
     }
     let reply = david
-        .write(
-            Req::new(
-                Method::PATCH,
-                &format!("/rooms/{BOARD}/threads/{}", post.id),
-            )
-            .header("accept", "text/html")
-            .form(&form),
-        )
+        .write(json_body(
+            Method::PATCH,
+            &format!("/api/v1/threads/{}/work", post.id),
+            &form,
+        ))
         .await;
-    assert!(reply.status.is_redirection(), "{}", reply.text());
+    assert!(reply.status.is_success(), "{}", reply.text());
     let event = tab.until(thread_updated(post.id), |_| false).await;
     let api::SyncPayload::ThreadUpdated(thread) = event.payload else {
         unreachable!()
@@ -1007,13 +950,13 @@ async fn a_classic_tag_update_auto_assigns_once(status: Option<&'static str>) {
 }
 
 #[tokio::test]
-async fn a_tag_only_classic_update_auto_assigns_and_publishes_thread_updated_once() {
-    a_classic_tag_update_auto_assigns_once(None).await;
+async fn a_tag_only_update_auto_assigns_and_publishes_thread_updated_once() {
+    a_tag_update_auto_assigns_once(None).await;
 }
 
 #[tokio::test]
-async fn a_combined_tag_and_work_classic_update_auto_assigns_and_publishes_thread_updated_once() {
-    a_classic_tag_update_auto_assigns_once(Some("in_progress")).await;
+async fn a_combined_tag_and_work_update_auto_assigns_and_publishes_thread_updated_once() {
+    a_tag_update_auto_assigns_once(Some("in_progress")).await;
 }
 
 #[tokio::test]
@@ -1206,42 +1149,39 @@ async fn overlapping_handoffs_commit_once_and_publish_thread_updated_once() {
 }
 
 #[tokio::test]
-async fn overlapping_api_work_and_classic_rename_publish_once_per_write() {
-    // Exercise both queue orders: a later work write cannot suppress the classic rename's
+async fn overlapping_api_work_and_rename_publish_once_per_write() {
+    // Exercise both queue orders: a later work write cannot suppress the rename rename's
     // publication, and a rename cannot overwrite the work columns from an earlier API write.
-    for classic_first in [true, false] {
+    for rename_first in [true, false] {
         let a = app(true).await.expect("the frozen default seed");
         let (addr, server) = serve(&a).await;
-        let mut classic = a.sign_in(DAVID).await;
+        let mut rename = a.sign_in(DAVID).await;
         let mut spa = a.sign_in(DAVID).await;
-        classic.authenticity_token().await;
+        rename.authenticity_token().await;
         spa.authenticity_token().await;
         let mut tab = Sync::connect(
             addr,
-            &classic.cookie_header(),
+            &rename.cookie_header(),
             &[format!("room:{DESIGNERS}")],
         )
         .await;
         tab.welcome().await;
         let (renamed, changed) = {
             let (release, blocker) = hold_writer(&a).await;
-            let classic_request = classic.write(
-                Req::new(
-                    Method::PATCH,
-                    &format!("/rooms/{DESIGNERS}/threads/{THREAD}"),
-                )
-                .header("accept", "text/html")
-                .form(&[("thread[name]", "Concurrent release")]),
-            );
+            let rename_request = rename.write(json_body(
+                Method::PATCH,
+                &format!("/api/v1/threads/{THREAD}"),
+                &json!({"name":"Concurrent release"}),
+            ));
             let work_request = spa.write(json_body(
                 Method::PATCH,
                 &format!("/api/v1/threads/{THREAD}/work"),
                 &json!({"status": "in_progress", "ownerId": KEVIN}),
             ));
-            tokio::pin!(classic_request, work_request);
-            if classic_first {
+            tokio::pin!(rename_request, work_request);
+            if rename_first {
                 tokio::select! {
-                    _ = &mut classic_request => panic!("the classic edit ended while the writer was held"),
+                    _ = &mut rename_request => panic!("the rename edit ended while the writer was held"),
                     () = wait_for_queued_writes(&a, 1) => {}
                 }
             } else {
@@ -1254,11 +1194,11 @@ async fn overlapping_api_work_and_classic_rename_publish_once_per_write() {
                 wait_for_queued_writes(&a, 2).await;
                 release.send(()).unwrap();
             };
-            let (renamed, changed, ()) = tokio::join!(classic_request, work_request, release);
+            let (renamed, changed, ()) = tokio::join!(rename_request, work_request, release);
             blocker.await.unwrap();
             (renamed, changed)
         };
-        assert!(renamed.status.is_redirection(), "{}", renamed.text());
+        assert!(renamed.status.is_success(), "{}", renamed.text());
         assert_eq!(changed.status, StatusCode::OK, "{}", changed.text());
         tab.until(thread_updated(THREAD), |_| false).await;
         let last = tab.until(thread_updated(THREAD), |_| false).await;
@@ -1269,22 +1209,19 @@ async fn overlapping_api_work_and_classic_rename_publish_once_per_write() {
         let work = thread.work.unwrap();
         assert_eq!(work.status, api::WorkStatus::InProgress);
         assert_eq!(work.owner.unwrap().id, KEVIN);
-        let detail: api::ThreadDetail = parse(
-            &classic
-                .send(get(&format!("/api/v1/threads/{THREAD}")))
-                .await,
-        );
+        let detail: api::ThreadDetail =
+            parse(&rename.send(get(&format!("/api/v1/threads/{THREAD}"))).await);
         assert_eq!(detail.thread.name, "Concurrent release");
         let work = detail.thread.work.unwrap();
         assert_eq!(work.status, api::WorkStatus::InProgress);
         assert_eq!(work.owner.unwrap().id, KEVIN);
         no_more_thread_updates(
             &a,
-            &mut classic,
+            &mut rename,
             &mut tab,
             DESIGNERS,
             THREAD,
-            &format!("concurrent-rename-marker-{classic_first}"),
+            &format!("concurrent-rename-marker-{rename_first}"),
         )
         .await;
         server.abort();
@@ -1292,16 +1229,16 @@ async fn overlapping_api_work_and_classic_rename_publish_once_per_write() {
 }
 
 #[tokio::test]
-async fn overlapping_api_work_and_classic_rename_cannot_publish_a_stale_snapshot_last() {
+async fn overlapping_api_work_and_rename_cannot_publish_a_stale_snapshot_last() {
     let a = app(true).await.expect("the frozen default seed");
     let (addr, server) = serve(&a).await;
-    let mut classic = a.sign_in(DAVID).await;
+    let mut rename = a.sign_in(DAVID).await;
     let mut spa = a.sign_in(DAVID).await;
-    classic.authenticity_token().await;
+    rename.authenticity_token().await;
     spa.authenticity_token().await;
     let mut tab = Sync::connect(
         addr,
-        &classic.cookie_header(),
+        &rename.cookie_header(),
         &[format!("room:{DESIGNERS}")],
     )
     .await;
@@ -1322,17 +1259,14 @@ async fn overlapping_api_work_and_classic_rename_cannot_publish_a_stale_snapshot
         .await
         .expect("the work snapshot was rendered")
         .unwrap();
-    let renamed = classic
-        .write(
-            Req::new(
-                Method::PATCH,
-                &format!("/rooms/{DESIGNERS}/threads/{THREAD}"),
-            )
-            .header("accept", "text/html")
-            .form(&[("thread[name]", "Concurrent release")]),
-        )
+    let renamed = rename
+        .write(json_body(
+            Method::PATCH,
+            &format!("/api/v1/threads/{THREAD}"),
+            &json!({"name":"Concurrent release"}),
+        ))
         .await;
-    assert!(renamed.status.is_redirection(), "{}", renamed.text());
+    assert!(renamed.status.is_success(), "{}", renamed.text());
     let overtaking = tokio::time::timeout(
         Duration::from_millis(100),
         tab.until(thread_updated(THREAD), |_| false),
@@ -1359,7 +1293,7 @@ async fn overlapping_api_work_and_classic_rename_cannot_publish_a_stale_snapshot
     }
     no_more_thread_updates(
         &a,
-        &mut classic,
+        &mut rename,
         &mut tab,
         DESIGNERS,
         THREAD,
@@ -1369,7 +1303,7 @@ async fn overlapping_api_work_and_classic_rename_cannot_publish_a_stale_snapshot
     server.abort();
 }
 
-/// The classic frames of a board post's work change through `channel_threads#update`: its rows
+/// The rename frames of a board post's work change through `channel_threads#update`: its rows
 /// and its column, and the `thread.updated` beside them when the sync engine is on.
 
 #[tokio::test]

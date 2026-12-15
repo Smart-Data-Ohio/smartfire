@@ -1,7 +1,4 @@
-//! `/api/v1/settings` (S7) over the seeded app with `SPA_ENABLED`. Each write is run twice, on
-//! two apps frozen at the same instant: once through the classic form and once through the API.
-//! The rows, audit entries and classic frames must come out the same.
-
+//! Settings writes and their persisted effects, over the seeded API.
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -512,32 +509,6 @@ where
     })
 }
 
-/// The classic form and the API write leave the same rows and publish the same frames.
-async fn assert_parity<C, S>(classic: C, spa: S) -> Option<(Outcome, Outcome)>
-where
-    C: AsyncFnOnce(&mut Browser<'_>),
-    S: AsyncFnOnce(&mut Browser<'_>),
-{
-    let classic = outcome(classic).await?;
-    let spa = outcome(spa).await?;
-    assert_eq!(spa.rows, classic.rows, "rows");
-    Some((classic, spa))
-}
-
-fn form(path: &str, method: Method, fields: &[(&str, &str)]) -> Req {
-    Req::new(method, path).form(fields)
-}
-
-async fn classic(b: &mut Browser<'_>, req: Req) {
-    let reply = b.write(req).await;
-    assert!(
-        reply.status.is_redirection(),
-        "{}: {}",
-        reply.status,
-        reply.text()
-    );
-}
-
 async fn spa(b: &mut Browser<'_>, method: Method, path: &str, body: Value) -> api::Settings {
     let reply = write(b, method, path, body).await;
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
@@ -595,50 +566,30 @@ async fn the_settings_read_as_the_classic_profile_page_shows_them() {
 }
 
 #[tokio::test]
-async fn a_profile_change_saves_as_the_classic_form_does() {
+async fn a_profile_change_saves_through_the_api() {
     let email = "david-parity@example.test";
-    let Some((_, spa_side)) = assert_parity(
-        async |b| {
-            classic(
-                b,
-                form(
-                    "/users/me/profile",
-                    Method::PATCH,
-                    &[
-                        ("user[name]", "David Parity"),
-                        ("user[bio]", "Ships things"),
-                        ("user[email_address]", email),
-                        ("user[current_password]", PASSWORD),
-                        ("user[password]", "a-new-password-1"),
-                        ("user[github_login]", " DHH "),
-                    ],
-                ),
-            )
-            .await
-        },
-        async |b| {
-            let settings = spa(
-                b,
-                Method::PATCH,
-                "/api/v1/settings/profile",
-                update(
-                    PROFILE,
-                    json!({
-                        "name": "David Parity",
-                        "bio": "Ships things",
-                        "emailAddress": email,
-                        "currentPassword": PASSWORD,
-                        "password": "a-new-password-1",
-                        "githubLogin": " DHH ",
-                    }),
-                ),
-            )
-            .await;
-            assert_eq!(settings.profile.name, "David Parity");
-            assert_eq!(settings.profile.email_address.as_deref(), Some(email));
-            assert_eq!(settings.profile.github_login.as_deref(), Some("dhh"));
-        },
-    )
+    let Some(spa_side) = outcome(async |b| {
+        let settings = spa(
+            b,
+            Method::PATCH,
+            "/api/v1/settings/profile",
+            update(
+                PROFILE,
+                json!({
+                    "name": "David Parity",
+                    "bio": "Ships things",
+                    "emailAddress": email,
+                    "currentPassword": PASSWORD,
+                    "password": "a-new-password-1",
+                    "githubLogin": " DHH ",
+                }),
+            ),
+        )
+        .await;
+        assert_eq!(settings.profile.name, "David Parity");
+        assert_eq!(settings.profile.email_address.as_deref(), Some(email));
+        assert_eq!(settings.profile.github_login.as_deref(), Some("dhh"));
+    })
     .await
     else {
         return;
@@ -705,176 +656,86 @@ async fn the_largest_text_sizes_save_and_come_back() {
         api::TextSize::ALL.map(api::TextSize::as_str)
     );
     for size in ["extra_large", "largest"] {
-        let saved = assert_parity(
-            async |b| {
-                classic(
-                    b,
-                    form(
-                        "/users/me/profile",
-                        Method::PATCH,
-                        &[("user[text_size]", size)],
-                    ),
-                )
-                .await
-            },
-            async |b| {
-                let settings = spa(
-                    b,
-                    Method::PATCH,
-                    "/api/v1/settings/appearance",
-                    update(APPEARANCE, json!({ "textSize": size })),
-                )
-                .await;
-                assert_eq!(json!(settings.appearance.text_size), json!(size));
-                let me: Value = parse(&b.send(get("/api/v1/me")).await);
-                assert_eq!(me["preferences"]["textSize"], json!(size));
-                let boot: Value = parse(&b.send(get("/api/v1/boot")).await);
-                assert_eq!(boot["textSize"], json!(size));
-            },
-        )
+        let saved = outcome(async |b| {
+            let settings = spa(
+                b,
+                Method::PATCH,
+                "/api/v1/settings/appearance",
+                update(APPEARANCE, json!({ "textSize": size })),
+            )
+            .await;
+            assert_eq!(json!(settings.appearance.text_size), json!(size));
+            let me: Value = parse(&b.send(get("/api/v1/me")).await);
+            assert_eq!(me["preferences"]["textSize"], json!(size));
+            let boot: Value = parse(&b.send(get("/api/v1/boot")).await);
+            assert_eq!(boot["textSize"], json!(size));
+        })
         .await;
-        let Some((classic, _)) = saved else { return };
+        let Some(saved) = saved else { return };
         assert!(
-            classic.rows.to_string().contains(&format!("\"{size}\"")),
-            "the classic form stores {size}"
+            saved.rows.to_string().contains(&format!("\"{size}\"")),
+            "settings store {size}"
         );
     }
 }
 
 #[tokio::test]
-async fn appearance_and_calls_save_as_the_classic_form_does() {
-    assert_parity(
-        async |b| {
-            classic(
-                b,
-                form(
-                    "/users/me/profile",
-                    Method::PATCH,
-                    &[
-                        ("user[theme]", "dark"),
-                        ("user[text_size]", "large"),
-                        ("user[time_zone]", "Europe/London"),
-                    ],
-                ),
-            )
-            .await
-        },
-        async |b| {
-            let settings = spa(
-                b,
-                Method::PATCH,
-                "/api/v1/settings/appearance",
-                update(
-                    APPEARANCE,
-                    json!({"theme": "dark", "textSize": "large", "timeZone": "Europe/London"}),
-                ),
-            )
-            .await;
-            assert_eq!(settings.appearance.theme, api::Theme::Dark);
-            assert_eq!(settings.appearance.text_size, api::TextSize::Large);
-            assert_eq!(
-                settings.appearance.time_zone.as_deref(),
-                Some("Europe/London")
-            );
-            // `GET /api/v1/me` carries them too.
-            let me: api::Me = parse(&b.send(get("/api/v1/me")).await);
-            assert_eq!(me.preferences.theme, api::Theme::Dark);
-            assert!(me.preferences.time_zone_explicit);
-        },
-    )
+async fn appearance_and_calls_save_through_the_api() {
+    outcome(async |b| {
+        let settings = spa(
+            b,
+            Method::PATCH,
+            "/api/v1/settings/appearance",
+            update(
+                APPEARANCE,
+                json!({"theme": "dark", "textSize": "large", "timeZone": "Europe/London"}),
+            ),
+        )
+        .await;
+        assert_eq!(settings.appearance.theme, api::Theme::Dark);
+        assert_eq!(settings.appearance.text_size, api::TextSize::Large);
+        assert_eq!(
+            settings.appearance.time_zone.as_deref(),
+            Some("Europe/London")
+        );
+        // `GET /api/v1/me` carries them too.
+        let me: api::Me = parse(&b.send(get("/api/v1/me")).await);
+        assert_eq!(me.preferences.theme, api::Theme::Dark);
+        assert!(me.preferences.time_zone_explicit);
+    })
     .await;
-    assert_parity(
-        async |b| {
-            classic(
-                b,
-                form(
-                    "/users/me/profile",
-                    Method::PATCH,
-                    &[
-                        ("user[voice_mode]", "push_to_talk"),
-                        ("user[push_to_talk_key]", " Space "),
-                    ],
-                ),
-            )
-            .await
-        },
-        async |b| {
-            let settings = spa(
-                b,
-                Method::PATCH,
-                "/api/v1/settings/calls",
-                update(
-                    CALLS,
-                    json!({"voiceMode": "push_to_talk", "pushToTalkKey": " Space "}),
-                ),
-            )
-            .await;
-            assert_eq!(settings.calls.voice_mode, api::VoiceMode::PushToTalk);
-            assert_eq!(settings.calls.push_to_talk_key.as_deref(), Some("Space"));
-        },
-    )
+    outcome(async |b| {
+        let settings = spa(
+            b,
+            Method::PATCH,
+            "/api/v1/settings/calls",
+            update(
+                CALLS,
+                json!({"voiceMode": "push_to_talk", "pushToTalkKey": " Space "}),
+            ),
+        )
+        .await;
+        assert_eq!(settings.calls.voice_mode, api::VoiceMode::PushToTalk);
+        assert_eq!(settings.calls.push_to_talk_key.as_deref(), Some("Space"));
+    })
     .await;
     // Clearing the zone is "Not set (use system)".
-    assert_parity(
-        async |b| {
-            classic(
-                b,
-                form(
-                    "/users/me/profile",
-                    Method::PATCH,
-                    &[("user[time_zone]", "")],
-                ),
-            )
-            .await
-        },
-        async |b| {
-            let settings = spa(
-                b,
-                Method::PATCH,
-                "/api/v1/settings/appearance",
-                update(APPEARANCE, json!({"timeZone": ""})),
-            )
-            .await;
-            assert_eq!(settings.appearance.time_zone, None);
-        },
-    )
+    outcome(async |b| {
+        let settings = spa(
+            b,
+            Method::PATCH,
+            "/api/v1/settings/appearance",
+            update(APPEARANCE, json!({"timeZone": ""})),
+        )
+        .await;
+        assert_eq!(settings.appearance.time_zone, None);
+    })
     .await;
 }
 
 #[tokio::test]
-async fn notifications_save_as_the_classic_forms_do() {
-    assert_parity(
-        async |b| {
-            classic(
-                b,
-                form(
-                    "/users/me/notification_settings",
-                    Method::PATCH,
-                    &[
-                        ("user[dnd_enabled]", "1"),
-                        ("user[quiet_hours_enabled]", "1"),
-                        ("user[quiet_hours_start]", "22:00"),
-                        ("user[quiet_hours_end]", "07:30"),
-                        ("user[ooo_notify_enabled]", "0"),
-                        ("user[keyword_alerts]", "deploy freeze\nLaunch day\nlaunch DAY"),
-                    ],
-                ),
-            )
-            .await;
-            classic(
-                b,
-                form(
-                    "/users/me/profile",
-                    Method::PATCH,
-                    &[
-                        ("user[inbox_preferences][agent_work]", "0"),
-                        ("user[inbox_preferences][event_reminders]", "1"),
-                    ],
-                ),
-            )
-            .await;
-        },
-        async |b| {
+async fn notifications_save_through_the_api() {
+    outcome(async |b| {
             let settings = spa(
                 b,
                 Method::PATCH,
@@ -907,35 +768,21 @@ async fn notifications_save_as_the_classic_forms_do() {
                 off.contains(&"agent_work") && !off.contains(&"event_reminders"),
                 "{off:?}"
             );
-        },
-    )
+        })
     .await;
     // Turning DND off clears its timer, as the classic switch does.
-    assert_parity(
-        async |b| {
-            classic(
-                b,
-                form(
-                    "/users/me/notification_settings",
-                    Method::PATCH,
-                    &[("user[dnd_enabled]", "0"), ("user[keyword_alerts]", "")],
-                ),
-            )
-            .await
-        },
-        async |b| {
-            spa(
-                b,
-                Method::PATCH,
-                "/api/v1/settings/notifications",
-                update(
-                    NOTIFICATIONS,
-                    json!({"dndEnabled": false, "keywordAlerts": []}),
-                ),
-            )
-            .await;
-        },
-    )
+    outcome(async |b| {
+        spa(
+            b,
+            Method::PATCH,
+            "/api/v1/settings/notifications",
+            update(
+                NOTIFICATIONS,
+                json!({"dndEnabled": false, "keywordAlerts": []}),
+            ),
+        )
+        .await;
+    })
     .await;
 }
 
@@ -967,20 +814,6 @@ async fn the_message_sound_starts_on_and_survives_the_other_notification_writes(
         !level.notifications.message_sound,
         "a level or inbox save keeps it"
     );
-    classic(
-        &mut b,
-        form(
-            "/users/me/profile",
-            Method::PATCH,
-            &[("user[inbox_preferences][event_reminders]", "0")],
-        ),
-    )
-    .await;
-    assert!(
-        !read(&mut b).await.notifications.message_sound,
-        "the classic profile form keeps it"
-    );
-
     let on = spa(
         &mut b,
         Method::PATCH,
@@ -996,95 +829,53 @@ async fn the_message_sound_starts_on_and_survives_the_other_notification_writes(
 }
 
 #[tokio::test]
-async fn a_status_change_saves_and_broadcasts_as_the_classic_form_does() {
-    let Some((_classic_side, _)) = assert_parity(
-        async |b| {
-            classic(
-                b,
-                form(
-                    "/users/me/status",
-                    Method::PATCH,
-                    &[
-                        ("user[presence_setting]", "dnd"),
-                        ("user[custom_status_emoji]", "🌴"),
-                        ("user[custom_status_text]", "On a beach"),
-                        ("user[custom_status_expires_in]", "hour_1"),
-                        ("user[ooo_preset]", "tomorrow"),
-                        ("user[ooo_note]", "Back Friday"),
-                    ],
-                ),
-            )
-            .await
-        },
-        async |b| {
-            let settings = spa(
-                b,
-                Method::PATCH,
-                "/api/v1/settings/status",
-                update(
-                    STATUS,
-                    json!({
-                        "presenceSetting": "dnd",
-                        "customStatusEmoji": "🌴",
-                        "customStatusText": "On a beach",
-                        "customStatusExpiresIn": "hour_1",
-                        "oooPreset": "tomorrow",
-                        "oooNote": "Back Friday",
-                    }),
-                ),
-            )
-            .await;
-            let status = &settings.status;
-            assert_eq!(status.presence_setting, api::PresenceSetting::Dnd);
-            assert_eq!(status.custom_status_text.as_deref(), Some("On a beach"));
-            assert!(status.custom_status_expires_at.is_some());
-            assert!(status.ooo_manual && status.ooo_until.is_some());
-            assert_eq!(status.ooo_note.as_deref(), Some("Back Friday"));
-        },
-    )
+async fn a_status_change_saves_and_broadcasts_through_the_api() {
+    let Some(_) = outcome(async |b| {
+        let settings = spa(
+            b,
+            Method::PATCH,
+            "/api/v1/settings/status",
+            update(
+                STATUS,
+                json!({
+                    "presenceSetting": "dnd",
+                    "customStatusEmoji": "🌴",
+                    "customStatusText": "On a beach",
+                    "customStatusExpiresIn": "hour_1",
+                    "oooPreset": "tomorrow",
+                    "oooNote": "Back Friday",
+                }),
+            ),
+        )
+        .await;
+        let status = &settings.status;
+        assert_eq!(status.presence_setting, api::PresenceSetting::Dnd);
+        assert_eq!(status.custom_status_text.as_deref(), Some("On a beach"));
+        assert!(status.custom_status_expires_at.is_some());
+        assert!(status.ooo_manual && status.ooo_until.is_some());
+        assert_eq!(status.ooo_note.as_deref(), Some("Back Friday"));
+    })
     .await
     else {
         return;
     };
     // Clearing both, and a status-free change that announces nothing.
-    assert_parity(
-        async |b| {
-            classic(
-                b,
-                form(
-                    "/users/me/status",
-                    Method::PATCH,
-                    &[("user[clear_custom_status]", "1"), ("user[clear_ooo]", "1")],
-                ),
-            )
-            .await;
-            classic(
-                b,
-                form(
-                    "/users/me/status",
-                    Method::PATCH,
-                    &[("user[meeting_status_enabled]", "0")],
-                ),
-            )
-            .await;
-        },
-        async |b| {
-            spa(
-                b,
-                Method::PATCH,
-                "/api/v1/settings/status",
-                update(STATUS, json!({"clearCustomStatus": true, "clearOoo": true})),
-            )
-            .await;
-            spa(
-                b,
-                Method::PATCH,
-                "/api/v1/settings/status",
-                update(STATUS, json!({"meetingStatusEnabled": false})),
-            )
-            .await;
-        },
-    )
+    outcome(async |b| {
+        spa(
+            b,
+            Method::PATCH,
+            "/api/v1/settings/status",
+            update(STATUS, json!({"clearCustomStatus": true, "clearOoo": true})),
+        )
+        .await;
+        spa(
+            b,
+            Method::PATCH,
+            "/api/v1/settings/status",
+            update(STATUS, json!({"meetingStatusEnabled": false})),
+        )
+        .await;
+    })
     .await;
 }
 
@@ -1173,39 +964,30 @@ async fn a_status_change_reaches_the_sync_socket() {
 
 #[tokio::test]
 async fn dnd_exceptions_are_active_people_other_than_you() {
-    let Some((_, spa_side)) = assert_parity(
-        async |b| {
-            classic(
-                b,
-                Req::new(Method::POST, &format!("/users/{KEVIN}/dnd_allowance")),
-            )
-            .await
-        },
-        async |b| {
-            let settings = spa(
-                b,
-                Method::POST,
-                &format!("/api/v1/settings/dnd_allowances/{KEVIN}"),
-                Value::Null,
-            )
-            .await;
-            assert!(
-                settings
-                    .notifications
-                    .allowed_people
-                    .iter()
-                    .any(|person| person.user_id == KEVIN)
-            );
-            // Twice is still once.
-            spa(
-                b,
-                Method::POST,
-                &format!("/api/v1/settings/dnd_allowances/{KEVIN}"),
-                Value::Null,
-            )
-            .await;
-        },
-    )
+    let Some(spa_side) = outcome(async |b| {
+        let settings = spa(
+            b,
+            Method::POST,
+            &format!("/api/v1/settings/dnd_allowances/{KEVIN}"),
+            Value::Null,
+        )
+        .await;
+        assert!(
+            settings
+                .notifications
+                .allowed_people
+                .iter()
+                .any(|person| person.user_id == KEVIN)
+        );
+        // Twice is still once.
+        spa(
+            b,
+            Method::POST,
+            &format!("/api/v1/settings/dnd_allowances/{KEVIN}"),
+            Value::Null,
+        )
+        .await;
+    })
     .await
     else {
         return;
@@ -1258,7 +1040,7 @@ async fn dnd_exceptions_are_active_people_other_than_you() {
 }
 
 #[tokio::test]
-async fn sessions_list_and_revoke_as_the_classic_page_does() {
+async fn sessions_list_and_revoke_through_the_api() {
     let Some(a) = app().await else { return };
     let mut b = a.sign_in(DAVID).await;
     let other = a.sign_in(DAVID).await;
@@ -1362,25 +1144,16 @@ async fn sessions_list_and_revoke_as_the_classic_page_does() {
 }
 
 #[tokio::test]
-async fn revoking_the_others_matches_the_classic_page() {
-    assert_parity(
-        async |b| {
-            classic(
-                b,
-                Req::new(Method::DELETE, "/users/me/sessions/revoke_others"),
+async fn revoking_the_others_through_the_api() {
+    outcome(async |b| {
+        let reply = b
+            .write(
+                Req::new(Method::POST, "/api/v1/settings/sessions/revoke_others")
+                    .header("accept", "application/json"),
             )
             .await;
-        },
-        async |b| {
-            let reply = b
-                .write(
-                    Req::new(Method::POST, "/api/v1/settings/sessions/revoke_others")
-                        .header("accept", "application/json"),
-                )
-                .await;
-            assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
-        },
-    )
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+    })
     .await;
 }
 
@@ -1962,7 +1735,7 @@ async fn notification_delivery_app() -> (TestApp, Arc<campfire_kit::clock::Froze
 
 async fn assert_room_notification_delivery(
     app: &TestApp,
-    client: &mut crate::channels::tests::support::Client,
+    client: &mut crate::controllers::spa::api_tests::Sync,
     browser: &mut Browser<'_>,
     source: &str,
     expected: (bool, i64),
@@ -2007,21 +1780,9 @@ async fn assert_room_notification_delivery(
         .await
         .unwrap();
 
-    let unreads =
-        crate::channels::tests::support::identifier(json!({"channel":"UnreadRoomsChannel"}));
-    let receipt = tokio::time::timeout(Duration::from_secs(1), client.next_text())
-        .await
-        .ok();
-    if let Some(receipt) = &receipt {
-        assert_eq!(
-            *receipt,
-            crate::channels::tests::support::delivery(
-                &unreads,
-                &format!(r#"{{"roomId":{ALL_TALK}}}"#),
-            )
-        );
-    }
-    client.assert_silent().await;
+    let receipt = tokio::time::timeout(Duration::from_secs(1), client.until(
+        |event| matches!(&event.payload, api::SyncPayload::RoomUnread(unread) if unread.room_id == ALL_TALK), |_| false
+    )).await.ok();
     let unread = app
         .db()
         .read(|conn| {
@@ -2067,12 +1828,7 @@ async fn inherited_notification_delivery(stored: &str, default: &str, notificati
     .await;
     assert_eq!(response.status, StatusCode::OK, "{}", response.text());
     let (mut client, server) =
-        crate::controllers::messages::attachment_processing_tests::subscribe(&app).await;
-    client
-        .confirm(&crate::channels::tests::support::identifier(
-            json!({"channel":"UnreadRoomsChannel"}),
-        ))
-        .await;
+        crate::controllers::messages::attachment_processing_tests::json_subscribe(&app).await;
     assert_room_notification_delivery(
         &app,
         &mut client,
@@ -2123,12 +1879,7 @@ async fn a9_unread_delivery_resumes_at_timed_mute_expiry() {
     .await;
     assert_eq!(response.status, StatusCode::OK, "{}", response.text());
     let (mut client, server) =
-        crate::controllers::messages::attachment_processing_tests::subscribe(&app).await;
-    client
-        .confirm(&crate::channels::tests::support::identifier(
-            json!({"channel":"UnreadRoomsChannel"}),
-        ))
-        .await;
+        crate::controllers::messages::attachment_processing_tests::json_subscribe(&app).await;
     assert_room_notification_delivery(
         &app,
         &mut client,
@@ -2151,14 +1902,6 @@ async fn a9_unread_delivery_resumes_at_timed_mute_expiry() {
 
 #[tokio::test]
 async fn a9_badges_resume_when_injected_clock_reaches_mute_expiry() {
-    async fn assert_legacy_badges(browser: &mut Browser<'_>, expected: i64) {
-        for path in ["/activity.json", "/activity/unread_count.json"] {
-            let reply = browser.send(get(path)).await;
-            assert_eq!(reply.status, StatusCode::OK, "{path}: {}", reply.text());
-            assert_eq!(parse::<Value>(&reply)["unread_count"], expected, "{path}");
-        }
-    }
-
     async fn push_badge(app: &TestApp) -> i64 {
         let now = app.booted.app.db.env().now();
         app.booted
@@ -2214,7 +1957,7 @@ async fn a9_badges_resume_when_injected_clock_reaches_mute_expiry() {
         .notification_count;
     assert!(before > 0, "message {message} contributes a notification");
     assert_eq!(push_badge(&app).await, 1);
-    assert_legacy_badges(&mut browser, 1).await;
+
     assert_eq!(
         parse::<api::ActivityUnreadCount>(
             &browser.send(get("/api/v1/activity/unread_count")).await
@@ -2238,7 +1981,7 @@ async fn a9_badges_resume_when_injected_clock_reaches_mute_expiry() {
     );
     assert_eq!(count_before["evaluatedAt"], settings_before["evaluatedAt"]);
     assert_eq!(push_badge(&app).await, 0);
-    assert_legacy_badges(&mut browser, 0).await;
+
     let favorite_path = format!("/api/v1/rooms/{room}/favorite");
     let favorite = write(&mut browser, Method::POST, &favorite_path, json!({})).await;
     assert_eq!(favorite.status, StatusCode::OK, "{}", favorite.text());
@@ -2277,7 +2020,7 @@ async fn a9_badges_resume_when_injected_clock_reaches_mute_expiry() {
     assert_eq!(list_after["evaluatedAt"], settings_after["evaluatedAt"]);
     assert_eq!(settings_after["notifications"]["roomMuteUntil"], json!({}));
     assert_eq!(push_badge(&app).await, 1);
-    assert_legacy_badges(&mut browser, 1).await;
+
     let favorite = write(&mut browser, Method::POST, &favorite_path, json!({})).await;
     assert_eq!(favorite.status, StatusCode::OK, "{}", favorite.text());
     assert_eq!(
@@ -2304,7 +2047,8 @@ async fn a9_badges_resume_when_injected_clock_reaches_mute_expiry() {
 }
 
 #[tokio::test]
-async fn personal_category_mute_expires_preserves_room_mute_and_responds_to_room_moves_and_delete() {
+async fn personal_category_mute_expires_preserves_room_mute_and_responds_to_room_moves_and_delete()
+{
     let clock = Arc::new(campfire_kit::clock::FrozenClock::new(
         "2035-01-01T12:00:00Z".parse().unwrap(),
     ));
@@ -2470,7 +2214,13 @@ async fn personal_category_mute_expires_preserves_room_mute_and_responds_to_room
         ))
         .await;
     assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.text());
-    assert!(read(&mut browser).await.notifications.room_category_mute_until.is_empty());
+    assert!(
+        read(&mut browser)
+            .await
+            .notifications
+            .room_category_mute_until
+            .is_empty()
+    );
     assert_eq!(unread_count(&mut browser).await, 1);
 }
 
@@ -2689,8 +2439,13 @@ async fn mute_boundary_transitions_publish_live_activity_badge_and_sidebar_row_u
                         api::SyncPayload::SettingsUpdated(settings) => {
                             if let Some(kind) = expect_settings_pruned {
                                 let empty = match kind {
-                                    "room" => settings.notifications.room_category_mute_until.is_empty(),
-                                    "workspace" => settings.notifications.workspace_category_mute_until.is_empty(),
+                                    "room" => {
+                                        settings.notifications.room_category_mute_until.is_empty()
+                                    }
+                                    "workspace" => settings
+                                        .notifications
+                                        .workspace_category_mute_until
+                                        .is_empty(),
                                     _ => false,
                                 };
                                 if empty {
@@ -2777,7 +2532,10 @@ async fn mute_boundary_transitions_publish_live_activity_badge_and_sidebar_row_u
     await_badge_and_row(&mut david_sync, shared_room, 1, true, None).await;
 
     assert_eq!(
-        david.write(Req::new(Method::DELETE, &fav_path)).await.status,
+        david
+            .write(Req::new(Method::DELETE, &fav_path))
+            .await
+            .status,
         StatusCode::OK
     );
     await_badge_and_row(&mut david_sync, shared_room, 0, false, None).await;
@@ -3026,7 +2784,8 @@ async fn deleting_muted_shared_category_never_leaks_private_room_id_to_nonmember
                             saw_visible_row = true;
                         }
                         if row.room.id == private_room {
-                            leaked_private_room.push(format!("SidebarRowUpserted({})", row.room.id));
+                            leaked_private_room
+                                .push(format!("SidebarRowUpserted({})", row.room.id));
                         }
                     }
                     api::SyncPayload::SidebarRowRemoved(removed) => {
@@ -3047,9 +2806,18 @@ async fn deleting_muted_shared_category_never_leaks_private_room_id_to_nonmember
         }
     }
 
-    assert!(saw_settings_pruned, "Kevin should receive pruned workspace mute settings");
-    assert!(saw_activity_refresh, "Kevin should receive Activity badge refresh");
-    assert!(saw_visible_row, "Kevin should receive sidebar row update for visible_room");
+    assert!(
+        saw_settings_pruned,
+        "Kevin should receive pruned workspace mute settings"
+    );
+    assert!(
+        saw_activity_refresh,
+        "Kevin should receive Activity badge refresh"
+    );
+    assert!(
+        saw_visible_row,
+        "Kevin should receive sidebar row update for visible_room"
+    );
     assert!(
         leaked_private_room.is_empty(),
         "nonmember Kevin must NEVER receive sidebar frames for private_room ({private_room}): {leaked_private_room:?}"

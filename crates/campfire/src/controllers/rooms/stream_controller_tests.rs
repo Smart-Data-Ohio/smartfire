@@ -436,18 +436,13 @@ async fn stream_controller_successor_and_members_edit_preserve_the_rails_lifecyc
     let mut admin = test.sign_in(KEVIN).await;
     let response = admin
         .write(
-            Req::new(Method::PATCH, &format!("/rooms/stages/{room_id}")).form(&[
-                ("room[name]", "Town Hall"),
-                ("user_ids[]", &KEVIN.to_string()),
-            ]),
+            Req::new(Method::PATCH, &format!("/api/v1/rooms/{room_id}")).json_body(
+                &serde_json::json!({"type":"stage","name":"Town Hall","userIds":[KEVIN]}),
+            ),
         )
         .await;
-    assert_eq!(response.status, StatusCode::FOUND, "{}", response.text());
+    assert_eq!(response.status, StatusCode::OK, "{}", response.text());
     assert!(live(&test, room_id).await.is_none());
-    assert_eq!(
-        response.location(),
-        Some(format!("http://campfire.test/rooms/{room_id}").as_str())
-    );
     assert!(
         !test
             .db()
