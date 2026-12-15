@@ -1120,5 +1120,302 @@ describe("a jump to the present before the detail, with no early page", () => {
   }
 });
 
+describe("a first page asked for without the early one", () => {
+  afterEach(() => {
+    mutations.reset();
+    session.resetRoomVisits();
+  });
+
+  it.effect("loads the page when membership pushes overtake every detail read", () =>
+    Effect.gen(function* () {
+      const fake = yield* FakeApi;
+      const socket = yield* startEngine(2);
+      const row = { ...sidebarRowFixture(ROOM, "general"), unreadCount: 2 };
+      const held: Deferred.Deferred<void>[] = [];
+
+      yield* fake.route(`GET /rooms/${ROOM}`, () =>
+        Effect.gen(function* () {
+          const gate = yield* Deferred.make<void>();
+
+          held.push(gate);
+          yield* Deferred.await(gate);
+
+          return roomDetailFixture(ROOM);
+        }),
+      );
+      yield* fake.route(`GET /rooms/${ROOM}/messages`, () =>
+        Effect.succeed(pageFixture([messageFixture(9, ROOM)], 8, null)),
+      );
+
+      yield* Effect.forkChild(session.openRoom(ROOM, null));
+      yield* settleSync;
+
+      // Each read is overtaken by a membership push; the third lands its own detail.
+      for (let seq = 1; seq <= 3; seq++) {
+        yield* socket.push({
+          t: "batch",
+          events: [
+            {
+              seq: 5 + seq,
+              topic: "user",
+              type: "sidebar.row.upserted",
+              data: {
+                ...row,
+                membership: {
+                  ...row.membership,
+                  involvement: seq % 2 === 1 ? "muted" : "mentions",
+                },
+              },
+            },
+          ],
+        });
+        yield* settleSync;
+
+        const gate = held.shift();
+
+        if (gate !== undefined) yield* Deferred.succeed(gate, undefined);
+
+        yield* settleSync;
+        yield* settleSync;
+      }
+
+      // The third read landed its own detail and first page.
+      expect(store.getState().rooms[ROOM]?.status).toBe("ready");
+      expect(store.getState().timelines[ROOM]?.ids).toEqual([9]);
+
+      // The last push's follow-up read lands as usual.
+      for (let round = 0; round < 4 && held.length > 0; round++) {
+        const gate = held.shift();
+
+        if (gate !== undefined) yield* Deferred.succeed(gate, undefined);
+
+        yield* settleSync;
+        yield* settleSync;
+      }
+
+      yield* TestClock.adjust("5 seconds");
+
+      expect(store.getState().rooms[ROOM]?.status).toBe("ready");
+      expect(store.getState().timelines[ROOM]?.ids).toEqual([9]);
+      expect(store.getState().timelines[ROOM]?.status).toBe("ready");
+      expect(store.getState().timelines[ROOM]?.arrived).toBeNull();
+    }).pipe(Effect.provide(syncing), Effect.provideService(Random.Random, noJitter)),
+  );
+
+  it.effect("loads the new focus when a 404 falls back to the current join's detail", () =>
+    Effect.gen(function* () {
+      const fake = yield* FakeApi;
+
+      const pages = pagesByCursor({
+        "5": [Effect.succeed(pageFixture([messageFixture(5, ROOM)], 4, 6))],
+        "6": [Effect.succeed(pageFixture([messageFixture(6, ROOM)], 5, 7))],
+      });
+
+      yield* fake.route(`GET /rooms/${ROOM}`, () =>
+        Effect.fail(new NotFound({ message: "Room not found" })),
+      );
+      yield* fake.reply(`GET /rooms/${ROOM}/preview`, { id: ROOM, name: "general" });
+      yield* fake.reply(`POST /rooms/${ROOM}/join`, {
+        detail: roomDetailFixture(ROOM),
+        row: sidebarRowFixture(ROOM, "general"),
+      });
+      yield* fake.route(`GET /rooms/${ROOM}/messages`, pages.handler);
+
+      yield* session.openRoom(ROOM, 5);
+      yield* session.joinOpenRoom(ROOM);
+      expect(store.getState().timelines[ROOM]?.ids).toEqual([5]);
+
+      yield* session.closeRoom(ROOM);
+      yield* session.openRoom(ROOM, 6);
+
+      expect(store.getState().rooms[ROOM]?.detail).not.toBeNull();
+      expect(store.getState().timelines[ROOM]?.ids).toEqual([6]);
+      expect(store.getState().timelines[ROOM]?.arrived).toBeNull();
+    }).pipe(Effect.provide(navigation)),
+  );
+});
+
+describe("a replacement started on an earlier visit", () => {
+  afterEach(() => {
+    mutations.reset();
+    session.resetRoomVisits();
+  });
+
+  const UNREAD = { firstUnreadMessageId: 4, count: session.OPEN_AT_UNREAD_ABOVE + 5 };
+
+  const replacements = {
+    "a jump to the present": {
+      run: () => session.jumpToPresent(ROOM),
+      cursor: "present",
+      page: pageFixture([messageFixture(10, ROOM)], 9, null),
+    },
+    "a message lookup": {
+      run: () => session.loadAround(ROOM, 7),
+      cursor: "7",
+      page: pageFixture([messageFixture(7, ROOM)], 6, 8),
+    },
+  };
+
+  const orders = {
+    "lands before the new visit's detail": true,
+    "is still on its way when the new visit's detail comes": false,
+  };
+
+  for (const [name, replacement] of Object.entries(replacements)) {
+    for (const [order, landsFirst] of Object.entries(orders)) {
+      it.effect(`opens the new visit at the divider when ${name} ${order}`, () =>
+        Effect.gen(function* () {
+          const fake = yield* FakeApi;
+          const staleAsked = yield* Deferred.make<void>();
+          const staleGate = yield* Deferred.make<void>();
+          const detailAsked = yield* Deferred.make<void>();
+          const detailGate = yield* Deferred.make<void>();
+          let reads = 0;
+
+          showRow(UNREAD.count);
+
+          const pages = pagesByCursor({
+            "4": [
+              Effect.succeed(pageFixture([messageFixture(4, ROOM)], null, 5)),
+              Effect.succeed(
+                pageFixture([messageFixture(4, ROOM), messageFixture(5, ROOM)], null, 6),
+              ),
+            ],
+            [replacement.cursor]: [
+              heldReply(staleAsked, staleGate, Effect.succeed(replacement.page)),
+            ],
+          });
+
+          // The first visit's detail comes at once; the second visit's waits for `detailGate`.
+          yield* fake.route(`GET /rooms/${ROOM}`, () => {
+            reads += 1;
+
+            const detail = Effect.succeed(roomDetailFixture(ROOM, UNREAD));
+
+            return reads === 1 ? detail : heldReply(detailAsked, detailGate, detail);
+          });
+          yield* fake.route(`GET /rooms/${ROOM}/messages`, pages.handler);
+
+          yield* session.openRoom(ROOM, null);
+          expect(store.getState().timelines[ROOM]?.ids).toEqual([4]);
+
+          const stale = yield* Effect.forkChild(replacement.run());
+
+          yield* Deferred.await(staleAsked);
+          yield* session.closeRoom(ROOM);
+
+          // The closed visit's replacement no longer holds the room's arrivals.
+          expect(store.getState().timelines[ROOM]?.arrived).toBeNull();
+
+          const reopening = yield* Effect.forkChild(session.openRoom(ROOM, null));
+
+          yield* Deferred.await(detailAsked);
+
+          if (landsFirst) {
+            yield* Deferred.succeed(staleGate, undefined);
+            yield* Fiber.await(stale);
+            expect(store.getState().timelines[ROOM]?.ids).toEqual([4]);
+          }
+
+          yield* Deferred.succeed(detailGate, undefined);
+          yield* Fiber.await(reopening);
+
+          if (!landsFirst) {
+            yield* Deferred.succeed(staleGate, undefined);
+            yield* Fiber.await(stale);
+          }
+
+          expect(pages.asked).toEqual(["4", replacement.cursor, "4"]);
+          expect(store.getState().timelines[ROOM]?.ids).toEqual([4, 5]);
+          expect(store.getState().timelines[ROOM]?.arrived).toBeNull();
+        }).pipe(Effect.provide(navigation)),
+      );
+    }
+  }
+
+  it.effect("lands a jump made during the new visit", () =>
+    Effect.gen(function* () {
+      const fake = yield* FakeApi;
+
+      showRow(2);
+
+      const pages = pagesByCursor({
+        present: [
+          Effect.succeed(pageFixture([messageFixture(9, ROOM)], 8, null)),
+          Effect.succeed(pageFixture([messageFixture(9, ROOM)], 8, null)),
+          Effect.succeed(pageFixture([messageFixture(10, ROOM)], 9, null)),
+        ],
+      });
+
+      yield* fake.route(`GET /rooms/${ROOM}`, () => Effect.succeed(roomDetailFixture(ROOM)));
+      yield* fake.route(`GET /rooms/${ROOM}/messages`, pages.handler);
+
+      yield* session.openRoom(ROOM, null);
+      yield* session.closeRoom(ROOM);
+      yield* session.openRoom(ROOM, null);
+      yield* session.jumpToPresent(ROOM);
+
+      expect(store.getState().timelines[ROOM]?.ids).toEqual([10]);
+      expect(store.getState().timelines[ROOM]?.arrived).toBeNull();
+    }).pipe(Effect.provide(navigation)),
+  );
+});
+
+describe("a resync's history re-read overtaken by a message lookup", () => {
+  afterEach(() => {
+    mutations.reset();
+    session.resetRoomVisits();
+  });
+
+  it.effect("keeps the lookup's window, itself away from the present", () =>
+    Effect.gen(function* () {
+      const fake = yield* FakeApi;
+      const refreshAsked = yield* Deferred.make<void>();
+      const refreshGate = yield* Deferred.make<void>();
+
+      const history = pageFixture(
+        [messageFixture(3, ROOM), messageFixture(4, ROOM), messageFixture(5, ROOM)],
+        2,
+        6,
+      );
+
+      // The visit opens around message 4, away from the present; the resync's newest page leaves
+      // that window as it is and re-reads around its middle (4). The lookup lands message 10,
+      // still away from the present, so only the count of landed windows tells them apart.
+      const pages = pagesByCursor({
+        "4": [
+          Effect.succeed(history),
+          heldReply(refreshAsked, refreshGate, Effect.succeed(history)),
+        ],
+        "10": [Effect.succeed(pageFixture([messageFixture(10, ROOM)], 9, 11))],
+        present: [Effect.succeed(pageFixture([messageFixture(20, ROOM)], 19, null))],
+      });
+
+      yield* fake.route(`GET /rooms/${ROOM}`, () => Effect.succeed(roomDetailFixture(ROOM)));
+      yield* fake.route(`GET /rooms/${ROOM}/messages`, pages.handler);
+
+      const socket = yield* startEngine(2);
+
+      yield* session.openRoom(ROOM, 4);
+      expect(store.getState().timelines[ROOM]?.ids).toEqual([3, 4, 5]);
+
+      yield* socket.push({ t: "resync", topics: [`room:${ROOM}`], reason: "skipped" });
+      yield* settleSync;
+      yield* Deferred.await(refreshAsked);
+
+      yield* session.loadAround(ROOM, 10);
+      expect(store.getState().timelines[ROOM]?.ids).toEqual([10]);
+      expect(store.getState().timelines[ROOM]?.after).not.toBeNull();
+
+      yield* Deferred.succeed(refreshGate, undefined);
+      yield* settleSync;
+
+      expect(pages.asked).toEqual(["4", "present", "4", "10"]);
+      expect(store.getState().timelines[ROOM]?.ids).toEqual([10]);
+      expect(store.getState().timelines[ROOM]?.arrived).toBeNull();
+    }).pipe(Effect.provide(syncing), Effect.provideService(Random.Random, noJitter)),
+  );
+});
+
 /** Jitter's random draw at 0.5 scales every delay by exactly 1. */
 const noJitter: Random.Random = { nextIntUnsafe: () => 0, nextDoubleUnsafe: () => 0.5 };
