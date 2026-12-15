@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import { Deferred, Effect, Fiber, Layer, Random } from "effect";
 import { TestClock } from "effect/testing";
+import type { ApiClient } from "../api/client.ts";
 import { NotFound, ServerError } from "../api/errors.ts";
 import {
   FakeApi,
@@ -1010,6 +1011,110 @@ describe("a resync overtaken by a jump to the present", () => {
       }).pipe(Effect.provide(syncing), Effect.provideService(Random.Random, noJitter)),
     );
   }
+});
+
+describe("a jump or lookup overtaken by a resync", () => {
+  afterEach(() => {
+    mutations.reset();
+    session.resetRoomVisits();
+  });
+
+  /**
+   * Opens the room at `focus` (the present when `null`), then runs `request` with its first page
+   * held. A resync of the room takes the hold and lands meanwhile; then the held page answers.
+   */
+  const resyncDuring = (
+    focus: number | null,
+    replies: Record<string, readonly Effect.Effect<Page, ServerError>[]>,
+    request: () => Effect.Effect<void, never, ApiClient>,
+    asked: Deferred.Deferred<void>,
+    gate: Deferred.Deferred<void>,
+  ) =>
+    Effect.gen(function* () {
+      const fake = yield* FakeApi;
+      const pages = pagesByCursor(replies);
+
+      yield* fake.route(`GET /rooms/${ROOM}`, () => Effect.succeed(roomDetailFixture(ROOM)));
+      yield* fake.route(`GET /rooms/${ROOM}/messages`, pages.handler);
+
+      const socket = yield* startEngine(2);
+
+      yield* session.openRoom(ROOM, focus);
+
+      const running = yield* Effect.forkChild(request());
+
+      yield* Deferred.await(asked);
+      yield* socket.push({ t: "resync", topics: [`room:${ROOM}`], reason: "skipped" });
+      yield* settleSync;
+      yield* Deferred.succeed(gate, undefined);
+      yield* settleSync;
+      yield* Fiber.await(running);
+
+      return pages.asked;
+    });
+
+  it.effect("looks the message up again once the resync's window lands without it", () =>
+    Effect.gen(function* () {
+      const asked = yield* Deferred.make<void>();
+      const gate = yield* Deferred.make<void>();
+      const around = pageFixture([messageFixture(7, ROOM)], 6, 8);
+
+      const cursors = yield* resyncDuring(
+        null,
+        {
+          present: [
+            Effect.succeed(pageFixture([messageFixture(8, ROOM)], 7, null)),
+            Effect.succeed(
+              pageFixture([messageFixture(8, ROOM), messageFixture(9, ROOM)], 7, null),
+            ),
+          ],
+          "7": [heldReply(asked, gate, Effect.succeed(around)), Effect.succeed(around)],
+        },
+        () => session.loadAround(ROOM, 7),
+        asked,
+        gate,
+      );
+
+      expect(cursors).toEqual(["present", "7", "present", "7"]);
+      expect(store.getState().timelines[ROOM]?.ids).toEqual([7]);
+      expect(store.getState().messages[7]).toBeDefined();
+      expect(store.getState().timelines[ROOM]?.arrived).toBeNull();
+    }).pipe(Effect.provide(syncing), Effect.provideService(Random.Random, noJitter)),
+  );
+
+  it.effect("jumps again once the resync leaves the window away from the present", () =>
+    Effect.gen(function* () {
+      const asked = yield* Deferred.make<void>();
+      const gate = yield* Deferred.make<void>();
+      const jumped = pageFixture([messageFixture(10, ROOM)], 9, null);
+
+      const history = pageFixture(
+        [messageFixture(3, ROOM), messageFixture(4, ROOM), messageFixture(5, ROOM)],
+        2,
+        6,
+      );
+
+      const cursors = yield* resyncDuring(
+        4,
+        {
+          "4": [Effect.succeed(history)],
+          present: [
+            heldReply(asked, gate, Effect.succeed(jumped)),
+            Effect.succeed(pageFixture([messageFixture(9, ROOM)], 8, null)),
+            Effect.succeed(jumped),
+          ],
+        },
+        () => session.jumpToPresent(ROOM),
+        asked,
+        gate,
+      );
+
+      expect(cursors).toEqual(["4", "present", "present", "4", "present"]);
+      expect(store.getState().timelines[ROOM]?.ids).toEqual([10]);
+      expect(store.getState().timelines[ROOM]?.after).toBeNull();
+      expect(store.getState().timelines[ROOM]?.arrived).toBeNull();
+    }).pipe(Effect.provide(syncing), Effect.provideService(Random.Random, noJitter)),
+  );
 });
 
 describe("a jump to the present before the detail, with no early page", () => {

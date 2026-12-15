@@ -30,7 +30,7 @@ import {
   resetJoinState,
   resetRoomRereads,
 } from "../store/join-state.ts";
-import type { MessagePage } from "../store/model.ts";
+import type { MessagePage, Timeline } from "../store/model.ts";
 import type { RoomReadRollback } from "../store/reducers.ts";
 import { detailWithRowFacts } from "../store/room-facts.ts";
 import type { State } from "../store/state.ts";
@@ -1088,32 +1088,47 @@ const loadPage = Effect.fnUntraced(function* (roomId: number, direction: "older"
 });
 
 /**
- * A jump or lookup: holds the room's arrivals for `page`, which lands only while that hold is still
- * current and the visit it started in (`roomVisitToken`) is still on screen. A newer fresh window
- * (a later jump or lookup) supersedes it and keeps the arrivals held for it; a visit that ended
- * let them go.
+ * One attempt at a jump or lookup: holds the room's arrivals for `page`, which lands only while
+ * that hold is still current and the visit (`token`) is still on screen. A newer jump or lookup
+ * supersedes it and keeps the arrivals held for it; a visit that ended let them go. Answers `true`
+ * when a resync or the visit's first page took the hold instead: their window is not the one this
+ * attempt was asked for.
  */
-const replaceWindow = <E, R>(roomId: number, page: Effect.Effect<MessagePage, E, R>) =>
+const replaceOnce = <E, R>(
+  roomId: number,
+  token: number | null,
+  page: Effect.Effect<MessagePage, E, R>,
+) =>
   Effect.suspend(() => {
-    const token = roomVisitToken(roomId);
     const claim = mutations.setPageReplacing(roomId);
-
-    const owned = () =>
-      roomVisitToken(roomId) === token && mutations.holdsPageReplacing(roomId, claim);
+    const shown = () => roomVisitToken(roomId) === token;
+    const owned = () => shown() && mutations.holdsPageReplacing(roomId, claim);
 
     visitReplacements.set(roomId, claim);
 
     return page.pipe(
-      Effect.tap((landed) =>
-        Effect.sync(() => {
-          if (owned()) mutations.applyPage(roomId, landed, "replace");
-        }),
-      ),
-      Effect.tapError(() =>
-        Effect.sync(() => {
-          if (owned()) mutations.setPageFailed(roomId);
-        }),
-      ),
+      Effect.result,
+      Effect.flatMap((outcome) => {
+        if (!owned()) {
+          // A newer jump or lookup takes this one's place in `visitReplacements`; anything else
+          // that took the hold leaves it there.
+          const yielded = shown() && visitReplacements.get(roomId) === claim;
+
+          return Result.isFailure(outcome) && !yielded
+            ? Effect.fail(outcome.failure)
+            : Effect.succeed(yielded);
+        }
+
+        if (Result.isFailure(outcome)) {
+          mutations.setPageFailed(roomId);
+
+          return Effect.fail(outcome.failure);
+        }
+
+        mutations.applyPage(roomId, outcome.success, "replace");
+
+        return Effect.succeed(false);
+      }),
       Effect.ensuring(
         Effect.sync(() => {
           if (visitReplacements.get(roomId) === claim) visitReplacements.delete(roomId);
@@ -1121,6 +1136,32 @@ const replaceWindow = <E, R>(roomId: number, page: Effect.Effect<MessagePage, E,
         }),
       ),
     );
+  });
+
+/**
+ * A jump or lookup (`replaceOnce`). When a resync or the visit's first page takes its hold, it
+ * waits for that window to land or end, then asks again while the visit is still on screen and
+ * `wanted` says the window still lacks what was asked for.
+ */
+const replaceWindow = <E, R>(
+  roomId: number,
+  page: Effect.Effect<MessagePage, E, R>,
+  wanted: (timeline: Timeline) => boolean,
+) =>
+  Effect.gen(function* () {
+    const token = roomVisitToken(roomId);
+    const shown = () => roomVisitToken(roomId) === token;
+
+    while (yield* replaceOnce(roomId, token, page)) {
+      yield* replacementSettled(roomId, shown);
+
+      const state = store.getState();
+      const timeline = state.timelines[roomId];
+
+      if (!shown() || state.accountChanged || state.rooms[roomId]?.detail == null) return;
+
+      if (timeline?.status === "ready" && !wanted(timeline)) return;
+    }
   });
 
 /**
@@ -1133,9 +1174,11 @@ export const loadAround = Effect.fn("session.loadAround")(function* (
 ) {
   if (store.getState().rooms[roomId]?.detail?.room.kind === "board") return;
 
-  yield* replaceWindow(roomId, messages(roomId, { around: messageId })).pipe(
-    Effect.catch((error) => Effect.logWarning("message lookup failed", error.message)),
-  );
+  yield* replaceWindow(
+    roomId,
+    messages(roomId, { around: messageId }),
+    (timeline) => !timeline.ids.includes(messageId),
+  ).pipe(Effect.catch((error) => Effect.logWarning("message lookup failed", error.message)));
 });
 
 /** The page before the loaded window; a no-op at the start of the room or while one loads. */
@@ -1152,7 +1195,9 @@ export const loadNewer = Effect.fn("session.loadNewer")(function* (roomId: numbe
 export const jumpToPresent = Effect.fn("session.jumpToPresent")(function* (roomId: number) {
   if (store.getState().rooms[roomId]?.detail?.room.kind === "board") return;
 
-  yield* replaceWindow(roomId, messages(roomId, null)).pipe(Effect.ignore);
+  yield* replaceWindow(roomId, messages(roomId, null), (timeline) => timeline.after !== null).pipe(
+    Effect.ignore,
+  );
 });
 
 /** Sends a message (optimistically), to the room or one of its threads; typing stops. */

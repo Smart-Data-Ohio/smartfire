@@ -582,6 +582,10 @@ export function Timeline({ roomId, focusMessageId }: TimelineProps) {
 
     if (
       !isUnreadHeld(roomId) &&
+      // Only a landed window: an empty one still loading (whose list starts at the bottom) or one
+      // a fresh page is about to replace says nothing about what the reader has seen.
+      ready &&
+      timeline.arrived === null &&
       atBottomRef.current &&
       timeline.after === null &&
       document.visibilityState === "visible" &&
