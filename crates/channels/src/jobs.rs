@@ -137,7 +137,7 @@ pub fn start(
     periodic: periodic::Loops,
 ) -> Runner {
     app.jobs.set_delivery(crate::queue::Delivery {
-        broadcast: crate::channels::sink::deliver,
+        broadcast: crate::channels::sink::deliver_on,
         digest_notes: crate::channels::board_digests::deliver,
     });
     app.jobs.set_cable(app.cable.clone());

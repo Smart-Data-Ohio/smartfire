@@ -60,59 +60,107 @@ pub fn notification_counts(
     room_id: Option<i64>,
     now: Timestamp,
 ) -> Result<HashMap<i64, RoomCounts>> {
-    let mut statement = conn.prepare_cached(&notification_counts_sql(room_id.is_some()))?;
-    let map = |row: &rusqlite::Row<'_>| {
-        Ok((
-            row.get::<_, i64>(0)?,
-            RoomCounts {
-                unread: row.get(1)?,
-                mentions: row.get(2)?,
-                notifications: row.get(3)?,
-                thread_notifications: row.get(4)?,
-            },
-        ))
-    };
+    let mut statement = conn.prepare_cached(&notification_counts_sql(room_id.is_some(), false))?;
     let rows = match room_id {
-        Some(room_id) => statement.query_map(rusqlite::params![user_id, now, room_id], map)?,
-        None => statement.query_map(rusqlite::params![user_id, now], map)?,
+        Some(room_id) => {
+            statement.query_map(rusqlite::params![user_id, now, room_id], counts_row)?
+        }
+        None => statement.query_map(rusqlite::params![user_id, now], counts_row)?,
     };
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-/// The counts statement: `?1` is the viewer, `?2` is now, `?3` the one room when `one_room`. `roots` and
-/// `pinged` are materialized, each read once through its own index (the room's unread range on
-/// `index_messages_on_room_thread_created`, the viewer's unread pings on
-/// `index_activity_items_on_unread_message_pings`); inlined, SQLite would walk the room's whole
-/// history by `room_id` to find them.
-fn notification_counts_sql(one_room: bool) -> String {
-    let visible = crate::models::ignore_policy::visible_sql("?1", "m.creator_id");
-    let visible = format!(
-        "({visible}) AND (m.thread_id IS NULL OR {})",
-        crate::channel_thread::readable_by_sql("m.thread_id", "?1")
-    );
-    let only = |column: &str| match one_room {
-        true => format!(r#" AND {column} = ?3"#),
-        false => String::new(),
+/// The same counts for one room, keyed by viewer instead of room.
+pub fn counts_for_members(
+    conn: &Connection,
+    user_ids: &[i64],
+    room_id: i64,
+    now: Timestamp,
+) -> Result<HashMap<i64, RoomCounts>> {
+    if user_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let mut statement = conn.prepare_cached(&notification_counts_sql(true, true))?;
+    let rows = statement.query_map(
+        rusqlite::params![serde_json::json!(user_ids).to_string(), now, room_id],
+        counts_row,
+    )?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+fn counts_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<(i64, RoomCounts)> {
+    Ok((
+        row.get(0)?,
+        RoomCounts {
+            unread: row.get(1)?,
+            mentions: row.get(2)?,
+            notifications: row.get(3)?,
+            thread_notifications: row.get(4)?,
+        },
+    ))
+}
+
+/// Materialize the unread range and unread pings through their respective indexes.
+/// Keep the viewer in both sets so a mention cannot match another viewer's unread root.
+fn notification_counts_sql(one_room: bool, by_viewer: bool) -> String {
+    let viewers = if by_viewer {
+        "IN (SELECT value FROM json_each(?1))"
+    } else {
+        "= ?1"
     };
-    let sql = format!(
-        r#"WITH "bounds" AS (SELECT "ms"."room_id", "ms"."involvement", "ms"."unread_at", "ms"."last_read_message_id" AS "read_id", "read"."created_at" AS "read_created_at" FROM "memberships" "ms" LEFT JOIN "messages" "read" ON "read"."id" = "ms"."last_read_message_id" AND "read"."room_id" = "ms"."room_id" AND "read"."thread_id" IS NULL WHERE "ms"."user_id" = ?1 AND "ms"."involvement" IN ('everything', 'mentions', 'muted', 'nothing') AND "ms"."unread_at" IS NOT NULL{bounds_only}), "roots" AS MATERIALIZED (SELECT "m"."room_id", "m"."id", "b"."involvement" = 'everything' AND NOT "m"."system_note" AND "m"."creator_id" != ?1 AS "notifies" FROM "bounds" "b" INNER JOIN "messages" "m" ON "m"."room_id" = "b"."room_id" AND "m"."thread_id" IS NULL WHERE {IN_UNREAD_RANGE} AND {visible}), "pinged" AS MATERIALIZED (SELECT "m"."room_id", "m"."id", "m"."thread_id", "activity_items"."event_type" = 'mention' AS "mention" FROM "activity_items" INNER JOIN "messages" "m" ON "m"."id" = "activity_items"."source_id" WHERE "activity_items"."user_id" = ?1 AND "activity_items"."source_type" = 'Message' AND "activity_items"."read_at" IS NULL AND "activity_items"."event_type" IN ('mention', 'reply', 'thread_activity'){pinged_only} AND {visible}), "notifying" AS (SELECT "room_id", "id", 0 AS "thread" FROM "roots" WHERE "notifies" UNION SELECT "p"."room_id", "p"."id", "p"."thread_id" IS NOT NULL FROM "pinged" "p" INNER JOIN "memberships" "ms" ON "ms"."room_id" = "p"."room_id" AND "ms"."user_id" = ?1 WHERE ("ms"."involvement" IN ('everything', 'mentions') OR ("ms"."involvement" = 'muted' AND "p"."mention")) AND CASE WHEN "p"."thread_id" IS NULL THEN "p"."id" IN (SELECT "id" FROM "roots") ELSE EXISTS (SELECT 1 FROM "thread_memberships" "tm" WHERE "tm"."thread_id" = "p"."thread_id" AND "tm"."user_id" = ?1 AND "tm"."unread_at" IS NOT NULL AND ("tm"."last_read_message_id" IS NULL OR "p"."id" > "tm"."last_read_message_id")) END) SELECT "room_id", SUM("unread"), SUM("mentions"), SUM("notifications"), SUM("threads") FROM (SELECT "room_id", 1 AS "unread", 0 AS "mentions", 0 AS "notifications", 0 AS "threads" FROM "roots" UNION ALL SELECT "room_id", 0, "mention", 0, 0 FROM "pinged" UNION ALL SELECT "room_id", 0, 0, 1, "thread" FROM "notifying") GROUP BY "room_id""#,
-        bounds_only = only(r#""ms"."room_id""#),
-        pinged_only = only(r#""m"."room_id""#),
-    );
-    let preferences = "(SELECT inbox_preferences FROM users WHERE id=?1)";
-    let effective = crate::models::notification_policy::involvement_sql("ms", preferences);
-    let unmuted =
-        crate::models::notification_policy::unmuted_membership_sql("ms", preferences, "?2");
-    sql.replace(
-        r#""ms"."involvement", "ms"."unread_at""#,
-        &format!(r#"({effective}) AS "involvement", "ms"."unread_at""#),
+    let key = if by_viewer { "user_id" } else { "room_id" };
+    let bounds_only = if one_room { "AND ms.room_id = ?3" } else { "" };
+    let pinged_only = if one_room { "AND m.room_id = ?3" } else { "" };
+    let visible = |viewer| {
+        let author = super::ignore_policy::visible_sql(viewer, "m.creator_id");
+        let thread = crate::channel_thread::readable_by_sql("m.thread_id", viewer);
+        format!("({author}) AND (m.thread_id IS NULL OR {thread})")
+    };
+    let preferences = "viewer.inbox_preferences";
+    let effective = super::notification_policy::involvement_sql("ms", preferences);
+    let unmuted = super::notification_policy::unmuted_membership_sql("ms", preferences, "?2");
+    format!(
+        r#"WITH "bounds" AS (
+            SELECT ms.user_id, ms.room_id, ({effective}) AS involvement, ms.unread_at,
+                   ms.last_read_message_id AS read_id, read.created_at AS read_created_at
+            FROM memberships ms JOIN users viewer ON viewer.id=ms.user_id
+            LEFT JOIN messages read ON read.id = ms.last_read_message_id
+                AND read.room_id = ms.room_id AND read.thread_id IS NULL
+            WHERE ms.user_id {viewers} {bounds_only} AND ms.unread_at IS NOT NULL
+                AND ({effective}) IN ('everything','mentions','muted','nothing') AND {unmuted}
+        ), roots AS MATERIALIZED (
+            SELECT b.user_id, m.room_id, m.id, b.involvement = 'everything'
+                AND NOT m.system_note AND m.creator_id != b.user_id AS notifies
+            FROM bounds b INNER JOIN messages m ON m.room_id = b.room_id AND m.thread_id IS NULL
+            WHERE {IN_UNREAD_RANGE} AND {root_visible}
+        ), pinged AS MATERIALIZED (
+            SELECT activity_items.user_id, m.room_id, m.id, m.thread_id,
+                activity_items.event_type = 'mention' AS mention
+            FROM activity_items INNER JOIN messages m ON m.id = activity_items.source_id
+            WHERE activity_items.user_id {viewers} AND activity_items.source_type = 'Message'
+                AND activity_items.read_at IS NULL
+                AND activity_items.event_type IN ('mention','reply','thread_activity')
+                {pinged_only} AND {ping_visible}
+        ), notifying AS (
+            SELECT user_id, room_id, id, 0 AS thread FROM roots WHERE notifies
+            UNION
+            SELECT p.user_id, p.room_id, p.id, p.thread_id IS NOT NULL
+            FROM pinged p INNER JOIN memberships ms ON ms.room_id=p.room_id AND ms.user_id=p.user_id
+            JOIN users viewer ON viewer.id=p.user_id
+            WHERE {unmuted} AND (({effective}) IN ('everything','mentions') OR (({effective})='muted' AND p.mention))
+              AND CASE WHEN p.thread_id IS NULL THEN (p.user_id,p.id) IN (SELECT user_id,id FROM roots)
+                  ELSE EXISTS (SELECT 1 FROM thread_memberships tm WHERE tm.thread_id=p.thread_id
+                    AND tm.user_id=p.user_id AND tm.unread_at IS NOT NULL
+                    AND (tm.last_read_message_id IS NULL OR p.id>tm.last_read_message_id)) END
+        )
+        SELECT {key}, SUM(unread), SUM(mentions), SUM(notifications), SUM(threads) FROM (
+            SELECT {key}, 1 AS unread, 0 AS mentions, 0 AS notifications, 0 AS threads FROM roots
+            UNION ALL SELECT {key}, 0, mention, 0, 0 FROM pinged
+            UNION ALL SELECT {key}, 0, 0, 1, thread FROM notifying
+        ) GROUP BY {key}"#,
+        root_visible = visible("b.user_id"),
+        ping_visible = visible("activity_items.user_id"),
     )
-    .replace(r#""ms"."involvement""#, &format!("({effective})"))
-    .replace(
-        r#"WHERE "ms"."user_id" = ?1"#,
-        &format!(r#"WHERE "ms"."user_id" = ?1 AND {unmuted}"#),
-    )
-    .replace(r#"WHERE ("#, &format!("WHERE {unmuted} AND ("))
 }
 
 #[cfg(test)]
@@ -126,12 +174,19 @@ mod tests {
     fn the_counts_never_walk_a_rooms_history_or_the_whole_inbox() {
         let mut conn = rusqlite::Connection::open_in_memory().unwrap();
         crate::schema::prepare(&mut conn, "production", &crate::SystemClock).unwrap();
-        for one_room in [false, true] {
-            let sql = format!("EXPLAIN QUERY PLAN {}", notification_counts_sql(one_room));
+        for (one_room, by_viewer) in [(false, false), (true, false), (true, true)] {
+            let sql = format!(
+                "EXPLAIN QUERY PLAN {}",
+                notification_counts_sql(one_room, by_viewer)
+            );
             let mut statement = conn.prepare(&sql).unwrap();
             let now = Timestamp::parse_db("2035-01-01T12:00:00Z").unwrap();
             let mut params = vec![
-                rusqlite::types::Value::Integer(1),
+                if by_viewer {
+                    rusqlite::types::Value::Text("[1,3]".into())
+                } else {
+                    rusqlite::types::Value::Integer(1)
+                },
                 rusqlite::types::Value::Text(now.to_db()),
             ];
             if one_room {
@@ -167,11 +222,12 @@ mod tests {
                     ),
                 "one_room={one_room}:\n{text}"
             );
-            assert!(
+            let counts = if by_viewer {
+                super::counts_for_members(&conn, &[1, 3], 2, now)
+            } else {
                 super::notification_counts(&conn, 1, one_room.then_some(2), now)
-                    .unwrap()
-                    .is_empty()
-            );
+            };
+            assert!(counts.unwrap().is_empty());
         }
     }
 }

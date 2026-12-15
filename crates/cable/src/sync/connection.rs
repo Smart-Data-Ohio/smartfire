@@ -1,7 +1,7 @@
 //! One `/api/v1/sync` socket: authenticate, wait for `hello`, then deliver ring events in
 //! batches until the client goes, the person is disconnected (sign-out, ban) or the server
 //! restarts.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use campfire_api_types::{ClientFrame, ServerFrame};
@@ -10,7 +10,7 @@ use tokio::io::WriteHalf;
 use tokio::sync::mpsc;
 use tokio::time::{Instant, sleep_until};
 
-use super::{Engine, Entry, Read, USER_TOPIC};
+use super::{Audience, Engine, Entry, Read, USER_TOPIC, Wake, Wire};
 use crate::Server;
 use crate::connection::{
     InternalMessages, Io, close_socket, poll_remote_reconnect, process_internal_reconnect,
@@ -122,11 +122,9 @@ pub(crate) async fn run<U: Identified + Send + Sync + 'static>(
     // Counted before the resume point is read, so a skip from here on is built instead, or its
     // gap marker lands past the point and is read.
     let _person = OpenPerson::new(&engine, user_id);
-    // Subscribe to the head and read the resume point before opening the session so transitions
+    // Read the resume point before opening the session so transitions
     // published while establishing it (such as this person coming online) arrive right after
     // `welcome` instead of being skipped past.
-    let mut head = engine.ring.watch();
-    head.mark_unchanged();
     let point = resume
         .as_ref()
         .map(|point| (point.epoch.as_str(), point.seq));
@@ -135,17 +133,23 @@ pub(crate) async fn run<U: Identified + Send + Sync + 'static>(
         .handler
         .open(user.clone(), device_class, active, active_age_secs)
         .await;
+    let wake = Wake::new(user_id);
+    engine.ring.watch(Audience::User(user_id), &wake, start.0);
+    engine.ring.watch(Audience::Everyone, &wake, start.0);
     let mut connection = Connection {
+        wake,
         engine: engine.clone(),
         session,
         user_id,
         topics: BTreeMap::new(),
         pending: Vec::new(),
+        keys: HashSet::new(),
+        batch_len: 0,
         flush_at: None,
         cursor: 0,
         last_sent: Instant::now(),
     };
-    connection.follow(topics).await;
+    connection.follow(topics, Some(start.0)).await;
 
     let welcome = connection.welcome(start);
     let mut bye = None;
@@ -200,8 +204,8 @@ pub(crate) async fn run<U: Identified + Send + Sync + 'static>(
                     None => break,
                 }
             }
-            Ok(()) = head.changed() => {
-                head.mark_unchanged();
+            since = connection.wake.changed() => {
+                connection.cursor = connection.cursor.max(since);
                 resync = connection.catch_up(false);
             }
             () = sleep_until(flush_at.unwrap_or_else(Instant::now)), if flush_at.is_some() => {}
@@ -319,6 +323,7 @@ impl<U: Send + Sync + 'static> Drop for SyncObserver<U> {
 }
 
 struct Connection<U> {
+    wake: Arc<Wake>,
     engine: Arc<Engine<U>>,
     session: Box<dyn super::SyncSession>,
     user_id: i64,
@@ -329,6 +334,8 @@ struct Connection<U> {
     /// coalesces away: that's settled at the write, after a disconnect's cutoff, so an event
     /// from before the disconnect is never replaced by one that won't go out.
     pending: Vec<Arc<Entry>>,
+    keys: HashSet<Arc<str>>,
+    batch_len: usize,
     /// When the pending events must go out, once there are any.
     flush_at: Option<Instant>,
     /// The latest sequence read from the ring.
@@ -336,7 +343,24 @@ struct Connection<U> {
     last_sent: Instant,
 }
 
+impl<U> Drop for Connection<U> {
+    fn drop(&mut self) {
+        let ring = &self.engine.ring;
+        ring.unwatch(Audience::User(self.wake.user), &self.wake);
+        ring.unwatch(Audience::Everyone, &self.wake);
+        for topic in std::mem::take(&mut self.topics).into_keys() {
+            ring.unwatch(Audience::Topic(topic), &self.wake);
+        }
+    }
+}
+
 impl<U> Connection<U> {
+    fn unfollow(&mut self, topic: &str) {
+        if let Some((topic, _)) = self.topics.remove_entry(topic) {
+            self.engine.ring.unwatch(Audience::Topic(topic), &self.wake);
+        }
+    }
+
     /// The `welcome` for a `hello` the ring answered with `start` ([`super::Ring::resume`]),
     /// reading what a resumed client missed into the pending batch to go out straight away. The
     /// ring can drop events past the resume point between the two: the client then starts afresh
@@ -425,7 +449,14 @@ impl<U> Connection<U> {
                 .get(topic)
                 .is_some_and(|&authorized_at| entry.seq > authorized_at)
         {
-            self.topics.remove(topic);
+            self.unfollow(topic);
+        }
+        if entry
+            .coalesce
+            .as_ref()
+            .is_none_or(|key| self.keys.insert(key.clone()))
+        {
+            self.batch_len += 1;
         }
         self.pending.push(entry);
         if self.flush_at.is_none() {
@@ -461,36 +492,45 @@ impl<U> Connection<U> {
         })
     }
 
-    /// The pending events that go out: of those with the same `coalesce` key, only the latest.
-    fn outgoing(&self) -> Vec<&Arc<Entry>> {
-        let mut keys = std::collections::HashSet::new();
-        let mut events: Vec<_> = self
-            .pending
-            .iter()
-            .rev()
-            .filter(|entry| entry.coalesce.as_ref().is_none_or(|key| keys.insert(key)))
-            .collect();
-        events.reverse();
-        events
-    }
-
-    /// Whether a full batch is waiting.
     fn full(&self) -> bool {
-        let max = self.engine.ring.config().flush_max;
-        self.pending.len() >= max && self.outgoing().len() >= max
+        self.batch_len >= self.engine.ring.config().flush_max
     }
 
-    /// The pending events as `batch` frames of at most `flush_max` events each.
+    /// Coalesce only after applying any disconnect cutoff. The last entry for each key
+    /// consumes it, so the count used by full() doubles as the set used at flush.
     async fn take_batches(&mut self) -> Vec<Frame> {
         self.flush_at = None;
         let max = self.engine.ring.config().flush_max.max(1);
-        let outgoing: Vec<_> = self.outgoing().into_iter().cloned().collect();
-        self.pending.clear();
+        let mut outgoing = Vec::with_capacity(self.batch_len);
+        for entry in self.pending.drain(..).rev() {
+            if entry
+                .coalesce
+                .as_ref()
+                .is_none_or(|key| self.keys.remove(key))
+            {
+                outgoing.push(entry);
+            }
+        }
+        self.keys.clear();
+        self.batch_len = 0;
+        outgoing.reverse();
         let wires: Vec<_> = outgoing
             .iter()
-            .map(|entry| entry.json_for(self.user_id))
+            .map(|entry| Wire {
+                json: entry.json_for(self.user_id),
+                delivery: entry.delivery,
+            })
             .collect();
         let events = self.session.events_for_viewer(&wires).await;
+        if let ([entry], [event]) = (outgoing.as_slice(), events.as_slice())
+            && !matches!(entry.audience, Audience::User(_))
+            && std::ptr::eq(event.as_ref(), entry.json.as_ref())
+        {
+            let frame = entry
+                .frame
+                .get_or_init(|| Frame::from(format!(r#"{{"t":"batch","events":[{event}]}}"#)));
+            return vec![frame.clone()];
+        }
         events
             .chunks(max)
             .map(|events| {
@@ -516,7 +556,7 @@ impl<U> Connection<U> {
     }
 
     /// Adds the topics this connection may follow; the rest are dropped.
-    async fn follow(&mut self, topics: Vec<String>) {
+    async fn follow(&mut self, topics: Vec<String>, hello: Option<u64>) {
         for topic in topics {
             if self.topics.contains_key(&topic) || !conversation_topic(&topic) {
                 continue;
@@ -527,6 +567,11 @@ impl<U> Connection<U> {
             }
             let authorized_at = self.engine.ring.head();
             if self.session.authorize(&topic).await {
+                self.engine.ring.watch(
+                    Audience::Topic(topic.clone()),
+                    &self.wake,
+                    hello.unwrap_or(authorized_at),
+                );
                 self.topics.insert(topic, authorized_at);
             } else {
                 tracing::info!(topic, "sync: subscription refused");
@@ -545,10 +590,10 @@ impl<U> Connection<U> {
         };
         match frame {
             ClientFrame::Hello { .. } => tracing::debug!("sync: repeated hello ignored"),
-            ClientFrame::Sub { topics } => self.follow(topics).await,
+            ClientFrame::Sub { topics } => self.follow(topics, None).await,
             ClientFrame::Unsub { topics } => {
                 for topic in topics {
-                    self.topics.remove(&topic);
+                    self.unfollow(&topic);
                 }
             }
             ClientFrame::Typing { conv, on } => {
@@ -618,6 +663,7 @@ mod tests {
 
     fn connection(config: SyncConfig) -> Connection<()> {
         Connection {
+            wake: Wake::new(1),
             engine: Arc::new(Engine {
                 ring: Ring::new(config),
                 handler: Arc::new(Nobody),
@@ -629,6 +675,8 @@ mod tests {
             user_id: 1,
             topics: [("room:1".to_string(), 0)].into(),
             pending: Vec::new(),
+            keys: HashSet::new(),
+            batch_len: 0,
             flush_at: None,
             cursor: 0,
             last_sent: Instant::now(),
@@ -641,6 +689,58 @@ mod tests {
             .engine
             .ring
             .push(seq, SyncPublication::new(audience, payload));
+    }
+
+    #[tokio::test]
+    async fn only_followers_wake_and_unrelated_rollover_does_not_lose_a_live_event() {
+        use futures_util::FutureExt;
+        let ring = Ring::new(SyncConfig {
+            ring_capacity: 1,
+            ..Default::default()
+        });
+        let a = Wake::new(1);
+        let b = Wake::new(2);
+        for wake in [&a, &b] {
+            ring.watch(Audience::User(wake.user), wake, 0);
+            ring.watch(Audience::Everyone, wake, 0);
+            ring.watch(Audience::Topic(format!("room:{}", wake.user)), wake, 0);
+        }
+        let push = |seq, audience| ring.push(seq, SyncPublication::new(audience, "{}".into()));
+        push(1, Audience::Topic("room:1".into()));
+        assert_eq!(a.changed().now_or_never(), Some(0));
+        assert!(b.changed().now_or_never().is_none());
+        push(2, Audience::User(1));
+        assert_eq!(a.changed().now_or_never(), Some(1));
+        assert!(b.changed().now_or_never().is_none());
+        push(3, Audience::User(2));
+        assert!(a.changed().now_or_never().is_none());
+        assert!(matches!(ring.read(b.changed().await), Read::Events(events, 3) if events.len()==1));
+        ring.unwatch(Audience::Topic("room:1".into()), &a);
+        push(4, Audience::Topic("room:1".into()));
+        assert!(a.changed().now_or_never().is_none());
+        push(5, Audience::Everyone);
+        assert_eq!(a.changed().now_or_never(), Some(4));
+        assert_eq!(b.changed().now_or_never(), Some(4));
+        ring.skip(6);
+        assert!(matches!(ring.read(a.changed().await), Read::Lost(6)));
+    }
+
+    #[tokio::test]
+    async fn unchanged_single_event_batches_share_the_frame_but_personalized_ones_do_not() {
+        let mut c = connection(SyncConfig::default());
+        let mut publication =
+            SyncPublication::new(Audience::Topic("room:1".into()), r#"{"type":"x"}"#.into());
+        publication.personalized = Some(([2].into(), r#"{"type":"y"}"#.into()));
+        c.engine.ring.push(1, publication);
+        let mut frames = Vec::new();
+        for user in [1, 3, 2] {
+            c.user_id = user;
+            c.cursor = 0;
+            c.catch_up(false);
+            frames.extend(c.take_batches().await);
+        }
+        assert!(std::ptr::eq(frames[0].as_str(), frames[1].as_str()));
+        assert!(frames[2].as_str().contains(r#""type":"y""#));
     }
 
     #[test]

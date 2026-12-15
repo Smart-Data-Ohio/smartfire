@@ -5,25 +5,34 @@
 //! - `Event::DisconnectUser`: `remote_connections.where(current_user:).disconnect` ([`revocation`]).
 //! - `Event::Broadcast`: a model's own broadcast (`broadcast_*_to` in a model callback), looked up
 //!   here by its [`Broadcast::KIND`] and sent through the cable server. A handler gets the app when
-//!   it has booted, to load JSON facts with a reader connection.
+//!   it has booted, to load JSON facts from the committed state.
 //!
 //! Broadcasts that controllers and jobs make go through [`super::Broadcasts`] directly; this is
 //! only for the ones the database layer emits, which can't reach the cable server.
 
-use campfire_db::{Broadcast, BroadcastRequest, Event, RoomRemovalBroadcast};
+use campfire_db::{Broadcast, BroadcastRequest, Connection, Event, RoomRemovalBroadcast};
 
 use super::{Cable, revocation};
 use crate::app::App;
 
 /// Delivers `event` if it belongs to the cable server; returns false for the rest.
 pub fn deliver(cable: &Cable, app: Option<&App>, event: &Event) -> bool {
+    deliver_on(cable, app, event, None)
+}
+
+pub(crate) fn deliver_on(
+    cable: &Cable,
+    app: Option<&App>,
+    event: &Event,
+    committed: Option<&Connection>,
+) -> bool {
     match event {
         Event::DisconnectUser { user_id, reconnect } => {
             revocation::disconnect_user(cable, *user_id, *reconnect);
             true
         }
         Event::Broadcast(request) => {
-            broadcast(cable, app, request);
+            broadcast(cable, app, request, committed);
             true
         }
         _ => false,
@@ -33,7 +42,12 @@ pub fn deliver(cable: &Cable, app: Option<&App>, event: &Event) -> bool {
 /// Runs the broadcast's handler. A broadcast that fails is logged and dropped: the model
 /// callbacks rescue and report it (`Rails.error.report(..., handled: true)`), so the ones after
 /// it still run.
-fn broadcast(cable: &Cable, app: Option<&App>, request: &BroadcastRequest) {
+fn broadcast(
+    cable: &Cable,
+    app: Option<&App>,
+    request: &BroadcastRequest,
+    committed: Option<&Connection>,
+) {
     let result = match request.kind {
         campfire_db::models::huddle_effects::AfkMoved::KIND => decode(request).and_then(|moved| {
             app.map_or(Ok(()), |app| super::huddle_effects::afk_moved(app, moved))
@@ -151,14 +165,13 @@ fn broadcast(cable: &Cable, app: Option<&App>, request: &BroadcastRequest) {
                 app.broadcasts.sync_activity_removed(removed);
             }
         }),
-        campfire_db::models::activity_item::ActivityItemsRead::KIND => decode::<
-            campfire_db::models::activity_item::ActivityItemsRead,
-        >(request)
-        .map(|read| {
-            if let Some(app) = app {
-                app.broadcasts.sync_activity_read(read);
-            }
-        }),
+        campfire_db::models::activity_item::ActivityItemsRead::KIND => {
+            decode::<campfire_db::models::activity_item::ActivityItemsRead>(request).map(|read| {
+                if let Some(app) = app {
+                    app.broadcasts.sync_activity_read(read);
+                }
+            })
+        }
         RoomRemovalBroadcast::KIND => decode(request).map(|broadcast| {
             room_removal(
                 cable,
@@ -171,13 +184,13 @@ fn broadcast(cable: &Cable, app: Option<&App>, request: &BroadcastRequest) {
             )
         }),
         campfire_db::broadcasts::Broadcast::KIND => {
-            decode(request).and_then(|change| messaging(cable, app, &change))
+            decode(request).and_then(|change| messaging(cable, app, &change, committed))
         }
         campfire_db::models::user_status_settings::updates::StatusBadgeBroadcast::KIND => {
             decode::<campfire_db::models::user_status_settings::updates::StatusBadgeBroadcast>(
                 request,
             )
-            .and_then(|broadcast| status_badge(cable, app, broadcast.user_id))
+            .and_then(|broadcast| status_badge(cable, app, broadcast.user_id, committed))
         }
         campfire_db::models::calendar_event::CardUpdate::KIND => {
             decode::<campfire_db::models::calendar_event::CardUpdate>(request).and_then(|event| {
@@ -215,6 +228,7 @@ fn broadcast(cable: &Cable, app: Option<&App>, request: &BroadcastRequest) {
                 &campfire_db::broadcasts::Broadcast::MessageUpdated {
                     message_id: event.message_id,
                 },
+                committed,
             )
         }),
         crate::integrations::github::notifier::MessageCreated::KIND => {
@@ -287,12 +301,30 @@ fn agent_steps(
     Ok(())
 }
 
-fn status_badge(cable: &Cable, app: Option<&App>, user_id: i64) -> anyhow::Result<()> {
+/// Preserve publication order and retry results without waiting on the reader pool
+/// while holding the writer. Only standalone events need to borrow a reader.
+fn read<T>(
+    app: &App,
+    committed: Option<&Connection>,
+    f: impl FnOnce(&Connection) -> campfire_db::Result<T>,
+) -> campfire_db::Result<T> {
+    match committed {
+        Some(conn) => f(conn),
+        None => app.db.read_blocking(f),
+    }
+}
+
+fn status_badge(
+    cable: &Cable,
+    app: Option<&App>,
+    user_id: i64,
+    committed: Option<&Connection>,
+) -> anyhow::Result<()> {
     if !cable.sync_wanted() {
         return Ok(());
     }
     let app = app.ok_or_else(|| anyhow::anyhow!("app not booted"))?;
-    app.db.read_blocking(|conn| {
+    read(app, committed, |conn| {
         for presence in crate::controllers::presenters::status_settings::presences(
             conn,
             &[user_id],
@@ -311,6 +343,7 @@ pub(crate) fn messaging(
     cable: &Cable,
     app: Option<&App>,
     change: &campfire_db::broadcasts::Broadcast,
+    committed: Option<&Connection>,
 ) -> anyhow::Result<()> {
     use campfire_db::broadcasts::Broadcast;
     match change {
@@ -347,6 +380,7 @@ pub(crate) fn messaging(
             crate::cable::sync::unread_room(
                 cable,
                 app.map(|app| &app.db),
+                committed,
                 user_ids,
                 *room_id,
                 *message_id,
@@ -358,7 +392,7 @@ pub(crate) fn messaging(
         }
         Broadcast::MessageCreated { message_id } | Broadcast::MessageUpdated { message_id } => {
             let app = app.ok_or_else(|| anyhow::anyhow!("app not booted"))?;
-            app.db.read_blocking(|conn| {
+            read(app, committed, |conn| {
                 let message = campfire_db::Message::find(conn, *message_id)?;
                 if !app.broadcasts.sync_message_checked(
                     conn,
@@ -374,7 +408,7 @@ pub(crate) fn messaging(
         }
         Broadcast::MessageCards { message_id } | Broadcast::MessagePinned { message_id } => {
             let app = app.ok_or_else(|| anyhow::anyhow!("app not booted"))?;
-            app.db.read_blocking(|conn| {
+            read(app, committed, |conn| {
                 if matches!(change, Broadcast::MessagePinned { .. }) {
                     crate::cable::sync::message_pinned(cable, conn, *message_id);
                 } else if let Some(message) = campfire_db::Message::find_by_id(conn, *message_id)? {
@@ -400,7 +434,7 @@ pub(crate) fn messaging(
             }
         }
         Broadcast::UserStatus { user_id } => {
-            status_badge(cable, app, *user_id)?;
+            status_badge(cable, app, *user_id, committed)?;
         }
     }
     Ok(())

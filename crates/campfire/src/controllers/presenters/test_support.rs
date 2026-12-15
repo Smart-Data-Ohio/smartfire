@@ -598,7 +598,11 @@ impl TestApp {
     }
 
     fn config_for(dir: &tempfile::TempDir, extra: &[(&str, &str)]) -> Config {
-        Self::production_config_for(dir, extra)
+        let mut config = Self::production_config_for(dir, extra);
+        if !extra.iter().any(|(key, _)| *key == "RAILS_MAX_THREADS") {
+            config.db_readers = 5;
+        }
+        config
     }
 
     /// Boots a seed on the config production parsing gives `vars`, with nothing overwritten

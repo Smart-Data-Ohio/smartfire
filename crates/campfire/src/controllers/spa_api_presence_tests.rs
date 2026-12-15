@@ -1527,3 +1527,111 @@ async fn fresh_sync_connection_delivers_own_online_presence_after_welcome() {
     close_device(&a, sync, 0).await;
     server.abort();
 }
+
+#[tokio::test]
+async fn sync_heartbeat_and_close_each_use_one_transaction_for_three_rooms() {
+    let Some(a) = app(true).await else { return };
+    let a = a.without_job_runner().await;
+    let (addr, server) = serve(&a).await;
+    let mut sync = device(&a, addr).await;
+    let rooms = [HQ, ALL_TALK, DIRECT_DAVID_JASON];
+    for room in rooms {
+        sync.send(json!({"t":"present","room":room})).await;
+    }
+    processed(&mut sync).await;
+    a.booted.app.broadcasts.settle_sync().await;
+    let transactions = |log: &std::sync::Mutex<Vec<String>>| {
+        log.lock()
+            .unwrap()
+            .iter()
+            .filter(|sql| sql.starts_with("BEGIN IMMEDIATE"))
+            .count()
+    };
+    let hb = a.db().capture_queries();
+    heartbeat(&mut sync, true).await;
+    a.db().stop_capturing_queries();
+    for room in rooms {
+        assert_eq!(davids_membership(&a, room).await, Some((None, 1)));
+    }
+    let close = a.db().capture_queries();
+    close_device(&a, sync, 0).await;
+    a.db().stop_capturing_queries();
+    for room in rooms {
+        assert_eq!(davids_membership(&a, room).await, Some((None, 0)));
+    }
+    server.abort();
+    // close_device also submits one empty writer transaction as a completion barrier.
+    assert_eq!([transactions(&hb), transactions(&close) - 1], [1, 1]);
+}
+
+#[tokio::test]
+async fn sync_sidebar_fanout_matches_rest_with_bounded_queries() {
+    let Some(a) = TestApp::boot_frozen().await else {
+        return;
+    };
+    let a = a.without_job_runner().await;
+    let (addr, server) = serve(&a).await;
+    let mut viewers = Vec::new();
+    for user in [DAVID, JASON, KEVIN] {
+        let browser = a.sign_in(user).await;
+        let mut sync = Sync::connect(addr, &browser.cookie_header(), &[]).await;
+        sync.welcome().await;
+        viewers.push((browser, sync));
+    }
+    a.db()
+        .write(|tx| {
+            tx.conn().execute(
+            "UPDATE memberships SET unread_at='2026-02-28 08:07:00' WHERE room_id=? AND user_id=?",
+            [ALL_TALK, DAVID],
+        )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let mut counts = Vec::new();
+    for (room, members) in [(HQ, 3), (DIRECT_DAVID_JASON, 2), (ALL_TALK, 2)] {
+        a.booted.app.broadcasts.settle_sync().await;
+        let queries = a.db().capture_read_queries();
+        a.booted.app.broadcasts.sync_management_sidebar_rows(room);
+        a.booted.app.broadcasts.settle_sync().await;
+        a.db().stop_capturing_read_queries();
+        counts.push(
+            queries
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|sql| sql.starts_with("SELECT") || sql.starts_with("WITH"))
+                .count(),
+        );
+        for (browser, sync) in &mut viewers[..members] {
+            let sidebar: api::Sidebar = parse(&browser.send(get("/api/v1/sidebar")).await);
+            let mut expected = sidebar
+                .rows
+                .into_iter()
+                .find(|row| row.room.id == room)
+                .unwrap();
+            if room == ALL_TALK {
+                assert_eq!(
+                    expected.unread_count > 0,
+                    expected.membership.user_id == DAVID
+                );
+            }
+            expected.refresh_room = Some(true);
+            let event = sync
+                .until(
+                    |event| {
+                        matches!(&event.payload, api::SyncPayload::SidebarRowUpserted(row)
+                    if row.room.id == room && row.refresh_room == Some(true))
+                    },
+                    |_| false,
+                )
+                .await;
+            assert_eq!(
+                event.payload,
+                api::SyncPayload::SidebarRowUpserted(expected)
+            );
+        }
+    }
+    server.abort();
+    assert_eq!(counts, [4, 5, 4], "HQ, direct and All Talk queries");
+}

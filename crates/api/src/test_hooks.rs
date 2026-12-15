@@ -356,7 +356,7 @@ pub fn hold_before_sync_delivery(
 pub(crate) async fn before_sync_delivery(
     database: &Path,
     viewer: i64,
-    events: &[(&str, campfire_api_types::SyncEvent)],
+    events: &[campfire_cable::sync::Wire<'_>],
 ) {
     let held = {
         let mut holds = BEFORE_SYNC_DELIVERY.lock().unwrap();
@@ -364,9 +364,12 @@ pub(crate) async fn before_sync_delivery(
         holds
             .as_mut()
             .filter(|holds| {
-                holds
-                    .get(&key)
-                    .is_some_and(|(_, held)| events.iter().any(|(_, event)| held(&event.payload)))
+                holds.get(&key).is_some_and(|(_, held)| {
+                    events.iter().any(|wire| {
+                        serde_json::from_str::<campfire_api_types::SyncEvent>(wire.json)
+                            .is_ok_and(|event| held(&event.payload))
+                    })
+                })
             })
             .and_then(|holds| holds.remove(&key))
     };
