@@ -633,9 +633,14 @@ mod id_cast_tests {
     }
     #[test]
     fn pr214_scalar_array_corpus_matches_rails_predicates() {
-        let vector: Value =
-            serde_json::from_str(include_str!("../../../../../vectors/pr214_id_corpus.json"))
-                .unwrap();
+        static VECTOR: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+        let vector = VECTOR.get_or_init(|| {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../vectors/pr214_id_corpus.json");
+            let text = std::fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+            serde_json::from_str(&text).unwrap()
+        });
         let allowed = vector["allowed"]
             .as_array()
             .unwrap()

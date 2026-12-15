@@ -1813,8 +1813,9 @@ fn ws8_periodic_tasks_match_rails_names_and_intervals() {
         })
         .map(|t| serde_json::json!({"name":t.name(),"seconds":t.interval().as_secs()}))
         .collect();
-    let ws17: serde_json::Value =
-        serde_json::from_str(include_str!("../../../db/src/tests/ws17_vectors.json")).unwrap();
+    let ws17 = crate::controllers::presenters::test_support::repo_json(
+        "crates/db/src/tests/ws17_vectors.json",
+    );
     let mut expected = golden["tasks"].as_array().unwrap().clone();
     expected.insert(
         0,
@@ -1845,8 +1846,8 @@ fn ws8_periodic_tasks_match_rails_names_and_intervals() {
             })
             .cloned(),
     );
-    let board: serde_json::Value =
-        serde_json::from_str(include_str!("../../../../vectors/board_automations.json")).unwrap();
+    let board =
+        crate::controllers::presenters::test_support::repo_json("vectors/board_automations.json");
     expected.extend(board["cadence"].as_array().unwrap().iter().cloned());
     expected.push(serde_json::json!({"name":"swarm expiry sweep","seconds":5}));
     assert_eq!(serde_json::json!(tasks), serde_json::json!(expected));

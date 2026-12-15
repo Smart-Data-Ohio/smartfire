@@ -123,8 +123,9 @@ async fn stage_member_edit_cannot_remove_the_sole_host_or_commit_the_rename() {
 async fn call_channel_http_matches_production_rails() {
     use super::call_lifecycle_tests::insert;
     use campfire_db::{Membership, Role};
-    let vectors: serde_json::Value =
-        serde_json::from_str(include_str!("call_channel_vectors.json")).unwrap();
+    let vectors = crate::controllers::presenters::test_support::repo_json(
+        "crates/campfire/src/controllers/rooms/call_channel_vectors.json",
+    );
     for case in vectors["cases"]
         .as_array()
         .unwrap()
@@ -194,8 +195,9 @@ async fn deleting_a_call_channel_uses_ws8a_marking_and_ends_grants_and_streams_b
     use campfire_db::models::{huddle_grant::HuddleGrant, room_delete::HuddleConfig};
     use campfire_db::{Membership, NewSession, Session};
     use tower::ServiceExt;
-    let vectors: serde_json::Value =
-        serde_json::from_str(include_str!("call_channel_vectors.json")).unwrap();
+    let vectors = crate::controllers::presenters::test_support::repo_json(
+        "crates/campfire/src/controllers/rooms/call_channel_vectors.json",
+    );
     for case in vectors["deletions"].as_array().unwrap() {
         let Some(test) = TestApp::boot_with_huddle(configured()).await else {
             return;

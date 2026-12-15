@@ -200,8 +200,8 @@ fn diff(a: &Value, e: &Value, path: &str, out: &mut Vec<String>) {
 }
 #[tokio::test]
 async fn ws11_next3_array_shapes_match_rails_full_state() {
-    let gold: Value =
-        serde_json::from_str(include_str!("../../../../vectors/agent_array_shapes.json")).unwrap();
+    let gold =
+        crate::controllers::presenters::test_support::repo_json("vectors/agent_array_shapes.json");
     let manifest = &gold["manifest"];
     let fixture = gold["fixture"].as_str().unwrap();
     let tables = manifest["projection_tables"]

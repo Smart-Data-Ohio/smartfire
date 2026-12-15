@@ -43,8 +43,19 @@ impl AttachableResolver for Oracle {
             .map_or(GidLookup::NotFound, GidLookup::User)
     }
 }
-fn fixtures() -> (Value, Oracle, IconCatalog, Vec<RoomMember>) {
-    let json: Value = serde_json::from_str(include_str!("markdown/expected.json")).unwrap();
+fn expected_json() -> &'static Value {
+    static JSON: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    JSON.get_or_init(|| {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/markdown/expected.json");
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+        serde_json::from_str(&text).unwrap()
+    })
+}
+
+fn fixtures() -> (&'static Value, Oracle, IconCatalog, Vec<RoomMember>) {
+    let json = expected_json();
     let users = json["users"]
         .as_array()
         .unwrap()

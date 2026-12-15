@@ -5,10 +5,9 @@ use campfire_kit::Method;
 use serde_json::Value;
 
 async fn deleted_work(surface: &str) {
-    let vector: Value = serde_json::from_str(include_str!(
-        "../../../../vectors/agent_pr227_deleted_work.json"
-    ))
-    .unwrap();
+    let vector = crate::controllers::presenters::test_support::repo_json(
+        "vectors/agent_pr227_deleted_work.json",
+    );
     let mut small: Option<Vec<(usize, usize)>> = None;
     for case in vector["cases"].as_array().unwrap() {
         let app = setup().await.without_job_runner().await;

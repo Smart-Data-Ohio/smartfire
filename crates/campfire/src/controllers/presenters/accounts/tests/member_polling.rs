@@ -3,10 +3,8 @@
 use super::*;
 
 async fn compare(names: &[&str]) {
-    let corpus: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../../../../../vectors/member-polling.json"
-    ))
-    .unwrap();
+    let corpus =
+        crate::controllers::presenters::test_support::repo_json("vectors/member-polling.json");
     let mut checked = 0;
     for case in corpus["cases"]
         .as_array()

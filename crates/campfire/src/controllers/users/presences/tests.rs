@@ -5,10 +5,9 @@ use serde_json::json;
 
 #[test]
 fn ws17_presence_ids_match_ruby_integer_coercion() {
-    let vectors: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../../../db/src/tests/ws17_vectors.json"
-    ))
-    .unwrap();
+    let vectors = crate::controllers::presenters::test_support::repo_json(
+        "crates/db/src/tests/ws17_vectors.json",
+    );
     for row in vectors["integer_coercions"].as_array().unwrap() {
         let expected = if row["output"].is_null() {
             None

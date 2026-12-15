@@ -42,8 +42,9 @@ fn insert(tx: &campfire_db::Tx<'_>, table: &str, row: &Value) -> campfire_db::Re
 }
 
 async fn run(name: &str) {
-    let vectors: Value =
-        serde_json::from_str(include_str!("huddle_render_assertions.json")).unwrap();
+    let vectors = crate::controllers::presenters::test_support::repo_json(
+        "crates/campfire/src/jobs/huddle_render_assertions.json",
+    );
     assert_eq!(
         vectors["reference_pin"],
         &include_str!("../../../../parity/reference.sha").trim()[..8]

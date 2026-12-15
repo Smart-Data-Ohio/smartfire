@@ -15,8 +15,9 @@ fn signed(claims: Value) -> String {
 }
 #[tokio::test]
 async fn huddle_gateway_all_ninety_eight_recorded_token_shapes_execute_through_http() {
-    let vectors: Value =
-        serde_json::from_str(include_str!("../huddle/protocol_vectors.json")).unwrap();
+    let vectors = crate::controllers::presenters::test_support::repo_json(
+        "crates/campfire/src/huddle/protocol_vectors.json",
+    );
     let now = jiff::Timestamp::from_second(vectors["now"].as_i64().unwrap()).unwrap();
     let Some(test) = TestApp::boot_with_huddle_and_clock(
         config(),

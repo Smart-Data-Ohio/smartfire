@@ -146,10 +146,9 @@ async fn check(case: &Value) {
     eprintln!("WS11-api legacy bot case {name}: 1 passed; 0 failed");
 }
 async fn group(fanout: bool) {
-    let vectors: Value = serde_json::from_str(include_str!(
-        "../../../../vectors/agent_legacy_bot_http.json"
-    ))
-    .unwrap();
+    let vectors = crate::controllers::presenters::test_support::repo_json(
+        "vectors/agent_legacy_bot_http.json",
+    );
     for case in vectors["cases"]
         .as_array()
         .unwrap()
@@ -169,10 +168,9 @@ async fn agent_legacy_bot_fanout_http() {
 }
 
 async fn concurrent(replay: bool) {
-    let vectors: Value = serde_json::from_str(include_str!(
-        "../../../../vectors/agent_legacy_bot_http.json"
-    ))
-    .unwrap();
+    let vectors = crate::controllers::presenters::test_support::repo_json(
+        "vectors/agent_legacy_bot_http.json",
+    );
     let case = |name: &str| {
         vectors["cases"]
             .as_array()

@@ -6,11 +6,10 @@ use campfire_kit::clock::FrozenClock;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-pub(crate) fn oracle() -> Value {
-    serde_json::from_str(include_str!(
-        "../../../../../vectors/messaging/drive-controllers.json"
-    ))
-    .unwrap()
+pub(crate) fn oracle() -> &'static Value {
+    crate::controllers::presenters::test_support::repo_json(
+        "vectors/messaging/drive-controllers.json",
+    )
 }
 
 pub(crate) fn setup(tx: &mut Tx<'_>, row: &Value) -> campfire_db::Result<()> {

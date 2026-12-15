@@ -22,12 +22,26 @@ use campfire_kit::{
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
-fn security_vectors() -> Value {
-    serde_json::from_str(include_str!("../../../vectors/kit_security.json")).unwrap()
+fn security_vectors() -> &'static Value {
+    static VECTORS: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    VECTORS.get_or_init(|| {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../vectors/kit_security.json");
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+        serde_json::from_str(&text).unwrap()
+    })
 }
 
-fn rails_compat_vectors() -> Value {
-    serde_json::from_str(include_str!("../../../vectors/rails_compat.json")).unwrap()
+fn rails_compat_vectors() -> &'static Value {
+    static VECTORS: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    VECTORS.get_or_init(|| {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../vectors/rails_compat.json");
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+        serde_json::from_str(&text).unwrap()
+    })
 }
 
 /// `sessions#new`: the tokens the sign-in page renders (`csrf_meta_tags` and the form to
@@ -131,7 +145,7 @@ async fn json_body(response: axum::response::Response) -> Value {
 async fn rails_issued_tokens_are_accepted_and_rejected_as_rails_did() {
     let vectors = security_vectors();
     let sign_in = &vectors["sign_in"];
-    let (app, _) = app(&vectors);
+    let (app, _) = app(vectors);
     let posts = sign_in["posts"].as_array().unwrap();
     assert!(posts.len() >= 18);
 
@@ -185,7 +199,7 @@ async fn rails_issued_tokens_are_accepted_and_rejected_as_rails_did() {
 async fn rails_sessions_carry_over_in_rails_format() {
     let vectors = security_vectors();
     let sign_in = &vectors["sign_in"];
-    let (app, crypto) = app(&vectors);
+    let (app, crypto) = app(vectors);
     let cookie = session_cookie(sign_in["session_cookie_raw"].as_str().unwrap());
     let form_token = sign_in["session_form_token"].as_str().unwrap();
 
@@ -233,7 +247,7 @@ fn workspace_root() -> PathBuf {
 async fn kit_issued_tokens_verify_here_and_are_written_for_rails() {
     let vectors = security_vectors();
     let sign_in = &vectors["sign_in"];
-    let (app, crypto) = app(&vectors);
+    let (app, crypto) = app(vectors);
     let now = vectors["now"].as_str().unwrap().parse().unwrap();
 
     let page = |cookie: Option<String>| {
@@ -343,7 +357,7 @@ async fn rails_signed_session_token_cookie_is_read() {
     let secrets = Arc::new(rails_compat::Secrets::new(
         vectors["secret_key_base"].as_str().unwrap(),
     ));
-    let app = app_with(Arc::new(RailsCrypto::new(secrets)), &vectors);
+    let app = app_with(Arc::new(RailsCrypto::new(secrets)), vectors);
     let cookie = format!(
         "session_token={}",
         campfire_kit::cookies::escape(session["session_token_raw"].as_str().unwrap())

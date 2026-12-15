@@ -6,8 +6,8 @@ use campfire_kit::clock::FrozenClock;
 use serde_json::Value;
 use std::sync::Arc;
 
-fn oracle() -> Value {
-    serde_json::from_str(include_str!("../../../../../vectors/messaging/paging.json")).unwrap()
+fn oracle() -> &'static Value {
+    crate::controllers::presenters::test_support::repo_json("vectors/messaging/paging.json")
 }
 
 async fn fixture() -> (TestApp, Vec<i64>) {

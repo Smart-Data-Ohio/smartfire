@@ -5,8 +5,7 @@ use rusqlite::trace::{TraceEvent, TraceEventCodes};
 use serde_json::Value;
 use std::sync::{Mutex, OnceLock, mpsc};
 fn setup() -> TestDb {
-    let g: Value =
-        serde_json::from_str(include_str!("../../../../vectors/board_automations.json")).unwrap();
+    let g = crate::tests::repo_json("vectors/board_automations.json");
     let t = TestDb::with_clock(
         TestClock::frozen_at(Timestamp::parse_db("2026-03-02 16:00:00").unwrap()),
         4,

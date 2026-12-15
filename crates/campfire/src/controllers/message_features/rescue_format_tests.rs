@@ -1,14 +1,12 @@
 //! Rails chooses formats inside the callback chain, and only normal returns run after-actions.
 use crate::controllers::presenters::test_support::*;
 use axum::http::Method;
-use serde_json::Value;
 
 #[tokio::test]
 async fn review_rescue_formats_match_rails_callbacks_actions_and_xhr() {
-    let cases: Value = serde_json::from_str(include_str!(
-        "../../../../../vectors/messaging/review_rescue_formats.json"
-    ))
-    .unwrap();
+    let cases = crate::controllers::presenters::test_support::repo_json(
+        "vectors/messaging/review_rescue_formats.json",
+    );
     let app = TestApp::boot_frozen()
         .await
         .unwrap()

@@ -20,8 +20,14 @@ impl AttachableResolver for LookupInputs {
 
 #[test]
 fn malformed_sgid_helper_corpus_is_byte_identical() {
-    let corpus: serde_json::Value =
-        serde_json::from_str(include_str!("corpus/sgid-json.json")).unwrap();
+    static CORPUS: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
+    let corpus = CORPUS.get_or_init(|| {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corpus/sgid-json.json");
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+        serde_json::from_str(&text).unwrap()
+    });
     let cases = corpus["cases"].as_array().unwrap();
     assert!(cases.len() >= 20000);
     // These are independently generated GlobalID.find inputs for the valid-JSON controls.

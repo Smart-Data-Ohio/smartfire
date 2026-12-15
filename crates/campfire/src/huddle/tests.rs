@@ -13,8 +13,10 @@ const KEY: &str = "ws13-fixture-api-key";
 const SECRET: &str = "ws13-fixture-api-secret";
 const NOW: i64 = 1_767_268_800;
 
-fn vectors() -> Value {
-    serde_json::from_str(include_str!("protocol_vectors.json")).unwrap()
+fn vectors() -> &'static Value {
+    crate::controllers::presenters::test_support::repo_json(
+        "crates/campfire/src/huddle/protocol_vectors.json",
+    )
 }
 fn config(internal: &str) -> Config {
     Config::from_lookup(|name| {

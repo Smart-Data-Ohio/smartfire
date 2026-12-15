@@ -4,11 +4,8 @@ use crate::controllers::presenters::test_support::TestApp;
 use campfire_db::models::notification_push::*;
 use campfire_db::{Event, PushPayload};
 use serde_json::Value;
-fn vectors() -> Value {
-    serde_json::from_str(include_str!(
-        "../../../../../vectors/ws17_notification_push.json"
-    ))
-    .unwrap()
+fn vectors() -> &'static Value {
+    crate::controllers::presenters::test_support::repo_json("vectors/ws17_notification_push.json")
 }
 fn with_pool(original: &App, pool: Pool) -> App {
     Arc::new(AppState {

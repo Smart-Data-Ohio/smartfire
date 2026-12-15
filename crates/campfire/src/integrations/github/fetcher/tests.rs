@@ -8,8 +8,8 @@ use campfire_db::{Connection, Event, TestClock, Timestamp};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-fn cases() -> Value {
-    serde_json::from_str(include_str!("../../../../../../vectors/github_fetch.json")).unwrap()
+fn cases() -> &'static Value {
+    crate::controllers::presenters::test_support::repo_json("vectors/github_fetch.json")
 }
 fn routes(case: &Value) -> Vec<Route> {
     [

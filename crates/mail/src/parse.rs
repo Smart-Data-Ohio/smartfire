@@ -651,10 +651,20 @@ impl Email {
 mod tests {
     use super::*;
 
+    fn reference_corpus() -> &'static serde_json::Value {
+        static CORPUS: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
+        CORPUS.get_or_init(|| {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../vectors/mail/reference.json");
+            let text = std::fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+            serde_json::from_str(&text).unwrap()
+        })
+    }
+
     #[test]
     fn review_wide_room_has_linear_boundary_work() {
-        let corpus: serde_json::Value =
-            serde_json::from_str(include_str!("../../../vectors/mail/reference.json")).unwrap();
+        let corpus = reference_corpus();
         let fixture = &corpus["review"]["wide"];
         let mut raw = fixture["prefix"].as_str().unwrap().to_owned();
         raw.push_str(
@@ -678,8 +688,7 @@ mod tests {
 
     #[test]
     fn review_deep_room_has_linear_boundary_work() {
-        let corpus: serde_json::Value =
-            serde_json::from_str(include_str!("../../../vectors/mail/reference.json")).unwrap();
+        let corpus = reference_corpus();
         let raw = corpus["review"]["deep_fixed_width_raw"]
             .as_str()
             .unwrap()
@@ -715,8 +724,7 @@ mod tests {
 
     #[test]
     fn review_deep_bounce_has_linear_boundary_work() {
-        let corpus: serde_json::Value =
-            serde_json::from_str(include_str!("../../../vectors/mail/reference.json")).unwrap();
+        let corpus = reference_corpus();
         let raw = corpus["review"]["deep_fixed_width_raw"]
             .as_str()
             .unwrap()

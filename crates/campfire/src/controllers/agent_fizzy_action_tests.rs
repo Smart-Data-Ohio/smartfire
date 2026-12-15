@@ -117,10 +117,8 @@ async fn check(case: &Value) {
     println!("WS11-api Fizzy approval wire case {name}: 1 passed; 0 failed");
 }
 fn cases() -> Vec<Value> {
-    serde_json::from_str::<Value>(include_str!(
-        "../../../../vectors/agent_fizzy_action_http.json"
-    ))
-    .unwrap()["cases"]
+    crate::controllers::presenters::test_support::repo_json("vectors/agent_fizzy_action_http.json")
+        ["cases"]
         .as_array()
         .unwrap()
         .clone()

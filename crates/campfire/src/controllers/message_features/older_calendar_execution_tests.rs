@@ -63,10 +63,9 @@ async fn calendar_fatal_writes_reach_queue_outcomes() {
     run_matrix(true).await;
 }
 async fn run_matrix(fatal_only: bool) {
-    let vector: Value = serde_json::from_str(include_str!(
-        "../../../../../vectors/messaging/older_calendar_execution.json"
-    ))
-    .unwrap();
+    let vector = crate::controllers::presenters::test_support::repo_json(
+        "vectors/messaging/older_calendar_execution.json",
+    );
     let mut counts = HashMap::new();
     let mut children = 0;
     let mut parents = 0;

@@ -226,8 +226,8 @@ async fn enrollment_requires_authentication_and_real_csrf() {
 
 #[tokio::test]
 async fn two_factor_qr_matches_rails_bytes() {
-    let goldens: serde_json::Value =
-        serde_json::from_str(include_str!("../../../../vectors/two_factor_views.json")).unwrap();
+    let goldens =
+        crate::controllers::presenters::test_support::repo_json("vectors/two_factor_views.json");
     let qr = crate::controllers::qr_code::two_factor_svg(goldens["uri"].as_str().unwrap()).unwrap();
     same_bytes("qr", &qr, goldens["qr"].as_str().unwrap());
 }

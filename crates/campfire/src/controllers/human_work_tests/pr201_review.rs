@@ -11,8 +11,8 @@ async fn pr201_unbounded_work_json_matches_all_32767_rails_rows_byte_for_byte() 
         .unwrap()
         .without_job_runner()
         .await;
-    let golden: Value =
-        serde_json::from_str(include_str!("../../../../../vectors/human_work_http.json")).unwrap();
+    let golden =
+        crate::controllers::presenters::test_support::repo_json("vectors/human_work_http.json");
     setup(&app, &golden["rows"][0]).await;
     app.db().write(|tx| {
         tx.conn().execute_batch("UPDATE channel_threads SET work_status=NULL; DELETE FROM work_thread_links; DELETE FROM work_thread_events; WITH RECURSIVE seq(x) AS (SELECT 0 UNION ALL SELECT x+1 FROM seq WHERE x+1<32767) INSERT INTO channel_threads(id,room_id,creator_id,name,work_status,work_owner_id,created_at,updated_at,last_activity_at) SELECT 1000+x,486777696,127326141,'Large work '||x,'planned',127326141,'2026-03-02 16:00:00','2026-03-02 16:00:00','2026-03-02 16:00:00' FROM seq")?;
@@ -24,9 +24,11 @@ async fn pr201_unbounded_work_json_matches_all_32767_rails_rows_byte_for_byte() 
     let response = browser.get("/work.json?state=all").await;
     assert_eq!(response.status, 200);
     let mut expected = String::new();
-    flate2::read::GzDecoder::new(&include_bytes!("../../../../../vectors/work_large.json.gz")[..])
-        .read_to_string(&mut expected)
-        .unwrap();
+    flate2::read::GzDecoder::new(crate::controllers::presenters::test_support::repo_bytes(
+        "vectors/work_large.json.gz",
+    ))
+    .read_to_string(&mut expected)
+    .unwrap();
     let actual = response.text();
     assert!(
         actual == expected,
@@ -43,8 +45,8 @@ async fn pr201_unbounded_work_json_matches_all_32767_rails_rows_byte_for_byte() 
 
 #[tokio::test]
 async fn pr201_work_batches_respect_lowered_sqlite_limit_for_threads_rooms_users_and_agents() {
-    let golden: Value =
-        serde_json::from_str(include_str!("../../../../../vectors/work_read_growth.json")).unwrap();
+    let golden =
+        crate::controllers::presenters::test_support::repo_json("vectors/work_read_growth.json");
     let mut failed = Vec::new();
     for row in golden["json"].as_array().unwrap() {
         let app = TestApp::boot_frozen()
@@ -81,8 +83,8 @@ async fn pr201_work_batches_respect_lowered_sqlite_limit_for_threads_rooms_users
 
 #[tokio::test]
 async fn pr201_shared_brand_icon_json_callers_match_complete_rails_outputs() {
-    let golden: Value =
-        serde_json::from_str(include_str!("../../../../../vectors/pr201_icons.json")).unwrap();
+    let golden =
+        crate::controllers::presenters::test_support::repo_json("vectors/pr201_icons.json");
     let mut failed = Vec::new();
     for row in golden["rows"].as_array().unwrap() {
         let app = TestApp::boot_frozen()
@@ -161,8 +163,8 @@ async fn pr201_shared_brand_icon_json_callers_match_complete_rails_outputs() {
 
 #[tokio::test]
 async fn pr201_each_id_loader_obeys_the_same_sqlite_limit_at_two_sizes() {
-    let golden: Value =
-        serde_json::from_str(include_str!("../../../../../vectors/work_read_growth.json")).unwrap();
+    let golden =
+        crate::controllers::presenters::test_support::repo_json("vectors/work_read_growth.json");
     let mut failures = Vec::new();
     for row in golden["json"]
         .as_array()

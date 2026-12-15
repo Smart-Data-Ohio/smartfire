@@ -11,11 +11,10 @@ use campfire_db::Event;
 use campfire_jobs::{Execution, JobQueue, Outcome, QueueConfig, Registry, RunnerConfig};
 use serde_json::{Value, json};
 use std::{collections::HashMap, sync::Arc, time::Duration};
-fn oracle() -> Value {
-    serde_json::from_str(include_str!(
-        "../../../../../vectors/messaging/older_embed_children.json"
-    ))
-    .unwrap()
+fn oracle() -> &'static Value {
+    crate::controllers::presenters::test_support::repo_json(
+        "vectors/messaging/older_embed_children.json",
+    )
 }
 fn reads(sql: &[String]) -> usize {
     sql.iter()
@@ -25,8 +24,8 @@ fn reads(sql: &[String]) -> usize {
 #[tokio::test]
 async fn queued_stale_generic_and_linkedin_children_execute_after_parent_with_flat_reads() {
     let mut counts = HashMap::new();
-    for group in embed_groups(oracle()) {
-        let app = app_rows(group["rows"].clone()).await;
+    for (group, rows) in embed_groups(oracle()) {
+        let app = app_rows(rows).await;
 
         for path in [
             format!("/api/v1/rooms/{QUIET_CORNER}/messages"),

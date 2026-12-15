@@ -3,11 +3,10 @@ use super::quote_integration_tests::app_rows;
 use crate::controllers::presenters::test_support::*;
 use campfire_db::slash_commands::time_parser;
 use serde_json::{Value, json};
-fn oracle() -> Value {
-    serde_json::from_str(include_str!(
-        "../../../../../vectors/messaging/exceptional_inputs.json"
-    ))
-    .unwrap()
+fn oracle() -> &'static Value {
+    crate::controllers::presenters::test_support::repo_json(
+        "vectors/messaging/exceptional_inputs.json",
+    )
 }
 fn stamp(t: campfire_db::Timestamp) -> String {
     let s = t.to_db();

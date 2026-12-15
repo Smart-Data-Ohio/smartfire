@@ -93,8 +93,8 @@ async fn assert_contracts(app: &TestApp, state: &str, member: bool) -> Vec<Publi
 
 #[tokio::test]
 async fn public_page_contract_follows_each_policy() {
-    let vectors: Value =
-        serde_json::from_str(include_str!("../../../../../vectors/users_public.json")).unwrap();
+    let vectors =
+        crate::controllers::presenters::test_support::repo_json("vectors/users_public.json");
     for (index, state) in vectors["pages"].as_array().unwrap().iter().enumerate() {
         let vars: Vec<_> = state["env"]
             .as_object()

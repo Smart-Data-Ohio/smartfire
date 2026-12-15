@@ -54,8 +54,7 @@ pub(crate) fn snapshot(conn: &Connection, table: &str) -> crate::Result<Value> {
 
 #[test]
 fn issuance_invitations_match_forty_nine_rails_scenarios() {
-    let vectors: Value =
-        serde_json::from_str(include_str!("../models/huddle_issuance_vectors.json")).unwrap();
+    let vectors = crate::tests::repo_json("crates/db/src/models/huddle_issuance_vectors.json");
     assert_eq!(vectors["cases"].as_array().unwrap().len(), 49);
     for case in vectors["cases"].as_array().unwrap() {
         let db = TestDb::new();
@@ -157,8 +156,7 @@ fn issuance_invitations_match_forty_nine_rails_scenarios() {
 
 #[test]
 fn overdue_invitations_match_twenty_nine_rails_scenarios_and_are_idempotent() {
-    let vectors: Value =
-        serde_json::from_str(include_str!("../models/huddle_resolver_vectors.json")).unwrap();
+    let vectors = crate::tests::repo_json("crates/db/src/models/huddle_resolver_vectors.json");
     assert_eq!(vectors["cases"].as_array().unwrap().len(), 29);
     for case in vectors["cases"].as_array().unwrap() {
         assert_eq!(case["idempotent"], true);
@@ -329,10 +327,8 @@ fn hand_mutations_and_role_clearing_match_seventeen_rails_scenarios() {
 fn stream_lifecycle_and_host_departure_match_twenty_rails_scenarios() {
     use crate::models::huddle_effects::{StreamChanged, StreamStopped};
     use crate::models::stream::Stream;
-    let vectors: Value = serde_json::from_str(include_str!(
-        "../models/huddle_stream_lifecycle_vectors.json"
-    ))
-    .unwrap();
+    let vectors =
+        crate::tests::repo_json("crates/db/src/models/huddle_stream_lifecycle_vectors.json");
     assert_eq!(vectors["cases"].as_array().unwrap().len(), 20);
     for case in vectors["cases"].as_array().unwrap() {
         let db = TestDb::new();
@@ -447,8 +443,7 @@ fn stream_lifecycle_and_host_departure_match_twenty_rails_scenarios() {
 fn call_moderation_mutations_match_twenty_nine_rails_controller_scenarios() {
     use crate::models::call_moderation::{self, Action, Denial};
     use crate::models::huddle_effects::{RoleEvent, StageRoster};
-    let vectors: Value =
-        serde_json::from_str(include_str!("../models/huddle_moderation_vectors.json")).unwrap();
+    let vectors = crate::tests::repo_json("crates/db/src/models/huddle_moderation_vectors.json");
     assert_eq!(vectors["cases"].as_array().unwrap().len(), 29);
     for case in vectors["cases"].as_array().unwrap() {
         let db = TestDb::new();
@@ -587,8 +582,7 @@ fn call_moderation_mutations_match_twenty_nine_rails_controller_scenarios() {
 #[test]
 fn moderation_enqueue_failure_rolls_back_mute_revocation_stream_and_frames() {
     use crate::models::call_moderation::{self, Action};
-    let vectors: Value =
-        serde_json::from_str(include_str!("../models/huddle_moderation_vectors.json")).unwrap();
+    let vectors = crate::tests::repo_json("crates/db/src/models/huddle_moderation_vectors.json");
     let case = vectors["cases"]
         .as_array()
         .unwrap()
@@ -642,8 +636,7 @@ fn moderation_enqueue_failure_rolls_back_mute_revocation_stream_and_frames() {
 fn stage_roles_and_hands_match_thirty_four_rails_controller_scenarios() {
     use crate::models::huddle_effects::{RoleEvent, StageRoster, StreamChanged};
     use crate::models::stage_participation::{self, Denial, HandTarget};
-    let vectors: Value =
-        serde_json::from_str(include_str!("../models/huddle_participation_vectors.json")).unwrap();
+    let vectors = crate::tests::repo_json("crates/db/src/models/huddle_participation_vectors.json");
     assert_eq!(vectors["cases"].as_array().unwrap().len(), 34);
     for case in vectors["cases"].as_array().unwrap() {
         let db = TestDb::new();
@@ -801,12 +794,12 @@ fn stage_roles_and_hands_match_thirty_four_rails_controller_scenarios() {
 
 #[test]
 fn group_dm_invitations_share_one_attempt_timestamp_and_single_missed_note_when_clock_ticks() {
-    use std::sync::atomic::{AtomicI64, Ordering};
-    use std::sync::Arc;
     use crate::models::huddle_grant::HuddleGrant;
     use crate::models::room_delete::HuddleConfig;
     use crate::tests::id;
     use crate::{Clock, Database, Env, Membership, Room, RoomType, Session};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicI64, Ordering};
 
     struct SteppingClock(AtomicI64);
     impl Clock for SteppingClock {
@@ -839,13 +832,7 @@ fn group_dm_invitations_share_one_attempt_timestamp_and_single_missed_note_when_
             let david = id("david");
             let jason = id("jason");
             let kevin = id("kevin");
-            let room = Room::create_for(
-                tx,
-                RoomType::Direct,
-                None,
-                david,
-                &[david, jason, kevin],
-            )?;
+            let room = Room::create_for(tx, RoomType::Direct, None, david, &[david, jason, kevin])?;
             let member = Membership::find_by_room_and_user(tx.conn(), room.id, david)?.unwrap();
             let session = Session::start(tx, david, None, None)?;
             Ok((room.id, member.id, session.id))
@@ -918,13 +905,7 @@ fn dedup_renewed_never_seen_leave_does_not_end_newer_group_banner() {
             "UPDATE users SET inbox_preferences=? WHERE id=?",
             rusqlite::params![r#"{"huddle_invitations":false}"#, kevin],
         )?;
-        let room = Room::create_for(
-            tx,
-            RoomType::Direct,
-            None,
-            david,
-            &[david, jason, kevin],
-        )?;
+        let room = Room::create_for(tx, RoomType::Direct, None, david, &[david, jason, kevin])?;
         let david_member = Membership::find_by_room_and_user(tx.conn(), room.id, david)?
             .unwrap()
             .id;
@@ -980,7 +961,8 @@ fn dedup_renewed_never_seen_leave_does_not_end_newer_group_banner() {
             .decode::<crate::broadcasts::Broadcast>()
             .is_some_and(|decoded| match decoded {
                 Ok(crate::broadcasts::Broadcast::Cable { stream, payload }) => {
-                    stream == kevin_stream && payload["huddleInvitation"]["eventType"] == "huddle_ended"
+                    stream == kevin_stream
+                        && payload["huddleInvitation"]["eventType"] == "huddle_ended"
                 }
                 _ => false,
             }),
@@ -1013,13 +995,7 @@ fn occupied_group_banner_ended_on_never_seen_leave_without_missed_note() {
             "UPDATE users SET inbox_preferences=? WHERE id=?",
             rusqlite::params![r#"{"huddle_invitations":false}"#, kevin],
         )?;
-        let room = Room::create_for(
-            tx,
-            RoomType::Direct,
-            None,
-            david,
-            &[david, jason, kevin],
-        )?;
+        let room = Room::create_for(tx, RoomType::Direct, None, david, &[david, jason, kevin])?;
         let david_member = Membership::find_by_room_and_user(tx.conn(), room.id, david)?
             .unwrap()
             .id;
@@ -1074,7 +1050,8 @@ fn occupied_group_banner_ended_on_never_seen_leave_without_missed_note() {
             .decode::<crate::broadcasts::Broadcast>()
             .is_some_and(|decoded| match decoded {
                 Ok(crate::broadcasts::Broadcast::Cable { stream, payload }) => {
-                    stream == kevin_stream && payload["huddleInvitation"]["eventType"] == "huddle_ended"
+                    stream == kevin_stream
+                        && payload["huddleInvitation"]["eventType"] == "huddle_ended"
                 }
                 _ => false,
             }),
@@ -1106,12 +1083,19 @@ fn occupied_group_banner_ended_on_never_seen_leave_without_missed_note() {
         .snapshot(room_id)
         .into_iter()
         .any(|entry| entry.grant_id == jason_grant_id);
-    assert!(!remaining_jason, "Jason's banner entry must be removed on leave");
+    assert!(
+        !remaining_jason,
+        "Jason's banner entry must be removed on leave"
+    );
 
     db.clock.travel_to(Timestamp::from_second(base + 50));
     db.write(|tx| crate::models::huddle_invitations::resolve_overdue(tx, None));
     assert!(
-        db.db.env().huddle_banner_invitations.snapshot(room_id).is_empty(),
+        db.db
+            .env()
+            .huddle_banner_invitations
+            .snapshot(room_id)
+            .is_empty(),
         "overdue resolution must clean up answered banner entries so they do not leak"
     );
     let missed_notes_after_overdue: i64 = db.read(move |conn| {

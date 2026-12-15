@@ -7,11 +7,8 @@ use crate::models::activity_item::{
 use crate::{ActivityItem, Connection, Error, Result, Room};
 use serde_json::{Value, json};
 
-fn oracle() -> Value {
-    serde_json::from_str(include_str!(
-        "../../../../vectors/ws12_generic_recorder.json"
-    ))
-    .unwrap()
+fn oracle() -> &'static Value {
+    crate::tests::repo_json("vectors/ws12_generic_recorder.json")
 }
 fn prepare(setup: &Value) -> TestDb {
     let t = channel_thread_test::frozen();

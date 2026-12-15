@@ -7,10 +7,9 @@ use serde_json::{Value, json};
 use std::{collections::HashMap, sync::Arc, time::Duration};
 #[tokio::test]
 async fn periodic_wide_and_due_delivery_match_rails_full_rows_jobs_and_frames() {
-    let vector: Value = serde_json::from_str(include_str!(
-        "../../../../../vectors/messaging/periodic_delivery.json"
-    ))
-    .unwrap();
+    let vector = crate::controllers::presenters::test_support::repo_json(
+        "vectors/messaging/periodic_delivery.json",
+    );
     let mut counts = HashMap::new();
     let mut ticks = 0;
     for group in vector["groups"].as_array().unwrap() {

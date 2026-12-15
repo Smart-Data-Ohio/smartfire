@@ -16,7 +16,6 @@ use http_body_util::BodyExt;
 use std::net::SocketAddr;
 
 const INPUT: &str = include_str!("slack_claim.json");
-const ORACLE: &str = include_str!("../../../../../vectors/slack/google_claim_http.json");
 const NOW: &str = "2026-03-02T16:00:00Z";
 mod boundaries;
 mod review;
@@ -50,8 +49,8 @@ fn routes() -> Vec<Route> {
 }
 async fn app() -> (TestApp, Arc<Recorded>, FakeServer) {
     let (server, network) = slack::client::tests::fake(routes()).await;
-    let auth: Value =
-        serde_json::from_str(include_str!("../../../../../vectors/two_factor_views.json")).unwrap();
+    let auth =
+        crate::controllers::presenters::test_support::repo_json("vectors/two_factor_views.json");
     let a = crate::test_support::with_auth_inputs(
         campfire_db::FixtureAuthInputs {
             totp_secret: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP".into(),
@@ -464,7 +463,9 @@ fn modal_claim_state(mut expected: Value, claimant: i64, import: i64) -> Value {
 
 #[tokio::test]
 async fn google_callback_slack_opt_in_claim_matches_rails_over_real_http() {
-    let expected: Value = serde_json::from_str(ORACLE).unwrap();
+    let expected = crate::controllers::presenters::test_support::repo_json(
+        "vectors/slack/google_claim_http.json",
+    );
     let (a, r, slack_server) = app().await;
     let claimant = arrange(&a).await;
     assert_eq!(

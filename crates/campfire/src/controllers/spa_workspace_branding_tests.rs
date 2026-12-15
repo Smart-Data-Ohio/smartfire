@@ -513,7 +513,7 @@ async fn spa_workspace_branding_static_banner_resizes_and_keeps_jpeg() {
     let Some(a) = app().await else { return };
     let (signed, _) = upload_bytes(
         &a,
-        include_bytes!("../../../../fixtures/files/black_hole.jpg"),
+        crate::controllers::presenters::test_support::repo_bytes("fixtures/files/black_hole.jpg"),
         "banner.jpg",
         "image/jpeg",
     )

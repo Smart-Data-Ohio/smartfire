@@ -119,11 +119,10 @@ async fn expiry_cases(oracle: Value, expected_count: usize) {
 
 #[test]
 fn pr196_generated_date_casts_match_pinned_model() {
-    let oracle: Value = serde_json::from_str(include_str!(
-        "../../../../../../vectors/bot-ui-generated-casts.json"
-    ))
-    .unwrap();
-    generated_date_cases(&oracle);
+    let oracle = crate::controllers::presenters::test_support::repo_json(
+        "vectors/bot-ui-generated-casts.json",
+    );
+    generated_date_cases(oracle);
 }
 
 #[test]
@@ -172,10 +171,9 @@ fn generated_date_cases(oracle: &Value) {
 
 #[test]
 fn pr196_generated_floats_match_ruby_shortest_format() {
-    let oracle: Value = serde_json::from_str(include_str!(
-        "../../../../../../vectors/bot-ui-generated-casts.json"
-    ))
-    .unwrap();
+    let oracle = crate::controllers::presenters::test_support::repo_json(
+        "vectors/bot-ui-generated-casts.json",
+    );
     let mut failures = Vec::new();
     let cases = oracle["floats"].as_array().unwrap();
     for case in cases {
@@ -213,11 +211,8 @@ fn extreme_inputs() -> Value {
         .unwrap();
     serde_json::from_str(&text).unwrap()
 }
-fn extreme_oracle() -> Value {
-    serde_json::from_str(include_str!(
-        "../../../../../../vectors/bot-ui-extreme-casts.json"
-    ))
-    .unwrap()
+fn extreme_oracle() -> &'static Value {
+    crate::controllers::presenters::test_support::repo_json("vectors/bot-ui-extreme-casts.json")
 }
 #[test]
 fn pr196_r2_extreme_date_components_match_pinned_model() {
@@ -312,10 +307,9 @@ async fn pr196_r2_extreme_expiry_http_save_and_error_boundaries() {
 
 #[test]
 fn pr196_r2_generated_extreme_components_and_numeric_lexemes_match_rails() {
-    let oracle: Value = serde_json::from_str(include_str!(
-        "../../../../../../vectors/bot-ui-generated-extremes.json"
-    ))
-    .unwrap();
+    let oracle = crate::controllers::presenters::test_support::repo_json(
+        "vectors/bot-ui-generated-extremes.json",
+    );
     let now = campfire_db::Timestamp::parse_db("2026-03-02 16:00:00").unwrap();
     let mut date_failures = Vec::new();
     for case in oracle["expiry"].as_array().unwrap() {

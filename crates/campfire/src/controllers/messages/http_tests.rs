@@ -143,10 +143,8 @@ async fn non_author_non_admin_cannot_edit_or_delete() {
 #[tokio::test]
 async fn preview_matches_real_rails_http_without_writing() {
     let app = boot().await;
-    let oracle: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../../../vectors/messaging/preview.json"
-    ))
-    .unwrap();
+    let oracle =
+        crate::controllers::presenters::test_support::repo_json("vectors/messaging/preview.json");
     let before = app
         .db()
         .read(|conn| {
@@ -422,10 +420,8 @@ async fn root_create_preserves_markdown_numeric_client_id_and_deduplicates_retri
 async fn root_create_scalar_columns_match_real_rails_casts() {
     let app = boot().await;
     let mut david = app.david();
-    let oracle: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../../../vectors/messaging/preview.json"
-    ))
-    .unwrap();
+    let oracle =
+        crate::controllers::presenters::test_support::repo_json("vectors/messaging/preview.json");
     let rows = oracle["scalar_casts"].as_array().unwrap();
     for row in rows
         .iter()
@@ -502,10 +498,8 @@ async fn root_create_validates_markdown_and_drive_ids_with_rails_error_shapes() 
     let app = boot().await;
     let mut david = app.david();
     let path = format!("/rooms/{ALL_TALK}/messages.json");
-    let oracle: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../../../vectors/messaging/preview.json"
-    ))
-    .unwrap();
+    let oracle =
+        crate::controllers::presenters::test_support::repo_json("vectors/messaging/preview.json");
     for row in oracle["invalid_creates"].as_array().unwrap() {
         let body = serde_json::json!({"message": row["input"]}).to_string();
         let reply = david

@@ -6,8 +6,8 @@ use crate::{
 };
 use serde_json::{Value, json};
 
-fn vectors() -> Value {
-    serde_json::from_str(include_str!("ws17_vectors.json")).unwrap()
+fn vectors() -> &'static Value {
+    crate::tests::repo_json("crates/db/src/tests/ws17_vectors.json")
 }
 fn instant(s: &str) -> Timestamp {
     Timestamp::from_jiff(s.parse().unwrap())
@@ -778,7 +778,8 @@ fn category_mutes_follow_precedence_expiry_and_sql_parity() {
         tx.conn().execute(
             "UPDATE users SET inbox_preferences=? WHERE id=?",
             rusqlite::params![
-                json!({"workspace_category_mute_until": {shared_cat.to_string(): until_15m}}).to_string(),
+                json!({"workspace_category_mute_until": {shared_cat.to_string(): until_15m}})
+                    .to_string(),
                 id("david")
             ],
         )?;
@@ -815,14 +816,18 @@ fn category_mutes_follow_precedence_expiry_and_sql_parity() {
         )?;
         Ok(())
     });
-    check_muted(false, "unmuted personal category overrides muted shared category");
+    check_muted(
+        false,
+        "unmuted personal category overrides muted shared category",
+    );
 
     // 5. Muting the personal category for 15 minutes mutes the room until deadline.
     t.write(move |tx| {
         tx.conn().execute(
             "UPDATE users SET inbox_preferences=? WHERE id=?",
             rusqlite::params![
-                json!({"room_category_mute_until": {personal_cat.to_string(): until_15m}}).to_string(),
+                json!({"room_category_mute_until": {personal_cat.to_string(): until_15m}})
+                    .to_string(),
                 id("david")
             ],
         )?;
@@ -860,7 +865,8 @@ fn category_mutes_follow_precedence_expiry_and_sql_parity() {
         tx.conn().execute(
             "UPDATE users SET inbox_preferences=? WHERE id=?",
             rusqlite::params![
-                json!({"room_category_mute_until": {personal_cat.to_string(): until_15m}}).to_string(),
+                json!({"room_category_mute_until": {personal_cat.to_string(): until_15m}})
+                    .to_string(),
                 id("david")
             ],
         )?;

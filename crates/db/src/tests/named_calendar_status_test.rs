@@ -68,10 +68,7 @@ fn assign(u: &mut Settings, attrs: &Value) {
     }
 }
 fn replay(file: &str, title: &str) {
-    let golden: Value = serde_json::from_str(include_str!(
-        "../../../../vectors/ws17_named_calendar_status.json"
-    ))
-    .unwrap();
+    let golden = crate::tests::repo_json("vectors/ws17_named_calendar_status.json");
     let row = golden["rows"]
         .as_array()
         .unwrap()

@@ -33,8 +33,8 @@ fn run(number: i64, test: &str) {
         );
         return;
     }
-    let vectors: Value =
-        serde_json::from_str(include_str!("huddle_notifier_sequence_vectors.json")).unwrap();
+    let vectors =
+        crate::tests::repo_json("crates/db/src/tests/huddle_notifier_sequence_vectors.json");
     assert_eq!(vectors["cases"].as_array().unwrap().len(), 33);
     let case = vectors["cases"]
         .as_array()

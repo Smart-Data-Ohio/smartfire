@@ -266,6 +266,30 @@ pub fn id(label: &str) -> i64 {
     identify(label)
 }
 
+/// Cached runtime JSON reader for large test vectors relative to the repository root.
+pub(crate) fn repo_json(rel: &'static str) -> &'static serde_json::Value {
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<&'static str, &'static serde_json::Value>>,
+    > = std::sync::OnceLock::new();
+    let mut cache = CACHE
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if let Some(&value) = cache.get(rel) {
+        return value;
+    }
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(rel);
+    let text = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+    let parsed: serde_json::Value = serde_json::from_str(&text)
+        .unwrap_or_else(|e| panic!("failed to parse {}: {e}", path.display()));
+    let leaked: &'static serde_json::Value = Box::leak(Box::new(parsed));
+    cache.insert(rel, leaked);
+    leaked
+}
+
 mod slash_commands_test;
 
 mod agent_next2_cases_test;

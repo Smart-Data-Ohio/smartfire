@@ -4,8 +4,8 @@ use serde_json::{Value, json};
 async fn slack_run_http_actions_sessions_csrf_rows_audits_and_jobs_match_rails() {
     use campfire_db::models::slack::{NewConnection, SlackConnection, SlackWorkspace};
     use rusqlite::params;
-    let cases: Value =
-        serde_json::from_str(include_str!("../../../../../vectors/slack/runs_http.json")).unwrap();
+    let cases =
+        crate::controllers::presenters::test_support::repo_json("vectors/slack/runs_http.json");
     let selected = std::env::var("WS16_RUN_HTTP_CASE").ok();
     let mut checked = 0;
     for case in cases.as_array().unwrap().iter().filter(|case| {

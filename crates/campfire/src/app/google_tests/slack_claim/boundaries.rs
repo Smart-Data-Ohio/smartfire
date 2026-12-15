@@ -4,8 +4,6 @@ use campfire_db::{
     NewSession, NewUser, Session, TwoFactorBackupCode, TwoFactorCredential, TwoFactorSetupSecret,
 };
 
-const BOUNDARIES: &str =
-    include_str!("../../../../../../vectors/slack/google_enrollment_boundaries.json");
 thread_local! {
     static STATEMENTS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
     static EXECUTING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -68,7 +66,9 @@ fn comparable(mut actual: Value, mut rails: Value) -> (Value, Value) {
     (actual, rails)
 }
 async fn boundary(name: &'static str) {
-    let oracle: Value = serde_json::from_str(BOUNDARIES).unwrap();
+    let oracle = crate::controllers::presenters::test_support::repo_json(
+        "vectors/slack/google_enrollment_boundaries.json",
+    );
     let expected = oracle["cases"]
         .as_array()
         .unwrap()

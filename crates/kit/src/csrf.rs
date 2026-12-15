@@ -242,10 +242,16 @@ mod tests {
     use super::*;
     use serde_json::Value;
 
-    fn vectors() -> Value {
-        let json: Value =
-            serde_json::from_str(include_str!("../../../vectors/kit_security.json")).unwrap();
-        json["csrf"].clone()
+    fn vectors() -> &'static Value {
+        static VECTORS: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+        VECTORS.get_or_init(|| {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../vectors/kit_security.json");
+            let text = std::fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+            let json: Value = serde_json::from_str(&text).unwrap();
+            json["csrf"].clone()
+        })
     }
 
     fn session_token(vectors: &Value) -> RealToken {
@@ -256,7 +262,7 @@ mod tests {
     fn global_token_matches_rails() {
         let vectors = vectors();
         assert_eq!(
-            hex::encode(session_token(&vectors).global()),
+            hex::encode(session_token(vectors).global()),
             vectors["global_token_hex"].as_str().unwrap()
         );
     }
@@ -264,7 +270,7 @@ mod tests {
     #[test]
     fn per_form_tokens_and_action_paths_match_rails() {
         let vectors = vectors();
-        let token = session_token(&vectors);
+        let token = session_token(vectors);
         for case in vectors["form_tokens"].as_array().unwrap() {
             let action = case["action"].as_str().unwrap();
             let page = case["page_path"].as_str().unwrap();
@@ -286,7 +292,7 @@ mod tests {
     #[test]
     fn validity_matrix_matches_rails() {
         let vectors = vectors();
-        let token = session_token(&vectors);
+        let token = session_token(vectors);
         let cases = vectors["validity"].as_array().unwrap();
         assert!(cases.len() > 100);
         for case in cases {
@@ -314,7 +320,7 @@ mod tests {
     #[test]
     fn masked_tokens_rails_issued_verify_here() {
         let vectors = vectors();
-        let token = session_token(&vectors);
+        let token = session_token(vectors);
         for masked in vectors["global_tokens"].as_array().unwrap() {
             assert!(token.is_valid(masked.as_str().unwrap(), "/anything", "DELETE"));
         }

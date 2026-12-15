@@ -12,10 +12,22 @@ use campfire_mail::{
 use campfire_storage::{DiskService, Storage, Verifier};
 use std::{sync::Arc, time::Duration};
 
+fn reference_corpus() -> &'static serde_json::Value {
+    static CORPUS: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
+    CORPUS.get_or_init(|| {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../vectors/mail/reference.json");
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+        serde_json::from_str(&text).unwrap()
+    })
+}
+
 fn review_fixture(key: &str) -> String {
-    let corpus: serde_json::Value =
-        serde_json::from_str(include_str!("../../../vectors/mail/reference.json")).unwrap();
-    corpus["review"][key].as_str().unwrap().to_owned()
+    reference_corpus()["review"][key]
+        .as_str()
+        .unwrap()
+        .to_owned()
 }
 
 fn busy(_: &campfire_db::Connection, _: &Room, _: &str) -> campfire_db::Result<String> {
@@ -421,8 +433,14 @@ async fn review_deep_room_bounces_without_posting() {
 
 #[tokio::test]
 async fn measured_mime_depth_boundary_matches_rails_with_terminal_bounce() {
-    let profile: serde_json::Value =
-        serde_json::from_str(include_str!("../../../vectors/mail/mime-depth.json")).unwrap();
+    static PROFILE: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
+    let profile = PROFILE.get_or_init(|| {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../vectors/mail/mime-depth.json");
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+        serde_json::from_str(&text).unwrap()
+    });
     assert_eq!(
         profile["runtime"]["worker_command"],
         "FORK_PER_JOB=false INTERVAL=0.1 bundle exec resque-pool"

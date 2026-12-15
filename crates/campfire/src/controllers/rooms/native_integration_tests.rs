@@ -58,8 +58,10 @@ async fn zone_fixture_app() -> (TestApp, serde_json::Value) {
     (app, oracle)
 }
 
-fn write_zone_oracle() -> serde_json::Value {
-    serde_json::from_str(include_str!("card_write_zones.json")).unwrap()
+fn write_zone_oracle() -> &'static serde_json::Value {
+    crate::controllers::presenters::test_support::repo_json(
+        "crates/campfire/src/controllers/rooms/card_write_zones.json",
+    )
 }
 
 fn zone_cases<'a>(
@@ -97,7 +99,7 @@ async fn audit_message_creation(defaults: bool) {
     let (app, _) = zone_fixture_app().await;
     let oracle = write_zone_oracle();
     let mut browser = app.david();
-    for case in zone_cases(&oracle, "message_create", defaults) {
+    for case in zone_cases(oracle, "message_create", defaults) {
         set_audit_zone(&app, case).await;
         let sequence = case["message_id"].as_i64().unwrap() - 1;
         app.db()

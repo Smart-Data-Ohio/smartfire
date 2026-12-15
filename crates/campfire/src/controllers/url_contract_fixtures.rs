@@ -356,7 +356,8 @@ impl FixtureContext {
             disk_path(&storage, &text_blob, disk_expiry),
         );
 
-        let earth = include_bytes!("../../../../fixtures/files/earth.png");
+        let earth =
+            crate::controllers::presenters::test_support::repo_bytes("fixtures/files/earth.png");
         let staged = storage
             .stage_bytes(
                 earth,

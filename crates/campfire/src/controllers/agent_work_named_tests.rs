@@ -2,13 +2,12 @@
 use super::agent_http_tests::SECRET;
 use super::presenters::test_support::Req;
 use campfire_kit::Method;
-use serde_json::{Value, json};
+use serde_json::json;
 
 async fn run(key: &str) {
-    let oracle: Value = serde_json::from_str(include_str!(
-        "../../../../vectors/agent_work_named_http.json"
-    ))
-    .unwrap();
+    let oracle = crate::controllers::presenters::test_support::repo_json(
+        "vectors/agent_work_named_http.json",
+    );
     let case = oracle["cases"]
         .as_array()
         .unwrap()

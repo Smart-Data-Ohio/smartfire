@@ -65,8 +65,8 @@ async fn board_writes_match_complete_rails_responses_without_masks() {
         .filter_map(|line| line.split_once('='))
         .filter(|(key, _)| matches!(*key, "VAPID_PUBLIC_KEY" | "VAPID_PRIVATE_KEY"))
         .collect::<Vec<_>>();
-    let oracle: serde_json::Value =
-        serde_json::from_str(include_str!("../../../../../vectors/boards_write.json")).unwrap();
+    let oracle =
+        crate::controllers::presenters::test_support::repo_json("vectors/boards_write.json");
     let mut mismatches = Vec::new();
     for row in oracle["rows"].as_array().unwrap() {
         let app = TestApp::boot_frozen_with_env(&vapid)

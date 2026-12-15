@@ -252,10 +252,9 @@ pub(super) fn insert(
 
 #[tokio::test]
 async fn call_moderation_http_matches_twenty_nine_rails_requests() {
-    let vectors: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../../db/src/models/huddle_moderation_vectors.json"
-    ))
-    .unwrap();
+    let vectors = crate::controllers::presenters::test_support::repo_json(
+        "crates/db/src/models/huddle_moderation_vectors.json",
+    );
     assert_eq!(vectors["cases"].as_array().unwrap().len(), 29);
     for case in vectors["cases"].as_array().unwrap() {
         let now = jiff::Timestamp::from_second(vectors["now"].as_i64().unwrap()).unwrap();
@@ -538,10 +537,9 @@ async fn stage_role_and_hand_security_keep_grants_and_imported_hands_on_denial()
 
 #[tokio::test]
 async fn stage_roles_and_hands_http_match_thirty_four_rails_requests() {
-    let vectors: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../../db/src/models/huddle_participation_vectors.json"
-    ))
-    .unwrap();
+    let vectors = crate::controllers::presenters::test_support::repo_json(
+        "crates/db/src/models/huddle_participation_vectors.json",
+    );
     assert_eq!(vectors["cases"].as_array().unwrap().len(), 34);
     for case in vectors["cases"].as_array().unwrap() {
         let now = jiff::Timestamp::from_second(vectors["now"].as_i64().unwrap()).unwrap();
@@ -669,10 +667,9 @@ async fn stage_roles_and_hands_http_match_thirty_four_rails_requests() {
 
 #[tokio::test]
 async fn stage_hand_rate_limit_matches_rails_and_is_per_membership_per_minute() {
-    let vectors: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../../db/src/models/huddle_participation_vectors.json"
-    ))
-    .unwrap();
+    let vectors = crate::controllers::presenters::test_support::repo_json(
+        "crates/db/src/models/huddle_participation_vectors.json",
+    );
     let now = jiff::Timestamp::from_second(vectors["now"].as_i64().unwrap()).unwrap();
     let clock = std::sync::Arc::new(campfire_kit::clock::FrozenClock::new(now));
     let Some(test) =

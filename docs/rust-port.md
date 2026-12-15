@@ -124,11 +124,11 @@ older approvals remain scoped to their recorded inputs.
 | Difference | Reason and evidence |
 |---|---|
 | Relative-duration overflow at unit-dependent ranges | Shared arithmetic is fixed-width I512 rather than Ruby's unbounded integers: power-of-ten inputs first overflow at 10^147 minutes, 10^145 hours, or 10^143 days/weeks (the preceding power still fits, including 10^144 hours); the 12 recorded hour/day inputs produce 24 mismatched outcomes. [Timestamp limit:23](../crates/db/src/time.rs#L23), [parser:235](../crates/db/src/slash_commands/time_parser.rs#L235), [boundary vectors](../vectors/messaging/extreme_range.json), [diagnostic test:84](../crates/campfire/src/controllers/message_features/extreme_range_tests.rs#L84), the strict probe that recorded them (removed with the Rails app). |
-| Security response headers on HTTP/1.1 Active Storage proxies | Rust retains six security defaults that Rails' Live responses omit, including successful streams and handled 404/416 responses. [Defaults:26](../crates/app/src/security.rs#L26), [all-header regression:118](../crates/campfire/src/controllers/agent_review_r5_tests.rs#L118), [scoped header list](../plans/ws11api-approved-differences.md#http11-proxy-security-headers-pr-203-follow-up). |
+| Security response headers on HTTP/1.1 Active Storage proxies | Rust retains six security defaults that Rails' Live responses omit, including successful streams and handled 404/416 responses. [Defaults:26](../crates/app/src/security.rs#L26), [all-header regression:118](../crates/campfire/src/controllers/agent_review_r5_tests.rs#L118), scoped header list (archived `ws11api-approved-differences.md` in git history). |
 | Huge-integer password-confirmation replay → 302 | Rust discards optional replay parameters when the encrypted session would overflow, avoiding Rails' 500 for 1,001/1,002-digit JSON integers; this evidence concerns replay parameters, not arbitrary path IDs. [Sudo guard:57](../crates/runtime/src/concerns/sudo.rs#L57), [HTTP regression:233](../crates/campfire/src/controllers/accounts/bots/casting_followups_tests.rs#L233). |
-| Committed-file retention | Successful COMMIT transfers file ownership before fallible callbacks, so an earlier callback error cannot leave committed rows without their staged files as Rails can. [Callback/file regression:47](../crates/campfire/src/controllers/agent_review_r4_tests.rs#L47), [retention contract](../plans/ws11api-approved-differences.md#committed-file-ownership-and-missing-file-serving-pr-192-fourth-and-fifth-reviews). |
+| Committed-file retention | Successful COMMIT transfers file ownership before fallible callbacks, so an earlier callback error cannot leave committed rows without their staged files as Rails can. [Callback/file regression:47](../crates/campfire/src/controllers/agent_review_r4_tests.rs#L47), retention contract (archived `ws11api-approved-differences.md` in git history). |
 | Malformed SLA arrays → 400 | Rust rejects retained hashes/nested arrays before mutation instead of Rails' 500, preserving rules and audits; accepted empty/scalar arrays keep Rails behavior. [Validation:15](../crates/rooms/src/controllers/rooms/board_automations/sla.rs#L15), [complete-response regression:142](../crates/campfire/src/controllers/rooms/board_automation_tests.rs#L142). |
-| Stricter race rechecks | Rust checks current membership/grants/suspension inside writes and seals private replies against current ownership, avoiding stale Rails authorization or private fields. [Race contract and original evidence](../plans/ws11api-approved-differences.md#current-authorization-and-owner-transfer-races-205-review), [work authorization:190](../crates/db/src/models/agent_work.rs#L190), [write-boundary regressions](../crates/campfire/src/controllers/agent_work_writes_tests.rs). |
+| Stricter race rechecks | Rust checks current membership/grants/suspension inside writes and seals private replies against current ownership, avoiding stale Rails authorization or private fields. Race contract and original evidence (archived `ws11api-approved-differences.md` in git history), [work authorization:190](../crates/db/src/models/agent_work.rs#L190), [write-boundary regressions](../crates/campfire/src/controllers/agent_work_writes_tests.rs). |
 | Atomic durable enqueue vs Rails adapter soft-refusal | A failed SQLite job insert rolls back the originating write; Rails can commit a room tombstone despite adapter refusal and recover it later. [Job persistence:1](../crates/channels/src/jobs.rs#L1), [queue-failure/recovery regression:8](../crates/campfire/src/controllers/rooms/queue_recovery_tests.rs#L8), [message rollback:570](../crates/campfire/src/controllers/messages/http_tests.rs#L570). |
 | No AES-CBC legacy-cookie fallback | The encryptor and cookie reader implement AES-256-GCM only; GCM vectors do not establish continuity for any deployed CBC cookies. [Encryptor:11](../crates/rails_compat/src/message_encryptor.rs#L11), [cookie reader:154](../crates/rails_compat/src/cookies.rs#L154). |
 | Active Storage blobs embedded in rich-text bodies render ☒ | The attachable resolver has no blob renderer, so these SGIDs fall through to the missing-attachment marker; top-level message files/previews are separate. [Attachable types:109](../crates/richtext/src/attachables.rs#L109), [resolution:208](../crates/richtext/src/attachables.rs#L208), [render fallback:368](../crates/richtext/src/attachables.rs#L368). |
@@ -256,8 +256,8 @@ raises its own open-file limit, which in Docker would otherwise stop it at 65,53
 
 #### Where the speed came from
 
-A straight translation was already 3–10× faster than Rails. Profiling (in
-[`plans/perf-attribution.md`](../plans/perf-attribution.md)) then showed where the time went, and each
+A straight translation was already 3–10× faster than Rails. Profiling (archived
+`perf-attribution.md` in git history) then showed where the time went, and each
 change since has been measured before and after, keeping the test suite and the parity gate green.
 In the order they landed:
 
@@ -323,11 +323,11 @@ come from different runs (the page-parts run on a busy host, which understates i
 ### How the upstream port was built
 
 The port was built in about a day by coordinated Claude Code agents, each owning one crate or
-harness component. They followed the plan in `plans/rust-conversion.md`, which Codex also reviewed.
-[`plans/overnight-report.md`](../plans/overnight-report.md) logs the unattended overnight run: the
-parity gate going green, the Thruster replacement, the benchmarks, and each optimization with its
-before and after numbers. The optimizations and divergences since then were made the same way, one
-pull request each, with their measurements in `bench/results/`.
+harness component. They followed a conversion plan (archived `rust-conversion.md` in git history),
+which Codex also reviewed. The archived `overnight-report.md` in git history logs the unattended
+overnight run: the parity gate going green, the Thruster replacement, the benchmarks, and each
+optimization with its before and after numbers. The optimizations and divergences since then were
+made the same way, one pull request each, with their measurements in `bench/results/`.
 
 ## License
 

@@ -98,10 +98,9 @@ async fn check(case: &Value) {
 }
 
 async fn group(prefix: &str) {
-    let vectors: Value = serde_json::from_str(include_str!(
-        "../../../../vectors/agent_conversation_http.json"
-    ))
-    .unwrap();
+    let vectors = crate::controllers::presenters::test_support::repo_json(
+        "vectors/agent_conversation_http.json",
+    );
     for case in vectors["cases"]
         .as_array()
         .unwrap()

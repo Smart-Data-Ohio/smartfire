@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 
 use crate::controllers::presenters::test_support::*;
 
-fn oracle() -> Value {
-    serde_json::from_str(include_str!("../../../../../vectors/messaging/root.json")).unwrap()
+fn oracle() -> &'static Value {
+    crate::controllers::presenters::test_support::repo_json("vectors/messaging/root.json")
 }
 
 async fn fixture() -> (TestApp, Arc<FrozenClock>, Vec<i64>) {

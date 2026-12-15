@@ -158,8 +158,8 @@ async fn public_pages_are_html_only_and_allow_wildcard_accept() {
 /// to the SPA's copies.
 #[tokio::test]
 async fn public_policy_text_links_and_escaped_values_match_rails() {
-    let vectors: serde_json::Value =
-        serde_json::from_str(include_str!("../../../../../vectors/users_public.json")).unwrap();
+    let vectors =
+        crate::controllers::presenters::test_support::repo_json("vectors/users_public.json");
     for state in vectors["pages"].as_array().unwrap() {
         let vars: Vec<_> = state["env"]
             .as_object()

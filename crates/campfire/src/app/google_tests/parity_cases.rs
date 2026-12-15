@@ -189,44 +189,43 @@ async fn lifecycle_observation(a: &TestApp, history: &[(i64, i64, i64)]) -> Valu
 }
 #[tokio::test]
 async fn google_controller_cases_match_complete_pinned_rails_observations() {
-    let oracle: Value = serde_json::from_str(include_str!(
-        "../../../../../vectors/google_controller_cases.json"
-    ))
-    .unwrap();
+    let oracle = crate::controllers::presenters::test_support::repo_json(
+        "vectors/google_controller_cases.json",
+    );
     run_cases(oracle).await;
 }
 #[tokio::test]
 async fn google_rejected_identity_preserves_saved_destination_for_password_fallback() {
-    let mut oracle: Value = serde_json::from_str(include_str!(
-        "../../../../../vectors/google_controller_cases.json"
-    ))
-    .unwrap();
+    let mut oracle: Value = crate::controllers::presenters::test_support::repo_json(
+        "vectors/google_controller_cases.json",
+    )
+    .clone();
     oracle["rows"]
         .as_array_mut()
         .unwrap()
         .retain(|row| row["spec"]["scenario"] == "admin_link_required_return_to");
     assert_eq!(oracle["rows"].as_array().unwrap().len(), 1);
-    run_cases(oracle).await;
+    run_cases(&oracle).await;
 }
 #[tokio::test]
 async fn google_unconfigured_callback_matches_pinned_rails_empty_not_found() {
-    let mut oracle: Value = serde_json::from_str(include_str!(
-        "../../../../../vectors/google_controller_cases.json"
-    ))
-    .unwrap();
+    let mut oracle: Value = crate::controllers::presenters::test_support::repo_json(
+        "vectors/google_controller_cases.json",
+    )
+    .clone();
     oracle["rows"]
         .as_array_mut()
         .unwrap()
         .retain(|row| row["spec"]["scenario"] == "unconfigured_callback");
     assert_eq!(oracle["rows"].as_array().unwrap().len(), 1);
-    run_cases(oracle).await;
+    run_cases(&oracle).await;
 }
 #[tokio::test]
 async fn google_callback_rotation_and_predecessor_match_pinned_rails() {
-    let mut oracle: Value = serde_json::from_str(include_str!(
-        "../../../../../vectors/google_controller_cases.json"
-    ))
-    .unwrap();
+    let mut oracle: Value = crate::controllers::presenters::test_support::repo_json(
+        "vectors/google_controller_cases.json",
+    )
+    .clone();
     oracle["rows"].as_array_mut().unwrap().retain(|row| {
         matches!(
             row["spec"]["scenario"].as_str(),
@@ -234,22 +233,22 @@ async fn google_callback_rotation_and_predecessor_match_pinned_rails() {
         )
     });
     assert_eq!(oracle["rows"].as_array().unwrap().len(), 2);
-    run_cases(oracle).await;
+    run_cases(&oracle).await;
 }
 #[tokio::test]
 async fn google_only_sudo_gated_requests_match_pinned_rails_prompt_confirmation_and_replay() {
-    let mut oracle: Value = serde_json::from_str(include_str!(
-        "../../../../../vectors/google_controller_cases.json"
-    ))
-    .unwrap();
+    let mut oracle: Value = crate::controllers::presenters::test_support::repo_json(
+        "vectors/google_controller_cases.json",
+    )
+    .clone();
     oracle["rows"]
         .as_array_mut()
         .unwrap()
         .retain(|row| row["spec"]["continuation"] == true);
     assert_eq!(oracle["rows"].as_array().unwrap().len(), 4);
-    run_cases(oracle).await;
+    run_cases(&oracle).await;
 }
-async fn run_cases(oracle: Value) {
+async fn run_cases(oracle: &Value) {
     assert_eq!(
         json!(
             crate::security::parameter_filter().filter(&json!({"code":"private-code-fixture"}))["code"]

@@ -14,11 +14,8 @@ use rusqlite::{OptionalExtension, params};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-fn vectors() -> Value {
-    serde_json::from_str(include_str!(
-        "../../../../../../vectors/github_actions.json"
-    ))
-    .unwrap()
+fn vectors() -> &'static Value {
+    crate::controllers::presenters::test_support::repo_json("vectors/github_actions.json")
 }
 struct QueueSink(JobQueue);
 impl EventSink for QueueSink {

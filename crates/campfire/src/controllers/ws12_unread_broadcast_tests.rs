@@ -5,10 +5,9 @@ use serde_json::{Value, json};
 
 #[tokio::test]
 async fn ws12_agent_board_creation_reaches_the_rails_unread_stream_over_both_transports() {
-    let corpus: Value = serde_json::from_str(include_str!(
-        "../../../../vectors/agent_work_writes_http.json"
-    ))
-    .unwrap();
+    let corpus = crate::controllers::presenters::test_support::repo_json(
+        "vectors/agent_work_writes_http.json",
+    );
     for name in ["rest_create_queries_5", "mcp_create_queries_5"] {
         let case = corpus["cases"]
             .as_array()

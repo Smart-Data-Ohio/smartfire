@@ -28,10 +28,9 @@ fn run(name: &str) {
         );
         return;
     }
-    let vectors: Value = serde_json::from_str(include_str!(
-        "huddle_domain_lifecycle_sequence_vectors.json"
-    ))
-    .unwrap();
+    let vectors = crate::tests::repo_json(
+        "crates/db/src/tests/huddle_domain_lifecycle_sequence_vectors.json",
+    );
     assert_eq!(vectors["cases"].as_array().unwrap().len(), 20);
     let case = vectors["cases"]
         .as_array()

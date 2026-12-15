@@ -3,7 +3,7 @@ use crate::controllers::presenters::test_support::{DAVID, TestApp};
 use crate::controllers::spa::api_tests::{Sync, serve};
 use campfire_api_types as api;
 use campfire_db::{Connection, Database, Room};
-use serde_json::{Value, json};
+use serde_json::json;
 use std::ffi::{CStr, c_void};
 use std::sync::{
     Arc, Barrier, Mutex,
@@ -112,10 +112,9 @@ async fn review_pr206_round2_digest_failed_broadcast() {
     check_digest_kind("failed-broadcast").await;
 }
 async fn check_digest_kind(kind: &str) {
-    let golden: Value = serde_json::from_str(include_str!(
-        "../../../../../vectors/board_automation_review_round2_digests.json"
-    ))
-    .unwrap();
+    let golden = crate::controllers::presenters::test_support::repo_json(
+        "vectors/board_automation_review_round2_digests.json",
+    );
     for row in golden["rows"]
         .as_array()
         .unwrap()

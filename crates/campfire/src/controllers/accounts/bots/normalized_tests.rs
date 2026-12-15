@@ -16,11 +16,8 @@ fn inputs() -> Value {
         .unwrap();
     serde_json::from_str(&text).unwrap()
 }
-fn oracle() -> Value {
-    serde_json::from_str(include_str!(
-        "../../../../../../vectors/bot-ui-normalized-casts.json"
-    ))
-    .unwrap()
+fn oracle() -> &'static Value {
+    crate::controllers::presenters::test_support::repo_json("vectors/bot-ui-normalized-casts.json")
 }
 fn token_cases(nested: bool) {
     let inputs = inputs();

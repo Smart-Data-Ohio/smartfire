@@ -24,8 +24,8 @@ async fn qr_http_matches_rails_bytes_cache_and_capacity_errors() {
     let Some(app) = TestApp::boot().await else {
         return;
     };
-    let vectors: serde_json::Value =
-        serde_json::from_str(include_str!("../../../../../vectors/users_public.json")).unwrap();
+    let vectors =
+        crate::controllers::presenters::test_support::repo_json("vectors/users_public.json");
     for vector in vectors["qr"].as_array().unwrap() {
         let response = app
             .anonymous()

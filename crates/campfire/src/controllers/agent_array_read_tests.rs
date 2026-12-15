@@ -124,10 +124,9 @@ async fn ws11_array_candidate_select_counts_stay_flat() {
 
 #[tokio::test]
 async fn ws11_array_reads_match_pinned_rails_bytes_and_selection() {
-    let vector: Value = serde_json::from_str(include_str!(
-        "../../../../vectors/agent_array_reads_http.json"
-    ))
-    .unwrap();
+    let vector = crate::controllers::presenters::test_support::repo_json(
+        "vectors/agent_array_reads_http.json",
+    );
     for case in vector["cases"].as_array().unwrap() {
         let app = readers().await;
         let revoked = case["setup"]["revoked"] == true;

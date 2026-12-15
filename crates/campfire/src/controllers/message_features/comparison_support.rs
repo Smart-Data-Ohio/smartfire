@@ -4,19 +4,24 @@ use serde_json::{Value, json};
 
 /// Repeat the same oracle with different physical row and subscription layouts.
 /// IDs, fields, jobs, expected frames and deadlines stay unchanged.
-pub(super) fn embed_groups(mut oracle: Value) -> Vec<Value> {
+pub(super) fn embed_groups(oracle: &Value) -> Vec<(&Value, Value)> {
     use rand::{SeedableRng, rngs::StdRng, seq::SliceRandom};
     let seed = embed_seed();
     let mut rng = StdRng::seed_from_u64(seed);
-    let mut groups = oracle["groups"].as_array_mut().unwrap().clone();
+    let mut groups: Vec<&Value> = oracle["groups"].as_array().unwrap().iter().collect();
     groups.shuffle(&mut rng);
-    for group in &mut groups {
-        for rows in group["rows"].as_object_mut().unwrap().values_mut() {
-            rows.as_array_mut().unwrap().shuffle(&mut rng);
-        }
-    }
+    let shuffled = groups
+        .into_iter()
+        .map(|group| {
+            let mut rows = group["rows"].clone();
+            for table in rows.as_object_mut().unwrap().values_mut() {
+                table.as_array_mut().unwrap().shuffle(&mut rng);
+            }
+            (group, rows)
+        })
+        .collect();
     println!("WS8bm2 embed layout seed: {seed}");
-    groups
+    shuffled
 }
 
 pub(super) fn embed_seed() -> u64 {

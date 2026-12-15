@@ -6,11 +6,8 @@ use crate::controllers::presenters::test_support::*;
 use campfire_db::{NewScheduledMessage, ScheduledMessage};
 use serde_json::{Value, json};
 
-fn oracle() -> Value {
-    serde_json::from_str(include_str!(
-        "../../../../../vectors/messaging/review_229.json"
-    ))
-    .unwrap()
+fn oracle() -> &'static Value {
+    crate::controllers::presenters::test_support::repo_json("vectors/messaging/review_229.json")
 }
 
 #[tokio::test]

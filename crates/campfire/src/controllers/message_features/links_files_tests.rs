@@ -2,11 +2,8 @@
 use crate::controllers::presenters::test_support::*;
 use axum::http::StatusCode;
 use serde_json::Value;
-fn fixture() -> Value {
-    serde_json::from_str(include_str!(
-        "../../../../../vectors/messaging/links_files.json"
-    ))
-    .unwrap()
+fn fixture() -> &'static Value {
+    crate::controllers::presenters::test_support::repo_json("vectors/messaging/links_files.json")
 }
 async fn app() -> TestApp {
     let app = TestApp::boot_with_test_clock(std::sync::Arc::new(

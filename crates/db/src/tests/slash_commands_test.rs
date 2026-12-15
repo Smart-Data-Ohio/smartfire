@@ -1,11 +1,11 @@
 use super::*;
 use crate::slash_commands::{self as slash, Context};
 use serde_json::{Value, json};
-fn vectors() -> Value {
-    serde_json::from_str(include_str!("ws8_slash_vectors.json")).unwrap()
+fn vectors() -> &'static Value {
+    crate::tests::repo_json("crates/db/src/tests/ws8_slash_vectors.json")
 }
-fn review_vectors() -> Value {
-    serde_json::from_str(include_str!("ws8_slash_review_vectors.json")).unwrap()
+fn review_vectors() -> &'static Value {
+    crate::tests::repo_json("crates/db/src/tests/ws8_slash_review_vectors.json")
 }
 fn stamp(t: Option<crate::Timestamp>) -> Value {
     t.map(|t| json!(t.to_db())).unwrap_or(Value::Null)

@@ -43,10 +43,9 @@ impl Drop for PreviewTrace<'_> {
 }
 async fn preview_read_count(size: usize) {
     use campfire_db::models::slack_import::{Kind, Mode, NewImport};
-    let expected: Value = serde_json::from_str(include_str!(
-        "../../../../../../vectors/slack/google_claim_http.json"
-    ))
-    .unwrap();
+    let expected = crate::controllers::presenters::test_support::repo_json(
+        "vectors/slack/google_claim_http.json",
+    );
     let expected = expected["review"]["preview_queries"]
         .as_array()
         .unwrap()
@@ -335,10 +334,8 @@ fn review_owner_id(tx: &mut Tx<'_>) -> Result<()> {
 async fn slack_query_order_matches_rails_before_and_after_analyze() {
     use sha2::Digest;
 
-    let oracle: Value = serde_json::from_str(include_str!(
-        "../../../../../../vectors/slack/query_order.json"
-    ))
-    .unwrap();
+    let oracle =
+        crate::controllers::presenters::test_support::repo_json("vectors/slack/query_order.json");
     let (db, _, _dir) = setup().await;
     let id = start(&db).await;
     db.write(|tx| {

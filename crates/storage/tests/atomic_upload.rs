@@ -27,10 +27,20 @@ fn filenames(service: &DiskService, key: &str) -> Vec<String> {
         .collect()
 }
 
+fn direct_upload_limits() -> &'static serde_json::Value {
+    static VECTOR: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
+    VECTOR.get_or_init(|| {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../vectors/direct_upload_limits.json");
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+        serde_json::from_str(&text).unwrap()
+    })
+}
+
 #[test]
 fn source_read_failures_match_rails_copied_bytes_for_fresh_uploads_and_retries() {
-    let vector: serde_json::Value =
-        serde_json::from_str(include_str!("../../../vectors/direct_upload_limits.json")).unwrap();
+    let vector = direct_upload_limits();
     let cases: Vec<_> = vector["cases"]
         .as_array()
         .unwrap()
@@ -164,8 +174,7 @@ fn write_failures_match_rails_partial_files_without_staging_leaks() {
         assert!(status.success());
         return;
     }
-    let vector: serde_json::Value =
-        serde_json::from_str(include_str!("../../../vectors/direct_upload_limits.json")).unwrap();
+    let vector = direct_upload_limits();
     // Only this test subprocess changes its signal handler and resource limit.
     unsafe {
         libc::signal(libc::SIGXFSZ, libc::SIG_IGN);

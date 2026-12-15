@@ -684,7 +684,9 @@ async fn channel_webhook_avatar_snapshot_and_patch_presence() {
         .app
         .storage
         .stage_bytes(
-            include_bytes!("../../../static_assets/media/images/campfire-icon.png"),
+            crate::controllers::presenters::test_support::repo_bytes(
+                "crates/static_assets/media/images/campfire-icon.png",
+            ),
             campfire_storage::Filename::new("avatar.png"),
             Some("image/png"),
         )

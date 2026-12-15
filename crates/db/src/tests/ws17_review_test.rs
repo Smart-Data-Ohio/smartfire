@@ -3,8 +3,8 @@ use super::*;
 use crate::{Error, KeywordAlert};
 use serde_json::Value;
 
-fn unicode() -> Value {
-    serde_json::from_str(include_str!("../../../../vectors/ws17_unicode.json")).unwrap()
+fn unicode() -> &'static Value {
+    crate::tests::repo_json("vectors/ws17_unicode.json")
 }
 
 #[test]
@@ -93,10 +93,7 @@ fn ws17_review_keyword_matcher_follows_rails_unicode_corpus() {
 
 #[test]
 fn ws17_review_board_tag_matches_fixed_rails_without_oracle_repair() {
-    let v: Value = serde_json::from_str(include_str!(
-        "../../../../vectors/ws17_notification_push.json"
-    ))
-    .unwrap();
+    let v = crate::tests::repo_json("vectors/ws17_notification_push.json");
     let row = v["rows"]
         .as_array()
         .unwrap()
@@ -120,10 +117,7 @@ fn ws17_review_board_tag_matches_fixed_rails_without_oracle_repair() {
 
 #[test]
 fn ws17_review_board_humanize_preserves_ruby_casing_and_acronyms() {
-    let push: Value = serde_json::from_str(include_str!(
-        "../../../../vectors/ws17_notification_push.json"
-    ))
-    .unwrap();
+    let push = crate::tests::repo_json("vectors/ws17_notification_push.json");
     let row = push["rows"]
         .as_array()
         .unwrap()

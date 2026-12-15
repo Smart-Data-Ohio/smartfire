@@ -23,11 +23,10 @@ fn record(event: rusqlite::trace::TraceEvent<'_>) {
         });
     }
 }
-fn oracle() -> Value {
-    serde_json::from_str(include_str!(
-        "../../../../../vectors/messaging/older_owner_callbacks.json"
-    ))
-    .unwrap()
+fn oracle() -> &'static Value {
+    crate::controllers::presenters::test_support::repo_json(
+        "vectors/messaging/older_owner_callbacks.json",
+    )
 }
 
 async fn windows(app: &TestApp, group: &Value) {

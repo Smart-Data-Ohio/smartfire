@@ -1,7 +1,6 @@
 //! PR #191 regressions: real HTTP, production cache keys and request-free cable delivery.
 use crate::controllers::presenters::test_support::*;
 use axum::http::{Method, StatusCode};
-use serde_json::Value;
 
 #[tokio::test]
 async fn review_denied_not_found_is_empty_in_json_html_and_turbo() {
@@ -61,10 +60,9 @@ async fn review_denied_not_found_is_empty_in_json_html_and_turbo() {
 
 #[tokio::test]
 async fn review_role_room_http_matrix_matches_rails() {
-    let cases: Value = serde_json::from_str(include_str!(
-        "../../../../../vectors/messaging/review_http_matrix.json"
-    ))
-    .unwrap();
+    let cases = crate::controllers::presenters::test_support::repo_json(
+        "vectors/messaging/review_http_matrix.json",
+    );
     let mut differences = Vec::new();
     let mut checked = 0;
     let mut bodies = 0;

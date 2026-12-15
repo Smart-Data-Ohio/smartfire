@@ -9,8 +9,8 @@ use crate::{Message, MessageChanges, NewMessage, RichText, Room};
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-fn golden() -> Value {
-    serde_json::from_str(include_str!("ws8_round2_vectors.json")).unwrap()
+fn golden() -> &'static Value {
+    crate::tests::repo_json("crates/db/src/tests/ws8_round2_vectors.json")
 }
 
 #[test]

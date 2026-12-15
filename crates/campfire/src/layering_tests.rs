@@ -1,4 +1,4 @@
-//! The layers this crate splits into (`plans/crate-split-plan.md`): every module belongs to one,
+//! The layers this crate splits into (see `LAYERS` below): every module belongs to one,
 //! and its code may name only modules in its own layer or below. Test modules (`#[cfg(test)] mod`)
 //! are exempt, since the split moves the ones that reach up into the crates above; `#[cfg(test)]`
 //! items in ordinary modules are not, since they stay where they are.
@@ -79,7 +79,7 @@ fn modules_name_only_their_own_layer_and_below() {
     let violations = tree.violations();
     assert!(
         violations.is_empty(),
-        "{} references to a higher layer (move the code down, or see plans/crate-split-plan.md):\n{}",
+        "{} references to a higher layer (move the code down, or update LAYERS in layering_tests.rs):\n{}",
         violations.len(),
         violations.join("\n"),
     );

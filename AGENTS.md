@@ -65,7 +65,6 @@ rejects it anywhere else. Run `pnpm check` in `frontend/` before finishing front
 | `huddle-gateway/` | — | LiveKit authorization gateway (Node) and `livekit-local` for local media |
 | `parity/` | — | Frozen test seeds (`parity/seeds`) |
 | `bench/` | — | Load generator, benchmark scripts and recorded results (upstream's, against stock Campfire) |
-| `plans/` | — | Upstream's conversion plan and reports, kept for their reasoning |
 | `ci/` | — | CI scripts and verification helpers (`ci/README.md`) |
 | `ops/` | — | The image's backup and restore hooks, and the release tests (`ops/README.md`) |
 | `deploy/` | — | Production deploy, GCP and backup scripts (`deploy/README.md`) |
@@ -82,7 +81,7 @@ the frozen-seed check, and clippy/binaries/doctests feed that aggregate.
 Dev, test and CI builds use the nightly in `rust-toolchain.toml`. Local dev/test builds
 use Cranelift for the campfire crates. CI's ordinary test shards use `--config ci/llvm.toml`
 so the panic-recovery tests can unwind. Release builds use LLVM and the Dockerfile's stable
-toolchain. Measurements and rejected options: `plans/build-speed-report.md`.
+toolchain.
 
 Every retained test runs on PRs that change its inputs. The separate browser, ACME,
 Drive, LiveKit, messaging, agents UI and PWA correctness suites and their unused tooling

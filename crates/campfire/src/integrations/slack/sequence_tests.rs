@@ -162,22 +162,14 @@ fn first_difference(expected: &Value, actual: &Value, path: &str) -> Option<Stri
 }
 #[tokio::test]
 async fn slack_sequence_matches_rails_import_undo_reimport_database_rows() {
-    compare_sequence(
-        false,
-        include_str!("../../../../../vectors/slack/sequence.json"),
-    )
-    .await;
+    compare_sequence(false, "vectors/slack/sequence.json").await;
 }
 #[tokio::test]
 async fn slack_sequence_personal_matches_rails_import_undo_reimport_database_rows() {
-    compare_sequence(
-        true,
-        include_str!("../../../../../vectors/slack/sequence_personal.json"),
-    )
-    .await;
+    compare_sequence(true, "vectors/slack/sequence_personal.json").await;
 }
-async fn compare_sequence(personal: bool, source: &str) {
-    let oracle: Value = serde_json::from_str(source).unwrap();
+async fn compare_sequence(personal: bool, path: &'static str) {
+    let oracle = crate::controllers::presenters::test_support::repo_json(path);
     let (db, crypto, _dir) = setup_sequence().await;
     restore_initial(&db, oracle["initial"].clone()).await;
     assert_eq!(
@@ -289,19 +281,19 @@ async fn create(db: &Database, personal: bool, options: Value) -> i64 {
 
 #[tokio::test]
 async fn slack_retained_undo_reimport_preserves_content_memberships_and_claims() {
-    for source in [
-        include_str!("../../../../../vectors/slack/sequence_keep_saved_reply.json"),
-        include_str!("../../../../../vectors/slack/sequence_keep_poll_reply.json"),
-        include_str!("../../../../../vectors/slack/sequence_keep_pending_quoted_reply.json"),
-        include_str!("../../../../../vectors/slack/sequence_keep_sent_reply.json"),
-        include_str!("../../../../../vectors/slack/sequence_keep_foreign_thread.json"),
-        include_str!("../../../../../vectors/slack/sequence_keep_room_event_schedule.json"),
-        include_str!("../../../../../vectors/slack/sequence_keep_claimed_session.json"),
-        include_str!("../../../../../vectors/slack/sequence_keep_claimed_google_account.json"),
-        include_str!("../../../../../vectors/slack/sequence_keep_claimed_google_identity.json"),
-        include_str!("../../../../../vectors/slack/sequence_keep_claimed_password.json"),
-        include_str!("../../../../../vectors/slack/sequence_keep_placeholder_authorship.json"),
+    for path in [
+        "vectors/slack/sequence_keep_saved_reply.json",
+        "vectors/slack/sequence_keep_poll_reply.json",
+        "vectors/slack/sequence_keep_pending_quoted_reply.json",
+        "vectors/slack/sequence_keep_sent_reply.json",
+        "vectors/slack/sequence_keep_foreign_thread.json",
+        "vectors/slack/sequence_keep_room_event_schedule.json",
+        "vectors/slack/sequence_keep_claimed_session.json",
+        "vectors/slack/sequence_keep_claimed_google_account.json",
+        "vectors/slack/sequence_keep_claimed_google_identity.json",
+        "vectors/slack/sequence_keep_claimed_password.json",
+        "vectors/slack/sequence_keep_placeholder_authorship.json",
     ] {
-        compare_sequence(false, source).await;
+        compare_sequence(false, path).await;
     }
 }
