@@ -287,7 +287,7 @@ async fn set_blob(c: &mut Ctx) -> Result<Blob> {
 
 /// Follow still/variant images back to their original, including redirected disk URLs.
 pub async fn authorize_private_media(c: &mut Ctx, blob_id: i64) -> Result<bool> {
-    let (restricted, unpublished, rooms, schedulers) = c.app().db.read(move |conn| {
+    let (restricted, unpublished, rooms, owners, notification_sound) = c.app().db.read_snapshot(move |conn| {
         let mut roots = conn.prepare_cached(
             "WITH RECURSIVE roots(id) AS (
                 VALUES (?1)
@@ -298,28 +298,38 @@ pub async fn authorize_private_media(c: &mut Ctx, blob_id: i64) -> Result<bool> 
                 UNION SELECT a.record_id FROM active_storage_attachments a JOIN roots r ON r.id=a.blob_id
                     WHERE a.record_type='ActiveStorage::Blob' AND a.name='preview_image'
              ) SELECT b.id, (COALESCE(json_extract(b.metadata, '$.poll_media'), 0) = 1 OR COALESCE(json_extract(b.metadata, '$.private_thread_media'), 0) = 1),
-                 json_extract(b.metadata, '$.scheduled_by'),
+                 json_extract(b.metadata, '$.scheduled_by'), json_extract(b.metadata, '$.notification_sound_owner'),
                  json_extract(b.metadata, '$.uploader_id') IS NOT NULL AND NOT EXISTS (
                     SELECT 1 FROM active_storage_attachments a JOIN messages m ON m.id=a.record_id
                     WHERE a.blob_id=b.id AND a.record_type='Message' AND a.name IN ('attachment','attachments')
                  ) FROM roots r JOIN active_storage_blobs b ON b.id=r.id"
         )?;
-        let blobs = roots.query_map([blob_id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<bool>>(1)?.unwrap_or(false), r.get::<_, Option<i64>>(2)?, r.get::<_, bool>(3)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let blobs = roots.query_map([blob_id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<bool>>(1)?.unwrap_or(false), r.get::<_, Option<i64>>(2)?, r.get::<_, Option<i64>>(3)?, r.get::<_, bool>(4)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
         // Purge may have committed since the URL lookup. A missing blob is never public.
-        if !blobs.iter().any(|(id, _, _, _)| *id == blob_id) { return Ok(None); }
+        if !blobs.iter().any(|(id, ..)| *id == blob_id) { return Ok(None); }
         let mut restricted = false;
         let mut unpublished = false;
         let mut rooms = Vec::new();
-        let mut schedulers = Vec::new();
-        for (id, marked, scheduler, pending) in blobs {
+        let mut owners = Vec::new();
+        let mut notification_sound = false;
+        for (id, marked, scheduler, sound_owner, pending) in blobs {
+            notification_sound |= sound_owner.is_some();
+            owners.extend(sound_owner);
             restricted |= marked;
             unpublished |= pending;
-            schedulers.extend(scheduler);
-            let mut scheduled = conn.prepare_cached(
-                "SELECT s.user_id FROM active_storage_attachments a JOIN scheduled_messages s ON s.id=a.record_id
-                 WHERE a.blob_id=? AND a.record_type='ScheduledMessage' AND a.name='attachments'"
+            owners.extend(scheduler);
+            let mut personal = conn.prepare_cached(
+                "SELECT s.user_id, 0 FROM active_storage_attachments a JOIN scheduled_messages s ON s.id=a.record_id
+                 WHERE a.blob_id=?1 AND a.record_type='ScheduledMessage' AND a.name='attachments'
+                 UNION ALL
+                 SELECT ns.user_id, 1 FROM active_storage_attachments a JOIN notification_sounds ns ON ns.id=a.record_id
+                 WHERE a.blob_id=?1 AND a.record_type='NotificationSound' AND a.name='audio'"
             )?;
-            schedulers.extend(scheduled.query_map([id], |r| r.get::<_, i64>(0))?.collect::<rusqlite::Result<Vec<_>>>()?);
+            for owner in personal.query_map([id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, bool>(1)?)))? {
+                let (user_id, sound) = owner?;
+                owners.push(user_id);
+                notification_sound |= sound;
+            }
             let mut statement = conn.prepare_cached(
                 "SELECT m.room_id,m.thread_id FROM active_storage_attachments a
                  JOIN poll_options o ON o.id=a.record_id JOIN polls p ON p.id=o.poll_id
@@ -334,13 +344,15 @@ pub async fn authorize_private_media(c: &mut Ctx, blob_id: i64) -> Result<bool> 
             restricted |= attached.iter().any(|(_, _, private)| *private);
             rooms.extend(attached.into_iter().map(|(room, thread, _)| (room, thread)));
         }
-        Ok(Some((restricted, unpublished, rooms, schedulers)))
+        Ok(Some((restricted, unpublished, rooms, owners, notification_sound)))
     }).await.map_err(Error::internal)?.ok_or(Error::NotFound)?;
-    if !restricted && schedulers.is_empty() {
+    if !restricted && owners.is_empty() {
         return Ok(unpublished);
     }
     let (user_id, verified) = if let Some(session) = find_session_by_cookie(c).await? {
         (session.user_id, session.two_factor_verified())
+    } else if notification_sound {
+        return Err(Error::NotFound);
     } else if crate::concerns::bot_authentication(c).await?
         || crate::concerns::agent_authentication(c).await?
     {
@@ -362,11 +374,16 @@ pub async fn authorize_private_media(c: &mut Ctx, blob_id: i64) -> Result<bool> 
         .app()
         .db
         .read_snapshot(move |conn| {
-            let user = campfire_db::User::find(conn, user_id)?;
-            if !user.is_active() || (!verified && user.requires_two_factor()) {
+            let Some(user) = campfire_db::User::find_by_id(conn, user_id)? else {
+                return Ok(false);
+            };
+            if !user.is_active()
+                || (notification_sound && user.is_bot())
+                || (!verified && user.requires_two_factor())
+            {
                 return Ok(false);
             }
-            if schedulers.iter().any(|scheduler| *scheduler != user_id) {
+            if owners.iter().any(|owner| *owner != user_id) {
                 return Ok(false);
             }
             if !restricted {
@@ -873,11 +890,12 @@ pub(crate) fn touch_attachment_records(
                 record_id,
                 tx.now(),
             )?,
-            "Account" | "WorkspaceIcon" | "SoundboardSound" | "Sticker" => {
+            "Account" | "WorkspaceIcon" | "SoundboardSound" | "Sticker" | "NotificationSound" => {
                 let table = match record_type.as_str() {
                     "Account" => "accounts",
                     "WorkspaceIcon" => "workspace_icons",
                     "Sticker" => "stickers",
+                    "NotificationSound" => "notification_sounds",
                     _ => "soundboard_sounds",
                 };
                 tx.conn().execute_cached(
@@ -1397,7 +1415,10 @@ pub async fn create_direct_upload(
     }
     if let Json::Object(entries) = &mut metadata {
         entries.retain(|(key, _)| {
-            !key.starts_with("branding") && !key.starts_with("emoji_") && !key.starts_with("klipy_")
+            !key.starts_with("branding")
+                && !key.starts_with("emoji_")
+                && !key.starts_with("klipy_")
+                && key != "notification_sound_owner"
         });
     }
     metadata.set("uploader_id", Json::Int(uploader_id));
@@ -1615,11 +1636,11 @@ pub async fn purge(app: &App, blob_id: i64) -> anyhow::Result<()> {
             if branding_blob(conn, marker, &blob)? {
                 mark_branding_tree(conn, marker, blob_id)?;
             }
-            for flag in ["poll_media", "private_thread_media"] {
-                if matches!(blob.metadata.get(flag), Some(Json::Bool(true))) {
+            for flag in ["poll_media", "private_thread_media", "notification_sound_owner"] {
+                if let Some(value @ (Json::Bool(true) | Json::Int(_))) = blob.metadata.get(flag) {
                     conn.execute(
-                        "WITH RECURSIVE images(id) AS (VALUES (?1) UNION SELECT a.blob_id FROM active_storage_attachments a JOIN active_storage_variant_records v ON v.id=a.record_id JOIN images i ON i.id=v.blob_id WHERE a.record_type='ActiveStorage::VariantRecord' AND a.name='image' UNION SELECT a.blob_id FROM active_storage_attachments a JOIN images i ON i.id=a.record_id WHERE a.record_type='ActiveStorage::Blob' AND a.name='preview_image') UPDATE active_storage_blobs SET metadata=json_set(COALESCE(NULLIF(metadata,''),'{}'),?2,json('true')) WHERE id IN (SELECT id FROM images)",
-                        rusqlite::params![blob_id, format!("$.{flag}")],
+                        "WITH RECURSIVE images(id) AS (VALUES (?1) UNION SELECT a.blob_id FROM active_storage_attachments a JOIN active_storage_variant_records v ON v.id=a.record_id JOIN images i ON i.id=v.blob_id WHERE a.record_type='ActiveStorage::VariantRecord' AND a.name='image' UNION SELECT a.blob_id FROM active_storage_attachments a JOIN images i ON i.id=a.record_id WHERE a.record_type='ActiveStorage::Blob' AND a.name='preview_image') UPDATE active_storage_blobs SET metadata=json_set(COALESCE(NULLIF(metadata,''),'{}'),?2,json(?3)) WHERE id IN (SELECT id FROM images)",
+                        rusqlite::params![blob_id, format!("$.{flag}"), value.encode()],
                     )?;
                 }
             }

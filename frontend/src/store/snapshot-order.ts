@@ -1,6 +1,6 @@
 import type { Settings } from "../gen/Settings.ts";
 
-type SnapshotVersion = Pick<Settings, "revision" | "evaluatedAt">;
+export type SnapshotVersion = Pick<Settings, "revision" | "evaluatedAt">;
 
 /** Evaluation times have fixed precision in UTC, so string order is time order. */
 export function compareSnapshots(incoming: SnapshotVersion, held: SnapshotVersion): number {

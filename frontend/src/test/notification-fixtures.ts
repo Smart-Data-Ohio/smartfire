@@ -16,4 +16,7 @@ export const notificationPreferencesFixture: NotificationSettings = {
   keywordAlerts: [],
   inbox: [],
   messageSound: true,
+  messageSoundUrl: null,
+  messageSoundVolume: 100,
+  messageChimeVolume: 100,
 };

@@ -10,6 +10,7 @@ import type { SoundboardSound } from "../../src/gen/SoundboardSound.ts";
 import { type MockResponse, notFound } from "../http.ts";
 import { field, isNumber, type Json, stringField } from "../json.ts";
 import { firstId, type Route, route, type S2Context } from "../s2/context.ts";
+import type { BlobRecord } from "../s2/model.ts";
 import { attachmentOf, storeBlob, type Uploads } from "../s2/uploads.ts";
 import { invalid } from "../s4/http.ts";
 import { timestamp, VIEWER_ID, type World } from "../seed.ts";
@@ -19,7 +20,58 @@ export const SOUNDBOARD_CAPACITY = 48;
 
 const MAX_BYTES = 512 * 1024;
 
-const AUDIO_TYPES = new Set(["audio/mpeg", "audio/ogg", "audio/wav", "audio/x-wav", "audio/webm"]);
+function audioType(bytes: Uint8Array): string | null {
+  const header = String.fromCharCode(...bytes.subarray(0, 12));
+
+  if (header.startsWith("ID3") || (bytes[0] === 0xff && ((bytes[1] ?? 0) & 0xe0) === 0xe0)) {
+    return "audio/mpeg";
+  }
+
+  if (header.startsWith("OggS")) return "audio/ogg";
+
+  if (header.startsWith("RIFF") && header.slice(8) === "WAVE") return "audio/wav";
+
+  if (header.startsWith("\x1a\x45\xdf\xa3")) return "audio/webm";
+
+  return null;
+}
+
+/** Personal sounds and the workspace soundboard accept the same finished audio uploads. */
+export function uploadedAudio(
+  ctx: S2Context,
+  uploads: Uploads,
+  signedId: string,
+  personal = false,
+): BlobRecord {
+  try {
+    uploads.attachment(signedId, personal ? null : undefined);
+  } catch {
+    throw invalid([["audio", "isn't an uploaded file"]]);
+  }
+
+  const blob = ctx.world().blobs.get(signedId);
+
+  if (
+    blob === undefined ||
+    blob.bytes === null ||
+    ctx.world().notificationSoundUploads.has(signedId) ||
+    (personal && blob.uploadExpiresAt === 0)
+  ) {
+    throw invalid([["audio", "isn't an uploaded file"]]);
+  }
+
+  if (blob.byteSize < 1 || blob.byteSize > MAX_BYTES) {
+    throw invalid([["audio", "must be between 1 byte and 512 KB"]]);
+  }
+
+  const contentType = audioType(blob.bytes);
+
+  if (contentType === null) {
+    throw invalid([["audio", "must be a readable MP3, Ogg, WAV or audio-only WebM file"]]);
+  }
+
+  return { ...blob, contentType };
+}
 
 /** One pictograph (with its variation selector, skin tone or joined parts), or a flag. */
 const SINGLE_EMOJI =
@@ -169,21 +221,7 @@ export function createSoundboard(ctx: S2Context, uploads: Uploads): Soundboard {
   const create = (body: Json | undefined): MockResponse => {
     const held = current();
     const signedId = stringField(body, "signedId") ?? "";
-    let audio: { url: string; contentType: string; byteSize: number };
-
-    try {
-      audio = uploads.attachment(signedId);
-    } catch {
-      throw invalid([["audio", "isn't an uploaded file"]]);
-    }
-
-    if (audio.byteSize < 1 || audio.byteSize > MAX_BYTES) {
-      throw invalid([["audio", "must be between 1 byte and 512 KB"]]);
-    }
-
-    if (!AUDIO_TYPES.has(audio.contentType)) {
-      throw invalid([["audio", "must be a readable MP3, Ogg, WAV or audio-only WebM file"]]);
-    }
+    const audio = uploadedAudio(ctx, uploads, signedId);
 
     const { name, emoji, volume } = values(body, 1);
     const refusals = valuesErrors(name, emoji, volume, null);
@@ -196,6 +234,7 @@ export function createSoundboard(ctx: S2Context, uploads: Uploads): Soundboard {
 
     const now = timestamp(ctx.now());
 
+    ctx.world().blobs.set(signedId, audio);
     held.sounds = [
       ...held.sounds,
       {
@@ -204,7 +243,7 @@ export function createSoundboard(ctx: S2Context, uploads: Uploads): Soundboard {
         emoji,
         volume,
         uploaderId: VIEWER_ID,
-        audioUrl: audio.url,
+        audioUrl: attachmentOf(audio).url,
         createdAt: now,
         updatedAt: now,
       },

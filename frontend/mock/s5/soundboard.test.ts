@@ -97,7 +97,13 @@ describe("the mock soundboard catalog", () => {
   it("refuses as the server words it: name, emoji, volume, file and the limit", async () => {
     const { server } = harness();
     const signedId = await uploaded(server, "boing.wav", "audio/wav", tinyWav(330));
-    const image = await uploaded(server, "boing.png", "image/png", tinyWav(330));
+
+    const image = await uploaded(
+      server,
+      "boing.wav",
+      "audio/wav",
+      Uint8Array.of(0x89, 0x50, 0x4e, 0x47),
+    );
 
     const refused = await send(server, "POST", "/api/v1/admin/soundboard/sounds", {
       name: "airhorn",

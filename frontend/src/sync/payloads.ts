@@ -554,6 +554,9 @@ const notificationSettings = fieldsOf<NotificationSettings>({
     struct({ key: isString, label: isString, description: isString, enabled: isBoolean }),
   ),
   messageSound: isBoolean,
+  messageSoundUrl: nullableString,
+  messageSoundVolume: isInt,
+  messageChimeVolume: isInt,
 });
 
 const statusSettings = fieldsOf<StatusSettings>({

@@ -380,12 +380,14 @@ export function createUploads(
         : empty(404);
     },
     attachment(signedId, scheduledId) {
-      const blob = ctx.world().blobs.get(signedId);
+      const world = ctx.world();
+      const blob = world.blobs.get(signedId);
 
-      if (blob === undefined) throw validation("attachment", "Attachment is invalid");
+      if (blob === undefined || world.notificationSoundUploads.has(signedId))
+        throw validation("attachment", "Attachment is invalid");
 
       if (
-        [...ctx.world().scheduled.values()].some(
+        [...world.scheduled.values()].some(
           (message) =>
             message.id !== scheduledId &&
             (message.sentAt === null || scheduledId !== undefined) &&

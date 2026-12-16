@@ -159,18 +159,18 @@ pub async fn resolve_signed_blob(
         app.clock.now(),
     )
     .ok_or_else(|| Error::internal(anyhow::anyhow!("invalid blob signature")))?;
-    let (blob, owners) = app
+    let (blob, owners, notification_sound) = app
         .db
-        .read(move |conn| {
-            Ok((
-                Blob::find(conn, id).map_err(storage_error)?,
-                scheduled_upload_owners(conn, id)?,
-            ))
+        .read_snapshot(move |conn| {
+            let blob = Blob::find(conn, id).map_err(storage_error)?;
+            let notification_sound =
+                blob.is_some() && campfire_db::Blob::is_notification_sound(conn, id)?;
+            Ok((blob, scheduled_upload_owners(conn, id)?, notification_sound))
         })
         .await
         .map_err(Error::internal)?;
     let blob = blob.ok_or(Error::NotFound)?;
-    if owners.iter().any(|owner| Some(*owner) != scheduled_owner) {
+    if notification_sound || owners.iter().any(|owner| Some(*owner) != scheduled_owner) {
         return Err(Error::Status(
             campfire_kit::StatusCode::UNPROCESSABLE_ENTITY,
         ));
@@ -339,6 +339,15 @@ impl Record {
         Self {
             record_type: "SoundboardSound",
             table: "soundboard_sounds",
+            id,
+            branding: None,
+        }
+    }
+
+    pub fn notification_sound(id: i64) -> Self {
+        Self {
+            record_type: "NotificationSound",
+            table: "notification_sounds",
             id,
             branding: None,
         }

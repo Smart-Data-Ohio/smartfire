@@ -20,4 +20,8 @@ keywordAlerts: Array<string> | null,
 /**
  * Inbox switches by key; keys not named keep their value.
  */
-inbox: { [key in string]: boolean } | null, messageSound: boolean | null, };
+inbox: { [key in string]: boolean } | null, messageSound: boolean | null,
+/**
+ * The built-in chime's volume, 0–100 percent.
+ */
+messageChimeVolume?: number, };

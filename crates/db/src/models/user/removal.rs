@@ -13,6 +13,17 @@ pub enum DependencyPhase {
     /// Google/Calendar/GitHub/Fizzy/Slack and event entries, in User declaration order.
     Connections,
 }
+
+fn purge_attachment(tx: &mut Tx<'_>, record_type: &str, id: i64, name: &str) -> Result<()> {
+    if let Some(attachment) = Attachment::find_for(tx.conn(), record_type, id, name)? {
+        attachment.delete(tx)?;
+        tx.emit_after_commit(Event::PurgeBlob {
+            blob_id: attachment.blob_id,
+        });
+    }
+    Ok(())
+}
+
 impl User {
     pub fn destroy(&self, tx: &mut Tx<'_>) -> Result<()> {
         self.destroy_with_dependencies(tx, |tx, user, phase| {
@@ -53,12 +64,16 @@ impl User {
             }
             dependencies(tx, self, DependencyPhase::BeforeDestroy)?;
             for name in ["avatar", "banner"] {
-                if let Some(attachment) = Attachment::find_for(tx.conn(), "User", self.id, name)? {
-                    attachment.delete(tx)?;
-                    tx.emit_after_commit(Event::PurgeBlob {
-                        blob_id: attachment.blob_id,
-                    });
-                }
+                purge_attachment(tx, "User", self.id, name)?;
+            }
+            // The user cascade removes the sounds, but their polymorphic attachments have no FK.
+            for id in query_all(
+                tx.conn(),
+                "SELECT id FROM notification_sounds WHERE user_id=? ORDER BY id",
+                [self.id],
+                |r| r.get::<_, i64>(0),
+            )? {
+                purge_attachment(tx, "NotificationSound", id, "audio")?;
             }
             // User::Bot registers these associations before User's core ones.
             // Do not call Agent::destroy: Rails deletes the Agent row and preserves its rows.

@@ -45,4 +45,18 @@ keywordAlerts: Array<string>, inbox: Array<InboxSwitch>,
 /**
  * The SPA's chime on desktop for a new message that would notify you; on until turned off.
  */
-messageSound: boolean, };
+messageSound: boolean,
+/**
+ * The chosen [`NotificationSound`]'s audio, played instead of the chime; `null` plays the
+ * built-in chime.
+ */
+messageSoundUrl: string | null,
+/**
+ * How loud the chosen sound plays, 0–100 percent (100 when the chime is chosen).
+ */
+messageSoundVolume: number,
+/**
+ * How loud the built-in chime plays, 0–100 percent. Set with
+ * [`UpdateNotifications::message_chime_volume`].
+ */
+messageChimeVolume: number, };

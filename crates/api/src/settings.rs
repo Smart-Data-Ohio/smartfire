@@ -330,7 +330,8 @@ async fn show_settings(c: &mut Ctx) -> Result {
 pub(crate) async fn load(c: &mut Ctx, id: i64) -> Result<api::Settings> {
     let now = c.now();
     let secrets = c.app().secrets.clone();
-    let (user, status, sections, appearance, avatar_attached, banner) = c
+    let storage = c.app().storage.clone();
+    let (user, status, sections, appearance, avatar_attached, banner, message_sound) = c
         .app()
         .db
         .read_snapshot(move |conn| {
@@ -340,7 +341,21 @@ pub(crate) async fn load(c: &mut Ctx, id: i64) -> Result<api::Settings> {
             let appearance = profile_settings::appearance(conn, id)?;
             let attached = attachments::attached_blob(conn, "User", id, "avatar")?.is_some();
             let banner = crate::dto::profile_banners(conn, &[id])?.remove(&id);
-            Ok((user, status, sections, appearance, attached, banner))
+            let message_sound = crate::notification_sounds::selected_sound(
+                conn,
+                &storage,
+                id,
+                status.notification_preferences.message_sound_id,
+            )?;
+            Ok((
+                user,
+                status,
+                sections,
+                appearance,
+                attached,
+                banner,
+                message_sound,
+            ))
         })
         .await
         .map_err(db_error)?;
@@ -443,6 +458,9 @@ pub(crate) async fn load(c: &mut Ctx, id: i64) -> Result<api::Settings> {
                 })
                 .collect(),
             message_sound: status.notification_preferences.plays_message_sound(),
+            message_sound_url: message_sound.as_ref().map(|(url, _)| url.clone()),
+            message_sound_volume: message_sound.map_or(100, |(_, volume)| volume),
+            message_chime_volume: status.notification_preferences.chime_volume(),
         },
         status: api::StatusSettings {
             presence_setting: match status.presence_setting.as_str() {
@@ -910,6 +928,15 @@ fn stored_notification_level(
 async fn save_notifications(c: &mut Ctx) -> Result {
     let user = viewer(c).await?;
     let update: api::UpdateNotifications = body(c).await?;
+    if update
+        .message_chime_volume
+        .is_some_and(|volume| !(0..=100).contains(&volume))
+    {
+        return Err(fail(
+            c,
+            validation("messageChimeVolume", "must be between 0 and 100"),
+        ));
+    }
     let id = user.id;
     let mut settings = c
         .app()
@@ -959,6 +986,7 @@ async fn save_notifications(c: &mut Ctx) -> Result {
     let workspace_category_mute = update.workspace_category_mute;
     let keywords = update.keyword_alerts;
     let message_sound = update.message_sound;
+    let message_chime_volume = update.message_chime_volume;
     let viewer_is_admin = user.is_administrator();
     c.app()
         .db
@@ -970,6 +998,7 @@ async fn save_notifications(c: &mut Ctx) -> Result {
                 || room_category_mute.is_some()
                 || workspace_category_mute.is_some()
                 || message_sound.is_some()
+                || message_chime_volume.is_some()
             {
                 let mut preferences =
                     campfire_db::models::notification_policy::NotificationPreferences::load(
@@ -981,6 +1010,9 @@ async fn save_notifications(c: &mut Ctx) -> Result {
                 }
                 if message_sound.is_some() {
                     preferences.message_sound = message_sound;
+                }
+                if message_chime_volume.is_some() {
+                    preferences.message_chime_volume = message_chime_volume;
                 }
                 if let Some(change) = room_notification {
                     Membership::find_by_room_and_user(tx.conn(), change.room_id, id)?
