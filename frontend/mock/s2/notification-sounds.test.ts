@@ -3,9 +3,9 @@ import type { DirectUpload } from "../../src/gen/DirectUpload.ts";
 import type { NotificationSoundLibrary } from "../../src/gen/NotificationSoundLibrary.ts";
 import type { Settings } from "../../src/gen/Settings.ts";
 import { tinyWav } from "../s5/soundboard.ts";
-import type { MockServer } from "../server.ts";
+import { type MockServer, SEED_IDS } from "../server.ts";
 import { md5Base64 } from "./digest.ts";
-import { collect, expectStatus, get, harness, send } from "./testing.ts";
+import { collect, expectStatus, get, harness, messageBody, NOW, send } from "./testing.ts";
 
 const SETTINGS = "/api/v1/settings";
 
@@ -208,6 +208,47 @@ it("recognizes audio from stored bytes even when the upload declared another typ
     expect(audio.contentType).toBe(type);
   }
 });
+
+it.each(["active", "deleted"])(
+  "rejects sound uploads (%s) on messages and scheduled messages",
+  async (state) => {
+    const { server } = harness();
+    const signedId = await upload(server);
+    const input = { signedId, name: "Bell" };
+
+    const library = await expectStatus<NotificationSoundLibrary>(
+      server,
+      "POST",
+      SOUNDS,
+      input,
+      201,
+    );
+
+    if (state === "deleted") {
+      await expectStatus(server, "DELETE", `${SOUNDS}/${library.sounds[0]?.id}`, null, 200);
+    }
+
+    const room = `/api/v1/rooms/${SEED_IDS.rooms.quiet}`;
+    await expectStatus(
+      server,
+      "POST",
+      `${room}/messages`,
+      messageBody("private-sound", "", { attachmentSignedId: signedId }),
+      422,
+    );
+    await expectStatus(
+      server,
+      "POST",
+      `${room}/scheduled_messages`,
+      {
+        markdownSource: "",
+        sendAt: new Date(NOW + 3600000).toISOString(),
+        attachmentSignedIds: [signedId],
+      },
+      422,
+    );
+  },
+);
 
 it("retains a private upload claim after the sound is deleted", async () => {
   const { server } = harness();

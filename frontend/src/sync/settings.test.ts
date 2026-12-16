@@ -2,7 +2,7 @@ import { afterAll, afterEach, expect, it, vi } from "vitest";
 import { SEED_IDS } from "../../mock/server.ts";
 import { me, sidebar } from "../api/endpoints.ts";
 import { Validation } from "../api/errors.ts";
-import { updateAppearance } from "../api/settings-endpoints.ts";
+import { settings as loadSettings, updateAppearance } from "../api/settings-endpoints.ts";
 import { meFixture } from "../api/testing.ts";
 import type { AppearancePreferences } from "../gen/AppearancePreferences.ts";
 import {
@@ -994,6 +994,47 @@ function soundLibrary(revision: number, evaluatedAt: string) {
   };
 }
 
+it.each([
+  { order: "a later evaluation", ahead: 0, firstLoad: false },
+  { order: "a higher revision", ahead: 1, firstLoad: false },
+  { order: "a later evaluation before the first settings load", ahead: 0, firstLoad: true },
+])("applies full settings while keeping playback from $order", async ({ ahead, firstLoad }) => {
+  mutations.setMe(await runAction(me()));
+  const initial = await runAction(loadSettings());
+
+  if (!firstLoad) applySettingsSnapshot(initial);
+
+  const revision = initial.revision + 1;
+  const library = soundLibrary(revision + ahead, "2099-01-01T00:00:00.000000002Z");
+  intercept = async () => new Response(JSON.stringify(library));
+  await settings.selectNotificationSound(1);
+
+  if (firstLoad) expect(store.getState().sidebar.notificationPreferences).toBeUndefined();
+
+  const theme = initial.appearance.theme === "light" ? "dark" : "light";
+  const evaluatedAt = "2099-01-01T00:00:00.000000001Z";
+  const policy = { messageSound: false, dndEnabled: true, messageChimeVolume: 25 };
+
+  const result = applySettingsSnapshot({
+    ...initial,
+    revision,
+    evaluatedAt,
+    appearance: { ...initial.appearance, theme },
+    notifications: {
+      ...initial.notifications,
+      ...policy,
+      messageSoundUrl: null,
+      messageSoundVolume: 100,
+    },
+  });
+
+  const notifications = { ...policy, messageSoundUrl: "/bell", messageSoundVolume: 85 };
+  expect(result).toMatchObject({ revision, evaluatedAt, appearance: { theme }, notifications });
+  expect(store.getState().sidebar.notificationPreferences).toMatchObject(notifications);
+  expect(store.getState().me?.preferences).toMatchObject({ settingsRevision: revision, theme });
+  expect(appearanceSnapshot().accountTheme).toBe(theme);
+});
+
 it("keeps a newer settings.updated mute when an unselected volume reply arrives late", async () => {
   const initial = await settings.load();
   const library = soundLibrary(initial.revision + 1, initial.evaluatedAt);
@@ -1012,6 +1053,7 @@ it("keeps a newer settings.updated mute when an unselected volume reply arrives 
   applySettingsSnapshot({
     ...initial,
     revision: library.revision + 1,
+    evaluatedAt: "2099-01-01T00:00:00.000000002Z",
     notifications: { ...initial.notifications, messageSoundUrl: "/bell", messageSoundVolume: 0 },
   });
   gate.release();
@@ -1058,7 +1100,12 @@ it("rejects an older revision but accepts a later evaluation of the library revi
   const library = soundLibrary(initial.revision + 1, initial.evaluatedAt);
   intercept = async () => new Response(JSON.stringify(library));
   await settings.selectNotificationSound(1);
-  applySettingsSnapshot(initial);
+  const cached = applySettingsSnapshot({ ...initial, revision: initial.revision - 1 });
+  expect(cached).toMatchObject({
+    revision: initial.revision,
+    evaluatedAt: initial.evaluatedAt,
+    notifications: { messageSoundUrl: "/bell", messageSoundVolume: 85 },
+  });
   expect(store.getState().sidebar.notificationPreferences?.messageSoundVolume).toBe(85);
 
   const sameRevision = {

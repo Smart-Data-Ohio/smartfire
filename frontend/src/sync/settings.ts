@@ -317,7 +317,7 @@ async function saveLibrary(run: () => Promise<NotificationSoundLibrary>, soundId
   if (library === null) return null;
 
   checkViewer(epoch, viewer);
-  const current = applyNotificationSoundLibraryPlayback(library);
+  const current = applyNotificationSoundLibraryPlayback(library, viewer);
 
   for (const listener of soundListeners) listener(library, current);
 

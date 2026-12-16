@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { intField } from "../../../mock/json.ts";
 import { collect, get, send } from "../../../mock/s2/testing.ts";
 import { tinyWav } from "../../../mock/s5/soundboard.ts";
+import type { NotificationSoundLibrary } from "../../gen/NotificationSoundLibrary.ts";
 import type { Settings } from "../../gen/Settings.ts";
 import { mutations, store } from "../../store/store.ts";
 import { beginSettingsEpoch, settings } from "../../sync/settings.ts";
@@ -358,6 +359,36 @@ it("follows settings.updated from another tab for selection and both volumes", a
     "value",
     "15",
   );
+});
+
+it("discards a delayed Horn read when another tab switches back to Bell", async () => {
+  await setup();
+  const events = collect(network.server);
+
+  async function selectElsewhere(soundId: number) {
+    await send(network.server, "PUT", `${SETTINGS}/notification_sound`, { soundId });
+    const event = events.pop();
+
+    if (event?.type !== "settings.updated") throw new Error("Missing settings update");
+
+    await act(async () => {
+      mutations.setNotificationPreferences(event.data.notifications, event.data.evaluatedAt);
+    });
+  }
+
+  await selectElsewhere(1);
+  const bell = screen.getByRole("radio", { name: /Bell/ });
+  await waitFor(() => expect(bell).toHaveProperty("checked", true));
+  const held = Promise.withResolvers<NotificationSoundLibrary>();
+  const reads = vi.spyOn(settings, "notificationSounds").mockReturnValueOnce(held.promise);
+  await selectElsewhere(2);
+  expect(reads).toHaveBeenCalledTimes(1);
+  const horn = await get<NotificationSoundLibrary>(network.server, LIBRARY);
+  expect(horn.selectedId).toBe(2);
+  await selectElsewhere(1);
+  await act(async () => held.resolve(horn));
+  expect(screen.getByRole("radio", { name: /Bell/ })).toHaveProperty("checked", true);
+  expect(screen.getByRole("radio", { name: /Horn/ })).toHaveProperty("checked", false);
 });
 
 it("uses successful library responses for playback when settings GET returns 503", async () => {

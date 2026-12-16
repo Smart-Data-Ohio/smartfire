@@ -364,13 +364,7 @@ export function NotificationSounds() {
     return unsubscribe;
   }, [reload, replace]);
 
-  useEffect(
-    () => () => {
-      sequence.current += 1;
-      preview.current?.abort();
-    },
-    [],
-  );
+  useEffect(() => () => preview.current?.abort(), []);
 
   useEffect(() => {
     const previous = applied.current;
@@ -383,6 +377,11 @@ export function NotificationSounds() {
     ) {
       reload();
     }
+
+    return () => {
+      // Invalidate the old read even when the next selection is already displayed.
+      sequence.current += 1;
+    };
   }, [reload, messageSoundUrl, messageSoundVolume]);
 
   const retry = failed ? (
