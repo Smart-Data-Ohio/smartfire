@@ -412,6 +412,7 @@ export function Dialog({
   }
 
   return (
+    // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- the dialog handles backdrop clicks and keys from its controls
     <dialog
       ref={presence.ref}
       className="dialog t-modal"

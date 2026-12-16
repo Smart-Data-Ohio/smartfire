@@ -99,7 +99,7 @@ function DndExceptions() {
             value={query}
             placeholder="Search people"
             autoComplete="off"
-            // biome-ignore lint/a11y/noAutofocus: the field opens on the person's own click
+            // oxlint-disable-next-line jsx-a11y/no-autofocus -- the field opens on the person's own click
             autoFocus
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => {

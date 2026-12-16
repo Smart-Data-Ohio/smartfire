@@ -150,7 +150,7 @@ export function Tooltip({
   };
 
   return (
-    // biome-ignore lint/a11y/noStaticElementInteractions: a display:contents wrapper that only listens to its trigger's events
+    // oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- a display:contents wrapper that only listens to its trigger's events
     <span
       ref={hostRef}
       className="tooltip-host"

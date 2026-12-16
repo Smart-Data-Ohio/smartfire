@@ -47,7 +47,7 @@ export function RoomIconButton({
           type="button"
           className="room-icon-well"
           aria-label={label}
-          aria-invalid={invalid || undefined}
+          data-invalid={invalid || undefined}
           data-empty={iconName === null || undefined}
           onPointerEnter={preloadEmojiPicker}
           onFocus={preloadEmojiPicker}

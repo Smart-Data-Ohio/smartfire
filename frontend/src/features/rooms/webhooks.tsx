@@ -277,7 +277,6 @@ export function WebhooksSection({ roomId, open }: WebhooksSectionProps) {
     };
   }, []);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: attempt is the Try again trigger
   useEffect(() => {
     let live = true;
 

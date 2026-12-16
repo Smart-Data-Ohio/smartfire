@@ -1,5 +1,5 @@
-import { STYLESHEET_BASE_COLOURS } from "./custom-palette.ts";
 import { createCustomPaletteResolver } from "./custom-palette-resolver.ts";
+import { STYLESHEET_BASE_COLOURS } from "./custom-palette.ts";
 import { PALETTES, paletteTokens } from "./palette.ts";
 
 /** Where index.html's blocking script takes every palette's tokens (vite.config.ts fills it). */

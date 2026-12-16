@@ -120,7 +120,6 @@ export function GifPicker({ onPick }: GifPickerProps) {
   }, [settled]);
 
   // The first page for the settled query (trending when it is blank): the grid starts over.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: retryCount is the Retry button's retrigger, read for nothing else
   useEffect(() => {
     sequence.current += 1;
 
@@ -159,7 +158,7 @@ export function GifPicker({ onPick }: GifPickerProps) {
     );
   }, [settled, retryCount]);
 
-  const loadMore = useEffectEvent(() => {
+  const loadMore = () => {
     const mine = sequence.current;
     const next = page + 1;
 
@@ -189,8 +188,9 @@ export function GifPicker({ onPick }: GifPickerProps) {
         setLoadingMore(false);
       },
     );
-  });
+  };
 
+  const onIntersect = useEffectEvent(loadMore);
   const armed = hasNext && !loading && !loadingMore && !moreFailed;
 
   // Endless paging: the sentinel after the grid asks for the next page as it nears.
@@ -204,7 +204,7 @@ export function GifPicker({ onPick }: GifPickerProps) {
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries.some((entry) => entry.isIntersecting)) {
-          loadMore();
+          onIntersect();
         }
       },
       { root: scrollRef.current, rootMargin: "0px 0px 240px 0px" },
@@ -391,7 +391,7 @@ export function GifPicker({ onPick }: GifPickerProps) {
                 {columns.map((column) => (
                   <div key={column[0]?.slug ?? "empty"} className="gif-picker-column">
                     {column.map((item) => (
-                      // biome-ignore lint/a11y/useKeyWithClickEvents: the search box drives the grid from the keyboard (aria-activedescendant)
+                      // oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- the search box drives the grid from the keyboard (aria-activedescendant)
                       <div
                         key={item.slug}
                         id={idFor(item.slug)}

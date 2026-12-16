@@ -128,7 +128,6 @@ export function AnnouncementSettings({ roomId, kind, manage }: AnnouncementSetti
     };
   }, []);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: attempt is the Try again trigger
   useEffect(() => {
     let live = true;
 

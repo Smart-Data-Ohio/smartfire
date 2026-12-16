@@ -77,7 +77,7 @@ export function AutocompleteList({ autocomplete, onPick }: AutocompleteListProps
         className="autocomplete-list"
       >
         {rows.map((item, index) => (
-          // biome-ignore lint/a11y/useKeyWithClickEvents: the textarea owns the keyboard (aria-activedescendant); a click only picks
+          // oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- the textarea owns the keyboard (aria-activedescendant); a click only picks
           <div
             key={item.key}
             id={optionId(index)}

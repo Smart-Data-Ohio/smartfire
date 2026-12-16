@@ -34,14 +34,14 @@ maps a Rails-relative path to its copy here.
 ## The new front end (`frontend/`)
 
 `frontend/` is the React 19 + Effect 4 application UI, served unconditionally under `/app/`.
-It's a pnpm project of its own with Vite 8, typescript@7, Biome, the vendored anti-slop Oxlint
-rules, Vitest and Playwright. `crates/spa` embeds `frontend/dist` into the binary, with a stub
+It's a pnpm project of its own with Vite 8, typescript@7, Oxfmt, Oxlint with the vendored
+anti-slop rules, Vitest and Playwright. `crates/spa` embeds `frontend/dist` into the binary, with a stub
 when no build exists so cargo never needs Node; `SPA_DIST` names another dist. Historic page
 GETs redirect to `/app/...` and retain authorization and query context. Legacy UI preference
 keys and UI environment switches are ignored. Retained auth and public pages stay server-rendered.
 `crates/spa/src/screens.rs` is the durable URL map; run `pnpm gen` after changing it. The image
-builds the SPA in a Node stage; the runtime image has no Node. `effect` is imported only in `src/api` and `src/sync`; Biome
-rejects it anywhere else. Run `pnpm check` in `frontend/` before finishing frontend work. CI is
+builds the SPA in a Node stage; the runtime image has no Node. Oxlint restricts Effect imports in
+`src/` to `src/api` and `src/sync`. Run `pnpm check` in `frontend/` before finishing frontend work. CI is
 `.github/workflows/frontend.yml` (the `Frontend` check). Commands and rules:
 `frontend/README.md`.
 

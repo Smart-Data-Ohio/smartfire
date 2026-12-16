@@ -200,7 +200,6 @@ export default function RoomSettingsDialog({
   };
 
   // Each opening reads the room afresh: someone else may have changed it since.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the tab only matters as it opens
   useEffect(() => {
     if (!open) {
       return;
@@ -235,6 +234,7 @@ export default function RoomSettingsDialog({
     return () => {
       live = false;
     };
+    // oxlint-disable-next-line react/exhaustive-deps -- the tab only matters as it opens
   }, [roomId, open]);
 
   const form = load.status === "ready" ? load.form : null;

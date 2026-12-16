@@ -122,6 +122,7 @@ export function MembersPane({ roomId }: { readonly roomId: number }) {
     const unsubscribe = panes.onRoomRefresh(roomId, reload);
 
     return () => {
+      // oxlint-disable-next-line react/exhaustive-deps -- invalidate the latest request, including any reload since mount
       requestId.current++;
       unsubscribe();
     };

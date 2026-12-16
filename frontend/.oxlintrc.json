@@ -1,14 +1,115 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["eslint", "typescript", "unicorn", "oxc", "react", "jsx-a11y"],
   "categories": {
-    "correctness": "off"
+    "correctness": "error"
   },
   "ignorePatterns": ["dist/**", "src/gen/**", "tools/oxlint-anti-slop/**"],
   "jsPlugins": [
-    { "name": "anti-slop", "specifier": "./tools/oxlint-anti-slop/index.ts" },
-    { "name": "anti-slop-effect", "specifier": "./tools/oxlint-anti-slop/effect/index.ts" }
+    {
+      "name": "anti-slop",
+      "specifier": "./tools/oxlint-anti-slop/index.ts"
+    },
+    {
+      "name": "anti-slop-effect",
+      "specifier": "./tools/oxlint-anti-slop/effect/index.ts"
+    }
   ],
   "rules": {
+    "eslint/block-scoped-var": "error",
+    "eslint/eqeqeq": [
+      "error",
+      "always",
+      {
+        "null": "ignore"
+      }
+    ],
+    "eslint/no-case-declarations": "error",
+    "eslint/no-control-regex": "error",
+    "eslint/no-duplicate-imports": [
+      "error",
+      {
+        "allowSeparateTypeImports": true
+      }
+    ],
+    "eslint/no-empty": "error",
+    "eslint/no-extend-native": "error",
+    "eslint/no-extra-bind": "error",
+    "eslint/no-fallthrough": "error",
+    "eslint/no-implied-eval": "error",
+    "eslint/no-new": "error",
+    "eslint/no-template-curly-in-string": "error",
+    "eslint/no-unexpected-multiline": "error",
+    "eslint/no-unneeded-ternary": "error",
+    "eslint/no-unsafe-finally": "error",
+    "eslint/no-unused-vars": [
+      "error",
+      {
+        "ignoreRestSiblings": true,
+        "argsIgnorePattern": "^_",
+        "varsIgnorePattern": "^_"
+      }
+    ],
+    "eslint/no-useless-concat": "error",
+    "eslint/no-useless-constructor": "error",
+    "eslint/no-var": "error",
+    "eslint/preserve-caught-error": "error",
+    "jsx-a11y/click-events-have-key-events": "error",
+    "jsx-a11y/label-has-associated-control": [
+      "error",
+      {
+        "depth": 4
+      }
+    ],
+    "jsx-a11y/media-has-caption": "error",
+    "jsx-a11y/no-autofocus": [
+      "error",
+      {
+        "ignoreNonDOM": true
+      }
+    ],
+    "jsx-a11y/no-interactive-element-to-noninteractive-role": [
+      "error",
+      {
+        "td": ["cell"],
+        "tr": ["row"]
+      }
+    ],
+    "jsx-a11y/no-noninteractive-tabindex": "error",
+    "jsx-a11y/no-redundant-roles": "error",
+    "jsx-a11y/no-static-element-interactions": "error",
+    "jsx-a11y/prefer-tag-over-role": "off",
+    "jsx-a11y/role-supports-aria-props": "error",
+    "oxc/approx-constant": "error",
+    "oxc/misrefactored-assign-op": "error",
+    "react/button-has-type": "error",
+    "react/exhaustive-deps": "error",
+    "react/globals": "off",
+    "react/immutability": "off",
+    "react/jsx-no-comment-textnodes": "error",
+    "react/jsx-no-script-url": "error",
+    "react/jsx-no-target-blank": [
+      "error",
+      {
+        "allowReferrer": true
+      }
+    ],
+    "react/no-array-index-key": "error",
+    "react/no-children-prop": "error",
+    "react/no-danger": "error",
+    "react/no-namespace": "error",
+    "react/purity": "off",
+    "react/refs": "off",
+    "react/rules-of-hooks": "error",
+    "react/set-state-in-effect": "off",
+    "react/static-components": "off",
+    "react/style-prop-object": "error",
+    "typescript/no-confusing-non-null-assertion": "error",
+    "typescript/no-explicit-any": "error",
+    "typescript/no-unnecessary-type-constraint": "error",
+    "unicorn/no-accessor-recursion": "error",
+    "unicorn/no-array-fill-with-reference-type": "error",
+    "unicorn/no-useless-spread": "off",
     "oxc/no-accumulating-spread": "error",
     "anti-slop/no-array-filter-map": "error",
     "anti-slop/no-reduce-accumulator-copy": "error",
@@ -33,5 +134,62 @@
     "anti-slop-effect/no-manual-tagged-construction": "error",
     "anti-slop-effect/no-service-constructor-imports": "error",
     "anti-slop-effect/prefer-effect-match": "error"
-  }
+  },
+  "overrides": [
+    {
+      "files": ["src/api/**/*.ts", "src/sync/**/*.ts"],
+      "rules": {
+        "react/rules-of-hooks": "off"
+      }
+    },
+    {
+      "files": ["src/**"],
+      "excludeFiles": ["src/api/**", "src/sync/**"],
+      "rules": {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "effect",
+                "message": "Effect stays in src/api and src/sync. Call the plain async functions in src/sync/runtime.ts (actions) instead."
+              }
+            ],
+            "patterns": [
+              {
+                "group": ["effect/*", "effect/**", "@effect/*", "@effect/**"],
+                "message": "Effect stays in src/api and src/sync. Call the plain async functions in src/sync/runtime.ts (actions) instead."
+              },
+              {
+                "group": ["**/api/**", "!**/api/testing.ts", "!**/api/appearance.ts"],
+                "message": "React code doesn't call endpoints. Add a plain async function to actions in src/sync/runtime.ts (or a facade module in src/sync) and call that."
+              },
+              {
+                "regex": "(^|/)sync/runtime\\.ts$",
+                "importNamePattern": "^(runAction|runtime)$",
+                "message": "Running Effect programs is src/sync's job. Call (or add) a plain async function on actions instead."
+              },
+              {
+                "group": [
+                  "**/sync/**",
+                  "!**/sync/runtime.ts",
+                  "!**/sync/composer-actions.ts",
+                  "!**/sync/gif-actions.ts",
+                  "!**/sync/directs.ts",
+                  "!**/sync/huddles.ts",
+                  "!**/sync/panes.ts",
+                  "!**/sync/settings.ts",
+                  "!**/sync/admin.ts",
+                  "!**/sync/auth.ts",
+                  "!**/sync/two-factor-setup.ts",
+                  "!**/sync/run.ts"
+                ],
+                "message": "src/sync's Effect programs stay behind the plain async facades: actions in src/sync/runtime.ts, composer-actions.ts, gif-actions.ts, directs.ts, huddles.ts, panes.ts, settings.ts, admin.ts, auth.ts or two-factor-setup.ts."
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
 }

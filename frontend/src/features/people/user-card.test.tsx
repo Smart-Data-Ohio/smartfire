@@ -36,9 +36,9 @@ import { SavedRow } from "../saved/saved-row.tsx";
 import { HitRow } from "../search/hit-row.tsx";
 import { threadFixture } from "../threads/test-fixtures.ts";
 import { ThreadRow } from "../threads/threads-pane.tsx";
-import { cachedUserCardProfile, clearUserCardProfiles, UserCardHost } from "./user-card.tsx";
 import { CLOSE_DELAY_MS, OPEN_DELAY_MS, resetUserCard } from "./user-card-store.ts";
 import { UserCardTrigger } from "./user-card-trigger.tsx";
+import { cachedUserCardProfile, clearUserCardProfiles, UserCardHost } from "./user-card.tsx";
 
 const PERSON = 8;
 

@@ -28,8 +28,8 @@ import { YOU_TAG } from "../directs/note-to-self.ts";
 import { useViewerId } from "../messages/use-message.ts";
 import { AgentBadge } from "./agent-badge.tsx";
 import { agentKindLabel, agentTone, identityOf, toneLabel } from "./agent-identity.ts";
-import { UNKNOWN_NAME, useIgnored, usePresenceStatus, useUser } from "./people.ts";
 import { newerUser, presenceOf } from "./people-format.ts";
+import { UNKNOWN_NAME, useIgnored, usePresenceStatus, useUser } from "./people.ts";
 import { ProfileHero } from "./profile-banner.tsx";
 import { UserAvatar } from "./user-avatar.tsx";
 import {
@@ -500,7 +500,6 @@ export function UserCardHost() {
   }, [visible, presence.ref]);
 
   // Opened by a click (or a key), focus goes in, onto Message or else View profile.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a click on someone else's trigger swaps the card's contents, and focus moves into the new ones
   useLayoutEffect(() => {
     const surface = presence.ref.current;
 
@@ -611,6 +610,7 @@ export function UserCardHost() {
   };
 
   return (
+    // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- handle keys and focus leaving the popover
     <div
       ref={presence.ref}
       id={floatingId}

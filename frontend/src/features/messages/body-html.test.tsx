@@ -19,7 +19,7 @@ function inlined(className: string, stale?: true): string {
     <div
       className={className}
       data-stale={stale}
-      // biome-ignore lint/security/noDangerouslySetInnerHtml: the same server HTML, for comparison
+      // oxlint-disable-next-line react/no-danger -- the same server HTML, for comparison
       dangerouslySetInnerHTML={{ __html: HTML }}
     />,
   );

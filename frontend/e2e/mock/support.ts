@@ -9,7 +9,6 @@ import {
   type Page,
   type WebSocket,
 } from "@playwright/test";
-
 import { VIEWER_ID } from "../../mock/seed.ts";
 
 /** The seeded ids (mock/seed.ts). */
@@ -81,7 +80,7 @@ export const test = base.extend<{ resetMock: undefined; slackPrompt: boolean }>(
    * tour starts done; `test.use({ slackPrompt: true })` brings it back for the bar's own specs.
    */
   slackPrompt: [false, { option: true }],
-  context: async ({ context, slackPrompt }, use) => {
+  context: async ({ context, slackPrompt }, provide) => {
     if (!slackPrompt) {
       await context.addInitScript((key) => {
         try {
@@ -92,7 +91,7 @@ export const test = base.extend<{ resetMock: undefined; slackPrompt: boolean }>(
       }, SLACK_PROMPT_DISMISSED);
     }
 
-    await use(context);
+    await provide(context);
   },
   resetMock: [
     async ({ request }, use) => {

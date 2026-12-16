@@ -185,7 +185,6 @@ function AddLink({ threadId, linked, busy, onSubmit, onCancel }: AddLinkProps) {
   const selectId = useId();
   const formRef = useRef<HTMLFormElement | null>(null);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `linked` changing is the refresh
   useEffect(() => {
     let current = true;
 

@@ -183,6 +183,7 @@ export function ApprovalCard({ approval, now, motion, beamed, onDecide }: Approv
     <ListRow motion={motion} state={status} onKeyDown={onKeyDown}>
       <div className="approval-card-pad">
         <Beam active={beamed && pending} radius={10}>
+          {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- track focus on the controls inside the card */}
           <article
             onFocus={onFocus}
             onBlur={onBlur}

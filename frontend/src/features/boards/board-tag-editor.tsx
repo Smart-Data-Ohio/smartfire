@@ -268,7 +268,6 @@ export function BoardTagEditor({ roomId }: { readonly roomId: number }) {
   const instructionsId = useId();
   const defaultId = useId();
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: retry is the Try again trigger
   useEffect(() => {
     let live = true;
 

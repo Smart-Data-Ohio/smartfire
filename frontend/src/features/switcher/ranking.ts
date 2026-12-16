@@ -221,18 +221,16 @@ export function remoteItems(catalogue: RemoteCatalogue): SwitcherItem[] {
   });
 
   // A thread carries its room's kind: `rooms` may not list its room (a hidden direct room).
-  const threads = catalogue.threads.map(
-    (thread): SwitcherItem => ({
-      ...BLANK,
-      key: `thread:${thread.threadId}`,
-      kind: "thread",
-      label: thread.name,
-      detail: thread.roomName ?? roomNames.get(thread.roomId) ?? null,
-      roomId: thread.roomId,
-      roomKind: thread.roomKind,
-      threadId: thread.threadId,
-    }),
-  );
+  const threads = catalogue.threads.map((thread): SwitcherItem => ({
+    ...BLANK,
+    key: `thread:${thread.threadId}`,
+    kind: "thread",
+    label: thread.name,
+    detail: thread.roomName ?? roomNames.get(thread.roomId) ?? null,
+    roomId: thread.roomId,
+    roomKind: thread.roomKind,
+    threadId: thread.threadId,
+  }));
 
   return [...rooms, ...people, ...threads];
 }
@@ -457,17 +455,15 @@ export function joinableSection(
   const items = channels
     .filter((channel) => !reached.has(channel.roomId))
     .slice(0, PER_JOIN_SECTION)
-    .map(
-      (channel): SwitcherItem => ({
-        ...BLANK,
-        key: `join:${channel.roomId}`,
-        kind: "joinable",
-        label: channel.name,
-        detail: channel.detail,
-        roomId: channel.roomId,
-        roomKind: "open",
-      }),
-    );
+    .map((channel): SwitcherItem => ({
+      ...BLANK,
+      key: `join:${channel.roomId}`,
+      kind: "joinable",
+      label: channel.name,
+      detail: channel.detail,
+      roomId: channel.roomId,
+      roomKind: "open",
+    }));
 
   return section("joinable", items);
 }

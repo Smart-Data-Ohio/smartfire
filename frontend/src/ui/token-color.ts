@@ -24,6 +24,6 @@ export function readTokenRgb(token: string, fallback: string): string {
 export function useTokenRgb(token: string, fallback: string): string {
   const theme = useResolvedTheme();
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the token resolves differently per theme
+  // oxlint-disable-next-line react/exhaustive-deps -- the token resolves differently per theme
   return useMemo(() => readTokenRgb(token, fallback), [token, fallback, theme]);
 }

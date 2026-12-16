@@ -220,7 +220,7 @@ function spoilerElement(target: EventTarget | null): HTMLElement | null {
 function hiddenSpoiler(target: EventTarget | null): HTMLElement | null {
   let found: HTMLElement | null = null;
 
-  for (let spoiler = spoilerElement(target); spoiler !== null; ) {
+  for (let spoiler = spoilerElement(target); spoiler !== null;) {
     if (!spoiler.hasAttribute("data-revealed")) {
       found = spoiler;
     }
@@ -247,7 +247,7 @@ function stillCovered(node: Element, spoiler: HTMLElement): boolean {
     return true;
   }
 
-  for (let parent = node.parentElement; parent !== null && parent !== spoiler; ) {
+  for (let parent = node.parentElement; parent !== null && parent !== spoiler;) {
     if (parent.matches(SPOILER) && !parent.hasAttribute("data-revealed")) {
       return true;
     }

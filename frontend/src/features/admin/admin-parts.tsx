@@ -245,22 +245,22 @@ export function CardTable({
   readonly children: ReactNode;
 }) {
   return (
-    // biome-ignore lint/a11y/noRedundantRoles: phones restyle the table as cards, which drops the implicit role
+    // oxlint-disable-next-line jsx-a11y/no-redundant-roles -- phones restyle the table as cards, which drops the implicit role
     <table className="admin-audit-table" data-cards role="table">
       {caption === undefined ? null : <caption className="visually-hidden">{caption}</caption>}
-      {/* biome-ignore lint/a11y/noRedundantRoles: as the table's */}
+      {/* oxlint-disable-next-line jsx-a11y/no-redundant-roles -- as the table's */}
       <thead role="rowgroup">
-        {/* biome-ignore lint/a11y/noRedundantRoles: as the table's */}
+        {/* oxlint-disable-next-line jsx-a11y/no-redundant-roles -- as the table's */}
         <tr role="row">
           {columns.map((column) => (
-            // biome-ignore lint/a11y/noRedundantRoles: as the table's
+            // oxlint-disable-next-line jsx-a11y/no-redundant-roles -- as the table's
             <th key={column} scope="col" role="columnheader">
               {column}
             </th>
           ))}
         </tr>
       </thead>
-      {/* biome-ignore lint/a11y/noRedundantRoles: as the table's */}
+      {/* oxlint-disable-next-line jsx-a11y/no-redundant-roles -- as the table's */}
       <tbody role="rowgroup">{children}</tbody>
     </table>
   );
@@ -281,7 +281,7 @@ export function CardRow({
 }) {
   return (
     <tr
-      // biome-ignore lint/a11y/noRedundantRoles: as CardTable's
+      // oxlint-disable-next-line jsx-a11y/no-redundant-roles -- as CardTable's
       role="row"
       data-row={row}
       data-state={state}
@@ -309,7 +309,7 @@ export function CardCell({
 }) {
   return (
     <td
-      // biome-ignore lint/a11y/noRedundantRoles: as CardTable's
+      // oxlint-disable-next-line jsx-a11y/no-redundant-roles -- as CardTable's
       role="cell"
       className={className}
       data-label={title ? undefined : column}

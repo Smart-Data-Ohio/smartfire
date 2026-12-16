@@ -74,7 +74,7 @@ function Manifest({ manifest }: { readonly manifest: string }) {
       <section aria-label="App manifest">
         <pre
           className="slack-manifest"
-          // biome-ignore lint/a11y/noNoninteractiveTabindex: the manifest scrolls; focus lets a keyboard scroll it
+          // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- the manifest scrolls; focus lets a keyboard scroll it
           tabIndex={0}
         >
           <code ref={shown}>{manifest}</code>

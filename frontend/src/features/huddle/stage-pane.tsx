@@ -4,6 +4,7 @@
  * roster with each manager's actions. Raised hands chime for managers, once a minute per person,
  * with an announcement. The roster stays live over the room's `stage.updated` events.
  */
+
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { StageState } from "../../gen/StageState.ts";
 import type { StreamQuality } from "../../gen/StreamQuality.ts";
@@ -389,7 +390,6 @@ export function StagePane({ roomId }: { readonly roomId: number }) {
   const manage = canManageStage(viewer);
   const announcement = useHandAnnouncements(roomId, manage);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: attempt is the Retry trigger, not an input
   useEffect(() => {
     if (kind !== "stage") {
       return;

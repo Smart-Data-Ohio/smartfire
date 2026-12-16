@@ -3,6 +3,7 @@
  * huddle" once the caller hangs up), the join and leave toasts beside the dock, and the banner
  * and sidebar pill for a call going on elsewhere ("Maya is in your huddle", Join).
  */
+
 import { useStore } from "zustand";
 import { Button } from "../../ui/button.tsx";
 import { IconButton } from "../../ui/icon-button.tsx";

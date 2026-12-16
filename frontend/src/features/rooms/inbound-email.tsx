@@ -60,7 +60,6 @@ export function InboundEmailSection({ roomId }: { readonly roomId: number }) {
     setConfirming(false);
   }, [session.email, session.revision]);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: attempt is the Try again trigger
   useEffect(() => {
     let live = true;
     const seenRevision = readEmailSession(roomId).revision;

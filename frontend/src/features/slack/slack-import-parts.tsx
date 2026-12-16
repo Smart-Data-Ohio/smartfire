@@ -43,7 +43,6 @@ export function usePolling(
     tickRef.current = tick;
   });
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a new attempt starts polling over
   useEffect(() => {
     if (!active) return;
 
@@ -338,7 +337,6 @@ export function useImportRun(
     [admin, runId, show, tickets, api],
   );
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: each new runId starts over
   useEffect(() => {
     wasActive.current = false;
 

@@ -526,11 +526,9 @@ export async function saveAccountTheme(theme: ThemePreference): Promise<void> {
 let personalSave: Promise<void> = Promise.resolve();
 
 /** Serializes partial choices so rapid saves retain the other fields and custom tokens. */
-export function saveAccountPersonalAppearance(
-  change: {
-    readonly [Key in keyof Omit<PersonalAppearance, "version">]?: PersonalAppearance[Key] | null;
-  },
-): Promise<void> {
+export function saveAccountPersonalAppearance(change: {
+  readonly [Key in keyof Omit<PersonalAppearance, "version">]?: PersonalAppearance[Key] | null;
+}): Promise<void> {
   const save = personalSave.then(async () => {
     const before = accountPreferencesSnapshot();
     const epoch = settingsEpoch();

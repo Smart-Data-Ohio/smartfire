@@ -431,13 +431,11 @@ export function createRoomManagement(
     if (topic !== null && Array.from(topic).length > 1024)
       throw validation("topic", "is too long (maximum is 1024 characters)");
 
-    if (
-      !(
-        oldType === input.type ||
-        ((oldType === "open" || oldType === "closed") &&
-          (input.type === "open" || input.type === "closed"))
-      )
-    )
+    if (!(
+      oldType === input.type ||
+      ((oldType === "open" || oldType === "closed") &&
+        (input.type === "open" || input.type === "closed"))
+    ))
       throw roomInvalid(
         "type",
         "cannot convert this room to that type",

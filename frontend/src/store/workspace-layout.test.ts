@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-
 import { decodeSidebar, sidebarFixture, sidebarRowFixture } from "../api/testing.ts";
 import type { WorkspaceLayout } from "../gen/WorkspaceLayout.ts";
 import { applyEvents, loadSidebar, setRoomUnavailable } from "./reducers.ts";

@@ -71,7 +71,6 @@ export function useSwarmBoard(roomId: number, live = false) {
   const settings = snapshot?.roomId === roomId ? snapshot.settings : null;
   const poll = live && settings !== null && (settings.enabled || settings.tasks.length > 0);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a manual refresh or a board change reloads the snapshot
   useEffect(() => {
     const lifetime = new AbortController();
 

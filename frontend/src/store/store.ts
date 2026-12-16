@@ -88,8 +88,8 @@ import { settleWith } from "./settle.ts";
 import { initialState, type State } from "./state.ts";
 import * as threads from "./threads.ts";
 import * as work from "./work.ts";
-import { setWorkspaceBranding, setWorkspaceStyles } from "./workspace.ts";
 import * as workspaceLayout from "./workspace-layout.ts";
+import { setWorkspaceBranding, setWorkspaceStyles } from "./workspace.ts";
 
 /**
  * The live store. Plain TypeScript, no Effect: the sync engine (src/sync) writes it through

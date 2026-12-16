@@ -130,7 +130,6 @@ export default function FizzyCardDialog({
 
   // The overlay mounts the dialog afresh for each opening, so this reads the form once per
   // opening; a retry (`tries`) reads it again.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `scope` and `read` are fixed per opening
   useEffect(() => {
     if (!open) {
       return;
@@ -160,6 +159,7 @@ export default function FizzyCardDialog({
     return () => {
       live = false;
     };
+    // oxlint-disable-next-line react/exhaustive-deps -- `scope` and `read` are fixed per opening
   }, [open, tries]);
 
   // The dialog focused its close button while the form loaded: the board takes focus now.

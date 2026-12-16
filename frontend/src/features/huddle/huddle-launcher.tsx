@@ -3,6 +3,7 @@
  * direct messages ("In huddle" once joined, which opens the call), "Join voice" and "Join stage"
  * in voice and stage rooms, which toggle ("Leave voice", "Leave stage").
  */
+
 import { useStore } from "../../store/store.ts";
 import { Button } from "../../ui/button.tsx";
 import { Tooltip } from "../../ui/tooltip.tsx";

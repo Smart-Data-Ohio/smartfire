@@ -5,6 +5,7 @@
  * soundboard, the call view, settings (devices, noise suppression, connection details) and leave. A failed call keeps
  * the dock up with the reason and Retry until it's closed.
  */
+
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { Beam } from "../../ui/beam.tsx";

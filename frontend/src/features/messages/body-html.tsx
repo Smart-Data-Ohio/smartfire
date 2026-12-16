@@ -59,7 +59,7 @@ export function BodyHtml({ html, className, ...rest }: BodyHtmlProps) {
       ref={attach}
       className={className}
       {...rest}
-      // biome-ignore lint/security/noDangerouslySetInnerHtml: bodyHtml is the server's sanitizer output (crates/richtext), the HTML the classic views render
+      // oxlint-disable-next-line react/no-danger -- bodyHtml is the server's sanitizer output (crates/richtext), the HTML the classic views render
       dangerouslySetInnerHTML={{ __html: shown }}
     />
   );

@@ -423,7 +423,6 @@ export function Composer({
 
   // Grow with the text; CSS caps it at half the viewport and scrolls beyond that. Only what
   // changes the textarea's content (or remounts it, `entry`) re-measures: the reflow is forced.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: text, placeholder and entry change what scrollHeight measures
   useLayoutEffect(() => {
     const textarea = textareaRef.current;
 
@@ -442,7 +441,6 @@ export function Composer({
 
   // A narrower or wider textarea wraps its text again, so it is measured again. Only a width
   // change counts: the height this sets resizes the textarea too.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a new entry remounts the textarea
   useLayoutEffect(() => {
     const textarea = textareaRef.current;
 

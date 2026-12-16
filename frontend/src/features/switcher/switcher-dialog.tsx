@@ -16,6 +16,7 @@ import { ROOM_KIND_ICON } from "../room/room-icon.ts";
 import { memberCountLabel, useChannelDirectory } from "../rooms/channel-directory.ts";
 import { GroupAvatars } from "../sidebar/group-avatars.tsx";
 import { notificationLabel } from "../sidebar/sections.ts";
+import { PrivateGlyph, usePrivateThread } from "../threads/private-thread.tsx";
 import { Highlighted } from "./highlighted.tsx";
 import { matchScore, normalizeQuery } from "./match.ts";
 import { openOverlay } from "./overlay-store.ts";
@@ -32,9 +33,8 @@ import {
   withoutRemovedThreads,
 } from "./ranking.ts";
 import { readRecents, recordRecent } from "./recents.ts";
-import { useCatalogue } from "./use-catalogue.ts";
 import "./switcher.css";
-import { PrivateGlyph, usePrivateThread } from "../threads/private-thread.tsx";
+import { useCatalogue } from "./use-catalogue.ts";
 
 interface SwitcherDialogProps {
   readonly open: boolean;
@@ -96,7 +96,7 @@ function Option({ item, id, active, busy, query, onHover, onChoose }: OptionProp
 
   return (
     // The input owns the keyboard (aria-activedescendant), so options take clicks only.
-    // biome-ignore lint/a11y/useKeyWithClickEvents: the combobox input handles the keys.
+    // oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- the combobox input handles the keys.
     <div
       id={id}
       role="option"
@@ -362,7 +362,6 @@ export default function SwitcherDialog({ open, onOpenChange }: SwitcherDialogPro
         <div id={`${id}-list`} role="listbox" aria-label="Results" className="switcher-results">
           {sections.map((section) => (
             // A listbox groups its options with role="group"; a fieldset would be a form part.
-            // biome-ignore lint/a11y/useSemanticElements: ARIA listbox grouping.
             <div
               key={section.key}
               role="group"

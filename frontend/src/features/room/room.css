@@ -910,13 +910,13 @@
      colours and background, a custom emoji image, a link's underline. Those rules come later
      with the same specificity, so this one is important. The bar behind stays painted. */
   .message-body span[data-spoiler]:not([data-revealed]) * {
-    /* biome-ignore lint/complexity/noImportantStyles: a descendant's own rule must not show it */
+    /* a descendant's own rule must not show it */
     visibility: hidden !important;
   }
 
   .message-body span[data-spoiler]:not([data-revealed]) *::before,
   .message-body span[data-spoiler]:not([data-revealed]) *::after {
-    /* biome-ignore lint/complexity/noImportantStyles: a descendant's own rule must not show it */
+    /* a descendant's own rule must not show it */
     visibility: hidden !important;
   }
 

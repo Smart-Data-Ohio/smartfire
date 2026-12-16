@@ -198,6 +198,7 @@ export function MessageEditor({ message, onClose, onRequestDelete }: MessageEdit
   }, [message.id, message.markdownSource]);
 
   // Grow with the text, and put the caret at the end once the text is in.
+  // oxlint-disable-next-line react/exhaustive-deps -- measure after each render and clear the selection once applied
   useLayoutEffect(() => {
     const textarea = textareaRef.current;
 

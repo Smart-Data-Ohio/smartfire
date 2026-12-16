@@ -1,10 +1,10 @@
-import type { CommandSchema } from "../../src/gen/CommandSchema.ts";
 /**
  * What the mock keeps for S2 beyond the S1 rooms and messages (threads, pins, saved items,
  * stars, scheduled messages, uploaded blobs) and the pure helpers that turn it into wire DTOs.
  */
 
 import type { Attachment } from "../../src/gen/Attachment.ts";
+import type { CommandSchema } from "../../src/gen/CommandSchema.ts";
 import type { DoNotDisturb } from "../../src/gen/DoNotDisturb.ts";
 import type { MessageDTO } from "../../src/gen/MessageDTO.ts";
 import type { MessagePage } from "../../src/gen/MessagePage.ts";

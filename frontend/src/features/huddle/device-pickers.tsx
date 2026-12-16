@@ -203,7 +203,6 @@ export function MeterBar({ level, label }: { readonly level: number; readonly la
   const clamped = Math.max(0, Math.min(100, level));
 
   return (
-    // biome-ignore lint/a11y/useSemanticElements: a <meter> can't take the animated fill the dock and device check share
     <div
       className="huddle-meter"
       role="meter"
