@@ -147,11 +147,15 @@ const EXPIRY_MS = new Map<StatusExpiry, number | null>([
 /** What the mock keeps beyond the world's users and stars. */
 interface State {
   settings: Settings;
-  library: NotificationSoundLibrary;
+  library: Omit<NotificationSoundLibrary, "revision" | "evaluatedAt">;
   nextSoundId: number;
   sessions: SessionInfo[];
   push: PushSubscriptionList;
   pushKeys: Map<number, CreatePushSubscription>;
+}
+
+function evaluationTime(now: number) {
+  return new Date(now).toISOString().replace("Z", "000000Z");
 }
 
 function initialState(world: World, now: number): State {
@@ -160,7 +164,7 @@ function initialState(world: World, now: number): State {
   return {
     settings: {
       revision: 0,
-      evaluatedAt: new Date(now).toISOString().replace("Z", "000000Z"),
+      evaluatedAt: evaluationTime(now),
       profile: {
         userId: VIEWER_ID,
         name: viewer?.accountName ?? "You",
@@ -385,7 +389,7 @@ export function createSettings(
 
     return {
       ...settings,
-      evaluatedAt: new Date(now).toISOString().replace("Z", "000000Z"),
+      evaluatedAt: evaluationTime(now),
       notifications: {
         ...settings.notifications,
         allowedPeople,
@@ -612,6 +616,12 @@ export function createSettings(
     return value;
   };
 
+  const soundLibrary = (): NotificationSoundLibrary => {
+    const { settings, library } = current();
+
+    return { ...library, revision: settings.revision, evaluatedAt: evaluationTime(ctx.now()) };
+  };
+
   const ownedSound = (id: number) => {
     const sound = current().library.sounds.find((each) => each.id === id);
 
@@ -633,7 +643,7 @@ export function createSettings(
       },
     }));
 
-    return ok(held.library);
+    return ok(soundLibrary());
   };
 
   const addSound = (body: Json | undefined) => {
@@ -642,10 +652,6 @@ export function createSettings(
     const signedId = stringField(body, "signedId") ?? "";
     const audio = uploadedAudio(ctx, uploads, signedId, true);
     const audioUrl = attachmentOf(audio).url;
-
-    if (library.sounds.some((sound) => sound.audioUrl === audioUrl)) {
-      throw validation("audio", "isn't an uploaded file");
-    }
 
     const name = (stringField(body, "name") ?? "").trim();
 
@@ -665,10 +671,11 @@ export function createSettings(
       createdAt: timestamp(ctx.now()),
     };
 
+    ctx.world().notificationSoundUploads.add(signedId);
     ctx.world().blobs.set(signedId, audio);
     held.library = { ...library, sounds: [...library.sounds, sound] };
 
-    return ok(held.library, 201);
+    return ok(soundLibrary(), 201);
   };
 
   const editSound = (id: number, body: Json | undefined) => {
@@ -680,7 +687,7 @@ export function createSettings(
       sounds: held.library.sounds.map((each) => (each.id === id ? sound : each)),
     };
 
-    return held.library.selectedId === id ? selectSound(sound) : ok(held.library);
+    return held.library.selectedId === id ? selectSound(sound) : ok(soundLibrary());
   };
 
   const deleteSound = (id: number) => {
@@ -692,7 +699,7 @@ export function createSettings(
       sounds: held.library.sounds.filter((each) => each !== sound),
     };
 
-    return held.library.selectedId === id ? selectSound(null) : ok(held.library);
+    return held.library.selectedId === id ? selectSound(null) : ok(soundLibrary());
   };
 
   const notifications = (body: Json | undefined) => {
@@ -1196,7 +1203,7 @@ export function createSettings(
       route("DELETE", /^\/settings\/banner$/, () => banner(undefined)),
       route("PATCH", /^\/settings\/appearance$/, ({ body }) => appearance(body)),
       route("PATCH", /^\/settings\/calls$/, ({ body }) => calls(body)),
-      route("GET", /^\/settings\/notification_sounds$/, () => ok(current().library)),
+      route("GET", /^\/settings\/notification_sounds$/, () => ok(soundLibrary())),
       route("POST", /^\/settings\/notification_sounds$/, ({ body }) => addSound(body)),
       route("PATCH", /^\/settings\/notification_sounds\/(\d+)$/, (request) =>
         editSound(firstId(request), request.body),

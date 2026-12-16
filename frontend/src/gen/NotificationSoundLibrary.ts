@@ -6,4 +6,4 @@ import type { NotificationSound } from "./NotificationSound";
  * viewer's sounds (oldest first), which one replaces the chime (`null` for the chime), and how
  * many they may keep.
  */
-export type NotificationSoundLibrary = { sounds: Array<NotificationSound>, selectedId: number | null, capacity: number, };
+export type NotificationSoundLibrary = { revision: number, evaluatedAt: string, sounds: Array<NotificationSound>, selectedId: number | null, capacity: number, };

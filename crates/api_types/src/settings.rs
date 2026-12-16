@@ -343,6 +343,8 @@ pub struct UpdateNotificationSound {
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct NotificationSoundLibrary {
+    pub revision: i64,
+    pub evaluated_at: String,
     pub sounds: Vec<NotificationSound>,
     pub selected_id: Option<i64>,
     pub capacity: i64,

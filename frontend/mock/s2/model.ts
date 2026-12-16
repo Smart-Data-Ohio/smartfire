@@ -119,6 +119,7 @@ export interface S2World {
   nextScheduledId: number;
   /** By signed id. */
   readonly blobs: Map<string, BlobRecord>;
+  readonly notificationSoundUploads: Set<string>;
   nextBlobId: number;
   nextAttachmentId: number;
   readonly legacyAttachmentIds: Set<number>;
@@ -152,6 +153,7 @@ export function emptyS2World(): S2World {
     scheduled: new Map(),
     nextScheduledId: 1,
     blobs: new Map(),
+    notificationSoundUploads: new Set(),
     nextBlobId: 1,
     nextAttachmentId: 1,
     legacyAttachmentIds: new Set(),

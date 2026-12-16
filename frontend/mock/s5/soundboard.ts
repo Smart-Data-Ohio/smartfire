@@ -51,7 +51,12 @@ export function uploadedAudio(
 
   const blob = ctx.world().blobs.get(signedId);
 
-  if (blob === undefined || blob.bytes === null || (personal && blob.uploadExpiresAt === 0)) {
+  if (
+    blob === undefined ||
+    blob.bytes === null ||
+    ctx.world().notificationSoundUploads.has(signedId) ||
+    (personal && blob.uploadExpiresAt === 0)
+  ) {
     throw invalid([["audio", "isn't an uploaded file"]]);
   }
 

@@ -40,7 +40,14 @@ it("publishes the selected sound, its volume and the return to the chime", async
   const { server } = harness();
   const events = collect(server);
 
-  expect(await get(server, SOUNDS)).toEqual({ sounds: [], selectedId: null, capacity: 20 });
+  const initial = await get<Settings>(server, SETTINGS);
+  expect(await get(server, SOUNDS)).toEqual({
+    sounds: [],
+    selectedId: null,
+    capacity: 20,
+    revision: initial.revision,
+    evaluatedAt: initial.evaluatedAt,
+  });
   const signedId = await upload(server);
 
   const added = await expectStatus<NotificationSoundLibrary>(
@@ -77,7 +84,14 @@ it("publishes the selected sound, its volume and the return to the chime", async
   await expectStatus(server, "PUT", SELECT, choice, 200);
   const removed = await expectStatus<NotificationSoundLibrary>(server, "DELETE", path, null, 200);
 
-  expect(removed).toEqual({ sounds: [], selectedId: null, capacity: 20 });
+  const final = await get<Settings>(server, SETTINGS);
+  expect(removed).toEqual({
+    sounds: [],
+    selectedId: null,
+    capacity: 20,
+    revision: final.revision,
+    evaluatedAt: final.evaluatedAt,
+  });
   expect(await get(server, SOUNDS)).toEqual(removed);
   expect(events.map((event) => event.type)).toEqual(Array(5).fill("settings.updated"));
 
@@ -193,4 +207,20 @@ it("recognizes audio from stored bytes even when the upload declared another typ
 
     expect(audio.contentType).toBe(type);
   }
+});
+
+it("retains a private upload claim after the sound is deleted", async () => {
+  const { server } = harness();
+  const input = { signedId: await upload(server), name: "Bell" };
+  const created = await expectStatus<NotificationSoundLibrary>(server, "POST", SOUNDS, input, 201);
+  await expectStatus(server, "POST", SOUNDS, input, 422);
+  await expectStatus(server, "DELETE", `${SOUNDS}/${created.sounds[0]?.id}`, null, 200);
+  await expectStatus(server, "POST", SOUNDS, input, 422);
+  await expectStatus(
+    server,
+    "POST",
+    "/api/v1/admin/soundboard/sounds",
+    { ...input, volume: 1, emoji: null },
+    422,
+  );
 });

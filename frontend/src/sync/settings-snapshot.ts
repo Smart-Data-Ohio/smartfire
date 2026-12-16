@@ -1,9 +1,12 @@
+import type { NotificationSoundLibrary } from "../gen/NotificationSoundLibrary.ts";
 import type { Settings } from "../gen/Settings.ts";
 import { applyAccountAppearance } from "../lib/appearance.ts";
-import { compareSnapshots } from "../store/snapshot-order.ts";
+import { compareSnapshots, type SnapshotVersion } from "../store/snapshot-order.ts";
 import { mutations, store } from "../store/store.ts";
 
 let latestSettings: Settings | null = null;
+
+let latestVersion: SnapshotVersion | null = null;
 
 let epoch = 0;
 
@@ -15,6 +18,7 @@ export function settingsEpoch(): number {
 export function beginSettingsEpoch(): void {
   epoch += 1;
   latestSettings = null;
+  latestVersion = null;
   store.setState((state) => ({
     me:
       state.me === null
@@ -29,9 +33,11 @@ export function beginSettingsEpoch(): void {
 /** Settings pages and membership writes share the same server revision ordering. */
 export function applySettingsSnapshot(next: Settings): Settings {
   if (
-    latestSettings?.profile.userId !== next.profile.userId ||
-    compareSnapshots(next, latestSettings) >= 0
+    (latestSettings !== null && latestSettings.profile.userId !== next.profile.userId) ||
+    latestVersion === null ||
+    compareSnapshots(next, latestVersion) >= 0
   ) {
+    latestVersion = next;
     latestSettings = next;
     const held = store.getState().me;
 
@@ -56,5 +62,19 @@ export function applySettingsSnapshot(next: Settings): Settings {
     mutations.setNotificationPreferences(next.notifications, next.evaluatedAt);
   }
 
-  return latestSettings;
+  return latestSettings ?? next;
+}
+
+export function settingsViewer(): number | undefined {
+  return store.getState().me?.user.id ?? latestSettings?.profile.userId;
+}
+
+export function applyNotificationSoundLibraryPlayback(library: NotificationSoundLibrary): boolean {
+  if (latestVersion !== null && compareSnapshots(library, latestVersion) < 0) return false;
+
+  latestVersion = { revision: library.revision, evaluatedAt: library.evaluatedAt };
+  const selected = library.sounds.find((sound) => sound.id === library.selectedId);
+  mutations.setMessageSoundPlayback(selected?.audioUrl ?? null, selected?.volume ?? 100);
+
+  return true;
 }

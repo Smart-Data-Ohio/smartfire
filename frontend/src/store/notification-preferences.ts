@@ -194,6 +194,19 @@ export function sameNotificationSettings(
   right: NotificationSettings,
 ): boolean {
   return (
+    left.messageSound === right.messageSound &&
+    left.messageSoundUrl === right.messageSoundUrl &&
+    left.messageSoundVolume === right.messageSoundVolume &&
+    left.messageChimeVolume === right.messageChimeVolume &&
+    sameNotificationPolicy(left, right)
+  );
+}
+
+export function sameNotificationPolicy(
+  left: NotificationSettings,
+  right: NotificationSettings,
+): boolean {
+  return (
     left.defaultNotificationLevel === right.defaultNotificationLevel &&
     left.dndEnabled === right.dndEnabled &&
     left.quietHoursEnabled === right.quietHoursEnabled &&
@@ -201,10 +214,6 @@ export function sameNotificationSettings(
     left.quietHoursEnd === right.quietHoursEnd &&
     left.meetingDndEnabled === right.meetingDndEnabled &&
     left.oooNotifyEnabled === right.oooNotifyEnabled &&
-    left.messageSound === right.messageSound &&
-    left.messageSoundUrl === right.messageSoundUrl &&
-    left.messageSoundVolume === right.messageSoundVolume &&
-    left.messageChimeVolume === right.messageChimeVolume &&
     sameEntries(left.roomNotificationLevels, right.roomNotificationLevels) &&
     sameEntries(left.roomMuteUntil, right.roomMuteUntil) &&
     sameEntries(left.roomCategoryMuteUntil, right.roomCategoryMuteUntil) &&

@@ -213,13 +213,15 @@ const SETTINGS = "/api/v1/settings";
 
 const LIBRARY = `${SETTINGS}/notification_sounds`;
 
-function delayFirstPatch() {
+function delayFirstPatch(failDelete = false) {
   const gate = Promise.withResolvers<void>();
   const started = Promise.withResolvers<void>();
   const patches: (number | null)[] = [];
   const handle = network.server.handle;
 
   vi.spyOn(network.server, "handle").mockImplementation(async (request) => {
+    if (failDelete && request.method === "DELETE") return { status: 503, json: null };
+
     if (request.method === "PATCH") {
       patches.push(
         intField(request.body, "volume") ?? intField(request.body, "messageChimeVolume"),
@@ -242,6 +244,7 @@ it.each([
   ["Built-in chime", 70],
 ] as const)("serializes %s saves and sends only the last queued drag", async (label, first) => {
   await setup();
+  const reads = vi.spyOn(settings, "notificationSounds");
   const slider = screen.getByRole("slider", { name: `Volume for ${label}` });
   const held = delayFirstPatch();
   vi.useFakeTimers();
@@ -264,6 +267,7 @@ it.each([
   if (label === "Bell") {
     expect((await settings.notificationSounds()).sounds[0]?.volume).toBe(0);
   } else {
+    expect(reads).not.toHaveBeenCalled();
     expect((await get<Settings>(network.server, SETTINGS)).notifications.messageChimeVolume).toBe(
       0,
     );
@@ -485,4 +489,57 @@ it("reports a failed preview", async () => {
   });
   fireEvent.click(screen.getByRole("button", { name: "Preview Bell" }));
   await waitFor(() => expect(toastSnapshot().at(-1)?.title).toBe("Couldn't play Bell"));
+});
+
+it("shows a new sound after reopening during its direct upload", async () => {
+  const { initial, container, unmount } = await setup();
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const handle = network.server.handleBinary;
+
+  vi.spyOn(network.server, "handleBinary").mockImplementationOnce(async (request) => {
+    started.resolve();
+    await release.promise;
+
+    return handle(request);
+  });
+  const picker = container.querySelector('input[type="file"]');
+
+  if (picker === null) throw new Error("Missing file picker");
+  const file = new File([new Uint8Array(tinyWav(440))], "Chirp.wav", { type: "audio/wav" });
+  fireEvent.change(picker, { target: { files: [file] } });
+  fireEvent.click(screen.getByRole("button", { name: "Save sound" }));
+  await started.promise;
+  unmount();
+  render(section(initial));
+
+  try {
+    await screen.findByRole("radio", { name: "Horn" });
+    expect(screen.getAllByRole("radio")).toHaveLength(3);
+  } finally {
+    release.resolve();
+  }
+
+  expect(await screen.findByRole("radio", { name: "Chirp" })).toBeTruthy();
+  expect(screen.getAllByRole("radio")).toHaveLength(4);
+});
+
+it("only reports deletion when it supersedes queued edits and fails", async () => {
+  const { slider } = await setup();
+  const held = delayFirstPatch(true);
+  vi.useFakeTimers();
+  edit(slider, 65);
+  await rest();
+  await held.started;
+
+  for (const volume of [35, 0]) {
+    edit(slider, volume);
+    await rest();
+  }
+
+  deleteBell();
+  await act(async () => held.release());
+  await rest();
+  expect(held.patches).toEqual([65]);
+  expect(toastSnapshot().map((entry) => entry.title)).toEqual(["Couldn't delete Bell"]);
 });

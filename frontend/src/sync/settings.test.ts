@@ -890,6 +890,20 @@ it("reads the sidebar again only when a settings reread changes the preferences"
     expect(store.getState().sidebar.notificationPreferences).toBe(first);
     expect(reads).toEqual([]);
 
+    if (first === undefined) throw new Error("Missing preferences");
+    mutations.setNotificationPreferences(
+      {
+        ...first,
+        messageSound: !first.messageSound,
+        messageSoundUrl: "/bell",
+        messageSoundVolume: 40,
+        messageChimeVolume: 15,
+      },
+      new Date().toISOString(),
+    );
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    expect(reads).toEqual([]);
+
     // A real change (a new mute deadline) reads the sidebar and the badge again.
     await settings.updateNotifications({ roomMute: { roomId, duration: "minutes15" } });
     await vi.waitFor(() =>
@@ -965,4 +979,151 @@ it("ends a timed mute on time when a new server time sample moves its deadline c
     stop();
     await settings.updateNotifications({ roomMute: { roomId, duration: "off" } });
   }
+});
+
+function soundLibrary(revision: number, evaluatedAt: string) {
+  return {
+    revision,
+    evaluatedAt,
+    capacity: 20,
+    selectedId: 1,
+    sounds: [
+      { id: 1, name: "Bell", audioUrl: "/bell", volume: 85, createdAt: evaluatedAt },
+      { id: 2, name: "Horn", audioUrl: "/horn", volume: 20, createdAt: evaluatedAt },
+    ],
+  };
+}
+
+it("keeps a newer settings.updated mute when an unselected volume reply arrives late", async () => {
+  const initial = await settings.load();
+  const library = soundLibrary(initial.revision + 1, initial.evaluatedAt);
+  const started = held<void>();
+  const gate = held<void>();
+
+  intercept = async () => {
+    started.release();
+    await gate.promise;
+
+    return new Response(JSON.stringify(library));
+  };
+
+  const edit = settings.setNotificationSoundVolume(2, 20);
+  await started.promise;
+  applySettingsSnapshot({
+    ...initial,
+    revision: library.revision + 1,
+    notifications: { ...initial.notifications, messageSoundUrl: "/bell", messageSoundVolume: 0 },
+  });
+  gate.release();
+  await edit;
+  expect(store.getState().sidebar.notificationPreferences?.messageSoundVolume).toBe(0);
+});
+
+it("accepts playback from a newer settings read started before the selection", async () => {
+  const initial = await settings.load();
+  const library = soundLibrary(initial.revision + 1, initial.evaluatedAt);
+  const started = held<void>();
+  const gate = held<void>();
+
+  const newer = {
+    ...initial,
+    revision: library.revision + 1,
+    notifications: { ...initial.notifications, messageSoundUrl: "/horn", messageSoundVolume: 0 },
+  };
+
+  intercept = async (input) => {
+    if (String(input).endsWith("/settings")) {
+      started.release();
+      await gate.promise;
+
+      return new Response(JSON.stringify(newer));
+    }
+
+    return new Response(JSON.stringify(library));
+  };
+
+  const read = settings.load();
+  await started.promise;
+  await settings.selectNotificationSound(1);
+  gate.release();
+  await read;
+  expect(store.getState().sidebar.notificationPreferences).toMatchObject({
+    messageSoundUrl: "/horn",
+    messageSoundVolume: 0,
+  });
+});
+
+it("rejects an older revision but accepts a later evaluation of the library revision", async () => {
+  const initial = await settings.load();
+  const library = soundLibrary(initial.revision + 1, initial.evaluatedAt);
+  intercept = async () => new Response(JSON.stringify(library));
+  await settings.selectNotificationSound(1);
+  applySettingsSnapshot(initial);
+  expect(store.getState().sidebar.notificationPreferences?.messageSoundVolume).toBe(85);
+
+  const sameRevision = {
+    ...initial,
+    revision: library.revision,
+    evaluatedAt: "2099-01-01T00:00:00.000000000Z",
+    notifications: { ...initial.notifications, messageSoundUrl: "/bell", messageSoundVolume: 65 },
+  };
+
+  expect(applySettingsSnapshot(sameRevision)).toBe(sameRevision);
+  expect(store.getState().sidebar.notificationPreferences?.messageSoundVolume).toBe(65);
+});
+
+it("keeps the new epoch's pending deletion when an earlier deletion settles", async () => {
+  const started = held<void>();
+  const first = held<void>();
+  const second = held<void>();
+  let calls = 0;
+
+  intercept = async () => {
+    calls += 1;
+    started.release();
+    await (calls === 1 ? first.promise : second.promise);
+
+    return new Response(JSON.stringify(soundLibrary(1, "2026-12-15T00:00:00.000000000Z")));
+  };
+
+  const old = settings.removeNotificationSound(2);
+  const rejected = expect(old).rejects.toThrow("Settings changed");
+  await started.promise;
+  beginSettingsEpoch();
+  const current = settings.removeNotificationSound(2);
+
+  try {
+    expect(current).not.toBe(old);
+    first.release();
+    await rejected;
+    expect(settings.removeNotificationSound(2)).toBe(current);
+    expect(await settings.setNotificationSoundVolume(2, 20)).toBeNull();
+  } finally {
+    first.release();
+    second.release();
+    await current;
+  }
+
+  expect(calls).toBe(2);
+});
+
+it("never creates a sound for a different viewer after an upload", async () => {
+  const initial = await settings.load();
+  const upload = held<string>();
+  const post = vi.fn(fetch);
+  intercept = post;
+
+  const create = settings.uploadNotificationSound(
+    new File([""], "Bell.wav"),
+    "Bell",
+    () => upload.promise,
+  );
+
+  applySettingsSnapshot({
+    ...initial,
+    profile: { ...initial.profile, userId: initial.profile.userId + 1 },
+  });
+  upload.release("previous-viewer");
+  await expect(create).rejects.toThrow("Settings changed");
+  expect(post).not.toHaveBeenCalled();
 });

@@ -85,6 +85,7 @@ beforeEach(() => {
   played.length = 0;
   elements.length = 0;
   fetchSound.mockClear();
+  contextCreated.mockClear();
   vi.stubGlobal("fetch", fetchSound);
   let next = 0;
   vi.spyOn(URL, "createObjectURL").mockImplementation(() => `blob:${++next}`);

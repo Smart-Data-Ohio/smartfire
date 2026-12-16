@@ -103,11 +103,11 @@ async fn deleting_the_selected_sound_goes_back_to_the_chime() {
     sync.welcome().await;
     let reply = write(&mut b, Method::PUT, SELECT, json!({"soundId": drop})).await;
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
-    assert_eq!(
-        parse::<api::NotificationSoundLibrary>(&reply).selected_id,
-        Some(drop)
-    );
+    let choice: api::NotificationSoundLibrary = parse(&reply);
+    assert_eq!(choice.selected_id, Some(drop));
     let selected = assert_settings_updated(&mut b, &mut sync, before.revision).await;
+    assert_eq!(choice.revision, selected.revision);
+    assert_eq!(choice.evaluated_at, selected.evaluated_at);
     assert!(selected.notifications.message_sound_url.is_some());
 
     let reply = b
@@ -129,6 +129,8 @@ async fn deleting_the_selected_sound_goes_back_to_the_chime() {
     );
     assert_eq!(library.selected_id, None);
     let deleted = assert_settings_updated(&mut b, &mut sync, selected.revision).await;
+    assert_eq!(library.revision, deleted.revision);
+    assert_eq!(library.evaluated_at, deleted.evaluated_at);
     assert_eq!(deleted.notifications.message_sound_url, None);
     let saved = a
         .db()

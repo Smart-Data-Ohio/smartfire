@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useId, useRef, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from "react";
 import type { NotificationSound } from "../../gen/NotificationSound.ts";
 import type { NotificationSoundLibrary } from "../../gen/NotificationSoundLibrary.ts";
 import { useStore } from "../../store/store.ts";
@@ -185,13 +185,7 @@ function SoundRow({
  * Uploading: a button opens the file picker, and a chosen file shows a short form to name it
  * (prefilled from the file) and save it.
  */
-function UploadSound({
-  full,
-  onAdd,
-}: {
-  readonly full: boolean;
-  readonly onAdd: (name: string, signedId: string) => Promise<void>;
-}) {
+function UploadSound({ full }: { readonly full: boolean }) {
   const [file, setFile] = useState<File | null>(null);
   const [name, setName] = useState("");
   const [fields, setFields] = useState<Fields>({});
@@ -215,24 +209,22 @@ function UploadSound({
     setFields({});
     void track(
       "add",
-      uploaded(file)
-        .then((signedId) => onAdd(name, signedId))
-        .then(
-          () => {
-            reset();
-            toast({ title: "Sound added", tone: "success" });
-          },
-          (error: Error) => {
-            const named = fieldsOf(error);
+      settingsActions.uploadNotificationSound(file, name, uploaded).then(
+        () => {
+          reset();
+          toast({ title: "Sound added", tone: "success" });
+        },
+        (error: Error) => {
+          const named = fieldsOf(error);
 
-            if (Object.keys(named).length > 0) {
-              setFields(named);
-              setAttempt((count) => count + 1);
-            } else {
-              toastFailure("Couldn't add the sound", error);
-            }
-          },
-        ),
+          if (Object.keys(named).length > 0) {
+            setFields(named);
+            setAttempt((count) => count + 1);
+          } else {
+            toastFailure("Couldn't add the sound", error);
+          }
+        },
+      ),
     );
   };
 
@@ -326,53 +318,77 @@ export function NotificationSounds() {
     useStore((state) => state.sidebar.notificationPreferences) ?? settings.notifications;
 
   const { messageSoundUrl, messageSoundVolume, messageChimeVolume } = preferences;
-  const lastChimeVolume = useRef(messageChimeVolume);
   const { busy, track } = useBusy();
   const group = useId();
   const preview = useRef<AbortController | null>(null);
   const sequence = useRef(0);
-  const applied = useRef<{ sequence: number; library: NotificationSoundLibrary } | null>(null);
+  const applied = useRef<NotificationSoundLibrary | null>(null);
 
-  useEffect(() => () => preview.current?.abort(), []);
+  const reload = useCallback(() => {
+    const request = ++sequence.current;
+    settingsActions.notificationSounds().then(
+      (loaded) => {
+        if (request !== sequence.current) return;
+        applied.current = loaded;
+        setLibrary(loaded);
+        setFailed(false);
+      },
+      () => {
+        if (request === sequence.current) setFailed(true);
+      },
+    );
+  }, []);
 
   useEffect(() => {
-    if (failed) return;
+    const unsubscribe = settingsActions.subscribeNotificationSoundLibrary((next, current) => {
+      if (!current) {
+        reload();
 
-    const previous = applied.current?.library;
+        return;
+      }
+
+      const previous = applied.current;
+      const before = previous?.sounds.find((sound) => sound.id === previous.selectedId);
+      const after = next.sounds.find((sound) => sound.id === next.selectedId);
+
+      sequence.current += 1;
+      applied.current = next;
+      setLibrary(next);
+      setFailed(false);
+
+      if (before?.id !== after?.id || before?.volume !== after?.volume) {
+        settingsActions.load().then(replace, () => undefined);
+      }
+    });
+
+    return unsubscribe;
+  }, [reload, replace]);
+
+  useEffect(
+    () => () => {
+      sequence.current += 1;
+      preview.current?.abort();
+    },
+    [],
+  );
+
+  useEffect(() => {
+    const previous = applied.current;
     const selected = previous?.sounds.find((sound) => sound.id === previous.selectedId);
 
     if (
-      previous !== undefined &&
-      (selected?.audioUrl ?? null) === messageSoundUrl &&
-      (selected?.volume ?? 100) === messageSoundVolume &&
-      lastChimeVolume.current === messageChimeVolume
-    )
-      return;
-
-    let live = true;
-    const request = sequence.current;
-
-    settingsActions.notificationSounds().then(
-      (loaded) => {
-        if (!live || request !== sequence.current) return;
-        lastChimeVolume.current = messageChimeVolume;
-        applied.current = { sequence: request, library: loaded };
-        setLibrary(loaded);
-      },
-      () => {
-        if (live && request === sequence.current) setFailed(true);
-      },
-    );
-
-    return () => {
-      live = false;
-    };
-  }, [failed, messageSoundUrl, messageSoundVolume, messageChimeVolume]);
+      previous === null ||
+      (selected?.audioUrl ?? null) !== messageSoundUrl ||
+      (selected?.volume ?? 100) !== messageSoundVolume
+    ) {
+      reload();
+    }
+  }, [reload, messageSoundUrl, messageSoundVolume]);
 
   const retry = failed ? (
     <div role="alert" className="settings-actions">
       <span className="text-muted">Your notification sounds couldn't load.</span>
-      <Button variant="secondary" size="sm" onClick={() => setFailed(false)}>
+      <Button variant="secondary" size="sm" onClick={reload}>
         Retry
       </Button>
     </div>
@@ -399,44 +415,21 @@ export function NotificationSounds() {
     }
   };
 
-  const apply = async (write: Promise<NotificationSoundLibrary>) => {
-    const request = ++sequence.current;
-    const next = await write;
-
-    if (applied.current !== null && request < applied.current.sequence) return;
-
-    const previous = applied.current?.library ?? library;
-
-    applied.current = { sequence: request, library: next };
-    setLibrary(next);
-
-    // The write already succeeded. A failed refresh must leave the new library in place.
-    const before = previous.sounds.find((sound) => sound.id === previous.selectedId);
-    const after = next.sounds.find((sound) => sound.id === next.selectedId);
-
-    if (before?.id !== after?.id || before?.volume !== after?.volume) {
-      settingsActions.load().then(replace, () => undefined);
-    }
-  };
-
   const choose = (soundId: number | null) => {
-    void track("select", apply(settingsActions.selectNotificationSound(soundId))).catch((error) =>
+    void track("select", settingsActions.selectNotificationSound(soundId)).catch((error) =>
       toastFailure("Couldn't change the sound", error),
     );
   };
 
   const saveVolume = async (sound: NotificationSound, volume: number) => {
     // Deleting a row also unmounts its slider. There is nothing left to save in that case.
-    if (
-      applied.current !== null &&
-      !applied.current.library.sounds.some((each) => each.id === sound.id)
-    ) {
+    if (applied.current !== null && !applied.current.sounds.some((each) => each.id === sound.id)) {
       return;
     }
 
-    await apply(settingsActions.setNotificationSoundVolume(sound.id, volume)).catch((error) =>
-      toastFailure(`Couldn't change the volume of ${sound.name}`, error),
-    );
+    await settingsActions
+      .setNotificationSoundVolume(sound.id, volume)
+      .catch((error) => toastFailure(`Couldn't change the volume of ${sound.name}`, error));
   };
 
   const saveChimeVolume = (messageChimeVolume: number) =>
@@ -445,7 +438,7 @@ export function NotificationSounds() {
       .then(replace, (error) => toastFailure("Couldn't change the chime's volume", error));
 
   const remove = (sound: NotificationSound) => {
-    void track(`remove-${sound.id}`, apply(settingsActions.removeNotificationSound(sound.id))).then(
+    void track(`remove-${sound.id}`, settingsActions.removeNotificationSound(sound.id)).then(
       () => toast({ title: `Deleted ${sound.name}`, tone: "success" }),
       (error) => toastFailure(`Couldn't delete ${sound.name}`, error),
     );
@@ -482,10 +475,7 @@ export function NotificationSounds() {
           ))}
         </ul>
       </fieldset>
-      <UploadSound
-        full={library.sounds.length >= library.capacity}
-        onAdd={(name, signedId) => apply(settingsActions.addNotificationSound(name, signedId))}
-      />
+      <UploadSound full={library.sounds.length >= library.capacity} />
       <Confirm
         ask={
           removing === null

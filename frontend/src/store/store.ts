@@ -354,6 +354,24 @@ export const mutations = {
   setWorkspaceStyles: (css: string | null) => apply((state) => setWorkspaceStyles(state, css)),
   setWorkspaceBranding: (branding: WorkspaceBranding) =>
     apply((state) => setWorkspaceBranding(state, branding)),
+  setMessageSoundPlayback: (messageSoundUrl: string | null, messageSoundVolume: number) =>
+    apply((state) => {
+      const held = state.sidebar.notificationPreferences;
+
+      if (
+        held === undefined ||
+        (held.messageSoundUrl === messageSoundUrl && held.messageSoundVolume === messageSoundVolume)
+      )
+        return state;
+
+      return {
+        ...state,
+        sidebar: {
+          ...state.sidebar,
+          notificationPreferences: { ...held, messageSoundUrl, messageSoundVolume },
+        },
+      };
+    }),
   setNotificationPreferences: (
     notificationPreferences: NotificationSettings,
     evaluatedAt: string,

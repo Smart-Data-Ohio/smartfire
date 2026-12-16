@@ -84,11 +84,12 @@ pub(crate) fn selected_sound(
 
 async fn reply_library(c: &mut Ctx, user_id: i64, status: StatusCode) -> Result {
     let storage = c.app().storage.clone();
+    let now = c.now();
     let library = c
         .app()
         .db
         .read_snapshot(move |conn| {
-            let selected = NotificationPreferences::load(conn, user_id)?.message_sound_id;
+            let preferences = NotificationPreferences::load(conn, user_id)?;
             let sounds = NotificationSound::list_for_user(conn, user_id)?
                 .into_iter()
                 .filter_map(|sound| {
@@ -105,8 +106,12 @@ async fn reply_library(c: &mut Ctx, user_id: i64, status: StatusCode) -> Result 
                         .transpose()
                 })
                 .collect::<campfire_db::Result<Vec<_>>>()?;
-            let selected_id = selected.filter(|id| sounds.iter().any(|sound| sound.id == *id));
+            let selected_id = preferences
+                .message_sound_id
+                .filter(|id| sounds.iter().any(|sound| sound.id == *id));
             Ok(api::NotificationSoundLibrary {
+                revision: preferences.settings_revision,
+                evaluated_at: campfire_db::Timestamp::from_jiff(now).to_evaluation_time(),
                 sounds,
                 selected_id,
                 capacity: CAPACITY,
@@ -196,7 +201,7 @@ async fn create_sound(c: &mut Ctx) -> Result {
         .db
         .read(move |conn| own_upload(conn, id, user_id))
         .await
-        .unwrap_or(false)
+        .map_err(db_error)?
     {
         return Err(fail(c, validation("audio", "isn't an uploaded file")));
     }
