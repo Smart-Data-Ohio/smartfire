@@ -233,8 +233,7 @@ pub use settings::{
     RoomMuteUpdate, RoomNotificationUpdate, SelectNotificationSound, SessionInfo, SessionList,
     Settings, StatusExpiry, StatusSettings, TimeZoneChoice, TwoFactorChange, TwoFactorSettings,
     UpdateAppearance, UpdateAvatar, UpdateCalls, UpdateNotificationSound, UpdateNotifications,
-    UpdateProfile,
-    UpdateProfileBanner, UpdateStatus,
+    UpdateProfile, UpdateProfileBanner, UpdateStatus,
 };
 pub use sidebar::{RoomCategory, Sidebar, SidebarLastMessage, SidebarRow, SidebarRowRemoved};
 pub use slack::{

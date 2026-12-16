@@ -47,13 +47,7 @@ impl Blob {
         .or_not_found("ActiveStorage::Blob")
     }
 
-    /// Catalog media stays in its catalog; signed identities cannot restore revoked private media.
-    pub fn reusable_by(
-        conn: &Connection,
-        blob_id: i64,
-        user_id: i64,
-        record_type: &str,
-    ) -> Result<bool> {
+    fn root_ids(conn: &Connection, blob_id: i64) -> Result<String> {
         let roots: Vec<i64> = crate::sql::query_all(
             conn,
             "WITH RECURSIVE roots(id) AS (VALUES (?1) UNION SELECT v.blob_id FROM active_storage_attachments a JOIN active_storage_variant_records v ON v.id=a.record_id JOIN roots r ON r.id=a.blob_id WHERE a.record_type='ActiveStorage::VariantRecord' AND a.name='image' UNION SELECT a.record_id FROM active_storage_attachments a JOIN roots r ON r.id=a.blob_id WHERE a.record_type='ActiveStorage::Blob' AND a.name='preview_image') SELECT b.id FROM roots r JOIN active_storage_blobs b ON b.id=r.id",
@@ -63,7 +57,35 @@ impl Blob {
         if !roots.contains(&blob_id) {
             return Err(crate::Error::RecordNotFound("ActiveStorage::Blob"));
         }
-        let ids = serde_json::json!(roots).to_string();
+        Ok(serde_json::json!(roots).to_string())
+    }
+
+    fn includes_notification_sound(conn: &Connection, ids: &str) -> Result<bool> {
+        crate::sql::exists(
+            conn,
+            "SELECT 1 FROM active_storage_blobs b WHERE b.id IN (SELECT value FROM json_each(?1))
+             AND json_extract(b.metadata, '$.notification_sound_owner') IS NOT NULL
+             UNION ALL SELECT 1 FROM active_storage_attachments a
+             WHERE a.blob_id IN (SELECT value FROM json_each(?1)) AND a.record_type='NotificationSound'",
+            [ids],
+        )
+    }
+
+    pub fn is_notification_sound(conn: &Connection, blob_id: i64) -> Result<bool> {
+        Self::includes_notification_sound(conn, &Self::root_ids(conn, blob_id)?)
+    }
+
+    /// Catalog media stays in its catalog; signed identities cannot restore revoked private media.
+    pub fn reusable_by(
+        conn: &Connection,
+        blob_id: i64,
+        user_id: i64,
+        record_type: &str,
+    ) -> Result<bool> {
+        let ids = Self::root_ids(conn, blob_id)?;
+        if record_type != "NotificationSound" && Self::includes_notification_sound(conn, &ids)? {
+            return Ok(false);
+        }
         if record_type != "Sticker" {
             // Reattaching catalog media would let message privacy and purging affect the sticker.
             let catalog_image: bool = conn.query_row(

@@ -19,6 +19,7 @@ use campfire_storage::Storage;
 
 use crate::admin::{body, viewer};
 use crate::dto::time;
+use crate::error::{fail, validation};
 
 pub fn routes() -> Router<Kit> {
     Router::new()
@@ -86,7 +87,7 @@ async fn reply_library(c: &mut Ctx, user_id: i64, status: StatusCode) -> Result 
     let library = c
         .app()
         .db
-        .read(move |conn| {
+        .read_snapshot(move |conn| {
             let selected = NotificationPreferences::load(conn, user_id)?.message_sound_id;
             let sounds = NotificationSound::list_for_user(conn, user_id)?
                 .into_iter()
@@ -135,10 +136,13 @@ fn save_selection(
 }
 
 /// Tells the person's open tabs their notification settings changed (the chime's sound).
-async fn broadcast_settings(c: &mut Ctx, user_id: i64) -> Result<()> {
-    let settings = crate::settings::load(c, user_id).await?;
-    campfire_app::cable::sync::settings_updated(&c.app().cable, settings);
-    Ok(())
+async fn broadcast_settings(c: &mut Ctx, user_id: i64) {
+    match crate::settings::load(c, user_id).await {
+        Ok(settings) => campfire_app::cable::sync::settings_updated(&c.app().cable, settings),
+        Err(error) => {
+            tracing::warn!(%error, user_id, "could not broadcast saved notification settings")
+        }
+    }
 }
 
 async fn list_sounds(c: &mut Ctx) -> Result {
@@ -146,44 +150,66 @@ async fn list_sounds(c: &mut Ctx) -> Result {
     reply_library(c, user.id, StatusCode::OK).await
 }
 
+fn own_upload(conn: &Connection, blob_id: i64, user_id: i64) -> campfire_db::Result<bool> {
+    Ok(conn.query_row_cached(
+        "SELECT EXISTS(SELECT 1 FROM active_storage_blobs b WHERE b.id = ?1
+         AND json_extract(b.metadata, '$.uploader_id') = ?2
+         AND json_extract(b.metadata, '$.notification_sound_owner') IS NULL
+         AND NOT EXISTS (SELECT 1 FROM active_storage_attachments a WHERE a.blob_id = b.id))",
+        [blob_id, user_id],
+        |row| row.get(0),
+    )?)
+}
+
+fn claim_own_audio(
+    tx: &campfire_db::Tx<'_>,
+    blob: &campfire_storage::Blob,
+    user_id: i64,
+) -> campfire_db::Result<()> {
+    // Probing happens outside the write transaction. Recheck before claiming the upload.
+    if !own_upload(tx.conn(), blob.id, user_id)? {
+        let mut errors = Errors::default();
+        errors.add("audio", "isn't an uploaded file");
+        return Err(campfire_db::Error::RecordInvalid(errors));
+    }
+    // The owner must outlive the attachment until the purge job deletes the bytes.
+    tx.conn().execute_cached(
+        "UPDATE active_storage_blobs SET content_type=?1,
+         metadata=json_set(COALESCE(NULLIF(metadata, ''), '{}'), '$.notification_sound_owner', ?2)
+         WHERE id=?3",
+        rusqlite::params![blob.content_type, user_id, blob.id],
+    )?;
+    Ok(())
+}
+
 async fn create_sound(c: &mut Ctx) -> Result {
-    let user = viewer(c).await?;
+    let user_id = viewer(c).await?.id;
     let input: api::CreateNotificationSound = body(c).await?;
+    let id = campfire_storage::paths::verify_signed_blob_id(
+        &*c.app().storage.verifier,
+        &input.signed_id,
+        c.app().clock.now(),
+    )
+    .ok_or_else(|| fail(c, validation("audio", "isn't an uploaded file")))?;
+    if !c
+        .app()
+        .db
+        .read(move |conn| own_upload(conn, id, user_id))
+        .await
+        .unwrap_or(false)
+    {
+        return Err(fail(c, validation("audio", "isn't an uploaded file")));
+    }
     let blob = crate::soundboard::uploaded_audio(c, &input.signed_id).await?;
-    let user_id = user.id;
     c.app()
         .db
         .write(move |tx| {
-            // The audio probe runs outside this transaction, so check ownership at attachment time.
-            let uploader = campfire_storage::Blob::find(tx.conn(), blob.id)
-                .map_err(attachments::storage_error)?
-                .and_then(|current| {
-                    current
-                        .metadata
-                        .get("uploader_id")
-                        .and_then(campfire_storage::Json::as_i64)
-                });
-            let attached: bool = tx.conn().query_row_cached(
-                "SELECT EXISTS(SELECT 1 FROM active_storage_attachments WHERE blob_id = ?1)",
-                [blob.id],
-                |row| row.get(0),
-            )?;
-            if uploader != Some(user_id) || attached {
-                let mut errors = Errors::default();
-                errors.add("audio", "isn't an uploaded file");
-                return Err(campfire_db::Error::RecordInvalid(errors));
-            }
-
+            claim_own_audio(tx, &blob, user_id)?;
             let facts = AudioFacts {
                 content_type: blob.content_type().to_owned(),
                 byte_size: blob.byte_size,
             };
             let sound = NotificationSound::create(tx, user_id, &input.name, &facts)?;
-            // The shared attachment saver skips updates for blobs already marked identified.
-            tx.conn().execute_cached(
-                "UPDATE active_storage_blobs SET content_type=? WHERE id=?",
-                rusqlite::params![blob.content_type, blob.id],
-            )?;
             attachments::assign(
                 tx,
                 Record::notification_sound(sound.id),
@@ -225,7 +251,7 @@ async fn update_sound(c: &mut Ctx) -> Result {
         .map_err(db_error)?;
     // The chosen sound's volume is part of the settings every open tab plays from.
     if selected {
-        broadcast_settings(c, user_id).await?;
+        broadcast_settings(c, user_id).await;
     }
     reply_library(c, user_id, StatusCode::OK).await
 }
@@ -251,7 +277,7 @@ async fn delete_sound(c: &mut Ctx) -> Result {
         .await
         .map_err(db_error)?;
     if was_selected {
-        broadcast_settings(c, user_id).await?;
+        broadcast_settings(c, user_id).await;
     }
     reply_library(c, user_id, StatusCode::OK).await
 }
@@ -270,6 +296,6 @@ async fn select_sound(c: &mut Ctx) -> Result {
         })
         .await
         .map_err(db_error)?;
-    broadcast_settings(c, user_id).await?;
+    broadcast_settings(c, user_id).await;
     reply_library(c, user_id, StatusCode::OK).await
 }

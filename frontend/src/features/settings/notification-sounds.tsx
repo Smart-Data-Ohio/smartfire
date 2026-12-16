@@ -1,6 +1,7 @@
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import type { NotificationSound } from "../../gen/NotificationSound.ts";
 import type { NotificationSoundLibrary } from "../../gen/NotificationSoundLibrary.ts";
+import { useStore } from "../../store/store.ts";
 import { settings as settingsActions } from "../../sync/settings.ts";
 import { Button } from "../../ui/button.tsx";
 import { TextField } from "../../ui/text-field.tsx";
@@ -46,10 +47,12 @@ function VolumeSlider({
   label,
   value,
   onValue,
+  disabled,
 }: {
   readonly label: string;
   readonly value: number;
   readonly onValue: (volume: number) => void;
+  readonly disabled: boolean;
 }) {
   const id = useId();
 
@@ -61,15 +64,17 @@ function VolumeSlider({
       <input
         id={id}
         type="range"
+        disabled={disabled}
+        aria-valuetext={`${value}%`}
         min={0}
         max={100}
         step={5}
         value={value}
         onChange={(event) => onValue(Number(event.currentTarget.value))}
       />
-      <output htmlFor={id} className="settings-sound-percent text-muted">
+      <span className="settings-sound-percent text-muted" aria-hidden="true">
         {value}%
-      </output>
+      </span>
     </span>
   );
 }
@@ -82,7 +87,6 @@ function SoundRow({
   group,
   label,
   checked,
-  disabled,
   volume,
   onChoose,
   onVolume,
@@ -93,13 +97,12 @@ function SoundRow({
   readonly group: string;
   readonly label: string;
   readonly checked: boolean;
-  readonly disabled: boolean;
   /** The saved volume, 0–100 percent. */
   readonly volume: number;
   readonly onChoose: () => void;
   readonly onVolume: (volume: number) => Promise<void>;
   readonly onPreview: (volume: number) => void;
-  readonly onDelete?: () => void;
+  readonly onDelete?: (cancel: () => void) => void;
   readonly deleting?: boolean;
 }) {
   const [draft, setDraft] = useState<{ volume: number } | null>(null);
@@ -115,6 +118,12 @@ function SoundRow({
     },
     [],
   );
+
+  const cancel = () => {
+    if (pending.current !== null) window.clearTimeout(pending.current.timer);
+    pending.current = null;
+    setDraft(null);
+  };
 
   const edit = (volume: number) => {
     if (pending.current !== null) window.clearTimeout(pending.current.timer);
@@ -139,13 +148,13 @@ function SoundRow({
           type="radio"
           name={group}
           checked={checked}
-          disabled={disabled}
+          disabled={deleting}
           onChange={onChoose}
         />
         <span className="settings-sound-name">{label}</span>
         {checked ? <span className="settings-badge">In use</span> : null}
       </label>
-      <VolumeSlider label={label} value={value} onValue={edit} />
+      <VolumeSlider label={label} value={value} onValue={edit} disabled={deleting} />
       <span className="settings-sound-actions">
         <Button
           variant="ghost"
@@ -162,7 +171,7 @@ function SoundRow({
             size="sm"
             loading={deleting}
             aria-label={`Delete ${label}`}
-            onClick={onDelete}
+            onClick={() => onDelete(cancel)}
           >
             Delete
           </Button>
@@ -199,7 +208,7 @@ function UploadSound({
   const submit = (event: FormEvent) => {
     event.preventDefault();
 
-    if (file === null) {
+    if (file === null || busy("add")) {
       return;
     }
 
@@ -308,40 +317,72 @@ export function NotificationSounds() {
   const { settings, replace } = useSettings();
   const [library, setLibrary] = useState<NotificationSoundLibrary | null>(null);
   const [failed, setFailed] = useState(false);
-  const [removing, setRemoving] = useState<NotificationSound | null>(null);
+
+  const [removing, setRemoving] = useState<{ sound: NotificationSound; cancel: () => void } | null>(
+    null,
+  );
+
+  const preferences =
+    useStore((state) => state.sidebar.notificationPreferences) ?? settings.notifications;
+
+  const { messageSoundUrl, messageSoundVolume, messageChimeVolume } = preferences;
+  const lastChimeVolume = useRef(messageChimeVolume);
   const { busy, track } = useBusy();
   const group = useId();
   const preview = useRef<AbortController | null>(null);
   const sequence = useRef(0);
   const applied = useRef<{ sequence: number; library: NotificationSoundLibrary } | null>(null);
 
+  useEffect(() => () => preview.current?.abort(), []);
+
   useEffect(() => {
+    if (failed) return;
+
+    const previous = applied.current?.library;
+    const selected = previous?.sounds.find((sound) => sound.id === previous.selectedId);
+
+    if (
+      previous !== undefined &&
+      (selected?.audioUrl ?? null) === messageSoundUrl &&
+      (selected?.volume ?? 100) === messageSoundVolume &&
+      lastChimeVolume.current === messageChimeVolume
+    )
+      return;
+
     let live = true;
+    const request = sequence.current;
 
     settingsActions.notificationSounds().then(
       (loaded) => {
-        if (live) setLibrary(loaded);
+        if (!live || request !== sequence.current) return;
+        lastChimeVolume.current = messageChimeVolume;
+        applied.current = { sequence: request, library: loaded };
+        setLibrary(loaded);
       },
       () => {
-        if (live) setFailed(true);
+        if (live && request === sequence.current) setFailed(true);
       },
     );
 
     return () => {
       live = false;
-      preview.current?.abort();
     };
-  }, []);
+  }, [failed, messageSoundUrl, messageSoundVolume, messageChimeVolume]);
+
+  const retry = failed ? (
+    <div role="alert" className="settings-actions">
+      <span className="text-muted">Your notification sounds couldn't load.</span>
+      <Button variant="secondary" size="sm" onClick={() => setFailed(false)}>
+        Retry
+      </Button>
+    </div>
+  ) : null;
 
   if (library === null) {
-    return failed ? (
-      <p className="text-muted">Your notification sounds couldn't load. Reload to try again.</p>
-    ) : (
-      <p className="text-faint">Loading sounds…</p>
-    );
+    return retry ?? <p className="text-faint">Loading sounds…</p>;
   }
 
-  const playPreview = (url: string | null, volume: number) => {
+  const playPreview = (label: string, url: string | null, volume: number) => {
     preview.current?.abort();
     const controller = new AbortController();
 
@@ -350,7 +391,11 @@ export function NotificationSounds() {
     if (url === null) {
       playBuiltInChime(volume, controller.signal);
     } else {
-      playSoundFile(url, volume, controller.signal).catch(() => undefined);
+      playSoundFile(url, volume, controller.signal).catch((error: Error) => {
+        if (!controller.signal.aborted && error.name !== "AbortError") {
+          toast({ title: `Couldn't play ${label}`, tone: "danger" });
+        }
+      });
     }
   };
 
@@ -408,18 +453,18 @@ export function NotificationSounds() {
 
   return (
     <div className="settings-exceptions">
-      <fieldset className="settings-radios">
+      {retry}
+      <fieldset className="settings-radios" aria-busy={busy("select")}>
         <legend className="settings-label">Sound for new messages</legend>
         <ul className="settings-list settings-sound-list">
           <SoundRow
             group={group}
             label="Built-in chime"
             checked={library.selectedId === null}
-            disabled={busy("select")}
-            volume={settings.notifications.messageChimeVolume}
+            volume={messageChimeVolume}
             onChoose={() => choose(null)}
             onVolume={saveChimeVolume}
-            onPreview={(volume) => playPreview(null, volume)}
+            onPreview={(volume) => playPreview("Built-in chime", null, volume)}
           />
           {library.sounds.map((sound) => (
             <SoundRow
@@ -427,12 +472,11 @@ export function NotificationSounds() {
               group={group}
               label={sound.name}
               checked={library.selectedId === sound.id}
-              disabled={busy("select")}
               volume={sound.volume}
               onChoose={() => choose(sound.id)}
               onVolume={(volume) => saveVolume(sound, volume)}
-              onPreview={(volume) => playPreview(sound.audioUrl, volume)}
-              onDelete={() => setRemoving(sound)}
+              onPreview={(volume) => playPreview(sound.name, sound.audioUrl, volume)}
+              onDelete={(cancel) => setRemoving({ sound, cancel })}
               deleting={busy(`remove-${sound.id}`)}
             />
           ))}
@@ -447,15 +491,16 @@ export function NotificationSounds() {
           removing === null
             ? null
             : {
-                title: `Delete ${removing.name}?`,
+                title: `Delete ${removing.sound.name}?`,
                 message:
-                  removing.id === library.selectedId
+                  removing.sound.id === library.selectedId
                     ? "New messages will play the built-in chime again."
                     : "You can upload it again later.",
                 label: "Delete",
                 danger: true,
                 run: () => {
-                  remove(removing);
+                  removing.cancel();
+                  remove(removing.sound);
                   setRemoving(null);
                 },
               }

@@ -989,6 +989,7 @@
   /* Notification sounds: a list row per choice, its radio inline with the name; the chosen row
      carries the accent outline the radio chips use. */
   .settings-sound-list {
+    --sound-radio-size: 13px;
     margin-top: var(--space-2);
   }
 
@@ -996,12 +997,18 @@
     transition: box-shadow var(--duration-micro) var(--ease-enter);
   }
 
-  .settings-sound-row:has(input:checked) {
+  .settings-sound-row:has(.settings-sound-choice input:checked) {
     box-shadow: inset 0 0 0 1px var(--accent);
   }
 
-  .settings-sound-row:has(input:focus-visible) {
+  .settings-sound-row:has(.settings-sound-choice input:focus-visible) {
     box-shadow: 0 0 0 2px var(--focus-ring);
+  }
+
+  .settings-sound-row:has(.settings-sound-choice input:checked:focus-visible) {
+    box-shadow:
+      inset 0 0 0 1px var(--accent),
+      0 0 0 2px var(--focus-ring);
   }
 
   .settings-sound-choice {
@@ -1016,6 +1023,8 @@
 
   .settings-sound-choice input {
     flex-shrink: 0;
+    width: var(--sound-radio-size);
+    height: var(--sound-radio-size);
     margin: 0;
     accent-color: var(--accent);
   }
@@ -1091,7 +1100,7 @@
     .settings-sound-volume {
       order: 1;
       flex-basis: 100%;
-      padding-inline-start: calc(var(--space-2) + 13px);
+      padding-inline-start: calc(var(--space-2) + var(--sound-radio-size));
     }
 
     .settings-sound-volume input {

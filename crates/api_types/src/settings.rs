@@ -364,6 +364,7 @@ pub struct CreateNotificationSound {
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct SelectNotificationSound {
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub sound_id: Option<i64>,
 }
 
@@ -672,4 +673,13 @@ pub enum DeviceClass {
     Desktop,
     Mobile,
     Unknown,
+}
+
+#[test]
+fn notification_sound_selection_requires_a_nullable_sound_id() {
+    assert!(serde_json::from_str::<SelectNotificationSound>("{}").is_err());
+    assert_eq!(
+        serde_json::from_str::<SelectNotificationSound>(r#"{"soundId":null}"#).unwrap(),
+        SelectNotificationSound { sound_id: None }
+    );
 }

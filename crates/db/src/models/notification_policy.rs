@@ -271,7 +271,9 @@ pub fn valid_preference(key: &str, value: &serde_json::Value) -> bool {
         }
         "message_sound" => value.is_boolean(),
         "message_sound_id" => value.is_null() || value.as_i64().is_some_and(|id| id > 0),
-        "message_chime_volume" => value.as_i64().is_some_and(|volume| (0..=100).contains(&volume)),
+        "message_chime_volume" => value
+            .as_i64()
+            .is_some_and(|volume| (0..=100).contains(&volume)),
         _ => false,
     }
 }
@@ -358,10 +360,12 @@ impl NotificationPolicy<'_> {
             })
     }
     fn muted(&self) -> bool {
-        self.recipient.zip(self.room_id).is_some_and(|(user, room)| {
-            user.notification_preferences
-                .muted_in_scope(room, self.room_mute_scope, self.now)
-        })
+        self.recipient
+            .zip(self.room_id)
+            .is_some_and(|(user, room)| {
+                user.notification_preferences
+                    .muted_in_scope(room, self.room_mute_scope, self.now)
+            })
     }
 
     fn invisible(&self) -> bool {

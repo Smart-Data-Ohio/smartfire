@@ -43,7 +43,7 @@ import { VIEWER_TIME_ZONE } from "./composer.ts";
 import { firstId, type Route, route, type S2Context } from "./context.ts";
 import type { PrimaryAddress } from "./email-addresses.ts";
 import { checkProfileImage, type ProfileImage } from "./profile-image.ts";
-import type { Uploads } from "./uploads.ts";
+import { attachmentOf, type Uploads } from "./uploads.ts";
 
 const MINUTE_MS = 60_000;
 
@@ -640,12 +640,10 @@ export function createSettings(
     const held = current();
     const library = held.library;
     const signedId = stringField(body, "signedId") ?? "";
-    const audio = uploadedAudio(() => uploads.attachment(signedId, null));
+    const audio = uploadedAudio(ctx, uploads, signedId, true);
+    const audioUrl = attachmentOf(audio).url;
 
-    if (
-      ctx.world().blobs.get(signedId)?.uploadExpiresAt === 0 ||
-      library.sounds.some((sound) => sound.audioUrl === audio.url)
-    ) {
+    if (library.sounds.some((sound) => sound.audioUrl === audioUrl)) {
       throw validation("audio", "isn't an uploaded file");
     }
 
@@ -663,10 +661,11 @@ export function createSettings(
       id: held.nextSoundId++,
       name,
       volume: 100,
-      audioUrl: audio.url,
+      audioUrl,
       createdAt: timestamp(ctx.now()),
     };
 
+    ctx.world().blobs.set(signedId, audio);
     held.library = { ...library, sounds: [...library.sounds, sound] };
 
     return ok(held.library, 201);

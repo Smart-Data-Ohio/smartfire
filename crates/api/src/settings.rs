@@ -934,7 +934,7 @@ async fn save_notifications(c: &mut Ctx) -> Result {
     {
         return Err(fail(
             c,
-            validation("message_chime_volume", "must be between 0 and 100"),
+            validation("messageChimeVolume", "must be between 0 and 100"),
         ));
     }
     let id = user.id;

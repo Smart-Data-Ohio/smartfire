@@ -61,6 +61,7 @@ it("publishes the selected sound, its volume and the return to the chime", async
   const chosen = await expectStatus<NotificationSoundLibrary>(server, "PUT", SELECT, choice, 200);
 
   expect(chosen.selectedId).toBe(sound?.id);
+  await expectStatus(server, "PUT", SELECT, {}, 422);
   expect(await get(server, SOUNDS)).toEqual(chosen);
 
   const changed = await expectStatus<NotificationSoundLibrary>(
@@ -114,6 +115,20 @@ it("keeps the chime volume and rejects invalid percentages without broadcasting"
 
   expect(saved.notifications.messageChimeVolume).toBe(0);
   expect(events).toMatchObject([{ type: "settings.updated", data: saved }]);
+
+  const unchanged = await expectStatus<Settings>(
+    server,
+    "PATCH",
+    NOTIFICATIONS,
+    { messageChimeVolume: null },
+    200,
+  );
+
+  expect(unchanged.notifications.messageChimeVolume).toBe(0);
+  const invalid = await send(server, "PATCH", NOTIFICATIONS, { messageChimeVolume: 101 });
+  expect(invalid.json).toMatchObject({
+    error: { fields: { messageChimeVolume: ["must be between 0 and 100"] } },
+  });
 });
 
 it("validates the upload, name, library limit, volume and owned ids", async () => {
@@ -122,7 +137,7 @@ it("validates the upload, name, library limit, volume and owned ids", async () =
   const post = (id: string, name = "Bell") => send(server, "POST", SOUNDS, { signedId: id, name });
 
   expect((await post("invalid")).status).toBe(422);
-  expect((await post(await upload(server, "image/png"))).status).toBe(422);
+  expect((await post(await upload(server, "audio/wav", Uint8Array.of(1, 2, 3)))).status).toBe(422);
   expect(
     (await post(await upload(server, "audio/wav", new Uint8Array(512 * 1024 + 1)))).status,
   ).toBe(422);
@@ -147,4 +162,35 @@ it("validates the upload, name, library limit, volume and owned ids", async () =
 
   expect((await post(await upload(server))).status).toBe(422);
   expect((await get<NotificationSoundLibrary>(server, SOUNDS)).sounds).toHaveLength(20);
+});
+
+it("recognizes audio from stored bytes even when the upload declared another type", async () => {
+  const { server } = harness();
+
+  for (const [bytes, type] of [
+    [tinyWav(330), "audio/wav"],
+    [Uint8Array.of(0x49, 0x44, 0x33), "audio/mpeg"],
+    [Uint8Array.of(0xff, 0xfb), "audio/mpeg"],
+    [Uint8Array.of(0x4f, 0x67, 0x67, 0x53), "audio/ogg"],
+    [Uint8Array.of(0x1a, 0x45, 0xdf, 0xa3), "audio/webm"],
+  ] as const) {
+    const signedId = await upload(server, "application/octet-stream", bytes);
+
+    const library = await expectStatus<NotificationSoundLibrary>(
+      server,
+      "POST",
+      SOUNDS,
+      { signedId, name: type },
+      201,
+    );
+
+    const audio = await server.handleBinary({
+      method: "GET",
+      path: library.sounds.at(-1)?.audioUrl ?? "",
+      headers: {},
+      bytes: new Uint8Array(),
+    });
+
+    expect(audio.contentType).toBe(type);
+  }
 });

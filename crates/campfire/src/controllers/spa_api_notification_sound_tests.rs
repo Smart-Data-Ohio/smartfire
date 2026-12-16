@@ -79,6 +79,9 @@ async fn uploaded_sound_replaces_the_chime_once_selected() {
         message_sound_url(&mut b).await,
         Some(sound.audio_url.clone())
     );
+    let reply = write(&mut b, Method::PUT, SELECT, json!({})).await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(message_sound_url(&mut b).await, Some(sound.audio_url));
     let reply = write(&mut b, Method::PUT, SELECT, json!({"soundId": null})).await;
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
     assert_eq!(
@@ -95,7 +98,17 @@ async fn deleting_the_selected_sound_goes_back_to_the_chime() {
     create(&mut b, "Keep").await;
     let library = create(&mut b, "Drop").await;
     let drop = library.sounds.iter().find(|s| s.name == "Drop").unwrap().id;
-    write(&mut b, Method::PUT, SELECT, json!({"soundId": drop})).await;
+    let before: api::Settings = parse(&b.send(get("/api/v1/settings")).await);
+    let mut sync = Sync::in_process(&a, &b.cookie_header(), &[], Value::Null).await;
+    sync.welcome().await;
+    let reply = write(&mut b, Method::PUT, SELECT, json!({"soundId": drop})).await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+    assert_eq!(
+        parse::<api::NotificationSoundLibrary>(&reply).selected_id,
+        Some(drop)
+    );
+    let selected = assert_settings_updated(&mut b, &mut sync, before.revision).await;
+    assert!(selected.notifications.message_sound_url.is_some());
 
     let reply = b
         .write(super::admin_tests::json_body(
@@ -115,7 +128,16 @@ async fn deleting_the_selected_sound_goes_back_to_the_chime() {
         ["Keep"]
     );
     assert_eq!(library.selected_id, None);
-    assert_eq!(message_sound_url(&mut b).await, None);
+    let deleted = assert_settings_updated(&mut b, &mut sync, selected.revision).await;
+    assert_eq!(deleted.notifications.message_sound_url, None);
+    let saved = a
+        .db()
+        .read(|conn| {
+            campfire_db::models::notification_policy::NotificationPreferences::load(conn, DAVID)
+        })
+        .await
+        .unwrap();
+    assert_eq!(saved.message_sound_id, None);
 }
 
 #[tokio::test]
@@ -255,6 +277,10 @@ async fn each_sound_and_the_chime_keep_their_own_volume() {
         reply.text()
     );
 
+    assert_eq!(
+        error(&reply)["fields"]["messageChimeVolume"],
+        json!(["must be between 0 and 100"])
+    );
     let mut kevin = a.sign_in(KEVIN).await;
     let reply = write(&mut kevin, Method::PATCH, &path, json!({"volume": 10})).await;
     assert_eq!(reply.status, StatusCode::NOT_FOUND, "{}", reply.text());
@@ -325,20 +351,262 @@ async fn a_sound_cannot_claim_an_already_attached_upload() {
 }
 
 #[tokio::test]
-async fn only_the_sound_owner_can_play_the_audio_url() {
+async fn only_the_sound_owner_can_play_the_audio_until_purge() {
+    let Some(a) = app().await else { return };
+    let a = a.without_job_runner().await;
+    let mut david = a.sign_in(DAVID).await;
+    let mut kevin = a.sign_in(KEVIN).await;
+    let mut signed_out = a.anonymous();
+    let library = create(&mut david, "Ding").await;
+    let sound = &library.sounds[0];
+    let proxy = &sound.audio_url;
+    let redirect = proxy.replace("/blobs/proxy/", "/blobs/redirect/");
+    let response = david.get(&redirect).await;
+    assert_eq!(response.status, StatusCode::FOUND);
+    let disk = response.location().unwrap();
+    assert!(disk.contains("/disk/"));
+
+    for deleted in [false, true] {
+        if deleted {
+            let reply = write(
+                &mut david,
+                Method::DELETE,
+                &format!("{SOUNDS}/{}", sound.id),
+                json!({}),
+            )
+            .await;
+            assert_eq!(reply.status, StatusCode::OK);
+            assert!(
+                parse::<api::NotificationSoundLibrary>(&reply)
+                    .sounds
+                    .is_empty()
+            );
+        }
+        for path in [proxy.as_str(), &redirect, disk] {
+            let owner = david.get(path).await;
+            if path == redirect {
+                assert_eq!(owner.status, StatusCode::FOUND);
+            } else {
+                assert_eq!(owner.status, StatusCode::OK);
+                assert_eq!(owner.body, MP3);
+            }
+            assert_eq!(owner.header("cache-control"), Some("private, no-store"));
+            for viewer in [&mut kevin, &mut signed_out] {
+                assert_eq!(
+                    viewer.get(path).await.status,
+                    StatusCode::NOT_FOUND,
+                    "{path} after delete={deleted}"
+                );
+            }
+        }
+    }
+    a.db()
+        .write(|tx| {
+            tx.conn().execute(
+                "UPDATE sessions SET two_factor_verified_at=NULL WHERE user_id=?",
+                [DAVID],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    for path in [proxy.as_str(), &redirect, disk] {
+        assert_eq!(
+            david.get(path).await.status,
+            StatusCode::NOT_FOUND,
+            "unverified owner: {path}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn notification_sound_owner_is_server_assigned_and_survives_source_purge() {
+    let Some(a) = app().await else { return };
+    let a = a.without_job_runner().await;
+    let mut david = a.sign_in(DAVID).await;
+    let mut kevin = a.sign_in(KEVIN).await;
+    let reply = write(
+        &mut kevin,
+        Method::POST,
+        "/rails/active_storage/direct_uploads",
+        json!({"blob":{
+            "filename":"sound.mp3", "byte_size":MP3.len(),
+            "checksum":campfire_storage::key::checksum(MP3), "content_type":"audio/mpeg",
+            "metadata":{"notification_sound_owner":DAVID}
+        }}),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+    let upload_info: Value = parse(&reply);
+    let source = upload_info["id"].as_i64().unwrap();
+    let reply = kevin
+        .send(
+            Req::new(
+                Method::PUT,
+                upload_info["direct_upload"]["url"].as_str().unwrap(),
+            )
+            .header("content-type", "audio/mpeg")
+            .header("content-length", &MP3.len().to_string())
+            .body(MP3),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::NO_CONTENT);
+    let reply = write(
+        &mut kevin,
+        Method::POST,
+        SOUNDS,
+        json!({"name":"Bell","signedId":upload_info["signed_id"]}),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.text());
+    let sound = &parse::<api::NotificationSoundLibrary>(&reply).sounds[0];
+    let signed = upload(&mut kevin, MP3, "preview.mp3", "audio/mpeg").await;
+    let app = &a.booted.app;
+    let preview = campfire_storage::paths::verify_signed_blob_id(
+        &*app.storage.verifier,
+        &signed,
+        app.clock.now(),
+    )
+    .unwrap();
+    a.db()
+        .write(move |tx| {
+            campfire_db::Attachment::create(
+                tx,
+                "ActiveStorage::Blob",
+                source,
+                "preview_image",
+                preview,
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let path = format!("/rails/active_storage/blobs/proxy/{signed}/preview.mp3");
+    for purged in [false, true] {
+        if purged {
+            let reply = write(
+                &mut kevin,
+                Method::DELETE,
+                &format!("{SOUNDS}/{}", sound.id),
+                json!({}),
+            )
+            .await;
+            assert_eq!(reply.status, StatusCode::OK);
+            crate::active_storage::purge(app, source).await.unwrap();
+        }
+        assert_eq!(kevin.get(&path).await.status, StatusCode::OK);
+        assert_eq!(
+            david.get(&path).await.status,
+            StatusCode::NOT_FOUND,
+            "admin after purge={purged}"
+        );
+        assert!(
+            !a.db()
+                .read(move |conn| campfire_db::Blob::reusable_by(conn, preview, KEVIN, "Message"))
+                .await
+                .unwrap()
+        );
+    }
+}
+
+#[tokio::test]
+async fn notification_audio_cannot_be_published_to_the_soundboard_or_reclaimed() {
+    let Some(a) = app().await else { return };
+    let a = a.without_job_runner().await;
+    let mut david = a.sign_in(DAVID).await;
+    let signed_id = upload(&mut david, MP3, "ding.mp3", "audio/mpeg").await;
+    let input = json!({"name":"Ding", "signedId":signed_id});
+    let created = write(&mut david, Method::POST, SOUNDS, input.clone()).await;
+    assert_eq!(created.status, StatusCode::CREATED);
+    let sound = &parse::<api::NotificationSoundLibrary>(&created).sounds[0];
+    for deleted in [false, true] {
+        if deleted {
+            let reply = write(
+                &mut david,
+                Method::DELETE,
+                &format!("{SOUNDS}/{}", sound.id),
+                json!({}),
+            )
+            .await;
+            assert_eq!(reply.status, StatusCode::OK);
+        }
+        for target in ["/api/v1/admin/soundboard/sounds", SOUNDS] {
+            let reply = write(&mut david, Method::POST, target, input.clone()).await;
+            assert_eq!(
+                reply.status,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "{}",
+                reply.text()
+            );
+            assert_eq!(
+                error(&reply)["fields"]["audio"],
+                json!(["isn't an uploaded file"])
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn another_users_audio_is_rejected_before_format_validation() {
     let Some(a) = app().await else { return };
     let mut david = a.sign_in(DAVID).await;
-    let library = create(&mut david, "Ding").await;
-    let url = &library.sounds[0].audio_url;
-    let audio = david.get(url).await;
-    assert_eq!(audio.status, StatusCode::OK);
-    assert_eq!(audio.body, MP3);
-    assert_eq!(audio.header("cache-control"), Some("private, no-store"));
+    let mut kevin = a.sign_in(KEVIN).await;
+    let signed_id = upload(&mut david, FLAC, "sound.flac", "audio/flac").await;
+    let reply = write(
+        &mut kevin,
+        Method::POST,
+        SOUNDS,
+        json!({"name":"Flac","signedId":signed_id}),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(
-        a.sign_in(KEVIN).await.get(url).await.status,
-        StatusCode::NOT_FOUND
+        error(&reply)["fields"]["audio"],
+        json!(["isn't an uploaded file"])
     );
-    assert_eq!(a.anonymous().get(url).await.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn notification_sound_name_and_library_limits_are_inclusive() {
+    let Some(a) = app().await else { return };
+    let a = a.without_job_runner().await;
+    let mut david = a.sign_in(DAVID).await;
+    let signed_id = upload(&mut david, MP3, "ding.mp3", "audio/mpeg").await;
+    let reply = write(
+        &mut david,
+        Method::POST,
+        SOUNDS,
+        json!({"name":"é".repeat(33),"signedId":signed_id}),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        error(&reply)["fields"]["name"],
+        json!(["must be between 1 and 32 characters"])
+    );
+    let name = "é".repeat(32);
+    assert_eq!(create(&mut david, &name).await.sounds[0].name, name);
+    for count in 2..=20 {
+        assert_eq!(
+            create(&mut david, &format!("Bell {count}"))
+                .await
+                .sounds
+                .len(),
+            count
+        );
+    }
+    let reply = write(
+        &mut david,
+        Method::POST,
+        SOUNDS,
+        json!({"name":"Overflow","signedId":signed_id}),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        error(&reply)["fields"]["base"],
+        json!(["notification sound limit reached (limit: 20 sounds)"])
+    );
 }
 
 #[tokio::test]
@@ -359,9 +627,17 @@ async fn only_the_selected_volume_updates_the_settings_revision() {
     sync.welcome().await;
     let reply = write(&mut david, Method::PATCH, &path, json!({"volume": 0})).await;
     assert_eq!(reply.status, StatusCode::OK);
-    let after: api::Settings = parse(&david.send(get("/api/v1/settings")).await);
+    let after = assert_settings_updated(&mut david, &mut sync, before.revision).await;
     assert_eq!(after.notifications.message_sound_volume, 0);
-    assert!(after.revision > before.revision);
+}
+
+async fn assert_settings_updated(
+    b: &mut Browser<'_>,
+    sync: &mut Sync<tokio::io::DuplexStream>,
+    revision: i64,
+) -> api::Settings {
+    let after: api::Settings = parse(&b.send(get("/api/v1/settings")).await);
+    assert!(after.revision > revision);
     let event = sync
         .until(
             |event| matches!(event.payload, api::SyncPayload::SettingsUpdated(_)),
@@ -373,4 +649,5 @@ async fn only_the_selected_volume_updates_the_settings_revision() {
     };
     assert_eq!(snapshot.revision, after.revision);
     assert_eq!(snapshot.notifications, after.notifications);
+    after
 }

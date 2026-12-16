@@ -196,16 +196,129 @@ async function write<A>(run: Promise<A>): Promise<A> {
 
 export type { TokenService };
 
+let playbackRevision = 0;
+
 async function settingsSnapshot(run: () => Promise<Settings>): Promise<Settings> {
   const epoch = settingsEpoch();
+  const revision = playbackRevision;
   const next = await run();
 
   if (settingsEpoch() !== epoch) {
     throw new Error("The server restarted while settings were loading. Try again.");
   }
 
+  // A library write has no settings revision. An older read must not undo its playback
+  // change if the new settings refresh fails.
+  const playback = store.getState().sidebar.notificationPreferences;
+
+  if (revision !== playbackRevision && playback !== undefined) {
+    return applySettingsSnapshot({
+      ...next,
+      notifications: {
+        ...next.notifications,
+        messageSoundUrl: playback.messageSoundUrl,
+        messageSoundVolume: playback.messageSoundVolume,
+      },
+    });
+  }
+
   // Settings screens also replace their local page with the returned snapshot.
   return applySettingsSnapshot(next);
+}
+
+// Keep saves alive across settings remounts. Only a queued volume can be superseded.
+// Its callers share the result of the replacement, in its new position in the queue.
+function soundWrites<T>() {
+  type Pending = {
+    readonly run: () => Promise<T>;
+    readonly result: PromiseWithResolvers<T>;
+    readonly epoch: number;
+    readonly key: number | "chime" | undefined;
+  };
+
+  const pending: Pending[] = [];
+  let running: Promise<void> | null = null;
+
+  const drain = async () => {
+    for (let job = pending.shift(); job !== undefined; job = pending.shift()) {
+      try {
+        if (job.epoch !== settingsEpoch()) throw new Error("Settings changed. Try again.");
+        const next = await job.run();
+
+        if (job.epoch !== settingsEpoch()) throw new Error("Settings changed. Try again.");
+        job.result.resolve(next);
+      } catch (error) {
+        job.result.reject(error);
+      }
+    }
+
+    running = null;
+  };
+
+  return {
+    enqueue(run: () => Promise<T>, key?: number | "chime") {
+      const epoch = settingsEpoch();
+
+      const index =
+        key === undefined ? -1 : pending.findIndex((job) => job.key === key && job.epoch === epoch);
+
+      const previous = index < 0 ? undefined : pending.splice(index, 1)[0];
+      const result = previous?.result ?? Promise.withResolvers<T>();
+
+      pending.push({ run, result, key, epoch });
+      running ??= Promise.resolve().then(drain);
+
+      return result.promise;
+    },
+    async idle() {
+      while (running !== null) await running;
+    },
+  };
+}
+
+const libraryWrites = soundWrites<NotificationSoundLibrary>();
+
+const chimeWrites = soundWrites<Settings>();
+
+const deleting = new Map<number, Promise<NotificationSoundLibrary>>();
+
+async function saveLibrary(run: () => Promise<NotificationSoundLibrary>, soundId?: number) {
+  const library = await libraryWrites.enqueue(run, soundId);
+  const selected = library.sounds.find((sound) => sound.id === library.selectedId);
+  const messageSoundUrl = selected?.audioUrl ?? null;
+  const messageSoundVolume = selected?.volume ?? 100;
+  const { sidebar } = store.getState();
+  const preferences = sidebar.notificationPreferences;
+
+  // The library write committed even if a subsequent full settings refresh fails.
+  if (
+    preferences !== undefined &&
+    (preferences.messageSoundUrl !== messageSoundUrl ||
+      preferences.messageSoundVolume !== messageSoundVolume)
+  ) {
+    playbackRevision += 1;
+    store.setState({
+      sidebar: {
+        ...sidebar,
+        notificationPreferences: { ...preferences, messageSoundUrl, messageSoundVolume },
+      },
+    });
+  }
+
+  return library;
+}
+
+function saveNotifications(change: Partial<UpdateNotifications>): Promise<Settings> {
+  const save = () =>
+    write(
+      settingsSnapshot(() =>
+        runAction(updateNotifications({ ...UNCHANGED.notifications, ...change })),
+      ),
+    );
+
+  if (change.messageChimeVolume === undefined) return save();
+
+  return chimeWrites.enqueue(save, Object.keys(change).length === 1 ? "chime" : undefined);
 }
 
 export const settings = {
@@ -234,12 +347,7 @@ export const settings = {
   updateCalls: (change: Partial<UpdateCalls>): Promise<Settings> =>
     write(settingsSnapshot(() => runAction(updateCalls({ ...UNCHANGED.calls, ...change })))),
 
-  updateNotifications: (change: Partial<UpdateNotifications>): Promise<Settings> =>
-    write(
-      settingsSnapshot(() =>
-        runAction(updateNotifications({ ...UNCHANGED.notifications, ...change })),
-      ),
-    ),
+  updateNotifications: saveNotifications,
 
   updateStatus: (change: Partial<UpdateStatus>): Promise<Settings> =>
     write(settingsSnapshot(() => runAction(updateStatus({ ...UNCHANGED.status, ...change })))),
@@ -248,21 +356,38 @@ export const settings = {
   setDndAllowance: (userId: number, allowed: boolean): Promise<Settings> =>
     settingsSnapshot(() => runAction(setDndAllowance(userId, allowed))),
 
-  notificationSounds: (): Promise<NotificationSoundLibrary> => runAction(listNotificationSounds()),
+  notificationSounds: async (): Promise<NotificationSoundLibrary> => {
+    await libraryWrites.idle();
+
+    return runAction(listNotificationSounds());
+  },
 
   addNotificationSound: (name: string, signedId: string): Promise<NotificationSoundLibrary> =>
-    runAction(createNotificationSound({ name, signedId })),
+    saveLibrary(() => runAction(createNotificationSound({ name, signedId }))),
 
-  removeNotificationSound: (soundId: number): Promise<NotificationSoundLibrary> =>
-    runAction(removeNotificationSound(soundId)),
+  removeNotificationSound: (soundId: number): Promise<NotificationSoundLibrary> => {
+    const removal = deleting.get(soundId);
+
+    if (removal !== undefined) return removal;
+
+    const next = saveLibrary(() => runAction(removeNotificationSound(soundId)), soundId).finally(
+      () => deleting.delete(soundId),
+    );
+
+    deleting.set(soundId, next);
+
+    return next;
+  },
 
   setNotificationSoundVolume: (
     soundId: number,
     volume: number,
-  ): Promise<NotificationSoundLibrary> => runAction(updateNotificationSound(soundId, volume)),
+  ): Promise<NotificationSoundLibrary> =>
+    deleting.get(soundId) ??
+    saveLibrary(() => runAction(updateNotificationSound(soundId, volume)), soundId),
 
   selectNotificationSound: (soundId: number | null): Promise<NotificationSoundLibrary> =>
-    runAction(selectNotificationSound(soundId)),
+    saveLibrary(() => runAction(selectNotificationSound(soundId))),
 
   sessions: (): Promise<SessionList> => runAction(sessions()),
 

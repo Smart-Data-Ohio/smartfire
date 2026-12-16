@@ -1,12 +1,15 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { intField } from "../../../mock/json.ts";
+import { collect, get, send } from "../../../mock/s2/testing.ts";
 import { tinyWav } from "../../../mock/s5/soundboard.ts";
 import type { Settings } from "../../gen/Settings.ts";
-import { mutations } from "../../store/store.ts";
+import { mutations, store } from "../../store/store.ts";
 import { beginSettingsEpoch, settings } from "../../sync/settings.ts";
 import { installMockNetwork, type MockNetwork } from "../../test/mock-network.ts";
 import { removeToast, toastSnapshot } from "../../ui/toast-store.ts";
 import { uploaded } from "../admin/admin-parts.tsx";
+import { clearSoundCache } from "../huddle/sounds.ts";
 import { NotificationSounds } from "./notification-sounds.tsx";
 import { SettingsContext } from "./settings-parts.tsx";
 
@@ -14,7 +17,9 @@ let network: MockNetwork;
 
 afterEach(() => {
   vi.useRealTimers();
+  clearSoundCache();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   network.restore();
   beginSettingsEpoch();
   mutations.reset();
@@ -30,10 +35,10 @@ function section(initial: Settings) {
   );
 }
 
-async function setup() {
+async function setup(names = ["Bell", "Horn"]) {
   network = installMockNetwork();
 
-  for (const name of ["Bell", "Horn"]) {
+  for (const name of names) {
     const file = new File([new Uint8Array(tinyWav(330))], `${name}.wav`, { type: "audio/wav" });
     await settings.addNotificationSound(name, await uploaded(file));
   }
@@ -152,9 +157,21 @@ it("flushes an outstanding drag once on unmount", async () => {
   expect(save.mock.calls).toEqual([[1, 20]]);
 });
 
-it("stops the first preview when another sound is previewed", async () => {
+it("stops the first preview when another sound is previewed", async ({ onTestFinished }) => {
   await setup();
   const actions: string[] = [];
+
+  // jsdom has no object URL methods.
+  if (!Object.hasOwn(URL, "createObjectURL")) {
+    Object.defineProperties(URL, {
+      createObjectURL: { value: () => "blob:sound", configurable: true },
+      revokeObjectURL: { value: vi.fn(), configurable: true },
+    });
+    onTestFinished(() => {
+      Reflect.deleteProperty(URL, "createObjectURL");
+      Reflect.deleteProperty(URL, "revokeObjectURL");
+    });
+  }
 
   vi.stubGlobal(
     "Audio",
@@ -190,4 +207,282 @@ it("keeps successful selection and deletion when the settings refresh fails", as
   await waitFor(() => expect(screen.queryByRole("slider", { name: "Volume for Bell" })).toBeNull());
   expect(toastSnapshot().map((entry) => entry.title)).toEqual(["Deleted Bell"]);
   expect(refresh).toHaveBeenCalledTimes(2);
+});
+
+const SETTINGS = "/api/v1/settings";
+
+const LIBRARY = `${SETTINGS}/notification_sounds`;
+
+function delayFirstPatch() {
+  const gate = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  const patches: (number | null)[] = [];
+  const handle = network.server.handle;
+
+  vi.spyOn(network.server, "handle").mockImplementation(async (request) => {
+    if (request.method === "PATCH") {
+      patches.push(
+        intField(request.body, "volume") ?? intField(request.body, "messageChimeVolume"),
+      );
+
+      if (patches.length === 1) {
+        started.resolve();
+        await gate.promise;
+      }
+    }
+
+    return handle(request);
+  });
+
+  return { patches, started: started.promise, release: gate.resolve };
+}
+
+it.each([
+  ["Bell", 65],
+  ["Built-in chime", 70],
+] as const)("serializes %s saves and sends only the last queued drag", async (label, first) => {
+  await setup();
+  const slider = screen.getByRole("slider", { name: `Volume for ${label}` });
+  const held = delayFirstPatch();
+  vi.useFakeTimers();
+  edit(slider, first);
+  await rest();
+  await held.started;
+  edit(slider, 35);
+  await rest();
+  edit(slider, 0);
+  await rest();
+  const dispatched = [...held.patches];
+  await act(async () => held.release());
+  await rest();
+
+  expect(dispatched).toEqual([first]);
+  expect(held.patches).toEqual([first, 0]);
+  expect(slider).toHaveProperty("value", "0");
+  expect(slider.getAttribute("aria-valuetext")).toBe("0%");
+
+  if (label === "Bell") {
+    expect((await settings.notificationSounds()).sounds[0]?.volume).toBe(0);
+  } else {
+    expect((await get<Settings>(network.server, SETTINGS)).notifications.messageChimeVolume).toBe(
+      0,
+    );
+    expect(store.getState().sidebar.notificationPreferences?.messageChimeVolume).toBe(0);
+  }
+});
+
+function deleteBell() {
+  fireEvent.click(screen.getByRole("button", { name: "Delete Bell" }));
+  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+}
+
+it("cancels a pending drag when deletion is confirmed before debounce", async () => {
+  const { slider } = await setup();
+  const remove = settings.removeNotificationSound;
+  const gate = Promise.withResolvers<void>();
+  const patch = vi.spyOn(settings, "setNotificationSoundVolume");
+
+  vi.spyOn(settings, "removeNotificationSound").mockImplementationOnce(async (id) => {
+    await gate.promise;
+
+    return remove(id);
+  });
+  vi.useFakeTimers();
+  edit(slider, 30);
+  deleteBell();
+  await rest();
+  await act(async () => gate.resolve());
+  await rest();
+  expect(patch).not.toHaveBeenCalled();
+  expect(screen.queryByRole("slider", { name: "Volume for Bell" })).toBeNull();
+  expect(toastSnapshot().map((entry) => entry.title)).toEqual(["Deleted Bell"]);
+});
+
+it("drops a queued volume when deletion follows an in-flight save", async () => {
+  const { slider } = await setup();
+  const held = delayFirstPatch();
+  vi.useFakeTimers();
+  edit(slider, 65);
+  await rest();
+  await held.started;
+  edit(slider, 0);
+  await rest();
+  deleteBell();
+  await act(async () => held.release());
+  await rest();
+  expect(held.patches).toEqual([65]);
+  expect(screen.queryByRole("slider", { name: "Volume for Bell" })).toBeNull();
+  expect(toastSnapshot().map((entry) => entry.title)).toEqual(["Deleted Bell"]);
+});
+
+it("waits for the unmount save before reopening the library", async () => {
+  const { initial, slider, unmount } = await setup();
+  const held = delayFirstPatch();
+  edit(slider, 25);
+  unmount();
+  await held.started;
+  render(section(initial));
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  const premature = screen.queryByRole("slider", { name: "Volume for Bell" });
+  await act(async () => held.release());
+  const saved = await screen.findByRole("slider", { name: "Volume for Bell" });
+  expect(premature).toBeNull();
+  expect(saved).toHaveProperty("value", "25");
+});
+
+it("follows settings.updated from another tab for selection and both volumes", async () => {
+  await setup();
+  const events = collect(network.server);
+  await send(network.server, "PUT", `${SETTINGS}/notification_sound`, { soundId: 2 });
+  await send(network.server, "PATCH", `${LIBRARY}/2`, { volume: 45 });
+  await send(network.server, "PATCH", `${SETTINGS}/notifications`, { messageChimeVolume: 15 });
+
+  await act(async () => {
+    for (const event of events) {
+      if (event.type === "settings.updated") {
+        mutations.setNotificationPreferences(event.data.notifications, event.data.evaluatedAt);
+      }
+    }
+  });
+  await waitFor(() =>
+    expect(screen.getByRole("radio", { name: /Horn/ })).toHaveProperty("checked", true),
+  );
+  expect(screen.getByRole("slider", { name: "Volume for Horn" })).toHaveProperty("value", "45");
+  expect(screen.getByRole("slider", { name: "Volume for Built-in chime" })).toHaveProperty(
+    "value",
+    "15",
+  );
+});
+
+it("uses successful library responses for playback when settings GET returns 503", async () => {
+  const { slider } = await setup();
+  const handle = network.server.handle;
+  let refreshes = 0;
+
+  vi.spyOn(network.server, "handle").mockImplementation(async (request) => {
+    if (request.method === "GET" && request.path === SETTINGS) {
+      refreshes += 1;
+
+      return { status: 503, json: null };
+    }
+
+    return handle(request);
+  });
+  const bell = (await settings.notificationSounds()).sounds[0];
+  fireEvent.click(screen.getByRole("radio", { name: "Bell" }));
+  await waitFor(() =>
+    expect(store.getState().sidebar.notificationPreferences?.messageSoundUrl).toBe(bell?.audioUrl),
+  );
+  edit(slider, 20);
+  await waitFor(() =>
+    expect(store.getState().sidebar.notificationPreferences?.messageSoundVolume).toBe(20),
+  );
+  deleteBell();
+  await waitFor(() =>
+    expect(store.getState().sidebar.notificationPreferences).toMatchObject({
+      messageSoundUrl: null,
+      messageSoundVolume: 100,
+    }),
+  );
+  expect(refreshes).toBeGreaterThanOrEqual(3);
+});
+
+it("ignores a stale settings response when the next selection's refresh fails", async () => {
+  await setup();
+  const handle = network.server.handle;
+  const held = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const load = vi.spyOn(settings, "load");
+  let reads = 0;
+
+  vi.spyOn(network.server, "handle").mockImplementation(async (request) => {
+    if (request.method !== "GET" || request.path !== SETTINGS) return handle(request);
+
+    reads += 1;
+
+    if (reads > 1) return { status: 503, json: null };
+
+    const response = await handle(request);
+    held.resolve();
+    await release.promise;
+
+    return response;
+  });
+  const horn = (await settings.notificationSounds()).sounds[1];
+  fireEvent.click(screen.getByRole("radio", { name: "Bell" }));
+  await act(async () => held.promise);
+  fireEvent.click(screen.getByRole("radio", { name: "Horn" }));
+  await waitFor(() => expect(reads).toBe(2));
+  await act(async () => {
+    release.resolve();
+    await Promise.allSettled(load.mock.results.map((result) => result.value));
+  });
+  expect(store.getState().sidebar.notificationPreferences?.messageSoundUrl).toBe(horn?.audioUrl);
+  expect(screen.getByRole("radio", { name: /Horn/ })).toHaveProperty("checked", true);
+});
+
+it("maps an unreadable upload to the file error", async () => {
+  const { container } = await setup();
+  const picker = container.querySelector('input[type="file"]');
+
+  if (picker === null) throw new Error("Missing file picker");
+  fireEvent.change(picker, {
+    target: { files: [new File(["bad"], "bad.wav", { type: "audio/wav" })] },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save sound" }));
+  expect(
+    await screen.findByText("The file must be a readable MP3, Ogg, WAV or audio-only WebM file."),
+  ).toBeTruthy();
+});
+
+it("disables upload at capacity", async () => {
+  await setup(["Bell", ...Array.from({ length: 19 }, (_, index) => `Tone ${index}`)]);
+  expect(screen.getByRole("button", { name: /Upload a sound/ })).toHaveProperty("disabled", true);
+});
+
+it("keeps radio focus and choice available during selection", async () => {
+  await setup();
+  const select = settings.selectNotificationSound;
+  const gate = Promise.withResolvers<void>();
+
+  vi.spyOn(settings, "selectNotificationSound").mockImplementationOnce(async (id) => {
+    await gate.promise;
+
+    return select(id);
+  });
+  const bell = screen.getByRole("radio", { name: "Bell" });
+  bell.focus();
+  fireEvent.click(bell);
+  expect(document.activeElement).toBe(bell);
+  expect(bell).toHaveProperty("disabled", false);
+  expect(screen.getByRole("radio", { name: "Horn" })).toHaveProperty("disabled", false);
+  await act(async () => gate.resolve());
+  await waitFor(() => expect(bell).toHaveProperty("checked", true));
+});
+
+it("offers retry when the library fails to load", async () => {
+  network = installMockNetwork();
+  const initial = await settings.load();
+  vi.spyOn(settings, "notificationSounds").mockRejectedValueOnce(new Error("offline"));
+  render(section(initial));
+  expect(await screen.findByRole("alert")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByRole("radio", { name: /Built-in chime/ })).toHaveProperty(
+    "checked",
+    true,
+  );
+});
+
+it("reports a failed preview", async () => {
+  await setup();
+  vi.spyOn(network.server, "handleBinary").mockResolvedValueOnce({
+    status: 404,
+    headers: {},
+    bytes: new Uint8Array(),
+    contentType: null,
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Preview Bell" }));
+  await waitFor(() => expect(toastSnapshot().at(-1)?.title).toBe("Couldn't play Bell"));
 });

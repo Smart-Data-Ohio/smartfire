@@ -1,23 +1,30 @@
+// @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NotificationSettings } from "../../gen/NotificationSettings.ts";
 import { initialState } from "../../store/state.ts";
 import { store } from "../../store/store.ts";
 import { notificationPreferencesFixture } from "../../test/notification-fixtures.ts";
-import { playMessageChime, playSoundFile } from "./sounds.ts";
+import { clearSoundCache, playBuiltInChime, playMessageChime, playSoundFile } from "./sounds.ts";
 
-/** Each Audio element made, with the volume it was given when it played. */
 const played: { url: string; volume: number }[] = [];
 
-const constructed = vi.fn();
+const elements: FakeAudio[] = [];
+
+const fetchSound = vi.fn(async () => new Response("audio"));
+
+const contextCreated = vi.fn();
 
 let failPlay = false;
 
 class FakeAudio {
   volume = 1;
   readonly src: string;
+  onended: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  pause = vi.fn();
 
   constructor(src: string) {
-    constructed(src);
+    elements.push(this);
     this.src = src;
   }
 
@@ -28,13 +35,16 @@ class FakeAudio {
   }
 }
 
-/** The oscillators started, for the chime's notes. */
 let oscillatorsStarted = 0;
 
 class FakeAudioContext {
   state = "running";
   currentTime = 0;
   destination = {};
+
+  constructor() {
+    contextCreated();
+  }
 
   createOscillator() {
     return {
@@ -56,6 +66,7 @@ class FakeAudioContext {
         linearRampToValueAtTime: () => undefined,
       },
       connect: () => undefined,
+      disconnect: () => undefined,
     };
   }
 }
@@ -72,8 +83,12 @@ function prefer(change: Partial<NotificationSettings>): void {
 
 beforeEach(() => {
   played.length = 0;
-  constructed.mockClear();
-  vi.stubGlobal("fetch", undefined);
+  elements.length = 0;
+  fetchSound.mockClear();
+  vi.stubGlobal("fetch", fetchSound);
+  let next = 0;
+  vi.spyOn(URL, "createObjectURL").mockImplementation(() => `blob:${++next}`);
+  vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
   failPlay = false;
   oscillatorsStarted = 0;
   vi.stubGlobal("Audio", FakeAudio);
@@ -81,71 +96,60 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  for (const audio of elements) audio.onended?.();
+  clearSoundCache();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   store.setState(initialState);
 });
 
 describe("playMessageChime", () => {
-  it("plays the chosen sound at its own volume", () => {
-    prefer({ messageSoundUrl: "/sound.mp3", messageSoundVolume: 35, messageChimeVolume: 80 });
+  it("skips the audio context for a muted or aborted chime", () => {
+    playBuiltInChime(0);
+    playBuiltInChime(100, AbortSignal.abort());
+    expect(contextCreated).not.toHaveBeenCalled();
+  });
 
+  it("uses the current volume after the download", async () => {
+    prefer({ messageSoundUrl: "/sound.mp3", messageSoundVolume: 35 });
     playMessageChime();
-
-    expect(played).toEqual([{ url: "/sound.mp3", volume: 0.35 }]);
+    prefer({ messageSoundUrl: "/sound.mp3", messageSoundVolume: 80 });
+    await vi.waitFor(() => expect(played).toEqual([{ url: "blob:1", volume: 0.8 }]));
     expect(oscillatorsStarted).toBe(0);
   });
 
-  it("stays silent when the selected sound is muted even if playback would fail", async () => {
-    const fetch = vi.fn();
-    vi.stubGlobal("fetch", fetch);
-    vi.stubGlobal("URL", { createObjectURL: vi.fn(), revokeObjectURL: vi.fn() });
-    failPlay = true;
+  it("keeps a muted selection silent without downloading", () => {
     prefer({ messageSoundUrl: "/muted.mp3", messageSoundVolume: 0, messageChimeVolume: 100 });
-
     playMessageChime();
-    await Promise.resolve();
-
-    expect(fetch).not.toHaveBeenCalled();
-    expect(constructed).not.toHaveBeenCalled();
-    expect(played).toEqual([]);
+    expect(fetchSound).not.toHaveBeenCalled();
+    expect(elements).toHaveLength(0);
     expect(oscillatorsStarted).toBe(0);
   });
 
-  it("shares a download across chimes and revokes the old URL on eviction", async () => {
-    const fetch = vi.fn(async () => new Response("audio"));
-    const revokeObjectURL = vi.fn();
-    const createObjectURL = vi.fn().mockReturnValueOnce("blob:one").mockReturnValueOnce("blob:two");
-
-    vi.stubGlobal("fetch", fetch);
-    vi.stubGlobal("URL", { createObjectURL, revokeObjectURL });
-    prefer({ messageSoundUrl: "/one.mp3" });
-    playMessageChime();
-    playMessageChime();
-    await vi.waitFor(() => expect(played).toHaveLength(2));
-    expect(fetch).toHaveBeenCalledTimes(1);
-    expect(played.map((sound) => sound.url)).toEqual(["blob:one", "blob:one"]);
-    await playSoundFile("/one.mp3", 50);
-    expect(fetch).toHaveBeenCalledTimes(1);
-    expect(revokeObjectURL).not.toHaveBeenCalled();
-
-    const preview = new AbortController();
-    const pending = playSoundFile("/two.mp3", 50, preview.signal);
-
-    preview.abort();
-    await pending;
-    expect(played).toHaveLength(3);
-    await playSoundFile("/two.mp3", 50);
-    expect(fetch).toHaveBeenCalledTimes(2);
-    expect(played.at(-1)).toEqual({ url: "blob:two", volume: 0.5 });
-    expect(revokeObjectURL).toHaveBeenCalledWith("blob:one");
-  });
+  it.each([{ messageSoundVolume: 0 }, { messageSound: false }, { messageSoundUrl: "/horn.mp3" }])(
+    "cancels a pending sound and its fallback on %j",
+    async (change) => {
+      for (const status of [200, 503]) {
+        const url = `/bell-${status}.mp3`;
+        const pending = Promise.withResolvers<Response>();
+        fetchSound.mockReturnValueOnce(pending.promise);
+        prefer({ messageSoundUrl: url });
+        playMessageChime();
+        prefer({ messageSoundUrl: url, ...change });
+        pending.resolve(new Response("audio", { status }));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(elements).toHaveLength(0);
+        expect(oscillatorsStarted).toBe(0);
+      }
+    },
+  );
 
   it("falls back to the chime when the chosen sound can't play", async () => {
     failPlay = true;
     prefer({ messageSoundUrl: "/gone.mp3", messageSoundVolume: 50 });
-
     playMessageChime();
     await vi.waitFor(() => expect(oscillatorsStarted).toBeGreaterThan(0));
+    expect(played).toEqual([{ url: "blob:1", volume: 0.5 }]);
   });
 
   it("plays the chime without a chosen sound, and nothing at zero volume", () => {
@@ -162,12 +166,63 @@ describe("playMessageChime", () => {
 });
 
 describe("playSoundFile", () => {
-  it("clamps the volume to the audio element's range", async () => {
+  it("keeps the selected sound across previews and revokes an evicted URL only after its last play", async () => {
+    prefer({ messageSoundUrl: "/bell" });
+    playMessageChime();
+    playMessageChime();
+    await vi.waitFor(() => expect(played).toHaveLength(2));
+    expect(fetchSound).toHaveBeenCalledTimes(1);
+    const preview = new AbortController();
+    await playSoundFile("/horn", 50, preview.signal);
+    await playSoundFile("/horn", 25);
+
+    for (const url of ["/a", "/b", "/c", "/d"]) await playSoundFile(url, 100);
+    await playSoundFile("/bell", 30);
+    expect(fetchSound).toHaveBeenCalledTimes(6);
+    expect(played.at(-1)).toEqual({ url: "blob:1", volume: 0.3 });
+    expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+    preview.abort();
+    expect(elements[2]?.pause).toHaveBeenCalledOnce();
+    expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+    elements[3]?.onended?.();
+    expect(URL.revokeObjectURL).toHaveBeenCalledExactlyOnceWith("blob:2");
+    elements[4]?.onerror?.();
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:3");
+  });
+
+  it("defers revocation while a consumer awaits an evicted download", async () => {
+    const download = Promise.withResolvers<Response>();
+    fetchSound.mockReturnValueOnce(download.promise);
+    const pending = playSoundFile("/slow", 20);
+
+    for (const url of ["/a", "/b", "/c", "/d"]) await playSoundFile(url, 100);
+    download.resolve(new Response("audio"));
+    await pending;
+    expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+    elements.at(-1)?.onended?.();
+    expect(URL.revokeObjectURL).toHaveBeenCalledExactlyOnceWith("blob:5");
+  });
+
+  it("retries after network and non-OK responses", async () => {
+    fetchSound
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }));
+    await expect(playSoundFile("/retry", 100)).rejects.toThrow("offline");
+    await expect(playSoundFile("/retry", 100)).rejects.toThrow();
+    await playSoundFile("/retry", 100);
+    expect(fetchSound).toHaveBeenCalledTimes(3);
+    expect(played).toHaveLength(1);
+  });
+
+  it("clamps the volume and skips aborted previews", async () => {
     await playSoundFile("/a.mp3", 140);
     await playSoundFile("/b.mp3", -5);
     await playSoundFile("/c.mp3", 0);
-    expect(constructed).toHaveBeenCalledTimes(1);
-
+    const preview = new AbortController();
+    const pending = playSoundFile("/d.mp3", 50, preview.signal);
+    preview.abort();
+    await pending;
+    expect(elements).toHaveLength(1);
     expect(played.map((entry) => entry.volume)).toEqual([1]);
   });
 });
