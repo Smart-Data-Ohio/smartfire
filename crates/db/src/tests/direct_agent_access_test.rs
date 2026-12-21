@@ -40,6 +40,9 @@ fn shared_text_keeps_mentions_without_expanding_other_attachments() {
     assert_eq!(shared_direct_text("<p><br></p>", |_| None).unwrap(), "");
     let lines = shared_direct_text("<div>Ship it</div><div>Not that one</div>", |_| None).unwrap();
     assert_eq!(lines, "Ship it\nNot that one");
+    let hidden =
+        "<style>old theme</style><script>old script</script><unsupported>hidden</unsupported>";
+    assert_eq!(shared_direct_text(hidden, |_| None).unwrap(), "");
 }
 
 #[test]
