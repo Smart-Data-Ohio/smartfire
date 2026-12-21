@@ -340,7 +340,7 @@ test.describe("the tab bar and the list on a 360 px touch phone", () => {
     // The preview follows a new message.
     await row.tap();
     await page.getByRole("textbox", { name: /^Message/ }).fill("Previewed on the DMs tab");
-    await page.keyboard.press("Enter");
+    await page.getByRole("button", { name: "Send message" }).tap();
     await page.goBack();
     await tabBar(page).getByRole("button", { name: "DMs" }).tap();
     await expect(sidebar(page).locator("a.sidebar-row .sidebar-row-preview").first()).toContainText(

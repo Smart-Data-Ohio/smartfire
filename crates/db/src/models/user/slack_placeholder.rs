@@ -462,6 +462,8 @@ fn merge_direct_rooms(
     notes: bool,
 ) -> Result<()> {
     let conn = tx.conn();
+    crate::models::direct_agent_access::reset_for_history_import(tx, room)?;
+    crate::models::direct_agent_access::reset_for_history_import(tx, existing)?;
     for membership in room.memberships(conn)? {
         delete_membership_mapping(conn, membership.id)?;
         if membership.user_id != from {

@@ -68,6 +68,7 @@ pub mod bot_avatar;
 pub mod calendar_dispatch;
 pub mod calendar_event;
 pub mod call_moderation;
+pub mod direct_agent_access;
 pub mod direct_room;
 pub mod first_run;
 pub mod forwarder;

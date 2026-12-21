@@ -77,6 +77,16 @@ async fn request(app: &TestApp, case: &Value) -> super::presenters::test_support
     }
     app.anonymous().send(req).await
 }
+fn strip_instructions(description: &mut Value, instructions: &str) {
+    *description = json!(
+        description
+            .as_str()
+            .unwrap()
+            .strip_suffix(instructions)
+            .unwrap()
+    );
+}
+
 async fn check(names: &[&str]) {
     let app = setup().await;
     app.db()
@@ -128,6 +138,36 @@ async fn check(names: &[&str]) {
                     )
                 )
             });
+            let rooms = tools
+                .iter_mut()
+                .find(|tool| tool["name"] == "list_rooms")
+                .unwrap();
+            strip_instructions(
+                &mut rooms["description"],
+                " Shared DMs marked read_only allow read_messages on the main conversation only.",
+            );
+            let board = tools
+                .iter_mut()
+                .find(|tool| tool["name"] == "create_board_post")
+                .unwrap();
+            strip_instructions(
+                &mut board["inputSchema"]["properties"]["body"]["description"],
+                " Mention a board member with their verified user ID <@123> or unique exact display name @[Full Name]. Plain @Name stays text. Tagging someone in the opening message does not trigger a mention alert.",
+            );
+            for name in ["start_stream", "append_stream"] {
+                let stream = tools.iter_mut().find(|tool| tool["name"] == name).unwrap();
+                let properties = &mut stream["inputSchema"]["properties"];
+                strip_instructions(
+                    &mut properties["markdown_source"]["description"],
+                    " Mention a room member with their verified user ID <@123> or unique exact display name @[Full Name]. Mentions notify on finalize.",
+                );
+                if name == "append_stream" {
+                    strip_instructions(
+                        &mut properties["append"]["description"],
+                        " Use the same mention syntax as markdown_source.",
+                    );
+                }
+            }
             let post = tools
                 .iter_mut()
                 .find(|tool| tool["name"] == "post_message")
@@ -152,9 +192,13 @@ async fn check(names: &[&str]) {
                 legacy["description"].as_str().unwrap().replace(
                     "One of body or markdown_source is required",
                     "One of body, markdown_source or sticker_id is required",
-                )
+                ) + " To tag someone, use a mention in markdown_source. Plain @Name does not notify them."
             );
             post["description"] = legacy["description"].clone();
+            strip_instructions(
+                &mut post["inputSchema"]["properties"]["markdown_source"]["description"],
+                " Mention an active room member with <@123> using their user ID from read_messages (creator.id) or get_context (authors). Use @[Full Name] for a unique exact display name. Never guess an ID.",
+            );
             raw_body = body.to_string();
         }
         assert_eq!(body, case["response"], "{name}");

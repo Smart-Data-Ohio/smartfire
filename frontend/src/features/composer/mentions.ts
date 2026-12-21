@@ -1,5 +1,6 @@
 /** A picked mention keeps its displayed text and the server token it must send. */
 import type { DraftMention } from "../../sync/composer-actions.ts";
+import { applyCompletion, type Trigger } from "./autocomplete/trigger.ts";
 import type { TextEdit } from "./markdown-keys.ts";
 
 export type Mention = DraftMention;
@@ -113,6 +114,20 @@ export function editMentions(
   });
 
   return { text, mentions };
+}
+
+export function completeMention(
+  current: MentionText,
+  trigger: Trigger,
+  user: { readonly id: number; readonly name: string },
+) {
+  const text = `@${user.name}`;
+  const { value, caret } = applyCompletion(current.text, trigger, text);
+  const shifted = editMentions(current, value, trigger);
+  const picked = { start: trigger.start, text, token: `<@${user.id}>` };
+  const mentions = [...shifted.mentions, picked].sort((a, b) => a.start - b.start);
+
+  return { draft: { text: value, mentions }, caret };
 }
 
 /** Emphasis wraps keep identities; code and links intentionally become literal names. */

@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { boardDeckPdf, onboardingMockupPng } from "../../mock/s2/assets.ts";
 import { SEED_IDS } from "../../mock/server.ts";
 import {
@@ -856,6 +856,59 @@ test.describe("on a touch phone", () => {
     });
   }
 
+  test("Return adds a line and only the send button posts the message", async ({ page }) => {
+    await openApp(page, GENERAL);
+    const input = composer(page);
+    const send = page.getByRole("button", { name: "Send message" });
+    const bodies: string[] = [];
+
+    page.on("request", (request) => {
+      if (
+        request.method() === "POST" &&
+        request.url().endsWith(`/rooms/${ROOM_IDS.general}/messages`)
+      ) {
+        bodies.push(request.postDataJSON().markdownSource);
+      }
+    });
+    await input.fill("Line one");
+    await input.press("Enter");
+    await expect(input).toHaveValue("Line one\n");
+    await input.pressSequentially("Line two");
+    await expect(input).toHaveAttribute("enterkeyhint", "enter");
+    await expect(send).not.toHaveAttribute("aria-keyshortcuts");
+    expect(bodies).toEqual([]);
+    await send.tap();
+    await expect(posted(page, "Line two")).toBeVisible();
+    expect(bodies).toEqual(["Line one\nLine two"]);
+  });
+
+  test("a tap picks an edited mention and Return keeps the edit open until Save", async ({
+    page,
+  }) => {
+    await openApp(page, GENERAL);
+    await typeInto(page, "Mobile edit");
+    await page.getByRole("button", { name: "Send message" }).tap();
+
+    const row = page.locator("[data-message-row]", { hasText: "Mobile edit" });
+
+    await expect(row).toHaveAttribute("data-message-id", /^\d+$/);
+    await row.locator(".message-body").click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Edit message" }).tap();
+    const editor = page.getByRole("textbox", { name: "Edit message" });
+
+    await editor.pressSequentially(" @may");
+    await page.getByRole("option", { name: /Maya Okafor/ }).tap();
+    await expect(editor).toHaveValue("Mobile edit @Maya Okafor ");
+    await editor.press("Enter");
+    await expect(editor).toHaveValue("Mobile edit @Maya Okafor \n");
+    await editor.pressSequentially("please review");
+    await page.getByRole("button", { name: "Save", exact: true }).tap();
+    await expect(
+      row.locator(`.message-body [data-user-id="${SEED_IDS.users.maya}"]`),
+    ).toBeVisible();
+    await expect(row.locator(".message-body")).toContainText("please review");
+  });
+
   test("a tap on send still sends", async ({ page }) => {
     await openApp(page, GENERAL);
     await typeInto(page, "Sent with a tap");
@@ -871,10 +924,10 @@ test.describe("on a touch phone", () => {
     const long = "A continuation long enough to wrap onto a second line on a phone screen";
 
     await typeInto(page, first);
-    await composer(page).press("Enter");
+    await page.getByRole("button", { name: "Send message" }).tap();
     await expect(posted(page, first)).toBeVisible();
     await typeInto(page, long);
-    await composer(page).press("Enter");
+    await page.getByRole("button", { name: "Send message" }).tap();
 
     const row = page.locator(".message[data-message-id]").filter({ hasText: long });
     const id = await row.getAttribute("data-message-id");
@@ -1064,4 +1117,32 @@ test("Press Enter to send and Convert emoticons toggles persist from Appearance 
   await expect(row).toBeVisible();
   await expect(row.locator(".message-body br")).toHaveCount(1);
   await expect(row.locator(".message-body")).toContainText("First line :)");
+
+  // A pending mention lookup must not intercept a newline in either field.
+  const release = Promise.withResolvers<void>();
+  const lookup = "**/api/v1/autocomplete/users?**";
+
+  await page.route(lookup, async (route) => {
+    await release.promise;
+    await route.continue();
+  });
+
+  const checkReturn = async (field: Locator) => {
+    const request = page.waitForRequest(lookup);
+
+    await field.fill("Thanks @team");
+    await request;
+    await field.press("Enter");
+    await expect(field).toHaveValue("Thanks @team\n");
+  };
+
+  try {
+    await checkReturn(input);
+    await input.fill("");
+    await row.locator(".message-body").click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Edit message" }).click();
+    await checkReturn(page.getByRole("textbox", { name: "Edit message" }));
+  } finally {
+    release.resolve();
+  }
 });

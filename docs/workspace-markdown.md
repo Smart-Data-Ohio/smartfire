@@ -16,9 +16,13 @@ At widths of 1280 pixels and above, the list opens beside the conversation and c
 
 New messages use Markdown in a compact, automatically growing message box. Type Markdown syntax directly for headings, bold, italics, strikethrough, links, quotes, lists, tables, task lists, inline code, and fenced code blocks.
 
-On a desktop, Enter sends, Shift+Enter inserts a line break, and Ctrl/Cmd+Enter sends. On a touch device or narrow screen, Enter inserts a line break; use the send button to send. Ctrl/Cmd+B, Ctrl/Cmd+I, and Ctrl/Cmd+K format the selection. Use attachments for images and other files; file paste and file drop continue to work. Links to X posts render as live cards under the message; see [X post cards](x-posts.md).
+On mobile, Return starts a new line. Tap **Send** to post a message or **Save** to finish an edit. On desktop, Enter sends by default. Shift+Enter starts a new line. If you turn off **Press Enter to send**, use Ctrl+Enter or Cmd+Enter to send.
 
-In the SPA, type `@` to find a member of the current room. Selecting a suggestion inserts a stable user-ID token such as `<@123>`. The message displays the person's current name, even when names repeat or change. Editing preserves the token. Unknown, deleted, inactive, or nonmember IDs stay literal text and do not notify anyone.
+Ctrl/Cmd+B, Ctrl/Cmd+I, and Ctrl/Cmd+K format the selection. Use attachments for images and other files; file paste and file drop continue to work. Links to X posts render as live cards under the message; see [X post cards](x-posts.md).
+
+When you write or edit a message, type `@` to find a member of the current room. Selecting a suggestion inserts a stable user-ID token such as `<@123>`. The message displays the person's current name, even when names repeat or change. Unknown, deleted, inactive, or nonmember IDs stay literal text and do not notify anyone.
+
+To remove a mention, delete the name from the message and select **Save**. Adding or removing a mention updates the recipient's **Activity** without scheduling another device notification. Editing the surrounding text preserves existing mentions.
 
 Legacy `@[Display Name]` mentions still resolve when exactly one active room member has that exact name. Ambiguous names and names outside the room stay plain text. Mentions inside code or links, or preceded by a backslash, do not notify anyone.
 

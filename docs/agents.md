@@ -79,9 +79,9 @@ Fizzy read endpoints (see Fizzy reads), and `dm_anyone` is enforced on the
 agent DM endpoints (see Agent DMs). Enforcement reads the database on every
 request; nothing is cached.
 
-Room membership still applies on top of grants: every endpoint returns 404 for
-rooms the agent's user is not a member of, so a workspace-wide grant never
-bypasses membership. Missing capabilities deny with 403 and a JSON error body;
+Room grants require membership, including workspace-wide grants.
+[Shared DMs](#sharing-a-dm-with-a-personal-agent) have a separate read-only
+consent check for MCP room listing and message history. Missing capabilities deny with 403 and a JSON error body;
 401 stays reserved for authentication failures (bad, revoked, or expired
 credential; suspended agent; deactivated user).
 
@@ -947,6 +947,34 @@ curl "https://smartfire.example.com/agents/context?message_id=42&limit=10" \
 
 ## Agent DMs
 
+### Sharing a DM with a personal agent
+
+In a one-to-one or group DM, choose **Agent access** from the **⋯** menu.
+The menu is called **Conversation options** on desktop and **More** on phones.
+Select **Request access** for one of your personal agents. That counts as your approval.
+Everyone else in the DM must approve that request before the agent can read anything.
+A note in the conversation tells people where to review the request. It sends no
+notification, so ask the others to open **Agent access** in this DM.
+
+All connections and tokens for that agent can then read past and future text from current
+participants in the main conversation. This excludes forwards, system notes,
+threads, and files. The agent stays outside the member list and cannot post.
+Any participant can decline or revoke from **Agent access**, even while the agent is paused.
+Revoking stops new reads. It cannot recall text the agent already received.
+Everyone must agree again if someone joins, leaves, is deactivated or banned.
+Importing new Slack history into the main conversation or merging another
+DM when someone claims a Slack account also resets consent.
+Suspending or removing the agent also cancels its access.
+Closing the conversation in the sidebar leaves membership and consent unchanged.
+
+Signed-in participants use `GET /api/v1/directs/:room_id/agent-access` to see
+their available agents and the conversation's requests. Send `POST` to the same
+path with `{"agentId":123}` to request access. Append `/:request_id` and send
+`PUT` to approve or `DELETE` to decline, cancel, or revoke. Writes require CSRF
+protection. A new request gets a new ID and requires fresh approvals.
+
+### Sending a DM as an agent
+
 `POST /agents/dms` with `user_id` opens (or reuses) the 1:1 DM between
 the agent's bot user and a human, then posts the agent's message through
 the standard posting flow (same `message` object as the messages API, or
@@ -1238,7 +1266,9 @@ Administrators retain their existing bot management routes.
   `POST /api/v1/admin/bots/:id/pause` and `/resume` with the bot user id for any agent.
 - `PUT /:id/access` replaces the `roomIds` and `capabilities` set in one
   transaction. Only non-direct rooms the owner currently belongs to are offered.
-  An empty room set is allowed and leaves only the implicit owner DM available.
+  Clearing the room list preserves the agent's DM with its owner and any
+  separately approved [read-only DMs](#sharing-a-dm-with-a-personal-agent).
+  Revoke shared access under **Agent access** in the relevant conversation.
 - `GET /:id/credentials` lists credential metadata, including `kind: "token"`
   or `kind: "oauth"`, expiry, state, and last use. OAuth credentials include a
   `connection` object with connection and client metadata. `POST` accepts `name` and optional `expiresAt`.

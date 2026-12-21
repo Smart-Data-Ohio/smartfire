@@ -76,7 +76,11 @@ beforeEach(() => {
     true,
   );
   vi.stubGlobal("matchMedia", (query: string) =>
-    Object.assign(new EventTarget(), { matches: true, media: query, onchange: null }),
+    Object.assign(new EventTarget(), {
+      matches: query.includes("prefers-reduced-motion") || query.includes("pointer: fine"),
+      media: query,
+      onchange: null,
+    }),
   );
   vi.spyOn(actions, "noteActivity").mockImplementation(() => undefined);
   vi.spyOn(actions, "setTyping").mockImplementation(() => undefined);

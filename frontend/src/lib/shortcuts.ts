@@ -1,3 +1,5 @@
+import { browserDeviceClass } from "./device-class.ts";
+
 /**
  * Every keyboard shortcut the app answers, in one catalogue: the shortcuts dialog lists it and
  * features read their keys from it, so the two never disagree. `mod` is ⌘ on Apple platforms and
@@ -110,6 +112,14 @@ export function shortcutKeys(id: ShortcutId): readonly string[] {
   return SHORTCUTS.find((shortcut) => shortcut.id === id)?.keys ?? [];
 }
 
+export type SendMode = "enter" | "modified" | "button";
+
+export function messageSendMode(enterToSend: boolean): SendMode {
+  if (browserDeviceClass() === "mobile") return "button";
+
+  return enterToSend ? "enter" : "modified";
+}
+
 /** The active key chord for sending messages or saving message edits. */
 export function sendShortcutKeys(enterToSend: boolean): readonly string[] {
   return enterToSend ? ["⏎"] : [MOD, "⏎"];
@@ -122,11 +132,15 @@ export function newlineShortcutKeys(enterToSend: boolean): readonly string[] {
 
 /** The full shortcut catalogue adjusted for the viewer's Enter-to-send preference. */
 export function shortcutsForPreferences(enterToSend: boolean): readonly Shortcut[] {
-  if (enterToSend) {
+  const mode = messageSendMode(enterToSend);
+
+  if (mode === "enter") {
     return SHORTCUTS;
   }
 
-  return SHORTCUTS.map((shortcut) => {
+  const shortcuts = mode === "button" ? SHORTCUTS.filter((item) => item.id !== "send") : SHORTCUTS;
+
+  return shortcuts.map((shortcut) => {
     if (shortcut.id === "send") {
       return { ...shortcut, keys: sendShortcutKeys(false) };
     }

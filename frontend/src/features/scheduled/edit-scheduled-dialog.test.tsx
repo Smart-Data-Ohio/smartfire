@@ -6,6 +6,7 @@ import { userFixture } from "../../api/testing.ts";
 import type { MessagePage } from "../../gen/MessagePage.ts";
 import type { ScheduledMessage } from "../../gen/ScheduledMessage.ts";
 import { store } from "../../store/store.ts";
+import { composerActions } from "../../sync/composer-actions.ts";
 import { actions } from "../../sync/runtime.ts";
 import { installMockNetwork, type MockNetwork } from "../../test/mock-network.ts";
 import { snippet } from "../messages/message-content.tsx";
@@ -45,6 +46,28 @@ afterEach(() => {
 });
 
 describe("the scheduled message editor", () => {
+  it("saves a newly picked mention in the scheduled message's room", async () => {
+    Element.prototype.scrollIntoView = () => undefined;
+    const user = userEvent.setup();
+    const save = vi.fn(async () => {});
+
+    const suggest = vi
+      .spyOn(composerActions, "suggestUsers")
+      .mockResolvedValue([{ user: userFixture(14, "Jon Dixon"), mentionToken: "<@14>" }]);
+
+    render(<EditScheduledDialog item={ITEM} onClose={() => {}} onSave={save} />);
+    const input = screen.getByRole("textbox", { name: "Message" });
+
+    await user.type(input, " @jon");
+    await user.click(await screen.findByRole("option", { name: /Jon Dixon/ }));
+    expect(suggest).toHaveBeenCalledWith(ITEM.roomId, "jon");
+    await user.keyboard("please review");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(save).toHaveBeenCalledWith(expect.any(Object), {
+      markdownSource: "Hello <@14> please review",
+    });
+  });
+
   it("shows mention names and saves stable tokens when scheduled text is edited", async () => {
     const user = userEvent.setup();
     const save = vi.fn(async () => {});

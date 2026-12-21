@@ -69,7 +69,7 @@ beforeEach(() => {
   );
   vi.stubGlobal("matchMedia", (query: string) =>
     Object.assign(new EventTarget(), {
-      matches: true,
+      matches: query.includes("prefers-reduced-motion") || query.includes("pointer: fine"),
       media: query,
       onchange: null,
     }),
@@ -348,6 +348,36 @@ describe("sending from history", () => {
 });
 
 describe("mention autocomplete", () => {
+  it("keeps only matching people selectable while the refined search is pending", async () => {
+    Element.prototype.scrollIntoView = () => undefined;
+    const pending = Promise.withResolvers<[]>();
+    const send = vi.spyOn(actions, "send").mockImplementation(() => undefined);
+
+    const suggest = vi
+      .spyOn(composerActions, "suggestUsers")
+      .mockResolvedValueOnce([
+        { user: userFixture(10, "Mark"), mentionToken: "<@10>" },
+        { user: { ...userFixture(11, "MJ"), accountName: "Maya Jones" }, mentionToken: "<@11>" },
+        { user: userFixture(12, "Maya Lee"), mentionToken: "<@12>" },
+      ])
+      .mockReturnValue(pending.promise);
+
+    render(<Composer roomId={ROOM} placeholder="Message" />);
+    const input = screen.getByRole("textbox", { name: "Message" });
+
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "Hello @ma" } });
+    await screen.findByRole("option", { name: "Mark" });
+    fireEvent.change(input, { target: { value: "Hello @maY" } });
+    await waitFor(() => expect(suggest).toHaveBeenCalledWith(ROOM, "maY"));
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(input).toHaveProperty("value", "Hello @MJ ");
+    expect(send).not.toHaveBeenCalled();
+    await act(async () => pending.resolve([]));
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(send).toHaveBeenCalledWith(ROOM, "Hello <@11>", expect.any(Object)));
+  });
+
   it("inserts and sends the selected ID when two people have the same name", async () => {
     Element.prototype.scrollIntoView = () => undefined;
     vi.spyOn(composerActions, "suggestUsers").mockResolvedValue([

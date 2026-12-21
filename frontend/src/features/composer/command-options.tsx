@@ -1,5 +1,6 @@
 import { type KeyboardEvent, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { CommandOption } from "../../gen/CommandOption.ts";
+import type { SendMode } from "../../lib/shortcuts.ts";
 import { useStore } from "../../store/store.ts";
 import { Button } from "../../ui/button.tsx";
 import { IconButton } from "../../ui/icon-button.tsx";
@@ -68,8 +69,7 @@ interface CommandOptionsProps {
   readonly focusRequest: number;
   /** Whether the fields take the focus as they open (not when a saved draft reopens them). */
   readonly autoFocus?: boolean;
-  /** Whether plain Enter on the final field submits; when false, Cmd/Ctrl+Enter submits. */
-  readonly enterToSend?: boolean;
+  readonly sendMode: SendMode;
 }
 
 /** What a pick list's row puts in its field. */
@@ -103,7 +103,7 @@ function inputModeFor(option: CommandOption | null): "numeric" | "decimal" | und
  * A typed command's fields, Discord-style, in place of the composer's text: the subcommand
  * (picked from a list), then each option as a labelled field, required ones first, optional ones
  * added from the row below. Choices, yes/no, people and channels pick from a listbox the field
- * drives. Tab or Enter moves to the next field (Enter on the last sends), Backspace in an empty
+ * drives. Tab or Enter moves to the next field. On desktop, Enter can submit the last field. Backspace in an empty
  * field goes back, Escape turns it all back into plain text. Each field's problem shows under it
  * once the field is left, or after a refused send.
  */
@@ -115,7 +115,7 @@ export function CommandOptions({
   onCancel,
   focusRequest,
   autoFocus = true,
-  enterToSend = true,
+  sendMode,
 }: CommandOptionsProps) {
   const baseId = useId();
   const listboxId = `${baseId}-menu`;
@@ -360,7 +360,12 @@ export function CommandOptions({
     const plain = !event.metaKey && !event.ctrlKey && !event.altKey;
     const last = index === fields.length - 1 && field.option !== null;
 
-    if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.altKey) {
+    if (
+      sendMode !== "button" &&
+      event.key === "Enter" &&
+      (event.metaKey || event.ctrlKey) &&
+      !event.altKey
+    ) {
       event.preventDefault();
       onChange((current) => touchField(current, field.key));
       onSubmit();
@@ -420,7 +425,7 @@ export function CommandOptions({
       onChange((current) => touchField(current, field.key));
 
       if (last || fields.length === 1) {
-        if (enterToSend) {
+        if (sendMode === "enter") {
           onSubmit();
         }
       } else {
@@ -547,7 +552,13 @@ export function CommandOptions({
                   autoCapitalize="off"
                   spellCheck={false}
                   inputMode={inputModeFor(option)}
-                  enterKeyHint={index === fields.length - 1 && option !== null ? "send" : "next"}
+                  enterKeyHint={
+                    index === fields.length - 1 && option !== null
+                      ? sendMode === "enter"
+                        ? "send"
+                        : "done"
+                      : "next"
+                  }
                   role={pick ? "combobox" : undefined}
                   aria-autocomplete={pick ? "list" : undefined}
                   aria-expanded={pick ? expanded : undefined}

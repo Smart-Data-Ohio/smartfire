@@ -18,6 +18,12 @@
     line-height: var(--leading-ui);
   }
 
+  /* Keep edit suggestions inside the scrollable message row or scheduling dialog. */
+  .mention-textarea + .autocomplete {
+    position: static;
+    max-height: min(240px, 30dvh);
+  }
+
   .autocomplete-head {
     display: flex;
     align-items: center;
@@ -162,12 +168,14 @@
       width: 100%;
     }
 
-    .autocomplete-keys {
-      display: none;
-    }
-
     .autocomplete-option {
       min-height: 40px;
+    }
+  }
+
+  @media (width < 720px), (pointer: coarse) and (hover: none) {
+    .autocomplete-keys {
+      display: none;
     }
   }
 

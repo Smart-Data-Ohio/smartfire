@@ -1,3 +1,9 @@
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRouter,
+  RouterContextProvider,
+} from "@tanstack/react-router";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -6,11 +12,13 @@ import { messageFixture, pageFixture, userFixture } from "../../api/testing.ts";
 import type { Me } from "../../gen/Me.ts";
 import { showAccountPreferences } from "../../lib/appearance.ts";
 import { loadEmojiData } from "../../lib/emoji/data.ts";
-import { resetRecentEmoji } from "../../lib/emoji/recent.ts";
+import { recordRecentEmoji, resetRecentEmoji } from "../../lib/emoji/recent.ts";
 import type { MessageDTO } from "../../store/model.ts";
 import { mutations, store } from "../../store/store.ts";
+import { composerActions } from "../../sync/composer-actions.ts";
 import { actions } from "../../sync/runtime.ts";
 import { installMockNetwork, type MockNetwork } from "../../test/mock-network.ts";
+import { MessageRow } from "../room/message-row.tsx";
 import { editLastOwnMessage, lastEditableMessage } from "./edit-last.ts";
 import { editingId, stopEditing } from "./editing-store.ts";
 import { ReplyQuote } from "./message-content.tsx";
@@ -90,8 +98,39 @@ beforeEach(async () => {
   mutations.reset();
   mutations.setMe(me);
   mutations.mergeUsers([userFixture(2, "Maya Okafor"), userFixture(3, "Theo Brandt")]);
+  localStorage.removeItem("smartfire:emoji-recent");
   resetRecentEmoji();
   stopEditing();
+});
+
+it("offers the five latest distinct reactions on hover and posts the fifth", async () => {
+  const user = userEvent.setup();
+  const sent = await post("Ready to launch");
+
+  const router = createRouter({
+    routeTree: createRootRoute(),
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+  });
+
+  for (const content of ["✨", "🚀", "🍕", "👀", "🌈", "🌵", "👀"]) {
+    recordRecentEmoji({ content, title: content, imageUrl: null });
+  }
+
+  render(
+    <RouterContextProvider router={router}>
+      <MessageRow message={sent} groupStart mentionsMe={false} focused={false} live={false} />
+    </RouterContextProvider>,
+  );
+  await user.hover(screen.getByRole("article"));
+  const quick = await screen.findAllByRole("button", { name: /^React with / });
+
+  expect(quick.map((button) => button.textContent)).toEqual(["👀", "🌵", "🌈", "🍕", "🚀"]);
+  fireEvent.click(screen.getByRole("button", { name: "React with 🚀" }));
+  await waitFor(() =>
+    expect(
+      current(sent.id)?.reactions.find((entry) => entry.content === "🚀")?.reactorIds,
+    ).toContain(VIEWER),
+  );
 });
 
 describe("reaction pills", () => {
@@ -245,6 +284,71 @@ describe("reaction pills", () => {
 });
 
 describe("editing in place", () => {
+  it("keeps Enter and Escape in the mention search while the results refresh", async () => {
+    const user = userEvent.setup();
+    const message = await post("Hi");
+    const close = vi.fn();
+
+    const pending =
+      Promise.withResolvers<Awaited<ReturnType<typeof composerActions.suggestUsers>>>();
+
+    const suggest = vi
+      .spyOn(composerActions, "suggestUsers")
+      .mockResolvedValueOnce([{ user: userFixture(14, "Maya Okafor"), mentionToken: "<@14>" }])
+      .mockReturnValue(pending.promise);
+
+    try {
+      render(<MessageEditor message={message} onClose={close} onRequestDelete={() => {}} />);
+      const box = screen.getByRole("textbox", { name: "Edit message" });
+
+      await user.type(box, " @ma");
+      await screen.findByRole("option", { name: "Maya Okafor" });
+      await user.keyboard("y{Enter}");
+      expect(box).toHaveProperty("value", "Hi @Maya Okafor ");
+      await user.keyboard("@da");
+      await waitFor(() => expect(suggest).toHaveBeenCalledWith(ROOM, "da"));
+      await user.keyboard("{Enter}{Escape}");
+      await act(async () =>
+        pending.resolve([{ user: userFixture(15, "Dawn"), mentionToken: "<@15>" }]),
+      );
+      expect(close).not.toHaveBeenCalled();
+      expect(box).toHaveProperty("value", "Hi @Maya Okafor @da");
+      expect(screen.queryByRole("option", { name: "Dawn" })).toBeNull();
+      await user.keyboard("{Escape}");
+      expect(close).toHaveBeenCalledOnce();
+    } finally {
+      suggest.mockRestore();
+    }
+  });
+
+  it("adds the selected person's id alongside an existing mention before saving", async () => {
+    const user = userEvent.setup();
+    const message = await post(`Hello <@${SEED_IDS.users.maya}>`);
+    const close = vi.fn();
+
+    const suggest = vi.spyOn(composerActions, "suggestUsers").mockResolvedValue([
+      { user: userFixture(123, "Twin"), mentionToken: "<@123>" },
+      { user: userFixture(456, "Twin"), mentionToken: "<@456>" },
+    ]);
+
+    try {
+      render(<MessageEditor message={message} onClose={close} onRequestDelete={() => {}} />);
+      const box = screen.getByRole("textbox", { name: "Edit message" });
+
+      await user.type(box, " @tw");
+      expect(await screen.findAllByRole("option", { name: /Twin/ })).toHaveLength(2);
+      expect(suggest).toHaveBeenCalledWith(ROOM, "tw");
+      await user.keyboard("{ArrowDown}{Enter}");
+      expect(box).toHaveProperty("value", "Hello @Maya Okafor @Twin ");
+      expect(close).not.toHaveBeenCalled();
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(close).toHaveBeenCalledOnce());
+      expect(current(message.id)?.markdownSource).toBe(`Hello <@${SEED_IDS.users.maya}> <@456>`);
+    } finally {
+      suggest.mockRestore();
+    }
+  });
+
   it("keeps stable mention tokens when the author edits surrounding text", async () => {
     const user = userEvent.setup();
     let closed = 0;
@@ -344,11 +448,11 @@ describe("editing in place", () => {
     expect(editorKeyAction(key("Escape"))).toBe("cancel");
     expect(editorKeyAction(key("a"))).toBeNull();
 
-    expect(editorKeyAction(key("Enter"), false)).toBeNull();
-    expect(editorKeyAction(key("Enter", { shiftKey: true }), false)).toBeNull();
-    expect(editorKeyAction(key("Enter", { ctrlKey: true }), false)).toBe("save");
-    expect(editorKeyAction(key("Enter", { metaKey: true }), false)).toBe("save");
-    expect(editorKeyAction(key("Escape"), false)).toBe("cancel");
+    expect(editorKeyAction(key("Enter"), "modified")).toBeNull();
+    expect(editorKeyAction(key("Enter", { shiftKey: true }), "modified")).toBeNull();
+    expect(editorKeyAction(key("Enter", { ctrlKey: true }), "modified")).toBe("save");
+    expect(editorKeyAction(key("Enter", { metaKey: true }), "modified")).toBe("save");
+    expect(editorKeyAction(key("Escape"), "modified")).toBe("cancel");
   });
 
   it("highlights hydrated mentions, honors enterToSend: false, and converts emoticons on edit", async () => {

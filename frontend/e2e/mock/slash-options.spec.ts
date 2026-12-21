@@ -39,7 +39,12 @@ async function deployFlow(page: Page, phone: boolean): Promise<void> {
   await composer(page).click();
   await composer(page).pressSequentially("/dep");
   await expect(page.getByRole("option", { name: /\/deploy <run>/ })).toBeVisible();
-  await composer(page).press("Enter");
+
+  if (phone) {
+    await page.getByRole("option", { name: /\/deploy <run>/ }).tap();
+  } else {
+    await composer(page).press("Enter");
+  }
 
   const subcommand = options(page).getByRole("combobox", { name: "subcommand" });
 

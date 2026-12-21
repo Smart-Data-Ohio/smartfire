@@ -48,7 +48,7 @@ async function send(
     timeout: 15_000,
   });
   await composer(page).fill(text ?? "");
-  await composer(page).press("Enter");
+  await page.getByRole("button", { name: "Send message" }).click();
 
   const row = page.getByRole("log", { name: "Messages" }).locator("[data-message-id]", {
     has: page.getByRole("button", { name: `Open ${files[0]?.name}`, exact: true }),
@@ -61,7 +61,7 @@ async function send(
 
 async function sendImagesUnderMessageBar(page: Page, files: readonly ReturnType<typeof picture>[]) {
   await composer(page).fill("Pictures follow");
-  await composer(page).press("Enter");
+  await page.getByRole("button", { name: "Send message" }).click();
 
   return send(page, null, files);
 }
@@ -304,8 +304,6 @@ test("gallery tiles squeezed by a widened side pane keep their downloads clear o
 }) => {
   await page.setViewportSize(WITH_PANE);
   await openGeneral(page);
-  await openHeaderTool(page, /^Files/);
-  await widenSidePane(page, 552);
 
   const files = [
     picture("north.png", LIGHT),
@@ -314,6 +312,10 @@ test("gallery tiles squeezed by a widened side pane keep their downloads clear o
   ];
 
   const row = await sendImagesUnderMessageBar(page, files);
+
+  await openHeaderTool(page, /^Files/);
+  await widenSidePane(page, 552);
+
   const tiles = row.locator(".attachment-tile.attachment-image");
 
   for (const [index, file] of files.entries()) {
@@ -455,7 +457,7 @@ for (const pointer of ["mouse", "touch"] as const) {
       test(`${label} keeps its size when the server acknowledges it`, async ({ page }) => {
         await openGeneral(page);
         await composer(page).fill("Pictures follow");
-        await composer(page).press("Enter");
+        await page.getByRole("button", { name: "Send message" }).click();
         await expect(
           page.getByRole("log", { name: "Messages" }).locator("[data-message-id]", {
             hasText: "Pictures follow",
@@ -469,7 +471,7 @@ for (const pointer of ["mouse", "touch"] as const) {
 
         const release = await holdSend(page);
 
-        await composer(page).press("Enter");
+        await page.getByRole("button", { name: "Send message" }).click();
 
         const row = page
           .getByRole("log", { name: "Messages" })
@@ -565,8 +567,6 @@ test.describe("on a touch-primary screen with a mouse and keyboard", () => {
   }) => {
     await openGeneral(page);
     expect(await page.evaluate(() => matchMedia("(hover: none)").matches)).toBe(true);
-    await openHeaderTool(page, /^Files/);
-    await widenSidePane(page, 552);
 
     const files = [
       picture("left.png", LIGHT),
@@ -575,6 +575,10 @@ test.describe("on a touch-primary screen with a mouse and keyboard", () => {
     ];
 
     const row = await sendImagesUnderMessageBar(page, files);
+
+    await openHeaderTool(page, /^Files/);
+    await widenSidePane(page, 552);
+
     const tile = row.locator(".attachment-tile.attachment-image").nth(1);
 
     await tile.hover();

@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { MESSAGE_IDS } from "../../mock/s2/seed.ts";
+import { MESSAGE_IDS, THREAD_IDS } from "../../mock/s2/seed.ts";
 import { seededMessageId } from "../../mock/seed.ts";
 import type { MessagePage } from "../../src/gen/MessagePage.ts";
 import {
@@ -125,6 +125,20 @@ test.describe("message actions", () => {
     await expect(bar).toBeHidden();
   });
 
+  test("all five quick reactions fit in the narrowest thread pane", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("smartfire.rightPaneWidth", "320"));
+    await openRoom(page, `r/${ROOM_IDS.general}/t/${THREAD_IDS.generalActive}`);
+    const target = row(page, MESSAGE_IDS.generalThreadViewerReply);
+    const bar = await hoverBar(target);
+
+    await expect(bar.getByRole("button", { name: /^React with / })).toHaveCount(5);
+    await expect(bar).toBeInViewport({ ratio: 1 });
+    await bar.getByRole("button", { name: "React with Clapping" }).click();
+    await expect(
+      target.locator(".reactions").getByRole("button", { name: /^clap/i }),
+    ).toHaveAttribute("aria-pressed", "true");
+  });
+
   test("a reaction from the picker lands on the row, and clicking it takes it back", async ({
     page,
   }) => {
@@ -163,6 +177,39 @@ test.describe("message actions", () => {
 
     await expect(sent.locator(".message-body")).toHaveText("Final release notes");
     await expect(sent.getByText("(edited)")).toBeVisible();
+  });
+
+  test("an edit can add and remove a mention without sending a new message", async ({ page }) => {
+    await openRoom(page, `r/${ROOM_IDS.general}`);
+    const sent = await send(page, "Review this");
+    const editor = sent.getByRole("textbox", { name: "Edit message" });
+
+    const edit = async () => {
+      await openMenu(page, sent);
+      await page.getByRole("menuitem", { name: /Edit message/ }).click();
+      await expect(editor).toBeFocused();
+    };
+
+    await edit();
+    await editor.pressSequentially(" @may");
+    const maya = page.getByRole("option", { name: /Maya Okafor/ });
+    await expect(maya).toBeVisible();
+    await editor.press("Escape");
+    await expect(maya).toBeHidden();
+    await editor.press("Home");
+    await editor.press("End");
+    await expect(maya).toBeVisible();
+    await maya.click();
+    await expect(editor).toHaveValue("Review this @Maya Okafor ");
+    await editor.press("Enter");
+    const tag = sent.locator(`.message-body [data-user-id="${USER_IDS.maya}"]`);
+    await expect(tag).toBeVisible();
+    await edit();
+    await expect(editor).toHaveValue("Review this @Maya Okafor");
+    await editor.fill("Review this please");
+    await sent.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(sent.locator(".message-body")).toHaveText("Review this please");
+    await expect(tag).toHaveCount(0);
   });
 
   test("deleting asks first, then removes the row", async ({ page }) => {

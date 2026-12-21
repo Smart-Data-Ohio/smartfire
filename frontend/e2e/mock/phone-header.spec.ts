@@ -43,6 +43,7 @@ const ROOMS: readonly RoomCase[] = [
     name: "Maya Okafor",
     items: [
       /^Add people$/,
+      /^Agent access$/,
       /^Close conversation$/,
       /^Threads$/,
       /^Pinned messages/,
@@ -193,6 +194,18 @@ test.describe("on a 360 px touch phone", () => {
     menu = await openOverflow(page);
     await menu.getByRole("menuitem", { name: "Search" }).tap();
     await expect(page).toHaveURL(/\/search$/);
+  });
+
+  test("a DM's Agent access dialog has finger-sized controls", async ({ page }) => {
+    await page.route("**/api/v1/directs/*/agent-access", (route) =>
+      route.fulfill({ json: { eligible: true, agents: [], requests: [] } }),
+    );
+    await openRoom(page, ROOM_IDS.dmMaya);
+    const menu = await openOverflow(page);
+
+    await menu.getByRole("menuitem", { name: "Agent access" }).tap();
+    await expect(page.getByRole("button", { name: "Refresh access" })).toBeVisible();
+    await expectTouchTargets(page, ".direct-access");
   });
 
   test("a DM's ⋯ menu adds people", async ({ page }) => {

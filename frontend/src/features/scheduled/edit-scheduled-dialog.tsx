@@ -1,6 +1,7 @@
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import type { ScheduledMessage } from "../../gen/ScheduledMessage.ts";
 import type { UpdateScheduledMessage } from "../../gen/UpdateScheduledMessage.ts";
+import { messageSendMode } from "../../lib/shortcuts.ts";
 import { useStore } from "../../store/store.ts";
 import { Button } from "../../ui/button.tsx";
 import { Dialog } from "../../ui/dialog.tsx";
@@ -8,7 +9,7 @@ import { TextField } from "../../ui/text-field.tsx";
 import { toast } from "../../ui/toast-store.ts";
 import { AttachmentTray } from "../composer/attachments/attachment-tray.tsx";
 import { MAX_FILES, useAttachments } from "../composer/attachments/use-attachments.ts";
-import { MentionTextarea } from "../composer/mention-textarea.tsx";
+import { EditMentionTextarea } from "../composer/edit-mention-textarea.tsx";
 import { hydrateMentions, type MentionText, mentionMarkdown } from "../composer/mentions.ts";
 import {
   customTimeProblem,
@@ -199,7 +200,15 @@ function EditForm({ item, onClose, onSave, onDirty }: EditFormProps) {
         <label htmlFor={textId} className="scheduled-edit-label">
           Message
         </label>
-        <MentionTextarea
+        <EditMentionTextarea
+          roomId={item.roomId}
+          threadId={item.threadId}
+          sendMode={messageSendMode(false)}
+          disabled={busy}
+          onPick={(next) => {
+            setDraft(next);
+            setError(undefined);
+          }}
           ref={textareaRef}
           id={textId}
           wrapperClassName="scheduled-edit-field"

@@ -34,7 +34,7 @@ for (const phone of [false, true]) {
 
       if (phone) await expectTouchTargets(page, ".tray");
       await composer.fill("Individual file spoilers");
-      await composer.press("Enter");
+      await page.getByRole("button", { name: "Send message" }).click();
 
       const row = page.getByRole("log", { name: "Messages" }).locator("[data-message-id]", {
         has: page.getByText("Individual file spoilers", { exact: true }),

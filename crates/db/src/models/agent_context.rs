@@ -160,15 +160,11 @@ pub fn build_batched_with_users(
             422,
         ));
     }
-    let window = super::agent_reading::message_window(
-        conn,
-        room.id,
-        thread.as_ref().map(|t| t.id),
-        message.as_ref().map(|m| m.id),
-        None,
-        true,
-        limit,
-    )?;
+    let window = super::agent_reading::Conversation::Member {
+        room_id: room.id,
+        thread_id: thread.as_ref().map(|t| t.id),
+    }
+    .window(conn, message.as_ref().map(|m| m.id), None, true, limit)?;
     let root = thread
         .as_ref()
         .and_then(|t| t.parent_message_id)

@@ -70,7 +70,7 @@ test.describe("on a touch phone", () => {
     await attachThree(page);
     await expectTouchTargets(page, ".tray");
     await composer(page).fill("From my phone");
-    await composer(page).press("Enter");
+    await page.getByRole("button", { name: "Send message" }).tap();
 
     const grid = rowsWith(page, "From my phone").getByRole("list", {
       name: "3 images and videos",

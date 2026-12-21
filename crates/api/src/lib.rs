@@ -29,6 +29,7 @@ mod branding_images;
 pub mod cards;
 pub mod composer;
 mod cursor;
+mod direct_agent_access;
 pub mod directory;
 pub mod drive;
 mod dto;
@@ -568,6 +569,16 @@ pub fn routes(app: &AppState) -> Router<Kit> {
         .route(
             "/api/v1/directs/{room_id}/members",
             post(unparsed_action(directory::add_direct_members)),
+        )
+        .route(
+            "/api/v1/directs/{room_id}/agent-access",
+            get(action(direct_agent_access::index))
+                .post(unparsed_action(direct_agent_access::create)),
+        )
+        .route(
+            "/api/v1/directs/{room_id}/agent-access/{id}",
+            put(unparsed_action(direct_agent_access::approve))
+                .delete(unparsed_action(direct_agent_access::revoke)),
         )
         .route(
             "/api/v1/directs/{room_id}/close",

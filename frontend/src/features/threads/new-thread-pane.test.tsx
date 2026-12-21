@@ -36,7 +36,11 @@ it("starts a thread with all files from its grouped composer", async () => {
     uploadUrl: "/put",
   }));
   vi.stubGlobal("matchMedia", (query: string) =>
-    Object.assign(new EventTarget(), { matches: true, media: query, onchange: null }),
+    Object.assign(new EventTarget(), {
+      matches: query.includes("prefers-reduced-motion") || query.includes("pointer: fine"),
+      media: query,
+      onchange: null,
+    }),
   );
   vi.stubGlobal(
     "XMLHttpRequest",
@@ -108,7 +112,11 @@ it("holds file adds while the new thread is being created, then adds again after
     uploadUrl: "/put",
   }));
   vi.stubGlobal("matchMedia", (query: string) =>
-    Object.assign(new EventTarget(), { matches: true, media: query, onchange: null }),
+    Object.assign(new EventTarget(), {
+      matches: query.includes("prefers-reduced-motion") || query.includes("pointer: fine"),
+      media: query,
+      onchange: null,
+    }),
   );
   vi.stubGlobal(
     "XMLHttpRequest",

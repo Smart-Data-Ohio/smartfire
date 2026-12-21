@@ -5,8 +5,10 @@ use crate::{
     controllers::{messages, presenters::page::db_error},
 };
 use campfire_db::models::{
-    agent_access, agent_payloads, agent_reading,
+    agent_access, agent_payloads,
+    agent_reading::{self, Conversation},
     agent_service::ServiceResult,
+    direct_agent_access,
     swarm::{
         boards,
         exposures::{Disclosure, Exposed},
@@ -30,21 +32,54 @@ enum WorkSelection {
 pub async fn operation(c: &Ctx, agent_id: i64, op: &str, args: Value) -> Result<ServiceResult> {
     match op {
         "list_rooms" => {
-            let payload = c.app().db.read_snapshot(move |conn| {
-                let agent = Agent::find(conn, agent_id)?.ok_or(campfire_db::Error::RecordNotFound("Agent"))?;
-                let mut rooms = Room::for_user(conn, agent.user_id)?;
-                // SQLite LOWER(name) lowercases ASCII only, and sorts NULL before text.
-                rooms.sort_by_key(|room| room.name.as_ref().map(|name| name.to_ascii_lowercase()));
-                let requests = rooms.iter().map(|room|(agent_id,Some(room.id))).collect::<Vec<_>>();
-                let mut visible = std::collections::HashSet::new();
-                for cap in agent_access::CAPABILITIES.iter().filter(|cap| **cap!="dm_anyone") {
-                    for ((_,room),allowed) in agent_access::capabilities_for_agents(conn,cap,&requests)? {
-                        if allowed && let Some(room)=room { visible.insert(room); }
+            let payload = c
+                .app()
+                .db
+                .read_snapshot(move |conn| {
+                    let agent = Agent::find(conn, agent_id)?
+                        .ok_or(campfire_db::Error::RecordNotFound("Agent"))?;
+                    let mut rooms = Room::for_user(conn, agent.user_id)?;
+                    // SQLite LOWER(name) lowercases ASCII only, and sorts NULL before text.
+                    rooms.sort_by_key(|room| {
+                        room.name.as_ref().map(|name| name.to_ascii_lowercase())
+                    });
+                    let requests = rooms
+                        .iter()
+                        .map(|room| (agent_id, Some(room.id)))
+                        .collect::<Vec<_>>();
+                    let mut visible = std::collections::HashSet::new();
+                    for cap in agent_access::CAPABILITIES
+                        .iter()
+                        .filter(|cap| **cap != "dm_anyone")
+                    {
+                        for ((_, room), allowed) in
+                            agent_access::capabilities_for_agents(conn, cap, &requests)?
+                        {
+                            if allowed && let Some(room) = room {
+                                visible.insert(room);
+                            }
+                        }
                     }
-                }
-                rooms.retain(|room|visible.contains(&room.id));
-                Ok(json!(rooms.into_iter().map(|room|json!({"id":room.id,"name":room.name,"type":room.room_type.class_name().strip_prefix("Rooms::").unwrap().to_ascii_lowercase(),"board":room.board(),"direct":room.direct()})).collect::<Vec<_>>()))
-            }).await.map_err(db_error)?;
+                    let mut payload = Vec::new();
+                    for room in rooms.into_iter().filter(|room| visible.contains(&room.id)) {
+                        let kind = room.room_type.class_name().strip_prefix("Rooms::").unwrap();
+                        payload.push(json!({
+                            "id": room.id, "name": room.name, "type": kind.to_ascii_lowercase(),
+                            "board": room.board(), "direct": room.direct()
+                        }));
+                    }
+                    let shared = direct_agent_access::shared_rooms(conn, agent_id)?;
+                    let names = Room::display_names_for(conn, &shared, None)?;
+                    for room in shared {
+                        payload.push(json!({
+                            "id": room.id, "name": names.get(&room.id), "type": "direct",
+                            "board": false, "direct": true, "read_only": true
+                        }));
+                    }
+                    Ok(Value::Array(payload))
+                })
+                .await
+                .map_err(db_error)?;
             Ok(ServiceResult::ok(payload, 200))
         }
         "read_messages" => history(c, agent_id, args).await,
@@ -187,7 +222,7 @@ async fn history(c: &Ctx, agent_id: i64, args: Value) -> Result<ServiceResult> {
     // Agents::Reading resolves the conversation and its current read grant before
     // limit conversion, then resolves each cursor inside that conversation.
     let outcome = messages::present(c, move |p| {
-        let _snapshot = campfire_db::Snapshot::begin(p.conn)?;
+        let snapshot = campfire_db::Snapshot::begin(p.conn)?;
         let room_given = args.get("room_id").is_some_and(|v| !blank(v));
         let thread_given = args.get("thread_id").is_some_and(|v| !blank(v));
         if room_given && thread_given {
@@ -204,19 +239,28 @@ async fn history(c: &Ctx, agent_id: i64, args: Value) -> Result<ServiceResult> {
         }
         let agent =
             Agent::find(p.conn, agent_id)?.ok_or(campfire_db::Error::RecordNotFound("Agent"))?;
-        let (room, thread) = if room_given {
+        let conversation = if room_given {
             let ids = &room_ids;
-            let room = Room::for_user(p.conn, agent.user_id)?
+            let member = Room::for_user(p.conn, agent.user_id)?
                 .into_iter()
-                .filter(|room| ids.contains(&room.id))
-                .min_by_key(|room| room.id);
-            let Some(room) = room else {
+                .map(|room| Conversation::Member {
+                    room_id: room.id,
+                    thread_id: None,
+                });
+            let shared = direct_agent_access::shared_rooms(&snapshot, agent_id)?
+                .into_iter()
+                .map(|room| Conversation::SharedDirect(room.id));
+            let Some(selected) = member
+                .chain(shared)
+                .filter(|c| ids.contains(&c.room_id()))
+                .min_by_key(|c| c.room_id())
+            else {
                 return Ok(ReadOutcome::Denied(ServiceResult::fail(
                     "Room not found",
                     404,
                 )));
             };
-            (room, None)
+            selected
         } else {
             let thread = agent_reading::thread_by_ids(p.conn, &thread_ids)?;
             let Some(thread) = thread else {
@@ -237,17 +281,28 @@ async fn history(c: &Ctx, agent_id: i64, args: Value) -> Result<ServiceResult> {
                     404,
                 )));
             }
-            (room, Some(thread.id))
+            Conversation::Member {
+                room_id: room.id,
+                thread_id: Some(thread.id),
+            }
         };
-        if !agent_access::capability_for_agent(p.conn, agent_id, "read_messages", Some(room.id))? {
+        let room_id = conversation.room_id();
+        if matches!(conversation, Conversation::Member { .. })
+            && !agent_access::capability_for_agent(
+                p.conn,
+                agent_id,
+                "read_messages",
+                Some(room_id),
+            )?
+        {
             return Ok(ReadOutcome::Denied(ServiceResult::fail(
                 "Forbidden: agent lacks read_messages capability",
                 403,
             )));
         }
-        let managed = boards::is_enabled(p.conn, room.id)?;
+        let managed = boards::is_enabled(p.conn, room_id)?;
         if managed {
-            match boards::authorize_worker(p.conn, room.id, agent_id) {
+            match boards::authorize_worker(p.conn, room_id, agent_id) {
                 Ok(_) => {}
                 Err(campfire_db::Error::Swarm(error)) => {
                     return Ok(ReadOutcome::Denied(ServiceResult::fail(
@@ -265,17 +320,13 @@ async fn history(c: &Ctx, agent_id: i64, args: Value) -> Result<ServiceResult> {
             ));
         }
         let limit = limit.map_or(50, ruby_i64).clamp(1, 100);
-        let (scope, conversation) = match thread {
-            Some(thread) => ("thread_id=?", thread),
-            None => ("room_id=? AND thread_id IS NULL", room.id),
-        };
         let mut anchors = [None, None];
         for (i, (key, ids)) in [("before", before_ids), ("after", after_ids)]
             .into_iter()
             .enumerate()
         {
             if args.get(key).is_some_and(|value| !blank(value)) {
-                anchors[i] = agent_reading::conversation_anchor(p.conn, room.id, thread, &ids)?;
+                anchors[i] = conversation.anchor(p.conn, &ids)?;
                 if anchors[i].is_none() {
                     return Ok(ReadOutcome::Denied(ServiceResult::fail(
                         "Message not found",
@@ -285,32 +336,20 @@ async fn history(c: &Ctx, agent_id: i64, args: Value) -> Result<ServiceResult> {
             }
         }
         let [before, after] = anchors;
-        let records =
-            agent_reading::message_window(p.conn, room.id, thread, before, after, false, limit)?;
-        let ids = records.iter().map(|m| m.id).collect::<Vec<_>>();
-        let exists = |predicate: &str, cursor: Option<i64>| -> campfire_db::Result<bool> {
-            match cursor {
-                Some(cursor) => Ok(p.conn.query_row(
-                    &format!(
-                        "SELECT EXISTS(SELECT 1 FROM messages WHERE {scope} AND id{predicate}?)"
-                    ),
-                    [conversation, cursor],
-                    |row| row.get(0),
-                )?),
-                None => Ok(false),
-            }
+        let records = conversation.window(p.conn, before, after, false, limit)?;
+        let (before, after) = conversation.more(p.conn, &records)?;
+        let first = records.first().map(|m| m.id);
+        let last = records.last().map(|m| m.id);
+        let payloads = match conversation {
+            Conversation::Member { .. } => p.agent_message_payloads(&records)?,
+            Conversation::SharedDirect(_) => p.shared_direct_texts(&records)?,
         };
-        let first = ids.first().copied();
-        let last = ids.last().copied();
-        let before = exists("<", first)?;
-        let after = exists(">", last)?;
-        let payloads = p.agent_message_payloads(&records)?;
         let disclosures = if managed {
             records
                 .iter()
                 .zip(payloads.iter())
                 .map(|(record, payload)| Disclosure {
-                    room_id: room.id,
+                    room_id,
                     thread_id: record.thread_id,
                     source_kind: ItemSource::Message,
                     source_id: format!("read:message:{}", record.id),
