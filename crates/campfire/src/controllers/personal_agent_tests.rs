@@ -1188,7 +1188,7 @@ async fn shared_direct_pages_and_cursors_only_include_current_participants_text(
     use campfire_db::models::direct_agent_access::{Change, change};
     use campfire_db::{Message, NewMessage};
     let a = personal().await;
-    let (room, former, root, file, forward) = a
+    let (room, former, root, file, forward, markup, media) = a
         .db()
         .write(|tx| {
             let room = Room::create_named_direct_for(tx, "Lunch", DAVID, &[DAVID, JASON, KEVIN])?;
@@ -1205,13 +1205,25 @@ async fn shared_direct_pages_and_cursors_only_include_current_participants_text(
             };
             let former = post(tx, KEVIN, "No longer in the DM")?;
             room.leave_direct(tx, KEVIN)?;
+            let markup = post(tx, DAVID, "---")?;
             let root = post(tx, DAVID, "Lunch?")?;
             change(tx, room.id, DAVID, Change::Request(AGENT))?;
             let id = campfire_db::models::direct_agent_access::access(tx.conn(), room.id, JASON)?
                 .requests[0]
                 .id;
             change(tx, room.id, JASON, Change::Approve(id))?;
-            post(tx, JASON, "Yes")?;
+            let legacy = |tx: &mut campfire_db::Tx<'_>, body: &str| {
+                Message::create(
+                    tx,
+                    NewMessage {
+                        room_id: room.id,
+                        creator_id: JASON,
+                        body: Some(body.to_owned()),
+                        ..Default::default()
+                    },
+                )
+            };
+            legacy(tx, r#"<div>Yes<action-text-attachment content-type="image/png" url="https://example.org/pic.png" caption="private caption"></action-text-attachment></div>"#)?;
             let image_ids = tx
                 .conn()
                 .prepare("SELECT id FROM active_storage_blobs ORDER BY id LIMIT 2")?
@@ -1259,7 +1271,8 @@ async fn shared_direct_pages_and_cursors_only_include_current_participants_text(
                 },
             )?;
             source.destroy(tx)?;
-            Ok((room.id, former.id, root.id, file.id, forward.id))
+            let media = legacy(tx, r#"<action-text-attachment content-type="video/mp4" url="https://example.org/a.mp4" filename="private clip.mp4"></action-text-attachment>"#)?;
+            Ok((room.id, former.id, root.id, file.id, forward.id, markup.id, media.id))
         })
         .await
         .unwrap();
@@ -1275,6 +1288,8 @@ async fn shared_direct_pages_and_cursors_only_include_current_participants_text(
         json!({"room_id":room,"before":former}),
         json!({"room_id":room,"before":file}),
         json!({"room_id":room,"after":forward}),
+        json!({"room_id":room,"before":markup}),
+        json!({"room_id":room,"after":media}),
         json!({"thread_id":thread_id}),
     ] {
         let response = tool(&a, "read_messages", args).await;
@@ -1283,7 +1298,7 @@ async fn shared_direct_pages_and_cursors_only_include_current_participants_text(
             "{response}"
         );
     }
-    let response = tool(&a, "read_messages", json!({"room_id":room})).await;
+    let response = tool(&a, "read_messages", json!({"room_id":room,"limit":3})).await;
     let page = &response["result"]["structuredContent"];
     let rows = page["messages"].as_array().unwrap();
     assert_eq!(rows.len(), 3, "{page}");

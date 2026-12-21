@@ -99,7 +99,7 @@ pub struct DirectAgentRequest {
     pub owner_id: i64,
     pub owner_name: String,
     pub approved: bool,
-    pub can_approve: bool,
+    pub approvals_enabled: bool,
     pub active: bool,
     pub approval_count: i64,
     pub participant_count: i64,

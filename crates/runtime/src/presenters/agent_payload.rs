@@ -73,16 +73,33 @@ impl Presenter<'_> {
     pub fn shared_direct_texts(&self, messages: &[Message]) -> Result<Vec<Value>> {
         let p = self.preload_plain_text(messages)?;
         let data = p.search_preloads.as_ref().expect("plain text preloads");
-        messages.iter().map(|message| {
-            let creator = p.user(message.creator_id)?;
-            Ok(serde_json::json!({
-                "id": message.id,
-                "room": {"id":message.room_id},
-                "created_at": campfire_presentation::messages::support::json_time(message.created_at.jiff()),
-                "creator":{"id":creator.id,"name":creator.display_name()},
-                "body":{"plain_text":data.body_text(&p, message)?}
-            }))
-        }).collect()
+        messages
+            .iter()
+            .map(|message| {
+                let creator = p.user(message.creator_id)?;
+                let body = data
+                    .records
+                    .bodies
+                    .get(&message.id)
+                    .and_then(Option::as_deref)
+                    .unwrap_or_default();
+                let text = campfire_db::models::agent_reading::shared_direct_text(body, |id| {
+                    data.users
+                        .get(&id)
+                        .map(|u| u.user.display_name().to_owned())
+                })
+                .map_err(|err| campfire_db::Error::Other(err.to_string()))?;
+                let created_at =
+                    campfire_presentation::messages::support::json_time(message.created_at.jiff());
+                Ok(serde_json::json!({
+                    "id": message.id,
+                    "room": {"id": message.room_id},
+                    "created_at": created_at,
+                    "creator": {"id": creator.id, "name": creator.display_name()},
+                    "body": {"plain_text": text}
+                }))
+            })
+            .collect()
     }
 
     pub fn agent_message_payloads(&self, messages: &[Message]) -> Result<Vec<Value>> {

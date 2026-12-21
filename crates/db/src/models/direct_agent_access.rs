@@ -18,7 +18,7 @@ pub struct Request {
     pub approval_count: i64,
     pub participant_count: i64,
     pub active: bool,
-    pub can_approve: bool,
+    pub approvals_enabled: bool,
 }
 
 pub struct Access {
@@ -174,7 +174,7 @@ fn revocable_requests(
                 approval_count,
                 participant_count,
                 active: enabled && approval_count == participant_count,
-                can_approve: enabled && !approved,
+                approvals_enabled: enabled,
             })
         },
     )
@@ -228,7 +228,7 @@ pub fn change(tx: &mut Tx<'_>, room_id: i64, viewer: i64, change: Change) -> Res
             if request.approved {
                 return Ok(());
             }
-            if !request.can_approve {
+            if !request.approvals_enabled {
                 return Err(MISSING);
             }
             let note = (request.approval_count + 1 == request.participant_count).then(|| {

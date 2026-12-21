@@ -33,6 +33,34 @@ pub fn member_room_by_ids(conn: &Connection, user: i64, ids: &[i64]) -> Result<O
         params![user,serde_json::json!(ids).to_string()],Room::from_row)
 }
 
+pub fn shared_direct_text(
+    body: &str,
+    name: impl Fn(i64) -> Option<String>,
+) -> std::result::Result<String, campfire_richtext::Error> {
+    campfire_richtext::markdown::shared_direct_text(body, |sgid| {
+        crate::rich_text::user_id_from_sgid(sgid)
+            .map(|id| name(id).unwrap_or_else(|| "user".to_owned()))
+    })
+}
+
+fn register_shared_text(conn: &Connection) -> Result<()> {
+    use rusqlite::functions::FunctionFlags;
+    conn.create_scalar_function(
+        "has_shared_direct_text",
+        1,
+        FunctionFlags::SQLITE_UTF8
+            | FunctionFlags::SQLITE_DETERMINISTIC
+            | FunctionFlags::SQLITE_DIRECTONLY,
+        |ctx| {
+            let body = ctx.get_raw(0).as_str()?;
+            shared_direct_text(body, |_| None)
+                .map(|text| !text.trim().is_empty())
+                .map_err(|err| rusqlite::Error::UserFunctionError(Box::new(err)))
+        },
+    )?;
+    Ok(())
+}
+
 #[derive(Clone, Copy)]
 pub enum Conversation {
     Member {
@@ -49,27 +77,30 @@ impl Conversation {
         }
     }
 
-    fn scope(self) -> (&'static str, i64, Option<i64>) {
-        match self {
+    fn scope(self, conn: &Connection) -> Result<(&'static str, i64, Option<i64>)> {
+        Ok(match self {
             Self::Member { room_id, thread_id } => {
                 ("room_id=?1 AND thread_id IS ?2", room_id, thread_id)
             }
-            Self::SharedDirect(room_id) => (
-                "room_id=?1 AND thread_id IS ?2 AND system_note=0 AND forwarded_at IS NULL
+            Self::SharedDirect(room_id) => {
+                register_shared_text(conn)?;
+                (
+                    "room_id=?1 AND thread_id IS ?2 AND system_note=0 AND forwarded_at IS NULL
                  AND creator_id IN (SELECT user_id FROM memberships WHERE room_id=?1)
                  AND EXISTS (
                     SELECT 1 FROM action_text_rich_texts t
                     WHERE t.record_type='Message' AND t.record_id=messages.id
-                    AND t.name='body' AND trim(t.body)!=''
+                    AND t.name='body' AND t.body IS NOT NULL AND has_shared_direct_text(t.body)
                  )",
-                room_id,
-                None,
-            ),
-        }
+                    room_id,
+                    None,
+                )
+            }
+        })
     }
 
     pub fn anchor(self, conn: &Connection, ids: &[i64]) -> Result<Option<i64>> {
-        let (scope, room, thread) = self.scope();
+        let (scope, room, thread) = self.scope(conn)?;
         query_one(
             conn,
             &format!(
@@ -88,7 +119,7 @@ impl Conversation {
         inclusive: bool,
         limit: i64,
     ) -> Result<Vec<Message>> {
-        let (scope, room, thread) = self.scope();
+        let (scope, room, thread) = self.scope(conn)?;
         let comparison = if inclusive { "<=" } else { "<" };
         let mut records = query_all(
             conn,
@@ -106,7 +137,7 @@ impl Conversation {
         let (Some(first), Some(last)) = (page.first(), page.last()) else {
             return Ok((false, false));
         };
-        let (scope, room, thread) = self.scope();
+        let (scope, room, thread) = self.scope(conn)?;
         Ok(conn.query_row(
             &format!(
                 "SELECT EXISTS(SELECT 1 FROM messages WHERE {scope} AND id<?3),

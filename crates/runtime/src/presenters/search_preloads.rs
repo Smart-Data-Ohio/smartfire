@@ -110,10 +110,11 @@ impl Preloads {
             icons,
         })
     }
-    pub(super) fn body_text(&self, p: &Presenter<'_>, m: &Message) -> Result<String> {
+    pub fn plain_text(&self, p: &Presenter<'_>, m: &Message) -> Result<String> {
         let resolver = p.resolver();
         let ctx = resolver.render_context(p.request_host.clone());
-        if let Some(body) = self.records.bodies.get(&m.id).and_then(Option::as_deref) {
+        let mut text = if let Some(body) = self.records.bodies.get(&m.id).and_then(Option::as_deref)
+        {
             p.cached_body(m, body, m.markdown(), "text", || {
                 if m.markdown() {
                     markdown::plain_text(body, &ctx, self.icons.as_ref())
@@ -121,14 +122,10 @@ impl Preloads {
                     campfire_richtext::to_plain_text(body, &ctx)
                 }
                 .map_err(|e| campfire_db::Error::Other(e.to_string()))
-            })
+            })?
         } else {
-            Ok(String::new())
-        }
-    }
-
-    pub fn plain_text(&self, p: &Presenter<'_>, m: &Message) -> Result<String> {
-        let mut text = self.body_text(p, m)?;
+            String::new()
+        };
         if text.trim().is_empty() {
             text = self
                 .attachments

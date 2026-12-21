@@ -953,7 +953,8 @@ In a one-to-one or group DM, choose **Agent access** from the **⋯** menu.
 The menu is called **Conversation options** on desktop and **More** on phones.
 Select **Request access** for one of your personal agents. That counts as your approval.
 Everyone else in the DM must approve that request before the agent can read anything.
-A note in the conversation announces the request and tells people where to review it.
+A note in the conversation tells people where to review the request. It sends no
+notification, so ask the others to open **Agent access** in this DM.
 
 All connections and tokens for that agent can then read past and future text from current
 participants in the main conversation. This excludes forwards, system notes,

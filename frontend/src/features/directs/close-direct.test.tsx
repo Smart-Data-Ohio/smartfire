@@ -484,7 +484,7 @@ describe("a DM's header and details", () => {
     approvalCount: 1,
     participantCount: 2,
     active: false,
-    canApprove: false,
+    approvalsEnabled: true,
   };
 
   it("requests access in just this DM and lets the owner cancel while waiting", async () => {
@@ -529,7 +529,6 @@ describe("a DM's header and details", () => {
     ...pending,
     ownerId: SEED_IDS.users.priya,
     ownerName: "Priya",
-    canApprove: true,
     approved: false,
     approvalCount: 2,
     participantCount: 3,
@@ -538,7 +537,7 @@ describe("a DM's header and details", () => {
   it("shows the requester, waits for approval to succeed, then lets any member revoke", async () => {
     const { user } = await headerMenu(GROUP);
     const path = `/api/v1/directs/${GROUP}/agent-access/937`;
-    const active = { ...other, canApprove: false, approved: true, approvalCount: 3, active: true };
+    const active = { ...other, approved: true, approvalCount: 3, active: true };
     const release = Promise.withResolvers<void>();
 
     const handle = vi
@@ -574,10 +573,10 @@ describe("a DM's header and details", () => {
     expect(handle).toHaveBeenLastCalledWith(expect.objectContaining({ method: "DELETE", path }));
   });
 
-  it("lets an approving participant cancel the whole pending request", async () => {
+  it("shows a pause to someone who already approved and still allows cancellation", async () => {
     const { user } = await headerMenu(GROUP);
     const path = `/api/v1/directs/${GROUP}/agent-access`;
-    const approved = { ...other, approved: true, canApprove: false };
+    const approved = { ...other, approved: true, approvalsEnabled: false };
 
     const handle = vi
       .spyOn(network.server, "handle")
@@ -591,6 +590,8 @@ describe("a DM's header and details", () => {
       });
 
     await user.click(screen.getByRole("menuitem", { name: "Agent access" }));
+    expect(await screen.findByText(/Approvals paused/)).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
     await user.click(await screen.findByRole("button", { name: "Cancel request" }));
     expect(await screen.findByText(/No agents have access/)).toBeDefined();
     expect(handle).toHaveBeenLastCalledWith(

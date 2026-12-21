@@ -82,7 +82,7 @@ fn present(state: consent::Access) -> api::DirectAgentAccess {
                 owner_id: request.owner_id,
                 owner_name: request.owner_name,
                 approved: request.approved,
-                can_approve: request.can_approve,
+                approvals_enabled: request.approvals_enabled,
                 active: request.active,
                 approval_count: request.approval_count,
                 participant_count: request.participant_count,

@@ -29,6 +29,18 @@ fn request(tx: &mut Tx<'_>, room: i64) -> Result<i64> {
 }
 
 #[test]
+fn shared_text_keeps_mentions_without_expanding_other_attachments() {
+    use crate::models::agent_reading::shared_direct_text;
+    let mention = crate::rich_text::mention_attachment_for(7);
+    let embed = r#"<action-text-attachment content-type="text/html" content="private embed"></action-text-attachment>"#;
+    let body = format!("<p>Thanks {mention}{embed}</p>");
+    let text = shared_direct_text(&body, |id| (id == 7).then(|| "Jay & Sam".into())).unwrap();
+    assert_eq!(text, "Thanks @Jay & Sam");
+    assert_eq!(shared_direct_text(embed, |_| None).unwrap(), "");
+    assert_eq!(shared_direct_text("<p><br></p>", |_| None).unwrap(), "");
+}
+
+#[test]
 fn group_requires_every_vote_and_membership_changes_void_consent() {
     personal().write(|tx| {
         let (owner, second, third) = (id("david"), id("jason"), id("kevin"));
@@ -42,7 +54,7 @@ fn group_requires_every_vote_and_membership_changes_void_consent() {
         let status = access(tx.conn(), room.id, third)?;
         let pending = &status.requests[0];
         assert_eq!((pending.approval_count, pending.participant_count), (2, 3));
-        assert!(!pending.approved && pending.can_approve && !pending.active);
+        assert!(!pending.approved && pending.approvals_enabled && !pending.active);
         assert!(shared_rooms(&Snapshot::of_write(tx)?, agent)?.is_empty());
         room.leave_direct(tx, third)?;
         assert!(access(tx.conn(), room.id, owner)?.requests.is_empty());
@@ -128,7 +140,9 @@ fn paused_agents_and_disabled_workspaces_never_block_revocation() {
             "UPDATE agents SET paused_at=CURRENT_TIMESTAMP WHERE id=?",
             [agent],
         )?;
-        assert!(!access(tx.conn(), room, peer)?.requests[0].can_approve);
+        let owner_state = access(tx.conn(), room, id("david"))?;
+        assert!(owner_state.requests[0].approved && !owner_state.requests[0].approvals_enabled);
+        assert!(!access(tx.conn(), room, peer)?.requests[0].approvals_enabled);
         assert!(change(tx, room, peer, Change::Approve(req)).is_err());
         tx.conn()
             .execute("UPDATE agents SET paused_at=NULL WHERE id=?", [agent])?;

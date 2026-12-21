@@ -17,9 +17,9 @@ function statusOf(request: DirectAgentRequest): string {
 
   if (request.approvalCount === request.participantCount) return "Access paused";
 
-  if (request.approved) return "You approved";
+  if (!request.approvalsEnabled) return "Approvals paused";
 
-  return request.canApprove ? "Awaiting your approval" : "Approvals paused";
+  return request.approved ? "You approved" : "Awaiting your approval";
 }
 
 function stopLabel(request: DirectAgentRequest): string {
@@ -96,7 +96,7 @@ function AccessPanel({
             </p>
           </div>
           <div className="direct-access-actions">
-            {request.canApprove ? (
+            {request.approvalsEnabled && !request.approved ? (
               <Button
                 variant="primary"
                 disabled={busy}
