@@ -154,7 +154,7 @@ function AccessPanel({
           No agents have access. Connect or manage personal agents in Settings → Agents.
         </p>
       ) : null}
-      <Button variant="link" disabled={busy} onClick={reload}>
+      <Button disabled={busy} onClick={reload}>
         Refresh access
       </Button>
     </div>

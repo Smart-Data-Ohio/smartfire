@@ -146,6 +146,14 @@ async fn check(names: &[&str]) {
                 &mut rooms["description"],
                 " Shared DMs marked read_only allow read_messages on the main conversation only.",
             );
+            let board = tools
+                .iter_mut()
+                .find(|tool| tool["name"] == "create_board_post")
+                .unwrap();
+            strip_instructions(
+                &mut board["inputSchema"]["properties"]["body"]["description"],
+                " Mention a board member with their verified user ID <@123> or unique exact display name @[Full Name]. Plain @Name does not notify them.",
+            );
             for name in ["start_stream", "append_stream"] {
                 let stream = tools.iter_mut().find(|tool| tool["name"] == name).unwrap();
                 let properties = &mut stream["inputSchema"]["properties"];

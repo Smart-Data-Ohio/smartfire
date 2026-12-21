@@ -960,14 +960,19 @@ async fn personal_agent_member_owner_thread_removal_filters_board_work_and_event
 async fn mcp_advertises_and_delivers_member_mentions() {
     let a = personal().await;
     let listed = rpc(&a, "tools/list", json!({})).await;
-    for tool_name in ["post_message", "start_stream", "append_stream"] {
+    for (tool_name, field) in [
+        ("post_message", "markdown_source"),
+        ("create_board_post", "body"),
+        ("start_stream", "markdown_source"),
+        ("append_stream", "markdown_source"),
+    ] {
         let tool = listed["result"]["tools"]
             .as_array()
             .unwrap()
             .iter()
             .find(|tool| tool["name"] == tool_name)
             .unwrap();
-        let instructions = tool["inputSchema"]["properties"]["markdown_source"]["description"]
+        let instructions = tool["inputSchema"]["properties"][field]["description"]
             .as_str()
             .unwrap();
         assert!(

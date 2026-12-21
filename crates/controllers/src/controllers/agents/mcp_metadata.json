@@ -217,7 +217,7 @@
           },
           "body": {
             "type": "string",
-            "description": "Markdown for the first message."
+            "description": "Markdown for the first message. Mention a board member with their verified user ID <@123> or unique exact display name @[Full Name]. Plain @Name does not notify them."
           },
           "tags": {
             "description": "Array or comma-separated string.",
