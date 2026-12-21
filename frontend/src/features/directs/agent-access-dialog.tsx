@@ -4,7 +4,6 @@ import { type DirectAgentChange, directs } from "../../sync/directs.ts";
 import { Button } from "../../ui/button.tsx";
 import { Dialog } from "../../ui/dialog.tsx";
 import { useLoad } from "../events/use-load.ts";
-import { useViewerId } from "../messages/use-message.ts";
 import "./directs.css";
 
 interface AgentAccessDialogProps {
@@ -38,7 +37,6 @@ function AccessPanel({
   readonly busy: boolean;
   readonly setBusy: (busy: boolean) => void;
 }) {
-  const viewerId = useViewerId();
   const { state, reload, begin } = useLoad(String(roomId), () => directs.agentAccess(roomId));
   const [problem, setProblem] = useState<string | null>(null);
 
@@ -75,7 +73,10 @@ function AccessPanel({
   const { eligible, requests, agents } = state.value;
 
   const awaitingOthers = requests.some(
-    (request) => request.ownerId === viewerId && request.approvalCount < request.participantCount,
+    (request) =>
+      request.approved &&
+      request.approvalsEnabled &&
+      request.approvalCount < request.participantCount,
   );
 
   return (
@@ -153,6 +154,9 @@ function AccessPanel({
           No agents have access. Connect or manage personal agents in Settings → Agents.
         </p>
       ) : null}
+      <Button variant="link" disabled={busy} onClick={reload}>
+        Refresh access
+      </Button>
     </div>
   );
 }

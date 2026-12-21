@@ -1019,8 +1019,10 @@ pub fn shared_direct_text(
     };
     let Content { mut dom, root } = Content::load(body, &ctx)?;
     for node in attachment_nodes(&dom, root) {
-        if dom.attr(node, "content-type") == Some(MENTION_CONTENT_TYPE)
-            && let Some(name) = dom.attr(node, "sgid").and_then(&mention_name)
+        if matches!(
+            dom.attr(node, "content-type"),
+            None | Some(MENTION_CONTENT_TYPE | "application/octet-stream")
+        ) && let Some(name) = dom.attr(node, "sgid").and_then(&mention_name)
         {
             let text = dom.create_text(&format!("@{name}"));
             dom.replace_with_nodes(node, &[text]);

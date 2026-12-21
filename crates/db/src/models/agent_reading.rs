@@ -108,6 +108,8 @@ impl Conversation {
         })
     }
 
+    /// Rails resolves cursor arrays inside the conversation before applying either window.
+    /// Shared DMs also restrict cursors to the text the agent can read.
     pub fn anchor(self, conn: &Connection, ids: &[i64]) -> Result<Option<i64>> {
         let (scope, room, thread) = self.scope(conn)?;
         query_one(

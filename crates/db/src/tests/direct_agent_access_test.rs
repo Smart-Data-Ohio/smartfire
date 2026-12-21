@@ -47,35 +47,68 @@ fn shared_text_keeps_mentions_without_expanding_other_attachments() {
 
 #[test]
 fn shared_text_keeps_legacy_mention_only_messages() {
-    let cases = repo_json("vectors/rails_compat.json")["unverified_sgids"]
-        .as_array()
-        .unwrap();
-    let mut checked = 0;
-    for case in cases {
-        if !case["case"]
-            .as_str()
+    use crate::models::agent_reading::{Conversation, shared_direct_text};
+    personal().write(|tx| {
+        let room_id = id("david_and_jason");
+        let message = Message::create(
+            tx,
+            crate::NewMessage {
+                room_id,
+                creator_id: id("david"),
+                body: Some("Legacy message".into()),
+                ..Default::default()
+            },
+        )?;
+        let conversation = Conversation::SharedDirect(room_id);
+        let cases = repo_json("vectors/rails_compat.json")["unverified_sgids"]
+            .as_array()
             .unwrap()
-            .starts_with("marshal era user")
-        {
-            continue;
+            .iter()
+            .filter(|case| {
+                case["case"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("marshal era user")
+            });
+        let mut checked = 0;
+        for case in cases {
+            let sgid = case["sgid"].as_str().unwrap();
+            let user = case["expected"]
+                .as_str()
+                .unwrap()
+                .strip_prefix("gid://campfire/User/")
+                .unwrap();
+            for attribute in [
+                r#"content-type="application/vnd.campfire.mention""#,
+                r#"content-type="application/octet-stream""#,
+                "",
+            ] {
+                let body = format!(
+                    r#"<action-text-attachment sgid="{sgid}" {attribute}></action-text-attachment>"#
+                );
+                let text = shared_direct_text(&body, |id| Some(format!("person {id}"))).unwrap();
+                assert_eq!(
+                    text,
+                    format!("@person {user}"),
+                    "{} {attribute}",
+                    case["case"]
+                );
+                let updated = tx.conn().execute(
+                    "UPDATE action_text_rich_texts SET body=?
+                     WHERE record_type='Message' AND record_id=? AND name='body'",
+                    rusqlite::params![body, message.id],
+                )?;
+                assert_eq!(updated, 1);
+                assert_eq!(
+                    conversation.anchor(tx.conn(), &[message.id])?,
+                    Some(message.id)
+                );
+            }
+            checked += 1;
         }
-        let sgid = case["sgid"].as_str().unwrap();
-        let body = format!(
-            r#"<action-text-attachment sgid="{sgid}" content-type="application/vnd.campfire.mention"></action-text-attachment>"#
-        );
-        let text = crate::models::agent_reading::shared_direct_text(&body, |id| {
-            Some(format!("person {id}"))
-        })
-        .unwrap();
-        let id = case["expected"]
-            .as_str()
-            .unwrap()
-            .strip_prefix("gid://campfire/User/")
-            .unwrap();
-        assert_eq!(text, format!("@person {id}"), "{}", case["case"]);
-        checked += 1;
-    }
-    assert_eq!(checked, 3);
+        assert_eq!(checked, 3);
+        Ok(())
+    });
 }
 
 #[test]
