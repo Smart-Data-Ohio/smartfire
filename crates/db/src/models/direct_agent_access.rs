@@ -196,7 +196,7 @@ pub fn change(tx: &mut Tx<'_>, room_id: i64, viewer: i64, change: Change) -> Res
             (
                 id,
                 Some(format!(
-                    "asked to let {} read past and future message text in this conversation only. Everyone must agree. Review in Conversation options → Agent access.",
+                    "asked to let their personal agent {} read past and future text in this DM. Everyone must agree. Choose Agent access in the ⋯ menu to review.",
                     agent.name
                 )),
             )
@@ -222,7 +222,7 @@ pub fn change(tx: &mut Tx<'_>, room_id: i64, viewer: i64, change: Change) -> Res
             }
             let note = (request.approval_count + 1 == request.participant_count).then(|| {
                 format!(
-                    "gave the final approval for {name} to read past and future message text in this conversation only. Anyone can revoke access in Conversation options → Agent access."
+                    "gave the final approval for {name} to read past and future text in this DM. Anyone can revoke access under Agent access in the ⋯ menu."
                 )
             });
             (id, note)

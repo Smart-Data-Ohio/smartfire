@@ -1207,8 +1207,8 @@ export function AgentsSection() {
       title="Agents"
       description={
         list?.oauthAvailable === true
-          ? "Connect claude.ai, ChatGPT, Grok, Claude Code, Codex, Cursor or another MCP client as your own agent. It can read and post only in the rooms you give it, and message only you."
-          : "Connect Claude Code, Codex, Cursor or another MCP client as your own agent. It can read and post only in the rooms you give it, and message only you."
+          ? "Connect claude.ai, ChatGPT, Grok, Claude Code, Codex, Cursor or another MCP client as your own agent. You choose its rooms. It can read DMs everyone agrees to share and send DMs only to you."
+          : "Connect Claude Code, Codex, Cursor or another MCP client as your own agent. You choose its rooms. It can read DMs everyone agrees to share and send DMs only to you."
       }
     >
       {load.status === "loading" ? <PaneListSkeleton rows={2} /> : null}

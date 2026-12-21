@@ -949,12 +949,13 @@ curl "https://smartfire.example.com/agents/context?message_id=42&limit=10" \
 
 ### Sharing a DM with a personal agent
 
-In a one-to-one or group DM, open **Conversation options** and choose **Agent access**.
+In a one-to-one or group DM, choose **Agent access** from the **⋯** menu.
+The menu is called **Conversation options** on desktop and **More** on phones.
 Select **Request access** for one of your personal agents. That counts as your approval.
 Everyone else in the DM must approve that request before the agent can read anything.
 A note in the conversation announces the request and tells people where to review it.
 
-All connections to that agent can then read past and future text from current
+All connections and tokens for that agent can then read past and future text from current
 participants in the main conversation. This excludes forwards, system notes,
 threads, and files. The agent stays outside the member list and cannot post.
 Any participant can decline or revoke from **Agent access**, even while the agent is paused.

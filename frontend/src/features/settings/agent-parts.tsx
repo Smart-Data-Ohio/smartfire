@@ -95,8 +95,9 @@ export function AccessFields({
           You can always message your agent directly.
         </p>
         <p className="settings-hint text-faint">
-          To share a DM, choose Agent access in that conversation. Everyone must agree. All apps
-          connected to the agent can read shared DMs, regardless of the rooms you pick here.
+          To share a DM, choose Agent access in that conversation. Everyone must agree. All of the
+          agent’s connections and tokens can read shared DMs, regardless of the rooms or abilities
+          you pick here.
         </p>
         {rooms.length === 0 ? (
           <p className="text-muted">You're not in any rooms it could join.</p>

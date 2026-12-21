@@ -505,6 +505,8 @@ describe("a DM's header and details", () => {
     await user.click(screen.getByRole("menuitem", { name: "Agent access" }));
     const request = await screen.findByRole("button", { name: "Request access" });
     expect(screen.getByRole("dialog").textContent).toContain("past and future");
+    expect(screen.getByRole("dialog").textContent).toContain("connections and tokens");
+    expect(screen.getByRole("dialog").textContent).toContain("everyone must agree again");
     expect(screen.getByRole("dialog").textContent).toContain("counts as your approval");
     expect(handle).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ method: "GET", path }),
@@ -569,6 +571,30 @@ describe("a DM's header and details", () => {
       expect(screen.getByRole("dialog").textContent).not.toContain("Research helper"),
     );
     expect(handle).toHaveBeenLastCalledWith(expect.objectContaining({ method: "DELETE", path }));
+  });
+
+  it("lets an approving participant cancel the whole pending request", async () => {
+    const { user } = await headerMenu(GROUP);
+    const path = `/api/v1/directs/${GROUP}/agent-access`;
+    const approved = { ...other, approved: true, canApprove: false };
+
+    const handle = vi
+      .spyOn(network.server, "handle")
+      .mockResolvedValueOnce({
+        status: 200,
+        json: { eligible: true, agents: [], requests: [approved] },
+      })
+      .mockResolvedValueOnce({
+        status: 200,
+        json: { eligible: true, agents: [], requests: [] },
+      });
+
+    await user.click(screen.getByRole("menuitem", { name: "Agent access" }));
+    await user.click(await screen.findByRole("button", { name: "Cancel request" }));
+    expect(await screen.findByText(/No agents have access/)).toBeDefined();
+    expect(handle).toHaveBeenLastCalledWith(
+      expect.objectContaining({ method: "DELETE", path: `${path}/937` }),
+    );
   });
 
   it("declines the selected request and reloads if it has since been replaced", async () => {

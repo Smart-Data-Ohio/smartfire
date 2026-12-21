@@ -1,11 +1,9 @@
 import { useState } from "react";
 import type { DirectAgentRequest } from "../../gen/DirectAgentRequest.ts";
-import { useStore } from "../../store/store.ts";
 import { type DirectAgentChange, directs } from "../../sync/directs.ts";
 import { Button } from "../../ui/button.tsx";
 import { Dialog } from "../../ui/dialog.tsx";
 import { useLoad } from "../events/use-load.ts";
-import { viewerIdOf } from "./note-to-self.ts";
 import "./directs.css";
 
 interface AgentAccessDialogProps {
@@ -24,12 +22,10 @@ function statusOf(request: DirectAgentRequest): string {
   return request.canApprove ? "Awaiting your approval" : "Approvals paused";
 }
 
-function stopLabel(request: DirectAgentRequest, viewerId: number | null): string {
+function stopLabel(request: DirectAgentRequest): string {
   if (request.approvalCount === request.participantCount) return "Revoke access";
 
-  if (request.ownerId === viewerId) return "Cancel request";
-
-  return request.approved ? "Withdraw approval" : "Decline";
+  return request.approved ? "Cancel request" : "Decline";
 }
 
 function AccessPanel({
@@ -41,7 +37,6 @@ function AccessPanel({
   readonly busy: boolean;
   readonly setBusy: (busy: boolean) => void;
 }) {
-  const viewerId = useStore(viewerIdOf);
   const { state, reload, begin } = useLoad(String(roomId), () => directs.agentAccess(roomId));
   const [problem, setProblem] = useState<string | null>(null);
 
@@ -80,8 +75,8 @@ function AccessPanel({
   return (
     <div className="direct-access" aria-busy={busy}>
       <p>
-        Access applies to every app connected to the agent. Anyone here can revoke it for everyone.
-        Apps may keep what they already read.
+        Access covers all of the agent’s connections and tokens. Anyone here can revoke it. If
+        anyone joins or leaves, everyone must agree again. The agent may keep what it already read.
       </p>
       {problem === null ? null : (
         <p className="picker-error" role="alert">
@@ -114,7 +109,7 @@ function AccessPanel({
               disabled={busy}
               onClick={() => change({ kind: "revoke", requestId: request.id })}
             >
-              {stopLabel(request, viewerId)}
+              {stopLabel(request)}
             </Button>
           </div>
         </section>
@@ -143,7 +138,7 @@ function AccessPanel({
         </>
       ) : requests.length === 0 ? (
         <p className="text-muted">
-          No agents have access. You can connect a personal agent in Settings.
+          No agents have access. Connect or manage personal agents in Settings → Agents.
         </p>
       ) : null}
     </div>
@@ -161,7 +156,7 @@ export default function AgentAccessDialog({ roomId, open, onOpenChange }: AgentA
       }}
       dirty={busy}
       title="Agent access"
-      description="Everyone in this DM must agree before an agent can read past and future message text in the main conversation. It can't open files, read threads or send messages."
+      description="Everyone must agree before an agent can read past and future text from current participants in this DM. It can’t post or see files, threads, forwards or system notes."
       footer={
         <Button loading={busy} loadingLabel="Updating access…" onClick={() => onOpenChange(false)}>
           Done
