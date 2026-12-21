@@ -1,7 +1,7 @@
 use super::*;
 use crate::models::direct_agent_access::{Change, access, change, shared_rooms};
 use crate::models::user_block::UserBlock;
-use crate::{Error, Message, Room};
+use crate::{Error, Message, Room, Snapshot};
 
 fn personal() -> TestDb {
     let t = TestDb::new();
@@ -43,21 +43,24 @@ fn group_requires_every_vote_and_membership_changes_void_consent() {
         let pending = &status.requests[0];
         assert_eq!((pending.approval_count, pending.participant_count), (2, 3));
         assert!(!pending.approved && pending.can_approve && !pending.active);
-        assert!(shared_rooms(tx.conn(), agent)?.is_empty());
+        assert!(shared_rooms(&Snapshot::of_write(tx)?, agent)?.is_empty());
         room.leave_direct(tx, third)?;
         assert!(access(tx.conn(), room.id, owner)?.requests.is_empty());
-        assert!(shared_rooms(tx.conn(), agent)?.is_empty());
+        assert!(shared_rooms(&Snapshot::of_write(tx)?, agent)?.is_empty());
 
         let next = request(tx, room.id)?;
         assert_ne!(next, first);
         assert!(change(tx, room.id, second, Change::Approve(first)).is_err());
         change(tx, room.id, second, Change::Approve(next))?;
-        assert_eq!(shared_rooms(tx.conn(), agent)?[0].id, room.id);
+        assert_eq!(
+            shared_rooms(&Snapshot::of_write(tx)?, agent)?[0].id,
+            room.id
+        );
         assert!(access(tx.conn(), room.id, owner)?.requests[0].active);
         assert!(Room::find_for_user(tx.conn(), id("bender"), room.id)?.is_none());
         room.add_direct_members(tx, &[third], owner)?;
         room.leave_direct(tx, third)?;
-        assert!(shared_rooms(tx.conn(), agent)?.is_empty());
+        assert!(shared_rooms(&Snapshot::of_write(tx)?, agent)?.is_empty());
         assert!(access(tx.conn(), room.id, second)?.requests.is_empty());
         Ok(())
     });
@@ -96,14 +99,14 @@ fn consent_is_specific_to_the_dm_agent_and_request() {
         change(tx, room, peer, Change::Revoke(first))?;
         let next = request(tx, room)?;
         assert!(change(tx, room, peer, Change::Approve(first)).is_err());
-        assert!(shared_rooms(tx.conn(), agent)?.is_empty());
+        assert!(shared_rooms(&Snapshot::of_write(tx)?, agent)?.is_empty());
         change(tx, room, peer, Change::Approve(next))?;
         assert!(change(tx, room, peer, Change::Revoke(first)).is_err());
-        let rooms = shared_rooms(tx.conn(), agent)?;
+        let rooms = shared_rooms(&Snapshot::of_write(tx)?, agent)?;
         assert_eq!(rooms.iter().map(|r| r.id).collect::<Vec<_>>(), [room]);
-        assert!(shared_rooms(tx.conn(), agent + 1)?.is_empty());
+        assert!(shared_rooms(&Snapshot::of_write(tx)?, agent + 1)?.is_empty());
         change(tx, room, peer, Change::Revoke(next))?;
-        assert!(shared_rooms(tx.conn(), agent)?.is_empty());
+        assert!(shared_rooms(&Snapshot::of_write(tx)?, agent)?.is_empty());
         assert!(access(tx.conn(), room, owner)?.requests.is_empty());
         assert_eq!(
             Message::for_room(tx.conn(), room)?
@@ -130,16 +133,16 @@ fn paused_agents_and_disabled_workspaces_never_block_revocation() {
         tx.conn()
             .execute("UPDATE agents SET paused_at=NULL WHERE id=?", [agent])?;
         change(tx, room, peer, Change::Approve(req))?;
-        assert_eq!(shared_rooms(tx.conn(), agent)?.len(), 1);
+        assert_eq!(shared_rooms(&Snapshot::of_write(tx)?, agent)?.len(), 1);
         tx.conn().execute(
             r#"UPDATE accounts SET settings='{"member_agents_enabled":false}'"#,
             [],
         )?;
-        assert!(shared_rooms(tx.conn(), agent)?.is_empty());
+        assert!(shared_rooms(&Snapshot::of_write(tx)?, agent)?.is_empty());
         assert!(!access(tx.conn(), room, peer)?.requests[0].active);
         change(tx, room, peer, Change::Revoke(req))?;
         tx.conn().execute("UPDATE accounts SET settings=NULL", [])?;
-        assert!(shared_rooms(tx.conn(), agent)?.is_empty());
+        assert!(shared_rooms(&Snapshot::of_write(tx)?, agent)?.is_empty());
         Ok(())
     });
 }

@@ -1,7 +1,6 @@
-//! A DM share lets one personal agent read the conversation without becoming a member.
 use super::{agent_access, ignore_policy};
 use crate::sql::{query_all, query_one};
-use crate::{Account, Connection, Error, Result, Room, Tx};
+use crate::{Account, Connection, Error, Result, Room, Snapshot, Tx};
 use rusqlite::params;
 
 pub struct Choice {
@@ -49,8 +48,7 @@ fn live_agent() -> String {
     )
 }
 
-/// Check every current member in the same snapshot that reads the messages.
-pub fn shared_rooms(conn: &Connection, agent_id: i64) -> Result<Vec<Room>> {
+pub fn shared_rooms(conn: &Snapshot<'_>, agent_id: i64) -> Result<Vec<Room>> {
     query_all(
         conn,
         &format!(
@@ -92,29 +90,49 @@ fn state(conn: &Connection, room_id: i64, viewer: i64) -> Result<(Room, Access)>
     let eligible =
         human_dm && Account::first(conn)?.is_some_and(|a| a.settings().member_agents_enabled());
     let agents = if eligible {
-        query_all(
-            conn,
-            &format!(
-                "SELECT a.id, COALESCE(bot.nickname,bot.name) FROM agents a
-                 JOIN users bot ON bot.id=a.user_id
-                 WHERE a.owner_id=? AND ({live}) AND NOT EXISTS (
-                    SELECT 1 FROM direct_agent_requests WHERE agent_id=a.id AND room_id=?
-                 ) ORDER BY a.id",
-                live = live_agent()
-            ),
-            [viewer, room_id],
-            |row| {
-                Ok(Choice {
-                    id: row.get(0)?,
-                    name: row.get(1)?,
-                })
-            },
-        )?
+        requestable_agents(conn, room_id, viewer)?
     } else {
         Vec::new()
     };
-    // Keep disabled requests visible so any participant can still revoke consent.
-    let requests = query_all(
+    let requests = revocable_requests(conn, room_id, viewer, eligible)?;
+    Ok((
+        room,
+        Access {
+            eligible,
+            agents,
+            requests,
+        },
+    ))
+}
+
+fn requestable_agents(conn: &Connection, room_id: i64, viewer: i64) -> Result<Vec<Choice>> {
+    query_all(
+        conn,
+        &format!(
+            "SELECT a.id, COALESCE(bot.nickname,bot.name) FROM agents a
+             JOIN users bot ON bot.id=a.user_id
+             WHERE a.owner_id=? AND ({live}) AND NOT EXISTS (
+                SELECT 1 FROM direct_agent_requests WHERE agent_id=a.id AND room_id=?
+             ) ORDER BY a.id",
+            live = live_agent()
+        ),
+        [viewer, room_id],
+        |row| {
+            Ok(Choice {
+                id: row.get(0)?,
+                name: row.get(1)?,
+            })
+        },
+    )
+}
+
+fn revocable_requests(
+    conn: &Connection,
+    room_id: i64,
+    viewer: i64,
+    eligible: bool,
+) -> Result<Vec<Request>> {
+    query_all(
         conn,
         &format!(
             "SELECT q.id,a.id,COALESCE(bot.nickname,bot.name),a.owner_id,
@@ -148,15 +166,7 @@ fn state(conn: &Connection, room_id: i64, viewer: i64) -> Result<(Room, Access)>
                 can_approve: enabled && !approved,
             })
         },
-    )?;
-    Ok((
-        room,
-        Access {
-            eligible,
-            agents,
-            requests,
-        },
-    ))
+    )
 }
 
 pub fn change(tx: &mut Tx<'_>, room_id: i64, viewer: i64, change: Change) -> Result<()> {

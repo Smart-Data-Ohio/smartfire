@@ -222,7 +222,7 @@ async fn history(c: &Ctx, agent_id: i64, args: Value) -> Result<ServiceResult> {
     // Agents::Reading resolves the conversation and its current read grant before
     // limit conversion, then resolves each cursor inside that conversation.
     let outcome = messages::present(c, move |p| {
-        let _snapshot = campfire_db::Snapshot::begin(p.conn)?;
+        let snapshot = campfire_db::Snapshot::begin(p.conn)?;
         let room_given = args.get("room_id").is_some_and(|v| !blank(v));
         let thread_given = args.get("thread_id").is_some_and(|v| !blank(v));
         if room_given && thread_given {
@@ -247,7 +247,7 @@ async fn history(c: &Ctx, agent_id: i64, args: Value) -> Result<ServiceResult> {
                     room_id: room.id,
                     thread_id: None,
                 });
-            let shared = direct_agent_access::shared_rooms(p.conn, agent_id)?
+            let shared = direct_agent_access::shared_rooms(&snapshot, agent_id)?
                 .into_iter()
                 .map(|room| Conversation::SharedDirect(room.id));
             let Some(selected) = member

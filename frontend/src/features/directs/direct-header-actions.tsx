@@ -38,12 +38,6 @@ interface DirectActions {
   readonly dialogs: ReactNode;
 }
 
-/**
- * A DM's actions: "Add people" (a one-to-one becomes a new group DM, a group grows in place),
- * for a group DM "Rename", then "Agent access" in human DMs, "Close conversation" while it
- * is in the sidebar ("Show in sidebar" once closed) and, for a group DM, "Leave group".
- * Dialogs load on first use. A note-to-self has none of them.
- */
 export function useDirectActions(roomId: number): DirectActions {
   const facts = useDirectFacts(roomId);
   const self = useNoteToSelf(roomId);

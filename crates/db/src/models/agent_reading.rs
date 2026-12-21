@@ -49,7 +49,6 @@ impl Conversation {
         }
     }
 
-    // Use the same visibility rule for the page, cursor lookup and pagination flags.
     fn scope(self) -> (&'static str, i64, Option<i64>) {
         match self {
             Self::Member { room_id, thread_id } => {

@@ -14,7 +14,6 @@ CREATE TABLE direct_agent_approvals (
   PRIMARY KEY (request_id, user_id)
 );
 
--- Consent covers one exact group. Even leaving and rejoining requires a fresh request.
 CREATE TRIGGER direct_agent_member_added AFTER INSERT ON memberships
 BEGIN
   DELETE FROM direct_agent_requests WHERE room_id = NEW.room_id;
