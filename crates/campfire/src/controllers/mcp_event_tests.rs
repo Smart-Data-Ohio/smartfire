@@ -818,6 +818,65 @@ async fn mcp_events_oauth_refresh_keeps_subscription_and_revocation_or_block_del
 }
 
 #[tokio::test]
+async fn consent_to_read_a_human_dm_does_not_allow_event_delivery() {
+    use super::presenters::test_support::{DIRECT_DAVID_JASON as DM, JASON};
+    use campfire_db::models::direct_agent_access::{Change, access, change};
+    let (app, server, _) = setup().await;
+    let event = app
+        .db()
+        .write(|tx| {
+            tx.conn().execute(
+                "UPDATE agents SET kind='personal',owner_id=? WHERE id=?",
+                rusqlite::params![DAVID, AGENT],
+            )?;
+            change(tx, DM, DAVID, Change::Request(AGENT))?;
+            let request = access(tx.conn(), DM, JASON)?.requests[0].id;
+            change(tx, DM, JASON, Change::Approve(request))?;
+            assert!(access(tx.conn(), DM, JASON)?.requests[0].active);
+            let message = Message::create(
+                tx,
+                NewMessage {
+                    room_id: DM,
+                    creator_id: JASON,
+                    markdown_source: Some("Shared text".into()),
+                    ..Default::default()
+                },
+            )?;
+            // Even a pre-existing ledger row must not turn a history grant into a subscription.
+            Ok(ledger::AgentEvent::create(
+                tx,
+                ledger::NewEvent {
+                    agent_id: AGENT,
+                    event_type: "direct_message".into(),
+                    room_id: Some(DM),
+                    message_id: Some(message.id),
+                    outcome: Some("delivered".into()),
+                    ..Default::default()
+                },
+            )?
+            .id)
+        })
+        .await
+        .unwrap();
+    let mut subscription = params("direct_message");
+    subscription["arguments"] = json!({"roomIds":[DM]});
+    let denied = rpc(&app, "events/subscribe", subscription).await;
+    assert_eq!(denied["error"]["code"], -32024, "{denied}");
+    assert!(server.received().is_empty());
+    let page = rpc(
+        &app,
+        "tools/call",
+        json!({"name":"poll_events","arguments":{}}),
+    )
+    .await;
+    let events = page["result"]["structuredContent"]["events"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{page}"));
+    assert!(!events.iter().any(|row| row["id"] == event), "{page}");
+    assert!(!page.to_string().contains("Shared text"));
+}
+
+#[tokio::test]
 async fn mcp_events_direct_message_and_expired_subscription() {
     let (app, server, clock) = setup().await;
     subscribe(&app, "direct_message").await;
