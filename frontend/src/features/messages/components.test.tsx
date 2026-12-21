@@ -1,3 +1,9 @@
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRouter,
+  RouterContextProvider,
+} from "@tanstack/react-router";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -6,11 +12,12 @@ import { messageFixture, pageFixture, userFixture } from "../../api/testing.ts";
 import type { Me } from "../../gen/Me.ts";
 import { showAccountPreferences } from "../../lib/appearance.ts";
 import { loadEmojiData } from "../../lib/emoji/data.ts";
-import { resetRecentEmoji } from "../../lib/emoji/recent.ts";
+import { recordRecentEmoji, resetRecentEmoji } from "../../lib/emoji/recent.ts";
 import type { MessageDTO } from "../../store/model.ts";
 import { mutations, store } from "../../store/store.ts";
 import { actions } from "../../sync/runtime.ts";
 import { installMockNetwork, type MockNetwork } from "../../test/mock-network.ts";
+import { MessageRow } from "../room/message-row.tsx";
 import { editLastOwnMessage, lastEditableMessage } from "./edit-last.ts";
 import { editingId, stopEditing } from "./editing-store.ts";
 import { ReplyQuote } from "./message-content.tsx";
@@ -90,8 +97,39 @@ beforeEach(async () => {
   mutations.reset();
   mutations.setMe(me);
   mutations.mergeUsers([userFixture(2, "Maya Okafor"), userFixture(3, "Theo Brandt")]);
+  localStorage.removeItem("smartfire:emoji-recent");
   resetRecentEmoji();
   stopEditing();
+});
+
+it("offers the five latest distinct reactions on hover and posts the fifth", async () => {
+  const user = userEvent.setup();
+  const sent = await post("Ready to launch");
+
+  const router = createRouter({
+    routeTree: createRootRoute(),
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+  });
+
+  for (const content of ["✨", "🚀", "🍕", "👀", "🌈", "🌵", "👀"]) {
+    recordRecentEmoji({ content, title: content, imageUrl: null });
+  }
+
+  render(
+    <RouterContextProvider router={router}>
+      <MessageRow message={sent} groupStart mentionsMe={false} focused={false} live={false} />
+    </RouterContextProvider>,
+  );
+  await user.hover(screen.getByRole("article"));
+  const quick = await screen.findAllByRole("button", { name: /^React with / });
+
+  expect(quick.map((button) => button.textContent)).toEqual(["👀", "🌵", "🌈", "🍕", "🚀"]);
+  fireEvent.click(screen.getByRole("button", { name: "React with 🚀" }));
+  await waitFor(() =>
+    expect(
+      current(sent.id)?.reactions.find((entry) => entry.content === "🚀")?.reactorIds,
+    ).toContain(VIEWER),
+  );
 });
 
 describe("reaction pills", () => {

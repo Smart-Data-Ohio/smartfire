@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { MESSAGE_IDS } from "../../mock/s2/seed.ts";
+import { MESSAGE_IDS, THREAD_IDS } from "../../mock/s2/seed.ts";
 import { seededMessageId } from "../../mock/seed.ts";
 import type { MessagePage } from "../../src/gen/MessagePage.ts";
 import {
@@ -123,6 +123,20 @@ test.describe("message actions", () => {
 
     await page.mouse.move(5, 5);
     await expect(bar).toBeHidden();
+  });
+
+  test("all five quick reactions fit in the narrowest thread pane", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("smartfire.rightPaneWidth", "320"));
+    await openRoom(page, `r/${ROOM_IDS.general}/t/${THREAD_IDS.generalActive}`);
+    const target = row(page, MESSAGE_IDS.generalThreadViewerReply);
+    const bar = await hoverBar(target);
+
+    await expect(bar.getByRole("button", { name: /^React with / })).toHaveCount(5);
+    await expect(bar).toBeInViewport({ ratio: 1 });
+    await bar.getByRole("button", { name: "React with Clapping" }).click();
+    await expect(
+      target.locator(".reactions").getByRole("button", { name: /^clap/i }),
+    ).toHaveAttribute("aria-pressed", "true");
   });
 
   test("a reaction from the picker lands on the row, and clicking it takes it back", async ({

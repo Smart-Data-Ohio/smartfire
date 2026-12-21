@@ -20,10 +20,6 @@ interface HoverBarProps {
   readonly onCommand: (command: MenuCommand) => void;
 }
 
-/**
- * The floating toolbar at a message's top right (Slack's anatomy): three quick reactions, add a
- * reaction, reply, reply in thread, forward, save, edit, and "More" for the full menu.
- */
 export function HoverBar({
   permissions,
   saved,
@@ -35,7 +31,7 @@ export function HoverBar({
   onCommand,
 }: HoverBarProps) {
   const recent = useRecentEmoji();
-  const quick = permissions.react ? quickReactions(recent, 3) : [];
+  const quick = permissions.react ? quickReactions(recent, 5) : [];
 
   return (
     <div className="message-bar enter-bar" role="toolbar" aria-label="Message actions">
