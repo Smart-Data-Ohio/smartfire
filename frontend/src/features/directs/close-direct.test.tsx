@@ -508,6 +508,7 @@ describe("a DM's header and details", () => {
     expect(screen.getByRole("dialog").textContent).toContain("connections and tokens");
     expect(screen.getByRole("dialog").textContent).toContain("everyone must agree again");
     expect(screen.getByRole("dialog").textContent).toContain("counts as your approval");
+    expect(screen.getByRole("dialog").textContent).toContain("Requests don’t send notifications");
     expect(handle).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ method: "GET", path }),
     );

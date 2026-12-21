@@ -118,7 +118,10 @@ function AccessPanel({
         <p className="text-muted">New requests are unavailable in this conversation.</p>
       ) : agents.length > 0 ? (
         <>
-          <p>Requesting access for your agent counts as your approval.</p>
+          <p>
+            Requesting access for your agent counts as your approval. Requests don’t send
+            notifications. Ask everyone else to open Agent access in this DM.
+          </p>
           {agents.map((agent) => (
             <section className="direct-access-row" key={agent.id} aria-label={agent.name}>
               <div>
