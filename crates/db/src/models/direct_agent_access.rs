@@ -74,6 +74,15 @@ pub fn access(conn: &Connection, room_id: i64, viewer: i64) -> Result<Access> {
     state(conn, room_id, viewer).map(|(_, access)| access)
 }
 
+pub fn reset_for_history_import(tx: &Tx<'_>, room: &Room) -> Result<()> {
+    if room.direct() {
+        tx.conn()
+            .prepare_cached("DELETE FROM direct_agent_requests WHERE room_id=?")?
+            .execute([room.id])?;
+    }
+    Ok(())
+}
+
 fn state(conn: &Connection, room_id: i64, viewer: i64) -> Result<(Room, Access)> {
     let (room, human_dm) = query_one(
         conn,

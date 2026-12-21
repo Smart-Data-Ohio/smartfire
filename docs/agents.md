@@ -960,8 +960,9 @@ participants in the main conversation. This excludes forwards, system notes,
 threads, and files. The agent stays outside the member list and cannot post.
 Any participant can decline or revoke from **Agent access**, even while the agent is paused.
 Revoking stops new reads. It cannot recall text the agent already received.
-Everyone must agree again if someone joins, leaves, is deactivated or banned,
-or if claiming a Slack account merges another conversation into the DM.
+Everyone must agree again if someone joins, leaves, is deactivated or banned.
+Importing new Slack history into the main conversation or merging another
+DM when someone claims a Slack account also resets consent.
 Suspending or removing the agent also cancels its access.
 Closing the conversation in the sidebar leaves membership and consent unchanged.
 
@@ -1264,7 +1265,9 @@ Administrators retain their existing bot management routes.
   `POST /api/v1/admin/bots/:id/pause` and `/resume` with the bot user id for any agent.
 - `PUT /:id/access` replaces the `roomIds` and `capabilities` set in one
   transaction. Only non-direct rooms the owner currently belongs to are offered.
-  An empty room set is allowed and leaves only the implicit owner DM available.
+  Clearing the room list preserves the agent's DM with its owner and any
+  separately approved [read-only DMs](#sharing-a-dm-with-a-personal-agent).
+  Revoke shared access under **Agent access** in the relevant conversation.
 - `GET /:id/credentials` lists credential metadata, including `kind: "token"`
   or `kind: "oauth"`, expiry, state, and last use. OAuth credentials include a
   `connection` object with connection and client metadata. `POST` accepts `name` and optional `expiresAt`.

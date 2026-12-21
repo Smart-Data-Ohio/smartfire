@@ -1255,3 +1255,64 @@ async fn shared_direct_pages_and_cursors_only_include_current_participants_text(
     assert!(!response.to_string().contains("In a thread"));
     assert!(!response.to_string().contains("No longer in the DM"));
 }
+
+#[tokio::test]
+async fn slack_import_only_resets_dm_consent_when_it_adds_history() {
+    use super::presenters::test_support::DIRECT_DAVID_JASON as DM;
+    use campfire_app::integrations::slack::writer::{Bounds, history};
+    use campfire_db::models::direct_agent_access::{Change, access, change};
+    use campfire_db::models::slack_import::{Kind, Mode, NewImport, SlackImport};
+
+    let a = personal().await;
+    a.db()
+        .write(|tx| {
+            tx.conn().execute(
+                "INSERT INTO slack_workspaces(created_at,updated_at) VALUES (?,?)",
+                params![tx.now(), tx.now()],
+            )?;
+            let workspace_id = tx.conn().last_insert_rowid();
+            let run = SlackImport::create(
+                tx,
+                NewImport {
+                    workspace_id,
+                    connection_id: None,
+                    user_id: DAVID,
+                    kind: Kind::Personal,
+                    mode: Mode::Import,
+                    options: json!({"modal_workflow":true}),
+                },
+            )?;
+            let room = Room::find(tx.conn(), DM)?;
+            let mut users = indexmap::IndexMap::from([(
+                "U1".into(),
+                campfire_db::User::find(tx.conn(), JASON)?,
+            )]);
+            let first = json!({"user":"U1","ts":"1700001000.000001","text":"First page"});
+            let added = json!({"user":"U1","ts":"1700002000.000001","text":"Catch-up"});
+            for (page, expected) in [
+                (vec![first.clone()], 1),
+                (vec![first.clone()], 0),
+                (vec![first, added], 1),
+            ] {
+                if access(tx.conn(), DM, DAVID)?.requests.is_empty() {
+                    change(tx, DM, DAVID, Change::Request(AGENT))?;
+                }
+                let id = access(tx.conn(), DM, JASON)?.requests[0].id;
+                change(tx, DM, JASON, Change::Approve(id))?;
+                assert!(access(tx.conn(), DM, JASON)?.requests[0].active);
+                let result = history(tx, &run, &room, "D1", &page, Bounds::default(), &mut users)?;
+                assert_eq!(result.counts["messages"], expected);
+                let state = access(tx.conn(), DM, JASON)?;
+                if expected == 0 {
+                    assert_eq!(state.requests[0].id, id);
+                    assert!(state.requests[0].active);
+                } else {
+                    assert!(state.requests.is_empty());
+                    assert!(change(tx, DM, JASON, Change::Approve(id)).is_err());
+                }
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
