@@ -514,6 +514,7 @@ describe("a DM's header and details", () => {
     );
     await user.click(request);
     expect(await screen.findByText(/1 of 2 approved/)).toBeDefined();
+    expect(screen.getByRole("dialog").textContent).toContain("Ask everyone else");
     expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
     expect(handle).toHaveBeenLastCalledWith(
       expect.objectContaining({ method: "POST", path, body: { agentId: 23 } }),

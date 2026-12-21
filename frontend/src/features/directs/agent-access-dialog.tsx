@@ -4,6 +4,7 @@ import { type DirectAgentChange, directs } from "../../sync/directs.ts";
 import { Button } from "../../ui/button.tsx";
 import { Dialog } from "../../ui/dialog.tsx";
 import { useLoad } from "../events/use-load.ts";
+import { useViewerId } from "../messages/use-message.ts";
 import "./directs.css";
 
 interface AgentAccessDialogProps {
@@ -37,6 +38,7 @@ function AccessPanel({
   readonly busy: boolean;
   readonly setBusy: (busy: boolean) => void;
 }) {
+  const viewerId = useViewerId();
   const { state, reload, begin } = useLoad(String(roomId), () => directs.agentAccess(roomId));
   const [problem, setProblem] = useState<string | null>(null);
 
@@ -72,12 +74,22 @@ function AccessPanel({
 
   const { eligible, requests, agents } = state.value;
 
+  const awaitingOthers = requests.some(
+    (request) => request.ownerId === viewerId && request.approvalCount < request.participantCount,
+  );
+
   return (
     <div className="direct-access" aria-busy={busy}>
       <p>
         Access covers all of the agent’s connections and tokens. Anyone here can revoke it. If
         anyone joins or leaves, everyone must agree again. The agent may keep what it already read.
       </p>
+      {agents.length > 0 || awaitingOthers ? (
+        <p>
+          Requests don’t send notifications, mark the DM unread or reopen it if someone closed it.
+          Ask everyone else to open Agent access in this DM.
+        </p>
+      ) : null}
       {problem === null ? null : (
         <p className="picker-error" role="alert">
           {problem}
@@ -118,10 +130,7 @@ function AccessPanel({
         <p className="text-muted">New requests are unavailable in this conversation.</p>
       ) : agents.length > 0 ? (
         <>
-          <p>
-            Requesting access for your agent counts as your approval. Requests don’t send
-            notifications. Ask everyone else to open Agent access in this DM.
-          </p>
+          <p>Requesting access for your agent counts as your approval.</p>
           {agents.map((agent) => (
             <section className="direct-access-row" key={agent.id} aria-label={agent.name}>
               <div>
