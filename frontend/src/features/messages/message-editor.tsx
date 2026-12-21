@@ -1,6 +1,6 @@
 import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useAppearance } from "../../lib/appearance.ts";
-import { sendShortcutKeys } from "../../lib/shortcuts.ts";
+import { messageSendMode, type SendMode, sendShortcutKeys } from "../../lib/shortcuts.ts";
 import type { MessageDTO } from "../../store/model.ts";
 import { useStore } from "../../store/store.ts";
 import type { ActionError } from "../../sync/run.ts";
@@ -15,6 +15,7 @@ import { AttachmentTray } from "../composer/attachments/attachment-tray.tsx";
 import { MAX_FILES, pastedName, useAttachments } from "../composer/attachments/use-attachments.ts";
 import { DRIVE_FILES_PER_MESSAGE, type DrivePick } from "../composer/drive-picker.ts";
 import { DrivePendingChips, DrivePicker } from "../composer/drive-picker.tsx";
+import { EditMentionTextarea } from "../composer/edit-mention-textarea.tsx";
 import {
   convertEmoticonOnInput,
   convertTrailingEmoticon,
@@ -30,7 +31,6 @@ import {
   type TextEdit,
   toggleWrap,
 } from "../composer/markdown-keys.ts";
-import { MentionTextarea } from "../composer/mention-textarea.tsx";
 import {
   formatMentions,
   hydrateMentions,
@@ -90,16 +90,16 @@ export function planEdit(input: {
   };
 }
 
-/** What Enter does in the editor, matching the composer's `enterToSend` preference. */
+/** What Enter does in the editor, matching the composer on this device. */
 export function editorKeyAction(
   event: Pick<KeyboardEvent, "key" | "shiftKey" | "altKey" | "metaKey" | "ctrlKey">,
-  enterToSend = true,
+  sendMode: SendMode = "enter",
 ): "save" | "cancel" | null {
   if (event.key === "Escape") {
     return "cancel";
   }
 
-  if (event.key !== "Enter") {
+  if (event.key !== "Enter" || sendMode === "button") {
     return null;
   }
 
@@ -107,7 +107,7 @@ export function editorKeyAction(
     return "save";
   }
 
-  if (!enterToSend) {
+  if (sendMode === "modified") {
     return null;
   }
 
@@ -116,11 +116,12 @@ export function editorKeyAction(
 
 /**
  * The in-place editor: the row's body becomes a Markdown box (loaded from the server when the
- * message carries no source), Enter saves, Esc cancels, Shift+Enter makes a new line, and the
- * composer's formatting chords work. Saving unchanged text just closes.
+ * message carries no source). It shares the composer's mention picker, keyboard shortcuts and
+ * mobile Return behavior. Esc cancels. Saving unchanged text just closes.
  */
 export function MessageEditor({ message, onClose, onRequestDelete }: MessageEditorProps) {
   const { enterToSend, autoConvertEmoticons } = useAppearance();
+  const sendMode = messageSendMode(enterToSend);
   const users = useStore((state) => state.users);
   const [original, setOriginal] = useState<string | null>(message.markdownSource);
   const [editedDraft, setDraft] = useState<MentionText | null>(null);
@@ -352,7 +353,7 @@ export function MessageEditor({ message, onClose, onRequestDelete }: MessageEdit
       }
     }
 
-    const action = editorKeyAction(event, enterToSend);
+    const action = editorKeyAction(event, sendMode);
 
     if (action !== null) {
       event.preventDefault();
@@ -479,7 +480,18 @@ export function MessageEditor({ message, onClose, onRequestDelete }: MessageEdit
             />
           ))}
         </fieldset>
-        <MentionTextarea
+        <EditMentionTextarea
+          roomId={message.roomId}
+          threadId={message.threadId}
+          onPick={(next) => {
+            suppressedEmoticonsRef.current = shiftSuppressedEmoticons(
+              text,
+              next.text,
+              suppressedEmoticonsRef.current,
+            );
+            emoticonUndoRef.current = null;
+            setDraft(next);
+          }}
           ref={textareaRef}
           wrapperClassName="message-editor-field"
           className="message-editor-input"
@@ -625,10 +637,12 @@ export function MessageEditor({ message, onClose, onRequestDelete }: MessageEdit
             }}
           />
         </span>
-        <span className="message-editor-hint">
-          <Kbd keys={["Esc"]} /> to cancel <span aria-hidden="true">·</span>{" "}
-          <Kbd keys={sendShortcutKeys(enterToSend)} /> to save
-        </span>
+        {sendMode === "button" ? null : (
+          <span className="message-editor-hint">
+            <Kbd keys={["Esc"]} /> to cancel <span aria-hidden="true">·</span>{" "}
+            <Kbd keys={sendShortcutKeys(enterToSend)} /> to save
+          </span>
+        )}
         <span className="message-editor-actions">
           <Button variant="ghost" size="sm" onClick={onClose} disabled={saving}>
             Cancel

@@ -106,7 +106,7 @@ test.describe("phone", () => {
     await row.locator(".message-body").click({ button: "right" });
     await page.getByRole("menuitem", { name: "Edit message" }).click();
     await page.getByRole("button", { name: "Remove Google Drive file" }).click();
-    await page.getByRole("textbox", { name: "Edit message" }).press("Enter");
+    await page.getByRole("button", { name: "Save", exact: true }).tap();
     await expect(row.getByRole("link", { name: /Google Drive file/ })).toHaveCount(0);
   });
 

@@ -14,6 +14,7 @@ import { useAppearance } from "../../lib/appearance.ts";
 import { EmojiImage } from "../../lib/emoji/emoji-image.tsx";
 import {
   MOD,
+  messageSendMode,
   newlineShortcutKeys,
   type ShortcutId,
   sendShortcutKeys,
@@ -48,7 +49,7 @@ import {
 import { AutocompleteList } from "./autocomplete/autocomplete-list.tsx";
 import { forgetCommands, loadCommands, selectable } from "./autocomplete/suggestions.ts";
 import { applyCompletion, findTrigger } from "./autocomplete/trigger.ts";
-import { useAutocomplete } from "./autocomplete/use-autocomplete.ts";
+import { handleAutocompleteKey, useAutocomplete } from "./autocomplete/use-autocomplete.ts";
 import { CommandOptions } from "./command-options.tsx";
 import {
   draftKey as conversationDraftKey,
@@ -76,6 +77,7 @@ import { ComposerGifButton } from "./gif-picker.tsx";
 import { insertLink, markerForChord, type TextEdit, toggleWrap } from "./markdown-keys.ts";
 import { MentionTextarea } from "./mention-textarea.tsx";
 import {
+  completeMention,
   editMentions,
   formatMentions,
   hydrateMentions,
@@ -279,8 +281,8 @@ function fitHeight(textarea: HTMLTextAreaElement): void {
 }
 
 /**
- * The Markdown composer: a card that grows with its text (to half the viewport), sends on Enter
- * (Shift+Enter for a new line), formats with the toolbar or the chords, completes `@` `:` `/`
+ * The Markdown composer grows with its text to half the viewport. It sends by button on mobile
+ * and supports desktop shortcuts. It formats with the toolbar or the chords, completes `@` `:` `/`
  * `#`, runs slash commands, uploads files (button, ⌘U, paste, or a drop anywhere on its pane),
  * previews, and schedules. It keeps a per-conversation draft and tells the room you're typing.
  * While an agent replies here, its border carries the beam.
@@ -321,6 +323,7 @@ export function Composer({
   });
 
   const { enterToSend, autoConvertEmoticons } = useAppearance();
+  const sendMode = messageSendMode(enterToSend);
   const [text, setText] = useState(initialDraft.text);
   const [mentions, setMentions] = useState<readonly Mention[]>(initialDraft.mentions);
 
@@ -1342,23 +1345,21 @@ export function Composer({
       return;
     }
 
-    const insertion = item.kind === "mention" ? `@${item.user.name}` : item.insert;
-    const completion = applyCompletion(text, trigger, insertion);
+    const current = { text, mentions: mentionsRef.current };
 
-    const shifted = editMentions({ text, mentions: mentionsRef.current }, completion.value, {
-      start: trigger.start,
-      end: trigger.end,
-    });
+    if (item.kind === "mention") {
+      const { draft, caret } = completeMention(current, trigger, item.user);
 
-    const mentions =
-      item.kind === "mention"
-        ? [
-            ...shifted.mentions,
-            { start: trigger.start, text: insertion, token: `<@${item.user.id}>` },
-          ].sort((a, b) => a.start - b.start)
-        : shifted.mentions;
+      update(draft.text, draft.mentions);
+      setRestore({ start: caret, end: caret });
 
-    update(completion.value, mentions);
+      return;
+    }
+
+    const completion = applyCompletion(text, trigger, item.insert);
+    const shifted = editMentions(current, completion.value, trigger);
+
+    update(completion.value, shifted.mentions);
     setRestore({ start: completion.caret, end: completion.caret });
   };
 
@@ -1366,6 +1367,8 @@ export function Composer({
     if (event.nativeEvent.isComposing) {
       return;
     }
+
+    if (event.key === "Enter" && sendMode === "button") return;
 
     const plain = !event.metaKey && !event.ctrlKey && !event.altKey;
 
@@ -1398,29 +1401,7 @@ export function Composer({
       }
     }
 
-    if (autocomplete.open && plain) {
-      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-        event.preventDefault();
-        autocomplete.move(event.key === "ArrowDown" ? 1 : -1);
-
-        return;
-      }
-
-      if ((event.key === "Enter" || event.key === "Tab") && !event.shiftKey) {
-        event.preventDefault();
-        pick(autocomplete.activeIndex);
-
-        return;
-      }
-
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        autocomplete.dismiss();
-
-        return;
-      }
-    }
+    if (handleAutocompleteKey(event, autocomplete, pick)) return;
 
     if (event.key === "Escape" && previewOpen) {
       event.preventDefault();
@@ -1439,9 +1420,10 @@ export function Composer({
     }
 
     if (event.key === "Enter") {
-      const shouldSend = enterToSend
-        ? !event.shiftKey && !event.altKey
-        : (event.metaKey || event.ctrlKey) && !event.altKey;
+      const shouldSend =
+        sendMode === "enter"
+          ? !event.shiftKey && !event.altKey
+          : (event.metaKey || event.ctrlKey) && !event.altKey;
 
       if (shouldSend) {
         event.preventDefault();
@@ -1687,6 +1669,7 @@ export function Composer({
               value={text}
               mentions={mentions}
               placeholder={placeholder}
+              enterKeyHint={sendMode === "button" ? "enter" : undefined}
               aria-label={placeholder}
               aria-autocomplete="list"
               aria-controls={autocomplete.open ? autocomplete.listboxId : undefined}
@@ -1774,7 +1757,7 @@ export function Composer({
               entry={entry}
               focusRequest={entryFocus}
               autoFocus={entryAutoFocus}
-              enterToSend={enterToSend}
+              sendMode={sendMode}
               onChange={(edit) => setEntry((current) => (current === null ? null : edit(current)))}
               onSubmit={() => send()}
               onCancel={cancelEntry}
@@ -1818,20 +1801,23 @@ export function Composer({
               </>
             ) : null}
             <span className="composer-spacer" />
-            <span className="composer-hint" data-visible={hasText || undefined} aria-hidden="true">
-              {enterToSend ? (
-                <>
-                  <Kbd keys={newlineShortcutKeys(true)} /> new line
-                </>
-              ) : (
-                <>
-                  <Kbd keys={sendShortcutKeys(false)} /> send ·{" "}
-                  <Kbd keys={newlineShortcutKeys(false)} /> new line
-                </>
-              )}
-            </span>
+            {sendMode === "button" ? null : (
+              <span
+                className="composer-hint"
+                data-visible={hasText || undefined}
+                aria-hidden="true"
+              >
+                {!enterToSend && (
+                  <>
+                    <Kbd keys={sendShortcutKeys(false)} /> send ·{" "}
+                  </>
+                )}
+                <Kbd keys={newlineShortcutKeys(enterToSend)} /> new line
+              </span>
+            )}
             {creating ? null : <ScheduledPopover items={scheduledHere} />}
             <SendButton
+              sendMode={sendMode}
               canSend={canSend}
               waiting={waiting || running}
               onSend={() => send()}

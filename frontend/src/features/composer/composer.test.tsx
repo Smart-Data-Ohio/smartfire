@@ -69,7 +69,7 @@ beforeEach(() => {
   );
   vi.stubGlobal("matchMedia", (query: string) =>
     Object.assign(new EventTarget(), {
-      matches: true,
+      matches: query.includes("prefers-reduced-motion") || query.includes("pointer: fine"),
       media: query,
       onchange: null,
     }),

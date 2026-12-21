@@ -164,7 +164,7 @@ export function AppearanceSection() {
           checked={device.enterToSend}
           disabled={busy("enterToSend")}
           label="Press Enter to send"
-          description={`When on, Enter sends and Shift+Enter adds a new line. When off, Enter adds a new line and ${MOD}+Enter sends.`}
+          description={`On desktop, turn this off to send with ${MOD}+Enter instead. On mobile, Enter always starts a new line. Tap Send to post.`}
           onCheckedChange={(enterToSend) => savePersonal({ enterToSend }, "enterToSend")}
         />
         <Toggle

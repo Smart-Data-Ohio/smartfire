@@ -174,7 +174,14 @@ for (const size of SIZES) {
 
       await composer.click();
       await composer.fill("Keeping this one small for now.");
-      await composer.press("Enter");
+
+      if (size.label === "phone") {
+        await composer.press("Enter");
+        await expect(composer).toHaveValue("Keeping this one small for now.\n");
+        await pane(page).getByRole("button", { name: "Send message" }).tap();
+      } else {
+        await composer.press("Enter");
+      }
 
       await expect(page).toHaveURL(new RegExp(`/r/${GENERAL}/t/\\d+$`));
       await expect(pane(page).getByRole("heading", { name: "Chart, just us" })).toBeVisible();
