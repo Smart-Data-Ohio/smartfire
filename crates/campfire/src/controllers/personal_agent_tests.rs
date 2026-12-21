@@ -1029,16 +1029,49 @@ async fn shared_direct_requires_every_participant_and_stops_on_revocation() {
     let path = format!("/api/v1/directs/{DM}/agent-access");
     let start = || Req::new(Method::POST, &path).json_body(&json!({"agentId":AGENT}));
     let read = || tool(&a, "read_messages", json!({"room_id":DM}));
+    let second_secret = a
+        .db()
+        .write(|tx| {
+            Ok(campfire_db::AgentCredential::create_personal_with_secret(
+                tx,
+                AGENT,
+                "Second connection",
+                DAVID,
+                None,
+            )?
+            .1)
+        })
+        .await
+        .unwrap();
+    let second_read = || async {
+        let rpc = json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
+            "params":{"name":"read_messages","arguments":{"room_id":DM}}});
+        let response = a
+            .anonymous()
+            .send(
+                Req::new(Method::POST, "/agents/mcp")
+                    .header("authorization", &format!("Bearer {second_secret}"))
+                    .header("accept", "application/json")
+                    .json_body(&rpc),
+            )
+            .await;
+        assert_eq!(response.status.as_u16(), 200);
+        response.json()["result"].clone()
+    };
     let listed = || async {
         let rooms = tool(&a, "list_rooms", json!({})).await;
         rooms["result"]["structuredContent"]
             .as_array()
             .unwrap()
             .iter()
-            .any(|room| room["id"] == DM)
+            .any(|room| room["id"] == DM && room["read_only"] == true && room["direct"] == true)
     };
-    let msg = jason.write(Req::new(Method::POST, &format!("/api/v1/rooms/{DM}/messages"))
-        .json_body(&json!({"clientMessageId":"shared-history","markdownSource":"Earlier private text"}))).await;
+    let earlier =
+        Req::new(Method::POST, &format!("/api/v1/rooms/{DM}/messages")).json_body(&json!({
+            "clientMessageId": "shared-history",
+            "markdownSource": "Earlier private text"
+        }));
+    let msg = jason.write(earlier).await;
     assert_eq!(msg.status.as_u16(), 201, "{}", msg.text());
     let message_id = msg.json()["id"].as_i64().unwrap();
     let options = david.get(&path).await;
@@ -1049,21 +1082,33 @@ async fn shared_direct_requires_every_participant_and_stops_on_revocation() {
     assert_eq!(david.send(start()).await.status.as_u16(), 422);
     let pending = david.write(start()).await;
     assert_eq!(pending.status.as_u16(), 200, "{}", pending.text());
-    let request = &pending.json()["requests"][0];
-    assert_eq!(request["approvalCount"], 1);
-    assert_eq!(request["active"], false);
-    let vote = format!("{path}/{}", request["id"]);
+    let proposal = &pending.json()["requests"][0];
+    assert_eq!(proposal["approvalCount"], 1);
+    assert_eq!(proposal["active"], false);
+    let vote = format!("{path}/{}", proposal["id"]);
     let approve = || Req::new(Method::PUT, &vote);
     assert_eq!(kevin.write(approve()).await.status.as_u16(), 404);
     assert_eq!(jason.send(approve()).await.status.as_u16(), 422);
     assert!(!listed().await);
     assert_eq!(read().await["result"]["isError"], true);
 
+    assert_eq!(second_read().await["isError"], true);
+    assert!(matches!(
+        request(&a, Method::GET, &path, json!({}))
+            .await
+            .status
+            .as_u16(),
+        401 | 403
+    ));
     let accepted = jason.write(approve()).await;
     assert_eq!(accepted.status.as_u16(), 200, "{}", accepted.text());
     assert_eq!(accepted.json()["requests"][0]["active"], true);
     assert!(listed().await);
     let history = read().await;
+    assert_eq!(
+        second_read().await["structuredContent"],
+        history["result"]["structuredContent"]
+    );
     let messages = history["result"]["structuredContent"]["messages"]
         .as_array()
         .unwrap_or_else(|| panic!("{history}"));
@@ -1087,19 +1132,20 @@ async fn shared_direct_requires_every_participant_and_stops_on_revocation() {
     assert_eq!(revoked.json()["requests"], json!([]));
     assert!(!listed().await);
     assert_eq!(read().await["result"]["isError"], true);
+    assert_eq!(second_read().await["isError"], true);
     let new_request = david.write(start()).await;
-    assert_ne!(new_request.json()["requests"][0]["id"], request["id"]);
+    assert_ne!(new_request.json()["requests"][0]["id"], proposal["id"]);
     assert_eq!(jason.write(approve()).await.status.as_u16(), 404);
     assert_eq!(read().await["result"]["isError"], true);
 }
 
 #[tokio::test]
-async fn shared_direct_history_and_cursors_exclude_former_members_and_threads() {
+async fn shared_direct_pages_and_cursors_only_include_current_participants_text() {
     use super::presenters::test_support::KEVIN;
     use campfire_db::models::direct_agent_access::{Change, change};
     use campfire_db::{Message, NewMessage};
     let a = personal().await;
-    let (room, former, root) = a
+    let (room, former, root, file, forward) = a
         .db()
         .write(|tx| {
             let room = Room::create_named_direct_for(tx, "Lunch", DAVID, &[DAVID, JASON, KEVIN])?;
@@ -1123,16 +1169,69 @@ async fn shared_direct_history_and_cursors_exclude_former_members_and_threads() 
                 .id;
             change(tx, room.id, JASON, Change::Approve(id))?;
             post(tx, JASON, "Yes")?;
-            Ok((room.id, former.id, root.id))
+            let image_ids = tx
+                .conn()
+                .prepare("SELECT id FROM active_storage_blobs ORDER BY id LIMIT 2")?
+                .query_map([], |row| row.get::<_, i64>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            assert_eq!(image_ids.len(), 2);
+            Message::create(
+                tx,
+                NewMessage {
+                    room_id: room.id,
+                    creator_id: DAVID,
+                    markdown_source: Some("Photos".into()),
+                    attachment_blob_ids: image_ids.clone(),
+                    attachment_spoilers: vec![false, true],
+                    ..Default::default()
+                },
+            )?;
+            let file = Message::create(
+                tx,
+                NewMessage {
+                    room_id: room.id,
+                    creator_id: JASON,
+                    attachment_blob_id: Some(image_ids[0]),
+                    ..Default::default()
+                },
+            )?;
+            let source = Message::create(
+                tx,
+                NewMessage {
+                    room_id: ALL_TALK,
+                    creator_id: DAVID,
+                    body: Some("<p>Forwarded from elsewhere</p>".into()),
+                    ..Default::default()
+                },
+            )?;
+            let forward = Message::create(
+                tx,
+                NewMessage {
+                    room_id: room.id,
+                    creator_id: DAVID,
+                    body: source.body_html(tx.conn())?,
+                    forwarded_from_message_id: Some(source.id),
+                    forwarded_at: Some(tx.now()),
+                    ..Default::default()
+                },
+            )?;
+            source.destroy(tx)?;
+            Ok((room.id, former.id, root.id, file.id, forward.id))
         })
         .await
         .unwrap();
-    let thread = a.sign_in(JASON).await.write(Req::new(Method::POST,&format!("/api/v1/rooms/{room}/threads"))
-        .json_body(&json!({"parentMessageId":root,"name":null,"message":{"clientMessageId":"lunch-thread","markdownSource":"In a thread"}}))).await;
+    let post_thread =
+        Req::new(Method::POST, &format!("/api/v1/rooms/{room}/threads")).json_body(&json!({
+            "parentMessageId":root, "name":null,
+            "message":{"clientMessageId":"lunch-thread","markdownSource":"In a thread"}
+        }));
+    let thread = a.sign_in(JASON).await.write(post_thread).await;
     assert_eq!(thread.status.as_u16(), 201, "{}", thread.text());
     let thread_id = thread.json()["detail"]["thread"]["id"].as_i64().unwrap();
     for args in [
         json!({"room_id":room,"before":former}),
+        json!({"room_id":room,"before":file}),
+        json!({"room_id":room,"after":forward}),
         json!({"thread_id":thread_id}),
     ] {
         let response = tool(&a, "read_messages", args).await;
@@ -1144,8 +1243,12 @@ async fn shared_direct_history_and_cursors_exclude_former_members_and_threads() 
     let response = tool(&a, "read_messages", json!({"room_id":room})).await;
     let page = &response["result"]["structuredContent"];
     let rows = page["messages"].as_array().unwrap();
-    assert_eq!(rows.len(), 2, "{page}");
+    assert_eq!(rows.len(), 3, "{page}");
     assert_eq!(rows[0]["id"], root);
+    assert_eq!(rows[2]["body"], json!({"plain_text":"Photos"}));
+    assert!(rows[2].get("attachments").is_none());
+    assert!(!response.to_string().contains("moon.jpg"));
+    assert!(!response.to_string().contains("Forwarded from elsewhere"));
     assert_eq!(rows[1]["body"]["plain_text"], "Yes");
     assert_eq!(page["has_more_before"], false);
     assert_eq!(page["has_more_after"], false);

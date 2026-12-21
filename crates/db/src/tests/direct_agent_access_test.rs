@@ -146,3 +146,46 @@ fn paused_agents_and_disabled_workspaces_never_block_revocation() {
         Ok(())
     });
 }
+
+#[test]
+fn losing_a_participant_or_agent_cancels_consent_even_if_reinstated() {
+    personal().write(|tx| {
+        let (room, owner, peer, bot, agent) = (
+            id("david_and_jason"),
+            id("david"),
+            id("jason"),
+            id("bender"),
+            id("bender_agent"),
+        );
+        for (disable, enable, target) in [
+            (
+                "UPDATE users SET status=2 WHERE id=?",
+                "UPDATE users SET status=0 WHERE id=?",
+                peer,
+            ),
+            (
+                "UPDATE users SET status=1 WHERE id=?",
+                "UPDATE users SET status=0 WHERE id=?",
+                bot,
+            ),
+            (
+                "UPDATE agents SET suspended_at=CURRENT_TIMESTAMP WHERE id=?",
+                "UPDATE agents SET suspended_at=NULL WHERE id=?",
+                agent,
+            ),
+        ] {
+            let previous = request(tx, room)?;
+            change(tx, room, peer, Change::Approve(previous))?;
+            assert_eq!(shared_rooms(&Snapshot::of_write(tx)?, agent)?.len(), 1);
+            tx.conn().execute(disable, [target])?;
+            assert!(
+                access(tx.conn(), room, owner)?.requests.is_empty(),
+                "{disable}"
+            );
+            tx.conn().execute(enable, [target])?;
+            assert!(shared_rooms(&Snapshot::of_write(tx)?, agent)?.is_empty());
+            assert!(change(tx, room, peer, Change::Approve(previous)).is_err());
+        }
+        Ok(())
+    });
+}

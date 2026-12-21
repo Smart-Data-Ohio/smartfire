@@ -56,7 +56,12 @@ impl Conversation {
             }
             Self::SharedDirect(room_id) => (
                 "room_id=?1 AND thread_id IS ?2 AND system_note=0 AND forwarded_at IS NULL
-                 AND creator_id IN (SELECT user_id FROM memberships WHERE room_id=?1)",
+                 AND creator_id IN (SELECT user_id FROM memberships WHERE room_id=?1)
+                 AND EXISTS (
+                    SELECT 1 FROM action_text_rich_texts t
+                    WHERE t.record_type='Message' AND t.record_id=messages.id
+                    AND t.name='body' AND trim(t.body)!=''
+                 )",
                 room_id,
                 None,
             ),

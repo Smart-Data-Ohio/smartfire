@@ -960,7 +960,9 @@ participants in the main conversation. This excludes forwards, system notes,
 threads, and files. The agent stays outside the member list and cannot post.
 Any participant can decline or revoke from **Agent access**, even while the agent is paused.
 Revoking stops new reads. It cannot recall text the agent already received.
-Adding or removing anyone cancels all requests and approvals for the DM.
+Everyone must agree again if someone joins, leaves, is deactivated or banned,
+or if claiming a Slack account merges another conversation into the DM.
+Suspending or removing the agent also cancels its access.
 Closing the conversation in the sidebar leaves membership and consent unchanged.
 
 Signed-in participants use `GET /api/v1/directs/:room_id/agent-access` to see

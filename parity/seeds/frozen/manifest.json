@@ -3,7 +3,7 @@
   "built": "2026-10-05: parity/bin/ci-seed prepare, image, build and validate (Rails validation passed) at origin/main 7b402893f",
   "env_keys_sha256": "5312e05b96e7bfd8f1feebedae66a8f45e2b807715e17c7f874fdb48dc4ea567",
   "files": {
-    "agents_ui/db/production.sqlite3": "c3d5fe00c295cec3cfc0e1ebe11d7859154238fbae2f953f5d3e61df2b992964",
+    "agents_ui/db/production.sqlite3": "6736d82b11d935bd0062b16dbb8a48d6e863b95b8a62b66a51c8b99fc1cf5a2e",
     "agents_ui/labels.json": "65208d45afe1d309e1bbff7870b03a10cf4fda32434c6f9e5e0707c78c919ace",
     "agents_ui/storage/1l/a4/1la4o27xxpq9ksfz8queu37rsz24": "e862029b2398043281a748f77485525f8ae3c3d951db21c0ce806f2488216246",
     "agents_ui/storage/2k/7n/2k7n5s996jb5k5xwhx14f5oetpj4": "f95cac806ae17f0d59ad75e5d03d82a05019a65469e9e325baae898d46e7f1e5",
@@ -19,7 +19,7 @@
     "agents_ui/storage/6b/tc/6btcnksw2px5m61m8ttuft8qq5sg": "03511ce37fe4c163e6af2b64238248fbfc7461241cb125c73f708ea1f4d170de",
     "agents_ui/storage/ex/0u/ex0ujd9i7haorvtq2hku4qo22hd8": "e1229db9bf54715acfed155e4513ace66b3e961e74190d7ca3e04d79fffde87b",
     "agents_ui/storage/ra/od/raodqbbpbhm7xp5hfgb3tu8on8vi": "6ce7061de3595da77975e268a979f9dd0e1f187b7ebdbb42a88ac211a79aa3aa",
-    "default/db/production.sqlite3": "7f30bcde020640ae32bf521f5235e0a3a557d7c555408a9d974eb0f22a588629",
+    "default/db/production.sqlite3": "86ae54684a8db0fcc05c55a967b27007453ce354352ff1738f6b83a8f67df570",
     "default/labels.json": "88195889d719aae45f88b6fb0f18047d63db87642bca7b4bd871d52eeb020727",
     "default/storage/1l/a4/1la4o27xxpq9ksfz8queu37rsz24": "e862029b2398043281a748f77485525f8ae3c3d951db21c0ce806f2488216246",
     "default/storage/2k/7n/2k7n5s996jb5k5xwhx14f5oetpj4": "f95cac806ae17f0d59ad75e5d03d82a05019a65469e9e325baae898d46e7f1e5",
@@ -35,9 +35,9 @@
     "default/storage/6b/tc/6btcnksw2px5m61m8ttuft8qq5sg": "03511ce37fe4c163e6af2b64238248fbfc7461241cb125c73f708ea1f4d170de",
     "default/storage/ex/0u/ex0ujd9i7haorvtq2hku4qo22hd8": "e1229db9bf54715acfed155e4513ace66b3e961e74190d7ca3e04d79fffde87b",
     "default/storage/ra/od/raodqbbpbhm7xp5hfgb3tu8on8vi": "6ce7061de3595da77975e268a979f9dd0e1f187b7ebdbb42a88ac211a79aa3aa",
-    "first_run/db/production.sqlite3": "1b79bfd95c5c40fc74486c996a4cf8c8a8ad43654d5a80b2a70bbb21920fe24e",
+    "first_run/db/production.sqlite3": "fd59df467b35525960b784f4e1159e229a5236076f9e588836afa26c46f68a4d",
     "first_run/labels.json": "9bd6b8c289a3b1e990409262f35876e0c9b6cd362682d45de94f4eff4160f2e1",
-    "ledger_originals/db/production.sqlite3": "d1e1d35cbfd6fad187947a49971ac3ede3a68e26897aa5902d94f80337b17013",
+    "ledger_originals/db/production.sqlite3": "dcc7b6a923cc9ade0ca7c1e5a675d66e97f3085572d99a435018d5bd541a86e5",
     "ledger_originals/labels.json": "f6b766d9d4eb29804105a60872935a3b96fb7dace38bd58d05c0bdcf20560a06"
   }
 }

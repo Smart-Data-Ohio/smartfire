@@ -136,7 +136,9 @@ fn revocable_requests(
         conn,
         &format!(
             "SELECT q.id,a.id,COALESCE(bot.nickname,bot.name),a.owner_id,
-                    COALESCE(owner.nickname,owner.name),({live}),
+                    COALESCE(owner.nickname,owner.name),({live}) AND EXISTS (
+                        SELECT 1 FROM memberships WHERE room_id=q.room_id AND user_id=a.owner_id
+                    ),
                     count(*) FILTER (WHERE vote.user_id=?),count(vote.user_id),count(*)
              FROM direct_agent_requests q
              JOIN agents a ON a.id=q.agent_id
