@@ -1401,7 +1401,7 @@ export function Composer({
       }
     }
 
-    if (handleAutocompleteKey(event, autocomplete, pick)) return;
+    if (handleAutocompleteKey(event, autocomplete, pick, sendMode)) return;
 
     if (event.key === "Escape" && previewOpen) {
       event.preventDefault();

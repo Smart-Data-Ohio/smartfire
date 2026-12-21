@@ -1,4 +1,5 @@
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
+import type { SendMode } from "../../../lib/shortcuts.ts";
 import { useStore } from "../../../store/store.ts";
 import {
   commandSuggestions,
@@ -41,6 +42,7 @@ export function handleAutocompleteKey(
   event: KeyboardEvent<HTMLTextAreaElement>,
   menu: Autocomplete,
   pick: (index: number) => void,
+  sendMode: SendMode,
 ): boolean {
   if (event.metaKey || event.ctrlKey || event.altKey) return false;
 
@@ -48,7 +50,7 @@ export function handleAutocompleteKey(
   if (!menu.open) {
     if (!menu.pendingMention) return false;
 
-    if (event.key === "Enter" && !event.shiftKey) {
+    if (sendMode === "enter" && event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
 
       return true;

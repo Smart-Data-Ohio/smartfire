@@ -1,6 +1,7 @@
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import type { ScheduledMessage } from "../../gen/ScheduledMessage.ts";
 import type { UpdateScheduledMessage } from "../../gen/UpdateScheduledMessage.ts";
+import { messageSendMode } from "../../lib/shortcuts.ts";
 import { useStore } from "../../store/store.ts";
 import { Button } from "../../ui/button.tsx";
 import { Dialog } from "../../ui/dialog.tsx";
@@ -202,6 +203,7 @@ function EditForm({ item, onClose, onSave, onDirty }: EditFormProps) {
         <EditMentionTextarea
           roomId={item.roomId}
           threadId={item.threadId}
+          sendMode={messageSendMode(false)}
           disabled={busy}
           onPick={(next) => {
             setDraft(next);

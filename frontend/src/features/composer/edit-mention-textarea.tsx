@@ -1,5 +1,5 @@
 import { type RefObject, useLayoutEffect, useRef, useState } from "react";
-import { browserDeviceClass } from "../../lib/device-class.ts";
+import type { SendMode } from "../../lib/shortcuts.ts";
 import { AutocompleteList } from "./autocomplete/autocomplete-list.tsx";
 import { findTrigger } from "./autocomplete/trigger.ts";
 import { handleAutocompleteKey, useAutocomplete } from "./autocomplete/use-autocomplete.ts";
@@ -10,6 +10,7 @@ interface EditMentionTextareaProps extends MentionTextareaProps {
   readonly ref: RefObject<HTMLTextAreaElement | null>;
   readonly roomId: number;
   readonly threadId: number | null;
+  readonly sendMode: SendMode;
   readonly onPick: (draft: MentionText) => void;
 }
 
@@ -18,6 +19,7 @@ export function EditMentionTextarea({
   ref,
   roomId,
   threadId,
+  sendMode,
   value,
   mentions,
   onPick,
@@ -29,7 +31,7 @@ export function EditMentionTextarea({
 }: EditMentionTextareaProps) {
   const [caret, setCaret] = useState<number | null>(null);
   const restore = useRef<number | null>(null);
-  const mobile = browserDeviceClass() === "mobile";
+  const mobile = sendMode === "button";
   const candidate = caret === null || props.disabled ? null : findTrigger(value, caret);
 
   const trigger =
@@ -91,7 +93,7 @@ export function EditMentionTextarea({
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing || (mobile && event.key === "Enter")) return;
 
-          if (!handleAutocompleteKey(event, menu, pick)) onKeyDown?.(event);
+          if (!handleAutocompleteKey(event, menu, pick, sendMode)) onKeyDown?.(event);
         }}
       />
       <AutocompleteList autocomplete={menu} onPick={pick} />

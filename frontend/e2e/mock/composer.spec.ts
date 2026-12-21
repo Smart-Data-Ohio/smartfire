@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { boardDeckPdf, onboardingMockupPng } from "../../mock/s2/assets.ts";
 import { SEED_IDS } from "../../mock/server.ts";
 import {
@@ -1117,4 +1117,32 @@ test("Press Enter to send and Convert emoticons toggles persist from Appearance 
   await expect(row).toBeVisible();
   await expect(row.locator(".message-body br")).toHaveCount(1);
   await expect(row.locator(".message-body")).toContainText("First line :)");
+
+  // A pending mention lookup must not intercept a newline in either field.
+  const release = Promise.withResolvers<void>();
+  const lookup = "**/api/v1/autocomplete/users?**";
+
+  await page.route(lookup, async (route) => {
+    await release.promise;
+    await route.continue();
+  });
+
+  const checkReturn = async (field: Locator) => {
+    const request = page.waitForRequest(lookup);
+
+    await field.fill("Thanks @team");
+    await request;
+    await field.press("Enter");
+    await expect(field).toHaveValue("Thanks @team\n");
+  };
+
+  try {
+    await checkReturn(input);
+    await input.fill("");
+    await row.locator(".message-body").click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Edit message" }).click();
+    await checkReturn(page.getByRole("textbox", { name: "Edit message" }));
+  } finally {
+    release.resolve();
+  }
 });

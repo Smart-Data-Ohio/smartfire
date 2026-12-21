@@ -483,6 +483,7 @@ export function MessageEditor({ message, onClose, onRequestDelete }: MessageEdit
         <EditMentionTextarea
           roomId={message.roomId}
           threadId={message.threadId}
+          sendMode={sendMode}
           onPick={(next) => {
             suppressedEmoticonsRef.current = shiftSuppressedEmoticons(
               text,
