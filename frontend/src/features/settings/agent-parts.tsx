@@ -91,8 +91,12 @@ export function AccessFields({
       <fieldset className="agents-choices">
         <legend className="settings-label">Rooms</legend>
         <p className="settings-hint text-faint">
-          It joins each room you pick and shows in its member list; room managers can remove it.
-          With no rooms, it can only talk with you in your direct messages.
+          It joins each room you pick and appears in its member list. Room managers can remove it.
+          You can always message your agent directly.
+        </p>
+        <p className="settings-hint text-faint">
+          To share a DM, choose Agent access in that conversation. Everyone must agree. All apps
+          connected to the agent can read shared DMs, regardless of the rooms you pick here.
         </p>
         {rooms.length === 0 ? (
           <p className="text-muted">You're not in any rooms it could join.</p>

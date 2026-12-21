@@ -346,7 +346,11 @@ function AgentCard({
       <dl className="agents-facts">
         <div>
           <dt className="settings-label">Rooms</dt>
-          <dd>{rooms.length === 0 ? "Only your direct messages with it" : rooms.join(", ")}</dd>
+          <dd>{rooms.length === 0 ? "No rooms" : rooms.join(", ")}</dd>
+        </div>
+        <div>
+          <dt className="settings-label">Direct messages</dt>
+          <dd>Manage shared DMs under Agent access in each conversation.</dd>
         </div>
         <div>
           <dt className="settings-label">Abilities</dt>

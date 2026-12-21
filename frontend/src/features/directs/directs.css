@@ -1,5 +1,27 @@
 /* The people pickers (new DM, add people): Slack's "To:" field with chips, then the list. */
 @layer app {
+  .direct-access {
+    display: grid;
+    justify-items: start;
+    gap: var(--space-3);
+    overflow-wrap: anywhere;
+  }
+
+  .direct-access-row,
+  .direct-access-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  .direct-access-row {
+    width: 100%;
+    justify-content: space-between;
+    border-top: 1px solid var(--border);
+    padding-top: var(--space-3);
+  }
+
   /* The body clips so only the list scrolls; the inset keeps the field's focus halo. */
   .dialog:has(.picker) .dialog-body {
     display: flex;
