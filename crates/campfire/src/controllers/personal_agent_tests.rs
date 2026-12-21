@@ -955,3 +955,200 @@ async fn personal_agent_member_owner_thread_removal_filters_board_work_and_event
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn mcp_advertises_and_delivers_member_mentions() {
+    let a = personal().await;
+    let listed = rpc(&a, "tools/list", json!({})).await;
+    let post = listed["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["name"] == "post_message")
+        .unwrap();
+    let instructions = post["inputSchema"]["properties"]["markdown_source"]["description"]
+        .as_str()
+        .unwrap();
+    assert!(
+        instructions.contains("<@123>") && instructions.contains("@[Full Name]"),
+        "{instructions}"
+    );
+
+    let name = a
+        .db()
+        .read(|conn| {
+            Ok(campfire_db::User::find(conn, DAVID)?
+                .display_name()
+                .to_owned())
+        })
+        .await
+        .unwrap();
+    for (source, should_notify) in [
+        (format!("Hello <@{DAVID}>"), true),
+        (format!("Hello @[{name}]"), true),
+        (format!("Hello @{name} or `<@{DAVID}>`"), false),
+    ] {
+        let reply = tool(
+            &a,
+            "post_message",
+            json!({"room_id":ALL_TALK, "markdown_source":source}),
+        )
+        .await;
+        let message = &reply["result"]["structuredContent"];
+        let id = message["id"].as_i64().unwrap_or_else(|| panic!("{reply}"));
+        let mention = a
+            .db()
+            .read(move |conn| {
+                campfire_db::ActivityItem::find_by_user_and_source(conn, DAVID, "Message", id)
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            mention.as_ref().map(|item| item.event_type.as_str()),
+            should_notify.then_some("mention"),
+            "{source}"
+        );
+        assert_eq!(
+            message["body"]["html"]
+                .as_str()
+                .unwrap()
+                .contains(&format!("mention--user-{DAVID}")),
+            should_notify,
+            "{source}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn shared_direct_requires_every_participant_and_stops_on_revocation() {
+    use super::presenters::test_support::{DIRECT_DAVID_JASON as DM, KEVIN};
+    let a = personal().await;
+    let mut david = a.sign_in(DAVID).await;
+    let mut jason = a.sign_in(JASON).await;
+    let mut kevin = a.sign_in(KEVIN).await;
+    let path = format!("/api/v1/directs/{DM}/agent-access");
+    let start = || Req::new(Method::POST, &path).json_body(&json!({"agentId":AGENT}));
+    let read = || tool(&a, "read_messages", json!({"room_id":DM}));
+    let listed = || async {
+        let rooms = tool(&a, "list_rooms", json!({})).await;
+        rooms["result"]["structuredContent"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|room| room["id"] == DM)
+    };
+    let msg = jason.write(Req::new(Method::POST, &format!("/api/v1/rooms/{DM}/messages"))
+        .json_body(&json!({"clientMessageId":"shared-history","markdownSource":"Earlier private text"}))).await;
+    assert_eq!(msg.status.as_u16(), 201, "{}", msg.text());
+    let message_id = msg.json()["id"].as_i64().unwrap();
+    let options = david.get(&path).await;
+    assert_eq!(options.status.as_u16(), 200, "{}", options.text());
+    assert_eq!(options.json()["agents"][0]["id"], AGENT);
+    assert_eq!(kevin.get(&path).await.status.as_u16(), 404);
+    assert_eq!(jason.write(start()).await.status.as_u16(), 404);
+    assert_eq!(david.send(start()).await.status.as_u16(), 422);
+    let pending = david.write(start()).await;
+    assert_eq!(pending.status.as_u16(), 200, "{}", pending.text());
+    let request = &pending.json()["requests"][0];
+    assert_eq!(request["approvalCount"], 1);
+    assert_eq!(request["active"], false);
+    let vote = format!("{path}/{}", request["id"]);
+    let approve = || Req::new(Method::PUT, &vote);
+    assert_eq!(kevin.write(approve()).await.status.as_u16(), 404);
+    assert_eq!(jason.send(approve()).await.status.as_u16(), 422);
+    assert!(!listed().await);
+    assert_eq!(read().await["result"]["isError"], true);
+
+    let accepted = jason.write(approve()).await;
+    assert_eq!(accepted.status.as_u16(), 200, "{}", accepted.text());
+    assert_eq!(accepted.json()["requests"][0]["active"], true);
+    assert!(listed().await);
+    let history = read().await;
+    let messages = history["result"]["structuredContent"]["messages"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{history}"));
+    let shared = messages.iter().find(|msg| msg["id"] == message_id).unwrap();
+    assert_eq!(shared["body"]["plain_text"], "Earlier private text");
+    assert!(shared["body"].get("html").is_none());
+    assert!(shared.get("attachments").is_none());
+    for (name, args) in [
+        ("post_message", json!({"room_id":DM,"body":"cannot post"})),
+        ("get_context", json!({"message_id":message_id})),
+        ("react", json!({"message_id":message_id,"content":"👍"})),
+    ] {
+        assert_eq!(
+            tool(&a, name, args).await["result"]["isError"],
+            true,
+            "{name}"
+        );
+    }
+    let revoked = jason.write(Req::new(Method::DELETE, &vote)).await;
+    assert_eq!(revoked.status.as_u16(), 200, "{}", revoked.text());
+    assert_eq!(revoked.json()["requests"], json!([]));
+    assert!(!listed().await);
+    assert_eq!(read().await["result"]["isError"], true);
+    let new_request = david.write(start()).await;
+    assert_ne!(new_request.json()["requests"][0]["id"], request["id"]);
+    assert_eq!(jason.write(approve()).await.status.as_u16(), 404);
+    assert_eq!(read().await["result"]["isError"], true);
+}
+
+#[tokio::test]
+async fn shared_direct_history_and_cursors_exclude_former_members_and_threads() {
+    use super::presenters::test_support::KEVIN;
+    use campfire_db::models::direct_agent_access::{Change, change};
+    use campfire_db::{Message, NewMessage};
+    let a = personal().await;
+    let (room, former, root) = a
+        .db()
+        .write(|tx| {
+            let room = Room::create_named_direct_for(tx, "Lunch", DAVID, &[DAVID, JASON, KEVIN])?;
+            let post = |tx: &mut campfire_db::Tx<'_>, creator_id, text: &str| {
+                Message::create(
+                    tx,
+                    NewMessage {
+                        room_id: room.id,
+                        creator_id,
+                        markdown_source: Some(text.to_owned()),
+                        ..Default::default()
+                    },
+                )
+            };
+            let former = post(tx, KEVIN, "No longer in the DM")?;
+            room.leave_direct(tx, KEVIN)?;
+            let root = post(tx, DAVID, "Lunch?")?;
+            change(tx, room.id, DAVID, Change::Request(AGENT))?;
+            let id = campfire_db::models::direct_agent_access::access(tx.conn(), room.id, JASON)?
+                .requests[0]
+                .id;
+            change(tx, room.id, JASON, Change::Approve(id))?;
+            post(tx, JASON, "Yes")?;
+            Ok((room.id, former.id, root.id))
+        })
+        .await
+        .unwrap();
+    let thread = a.sign_in(JASON).await.write(Req::new(Method::POST,&format!("/api/v1/rooms/{room}/threads"))
+        .json_body(&json!({"parentMessageId":root,"name":null,"message":{"clientMessageId":"lunch-thread","markdownSource":"In a thread"}}))).await;
+    assert_eq!(thread.status.as_u16(), 201, "{}", thread.text());
+    let thread_id = thread.json()["detail"]["thread"]["id"].as_i64().unwrap();
+    for args in [
+        json!({"room_id":room,"before":former}),
+        json!({"thread_id":thread_id}),
+    ] {
+        let response = tool(&a, "read_messages", args).await;
+        assert_eq!(
+            response["result"]["structuredContent"]["status"], "not_found",
+            "{response}"
+        );
+    }
+    let response = tool(&a, "read_messages", json!({"room_id":room})).await;
+    let page = &response["result"]["structuredContent"];
+    let rows = page["messages"].as_array().unwrap();
+    assert_eq!(rows.len(), 2, "{page}");
+    assert_eq!(rows[0]["id"], root);
+    assert_eq!(rows[1]["body"]["plain_text"], "Yes");
+    assert_eq!(page["has_more_before"], false);
+    assert_eq!(page["has_more_after"], false);
+    assert!(!response.to_string().contains("In a thread"));
+    assert!(!response.to_string().contains("No longer in the DM"));
+}

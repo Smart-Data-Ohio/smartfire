@@ -163,7 +163,8 @@ pub use composer::{
 };
 pub use conversation::ConversationName;
 pub use direct::{
-    AddDirectMembers, CreateDirect, DirectCandidate, DirectCandidateList, RenameDirect,
+    AddDirectMembers, CreateDirect, DirectAgentAccess, DirectAgentChoice, DirectAgentRequest,
+    DirectCandidate, DirectCandidateList, RenameDirect, RequestDirectAgentAccess,
 };
 pub use drive::{
     DriveApprovedRecipient, DriveFile, DriveFileList, DrivePickerConfig, DriveRecipient,

@@ -11,7 +11,7 @@
   "tools": [
     {
       "name": "list_rooms",
-      "description": "List the agent's rooms that carry at least one granted capability (legacy agents: every member room), with kind flags (board, direct).",
+      "description": "List the agent's rooms that carry at least one granted capability (legacy agents: every member room), with kind flags (board, direct). Shared DMs marked read_only allow read_messages on the main conversation only.",
       "inputSchema": {
         "type": "object",
         "properties": {}
@@ -50,7 +50,7 @@
     },
     {
       "name": "post_message",
-      "description": "Post a message to a room, or a reply inside a thread (thread_id). One of body, markdown_source or sticker_id is required; reply_to_message_id targets a message in the same conversation. Requires post_messages.",
+      "description": "Post a message to a room, or a reply inside a thread (thread_id). One of body, markdown_source or sticker_id is required; reply_to_message_id targets a message in the same conversation. Requires post_messages. To tag someone, use a mention in markdown_source. Plain @Name does not notify them.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -72,7 +72,7 @@
           },
           "markdown_source": {
             "type": "string",
-            "description": "Markdown body (preferred)."
+            "description": "Markdown body (preferred). Mention an active room member with <@123> using their user ID from read_messages (creator.id) or get_context (authors). Use @[Full Name] for a unique exact display name. Never guess an ID."
           },
           "reply_to_message_id": {
             "type": "integer",

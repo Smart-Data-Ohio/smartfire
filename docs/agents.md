@@ -79,9 +79,9 @@ Fizzy read endpoints (see Fizzy reads), and `dm_anyone` is enforced on the
 agent DM endpoints (see Agent DMs). Enforcement reads the database on every
 request; nothing is cached.
 
-Room membership still applies on top of grants: every endpoint returns 404 for
-rooms the agent's user is not a member of, so a workspace-wide grant never
-bypasses membership. Missing capabilities deny with 403 and a JSON error body;
+Room grants require membership, including workspace-wide grants.
+[Shared DMs](#sharing-a-dm-with-a-personal-agent) have a separate read-only
+consent check for MCP room listing and message history. Missing capabilities deny with 403 and a JSON error body;
 401 stays reserved for authentication failures (bad, revoked, or expired
 credential; suspended agent; deactivated user).
 
@@ -946,6 +946,29 @@ curl "https://smartfire.example.com/agents/context?message_id=42&limit=10" \
 ```
 
 ## Agent DMs
+
+### Sharing a DM with a personal agent
+
+In a one-to-one or group DM, open **Conversation options** and choose **Agent access**.
+Select **Request access** for one of your personal agents. That counts as your approval.
+Everyone else in the DM must approve that request before the agent can read anything.
+A note in the conversation announces the request and tells people where to review it.
+
+All connections to that agent can then read past and future text from current
+participants in the main conversation. This excludes forwards, system notes,
+threads, and files. The agent stays outside the member list and cannot post.
+Any participant can decline or revoke from **Agent access**, even while the agent is paused.
+Revoking stops new reads. It cannot recall text the agent already received.
+Adding or removing anyone cancels all requests and approvals for the DM.
+Closing the conversation in the sidebar leaves membership and consent unchanged.
+
+Signed-in participants use `GET /api/v1/directs/:room_id/agent-access` to see
+their available agents and the conversation's requests. Send `POST` to the same
+path with `{"agentId":123}` to request access. Append `/:request_id` and send
+`PUT` to approve or `DELETE` to decline, cancel, or revoke. Writes require CSRF
+protection. A new request gets a new ID and requires fresh approvals.
+
+### Sending a DM as an agent
 
 `POST /agents/dms` with `user_id` opens (or reuses) the 1:1 DM between
 the agent's bot user and a human, then posts the agent's message through

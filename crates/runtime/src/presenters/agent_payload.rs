@@ -70,6 +70,21 @@ impl StateExt for State {
     }
 }
 impl Presenter<'_> {
+    pub fn shared_direct_texts(&self, messages: &[Message]) -> Result<Vec<Value>> {
+        let p = self.preload_plain_text(messages)?;
+        let data = p.search_preloads.as_ref().expect("plain text preloads");
+        messages.iter().map(|message| {
+            let creator = p.user(message.creator_id)?;
+            Ok(serde_json::json!({
+                "id": message.id,
+                "room": {"id":message.room_id},
+                "created_at": campfire_presentation::messages::support::json_time(message.created_at.jiff()),
+                "creator":{"id":creator.id,"name":creator.display_name()},
+                "body":{"plain_text":data.body_text(&p, message)?}
+            }))
+        }).collect()
+    }
+
     pub fn agent_message_payloads(&self, messages: &[Message]) -> Result<Vec<Value>> {
         self.agent_message_payloads_with_users(messages)
             .map(|(values, _)| values)

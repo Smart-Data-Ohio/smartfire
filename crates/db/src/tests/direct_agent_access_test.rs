@@ -1,0 +1,145 @@
+use super::*;
+use crate::models::direct_agent_access::{Change, access, change, shared_rooms};
+use crate::models::user_block::UserBlock;
+use crate::{Error, Message, Room};
+
+fn personal() -> TestDb {
+    let t = TestDb::new();
+    t.write(|tx| {
+        tx.conn().execute(
+            "DELETE FROM agent_grants WHERE agent_id=?",
+            [id("bender_agent")],
+        )?;
+        tx.conn().execute(
+            "UPDATE agents SET kind='personal' WHERE id=?",
+            [id("bender_agent")],
+        )?;
+        Ok(())
+    });
+    t
+}
+
+fn request(tx: &mut Tx<'_>, room: i64) -> Result<i64> {
+    change(tx, room, id("david"), Change::Request(id("bender_agent")))?;
+    let state = access(tx.conn(), room, id("david"))?;
+    assert_eq!(state.requests.len(), 1);
+    assert!(state.requests[0].approved);
+    assert!(state.agents.is_empty());
+    Ok(state.requests[0].id)
+}
+
+#[test]
+fn group_requires_every_vote_and_membership_changes_void_consent() {
+    personal().write(|tx| {
+        let (owner, second, third) = (id("david"), id("jason"), id("kevin"));
+        let room = Room::create_named_direct_for(tx, "Team", owner, &[owner, second, third])?;
+        let agent = id("bender_agent");
+        let first = request(tx, room.id)?;
+        assert_eq!(request(tx, room.id)?, first);
+        for _ in 0..2 {
+            change(tx, room.id, second, Change::Approve(first))?;
+        }
+        let status = access(tx.conn(), room.id, third)?;
+        let pending = &status.requests[0];
+        assert_eq!((pending.approval_count, pending.participant_count), (2, 3));
+        assert!(!pending.approved && pending.can_approve && !pending.active);
+        assert!(shared_rooms(tx.conn(), agent)?.is_empty());
+        room.leave_direct(tx, third)?;
+        assert!(access(tx.conn(), room.id, owner)?.requests.is_empty());
+        assert!(shared_rooms(tx.conn(), agent)?.is_empty());
+
+        let next = request(tx, room.id)?;
+        assert_ne!(next, first);
+        assert!(change(tx, room.id, second, Change::Approve(first)).is_err());
+        change(tx, room.id, second, Change::Approve(next))?;
+        assert_eq!(shared_rooms(tx.conn(), agent)?[0].id, room.id);
+        assert!(access(tx.conn(), room.id, owner)?.requests[0].active);
+        assert!(Room::find_for_user(tx.conn(), id("bender"), room.id)?.is_none());
+        room.add_direct_members(tx, &[third], owner)?;
+        room.leave_direct(tx, third)?;
+        assert!(shared_rooms(tx.conn(), agent)?.is_empty());
+        assert!(access(tx.conn(), room.id, second)?.requests.is_empty());
+        Ok(())
+    });
+}
+
+#[test]
+fn consent_is_specific_to_the_dm_agent_and_request() {
+    personal().write(|tx| {
+        let (room, other, agent) = (
+            id("david_and_jason"),
+            id("david_and_kevin"),
+            id("bender_agent"),
+        );
+        let (owner, peer, outsider) = (id("david"), id("jason"), id("kevin"));
+        assert!(access(tx.conn(), room, outsider).is_err());
+        assert!(!access(tx.conn(), id("bender_and_kevin"), outsider)?.eligible);
+        let note = Room::find_or_create_direct_for(tx, &[owner], owner)?;
+        for (target, actor) in [
+            (room, peer),
+            (room, outsider),
+            (note.id, owner),
+            (id("watercooler"), owner),
+        ] {
+            assert!(matches!(
+                change(tx, target, actor, Change::Request(agent)),
+                Err(Error::RecordNotFound(_))
+            ));
+        }
+        UserBlock::set(tx, peer, owner, true)?;
+        assert!(change(tx, room, owner, Change::Request(agent)).is_err());
+        UserBlock::set(tx, peer, owner, false)?;
+        let first = request(tx, room)?;
+        assert!(change(tx, room, outsider, Change::Approve(first)).is_err());
+        assert!(change(tx, other, outsider, Change::Approve(first)).is_err());
+        assert!(change(tx, room, outsider, Change::Revoke(first)).is_err());
+        change(tx, room, peer, Change::Revoke(first))?;
+        let next = request(tx, room)?;
+        assert!(change(tx, room, peer, Change::Approve(first)).is_err());
+        assert!(shared_rooms(tx.conn(), agent)?.is_empty());
+        change(tx, room, peer, Change::Approve(next))?;
+        assert!(change(tx, room, peer, Change::Revoke(first)).is_err());
+        let rooms = shared_rooms(tx.conn(), agent)?;
+        assert_eq!(rooms.iter().map(|r| r.id).collect::<Vec<_>>(), [room]);
+        assert!(shared_rooms(tx.conn(), agent + 1)?.is_empty());
+        change(tx, room, peer, Change::Revoke(next))?;
+        assert!(shared_rooms(tx.conn(), agent)?.is_empty());
+        assert!(access(tx.conn(), room, owner)?.requests.is_empty());
+        assert_eq!(
+            Message::for_room(tx.conn(), room)?
+                .iter()
+                .filter(|m| m.system_note)
+                .count(),
+            5
+        );
+        Ok(())
+    });
+}
+
+#[test]
+fn paused_agents_and_disabled_workspaces_never_block_revocation() {
+    personal().write(|tx| {
+        let (room, peer, agent) = (id("david_and_jason"), id("jason"), id("bender_agent"));
+        let req = request(tx, room)?;
+        tx.conn().execute(
+            "UPDATE agents SET paused_at=CURRENT_TIMESTAMP WHERE id=?",
+            [agent],
+        )?;
+        assert!(!access(tx.conn(), room, peer)?.requests[0].can_approve);
+        assert!(change(tx, room, peer, Change::Approve(req)).is_err());
+        tx.conn()
+            .execute("UPDATE agents SET paused_at=NULL WHERE id=?", [agent])?;
+        change(tx, room, peer, Change::Approve(req))?;
+        assert_eq!(shared_rooms(tx.conn(), agent)?.len(), 1);
+        tx.conn().execute(
+            r#"UPDATE accounts SET settings='{"member_agents_enabled":false}'"#,
+            [],
+        )?;
+        assert!(shared_rooms(tx.conn(), agent)?.is_empty());
+        assert!(!access(tx.conn(), room, peer)?.requests[0].active);
+        change(tx, room, peer, Change::Revoke(req))?;
+        tx.conn().execute("UPDATE accounts SET settings=NULL", [])?;
+        assert!(shared_rooms(tx.conn(), agent)?.is_empty());
+        Ok(())
+    });
+}

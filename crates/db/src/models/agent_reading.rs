@@ -33,48 +33,87 @@ pub fn member_room_by_ids(conn: &Connection, user: i64, ids: &[i64]) -> Result<O
         params![user,serde_json::json!(ids).to_string()],Room::from_row)
 }
 
-/// Rails resolves cursor arrays inside the original conversation, before applying
-/// either window. One JSON bind keeps arbitrary IN lists below SQLite's bind limit.
-pub fn conversation_anchor(
-    conn: &Connection,
-    room: i64,
-    thread: Option<i64>,
-    ids: &[i64],
-) -> Result<Option<i64>> {
-    query_one(
-        conn,
-        "SELECT id FROM messages WHERE id IN (SELECT value FROM json_each(?)) AND ((? IS NOT NULL AND thread_id=?) OR (? IS NULL AND room_id=? AND thread_id IS NULL)) ORDER BY id LIMIT 1",
-        params![
-            serde_json::json!(ids).to_string(),
-            thread,
-            thread,
-            thread,
-            room
-        ],
-        |row| row.get(0),
-    )
+#[derive(Clone, Copy)]
+pub enum Conversation {
+    Member {
+        room_id: i64,
+        thread_id: Option<i64>,
+    },
+    SharedDirect(i64),
 }
-pub fn message_window(
-    conn: &Connection,
-    room: i64,
-    thread: Option<i64>,
-    before: Option<i64>,
-    after: Option<i64>,
-    inclusive: bool,
-    limit: i64,
-) -> Result<Vec<Message>> {
-    let comparison = if inclusive { "<=" } else { "<" };
-    let mut records = query_all(
-        conn,
-        &format!(
-            "SELECT * FROM messages WHERE room_id=? AND ((? IS NULL AND thread_id IS NULL) OR thread_id=?) AND (? IS NULL OR id{comparison}?) AND (? IS NULL OR id>?) ORDER BY id DESC LIMIT ?"
-        ),
-        params![room, thread, thread, before, before, after, after, limit],
-        Message::from_row,
-    )?;
-    records.reverse();
-    Ok(records)
+
+impl Conversation {
+    pub fn room_id(self) -> i64 {
+        match self {
+            Self::Member { room_id, .. } | Self::SharedDirect(room_id) => room_id,
+        }
+    }
+
+    // Use the same visibility rule for the page, cursor lookup and pagination flags.
+    fn scope(self) -> (&'static str, i64, Option<i64>) {
+        match self {
+            Self::Member { room_id, thread_id } => {
+                ("room_id=?1 AND thread_id IS ?2", room_id, thread_id)
+            }
+            Self::SharedDirect(room_id) => (
+                "room_id=?1 AND thread_id IS ?2 AND system_note=0 AND forwarded_at IS NULL
+                 AND creator_id IN (SELECT user_id FROM memberships WHERE room_id=?1)",
+                room_id,
+                None,
+            ),
+        }
+    }
+
+    pub fn anchor(self, conn: &Connection, ids: &[i64]) -> Result<Option<i64>> {
+        let (scope, room, thread) = self.scope();
+        query_one(
+            conn,
+            &format!(
+                "SELECT id FROM messages WHERE {scope} AND id IN (SELECT value FROM json_each(?3)) ORDER BY id LIMIT 1"
+            ),
+            params![room, thread, serde_json::json!(ids).to_string()],
+            |row| row.get(0),
+        )
+    }
+
+    pub fn window(
+        self,
+        conn: &Connection,
+        before: Option<i64>,
+        after: Option<i64>,
+        inclusive: bool,
+        limit: i64,
+    ) -> Result<Vec<Message>> {
+        let (scope, room, thread) = self.scope();
+        let comparison = if inclusive { "<=" } else { "<" };
+        let mut records = query_all(
+            conn,
+            &format!(
+                "SELECT * FROM messages WHERE {scope} AND (?3 IS NULL OR id{comparison}?3) AND (?4 IS NULL OR id>?4) ORDER BY id DESC LIMIT ?5"
+            ),
+            params![room, thread, before, after, limit],
+            Message::from_row,
+        )?;
+        records.reverse();
+        Ok(records)
+    }
+
+    pub fn more(self, conn: &Connection, page: &[Message]) -> Result<(bool, bool)> {
+        let (Some(first), Some(last)) = (page.first(), page.last()) else {
+            return Ok((false, false));
+        };
+        let (scope, room, thread) = self.scope();
+        Ok(conn.query_row(
+            &format!(
+                "SELECT EXISTS(SELECT 1 FROM messages WHERE {scope} AND id<?3),
+                             EXISTS(SELECT 1 FROM messages WHERE {scope} AND id>?4)"
+            ),
+            params![room, thread, first.id, last.id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?)
+    }
 }
+
 pub fn board_posts(
     conn: &Connection,
     room: i64,

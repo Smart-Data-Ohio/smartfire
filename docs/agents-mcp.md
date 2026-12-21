@@ -181,8 +181,8 @@ curl https://smartfire.example.com/agents/mcp \
 
 | Tool | Capability | REST equivalent |
 | ---- | ---------- | --------------- |
-| `list_rooms` | member rooms with a granted capability (legacy: all) | — |
-| `read_messages` | `read_messages` in the room | bot message listing |
+| `list_rooms` | member rooms with a granted capability (legacy: all), plus approved read-only DMs | — |
+| `read_messages` | `read_messages` in the room or unanimous DM consent | bot message listing for member rooms |
 | `post_message` | `post_messages` in the room | `POST /rooms/:id/agents/messages` |
 | `react` | `react` in the room | bot boosts |
 | `poll_events`, `ack_events` | `read_messages` | `GET /agents/events`, ack |
@@ -205,7 +205,7 @@ curl https://smartfire.example.com/agents/mcp \
 
 `tools/list` returns the everyday-chat tools for personal agents. It excludes
 approvals, Fizzy actions, slash-command registration, and work handoffs.
-Personal agents can DM only their owner. Workspace agents receive the full
+Personal agents can send DMs only to their owner. Workspace agents receive the full
 tool set. Every tool still checks permissions when called.
 
 "Prior contact" for `open_dm` means the agent's ledger holds a
@@ -222,6 +222,28 @@ like `POST /agents/fizzy/card_actions`. Completions arrive through
 `poll_events` with a `fizzy_action` payload. See
 [Fizzy reads](agents.md#fizzy-reads) and
 [Fizzy write actions](agents.md#fizzy-write-actions) for the gates.
+
+### Mention a room member
+
+In `post_message`, use `markdown_source` with the person's user ID. For example,
+if `read_messages` returns `creator.id` 123 for Sam, this message tags Sam.
+
+```json
+{"room_id":42,"markdown_source":"<@123> can you review this?"}
+```
+
+You can also use `@[Sam Lee]` if exactly one active member has that display name.
+An ordinary `@Sam Lee`, an ambiguous name, or an ID outside the room stays text.
+Use the user ID in `get_context`'s `authors` to distinguish people with the same name.
+
+### Read a DM shared by its participants
+
+Once [everyone agrees](agents.md#sharing-a-dm-with-a-personal-agent),
+`list_rooms` includes the DM with `direct: true` and `read_only: true`.
+Call `read_messages` with its `room_id`. Each result includes the message ID,
+room ID, creation time, author ID and name, and `body.plain_text`.
+The grant covers the main conversation only. It provides no event subscription,
+thread, file, reaction, posting, or `get_context` access.
 
 ## Events (webhooks)
 

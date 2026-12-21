@@ -128,6 +128,12 @@ async fn check(names: &[&str]) {
                     )
                 )
             });
+            let rooms = tools
+                .iter_mut()
+                .find(|tool| tool["name"] == "list_rooms")
+                .unwrap();
+            rooms["description"] = json!(rooms["description"].as_str().unwrap()
+                .strip_suffix(" Shared DMs marked read_only allow read_messages on the main conversation only.").unwrap());
             let post = tools
                 .iter_mut()
                 .find(|tool| tool["name"] == "post_message")
@@ -152,9 +158,16 @@ async fn check(names: &[&str]) {
                 legacy["description"].as_str().unwrap().replace(
                     "One of body or markdown_source is required",
                     "One of body, markdown_source or sticker_id is required",
-                )
+                ) + " To tag someone, use a mention in markdown_source. Plain @Name does not notify them."
             );
             post["description"] = legacy["description"].clone();
+            let markdown = &mut post["inputSchema"]["properties"]["markdown_source"]["description"];
+            assert_eq!(
+                markdown,
+                "Markdown body (preferred). Mention an active room member with <@123> using their user ID from read_messages (creator.id) or get_context (authors). Use @[Full Name] for a unique exact display name. Never guess an ID."
+            );
+            *markdown =
+                legacy["inputSchema"]["properties"]["markdown_source"]["description"].clone();
             raw_body = body.to_string();
         }
         assert_eq!(body, case["response"], "{name}");
