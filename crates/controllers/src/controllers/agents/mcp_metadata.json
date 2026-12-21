@@ -991,7 +991,7 @@
           },
           "markdown_source": {
             "type": "string",
-            "description": "Initial Markdown body (may be blank)."
+            "description": "Initial Markdown body (may be blank). Mention a room member with their verified user ID <@123> or unique exact display name @[Full Name]. Mentions notify on finalize."
           },
           "reply_to_message_id": {
             "type": "integer",
@@ -1028,11 +1028,11 @@
           },
           "append": {
             "type": "string",
-            "description": "Markdown text to append."
+            "description": "Markdown text to append. Use the same mention syntax as markdown_source."
           },
           "markdown_source": {
             "type": "string",
-            "description": "Replacement Markdown body."
+            "description": "Replacement Markdown body. Mention a room member with their verified user ID <@123> or unique exact display name @[Full Name]. Mentions notify on finalize."
           }
         },
         "required": [

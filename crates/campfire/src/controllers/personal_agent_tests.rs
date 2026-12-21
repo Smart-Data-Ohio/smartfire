@@ -960,38 +960,40 @@ async fn personal_agent_member_owner_thread_removal_filters_board_work_and_event
 async fn mcp_advertises_and_delivers_member_mentions() {
     let a = personal().await;
     let listed = rpc(&a, "tools/list", json!({})).await;
-    let post = listed["result"]["tools"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|tool| tool["name"] == "post_message")
-        .unwrap();
-    let instructions = post["inputSchema"]["properties"]["markdown_source"]["description"]
-        .as_str()
-        .unwrap();
-    assert!(
-        instructions.contains("<@123>") && instructions.contains("@[Full Name]"),
-        "{instructions}"
-    );
+    for tool_name in ["post_message", "start_stream", "append_stream"] {
+        let tool = listed["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tool| tool["name"] == tool_name)
+            .unwrap();
+        let instructions = tool["inputSchema"]["properties"]["markdown_source"]["description"]
+            .as_str()
+            .unwrap();
+        assert!(
+            instructions.contains("<@123>") && instructions.contains("@[Full Name]"),
+            "{tool_name}: {instructions}"
+        );
+    }
 
     let name = a
         .db()
         .read(|conn| {
-            Ok(campfire_db::User::find(conn, DAVID)?
+            Ok(campfire_db::User::find(conn, JASON)?
                 .display_name()
                 .to_owned())
         })
         .await
         .unwrap();
     for (source, should_notify) in [
-        (format!("Hello <@{DAVID}>"), true),
+        (format!("Hello <@{JASON}>"), true),
         (format!("Hello @[{name}]"), true),
-        (format!("Hello @{name} or `<@{DAVID}>`"), false),
+        (format!("Hello @{name} or `<@{JASON}>`"), false),
     ] {
         let reply = tool(
             &a,
             "post_message",
-            json!({"room_id":ALL_TALK, "markdown_source":source}),
+            json!({"room_id":DESIGNERS, "markdown_source":source}),
         )
         .await;
         let message = &reply["result"]["structuredContent"];
@@ -999,7 +1001,7 @@ async fn mcp_advertises_and_delivers_member_mentions() {
         let mention = a
             .db()
             .read(move |conn| {
-                campfire_db::ActivityItem::find_by_user_and_source(conn, DAVID, "Message", id)
+                campfire_db::ActivityItem::find_by_user_and_source(conn, JASON, "Message", id)
             })
             .await
             .unwrap();
@@ -1012,10 +1014,51 @@ async fn mcp_advertises_and_delivers_member_mentions() {
             message["body"]["html"]
                 .as_str()
                 .unwrap()
-                .contains(&format!("mention--user-{DAVID}")),
+                .contains(&format!("mention--user-{JASON}")),
             should_notify,
             "{source}"
         );
+    }
+}
+
+#[tokio::test]
+async fn mcp_stream_notifies_mentioned_members_only_on_finalize() {
+    let a = personal().await;
+    let start = tool(
+        &a,
+        "start_stream",
+        json!({"room_id":DESIGNERS,"markdown_source":format!("Hello <@{DAVID}>")}),
+    )
+    .await;
+    let id = start["result"]["structuredContent"]["id"]
+        .as_i64()
+        .unwrap_or_else(|| panic!("{start}"));
+    let append = tool(
+        &a,
+        "append_stream",
+        json!({"message_id":id,"append":format!(" and <@{JASON}>")}),
+    )
+    .await;
+    assert_eq!(append["result"]["isError"], false, "{append}");
+    for finalized in [false, true] {
+        if finalized {
+            let end = tool(&a, "finalize_stream", json!({"message_id":id})).await;
+            assert_eq!(end["result"]["isError"], false, "{end}");
+        }
+        for user in [DAVID, JASON] {
+            let item = a
+                .db()
+                .read(move |conn| {
+                    campfire_db::ActivityItem::find_by_user_and_source(conn, user, "Message", id)
+                })
+                .await
+                .unwrap();
+            assert_eq!(
+                item.as_ref().map(|item| item.event_type.as_str()),
+                finalized.then_some("mention"),
+                "user {user}"
+            );
+        }
     }
 }
 

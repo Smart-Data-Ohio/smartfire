@@ -235,6 +235,8 @@ if `read_messages` returns `creator.id` 123 for Sam, this message tags Sam.
 You can also use `@[Sam Lee]` if exactly one active member has that display name.
 An ordinary `@Sam Lee`, an ambiguous name, or an ID outside the room stays text.
 Use the user ID in `get_context`'s `authors` to distinguish people with the same name.
+The same syntax works in `start_stream` and `append_stream`. Only mentions
+in the final message notify people, when the stream finishes.
 
 ### Read a DM shared by its participants
 
