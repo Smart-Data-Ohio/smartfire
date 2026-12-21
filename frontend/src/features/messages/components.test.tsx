@@ -284,6 +284,43 @@ describe("reaction pills", () => {
 });
 
 describe("editing in place", () => {
+  it("keeps Enter and Escape in the mention search while the results refresh", async () => {
+    const user = userEvent.setup();
+    const message = await post("Hi");
+    const close = vi.fn();
+
+    const pending =
+      Promise.withResolvers<Awaited<ReturnType<typeof composerActions.suggestUsers>>>();
+
+    const suggest = vi
+      .spyOn(composerActions, "suggestUsers")
+      .mockResolvedValueOnce([{ user: userFixture(14, "Maya Okafor"), mentionToken: "<@14>" }])
+      .mockReturnValue(pending.promise);
+
+    try {
+      render(<MessageEditor message={message} onClose={close} onRequestDelete={() => {}} />);
+      const box = screen.getByRole("textbox", { name: "Edit message" });
+
+      await user.type(box, " @ma");
+      await screen.findByRole("option", { name: "Maya Okafor" });
+      await user.keyboard("y{Enter}");
+      expect(box).toHaveProperty("value", "Hi @Maya Okafor ");
+      await user.keyboard("@da");
+      await waitFor(() => expect(suggest).toHaveBeenCalledWith(ROOM, "da"));
+      await user.keyboard("{Enter}{Escape}");
+      await act(async () =>
+        pending.resolve([{ user: userFixture(15, "Dawn"), mentionToken: "<@15>" }]),
+      );
+      expect(close).not.toHaveBeenCalled();
+      expect(box).toHaveProperty("value", "Hi @Maya Okafor @da");
+      expect(screen.queryByRole("option", { name: "Dawn" })).toBeNull();
+      await user.keyboard("{Escape}");
+      expect(close).toHaveBeenCalledOnce();
+    } finally {
+      suggest.mockRestore();
+    }
+  });
+
   it("adds the selected person's id alongside an existing mention before saving", async () => {
     const user = userEvent.setup();
     const message = await post(`Hello <@${SEED_IDS.users.maya}>`);

@@ -24,6 +24,7 @@ interface Results {
 
 export interface Autocomplete {
   readonly open: boolean;
+  readonly pendingMention?: boolean;
   readonly kind: MenuKind | null;
   readonly items: readonly Suggestion[];
   readonly activeIndex: number;
@@ -41,7 +42,20 @@ export function handleAutocompleteKey(
   menu: Autocomplete,
   pick: (index: number) => void,
 ): boolean {
-  if (!menu.open || event.metaKey || event.ctrlKey || event.altKey) return false;
+  if (event.metaKey || event.ctrlKey || event.altKey) return false;
+
+  // A search without a matching row yet must not submit or cancel the surrounding edit.
+  if (!menu.open) {
+    if (!menu.pendingMention) return false;
+
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+
+      return true;
+    }
+
+    if (event.key !== "Escape") return false;
+  }
 
   if (event.key === "ArrowDown" || event.key === "ArrowUp") {
     menu.move(event.key === "ArrowDown" ? 1 : -1);
@@ -166,21 +180,30 @@ export function useAutocomplete(
     setDismissedAt((current) => (current === triggerStart ? current : null));
   }, [triggerStart]);
 
-  // Never offer a person from a previous room or a superseded search.
-  const items =
-    results !== null &&
-    results.roomId === roomId &&
-    results.kind === kind &&
-    (kind !== "mention" || results.query === query)
-      ? results.items
-      : [];
+  const active = trigger !== null && dismissedAt !== trigger.start;
+  const current = results?.roomId === roomId && results.kind === kind ? results : null;
+  const pendingMention = active && kind === "mention" && current?.query !== query;
+  let items = current?.items ?? [];
 
-  const open = trigger !== null && dismissedAt !== trigger.start && items.length > 0;
+  // Keep matching people available through the debounce and request, even for a quick Enter.
+  if (pendingMention) {
+    const needle = query.trim().toLowerCase();
+
+    items = items.filter(
+      (item) =>
+        item.kind === "mention" &&
+        (item.user.name.toLowerCase().includes(needle) ||
+          item.user.accountName.toLowerCase().includes(needle)),
+    );
+  }
+
+  const open = active && items.length > 0;
   const found = items.findIndex((item) => item.key === activeKey);
   const index = found < 0 ? Math.max(0, items.findIndex(selectable)) : found;
 
   return {
     open,
+    pendingMention,
     kind: open ? kind : null,
     items: open ? items : [],
     activeIndex: index,

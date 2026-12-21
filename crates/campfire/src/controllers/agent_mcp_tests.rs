@@ -152,7 +152,7 @@ async fn check(names: &[&str]) {
                 .unwrap();
             strip_instructions(
                 &mut board["inputSchema"]["properties"]["body"]["description"],
-                " Mention a board member with their verified user ID <@123> or unique exact display name @[Full Name]. Plain @Name does not notify them.",
+                " Mention a board member with their verified user ID <@123> or unique exact display name @[Full Name]. Plain @Name stays text. Tagging someone in the opening message does not trigger a mention alert.",
             );
             for name in ["start_stream", "append_stream"] {
                 let stream = tools.iter_mut().find(|tool| tool["name"] == name).unwrap();
