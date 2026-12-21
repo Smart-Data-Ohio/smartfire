@@ -1028,6 +1028,13 @@ pub fn shared_direct_text(
             dom.detach(node);
         }
     }
+    // Legacy Action Text uses divs for lines, unlike Markdown paragraphs.
+    for node in dom.descendants(root) {
+        if dom.local_name(node) == Some("div") {
+            let newline = dom.create_text("\n");
+            dom.append(node, newline);
+        }
+    }
     Ok(plain_fragment(&dom, root, &IconCatalog::default()))
 }
 

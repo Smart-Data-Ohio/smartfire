@@ -38,7 +38,10 @@ pub fn shared_direct_text(
     name: impl Fn(i64) -> Option<String>,
 ) -> std::result::Result<String, campfire_richtext::Error> {
     campfire_richtext::markdown::shared_direct_text(body, |sgid| {
-        crate::rich_text::user_id_from_sgid(sgid)
+        rails_compat::global_id::unverified_attachable_user(Some(sgid))
+            .ok()
+            .flatten()
+            .and_then(|gid| gid.id.parse().ok())
             .map(|id| name(id).unwrap_or_else(|| "user".to_owned()))
     })
 }
@@ -79,13 +82,19 @@ impl Conversation {
 
     fn scope(self, conn: &Connection) -> Result<(&'static str, i64, Option<i64>)> {
         Ok(match self {
-            Self::Member { room_id, thread_id } => {
-                ("room_id=?1 AND thread_id IS ?2", room_id, thread_id)
-            }
+            // Binding NULL here makes SQLite scan every room's roots through the thread index.
+            Self::Member {
+                room_id,
+                thread_id: None,
+            } => ("room_id=?1 AND thread_id IS NULL", room_id, None),
+            Self::Member {
+                room_id,
+                thread_id: Some(thread),
+            } => ("room_id=?1 AND thread_id=?2", room_id, Some(thread)),
             Self::SharedDirect(room_id) => {
                 register_shared_text(conn)?;
                 (
-                    "room_id=?1 AND thread_id IS ?2 AND system_note=0 AND forwarded_at IS NULL
+                    "room_id=?1 AND thread_id IS NULL AND system_note=0 AND forwarded_at IS NULL
                  AND creator_id IN (SELECT user_id FROM memberships WHERE room_id=?1)
                  AND EXISTS (
                     SELECT 1 FROM action_text_rich_texts t
@@ -258,4 +267,42 @@ pub fn work_response(
         params![agent_id, thread_id, creating],
         |row| Ok((ChannelThread::from_row(row)?, row.get("managed_board")?)),
     )?.ok_or(crate::Error::RecordNotFound("Work"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn conversation_pages_use_the_room_index_for_roots_and_thread_index_for_replies() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::schema::prepare(&mut conn, "production", &crate::SystemClock).unwrap();
+        let member = |thread_id| Conversation::Member {
+            room_id: 7,
+            thread_id,
+        };
+        for (conversation, index) in [
+            (member(None), "index_messages_on_room_id"),
+            (Conversation::SharedDirect(7), "index_messages_on_room_id"),
+            (member(Some(9)), "index_messages_on_thread_id"),
+        ] {
+            let (scope, room, thread) = conversation.scope(&conn).unwrap();
+            for query in [
+                format!(
+                    "SELECT * FROM messages WHERE {scope} AND (?3 IS NULL OR id<?3) ORDER BY id DESC LIMIT 50"
+                ),
+                format!("SELECT EXISTS(SELECT 1 FROM messages WHERE {scope} AND id>?3)"),
+            ] {
+                let plan = query_all(
+                    &conn,
+                    &format!("EXPLAIN QUERY PLAN {query}"),
+                    params![room, thread, 100],
+                    |row| row.get::<_, String>(3),
+                )
+                .unwrap()
+                .join("\n");
+                assert!(plan.contains(index), "{plan}");
+            }
+        }
+    }
 }

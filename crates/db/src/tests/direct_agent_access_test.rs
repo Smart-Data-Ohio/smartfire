@@ -38,6 +38,41 @@ fn shared_text_keeps_mentions_without_expanding_other_attachments() {
     assert_eq!(text, "Thanks @Jay & Sam");
     assert_eq!(shared_direct_text(embed, |_| None).unwrap(), "");
     assert_eq!(shared_direct_text("<p><br></p>", |_| None).unwrap(), "");
+    let lines = shared_direct_text("<div>Ship it</div><div>Not that one</div>", |_| None).unwrap();
+    assert_eq!(lines, "Ship it\nNot that one");
+}
+
+#[test]
+fn shared_text_keeps_legacy_mention_only_messages() {
+    let cases = repo_json("vectors/rails_compat.json")["unverified_sgids"]
+        .as_array()
+        .unwrap();
+    let mut checked = 0;
+    for case in cases {
+        if !case["case"]
+            .as_str()
+            .unwrap()
+            .starts_with("marshal era user")
+        {
+            continue;
+        }
+        let sgid = case["sgid"].as_str().unwrap();
+        let body = format!(
+            r#"<action-text-attachment sgid="{sgid}" content-type="application/vnd.campfire.mention"></action-text-attachment>"#
+        );
+        let text = crate::models::agent_reading::shared_direct_text(&body, |id| {
+            Some(format!("person {id}"))
+        })
+        .unwrap();
+        let id = case["expected"]
+            .as_str()
+            .unwrap()
+            .strip_prefix("gid://campfire/User/")
+            .unwrap();
+        assert_eq!(text, format!("@person {id}"), "{}", case["case"]);
+        checked += 1;
+    }
+    assert_eq!(checked, 3);
 }
 
 #[test]
