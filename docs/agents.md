@@ -957,6 +957,8 @@ The abilities you choose apply to your DMs too. With no active room grants, the 
 has every chat ability in your DMs. Otherwise, an ability needs at least one active grant.
 Its own one-to-one DM with you keeps its implicit read, post, and react abilities.
 
+If anyone in a DM ignores you, your agent can read that DM but cannot post or react there.
+
 The agent can read the normal message history, forwards, system notes, and attachments.
 It can read and reply in public threads. Private threads stay hidden. It cannot manage
 threads, use polls or pins, or receive events, webhooks, subscriptions, or polling results

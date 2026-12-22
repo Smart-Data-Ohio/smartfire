@@ -65,6 +65,7 @@ fn capability_policy_sql(agent: &str, room: &str, cap: &str, event_history: bool
     );
     let personal_room = personal_room_sql("policy_agent.owner_id", "policy_room.id");
     let owner_dm = owner_dm_sql("policy_agent", room);
+    let contact = owner_contact_sql("policy_agent", room);
     let live = agent_live("policy_agent");
     let legacy = legacy_sql("policy_agent");
     format!("EXISTS (SELECT 1 FROM agents policy_agent WHERE policy_agent.id=({agent}) AND ({live}) AND ({cap}) IN ('read_messages','post_messages','react','manage_threads','external_action','fizzy','dm_anyone') AND (
@@ -76,7 +77,7 @@ fn capability_policy_sql(agent: &str, room: &str, cap: &str, event_history: bool
                 (({personal_room}) AND EXISTS (SELECT 1 FROM agent_grants policy_grant WHERE policy_grant.agent_id=policy_agent.id AND policy_grant.capability=({cap}) AND policy_grant.room_id=policy_room.id AND policy_grant.revoked_at IS NULL))
                 OR (policy_room.type='Rooms::Direct' AND ({cap}) IN ('read_messages','post_messages','react') AND policy_agent.owner_id!=policy_agent.user_id AND (SELECT COUNT(*) FROM memberships dm_member WHERE dm_member.room_id=policy_room.id)=2 AND EXISTS (SELECT 1 FROM memberships dm_owner WHERE dm_owner.room_id=policy_room.id AND dm_owner.user_id=policy_agent.owner_id))
             )))
-        OR (({owner_dm}) AND ({cap}) IN ('read_messages','post_messages','react') AND (NOT EXISTS (SELECT 1 FROM agent_grants ability WHERE ability.agent_id=policy_agent.id AND ability.revoked_at IS NULL) OR EXISTS (SELECT 1 FROM agent_grants ability WHERE ability.agent_id=policy_agent.id AND ability.revoked_at IS NULL AND ability.capability=({cap}))))
+        OR (({owner_dm}) AND ({cap}) IN ('read_messages','post_messages','react') AND (({cap})='read_messages' OR ({contact})) AND (NOT EXISTS (SELECT 1 FROM agent_grants ability WHERE ability.agent_id=policy_agent.id AND ability.revoked_at IS NULL) OR EXISTS (SELECT 1 FROM agent_grants ability WHERE ability.agent_id=policy_agent.id AND ability.revoked_at IS NULL AND ability.capability=({cap}))))
     ))")
 }
 
@@ -84,6 +85,13 @@ fn capability_policy_sql(agent: &str, room: &str, cap: &str, event_history: bool
 pub fn owner_dm_sql(agent: &str, room: &str) -> String {
     format!(
         "{agent}.kind='personal' AND {agent}.owner_id!={agent}.user_id AND EXISTS (SELECT 1 FROM rooms owner_dm JOIN memberships owner_member ON owner_member.room_id=owner_dm.id AND owner_member.user_id={agent}.owner_id WHERE owner_dm.id=({room}) AND owner_dm.type='Rooms::Direct' AND owner_dm.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM memberships bot_member WHERE bot_member.room_id=owner_dm.id AND bot_member.user_id={agent}.user_id))"
+    )
+}
+
+/// Ignoring the owner hides their messages by author, so their agent must not carry them instead.
+fn owner_contact_sql(agent: &str, room: &str) -> String {
+    format!(
+        "NOT EXISTS (SELECT 1 FROM memberships contact JOIN user_blocks ignoring ON ignoring.blocker_id=contact.user_id WHERE contact.room_id=({room}) AND ignoring.blocked_id={agent}.owner_id)"
     )
 }
 

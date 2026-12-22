@@ -1377,6 +1377,54 @@ async fn owner_dm_authority_is_live_and_abilities_apply() {
 }
 
 #[tokio::test]
+async fn owner_dm_agent_cannot_reach_someone_ignoring_the_owner() {
+    use super::presenters::test_support::DIRECT_DAVID_JASON as DM;
+    use campfire_db::models::user_block::UserBlock;
+    let a = personal().await;
+    let (message, _) = a
+        .db()
+        .write(|tx| {
+            let message = campfire_db::Message::create(
+                tx,
+                campfire_db::NewMessage {
+                    room_id: DM,
+                    creator_id: JASON,
+                    markdown_source: Some("Before".into()),
+                    ..Default::default()
+                },
+            )?;
+            Ok((message.id, UserBlock::set(tx, JASON, DAVID, true)?))
+        })
+        .await
+        .unwrap();
+    let read = tool(&a, "read_messages", json!({"room_id":DM})).await;
+    assert_eq!(read["result"]["isError"], false, "{read}");
+    let attempts = [
+        ("post_message", json!({"room_id":DM,"body":"Around it"})),
+        ("react", json!({"message_id":message,"content":"👍"})),
+        (
+            "start_stream",
+            json!({"room_id":DM,"markdown_source":"Around it"}),
+        ),
+    ];
+    for (op, args) in &attempts {
+        let result = tool(&a, op, args.clone()).await;
+        assert_eq!(
+            result["result"]["structuredContent"]["status"], "forbidden",
+            "{op}: {result}"
+        );
+    }
+    a.db()
+        .write(|tx| UserBlock::set(tx, JASON, DAVID, false))
+        .await
+        .unwrap();
+    for (op, args) in attempts {
+        let result = tool(&a, op, args).await;
+        assert_eq!(result["result"]["isError"], false, "{op}: {result}");
+    }
+}
+
+#[tokio::test]
 async fn owner_dm_history_has_normal_payloads_and_scoped_quotes() {
     use super::presenters::test_support::{DIRECT_DAVID_JASON as DM, KEVIN};
     use campfire_db::{Message, NewMessage};
