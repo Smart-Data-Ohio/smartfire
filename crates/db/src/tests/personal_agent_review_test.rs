@@ -491,12 +491,20 @@ fn review_s1_completion_revocation_after_authorized_request_hides_old_events() {
 }
 
 #[test]
-fn review_s1_incompatible_legacy_grants_are_ineffective_in_active_scopes_and_summaries() {
+fn review_s1_incompatible_legacy_grants_do_not_grant_rooms_or_appear_in_summaries() {
     let t = legacy_personal(false);
     t.write(|tx| {
         let agent = Agent::find(tx.conn(), id("bender_agent"))?.unwrap();
         for capability in crate::models::agent_access::CAPABILITIES {
-            assert!(!crate::models::agent_access::has_capability_anywhere(tx.conn(), agent.id, capability)?);
+            assert_eq!(
+                crate::models::agent_access::has_capability_anywhere(
+                    tx.conn(),
+                    agent.id,
+                    capability,
+                )?,
+                ["read_messages", "react"].contains(&capability),
+                "owner DM ability {capability}"
+            );
             assert!(!agent.can(tx.conn(), capability, Some(id("watercooler")))?);
         }
         assert!(agent.grant_lines(tx.conn())?.unwrap().is_empty());
