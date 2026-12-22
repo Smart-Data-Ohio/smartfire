@@ -11,7 +11,7 @@
   "tools": [
     {
       "name": "list_rooms",
-      "description": "List the agent's rooms that carry at least one granted capability (legacy agents: every member room), with kind flags (board, direct). Shared DMs marked read_only allow read_messages on the main conversation only.",
+      "description": "List the agent's rooms that carry at least one granted capability (legacy agents: every member room), with kind flags (board, direct). Rooms marked owner_dm are the owner's own conversations with other people. The agent's posts there appear under the agent's name to everyone in them.",
       "inputSchema": {
         "type": "object",
         "properties": {}

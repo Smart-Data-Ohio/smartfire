@@ -95,9 +95,9 @@ export function AccessFields({
           You can always message your agent directly.
         </p>
         <p className="settings-hint text-faint">
-          To share a DM, choose Agent access in that conversation. Everyone must agree. All of the
-          agent’s connections and tokens can read shared DMs, regardless of the rooms or abilities
-          you pick here.
+          It can also read and post in your direct messages, including group DMs. Its posts appear
+          under its own name. The abilities you pick below apply there too. With no rooms picked, it
+          has every ability in your DMs.
         </p>
         {rooms.length === 0 ? (
           <p className="text-muted">You're not in any rooms it could join.</p>
@@ -129,7 +129,7 @@ export function AccessFields({
         ) : null}
       </fieldset>
       <fieldset className="agents-choices">
-        <legend className="settings-label">Abilities in those rooms</legend>
+        <legend className="settings-label">Abilities</legend>
         <ul className="agents-checks">
           {capabilities.map((capability) => (
             <li key={capability}>
@@ -149,8 +149,8 @@ export function AccessFields({
           ))}
         </ul>
         <p className="settings-hint text-faint">
-          Personal agents can only chat. They can't take actions in other apps or message anyone but
-          you directly.
+          Personal agents can only chat. They can't take actions in other apps or start new DMs with
+          anyone but you.
         </p>
       </fieldset>
     </div>

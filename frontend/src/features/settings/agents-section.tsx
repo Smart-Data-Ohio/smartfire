@@ -350,14 +350,24 @@ function AgentCard({
         </div>
         <div>
           <dt className="settings-label">Direct messages</dt>
-          <dd>Manage shared DMs under Agent access in each conversation.</dd>
+          <dd>
+            {rooms.length === 0 ||
+            (agent.capabilities.includes("read_messages") &&
+              agent.capabilities.includes("post_messages"))
+              ? "Reads and posts in your DMs"
+              : agent.capabilities.includes("read_messages")
+                ? "Reads your DMs"
+                : agent.capabilities.includes("post_messages")
+                  ? "Posts in your DMs"
+                  : "Only its DM with you"}
+          </dd>
         </div>
         <div>
           <dt className="settings-label">Abilities</dt>
           <dd>
             {list.enabled
               ? agent.capabilities.length === 0 || rooms.length === 0
-                ? "Chat with you in direct messages"
+                ? ["read_messages", "post_messages", "react"].map(abilityLabel).join(", ")
                 : agent.capabilities.map(abilityLabel).join(", ")
               : "None while personal agents are off"}
           </dd>
@@ -1207,8 +1217,8 @@ export function AgentsSection() {
       title="Agents"
       description={
         list?.oauthAvailable === true
-          ? "Connect claude.ai, ChatGPT, Grok, Claude Code, Codex, Cursor or another MCP client as your own agent. You choose its rooms. It can read DMs everyone agrees to share and send DMs only to you."
-          : "Connect Claude Code, Codex, Cursor or another MCP client as your own agent. You choose its rooms. It can read DMs everyone agrees to share and send DMs only to you."
+          ? "Connect claude.ai, ChatGPT, Grok, Claude Code, Codex, Cursor or another MCP client as your own agent. It can read and post in the rooms you choose and in your DMs."
+          : "Connect Claude Code, Codex, Cursor or another MCP client as your own agent. It can read and post in the rooms you choose and in your DMs."
       }
     >
       {load.status === "loading" ? <PaneListSkeleton rows={2} /> : null}
