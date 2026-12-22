@@ -7,7 +7,7 @@ use jiff::SignedDuration;
 use rusqlite::params;
 
 use crate::sql::{CachedStatements, exists, query_all, query_one};
-use crate::{Connection, Result, Timestamp, Tx, User};
+use crate::{Agent, ChannelThread, Connection, Result, Room, Timestamp, Tx, User};
 
 pub const CAPABILITIES: [&str; 7] = [
     "read_messages",
@@ -64,6 +64,7 @@ fn capability_policy_sql(agent: &str, room: &str, cap: &str, event_history: bool
         }
     );
     let personal_room = personal_room_sql("policy_agent.owner_id", "policy_room.id");
+    let owner_dm = owner_dm_sql("policy_agent", room);
     let live = agent_live("policy_agent");
     let legacy = legacy_sql("policy_agent");
     format!("EXISTS (SELECT 1 FROM agents policy_agent WHERE policy_agent.id=({agent}) AND ({live}) AND ({cap}) IN ('read_messages','post_messages','react','manage_threads','external_action','fizzy','dm_anyone') AND (
@@ -75,7 +76,62 @@ fn capability_policy_sql(agent: &str, room: &str, cap: &str, event_history: bool
                 (({personal_room}) AND EXISTS (SELECT 1 FROM agent_grants policy_grant WHERE policy_grant.agent_id=policy_agent.id AND policy_grant.capability=({cap}) AND policy_grant.room_id=policy_room.id AND policy_grant.revoked_at IS NULL))
                 OR (policy_room.type='Rooms::Direct' AND ({cap}) IN ('read_messages','post_messages','react') AND policy_agent.owner_id!=policy_agent.user_id AND (SELECT COUNT(*) FROM memberships dm_member WHERE dm_member.room_id=policy_room.id)=2 AND EXISTS (SELECT 1 FROM memberships dm_owner WHERE dm_owner.room_id=policy_room.id AND dm_owner.user_id=policy_agent.owner_id))
             )))
+        OR (({owner_dm}) AND ({cap}) IN ('read_messages','post_messages','react') AND (NOT EXISTS (SELECT 1 FROM agent_grants ability WHERE ability.agent_id=policy_agent.id AND ability.revoked_at IS NULL) OR EXISTS (SELECT 1 FROM agent_grants ability WHERE ability.agent_id=policy_agent.id AND ability.revoked_at IS NULL AND ability.capability=({cap}))))
     ))")
+}
+
+/// Owner conversations never join the bot: event delivery continues to require membership.
+pub fn owner_dm_sql(agent: &str, room: &str) -> String {
+    format!(
+        "{agent}.kind='personal' AND {agent}.owner_id!={agent}.user_id AND EXISTS (SELECT 1 FROM rooms owner_dm JOIN memberships owner_member ON owner_member.room_id=owner_dm.id AND owner_member.user_id={agent}.owner_id WHERE owner_dm.id=({room}) AND owner_dm.type='Rooms::Direct' AND owner_dm.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM memberships bot_member WHERE bot_member.room_id=owner_dm.id AND bot_member.user_id={agent}.user_id))"
+    )
+}
+
+pub fn is_owner_dm(conn: &Connection, agent_id: i64, room_id: i64) -> Result<bool> {
+    exists(
+        conn,
+        &format!(
+            "SELECT 1 FROM agents a WHERE a.id=?1 AND ({})",
+            owner_dm_sql("a", "?2")
+        ),
+        params![agent_id, room_id],
+    )
+}
+
+pub fn find_room(conn: &Connection, agent: &Agent, room_id: i64) -> Result<Option<Room>> {
+    if let Some(room) = Room::find_for_user(conn, agent.user_id, room_id)? {
+        return Ok(Some(room));
+    }
+    if is_owner_dm(conn, agent.id, room_id)? {
+        return Room::find_by_id(conn, room_id);
+    }
+    Ok(None)
+}
+
+pub fn owner_dms(conn: &Connection, agent_id: i64) -> Result<Vec<Room>> {
+    query_all(
+        conn,
+        &format!(
+            "SELECT r.* FROM rooms r JOIN agents a ON a.id=? WHERE ({}) ORDER BY r.id",
+            owner_dm_sql("a", "r.id")
+        ),
+        [agent_id],
+        Room::from_row,
+    )
+}
+
+pub fn thread_readable(conn: &Connection, agent: &Agent, thread: &ChannelThread) -> Result<bool> {
+    if thread.readable_by(conn, agent.user_id)? {
+        return Ok(true);
+    }
+    Ok(
+        thread.visibility == super::channel_thread::ThreadVisibility::Public
+            && is_owner_dm(conn, agent.id, thread.room_id)?
+            && match agent.owner_id {
+                Some(owner) => thread.readable_by(conn, owner)?,
+                None => false,
+            },
+    )
 }
 
 /// A personal grant can name only a live non-direct room its active owner belongs to.

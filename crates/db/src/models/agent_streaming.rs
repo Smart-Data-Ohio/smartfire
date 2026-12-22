@@ -41,12 +41,9 @@ pub fn start(tx: &mut Tx<'_>, agent_id: i64, mut a: NewMessage) -> Result<PostRe
                 404,
             )));
         };
-        let user: i64 =
-            tx.conn()
-                .query_row("SELECT user_id FROM agents WHERE id=?", [agent_id], |row| {
-                    row.get(0)
-                })?;
-        if !thread.readable_by(tx.conn(), user)? {
+        let agent =
+            crate::Agent::find(tx.conn(), agent_id)?.ok_or(Error::RecordNotFound("Agent"))?;
+        if !super::agent_access::thread_readable(tx.conn(), &agent, &thread)? {
             return Ok(PostResult::Denied(ServiceResult::fail(
                 "Thread not found",
                 404,
@@ -101,18 +98,16 @@ fn find_own(tx: &Tx<'_>, agent_id: i64, id: i64, streaming_only: bool) -> Result
             404,
         )));
     };
-    if !exists(
-        tx.conn(),
-        "SELECT 1 FROM memberships m JOIN rooms r ON r.id=m.room_id WHERE m.user_id=? AND r.id=? AND r.deleted_at IS NULL",
-        params![message.creator_id, message.room_id],
-    )? {
-        return Ok(PostResult::Denied(ServiceResult::fail(
-            "Message not found",
-            404,
-        )));
-    }
-    if message.thread_id.is_some()
-        && !crate::message_quote::visible(tx.conn(), &message, message.creator_id)?
+    let agent = agent.expect("message creator agent");
+    if agent_access::find_room(tx.conn(), &agent, message.room_id)?.is_none()
+        || message
+            .thread_id
+            .map(|id| {
+                ChannelThread::find(tx.conn(), id)
+                    .and_then(|thread| agent_access::thread_readable(tx.conn(), &agent, &thread))
+            })
+            .transpose()?
+            == Some(false)
     {
         return Ok(PostResult::Denied(ServiceResult::fail(
             "Message not found",

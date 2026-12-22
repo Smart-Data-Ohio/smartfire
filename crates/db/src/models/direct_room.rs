@@ -220,7 +220,7 @@ impl Room {
             Ok(LeaveOutcome::Left)
         }
     }
-    pub(super) fn direct_note(&self, tx: &mut Tx<'_>, text: &str, actor: i64) -> Result<()> {
+    fn direct_note(&self, tx: &mut Tx<'_>, text: &str, actor: i64) -> Result<()> {
         let escaped = text
             .replace('&', "&amp;")
             .replace('<', "&lt;")

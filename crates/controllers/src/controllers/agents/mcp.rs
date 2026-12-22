@@ -759,7 +759,7 @@ async fn execute(
                 .read(move |conn| {
                     let agent = campfire_db::Agent::find(conn, agent_id)?
                         .ok_or(campfire_db::Error::RecordNotFound("Agent"))?;
-                    if campfire_db::Room::find_for_user(conn, agent.user_id, room)?.is_none() {
+                    if campfire_db::models::agent_access::find_room(conn, &agent, room)?.is_none() {
                         return Ok(Some(ServiceResult::fail("Room not found", 404)));
                     }
                     Ok((!campfire_db::models::agent_access::capability_for_agent(

@@ -75,11 +75,20 @@ pub(super) fn normalize(
         "unregister_slash_command",
     ];
     if room_ops.contains(&op) && args["room_id"].as_array().is_some_and(|a| !a.is_empty()) {
+        let owner_scope = format!(
+            "AND deleted_at IS NULL AND (id IN (SELECT room_id FROM memberships WHERE user_id=?) OR EXISTS (SELECT 1 FROM agents a WHERE a.id={} AND ({})))",
+            agent.id,
+            campfire_db::models::agent_access::owner_dm_sql("a", "rooms.id")
+        );
         args["room_id"] = json!(select(
             conn,
             "rooms",
             &args["room_id"],
-            "AND deleted_at IS NULL AND id IN (SELECT room_id FROM memberships WHERE user_id=?)",
+            if matches!(op, "post_message" | "start_stream") {
+                &owner_scope
+            } else {
+                "AND deleted_at IS NULL AND id IN (SELECT room_id FROM memberships WHERE user_id=?)"
+            },
             &[agent.user_id]
         )?);
     }

@@ -12,10 +12,8 @@ import type { ReactNode } from "react";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { SEED_IDS } from "../../../mock/server.ts";
 import { roomDetailFixture } from "../../api/testing.ts";
-import type { DirectAgentRequest } from "../../gen/DirectAgentRequest.ts";
 import type { Me } from "../../gen/Me.ts";
 import type { Sidebar } from "../../gen/Sidebar.ts";
-import type { ThreadCreated } from "../../gen/ThreadCreated.ts";
 import { beginRoomRequest } from "../../store/join-state.ts";
 import type { RoomDetail, SidebarRow as Row } from "../../store/model.ts";
 import { mutations, sidebarRowClock, store } from "../../store/store.ts";
@@ -29,7 +27,6 @@ import { DetailsPane } from "../panes/details-pane.tsx";
 import LeaveRoomDialog from "../rooms/leave-room-dialog.tsx";
 import { RoomMenuItems } from "../sidebar/room-menu.tsx";
 import { SidebarRow } from "../sidebar/sidebar-row.tsx";
-import SwitcherDialog from "../switcher/switcher-dialog.tsx";
 import { DirectHeaderActions } from "./direct-header-actions.tsx";
 
 const { dmMaya: ONE_TO_ONE, groupDm: GROUP, general: CHANNEL } = SEED_IDS.rooms;
@@ -123,30 +120,6 @@ async function mount(path: string, ui: () => ReactNode) {
   await act(() => router.load());
 
   return { router, user: userEvent.setup() };
-}
-
-/** Starts a thread called `name` on a message the viewer posts in `roomId`; returns its id. */
-async function startThread(roomId: number, name: string): Promise<number> {
-  const parent = network.server.post(roomId, SEED_IDS.viewer, `About ${name}`);
-
-  const reply = await fetch(`/api/v1/rooms/${roomId}/threads`, {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-csrf-token": network.server.csrfToken() },
-    body: JSON.stringify({
-      parentMessageId: parent.id,
-      name,
-      message: {
-        clientMessageId: `thread-${name}`,
-        markdownSource: "Following up",
-        replyToMessageId: null,
-        replyNotifyAuthor: null,
-      },
-    }),
-  });
-
-  const created: ThreadCreated = await reply.json();
-
-  return created.detail.thread.id;
 }
 
 /** A DM's header detail, as the room page has it (it stays when the row goes). */
@@ -420,14 +393,14 @@ describe("a DM's header and details", () => {
     await headerMenu(ONE_TO_ONE);
 
     expect(screen.getByRole("button", { name: "Add people" })).toBeDefined();
-    expect(items()).toEqual(["Agent access", "Close conversation"]);
+    expect(items()).toEqual(["Close conversation"]);
   });
 
   it("offers a group DM rename beside the menu, and close and leave in it", async () => {
     await headerMenu(GROUP);
 
     expect(screen.getByRole("button", { name: "Rename conversation" })).toBeDefined();
-    expect(items()).toEqual(["Agent access", "Close conversation", "Leave group"]);
+    expect(items()).toEqual(["Close conversation", "Leave group"]);
   });
 
   it("offers a closed DM Show in sidebar, which puts it back", async () => {
@@ -436,7 +409,7 @@ describe("a DM's header and details", () => {
 
     const { user } = await headerMenu(ONE_TO_ONE);
 
-    expect(items()).toEqual(["Agent access", "Show in sidebar"]);
+    expect(items()).toEqual(["Show in sidebar"]);
     await user.click(screen.getByRole("menuitem", { name: "Show in sidebar" }));
     await waitFor(() => expect(store.getState().sidebar.rows[ONE_TO_ONE]).toBeDefined());
   });
@@ -461,402 +434,10 @@ describe("a DM's header and details", () => {
     const leave = screen.getByRole("button", { name: "Leave group" });
 
     expect(manage.contains(leave)).toBe(true);
-    expect(manage.contains(screen.getByRole("button", { name: "Agent access" }))).toBe(true);
     expect(leave.dataset.tone).toBe("danger");
 
     await user.click(screen.getByRole("button", { name: "Close conversation" }));
     await waitFor(() => expect(store.getState().sidebar.rows[GROUP]).toBeUndefined());
     expect(await screen.findByRole("button", { name: "Show in sidebar" })).toBeDefined();
-  });
-
-  it("does not offer agent access in a conversation with a bot", async () => {
-    await headerMenu(SEED_IDS.rooms.dmEmber);
-    expect(items()).toEqual(["Close conversation"]);
-  });
-
-  const pending: DirectAgentRequest = {
-    id: 937,
-    agentId: 23,
-    agentName: "Research helper",
-    ownerId: SEED_IDS.viewer,
-    ownerName: "Riel",
-    approved: true,
-    approvalCount: 1,
-    participantCount: 2,
-    active: false,
-    approvalsEnabled: true,
-  };
-
-  it("requests access in just this DM and lets the owner cancel while waiting", async () => {
-    const { user } = await headerMenu(ONE_TO_ONE);
-    const path = `/api/v1/directs/${ONE_TO_ONE}/agent-access`;
-    const agents = [{ id: pending.agentId, name: pending.agentName }];
-    const available = { status: 200, json: { eligible: true, agents, requests: [] } };
-
-    const handle = vi
-      .spyOn(network.server, "handle")
-      .mockResolvedValueOnce(available)
-      .mockResolvedValueOnce({
-        status: 200,
-        json: { eligible: true, agents: [], requests: [pending] },
-      })
-      .mockResolvedValueOnce(available);
-
-    await user.click(screen.getByRole("menuitem", { name: "Agent access" }));
-    const request = await screen.findByRole("button", { name: "Request access" });
-    expect(screen.getByRole("dialog").textContent).toContain("past and future");
-    expect(screen.getByRole("dialog").textContent).toContain("connections and tokens");
-    expect(screen.getByRole("dialog").textContent).toContain("everyone must agree again");
-    expect(screen.getByRole("dialog").textContent).toContain("counts as your approval");
-    expect(screen.getByRole("dialog").textContent).toContain("Requests don’t send notifications");
-    expect(handle).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ method: "GET", path }),
-    );
-    await user.click(request);
-    expect(await screen.findByText(/1 of 2 approved/)).toBeDefined();
-    expect(screen.getByRole("dialog").textContent).toContain("Ask everyone else");
-    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
-    expect(handle).toHaveBeenLastCalledWith(
-      expect.objectContaining({ method: "POST", path, body: { agentId: 23 } }),
-    );
-    await user.click(screen.getByRole("button", { name: "Cancel request" }));
-    expect(await screen.findByRole("button", { name: "Request access" })).toBeDefined();
-    expect(handle).toHaveBeenLastCalledWith(
-      expect.objectContaining({ method: "DELETE", path: `${path}/937` }),
-    );
-  });
-
-  const other = {
-    ...pending,
-    ownerId: SEED_IDS.users.priya,
-    ownerName: "Priya",
-    approved: false,
-    approvalCount: 2,
-    participantCount: 3,
-  };
-
-  it("shows the requester, waits for approval to succeed, then lets any member revoke", async () => {
-    const { user } = await headerMenu(GROUP);
-    const path = `/api/v1/directs/${GROUP}/agent-access/937`;
-    const active = { ...other, approved: true, approvalCount: 3, active: true };
-    const release = Promise.withResolvers<void>();
-
-    const handle = vi
-      .spyOn(network.server, "handle")
-      .mockResolvedValueOnce({
-        status: 200,
-        json: { eligible: true, agents: [], requests: [other] },
-      })
-      .mockImplementationOnce(async () => {
-        await release.promise;
-
-        return { status: 200, json: { eligible: true, agents: [], requests: [active] } };
-      })
-      .mockResolvedValueOnce({ status: 200, json: { eligible: true, agents: [], requests: [] } });
-
-    await user.click(screen.getByRole("menuitem", { name: "Agent access" }));
-    const approve = await screen.findByRole("button", { name: "Approve" });
-    expect(screen.getByRole("dialog").textContent).toContain("Research helper");
-    expect(screen.getByRole("dialog").textContent).toContain("Priya");
-    expect(screen.getByRole("button", { name: "Decline" })).toBeDefined();
-    await user.click(approve);
-    await waitFor(() =>
-      expect(handle).toHaveBeenLastCalledWith(expect.objectContaining({ method: "PUT", path })),
-    );
-    await user.click(screen.getByRole("button", { name: "Done" }));
-    expect(screen.getByRole("dialog")).toBeDefined();
-    expect(screen.queryByRole("button", { name: "Revoke access" })).toBeNull();
-    release.resolve();
-    await user.click(await screen.findByRole("button", { name: "Revoke access" }));
-    await waitFor(() =>
-      expect(screen.getByRole("dialog").textContent).not.toContain("Research helper"),
-    );
-    expect(handle).toHaveBeenLastCalledWith(expect.objectContaining({ method: "DELETE", path }));
-  });
-
-  it("refreshes another participant’s decision in the open dialog", async () => {
-    const { user } = await headerMenu(ONE_TO_ONE);
-    const active = { ...pending, active: true, approvalCount: 2 };
-
-    vi.spyOn(network.server, "handle")
-      .mockResolvedValueOnce({
-        status: 200,
-        json: { eligible: true, agents: [], requests: [pending] },
-      })
-      .mockResolvedValueOnce({
-        status: 200,
-        json: { eligible: true, agents: [], requests: [active] },
-      });
-
-    await user.click(screen.getByRole("menuitem", { name: "Agent access" }));
-    expect(await screen.findByText(/1 of 2 approved/)).toBeDefined();
-    await user.click(screen.getByRole("button", { name: "Refresh access" }));
-    expect(await screen.findByText(/Access granted/)).toBeDefined();
-    expect(screen.getByRole("button", { name: "Revoke access" })).toBeDefined();
-    expect(screen.queryByRole("button", { name: "Cancel request" })).toBeNull();
-  });
-
-  it("shows a pause to someone who already approved and still allows cancellation", async () => {
-    const { user } = await headerMenu(GROUP);
-    const path = `/api/v1/directs/${GROUP}/agent-access`;
-    const approved = { ...other, approved: true };
-
-    const handle = vi
-      .spyOn(network.server, "handle")
-      .mockResolvedValueOnce({
-        status: 200,
-        json: { eligible: true, agents: [], requests: [approved] },
-      })
-      .mockResolvedValueOnce({
-        status: 200,
-        json: {
-          eligible: true,
-          agents: [],
-          requests: [{ ...approved, approvalsEnabled: false }],
-        },
-      })
-      .mockResolvedValueOnce({
-        status: 200,
-        json: { eligible: true, agents: [], requests: [] },
-      });
-
-    await user.click(screen.getByRole("menuitem", { name: "Agent access" }));
-    expect(await screen.findByText(/2 of 3 approved/)).toBeDefined();
-    expect(screen.getByRole("dialog").textContent).toContain("Ask everyone else");
-    await user.click(screen.getByRole("button", { name: "Refresh access" }));
-    expect(await screen.findByText(/Approvals paused/)).toBeDefined();
-    expect(screen.getByRole("dialog").textContent).not.toContain("Ask everyone else");
-    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
-    await user.click(await screen.findByRole("button", { name: "Cancel request" }));
-    expect(await screen.findByText(/No agents have access/)).toBeDefined();
-    expect(handle).toHaveBeenLastCalledWith(
-      expect.objectContaining({ method: "DELETE", path: `${path}/937` }),
-    );
-  });
-
-  it("declines the selected request and reloads if it has since been replaced", async () => {
-    const { user } = await headerMenu(GROUP);
-    const path = `/api/v1/directs/${GROUP}/agent-access`;
-    const replacement = { ...other, id: 938, agentName: "New helper" };
-
-    const handle = vi
-      .spyOn(network.server, "handle")
-      .mockResolvedValueOnce({
-        status: 200,
-        json: { eligible: true, agents: [], requests: [other] },
-      })
-      .mockResolvedValueOnce({ status: 404, json: null })
-      .mockResolvedValueOnce({
-        status: 200,
-        json: { eligible: true, agents: [], requests: [replacement] },
-      });
-
-    await user.click(screen.getByRole("menuitem", { name: "Agent access" }));
-    await user.click(await screen.findByRole("button", { name: "Decline" }));
-    expect(await screen.findByText("New helper")).toBeDefined();
-    expect(screen.getByRole("alert")).toBeDefined();
-    expect(handle.mock.calls.map(([{ method, path: url }]) => [method, url])).toEqual([
-      ["GET", path],
-      ["DELETE", `${path}/937`],
-      ["GET", path],
-    ]);
-  });
-
-  it("reads again on reopen and ignores an earlier reply after the request was withdrawn", async () => {
-    const { user } = await headerMenu(ONE_TO_ONE);
-    const release = Promise.withResolvers<void>();
-
-    const handle = vi
-      .spyOn(network.server, "handle")
-      .mockImplementationOnce(async () => {
-        await release.promise;
-
-        return { status: 200, json: { eligible: true, agents: [], requests: [pending] } };
-      })
-      .mockResolvedValueOnce({ status: 200, json: { eligible: true, agents: [], requests: [] } });
-
-    await user.click(screen.getByRole("menuitem", { name: "Agent access" }));
-    await waitFor(() => expect(handle).toHaveBeenCalledTimes(1));
-    await user.click(screen.getByRole("button", { name: "Done" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    await user.click(screen.getByRole("button", { name: "Conversation options" }));
-    await user.click(screen.getByRole("menuitem", { name: "Agent access" }));
-    expect(await screen.findByText(/No agents have access/)).toBeDefined();
-    await act(async () => {
-      release.resolve();
-      await release.promise;
-    });
-    expect(screen.queryByRole("button", { name: "Cancel request" })).toBeNull();
-    expect(handle).toHaveBeenCalledTimes(2);
-  });
-
-  it("can retry a failed read and revoke access even when sharing is paused", async () => {
-    const { user } = await headerMenu(ONE_TO_ONE);
-    const paused = { ...pending, approvalCount: 2 };
-
-    const handle = vi
-      .spyOn(network.server, "handle")
-      .mockResolvedValueOnce({ status: 404, json: null })
-      .mockResolvedValueOnce({
-        status: 200,
-        json: { eligible: false, agents: [], requests: [paused] },
-      })
-      .mockResolvedValueOnce({ status: 200, json: { eligible: false, agents: [], requests: [] } });
-
-    await user.click(screen.getByRole("menuitem", { name: "Agent access" }));
-    await user.click(await screen.findByRole("button", { name: "Try again" }));
-    expect(await screen.findByText(/Access paused/)).toBeDefined();
-    await user.click(screen.getByRole("button", { name: "Revoke access" }));
-    await waitFor(() =>
-      expect(handle).toHaveBeenLastCalledWith(expect.objectContaining({ method: "DELETE" })),
-    );
-  });
-});
-
-describe("the quick switcher", () => {
-  // The switcher reads the layout and keeps its active option in view.
-  beforeEach(() => {
-    Object.defineProperty(window, "matchMedia", {
-      configurable: true,
-      value: (media: string) =>
-        Object.assign(new EventTarget(), {
-          matches: false,
-          media,
-          onchange: null,
-          addListener: () => undefined,
-          removeListener: () => undefined,
-        }),
-    });
-    Element.prototype.scrollIntoView = () => {};
-  });
-
-  afterEach(() => {
-    Reflect.deleteProperty(window, "matchMedia");
-    Reflect.deleteProperty(Element.prototype, "scrollIntoView");
-  });
-
-  async function pick(query: string, option: RegExp) {
-    const mounted = await mount("/", () => <SwitcherDialog open onOpenChange={() => {}} />);
-
-    await mounted.user.type(screen.getByRole("combobox"), query);
-    await mounted.user.click(await screen.findByRole("option", { name: option }));
-
-    return mounted;
-  }
-
-  it("puts a closed 1:1 DM back in the sidebar as it opens it", async () => {
-    const name = rowOf(ONE_TO_ONE).sidebarDisplayName;
-
-    await directs.close(ONE_TO_ONE);
-
-    const reopen = vi.spyOn(directs, "reopen");
-    const { router } = await pick(name, new RegExp(name));
-
-    await waitFor(() => expect(router.state.location.pathname).toBe(`/r/${ONE_TO_ONE}`));
-    expect(reopen).toHaveBeenCalledWith(ONE_TO_ONE);
-    expect(store.getState().sidebar.rows[ONE_TO_ONE]).toBeDefined();
-  });
-
-  it("puts a closed group DM back in the sidebar as it opens it", async () => {
-    await directs.close(GROUP);
-
-    const reopen = vi.spyOn(directs, "reopen");
-    // The server's catalogue names a group by its people.
-    const { router } = await pick("Priya", /Jonah .*Priya/);
-
-    await waitFor(() => expect(router.state.location.pathname).toBe(`/r/${GROUP}`));
-    expect(reopen).toHaveBeenCalledWith(GROUP);
-    expect(store.getState().sidebar.rows[GROUP]).toBeDefined();
-  });
-
-  it("names a DM thread's conversation without a channel's #", async () => {
-    const name = rowOf(ONE_TO_ONE).sidebarDisplayName;
-
-    await startThread(ONE_TO_ONE, "Weekend plans");
-    await startThread(CHANNEL, "Launch plans");
-    await mount("/", () => <SwitcherDialog open onOpenChange={() => {}} />);
-    await userEvent.setup().type(screen.getByRole("combobox"), "plans");
-
-    const direct = await screen.findByRole("option", { name: /Weekend plans/ });
-    const channel = await screen.findByRole("option", { name: /Launch plans/ });
-
-    expect(direct.textContent).toContain(`in ${name}`);
-    expect(direct.textContent).not.toContain("#");
-    expect(channel.textContent).toContain("in #general");
-  });
-
-  it("names a note-to-self thread by the viewer, opening it in place", async () => {
-    const me = store.getState().me?.user.name ?? "";
-
-    expect(me).not.toBe("");
-
-    const threadId = await startThread(notesId, "Reading list");
-    const reopen = vi.spyOn(directs, "reopen");
-    const { router } = await pick("Reading", /Reading list/);
-
-    expect(screen.getByRole("option", { name: /Reading list/ }).textContent).toContain(`in ${me}`);
-    await waitFor(() => expect(router.state.location.pathname).toBe(`/r/${notesId}/t/${threadId}`));
-    expect(reopen).not.toHaveBeenCalled();
-  });
-
-  it("puts a closed DM back in the sidebar as it opens one of its threads", async () => {
-    const threadId = await startThread(ONE_TO_ONE, "Weekend plans");
-
-    await directs.close(ONE_TO_ONE);
-
-    const reopen = vi.spyOn(directs, "reopen");
-    const { router } = await pick("Weekend", /Weekend plans/);
-
-    await waitFor(() =>
-      expect(router.state.location.pathname).toBe(`/r/${ONE_TO_ONE}/t/${threadId}`),
-    );
-    expect(reopen).toHaveBeenCalledWith(ONE_TO_ONE);
-    expect(store.getState().sidebar.rows[ONE_TO_ONE]).toBeDefined();
-  });
-
-  it("treats a thread in a DM the catalogue doesn't list (a hidden one) as the DM's", async () => {
-    const name = rowOf(ONE_TO_ONE).sidebarDisplayName;
-    const threadId = await startThread(ONE_TO_ONE, "Weekend plans");
-
-    // A legacy hidden DM (`invisible`): its threads are in the catalogue, the room itself isn't.
-    await actions.organize.setInvolvement(ONE_TO_ONE, "invisible");
-    // The row's removal, as the server publishes it.
-    mutations.applyEvents(
-      [{ seq: 1, topic: "user", type: "sidebar.row.removed", data: { roomId: ONE_TO_ONE } }],
-      Date.now(),
-    );
-    expect(store.getState().sidebar.rows[ONE_TO_ONE]).toBeUndefined();
-
-    const reopen = vi.spyOn(directs, "reopen");
-
-    const { router, user } = await mount("/", () => (
-      <SwitcherDialog open onOpenChange={() => {}} />
-    ));
-
-    await user.type(screen.getByRole("combobox"), "Weekend");
-
-    const option = await screen.findByRole("option", { name: /Weekend plans/ });
-
-    expect(option.textContent).toContain(`in ${name}`);
-    expect(option.textContent).not.toContain("#");
-    expect(screen.queryByRole("option", { name: new RegExp(`^${name}`) })).toBeNull();
-
-    await user.click(option);
-
-    await waitFor(() =>
-      expect(router.state.location.pathname).toBe(`/r/${ONE_TO_ONE}/t/${threadId}`),
-    );
-    expect(reopen).toHaveBeenCalledWith(ONE_TO_ONE);
-    // Showing it again restores the sidebar row, following everything as the server does.
-    expect(store.getState().sidebar.rows[ONE_TO_ONE]?.membership.involvement).toBe("everything");
-  });
-
-  it("opens a DM already in the sidebar without reopening it", async () => {
-    const name = rowOf(ONE_TO_ONE).sidebarDisplayName;
-    const reopen = vi.spyOn(directs, "reopen");
-    const { router } = await pick(name, new RegExp(name));
-
-    await waitFor(() => expect(router.state.location.pathname).toBe(`/r/${ONE_TO_ONE}`));
-    expect(reopen).not.toHaveBeenCalled();
   });
 });

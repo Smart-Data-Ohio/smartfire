@@ -389,11 +389,17 @@ pub async fn authorize_private_media(c: &mut Ctx, blob_id: i64) -> Result<bool> 
             if !restricted {
                 return Ok(true);
             }
+            let agent = campfire_db::Agent::for_user(conn, user_id)?;
             for (room, thread) in rooms {
                 let (thread_readable, private) = match thread {
                     Some(id) => match campfire_db::ChannelThread::find_by_id(conn, id)? {
                         Some(thread) => (
-                            thread.readable_by(conn, user_id)?,
+                            match &agent {
+                                Some(agent) => campfire_db::models::agent_access::thread_readable(
+                                    conn, agent, &thread,
+                                )?,
+                                None => thread.readable_by(conn, user_id)?,
+                            },
                             thread.visibility
                                 == campfire_db::channel_thread::ThreadVisibility::Private,
                         ),
@@ -403,7 +409,13 @@ pub async fn authorize_private_media(c: &mut Ctx, blob_id: i64) -> Result<bool> 
                 };
                 if thread_readable
                     && room_scope.is_none_or(|scope| scope == room)
-                    && campfire_db::Room::find_for_user(conn, user_id, room)?.is_some()
+                    && match &agent {
+                        Some(agent) => {
+                            campfire_db::models::agent_access::find_room(conn, agent, room)?
+                                .is_some()
+                        }
+                        None => campfire_db::Room::find_for_user(conn, user_id, room)?.is_some(),
+                    }
                     && campfire_db::models::agent_access::capability_for_user(
                         conn,
                         user_id,

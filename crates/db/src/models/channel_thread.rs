@@ -964,6 +964,43 @@ impl ChannelThread {
         self.post_message_with_agent_delivery(tx, creator_id, attributes, false)
     }
 
+    pub(super) fn post_owner_dm_message(
+        &mut self,
+        tx: &mut Tx<'_>,
+        agent_id: i64,
+        attributes: NewMessage,
+    ) -> Result<Message> {
+        let agent = crate::Agent::find(tx.conn(), agent_id)?.or_not_found("Agent")?;
+        if attributes.creator_id != agent.user_id
+            || !super::agent_access::is_owner_dm(tx.conn(), agent_id, self.room_id)?
+            || !super::agent_access::capability_for_agent(
+                tx.conn(),
+                agent_id,
+                "post_messages",
+                Some(self.room_id),
+            )?
+            || !super::agent_access::thread_readable(tx.conn(), &agent, self)?
+        {
+            return Err(Error::RecordNotFound("ChannelThread"));
+        }
+        self.reload(tx.conn())?;
+        if self.locked_at.is_some() {
+            return Err(Error::Other(LOCKED_MESSAGE.into()));
+        }
+        let mut changed = self.clone();
+        changed.closed_at = None;
+        changed.last_activity_at = tx.now();
+        self.save(tx, changed)?;
+        Message::create(
+            tx,
+            NewMessage {
+                room_id: self.room_id,
+                thread_id: Some(self.id),
+                ..attributes
+            },
+        )
+    }
+
     fn post_message_with_agent_delivery(
         &mut self,
         tx: &mut Tx<'_>,

@@ -424,9 +424,6 @@ fn create(
         planned.created,
         planned.edited,
     )?;
-    if thread.is_none() {
-        campfire_db::models::direct_agent_access::reset_for_history_import(tx, room)?;
-    }
     users::record(
         tx,
         run,

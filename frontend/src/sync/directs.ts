@@ -2,8 +2,6 @@
  * What React calls for direct messages and the quick switcher: plain promises over the Effect
  * programs in `direct-actions.ts`. Failures reject with an `ActionError` fit to show.
  */
-import { directAgentAccess, type DirectAgentChange } from "../api/direct-endpoints.ts";
-import type { DirectAgentAccess } from "../gen/DirectAgentAccess.ts";
 import type { DirectCandidate } from "../gen/DirectCandidate.ts";
 import type { Switcher } from "../gen/Switcher.ts";
 import type { RoomDetail, SidebarRow } from "../store/model.ts";
@@ -11,11 +9,7 @@ import * as directActions from "./direct-actions.ts";
 import { ActionError } from "./run.ts";
 import { runAction } from "./runtime.ts";
 
-export type { DirectAgentChange };
-
 export const directs = {
-  agentAccess: (roomId: number, change?: DirectAgentChange): Promise<DirectAgentAccess> =>
-    runAction(directAgentAccess(roomId, change)),
   candidates: (): Promise<readonly DirectCandidate[]> => runAction(directActions.candidates()),
   create: (userIds: readonly number[]): Promise<SidebarRow> =>
     runAction(directActions.create(userIds)),

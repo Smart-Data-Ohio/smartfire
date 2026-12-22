@@ -13,7 +13,7 @@ use campfire_db::models::{
         items::ItemSource,
     },
 };
-use campfire_db::{Agent, NewMessage, Room};
+use campfire_db::{Agent, NewMessage};
 use campfire_kit::{Ctx, Result};
 use serde_json::{Value, json};
 
@@ -430,7 +430,7 @@ fn post_permission(
         }
         Err(error) => return Err(error),
     };
-    let denial = if Room::find_for_user(tx.conn(), agent.user_id, room_id)?.is_none() {
+    let denial = if agent_access::find_room(tx.conn(), &agent, room_id)?.is_none() {
         Some(ServiceResult::fail("Room not found", 404))
     } else if managed_denial.is_some() {
         managed_denial
