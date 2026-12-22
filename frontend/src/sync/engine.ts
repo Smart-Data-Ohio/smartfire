@@ -188,7 +188,13 @@ function unknownAuthors(events: readonly SyncEvent[]): readonly number[] {
     }
 
     if (event.type === "sidebar.row.upserted") {
-      for (const userId of event.data.directMemberIds) {
+      // An agent can write in a DM it isn't a member of.
+      const author = event.data.lastMessage?.creatorId;
+
+      for (const userId of [
+        ...event.data.directMemberIds,
+        ...(author === undefined ? [] : [author]),
+      ]) {
         if (known[userId] === undefined) {
           missing.add(userId);
         }

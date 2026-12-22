@@ -95,7 +95,7 @@ export const BAN_CONFIRMATION =
 
 /** What ignoring someone does, asked before it happens. */
 export const IGNORE_CONFIRMATION =
-  "Their messages will be collapsed for you, and they won't be able to start new DMs with you. They aren't told.";
+  "Their messages, and their personal agents' messages, will be collapsed for you. They won't be able to start new DMs with you. They aren't told.";
 
 /** The classic remove-ban button's question. */
 export const UNBAN_CONFIRMATION = "Are you sure you want to remove the ban on this user?";

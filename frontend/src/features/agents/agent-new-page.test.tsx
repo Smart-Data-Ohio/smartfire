@@ -121,6 +121,7 @@ it("returns a member who reached the limit during confirmation to the available 
         pausedBy: null,
         roomIds: [],
         capabilities: [],
+        chosenCapabilities: [],
         lastUsedAt: null,
         createdAt: "2026-10-13T12:00:00Z",
         credentials: [],

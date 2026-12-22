@@ -118,18 +118,14 @@ pub fn build_batched_with_users(
     if let Some(thread) = &thread
         && !agent_access::thread_readable(conn, &agent, thread)?
     {
-        return Ok(ServiceResult::fail(
-            if agent.kind == crate::AgentKind::Personal {
-                "Forbidden: thread access removed"
-            } else {
-                missing
-            },
-            if agent.kind == crate::AgentKind::Personal {
-                403
-            } else {
-                404
-            },
-        ));
+        // A member agent once had this thread. In an owner DM, say nothing about a private one.
+        let removed = agent.kind == crate::AgentKind::Personal
+            && !agent_access::is_owner_dm(conn, agent.id, room.id)?;
+        return Ok(if removed {
+            ServiceResult::fail("Forbidden: thread access removed", 403)
+        } else {
+            ServiceResult::fail(missing, 404)
+        });
     }
     if !agent_access::capability_for_agent(conn, agent.id, "read_messages", Some(room.id))? {
         return Ok(ServiceResult::fail(

@@ -14,6 +14,7 @@ import { SEED_IDS } from "../../../mock/server.ts";
 import { roomDetailFixture } from "../../api/testing.ts";
 import type { Me } from "../../gen/Me.ts";
 import type { Sidebar } from "../../gen/Sidebar.ts";
+import type { ThreadCreated } from "../../gen/ThreadCreated.ts";
 import { beginRoomRequest } from "../../store/join-state.ts";
 import type { RoomDetail, SidebarRow as Row } from "../../store/model.ts";
 import { mutations, sidebarRowClock, store } from "../../store/store.ts";
@@ -27,6 +28,7 @@ import { DetailsPane } from "../panes/details-pane.tsx";
 import LeaveRoomDialog from "../rooms/leave-room-dialog.tsx";
 import { RoomMenuItems } from "../sidebar/room-menu.tsx";
 import { SidebarRow } from "../sidebar/sidebar-row.tsx";
+import SwitcherDialog from "../switcher/switcher-dialog.tsx";
 import { DirectHeaderActions } from "./direct-header-actions.tsx";
 
 const { dmMaya: ONE_TO_ONE, groupDm: GROUP, general: CHANNEL } = SEED_IDS.rooms;
@@ -122,6 +124,30 @@ async function mount(path: string, ui: () => ReactNode) {
   return { router, user: userEvent.setup() };
 }
 
+/** Starts a thread called `name` on a message the viewer posts in `roomId`; returns its id. */
+async function startThread(roomId: number, name: string): Promise<number> {
+  const parent = network.server.post(roomId, SEED_IDS.viewer, `About ${name}`);
+
+  const reply = await fetch(`/api/v1/rooms/${roomId}/threads`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-csrf-token": network.server.csrfToken() },
+    body: JSON.stringify({
+      parentMessageId: parent.id,
+      name,
+      message: {
+        clientMessageId: `thread-${name}`,
+        markdownSource: "Following up",
+        replyToMessageId: null,
+        replyNotifyAuthor: null,
+      },
+    }),
+  });
+
+  const created: ThreadCreated = await reply.json();
+
+  return created.detail.thread.id;
+}
+
 /** A DM's header detail, as the room page has it (it stays when the row goes). */
 function directDetail(roomId: number, memberCount: number): RoomDetail {
   const row = rowOf(roomId);
@@ -139,6 +165,23 @@ function directDetail(roomId: number, memberCount: number): RoomDetail {
 }
 
 describe("a DM's sidebar row", () => {
+  it("names an agent that wrote in the DM without being in it", async () => {
+    const row = rowOf(ONE_TO_ONE);
+    const agentId = SEED_IDS.bot;
+    const last = { creatorId: agentId, excerpt: "On it", createdAt: "2026-10-01T12:00:00Z" };
+
+    await mount("/", () => (
+      <ul>
+        <SidebarRow row={{ ...row, lastMessage: last }} selected={false} preview />
+      </ul>
+    ));
+
+    const name = store.getState().users[agentId]?.name;
+
+    expect(name).toBeDefined();
+    expect(await screen.findByText(`${name}: On it`)).toBeTruthy();
+  });
+
   it("offers a close button on 1:1 and group DMs, not on notes or channels", async () => {
     const rows = [ONE_TO_ONE, GROUP, notesId, CHANNEL].map(rowOf);
 
@@ -439,5 +482,153 @@ describe("a DM's header and details", () => {
     await user.click(screen.getByRole("button", { name: "Close conversation" }));
     await waitFor(() => expect(store.getState().sidebar.rows[GROUP]).toBeUndefined());
     expect(await screen.findByRole("button", { name: "Show in sidebar" })).toBeDefined();
+  });
+});
+
+describe("the quick switcher", () => {
+  // The switcher reads the layout and keeps its active option in view.
+  beforeEach(() => {
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      value: (media: string) =>
+        Object.assign(new EventTarget(), {
+          matches: false,
+          media,
+          onchange: null,
+          addListener: () => undefined,
+          removeListener: () => undefined,
+        }),
+    });
+    Element.prototype.scrollIntoView = () => {};
+  });
+
+  afterEach(() => {
+    Reflect.deleteProperty(window, "matchMedia");
+    Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+  });
+
+  async function pick(query: string, option: RegExp) {
+    const mounted = await mount("/", () => <SwitcherDialog open onOpenChange={() => {}} />);
+
+    await mounted.user.type(screen.getByRole("combobox"), query);
+    await mounted.user.click(await screen.findByRole("option", { name: option }));
+
+    return mounted;
+  }
+
+  it("puts a closed 1:1 DM back in the sidebar as it opens it", async () => {
+    const name = rowOf(ONE_TO_ONE).sidebarDisplayName;
+
+    await directs.close(ONE_TO_ONE);
+
+    const reopen = vi.spyOn(directs, "reopen");
+    const { router } = await pick(name, new RegExp(name));
+
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/r/${ONE_TO_ONE}`));
+    expect(reopen).toHaveBeenCalledWith(ONE_TO_ONE);
+    expect(store.getState().sidebar.rows[ONE_TO_ONE]).toBeDefined();
+  });
+
+  it("puts a closed group DM back in the sidebar as it opens it", async () => {
+    await directs.close(GROUP);
+
+    const reopen = vi.spyOn(directs, "reopen");
+    // The server's catalogue names a group by its people.
+    const { router } = await pick("Priya", /Jonah .*Priya/);
+
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/r/${GROUP}`));
+    expect(reopen).toHaveBeenCalledWith(GROUP);
+    expect(store.getState().sidebar.rows[GROUP]).toBeDefined();
+  });
+
+  it("names a DM thread's conversation without a channel's #", async () => {
+    const name = rowOf(ONE_TO_ONE).sidebarDisplayName;
+
+    await startThread(ONE_TO_ONE, "Weekend plans");
+    await startThread(CHANNEL, "Launch plans");
+    await mount("/", () => <SwitcherDialog open onOpenChange={() => {}} />);
+    await userEvent.setup().type(screen.getByRole("combobox"), "plans");
+
+    const direct = await screen.findByRole("option", { name: /Weekend plans/ });
+    const channel = await screen.findByRole("option", { name: /Launch plans/ });
+
+    expect(direct.textContent).toContain(`in ${name}`);
+    expect(direct.textContent).not.toContain("#");
+    expect(channel.textContent).toContain("in #general");
+  });
+
+  it("names a note-to-self thread by the viewer, opening it in place", async () => {
+    const me = store.getState().me?.user.name ?? "";
+
+    expect(me).not.toBe("");
+
+    const threadId = await startThread(notesId, "Reading list");
+    const reopen = vi.spyOn(directs, "reopen");
+    const { router } = await pick("Reading", /Reading list/);
+
+    expect(screen.getByRole("option", { name: /Reading list/ }).textContent).toContain(`in ${me}`);
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/r/${notesId}/t/${threadId}`));
+    expect(reopen).not.toHaveBeenCalled();
+  });
+
+  it("puts a closed DM back in the sidebar as it opens one of its threads", async () => {
+    const threadId = await startThread(ONE_TO_ONE, "Weekend plans");
+
+    await directs.close(ONE_TO_ONE);
+
+    const reopen = vi.spyOn(directs, "reopen");
+    const { router } = await pick("Weekend", /Weekend plans/);
+
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(`/r/${ONE_TO_ONE}/t/${threadId}`),
+    );
+    expect(reopen).toHaveBeenCalledWith(ONE_TO_ONE);
+    expect(store.getState().sidebar.rows[ONE_TO_ONE]).toBeDefined();
+  });
+
+  it("treats a thread in a DM the catalogue doesn't list (a hidden one) as the DM's", async () => {
+    const name = rowOf(ONE_TO_ONE).sidebarDisplayName;
+    const threadId = await startThread(ONE_TO_ONE, "Weekend plans");
+
+    // A legacy hidden DM (`invisible`): its threads are in the catalogue, the room itself isn't.
+    await actions.organize.setInvolvement(ONE_TO_ONE, "invisible");
+    // The row's removal, as the server publishes it.
+    mutations.applyEvents(
+      [{ seq: 1, topic: "user", type: "sidebar.row.removed", data: { roomId: ONE_TO_ONE } }],
+      Date.now(),
+    );
+    expect(store.getState().sidebar.rows[ONE_TO_ONE]).toBeUndefined();
+
+    const reopen = vi.spyOn(directs, "reopen");
+
+    const { router, user } = await mount("/", () => (
+      <SwitcherDialog open onOpenChange={() => {}} />
+    ));
+
+    await user.type(screen.getByRole("combobox"), "Weekend");
+
+    const option = await screen.findByRole("option", { name: /Weekend plans/ });
+
+    expect(option.textContent).toContain(`in ${name}`);
+    expect(option.textContent).not.toContain("#");
+    expect(screen.queryByRole("option", { name: new RegExp(`^${name}`) })).toBeNull();
+
+    await user.click(option);
+
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(`/r/${ONE_TO_ONE}/t/${threadId}`),
+    );
+    expect(reopen).toHaveBeenCalledWith(ONE_TO_ONE);
+    // Showing it again restores the sidebar row, following everything as the server does.
+    expect(store.getState().sidebar.rows[ONE_TO_ONE]?.membership.involvement).toBe("everything");
+  });
+
+  it("opens a DM already in the sidebar without reopening it", async () => {
+    const name = rowOf(ONE_TO_ONE).sidebarDisplayName;
+    const reopen = vi.spyOn(directs, "reopen");
+    const { router } = await pick(name, new RegExp(name));
+
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/r/${ONE_TO_ONE}`));
+    expect(reopen).not.toHaveBeenCalled();
   });
 });

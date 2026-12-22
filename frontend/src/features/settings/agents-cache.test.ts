@@ -48,6 +48,7 @@ const AGENT: PersonalAgent = {
   pausedBy: null,
   roomIds: [],
   capabilities: [],
+  chosenCapabilities: [],
   lastUsedAt: null,
   createdAt: "2026-10-13T12:00:00.000Z",
   credentials: [TOKEN],

@@ -1251,7 +1251,7 @@ async fn owner_dms_allow_chat_as_the_agent_without_joining() {
             .await;
         assert_eq!(human.status.as_u16(), 200, "{}", human.text());
         assert!(
-            human.text().contains("Public reply") || human.text().contains("Main conversation"),
+            human.text().contains("Main conversation"),
             "{}",
             human.text()
         );
@@ -1300,6 +1300,11 @@ async fn owner_dm_authority_is_live_and_abilities_apply() {
         .unwrap();
     let private = tool(&a, "read_messages", json!({"thread_id":hidden})).await;
     assert_eq!(private["result"]["isError"], true, "{private}");
+    let private = tool(&a, "get_context", json!({"thread_id":hidden})).await;
+    assert_eq!(
+        private["result"]["structuredContent"]["status"], "not_found",
+        "{private}"
+    );
     let started = tool(
         &a,
         "start_stream",
@@ -1334,7 +1339,19 @@ async fn owner_dm_authority_is_live_and_abilities_apply() {
             "{op}: {result}"
         );
     }
-    a.db().write(|tx| {tx.conn().execute("UPDATE agent_grants SET revoked_at=? WHERE agent_id=? AND capability!='read_messages'",params![tx.now(),AGENT])?;Ok(())}).await.unwrap();
+    a.db()
+        .write(|tx| {
+            let agent = campfire_db::Agent::find(tx.conn(), AGENT)?.unwrap();
+            campfire_db::models::personal_agents::replace_access(
+                tx,
+                &agent,
+                DAVID,
+                &[ALL_TALK],
+                &["read_messages".into()],
+            )
+        })
+        .await
+        .unwrap();
     let read = tool(&a, "read_messages", json!({"room_id":DM})).await;
     assert_eq!(read["result"]["isError"], false, "{read}");
     let post = tool(&a, "post_message", json!({"room_id":DM,"body":"Read only"})).await;
@@ -1355,10 +1372,13 @@ async fn owner_dm_authority_is_live_and_abilities_apply() {
     let post = tool(
         &a,
         "post_message",
-        json!({"room_id":DM,"body":"No active grants"}),
+        json!({"room_id":DM,"body":"Still read only"}),
     )
     .await;
-    assert_eq!(post["result"]["isError"], false, "{post}");
+    assert_eq!(
+        post["result"]["structuredContent"]["status"], "forbidden",
+        "losing its last room must not widen its DM access: {post}"
+    );
     a.db()
         .write(|tx| {
             tx.conn().execute(
@@ -1377,51 +1397,101 @@ async fn owner_dm_authority_is_live_and_abilities_apply() {
 }
 
 #[tokio::test]
-async fn owner_dm_agent_cannot_reach_someone_ignoring_the_owner() {
+async fn ignoring_the_owner_silences_their_agent_without_telling_them() {
     use super::presenters::test_support::DIRECT_DAVID_JASON as DM;
-    use campfire_db::models::user_block::UserBlock;
+    use campfire_db::models::{ignore_policy, user_block::UserBlock};
     let a = personal().await;
-    let (message, _) = a
-        .db()
+    a.db()
         .write(|tx| {
-            let message = campfire_db::Message::create(
-                tx,
-                campfire_db::NewMessage {
-                    room_id: DM,
-                    creator_id: JASON,
-                    markdown_source: Some("Before".into()),
-                    ..Default::default()
-                },
+            UserBlock::set(tx, JASON, DAVID, true)?;
+            tx.conn().execute(
+                "UPDATE memberships SET unread_at=NULL WHERE room_id=? AND user_id=?",
+                params![DM, JASON],
             )?;
-            Ok((message.id, UserBlock::set(tx, JASON, DAVID, true)?))
+            Ok(())
         })
         .await
         .unwrap();
-    let read = tool(&a, "read_messages", json!({"room_id":DM})).await;
-    assert_eq!(read["result"]["isError"], false, "{read}");
-    let attempts = [
-        ("post_message", json!({"room_id":DM,"body":"Around it"})),
-        ("react", json!({"message_id":message,"content":"👍"})),
-        (
-            "start_stream",
-            json!({"room_id":DM,"markdown_source":"Around it"}),
-        ),
-    ];
-    for (op, args) in &attempts {
-        let result = tool(&a, op, args.clone()).await;
-        assert_eq!(
-            result["result"]["structuredContent"]["status"], "forbidden",
-            "{op}: {result}"
-        );
-    }
+    let post = tool(
+        &a,
+        "post_message",
+        json!({"room_id":DM,"markdown_source":format!("Hello <@{JASON}>")}),
+    )
+    .await;
+    assert_eq!(post["result"]["isError"], false, "{post}");
+    let message = post["result"]["structuredContent"]["id"].as_i64().unwrap();
     a.db()
-        .write(|tx| UserBlock::set(tx, JASON, DAVID, false))
+        .read(move |conn| {
+            assert!(ignore_policy::ignored(conn, JASON, BENDER)?);
+            assert!(ignore_policy::ignored_authors(conn, JASON)?.contains(&BENDER));
+            assert_eq!(ignore_policy::blockers_of(conn, BENDER)?, [JASON]);
+            assert_eq!(
+                ignore_policy::blockers_for_authors(conn, [BENDER, DAVID])?,
+                [(BENDER, vec![JASON]), (DAVID, vec![JASON])].into()
+            );
+            let unread: i64 = conn.query_row(
+                &format!(
+                    "SELECT COUNT(*) FROM memberships WHERE room_id=? AND user_id=? AND {}",
+                    ignore_policy::room_unread_sql()
+                ),
+                params![DM, JASON],
+                |r| r.get(0),
+            )?;
+            let mentions: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM activity_items WHERE user_id=? AND source_type='Message' AND source_id=?",
+                params![JASON, message],
+                |r| r.get(0),
+            )?;
+            assert_eq!((unread, mentions), (0, 0));
+            Ok(())
+        })
         .await
         .unwrap();
-    for (op, args) in attempts {
-        let result = tool(&a, op, args).await;
-        assert_eq!(result["result"]["isError"], false, "{op}: {result}");
-    }
+}
+
+#[tokio::test]
+async fn an_unfinished_stream_ends_quietly_once_the_agent_loses_the_dm() {
+    use super::presenters::test_support::KEVIN;
+    let a = personal().await;
+    let room = a
+        .db()
+        .write(|tx| {
+            Ok(Room::create_named_direct_for(tx, "Group", DAVID, &[DAVID, JASON, KEVIN])?.id)
+        })
+        .await
+        .unwrap();
+    let started = tool(
+        &a,
+        "start_stream",
+        json!({"room_id":room,"markdown_source":format!("Hello <@{JASON}>")}),
+    )
+    .await;
+    let stream = started["result"]["structuredContent"]["id"]
+        .as_i64()
+        .unwrap_or_else(|| panic!("{started}"));
+    a.db()
+        .write(move |tx| {
+            Room::find(tx.conn(), room)?.leave_direct(tx, DAVID)?;
+            assert!(campfire_db::Message::find(tx.conn(), stream)?.finalize_stream(tx)?);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    a.db()
+        .read(move |conn| {
+            assert!(!campfire_db::Message::find(conn, stream)?.streaming);
+            assert_eq!(
+                conn.query_row(
+                    "SELECT COUNT(*) FROM activity_items WHERE source_type='Message' AND source_id=?",
+                    [stream],
+                    |r| r.get::<_, i64>(0)
+                )?,
+                0
+            );
+            Ok(())
+        })
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
@@ -1561,14 +1631,31 @@ async fn owner_dm_history_has_normal_payloads_and_scoped_quotes() {
         campfire_storage::paths::blob_proxy_path(&*a.booted.app.storage.verifier, &blob, None);
     let download = request(&a, Method::GET, &path, json!({})).await;
     assert_eq!(download.status.as_u16(), 200, "{}", download.text());
-    a.db().write(|tx| {tx.conn().execute("UPDATE agent_grants SET revoked_at=? WHERE agent_id=? AND capability='post_messages'",params![tx.now(),AGENT])?;Ok(())}).await.unwrap();
-    assert_eq!(
-        request(&a, Method::GET, &path, json!({}))
+    for (chosen, paused, status) in [
+        (r#"["read_messages"]"#, false, 200),
+        (r#"["post_messages"]"#, false, 404),
+        (r#"["read_messages"]"#, true, 404),
+        (r#"["read_messages"]"#, false, 200),
+    ] {
+        a.db()
+            .write(move |tx| {
+                tx.conn().execute(
+                    "UPDATE agents SET chosen_capabilities=?,paused_at=? WHERE id=?",
+                    params![chosen, paused.then(|| tx.now()), AGENT],
+                )?;
+                Ok(())
+            })
             .await
-            .status
-            .as_u16(),
-        404
-    );
+            .unwrap();
+        assert_eq!(
+            request(&a, Method::GET, &path, json!({}))
+                .await
+                .status
+                .as_u16(),
+            status,
+            "{chosen} paused={paused}"
+        );
+    }
     let page = tool(
         &a,
         "read_messages",

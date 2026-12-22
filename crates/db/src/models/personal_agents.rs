@@ -105,6 +105,11 @@ pub fn replace_access(
     }
     errors.into_result()?;
     AgentGrant::revoke_for_agent(tx, agent.id)?;
+    let chosen: std::collections::BTreeSet<_> = capabilities.iter().collect();
+    tx.conn().execute(
+        "UPDATE agents SET chosen_capabilities=? WHERE id=?",
+        rusqlite::params![serde_json::json!(chosen).to_string(), agent.id],
+    )?;
     for membership in Membership::for_user(tx.conn(), agent.user_id)? {
         let room = Room::find(tx.conn(), membership.room_id)?;
         if !room.direct() && !room_ids.contains(&room.id) {

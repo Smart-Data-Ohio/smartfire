@@ -41,6 +41,8 @@ pub async fn operation(c: &Ctx, agent_id: i64, op: &str, args: Value) -> Result<
                     let owner_dms = agent_access::owner_dms(conn, agent_id)?;
                     rooms.extend(owner_dms.iter().cloned());
                     let names = Room::display_names_for(conn, &owner_dms, None)?;
+                    let owner_ids: std::collections::HashSet<_> =
+                        owner_dms.iter().map(|room| room.id).collect();
                     // SQLite LOWER(name) lowercases ASCII only, and sorts NULL before text.
                     rooms.sort_by_key(|room| {
                         room.name.as_ref().map(|name| name.to_ascii_lowercase())
@@ -69,7 +71,9 @@ pub async fn operation(c: &Ctx, agent_id: i64, op: &str, args: Value) -> Result<
                             "id": room.id, "name": names.get(&room.id).cloned().or(room.name.clone()), "type": kind.to_ascii_lowercase(),
                             "board": room.board(), "direct": room.direct()
                         });
-                        if owner_dms.iter().any(|dm| dm.id == room.id) { entry["owner_dm"] = true.into(); }
+                        if owner_ids.contains(&room.id) {
+                            entry["owner_dm"] = true.into();
+                        }
                         payload.push(entry);
                     }
                     Ok(Value::Array(payload))
@@ -243,12 +247,15 @@ async fn history(c: &Ctx, agent_id: i64, args: Value) -> Result<ServiceResult> {
                     room_id: room.id,
                     thread_id: None,
                 });
-            let owner = agent_access::owner_dms(p.conn, agent_id)?
-                .into_iter()
-                .map(|room| Conversation {
-                    room_id: room.id,
-                    thread_id: None,
-                });
+            let mut owner = Vec::new();
+            for &id in ids {
+                if agent_access::is_owner_dm(p.conn, agent_id, id)? {
+                    owner.push(Conversation {
+                        room_id: id,
+                        thread_id: None,
+                    });
+                }
+            }
             let Some(selected) = member
                 .chain(owner)
                 .filter(|c| ids.contains(&c.room_id()))

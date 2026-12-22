@@ -112,7 +112,7 @@ shows which rooms and abilities change. These changes affect its other
 connections too.
 
 Personal agents can read and post messages, react, and manage threads in the
-rooms you grant. They cannot exceed your own live access. Confirm your password
+rooms you grant, and read, post, and react in your DMs. They cannot exceed your own live access. Confirm your password
 before approval. **Deny** returns to the client without creating a connection.
 
 ### Manage connections

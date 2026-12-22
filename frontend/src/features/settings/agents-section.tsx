@@ -55,6 +55,7 @@ import {
 } from "./agents-cache.ts";
 import {
   abilityLabel,
+  dmAccessText,
   agentIcon,
   canConnect,
   canCreate,
@@ -351,24 +352,18 @@ function AgentCard({
         <div>
           <dt className="settings-label">Direct messages</dt>
           <dd>
-            {rooms.length === 0 ||
-            (agent.capabilities.includes("read_messages") &&
-              agent.capabilities.includes("post_messages"))
-              ? "Reads and posts in your DMs"
-              : agent.capabilities.includes("read_messages")
-                ? "Reads your DMs"
-                : agent.capabilities.includes("post_messages")
-                  ? "Posts in your DMs"
-                  : "Only its DM with you"}
+            {list.enabled
+              ? dmAccessText(agent.chosenCapabilities)
+              : "None while personal agents are off"}
           </dd>
         </div>
         <div>
           <dt className="settings-label">Abilities</dt>
           <dd>
             {list.enabled
-              ? agent.capabilities.length === 0 || rooms.length === 0
-                ? ["read_messages", "post_messages", "react"].map(abilityLabel).join(", ")
-                : agent.capabilities.map(abilityLabel).join(", ")
+              ? (rooms.length === 0 ? agent.chosenCapabilities : agent.capabilities)
+                  .map(abilityLabel)
+                  .join(", ") || "None"
               : "None while personal agents are off"}
           </dd>
         </div>
@@ -635,7 +630,7 @@ function avatarOf(agent: PersonalAgent): AvatarChoice {
 }
 
 /** The form for `agent` as the cache holds it. */
-function formOf(agent: PersonalAgent | null, offered: readonly string[]): EditForm {
+function formOf(agent: PersonalAgent | null): EditForm {
   if (agent === null) {
     return {
       name: "",
@@ -651,7 +646,7 @@ function formOf(agent: PersonalAgent | null, offered: readonly string[]): EditFo
     avatar: avatarOf(agent),
     wakePolicy: agent.wakePolicy,
     roomIds: agent.roomIds,
-    capabilities: agent.roomIds.length === 0 ? offered : agent.capabilities,
+    capabilities: agent.chosenCapabilities,
   };
 }
 
@@ -684,7 +679,7 @@ function EditDialog({
   /** The workspace turned personal agents off since the list loaded: load it again. */
   readonly onTurnedOff: () => void;
 }) {
-  const [form, setForm] = useState<EditForm>(() => formOf(agent, list.capabilities));
+  const [form, setForm] = useState<EditForm>(() => formOf(agent));
   const [touched, setTouched] = useState<Touched>(UNTOUCHED);
   const [error, setError] = useState<string | undefined>(undefined);
   // After an unanswered save: its reload is out, or back (the form may follow the cache).
@@ -708,12 +703,12 @@ function EditDialog({
     if (recovery !== "arrived") return;
 
     if (agent !== null && !changedSinceSave) {
-      setForm(formOf(agent, list.capabilities));
+      setForm(formOf(agent));
       setTouched(UNTOUCHED);
     }
 
     setRecovery("none");
-  }, [recovery, agent, changedSinceSave, list.capabilities]);
+  }, [recovery, agent, changedSinceSave]);
 
   if (agent === null) {
     return <Dialog open={false} onOpenChange={onClose} title="" />;
@@ -783,7 +778,7 @@ function EditDialog({
       if (touched.access) {
         latest = await writes.setAccess(agent.id, {
           roomIds: [...form.roomIds],
-          capabilities: form.roomIds.length === 0 ? [] : [...form.capabilities],
+          capabilities: [...form.capabilities],
         });
       }
 

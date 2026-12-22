@@ -134,11 +134,17 @@ function PreviewedName({ row, last }: { readonly row: Row; readonly last: LastMe
   const creator = useUser(last.creatorId);
   const group = row.directMemberIds.length > 1;
 
-  // In your note-to-self every message is yours: no "You:" before each.
-  const who = isNoteToSelf(row)
-    ? undefined
-    : last.creatorId === viewerId
-      ? "You"
+  // In your note-to-self every message of yours goes unnamed: no "You:" before each. An agent
+  // can write in a DM it isn't a member of, and is always named.
+  const mine = last.creatorId === viewerId;
+  const outsider = !mine && !row.directMemberIds.includes(last.creatorId);
+
+  const who = mine
+    ? isNoteToSelf(row)
+      ? undefined
+      : "You"
+    : outsider
+      ? creator?.name
       : group
         ? creator?.name.split(" ")[0]
         : undefined;

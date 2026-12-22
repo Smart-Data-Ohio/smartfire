@@ -277,6 +277,14 @@ pub(crate) fn present(
             .map(|u| u.name),
         room_ids,
         capabilities,
+        chosen_capabilities: campfire_db::models::agent_access::chosen_capabilities(
+            conn, agent.id,
+        )?
+        .unwrap_or_else(|| {
+            campfire_db::models::agent_access::PERSONAL_CAPABILITIES
+                .map(str::to_owned)
+                .to_vec()
+        }),
         last_used_at: credentials
             .iter()
             .filter_map(|c| c.last_used_at.clone())

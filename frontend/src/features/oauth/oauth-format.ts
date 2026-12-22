@@ -48,8 +48,8 @@ export function pickedAgent(consent: OAuthConsent, pick: AgentPick): PersonalAge
 }
 
 /**
- * The form for a pick: an existing agent's current rooms and abilities (every ability while it has
- * no rooms, as Settings seeds it), or a new agent with no rooms and every ability.
+ * The form for a pick: an existing agent's current rooms and the abilities its owner chose, or a
+ * new agent with no rooms and every ability.
  */
 export function formFor(consent: OAuthConsent, pick: AgentPick, name = ""): ConsentForm {
   const agent = pickedAgent(consent, pick);
@@ -69,7 +69,7 @@ export function formFor(consent: OAuthConsent, pick: AgentPick, name = ""): Cons
     name: agent.name,
     avatar: { kind: "keep" },
     roomIds: agent.roomIds,
-    capabilities: agent.roomIds.length === 0 ? [...consent.capabilities] : agent.capabilities,
+    capabilities: agent.chosenCapabilities,
   };
 }
 
@@ -139,15 +139,17 @@ export function parseConsent(consent: OAuthConsent, text: string): ConsentForm |
   };
 }
 
-/** Abilities only count while the agent has a room to use them in. */
-function effective(roomIds: readonly number[], capabilities: readonly string[]): readonly string[] {
-  return roomIds.length === 0 ? [] : capabilities;
-}
+/** The abilities that apply in the owner's DMs. */
+const DIRECT_CAPABILITIES = ["read_messages", "post_messages", "react"];
 
 /** How approving changes an existing agent's access in one room, in names. */
-export interface RoomChange {
+export interface RoomChange extends AbilityChange {
   readonly roomId: number;
   readonly room: string;
+}
+
+/** What an agent gains and loses in one place. */
+export interface AbilityChange {
   readonly change: "joins" | "leaves" | "abilities";
   /** What it can newly do there: everything it'll have when it joins. */
   readonly gains: readonly string[];
@@ -161,6 +163,8 @@ export interface RoomChange {
  */
 export interface AccessDiff {
   readonly rooms: readonly RoomChange[];
+  /** The change in the owner's DMs, or `null` without one. */
+  readonly directs: AbilityChange | null;
   readonly hiddenLeaving: number;
 }
 
@@ -188,7 +192,7 @@ export function accessDiff(
       .map((access) => [access.roomId, access]),
   );
 
-  const after = effective(form.roomIds, form.capabilities);
+  const after = form.capabilities;
 
   // The rooms in the order the page lists them, then any the person isn't in any more.
   const roomIds = [
@@ -243,12 +247,25 @@ export function accessDiff(
         ];
   });
 
-  return { rooms, hiddenLeaving };
+  const inDirects = (capabilities: readonly string[], others: readonly string[]) =>
+    DIRECT_CAPABILITIES.filter(
+      (capability) => capabilities.includes(capability) && !others.includes(capability),
+    );
+
+  const gains = inDirects(after, agent.chosenCapabilities);
+  const loses = inDirects(agent.chosenCapabilities, after);
+
+  const directs: AbilityChange | null =
+    gains.length + loses.length === 0
+      ? null
+      : { change: "abilities", gains: labels(consent, gains), loses: labels(consent, loses) };
+
+  return { rooms, directs, hiddenLeaving };
 }
 
 /** Whether a diff changes nothing. */
 export function unchanged(diff: AccessDiff): boolean {
-  return diff.rooms.length === 0 && diff.hiddenLeaving === 0;
+  return diff.rooms.length === 0 && diff.directs === null && diff.hiddenLeaving === 0;
 }
 
 /** "1 room you're no longer in", for the rooms it leaves that the person can't see. */
@@ -257,7 +274,7 @@ export function hiddenRoomsText(count: number): string {
 }
 
 /** One room's change as a sentence: "can now Post messages; can no longer React". */
-export function roomChangeText(change: RoomChange): string {
+export function roomChangeText(change: AbilityChange): string {
   if (change.change === "joins") {
     return change.gains.length === 0 ? "with no abilities" : `can ${change.gains.join(", ")}`;
   }

@@ -688,7 +688,12 @@ impl LedgerGates<'_> {
 
     /// An administrator, or a member of the room: the contract's gate on the room-scoped text.
     fn sees_room(&mut self, room_id: i64) -> campfire_db::Result<bool> {
-        if self.viewer.is_administrator() {
+        // Administrators see where agents work, but not whom an owner talks to in private.
+        if self.viewer.is_administrator()
+            && (!self.room(room_id)?.is_some_and(|room| room.direct())
+                || Membership::find_by_room_and_user(self.conn, room_id, self.agent.user_id)?
+                    .is_some())
+        {
             return Ok(true);
         }
         if let Some(member) = self.member.get(&room_id) {

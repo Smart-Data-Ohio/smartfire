@@ -61,7 +61,11 @@ pub struct PersonalAgent {
     pub paused_at: Option<Timestamp>,
     pub paused_by: Option<String>,
     pub room_ids: Vec<i64>,
+    /// What it can do in at least one of its rooms.
     pub capabilities: Vec<String>,
+    /// The abilities its owner chose, every one until they choose. The chat ones apply in the
+    /// owner's DMs, with or without rooms.
+    pub chosen_capabilities: Vec<String>,
     pub last_used_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub credentials: Vec<PersonalAgentCredential>,

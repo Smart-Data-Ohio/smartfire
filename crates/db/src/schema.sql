@@ -29,7 +29,7 @@ CREATE TABLE "agent_steps" ("id" integer PRIMARY KEY AUTOINCREMENT NOT NULL, "ag
 CREATE INDEX "index_agent_steps_on_agent_id" ON "agent_steps" ("agent_id");
 CREATE INDEX "index_agent_steps_on_channel_thread_id" ON "agent_steps" ("channel_thread_id");
 CREATE INDEX "index_agent_steps_on_message_id" ON "agent_steps" ("message_id");
-CREATE TABLE "agents" ("id" integer PRIMARY KEY AUTOINCREMENT NOT NULL, "created_at" datetime(6) NOT NULL, "daily_board_post_cap" integer, "daily_external_action_cap" integer, "daily_message_cap" integer, "description" text, "kind" varchar DEFAULT 'personal' NOT NULL, "last_seen_at" datetime(6), "owner_id" integer, "provider" varchar, "runtime" varchar, "status" varchar DEFAULT 'idle' NOT NULL, "status_changed_at" datetime(6), "status_note" varchar, "suspended_at" datetime(6), "updated_at" datetime(6) NOT NULL, "user_id" integer NOT NULL, "webhook_signing_secret" varchar, "working_presence" varchar, "working_presence_expires_at" datetime(6), wake_policy TEXT NOT NULL DEFAULT 'owner' CHECK (wake_policy IN ('owner','anyone')), paused_at datetime, paused_by_id INTEGER REFERENCES users(id) ON DELETE SET NULL);
+CREATE TABLE "agents" ("id" integer PRIMARY KEY AUTOINCREMENT NOT NULL, "created_at" datetime(6) NOT NULL, "daily_board_post_cap" integer, "daily_external_action_cap" integer, "daily_message_cap" integer, "description" text, "kind" varchar DEFAULT 'personal' NOT NULL, "last_seen_at" datetime(6), "owner_id" integer, "provider" varchar, "runtime" varchar, "status" varchar DEFAULT 'idle' NOT NULL, "status_changed_at" datetime(6), "status_note" varchar, "suspended_at" datetime(6), "updated_at" datetime(6) NOT NULL, "user_id" integer NOT NULL, "webhook_signing_secret" varchar, "working_presence" varchar, "working_presence_expires_at" datetime(6), wake_policy TEXT NOT NULL DEFAULT 'owner' CHECK (wake_policy IN ('owner','anyone')), paused_at datetime, paused_by_id INTEGER REFERENCES users(id) ON DELETE SET NULL, chosen_capabilities TEXT);
 CREATE INDEX "index_agents_on_owner_id_and_kind" ON "agents" ("owner_id", "kind");
 CREATE UNIQUE INDEX "index_agents_on_user_id" ON "agents" ("user_id");
 CREATE TABLE "audit_logs" ("id" integer PRIMARY KEY AUTOINCREMENT NOT NULL, "action" varchar NOT NULL, "actor_id" bigint, "actor_label" varchar, "created_at" datetime(6) NOT NULL, "details" json, "ip_address" varchar, "target_id" bigint, "target_label" varchar, "target_type" varchar, "updated_at" datetime(6) NOT NULL, "user_agent" varchar);
@@ -1681,3 +1681,47 @@ CREATE TABLE notification_sounds (
   updated_at datetime(6) NOT NULL
 );
 CREATE INDEX index_notification_sounds_on_user_id ON notification_sounds (user_id);
+CREATE TABLE direct_agent_requests (
+  id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+  room_id INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+  agent_id INTEGER NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  created_at datetime(6) NOT NULL,
+  UNIQUE (room_id, agent_id)
+);
+CREATE INDEX index_direct_agent_requests_on_agent_id ON direct_agent_requests (agent_id);
+CREATE TABLE direct_agent_approvals (
+  request_id INTEGER NOT NULL REFERENCES direct_agent_requests(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at datetime(6) NOT NULL,
+  PRIMARY KEY (request_id, user_id)
+);
+CREATE TRIGGER direct_agent_member_added AFTER INSERT ON memberships
+BEGIN
+  DELETE FROM direct_agent_requests WHERE room_id = NEW.room_id;
+END;
+CREATE TRIGGER direct_agent_member_removed AFTER DELETE ON memberships
+BEGIN
+  DELETE FROM direct_agent_requests WHERE room_id = OLD.room_id;
+END;
+CREATE TRIGGER direct_agent_member_changed AFTER UPDATE OF room_id, user_id ON memberships
+WHEN NEW.room_id != OLD.room_id OR NEW.user_id != OLD.user_id
+BEGIN
+  DELETE FROM direct_agent_requests WHERE room_id IN (OLD.room_id, NEW.room_id);
+END;
+CREATE TRIGGER direct_agent_identity_changed AFTER UPDATE OF owner_id, user_id, kind ON agents
+WHEN NEW.owner_id IS NOT OLD.owner_id OR NEW.user_id != OLD.user_id OR NEW.kind != OLD.kind
+BEGIN
+  DELETE FROM direct_agent_requests WHERE agent_id = OLD.id;
+END;
+CREATE TRIGGER direct_agent_suspended AFTER UPDATE OF suspended_at ON agents
+WHEN OLD.suspended_at IS NULL AND NEW.suspended_at IS NOT NULL
+BEGIN
+  DELETE FROM direct_agent_requests WHERE agent_id = NEW.id;
+END;
+CREATE TRIGGER direct_agent_user_disabled AFTER UPDATE OF status, role ON users
+WHEN (OLD.status = 0 AND NEW.status != 0) OR (OLD.role != NEW.role AND (OLD.role = 2 OR NEW.role = 2))
+BEGIN
+  DELETE FROM direct_agent_requests
+  WHERE room_id IN (SELECT room_id FROM memberships WHERE user_id = NEW.id)
+     OR agent_id IN (SELECT id FROM agents WHERE user_id = NEW.id);
+END;

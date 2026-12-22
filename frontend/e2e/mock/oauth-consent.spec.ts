@@ -94,9 +94,11 @@ matrix("approving an app as an existing agent shows what changes", async ({ page
   await expect(diff.getByRole("listitem").filter({ hasText: "Joins" })).toHaveText(
     "Joins design: can read messages, react",
   );
-  await expect(diff.getByRole("listitem").filter({ hasText: /^In / })).toHaveText(
+  // Its abilities are one choice, so its owner's DMs gain reacting too.
+  await expect(diff.getByRole("listitem").filter({ hasText: /^In / })).toHaveText([
     "In general: can now react",
-  );
+    "In your DMs: can now react",
+  ]);
   await expectNoHorizontalOverflow(page);
   await shot(page, "oauth-consent-diff", theme);
 

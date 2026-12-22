@@ -44,6 +44,8 @@ export interface PersonalBotRecord extends BotFields {
   key: null;
   agent: AgentRecord;
   roomIds: number[];
+  /** What the owner last chose for a personal agent; unset until they choose. */
+  chosenCapabilities?: readonly string[];
   createdAt: string;
   lastUsedAt: string | null;
 }

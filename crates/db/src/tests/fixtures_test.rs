@@ -153,7 +153,10 @@ fn dump(conn: &Connection, table: &str) -> Vec<String> {
             })
             .filter(|(_, name)| {
                 !(table == "agents"
-                    && matches!(name.as_str(), "wake_policy" | "paused_at" | "paused_by_id"))
+                    && matches!(
+                        name.as_str(),
+                        "chosen_capabilities" | "wake_policy" | "paused_at" | "paused_by_id"
+                    ))
             })
             .map(|(i, name)| {
                 let value: rusqlite::types::Value = row.get(i).unwrap();
@@ -199,7 +202,7 @@ fn tables(conn: &Connection) -> Vec<String> {
     // These port-only tables have no table in the frozen Rails schema.
     crate::sql::query_all(
         conn,
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT IN ('ar_internal_metadata', 'board_tags', 'user_blocks', 'workspace_categories', 'workspace_invites', 'channel_webhooks', 'channel_webhook_messages', 'announcement_follows', 'announcement_publications', 'announcement_deliveries', 'soundboard_sounds', 'notification_sounds', 'stickers', 'thread_access_memberships', 'oauth_clients', 'oauth_connections', 'oauth_authorizations', 'oauth_tokens', 'oauth_assertion_jtis', 'bot_avatars', 'mcp_event_subscriptions', 'mcp_event_deliveries', 'user_email_addresses', 'email_address_deactivations', 'slack_workspace_users', 'slack_catalog_scans', 'slack_import_coverages')
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT IN ('ar_internal_metadata', 'board_tags', 'user_blocks', 'workspace_categories', 'workspace_invites', 'channel_webhooks', 'channel_webhook_messages', 'announcement_follows', 'announcement_publications', 'announcement_deliveries', 'soundboard_sounds', 'notification_sounds', 'stickers', 'thread_access_memberships', 'oauth_clients', 'oauth_connections', 'oauth_authorizations', 'oauth_tokens', 'oauth_assertion_jtis', 'bot_avatars', 'mcp_event_subscriptions', 'mcp_event_deliveries', 'user_email_addresses', 'email_address_deactivations', 'slack_workspace_users', 'slack_catalog_scans', 'slack_import_coverages', 'direct_agent_requests', 'direct_agent_approvals')
            AND name NOT IN (SELECT value FROM json_each(?)) ORDER BY name",
         [serde_json::json!(SWARM_TABLES).to_string()],
         |r| r.get(0),
@@ -276,6 +279,8 @@ fn fixtures_match_frozen_rails_rows() {
             "slack_workspace_users",
             "slack_catalog_scans",
             "slack_import_coverages",
+            "direct_agent_requests",
+            "direct_agent_approvals",
         ]
         .into_iter()
         .chain(SWARM_TABLES)

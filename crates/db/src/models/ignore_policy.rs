@@ -4,6 +4,7 @@
 //! unfiltered state. Ignore filtering changes a blocker's payload, never its publication slot.
 //! I2: Filter stored per-recipient state at write time where possible. An ignored author's
 //! event must not create, replace or bump an activity item the blocker sees.
+//! I3: Ignoring a person also ignores their personal agents, which post under their own names.
 use crate::sql::{exists, query_all};
 use crate::{Connection, Error, Result};
 use rusqlite::params;
@@ -12,7 +13,10 @@ use std::collections::{BTreeSet, HashMap};
 pub fn ignored(conn: &Connection, viewer: i64, author: i64) -> Result<bool> {
     exists(
         conn,
-        "SELECT 1 FROM user_blocks WHERE blocker_id=? AND blocked_id=?",
+        &format!(
+            "SELECT 1 FROM user_blocks WHERE blocker_id=?1 AND blocked_id IN {}",
+            author_sql("?2")
+        ),
         params![viewer, author],
     )
 }
@@ -20,7 +24,8 @@ pub fn ignored(conn: &Connection, viewer: i64, author: i64) -> Result<bool> {
 pub fn ignored_authors(conn: &Connection, viewer: i64) -> Result<BTreeSet<i64>> {
     Ok(query_all(
         conn,
-        "SELECT blocked_id FROM user_blocks WHERE blocker_id=?",
+        "SELECT blocked_id FROM user_blocks WHERE blocker_id=?1
+         UNION SELECT a.user_id FROM user_blocks b JOIN agents a ON a.owner_id=b.blocked_id AND a.kind='personal' WHERE b.blocker_id=?1",
         [viewer],
         |row| row.get(0),
     )?
@@ -31,7 +36,10 @@ pub fn ignored_authors(conn: &Connection, viewer: i64) -> Result<BTreeSet<i64>> 
 pub fn blockers_of(conn: &Connection, author: i64) -> Result<Vec<i64>> {
     query_all(
         conn,
-        "SELECT blocker_id FROM user_blocks WHERE blocked_id=?",
+        &format!(
+            "SELECT DISTINCT blocker_id FROM user_blocks WHERE blocked_id IN {}",
+            author_sql("?1")
+        ),
         [author],
         |row| row.get(0),
     )
@@ -62,7 +70,10 @@ pub fn blockers_for_authors(
     }
     let rows = query_all(
         conn,
-        "SELECT blocked_id,blocker_id FROM user_blocks WHERE blocked_id IN (SELECT value FROM json_each(?))",
+        &format!(
+            "SELECT DISTINCT author.value,b.blocker_id FROM json_each(?) author JOIN user_blocks b ON b.blocked_id IN {}",
+            author_sql("author.value")
+        ),
         [serde_json::json!(authors).to_string()],
         |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
     )?;
@@ -72,10 +83,18 @@ pub fn blockers_for_authors(
     Ok(blockers)
 }
 
+/// Who a block must name to hide `author`: them, or the owner of a personal agent.
+fn author_sql(author: &str) -> String {
+    format!(
+        "({author},(SELECT ignored_agent.owner_id FROM agents ignored_agent WHERE ignored_agent.user_id={author} AND ignored_agent.kind='personal'))"
+    )
+}
+
 /// SQL expressions here are owned by callers, never request text.
 pub fn visible_sql(viewer: &str, author: &str) -> String {
     format!(
-        "NOT EXISTS (SELECT 1 FROM user_blocks ignored_person WHERE ignored_person.blocker_id={viewer} AND ignored_person.blocked_id={author})"
+        "NOT EXISTS (SELECT 1 FROM user_blocks ignored_person WHERE ignored_person.blocker_id={viewer} AND ignored_person.blocked_id IN {})",
+        author_sql(author)
     )
 }
 

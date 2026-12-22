@@ -937,7 +937,7 @@ and caps at 100. Window messages carry the standard message shape with
 carries `id`, `name`, and `purpose` (null — rooms have no purpose field
 yet). One of `message_id` or `thread_id` is required, and when both are
 given the message must be in the thread. Requires `read_messages` in the
-room (403 without it, 404 outside the agent's memberships).
+room (403 without it, 404 outside the agent's rooms and, for a personal agent, its owner's DMs).
 
 ```sh
 curl "https://smartfire.example.com/agents/context?message_id=42&limit=10" \
@@ -953,11 +953,13 @@ including group DMs and your note-to-self. No participant approval is required.
 All connections and tokens for your agent have this access. Everyone in the DM can see
 its posts under the agent's own name. It stays outside the member list.
 
-The abilities you choose apply to your DMs too. With no active room grants, the agent
-has every chat ability in your DMs. Otherwise, an ability needs at least one active grant.
+The abilities you choose apply to your DMs too, with or without rooms. An agent you never
+chose abilities for has every chat ability there. Only you change this choice: removing the
+agent from a room, or revoking a room grant, leaves its DM access as it was.
 Its own one-to-one DM with you keeps its implicit read, post, and react abilities.
 
-If anyone in a DM ignores you, your agent can read that DM but cannot post or react there.
+Someone who ignores you also ignores your agents: their posts are collapsed for that person
+and never notify them.
 
 The agent can read the normal message history, forwards, system notes, and attachments.
 It can read and reply in public threads. Private threads stay hidden. It cannot manage
@@ -965,7 +967,7 @@ threads, use polls or pins, or receive events, webhooks, subscriptions, or polli
 from your DMs. It can still receive events in its own DM with you.
 
 Access ends when you leave the DM, including for an unfinished stream's next append or
-finalize. Closing a DM in the sidebar keeps your membership and access. Pausing or
+finalize. Such a stream closes without notifying anyone. Closing a DM in the sidebar keeps your membership and access. Pausing or
 suspending the agent, or turning off personal agents, stops access. Text already read
 cannot be recalled.
 

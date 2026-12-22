@@ -19,6 +19,21 @@ function collapsed(state: State): boolean {
 }
 
 describe("personal ignore sync", () => {
+  it("ignores a person's agents along with them, until they stop", () => {
+    const ignoring = setBlocks(initialState, {
+      viewerId: 7,
+      people: [{ user: userFixture(2), ignoredByMe: true, createdAt: "2026-10-01T12:00:00Z" }],
+      agentUserIds: [31],
+      revision: 1,
+    });
+
+    expect(isIgnored(ignoring.ignores, 31, undefined)).toBe(true);
+
+    const stopped = setBlocks(ignoring, { viewerId: 7, people: [], revision: 2 });
+
+    expect(isIgnored(stopped.ignores, 31, true)).toBe(false);
+  });
+
   it("refreshes a missed unignore on reconnect and preserves changes newer than the snapshot", () => {
     const loaded = applyPage(
       initialState,

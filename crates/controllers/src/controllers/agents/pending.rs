@@ -113,7 +113,10 @@ fn preflight(
                 if target
                     .is_none_or(|target| agent.owner_id != Some(target.id) || !target.is_active())
                 {
-                    return Ok(fail("Personal agents may only open DMs with their active owner", 403));
+                    return Ok(fail(
+                        "Personal agents may only open DMs with their active owner",
+                        403,
+                    ));
                 }
                 return Ok(ServiceResult::ok(Value::Null, 200));
             }

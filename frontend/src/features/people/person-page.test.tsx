@@ -113,7 +113,9 @@ it("ignores someone after a confirm that says what it does, and stops without on
 
   const dialog = await screen.findByRole("alertdialog", { name: "Ignore Maya?" });
 
-  expect(dialog.textContent).toContain("Their messages will be collapsed for you");
+  expect(dialog.textContent).toContain(
+    "Their messages, and their personal agents' messages, will be collapsed for you",
+  );
   expect(dialog.textContent).toContain("won't be able to start new DMs with you");
   expect(set).not.toHaveBeenCalled();
 

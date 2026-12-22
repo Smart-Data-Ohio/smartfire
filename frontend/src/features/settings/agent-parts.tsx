@@ -96,8 +96,7 @@ export function AccessFields({
         </p>
         <p className="settings-hint text-faint">
           It can also read and post in your direct messages, including group DMs. Its posts appear
-          under its own name. The abilities you pick below apply there too. With no rooms picked, it
-          has every ability in your DMs.
+          under its own name. The abilities you pick below apply there too, except managing threads.
         </p>
         {rooms.length === 0 ? (
           <p className="text-muted">You're not in any rooms it could join.</p>

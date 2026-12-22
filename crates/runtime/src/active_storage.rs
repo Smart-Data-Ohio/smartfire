@@ -338,11 +338,11 @@ pub async fn authorize_private_media(c: &mut Ctx, blob_id: i64) -> Result<bool> 
             )?;
             let found = statement.query_map([id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
             restricted |= !found.is_empty();
-            rooms.extend(found);
+            rooms.extend(found.into_iter().map(|(room, thread)| (room, thread, true)));
             let mut statement = conn.prepare_cached("SELECT m.room_id,m.thread_id,COALESCE(t.visibility='private',0) FROM active_storage_attachments a LEFT JOIN action_text_rich_texts rt ON a.record_type='ActionText::RichText' AND rt.id=a.record_id JOIN messages m ON m.id=CASE WHEN a.record_type='Message' THEN a.record_id WHEN rt.record_type='Message' THEN rt.record_id END LEFT JOIN channel_threads t ON t.id=m.thread_id WHERE a.blob_id=?")?;
             let attached = statement.query_map([id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?, r.get::<_, bool>(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
             restricted |= attached.iter().any(|(_, _, private)| *private);
-            rooms.extend(attached.into_iter().map(|(room, thread, _)| (room, thread)));
+            rooms.extend(attached.into_iter().map(|(room, thread, _)| (room, thread, false)));
         }
         Ok(Some((restricted, unpublished, rooms, owners, notification_sound)))
     }).await.map_err(Error::internal)?.ok_or(Error::NotFound)?;
@@ -390,15 +390,27 @@ pub async fn authorize_private_media(c: &mut Ctx, blob_id: i64) -> Result<bool> 
                 return Ok(true);
             }
             let agent = campfire_db::Agent::for_user(conn, user_id)?;
-            for (room, thread) in rooms {
+            if agent.as_ref().is_some_and(campfire_db::Agent::paused) {
+                return Ok(false);
+            }
+            for (room, thread, poll) in rooms {
+                // An owner DM opens its messages' files to the agent, but not its polls.
+                let owner_dm = match &agent {
+                    Some(agent) if !poll => {
+                        campfire_db::models::agent_access::is_owner_dm(conn, agent.id, room)?
+                    }
+                    _ => false,
+                };
                 let (thread_readable, private) = match thread {
                     Some(id) => match campfire_db::ChannelThread::find_by_id(conn, id)? {
                         Some(thread) => (
                             match &agent {
-                                Some(agent) => campfire_db::models::agent_access::thread_readable(
-                                    conn, agent, &thread,
-                                )?,
-                                None => thread.readable_by(conn, user_id)?,
+                                Some(agent) if owner_dm => {
+                                    campfire_db::models::agent_access::thread_readable(
+                                        conn, agent, &thread,
+                                    )?
+                                }
+                                _ => thread.readable_by(conn, user_id)?,
                             },
                             thread.visibility
                                 == campfire_db::channel_thread::ThreadVisibility::Private,
@@ -409,17 +421,12 @@ pub async fn authorize_private_media(c: &mut Ctx, blob_id: i64) -> Result<bool> 
                 };
                 if thread_readable
                     && room_scope.is_none_or(|scope| scope == room)
-                    && match &agent {
-                        Some(agent) => {
-                            campfire_db::models::agent_access::find_room(conn, agent, room)?
-                                .is_some()
-                        }
-                        None => campfire_db::Room::find_for_user(conn, user_id, room)?.is_some(),
-                    }
+                    && (owner_dm
+                        || campfire_db::Room::find_for_user(conn, user_id, room)?.is_some())
                     && campfire_db::models::agent_access::capability_for_user(
                         conn,
                         user_id,
-                        if private {
+                        if private || owner_dm {
                             "read_messages"
                         } else {
                             "post_messages"

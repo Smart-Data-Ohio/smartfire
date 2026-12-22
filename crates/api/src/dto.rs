@@ -1442,6 +1442,8 @@ pub fn sidebar(
         );
         row.note_to_self = (note_to_self == Some(room.id)).then_some(true);
         user_ids.extend(row.direct_member_ids.iter().copied());
+        // An agent can write in a DM it isn't a member of.
+        user_ids.extend(row.last_message.as_ref().map(|last| last.creator_id));
         rows.push(row);
     }
     let mut placeholders: Vec<i64> = accounts::direct_placeholder_user_rows(conn, viewer)?

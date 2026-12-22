@@ -149,6 +149,7 @@ export function createMeAgents(
 
   const replaceAccess = (record: PersonalBotRecord, next: ReturnType<typeof access>) => {
     record.roomIds = next.roomIds;
+    record.chosenCapabilities = next.capabilities;
 
     for (const grant of record.agent.grants) grant.revoked = true;
 
@@ -205,6 +206,7 @@ export function createMeAgents(
       credentials: agent.credentials.map(({ createdBy: _createdBy, ...credential }) => credential),
       roomIds,
       capabilities,
+      chosenCapabilities: [...(record.chosenCapabilities ?? CAPABILITIES)],
     };
   };
 

@@ -502,7 +502,7 @@ fn review_s1_incompatible_legacy_grants_do_not_grant_rooms_or_appear_in_summarie
                     agent.id,
                     capability,
                 )?,
-                ["read_messages", "react"].contains(&capability),
+                ["read_messages", "post_messages", "react"].contains(&capability),
                 "owner DM ability {capability}"
             );
             assert!(!agent.can(tx.conn(), capability, Some(id("watercooler")))?);

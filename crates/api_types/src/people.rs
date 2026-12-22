@@ -67,6 +67,10 @@ pub struct BlockList {
     /// Whose list this is: the signed-in viewer the server answered for.
     pub viewer_id: i64,
     pub people: Vec<BlockedPerson>,
+    /// The bot users of those people's personal agents, ignored along with them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub agent_user_ids: Option<Vec<i64>>,
     pub revision: i64,
 }
 

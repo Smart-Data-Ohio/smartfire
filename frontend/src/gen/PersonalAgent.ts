@@ -16,4 +16,13 @@ botAvatar: BotAvatarSpec | null,
 /**
  * The uploaded picture (or the bot avatar's still render), versioned; null without one.
  */
-avatarUrl: string | null, provider: string | null, runtime: string | null, description: string | null, dailyMessageCap: number | null, suspended: boolean, wakePolicy: WakePolicy, pausedAt: string | null, pausedBy: string | null, roomIds: Array<number>, capabilities: Array<string>, lastUsedAt: string | null, createdAt: string, credentials: Array<PersonalAgentCredential>, };
+avatarUrl: string | null, provider: string | null, runtime: string | null, description: string | null, dailyMessageCap: number | null, suspended: boolean, wakePolicy: WakePolicy, pausedAt: string | null, pausedBy: string | null, roomIds: Array<number>,
+/**
+ * What it can do in at least one of its rooms.
+ */
+capabilities: Array<string>,
+/**
+ * The abilities its owner chose, every one until they choose. The chat ones apply in the
+ * owner's DMs, with or without rooms.
+ */
+chosenCapabilities: Array<string>, lastUsedAt: string | null, createdAt: string, credentials: Array<PersonalAgentCredential>, };

@@ -65,7 +65,6 @@ fn capability_policy_sql(agent: &str, room: &str, cap: &str, event_history: bool
     );
     let personal_room = personal_room_sql("policy_agent.owner_id", "policy_room.id");
     let owner_dm = owner_dm_sql("policy_agent", room);
-    let contact = owner_contact_sql("policy_agent", room);
     let live = agent_live("policy_agent");
     let legacy = legacy_sql("policy_agent");
     format!("EXISTS (SELECT 1 FROM agents policy_agent WHERE policy_agent.id=({agent}) AND ({live}) AND ({cap}) IN ('read_messages','post_messages','react','manage_threads','external_action','fizzy','dm_anyone') AND (
@@ -77,7 +76,7 @@ fn capability_policy_sql(agent: &str, room: &str, cap: &str, event_history: bool
                 (({personal_room}) AND EXISTS (SELECT 1 FROM agent_grants policy_grant WHERE policy_grant.agent_id=policy_agent.id AND policy_grant.capability=({cap}) AND policy_grant.room_id=policy_room.id AND policy_grant.revoked_at IS NULL))
                 OR (policy_room.type='Rooms::Direct' AND ({cap}) IN ('read_messages','post_messages','react') AND policy_agent.owner_id!=policy_agent.user_id AND (SELECT COUNT(*) FROM memberships dm_member WHERE dm_member.room_id=policy_room.id)=2 AND EXISTS (SELECT 1 FROM memberships dm_owner WHERE dm_owner.room_id=policy_room.id AND dm_owner.user_id=policy_agent.owner_id))
             )))
-        OR (({owner_dm}) AND ({cap}) IN ('read_messages','post_messages','react') AND (({cap})='read_messages' OR ({contact})) AND (NOT EXISTS (SELECT 1 FROM agent_grants ability WHERE ability.agent_id=policy_agent.id AND ability.revoked_at IS NULL) OR EXISTS (SELECT 1 FROM agent_grants ability WHERE ability.agent_id=policy_agent.id AND ability.revoked_at IS NULL AND ability.capability=({cap}))))
+        OR (({cap}) IN ('read_messages','post_messages','react') AND ({owner_dm}) AND (policy_agent.chosen_capabilities IS NULL OR EXISTS (SELECT 1 FROM json_each(policy_agent.chosen_capabilities) chosen WHERE chosen.value=({cap}))))
     ))")
 }
 
@@ -88,11 +87,26 @@ pub fn owner_dm_sql(agent: &str, room: &str) -> String {
     )
 }
 
-/// Ignoring the owner hides their messages by author, so their agent must not carry them instead.
-fn owner_contact_sql(agent: &str, room: &str) -> String {
-    format!(
-        "NOT EXISTS (SELECT 1 FROM memberships contact JOIN user_blocks ignoring ON ignoring.blocker_id=contact.user_id WHERE contact.room_id=({room}) AND ignoring.blocked_id={agent}.owner_id)"
-    )
+/// The abilities the owner last chose, or `None` before any choice.
+pub fn chosen_capabilities(conn: &Connection, agent_id: i64) -> Result<Option<Vec<String>>> {
+    let chosen: Option<String> = conn.query_row(
+        "SELECT chosen_capabilities FROM agents WHERE id=?",
+        [agent_id],
+        |row| row.get(0),
+    )?;
+    chosen
+        .map(|chosen| serde_json::from_str(&chosen).map_err(|e| crate::Error::Other(e.to_string())))
+        .transpose()
+}
+
+/// Whether a personal agent may still post here. Its unfinished streams outlive its access.
+pub fn may_post(conn: &Connection, agent: &Agent, room: i64, thread: Option<i64>) -> Result<bool> {
+    Ok(find_room(conn, agent, room)?.is_some()
+        && capability_for_agent(conn, agent.id, "post_messages", Some(room))?
+        && match thread {
+            Some(id) => thread_readable(conn, agent, &ChannelThread::find(conn, id)?)?,
+            None => true,
+        })
 }
 
 pub fn is_owner_dm(conn: &Connection, agent_id: i64, room_id: i64) -> Result<bool> {
@@ -120,7 +134,7 @@ pub fn owner_dms(conn: &Connection, agent_id: i64) -> Result<Vec<Room>> {
     query_all(
         conn,
         &format!(
-            "SELECT r.* FROM rooms r JOIN agents a ON a.id=? WHERE ({}) ORDER BY r.id",
+            "SELECT r.* FROM agents a JOIN memberships m ON m.user_id=a.owner_id JOIN rooms r ON r.id=m.room_id WHERE a.id=? AND r.type='Rooms::Direct' AND ({}) ORDER BY r.id",
             owner_dm_sql("a", "r.id")
         ),
         [agent_id],
