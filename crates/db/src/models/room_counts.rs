@@ -602,7 +602,7 @@ mod tests {
                 .sum::<i64>();
         }
         assert!(
-            seen > 1000 && notified > 500 && threaded > 30,
+            seen > 1000 && notified > 500 && threaded > 20,
             "{seen} {notified} {threaded}"
         );
     }

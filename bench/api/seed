@@ -37,7 +37,7 @@ SPAN = 365 * 86400
 
 
 def stamp(seconds_ago):
-    return (NOW - datetime.timedelta(seconds=seconds_ago)).strftime("%Y-%m-%d %H:%M:%S.000000")
+    return (NOW - datetime.timedelta(seconds=seconds_ago)).strftime("%Y-%m-%d %H:%M:%S")
 
 
 # The seed's sessions date from its frozen clock: idle for too long by now.

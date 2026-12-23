@@ -875,12 +875,12 @@ fn a_common_words_pages_match_the_whole_search() {
             "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM n WHERE i<14999)
              INSERT INTO messages(id,client_message_id,creator_id,room_id,created_at,updated_at)
              SELECT 9000000+i,'common-'||i,?1,CASE WHEN at BETWEEN 7000 AND 7100 THEN ?2 ELSE ?3 END,
-                    datetime('2026-01-01','+'||at||' seconds')||'.000000',datetime('2026-01-01')||'.000000'
+                    datetime('2026-01-01','+'||at||' seconds'),datetime('2026-01-01')
              FROM (SELECT i,(i*7919)%15000 AS at FROM n)",
             rusqlite::params![id("david"), shared.id, private.id],
         )?;
         tx.conn().execute(
-            "INSERT INTO message_search_index(rowid,body) SELECT id,CASE WHEN id%3=0 THEN 'quokka' ELSE 'quokka wombat' END FROM messages WHERE id>=9000000",
+            "INSERT INTO message_search_index(rowid,body) SELECT id,CASE WHEN id%3=0 THEN 'quokka' ELSE 'quokka wombat' END FROM messages WHERE id BETWEEN 9000000 AND 9014999",
             [],
         )?;
         Ok(private.id)
@@ -901,7 +901,7 @@ fn a_common_words_pages_match_the_whole_search() {
             crate::sql::query_all(
                 c,
                 &format!(
-                    "SELECT id FROM messages WHERE id>=9000000 AND (?1 OR room_id!=?2) AND (?3 OR id%3!=0)
+                    "SELECT id FROM messages WHERE id BETWEEN 9000000 AND 9014999 AND (?1 OR room_id!=?2) AND (?3 OR id%3!=0)
                      ORDER BY created_at {direction},id {direction} LIMIT 161"
                 ),
                 rusqlite::params![user == "david", private, query == "quokka"],
