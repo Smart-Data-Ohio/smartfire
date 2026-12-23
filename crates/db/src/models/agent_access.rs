@@ -269,6 +269,20 @@ pub fn has_capability_anywhere(conn: &Connection, agent_id: i64, capability: &st
     )?)
 }
 
+/// Whether any room could send the agent events. An owner DM it isn't in never does.
+pub fn receives_events(conn: &Connection, agent_id: i64) -> Result<bool> {
+    Ok(conn.query_row(
+        &format!(
+            "SELECT ({}) OR EXISTS (SELECT 1 FROM rooms event_room WHERE ({}) AND NOT EXISTS (SELECT 1 FROM agents dm_agent WHERE dm_agent.id=?1 AND ({})))",
+            capability_sql("?1", "NULL", "'read_messages'"),
+            capability_sql("?1", "event_room.id", "'read_messages'"),
+            owner_dm_sql("dm_agent", "event_room.id")
+        ),
+        [agent_id],
+        |row| row.get(0),
+    )?)
+}
+
 /// AgentCredential.authenticate plus Agent#active?, record_use! and touch_last_seen!.
 /// Both activity stamps use conditional updates (Rails update_all, without callbacks).
 #[derive(Debug, Clone)]

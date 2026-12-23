@@ -560,11 +560,7 @@ async fn execute(
                 .app()
                 .db
                 .read(move |conn| {
-                    campfire_db::models::agent_access::has_capability_anywhere(
-                        conn,
-                        agent_id,
-                        "read_messages",
-                    )
+                    campfire_db::models::agent_access::receives_events(conn, agent_id)
                 })
                 .await
                 .map_err(db_error)?;
@@ -604,11 +600,7 @@ async fn execute(
                 .app()
                 .db
                 .write(move |tx| {
-                    if !campfire_db::models::agent_access::has_capability_anywhere(
-                        tx.conn(),
-                        agent_id,
-                        "read_messages",
-                    )? {
+                    if !campfire_db::models::agent_access::receives_events(tx.conn(), agent_id)? {
                         return Ok(ServiceResult::fail(
                             "Forbidden: agent lacks read_messages capability",
                             403,

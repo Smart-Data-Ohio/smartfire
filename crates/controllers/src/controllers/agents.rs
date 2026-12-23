@@ -137,7 +137,7 @@ use crate::concerns::{self, agent_api};
 
 pub async fn events(c: &mut Ctx) -> Result {
     let identity = agent_api::require_token(c, false).await?;
-    ensure_anywhere(c, identity.agent_id, "read_messages").await?;
+    ensure_events(c, identity.agent_id).await?;
     agent_api::throttle(c, 120, "agents/events", "index")?;
     agent_api::no_store(c);
     let committed = match EventPolling::for_request(c)?
@@ -554,6 +554,20 @@ pub async fn ensure_anywhere(c: &mut Ctx, agent_id: i64, capability: &'static st
         })
         .await
         .map_err(db_error)?;
+    require_capability(c, allowed, capability)
+}
+
+pub async fn ensure_events(c: &mut Ctx, agent_id: i64) -> Result<()> {
+    let allowed = c
+        .app()
+        .db
+        .read(move |conn| campfire_db::models::agent_access::receives_events(conn, agent_id))
+        .await
+        .map_err(db_error)?;
+    require_capability(c, allowed, "read_messages")
+}
+
+fn require_capability(c: &mut Ctx, allowed: bool, capability: &str) -> Result<()> {
     if !allowed {
         return halt(c.render(
             StatusCode::FORBIDDEN,

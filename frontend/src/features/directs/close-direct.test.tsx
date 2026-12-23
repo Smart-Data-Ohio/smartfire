@@ -182,6 +182,29 @@ describe("a DM's sidebar row", () => {
     expect(await screen.findByText(`${name}: On it`)).toBeTruthy();
   });
 
+  it("doesn't preview what someone you ignore wrote", async () => {
+    const row = rowOf(ONE_TO_ONE);
+    const userId = SEED_IDS.bot;
+    const last = { creatorId: userId, excerpt: "On it", createdAt: "2026-10-01T12:00:00Z" };
+
+    await mount("/", () => (
+      <ul>
+        <SidebarRow row={{ ...row, lastMessage: last }} selected={false} preview />
+      </ul>
+    ));
+    act(() => {
+      mutations.applyBlockState({
+        viewerId: store.getState().me?.user.id ?? 0,
+        userId,
+        ignoredByMe: true,
+        revision: 1,
+      });
+    });
+
+    expect(await screen.findByText("Message from someone you ignore")).toBeTruthy();
+    expect(screen.queryByText(/On it/)).toBeNull();
+  });
+
   it("offers a close button on 1:1 and group DMs, not on notes or channels", async () => {
     const rows = [ONE_TO_ONE, GROUP, notesId, CHANNEL].map(rowOf);
 

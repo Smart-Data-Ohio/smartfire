@@ -57,6 +57,30 @@ fn personal_agent_model_rejects_non_chat_and_roomless_grants() {
 }
 
 #[test]
+fn personal_agent_reads_owner_dms_without_receiving_events_from_them() {
+    let t = personal();
+    t.write(|tx| {
+        let agent = id("bender_agent");
+        assert!(access::has_capability_anywhere(
+            tx.conn(),
+            agent,
+            "read_messages"
+        )?);
+        assert!(!access::receives_events(tx.conn(), agent)?);
+
+        grant(tx, "read_messages", Some(id("watercooler")))?;
+        assert!(access::receives_events(tx.conn(), agent)?);
+
+        tx.conn()
+            .execute("DELETE FROM agent_grants WHERE agent_id=?", [agent])?;
+        assert!(!access::receives_events(tx.conn(), agent)?);
+        Room::find_or_create_direct_for(tx, &[id("bender"), id("david")], id("david"))?;
+        assert!(access::receives_events(tx.conn(), agent)?);
+        Ok(())
+    });
+}
+
+#[test]
 fn personal_agent_database_rejects_non_chat_grants() {
     let t = personal();
     t.write(|tx| {

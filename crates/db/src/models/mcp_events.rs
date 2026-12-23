@@ -147,7 +147,7 @@ pub fn principal_live(
 }
 pub fn can_subscribe(conn: &Connection, agent: i64, arguments: &Arguments) -> Result<bool> {
     let Some(rooms) = &arguments.room_ids else {
-        return super::agent_access::has_capability_anywhere(conn, agent, "read_messages");
+        return super::agent_access::receives_events(conn, agent);
     };
     let capability = super::agent_access::event_capability_sql("?1", "r.id", "'read_messages'");
     for room in rooms {

@@ -66,7 +66,7 @@ pub fn message(p: &Presenter<'_>, message: &Message, viewer: &User, base: &str) 
         };
         let source = source
             .map(|source| {
-                campfire_db::message_quote::content_visible(p.conn, &source, viewer.id)
+                quoted_content_visible(p, &source, viewer.id)
                     .map(|visible| visible.then_some(source))
             })
             .transpose()?
@@ -192,6 +192,20 @@ pub fn actions(p: &Presenter<'_>, message: &Message, viewer: &User, base: &str) 
         result["saved_item_url"] = format!("{base}/saved/{}.json", saved.id).into();
     }
     Ok(result)
+}
+
+/// `message_quote::content_visible`, asked once for each room or thread quoted from.
+fn quoted_content_visible(p: &Presenter<'_>, source: &Message, viewer: i64) -> Result<bool> {
+    if source.system_note {
+        return Ok(false);
+    }
+    let place = (viewer, source.room_id, source.thread_id);
+    if let Some(&visible) = p.quoted_places.borrow().get(&place) {
+        return Ok(visible);
+    }
+    let visible = campfire_db::message_quote::content_visible(p.conn, source, viewer)?;
+    p.quoted_places.borrow_mut().insert(place, visible);
+    Ok(visible)
 }
 
 fn payload_room(p: &Presenter<'_>, id: i64) -> Result<campfire_db::Room> {

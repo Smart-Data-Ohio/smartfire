@@ -1,4 +1,4 @@
-use super::{EventPolling, agent_api, concerns, ensure_anywhere, field, ruby_i64};
+use super::{EventPolling, agent_api, concerns, ensure_events, field, ruby_i64};
 use crate::app::{App, AppCtx};
 use axum::body::{Body, Bytes};
 use campfire_app::state::agent_streams::{Permit, Timing};
@@ -19,7 +19,7 @@ pub async fn event_stream(c: &mut Ctx) -> Result {
     c.params
         .insert("format", campfire_kit::Param::Str("json".into()));
     let identity = agent_api::require_token(c, false).await?;
-    ensure_anywhere(c, identity.agent_id, "read_messages").await?;
+    ensure_events(c, identity.agent_id).await?;
     agent_api::throttle(c, 120, "agents/events", "stream")?;
     agent_api::no_store(c);
     let Some(permit) = c.app().agent_event_streams.acquire(identity.credential_id) else {
@@ -225,8 +225,7 @@ async fn monitor(
                         && current.credential_id == identity.credential_id
                         && !current.paused
                 });
-            let allowed = authenticated
-                && agent_access::has_capability_anywhere(conn, identity.agent_id, "read_messages")?;
+            let allowed = authenticated && agent_access::receives_events(conn, identity.agent_id)?;
             Ok((allowed, checked_at))
         });
         let allowed = tokio::select! {
