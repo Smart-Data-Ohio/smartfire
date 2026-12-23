@@ -1,5 +1,5 @@
 """Boots a built server on a copy of a bench/api/seed dataset, for the benchmarks beside it."""
-import base64, hashlib, hmac, http.client, json, os, shutil, signal, subprocess, sys, tempfile, time
+import base64, ctypes, hashlib, hmac, http.client, json, os, platform, shutil, signal, struct, subprocess, sys, tempfile, time
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 
@@ -19,6 +19,16 @@ def session_cookie(token):
     return f"{value}--{hmac.new(key, value.encode(), hashlib.sha1).hexdigest()}".replace("=", "%3D").replace("+", "%2B").replace("/", "%2F")
 
 
+def cycle_counter(pid):
+    """A descriptor counting `pid`'s user-mode CPU cycles, threads it starts included, or None where
+    the kernel or machine has none. Unlike CPU time, they don't depend on the clock's speed."""
+    call = {"x86_64": 298, "aarch64": 241}.get(platform.machine())
+    # perf_event_attr: hardware cycles, inherit | exclude_kernel | exclude_hv.
+    attributes = struct.pack("=IIQQQQQ", 0, 112, 0, 0, 0, 0, 1 << 1 | 1 << 5 | 1 << 6).ljust(112, b"\0")
+    descriptor = call and ctypes.CDLL(None).syscall(call, attributes, pid, -1, -1, 0)
+    return descriptor if descriptor and descriptor > 0 else None
+
+
 class Server:
     def __init__(self, binary, dataset, port):
         self.port = port
@@ -30,6 +40,7 @@ class Server:
                    RAILS_LOG_LEVEL="warn", WEB_CONCURRENCY="4", JOB_CONCURRENCY="1")
         self.log = open(self.work + "/server.log", "w")
         self.process = subprocess.Popen([binary, "server"], cwd=self.work, env=env, stdout=self.log, stderr=self.log)
+        self.counter = cycle_counter(self.process.pid)
 
     def __enter__(self):
         client = Client(self.port)
@@ -60,6 +71,10 @@ class Server:
             except (FileNotFoundError, ProcessLookupError):
                 pass
         return total / 1e6
+
+    def cycles(self):
+        """Millions of user-mode CPU cycles so far (see `cycle_counter`), or NaN."""
+        return struct.unpack("Q", os.read(self.counter, 8))[0] / 1e6 if self.counter else float("nan")
 
     def rss(self):
         return next(int(line.split()[1]) / 1024 for line in open(f"/proc/{self.process.pid}/status") if line.startswith("VmRSS"))

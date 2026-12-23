@@ -22,6 +22,7 @@ use jiff::SignedDuration;
 
 use crate::dto;
 
+mod access;
 mod sidebar;
 
 /// Renders the twins the broadcast points publish. Holds the app weakly: the app holds it.
@@ -396,6 +397,7 @@ pub struct Handler {
     app: Weak<AppState>,
     /// The database's, shared with the classic `PresenceChannel`.
     room_counts: Arc<RoomCounts>,
+    access: Arc<access::AccessReads>,
 }
 
 impl Handler {
@@ -403,6 +405,7 @@ impl Handler {
         Self {
             app: Arc::downgrade(app),
             room_counts: app.db.room_counts().clone(),
+            access: Arc::default(),
         }
     }
 }
@@ -425,6 +428,7 @@ impl SyncHandler<CableUser> for Handler {
             user,
             connection: self.room_counts.next_connection(),
             room_counts: self.room_counts.clone(),
+            access: self.access.clone(),
             lease: None,
             device_class: device_class.map(dto::device_class),
             present: BTreeMap::new(),
@@ -448,6 +452,7 @@ pub struct Session {
     /// This connection's number in `room_counts`.
     connection: u64,
     room_counts: Arc<RoomCounts>,
+    access: Arc<access::AccessReads>,
     lease: Option<WorkspacePresenceLease>,
     device_class: Option<campfire_db::DeviceClass>,
     /// The rooms the person is looking at (at most [`MAX_PRESENT_ROOMS`], each one they're a
@@ -816,6 +821,15 @@ struct BatchIds {
     scheduled: BTreeSet<i64>,
 }
 
+impl BatchIds {
+    fn rooms_only(&self) -> bool {
+        self.copies.is_empty()
+            && self.threads.is_empty()
+            && self.pins.is_empty()
+            && self.scheduled.is_empty()
+    }
+}
+
 impl ViewerAccess {
     fn load(
         conn: &campfire_db::Snapshot<'_>,
@@ -980,9 +994,8 @@ impl SyncSession for Session {
         }
         let viewer = self.user.id;
         let access = if let Some(app) = self.app.upgrade() {
-            let render_app = app.clone();
-            app.db
-                .read_snapshot(move |conn| ViewerAccess::load(conn, &render_app, viewer, ids))
+            self.access
+                .load(&app, viewer, ids)
                 .await
                 .unwrap_or_else(|error| {
                     tracing::warn!(%error, "sync: batch delivery not authorized");

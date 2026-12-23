@@ -1,5 +1,5 @@
 use crate::sql::query_all;
-use crate::{Connection, Errors, Result, Timestamp, Tx, User};
+use crate::{CachedStatements, Connection, Errors, Result, Timestamp, Tx, User};
 use rusqlite::params;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,7 +47,7 @@ impl UserBlock {
                 [viewer],
             )?;
         }
-        Ok(tx.conn().query_row(
+        Ok(tx.conn().query_row_cached(
             "SELECT activity_revision FROM users WHERE id=?",
             [viewer],
             |row| row.get(0),

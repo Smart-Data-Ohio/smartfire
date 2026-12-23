@@ -39,8 +39,11 @@ pub struct SyncConfig {
     pub ring_capacity: usize,
     /// How long an event stays replayable at most.
     pub ring_max_age: Duration,
-    /// How long a connection holds events before writing them as one batch.
+    /// The least time between two batches to one connection: events in between go out together.
     pub flush_interval: Duration,
+    /// How long a connection that has been quiet for [`Self::flush_interval`] holds its next
+    /// event, for the others the same action publishes.
+    pub flush_settle: Duration,
     /// Events per batch at most; this many pending go out at once.
     pub flush_max: usize,
     /// A `ping` goes out after this long without any other frame.
@@ -59,6 +62,7 @@ impl Default for SyncConfig {
             ring_capacity: 20_000,
             ring_max_age: Duration::from_secs(15 * 60),
             flush_interval: Duration::from_millis(25),
+            flush_settle: Duration::from_millis(2),
             flush_max: 64,
             ping_after: Duration::from_secs(15),
             hello_timeout: Duration::from_secs(10),

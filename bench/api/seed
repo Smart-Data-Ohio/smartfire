@@ -6,7 +6,7 @@
 Everything is generated from a fixed random seed. The frozen seed's people, rooms and messages stay,
 so its sign-in (labels.json) works. Bulk rows go in with the triggers dropped, then put back.
 """
-import argparse, datetime, json, os, random, shutil, sqlite3
+import argparse, datetime, hashlib, json, os, random, shutil, sqlite3
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 p = argparse.ArgumentParser()
@@ -74,11 +74,17 @@ for i in range(a.rooms):
     db.execute("INSERT INTO rooms(id,name,type,creator_id,created_at,updated_at) VALUES (?,?,?,?,?,?)",
                (rid, f"room-{i:02}", kind, david, stamp(SPAN), stamp(3600)))
     rooms.append((rid, members, 40 if i == 0 else 12 if i < 6 else 2))
+keys = {key for (key,) in db.execute("SELECT direct_member_key FROM rooms WHERE direct_member_key IS NOT NULL")}
 for i in range(260):
     rid = 3_000_000 + i
     members = [david, people[1 + i]] if i < 60 else rng.sample(people[1:], rng.choice([2, 2, 2, 3, 5]))
-    db.execute("INSERT INTO rooms(id,type,creator_id,created_at,updated_at) VALUES (?,'Rooms::Direct',?,?,?)",
-               (rid, members[0], stamp(SPAN), stamp(3600)))
+    # Room::direct_member_key_for
+    key = "dm:" + hashlib.sha256(",".join(map(str, sorted(members))).encode()).hexdigest()
+    if key in keys:
+        key += f"#{rid}"
+    keys.add(key)
+    db.execute("INSERT INTO rooms(id,type,creator_id,direct_member_key,created_at,updated_at) VALUES (?,'Rooms::Direct',?,?,?,?)",
+               (rid, members[0], key, stamp(SPAN), stamp(3600)))
     rooms.append((rid, members, 1))
 
 BASE = 1_000_000_000

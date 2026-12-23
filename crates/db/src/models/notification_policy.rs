@@ -1,8 +1,8 @@
 //! Notifications::Policy: a pure decision over preloaded status/membership data.
 use super::user_status_settings::UserStatusSettings;
-use crate::sql::{placeholders, query_all, query_one};
+use crate::sql::{CachedStatements, placeholders, query_all, query_one};
 use crate::{Involvement, Membership, Result, Room, ThreadInvolvement, Timestamp};
-use rusqlite::Connection;
+use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -155,7 +155,7 @@ pub struct NotificationPreferences {
 
 impl NotificationPreferences {
     pub fn load(conn: &Connection, user_id: i64) -> Result<Self> {
-        let (raw, revision): (Option<String>, i64) = conn.query_row(
+        let (raw, revision): (Option<String>, i64) = conn.query_row_cached(
             "SELECT inbox_preferences,activity_revision FROM users WHERE id=?",
             [user_id],
             |r| Ok((r.get(0)?, r.get(1)?)),
@@ -502,18 +502,13 @@ pub fn dnd_exceptions_for(
     let Some(sender_id) = sender_id.filter(|_| !ids.is_empty()) else {
         return Ok(HashSet::new());
     };
-    let sql = format!(
-        "SELECT user_id FROM dnd_allowed_users WHERE allowed_user_id=? AND user_id IN ({})",
-        placeholders(ids.len())
-    );
-    let values: Vec<i64> = std::iter::once(sender_id)
-        .chain(ids.iter().copied())
-        .collect();
-    Ok(
-        query_all(conn, &sql, rusqlite::params_from_iter(values), |row| {
-            row.get(0)
-        })?
-        .into_iter()
-        .collect(),
-    )
+    Ok(query_all(
+        conn,
+        "SELECT user_id FROM dnd_allowed_users WHERE allowed_user_id=? \
+         AND user_id IN (SELECT value FROM json_each(?))",
+        params![sender_id, serde_json::json!(ids).to_string()],
+        |row| row.get(0),
+    )?
+    .into_iter()
+    .collect())
 }

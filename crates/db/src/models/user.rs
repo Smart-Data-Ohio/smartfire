@@ -16,7 +16,7 @@ use crate::database::{Snapshot, Tx};
 use crate::error::{OptionalExt, Result};
 use crate::events::Event;
 use crate::models::{Ban, Membership, Message, OpenRoomGrants, Session, Webhook};
-use crate::sql::{self, CachedStatements, query_all, query_one};
+use crate::sql::{self, CachedStatements, field, query_all, query_one};
 use crate::time::Timestamp;
 
 pub mod presentation;
@@ -237,7 +237,11 @@ impl User {
     pub(crate) fn from_prefixed_row(row: &Row<'_>, prefix: &str) -> rusqlite::Result<Self> {
         macro_rules! field {
             ($name:literal) => {
-                row.get(format!("{prefix}{}", $name).as_str())?
+                if prefix.is_empty() {
+                    field(row, $name)?
+                } else {
+                    row.get(format!("{prefix}{}", $name).as_str())?
+                }
             };
         }
         Ok(Self {
@@ -694,7 +698,7 @@ impl User {
 
     pub fn saved_time_zone(conn: &Connection, user_id: i64) -> Result<Option<String>> {
         Ok(
-            conn.query_row("SELECT time_zone FROM users WHERE id=?", [user_id], |row| {
+            conn.query_row_cached("SELECT time_zone FROM users WHERE id=?", [user_id], |row| {
                 row.get(0)
             })?,
         )
@@ -752,7 +756,7 @@ impl User {
             .map(|zone| zone.filter(|value| !campfire_richtext::ruby::is_blank(value)));
         let current_zone: Option<String> =
             tx.conn()
-                .query_row("SELECT time_zone FROM users WHERE id=?", [self.id], |r| {
+                .query_row_cached("SELECT time_zone FROM users WHERE id=?", [self.id], |r| {
                     r.get(0)
                 })?;
         // Rails validates the effective zone on every save, including an unchanged

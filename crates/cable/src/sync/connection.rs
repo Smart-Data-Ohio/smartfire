@@ -214,6 +214,7 @@ pub(crate) async fn run<U: Identified + Send + Sync + 'static>(
         keys: HashSet::new(),
         batch_len: 0,
         flush_at: None,
+        flushed_at: None,
         cursor: 0,
         last_sent: Instant::now(),
     };
@@ -406,6 +407,8 @@ struct Connection<U> {
     batch_len: usize,
     /// When the pending events must go out, once there are any.
     flush_at: Option<Instant>,
+    /// When the last batch went out.
+    flushed_at: Option<Instant>,
     /// The latest sequence read from the ring.
     cursor: u64,
     last_sent: Instant,
@@ -528,7 +531,12 @@ impl<U> Connection<U> {
         }
         self.pending.push(entry);
         if self.flush_at.is_none() {
-            self.flush_at = Some(Instant::now() + self.engine.ring.config().flush_interval);
+            let config = self.engine.ring.config();
+            let settled = Instant::now() + config.flush_settle;
+            self.flush_at = Some(match self.flushed_at {
+                Some(at) => settled.max(at + config.flush_interval),
+                None => settled,
+            });
         }
     }
 
@@ -567,6 +575,9 @@ impl<U> Connection<U> {
     /// Coalesce only after applying any disconnect cutoff. The last entry for each key
     /// consumes it, so the count used by full() doubles as the set used at flush.
     async fn take_batches(&mut self) -> Vec<Frame> {
+        if !self.pending.is_empty() {
+            self.flushed_at = Some(Instant::now());
+        }
         self.flush_at = None;
         let max = self.engine.ring.config().flush_max.max(1);
         let mut outgoing = Vec::with_capacity(self.batch_len);
@@ -695,6 +706,8 @@ fn conversation_topic(topic: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
+
     use crate::sync::{Audience, Ring, SyncConfig, SyncHandler, SyncPublication, SyncSession};
 
     struct Nobody;
@@ -746,6 +759,7 @@ mod tests {
             keys: HashSet::new(),
             batch_len: 0,
             flush_at: None,
+            flushed_at: None,
             cursor: 0,
             last_sent: Instant::now(),
         }
@@ -1241,6 +1255,28 @@ mod tests {
         for frame in &frames {
             serde_json::from_str::<ServerFrame>(frame.as_str()).expect("a contract frame");
         }
+    }
+
+    #[tokio::test]
+    async fn a_quiet_connection_sends_soon_and_a_busy_one_once_an_interval() {
+        let mut connection = connection(SyncConfig {
+            flush_interval: Duration::from_secs(60),
+            ..SyncConfig::default()
+        });
+        publish(&connection, 1, Audience::Everyone);
+        connection.catch_up(false);
+        let settle = SyncConfig::default().flush_settle;
+        assert!(connection.flush_at.unwrap() <= Instant::now() + settle);
+        assert_eq!(connection.take_batches().await.len(), 1);
+
+        let sent = connection.flushed_at.unwrap();
+        for seq in [2, 3] {
+            publish(&connection, seq, Audience::Everyone);
+            connection.catch_up(false);
+            assert_eq!(connection.flush_at, Some(sent + Duration::from_secs(60)));
+        }
+        assert_eq!(connection.take_batches().await.len(), 1);
+        assert!(connection.flush_at.is_none() && connection.flushed_at > Some(sent));
     }
 
     #[test]

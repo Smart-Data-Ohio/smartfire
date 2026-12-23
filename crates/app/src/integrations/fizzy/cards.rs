@@ -1,6 +1,6 @@
 //! `Fizzy::{Card, CardCache, CardReferenceSync}`. Shared references, private viewer payloads.
 use super::{accounts::Account, client, urls};
-use campfire_db::{Connection, Errors, Event, Message, Result, Timestamp, Tx, User};
+use campfire_db::{CachedStatements, Connection, Errors, Event, Message, Result, Timestamp, Tx, User};
 use jiff::SignedDuration;
 use rails_compat::ar_encryption::ArEncryption;
 use rusqlite::{OptionalExtension, params};
@@ -61,7 +61,7 @@ impl Card {
         if ids.is_empty() {
             return Ok(result);
         }
-        let mut query = conn.prepare("SELECT c.*, r.message_id AS referenced_message_id FROM fizzy_cards c JOIN fizzy_card_references r ON r.fizzy_card_id=c.id WHERE r.message_id IN (SELECT value FROM json_each(?)) ORDER BY r.message_id,c.account_id,c.number")?;
+        let mut query = conn.prepare_cached("SELECT c.*, r.message_id AS referenced_message_id FROM fizzy_cards c JOIN fizzy_card_references r ON r.fizzy_card_id=c.id WHERE r.message_id IN (SELECT value FROM json_each(?)) ORDER BY r.message_id,c.account_id,c.number")?;
         for row in query.query_map([serde_json::json!(ids).to_string()], |row| {
             Ok((
                 row.get::<_, i64>("referenced_message_id")?,
@@ -198,7 +198,7 @@ pub fn sync_message(
         .iter()
         .map(|r| Card::for_reference(tx, &r.account_id, r.number))
         .collect::<Result<Vec<_>>>()?;
-    tx.conn().execute(
+    tx.conn().execute_cached(
         "DELETE FROM fizzy_card_references WHERE message_id=? AND fizzy_card_id NOT IN (SELECT value FROM json_each(?))",
         params![message.id, serde_json::json!(cards.iter().map(|card| card.id).collect::<Vec<_>>()).to_string()],
     )?;

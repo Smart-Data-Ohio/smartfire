@@ -1,5 +1,6 @@
 //! The signed-in person's request facts: their time zone and their persisted preferences.
 
+use campfire_db::CachedStatements;
 use campfire_kit::{Ctx, Error, Result};
 use campfire_presentation::layouts::UserPreferences;
 use campfire_presentation::time::Zone;
@@ -25,7 +26,7 @@ pub async fn time_zone(c: &Ctx) -> Result<Zone> {
         .db
         .read(move |conn| {
             Ok(
-                conn.query_row("SELECT time_zone FROM users WHERE id=?", [id], |row| {
+                conn.query_row_cached("SELECT time_zone FROM users WHERE id=?", [id], |row| {
                     row.get(0)
                 })?,
             )

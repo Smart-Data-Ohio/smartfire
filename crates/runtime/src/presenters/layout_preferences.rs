@@ -1,7 +1,7 @@
 //! Read-only application-layout projections from the persisted owner settings.
 //! WS17 supplies the notification/status domain; WS14g replaces the raw Calendar/Google
 //! cache reads with its typed APIs. This adapter neither refreshes caches nor decrypts tokens.
-use campfire_db::{Connection, Result, Timestamp};
+use campfire_db::{CachedStatements, Connection, Result, Timestamp};
 use campfire_presentation::layouts::{NotificationSounds, UserPreferences};
 use rusqlite::OptionalExtension;
 
@@ -114,7 +114,7 @@ impl LoadedPreferences {
 }
 
 pub fn for_user(conn: &Connection, user_id: i64, now: jiff::Timestamp) -> Result<UserPreferences> {
-    let loaded = conn.query_row("SELECT * FROM users WHERE id=?", [user_id], |row| {
+    let loaded = conn.query_row_cached("SELECT * FROM users WHERE id=?", [user_id], |row| {
         LoadedPreferences::from_row(row, now)
     })?;
     loaded.load(conn)

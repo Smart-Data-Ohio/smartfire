@@ -66,7 +66,7 @@ impl UserExtras {
         let custom_titles: HashMap<String, String> = if icon_users.is_empty() {
             HashMap::new()
         } else {
-            conn.prepare("SELECT name,title FROM workspace_icons")?
+            conn.prepare_cached("SELECT name,title FROM workspace_icons")?
                 .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
                 .collect::<rusqlite::Result<_>>()?
         };

@@ -1,8 +1,9 @@
 //! ActivityItem.accessible_to and ActivityItemsController's ordered/filter/cursor query.
 use std::collections::BTreeSet;
+use std::sync::LazyLock;
 
 use crate::database::Tx;
-use crate::sql::query_all;
+use crate::sql::{CachedStatements, query_all};
 use crate::{ActivityItem, Connection, Result, Timestamp, User};
 use rusqlite::types::Value;
 
@@ -25,7 +26,13 @@ pub struct ActivityUnread {
     pub evaluated_at: Timestamp,
 }
 
-fn authorized_sql() -> String {
+/// The access queries are long and assembled from parts, so each is put together once.
+fn authorized_sql() -> &'static str {
+    static SQL: LazyLock<String> = LazyLock::new(build_authorized_sql);
+    &SQL
+}
+
+fn build_authorized_sql() -> String {
     let mut sql = include_str!("access.sql").to_owned();
     for (marker, expression) in [
         ("MESSAGE_THREAD_ACCESS", "activity_messages.thread_id"),
@@ -44,13 +51,28 @@ fn authorized_sql() -> String {
     sql
 }
 
-fn access_sql() -> String {
-    let visible =
-        crate::models::ignore_policy::visible_sql("activity_items.user_id", activity_author_sql());
-    format!(
-        "{} AND (activity_items.source_type = 'SavedItem' OR {visible})",
-        authorized_sql()
-    )
+fn access_sql() -> &'static str {
+    static SQL: LazyLock<String> = LazyLock::new(|| {
+        let visible = crate::models::ignore_policy::visible_sql(
+            "activity_items.user_id",
+            activity_author_sql(),
+        );
+        format!(
+            "{} AND (activity_items.source_type = 'SavedItem' OR {visible})",
+            authorized_sql()
+        )
+    });
+    &SQL
+}
+
+/// How many unread, unmuted items `?1` can see at `?2`.
+fn unread_count_sql() -> &'static str {
+    static SQL: LazyLock<String> = LazyLock::new(|| {
+        access_sql().replacen("SELECT activity_items.*", "SELECT COUNT(*)", 1)
+            + &unread_activity_sql()
+            + &unmuted_activity_sql()
+    });
+    &SQL
 }
 
 fn activity_author_sql() -> &'static str {
@@ -89,12 +111,12 @@ impl ActivityItem {
         user_id: i64,
         now: Timestamp,
     ) -> Result<ActivityUnread> {
-        let count = access_sql().replacen("SELECT activity_items.*", "SELECT COUNT(*)", 1)
-            + &unread_activity_sql()
-            + &unmuted_activity_sql();
-        let sql = format!("SELECT ({count}), activity_revision FROM users WHERE id = ?1");
+        static SQL: LazyLock<String> = LazyLock::new(|| {
+            let count = unread_count_sql();
+            format!("SELECT ({count}), activity_revision FROM users WHERE id = ?1")
+        });
         Ok(
-            crate::sql::query_one(conn, &sql, rusqlite::params![user_id, now], |row| {
+            crate::sql::query_one(conn, &SQL, rusqlite::params![user_id, now], |row| {
                 Ok(ActivityUnread {
                     count: row.get(0)?,
                     revision: row.get(1)?,
@@ -134,10 +156,11 @@ impl ActivityItem {
         if !user.is_active() || user.is_bot() {
             return Ok(0);
         }
-        let sql = access_sql().replacen("SELECT activity_items.*", "SELECT COUNT(*)", 1)
-            + &unread_activity_sql()
-            + &unmuted_activity_sql();
-        Ok(conn.query_row(&sql, rusqlite::params![user.id, now], |row| row.get(0))?)
+        Ok(
+            conn.query_row_cached(unread_count_sql(), rusqlite::params![user.id, now], |row| {
+                row.get(0)
+            })?,
+        )
     }
 
     pub fn query_accessible(
@@ -180,7 +203,7 @@ impl ActivityItem {
         query: &ActivityQuery<'_>,
         key: Option<(crate::Timestamp, i64)>,
     ) -> Result<Vec<Self>> {
-        let mut sql = access_sql();
+        let mut sql = access_sql().to_owned();
         let mut values = vec![Value::Integer(user.id)];
         if let Some((updated_at, id)) = key {
             sql.push_str(" AND (activity_items.updated_at < ? OR (activity_items.updated_at = ? AND activity_items.id < ?))");
@@ -256,7 +279,7 @@ impl ActivityItem {
         // Unfiltered authorized active `huddle_started` items (independent of `read_at` so
         // repeated mark-all-read calls allocate identical global ring slots whether the caller is
         // ignored or not, since ignored rows keep `read_at IS NULL` in SQLite).
-        let huddle_sql = authorized_sql()
+        let huddle_sql = authorized_sql().to_owned()
             + " AND activity_items.source_type = 'HuddleGrant' \
                AND activity_items.event_type = 'huddle_started' \
                AND activity_items.handled_at IS NULL \

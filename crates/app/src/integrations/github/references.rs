@@ -1,6 +1,6 @@
 //! GitHub reference reconciliation registered on Message's create/edit hooks.
 use super::{blank, jobs::FetchPullRequestJob};
-use campfire_db::{Event, Message, Tx};
+use campfire_db::{CachedStatements, Event, Message, Tx};
 use rusqlite::{OptionalExtension, params};
 use std::sync::LazyLock;
 static URL: LazyLock<regex::Regex> = LazyLock::new(|| {
@@ -59,7 +59,7 @@ pub fn sync(tx: &mut Tx<'_>, message: &Message, enqueue_fetches: bool) -> campfi
             })?;
         prs.push(super::pull_requests::PullRequest::for_reference(tx, &owner, &repo, number)?.id);
     }
-    tx.conn().execute(
+    tx.conn().execute_cached(
         "DELETE FROM github_pull_request_references WHERE message_id=? AND github_pull_request_id NOT IN (SELECT value FROM json_each(?))",
         params![message.id, serde_json::json!(prs).to_string()],
     )?;

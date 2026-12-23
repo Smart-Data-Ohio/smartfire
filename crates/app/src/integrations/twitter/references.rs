@@ -1,6 +1,6 @@
 //! `Twitter::PostReferenceSync` and `PostReferenceBackfill`: no HTTP or network fetches.
 use super::{post::Post, urls};
-use campfire_db::{Connection, Env, Message, Result, Tx, run_write};
+use campfire_db::{CachedStatements, Connection, Env, Message, Result, Tx, run_write};
 use rusqlite::params;
 pub fn sync_message(tx: &mut Tx<'_>, message: &Message, enqueue: bool) -> Result<()> {
     let html = message.body_html(tx.conn())?.unwrap_or_default();
@@ -24,7 +24,7 @@ pub fn sync_message(tx: &mut Tx<'_>, message: &Message, enqueue: bool) -> Result
         );
         posts.push(Post::for_reference(tx, &reference.post_id, Some(&url))?);
     }
-    tx.conn().execute(
+    tx.conn().execute_cached(
         "DELETE FROM twitter_post_references WHERE message_id=? AND twitter_post_id NOT IN (SELECT value FROM json_each(?))",
         params![message.id, serde_json::json!(posts.iter().map(|post| post.id).collect::<Vec<_>>()).to_string()],
     )?;

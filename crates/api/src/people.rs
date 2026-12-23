@@ -6,7 +6,7 @@ use axum::Router;
 use axum::routing::{get, post, put};
 use campfire_api_types as api;
 use campfire_app::app::AppCtx;
-use campfire_db::User;
+use campfire_db::{CachedStatements, User};
 use campfire_db::models::user::presentation;
 use campfire_db::models::{ignore_policy, user_block::UserBlock};
 use campfire_kit::{Ctx, Error, Kit, Param, Result, StatusCode, action};
@@ -67,7 +67,7 @@ async fn list_blocks(c: &mut Ctx) -> Result {
                 records.iter().map(|record| record.blocked_id),
                 now,
             )?;
-            let revision = conn.query_row(
+            let revision = conn.query_row_cached(
                 "SELECT activity_revision FROM users WHERE id=?",
                 [viewer],
                 |row| row.get(0),

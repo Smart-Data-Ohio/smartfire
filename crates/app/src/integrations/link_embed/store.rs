@@ -194,7 +194,7 @@ impl Reference {
             .unwrap_or(&self.embed.normalized_url)
     }
     pub fn for_message(conn: &Connection, message: &Message) -> Result<Vec<Self>> {
-        let mut query = conn.prepare("SELECT r.id AS reference_id, r.message_id, r.url AS reference_url, r.position, e.* FROM link_embed_references r JOIN link_embeds e ON e.id = r.link_embed_id WHERE r.message_id=? ORDER BY r.position, r.id")?;
+        let mut query = conn.prepare_cached("SELECT r.id AS reference_id, r.message_id, r.url AS reference_url, r.position, e.* FROM link_embed_references r JOIN link_embeds e ON e.id = r.link_embed_id WHERE r.message_id=? ORDER BY r.position, r.id")?;
         Ok(query
             .query_map([message.id], |row| {
                 Ok(Self {
@@ -217,7 +217,7 @@ impl Reference {
         if ids.is_empty() {
             return Ok(result);
         }
-        let mut query = conn.prepare("SELECT r.id AS reference_id, r.message_id, r.url AS reference_url, r.position, e.* FROM link_embed_references r JOIN link_embeds e ON e.id = r.link_embed_id WHERE r.message_id IN (SELECT value FROM json_each(?)) ORDER BY r.message_id,r.position,r.id")?;
+        let mut query = conn.prepare_cached("SELECT r.id AS reference_id, r.message_id, r.url AS reference_url, r.position, e.* FROM link_embed_references r JOIN link_embeds e ON e.id = r.link_embed_id WHERE r.message_id IN (SELECT value FROM json_each(?)) ORDER BY r.message_id,r.position,r.id")?;
         for reference in query.query_map([serde_json::json!(ids).to_string()], |row| {
             Ok(Self {
                 id: row.get("reference_id")?,

@@ -1,4 +1,7 @@
-use rusqlite::{Connection, Params, Row};
+use std::cell::RefCell;
+
+use rusqlite::types::FromSql;
+use rusqlite::{Connection, Params, Row, Statement};
 
 use crate::error::Result;
 
@@ -43,8 +46,73 @@ pub fn query_all<T>(
     map: impl FnMut(&Row<'_>) -> rusqlite::Result<T>,
 ) -> Result<Vec<T>> {
     let mut stmt = conn.prepare_cached(sql)?;
+    let _columns = Columns::enter(&stmt);
     let rows = stmt.query_map(params, map)?;
     Ok(rows.collect::<rusqlite::Result<Vec<T>>>()?)
+}
+
+/// `row.get(name)`, finding each name's column once per [`query_all`] rather than once per row:
+/// `Row::get` compares the name with every column's before it.
+pub fn field<T: FromSql>(row: &Row<'_>, name: &'static str) -> rusqlite::Result<T> {
+    let index = COLUMNS.with_borrow_mut(|columns| match columns {
+        Some(columns) => columns.index(row.as_ref(), name),
+        None => row.as_ref().column_index(name),
+    })?;
+    row.get(index)
+}
+
+thread_local! {
+    static COLUMNS: RefCell<Option<Columns>> = const { RefCell::new(None) };
+}
+
+/// The columns found so far in the statement the innermost running [`query_all`] reads.
+struct Columns {
+    /// Its address, which no other statement has while that `query_all` holds it.
+    statement: usize,
+    found: Vec<(&'static str, usize)>,
+    /// Where the next name probably is: a type reads its fields in one order for every row.
+    next: usize,
+}
+
+impl Columns {
+    fn enter(statement: &Statement<'_>) -> ColumnsScope {
+        ColumnsScope(COLUMNS.replace(Some(Self {
+            statement: std::ptr::from_ref(statement).addr(),
+            found: Vec::new(),
+            next: 0,
+        })))
+    }
+
+    fn index(&mut self, statement: &Statement<'_>, name: &'static str) -> rusqlite::Result<usize> {
+        if self.statement != std::ptr::from_ref(statement).addr() {
+            // A row of another query, made while mapping one of this one's.
+            return statement.column_index(name);
+        }
+        let at = match self.found.get(self.next) {
+            Some((found, _)) if *found == name => self.next,
+            _ => match self.found.iter().position(|(found, _)| *found == name) {
+                Some(at) => at,
+                None => {
+                    self.found.push((name, statement.column_index(name)?));
+                    self.found.len() - 1
+                }
+            },
+        };
+        self.next = at + 1;
+        if self.next == self.found.len() {
+            self.next = 0;
+        }
+        Ok(self.found[at].1)
+    }
+}
+
+/// Puts back the enclosing query's columns.
+struct ColumnsScope(Option<Columns>);
+
+impl Drop for ColumnsScope {
+    fn drop(&mut self) {
+        COLUMNS.set(self.0.take());
+    }
 }
 
 pub fn query_one<T>(
@@ -126,4 +194,35 @@ pub(crate) fn with_fixture_alphanumeric<T>(
     let value = run();
     let calls = FIXTURE_ALPHANUMERIC.with(|v| v.borrow().as_ref().unwrap().1.clone());
     (value, calls)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(row: &Row<'_>) -> rusqlite::Result<(i64, String, i64)> {
+        // Out of the columns' order, with one name that two columns have.
+        Ok((field(row, "b")?, field(row, "a")?, field(row, "b")?))
+    }
+
+    #[test]
+    fn fields_are_the_first_column_of_their_name_in_nested_queries_too() {
+        let conn = Connection::open_in_memory().unwrap();
+        let outer = "SELECT 'x' || value AS a, value AS b, 9 AS b FROM json_each('[1,2,3]')";
+        let inner = "SELECT 7 AS c, 5 AS b, 'y' AS a";
+        let rows = query_all(&conn, outer, [], |row| {
+            let before = read(row)?;
+            let one = query_one(&conn, inner, [], read).unwrap();
+            let all = query_all(&conn, inner, [], read).unwrap();
+            assert_eq!(one, Some((5, "y".to_owned(), 5)));
+            assert_eq!(all, [(5, "y".to_owned(), 5)]);
+            assert_eq!(read(row)?, before);
+            Ok(before)
+        })
+        .unwrap();
+        assert_eq!(rows, [1, 2, 3].map(|n| (n, format!("x{n}"), n)));
+        let missing = query_all(&conn, inner, [], |row| field::<i64>(row, "nope"));
+        assert!(missing.unwrap_err().to_string().contains("nope"));
+        assert!(COLUMNS.with_borrow(|columns| columns.is_none()));
+    }
 }

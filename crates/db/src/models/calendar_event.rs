@@ -176,7 +176,7 @@ impl CalendarEvent {
         // One JSON bind also bounds large message/quote pages and repeated IDs.
         let ids = serde_json::to_string(ids).expect("integer IDs serialize");
         let sql = "SELECT r.message_id,e.* FROM events e JOIN event_references r ON r.event_id=e.id JOIN messages m ON m.id=r.message_id AND m.room_id=e.room_id WHERE r.message_id IN (SELECT value FROM json_each(?1)) ORDER BY e.starts_at,e.id";
-        for row in conn.prepare(sql)?.query_map([ids], |row| {
+        for row in conn.prepare_cached(sql)?.query_map([ids], |row| {
             Ok((row.get::<_, i64>("message_id")?, Self::from_row(row)?))
         })? {
             let (message, event) = row?;

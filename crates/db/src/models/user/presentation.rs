@@ -32,7 +32,7 @@ pub fn card(conn: &Connection, viewer: i64, id: i64, now: Timestamp) -> Result<O
 }
 
 fn load(conn: &Connection, viewer: i64, id: Option<i64>, now: Timestamp) -> Result<Vec<Person>> {
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare_cached(
         &format!("SELECT u.*, a.id AS agent_id,a.owner_id AS agent_owner_id,{},
          a.suspended_at AS agent_suspended_at,a.last_seen_at AS agent_last_seen_at,
          EXISTS(SELECT 1 FROM user_stars s WHERE s.user_id=:viewer AND s.starred_user_id=u.id) AS starred,

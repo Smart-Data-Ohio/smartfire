@@ -34,7 +34,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::LazyLock;
 
-use campfire_db::{Boost, Connection, Message, RichText, Room, RoomType, User};
+use campfire_db::{Boost, CachedStatements, Connection, Message, RichText, Room, RoomType, User};
 use campfire_presentation::messages::json::{BoostJson, BoostMessageJson, UserJson};
 use campfire_presentation::messages::support::RubyNumber;
 use campfire_presentation::messages::support::json_time;
@@ -318,7 +318,7 @@ impl<'a> Presenter<'a> {
     pub fn use_viewer_zone(&mut self, user_id: i64) -> Result<()> {
         let zone: Option<String> =
             self.conn
-                .query_row("SELECT time_zone FROM users WHERE id=?", [user_id], |row| {
+                .query_row_cached("SELECT time_zone FROM users WHERE id=?", [user_id], |row| {
                     row.get(0)
                 })?;
         self.render_zone = campfire_presentation::time::Zone::for_user(zone.as_deref());

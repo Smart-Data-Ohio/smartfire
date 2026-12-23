@@ -192,6 +192,9 @@ impl Timestamp {
 
     /// Parses Rails' signed/extended-year UTC datetime(6) encoding.
     pub fn parse_db(text: &str) -> Option<Self> {
+        if let Some(us) = parse_ordinary(text.as_bytes()) {
+            return Some(Self::from_microsecond(us));
+        }
         let text = text
             .trim()
             .strip_suffix(" UTC")
@@ -240,6 +243,50 @@ impl Timestamp {
             .timestamp();
         Self::from_wide_shifted_jiff(ts, year.checked_sub(I512::from(proxy_year))?)
     }
+}
+
+/// Microseconds since the epoch for `YYYY-MM-DD HH:MM:SS[.ffffff]`, as nearly every stored time is
+/// written. Anything else is left to the rest of [`Timestamp::parse_db`].
+fn parse_ordinary(text: &[u8]) -> Option<i64> {
+    let number = |at: usize, digits: usize| {
+        text[at..at + digits].iter().try_fold(0i64, |n, b| {
+            b.is_ascii_digit().then(|| n * 10 + i64::from(b - b'0'))
+        })
+    };
+    let fraction = match text.len() {
+        19 => 0,
+        26 if text[19] == b'.' => number(20, 6)?,
+        _ => return None,
+    };
+    if (text[4], text[7], text[10], text[13], text[16]) != (b'-', b'-', b' ', b':', b':') {
+        return None;
+    }
+    let (year, month, day) = (number(0, 4)?, number(5, 2)?, number(8, 2)?);
+    let (hour, minute, second) = (number(11, 2)?, number(14, 2)?, number(17, 2)?);
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let month_days = match month {
+        4 | 6 | 9 | 11 => 30,
+        2 => 28 + i64::from(leap),
+        1..=12 => 31,
+        _ => return None,
+    };
+    if !(1..=9998).contains(&year)
+        || !(1..=month_days).contains(&day)
+        || hour > 23
+        || minute > 59
+        || second > 59
+    {
+        return None;
+    }
+    // Days since 1970-01-01, counting years from March so a leap day ends its year.
+    let (year, month) = if month > 2 {
+        (year, month - 3)
+    } else {
+        (year - 1, month + 9)
+    };
+    let days =
+        year * 365 + year / 4 - year / 100 + year / 400 + (month * 153 + 2) / 5 + day - 719_469;
+    Some((((days * 24 + hour) * 60 + minute) * 60 + second) * 1_000_000 + fraction)
 }
 
 impl rails_compat::datetime::TimeValue for Timestamp {
@@ -368,6 +415,40 @@ mod tests {
             ("-12026-07-04 20:30:00", "-012026-07-04T20:30:00.000Z"),
         ] {
             assert_eq!(Timestamp::parse_db(stored).unwrap().to_wire(), wire);
+        }
+    }
+
+    #[test]
+    fn ordinary_times_parse_as_the_general_parser_reads_them() {
+        for date in [
+            "0001-01-01",
+            "1900-02-28",
+            "1969-12-31",
+            "2000-02-29",
+            "2024-03-01",
+            "2026-12-31",
+            "9998-12-31",
+        ] {
+            for time in ["00:00:00", "23:59:59.999999", "07:08:09.000001"] {
+                let stored = format!("{date} {time}");
+                assert!(parse_ordinary(stored.as_bytes()).is_some(), "{stored}");
+                // The suffix keeps the second one off the quick path.
+                assert_eq!(
+                    Timestamp::parse_db(&stored),
+                    Timestamp::parse_db(&format!("{stored} UTC")),
+                    "{stored}"
+                );
+            }
+        }
+        for other in [
+            "2025-02-29 00:00:00",
+            "1900-02-29 00:00:00",
+            "2026-01-01 24:00:00",
+            "2026-01-01 00:00:60",
+            "2026-01-01T00:00:00",
+            "2026-01-01 00:00:0x",
+        ] {
+            assert_eq!(parse_ordinary(other.as_bytes()), None, "{other}");
         }
     }
 

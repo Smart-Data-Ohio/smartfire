@@ -4,7 +4,7 @@
   bench/api/run BINARY DATASET [--seconds 0.6] [--only NAME] [--json OUT]
 
 Each request runs serially on one kept-alive connection. For each it prints the median and p95
-latency, the server's CPU time per request (/proc/PID/stat, so client overhead doesn't count) and
+latency, the server's CPU time and user-mode CPU cycles per request (so client overhead doesn't count) and
 the reply size. The dataset is copied first, so runs don't affect each other.
 """
 import argparse, json, statistics, sys, time, uuid
@@ -50,7 +50,7 @@ with Server(a.binary, a.dataset, a.port) as server:
         print(server.process.pid, flush=True)
         input()
     results = {}
-    print(f"{'request':<17}{'p50 ms':>9}{'p95 ms':>9}{'cpu ms':>9}{'n':>7}{'bytes':>9}")
+    print(f"{'request':<17}{'p50 ms':>9}{'p95 ms':>9}{'cpu ms':>9}{'Mcycles':>9}{'n':>7}{'bytes':>9}")
     for name, call in calls.items():
         if a.only and not any(part in name for part in a.only.split(",")):
             continue
@@ -60,16 +60,16 @@ with Server(a.binary, a.dataset, a.port) as server:
             continue
         for _ in range(4):
             call()
-        times, started, spent = [], time.perf_counter(), cpu()
+        times, started, spent, cycles = [], time.perf_counter(), cpu(), server.cycles()
         while time.perf_counter() - started < a.seconds or len(times) < 5:
             t = time.perf_counter()
             if call()[0] != status:
                 sys.exit(f"{name} changed its answer")
             times.append((time.perf_counter() - t) * 1000)
-        spent = (cpu() - spent) / len(times)
+        spent, cycles = (cpu() - spent) / len(times), (server.cycles() - cycles) / len(times)
         times.sort()
-        results[name] = {"p50": statistics.median(times), "p95": times[int(len(times) * 0.95)], "cpu": spent, "n": len(times), "bytes": len(body)}
+        results[name] = {"p50": statistics.median(times), "p95": times[int(len(times) * 0.95)], "cpu": spent, "mcycles": cycles, "n": len(times), "bytes": len(body)}
         r = results[name]
-        print(f"{name:<17}{r['p50']:>9.2f}{r['p95']:>9.2f}{r['cpu']:>9.2f}{r['n']:>7}{r['bytes']:>9}", flush=True)
+        print(f"{name:<17}{r['p50']:>9.2f}{r['p95']:>9.2f}{r['cpu']:>9.2f}{r['mcycles']:>9.2f}{r['n']:>7}{r['bytes']:>9}", flush=True)
     if a.json:
         json.dump(results, open(a.json, "w"), indent=1)

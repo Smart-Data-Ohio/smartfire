@@ -6,7 +6,7 @@
 Prints the POST latency, the time until the last socket has the message, the server's CPU time per
 message and the bytes each message puts on the wire.
 """
-import argparse, base64, json, os, selectors, socket, statistics, struct, time, uuid
+import argparse, base64, json, os, selectors, socket, statistics, struct, time, uuid, zlib
 
 from server import Client, Server, session_cookie
 
@@ -32,6 +32,7 @@ class Screen:
         key = base64.b64encode(os.urandom(16)).decode()
         self.sock.sendall((f"GET /api/v1/sync HTTP/1.1\r\nHost: 127.0.0.1:{a.port}\r\nOrigin: http://127.0.0.1:{a.port}\r\nUpgrade: websocket\r\n"
                            f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n"
+                           "Sec-WebSocket-Extensions: permessage-deflate\r\n"
                            f"Cookie: session_token={session_cookie(f'bench-{uid}')}\r\n\r\n").encode())
         self.buffer = b""
         while b"\r\n\r\n" not in self.buffer:
@@ -43,10 +44,24 @@ class Screen:
         self.received = 0
 
     def read(self):
+        """The text of the frames that arrived, inflated as a browser would."""
         data = self.sock.recv(1 << 20)
+        if not data:
+            raise RuntimeError("a screen was disconnected")
         self.received += len(data)
-        self.buffer = self.buffer[-200:] + data
-        return self.buffer
+        self.buffer += data
+        texts = []
+        while len(self.buffer) >= 2:
+            first, size, start = self.buffer[0], self.buffer[1], 2
+            if size == 126:
+                size, start = int.from_bytes(self.buffer[2:4]), 4
+            elif size == 127:
+                size, start = int.from_bytes(self.buffer[2:10]), 10
+            if len(self.buffer) < start + size:
+                break
+            payload, self.buffer = self.buffer[start:start + size], self.buffer[start + size:]
+            texts.append(zlib.decompressobj(-15).decompress(payload + b"\0\0\xff\xff") if first & 0x40 else payload)
+        return b"".join(texts)
 
 
 with Server(a.binary, a.dataset, a.port) as server:
@@ -66,7 +81,7 @@ with Server(a.binary, a.dataset, a.port) as server:
     posts, delivered = [], []
     for screen in screens:
         screen.received = 0
-    spent = server.cpu()
+    spent, cycles = server.cpu(), server.cycles()
     for n in range(a.posts):
         marker = str(uuid.uuid4())
         waiting = set(screens)
@@ -82,10 +97,10 @@ with Server(a.binary, a.dataset, a.port) as server:
                     waiting.discard(key.data)
         delivered.append((time.perf_counter() - started) * 1000)
         drain(0.1)
-    spent = (server.cpu() - spent) / a.posts
+    spent, cycles = (server.cpu() - spent) / a.posts, (server.cycles() - cycles) / a.posts
     wire = sum(screen.received for screen in screens) / a.posts
     result = {"post": statistics.median(posts), "delivered": statistics.median(delivered), "delivered_p95": sorted(delivered)[int(a.posts * 0.95)],
-              "cpu": spent, "wire_kb": wire / 1024, "rss_mb": server.rss()}
+              "cpu": spent, "mcycles": cycles, "wire_kb": wire / 1024, "rss_mb": server.rss()}
     for name, value in result.items():
         print(f"{name:<15}{value:>9.2f}")
     if a.json:

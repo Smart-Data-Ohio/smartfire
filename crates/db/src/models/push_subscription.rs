@@ -390,10 +390,26 @@ impl PushSubscription {
             _ => None,
         };
         let room = Room::find(conn, message.room_id)?;
+        // The policy below decides; this leaves out members it can't notify, before their settings
+        // are read: they follow mentions at most, the message doesn't name or answer them, and
+        // their preferences hold no level of their own for the room.
+        let addressed: Vec<i64> = mentionee_ids
+            .iter()
+            .copied()
+            .chain(reply_author_id)
+            .collect();
         let members = query_all(
             conn,
-            "SELECT m.* FROM memberships m WHERE m.room_id=?1 AND m.user_id!=?2 AND (m.involvement IS NULL OR m.involvement!='invisible')",
-            params![message.room_id, message.creator_id],
+            "SELECT m.* FROM memberships m WHERE m.room_id=?1 AND m.user_id!=?2 \
+             AND (m.involvement IS NULL OR m.involvement!='invisible') \
+             AND (m.involvement='everything' OR m.user_id IN (SELECT value FROM json_each(?3)) \
+             OR EXISTS(SELECT 1 FROM users u WHERE u.id=m.user_id \
+             AND instr(u.inbox_preferences, '\"' || m.room_id || '\"')))",
+            params![
+                message.room_id,
+                message.creator_id,
+                serde_json::json!(addressed).to_string()
+            ],
             Membership::from_row,
         )?;
         let ids: Vec<i64> = members.iter().map(|m| m.user_id).collect();
