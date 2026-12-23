@@ -18,6 +18,8 @@ import { mutations, store } from "../../store/store.ts";
 import { composerActions } from "../../sync/composer-actions.ts";
 import { actions } from "../../sync/runtime.ts";
 import { ScheduledPage } from "./scheduled-page.tsx";
+// The page loads the editor on first use; loading it here keeps that out of the test's time.
+import "./edit-scheduled-dialog.tsx";
 
 const item = {
   id: 4,
@@ -170,8 +172,6 @@ it("asks again about a group an edit adds once a failed save's editor is closed"
     count: 6,
     confirm: true,
   });
-  // The page loads the editor on first use.
-  await import("./edit-scheduled-dialog.tsx");
   renderPage();
 
   const addGroup = async () => {
