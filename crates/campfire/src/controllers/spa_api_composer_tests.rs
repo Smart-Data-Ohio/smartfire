@@ -1742,19 +1742,32 @@ async fn group_mention_check_counts_the_saved_audience_and_requires_posting_acce
             "{previous}"
         );
     }
-    // A reminder is asked about for what it posts: the text after its time.
-    for (source, confirm) in [
-        ("tomorrow@everyone", true),
-        ("in 5 minutes @everyone", true),
-        ("tomorrow mail a@everyone.com", false),
-        ("@everyone", false),
+    // A command is asked about for what it posts: a reminder's text after its time, a shrug's
+    // with the shrug (which ends what would have been a link's definition).
+    for (command, source, confirm) in [
+        ("remind", "tomorrow@everyone", true),
+        ("remind", "in 5 minutes @everyone", true),
+        ("remind", "tomorrow mail a@everyone.com", false),
+        ("remind", "@everyone", false),
+        ("remind", "2020-01-01 09:00 @everyone", false),
+        (
+            "me",
+            "[@everyone]\n\n[@everyone]: https://example.com",
+            false,
+        ),
+        (
+            "shrug",
+            "[@everyone]\n\n[@everyone]: https://example.com",
+            true,
+        ),
+        ("status", "@everyone", false),
     ] {
-        let reminder = json!({"markdownSource":source,"reminder":true,"threadId":null});
-        let reply = david.write(json_body(Method::POST, &path, &reminder)).await;
+        let typed = json!({"markdownSource":source,"command":command,"threadId":null});
+        let reply = david.write(json_body(Method::POST, &path, &typed)).await;
         assert_eq!(
             parse::<api::GroupMentionCheck>(&reply).confirm,
             confirm,
-            "{source}"
+            "/{command} {source}"
         );
     }
     let saved = a

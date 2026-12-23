@@ -283,15 +283,33 @@ fn wide_long(time: Timestamp, zone_name: &str, clock: bool) -> String {
 fn past(time: Timestamp, zone_name: &str) -> CommandResult {
     CommandResult::error(format!("“{}” is in the past.", long(time, zone_name)))
 }
-/// The text `/remind` posts from what follows it: what is left after its time.
-pub fn reminder_text(
+/// The Markdown a command posts from what follows it, for the commands that post what's typed.
+/// `None` when it posts nothing: another command, or a reminder it would refuse.
+pub fn posted_text(
     conn: &Connection,
     user_id: i64,
+    name: &str,
     args: &str,
     now: Timestamp,
 ) -> Result<Option<String>> {
-    let zone_name = user_zone(conn, user_id)?;
-    Ok(time_parser::split_leading_time(args, &zone_name, now).and_then(|(_, text)| text))
+    Ok(match name {
+        "me" => present(args),
+        "shrug" => Some(shrug_text(args)),
+        "remind" => {
+            let zone_name = user_zone(conn, user_id)?;
+            time_parser::split_leading_time(args, &zone_name, now)
+                .filter(|(time, _)| *time > now)
+                .and_then(|(_, text)| text)
+        }
+        _ => None,
+    })
+}
+fn shrug_text(args: &str) -> String {
+    if present(args).is_none() {
+        SHRUG.to_string()
+    } else {
+        format!("{args} {SHRUG}")
+    }
 }
 fn handle(
     tx: &mut Tx<'_>,
@@ -312,12 +330,7 @@ fn handle(
         "event" => Ok(event_stub(c, args, &zone_name, tx.now())),
         "play" => play_stub(tx, c, args),
         "shrug" => {
-            let body = if present(args).is_none() {
-                SHRUG.to_string()
-            } else {
-                format!("{args} {SHRUG}")
-            };
-            let m = post(tx, c, &body, false)?;
+            let m = post(tx, c, &shrug_text(args), false)?;
             Ok(CommandResult::posted(&m))
         }
         "me" => {

@@ -184,10 +184,13 @@ it("asks again about a group an edit adds once a failed save's editor is closed"
   };
 
   const question = await addGroup();
+  const editor = screen.getByRole("dialog", { name: "Edit scheduled message" });
+  // What was asked about is what gets saved: nothing in the form changes meanwhile.
+  expect(editor.querySelector(".scheduled-edit-held")?.hasAttribute("inert")).toBe(true);
   fireEvent.click(within(question).getByRole("button", { name: "Schedule" }));
   await waitFor(() => expect(update).toHaveBeenCalledOnce());
   await screen.findByText("Offline");
-  const editor = screen.getByRole("dialog", { name: "Edit scheduled message" });
+  expect(editor.querySelector(".scheduled-edit-held")?.hasAttribute("inert")).toBe(false);
   fireEvent.click(within(editor).getByRole("button", { name: "Close" }));
   await waitFor(() => expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull());
   await addGroup();

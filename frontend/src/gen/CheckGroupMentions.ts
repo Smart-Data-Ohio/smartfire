@@ -10,6 +10,6 @@ export type CheckGroupMentions = { markdownSource: string,
  */
 previousMarkdownSource: string | null,
 /**
- * The source is what follows `/remind`: its time isn't posted.
+ * The slash command the source follows (`remind`): what it posts from that is checked.
  */
-reminder: boolean, threadId: number | null, newThread: GroupMentionNewThread | null, };
+command: string | null, threadId: number | null, newThread: GroupMentionNewThread | null, };

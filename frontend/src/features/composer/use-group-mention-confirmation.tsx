@@ -13,8 +13,8 @@ export interface GroupMentionTarget {
   readonly newThread?: GroupMentionNewThread | undefined;
   /** What an edit starts from: it asks only about a group word it adds. */
   readonly previous?: string;
-  /** What's typed after `/remind`: the server takes its time off to find what it posts. */
-  readonly reminder?: boolean;
+  /** The slash command the text is typed after: the server works out what it posts from that. */
+  readonly command?: string | null;
   /** The scheduled message asked about: a yes to one isn't a yes to another that says the same. */
   readonly scheduledId?: number;
 }
@@ -57,6 +57,8 @@ export function useGroupMentionConfirmation({
   const mounted = useRef(true);
   // Which request the check is for: a cancelled one's answer is dropped.
   const attempt = useRef(0);
+  /** Ends the wait for a check that's out. */
+  const abandon = useRef<(() => void) | null>(null);
   // What the author agreed to, so retrying a failed send doesn't ask twice.
   const approved = useRef<string | null>(null);
 
@@ -91,6 +93,7 @@ export function useGroupMentionConfirmation({
     attempt.current += 1;
     busy.current = false;
     setChecking(false);
+    abandon.current?.();
     settle(false);
   };
 
@@ -115,7 +118,7 @@ export function useGroupMentionConfirmation({
     mode: Mode,
   ): Promise<boolean> => {
     const mayNotify =
-      target.reminder === true ? REMINDER_GROUP_WORD.test(source) : hasGroupMention(source);
+      target.command === "remind" ? REMINDER_GROUP_WORD.test(source) : hasGroupMention(source);
 
     if (!mayNotify) return true;
 
@@ -133,6 +136,10 @@ export function useGroupMentionConfirmation({
     let confirm = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
 
+    const abandoned = new Promise<null>((resolve) => {
+      abandon.current = () => resolve(null);
+    });
+
     try {
       const result = await Promise.race([
         composerActions.checkGroupMentions(
@@ -141,8 +148,9 @@ export function useGroupMentionConfirmation({
           source,
           target.newThread ?? null,
           target.previous ?? null,
-          target.reminder ?? false,
+          target.command ?? null,
         ),
+        abandoned,
         new Promise<never>((_, reject) => {
           timer = setTimeout(
             () => reject(new Error("Group mention check timed out")),
@@ -150,6 +158,8 @@ export function useGroupMentionConfirmation({
           );
         }),
       ]);
+
+      if (result === null) return false;
 
       count = result.count;
       confirm = result.confirm;

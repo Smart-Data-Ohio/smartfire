@@ -109,6 +109,8 @@ export function ScheduledPage() {
   const [cancelling, setCancelling] = useState<ScheduledMessage | null>(null);
   const [menu, setMenu] = useState<{ request: PointMenuRequest; itemId: number } | null>(null);
   const groupConfirmation = useGroupMentionConfirmation();
+  // The editor's own: closing it takes back only what it asked.
+  const editConfirmation = useGroupMentionConfirmation();
   const keyOf = (row: ScheduledEntry) => row.message.id;
 
   const pendingRows = useListMotion(
@@ -268,11 +270,12 @@ export function ScheduledPage() {
         </PointMenu>
       )}
       {groupConfirmation.dialog}
+      {editConfirmation.dialog}
       <LazyEditDialog
         item={editing}
         onClose={() => {
-          groupConfirmation.cancel();
-          groupConfirmation.forget();
+          editConfirmation.cancel();
+          editConfirmation.forget();
           setEditing(null);
         }}
         onSave={async (item, edit) => {
@@ -287,13 +290,13 @@ export function ScheduledPage() {
 
           if (
             source !== item.markdownSource &&
-            !(await groupConfirmation.request(target, source, "Schedule"))
+            !(await editConfirmation.request(target, source, "Schedule"))
           ) {
             throw new Error("Your changes aren't saved yet.");
           }
 
           await actions.scheduled.update(item.id, edit);
-          groupConfirmation.forget();
+          editConfirmation.forget();
           toast({ title: "Scheduled message updated", tone: "success" });
         }}
       />

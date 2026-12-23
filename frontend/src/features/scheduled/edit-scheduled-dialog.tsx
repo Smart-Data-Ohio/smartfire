@@ -131,6 +131,8 @@ function EditForm({ item, onClose, onSave, onDirty }: EditFormProps) {
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
+    if (busy) return;
+
     if (text.trim() === "" && kept.length === 0 && uploads.files.length === 0) {
       setError("The message can't be empty.");
 
@@ -196,150 +198,154 @@ function EditForm({ item, onClose, onSave, onDirty }: EditFormProps) {
 
   return (
     <form className="scheduled-edit" onSubmit={submit} noValidate>
-      <div>
-        <label htmlFor={textId} className="scheduled-edit-label">
-          Message
-        </label>
-        <EditMentionTextarea
-          roomId={item.roomId}
-          threadId={item.threadId}
-          sendMode={messageSendMode(false)}
-          disabled={busy}
-          onPick={(next) => {
-            setDraft(next);
-            setError(undefined);
-          }}
-          ref={textareaRef}
-          id={textId}
-          wrapperClassName="scheduled-edit-field"
-          className="scheduled-edit-text"
-          value={text}
-          mentions={draft.mentions}
-          data-autofocus
-          onChange={(event) => {
-            setDraft(editInputMentions(draft, event.target.value, event.target.selectionStart));
-            setError(undefined);
-          }}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-              event.currentTarget.form?.requestSubmit();
+      {/* What is being checked and saved is what was there when Save was pressed. */}
+      <div className="scheduled-edit-held" inert={busy}>
+        <div>
+          <label htmlFor={textId} className="scheduled-edit-label">
+            Message
+          </label>
+          <EditMentionTextarea
+            roomId={item.roomId}
+            threadId={item.threadId}
+            sendMode={messageSendMode(false)}
+            disabled={busy}
+            onPick={(next) => {
+              setDraft(next);
+              setError(undefined);
+            }}
+            ref={textareaRef}
+            id={textId}
+            wrapperClassName="scheduled-edit-field"
+            className="scheduled-edit-text"
+            value={text}
+            mentions={draft.mentions}
+            data-autofocus
+            onChange={(event) => {
+              setDraft(editInputMentions(draft, event.target.value, event.target.selectionStart));
+              setError(undefined);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+                event.currentTarget.form?.requestSubmit();
+              }
+            }}
+          />
+          {error === undefined ? null : (
+            <p className="scheduled-edit-error" role="alert">
+              {error}
+            </p>
+          )}
+        </div>
+        <div>
+          <ScheduledFiles
+            files={kept}
+            onToggleSpoiler={
+              busy
+                ? undefined
+                : (signedId) =>
+                    setKept((files) =>
+                      files.map((file) =>
+                        file.signedId === signedId
+                          ? {
+                              ...file,
+                              attachment: { ...file.attachment, spoiler: !file.attachment.spoiler },
+                            }
+                          : file,
+                      ),
+                    )
             }
-          }}
-        />
-        {error === undefined ? null : (
-          <p className="scheduled-edit-error" role="alert">
-            {error}
-          </p>
-        )}
-      </div>
-      <div>
-        <ScheduledFiles
-          files={kept}
-          onToggleSpoiler={
-            busy
-              ? undefined
-              : (signedId) =>
-                  setKept((files) =>
-                    files.map((file) =>
-                      file.signedId === signedId
-                        ? {
-                            ...file,
-                            attachment: { ...file.attachment, spoiler: !file.attachment.spoiler },
-                          }
-                        : file,
-                    ),
-                  )
-          }
-          onRemove={
-            busy
-              ? undefined
-              : (signedId) => setKept((files) => files.filter((file) => file.signedId !== signedId))
-          }
-        />
-        <AttachmentTray
-          files={uploads.files}
-          onRemove={uploads.remove}
-          onRetry={uploads.retry}
-          onToggleSpoiler={uploads.toggleSpoiler}
-        />
-        <label htmlFor={filesId} className="scheduled-edit-label">
-          Add files
-        </label>
-        <input
-          id={filesId}
-          type="file"
-          multiple
-          disabled={busy || kept.length + uploads.files.length >= MAX_FILES}
-          onChange={(event) => {
-            const overflow = uploads.add(Array.from(event.target.files ?? []));
+            onRemove={
+              busy
+                ? undefined
+                : (signedId) =>
+                    setKept((files) => files.filter((file) => file.signedId !== signedId))
+            }
+          />
+          <AttachmentTray
+            files={uploads.files}
+            onRemove={uploads.remove}
+            onRetry={uploads.retry}
+            onToggleSpoiler={uploads.toggleSpoiler}
+          />
+          <label htmlFor={filesId} className="scheduled-edit-label">
+            Add files
+          </label>
+          <input
+            id={filesId}
+            type="file"
+            multiple
+            disabled={busy || kept.length + uploads.files.length >= MAX_FILES}
+            onChange={(event) => {
+              const overflow = uploads.add(Array.from(event.target.files ?? []));
 
-            if (overflow > 0)
-              toast({
-                title: "Too many files",
-                description: `A message can carry up to ${MAX_FILES} files.`,
-                tone: "danger",
-              });
-            event.target.value = "";
-          }}
-        />
-      </div>
-      <div>
-        {replyTo === null ? null : (
-          <p className="scheduled-reply">
-            Replying to{" "}
-            {item.replyTarget?.messageId === replyTo
-              ? `${item.replyTarget.authorName}: ${item.replyTarget.excerpt}`
-              : "a message in this conversation"}
-          </p>
-        )}
-        <Button variant="secondary" size="sm" onClick={() => setChoosingReply(true)}>
-          {replyTo === null ? "Choose reply target" : "Change reply target"}
-        </Button>
-        {replyTo === null ? null : (
-          <Button variant="secondary" size="sm" onClick={() => setReplyTo(null)}>
-            Clear reply
+              if (overflow > 0)
+                toast({
+                  title: "Too many files",
+                  description: `A message can carry up to ${MAX_FILES} files.`,
+                  tone: "danger",
+                });
+              event.target.value = "";
+            }}
+          />
+        </div>
+        <div>
+          {replyTo === null ? null : (
+            <p className="scheduled-reply">
+              Replying to{" "}
+              {item.replyTarget?.messageId === replyTo
+                ? `${item.replyTarget.authorName}: ${item.replyTarget.excerpt}`
+                : "a message in this conversation"}
+            </p>
+          )}
+          <Button variant="secondary" size="sm" onClick={() => setChoosingReply(true)}>
+            {replyTo === null ? "Choose reply target" : "Change reply target"}
           </Button>
-        )}
-        {choosingReply ? (
-          <ReplyTargetPicker item={item} value={replyTo} onChange={setReplyTo} />
-        ) : null}
-      </div>
-      <div>
-        <TextField
-          label="Send at"
-          type="datetime-local"
-          value={when}
-          min={toLocalInput(now)}
-          required
-          error={timeError}
-          attempt={attempt}
-          hint={
-            at === null
-              ? "Pick a day and a time."
-              : `Sends ${sendAtLabel(at, now).replace(/^T/, "t")}.`
-          }
-          onChange={(event) => {
-            setWhen(event.target.value);
-            setTimeError(undefined);
-          }}
-        />
-        <fieldset className="scheduled-presets">
-          <legend className="visually-hidden">Quick times</legend>
-          {schedulePresets(now).map((preset) => (
-            <Button
-              key={preset.id}
-              variant="pill"
-              size="sm"
-              aria-pressed={when === toLocalInput(preset.at)}
-              onClick={() => {
-                setWhen(toLocalInput(preset.at));
-                setTimeError(undefined);
-              }}
-            >
-              {preset.label}
+          {replyTo === null ? null : (
+            <Button variant="secondary" size="sm" onClick={() => setReplyTo(null)}>
+              Clear reply
             </Button>
-          ))}
-        </fieldset>
+          )}
+          {choosingReply ? (
+            <ReplyTargetPicker item={item} value={replyTo} onChange={setReplyTo} />
+          ) : null}
+        </div>
+        <div>
+          <TextField
+            label="Send at"
+            type="datetime-local"
+            value={when}
+            min={toLocalInput(now)}
+            required
+            error={timeError}
+            attempt={attempt}
+            hint={
+              at === null
+                ? "Pick a day and a time."
+                : `Sends ${sendAtLabel(at, now).replace(/^T/, "t")}.`
+            }
+            onChange={(event) => {
+              setWhen(event.target.value);
+              setTimeError(undefined);
+            }}
+          />
+          <fieldset className="scheduled-presets">
+            <legend className="visually-hidden">Quick times</legend>
+            {schedulePresets(now).map((preset) => (
+              <Button
+                key={preset.id}
+                variant="pill"
+                size="sm"
+                aria-pressed={when === toLocalInput(preset.at)}
+                onClick={() => {
+                  setWhen(toLocalInput(preset.at));
+                  setTimeError(undefined);
+                }}
+              >
+                {preset.label}
+              </Button>
+            ))}
+          </fieldset>
+        </div>
       </div>
       <div className="scheduled-edit-actions" data-dialog-actions>
         <Button variant="secondary" onClick={onClose}>

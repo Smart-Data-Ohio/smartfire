@@ -1,6 +1,7 @@
 use super::channel_thread_test::frozen;
 use super::*;
 use crate::models::message_group_mentions as groups;
+use crate::rich_text::mention_attachment_for;
 use crate::{
     ActivityItem, ChannelThread, Message, MessageChanges, NewChannelThread, NewMessage,
     NewScheduledMessage, ScheduledMessage, ThreadInvolvement, ThreadMembership,
@@ -227,6 +228,35 @@ fn group_mentions_thread_followers_without_invites_and_later_joiners() {
     assert_eq!(ids(&t, &m), [id("jason")]);
     // JZ was added but doesn't follow, which is also what unfollowing leaves.
     assert_eq!(ids(&t, &post(&t, "@channel", Some(tid))), [id("jason")]);
+    // Unfollowing before the push goes out takes a group mention's away, not one by name.
+    let named = t.write(move |tx| {
+        Message::create(
+            tx,
+            NewMessage {
+                room_id: id("designers"),
+                creator_id: id("david"),
+                body: Some(mention_attachment_for(id("jason"))),
+                thread_id: Some(tid),
+                ..Default::default()
+            },
+        )
+    });
+    let mentioned = |m: &Message| {
+        t.read(|c| {
+            let thread = ChannelThread::find(c, tid)?;
+            let candidates = ChannelThread::push_candidates(c, &BasicRichText, &thread, m)?;
+            Ok(candidates
+                .iter()
+                .any(|each| each.recipient.id == id("jason") && each.mentioned))
+        })
+    };
+    assert!(mentioned(&m) && mentioned(&named));
+    t.write(move |tx| {
+        ThreadMembership::find_by_thread_and_user(tx.conn(), tid, id("jason"))?
+            .unwrap()
+            .update_involvement(tx, ThreadInvolvement::Mentions)
+    });
+    assert!(!mentioned(&m) && mentioned(&named));
 }
 
 #[test]

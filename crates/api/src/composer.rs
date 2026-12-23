@@ -899,11 +899,12 @@ async fn check_group_mentions(c: &mut Ctx) -> Result {
         .app()
         .db
         .read(move |conn| {
-            let markdown_source = if input.reminder {
-                slash_commands::reminder_text(conn, author, &input.markdown_source, now)?
-                    .unwrap_or_default()
-            } else {
-                input.markdown_source
+            let markdown_source = match &input.command {
+                Some(name) => {
+                    slash_commands::posted_text(conn, author, name, &input.markdown_source, now)?
+                        .unwrap_or_default()
+                }
+                None => input.markdown_source,
             };
             let mut thread_id = thread_id;
             let mut starts_empty = false;

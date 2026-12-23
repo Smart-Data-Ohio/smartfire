@@ -1385,11 +1385,11 @@ impl ChannelThread {
         )? {
             room_memberships.insert(membership.user_id, membership);
         }
-        let mention_ids: HashSet<i64> = message
-            .pushed_mentionees(conn, rich_text)?
-            .into_iter()
-            .map(|user| user.id)
-            .collect();
+        let ids = |users: Vec<User>| users.into_iter().map(|user| user.id).collect();
+        let named: HashSet<i64> = ids(message.parent_room_mentionees(conn, rich_text)?);
+        let grouped: HashSet<i64> = ids(super::message_group_mentions::recipients(
+            conn, message, true,
+        )?);
         let reply_author_id = match message.reply_to_message_id {
             Some(id) => Message::find_by_id(conn, id)?.map(|source| source.creator_id),
             None => None,
@@ -1402,7 +1402,11 @@ impl ChannelThread {
         for membership in memberships {
             let recipient = users.remove(&membership.user_id).or_not_found("User")?;
             candidates.push(ThreadPushCandidate {
-                mentioned: mention_ids.contains(&membership.user_id),
+                // A group mention is for followers: someone who stopped following before the
+                // push goes out isn't one.
+                mentioned: named.contains(&membership.user_id)
+                    || (grouped.contains(&membership.user_id)
+                        && membership.involvement == ThreadInvolvement::Everything),
                 reply_to_recipient: Some(membership.user_id) == reply_author_id
                     && message.reply_notify_author,
                 room_membership: room_memberships.remove(&membership.user_id),

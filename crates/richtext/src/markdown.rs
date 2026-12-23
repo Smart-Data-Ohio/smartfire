@@ -86,10 +86,14 @@ static MENTION_RE: LazyLock<Regex> = LazyLock::new(|| {
 });
 static GROUP_MENTION_LEFT_WORD_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"[\w@]$").unwrap());
-/// The rest of an email address whose local part ends in punctuation (`support-@here.com`).
-static EMAIL_LOCAL_END_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[.+\-]$").unwrap());
+/// The start of an email address whose local part ends in punctuation (`support-@here.com`).
+static EMAIL_LOCAL_END_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"[.!#$%&'*+/=?^`{|}~\-]$").unwrap());
 static EMAIL_DOMAIN_REST_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_\-]*\.[A-Za-z0-9]").unwrap());
+/// The start of a link without its scheme, whose path goes on with an `@` (`youtube.com/@here`).
+static BARE_LINK_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"[A-Za-z0-9\-]\.[A-Za-z]{2,}(?::[0-9]+)?/(?:.*/)?$").unwrap());
 static SHORTCODE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r":([a-z0-9_]+):").unwrap());
 static ICON_ALT_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^:([a-z0-9_]+):$").unwrap());
 static LANGUAGE_RE: LazyLock<Regex> =
@@ -622,7 +626,8 @@ fn protect_mentions(source: &str) -> (String, Vec<regex::Match<'_>>, Regex) {
             .iter()
             .map(|byte| format!("{byte:02X}"))
             .collect::<String>();
-        let prefix = format!("SMARTFIREMENTION{hex}");
+        // It starts with a digit so `<@here>` isn't read as an HTML tag.
+        let prefix = format!("0SMARTFIREMENTION{hex}");
         if !source.contains(&prefix) {
             break prefix;
         }
@@ -635,9 +640,13 @@ fn protect_mentions(source: &str) -> (String, Vec<regex::Match<'_>>, Regex) {
             continue;
         }
         let group = m.as_str().strip_prefix('@').filter(|m| !m.starts_with('['));
-        let before = &source[..m.start()];
+        let before = source[..m.start()]
+            .rsplit(char::is_whitespace)
+            .next()
+            .unwrap_or_default();
         if group.is_some()
             && (GROUP_MENTION_LEFT_WORD_RE.is_match(before)
+                || BARE_LINK_RE.is_match(before)
                 || (EMAIL_LOCAL_END_RE.is_match(before)
                     && EMAIL_DOMAIN_REST_RE.is_match(&source[m.end()..])))
         {
@@ -1240,7 +1249,19 @@ mod group_mention_tests {
                 GroupMention::Everyone
             ]
         );
-        for source in ["Ready -@here.", "Ready...@here. Go", "@here.com"] {
+        for source in [
+            "Ready -@here.",
+            "Ready...@here. Go",
+            "Now!@here.",
+            "@here.com",
+            "**@here**",
+            "a.b @here",
+            "ops/@here",
+            "(e.g./@here)",
+            "<@here>",
+            "</@here>",
+            "<@here please>",
+        ] {
             assert_eq!(
                 group_mentions(source).unwrap(),
                 [GroupMention::Here],
@@ -1252,6 +1273,9 @@ mod group_mention_tests {
             "a@here.com",
             "support-@here.com",
             "mail a.b+@here.co.uk today",
+            "ops!@here.org",
+            "youtube.com/@here",
+            "see youtube.com:443/c/@here now",
             "@hereafter",
             "x_@here",
             "a\u{0301}@here",
@@ -1281,6 +1305,8 @@ mod group_mention_tests {
             ("@everyone `v2`", "@everyone v2"),
             ("@Here **deploy**", "@Here deploy"),
             ("@here\n**deploy**", "@here\ndeploy"),
+            ("<@here> **deploy**", "<@here> deploy"),
+            ("<@Here>", "<@Here>"),
         ] {
             let html = render(source, &(|_: &str| None), &IconCatalog::default()).unwrap();
             for html in [html.clone(), literal_group_mentions(&html)] {

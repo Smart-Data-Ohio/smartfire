@@ -1994,7 +1994,7 @@ impl Message {
     /// `mentionees`: mentioned users who are members of the room. A forward's body is a
     /// snapshot whose mentions never notify anyone; only its note's `@[Name]` tokens do, each
     /// naming exactly one active member of the destination room (`forward_note_mentionees`).
-    fn parent_room_mentionees(
+    pub(super) fn parent_room_mentionees(
         &self,
         conn: &Connection,
         rich_text: &dyn RichText,

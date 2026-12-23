@@ -285,10 +285,8 @@ function fitHeight(textarea: HTMLTextAreaElement): void {
   textarea.style.height = `${textarea.scrollHeight}px`;
 }
 
-const REMIND = "remind";
-
 /** The commands that post what the author typed after them (`/remind` after its time). */
-const POSTING_COMMANDS: ReadonlySet<string> = new Set(["me", REMIND, "shrug"]);
+const POSTING_COMMANDS: ReadonlySet<string> = new Set(["me", "remind", "shrug"]);
 
 /**
  * The Markdown composer grows with its text to half the viewport. It sends by button on mobile
@@ -395,8 +393,8 @@ export function Composer({
   const askGroupMention = (
     markdown: string,
     mode: "Send" | "Schedule" = "Send",
-    reminder = false,
-  ) => groupConfirmation.request({ roomId, threadId, newThread, reminder }, markdown, mode);
+    command: string | null = null,
+  ) => groupConfirmation.request({ roomId, threadId, newThread, command }, markdown, mode);
 
   const held = running || groupConfirmation.checking || groupConfirmation.asking;
 
@@ -412,7 +410,11 @@ export function Composer({
   const [driveOpen, setDriveOpen] = useState(false);
   const [pendingSticker, setPendingSticker] = useState<Sticker | null>(null);
   const scheduledHere = useScheduled(roomId, threadId, !creating);
-  const candidate = focused && entry === null ? findTrigger(text, caret.start, caret.end) : null;
+
+  const candidate =
+    focused && entry === null && !groupConfirmation.checking
+      ? findTrigger(text, caret.start, caret.end)
+      : null;
 
   const trigger = mentions.some((mention) => mention.start === candidate?.start) ? null : candidate;
 
@@ -865,6 +867,25 @@ export function Composer({
 
     if (!(await askGroupMention(markdown))) return;
 
+    // The draft stays until the GIF is posted: sending it meanwhile would post its text twice.
+    if (submitting.current) return;
+    submitting.current = true;
+    setRunning(true);
+
+    try {
+      await deliverGif(item, markdown, submitted, revision);
+    } finally {
+      submitting.current = false;
+      setRunning(false);
+    }
+  };
+
+  const deliverGif = async (
+    item: GifItem,
+    markdown: string,
+    submitted: string,
+    revision: number,
+  ): Promise<void> => {
     if (onSubmit !== undefined) {
       await onSubmit({
         markdown,
@@ -1116,16 +1137,13 @@ export function Composer({
     const commands = await loadCommands(roomId, threadId).catch(() => []);
     const route = routeSlash(typed, commands);
 
-    const posted =
-      route.kind === "message"
-        ? route.markdown
-        : POSTING_COMMANDS.has(route.command.name)
-          ? route.text.replace(/^\/\S+\s*/, "")
-          : "";
+    if (route.kind === "message") {
+      if (!(await askGroupMention(route.markdown))) return;
+    } else if (POSTING_COMMANDS.has(route.command.name)) {
+      const typedAfter = route.text.replace(/^\/\S+\s*/, "");
 
-    const reminder = route.kind !== "message" && route.command.name === REMIND;
-
-    if (!(await askGroupMention(posted, "Send", reminder))) return;
+      if (!(await askGroupMention(typedAfter, "Send", route.command.name))) return;
+    }
 
     if (route.kind === "message") {
       await deliver(route.markdown, [], snapshot, submitted, [], revision);
@@ -1664,7 +1682,7 @@ export function Composer({
       id: "schedule",
       label: "Schedule message…",
       icon: "clock",
-      disabled: !canSend || scheduleBlocked !== null || entry !== null,
+      disabled: !canSend || scheduling || scheduleBlocked !== null || entry !== null,
       onSelect: () => setCustomOpen(true),
     });
   }
@@ -1932,7 +1950,7 @@ export function Composer({
                   {/* The composer sends one GIF or one sticker per message: a pending sticker holds the GIF. */}
                   <ComposerGifButton
                     onPick={sendGif}
-                    disabled={hasSticker || groupConfirmation.checking}
+                    disabled={hasSticker || waiting || running || groupConfirmation.checking}
                   />
                   <IconButton
                     icon="at"
