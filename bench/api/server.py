@@ -51,8 +51,9 @@ class Server:
             except OSError:
                 client.conn.close()
             time.sleep(0.1)
+        log = open(self.log.name).read()[-2000:]
         self.__exit__()
-        sys.exit("The server didn't start: " + open(self.log.name).read()[-2000:])
+        sys.exit("The server didn't start: " + log)
 
     def __exit__(self, *_):
         self.process.send_signal(signal.SIGTERM)
