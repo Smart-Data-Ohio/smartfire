@@ -83,7 +83,7 @@ pub use campfire_presentation::cache_keys::cache_key_with_version;
 
 /// `user.avatar_token`: `signed_id(purpose: :avatar)`.
 pub fn avatar_token(secrets: &Secrets, user_id: i64) -> String {
-    rails_compat::signed_id::generate(secrets, "User", user_id, Some("avatar"), None)
+    secrets.avatar_token(user_id)
 }
 
 /// `fresh_user_avatar_path(user)`.

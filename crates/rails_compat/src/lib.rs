@@ -45,6 +45,7 @@ pub use message_verifier::MessageVerifier;
 pub struct Secrets {
     pub key_generator: KeyGenerator,
     pub(crate) ar_encryption_key: std::sync::OnceLock<[u8; 32]>,
+    avatar_tokens: std::sync::Mutex<std::collections::HashMap<i64, String>>,
 }
 
 impl Secrets {
@@ -52,7 +53,24 @@ impl Secrets {
         Self {
             key_generator: KeyGenerator::new(secret_key_base),
             ar_encryption_key: std::sync::OnceLock::new(),
+            avatar_tokens: Default::default(),
         }
+    }
+
+    /// `user.avatar_token`: `signed_id(purpose: :avatar)`. It never expires, so each person's is
+    /// signed once: a page of people asks for the same ones on every read.
+    pub fn avatar_token(&self, user_id: i64) -> String {
+        const KEPT: usize = 10_000;
+        if let Some(token) = self.avatar_tokens.lock().unwrap().get(&user_id) {
+            return token.clone();
+        }
+        let token = signed_id::generate(self, "User", user_id, Some("avatar"), None);
+        let mut tokens = self.avatar_tokens.lock().unwrap();
+        if tokens.len() >= KEPT {
+            tokens.clear();
+        }
+        tokens.insert(user_id, token.clone());
+        token
     }
 }
 

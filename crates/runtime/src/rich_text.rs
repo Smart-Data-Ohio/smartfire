@@ -6,6 +6,7 @@
 //! controllers use (`controllers::presenters::DbResolver`): checking out another connection here
 //! deadlocks once every pooled reader is waiting on the writer.
 
+use std::cell::OnceCell;
 use std::sync::Arc;
 
 use campfire_db::{BasicRichText, Connection, RichText};
@@ -22,15 +23,33 @@ pub struct AppRichText {
     clock: SharedClock,
 }
 
+/// The room's active members by id and name, read when the text first names someone: most messages
+/// don't.
 struct RoomMentions<'a> {
-    members: &'a [(i64, String)],
+    conn: &'a Connection,
+    room_id: i64,
+    members: OnceCell<rusqlite::Result<Vec<(i64, String)>>>,
     resolver: DbResolver<'a>,
+}
+
+impl RoomMentions<'_> {
+    fn members(&self) -> &[(i64, String)] {
+        self.members
+            .get_or_init(|| {
+                self.conn
+                    .prepare_cached("SELECT users.id,COALESCE(users.nickname,users.name) FROM users JOIN memberships ON memberships.user_id=users.id WHERE memberships.room_id=? AND users.status=0")?
+                    .query_map([self.room_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+                    .collect()
+            })
+            .as_deref()
+            .unwrap_or_default()
+    }
 }
 
 impl MentionResolver for RoomMentions<'_> {
     fn unique_active_member(&self, name: &str) -> Option<MentionUser> {
         let mut matches = self
-            .members
+            .members()
             .iter()
             .filter(|(_, member_name)| member_name == name);
         let (id, _) = matches.next()?;
@@ -41,7 +60,7 @@ impl MentionResolver for RoomMentions<'_> {
     }
 
     fn active_member(&self, id: i64) -> Option<MentionUser> {
-        if !self.members.iter().any(|(member_id, _)| *member_id == id) {
+        if !self.members().iter().any(|(member_id, _)| *member_id == id) {
             return None;
         }
         match self.resolver.find_gid(&format!("gid://campfire/User/{id}")) {
@@ -106,20 +125,18 @@ impl RichText for AppRichText {
         source: &str,
         room_id: i64,
     ) -> Result<String, String> {
-        let mut stmt=conn.prepare_cached("SELECT users.* FROM users JOIN memberships ON memberships.user_id=users.id WHERE memberships.room_id=? AND users.status=0").map_err(|e|e.to_string())?;
-        let members = stmt
-            .query_map([room_id], |r| {
-                let user = campfire_db::User::from_row(r)?;
-                Ok((user.id, user.display_name().to_owned()))
-            })
-            .map_err(|e| e.to_string())?
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(|e| e.to_string())?;
         let mentions = RoomMentions {
-            members: &members,
+            conn,
+            room_id,
+            members: OnceCell::new(),
             resolver: DbResolver::new(conn, &self.secrets, self.clock.now()),
         };
-        markdown::render(source, &mentions, shared_icons(conn)?.as_ref()).map_err(|e| e.to_string())
+        let html = markdown::render(source, &mentions, shared_icons(conn)?.as_ref())
+            .map_err(|e| e.to_string())?;
+        match mentions.members.into_inner() {
+            Some(Err(error)) => Err(error.to_string()),
+            _ => Ok(html),
+        }
     }
     fn try_rendered_html(&self, conn: &Connection, html: &str) -> Result<String, String> {
         self.with_context(conn, |ctx| {

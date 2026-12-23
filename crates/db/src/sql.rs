@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::collections::HashMap;
 
 use rusqlite::types::FromSql;
 use rusqlite::{Connection, Params, Row, Statement};
@@ -46,12 +47,12 @@ pub fn query_all<T>(
     map: impl FnMut(&Row<'_>) -> rusqlite::Result<T>,
 ) -> Result<Vec<T>> {
     let mut stmt = conn.prepare_cached(sql)?;
-    let _columns = Columns::enter(&stmt);
+    let _columns = Columns::enter(sql, &stmt);
     let rows = stmt.query_map(params, map)?;
     Ok(rows.collect::<rusqlite::Result<Vec<T>>>()?)
 }
 
-/// `row.get(name)`, finding each name's column once per [`query_all`] rather than once per row:
+/// `row.get(name)`, finding each name's column once per query text rather than once per row:
 /// `Row::get` compares the name with every column's before it.
 pub fn field<T: FromSql>(row: &Row<'_>, name: &'static str) -> rusqlite::Result<T> {
     let index = COLUMNS.with_borrow_mut(|columns| match columns {
@@ -63,22 +64,37 @@ pub fn field<T: FromSql>(row: &Row<'_>, name: &'static str) -> rusqlite::Result<
 
 thread_local! {
     static COLUMNS: RefCell<Option<Columns>> = const { RefCell::new(None) };
+    /// The columns found by queries that finished, by their text and how many columns it gave.
+    static KNOWN: RefCell<HashMap<(String, usize), Found>> = RefCell::default();
 }
 
-/// The columns found so far in the statement the innermost running [`query_all`] reads.
+type Found = Vec<(&'static str, usize)>;
+
+/// Query texts [`KNOWN`] keeps per thread; past it, it starts over.
+const KNOWN_QUERIES: usize = 512;
+
+/// The columns found so far in the statement the innermost running [`query_all`] or
+/// [`query_one`] reads.
 struct Columns {
-    /// Its address, which no other statement has while that `query_all` holds it.
+    /// Its address, which no other statement has while that query holds it.
     statement: usize,
-    found: Vec<(&'static str, usize)>,
+    /// Its place in [`KNOWN`]; none for a text too long to be worth hashing again.
+    query: Option<(String, usize)>,
+    found: Found,
     /// Where the next name probably is: a type reads its fields in one order for every row.
     next: usize,
 }
 
 impl Columns {
-    fn enter(statement: &Statement<'_>) -> ColumnsScope {
+    fn enter(sql: &str, statement: &Statement<'_>) -> ColumnsScope {
+        let query = (sql.len() <= 2048).then(|| (sql.to_owned(), statement.column_count()));
+        let found = query
+            .as_ref()
+            .and_then(|query| KNOWN.with_borrow_mut(|known| known.remove(query)));
         ColumnsScope(COLUMNS.replace(Some(Self {
             statement: std::ptr::from_ref(statement).addr(),
-            found: Vec::new(),
+            query,
+            found: found.unwrap_or_default(),
             next: 0,
         })))
     }
@@ -106,12 +122,23 @@ impl Columns {
     }
 }
 
-/// Puts back the enclosing query's columns.
+/// Keeps what the query found for its next run, and puts back the enclosing query's columns.
 struct ColumnsScope(Option<Columns>);
 
 impl Drop for ColumnsScope {
     fn drop(&mut self) {
-        COLUMNS.set(self.0.take());
+        let Some(done) = COLUMNS.replace(self.0.take()) else {
+            return;
+        };
+        let Some(query) = done.query.filter(|_| !done.found.is_empty()) else {
+            return;
+        };
+        KNOWN.with_borrow_mut(|known| {
+            if known.len() >= KNOWN_QUERIES {
+                known.clear();
+            }
+            known.insert(query, done.found);
+        });
     }
 }
 
@@ -123,6 +150,7 @@ pub fn query_one<T>(
 ) -> Result<Option<T>> {
     use rusqlite::OptionalExtension;
     let mut stmt = conn.prepare_cached(sql)?;
+    let _columns = Columns::enter(sql, &stmt);
     Ok(stmt.query_row(params, map).optional()?)
 }
 

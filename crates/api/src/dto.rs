@@ -1197,12 +1197,9 @@ pub(crate) fn message_for_viewer(
 /// are skipped).
 fn members(conn: &Connection, room_id: i64) -> Result<Vec<(i64, String)>> {
     let mut statement = conn.prepare_cached(
-        r#"SELECT "users".* FROM "memberships" INNER JOIN "users" ON "users"."id" = "memberships"."user_id" WHERE "memberships"."room_id" = ? ORDER BY "memberships"."id""#,
+        r#"SELECT "users"."id", COALESCE("users"."nickname", "users"."name") FROM "memberships" INNER JOIN "users" ON "users"."id" = "memberships"."user_id" WHERE "memberships"."room_id" = ? ORDER BY "memberships"."id""#,
     )?;
-    let rows = statement.query_map([room_id], |row| {
-        let user = User::from_row(row)?;
-        Ok((user.id, user.display_name().to_owned()))
-    })?;
+    let rows = statement.query_map([room_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
@@ -1412,15 +1409,9 @@ pub fn sidebar(
     let mut direct = HashMap::<i64, Vec<_>>::new();
     for (id, member) in ids_query(
         conn,
-        "SELECT memberships.room_id AS member_room_id, users.* FROM memberships JOIN users ON users.id=memberships.user_id WHERE memberships.room_id IN ({}) ORDER BY memberships.id",
+        "SELECT memberships.room_id, users.id, COALESCE(users.nickname, users.name) FROM memberships JOIN users ON users.id=memberships.user_id WHERE memberships.room_id IN ({}) ORDER BY memberships.id",
         &direct_ids,
-        |row| {
-            let user = User::from_row(row)?;
-            Ok((
-                row.get("member_room_id")?,
-                (user.id, user.display_name().to_owned()),
-            ))
-        },
+        |row| Ok((row.get(0)?, (row.get(1)?, row.get::<_, String>(2)?))),
     )? {
         direct.entry(id).or_default().push(member);
     }
