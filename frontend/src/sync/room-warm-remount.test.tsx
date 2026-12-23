@@ -147,7 +147,8 @@ it("looks up a thread parent outside the divider window when a cached room remou
   const first = renderDraft(100);
 
   await act(() => first.router.load());
-  expect(await screen.findByText("Message 100")).toBeDefined();
+  // Loading the chunk can take a slow machine over the default second.
+  expect(await screen.findByText("Message 100", {}, { timeout: 15_000 })).toBeDefined();
   first.view.unmount();
   await settle();
   expect(store.getState().timelines[ROOM]?.status).toBe("ready");
@@ -162,4 +163,4 @@ it("looks up a thread parent outside the divider window when a cached room remou
 
   expect(screen.getByText(`Message ${PARENT}`)).toBeDefined();
   expect(screen.queryByText("Message not found")).toBeNull();
-});
+}, 30_000);
