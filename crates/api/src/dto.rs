@@ -1230,8 +1230,10 @@ fn direct_members(
 /// `create_in_index` stores) with whitespace collapsed.
 fn last_direct_messages(
     conn: &Connection,
+    viewer_id: i64,
     room_ids: &[i64],
 ) -> Result<HashMap<i64, api::SidebarLastMessage>> {
+    let ignored = campfire_db::models::ignore_policy::ignored_authors(conn, viewer_id)?;
     let rows = ids_query(
         conn,
         r#"SELECT "messages"."room_id", "messages"."creator_id", COALESCE("message_search_index"."body", ''), "messages"."created_at" FROM "messages" LEFT JOIN "message_search_index" ON "message_search_index"."rowid" = "messages"."id" WHERE "messages"."id" IN (SELECT (SELECT "newest"."id" FROM "messages" AS "newest" WHERE "newest"."room_id" = "rooms"."id" AND "newest"."thread_id" IS NULL AND NOT "newest"."system_note" ORDER BY "newest"."created_at" DESC, "newest"."id" DESC LIMIT 1) FROM "rooms" WHERE "rooms"."id" IN ({}))"#,
@@ -1253,6 +1255,7 @@ fn last_direct_messages(
                 creator_id,
                 excerpt: campfire_presentation::helpers::truncate(&text, 140, "…"),
                 created_at: time(created_at),
+                ignored: ignored.contains(&creator_id).then_some(true),
             };
             (room_id, last)
         })
@@ -1358,7 +1361,7 @@ pub fn membership_row(
         .remove(&room.id)
         .unwrap_or_default();
     let last_message = if room.direct() {
-        last_direct_messages(conn, &[room.id])?.remove(&room.id)
+        last_direct_messages(conn, membership.user_id, &[room.id])?.remove(&room.id)
     } else {
         None
     };
@@ -1421,7 +1424,7 @@ pub fn sidebar(
     )? {
         direct.entry(id).or_default().push(member);
     }
-    let mut last_messages = last_direct_messages(conn, &direct_ids)?;
+    let mut last_messages = last_direct_messages(conn, viewer.id, &direct_ids)?;
     let note_to_self = Room::note_to_self_for(conn, viewer.id)?.map(|room| room.id);
     let mut user_ids = BTreeSet::new();
     let mut rows = Vec::with_capacity(all.len());

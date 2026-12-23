@@ -160,7 +160,8 @@ cursor that moves past them. A deleted thread's
 snapshot marked `thread_deleted: true`.
 `POST /agents/events/:id/ack` marks a row `acknowledged` and is
 idempotent. The polling endpoint and MCP `poll_events` require
-`read_messages` in at least one accessible room as an entry check.
+`read_messages` in at least one accessible room as an entry check. An
+owner's DMs the agent isn't in don't count: they send it no events.
 Polling, acknowledgment, and webhook attempts use the same live
 authorization for each row. Message and work events require
 `read_messages` in their room. Approval decisions and action completions

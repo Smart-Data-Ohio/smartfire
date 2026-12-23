@@ -661,6 +661,7 @@ const sidebarLastMessage = fieldsOf<SidebarLastMessage>({
   creatorId: isInt,
   excerpt: isString,
   createdAt: isString,
+  ignored: optional(isBoolean),
 });
 
 const sidebarRow = fieldsOf<SidebarRow>({

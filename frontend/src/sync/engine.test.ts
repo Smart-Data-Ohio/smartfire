@@ -26,7 +26,7 @@ import type { SyncEvent } from "../gen/SyncEvent.ts";
 import type { ThreadDetail } from "../gen/ThreadDetail.ts";
 import { followWorkspaceStyles } from "../lib/workspace-styles.ts";
 import { activityListOf, activityLoadStart } from "../store/activity.ts";
-import { ignoresStale } from "../store/ignores.ts";
+import { emptyIgnores, ignoresStale } from "../store/ignores.ts";
 import { beginRoomRequest } from "../store/join-state.ts";
 import type { Boot } from "../store/model.ts";
 import { roomMuted } from "../store/notification-preferences.ts";
@@ -4198,6 +4198,25 @@ describe("ignores", () => {
         yield* TestClock.adjust(500);
         yield* welcome(6, true);
         expect((yield* blockRequests) - resumed).toBe(1);
+      }),
+    ),
+  );
+
+  it.effect("fetches the snapshot on a resume with nothing to replay when it has none", () =>
+    withSync(
+      Effect.gen(function* () {
+        const socket = yield* MemorySocket;
+        const api = yield* FakeApi;
+
+        yield* serve([]);
+        yield* startEngine;
+        yield* welcome(5, false);
+        store.setState({ ignores: emptyIgnores });
+        yield* api.reply("GET /blocks", listed(2, 3));
+        yield* socket.drop;
+        yield* TestClock.adjust(250);
+        yield* welcome(5, true);
+        expect(store.getState().ignores.snapshot).toBe(2);
       }),
     ),
   );

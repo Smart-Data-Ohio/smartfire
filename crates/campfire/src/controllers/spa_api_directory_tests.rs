@@ -602,6 +602,24 @@ async fn close_direct_ignores_group_departure_notes_and_messages_from_ignored_se
         "Eligible root"
     );
     assert!(!direct_membership(&a, GROUP, DAVID).await.closed());
+    // Both payloads flag a preview its viewer ignores, for a client that doesn't know yet.
+    post_direct_message(&mut jason, GROUP, "Ignored again").await;
+    let preview = |event: &api::SyncEvent| {
+        upserted(true, GROUP)(event)
+            && row_of(event).last_message.as_ref().unwrap().excerpt == "Ignored again"
+    };
+    let event = sync.until(preview, |_| false).await;
+    let ignored = |row: &api::SidebarRow| row.last_message.as_ref().unwrap().ignored;
+    assert_eq!(ignored(row_of(&event)), Some(true));
+    for (session, expected) in [(&mut david, Some(true)), (&mut kevin, None)] {
+        let sidebar: api::Sidebar = parse(&session.send(get("/api/v1/sidebar")).await);
+        let row = sidebar
+            .rows
+            .iter()
+            .find(|row| row.room.id == GROUP)
+            .unwrap();
+        assert_eq!(ignored(row), expected);
+    }
     server.abort();
 }
 

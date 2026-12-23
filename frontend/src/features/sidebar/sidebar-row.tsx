@@ -132,7 +132,7 @@ type LastMessage = NonNullable<Row["lastMessage"]>;
 function PreviewedName({ row, last }: { readonly row: Row; readonly last: LastMessage }) {
   const viewerId = useViewerId();
   const creator = useUser(last.creatorId);
-  const ignored = useIgnored(last.creatorId, undefined);
+  const ignored = useIgnored(last.creatorId, last.ignored);
   const group = row.directMemberIds.length > 1;
 
   // In your note-to-self every message of yours goes unnamed: no "You:" before each. An agent

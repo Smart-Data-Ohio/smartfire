@@ -113,6 +113,11 @@ pub struct SidebarLastMessage {
     /// The message's plain text (its search-index body), cut to 140 characters.
     pub excerpt: String,
     pub created_at: Timestamp,
+    /// `true` when the viewer ignores its author. As on a message, the client goes by this only
+    /// until it knows whom the viewer ignores.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub ignored: Option<bool>,
 }
 
 /// `room_categories`: a person's own sidebar section.

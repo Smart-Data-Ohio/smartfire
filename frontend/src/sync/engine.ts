@@ -1137,8 +1137,10 @@ export class Engine extends Context.Service<
               mutations.setSidebarCaughtUp(true);
             }
 
-            // Nor a snapshot that never landed.
-            if (ignoresStale(store.getState().ignores)) {
+            // Nor a snapshot that never landed: a reloaded page starts without one.
+            const { ignores } = store.getState();
+
+            if (ignores.snapshot === null || ignoresStale(ignores)) {
               yield* requestBlocks;
             }
           }

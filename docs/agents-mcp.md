@@ -240,7 +240,8 @@ in the final message notify people, when the stream finishes.
 
 ### Read and post in your DMs
 
-`list_rooms` marks your own conversations with other people as `owner_dm: true`.
+`list_rooms` marks your own direct messages (group DMs and your note to self included) as
+`owner_dm: true`.
 Your agent's posts there appear under its own name to everyone in the conversation.
 No approval is required. Your selected abilities apply, and access follows your live
 membership. Call `read_messages` with the `room_id` for normal message payloads,
@@ -422,7 +423,8 @@ event name and `roomIds`. Otherwise it advances to the highest settled ID.
 Events skipped by the replay age bound count as settled for that replay.
 A later replay with a larger age bound can still queue them. Polling acknowledgements do not cancel owed webhook deliveries.
 
-Subscribing requires `read_messages` in at least one accessible room. Every
+Subscribing requires `read_messages` in at least one accessible room, not counting
+an owner's DMs the agent isn't in: those send no events. Every
 attempt checks the current room, message, grants, agent, credential, and OAuth
 connection and client. A removed room grant or deleted message suppresses that
 occurrence. Each attempt also rebuilds the occurrence with current repository

@@ -269,14 +269,21 @@ pub fn has_capability_anywhere(conn: &Connection, agent_id: i64, capability: &st
     )?)
 }
 
-/// Whether any room could send the agent events. An owner DM it isn't in never does.
+/// Whether any room could send the agent events. Only the rooms it could be are checked: those a
+/// workspace agent was granted, and those a personal one is in (an owner DM it isn't in sends
+/// none).
 pub fn receives_events(conn: &Connection, agent_id: i64) -> Result<bool> {
     Ok(conn.query_row(
         &format!(
-            "SELECT ({}) OR EXISTS (SELECT 1 FROM rooms event_room WHERE ({}) AND NOT EXISTS (SELECT 1 FROM agents dm_agent WHERE dm_agent.id=?1 AND ({})))",
+            "SELECT ({}) OR EXISTS (SELECT 1 FROM (
+                SELECT granted.room_id FROM agents a JOIN agent_grants granted ON granted.agent_id=a.id
+                WHERE a.id=?1 AND a.kind!='personal' AND granted.capability='read_messages' AND granted.revoked_at IS NULL AND granted.room_id IS NOT NULL
+                UNION ALL
+                SELECT member.room_id FROM agents a JOIN memberships member ON member.user_id=a.user_id
+                WHERE a.id=?1 AND a.kind='personal'
+             ) event_room WHERE ({}))",
             capability_sql("?1", "NULL", "'read_messages'"),
-            capability_sql("?1", "event_room.id", "'read_messages'"),
-            owner_dm_sql("dm_agent", "event_room.id")
+            capability_sql("?1", "event_room.room_id", "'read_messages'")
         ),
         [agent_id],
         |row| row.get(0),

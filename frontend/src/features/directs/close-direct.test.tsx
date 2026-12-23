@@ -15,6 +15,7 @@ import { roomDetailFixture } from "../../api/testing.ts";
 import type { Me } from "../../gen/Me.ts";
 import type { Sidebar } from "../../gen/Sidebar.ts";
 import type { ThreadCreated } from "../../gen/ThreadCreated.ts";
+import { emptyIgnores } from "../../store/ignores.ts";
 import { beginRoomRequest } from "../../store/join-state.ts";
 import type { RoomDetail, SidebarRow as Row } from "../../store/model.ts";
 import { mutations, sidebarRowClock, store } from "../../store/store.ts";
@@ -180,6 +181,26 @@ describe("a DM's sidebar row", () => {
 
     expect(name).toBeDefined();
     expect(await screen.findByText(`${name}: On it`)).toBeTruthy();
+  });
+
+  it("goes by the row's own flag until it knows whom you ignore", async () => {
+    const row = rowOf(ONE_TO_ONE);
+
+    const last = {
+      creatorId: SEED_IDS.bot,
+      excerpt: "On it",
+      createdAt: "2026-10-01T12:00:00Z",
+      ignored: true,
+    };
+
+    act(() => store.setState({ ignores: emptyIgnores }));
+    await mount("/", () => (
+      <ul>
+        <SidebarRow row={{ ...row, lastMessage: last }} selected={false} preview />
+      </ul>
+    ));
+    expect(await screen.findByText("Message from someone you ignore")).toBeTruthy();
+    expect(screen.queryByText(/On it/)).toBeNull();
   });
 
   it("doesn't preview what someone you ignore wrote", async () => {
