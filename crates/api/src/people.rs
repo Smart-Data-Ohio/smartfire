@@ -72,9 +72,15 @@ async fn list_blocks(c: &mut Ctx) -> Result {
                 [viewer],
                 |row| row.get(0),
             )?;
+            let mut agent_user_ids = ignore_policy::ignored_authors(conn, viewer)?;
+            for record in &records {
+                agent_user_ids.remove(&record.blocked_id);
+            }
             Ok(api::BlockList {
                 viewer_id: viewer,
                 revision,
+                agent_user_ids: (!agent_user_ids.is_empty())
+                    .then(|| agent_user_ids.into_iter().collect()),
                 people: records
                     .into_iter()
                     .filter_map(|record| {
@@ -114,7 +120,8 @@ async fn change_block(c: &mut Ctx, ignored: bool) -> Result {
             Ok(api::BlockState {
                 viewer_id: viewer,
                 user_id: person,
-                ignored_by_me: ignored,
+                // A personal agent stays ignored while its owner is.
+                ignored_by_me: ignored || ignore_policy::ignored(tx.conn(), viewer, person)?,
                 revision,
             })
         })

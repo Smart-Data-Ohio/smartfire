@@ -145,6 +145,11 @@ export function applyBlockSnapshot(
     people[person.user.id] ??= { ignored: true, revision: snapshot.revision };
   }
 
+  // Their personal agents post under their own names, and are ignored along with them.
+  for (const agentUserId of snapshot.agentUserIds ?? []) {
+    people[agentUserId] ??= { ignored: true, revision: snapshot.revision };
+  }
+
   return { ...set, userId, snapshot: snapshot.revision, people, coveredThrough };
 }
 

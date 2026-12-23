@@ -7,4 +7,9 @@ export type SidebarLastMessage = { creatorId: number,
 /**
  * The message's plain text (its search-index body), cut to 140 characters.
  */
-excerpt: string, createdAt: string, };
+excerpt: string, createdAt: string,
+/**
+ * `true` when the viewer ignores its author. As on a message, the client goes by this only
+ * until it knows whom the viewer ignores.
+ */
+ignored?: boolean, };

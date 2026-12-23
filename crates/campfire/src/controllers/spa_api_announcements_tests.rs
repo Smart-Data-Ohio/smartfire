@@ -194,6 +194,10 @@ async fn replay_announcement(revoked_room: Option<i64>) {
     let david = a.sign_in(DAVID).await;
     let (addr, server) = serve(&a).await;
     let topics = [format!("room:{HQ}")];
+    // Another of David's tabs stays open: with none, an event published while he's away is
+    // skipped, and the resume below rightly starts afresh.
+    let mut other_tab = Sync::connect(addr, &david.cookie_header(), &[]).await;
+    other_tab.welcome().await;
     let mut sync = Sync::connect(addr, &david.cookie_header(), &topics).await;
     let Some(api::ServerFrame::Welcome { epoch, seq, .. }) = sync.next().await else {
         panic!("a welcome")

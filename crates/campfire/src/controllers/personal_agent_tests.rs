@@ -856,6 +856,10 @@ async fn personal_agent_member_owner_thread_removal_filters_board_work_and_event
                 "UPDATE agents SET owner_id=? WHERE id=?",
                 params![KEVIN, AGENT],
             )?;
+            tx.conn().execute(
+                "UPDATE agent_credentials SET created_by_id=? WHERE agent_id=?",
+                params![KEVIN, AGENT],
+            )?;
             let board = Room::create_for(
                 tx,
                 campfire_db::RoomType::Board,
@@ -1068,314 +1072,710 @@ async fn mcp_stream_notifies_mentioned_members_only_on_finalize() {
 }
 
 #[tokio::test]
-async fn shared_direct_requires_every_participant_and_stops_on_revocation() {
+async fn owner_dms_allow_chat_as_the_agent_without_joining() {
     use super::presenters::test_support::{DIRECT_DAVID_JASON as DM, KEVIN};
     let a = personal().await;
-    let mut david = a.sign_in(DAVID).await;
-    let mut jason = a.sign_in(JASON).await;
-    let mut kevin = a.sign_in(KEVIN).await;
-    let path = format!("/api/v1/directs/{DM}/agent-access");
-    let start = || Req::new(Method::POST, &path).json_body(&json!({"agentId":AGENT}));
-    let read = || tool(&a, "read_messages", json!({"room_id":DM}));
-    let second_secret = a
+    let group = a
         .db()
         .write(|tx| {
-            Ok(campfire_db::AgentCredential::create_personal_with_secret(
-                tx,
-                AGENT,
-                "Second connection",
-                DAVID,
-                None,
-            )?
-            .1)
+            Ok(Room::create_named_direct_for(tx, "Lunch", DAVID, &[DAVID, JASON, KEVIN])?.id)
         })
         .await
         .unwrap();
-    let second_read = || async {
-        let rpc = json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
-            "params":{"name":"read_messages","arguments":{"room_id":DM}}});
-        let response = a
-            .anonymous()
-            .send(
-                Req::new(Method::POST, "/agents/mcp")
-                    .header("authorization", &format!("Bearer {second_secret}"))
-                    .header("accept", "application/json")
-                    .json_body(&rpc),
-            )
-            .await;
-        assert_eq!(response.status.as_u16(), 200);
-        response.json()["result"].clone()
-    };
-    let listed = || async {
+    let (addr, server) = super::spa::api_tests::serve(&a).await;
+    for room in [DM, group] {
+        a.db()
+            .write(move |tx| {
+                campfire_db::Membership::find_by_room_and_user(tx.conn(), room, JASON)?
+                    .unwrap()
+                    .close_direct(tx)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
         let rooms = tool(&a, "list_rooms", json!({})).await;
-        rooms["result"]["structuredContent"]
+        let entry = rooms["result"]["structuredContent"]
             .as_array()
             .unwrap()
             .iter()
-            .any(|room| room["id"] == DM && room["read_only"] == true && room["direct"] == true)
-    };
-    let earlier =
-        Req::new(Method::POST, &format!("/api/v1/rooms/{DM}/messages")).json_body(&json!({
-            "clientMessageId": "shared-history",
-            "markdownSource": "Earlier private text"
-        }));
-    let msg = jason.write(earlier).await;
-    assert_eq!(msg.status.as_u16(), 201, "{}", msg.text());
-    let message_id = msg.json()["id"].as_i64().unwrap();
-    let options = david.get(&path).await;
-    assert_eq!(options.status.as_u16(), 200, "{}", options.text());
-    assert_eq!(options.json()["agents"][0]["id"], AGENT);
-    assert_eq!(kevin.get(&path).await.status.as_u16(), 404);
-    assert_eq!(jason.write(start()).await.status.as_u16(), 404);
-    assert_eq!(david.send(start()).await.status.as_u16(), 422);
-    let pending = david.write(start()).await;
-    assert_eq!(pending.status.as_u16(), 200, "{}", pending.text());
-    let proposal = &pending.json()["requests"][0];
-    assert_eq!(proposal["approvalCount"], 1);
-    assert_eq!(proposal["active"], false);
-    let vote = format!("{path}/{}", proposal["id"]);
-    let approve = || Req::new(Method::PUT, &vote);
-    assert_eq!(kevin.write(approve()).await.status.as_u16(), 404);
-    assert_eq!(jason.send(approve()).await.status.as_u16(), 422);
-    assert!(!listed().await);
-    assert_eq!(read().await["result"]["isError"], true);
-
-    assert_eq!(second_read().await["isError"], true);
-    assert!(matches!(
-        request(&a, Method::GET, &path, json!({}))
+            .find(|r| r["id"] == room)
+            .unwrap();
+        assert_eq!(entry["owner_dm"], true);
+        assert_eq!(entry["direct"], true);
+        assert_eq!(entry["board"], false);
+        assert_eq!(entry["type"], "direct");
+        let mut participant = a.sign_in(JASON).await;
+        let mut sync = super::spa::api_tests::Sync::connect(
+            addr,
+            &participant.cookie_header(),
+            &[format!("room:{room}")],
+        )
+        .await;
+        sync.welcome().await;
+        let posted = request(&a, Method::POST, &format!("/rooms/{room}/agents/messages"), json!({"message":{"markdown_source":format!("Hello <@{JASON}>"),"client_message_id":format!("owner-dm-{room}")}})).await;
+        assert_eq!(posted.status.as_u16(), 201, "{}", posted.text());
+        let id = posted.json()["id"].as_i64().unwrap();
+        assert_eq!(posted.json()["creator"]["id"], BENDER);
+        let event = sync.until(|event| matches!(&event.payload, campfire_api_types::SyncPayload::MessageCreated(message) if message.id == id), |_| false).await;
+        let campfire_api_types::SyncPayload::MessageCreated(message) = event.payload else {
+            unreachable!()
+        };
+        assert_eq!(message.creator_id, BENDER);
+        assert!(message.body_html.contains("Hello"));
+        let reaction = tool(&a, "react", json!({"message_id":id,"content":"👍"})).await;
+        assert_eq!(reaction["result"]["isError"], false, "{reaction}");
+        let context = tool(&a, "get_context", json!({"message_id":id})).await;
+        assert_eq!(context["result"]["isError"], false, "{context}");
+        let started = request(
+            &a,
+            Method::POST,
+            &format!("/rooms/{room}/agents/streaming_messages"),
+            json!({"message":{"markdown_source":"REST stream"}}),
+        )
+        .await;
+        assert_eq!(started.status.as_u16(), 201, "{}", started.text());
+        let stream = started.json()["id"].as_i64().unwrap();
+        for (method, path, args) in [
+            (
+                Method::PATCH,
+                format!("/agents/streaming_messages/{stream}"),
+                json!({"append":" complete"}),
+            ),
+            (
+                Method::POST,
+                format!("/agents/streaming_messages/{stream}/finalize"),
+                json!({}),
+            ),
+        ] {
+            let result = request(&a, method, &path, args).await;
+            assert_eq!(result.status.as_u16(), 200, "{}", result.text());
+            assert_eq!(result.json()["creator"]["id"], BENDER);
+        }
+        let thread = a
+            .db()
+            .write(move |tx| {
+                Ok(ChannelThread::create(
+                    tx,
+                    NewChannelThread {
+                        room_id: room,
+                        creator_id: DAVID,
+                        parent_message_id: Some(id),
+                        ..Default::default()
+                    },
+                )?
+                .id)
+            })
             .await
-            .status
-            .as_u16(),
-        401 | 403
-    ));
-    let accepted = jason.write(approve()).await;
-    assert_eq!(accepted.status.as_u16(), 200, "{}", accepted.text());
-    assert_eq!(accepted.json()["requests"][0]["active"], true);
-    assert!(listed().await);
-    let history = read().await;
-    assert_eq!(
-        second_read().await["structuredContent"],
-        history["result"]["structuredContent"]
-    );
-    let messages = history["result"]["structuredContent"]["messages"]
-        .as_array()
-        .unwrap_or_else(|| panic!("{history}"));
-    let shared = messages.iter().find(|msg| msg["id"] == message_id).unwrap();
-    assert_eq!(shared["body"]["plain_text"], "Earlier private text");
-    assert!(shared["body"].get("html").is_none());
-    assert!(shared.get("attachments").is_none());
-    for (name, args) in [
-        ("post_message", json!({"room_id":DM,"body":"cannot post"})),
-        ("get_context", json!({"message_id":message_id})),
-        ("react", json!({"message_id":message_id,"content":"👍"})),
-    ] {
-        assert_eq!(
-            tool(&a, name, args).await["result"]["isError"],
-            true,
-            "{name}"
+            .unwrap();
+        for args in [
+            json!({"room_id":[room],"thread_id":[thread],"body":"Public reply"}),
+            json!({"room_id":room,"body":"Main conversation"}),
+        ] {
+            let reply = tool(&a, "post_message", args).await;
+            assert_eq!(reply["result"]["isError"], false, "{reply}");
+            assert_eq!(
+                reply["result"]["structuredContent"]["creator"]["id"],
+                BENDER
+            );
+        }
+        let read = tool(&a, "read_messages", json!({"thread_id":thread})).await;
+        assert!(read.to_string().contains("Public reply"), "{read}");
+        let started = tool(
+            &a,
+            "start_stream",
+            json!({"room_id":[room],"thread_id":[thread],"markdown_source":"Streaming"}),
+        )
+        .await;
+        let stream = started["result"]["structuredContent"]["id"]
+            .as_i64()
+            .unwrap_or_else(|| panic!("{started}"));
+        for (op, args) in [
+            (
+                "append_stream",
+                json!({"message_id":stream,"append":" reply"}),
+            ),
+            ("finalize_stream", json!({"message_id":stream})),
+        ] {
+            let result = tool(&a, op, args).await;
+            assert_eq!(result["result"]["isError"], false, "{result}");
+        }
+        let later = participant.write(Req::new(Method::POST, &format!("/api/v1/threads/{thread}/messages")).json_body(&json!({"markdownSource":"Later participant reply","clientMessageId":format!("later-{room}")}))).await;
+        assert_eq!(later.status.as_u16(), 201, "{}", later.text());
+        let rich_text = a.db().env().rich_text.clone();
+        a.db()
+            .read(move |conn| {
+                let m = campfire_db::Message::find(conn, id)?;
+                assert_eq!(m.creator_id, BENDER);
+                assert_eq!(m.mentionees(conn, &*rich_text)?.len(), 1);
+                let member =
+                    campfire_db::Membership::find_by_room_and_user(conn, room, JASON)?.unwrap();
+                assert!(member.closed_at.is_none());
+                assert!(member.unread_at.is_some());
+                assert!(
+                    campfire_db::ActivityItem::find_by_user_and_source(conn, JASON, "Message", id)?
+                        .is_some()
+                );
+                assert!(
+                    campfire_db::Membership::find_by_room_and_user(conn, room, BENDER)?.is_none()
+                );
+                assert_eq!(
+                    conn.query_row(
+                        "SELECT COUNT(*) FROM thread_memberships WHERE thread_id=? AND user_id=?",
+                        params![thread, BENDER],
+                        |r| r.get::<_, i64>(0)
+                    )?,
+                    0
+                );
+                assert_eq!(
+                    conn.query_row(
+                        "SELECT COUNT(*) FROM agent_events WHERE agent_id=? AND room_id=? AND event_type IN ('mention','reply','direct_message')",
+                        params![AGENT, room],
+                        |r| r.get::<_, i64>(0)
+                    )?,
+                    0
+                );
+                Ok(())
+            })
+            .await
+            .unwrap();
+        for (op, args) in [
+            (
+                "create_poll",
+                json!({"room_id":room,"question":"Lunch?","options":["Yes","No"]}),
+            ),
+            ("pin_message", json!({"message_id":id})),
+        ] {
+            let denied = tool(&a, op, args).await;
+            assert_eq!(denied["result"]["isError"], true, "{op}: {denied}");
+        }
+        let human = a
+            .sign_in(JASON)
+            .await
+            .get(&format!("/api/v1/rooms/{room}/messages"))
+            .await;
+        assert_eq!(human.status.as_u16(), 200, "{}", human.text());
+        assert!(
+            human.text().contains("Main conversation"),
+            "{}",
+            human.text()
         );
     }
-    let revoked = jason.write(Req::new(Method::DELETE, &vote)).await;
-    assert_eq!(revoked.status.as_u16(), 200, "{}", revoked.text());
-    assert_eq!(revoked.json()["requests"], json!([]));
-    assert!(!listed().await);
-    assert_eq!(read().await["result"]["isError"], true);
-    assert_eq!(second_read().await["isError"], true);
-    let new_request = david.write(start()).await;
-    assert_ne!(new_request.json()["requests"][0]["id"], proposal["id"]);
-    assert_eq!(jason.write(approve()).await.status.as_u16(), 404);
-    assert_eq!(read().await["result"]["isError"], true);
+    a.db()
+        .write(|tx| {
+            tx.conn()
+                .execute("UPDATE agents SET daily_message_cap=0 WHERE id=?", [AGENT])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    server.abort();
+    let capped = tool(
+        &a,
+        "post_message",
+        json!({"room_id":DM,"body":"Over budget"}),
+    )
+    .await;
+    assert_eq!(capped["result"]["isError"], true, "{capped}");
 }
 
 #[tokio::test]
-async fn shared_direct_pages_and_cursors_only_include_current_participants_text() {
-    use super::presenters::test_support::KEVIN;
-    use campfire_db::models::direct_agent_access::{Change, change};
-    use campfire_db::{Message, NewMessage};
+async fn owner_dm_authority_is_live_and_abilities_apply() {
+    use super::presenters::test_support::{DIRECT_DAVID_JASON as DM, KEVIN};
     let a = personal().await;
-    let (room, former, root, file, forward, markup, media) = a
+    let (room, hidden, message) = a
         .db()
         .write(|tx| {
-            let room = Room::create_named_direct_for(tx, "Lunch", DAVID, &[DAVID, JASON, KEVIN])?;
-            let post = |tx: &mut campfire_db::Tx<'_>, creator_id, text: &str| {
-                Message::create(
-                    tx,
-                    NewMessage {
-                        room_id: room.id,
-                        creator_id,
-                        markdown_source: Some(text.to_owned()),
-                        ..Default::default()
-                    },
-                )
-            };
-            let former = post(tx, KEVIN, "No longer in the DM")?;
-            room.leave_direct(tx, KEVIN)?;
-            let markup = post(tx, DAVID, "---")?;
-            let root = post(tx, DAVID, "Lunch?")?;
-            change(tx, room.id, DAVID, Change::Request(AGENT))?;
-            let id = campfire_db::models::direct_agent_access::access(tx.conn(), room.id, JASON)?
-                .requests[0]
-                .id;
-            change(tx, room.id, JASON, Change::Approve(id))?;
-            let legacy = |tx: &mut campfire_db::Tx<'_>, body: &str| {
-                Message::create(
-                    tx,
-                    NewMessage {
-                        room_id: room.id,
-                        creator_id: JASON,
-                        body: Some(body.to_owned()),
-                        ..Default::default()
-                    },
-                )
-            };
-            legacy(tx, r#"<div>Yes<action-text-attachment content-type="image/png" url="https://example.org/pic.png" caption="private caption"></action-text-attachment></div>"#)?;
-            let image_ids = tx
-                .conn()
-                .prepare("SELECT id FROM active_storage_blobs ORDER BY id LIMIT 2")?
-                .query_map([], |row| row.get::<_, i64>(0))?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            assert_eq!(image_ids.len(), 2);
-            Message::create(
+            let room = Room::create_named_direct_for(tx, "Group", DAVID, &[DAVID, JASON, KEVIN])?;
+            // Simulate a legacy private row; new DM threads must be public.
+            tx.conn().execute("INSERT INTO channel_threads (room_id,creator_id,name,visibility,created_at,updated_at,last_activity_at) VALUES (?,?,'Legacy private','private',?,?,?)",params![room.id,DAVID,tx.now(),tx.now(),tx.now()])?;
+            let hidden=tx.conn().last_insert_rowid();
+            let m = campfire_db::Message::create(
                 tx,
-                NewMessage {
+                campfire_db::NewMessage {
                     room_id: room.id,
-                    creator_id: DAVID,
-                    markdown_source: Some("Photos".into()),
-                    attachment_blob_ids: image_ids.clone(),
-                    attachment_spoilers: vec![false, true],
+                    creator_id: JASON,
+                    markdown_source: Some("Private conversation".into()),
                     ..Default::default()
                 },
             )?;
+            Ok((room.id, hidden, m.id))
+        })
+        .await
+        .unwrap();
+    let private = tool(&a, "read_messages", json!({"thread_id":hidden})).await;
+    assert_eq!(private["result"]["isError"], true, "{private}");
+    let private = tool(&a, "get_context", json!({"thread_id":hidden})).await;
+    assert_eq!(
+        private["result"]["structuredContent"]["status"], "not_found",
+        "{private}"
+    );
+    let started = tool(
+        &a,
+        "start_stream",
+        json!({"room_id":room,"markdown_source":"Partial"}),
+    )
+    .await;
+    let stream = started["result"]["structuredContent"]["id"]
+        .as_i64()
+        .unwrap_or_else(|| panic!("{started}"));
+    a.db()
+        .write(move |tx| Room::find(tx.conn(), room)?.leave_direct(tx, DAVID))
+        .await
+        .unwrap();
+    for (op, args) in [
+        ("read_messages", json!({"room_id":room})),
+        ("get_context", json!({"message_id":message})),
+        ("post_message", json!({"room_id":room,"body":"No access"})),
+        ("react", json!({"message_id":message,"content":"👍"})),
+        (
+            "start_stream",
+            json!({"room_id":room,"markdown_source":"No access"}),
+        ),
+        (
+            "append_stream",
+            json!({"message_id":stream,"append":"No access"}),
+        ),
+        ("finalize_stream", json!({"message_id":stream})),
+    ] {
+        let result = tool(&a, op, args).await;
+        assert_eq!(
+            result["result"]["structuredContent"]["status"], "not_found",
+            "{op}: {result}"
+        );
+    }
+    a.db()
+        .write(|tx| {
+            let agent = campfire_db::Agent::find(tx.conn(), AGENT)?.unwrap();
+            campfire_db::models::personal_agents::replace_access(
+                tx,
+                &agent,
+                DAVID,
+                &[ALL_TALK],
+                &["read_messages".into()],
+            )
+        })
+        .await
+        .unwrap();
+    let read = tool(&a, "read_messages", json!({"room_id":DM})).await;
+    assert_eq!(read["result"]["isError"], false, "{read}");
+    let post = tool(&a, "post_message", json!({"room_id":DM,"body":"Read only"})).await;
+    assert_eq!(
+        post["result"]["structuredContent"]["status"], "forbidden",
+        "{post}"
+    );
+    a.db()
+        .write(|tx| {
+            tx.conn().execute(
+                "UPDATE agent_grants SET revoked_at=? WHERE agent_id=?",
+                params![tx.now(), AGENT],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let post = tool(
+        &a,
+        "post_message",
+        json!({"room_id":DM,"body":"Still read only"}),
+    )
+    .await;
+    assert_eq!(
+        post["result"]["structuredContent"]["status"], "forbidden",
+        "losing its last room must not widen its DM access: {post}"
+    );
+    a.db()
+        .write(|tx| {
+            tx.conn().execute(
+                "UPDATE agents SET owner_id=? WHERE id=?",
+                params![KEVIN, AGENT],
+            )?;
+            tx.conn().execute(
+                "UPDATE agent_credentials SET created_by_id=? WHERE agent_id=?",
+                params![KEVIN, AGENT],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let other = tool(&a, "read_messages", json!({"room_id":DM})).await;
+    assert_eq!(
+        other["result"]["structuredContent"]["status"], "not_found",
+        "{other}"
+    );
+}
+
+#[tokio::test]
+async fn ignoring_the_owner_silences_their_agent_without_telling_them() {
+    use super::presenters::test_support::DIRECT_DAVID_JASON as DM;
+    use campfire_db::models::{ignore_policy, user_block::UserBlock};
+    let a = personal().await;
+    a.db()
+        .write(|tx| {
+            UserBlock::set(tx, JASON, DAVID, true)?;
+            tx.conn().execute(
+                "UPDATE memberships SET unread_at=NULL WHERE room_id=? AND user_id=?",
+                params![DM, JASON],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let post = tool(
+        &a,
+        "post_message",
+        json!({"room_id":DM,"markdown_source":format!("Hello <@{JASON}>")}),
+    )
+    .await;
+    assert_eq!(post["result"]["isError"], false, "{post}");
+    let message = post["result"]["structuredContent"]["id"].as_i64().unwrap();
+    // Un-ignoring the agent alone changes nothing while its owner is ignored.
+    let mut jason = a.sign_in(JASON).await;
+    let unblock = jason
+        .write(
+            Req::new(Method::DELETE, &format!("/api/v1/people/{BENDER}/block"))
+                .header("accept", "application/json"),
+        )
+        .await;
+    assert_eq!(unblock.status.as_u16(), 200, "{}", unblock.text());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&unblock.body).unwrap()["ignoredByMe"],
+        true
+    );
+    a.db()
+        .read(move |conn| {
+            assert!(ignore_policy::ignored(conn, JASON, BENDER)?);
+            assert!(ignore_policy::ignored_authors(conn, JASON)?.contains(&BENDER));
+            assert_eq!(ignore_policy::blockers_of(conn, BENDER)?, [JASON]);
+            assert_eq!(
+                ignore_policy::blockers_for_authors(conn, [BENDER, DAVID])?,
+                [(BENDER, vec![JASON]), (DAVID, vec![JASON])].into()
+            );
+            let unread: i64 = conn.query_row(
+                &format!(
+                    "SELECT COUNT(*) FROM memberships WHERE room_id=? AND user_id=? AND {}",
+                    ignore_policy::room_unread_sql()
+                ),
+                params![DM, JASON],
+                |r| r.get(0),
+            )?;
+            let mentions: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM activity_items WHERE user_id=? AND source_type='Message' AND source_id=?",
+                params![JASON, message],
+                |r| r.get(0),
+            )?;
+            assert_eq!((unread, mentions), (0, 0));
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn an_unfinished_stream_ends_quietly_once_the_agent_loses_the_dm() {
+    use super::presenters::test_support::KEVIN;
+    let a = personal().await;
+    let room = a
+        .db()
+        .write(|tx| {
+            Ok(Room::create_named_direct_for(tx, "Group", DAVID, &[DAVID, JASON, KEVIN])?.id)
+        })
+        .await
+        .unwrap();
+    let started = tool(
+        &a,
+        "start_stream",
+        json!({"room_id":room,"markdown_source":format!("Hello <@{JASON}>")}),
+    )
+    .await;
+    let stream = started["result"]["structuredContent"]["id"]
+        .as_i64()
+        .unwrap_or_else(|| panic!("{started}"));
+    a.db()
+        .write(move |tx| {
+            Room::find(tx.conn(), room)?.leave_direct(tx, DAVID)?;
+            assert!(campfire_db::Message::find(tx.conn(), stream)?.finalize_stream(tx)?);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    a.db()
+        .read(move |conn| {
+            assert!(!campfire_db::Message::find(conn, stream)?.streaming);
+            assert_eq!(
+                conn.query_row(
+                    "SELECT COUNT(*) FROM activity_items WHERE source_type='Message' AND source_id=?",
+                    [stream],
+                    |r| r.get::<_, i64>(0)
+                )?,
+                0
+            );
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_paused_agents_unfinished_stream_ends_quietly() {
+    use super::presenters::test_support::DIRECT_DAVID_JASON as DM;
+    let a = personal().await;
+    let started = tool(
+        &a,
+        "start_stream",
+        json!({"room_id":DM,"markdown_source":format!("Hello <@{JASON}>")}),
+    )
+    .await;
+    let stream = started["result"]["structuredContent"]["id"]
+        .as_i64()
+        .unwrap_or_else(|| panic!("{started}"));
+    let notified = a
+        .db()
+        .write(move |tx| {
+            tx.conn().execute(
+                "UPDATE agents SET paused_at=? WHERE id=?",
+                params![tx.now(), AGENT],
+            )?;
+            assert!(campfire_db::Message::find(tx.conn(), stream)?.finalize_stream(tx)?);
+            Ok(tx.conn().query_row(
+                "SELECT COUNT(*) FROM activity_items WHERE source_type='Message' AND source_id=?",
+                [stream],
+                |r| r.get::<_, i64>(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(notified, 0);
+}
+
+#[tokio::test]
+async fn an_agent_that_only_posts_is_not_shown_the_threads_name() {
+    use super::presenters::test_support::DIRECT_DAVID_JASON as DM;
+    let a = personal().await;
+    let thread = a
+        .db()
+        .write(|tx| {
+            let thread = ChannelThread::create(
+                tx,
+                NewChannelThread {
+                    room_id: DM,
+                    creator_id: JASON,
+                    name: Some("Salary review".into()),
+                    ..Default::default()
+                },
+            )?;
+            Ok(thread.id)
+        })
+        .await
+        .unwrap();
+    for (chosen, named) in [
+        (r#"["post_messages"]"#, false),
+        (r#"["post_messages","read_messages"]"#, true),
+    ] {
+        a.db()
+            .write(move |tx| {
+                tx.conn().execute(
+                    "UPDATE agents SET chosen_capabilities=? WHERE id=?",
+                    params![chosen, AGENT],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let post = tool(
+            &a,
+            "post_message",
+            json!({"room_id":DM,"thread_id":thread,"body":chosen}),
+        )
+        .await;
+        assert_eq!(post["result"]["isError"], false, "{post}");
+        assert_eq!(post.to_string().contains("Salary review"), named, "{post}");
+    }
+}
+
+#[tokio::test]
+async fn owner_dm_history_has_normal_payloads_and_scoped_quotes() {
+    use super::presenters::test_support::{DIRECT_DAVID_JASON as DM, KEVIN};
+    use campfire_db::{Message, NewMessage};
+    let a = personal().await;
+    let mut owner = a.sign_in(DAVID).await;
+    let uploaded=owner.write(Req::new(Method::POST,"/api/v1/uploads").json_body(&json!({"filename":"personal.txt","contentType":"text/plain","byteSize":4,"checksum":campfire_storage::key::checksum(b"test")}))).await;
+    assert_eq!(uploaded.status.as_u16(), 201, "{}", uploaded.text());
+    let upload: campfire_api_types::DirectUpload = serde_json::from_slice(&uploaded.body).unwrap();
+    assert_eq!(
+        owner
+            .send(
+                Req::new(Method::PUT, &upload.upload_url)
+                    .header("content-type", "text/plain")
+                    .header("content-length", "4")
+                    .body(b"test".as_slice())
+            )
+            .await
+            .status
+            .as_u16(),
+        204
+    );
+    let blob = campfire_storage::paths::verify_signed_blob_id(
+        &*a.booted.app.storage.verifier,
+        &upload.signed_id,
+        a.booted.app.clock.now(),
+    )
+    .unwrap();
+    let (history, file, forward, note, reply, inaccessible) = a
+        .db()
+        .write(move |tx| {
+            let post = |tx: &mut campfire_db::Tx<'_>, room_id, text: &str| {
+                Message::create(
+                    tx,
+                    NewMessage {
+                        room_id,
+                        creator_id: JASON,
+                        markdown_source: Some(text.into()),
+                        ..Default::default()
+                    },
+                )
+            };
+            let history = post(tx, DM, "Earlier history")?;
             let file = Message::create(
                 tx,
                 NewMessage {
-                    room_id: room.id,
-                    creator_id: JASON,
-                    attachment_blob_id: Some(image_ids[0]),
-                    ..Default::default()
-                },
-            )?;
-            let source = Message::create(
-                tx,
-                NewMessage {
-                    room_id: ALL_TALK,
+                    room_id: DM,
                     creator_id: DAVID,
-                    body: Some("<p>Forwarded from elsewhere</p>".into()),
+                    attachment_blob_id: Some(blob),
+                    attachment_spoilers: vec![true],
                     ..Default::default()
                 },
             )?;
             let forward = Message::create(
                 tx,
                 NewMessage {
-                    room_id: room.id,
-                    creator_id: DAVID,
-                    body: source.body_html(tx.conn())?,
-                    forwarded_from_message_id: Some(source.id),
+                    room_id: DM,
+                    creator_id: JASON,
+                    body: Some("<p>Forwarded text</p>".into()),
+                    forwarded_from_message_id: Some(history.id),
                     forwarded_at: Some(tx.now()),
                     ..Default::default()
                 },
             )?;
-            source.destroy(tx)?;
-            let media = legacy(tx, r#"<action-text-attachment content-type="video/mp4" url="https://example.org/a.mp4" filename="private clip.mp4"></action-text-attachment>"#)?;
-            Ok((room.id, former.id, root.id, file.id, forward.id, markup.id, media.id))
-        })
-        .await
-        .unwrap();
-    let post_thread =
-        Req::new(Method::POST, &format!("/api/v1/rooms/{room}/threads")).json_body(&json!({
-            "parentMessageId":root, "name":null,
-            "message":{"clientMessageId":"lunch-thread","markdownSource":"In a thread"}
-        }));
-    let thread = a.sign_in(JASON).await.write(post_thread).await;
-    assert_eq!(thread.status.as_u16(), 201, "{}", thread.text());
-    let thread_id = thread.json()["detail"]["thread"]["id"].as_i64().unwrap();
-    for args in [
-        json!({"room_id":room,"before":former}),
-        json!({"room_id":room,"before":file}),
-        json!({"room_id":room,"after":forward}),
-        json!({"room_id":room,"before":markup}),
-        json!({"room_id":room,"after":media}),
-        json!({"thread_id":thread_id}),
-    ] {
-        let response = tool(&a, "read_messages", args).await;
-        assert_eq!(
-            response["result"]["structuredContent"]["status"], "not_found",
-            "{response}"
-        );
-    }
-    let response = tool(&a, "read_messages", json!({"room_id":room,"limit":3})).await;
-    let page = &response["result"]["structuredContent"];
-    let rows = page["messages"].as_array().unwrap();
-    assert_eq!(rows.len(), 3, "{page}");
-    assert_eq!(rows[0]["id"], root);
-    assert_eq!(rows[2]["body"], json!({"plain_text":"Photos"}));
-    assert!(rows[2].get("attachments").is_none());
-    assert!(!response.to_string().contains("moon.jpg"));
-    assert!(!response.to_string().contains("Forwarded from elsewhere"));
-    assert_eq!(rows[1]["body"]["plain_text"], "Yes");
-    assert_eq!(page["has_more_before"], false);
-    assert_eq!(page["has_more_after"], false);
-    assert!(!response.to_string().contains("In a thread"));
-    assert!(!response.to_string().contains("No longer in the DM"));
-}
-
-#[tokio::test]
-async fn slack_import_only_resets_dm_consent_when_it_adds_history() {
-    use super::presenters::test_support::DIRECT_DAVID_JASON as DM;
-    use campfire_app::integrations::slack::writer::{Bounds, history};
-    use campfire_db::models::direct_agent_access::{Change, access, change};
-    use campfire_db::models::slack_import::{Kind, Mode, NewImport, SlackImport};
-
-    let a = personal().await;
-    a.db()
-        .write(|tx| {
-            tx.conn().execute(
-                "INSERT INTO slack_workspaces(created_at,updated_at) VALUES (?,?)",
-                params![tx.now(), tx.now()],
-            )?;
-            let workspace_id = tx.conn().last_insert_rowid();
-            let run = SlackImport::create(
+            let note = Message::create(
                 tx,
-                NewImport {
-                    workspace_id,
-                    connection_id: None,
-                    user_id: DAVID,
-                    kind: Kind::Personal,
-                    mode: Mode::Import,
-                    options: json!({"modal_workflow":true}),
+                NewMessage {
+                    room_id: DM,
+                    creator_id: JASON,
+                    body: Some("<p>System note</p>".into()),
+                    system_note: true,
+                    ..Default::default()
                 },
             )?;
-            let room = Room::find(tx.conn(), DM)?;
-            let mut users = indexmap::IndexMap::from([(
-                "U1".into(),
-                campfire_db::User::find(tx.conn(), JASON)?,
-            )]);
-            let first = json!({"user":"U1","ts":"1700001000.000001","text":"First page"});
-            let added = json!({"user":"U1","ts":"1700002000.000001","text":"Catch-up"});
-            for (page, expected) in [
-                (vec![first.clone()], 1),
-                (vec![first.clone()], 0),
-                (vec![first, added], 1),
-            ] {
-                if access(tx.conn(), DM, DAVID)?.requests.is_empty() {
-                    change(tx, DM, DAVID, Change::Request(AGENT))?;
-                }
-                let id = access(tx.conn(), DM, JASON)?.requests[0].id;
-                change(tx, DM, JASON, Change::Approve(id))?;
-                assert!(access(tx.conn(), DM, JASON)?.requests[0].active);
-                let result = history(tx, &run, &room, "D1", &page, Bounds::default(), &mut users)?;
-                assert_eq!(result.counts["messages"], expected);
-                let state = access(tx.conn(), DM, JASON)?;
-                if expected == 0 {
-                    assert_eq!(state.requests[0].id, id);
-                    assert!(state.requests[0].active);
-                } else {
-                    assert!(state.requests.is_empty());
-                    assert!(change(tx, DM, JASON, Change::Approve(id)).is_err());
-                }
-            }
-            Ok(())
+            let reply = Message::create(
+                tx,
+                NewMessage {
+                    room_id: DM,
+                    creator_id: DAVID,
+                    markdown_source: Some("Same room quote".into()),
+                    reply_to_message_id: Some(history.id),
+                    ..Default::default()
+                },
+            )?;
+            let elsewhere =
+                Room::create_named_direct_for(tx, "Other people", JASON, &[JASON, KEVIN])?;
+            let secret = post(tx, elsewhere.id, "Other room secret")?;
+            let inaccessible = post(tx, DM, "Hidden quote")?;
+            tx.conn().execute(
+                "UPDATE messages SET reply_to_message_id=? WHERE id=?",
+                params![secret.id, inaccessible.id],
+            )?;
+            tx.conn().execute("UPDATE active_storage_blobs SET metadata=json_set(COALESCE(metadata,'{}'),'$.poll_media',json('true')) WHERE id=?",[blob])?;
+            Ok((
+                history.id,
+                file.id,
+                forward.id,
+                note.id,
+                reply.id,
+                inaccessible.id,
+            ))
         })
         .await
         .unwrap();
+    let read = tool(&a, "read_messages", json!({"room_id":DM})).await;
+    let rows = read["result"]["structuredContent"]["messages"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{read}"));
+    for id in [history, file, forward, note, reply, inaccessible] {
+        let row = rows
+            .iter()
+            .find(|r| r["id"] == id)
+            .unwrap_or_else(|| panic!("missing {id}: {read}"));
+        assert!(row["body"]["html"].is_string(), "{row}");
+    }
+    assert_eq!(
+        rows.iter().find(|r| r["id"] == reply).unwrap()["reply_to"]["body"]["plain_text"],
+        "Earlier history"
+    );
+    assert_eq!(
+        rows.iter().find(|r| r["id"] == inaccessible).unwrap()["reply_to"]["deleted"],
+        true
+    );
+    assert!(!read.to_string().contains("Other room secret"));
+    assert!(rows.iter().find(|r| r["id"] == forward).unwrap()["forwarded"].is_object());
+    assert_eq!(
+        rows.iter().find(|r| r["id"] == file).unwrap()["attachments"][0]["filename"],
+        "personal.txt"
+    );
+    let blob = a.db().read(move |conn| {
+        let blob:i64=conn.query_row("SELECT blob_id FROM active_storage_attachments WHERE record_type='Message' AND record_id=? LIMIT 1",[file],|r|r.get(0))?;
+        campfire_storage::Blob::find(conn,blob).map_err(|e|campfire_db::Error::Other(e.to_string()))
+    }).await.unwrap().unwrap();
+    let path =
+        campfire_storage::paths::blob_proxy_path(&*a.booted.app.storage.verifier, &blob, None);
+    let download = request(&a, Method::GET, &path, json!({})).await;
+    assert_eq!(download.status.as_u16(), 200, "{}", download.text());
+    for (chosen, paused, status) in [
+        (r#"["read_messages"]"#, false, 200),
+        (r#"["post_messages"]"#, false, 404),
+        (r#"["read_messages"]"#, true, 404),
+        (r#"["read_messages"]"#, false, 200),
+    ] {
+        a.db()
+            .write(move |tx| {
+                tx.conn().execute(
+                    "UPDATE agents SET chosen_capabilities=?,paused_at=? WHERE id=?",
+                    params![chosen, paused.then(|| tx.now()), AGENT],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            request(&a, Method::GET, &path, json!({}))
+                .await
+                .status
+                .as_u16(),
+            status,
+            "{chosen} paused={paused}"
+        );
+    }
+    let page = tool(
+        &a,
+        "read_messages",
+        json!({"room_id":DM,"before":file,"limit":1}),
+    )
+    .await;
+    assert_eq!(
+        page["result"]["structuredContent"]["messages"][0]["id"], history,
+        "{page}"
+    );
+    for sql in [
+        "UPDATE agents SET paused_at=CURRENT_TIMESTAMP WHERE id=?",
+        "UPDATE agents SET paused_at=NULL,suspended_at=CURRENT_TIMESTAMP WHERE id=?",
+        "UPDATE agents SET suspended_at=NULL WHERE id=?",
+    ] {
+        a.db().write(move |tx|{tx.conn().execute(sql,[AGENT])?; if sql.ends_with("suspended_at=NULL WHERE id=?") {tx.conn().execute("UPDATE accounts SET settings=json_set(COALESCE(settings,'{}'),'$.member_agents_enabled',json('false'))",[])?;} Ok(())}).await.unwrap();
+        let response=request(&a,Method::POST,"/agents/mcp",json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"read_messages","arguments":{"room_id":DM}}})).await;
+        assert!(
+            matches!(response.status.as_u16(), 401 | 403)
+                || response.json()["result"]["isError"] == true,
+            "{}",
+            response.text()
+        );
+    }
 }

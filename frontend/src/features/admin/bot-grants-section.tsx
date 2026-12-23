@@ -199,7 +199,7 @@ export function BotGrantsSection() {
   return (
     <SettingsPage
       title={list === null ? "Grants" : `${list.botName}'s grants`}
-      description="Every capability is enforced."
+      description="Every capability is enforced. A personal agent's abilities in its owner's DMs aren't listed here. Its owner sets those in Settings."
     >
       <BotBack botId={botId} label="Back to the bot" />
       {list?.legacy === true ? (

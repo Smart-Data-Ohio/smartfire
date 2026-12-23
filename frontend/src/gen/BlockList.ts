@@ -5,4 +5,8 @@ export type BlockList = {
 /**
  * Whose list this is: the signed-in viewer the server answered for.
  */
-viewerId: number, people: Array<BlockedPerson>, revision: number, };
+viewerId: number, people: Array<BlockedPerson>,
+/**
+ * The bot users of those people's personal agents, ignored along with them.
+ */
+agentUserIds?: Array<number>, revision: number, };

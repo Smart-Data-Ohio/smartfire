@@ -10,7 +10,7 @@ use campfire_db::models::{
         items::ItemSource,
     },
 };
-use campfire_db::{Agent, Boost, Room};
+use campfire_db::{Agent, Boost};
 use campfire_kit::{Ctx, Result};
 use serde_json::{Value, json};
 
@@ -20,8 +20,8 @@ pub(super) async fn operation(c: &Ctx, agent_id: i64, args: Value) -> Result<Ser
         let ids = lookup_ids(&args["message_id"]);
         let message = campfire_db::models::agent_reading::message_by_ids(tx.conn(), &ids)?;
         let Some(message) = message else {return Ok(Err(ServiceResult::fail("Message not found", 404)));};
-        if Room::find_for_user(tx.conn(), agent.user_id, message.room_id)?.is_none()
-            || (message.thread_id.is_some() && !campfire_db::message_quote::visible(tx.conn(), &message, agent.user_id)?)
+        if agent_access::find_room(tx.conn(), &agent, message.room_id)?.is_none()
+            || (message.thread_id.map(|id| campfire_db::ChannelThread::find(tx.conn(), id).and_then(|thread| agent_access::thread_readable(tx.conn(), &agent, &thread))).transpose()? == Some(false))
         {
             return Ok(Err(ServiceResult::fail("Message not found", 404)));
         }

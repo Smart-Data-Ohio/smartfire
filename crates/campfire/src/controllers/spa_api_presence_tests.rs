@@ -1587,5 +1587,5 @@ async fn sync_sidebar_fanout_matches_rest_with_bounded_queries() {
         }
     }
     server.abort();
-    assert_eq!(counts, [4, 5, 4], "HQ, direct and All Talk queries");
+    assert_eq!(counts, [4, 6, 4], "HQ, direct and All Talk queries");
 }

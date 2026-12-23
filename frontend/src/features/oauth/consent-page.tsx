@@ -310,6 +310,11 @@ function DiffSummary({
           {diff.rooms.map((change) => (
             <DiffLine key={change.roomId} change={change} />
           ))}
+          {diff.directs === null ? null : (
+            <li>
+              <span className="oauth-diff-label">In your DMs</span>: {roomChangeText(diff.directs)}
+            </li>
+          )}
           {diff.hiddenLeaving === 0 ? null : (
             <li>
               <span className="oauth-diff-label">Leaves</span> {hiddenRoomsText(diff.hiddenLeaving)}
@@ -424,7 +429,7 @@ function ApprovalForm({
           iconName: null,
           ...picture,
           roomIds: [...form.roomIds],
-          capabilities: form.roomIds.length === 0 ? [] : [...form.capabilities],
+          capabilities: [...form.capabilities],
         }),
       )
       .then(

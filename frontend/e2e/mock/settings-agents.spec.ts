@@ -183,7 +183,8 @@ test("an administrator turns personal agents off, and Settings → Agents explai
   const card = page.getByRole("article", { name: "Helper" });
 
   await expect(card.getByText("Off", { exact: true })).toBeVisible();
-  await expect(card.getByText("None while personal agents are off")).toBeVisible();
+  // Its direct messages and its abilities both say so.
+  await expect(card.getByText("None while personal agents are off")).toHaveCount(2);
   await expect(card.getByRole("button", { name: "Remove Helper" })).toBeVisible();
 });
 

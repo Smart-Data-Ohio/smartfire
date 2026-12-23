@@ -4,6 +4,7 @@ import type { PersonalAgentCredential } from "../../gen/PersonalAgentCredential.
 import type { PersonalAgentList } from "../../gen/PersonalAgentList.ts";
 import { ActionError } from "../../sync/run.ts";
 import {
+  dmAccessText,
   abilityLabel,
   agentIcon,
   assistantOf,
@@ -74,6 +75,7 @@ const AGENT: PersonalAgent = {
   pausedBy: null,
   roomIds: [],
   capabilities: [],
+  chosenCapabilities: [],
   lastUsedAt: null,
   createdAt: "2026-10-13T12:00:00.000Z",
   credentials: [],
@@ -449,5 +451,19 @@ describe("assistants", () => {
 
     expect(pausedLine({ pausedAt: at, pausedBy: "Riel" }, ago)).toBe("Paused by Riel 2 hours ago.");
     expect(pausedLine({ pausedAt: at, pausedBy: null }, ago)).toBe("Paused 2 hours ago.");
+  });
+});
+
+describe("dmAccessText", () => {
+  it.each([
+    [
+      ["react", "read_messages", "post_messages", "manage_threads"],
+      "Can read, post and react in your DMs",
+    ],
+    [["react"], "Can react in your DMs"],
+    [["manage_threads"], "Only its DM with you"],
+    [[], "Only its DM with you"],
+  ])("%j", (chosen, text) => {
+    expect(dmAccessText(chosen)).toBe(text);
   });
 });

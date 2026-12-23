@@ -172,6 +172,21 @@ export function abilityLabel(capability: string): string {
   return ABILITIES.get(capability)?.label ?? capability.replaceAll("_", " ");
 }
 
+/** What it can do in its owner's DMs: "Can read, post and react in your DMs". */
+export function dmAccessText(chosen: readonly string[]): string {
+  const verbs = [
+    ["read_messages", "read"],
+    ["post_messages", "post"],
+    ["react", "react"],
+  ].flatMap(([capability, verb]) =>
+    capability !== undefined && verb !== undefined && chosen.includes(capability) ? [verb] : [],
+  );
+
+  return verbs.length === 0
+    ? "Only its DM with you"
+    : `Can ${new Intl.ListFormat("en-GB", { type: "conjunction" }).format(verbs)} in your DMs`;
+}
+
 export function abilityHint(capability: string): string | undefined {
   return ABILITIES.get(capability)?.hint;
 }

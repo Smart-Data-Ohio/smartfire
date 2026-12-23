@@ -69,7 +69,17 @@ test("a signed-out member connects a CIMD client with PKCE and uses MCP", async 
 
     expect(answer.error).toBeUndefined();
     expect(answer.result.isError).not.toBe(true);
-    expect(answer.result.structuredContent).toEqual([expect.objectContaining({ name: "HQ" })]);
+    const rooms: { name: string; owner_dm?: boolean }[] = answer.result.structuredContent;
+
+    // The one room approved below, and the member's own direct messages.
+    expect(rooms.filter((room) => room.owner_dm !== true)).toEqual([
+      expect.objectContaining({ name: "HQ" }),
+    ]);
+    expect(rooms.filter((room) => room.owner_dm === true)).toEqual([
+      expect.objectContaining({ name: "Bender, Kevin" }),
+      expect.objectContaining({ name: "David, Kevin" }),
+      expect.objectContaining({ name: "David, Jason, JZ +1" }),
+    ]);
     await route.fulfill({
       contentType: "text/html",
       body: "<h1>Client connected and read HQ</h1>",

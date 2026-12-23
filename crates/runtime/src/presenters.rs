@@ -253,6 +253,9 @@ pub async fn refresh_after_render(db: &campfire_db::Database, refreshes: RenderR
     crate::integrations::github::pull_requests::refresh_after_render(db, refreshes.github).await;
 }
 
+/// Whether a viewer reads a room or thread, for the messages quoted from it.
+type QuotedPlaces = HashMap<(i64, i64, Option<i64>), bool>;
+
 pub struct Presenter<'a> {
     pub app: &'a AppState,
     pub conn: &'a Connection,
@@ -271,6 +274,7 @@ pub struct Presenter<'a> {
     pub github_refreshes: std::rc::Rc<RefCell<BTreeSet<i64>>>,
     pub attachment_recoveries: std::rc::Rc<RefCell<BTreeSet<(i64, i64)>>>,
     users: RefCell<HashMap<i64, User>>,
+    quoted_places: RefCell<QuotedPlaces>,
     pub render_account: RefCell<Option<Option<campfire_db::Account>>>,
     // WS8bm2 shared rendering-details seam for root and search pages.
     pub search_preloads: Option<search_preloads::Preloads>,
@@ -301,6 +305,7 @@ impl<'a> Presenter<'a> {
             github_refreshes: Default::default(),
             attachment_recoveries: Default::default(),
             users: RefCell::default(),
+            quoted_places: RefCell::default(),
             render_account: RefCell::default(),
             search_preloads: None,
             link_fetches: Default::default(),
@@ -398,6 +403,7 @@ impl<'a> Presenter<'a> {
             agent_payload: self.agent_payload,
             render_zone: self.render_zone.clone(),
             users: RefCell::default(),
+            quoted_places: RefCell::default(),
             render_account: self.render_account.clone(),
             search_preloads: Some(data),
             link_fetches: self.link_fetches.clone(),

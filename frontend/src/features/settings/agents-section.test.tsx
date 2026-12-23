@@ -77,6 +77,7 @@ const AGENT: PersonalAgent = {
   pausedBy: null,
   roomIds: [2],
   capabilities: ["post_messages", "read_messages"],
+  chosenCapabilities: ["post_messages", "read_messages"],
   lastUsedAt: null,
   createdAt: "2026-10-13T12:00:00.000Z",
   credentials: [TOKEN],
@@ -153,7 +154,7 @@ describe("the cards", () => {
 
     expect(await screen.findByText(/Personal agents are turned off/)).toBeTruthy();
     expect(screen.getByText(/Your agents stop working until it's turned back on/)).toBeTruthy();
-    expect(screen.getByText("None while personal agents are off")).toBeTruthy();
+    expect(screen.getAllByText("None while personal agents are off")).toHaveLength(2);
     expect(screen.queryByRole("button", { name: "Connect an agent" })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Rotate/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Edit/ })).toBeNull();
@@ -1001,7 +1002,7 @@ describe("the wizard", () => {
     expect(create).toHaveBeenLastCalledWith({ ...create.mock.calls[0]?.[0], roomIds: [1] });
   });
 
-  it("sends no abilities for an agent with no rooms", async () => {
+  it("sends the chosen abilities for an agent with no rooms, for its owner's DMs", async () => {
     await mount(list({ agents: [] }));
 
     const create = vi.spyOn(meAgents, "create").mockResolvedValue({ agent: AGENT, secret: SECRET });
@@ -1015,7 +1016,10 @@ describe("the wizard", () => {
     fireEvent.click(screen.getByRole("button", { name: "Create agent" }));
 
     await waitFor(() => expect(create).toHaveBeenCalled());
-    expect(create.mock.calls[0]?.[0]).toMatchObject({ roomIds: [], capabilities: [] });
+    expect(create.mock.calls[0]?.[0]).toMatchObject({
+      roomIds: [],
+      capabilities: ["read_messages", "post_messages", "react", "manage_threads"],
+    });
   });
 
   it("keeps the focus in the name field while it's typed, one key at a time", async () => {

@@ -27,7 +27,7 @@ import { YouLabel } from "../directs/you-label.tsx";
 import { JoinPill } from "../huddle/call-alerts.tsx";
 import { CallMark, VoiceParticipants } from "../huddle/voice-participants.tsx";
 import { useViewerId } from "../messages/use-message.ts";
-import { isAgent, useUser } from "../people/people.ts";
+import { isAgent, useIgnored, useUser } from "../people/people.ts";
 import { UserAvatar } from "../people/user-avatar.tsx";
 import { RoomGlyph } from "../rooms/room-glyph.tsx";
 import { GroupAvatars } from "./group-avatars.tsx";
@@ -132,13 +132,20 @@ type LastMessage = NonNullable<Row["lastMessage"]>;
 function PreviewedName({ row, last }: { readonly row: Row; readonly last: LastMessage }) {
   const viewerId = useViewerId();
   const creator = useUser(last.creatorId);
+  const ignored = useIgnored(last.creatorId, last.ignored);
   const group = row.directMemberIds.length > 1;
 
-  // In your note-to-self every message is yours: no "You:" before each.
-  const who = isNoteToSelf(row)
-    ? undefined
-    : last.creatorId === viewerId
-      ? "You"
+  // In your note-to-self every message of yours goes unnamed: no "You:" before each. An agent
+  // can write in a DM it isn't a member of, and is always named.
+  const mine = last.creatorId === viewerId;
+  const outsider = !mine && !row.directMemberIds.includes(last.creatorId);
+
+  const who = mine
+    ? isNoteToSelf(row)
+      ? undefined
+      : "You"
+    : outsider
+      ? creator?.name
       : group
         ? creator?.name.split(" ")[0]
         : undefined;
@@ -156,8 +163,14 @@ function PreviewedName({ row, last }: { readonly row: Row; readonly last: LastMe
         </time>
       </span>
       <span className="sidebar-row-preview">
-        {who === undefined ? null : `${who}: `}
-        {last.excerpt}
+        {ignored ? (
+          "Message from someone you ignore"
+        ) : (
+          <>
+            {who === undefined ? null : `${who}: `}
+            {last.excerpt}
+          </>
+        )}
       </span>
     </span>
   );

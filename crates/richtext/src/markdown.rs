@@ -1005,50 +1005,10 @@ pub fn plain_text(
             }
         }
     }
-    Ok(plain_fragment(&dom, root, icons))
-}
-
-/// Only mentions contribute attachment text to a DM shared with an agent.
-pub fn shared_direct_text(
-    body: &str,
-    mention_name: impl Fn(&str) -> Option<String>,
-) -> Result<String, Error> {
-    let ctx = RenderContext {
-        resolver: &NoAttachables,
-        request_host: None,
-    };
-    let Content { mut dom, root } = Content::load(body, &ctx)?;
-    for node in attachment_nodes(&dom, root) {
-        if matches!(
-            dom.attr(node, "content-type"),
-            None | Some(MENTION_CONTENT_TYPE | "application/octet-stream")
-        ) && let Some(name) = dom.attr(node, "sgid").and_then(&mention_name)
-        {
-            let text = dom.create_text(&format!("@{name}"));
-            dom.replace_with_nodes(node, &[text]);
-        } else {
-            dom.detach(node);
-        }
-    }
-    for node in dom.descendants(root) {
-        match dom.local_name(node) {
-            // Legacy Action Text uses divs for lines, unlike Markdown paragraphs.
-            Some("div") => {
-                let newline = dom.create_text("\n");
-                dom.append(node, newline);
-            }
-            Some("script" | "style" | "unsupported") => dom.detach(node),
-            _ => {}
-        }
-    }
-    Ok(plain_fragment(&dom, root, &IconCatalog::default()))
-}
-
-fn plain_fragment(dom: &Dom, root: NodeId, icons: &dyn IconResolver) -> String {
     let text = dom
         .children(root)
         .iter()
-        .map(|&n| plain_node(dom, n, icons))
+        .map(|&n| plain_node(&dom, n, icons))
         .collect::<String>();
     let text = text
         .split_inclusive('\n')
@@ -1056,7 +1016,7 @@ fn plain_fragment(dom: &Dom, root: NodeId, icons: &dyn IconResolver) -> String {
         .collect::<Vec<_>>()
         .join("\n");
     static BLANK_LINES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\n{3,}").unwrap());
-    strip(&BLANK_LINES.replace_all(&text, "\n\n")).to_owned()
+    Ok(strip(&BLANK_LINES.replace_all(&text, "\n\n")).to_owned())
 }
 fn plain_node(dom: &Dom, node: NodeId, icons: &dyn IconResolver) -> String {
     if let Some(text) = dom.text(node) {

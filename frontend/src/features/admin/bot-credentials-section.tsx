@@ -230,7 +230,8 @@ export function BotCredentialsSection() {
             />
           ) : (
             <p className="text-muted">
-              Only an administrator can issue credentials. You can revoke them below.
+              Only an administrator can issue credentials, and a personal agent's only come from its
+              owner. You can revoke them below.
             </p>
           )}
         </SettingsGroup>

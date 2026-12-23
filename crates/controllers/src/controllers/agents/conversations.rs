@@ -430,7 +430,7 @@ fn post_permission(
         }
         Err(error) => return Err(error),
     };
-    let denial = if Room::find_for_user(tx.conn(), agent.user_id, room_id)?.is_none() {
+    let denial = if agent_access::find_room(tx.conn(), &agent, room_id)?.is_none() {
         Some(ServiceResult::fail("Room not found", 404))
     } else if managed_denial.is_some() {
         managed_denial
@@ -471,6 +471,20 @@ async fn present_post(
                 };
                 let mut payload = p.agent_message_payload(&message)?;
                 payload["thread_id"] = json!(message.thread_id);
+                // A thread's default name quotes its first message, which takes read access. The
+                // owner may have left the DM since the post, so this asks only what kind of room it is.
+                if Room::find_by_id(p.conn, message.room_id)?.is_none_or(|room| room.direct())
+                    && !agent_access::capability_for_agent(
+                        p.conn,
+                        agent_id,
+                        "read_messages",
+                        Some(message.room_id),
+                    )?
+                    && let Some(payload) = payload.as_object_mut()
+                {
+                    payload.remove("thread_context");
+                    payload.remove("thread_summary");
+                }
                 if streaming {
                     payload["streaming"] = json!(message.streaming);
                 }

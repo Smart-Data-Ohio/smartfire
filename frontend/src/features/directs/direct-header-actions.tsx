@@ -6,17 +6,15 @@ import type { IconName } from "../../ui/icons/icon.tsx";
 import { Menu, MenuItem } from "../../ui/menu.tsx";
 import { reopenDirectConversation, useCloseDirect } from "./direct-commands.ts";
 import { useDirectFacts } from "./direct-facts.ts";
-import { useNoteToSelf, viewerIdOf } from "./note-to-self.ts";
+import { useNoteToSelf } from "./note-to-self.ts";
 
 const AddPeopleDialog = lazy(() => import("./add-people-dialog.tsx"));
-
-const AgentAccessDialog = lazy(() => import("./agent-access-dialog.tsx"));
 
 const RenameDirectDialog = lazy(() => import("./rename-direct-dialog.tsx"));
 
 const LeaveRoomDialog = lazy(() => import("../rooms/leave-room-dialog.tsx"));
 
-type HeaderDialog = "add" | "rename" | "access" | "leave";
+type HeaderDialog = "add" | "rename" | "leave";
 
 export interface DirectAction {
   readonly key: HeaderDialog | "close" | "reopen";
@@ -41,12 +39,6 @@ interface DirectActions {
 export function useDirectActions(roomId: number): DirectActions {
   const facts = useDirectFacts(roomId);
   const self = useNoteToSelf(roomId);
-  const viewerId = useStore(viewerIdOf);
-
-  const hasBot = useStore((state) =>
-    facts?.memberIds.some((id) => state.users[id]?.role === "bot"),
-  );
-
   const inSidebar = useStore((state) => state.sidebar.rows[roomId] !== undefined);
   const sidebarReady = useStore((state) => state.sidebar.status === "ready");
   const closeDirect = useCloseDirect();
@@ -69,7 +61,6 @@ export function useDirectActions(roomId: number): DirectActions {
   }
 
   const { groupCapable, displayName } = facts;
-  const humanConversation = !hasBot && facts.memberIds.some((id) => id !== viewerId);
 
   const close = (dialog: HeaderDialog) => (next: boolean) => {
     if (!next) {
@@ -101,14 +92,6 @@ export function useDirectActions(roomId: number): DirectActions {
     onSelect: () => closeDirect(roomId, displayName),
   };
 
-  const access: DirectAction = {
-    key: "access",
-    icon: "bot",
-    label: "Agent access",
-    group: "conversation",
-    onSelect: () => setOpen("access"),
-  };
-
   const showInSidebar: DirectAction = {
     key: "reopen",
     icon: "eye",
@@ -133,7 +116,6 @@ export function useDirectActions(roomId: number): DirectActions {
     actions: [
       add,
       ...(groupCapable ? [rename] : []),
-      ...(humanConversation ? [access] : []),
       ...visibility,
       ...(groupCapable ? [leave] : []),
     ],
@@ -146,16 +128,6 @@ export function useDirectActions(roomId: number): DirectActions {
               roomId={roomId}
               open={open === "add"}
               onOpenChange={close("add")}
-            />
-          ) : null}
-        </Suspense>
-        <Suspense fallback={null}>
-          {seen.has("access") && humanConversation ? (
-            <AgentAccessDialog
-              key={`${roomId}:${viewerId}:${facts.memberIds.join(",")}`}
-              roomId={roomId}
-              open={open === "access"}
-              onOpenChange={close("access")}
             />
           ) : null}
         </Suspense>

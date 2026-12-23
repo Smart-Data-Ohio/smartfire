@@ -1,34 +1,10 @@
 /** The S2 direct-message endpoints and the quick switcher's data. */
 import { Effect } from "effect";
-import type { DirectAgentAccess } from "../gen/DirectAgentAccess.ts";
 import type { DirectCandidateList } from "../gen/DirectCandidateList.ts";
 import type { RoomDetail } from "../gen/RoomDetail.ts";
 import type { SidebarRow } from "../gen/SidebarRow.ts";
 import type { Switcher } from "../gen/Switcher.ts";
 import { call, get, noContent, wire } from "./call.ts";
-
-export type DirectAgentChange =
-  | { readonly kind: "request"; readonly agentId: number }
-  | { readonly kind: "approve" | "revoke"; readonly requestId: number };
-
-export const directAgentAccess = Effect.fn("api.directAgentAccess")(function* (
-  roomId: number,
-  change?: DirectAgentChange,
-) {
-  const path = `/directs/${roomId}/agent-access`;
-  const decode = wire<DirectAgentAccess>();
-
-  if (change === undefined) return yield* call(get(path), decode);
-
-  if (change.kind === "request") {
-    return yield* call({ method: "POST", path, body: { agentId: change.agentId } }, decode);
-  }
-
-  return yield* call(
-    { method: change.kind === "approve" ? "PUT" : "DELETE", path: `${path}/${change.requestId}` },
-    decode,
-  );
-});
 
 /** `GET /directs/candidates`: everyone the viewer can message. */
 export const directCandidates = Effect.fn("api.directCandidates")(function* () {

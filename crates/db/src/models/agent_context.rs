@@ -1,8 +1,6 @@
 //! Agents::ContextBuilder. Message presentation stays with the HTTP/UI adapter.
 use super::{agent_access, agent_delivery::ruby_i64, agent_service::ServiceResult};
-use crate::sql::exists;
-use crate::{Agent, ChannelThread, Connection, Message, Result, Room, Timestamp, User};
-use rusqlite::params;
+use crate::{Agent, ChannelThread, Connection, Message, Result, Timestamp, User};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
@@ -114,32 +112,20 @@ pub fn build_batched_with_users(
     let Some(agent) = Agent::find(conn, agent_id)? else {
         return Ok(ServiceResult::fail(missing, 404));
     };
-    let room = Room::find_by_id(conn, room_id)?.filter(|r| r.deleted_at.is_none());
-    let Some(room) = room else {
+    let Some(room) = agent_access::find_room(conn, &agent, room_id)? else {
         return Ok(ServiceResult::fail(missing, 404));
     };
-    if !exists(
-        conn,
-        "SELECT 1 FROM memberships WHERE room_id=? AND user_id=?",
-        params![room.id, agent.user_id],
-    )? {
-        return Ok(ServiceResult::fail(missing, 404));
-    }
     if let Some(thread) = &thread
-        && !thread.readable_by(conn, agent.user_id)?
+        && !agent_access::thread_readable(conn, &agent, thread)?
     {
-        return Ok(ServiceResult::fail(
-            if agent.kind == crate::AgentKind::Personal {
-                "Forbidden: thread access removed"
-            } else {
-                missing
-            },
-            if agent.kind == crate::AgentKind::Personal {
-                403
-            } else {
-                404
-            },
-        ));
+        // A member agent once had this thread. In an owner DM, say nothing about a private one.
+        let removed = agent.kind == crate::AgentKind::Personal
+            && !agent_access::is_owner_dm(conn, agent.id, room.id)?;
+        return Ok(if removed {
+            ServiceResult::fail("Forbidden: thread access removed", 403)
+        } else {
+            ServiceResult::fail(missing, 404)
+        });
     }
     if !agent_access::capability_for_agent(conn, agent.id, "read_messages", Some(room.id))? {
         return Ok(ServiceResult::fail(
@@ -160,7 +146,7 @@ pub fn build_batched_with_users(
             422,
         ));
     }
-    let window = super::agent_reading::Conversation::Member {
+    let window = super::agent_reading::Conversation {
         room_id: room.id,
         thread_id: thread.as_ref().map(|t| t.id),
     }

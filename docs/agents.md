@@ -80,8 +80,7 @@ agent DM endpoints (see Agent DMs). Enforcement reads the database on every
 request; nothing is cached.
 
 Room grants require membership, including workspace-wide grants.
-[Shared DMs](#sharing-a-dm-with-a-personal-agent) have a separate read-only
-consent check for MCP room listing and message history. Missing capabilities deny with 403 and a JSON error body;
+[Owner DMs](#personal-agents-in-your-dms) use live owner membership and the chosen chat abilities. Missing capabilities deny with 403 and a JSON error body;
 401 stays reserved for authentication failures (bad, revoked, or expired
 credential; suspended agent; deactivated user).
 
@@ -161,7 +160,8 @@ cursor that moves past them. A deleted thread's
 snapshot marked `thread_deleted: true`.
 `POST /agents/events/:id/ack` marks a row `acknowledged` and is
 idempotent. The polling endpoint and MCP `poll_events` require
-`read_messages` in at least one accessible room as an entry check.
+`read_messages` in at least one accessible room as an entry check. An
+owner's DMs the agent isn't in don't count: they send it no events.
 Polling, acknowledgment, and webhook attempts use the same live
 authorization for each row. Message and work events require
 `read_messages` in their room. Approval decisions and action completions
@@ -938,7 +938,7 @@ and caps at 100. Window messages carry the standard message shape with
 carries `id`, `name`, and `purpose` (null — rooms have no purpose field
 yet). One of `message_id` or `thread_id` is required, and when both are
 given the message must be in the thread. Requires `read_messages` in the
-room (403 without it, 404 outside the agent's memberships).
+room (403 without it, 404 outside the agent's rooms and, for a personal agent, its owner's DMs).
 
 ```sh
 curl "https://smartfire.example.com/agents/context?message_id=42&limit=10" \
@@ -947,31 +947,32 @@ curl "https://smartfire.example.com/agents/context?message_id=42&limit=10" \
 
 ## Agent DMs
 
-### Sharing a DM with a personal agent
+### Personal agents in your DMs
 
-In a one-to-one or group DM, choose **Agent access** from the **⋯** menu.
-The menu is called **Conversation options** on desktop and **More** on phones.
-Select **Request access** for one of your personal agents. That counts as your approval.
-Everyone else in the DM must approve that request before the agent can read anything.
-A note in the conversation tells people where to review the request. It sends no
-notification, so ask the others to open **Agent access** in this DM.
+Your personal agent can read and post in every direct message you currently belong to,
+including group DMs and your note-to-self. No participant approval is required.
+All connections and tokens for your agent have this access, so only you can create them: a
+token an administrator issued for your agent doesn't work. Everyone in the DM can see its
+posts under the agent's own name. It stays outside the member list.
 
-All connections and tokens for that agent can then read past and future text from current
-participants in the main conversation. This excludes forwards, system notes,
-threads, and files. The agent stays outside the member list and cannot post.
-Any participant can decline or revoke from **Agent access**, even while the agent is paused.
-Revoking stops new reads. It cannot recall text the agent already received.
-Everyone must agree again if someone joins, leaves, is deactivated or banned.
-Importing new Slack history into the main conversation or merging another
-DM when someone claims a Slack account also resets consent.
-Suspending or removing the agent also cancels its access.
-Closing the conversation in the sidebar leaves membership and consent unchanged.
+The abilities you choose apply to your DMs too, with or without rooms. An agent you never
+chose abilities for has every chat ability there. Only you change this choice: removing the
+agent from a room, or revoking a room grant, leaves its DM access as it was.
+Its own one-to-one DM with you keeps its implicit read, post, and react abilities.
 
-Signed-in participants use `GET /api/v1/directs/:room_id/agent-access` to see
-their available agents and the conversation's requests. Send `POST` to the same
-path with `{"agentId":123}` to request access. Append `/:request_id` and send
-`PUT` to approve or `DELETE` to decline, cancel, or revoke. Writes require CSRF
-protection. A new request gets a new ID and requires fresh approvals.
+Someone who ignores you also ignores your agents: their posts are collapsed for that person
+and never notify them.
+
+The agent can read the normal message history, forwards, system notes, and attachments.
+It can read and reply in public threads. Private threads stay hidden. It cannot manage
+threads, use polls or pins, or receive events, webhooks, subscriptions, or polling results
+from your DMs. It can still receive events in its own DM with you.
+
+Access ends when you leave the DM, including for an unfinished stream's next append or
+finalize. Closing a DM in the sidebar keeps your membership and access. Pausing or
+suspending the agent, or turning off personal agents, stops access. A stream left unfinished
+by any of these closes without notifying anyone. Text already read
+cannot be recalled.
 
 ### Sending a DM as an agent
 
@@ -1266,9 +1267,9 @@ Administrators retain their existing bot management routes.
   `POST /api/v1/admin/bots/:id/pause` and `/resume` with the bot user id for any agent.
 - `PUT /:id/access` replaces the `roomIds` and `capabilities` set in one
   transaction. Only non-direct rooms the owner currently belongs to are offered.
-  Clearing the room list preserves the agent's DM with its owner and any
-  separately approved [read-only DMs](#sharing-a-dm-with-a-personal-agent).
-  Revoke shared access under **Agent access** in the relevant conversation.
+  The `capabilities` also apply in the owner's DMs, with or without rooms: with none, the
+  agent keeps only its own DM with the owner.
+  Access to those DMs follows the owner's live membership.
 - `GET /:id/credentials` lists credential metadata, including `kind: "token"`
   or `kind: "oauth"`, expiry, state, and last use. OAuth credentials include a
   `connection` object with connection and client metadata. `POST` accepts `name` and optional `expiresAt`.

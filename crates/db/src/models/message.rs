@@ -2150,12 +2150,20 @@ impl Message {
         }
         let effects = (|| {
             let agent = crate::Agent::for_user(tx.conn(), self.creator_id)?;
-            if !agent
-                .as_ref()
-                .map(|a| a.active(tx.conn()))
-                .transpose()?
-                .unwrap_or(false)
-            {
+            let allowed = match &agent {
+                None => false,
+                Some(agent) => {
+                    agent.active(tx.conn())?
+                        && (agent.kind != crate::AgentKind::Personal
+                            || crate::models::agent_access::may_post(
+                                tx.conn(),
+                                agent,
+                                self.room_id,
+                                self.thread_id,
+                            )?)
+                }
+            };
+            if !allowed {
                 return self.finalize_claimed_stream_quietly(tx);
             }
             self.invite_mentionees(tx, self.creator_id)?;

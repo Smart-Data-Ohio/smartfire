@@ -144,7 +144,7 @@ async fn check(names: &[&str]) {
                 .unwrap();
             strip_instructions(
                 &mut rooms["description"],
-                " Shared DMs marked read_only allow read_messages on the main conversation only.",
+                " Rooms marked owner_dm are the owner's own direct messages (group DMs and their note to self included). The agent's posts there appear under the agent's name to everyone in them.",
             );
             let board = tools
                 .iter_mut()

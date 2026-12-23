@@ -1,6 +1,6 @@
 //! Credential-owned MCP webhook subscriptions and their durable delivery ledger.
 use crate::sql::{exists, query_all, query_one};
-use crate::{Agent, AgentCredential, Connection, Event, Job, Result, Timestamp, Tx};
+use crate::{Agent, AgentCredential, AgentKind, Connection, Event, Job, Result, Timestamp, Tx};
 use jiff::SignedDuration;
 use rand::RngCore;
 use rusqlite::{Row, params};
@@ -129,7 +129,8 @@ pub fn principal_live(
     let Some(a) = Agent::find(conn, c.agent_id)? else {
         return Ok(false);
     };
-    if !a.active(conn)? {
+    // As for signing in: only a credential its owner issued speaks for a personal agent.
+    if !a.active(conn)? || (a.kind == AgentKind::Personal && a.owner_id != Some(c.created_by_id)) {
         return Ok(false);
     }
     let connection = query_one(
@@ -146,7 +147,7 @@ pub fn principal_live(
 }
 pub fn can_subscribe(conn: &Connection, agent: i64, arguments: &Arguments) -> Result<bool> {
     let Some(rooms) = &arguments.room_ids else {
-        return super::agent_access::has_capability_anywhere(conn, agent, "read_messages");
+        return super::agent_access::receives_events(conn, agent);
     };
     let capability = super::agent_access::event_capability_sql("?1", "r.id", "'read_messages'");
     for room in rooms {

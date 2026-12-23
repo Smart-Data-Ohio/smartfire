@@ -33,85 +33,27 @@ pub fn member_room_by_ids(conn: &Connection, user: i64, ids: &[i64]) -> Result<O
         params![user,serde_json::json!(ids).to_string()],Room::from_row)
 }
 
-pub fn shared_direct_text(
-    body: &str,
-    name: impl Fn(i64) -> Option<String>,
-) -> std::result::Result<String, campfire_richtext::Error> {
-    campfire_richtext::markdown::shared_direct_text(body, |sgid| {
-        rails_compat::global_id::unverified_attachable_user(Some(sgid))
-            .ok()
-            .flatten()
-            .and_then(|gid| gid.id.parse().ok())
-            .map(|id| name(id).unwrap_or_else(|| "user".to_owned()))
-    })
-}
-
-fn register_shared_text(conn: &Connection) -> Result<()> {
-    use rusqlite::functions::FunctionFlags;
-    conn.create_scalar_function(
-        "has_shared_direct_text",
-        1,
-        FunctionFlags::SQLITE_UTF8
-            | FunctionFlags::SQLITE_DETERMINISTIC
-            | FunctionFlags::SQLITE_DIRECTONLY,
-        |ctx| {
-            let body = ctx.get_raw(0).as_str()?;
-            shared_direct_text(body, |_| None)
-                .map(|text| !text.trim().is_empty())
-                .map_err(|err| rusqlite::Error::UserFunctionError(Box::new(err)))
-        },
-    )?;
-    Ok(())
-}
-
 #[derive(Clone, Copy)]
-pub enum Conversation {
-    Member {
-        room_id: i64,
-        thread_id: Option<i64>,
-    },
-    SharedDirect(i64),
+pub struct Conversation {
+    pub room_id: i64,
+    pub thread_id: Option<i64>,
 }
 
 impl Conversation {
     pub fn room_id(self) -> i64 {
-        match self {
-            Self::Member { room_id, .. } | Self::SharedDirect(room_id) => room_id,
+        self.room_id
+    }
+
+    fn scope(self) -> (&'static str, i64, Option<i64>) {
+        match self.thread_id {
+            None => ("room_id=?1 AND thread_id IS NULL", self.room_id, None),
+            Some(thread) => ("room_id=?1 AND thread_id=?2", self.room_id, Some(thread)),
         }
     }
 
-    fn scope(self, conn: &Connection) -> Result<(&'static str, i64, Option<i64>)> {
-        Ok(match self {
-            // Binding NULL here makes SQLite scan every room's roots through the thread index.
-            Self::Member {
-                room_id,
-                thread_id: None,
-            } => ("room_id=?1 AND thread_id IS NULL", room_id, None),
-            Self::Member {
-                room_id,
-                thread_id: Some(thread),
-            } => ("room_id=?1 AND thread_id=?2", room_id, Some(thread)),
-            Self::SharedDirect(room_id) => {
-                register_shared_text(conn)?;
-                (
-                    "room_id=?1 AND thread_id IS NULL AND system_note=0 AND forwarded_at IS NULL
-                 AND creator_id IN (SELECT user_id FROM memberships WHERE room_id=?1)
-                 AND EXISTS (
-                    SELECT 1 FROM action_text_rich_texts t
-                    WHERE t.record_type='Message' AND t.record_id=messages.id
-                    AND t.name='body' AND t.body IS NOT NULL AND has_shared_direct_text(t.body)
-                 )",
-                    room_id,
-                    None,
-                )
-            }
-        })
-    }
-
     /// Rails resolves cursor arrays inside the conversation before applying either window.
-    /// Shared DMs also restrict cursors to the text the agent can read.
     pub fn anchor(self, conn: &Connection, ids: &[i64]) -> Result<Option<i64>> {
-        let (scope, room, thread) = self.scope(conn)?;
+        let (scope, room, thread) = self.scope();
         query_one(
             conn,
             &format!(
@@ -130,7 +72,7 @@ impl Conversation {
         inclusive: bool,
         limit: i64,
     ) -> Result<Vec<Message>> {
-        let (scope, room, thread) = self.scope(conn)?;
+        let (scope, room, thread) = self.scope();
         let comparison = if inclusive { "<=" } else { "<" };
         let mut records = query_all(
             conn,
@@ -148,7 +90,7 @@ impl Conversation {
         let (Some(first), Some(last)) = (page.first(), page.last()) else {
             return Ok((false, false));
         };
-        let (scope, room, thread) = self.scope(conn)?;
+        let (scope, room, thread) = self.scope();
         Ok(conn.query_row(
             &format!(
                 "SELECT EXISTS(SELECT 1 FROM messages WHERE {scope} AND id<?3),
@@ -279,16 +221,15 @@ mod tests {
     fn conversation_pages_use_the_room_index_for_roots_and_thread_index_for_replies() {
         let mut conn = Connection::open_in_memory().unwrap();
         crate::schema::prepare(&mut conn, "production", &crate::SystemClock).unwrap();
-        let member = |thread_id| Conversation::Member {
+        let member = |thread_id| Conversation {
             room_id: 7,
             thread_id,
         };
         for (conversation, index) in [
             (member(None), "index_messages_on_room_id"),
-            (Conversation::SharedDirect(7), "index_messages_on_room_id"),
             (member(Some(9)), "index_messages_on_thread_id"),
         ] {
-            let (scope, room, thread) = conversation.scope(&conn).unwrap();
+            let (scope, room, thread) = conversation.scope();
             for query in [
                 format!(
                     "SELECT * FROM messages WHERE {scope} AND (?3 IS NULL OR id<?3) ORDER BY id DESC LIMIT 50"

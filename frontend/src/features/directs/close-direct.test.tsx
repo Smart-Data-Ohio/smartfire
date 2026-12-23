@@ -12,10 +12,10 @@ import type { ReactNode } from "react";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { SEED_IDS } from "../../../mock/server.ts";
 import { roomDetailFixture } from "../../api/testing.ts";
-import type { DirectAgentRequest } from "../../gen/DirectAgentRequest.ts";
 import type { Me } from "../../gen/Me.ts";
 import type { Sidebar } from "../../gen/Sidebar.ts";
 import type { ThreadCreated } from "../../gen/ThreadCreated.ts";
+import { emptyIgnores } from "../../store/ignores.ts";
 import { beginRoomRequest } from "../../store/join-state.ts";
 import type { RoomDetail, SidebarRow as Row } from "../../store/model.ts";
 import { mutations, sidebarRowClock, store } from "../../store/store.ts";
@@ -166,6 +166,66 @@ function directDetail(roomId: number, memberCount: number): RoomDetail {
 }
 
 describe("a DM's sidebar row", () => {
+  it("names an agent that wrote in the DM without being in it", async () => {
+    const row = rowOf(ONE_TO_ONE);
+    const agentId = SEED_IDS.bot;
+    const last = { creatorId: agentId, excerpt: "On it", createdAt: "2026-10-01T12:00:00Z" };
+
+    await mount("/", () => (
+      <ul>
+        <SidebarRow row={{ ...row, lastMessage: last }} selected={false} preview />
+      </ul>
+    ));
+
+    const name = store.getState().users[agentId]?.name;
+
+    expect(name).toBeDefined();
+    expect(await screen.findByText(`${name}: On it`)).toBeTruthy();
+  });
+
+  it("goes by the row's own flag until it knows whom you ignore", async () => {
+    const row = rowOf(ONE_TO_ONE);
+
+    const last = {
+      creatorId: SEED_IDS.bot,
+      excerpt: "On it",
+      createdAt: "2026-10-01T12:00:00Z",
+      ignored: true,
+    };
+
+    act(() => store.setState({ ignores: emptyIgnores }));
+    await mount("/", () => (
+      <ul>
+        <SidebarRow row={{ ...row, lastMessage: last }} selected={false} preview />
+      </ul>
+    ));
+    expect(await screen.findByText("Message from someone you ignore")).toBeTruthy();
+    expect(screen.queryByText(/On it/)).toBeNull();
+  });
+
+  it("doesn't preview what someone you ignore wrote", async () => {
+    const row = rowOf(ONE_TO_ONE);
+    const userId = SEED_IDS.bot;
+    const last = { creatorId: userId, excerpt: "On it", createdAt: "2026-10-01T12:00:00Z" };
+
+    await mount("/", () => (
+      <ul>
+        <SidebarRow row={{ ...row, lastMessage: last }} selected={false} preview />
+      </ul>
+    ));
+    act(() => {
+      mutations.applyBlockState({
+        viewerId: store.getState().me?.user.id ?? 0,
+        userId,
+        ignoredByMe: true,
+        revision: 1,
+      });
+    });
+
+    expect(await screen.findByText("Message from someone you ignore")).toBeTruthy();
+    expect(screen.queryByText(/On it/)).toBeNull();
+  });
+
   it("offers a close button on 1:1 and group DMs, not on notes or channels", async () => {
     const rows = [ONE_TO_ONE, GROUP, notesId, CHANNEL].map(rowOf);
 
@@ -420,14 +480,14 @@ describe("a DM's header and details", () => {
     await headerMenu(ONE_TO_ONE);
 
     expect(screen.getByRole("button", { name: "Add people" })).toBeDefined();
-    expect(items()).toEqual(["Agent access", "Close conversation"]);
+    expect(items()).toEqual(["Close conversation"]);
   });
 
   it("offers a group DM rename beside the menu, and close and leave in it", async () => {
     await headerMenu(GROUP);
 
     expect(screen.getByRole("button", { name: "Rename conversation" })).toBeDefined();
-    expect(items()).toEqual(["Agent access", "Close conversation", "Leave group"]);
+    expect(items()).toEqual(["Close conversation", "Leave group"]);
   });
 
   it("offers a closed DM Show in sidebar, which puts it back", async () => {
@@ -436,7 +496,7 @@ describe("a DM's header and details", () => {
 
     const { user } = await headerMenu(ONE_TO_ONE);
 
-    expect(items()).toEqual(["Agent access", "Show in sidebar"]);
+    expect(items()).toEqual(["Show in sidebar"]);
     await user.click(screen.getByRole("menuitem", { name: "Show in sidebar" }));
     await waitFor(() => expect(store.getState().sidebar.rows[ONE_TO_ONE]).toBeDefined());
   });
@@ -461,255 +521,11 @@ describe("a DM's header and details", () => {
     const leave = screen.getByRole("button", { name: "Leave group" });
 
     expect(manage.contains(leave)).toBe(true);
-    expect(manage.contains(screen.getByRole("button", { name: "Agent access" }))).toBe(true);
     expect(leave.dataset.tone).toBe("danger");
 
     await user.click(screen.getByRole("button", { name: "Close conversation" }));
     await waitFor(() => expect(store.getState().sidebar.rows[GROUP]).toBeUndefined());
     expect(await screen.findByRole("button", { name: "Show in sidebar" })).toBeDefined();
-  });
-
-  it("does not offer agent access in a conversation with a bot", async () => {
-    await headerMenu(SEED_IDS.rooms.dmEmber);
-    expect(items()).toEqual(["Close conversation"]);
-  });
-
-  const pending: DirectAgentRequest = {
-    id: 937,
-    agentId: 23,
-    agentName: "Research helper",
-    ownerId: SEED_IDS.viewer,
-    ownerName: "Riel",
-    approved: true,
-    approvalCount: 1,
-    participantCount: 2,
-    active: false,
-    approvalsEnabled: true,
-  };
-
-  it("requests access in just this DM and lets the owner cancel while waiting", async () => {
-    const { user } = await headerMenu(ONE_TO_ONE);
-    const path = `/api/v1/directs/${ONE_TO_ONE}/agent-access`;
-    const agents = [{ id: pending.agentId, name: pending.agentName }];
-    const available = { status: 200, json: { eligible: true, agents, requests: [] } };
-
-    const handle = vi
-      .spyOn(network.server, "handle")
-      .mockResolvedValueOnce(available)
-      .mockResolvedValueOnce({
-        status: 200,
-        json: { eligible: true, agents: [], requests: [pending] },
-      })
-      .mockResolvedValueOnce(available);
-
-    await user.click(screen.getByRole("menuitem", { name: "Agent access" }));
-    const request = await screen.findByRole("button", { name: "Request access" });
-    expect(screen.getByRole("dialog").textContent).toContain("past and future");
-    expect(screen.getByRole("dialog").textContent).toContain("connections and tokens");
-    expect(screen.getByRole("dialog").textContent).toContain("everyone must agree again");
-    expect(screen.getByRole("dialog").textContent).toContain("counts as your approval");
-    expect(screen.getByRole("dialog").textContent).toContain("Requests don’t send notifications");
-    expect(handle).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ method: "GET", path }),
-    );
-    await user.click(request);
-    expect(await screen.findByText(/1 of 2 approved/)).toBeDefined();
-    expect(screen.getByRole("dialog").textContent).toContain("Ask everyone else");
-    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
-    expect(handle).toHaveBeenLastCalledWith(
-      expect.objectContaining({ method: "POST", path, body: { agentId: 23 } }),
-    );
-    await user.click(screen.getByRole("button", { name: "Cancel request" }));
-    expect(await screen.findByRole("button", { name: "Request access" })).toBeDefined();
-    expect(handle).toHaveBeenLastCalledWith(
-      expect.objectContaining({ method: "DELETE", path: `${path}/937` }),
-    );
-  });
-
-  const other = {
-    ...pending,
-    ownerId: SEED_IDS.users.priya,
-    ownerName: "Priya",
-    approved: false,
-    approvalCount: 2,
-    participantCount: 3,
-  };
-
-  it("shows the requester, waits for approval to succeed, then lets any member revoke", async () => {
-    const { user } = await headerMenu(GROUP);
-    const path = `/api/v1/directs/${GROUP}/agent-access/937`;
-    const active = { ...other, approved: true, approvalCount: 3, active: true };
-    const release = Promise.withResolvers<void>();
-
-    const handle = vi
-      .spyOn(network.server, "handle")
-      .mockResolvedValueOnce({
-        status: 200,
-        json: { eligible: true, agents: [], requests: [other] },
-      })
-      .mockImplementationOnce(async () => {
-        await release.promise;
-
-        return { status: 200, json: { eligible: true, agents: [], requests: [active] } };
-      })
-      .mockResolvedValueOnce({ status: 200, json: { eligible: true, agents: [], requests: [] } });
-
-    await user.click(screen.getByRole("menuitem", { name: "Agent access" }));
-    const approve = await screen.findByRole("button", { name: "Approve" });
-    expect(screen.getByRole("dialog").textContent).toContain("Research helper");
-    expect(screen.getByRole("dialog").textContent).toContain("Priya");
-    expect(screen.getByRole("button", { name: "Decline" })).toBeDefined();
-    await user.click(approve);
-    await waitFor(() =>
-      expect(handle).toHaveBeenLastCalledWith(expect.objectContaining({ method: "PUT", path })),
-    );
-    await user.click(screen.getByRole("button", { name: "Done" }));
-    expect(screen.getByRole("dialog")).toBeDefined();
-    expect(screen.queryByRole("button", { name: "Revoke access" })).toBeNull();
-    release.resolve();
-    await user.click(await screen.findByRole("button", { name: "Revoke access" }));
-    await waitFor(() =>
-      expect(screen.getByRole("dialog").textContent).not.toContain("Research helper"),
-    );
-    expect(handle).toHaveBeenLastCalledWith(expect.objectContaining({ method: "DELETE", path }));
-  });
-
-  it("refreshes another participant’s decision in the open dialog", async () => {
-    const { user } = await headerMenu(ONE_TO_ONE);
-    const active = { ...pending, active: true, approvalCount: 2 };
-
-    vi.spyOn(network.server, "handle")
-      .mockResolvedValueOnce({
-        status: 200,
-        json: { eligible: true, agents: [], requests: [pending] },
-      })
-      .mockResolvedValueOnce({
-        status: 200,
-        json: { eligible: true, agents: [], requests: [active] },
-      });
-
-    await user.click(screen.getByRole("menuitem", { name: "Agent access" }));
-    expect(await screen.findByText(/1 of 2 approved/)).toBeDefined();
-    await user.click(screen.getByRole("button", { name: "Refresh access" }));
-    expect(await screen.findByText(/Access granted/)).toBeDefined();
-    expect(screen.getByRole("button", { name: "Revoke access" })).toBeDefined();
-    expect(screen.queryByRole("button", { name: "Cancel request" })).toBeNull();
-  });
-
-  it("shows a pause to someone who already approved and still allows cancellation", async () => {
-    const { user } = await headerMenu(GROUP);
-    const path = `/api/v1/directs/${GROUP}/agent-access`;
-    const approved = { ...other, approved: true };
-
-    const handle = vi
-      .spyOn(network.server, "handle")
-      .mockResolvedValueOnce({
-        status: 200,
-        json: { eligible: true, agents: [], requests: [approved] },
-      })
-      .mockResolvedValueOnce({
-        status: 200,
-        json: {
-          eligible: true,
-          agents: [],
-          requests: [{ ...approved, approvalsEnabled: false }],
-        },
-      })
-      .mockResolvedValueOnce({
-        status: 200,
-        json: { eligible: true, agents: [], requests: [] },
-      });
-
-    await user.click(screen.getByRole("menuitem", { name: "Agent access" }));
-    expect(await screen.findByText(/2 of 3 approved/)).toBeDefined();
-    expect(screen.getByRole("dialog").textContent).toContain("Ask everyone else");
-    await user.click(screen.getByRole("button", { name: "Refresh access" }));
-    expect(await screen.findByText(/Approvals paused/)).toBeDefined();
-    expect(screen.getByRole("dialog").textContent).not.toContain("Ask everyone else");
-    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
-    await user.click(await screen.findByRole("button", { name: "Cancel request" }));
-    expect(await screen.findByText(/No agents have access/)).toBeDefined();
-    expect(handle).toHaveBeenLastCalledWith(
-      expect.objectContaining({ method: "DELETE", path: `${path}/937` }),
-    );
-  });
-
-  it("declines the selected request and reloads if it has since been replaced", async () => {
-    const { user } = await headerMenu(GROUP);
-    const path = `/api/v1/directs/${GROUP}/agent-access`;
-    const replacement = { ...other, id: 938, agentName: "New helper" };
-
-    const handle = vi
-      .spyOn(network.server, "handle")
-      .mockResolvedValueOnce({
-        status: 200,
-        json: { eligible: true, agents: [], requests: [other] },
-      })
-      .mockResolvedValueOnce({ status: 404, json: null })
-      .mockResolvedValueOnce({
-        status: 200,
-        json: { eligible: true, agents: [], requests: [replacement] },
-      });
-
-    await user.click(screen.getByRole("menuitem", { name: "Agent access" }));
-    await user.click(await screen.findByRole("button", { name: "Decline" }));
-    expect(await screen.findByText("New helper")).toBeDefined();
-    expect(screen.getByRole("alert")).toBeDefined();
-    expect(handle.mock.calls.map(([{ method, path: url }]) => [method, url])).toEqual([
-      ["GET", path],
-      ["DELETE", `${path}/937`],
-      ["GET", path],
-    ]);
-  });
-
-  it("reads again on reopen and ignores an earlier reply after the request was withdrawn", async () => {
-    const { user } = await headerMenu(ONE_TO_ONE);
-    const release = Promise.withResolvers<void>();
-
-    const handle = vi
-      .spyOn(network.server, "handle")
-      .mockImplementationOnce(async () => {
-        await release.promise;
-
-        return { status: 200, json: { eligible: true, agents: [], requests: [pending] } };
-      })
-      .mockResolvedValueOnce({ status: 200, json: { eligible: true, agents: [], requests: [] } });
-
-    await user.click(screen.getByRole("menuitem", { name: "Agent access" }));
-    await waitFor(() => expect(handle).toHaveBeenCalledTimes(1));
-    await user.click(screen.getByRole("button", { name: "Done" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    await user.click(screen.getByRole("button", { name: "Conversation options" }));
-    await user.click(screen.getByRole("menuitem", { name: "Agent access" }));
-    expect(await screen.findByText(/No agents have access/)).toBeDefined();
-    await act(async () => {
-      release.resolve();
-      await release.promise;
-    });
-    expect(screen.queryByRole("button", { name: "Cancel request" })).toBeNull();
-    expect(handle).toHaveBeenCalledTimes(2);
-  });
-
-  it("can retry a failed read and revoke access even when sharing is paused", async () => {
-    const { user } = await headerMenu(ONE_TO_ONE);
-    const paused = { ...pending, approvalCount: 2 };
-
-    const handle = vi
-      .spyOn(network.server, "handle")
-      .mockResolvedValueOnce({ status: 404, json: null })
-      .mockResolvedValueOnce({
-        status: 200,
-        json: { eligible: false, agents: [], requests: [paused] },
-      })
-      .mockResolvedValueOnce({ status: 200, json: { eligible: false, agents: [], requests: [] } });
-
-    await user.click(screen.getByRole("menuitem", { name: "Agent access" }));
-    await user.click(await screen.findByRole("button", { name: "Try again" }));
-    expect(await screen.findByText(/Access paused/)).toBeDefined();
-    await user.click(screen.getByRole("button", { name: "Revoke access" }));
-    await waitFor(() =>
-      expect(handle).toHaveBeenLastCalledWith(expect.objectContaining({ method: "DELETE" })),
-    );
   });
 });
 

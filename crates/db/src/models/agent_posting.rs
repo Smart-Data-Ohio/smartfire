@@ -334,12 +334,9 @@ fn check_service(
                 ServiceResult::fail("Thread not found", 404),
             )));
         };
-        let user: i64 =
-            tx.conn()
-                .query_row("SELECT user_id FROM agents WHERE id=?", [agent_id], |row| {
-                    row.get(0)
-                })?;
-        if !thread.readable_by(tx.conn(), user)? {
+        let agent =
+            crate::Agent::find(tx.conn(), agent_id)?.ok_or(Error::RecordNotFound("Agent"))?;
+        if !super::agent_access::thread_readable(tx.conn(), &agent, &thread)? {
             return Ok(PostCheck::Finished(PostResult::Denied(
                 ServiceResult::fail("Thread not found", 404),
             )));
@@ -465,6 +462,9 @@ pub(super) fn save_talk(
     attributes: NewMessage,
 ) -> Result<Message> {
     let message = match thread {
+        Some(thread) if super::agent_access::is_owner_dm(tx.conn(), agent_id, thread.room_id)? => {
+            thread.post_owner_dm_message(tx, agent_id, attributes)?
+        }
         Some(thread) => thread.post_message(tx, attributes.creator_id, attributes)?,
         None => Message::create(tx, attributes)?,
     };

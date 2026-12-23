@@ -55,7 +55,6 @@ mod callbacks_test;
 mod channel_thread_test;
 mod channel_webhook_test;
 mod differential_test;
-mod direct_agent_access_test;
 mod direct_room_test;
 mod first_run_test;
 mod fixtures_test;

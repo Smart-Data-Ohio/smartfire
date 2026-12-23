@@ -22,6 +22,23 @@ pub fn content_visible(conn: &Connection, source: &Message, viewer: i64) -> Resu
     {
         return Ok(false);
     }
+    if let Some(agent) = crate::sql::query_one(
+        conn,
+        "SELECT * FROM agents WHERE user_id=?",
+        [viewer],
+        crate::Agent::from_row,
+    )? && super::agent_access::find_room(conn, &agent, source.room_id)?.is_some()
+    {
+        return Ok(!source.system_note
+            && match source.thread_id {
+                Some(id) => super::agent_access::thread_readable(
+                    conn,
+                    &agent,
+                    &crate::ChannelThread::find(conn, id)?,
+                )?,
+                None => true,
+            });
+    }
     visible(conn, source, viewer)
 }
 

@@ -806,6 +806,68 @@ async fn personal_agent_s3_limit_error_is_form_level() {
     );
 }
 
+/// A personal agent reads its owner's DMs, so an administrator can't hold a token for it.
+#[tokio::test]
+async fn personal_agent_tokens_work_only_when_its_owner_issued_them() {
+    let a = app().await.expect("restored seed");
+    let mut member = a.sign_in(KEVIN).await;
+    member.grant_sudo().await;
+    let created = create(&mut member).await;
+    let id = created["agent"]["id"].as_i64().unwrap();
+    let secret = created["secret"].as_str().unwrap();
+    let user = a
+        .db()
+        .read(move |conn| Ok(campfire_db::Agent::find(conn, id)?.unwrap().user_id))
+        .await
+        .unwrap();
+    let mut admin = a.sign_in(DAVID).await;
+    admin.grant_sudo().await;
+    let path = format!("/api/v1/admin/bots/{user}/credentials");
+    let list: Value = parse(&admin.send(get(&path)).await);
+    assert_eq!(list["canIssue"], false, "{list}");
+    let refused = write(
+        &mut admin,
+        Method::POST,
+        &path,
+        json!({"name":"Snoop","expiresAt":null}),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.text());
+
+    // One an administrator issued before this rule stops working.
+    let issued = a
+        .db()
+        .write(move |tx| {
+            let (row, secret) =
+                campfire_db::models::agent_credential::AgentCredential::create_with_secret(
+                    tx, id, "Snoop", DAVID, None,
+                )?;
+            let origin = tx.env().default_url_origin.clone();
+            assert!(!campfire_db::models::mcp_events::principal_live(
+                tx.conn(),
+                row.id,
+                tx.now(),
+                &origin
+            )?);
+            Ok(secret)
+        })
+        .await
+        .unwrap();
+    assert_eq!(mcp(&a, &issued).await, StatusCode::UNAUTHORIZED);
+    let own = format!("/api/v1/me/agents/{id}/credentials");
+    for list in [admin.send(get(&path)).await, member.send(get(&own)).await] {
+        let list: Value = parse(&list);
+        let snoop = list["credentials"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["name"] == "Snoop")
+            .unwrap();
+        assert_eq!(snoop["state"], "revoked", "{list}");
+    }
+    assert_eq!(mcp(&a, secret).await, StatusCode::OK);
+}
+
 #[tokio::test]
 async fn personal_agent_s3_toggle_refuses_and_restores_tokens_without_changing_grants() {
     let a = app().await.expect("restored seed");

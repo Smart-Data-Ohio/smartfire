@@ -902,7 +902,7 @@ async fn ignore_unread_fanout_batches_policy_through_the_real_sync_sink() {
         .unwrap()
         .iter()
         .filter(|sql| {
-            sql.starts_with("SELECT blocker_id FROM user_blocks")
+            sql.starts_with("SELECT DISTINCT blocker_id FROM user_blocks")
                 || sql.starts_with("SELECT 1 FROM user_blocks")
         })
         .count();

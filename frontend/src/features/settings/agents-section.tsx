@@ -55,6 +55,7 @@ import {
 } from "./agents-cache.ts";
 import {
   abilityLabel,
+  dmAccessText,
   agentIcon,
   canConnect,
   canCreate,
@@ -350,16 +351,24 @@ function AgentCard({
         </div>
         <div>
           <dt className="settings-label">Direct messages</dt>
-          <dd>Manage shared DMs under Agent access in each conversation.</dd>
+          <dd>
+            {agent.suspended
+              ? "None while suspended"
+              : list.enabled
+                ? dmAccessText(agent.chosenCapabilities)
+                : "None while personal agents are off"}
+          </dd>
         </div>
         <div>
           <dt className="settings-label">Abilities</dt>
           <dd>
-            {list.enabled
-              ? agent.capabilities.length === 0 || rooms.length === 0
-                ? "Chat with you in direct messages"
-                : agent.capabilities.map(abilityLabel).join(", ")
-              : "None while personal agents are off"}
+            {agent.suspended
+              ? "None while suspended"
+              : list.enabled
+                ? (rooms.length === 0 ? agent.chosenCapabilities : agent.capabilities)
+                    .map(abilityLabel)
+                    .join(", ") || "None"
+                : "None while personal agents are off"}
           </dd>
         </div>
         <div>
@@ -625,7 +634,7 @@ function avatarOf(agent: PersonalAgent): AvatarChoice {
 }
 
 /** The form for `agent` as the cache holds it. */
-function formOf(agent: PersonalAgent | null, offered: readonly string[]): EditForm {
+function formOf(agent: PersonalAgent | null): EditForm {
   if (agent === null) {
     return {
       name: "",
@@ -641,7 +650,7 @@ function formOf(agent: PersonalAgent | null, offered: readonly string[]): EditFo
     avatar: avatarOf(agent),
     wakePolicy: agent.wakePolicy,
     roomIds: agent.roomIds,
-    capabilities: agent.roomIds.length === 0 ? offered : agent.capabilities,
+    capabilities: agent.chosenCapabilities,
   };
 }
 
@@ -674,7 +683,7 @@ function EditDialog({
   /** The workspace turned personal agents off since the list loaded: load it again. */
   readonly onTurnedOff: () => void;
 }) {
-  const [form, setForm] = useState<EditForm>(() => formOf(agent, list.capabilities));
+  const [form, setForm] = useState<EditForm>(() => formOf(agent));
   const [touched, setTouched] = useState<Touched>(UNTOUCHED);
   const [error, setError] = useState<string | undefined>(undefined);
   // After an unanswered save: its reload is out, or back (the form may follow the cache).
@@ -698,12 +707,12 @@ function EditDialog({
     if (recovery !== "arrived") return;
 
     if (agent !== null && !changedSinceSave) {
-      setForm(formOf(agent, list.capabilities));
+      setForm(formOf(agent));
       setTouched(UNTOUCHED);
     }
 
     setRecovery("none");
-  }, [recovery, agent, changedSinceSave, list.capabilities]);
+  }, [recovery, agent, changedSinceSave]);
 
   if (agent === null) {
     return <Dialog open={false} onOpenChange={onClose} title="" />;
@@ -773,7 +782,7 @@ function EditDialog({
       if (touched.access) {
         latest = await writes.setAccess(agent.id, {
           roomIds: [...form.roomIds],
-          capabilities: form.roomIds.length === 0 ? [] : [...form.capabilities],
+          capabilities: [...form.capabilities],
         });
       }
 
@@ -1207,8 +1216,8 @@ export function AgentsSection() {
       title="Agents"
       description={
         list?.oauthAvailable === true
-          ? "Connect claude.ai, ChatGPT, Grok, Claude Code, Codex, Cursor or another MCP client as your own agent. You choose its rooms. It can read DMs everyone agrees to share and send DMs only to you."
-          : "Connect Claude Code, Codex, Cursor or another MCP client as your own agent. You choose its rooms. It can read DMs everyone agrees to share and send DMs only to you."
+          ? "Connect claude.ai, ChatGPT, Grok, Claude Code, Codex, Cursor or another MCP client as your own agent. It can read and post in the rooms you choose and in your DMs."
+          : "Connect Claude Code, Codex, Cursor or another MCP client as your own agent. It can read and post in the rooms you choose and in your DMs."
       }
     >
       {load.status === "loading" ? <PaneListSkeleton rows={2} /> : null}

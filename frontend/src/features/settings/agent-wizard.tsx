@@ -242,7 +242,7 @@ export function AgentWizard({
             provider: clientChoices(true).find((c) => c.value === draft.client)?.provider ?? null,
             runtime: draft.client,
             roomIds: [...draft.roomIds],
-            capabilities: draft.roomIds.length === 0 ? [] : [...draft.capabilities],
+            capabilities: [...draft.capabilities],
             tokenName: null,
             expiresAt: expiresAtOf(draft.expiry),
           }),

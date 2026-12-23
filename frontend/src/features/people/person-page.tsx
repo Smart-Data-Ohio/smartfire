@@ -253,10 +253,19 @@ function Profile({
       .then(
         (change) => {
           onChange((current) => ({ ...current, ignoredByMe: change.ignoredByMe }));
-          toast({
-            title: next ? `You're ignoring ${user.name}` : `You stopped ignoring ${user.name}`,
-            tone: "success",
-          });
+          toast(
+            change.ignoredByMe && !next
+              ? {
+                  title: `${user.name} is still ignored`,
+                  description: "You ignore the person it belongs to. Stop ignoring them first.",
+                }
+              : {
+                  title: next
+                    ? `You're ignoring ${user.name}`
+                    : `You stopped ignoring ${user.name}`,
+                  tone: "success",
+                },
+          );
         },
         (error: Error) =>
           toast({

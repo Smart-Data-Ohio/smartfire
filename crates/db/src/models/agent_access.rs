@@ -7,7 +7,7 @@ use jiff::SignedDuration;
 use rusqlite::params;
 
 use crate::sql::{CachedStatements, exists, query_all, query_one};
-use crate::{Connection, Result, Timestamp, Tx, User};
+use crate::{Agent, ChannelThread, Connection, Result, Room, Timestamp, Tx, User};
 
 pub const CAPABILITIES: [&str; 7] = [
     "read_messages",
@@ -64,6 +64,7 @@ fn capability_policy_sql(agent: &str, room: &str, cap: &str, event_history: bool
         }
     );
     let personal_room = personal_room_sql("policy_agent.owner_id", "policy_room.id");
+    let owner_dm = owner_dm_sql("policy_agent", room);
     let live = agent_live("policy_agent");
     let legacy = legacy_sql("policy_agent");
     format!("EXISTS (SELECT 1 FROM agents policy_agent WHERE policy_agent.id=({agent}) AND ({live}) AND ({cap}) IN ('read_messages','post_messages','react','manage_threads','external_action','fizzy','dm_anyone') AND (
@@ -75,7 +76,97 @@ fn capability_policy_sql(agent: &str, room: &str, cap: &str, event_history: bool
                 (({personal_room}) AND EXISTS (SELECT 1 FROM agent_grants policy_grant WHERE policy_grant.agent_id=policy_agent.id AND policy_grant.capability=({cap}) AND policy_grant.room_id=policy_room.id AND policy_grant.revoked_at IS NULL))
                 OR (policy_room.type='Rooms::Direct' AND ({cap}) IN ('read_messages','post_messages','react') AND policy_agent.owner_id!=policy_agent.user_id AND (SELECT COUNT(*) FROM memberships dm_member WHERE dm_member.room_id=policy_room.id)=2 AND EXISTS (SELECT 1 FROM memberships dm_owner WHERE dm_owner.room_id=policy_room.id AND dm_owner.user_id=policy_agent.owner_id))
             )))
+        OR (({cap}) IN ('read_messages','post_messages','react') AND ({owner_dm}) AND (policy_agent.chosen_capabilities IS NULL OR EXISTS (SELECT 1 FROM json_each(policy_agent.chosen_capabilities) chosen WHERE chosen.value=({cap}))))
     ))")
+}
+
+/// Owner conversations never join the bot: event delivery continues to require membership.
+pub fn owner_dm_sql(agent: &str, room: &str) -> String {
+    format!(
+        "{agent}.kind='personal' AND {agent}.owner_id!={agent}.user_id AND EXISTS (SELECT 1 FROM rooms owner_dm JOIN memberships owner_member ON owner_member.room_id=owner_dm.id AND owner_member.user_id={agent}.owner_id WHERE owner_dm.id=({room}) AND owner_dm.type='Rooms::Direct' AND owner_dm.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM memberships bot_member WHERE bot_member.room_id=owner_dm.id AND bot_member.user_id={agent}.user_id))"
+    )
+}
+
+/// The abilities the owner last chose, or `None` before any choice.
+pub fn chosen_capabilities(conn: &Connection, agent_id: i64) -> Result<Option<Vec<String>>> {
+    let chosen: Option<String> = conn.query_row(
+        "SELECT chosen_capabilities FROM agents WHERE id=?",
+        [agent_id],
+        |row| row.get(0),
+    )?;
+    chosen
+        .map(|chosen| serde_json::from_str(&chosen).map_err(|e| crate::Error::Other(e.to_string())))
+        .transpose()
+}
+
+/// Whether a personal agent may still post here. Its unfinished streams outlive its access.
+pub fn may_post(conn: &Connection, agent: &Agent, room: i64, thread: Option<i64>) -> Result<bool> {
+    Ok(!agent.paused()
+        && find_room(conn, agent, room)?.is_some()
+        && capability_for_agent(conn, agent.id, "post_messages", Some(room))?
+        && match thread {
+            Some(id) => thread_readable(conn, agent, &ChannelThread::find(conn, id)?)?,
+            None => true,
+        })
+}
+
+pub fn is_owner_dm(conn: &Connection, agent_id: i64, room_id: i64) -> Result<bool> {
+    exists(
+        conn,
+        &format!(
+            "SELECT 1 FROM agents a WHERE a.id=?1 AND ({})",
+            owner_dm_sql("a", "?2")
+        ),
+        params![agent_id, room_id],
+    )
+}
+
+/// The lowest of `room_ids` that is an owner DM.
+pub fn first_owner_dm(conn: &Connection, agent_id: i64, room_ids: &[i64]) -> Result<Option<i64>> {
+    Ok(conn.query_row(
+        &format!(
+            "SELECT MIN(wanted.value) FROM agents a JOIN json_each(?2) wanted WHERE a.id=?1 AND ({})",
+            owner_dm_sql("a", "wanted.value")
+        ),
+        params![agent_id, serde_json::json!(room_ids).to_string()],
+        |row| row.get(0),
+    )?)
+}
+
+pub fn find_room(conn: &Connection, agent: &Agent, room_id: i64) -> Result<Option<Room>> {
+    if let Some(room) = Room::find_for_user(conn, agent.user_id, room_id)? {
+        return Ok(Some(room));
+    }
+    if is_owner_dm(conn, agent.id, room_id)? {
+        return Room::find_by_id(conn, room_id);
+    }
+    Ok(None)
+}
+
+pub fn owner_dms(conn: &Connection, agent_id: i64) -> Result<Vec<Room>> {
+    query_all(
+        conn,
+        &format!(
+            "SELECT r.* FROM agents a JOIN memberships m ON m.user_id=a.owner_id JOIN rooms r ON r.id=m.room_id WHERE a.id=? AND r.type='Rooms::Direct' AND ({}) ORDER BY r.id",
+            owner_dm_sql("a", "r.id")
+        ),
+        [agent_id],
+        Room::from_row,
+    )
+}
+
+pub fn thread_readable(conn: &Connection, agent: &Agent, thread: &ChannelThread) -> Result<bool> {
+    if thread.readable_by(conn, agent.user_id)? {
+        return Ok(true);
+    }
+    Ok(
+        thread.visibility == super::channel_thread::ThreadVisibility::Public
+            && is_owner_dm(conn, agent.id, thread.room_id)?
+            && match agent.owner_id {
+                Some(owner) => thread.readable_by(conn, owner)?,
+                None => false,
+            },
+    )
 }
 
 /// A personal grant can name only a live non-direct room its active owner belongs to.
@@ -178,6 +269,27 @@ pub fn has_capability_anywhere(conn: &Connection, agent_id: i64, capability: &st
     )?)
 }
 
+/// Whether any room could send the agent events. Only the rooms it could be are checked: those a
+/// workspace agent was granted, and those a personal one is in (an owner DM it isn't in sends
+/// none).
+pub fn receives_events(conn: &Connection, agent_id: i64) -> Result<bool> {
+    Ok(conn.query_row(
+        &format!(
+            "SELECT ({}) OR EXISTS (SELECT 1 FROM (
+                SELECT granted.room_id FROM agents a JOIN agent_grants granted ON granted.agent_id=a.id
+                WHERE a.id=?1 AND a.kind!='personal' AND granted.capability='read_messages' AND granted.revoked_at IS NULL AND granted.room_id IS NOT NULL
+                UNION ALL
+                SELECT member.room_id FROM agents a JOIN memberships member ON member.user_id=a.user_id
+                WHERE a.id=?1 AND a.kind='personal'
+             ) event_room WHERE ({}))",
+            capability_sql("?1", "NULL", "'read_messages'"),
+            capability_sql("?1", "event_room.room_id", "'read_messages'")
+        ),
+        [agent_id],
+        |row| row.get(0),
+    )?)
+}
+
 /// AgentCredential.authenticate plus Agent#active?, record_use! and touch_last_seen!.
 /// Both activity stamps use conditional updates (Rails update_all, without callbacks).
 #[derive(Debug, Clone)]
@@ -247,6 +359,7 @@ fn credential_for_secret(
             .map(|credential| (credential, true)),
     )
 }
+/// A personal agent reads its owner's DMs, so only a credential its owner issued speaks for it.
 fn identity_for_credential(
     conn: &Connection,
     credential: &super::agent_credential::AgentCredential,
@@ -254,14 +367,17 @@ fn identity_for_credential(
 ) -> Result<Option<AuthenticatedAgent>> {
     static SQL: LazyLock<String> = LazyLock::new(|| {
         format!(
-            "SELECT a.user_id,a.paused_at IS NOT NULL FROM agents a WHERE a.id=?1 AND (?2=0 OR a.kind='personal') AND ({})",
+            "SELECT a.user_id,a.paused_at IS NOT NULL FROM agents a WHERE a.id=?1 AND (?2=0 OR a.kind='personal') AND (a.kind!='personal' OR a.owner_id=?3) AND ({})",
             agent_live("a")
         )
     });
     let agent_id = credential.agent_id;
-    let identity = query_one(conn, &SQL, params![agent_id, oauth], |r| {
-        Ok((r.get::<_, i64>(0)?, r.get::<_, bool>(1)?))
-    })?;
+    let identity = query_one(
+        conn,
+        &SQL,
+        params![agent_id, oauth, credential.created_by_id],
+        |r| Ok((r.get::<_, i64>(0)?, r.get::<_, bool>(1)?)),
+    )?;
     let Some((user_id, paused)) = identity else {
         return Ok(None);
     };

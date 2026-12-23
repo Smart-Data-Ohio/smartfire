@@ -818,10 +818,10 @@ async fn mcp_events_oauth_refresh_keeps_subscription_and_revocation_or_block_del
 }
 
 #[tokio::test]
-async fn consent_to_read_a_human_dm_does_not_allow_event_delivery() {
+async fn owner_dm_access_does_not_allow_event_delivery() {
     use super::presenters::test_support::{DIRECT_DAVID_JASON as DM, JASON};
-    use campfire_db::models::direct_agent_access::{Change, access, change};
     let (app, server, _) = setup().await;
+    subscribe(&app, "direct_message").await;
     let event = app
         .db()
         .write(|tx| {
@@ -829,10 +829,6 @@ async fn consent_to_read_a_human_dm_does_not_allow_event_delivery() {
                 "UPDATE agents SET kind='personal',owner_id=? WHERE id=?",
                 rusqlite::params![DAVID, AGENT],
             )?;
-            change(tx, DM, DAVID, Change::Request(AGENT))?;
-            let request = access(tx.conn(), DM, JASON)?.requests[0].id;
-            change(tx, DM, JASON, Change::Approve(request))?;
-            assert!(access(tx.conn(), DM, JASON)?.requests[0].active);
             let message = Message::create(
                 tx,
                 NewMessage {
@@ -842,6 +838,14 @@ async fn consent_to_read_a_human_dm_does_not_allow_event_delivery() {
                     ..Default::default()
                 },
             )?;
+            assert_eq!(
+                tx.conn().query_row(
+                    "SELECT COUNT(*) FROM agent_events WHERE agent_id=? AND message_id=?",
+                    rusqlite::params![AGENT, message.id],
+                    |r| r.get::<_, i64>(0)
+                )?,
+                0
+            );
             // Even a pre-existing ledger row must not turn a history grant into a subscription.
             Ok(ledger::AgentEvent::create(
                 tx,
@@ -862,7 +866,8 @@ async fn consent_to_read_a_human_dm_does_not_allow_event_delivery() {
     subscription["arguments"] = json!({"roomIds":[DM]});
     let denied = rpc(&app, "events/subscribe", subscription).await;
     assert_eq!(denied["error"]["code"], -32024, "{denied}");
-    assert!(server.received().is_empty());
+    assert!(jobs(&app).await.is_empty());
+    assert_eq!(server.received().len(), 1);
     let page = rpc(
         &app,
         "tools/call",

@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { OAuthConsent } from "../../gen/OAuthConsent.ts";
 import type { PersonalAgent } from "../../gen/PersonalAgent.ts";
-import { type ConsentForm, formFor, parseConsent, serializeConsent } from "./oauth-format.ts";
+import {
+  accessDiff,
+  type ConsentForm,
+  formFor,
+  parseConsent,
+  serializeConsent,
+  unchanged,
+} from "./oauth-format.ts";
 
 const HELPER: PersonalAgent = {
   id: 7,
@@ -21,6 +28,7 @@ const HELPER: PersonalAgent = {
   pausedBy: null,
   roomIds: [2],
   capabilities: ["read_messages"],
+  chosenCapabilities: ["read_messages"],
   lastUsedAt: null,
   createdAt: "2026-10-13T12:00:00.000Z",
   credentials: [],
@@ -94,5 +102,24 @@ describe("consent drafts", () => {
     const parsed = parseConsent(CONSENT, serializeConsent(form));
 
     expect(parsed?.avatar).toEqual({ kind: "upload", file: null });
+  });
+});
+
+describe("accessDiff in the owner's DMs", () => {
+  const form = formFor(CONSENT, { kind: "existing", id: 7 });
+
+  it("shows what a choice adds there, even while it leaves its rooms", () => {
+    const diff = accessDiff(CONSENT, HELPER, {
+      ...form,
+      roomIds: [],
+      capabilities: ["read_messages", "post_messages", "manage_threads"],
+    });
+
+    expect(diff.directs).toEqual({ change: "abilities", gains: ["post messages"], loses: [] });
+    expect(unchanged(diff)).toBe(false);
+  });
+
+  it("says nothing while the choice stands", () => {
+    expect(accessDiff(CONSENT, HELPER, form).directs).toBeNull();
   });
 });

@@ -113,7 +113,10 @@ fn preflight(
                 if target
                     .is_none_or(|target| agent.owner_id != Some(target.id) || !target.is_active())
                 {
-                    return Ok(fail("Personal agents may only DM their active owner", 403));
+                    return Ok(fail(
+                        "Personal agents may only open DMs with their active owner",
+                        403,
+                    ));
                 }
                 return Ok(ServiceResult::ok(Value::Null, 200));
             }
@@ -146,7 +149,12 @@ fn preflight(
             } else {
                 "Room not found"
             };
-            let Some(room) = member_room(tx, &agent, number(&args, "room_id"))? else {
+            let room = if matches!(op, "post_message" | "start_stream") {
+                access::find_room(tx.conn(), &agent, number(&args, "room_id"))?
+            } else {
+                member_room(tx, &agent, number(&args, "room_id"))?
+            };
+            let Some(room) = room else {
                 return Ok(fail(missing, 404));
             };
             if matches!(op, "create_poll" | "get_poll") {
@@ -181,7 +189,7 @@ fn preflight(
                 else {
                     return Ok(fail("Thread not found", 404));
                 };
-                if !thread.readable_by(tx.conn(), agent.user_id)? {
+                if !access::thread_readable(tx.conn(), &agent, &thread)? {
                     return Ok(fail("Thread not found", 404));
                 }
                 let locked=tx.conn().query_row("SELECT locked_at IS NOT NULL FROM channel_threads WHERE id=? AND room_id=?",rusqlite::params![number(&args,"thread_id"),room.id],|r|r.get::<_,bool>(0)).optional()?;
@@ -289,7 +297,15 @@ async fn rest(c: &mut Ctx, settings: Action) -> Result {
         let found = c
             .app()
             .db
-            .read(move |conn| Room::find_for_user(conn, user, room))
+            .read(move |conn| {
+                if matches!(op, "post_message" | "start_stream") {
+                    let agent = Agent::for_user(conn, user)?;
+                    if let Some(agent) = agent {
+                        return access::find_room(conn, &agent, room);
+                    }
+                }
+                Room::find_for_user(conn, user, room)
+            })
             .await
             .map_err(db_error)?;
         let Some(found) = found else {

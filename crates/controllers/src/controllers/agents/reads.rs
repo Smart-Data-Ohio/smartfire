@@ -8,7 +8,6 @@ use campfire_db::models::{
     agent_access, agent_payloads,
     agent_reading::{self, Conversation},
     agent_service::ServiceResult,
-    direct_agent_access,
     swarm::{
         boards,
         exposures::{Disclosure, Exposed},
@@ -39,6 +38,11 @@ pub async fn operation(c: &Ctx, agent_id: i64, op: &str, args: Value) -> Result<
                     let agent = Agent::find(conn, agent_id)?
                         .ok_or(campfire_db::Error::RecordNotFound("Agent"))?;
                     let mut rooms = Room::for_user(conn, agent.user_id)?;
+                    let owner_dms = agent_access::owner_dms(conn, agent_id)?;
+                    rooms.extend(owner_dms.iter().cloned());
+                    let names = Room::display_names_for(conn, &owner_dms, None)?;
+                    let owner_ids: std::collections::HashSet<_> =
+                        owner_dms.iter().map(|room| room.id).collect();
                     // SQLite LOWER(name) lowercases ASCII only, and sorts NULL before text.
                     rooms.sort_by_key(|room| {
                         room.name.as_ref().map(|name| name.to_ascii_lowercase())
@@ -63,18 +67,14 @@ pub async fn operation(c: &Ctx, agent_id: i64, op: &str, args: Value) -> Result<
                     let mut payload = Vec::new();
                     for room in rooms.into_iter().filter(|room| visible.contains(&room.id)) {
                         let kind = room.room_type.class_name().strip_prefix("Rooms::").unwrap();
-                        payload.push(json!({
-                            "id": room.id, "name": room.name, "type": kind.to_ascii_lowercase(),
+                        let mut entry = json!({
+                            "id": room.id, "name": names.get(&room.id).cloned().or(room.name.clone()), "type": kind.to_ascii_lowercase(),
                             "board": room.board(), "direct": room.direct()
-                        }));
-                    }
-                    let shared = direct_agent_access::shared_rooms(conn, agent_id)?;
-                    let names = Room::display_names_for(conn, &shared, None)?;
-                    for room in shared {
-                        payload.push(json!({
-                            "id": room.id, "name": names.get(&room.id), "type": "direct",
-                            "board": false, "direct": true, "read_only": true
-                        }));
+                        });
+                        if owner_ids.contains(&room.id) {
+                            entry["owner_dm"] = true.into();
+                        }
+                        payload.push(entry);
                     }
                     Ok(Value::Array(payload))
                 })
@@ -222,7 +222,7 @@ async fn history(c: &Ctx, agent_id: i64, args: Value) -> Result<ServiceResult> {
     // Agents::Reading resolves the conversation and its current read grant before
     // limit conversion, then resolves each cursor inside that conversation.
     let outcome = messages::present(c, move |p| {
-        let snapshot = campfire_db::Snapshot::begin(p.conn)?;
+        let _snapshot = campfire_db::Snapshot::begin(p.conn)?;
         let room_given = args.get("room_id").is_some_and(|v| !blank(v));
         let thread_given = args.get("thread_id").is_some_and(|v| !blank(v));
         if room_given && thread_given {
@@ -243,15 +243,17 @@ async fn history(c: &Ctx, agent_id: i64, args: Value) -> Result<ServiceResult> {
             let ids = &room_ids;
             let member = Room::for_user(p.conn, agent.user_id)?
                 .into_iter()
-                .map(|room| Conversation::Member {
+                .map(|room| Conversation {
                     room_id: room.id,
                     thread_id: None,
                 });
-            let shared = direct_agent_access::shared_rooms(&snapshot, agent_id)?
-                .into_iter()
-                .map(|room| Conversation::SharedDirect(room.id));
+            let owner =
+                agent_access::first_owner_dm(p.conn, agent_id, ids)?.map(|room_id| Conversation {
+                    room_id,
+                    thread_id: None,
+                });
             let Some(selected) = member
-                .chain(shared)
+                .chain(owner)
                 .filter(|c| ids.contains(&c.room_id()))
                 .min_by_key(|c| c.room_id())
             else {
@@ -269,32 +271,25 @@ async fn history(c: &Ctx, agent_id: i64, args: Value) -> Result<ServiceResult> {
                     404,
                 )));
             };
-            let Some(room) = Room::find_for_user(p.conn, agent.user_id, thread.room_id)? else {
+            let Some(room) = agent_access::find_room(p.conn, &agent, thread.room_id)? else {
                 return Ok(ReadOutcome::Denied(ServiceResult::fail(
                     "Thread not found",
                     404,
                 )));
             };
-            if !thread.readable_by(p.conn, agent.user_id)? {
+            if !agent_access::thread_readable(p.conn, &agent, &thread)? {
                 return Ok(ReadOutcome::Denied(ServiceResult::fail(
                     "Thread not found",
                     404,
                 )));
             }
-            Conversation::Member {
+            Conversation {
                 room_id: room.id,
                 thread_id: Some(thread.id),
             }
         };
         let room_id = conversation.room_id();
-        if matches!(conversation, Conversation::Member { .. })
-            && !agent_access::capability_for_agent(
-                p.conn,
-                agent_id,
-                "read_messages",
-                Some(room_id),
-            )?
-        {
+        if !agent_access::capability_for_agent(p.conn, agent_id, "read_messages", Some(room_id))? {
             return Ok(ReadOutcome::Denied(ServiceResult::fail(
                 "Forbidden: agent lacks read_messages capability",
                 403,
@@ -340,10 +335,7 @@ async fn history(c: &Ctx, agent_id: i64, args: Value) -> Result<ServiceResult> {
         let (before, after) = conversation.more(p.conn, &records)?;
         let first = records.first().map(|m| m.id);
         let last = records.last().map(|m| m.id);
-        let payloads = match conversation {
-            Conversation::Member { .. } => p.agent_message_payloads(&records)?,
-            Conversation::SharedDirect(_) => p.shared_direct_texts(&records)?,
-        };
+        let payloads = p.agent_message_payloads(&records)?;
         let disclosures = if managed {
             records
                 .iter()

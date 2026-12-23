@@ -69,6 +69,10 @@ pub(super) fn rows(
     } else {
         None
     };
+    let ignoring = match &last_message {
+        Some(last) => campfire_db::models::ignore_policy::blockers_of(conn, last.creator_id)?,
+        None => Vec::new(),
+    };
     memberships
         .iter()
         .map(|member| {
@@ -130,7 +134,10 @@ pub(super) fn rows(
                 mention_count: counts.mentions,
                 notification_count: counts.notifications,
                 thread_notification_count: counts.thread_notifications,
-                last_message: last_message.clone(),
+                last_message: last_message.clone().map(|last| api::SidebarLastMessage {
+                    ignored: ignoring.contains(&member.user_id).then_some(true),
+                    ..last
+                }),
                 refresh_room: None,
                 note_to_self,
             }))
@@ -153,6 +160,7 @@ fn last_message(conn: &Snapshot<'_>, room_id: i64) -> Result<Option<api::Sidebar
                 creator_id: row.get(0)?,
                 excerpt: campfire_presentation::helpers::truncate(&text, 140, "…"),
                 created_at: dto::time(row.get(2)?),
+                ignored: None,
             })
         })
         .optional()?)

@@ -52,7 +52,10 @@ pub fn open_and_post(
         && (agent.owner_id != Some(target_id)
             || User::find_by_id(tx.conn(), target_id)?.is_none_or(|user| !user.is_active()))
     {
-        return Ok(fail("Personal agents may only DM their active owner", 403));
+        return Ok(fail(
+            "Personal agents may only open DMs with their active owner",
+            403,
+        ));
     }
     let Some(target) = User::find_by_id(tx.conn(), target_id)? else {
         return Ok(fail("User not found", 404));

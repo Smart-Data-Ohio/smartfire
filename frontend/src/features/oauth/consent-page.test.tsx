@@ -57,6 +57,7 @@ const HELPER: PersonalAgent = {
   pausedBy: null,
   roomIds: [2],
   capabilities: ["post_messages", "read_messages"],
+  chosenCapabilities: ["post_messages", "read_messages"],
   lastUsedAt: null,
   createdAt: "2026-10-13T12:00:00.000Z",
   credentials: [],
@@ -154,6 +155,9 @@ describe("the approval page", () => {
     );
     expect(within(diff).getByText("In").parentElement?.textContent).toBe(
       "In Design: can now react; can no longer post messages",
+    );
+    expect(within(diff).getByText("In your DMs").parentElement?.textContent).toBe(
+      "In your DMs: can now react; can no longer post messages",
     );
 
     fireEvent.click(screen.getByRole("checkbox", { name: "Design" }));
@@ -279,7 +283,7 @@ describe("the approval page", () => {
         avatar: "signed-avatar",
         botAvatar: expect.objectContaining({ accessory: null }),
         roomIds: [],
-        capabilities: [],
+        capabilities: ["read_messages", "post_messages", "react", "manage_threads"],
       }),
     );
   });

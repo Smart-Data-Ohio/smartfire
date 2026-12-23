@@ -1076,6 +1076,38 @@ async fn ledger_entry(
         .unwrap()
 }
 
+/// An administrator can read every agent's log, but a DM the agent only reaches through its
+/// owner says who that owner talks to, so its room text is withheld from them.
+#[tokio::test]
+async fn the_ledger_hides_an_owners_dm_from_an_administrator_outside_it() {
+    let Some(a) = app(true).await else { return };
+    let (owners, agents) = a
+        .db()
+        .write(|tx| {
+            Ok((
+                campfire_db::Room::find_or_create_direct_for(tx, &[KEVIN, JASON], KEVIN)?.id,
+                campfire_db::Room::find_or_create_direct_for(tx, &[KEVIN, BENDER], KEVIN)?.id,
+            ))
+        })
+        .await
+        .unwrap();
+    let hidden = ledger_entry(&a, "work_handed_off", Some(owners), None, json!({}), 1).await;
+    let shown = ledger_entry(&a, "work_handed_off", Some(agents), None, json!({}), 2).await;
+
+    let mut david = a.sign_in(DAVID).await;
+    let page: api::AgentLedgerPage = parse(
+        &david
+            .send(get(&format!("/api/v1/agents/{AGENT}/events")))
+            .await,
+    );
+    let detail = |id: i64| {
+        let entry = page.events.iter().find(|event| event.id == id).unwrap();
+        (entry.room_name.is_some(), entry.detail.as_deref())
+    };
+    assert_eq!(detail(hidden), (false, None));
+    assert_eq!(detail(shown), (true, Some("Room detail")));
+}
+
 #[tokio::test]
 async fn the_ledger_is_for_managers_and_gates_what_a_room_outsider_reads() {
     let Some(a) = app(true).await else { return };

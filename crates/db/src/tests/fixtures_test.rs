@@ -153,7 +153,10 @@ fn dump(conn: &Connection, table: &str) -> Vec<String> {
             })
             .filter(|(_, name)| {
                 !(table == "agents"
-                    && matches!(name.as_str(), "wake_policy" | "paused_at" | "paused_by_id"))
+                    && matches!(
+                        name.as_str(),
+                        "chosen_capabilities" | "wake_policy" | "paused_at" | "paused_by_id"
+                    ))
             })
             .map(|(i, name)| {
                 let value: rusqlite::types::Value = row.get(i).unwrap();
