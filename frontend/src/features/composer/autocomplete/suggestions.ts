@@ -13,6 +13,7 @@ import { filterCommands, type PickedValue } from "../slash.ts";
 import { roomLink, type TriggerKind } from "./trigger.ts";
 
 export type Suggestion =
+  | { readonly kind: "group"; readonly key: string; readonly insert: string; readonly hint: string }
   | {
       readonly kind: "mention";
       readonly key: string;
@@ -97,15 +98,31 @@ export function clearCommandCache(): void {
 export async function mentionSuggestions(
   roomId: number,
   query: string,
+  inThread = false,
 ): Promise<readonly Suggestion[]> {
   const found = await composerActions.suggestUsers(roomId, query.trim());
 
-  return found.slice(0, MAX_SUGGESTIONS).map((entry) => ({
-    kind: "mention",
-    key: `user-${entry.user.id}`,
-    user: entry.user,
-    insert: entry.mentionToken,
-  }));
+  const groups: Suggestion[] = [];
+
+  for (const name of ["channel", "here", "everyone"]) {
+    if (!name.startsWith(query.trim().toLowerCase())) continue;
+    groups.push({
+      kind: "group",
+      key: `group-${name}`,
+      insert: `@${name}`,
+      hint: `Notify ${name === "here" ? "people online" : "everyone"} in this ${inThread ? "thread" : "room"}`,
+    });
+  }
+
+  return [
+    ...found.slice(0, MAX_SUGGESTIONS).map((entry): Suggestion => ({
+      kind: "mention",
+      key: `user-${entry.user.id}`,
+      user: entry.user,
+      insert: entry.mentionToken,
+    })),
+    ...groups,
+  ];
 }
 
 export async function emojiSuggestions(query: string): Promise<readonly Suggestion[]> {

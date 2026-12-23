@@ -10,6 +10,7 @@ import { toast } from "../../ui/toast-store.ts";
 import { Toggle } from "../../ui/toggle.tsx";
 import { Composer, type ComposerDraft } from "../composer/composer.tsx";
 import { newThreadDraftKey } from "../composer/draft.ts";
+import { mentionsViewer } from "../messages/message-mentions.ts";
 import { PaneFrame } from "../panes/pane-frame.tsx";
 import { PaneEmpty } from "../panes/pane-states.tsx";
 import { MessageRow } from "../room/message-row.tsx";
@@ -131,6 +132,7 @@ export function NewThreadPane({
           <Composer
             roomId={roomId}
             onSubmit={submit}
+            newThread={{ parentMessageId: parent.id, visibility: secret ? "private" : "public" }}
             placeholder="Reply…"
             draftKey={newThreadDraftKey(roomId, parent.id)}
           />
@@ -152,7 +154,7 @@ export function NewThreadPane({
           <MessageRow
             message={parent}
             groupStart
-            mentionsMe={viewerId !== null && parent.bodyHtml.includes(`data-user-id="${viewerId}"`)}
+            mentionsMe={mentionsViewer(parent, viewerId)}
             focused={false}
             live={false}
             inThread

@@ -462,6 +462,7 @@ impl CalendarEvent {
             crate::NewMessage {
                 room_id: self.room_id,
                 creator_id: self.organizer_id,
+                suppress_group_mentions: true,
                 markdown_source: Some(format!("Scheduled an event: {}\n{url}", self.title)),
                 ..Default::default()
             },

@@ -16,6 +16,7 @@ import { Icon } from "../../ui/icons/icon.tsx";
 import { Popover } from "../../ui/popover.tsx";
 import { TextField } from "../../ui/text-field.tsx";
 import { Toggle } from "../../ui/toggle.tsx";
+import { useGroupMentionConfirmation } from "../composer/use-group-mention-confirmation.tsx";
 import { loadCustomIcons } from "../messages/commands.ts";
 import "./create-poll.css";
 
@@ -254,6 +255,13 @@ function CreatePollForm({
   const [sent, setSent] = useState<Sent | null>(null);
   const [startQuestion] = useState(initialQuestion);
   const [question, setQuestion] = useState(initialQuestion);
+  const questionRef = useRef<HTMLInputElement | null>(null);
+
+  const groupConfirmation = useGroupMentionConfirmation(
+    roomId,
+    threadId,
+    () => questionRef.current,
+  );
 
   const [options, setOptions] = useState<readonly DraftOption[]>([
     { label: "", media: null },
@@ -326,6 +334,8 @@ function CreatePollForm({
       return;
     }
 
+    if (!(await groupConfirmation.request(question.trim(), "Send", () => {}))) return;
+
     const span = CLOSES.find((choice) => choice.id === closes)?.ms ?? null;
 
     setBusy(true);
@@ -393,7 +403,10 @@ function CreatePollForm({
           closesAt: span === null ? null : new Date(Date.now() + span).toISOString(),
         })
         .then(
-          () => onOpenChange(false),
+          () => {
+            groupConfirmation.forget();
+            onOpenChange(false);
+          },
           (error: Error) => {
             setBusy(false);
             setFailure(error.message);
@@ -409,6 +422,7 @@ function CreatePollForm({
   return (
     <form className="create-poll" onSubmit={submit} noValidate>
       <TextField
+        ref={questionRef}
         label="Question"
         value={question}
         placeholder="What should we have for lunch?"
@@ -516,6 +530,7 @@ function CreatePollForm({
           Post poll
         </Button>
       </div>
+      {groupConfirmation.dialog}
     </form>
   );
 }

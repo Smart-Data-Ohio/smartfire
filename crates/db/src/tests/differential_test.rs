@@ -162,7 +162,12 @@ fn normalized_dump(conn: &Connection, table: &str, order: &str) -> Vec<String> {
                 assert_eq!(row.get::<_, Option<String>>(i).unwrap(), None);
                 continue;
             }
-            if table == "messages" && matches!(name.as_str(), "sticker_id" | "sticker_name") {
+            if table == "messages"
+                && matches!(
+                    name.as_str(),
+                    "sticker_id" | "sticker_name" | "group_mentions_enabled"
+                )
+            {
                 continue;
             }
             if table == "rooms"

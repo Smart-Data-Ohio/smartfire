@@ -12,6 +12,7 @@ import { Skeleton, SkeletonReveal } from "../../ui/skeleton.tsx";
 import { useCardsChunkLoaded } from "../cards/card-slot.tsx";
 import { useListEdges } from "../messages/list-edges.ts";
 import { IgnoredGate, IgnoredNotice, useIgnoredReveal } from "../messages/message-content.tsx";
+import { mentionsViewer } from "../messages/message-mentions.ts";
 import { useToday } from "../messages/use-today.ts";
 import { useViewportAnchor } from "../messages/viewport-anchor.ts";
 import { PaneError } from "../panes/pane-states.tsx";
@@ -36,10 +37,6 @@ const PAGE_AHEAD = 600;
 const LIVE_WINDOW_MS = 8000;
 
 const NO_PENDING: readonly string[] = [];
-
-function mentionsViewer(bodyHtml: string, viewerId: number | null): boolean {
-  return viewerId !== null && bodyHtml.includes(`data-user-id="${viewerId}"`);
-}
 
 /** A board post's top: its work, then the discussion rule ("No messages yet…" while empty). */
 function PostIntro({
@@ -87,7 +84,7 @@ function ThreadParent({
           <MessageRow
             message={parent}
             groupStart
-            mentionsMe={mentionsViewer(parent.bodyHtml, viewerId)}
+            mentionsMe={mentionsViewer(parent, viewerId)}
             focused={false}
             live={false}
             inThread
@@ -384,7 +381,7 @@ export function ThreadTimeline({
             key={item.key}
             message={item.message}
             groupStart={item.groupStart}
-            mentionsMe={mentionsViewer(item.message.bodyHtml, viewerId)}
+            mentionsMe={mentionsViewer(item.message, viewerId)}
             focused={item.message.id === focusMessageId}
             live={created > openedAt && Date.now() - created < LIVE_WINDOW_MS}
             inThread

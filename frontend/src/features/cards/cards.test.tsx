@@ -8,7 +8,7 @@ import {
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { type ReactNode, useState } from "react";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { forbidden } from "../../../mock/http.ts";
 import { CARD_IDS } from "../../../mock/s3/cards.ts";
 import { USER_IDS } from "../../../mock/seed.ts";
@@ -20,6 +20,7 @@ import type { PollResults } from "../../gen/PollResults.ts";
 import { githubKey } from "../../store/cards.ts";
 import type { MessageDTO, SyncEvent } from "../../store/model.ts";
 import { mutations, store, useStore } from "../../store/store.ts";
+import { composerActions } from "../../sync/composer-actions.ts";
 import { installMockNetwork, type MockNetwork } from "../../test/mock-network.ts";
 import { toastSnapshot } from "../../ui/toast-store.ts";
 import { loadCustomIcons } from "../messages/commands.ts";
@@ -1228,7 +1229,51 @@ describe("what renders nothing", () => {
   });
 });
 
+afterEach(() => vi.restoreAllMocks());
+
 describe("creating a poll", () => {
+  it("keeps a group question and options on cancel, then confirms one poll", async () => {
+    const check = vi
+      .spyOn(composerActions, "checkGroupMentions")
+      .mockResolvedValue({ kinds: ["channel"], count: 6, confirm: true });
+
+    const user = userEvent.setup();
+    const changes: boolean[] = [];
+    render(
+      <CreatePollDialog
+        roomId={ROOM}
+        open
+        onOpenChange={(open) => changes.push(open)}
+        initialQuestion="@channel fruit?"
+      />,
+    );
+    const poll = screen.getByRole("dialog", { name: "Create a poll" });
+    const question = within(poll).getByRole("textbox", { name: "Question" });
+    await user.type(within(poll).getByRole("textbox", { name: "Option 1" }), "Group apples");
+    await user.type(within(poll).getByRole("textbox", { name: "Option 2" }), "Group pears");
+    await user.click(within(poll).getByRole("button", { name: "Post poll" }));
+    await screen.findByRole("alertdialog", { name: "Notify 6 people?" });
+    await user.keyboard("{Escape}");
+    expect(changes).toEqual([]);
+    expect(question).toHaveProperty("value", "@channel fruit?");
+    expect(within(poll).getByRole("textbox", { name: "Option 2" })).toHaveProperty(
+      "value",
+      "Group pears",
+    );
+    await waitFor(() => expect(document.activeElement).toBe(question));
+    await user.click(within(poll).getByRole("button", { name: "Post poll" }));
+    const confirmation = await screen.findByRole("alertdialog", { name: "Notify 6 people?" });
+    fireEvent.click(within(confirmation).getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(changes).toEqual([false]));
+    expect(check).toHaveBeenCalledTimes(2);
+    expect(
+      Object.values(store.getState().messages).filter(
+        (message) =>
+          message.poll?.options.some((option) => option.label === "Group apples") ?? false,
+      ),
+    ).toHaveLength(1);
+  });
+
   it("checks the draft as the server will", () => {
     expect(pollProblems("", ["A"])).toEqual({
       question: "Ask a question.",

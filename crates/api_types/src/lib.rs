@@ -155,11 +155,11 @@ pub use cards::{
     QuotePreviewResult, RespondToEvent, VotePoll, XMedia, XMediaKind, XPostCard, XQuote,
 };
 pub use composer::{
-    CreateScheduledMessage, Icon, IconKind, IconList, MessagePreview, PreviewMessage,
-    RunSlashCommand, ScheduledAttachment, ScheduledMessage, ScheduledMessageFilter,
-    ScheduledMessageList, ScheduledMessageRemoved, ScheduledMessageState, SlashCommand,
-    SlashCommandList, SlashCommandResult, UpdateScheduledMessage, UserSuggestion,
-    UserSuggestionList,
+    CheckGroupMentions, CreateScheduledMessage, GroupMentionCheck, GroupMentionNewThread, Icon,
+    IconKind, IconList, MessagePreview, PreviewMessage, RunSlashCommand, ScheduledAttachment,
+    ScheduledMessage, ScheduledMessageFilter, ScheduledMessageList, ScheduledMessageRemoved,
+    ScheduledMessageState, SlashCommand, SlashCommandList, SlashCommandResult,
+    UpdateScheduledMessage, UserSuggestion, UserSuggestionList,
 };
 pub use conversation::ConversationName;
 pub use direct::{

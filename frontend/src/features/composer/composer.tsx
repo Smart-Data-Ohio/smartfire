@@ -7,6 +7,7 @@ import {
   useState,
 } from "react";
 import type { GifItem } from "../../gen/GifItem.ts";
+import type { GroupMentionNewThread } from "../../gen/GroupMentionNewThread.ts";
 import type { SlashCommand } from "../../gen/SlashCommand.ts";
 import type { SlashCommandResult } from "../../gen/SlashCommandResult.ts";
 import type { Sticker } from "../../gen/Sticker.ts";
@@ -123,6 +124,7 @@ import {
 } from "./slash.ts";
 import { ComposerStickerButton } from "./sticker-picker.tsx";
 import { TypingIndicator, useAgentReplying } from "./typing-indicator.tsx";
+import { useGroupMentionConfirmation } from "./use-group-mention-confirmation.tsx";
 import { isTypedEmoticonInput, useMentionEdit, useTextareaInputMeta } from "./use-mention-edit.ts";
 import "./composer.css";
 import "./schedule/schedule.css";
@@ -145,6 +147,7 @@ export interface ComposerDraft {
 
 export interface ComposerProps {
   readonly roomId: number;
+  readonly newThread?: GroupMentionNewThread;
   /** Reply in this thread: drafts, typing and sends are per thread. */
   readonly threadId?: number | null;
   /**
@@ -290,6 +293,7 @@ function fitHeight(textarea: HTMLTextAreaElement): void {
 export function Composer({
   roomId,
   threadId = null,
+  newThread,
   onSubmit,
   placeholder: placeholderOverride,
   draftKey,
@@ -367,6 +371,14 @@ export function Composer({
   const rootRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const editInputMentions = useMentionEdit(textareaRef, { text, mentions });
+
+  const groupConfirmation = useGroupMentionConfirmation(
+    roomId,
+    threadId,
+    () => textareaRef.current,
+    newThread,
+  );
+
   const consumeInputMeta = useTextareaInputMeta(textareaRef);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const conversation = useConversationName(roomId);
@@ -381,7 +393,14 @@ export function Composer({
 
   const trigger = mentions.some((mention) => mention.start === candidate?.start) ? null : candidate;
 
-  const autocomplete = useAutocomplete(roomId, threadId, trigger, !creating);
+  const autocomplete = useAutocomplete(
+    roomId,
+    threadId,
+    trigger,
+    !creating,
+    threadId !== null || creating,
+  );
+
   const hasText = text.trim() !== "";
   const hasFiles = attachments.files.length > 0;
   const hasDrive = driveFiles.length > 0;
@@ -659,6 +678,7 @@ export function Composer({
   };
 
   const clear = () => {
+    groupConfirmation.forget();
     draftEdits.current += 1;
     entrySaving.current = true;
     textRef.current = "";
@@ -763,6 +783,7 @@ export function Composer({
         drive.length === 0 ? options : { ...options, driveFileIds: drive.map((file) => file.id) },
       );
 
+      groupConfirmation.forget();
       attachments.clearSent(files);
       clearSentDrive(drive);
       trackSentReply(key, snapshot, [clientMessageId]);
@@ -816,6 +837,8 @@ export function Composer({
       suppressedEmoticonsRef.current,
     ).trimEnd();
 
+    if (!(await groupConfirmation.request(markdown, "Send", () => {}))) return;
+
     if (onSubmit !== undefined) {
       await onSubmit({
         markdown,
@@ -828,6 +851,7 @@ export function Composer({
         // One GIF or one sticker per message: the GIF button is off while a sticker is pending.
         stickerId: null,
       });
+      groupConfirmation.forget();
       clearSubmitted(submitted, revision);
 
       return;
@@ -842,6 +866,8 @@ export function Composer({
       clientMessageId: uuid7(Date.now()),
       markdownSource: markdown === "" ? undefined : markdown,
     });
+
+    groupConfirmation.forget();
 
     // No pending row leads the list to a GIF (the server saved it whole): note it, as a
     // slash command's post is noted, and the list follows down to it.
@@ -1208,51 +1234,63 @@ export function Composer({
     waitingSubmission.current = null;
     setWaiting(false);
 
-    actions.setTyping(roomId, false, threadId);
+    const proceed = () => {
+      actions.setTyping(roomId, false, threadId);
 
-    if (onSubmit !== undefined) {
-      // One request at a time: a second Enter while the first is out would post twice.
-      if (submitting.current) {
+      if (onSubmit !== undefined) {
+        // One request at a time: a second Enter while the first is out would post twice.
+        if (submitting.current) {
+          return;
+        }
+
+        submitting.current = true;
+        setRunning(true);
+
+        const uploaded = fileOptions(files);
+
+        void onSubmit({
+          markdown,
+          attachmentSignedId: uploaded.attachmentSignedId ?? null,
+          attachmentSignedIds: uploaded.attachmentSignedIds ?? [],
+          attachmentSpoilers: uploaded.attachmentSpoilers ?? [],
+          driveFileIds: drive.map((file) => file.id),
+          stickerId: submission.stickerId,
+        })
+          .then(
+            () => {
+              groupConfirmation.forget();
+              attachments.clearSent(files);
+              clearSentDrive(drive);
+              setPendingSticker(null);
+              clearSubmitted(submission.text, submission.revision);
+            },
+            () => undefined,
+          )
+          .finally(() => {
+            submitting.current = false;
+            setRunning(false);
+          });
+
         return;
       }
 
-      submitting.current = true;
-      setRunning(true);
+      if (files.length === 0 && drive.length === 0 && looksLikeCommand(markdown)) {
+        void runCommand(markdown, submission.snapshot, submission.text, submission.revision);
 
-      const uploaded = fileOptions(files);
+        return;
+      }
 
-      void onSubmit({
+      void deliver(
         markdown,
-        attachmentSignedId: uploaded.attachmentSignedId ?? null,
-        attachmentSignedIds: uploaded.attachmentSignedIds ?? [],
-        attachmentSpoilers: uploaded.attachmentSpoilers ?? [],
-        driveFileIds: drive.map((file) => file.id),
-        stickerId: submission.stickerId,
-      })
-        .then(
-          () => {
-            attachments.clearSent(files);
-            clearSentDrive(drive);
-            setPendingSticker(null);
-            clearSubmitted(submission.text, submission.revision);
-          },
-          () => undefined,
-        )
-        .finally(() => {
-          submitting.current = false;
-          setRunning(false);
-        });
+        files,
+        submission.snapshot,
+        submission.text,
+        drive,
+        submission.revision,
+      );
+    };
 
-      return;
-    }
-
-    if (files.length === 0 && drive.length === 0 && looksLikeCommand(markdown)) {
-      void runCommand(markdown, submission.snapshot, submission.text, submission.revision);
-
-      return;
-    }
-
-    void deliver(markdown, files, submission.snapshot, submission.text, drive, submission.revision);
+    void groupConfirmation.request(markdown, "Send", proceed);
   };
 
   // Enter while files upload: send as soon as the submitted ones are up (or stop if one fails).
@@ -1276,7 +1314,7 @@ export function Composer({
     }
   }, [waiting, uploadsSettled]);
 
-  const schedule = (at: Date): Promise<void> => {
+  const schedule = async (at: Date): Promise<void> => {
     const submitted = text;
     const revision = draftRevision(key);
 
@@ -1293,6 +1331,8 @@ export function Composer({
       return Promise.reject(new Error("Wait for the files to upload, or retry failed uploads."));
     }
 
+    if (!(await groupConfirmation.request(markdown, "Schedule", () => {}))) return;
+
     return scheduled
       .create(roomId, {
         markdownSource: markdown,
@@ -1306,6 +1346,7 @@ export function Composer({
         ),
       })
       .then(() => {
+        groupConfirmation.forget();
         actions.setTyping(roomId, false, threadId);
         // The reply it took, not one picked while the request was out.
         cancelReplyAt(key, taken.revision);
@@ -1848,6 +1889,7 @@ export function Composer({
           event.target.value = "";
         }}
       />
+      {groupConfirmation.dialog}
       <DropOverlay
         target={drop}
         label={dropLabelFor(conversation, threadId !== null || creating)}

@@ -188,3 +188,17 @@ function spoilerElements(container: HTMLElement): [HTMLElement, HTMLElement, HTM
 
   return [first, second, third];
 }
+
+it("keeps group mention chips as text without a profile card", () => {
+  const { container } = render(
+    <BodyHtml
+      className="message-body"
+      html={'<p><span class="mention mention--group" data-group-mention="here">@here</span></p>'}
+    />,
+  );
+
+  const chip = container.querySelector('[data-group-mention="here"]');
+  expect(chip?.textContent).toBe("@here");
+  expect(chip?.getAttribute("tabindex")).toBeNull();
+  expect(chip?.querySelector("a,button")).toBeNull();
+});

@@ -399,6 +399,7 @@ pub fn deliver(tx: &mut Tx<'_>, publication: i64) -> crate::Result<Vec<(Message,
                 NewMessage {
                     room_id,
                     creator_id: source.creator_id,
+                    suppress_group_mentions: true,
                     body: body.clone(),
                     markdown_source: source.markdown_source.clone(),
                     action: source.action,

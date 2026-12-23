@@ -1251,7 +1251,8 @@
     display: inline;
   }
 
-  .message-body .mention .profile-card-name {
+  .message-body .mention .profile-card-name,
+  .message-body .mention--group {
     display: inline;
     padding: 0 3px;
     border-radius: var(--radius-xs);

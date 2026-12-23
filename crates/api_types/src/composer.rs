@@ -401,3 +401,30 @@ pub struct ScheduledMessageRemoved {
     pub id: i64,
     pub room_id: i64,
 }
+
+/// Read-only group notification estimate for a draft at its current destination.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CheckGroupMentions {
+    pub markdown_source: String,
+    pub thread_id: Option<i64>,
+    pub new_thread: Option<GroupMentionNewThread>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct GroupMentionCheck {
+    pub kinds: Vec<String>,
+    pub count: usize,
+    pub confirm: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct GroupMentionNewThread {
+    pub parent_message_id: Option<i64>,
+    pub visibility: crate::ThreadVisibility,
+}

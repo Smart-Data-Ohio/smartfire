@@ -459,3 +459,9 @@ for that occurrence. Resume delivers new eligible events. Deliveries already mar
 after resume, with current access and cached-payload checks. The REST SSE stream
 closes on its next credential health check when an agent is paused, as it does for
 revoked credentials. A new stream returns 403.
+
+### Group mention words
+
+Agents and bots cannot use `@channel`, `@here`, or `@everyone` to notify groups.
+These words remain plain text in their messages. Group mentions from a person never
+wake an agent or bot. Use a personal mention when the intended recipient is an agent.

@@ -105,6 +105,7 @@ export function useAutocomplete(
   threadId: number | null,
   trigger: Trigger | null,
   commandsEnabled: boolean,
+  inThread = threadId !== null,
 ): Autocomplete {
   const listboxId = useId();
   const kind = trigger?.kind ?? null;
@@ -164,7 +165,7 @@ export function useAutocomplete(
 
     const timer = window.setTimeout(() => {
       const lookup =
-        kind === "mention" ? mentionSuggestions(roomId, query) : emojiSuggestions(query);
+        kind === "mention" ? mentionSuggestions(roomId, query, inThread) : emojiSuggestions(query);
 
       lookup.then(land, () => land([]));
     }, DEBOUNCE_MS);
@@ -173,7 +174,7 @@ export function useAutocomplete(
       live = false;
       window.clearTimeout(timer);
     };
-  }, [kind, query, roomId, threadId, sidebar, commandsEnabled]);
+  }, [kind, query, roomId, threadId, sidebar, commandsEnabled, inThread]);
 
   // A different trigger (or none) clears an Esc.
   const triggerStart = trigger?.start ?? null;

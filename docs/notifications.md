@@ -170,3 +170,20 @@ query cost.
 Pushers preload one membership map, one user map, and one DND-exception
 set (`dnd_exceptions_for`) per batch, then decide per recipient
 in memory.
+
+## Group mentions
+
+People can type or select `@channel` or `@everyone` to notify eligible human room members.
+`@here` reaches eligible members who are Online when the message is sent, excluding idle,
+offline, Do not disturb, Invisible, and out-of-office members. The author, bots, agents,
+people who ignore the author, and muted rooms or categories are excluded. Room involvement
+must be Mentions or Everything. In a thread or board post, recipients must already follow
+that conversation and have access; group mentions never add or invite followers.
+Automatic calendar announcements and published announcement copies keep group words literal.
+
+Before sending or scheduling a message that would notify six or more distinct people,
+the composer asks for confirmation. Cancel keeps the draft, attachments, and reply.
+Scheduling shows the current count; the audience is resolved when the message is sent.
+The saved audience stays fixed while that mention kind remains in the message. Adding a
+kind on edit updates Activity without push; removing it clears its unread Activity.
+Do not disturb and quiet hours silence push under the same rules as personal mentions.

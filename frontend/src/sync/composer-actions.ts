@@ -6,6 +6,7 @@
  */
 import { Option } from "effect";
 import {
+  checkGroupMentions,
   previewMessage,
   runSlashCommand,
   slashCommands,
@@ -15,6 +16,7 @@ import {
 import { arrayOf, type Guarded, isInt, isString, parseWith, struct } from "../api/json.ts";
 import { stickerCatalog } from "../api/sticker-endpoints.ts";
 import type { CommandValues } from "../gen/CommandValues.ts";
+import type { GroupMentionNewThread } from "../gen/GroupMentionNewThread.ts";
 import type { Icon } from "../gen/Icon.ts";
 import type { SlashCommand } from "../gen/SlashCommand.ts";
 import type { SlashCommandResult } from "../gen/SlashCommandResult.ts";
@@ -39,6 +41,12 @@ export const decodeDraftSuppressedEmoticons = (text: string): readonly DraftSupp
   Option.getOrElse(parseWith(text, arrayOf(isDraftSuppressedEmoticon)), () => []);
 
 export const composerActions = {
+  checkGroupMentions: (
+    roomId: number,
+    threadId: number | null,
+    markdown: string,
+    newThread: GroupMentionNewThread | null = null,
+  ) => runAction(checkGroupMentions(roomId, threadId, markdown, newThread)),
   /** People to `@`-mention in the room, matching `query` anywhere in the name. */
   suggestUsers: async (roomId: number, query: string): Promise<readonly UserSuggestion[]> =>
     (await runAction(suggestUsers(roomId, query))).suggestions,

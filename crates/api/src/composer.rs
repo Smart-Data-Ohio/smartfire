@@ -870,3 +870,76 @@ async fn send_now(c: &mut Ctx) -> Result {
     let row = scheduled_reply(c, row).await?;
     c.json(status, &row)
 }
+
+endpoint!(
+    /// `POST /api/v1/rooms/:room_id/messages/group_mentions`: estimate without writes.
+    group_mentions => check_group_mentions
+);
+
+async fn check_group_mentions(c: &mut Ctx) -> Result {
+    before_actions(c).await?;
+    let (_, room) = set_room(c).await?;
+    features::active_human(c)?;
+    let input: api::CheckGroupMentions = body(c).await?;
+    if input.markdown_source.chars().count() > campfire_db::message::SOURCE_LIMIT {
+        return Err(too_long(c));
+    }
+    let mut thread_id = input.thread_id;
+    if let Some(new_thread) = &input.new_thread
+        && let Some(parent_id) = new_thread.parent_message_id
+    {
+        let room_id = room.id;
+        let author = concerns::require_current_user(c)?.id;
+        thread_id = c
+            .app()
+            .db
+            .read(move |conn| {
+                let parent = Message::find_reachable(conn, author, parent_id)?;
+                if parent.room_id != room_id {
+                    return Err(campfire_db::Error::RecordNotFound("Message"));
+                }
+                Ok(ChannelThread::find_by_parent_message(conn, parent_id)?.map(|thread| thread.id))
+            })
+            .await
+            .map_err(db_error)?;
+    }
+    let thread_id = room_thread(c, &room, thread_id).await?;
+    let empty_new_thread = thread_id.is_none()
+        && input.new_thread.as_ref().is_some_and(|new_thread| {
+            new_thread.visibility == api::ThreadVisibility::Private || !room.direct()
+        });
+    let author = concerns::require_current_user(c)?.id;
+    let now = now(c);
+    let audience = c
+        .app()
+        .db
+        .read(move |conn| {
+            let mut audience = campfire_db::models::message_group_mentions::resolve(
+                conn,
+                room.id,
+                thread_id,
+                author,
+                &input.markdown_source,
+                now,
+            )?;
+            if empty_new_thread {
+                audience.recipients.clear();
+            }
+            Ok(audience)
+        })
+        .await
+        .map_err(db_error)?;
+    let count = audience.count();
+    c.json(
+        StatusCode::OK,
+        &api::GroupMentionCheck {
+            kinds: audience
+                .kinds
+                .iter()
+                .map(|kind| kind.name().to_owned())
+                .collect(),
+            count,
+            confirm: count >= campfire_db::models::message_group_mentions::CONFIRMATION_THRESHOLD,
+        },
+    )
+}
