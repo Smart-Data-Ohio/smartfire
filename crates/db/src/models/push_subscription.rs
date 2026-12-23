@@ -377,7 +377,11 @@ impl PushSubscription {
         rich_text: &dyn RichText,
         message: &Message,
         now: Timestamp,
+        among: &[i64],
     ) -> Result<Vec<Membership>> {
+        if among.is_empty() {
+            return Ok(Vec::new());
+        }
         let mentionee_ids: Vec<i64> = message
             .pushed_mentionees(conn, rich_text)?
             .iter()
@@ -400,7 +404,8 @@ impl PushSubscription {
             .collect();
         let members = query_all(
             conn,
-            "SELECT m.* FROM memberships m WHERE m.room_id=?1 AND m.user_id!=?2 \
+            "SELECT m.* FROM json_each(?4) reachable CROSS JOIN memberships m \
+             WHERE m.room_id=?1 AND m.user_id=reachable.value AND m.user_id!=?2 \
              AND (m.involvement IS NULL OR m.involvement!='invisible') \
              AND (m.involvement='everything' OR m.user_id IN (SELECT value FROM json_each(?3)) \
              OR EXISTS(SELECT 1 FROM users u WHERE u.id=m.user_id \
@@ -408,7 +413,8 @@ impl PushSubscription {
             params![
                 message.room_id,
                 message.creator_id,
-                serde_json::json!(addressed).to_string()
+                serde_json::json!(addressed).to_string(),
+                serde_json::json!(among).to_string()
             ],
             Membership::from_row,
         )?;
@@ -448,9 +454,19 @@ impl PushSubscription {
     ) -> Result<(PushPayload, Vec<Self>)> {
         let room = Room::find(conn, message.room_id)?;
         let payload = Self::payload_for(conn, rich_text, &room, message)?;
+        let with_devices: Vec<i64> = query_all(
+            conn,
+            "SELECT DISTINCT p.user_id FROM push_subscriptions p JOIN memberships m \
+             ON m.room_id=? AND m.user_id=p.user_id ORDER BY p.user_id",
+            [message.room_id],
+            |row| row.get(0),
+        )?;
+        if with_devices.is_empty() {
+            return Ok((payload, Vec::new()));
+        }
         let cutoff = Membership::connection_cutoff(now);
         let blockers = super::ignore_policy::blockers_of(conn, message.creator_id)?;
-        let away: Vec<i64> = Self::room_notified(conn, rich_text, message, now)?
+        let away: Vec<i64> = Self::room_notified(conn, rich_text, message, now, &with_devices)?
             .into_iter()
             .filter(|m| !blockers.contains(&m.user_id))
             .filter(|m| m.connected_at.is_none_or(|at| at < cutoff))

@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::database::Tx;
 use crate::error::{OptionalExt, Result};
 use crate::events::{Broadcast, Event};
+use crate::models::notification_policy::NotificationPreferences;
 use crate::models::{Room, User, WorkspaceCategory};
 use crate::sql::{self, CachedStatements, field, query_all, query_one};
 use crate::time::Timestamp;
@@ -261,6 +262,26 @@ impl Membership {
         )
     }
 
+    /// [`Self::for_room`], each with its member's notification preferences.
+    pub fn for_room_with_preferences(
+        conn: &Connection,
+        room_id: i64,
+    ) -> Result<Vec<(Self, NotificationPreferences)>> {
+        query_all(
+            conn,
+            "SELECT m.*, u.inbox_preferences AS member_preferences FROM memberships m \
+             LEFT JOIN users u ON u.id=m.user_id WHERE m.room_id=?",
+            [room_id],
+            |row| {
+                let preferences: Option<String> = field(row, "member_preferences")?;
+                Ok((
+                    Self::from_row(row)?,
+                    NotificationPreferences::parse(preferences.as_deref()),
+                ))
+            },
+        )
+    }
+
     /// `room.memberships.includes(:user)`: retain membership order and missing-user rows.
     pub fn for_room_with_users(
         conn: &Connection,
@@ -387,7 +408,7 @@ impl Membership {
     /// `user.memberships.unread.count`: the push badge. Restricted to the SPA's visible
     /// sidebar rows, including a read room with unread thread notifications (`rowUnread`).
     pub fn unread_count(conn: &Connection, user_id: i64, now: Timestamp) -> Result<i64> {
-        let preferences = super::notification_policy::NotificationPreferences::load(conn, user_id)?;
+        let preferences = NotificationPreferences::load(conn, user_id)?;
         let counts = super::room_counts::notification_counts(conn, user_id, None, now)?;
         Ok(Self::visible_with_ordered_room(conn, user_id)?
             .into_iter()
@@ -506,7 +527,7 @@ impl Membership {
         new_personal: Option<i64>,
     ) -> Result<bool> {
         let preferences =
-            super::notification_policy::NotificationPreferences::load(conn, self.user_id)?;
+            NotificationPreferences::load(conn, self.user_id)?;
         if old_personal
             .into_iter()
             .chain(new_personal)
@@ -594,7 +615,7 @@ impl Membership {
 
     fn inherits_configured_category_mute(&self, conn: &Connection) -> Result<bool> {
         let preferences =
-            super::notification_policy::NotificationPreferences::load(conn, self.user_id)?;
+            NotificationPreferences::load(conn, self.user_id)?;
         if let Some(category_id) = self.room_category_id {
             return Ok(preferences
                 .room_category_mute_until

@@ -260,6 +260,17 @@ impl<U: Send + Sync + 'static> Server<U> {
         })
     }
 
+    /// Everyone with a sync socket open, in id order.
+    pub fn sync_people(&self) -> Vec<i64> {
+        let mut ids: Vec<i64> = self.inner.sync.get().map_or_else(Vec::new, |engine| {
+            let people = engine.people.lock().unwrap();
+            let open = people.open.iter().filter(|(_, open)| **open > 0);
+            open.map(|(id, _)| *id).collect()
+        });
+        ids.sort_unstable();
+        ids
+    }
+
     /// Records that an event for `user_id` was skipped (they had no socket open, or it couldn't be
     /// built in time): a gap marker on their `user` topic, so a live socket of theirs resyncs and
     /// a resume from before it refetches. One marker stands for every skip until it is acted on:

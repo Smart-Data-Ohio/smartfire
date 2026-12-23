@@ -224,8 +224,8 @@ pub fn render(
     }
     let (protected, tokens, pattern) = protect_mentions(source);
     let (mut dom, root) = render_dom(&protected)?;
-    if protected != source {
-        restore_mentions(&mut dom, root, &tokens, &pattern, mentions);
+    if let Some(pattern) = &pattern {
+        restore_mentions(&mut dom, root, &tokens, pattern, mentions);
     }
     expand_shortcodes(&mut dom, root, icons);
     Ok(dom.to_html(root))
@@ -472,6 +472,9 @@ pub fn retarget_user_mentions(
         return Ok(None);
     }
     let (protected, tokens, pattern) = protect_mentions(source);
+    let Some(pattern) = pattern else {
+        return Ok(None);
+    };
     let (dom, root) = render_dom(&protected)?;
     let mut rendered = vec![false; tokens.len()];
     for node in dom.descendants(root) {
@@ -553,6 +556,9 @@ pub fn group_mentions(source: &str) -> Result<Vec<GroupMention>, Error> {
         return Ok(Vec::new());
     }
     let (protected, _, pattern) = protect_mentions(source);
+    let Some(pattern) = pattern else {
+        return Ok(Vec::new());
+    };
     let (dom, root) = render_dom(&protected)?;
     let mut kinds = std::collections::BTreeSet::new();
     for node in dom.descendants(root) {
@@ -618,7 +624,7 @@ fn placeholder<'t>(capture: &regex::Captures<'t>) -> Placeholder<'t> {
 }
 
 /// Sets mention tokens aside while the Markdown is parsed, so nothing in them is read as markup.
-fn protect_mentions(source: &str) -> (String, Vec<regex::Match<'_>>, Regex) {
+fn protect_mentions(source: &str) -> (String, Vec<regex::Match<'_>>, Option<Regex>) {
     // Unpredictable and absent from the input, so a user cannot forge an attachment placeholder.
     let prefix = loop {
         let bytes: [u8; 12] = rand::random();
@@ -664,10 +670,13 @@ fn protect_mentions(source: &str) -> (String, Vec<regex::Match<'_>>, Regex) {
         cursor = m.end();
     }
     protected.push_str(&source[cursor..]);
-    let pattern = Regex::new(&format!(
-        "{prefix}(?:([0-9]+)TOKEN|((?i:channel|here|everyone))END)"
-    ))
-    .unwrap();
+    // Compiling it costs more than rendering a short message, and most messages name no one.
+    let pattern = (cursor > 0).then(|| {
+        Regex::new(&format!(
+            "{prefix}(?:([0-9]+)TOKEN|((?i:channel|here|everyone))END)"
+        ))
+        .unwrap()
+    });
     (protected, tokens, pattern)
 }
 
