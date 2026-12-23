@@ -159,12 +159,13 @@ pub fn reconcile(tx: &mut Tx<'_>, message: &Message, previous_source: Option<&st
     Ok(())
 }
 
-pub fn recipients(conn: &Connection, message_id: i64) -> Result<Vec<User>> {
+/// The saved audience still in the room, as for a personal mention.
+pub fn recipients(conn: &Connection, message: &Message) -> Result<Vec<User>> {
     let ids = crate::sql::query_all(
         conn,
         "SELECT DISTINCT user_id FROM message_group_mentions WHERE message_id=? ORDER BY user_id",
-        [message_id],
+        [message.id],
         |r| r.get(0),
     )?;
-    User::where_ids(conn, &ids)
+    super::message::mentionees_in_room(conn, message.room_id, &ids)
 }

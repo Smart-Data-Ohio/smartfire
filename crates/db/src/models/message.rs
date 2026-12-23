@@ -2012,7 +2012,7 @@ impl Message {
 
     pub fn mentionees(&self, conn: &Connection, rich_text: &dyn RichText) -> Result<Vec<User>> {
         let mut candidates = self.parent_room_mentionees(conn, rich_text)?;
-        for user in super::message_group_mentions::recipients(conn, self.id)? {
+        for user in super::message_group_mentions::recipients(conn, self)? {
             if !candidates.iter().any(|candidate| candidate.id == user.id) {
                 candidates.push(user);
             }

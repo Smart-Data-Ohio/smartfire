@@ -89,6 +89,8 @@ fn group_mentions_snapshot_eligibility_and_edit_activity() {
     assert!(ids(&t, &post(&t, "@everyone", None)).is_empty());
     let m = edit(&t, m, "@channel @everyone unchanged");
     assert_eq!(ids(&t, &m).len(), 3);
+    t.write(|tx| crate::Room::find(tx.conn(), id("designers"))?.revoke_from(tx, &[id("kevin")]));
+    assert_eq!(ids(&t, &m).len(), 2);
     let m = edit(&t, m, "removed");
     assert!(ids(&t, &m).is_empty());
     for user in expected {
