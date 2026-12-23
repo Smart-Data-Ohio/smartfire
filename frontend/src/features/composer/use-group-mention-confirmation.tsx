@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { GroupMentionNewThread } from "../../gen/GroupMentionNewThread.ts";
 import { composerActions } from "../../sync/composer-actions.ts";
 import { Button } from "../../ui/button.tsx";
@@ -6,48 +6,112 @@ import { Dialog } from "../../ui/dialog.tsx";
 
 type Mode = "Send" | "Schedule";
 
+/** The conversation a message is about to go to. */
+export interface GroupMentionTarget {
+  readonly roomId: number;
+  readonly threadId: number | null;
+  readonly newThread?: GroupMentionNewThread | undefined;
+}
+
 interface Pending {
   readonly count: number | null;
   readonly mode: Mode;
-  readonly proceed: () => void;
   readonly finish: (confirmed: boolean) => void;
 }
 
-/** Only a lexical prefilter: the server owns Markdown parsing and the notification threshold. */
-export const hasGroupMention = (source: string): boolean =>
-  /(?<![\w\\@])@(channel|here|everyone)\b/.test(source);
+const CHECK_TIMEOUT_MS = 3000;
 
-export function useGroupMentionConfirmation(
-  roomId: number,
-  threadId: number | null,
-  returnFocus: () => HTMLElement | null,
-  newThread: GroupMentionNewThread | null = null,
-) {
+const GROUP_WORD = /(?<![\w\\@])@(channel|here|everyone)\b/g;
+
+const groupWords = (source: string): readonly string[] => source.match(GROUP_WORD) ?? [];
+
+/** Only a lexical prefilter: the server owns Markdown parsing and the notification threshold. */
+export const hasGroupMention = (source: string): boolean => groupWords(source).length > 0;
+
+/** Whether `after` has a group word `before` didn't. */
+export function addsGroupMention(before: string, after: string): boolean {
+  const known = new Set(groupWords(before));
+
+  return groupWords(after).some((word) => !known.has(word));
+}
+
+interface GroupMentionConfirmationOptions {
+  /** Where focus goes when the question closes. */
+  readonly returnFocus?: () => HTMLElement | null;
+  /** The message would have asked, but its author had already left the page. */
+  readonly onLeft?: () => void;
+}
+
+/** Asks before a message notifies many people at once. */
+export function useGroupMentionConfirmation({
+  returnFocus,
+  onLeft,
+}: GroupMentionConfirmationOptions = {}) {
   const [pending, setPending] = useState<Pending | null>(null);
+  const [checking, setChecking] = useState(false);
   const pendingRef = useRef<Pending | null>(null);
   const busy = useRef(false);
+  const mounted = useRef(true);
+  // What the author agreed to, so retrying a failed send doesn't ask twice.
   const approved = useRef<string | null>(null);
 
-  const request = async (source: string, mode: Mode, proceed: () => void): Promise<boolean> => {
+  const settle = (confirmed: boolean) => {
+    const taken = pendingRef.current;
+
+    if (taken === null) return;
+    pendingRef.current = null;
+    busy.current = false;
+    setPending(null);
+    taken.finish(confirmed);
+  };
+
+  const settleRef = useRef(settle);
+
+  useEffect(() => {
+    settleRef.current = settle;
+  });
+
+  useEffect(() => {
+    mounted.current = true;
+
+    return () => {
+      mounted.current = false;
+      settleRef.current(false);
+    };
+  }, []);
+
+  /** Whether to go ahead with `source`. One question at a time: a second one is refused. */
+  const request = async (
+    target: GroupMentionTarget,
+    source: string,
+    mode: Mode,
+  ): Promise<boolean> => {
+    if (!hasGroupMention(source)) return true;
+
     if (busy.current) return false;
-    const key = `${roomId}:${threadId}:${JSON.stringify(newThread)}:${mode}:${source}`;
+    const key = JSON.stringify([target, mode, source]);
 
-    if (!hasGroupMention(source) || approved.current === key) {
-      proceed();
-
-      return true;
-    }
+    if (approved.current === key) return true;
 
     busy.current = true;
+    setChecking(true);
     let count: number | null = null;
     let confirm = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
 
     try {
       const result = await Promise.race([
-        composerActions.checkGroupMentions(roomId, threadId, source, newThread),
+        composerActions.checkGroupMentions(
+          target.roomId,
+          target.threadId,
+          source,
+          target.newThread ?? null,
+        ),
         new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new Error("Group mention check timed out")), 3000);
+          timer = setTimeout(
+            () => reject(new Error("Group mention check timed out")),
+            CHECK_TIMEOUT_MS,
+          );
         }),
       ]);
 
@@ -57,21 +121,21 @@ export function useGroupMentionConfirmation(
       // A failed estimate still asks before sending.
     } finally {
       clearTimeout(timer);
+      setChecking(false);
     }
 
-    if (!confirm) {
-      approved.current = key;
+    if (!confirm || !mounted.current) {
       busy.current = false;
-      proceed();
 
-      return true;
+      if (confirm) onLeft?.();
+
+      return !confirm;
     }
 
     return new Promise<boolean>((resolve) => {
       const next: Pending = {
         count,
         mode,
-        proceed,
         finish: (confirmed) => {
           if (confirmed) approved.current = key;
           resolve(confirmed);
@@ -81,18 +145,6 @@ export function useGroupMentionConfirmation(
       pendingRef.current = next;
       setPending(next);
     });
-  };
-
-  const finish = (confirmed: boolean) => {
-    const taken = pendingRef.current;
-
-    if (taken === null) return;
-    pendingRef.current = null;
-    setPending(null);
-    busy.current = false;
-    taken.finish(confirmed);
-
-    if (confirmed) taken.proceed();
   };
 
   const dialog = (
@@ -111,16 +163,15 @@ export function useGroupMentionConfirmation(
           : undefined
       }
       onOpenChange={(open) => {
-        if (!open) finish(false);
+        if (!open) settle(false);
       }}
-      returnFocus={returnFocus}
-      returnFocusFirst
+      {...(returnFocus === undefined ? {} : { returnFocus, returnFocusFirst: true })}
       footer={
         <>
-          <Button variant="secondary" onClick={() => finish(false)}>
+          <Button variant="secondary" onClick={() => settle(false)}>
             Cancel
           </Button>
-          <Button variant="primary" data-autofocus onClick={() => finish(true)}>
+          <Button variant="primary" data-autofocus onClick={() => settle(true)}>
             {pending?.mode ?? "Send"}
           </Button>
         </>
@@ -131,6 +182,9 @@ export function useGroupMentionConfirmation(
   return {
     request,
     dialog,
+    asking: pending !== null,
+    /** The check is out: what's being sent shouldn't change under it. */
+    checking,
     forget: () => {
       approved.current = null;
     },

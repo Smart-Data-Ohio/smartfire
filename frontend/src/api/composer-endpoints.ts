@@ -17,7 +17,7 @@ import type { SlashCommandResult } from "../gen/SlashCommandResult.ts";
 import type { UpdateScheduledMessage } from "../gen/UpdateScheduledMessage.ts";
 import type { UserSuggestionList } from "../gen/UserSuggestionList.ts";
 import { call, get, guarded, noContent, wire } from "./call.ts";
-import { arrayOf, type Guard, isBoolean, isInt, literal, struct } from "./json.ts";
+import { arrayOf, type Guard, isBoolean, isInt, literal, nullOr, struct } from "./json.ts";
 
 /** `GET /autocomplete/users?roomId=&query=`: people to `@`-mention, members of the room first. */
 export const suggestUsers = Effect.fn("api.suggestUsers")(function* (
@@ -162,7 +162,7 @@ const isRecipientCount: Guard<number> = (value): value is number => isInt(value)
 
 const isGroupMentionCheck: Guard<GroupMentionCheck> = struct({
   kinds: arrayOf(literal(["channel", "here", "everyone"])),
-  count: isRecipientCount,
+  count: nullOr(isRecipientCount),
   confirm: isBoolean,
 });
 

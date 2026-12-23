@@ -1252,7 +1252,7 @@
   }
 
   .message-body .mention .profile-card-name,
-  .message-body .mention--group {
+  .message-body [data-group-mention] {
     display: inline;
     padding: 0 3px;
     border-radius: var(--radius-xs);

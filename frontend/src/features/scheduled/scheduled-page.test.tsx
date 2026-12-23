@@ -6,7 +6,7 @@ import {
   Outlet,
   RouterProvider,
 } from "@tanstack/react-router";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ScheduledMessage } from "../../gen/ScheduledMessage.ts";
 import type { SyncEvent } from "../../gen/SyncEvent.ts";
@@ -15,6 +15,7 @@ import type { ScheduledListKey } from "../../store/scheduled.ts";
 import { scheduledListOf } from "../../store/scheduled.ts";
 import { initialState } from "../../store/state.ts";
 import { mutations, store } from "../../store/store.ts";
+import { composerActions } from "../../sync/composer-actions.ts";
 import { actions } from "../../sync/runtime.ts";
 import { ScheduledPage } from "./scheduled-page.tsx";
 
@@ -109,6 +110,33 @@ function renderPage() {
 
   return router;
 }
+
+it("asks before sending a scheduled group mention now", async () => {
+  vi.spyOn(actions.scheduled, "load").mockResolvedValue(undefined);
+  mutations.landScheduledPage(
+    "pending",
+    {
+      scheduledMessages: [{ ...item, markdownSource: "@channel lunch" }],
+      conversations: [],
+      nextCursor: null,
+    },
+    "replace",
+    scheduledListOf(store.getState(), "pending").generation,
+  );
+  const send = vi.spyOn(actions.scheduled, "sendNow").mockResolvedValue("sent");
+  vi.spyOn(composerActions, "checkGroupMentions").mockResolvedValue({
+    kinds: ["channel"],
+    count: 6,
+    confirm: true,
+  });
+
+  renderPage();
+  fireEvent.click(await screen.findByRole("button", { name: "Send now" }));
+  const question = await screen.findByRole("alertdialog", { name: "Notify 6 people?" });
+  expect(send).not.toHaveBeenCalled();
+  fireEvent.click(within(question).getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(send).toHaveBeenCalledWith(4));
+});
 
 it("shows a scheduled file on the page and sends that draft now", async () => {
   vi.spyOn(actions.scheduled, "load").mockResolvedValue(undefined);

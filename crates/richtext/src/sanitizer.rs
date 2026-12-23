@@ -113,7 +113,7 @@ impl SafeList {
         attributes.extend(ATTACHMENT_ATTRIBUTES);
         // Markdown spoilers are stored with `data-spoiler`. The timeline renders through this
         // allowlist, so the attribute has to survive or the reader cannot reveal them.
-        attributes.extend(["data-spoiler", "data-group-mention"]);
+        attributes.push("data-spoiler");
         SafeList { tags, attributes }
     }
 

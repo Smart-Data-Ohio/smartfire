@@ -1,16 +1,14 @@
 //! The audience is resolved once per newly added source kind, in the message transaction.
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 use campfire_richtext::markdown::{GroupMention, group_mentions};
 use rusqlite::{Connection, params};
 
-use super::{
-    agent::Agent, ignore_policy, notification_policy::NotificationPreferences,
-    workspace_presence_lease::Presence,
-};
+use super::{agent::Agent, workspace_presence_lease::Presence};
+use crate::sql::CachedStatements;
 use crate::{
-    ChannelThread, Involvement, Membership, Message, Result, Room, ThreadInvolvement,
-    ThreadMembership, Timestamp, Tx, User, UserStatusSettings, WorkspacePresenceLease,
+    Involvement, Membership, Message, Result, Room, ThreadInvolvement, Timestamp, Tx, User,
+    UserStatusSettings, WorkspacePresenceLease,
 };
 
 pub const CONFIRMATION_THRESHOLD: usize = 6;
@@ -22,6 +20,7 @@ pub fn person(conn: &Connection, user_id: i64) -> Result<bool> {
     Ok(user.is_active() && !user.is_bot() && Agent::for_user(conn, user_id)?.is_none())
 }
 
+#[derive(Default)]
 pub struct Audience {
     pub kinds: Vec<GroupMention>,
     pub recipients: Vec<(GroupMention, i64)>,
@@ -54,50 +53,51 @@ pub fn resolve(
         return Ok(audience);
     }
     let room = Room::find(conn, room_id)?;
-    let thread = thread_id
-        .map(|id| ChannelThread::find(conn, id))
-        .transpose()?;
     let members = Membership::for_room_with_users(conn, room_id)?;
     let ids = members
         .iter()
         .map(|(member, _)| member.user_id)
         .collect::<Vec<_>>();
+    let agents: HashSet<i64> = Agent::for_users(conn, &ids)?
+        .into_iter()
+        .map(|agent| agent.user_id)
+        .collect();
+    let settings = UserStatusSettings::for_ids(conn, &ids)?;
+    let followers = thread_id
+        .map(|id| thread_followers(conn, room_id, id))
+        .transpose()?;
     let presence = if audience.kinds.contains(&GroupMention::Here) {
         WorkspacePresenceLease::presence_by_user_id(conn, &ids, now)?
     } else {
         Default::default()
     };
+    // Someone who ignores the author stays in, as for a personal mention: whoever reads the
+    // audience keeps it from reaching them, and the author's count doesn't give them away.
     for (member, user) in members {
-        let Some(user) = user else { continue };
-        let preferences = NotificationPreferences::load(conn, user.id)?;
+        let (Some(user), Some(settings)) = (user, settings.get(&member.user_id)) else {
+            continue;
+        };
+        let preferences = &settings.notification_preferences;
         if user.id == author
-            || !person(conn, user.id)?
+            || !user.is_active()
+            || user.is_bot()
+            || agents.contains(&user.id)
             || !matches!(
                 preferences.involvement(room_id, member.involvement),
                 Some(Involvement::Mentions | Involvement::Everything)
             )
-            || ignore_policy::ignored(conn, user.id, author)?
             || preferences.muted_for_room(&member, &room, now)
+            || followers
+                .as_ref()
+                .is_some_and(|followers| !followers.contains(&user.id))
         {
             continue;
         }
-        if let Some(thread) = &thread {
-            if thread.room_id != room_id || !thread.readable_by(conn, user.id)? {
-                continue;
-            }
-            let follower = ThreadMembership::find_by_thread_and_user(conn, thread.id, user.id)?;
-            if !follower.is_some_and(|m| m.involvement != ThreadInvolvement::Nothing) {
-                continue;
-            }
-        }
-        let online = if presence.get(&user.id) == Some(&Presence::Online) {
-            let settings = UserStatusSettings::find(conn, user.id)?;
-            settings.effective_presence(Presence::Online) == Presence::Online
-                && !settings.dnd_active(now)
-                && !settings.out_of_office(now)
-        } else {
-            false
-        };
+        // Quiet hours don't show, so they only silence the push.
+        let online = presence.get(&user.id) == Some(&Presence::Online)
+            && settings.effective_presence(Presence::Online) == Presence::Online
+            && !settings.manual_dnd_active(now)
+            && !settings.out_of_office(now);
         for &kind in &audience.kinds {
             if kind != GroupMention::Here || online {
                 audience.recipients.push((kind, user.id));
@@ -105,6 +105,24 @@ pub fn resolve(
         }
     }
     Ok(audience)
+}
+
+/// Unfollowing a thread leaves a `mentions` membership, which only a personal mention reaches.
+fn thread_followers(conn: &Connection, room_id: i64, thread_id: i64) -> Result<HashSet<i64>> {
+    Ok(crate::sql::query_all(
+        conn,
+        &format!(
+            "SELECT thread_memberships.user_id FROM thread_memberships JOIN channel_threads ON channel_threads.id=thread_memberships.thread_id WHERE thread_memberships.thread_id=? AND channel_threads.room_id=? AND thread_memberships.involvement=? AND {}",
+            crate::channel_thread::readable_by_sql(
+                "thread_memberships.thread_id",
+                "thread_memberships.user_id"
+            )
+        ),
+        params![thread_id, room_id, ThreadInvolvement::Everything.name()],
+        |r| r.get(0),
+    )?
+    .into_iter()
+    .collect())
 }
 
 pub fn enabled(conn: &Connection, message_id: i64) -> Result<bool> {
@@ -150,7 +168,7 @@ pub fn reconcile(tx: &mut Tx<'_>, message: &Message, previous_source: Option<&st
             .into_iter()
             .filter(|(kind, _)| !previous.contains(kind))
         {
-            tx.conn().execute(
+            tx.conn().execute_cached(
                 "INSERT INTO message_group_mentions(message_id,kind,user_id) VALUES (?,?,?)",
                 params![message.id, kind.name(), user],
             )?;

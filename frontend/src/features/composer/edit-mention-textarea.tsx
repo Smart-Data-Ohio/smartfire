@@ -1,10 +1,10 @@
 import { type RefObject, useLayoutEffect, useRef, useState } from "react";
 import type { SendMode } from "../../lib/shortcuts.ts";
 import { AutocompleteList } from "./autocomplete/autocomplete-list.tsx";
-import { findTrigger } from "./autocomplete/trigger.ts";
+import { applyCompletion, findTrigger } from "./autocomplete/trigger.ts";
 import { handleAutocompleteKey, useAutocomplete } from "./autocomplete/use-autocomplete.ts";
 import { MentionTextarea, type MentionTextareaProps } from "./mention-textarea.tsx";
-import { completeMention, type MentionText } from "./mentions.ts";
+import { completeMention, editMentions, type MentionText } from "./mentions.ts";
 
 interface EditMentionTextareaProps extends MentionTextareaProps {
   readonly ref: RefObject<HTMLTextAreaElement | null>;
@@ -54,7 +54,19 @@ export function EditMentionTextarea({
   const pick = (index: number) => {
     const item = menu.items[index];
 
-    if (trigger === null || item?.kind !== "mention" || item.insert === null) return;
+    if (trigger === null) return;
+
+    if (item?.kind === "group") {
+      const completion = applyCompletion(value, trigger, item.insert);
+
+      restore.current = completion.caret;
+      setCaret(null);
+      onPick(editMentions({ text: value, mentions }, completion.value, trigger));
+
+      return;
+    }
+
+    if (item?.kind !== "mention" || item.insert === null) return;
 
     const next = completeMention({ text: value, mentions }, trigger, item.user);
 

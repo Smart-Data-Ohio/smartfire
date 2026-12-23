@@ -4,6 +4,7 @@
 
 use campfire_api_types as api;
 use campfire_app::app::AppCtx;
+use campfire_db::models::message_group_mentions::{self, Audience, CONFIRMATION_THRESHOLD};
 use campfire_db::{
     ChannelThread, Message, NewScheduledMessage, Room, ScheduledMessage, UserStatusSettings,
     autocomplete_users, command_suggestions, slash_commands,
@@ -884,52 +885,55 @@ async fn check_group_mentions(c: &mut Ctx) -> Result {
     if input.markdown_source.chars().count() > campfire_db::message::SOURCE_LIMIT {
         return Err(too_long(c));
     }
-    let mut thread_id = input.thread_id;
-    if let Some(new_thread) = &input.new_thread
-        && let Some(parent_id) = new_thread.parent_message_id
-    {
-        let room_id = room.id;
-        let author = concerns::require_current_user(c)?.id;
-        thread_id = c
-            .app()
-            .db
-            .read(move |conn| {
-                let parent = Message::find_reachable(conn, author, parent_id)?;
-                if parent.room_id != room_id {
-                    return Err(campfire_db::Error::RecordNotFound("Message"));
-                }
-                Ok(ChannelThread::find_by_parent_message(conn, parent_id)?.map(|thread| thread.id))
-            })
-            .await
-            .map_err(db_error)?;
-    }
-    let thread_id = room_thread(c, &room, thread_id).await?;
-    let empty_new_thread = thread_id.is_none()
-        && input.new_thread.as_ref().is_some_and(|new_thread| {
-            new_thread.visibility == api::ThreadVisibility::Private || !room.direct()
-        });
     let author = concerns::require_current_user(c)?.id;
+    let thread_id = room_thread(c, &room, input.thread_id).await?;
     let now = now(c);
     let audience = c
         .app()
         .db
         .read(move |conn| {
-            let mut audience = campfire_db::models::message_group_mentions::resolve(
+            let mut thread_id = thread_id;
+            let mut starts_empty = false;
+            if let Some(new_thread) = &input.new_thread {
+                let existing = match new_thread.parent_message_id {
+                    Some(id) => {
+                        let parent = Message::find_reachable(conn, author, id)?;
+                        if parent.room_id != room.id {
+                            return Err(campfire_db::Error::RecordNotFound("Message"));
+                        }
+                        ChannelThread::find_by_parent_message(conn, id)?
+                    }
+                    None => None,
+                };
+                // One the author can't read isn't told apart from one that doesn't exist.
+                match existing {
+                    Some(thread) if thread.readable_by(conn, author)? => {
+                        thread_id = Some(thread.id);
+                    }
+                    Some(_) => starts_empty = true,
+                    None => {
+                        starts_empty = new_thread.visibility == api::ThreadVisibility::Private
+                            || !room.direct();
+                    }
+                }
+            }
+            // A new thread has no followers yet, except a direct room's, which enrolls everyone.
+            if starts_empty {
+                return Ok(Audience::default());
+            }
+            message_group_mentions::resolve(
                 conn,
                 room.id,
                 thread_id,
                 author,
                 &input.markdown_source,
                 now,
-            )?;
-            if empty_new_thread {
-                audience.recipients.clear();
-            }
-            Ok(audience)
+            )
         })
         .await
         .map_err(db_error)?;
     let count = audience.count();
+    let confirm = count >= CONFIRMATION_THRESHOLD;
     c.json(
         StatusCode::OK,
         &api::GroupMentionCheck {
@@ -938,8 +942,8 @@ async fn check_group_mentions(c: &mut Ctx) -> Result {
                 .iter()
                 .map(|kind| kind.name().to_owned())
                 .collect(),
-            count,
-            confirm: count >= campfire_db::models::message_group_mentions::CONFIRMATION_THRESHOLD,
+            count: confirm.then_some(count),
+            confirm,
         },
     )
 }

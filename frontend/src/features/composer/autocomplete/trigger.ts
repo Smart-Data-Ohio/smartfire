@@ -28,6 +28,9 @@ function boundaryBefore(text: string, index: number): boolean {
 
 const MENTION_QUERY = /^(?! )[^\n@[\]]{0,50}$/;
 
+/** A finished group word: what follows it is the message. */
+const GROUP_DONE = /^(?:channel|here|everyone)\s/;
+
 const EMOJI_QUERY = /^[a-z0-9_+-]{2,40}$/i;
 
 const ROOM_QUERY = /^[^\s#[\]()]{0,80}$/;
@@ -81,7 +84,7 @@ export function findTrigger(text: string, caret: number, selectionEnd = caret): 
       caret,
       "@",
       "mention",
-      (query) => MENTION_QUERY.test(query) && mentionWords(query),
+      (query) => MENTION_QUERY.test(query) && !GROUP_DONE.test(query) && mentionWords(query),
     ),
     candidate(line, lineStart, caret, ":", "emoji", (query) => EMOJI_QUERY.test(query)),
     candidate(line, lineStart, caret, "#", "room", (query) => ROOM_QUERY.test(query)),

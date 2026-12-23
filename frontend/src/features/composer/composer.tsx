@@ -124,7 +124,7 @@ import {
 } from "./slash.ts";
 import { ComposerStickerButton } from "./sticker-picker.tsx";
 import { TypingIndicator, useAgentReplying } from "./typing-indicator.tsx";
-import { useGroupMentionConfirmation } from "./use-group-mention-confirmation.tsx";
+import { hasGroupMention, useGroupMentionConfirmation } from "./use-group-mention-confirmation.tsx";
 import { isTypedEmoticonInput, useMentionEdit, useTextareaInputMeta } from "./use-mention-edit.ts";
 import "./composer.css";
 import "./schedule/schedule.css";
@@ -372,12 +372,17 @@ export function Composer({
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const editInputMentions = useMentionEdit(textareaRef, { text, mentions });
 
-  const groupConfirmation = useGroupMentionConfirmation(
-    roomId,
-    threadId,
-    () => textareaRef.current,
-    newThread,
-  );
+  const groupConfirmation = useGroupMentionConfirmation({
+    returnFocus: () => textareaRef.current,
+    onLeft: () =>
+      toast({
+        title: "Your message wasn't sent",
+        description: "It would notify many people, so it needs your OK. It's still in your draft.",
+      }),
+  });
+
+  const askGroupMention = (markdown: string, mode: "Send" | "Schedule" = "Send") =>
+    groupConfirmation.request({ roomId, threadId, newThread }, markdown, mode);
 
   const consumeInputMeta = useTextareaInputMeta(textareaRef);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -408,7 +413,9 @@ export function Composer({
   const typedReady = entry !== null && entryValid(entry);
 
   const canSend =
-    (entry === null ? hasText || hasFiles || hasDrive || hasSticker : typedReady) && !running;
+    (entry === null ? hasText || hasFiles || hasDrive || hasSticker : typedReady) &&
+    !running &&
+    !groupConfirmation.checking;
 
   // A new thread's submit holds the tray: files added now would not be in the request, and the
   // tray goes with the navigation that follows a created thread.
@@ -837,7 +844,7 @@ export function Composer({
       suppressedEmoticonsRef.current,
     ).trimEnd();
 
-    if (!(await groupConfirmation.request(markdown, "Send", () => {}))) return;
+    if (!(await askGroupMention(markdown))) return;
 
     if (onSubmit !== undefined) {
       await onSubmit({
@@ -1090,6 +1097,16 @@ export function Composer({
     const commands = await loadCommands(roomId, threadId).catch(() => []);
     const route = routeSlash(typed, commands);
 
+    // `/me` and `/shrug` post what follows them; no other command posts the author's words.
+    const posted =
+      route.kind === "message"
+        ? route.markdown
+        : route.command.name === "me" || route.command.name === "shrug"
+          ? route.text.replace(/^\/\S+\s*/, "")
+          : "";
+
+    if (!(await askGroupMention(posted))) return;
+
     if (route.kind === "message") {
       await deliver(route.markdown, [], snapshot, submitted, [], revision);
 
@@ -1234,6 +1251,13 @@ export function Composer({
     waitingSubmission.current = null;
     setWaiting(false);
 
+    // Asks for itself once it knows what it posts.
+    const command =
+      onSubmit === undefined &&
+      files.length === 0 &&
+      drive.length === 0 &&
+      looksLikeCommand(markdown);
+
     const proceed = () => {
       actions.setTyping(roomId, false, threadId);
 
@@ -1274,7 +1298,7 @@ export function Composer({
         return;
       }
 
-      if (files.length === 0 && drive.length === 0 && looksLikeCommand(markdown)) {
+      if (command) {
         void runCommand(markdown, submission.snapshot, submission.text, submission.revision);
 
         return;
@@ -1290,7 +1314,15 @@ export function Composer({
       );
     };
 
-    void groupConfirmation.request(markdown, "Send", proceed);
+    if (command || !hasGroupMention(markdown)) {
+      proceed();
+
+      return;
+    }
+
+    void askGroupMention(markdown).then((confirmed) => {
+      if (confirmed) proceed();
+    });
   };
 
   // Enter while files upload: send as soon as the submitted ones are up (or stop if one fails).
@@ -1314,7 +1346,8 @@ export function Composer({
     }
   }, [waiting, uploadsSettled]);
 
-  const schedule = async (at: Date): Promise<void> => {
+  /** Whether it was scheduled: `false` when the author said no to who it would notify. */
+  const schedule = async (at: Date): Promise<boolean> => {
     const submitted = text;
     const revision = draftRevision(key);
 
@@ -1331,7 +1364,7 @@ export function Composer({
       return Promise.reject(new Error("Wait for the files to upload, or retry failed uploads."));
     }
 
-    if (!(await groupConfirmation.request(markdown, "Schedule", () => {}))) return;
+    if (!(await askGroupMention(markdown, "Schedule"))) return false;
 
     return scheduled
       .create(roomId, {
@@ -1356,6 +1389,8 @@ export function Composer({
           title: `Scheduled for ${sendAtLabel(at, new Date()).replace(/^T/, "t")}`,
           tone: "success",
         });
+
+        return true;
       });
   };
 
@@ -1709,6 +1744,7 @@ export function Composer({
               className="composer-input"
               value={text}
               mentions={mentions}
+              readOnly={groupConfirmation.checking}
               placeholder={placeholder}
               enterKeyHint={sendMode === "button" ? "enter" : undefined}
               aria-label={placeholder}
@@ -1830,7 +1866,10 @@ export function Composer({
                   disabled={stickerLocked}
                 />
                 {/* The composer sends one GIF or one sticker per message: a pending sticker holds the GIF. */}
-                <ComposerGifButton onPick={sendGif} disabled={hasSticker} />
+                <ComposerGifButton
+                  onPick={sendGif}
+                  disabled={hasSticker || groupConfirmation.checking}
+                />
                 <IconButton
                   icon="at"
                   label="Mention someone"
@@ -1860,13 +1899,14 @@ export function Composer({
             <SendButton
               sendMode={sendMode}
               canSend={canSend}
-              waiting={waiting || running}
+              waiting={waiting || running || groupConfirmation.checking}
               onSend={() => send()}
               schedule={
                 creating
                   ? null
                   : {
-                      enabled: scheduleBlocked === null && entry === null,
+                      enabled:
+                        scheduleBlocked === null && entry === null && !groupConfirmation.checking,
                       reason: entry === null ? scheduleBlocked : "Commands can't be scheduled",
                       onPreset: schedulePreset,
                       onCustom: () => setCustomOpen(true),
@@ -1900,7 +1940,10 @@ export function Composer({
           onOpenChange={setCustomOpen}
           title="Schedule message"
           confirmLabel="Schedule"
-          onConfirm={schedule}
+          onConfirm={async (at) => {
+            // Refusing keeps the picked time.
+            if (!(await schedule(at))) throw new Error("It isn't scheduled yet.");
+          }}
         />
       )}
       {canPoll ? (

@@ -1231,7 +1231,7 @@ impl Message {
         };
         let groups_enabled = super::message_group_mentions::enabled(conn, self.id)?;
         let body = body.map(|body| {
-            if groups_enabled {
+            if groups_enabled && markdown_source.is_some() {
                 body
             } else {
                 campfire_richtext::markdown::literal_group_mentions(&body)

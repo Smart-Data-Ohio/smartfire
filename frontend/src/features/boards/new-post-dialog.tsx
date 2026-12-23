@@ -19,7 +19,6 @@ import {
   pastedName,
   useAttachments,
 } from "../composer/attachments/use-attachments.ts";
-import { useGroupMentionConfirmation } from "../composer/use-group-mention-confirmation.tsx";
 import { isAgent } from "../people/people.ts";
 import { MAX_TAGS, parseTags, WORK_STATUS_LABEL, WORK_STATUSES } from "./board-format.ts";
 import { BoardTagPicker } from "./board-tag-picker.tsx";
@@ -253,14 +252,6 @@ export function NewPostDialog({
   const [attempt, setAttempt] = useState(0);
   const [saving, setSaving] = useState(false);
   const briefId = useId();
-
-  const groupConfirmation = useGroupMentionConfirmation(
-    roomId,
-    null,
-    () => document.getElementById(briefId),
-    { parentMessageId: null, visibility: "public" },
-  );
-
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const attachments = useAttachments(MAX_FILES);
   // One opening of the dialog: a reply that lands after Cancel, a reopen or a room change belongs
@@ -357,7 +348,7 @@ export function NewPostDialog({
     }
   };
 
-  const submitConfirmed = () => {
+  const submit = () => {
     if (savingRef.current) {
       return;
     }
@@ -413,7 +404,6 @@ export function NewPostDialog({
             return;
           }
 
-          groupConfirmation.forget();
           attachments.clearSent(files);
           setDraft(EMPTY);
           setPicked(null);
@@ -446,10 +436,6 @@ export function NewPostDialog({
       });
   };
 
-  const submit = () => {
-    void groupConfirmation.request(draft.brief, "Send", submitConfirmed);
-  };
-
   const close = (next: boolean) => {
     if (!next) {
       for (const file of attachments.files) attachments.remove(file.id);
@@ -476,7 +462,6 @@ export function NewPostDialog({
         </>
       }
     >
-      {groupConfirmation.dialog}
       <form
         className="board-form"
         noValidate

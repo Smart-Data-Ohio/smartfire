@@ -563,7 +563,7 @@ pub fn group_mentions(source: &str) -> Result<Vec<GroupMention>, Error> {
 
 /// Non-person and imported messages retain literal words through render and later edits.
 pub fn literal_group_mentions(html: &str) -> String {
-    if !html.contains("data-group-mention") {
+    if !html.to_ascii_lowercase().contains("data-group-mention") {
         return html.to_owned();
     }
     let mut dom = Dom::new();
@@ -606,8 +606,17 @@ fn protect_mentions(source: &str) -> (String, Vec<regex::Match<'_>>, Regex) {
             continue;
         }
         protected.push_str(&source[cursor..m.start()]);
-        protected.push_str(&format!("{prefix}{}TOKEN", tokens.len()));
-        tokens.push(m);
+        // A reference link's label must match its definition, so one group word is one token.
+        let index = tokens
+            .iter()
+            .position(|token: &regex::Match<'_>| {
+                GroupMention::from_token(m.as_str()).is_some() && token.as_str() == m.as_str()
+            })
+            .unwrap_or(tokens.len());
+        protected.push_str(&format!("{prefix}{index}TOKEN"));
+        if index == tokens.len() {
+            tokens.push(m);
+        }
         cursor = m.end();
     }
     protected.push_str(&source[cursor..]);
@@ -726,9 +735,7 @@ const NEW_TAB_REL: &str = "nofollow noopener noreferrer";
 
 /// A class `render` keeps: its own (`ALLOWED_CLASSES`) and a code block's `language-*`.
 fn allowed_class(class: &str) -> bool {
-    ALLOWED_CLASSES.contains(&class)
-        || matches!(class, "mention" | "mention--group")
-        || LANGUAGE_RE.is_match(class)
+    ALLOWED_CLASSES.contains(&class) || LANGUAGE_RE.is_match(class)
 }
 
 /// The classes of a workspace icon's image, which `render` adds after it filters classes (`icon_node`).
@@ -763,11 +770,23 @@ pub fn constrain_body_markup(dom: &mut Dom, root: NodeId) {
         let Some(name) = dom.local_name(node).map(str::to_owned) else {
             continue;
         };
+        let group = name == "span"
+            && dom.attr(node, "data-group-mention").is_some_and(|kind| {
+                GroupMention::from_token(&format!("@{kind}")).is_some()
+                    && dom.text_content(node) == format!("@{kind}")
+            });
+        if !group {
+            dom.remove_attr(node, "data-group-mention");
+        }
         if let Some(classes) = dom.attr(node, "class") {
             let icon = name == "img";
             let classes = classes
                 .split_whitespace()
-                .filter(|class| allowed_class(class) || (icon && ICON_CLASSES.contains(class)))
+                .filter(|class| {
+                    allowed_class(class)
+                        || (icon && ICON_CLASSES.contains(class))
+                        || (group && matches!(*class, "mention" | "mention--group"))
+                })
                 .collect::<Vec<_>>()
                 .join(" ");
             if classes.is_empty() {
@@ -1189,6 +1208,7 @@ mod group_mention_tests {
             "<https://example.com/@here>",
             "![alt @here](https://example.com)",
             "@Here",
+            "[@here]\n\n[@here]: https://example.com",
         ] {
             assert!(group_mentions(source).unwrap().is_empty(), "{source}");
         }
@@ -1218,5 +1238,21 @@ mod group_mention_tests {
         constrain_body_markup(&mut dom, root);
         assert!(dom.to_html(root).contains("data-group-mention=\"here\""));
         assert_eq!(literal_group_mentions(&html), "<p>Hi @here</p>\n");
+        assert_eq!(
+            literal_group_mentions(&html.replace("data-group-mention", "DATA-GROUP-MENTION")),
+            "<p>Hi @here</p>\n"
+        );
+        for forged in [
+            r#"<span class="mention mention--group" data-group-mention="here">Click me</span>"#,
+            r#"<b class="mention mention--group" data-group-mention="here">@here</b>"#,
+            r#"<span class="mention mention--group" data-group-mention="all">@all</span>"#,
+        ] {
+            let mut dom = Dom::new();
+            let root = dom.parse_fragment(forged).unwrap();
+            constrain_body_markup(&mut dom, root);
+            assert!(!dom.to_html(root).contains("mention"), "{forged}");
+        }
+        let posted = sanitizer::sanitize(&html, &SafeList::action_text()).unwrap();
+        assert!(!posted.contains("data-group-mention"), "{posted}");
     }
 }

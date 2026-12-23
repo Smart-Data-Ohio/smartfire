@@ -257,11 +257,9 @@ function CreatePollForm({
   const [question, setQuestion] = useState(initialQuestion);
   const questionRef = useRef<HTMLInputElement | null>(null);
 
-  const groupConfirmation = useGroupMentionConfirmation(
-    roomId,
-    threadId,
-    () => questionRef.current,
-  );
+  const groupConfirmation = useGroupMentionConfirmation({
+    returnFocus: () => questionRef.current,
+  });
 
   const [options, setOptions] = useState<readonly DraftOption[]>([
     { label: "", media: null },
@@ -334,7 +332,7 @@ function CreatePollForm({
       return;
     }
 
-    if (!(await groupConfirmation.request(question.trim(), "Send", () => {}))) return;
+    if (!(await groupConfirmation.request({ roomId, threadId }, question.trim(), "Send"))) return;
 
     const span = CLOSES.find((choice) => choice.id === closes)?.ms ?? null;
 

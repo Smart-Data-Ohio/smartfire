@@ -1729,7 +1729,7 @@ async fn group_mention_check_counts_the_saved_audience_and_requires_posting_acce
     let reply = david.write(json_body(Method::POST, &path, &input)).await;
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
     let estimate: api::GroupMentionCheck = parse(&reply);
-    assert_eq!(estimate.count, 6);
+    assert_eq!(estimate.count, Some(6));
     assert!(estimate.confirm);
     let saved = a
         .db()
@@ -1747,7 +1747,7 @@ async fn group_mention_check_counts_the_saved_audience_and_requires_posting_acce
         })
         .await
         .unwrap();
-    assert_eq!(estimate.count, saved);
+    assert_eq!(estimate.count, Some(saved));
     a.db()
         .write(|tx| {
             tx.conn().execute(
@@ -1760,10 +1760,10 @@ async fn group_mention_check_counts_the_saved_audience_and_requires_posting_acce
         .unwrap();
     let reply = david.write(json_body(Method::POST, &path, &input)).await;
     let estimate: api::GroupMentionCheck = parse(&reply);
-    assert_eq!(estimate.count, 5);
+    assert_eq!(estimate.count, None);
     assert!(!estimate.confirm);
     let reply=david.write(json_body(Method::POST,&path,&json!({"markdownSource":"@everyone","threadId":null,"newThread":{"parentMessageId":null,"visibility":"public"}}))).await;
-    assert_eq!(parse::<api::GroupMentionCheck>(&reply).count, 0);
+    assert!(!parse::<api::GroupMentionCheck>(&reply).confirm);
     let reply = david
         .write(json_body(
             Method::POST,

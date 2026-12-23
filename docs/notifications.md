@@ -174,15 +174,20 @@ in memory.
 ## Group mentions
 
 People can type or select `@channel` or `@everyone` to notify eligible human room members.
-`@here` reaches eligible members who are Online when the message is sent, excluding idle,
-offline, Do not disturb, Invisible, and out-of-office members. The author, bots, agents,
-people who ignore the author, and muted rooms or categories are excluded. Room involvement
-must be Mentions or Everything. In a thread or board post, recipients must already follow
-that conversation and have access; group mentions never add or invite followers.
-Automatic calendar announcements and published announcement copies keep group words literal.
+`@here` reaches eligible members who are Online when the message is sent. It skips people
+who are idle, offline, Invisible, out of office, or have turned on Do not disturb. Someone who
+is Online during their scheduled quiet hours still gets the mention in Activity, without push.
+The author, bots, agents, and muted rooms or categories are excluded, and people who ignore the
+author see nothing. Room involvement must be Mentions or Everything. In a thread or board post,
+recipients must already follow that conversation (its involvement is Everything) and have
+access; group mentions never add or invite followers. The first message of a new thread or
+post therefore notifies nobody through a group word, except in a public thread of a direct
+message, which everyone in it follows. Automatic calendar announcements, published
+announcement copies, and messages that arrive by email keep group words literal.
 
 Before sending or scheduling a message that would notify six or more distinct people,
-the composer asks for confirmation. Cancel keeps the draft, attachments, and reply.
+the composer asks for confirmation and names the count. Send now asks too, and so does an edit
+to a scheduled message that adds a group word. Cancel keeps the draft, attachments, and reply.
 Scheduling shows the current count; the audience is resolved when the message is sent.
 The saved audience stays fixed while that mention kind remains in the message. Adding a
 kind on edit updates Activity without push; removing it clears its unread Activity.

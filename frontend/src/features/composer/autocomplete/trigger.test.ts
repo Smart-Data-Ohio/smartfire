@@ -28,6 +28,13 @@ describe("findTrigger", () => {
     expect(at("@ ada|")).toBeNull();
   });
 
+  it("closes once a group word is finished, so Enter sends", () => {
+    expect(at("@here|")).toMatchObject({ kind: "mention", query: "here" });
+    expect(at("@here |")).toBeNull();
+    expect(at("@channel lunch|")).toBeNull();
+    expect(at("@Channel Smith|")).toMatchObject({ query: "Channel Smith" });
+  });
+
   it("uses the caret, not the end of the text", () => {
     expect(at("@ad| more text")).toMatchObject({ kind: "mention", query: "ad", end: 3 });
     expect(at("@ada done |")).toMatchObject({ kind: "mention", query: "ada done " });

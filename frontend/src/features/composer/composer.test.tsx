@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { messageFixture, userFixture } from "../../api/testing.ts";
+import type { GroupMentionCheck } from "../../gen/GroupMentionCheck.ts";
 import type { Thread } from "../../gen/Thread.ts";
 import { showAccountPreferences } from "../../lib/appearance.ts";
 import { emptyTimeline, initialState } from "../../store/state.ts";
@@ -735,16 +736,16 @@ describe("Drive submissions", () => {
   });
 });
 
-describe("a slash command that fails", () => {
-  const remind = {
-    name: "remind",
-    description: "Set a reminder",
-    argHint: "<when> <text>",
-    takesArguments: true,
-    agentName: null,
-    optionSchema: null,
-  };
+const remind = {
+  name: "remind",
+  description: "Set a reminder",
+  argHint: "<when> <text>",
+  takesArguments: true,
+  agentName: null,
+  optionSchema: null,
+};
 
+describe("a slash command that fails", () => {
   it.each([
     ["errors", () => Promise.resolve({ status: "error" as const, message: "Bad time" })],
     ["can't run", () => Promise.reject(new Error("Offline"))],
@@ -1215,7 +1216,7 @@ describe("group mention confirmation", () => {
   it("uses the server decision for five people", async () => {
     vi.spyOn(composerActions, "checkGroupMentions").mockResolvedValue({
       kinds: ["channel"],
-      count: 5,
+      count: null,
       confirm: false,
     });
     const { input, send } = compose();
@@ -1230,7 +1231,6 @@ describe("group mention confirmation", () => {
       confirm: true,
     });
 
-    const suggestions = vi.spyOn(composerActions, "suggestUsers").mockResolvedValue([]);
     const { send } = compose();
     serveDrive();
     await attachDrive("Roadmap");
@@ -1243,7 +1243,6 @@ describe("group mention confirmation", () => {
     const input = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
     input.setSelectionRange(input.value.length, input.value.length);
     fireEvent.select(input);
-    await waitFor(() => expect(suggestions).toHaveBeenCalled());
     const reply = snapshotReply(draftKey(ROOM, null));
     fireEvent.keyDown(input, { key: "Enter" });
     fireEvent.keyDown(input, { key: "Enter" });
@@ -1261,6 +1260,8 @@ describe("group mention confirmation", () => {
     if (confirm === null) throw new Error("missing confirmation");
     fireEvent.click(confirm);
     fireEvent.click(confirm);
+    await waitFor(() => expect(send).toHaveBeenCalled());
+    await act(async () => {});
     expect(send).toHaveBeenCalledOnce();
   });
   it("asks again for a new send when a successful submit kept a newer draft", async () => {
@@ -1279,7 +1280,7 @@ describe("group mention confirmation", () => {
 
     if (confirm === null) throw new Error("missing confirmation");
     fireEvent.click(confirm);
-    expect(submit).toHaveBeenCalledOnce();
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
     fireEvent.change(input, { target: { value: "A newer draft" } });
     await act(async () => sent.resolve());
     expect(input).toHaveProperty("value", "A newer draft");
@@ -1288,6 +1289,46 @@ describe("group mention confirmation", () => {
     await waitFor(() => expect(check).toHaveBeenCalledTimes(2));
     await screen.findByRole("alertdialog", { name: "Notify 6 people?" });
     expect(submit).toHaveBeenCalledOnce();
+  });
+  it("asks about what a slash command posts, and not about one that posts nothing", async () => {
+    vi.spyOn(composerActions, "slashCommands").mockResolvedValue([
+      { ...remind, name: "me" },
+      { ...remind, name: "remind" },
+    ]);
+
+    const run = vi
+      .spyOn(composerActions, "runSlashCommand")
+      .mockResolvedValue({ status: "ephemeral", message: "Done" });
+
+    const check = vi
+      .spyOn(composerActions, "checkGroupMentions")
+      .mockResolvedValue({ kinds: ["everyone"], count: 6, confirm: true });
+
+    const { input } = compose();
+    fireEvent.change(input, { target: { value: "    /me @everyone now" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await screen.findByRole("alertdialog", { name: "Notify 6 people?" });
+    expect(check).toHaveBeenCalledWith(ROOM, null, "@everyone now", null);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(run).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: "/remind in 5 minutes @everyone" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(run).toHaveBeenCalledOnce());
+    expect(check).toHaveBeenCalledOnce();
+  });
+  it("says the message wasn't sent when its author left before the check came back", async () => {
+    const answer = Promise.withResolvers<GroupMentionCheck>();
+    vi.spyOn(composerActions, "checkGroupMentions").mockReturnValue(answer.promise);
+    const send = vi.spyOn(actions, "send").mockImplementation(() => undefined);
+    const view = render(<Composer roomId={ROOM} />);
+    const input = screen.getByRole("textbox");
+    fireEvent.change(input, { target: { value: "Heads up @channel now" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(input).toHaveProperty("readOnly", true);
+    view.unmount();
+    await act(async () => answer.resolve({ kinds: ["channel"], count: 6, confirm: true }));
+    expect(send).not.toHaveBeenCalled();
+    expect(toastSnapshot().map((entry) => entry.title)).toContain("Your message wasn't sent");
   });
   it("asks without a number when the check fails", async () => {
     vi.spyOn(composerActions, "checkGroupMentions").mockRejectedValue(new Error("offline"));

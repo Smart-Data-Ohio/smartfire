@@ -86,7 +86,13 @@ fn group_mentions_snapshot_eligibility_and_edit_activity() {
         )?;
         Ok(())
     });
-    assert!(ids(&t, &post(&t, "@everyone", None)).is_empty());
+    // Kevin ignores the author: the count doesn't show it, and nothing reaches him.
+    let ignored = post(&t, "@everyone", None);
+    assert_eq!(ids(&t, &ignored), [id("kevin")]);
+    assert!(
+        t.read(|c| ActivityItem::find_by_user_and_source(c, id("kevin"), "Message", ignored.id))
+            .is_none()
+    );
     let m = edit(&t, m, "@channel @everyone unchanged");
     assert_eq!(ids(&t, &m).len(), 3);
     t.write(|tx| crate::Room::find(tx.conn(), id("designers"))?.revoke_from(tx, &[id("kevin")]));
@@ -144,6 +150,15 @@ fn group_mentions_here_online_snapshot_and_empty_kind_stays_empty() {
     });
     assert!(ids(&t, &edit(&t, empty, "@here unchanged")).is_empty());
     assert_eq!(ids(&t, &m), [id("jason")]);
+    // Quiet hours silence the push, and the person still shows as Online.
+    t.write(|tx| {
+        tx.conn().execute(
+            "UPDATE users SET quiet_hours_enabled=1,quiet_hours_start_minute=0,quiet_hours_end_minute=1439 WHERE id=?",
+            [id("jason")],
+        )?;
+        Ok(())
+    });
+    assert_eq!(ids(&t, &post(&t, "@here", None)), [id("jason")]);
     for setting in ["dnd", "invisible"] {
         t.write(move |tx| {
             tx.conn().execute(
@@ -199,6 +214,8 @@ fn group_mentions_thread_followers_without_invites_and_later_joiners() {
         Ok(())
     });
     assert_eq!(ids(&t, &m), [id("jason")]);
+    // JZ was added but doesn't follow, which is also what unfollowing leaves.
+    assert_eq!(ids(&t, &post(&t, "@channel", Some(tid))), [id("jason")]);
 }
 
 #[test]

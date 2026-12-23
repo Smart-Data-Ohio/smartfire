@@ -246,6 +246,12 @@ fn move_unique_references(tx: &Tx<'_>, from: i64, to: i64) -> Result<()> {
             None,
         ),
         (
+            "message_group_mentions",
+            "user_id",
+            "dst.message_id = src.message_id AND dst.kind = src.kind",
+            None,
+        ),
+        (
             "event_attendances",
             "user_id",
             "dst.event_id = src.event_id",

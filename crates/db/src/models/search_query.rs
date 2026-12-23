@@ -285,7 +285,7 @@ impl SearchQuery {
    "link"=>" AND EXISTS (SELECT 1 FROM action_text_rich_texts rt WHERE rt.record_type='Message' AND rt.record_id=messages.id AND rt.name='body' AND (rt.body LIKE '%href=%' OR rt.body LIKE '%http://%' OR rt.body LIKE '%https://%'))",
    "file"=>" AND (EXISTS (SELECT 1 FROM active_storage_attachments a WHERE a.record_type='Message' AND a.record_id=messages.id AND a.name IN ('attachment','attachments')) OR EXISTS (SELECT 1 FROM drive_attachments d WHERE d.message_id=messages.id))",
    "image"=>" AND EXISTS (SELECT 1 FROM active_storage_attachments a JOIN active_storage_blobs b ON b.id=a.blob_id WHERE a.record_type='Message' AND a.record_id=messages.id AND a.name IN ('attachment','attachments') AND b.content_type LIKE 'image/%')",
-   "mention"=>" AND EXISTS (SELECT 1 FROM action_text_rich_texts rt WHERE rt.record_type='Message' AND rt.record_id=messages.id AND rt.name='body' AND search_mentions(rt.body,0))",
+   "mention"=>" AND (EXISTS (SELECT 1 FROM action_text_rich_texts rt WHERE rt.record_type='Message' AND rt.record_id=messages.id AND rt.name='body' AND search_mentions(rt.body,0)) OR EXISTS (SELECT 1 FROM message_group_mentions gm WHERE gm.message_id=messages.id))",
    "audio"=>" AND EXISTS (SELECT 1 FROM active_storage_attachments a JOIN active_storage_blobs b ON b.id=a.blob_id WHERE a.record_type='Message' AND a.record_id=messages.id AND a.name IN ('attachment','attachments') AND b.content_type LIKE 'audio/%')",
    "video"=>" AND EXISTS (SELECT 1 FROM active_storage_attachments a JOIN active_storage_blobs b ON b.id=a.blob_id WHERE a.record_type='Message' AND a.record_id=messages.id AND a.name IN ('attachment','attachments') AND b.content_type LIKE 'video/%')",
    "pin"=>" AND EXISTS (SELECT 1 FROM message_pins p WHERE p.message_id=messages.id)",_=>unreachable!(),
@@ -418,7 +418,8 @@ impl SearchQuery {
             values.push(user.into());
         }
         if self.mentions_me {
-            sql.push_str(" AND EXISTS (SELECT 1 FROM action_text_rich_texts rt WHERE rt.record_type='Message' AND rt.record_id=messages.id AND rt.name='body' AND search_mentions(rt.body,?))");
+            sql.push_str(" AND (EXISTS (SELECT 1 FROM action_text_rich_texts rt WHERE rt.record_type='Message' AND rt.record_id=messages.id AND rt.name='body' AND search_mentions(rt.body,?)) OR EXISTS (SELECT 1 FROM message_group_mentions gm WHERE gm.message_id=messages.id AND gm.user_id=?))");
+            values.push(user.into());
             values.push(user.into());
         }
         let ranked = self.sort == SearchSort::Relevance && self.match_expression().is_some();

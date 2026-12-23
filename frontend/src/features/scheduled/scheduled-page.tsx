@@ -9,6 +9,10 @@ import { Dialog } from "../../ui/dialog.tsx";
 import { useOpenedOnce } from "../../ui/opened-once.ts";
 import { toast } from "../../ui/toast-store.ts";
 import { LazyCustomTimeDialog } from "../composer/schedule/lazy-custom-time-dialog.tsx";
+import {
+  addsGroupMention,
+  useGroupMentionConfirmation,
+} from "../composer/use-group-mention-confirmation.tsx";
 import { conversationText } from "../destinations/conversation-label.tsx";
 import { type MotionRow, useListMotion } from "../destinations/list-motion.ts";
 import { PageFrame } from "../destinations/page-frame.tsx";
@@ -107,6 +111,7 @@ export function ScheduledPage() {
   const [rescheduling, setRescheduling] = useState<ScheduledMessage | null>(null);
   const [cancelling, setCancelling] = useState<ScheduledMessage | null>(null);
   const [menu, setMenu] = useState<{ request: PointMenuRequest; itemId: number } | null>(null);
+  const groupConfirmation = useGroupMentionConfirmation();
   const keyOf = (row: ScheduledEntry) => row.message.id;
 
   const pendingRows = useListMotion(
@@ -144,7 +149,11 @@ export function ScheduledPage() {
         });
       }
     },
-    onSendNow: (item) => {
+    onSendNow: async (item) => {
+      const target = { roomId: item.roomId, threadId: item.threadId };
+
+      if (!(await groupConfirmation.request(target, item.markdownSource, "Send"))) return;
+
       setSending((ids) => new Set([...ids, item.id]));
       actions.scheduled
         .sendNow(item.id)
@@ -257,10 +266,21 @@ export function ScheduledPage() {
           />
         </PointMenu>
       )}
+      {groupConfirmation.dialog}
       <LazyEditDialog
         item={editing}
         onClose={() => setEditing(null)}
         onSave={async (item, edit) => {
+          const source = edit.markdownSource ?? "";
+          const target = { roomId: item.roomId, threadId: item.threadId };
+
+          if (
+            addsGroupMention(item.markdownSource, source) &&
+            !(await groupConfirmation.request(target, source, "Schedule"))
+          ) {
+            throw new Error("Your changes aren't saved yet.");
+          }
+
           await actions.scheduled.update(item.id, edit);
           toast({ title: "Scheduled message updated", tone: "success" });
         }}

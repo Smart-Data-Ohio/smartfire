@@ -417,7 +417,8 @@ pub struct CheckGroupMentions {
 #[ts(export)]
 pub struct GroupMentionCheck {
     pub kinds: Vec<String>,
-    pub count: usize,
+    /// Only when it asks: a small count would tell the author who has the room muted.
+    pub count: Option<usize>,
     pub confirm: bool,
 }
 
