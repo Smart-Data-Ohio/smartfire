@@ -22,15 +22,27 @@ pub fn ignored(conn: &Connection, viewer: i64, author: i64) -> Result<bool> {
 }
 
 pub fn ignored_authors(conn: &Connection, viewer: i64) -> Result<BTreeSet<i64>> {
-    Ok(query_all(
+    let mut ignored = ignored_authors_by_viewer(conn, &[viewer])?;
+    Ok(ignored.remove(&viewer).unwrap_or_default())
+}
+
+/// [`ignored_authors`] of each of `viewers` who ignores anyone.
+pub fn ignored_authors_by_viewer(
+    conn: &Connection,
+    viewers: &[i64],
+) -> Result<HashMap<i64, BTreeSet<i64>>> {
+    let mut ignored = HashMap::<i64, BTreeSet<i64>>::new();
+    for (viewer, author) in query_all(
         conn,
-        "SELECT blocked_id FROM user_blocks WHERE blocker_id=?1
-         UNION SELECT a.user_id FROM user_blocks b JOIN agents a ON a.owner_id=b.blocked_id AND a.kind='personal' WHERE b.blocker_id=?1",
-        [viewer],
-        |row| row.get(0),
-    )?
-    .into_iter()
-    .collect())
+        "SELECT blocker_id,blocked_id FROM user_blocks WHERE blocker_id IN (SELECT value FROM json_each(?1))
+         UNION SELECT b.blocker_id,a.user_id FROM user_blocks b JOIN agents a ON a.owner_id=b.blocked_id AND a.kind='personal'
+         WHERE b.blocker_id IN (SELECT value FROM json_each(?1))",
+        [serde_json::json!(viewers).to_string()],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )? {
+        ignored.entry(viewer).or_default().insert(author);
+    }
+    Ok(ignored)
 }
 
 pub fn blockers_of(conn: &Connection, author: i64) -> Result<Vec<i64>> {

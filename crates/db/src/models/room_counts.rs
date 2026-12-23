@@ -1,7 +1,7 @@
 //! Shared sidebar and app-icon badge counts.
 
 use std::cmp::Ordering;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::sql::query_all;
 use crate::{Connection, Result, Timestamp};
@@ -90,22 +90,13 @@ pub fn counts_for_members(
         room_id,
         members.iter().filter_map(Member::range_floor),
     )?;
-    let mut ignored = HashMap::<i64, Vec<i64>>::new();
-    for (viewer, author) in query_all(
-        conn,
-        "SELECT blocker_id, blocked_id FROM user_blocks
-         WHERE blocker_id IN (SELECT value FROM json_each(?1))",
-        [&viewers],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )? {
-        ignored.entry(viewer).or_default().push(author);
-    }
+    let mut ignored = super::ignore_policy::ignored_authors_by_viewer(conn, user_ids)?;
     let mut pings = Ping::load(conn, &viewers, room_id)?;
     let mut counts = HashMap::new();
     for member in &members {
-        let ignored = ignored.get(&member.user_id).map_or(&[][..], Vec::as_slice);
+        let ignored = ignored.remove(&member.user_id).unwrap_or_default();
         let pings = pings.remove(&member.user_id).unwrap_or_default();
-        let count = member.counts(&roots, ignored, &pings);
+        let count = member.counts(&roots, &ignored, &pings);
         if count.unread > 0 || !pings.is_empty() {
             counts.insert(member.user_id, count);
         }
@@ -196,7 +187,7 @@ impl Member {
     }
 
     /// `ignored` are the authors they ignore, and `pings` theirs in the room.
-    fn counts(&self, roots: &Roots, ignored: &[i64], pings: &[Ping]) -> RoomCounts {
+    fn counts(&self, roots: &Roots, ignored: &BTreeSet<i64>, pings: &[Ping]) -> RoomCounts {
         let first = self.first_unread(roots);
         let everything = self.involvement() == "everything";
         let mut counts = RoomCounts::default();
@@ -207,8 +198,12 @@ impl Member {
             counts.unread = (roots.messages.len() - first) as i64 - hidden(&roots.by_author);
             if everything {
                 let notes = from(Some(&roots.notes), first) - hidden(&roots.notes_by_author);
-                let own = from(roots.by_author.get(&self.user_id), first)
-                    - from(roots.notes_by_author.get(&self.user_id), first);
+                let own = if ignored.contains(&self.user_id) {
+                    0
+                } else {
+                    from(roots.by_author.get(&self.user_id), first)
+                        - from(roots.notes_by_author.get(&self.user_id), first)
+                };
                 counts.notifications = counts.unread - notes - own;
             }
         }
@@ -479,7 +474,7 @@ mod tests {
         }
     }
     /// Every member counted at once, against the query for one viewer, over random rooms: ranges
-    /// with and without a read message, ties, ignored authors, system notes, levels, mutes,
+    /// with and without a read message, ties, ignored authors and their agents, system notes, levels, mutes,
     /// pings in the room and in threads, and pings left behind by a membership.
     #[test]
     fn members_counted_together_match_each_viewers_own_query() {
@@ -509,6 +504,7 @@ mod tests {
                 "thread_memberships",
                 "activity_items",
                 "user_blocks",
+                "agents",
             ] {
                 conn.execute(&format!("DELETE FROM {table}"), []).unwrap();
             }
@@ -534,6 +530,14 @@ mod tests {
                         conn.execute("INSERT INTO user_blocks(blocker_id,blocked_id,created_at) VALUES (?,?,'x')", (user, other)).unwrap();
                     }
                 }
+            }
+            for agent in [7, 8] {
+                let kind = ["personal", "personal", "team"][pick(3) as usize];
+                conn.execute(
+                    "INSERT INTO agents(user_id,owner_id,kind,created_at,updated_at) VALUES (?,?,?,'x','x')",
+                    (agent, 1 + pick(6) as i64, kind),
+                )
+                .unwrap();
             }
             let visibility = if round % 6 == 0 { "private" } else { "public" };
             conn.execute("INSERT INTO channel_threads(id,room_id,creator_id,name,visibility,last_activity_at,created_at,updated_at) VALUES (5,2,1,'t',?,'x','x','x')", [visibility])

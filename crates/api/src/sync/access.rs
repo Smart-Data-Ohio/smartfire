@@ -1,5 +1,5 @@
 //! The permission checks a batch needs before it goes out, read together for every socket asking.
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashSet};
 use std::sync::{Arc, Mutex};
 
 use campfire_app::app::AppState;
@@ -83,14 +83,10 @@ fn answer(conn: &Snapshot<'_>, app: &AppState, asks: Vec<Ask>) {
     let (rooms_only, others): (Vec<_>, Vec<_>) =
         asks.into_iter().partition(|ask| ask.ids.rooms_only());
     match shared_rooms(conn, &rooms_only) {
-        Ok(mut rooms) => {
-            for ask in rooms_only {
+        Ok(rooms) => {
+            for (ask, rooms) in rooms_only.into_iter().zip(rooms) {
                 let mut access = ViewerAccess::default();
-                access.messages.rooms = rooms.remove(&ask.viewer).unwrap_or_default();
-                access
-                    .messages
-                    .rooms
-                    .retain(|id| ask.ids.rooms.contains(id));
+                access.messages.rooms = rooms;
                 let _ = ask.answer.send(Ok(access));
             }
         }
@@ -103,11 +99,11 @@ fn answer(conn: &Snapshot<'_>, app: &AppState, asks: Vec<Ask>) {
     }
 }
 
-/// The live rooms each asking viewer is in, of those any of them asked about.
-fn shared_rooms(conn: &Snapshot<'_>, asks: &[Ask]) -> Result<HashMap<i64, BTreeSet<i64>>> {
-    let mut rooms = HashMap::<i64, BTreeSet<i64>>::new();
+/// For each ask, the live rooms its viewer is in of those it asked about. One viewer can ask
+/// more than once: each of their tabs has a socket.
+fn shared_rooms(conn: &Snapshot<'_>, asks: &[Ask]) -> Result<Vec<BTreeSet<i64>>> {
     if asks.is_empty() {
-        return Ok(rooms);
+        return Ok(Vec::new());
     }
     let asked: BTreeSet<i64> = asks
         .iter()
@@ -124,10 +120,19 @@ fn shared_rooms(conn: &Snapshot<'_>, asks: &[Ask]) -> Result<HashMap<i64, BTreeS
         serde_json::json!(asked).to_string(),
         serde_json::json!(viewers).to_string()
     ])?;
+    let mut memberships = HashSet::<(i64, i64)>::new();
     while let Some(row) = rows.next()? {
-        rooms.entry(row.get(0)?).or_default().insert(row.get(1)?);
+        memberships.insert((row.get(0)?, row.get(1)?));
     }
-    Ok(rooms)
+    Ok(asks
+        .iter()
+        .map(|ask| {
+            let rooms = ask.ids.rooms.iter().copied();
+            rooms
+                .filter(|room| memberships.contains(&(ask.viewer, *room)))
+                .collect()
+        })
+        .collect())
 }
 
 #[cfg(test)]
@@ -156,14 +161,15 @@ mod tests {
         let asks = [
             ask(10, &[1, 3]),
             ask(11, &[2]),
-            ask(10, &[2]),
+            ask(10, &[1, 2, 4]),
             ask(13, &[1]),
         ];
         let rooms = shared_rooms(&conn, &asks).unwrap();
-        // Among every room asked about; `answer` narrows each to its own.
-        assert_eq!(rooms[&10], [1, 2].into());
-        assert_eq!(rooms[&11], [2].into());
-        assert!(!rooms.contains_key(&12) && !rooms.contains_key(&13));
+        // The viewer with two tabs gets each tab's rooms.
+        assert_eq!(
+            rooms,
+            [vec![1], vec![2], vec![1, 2], vec![]].map(BTreeSet::from_iter)
+        );
         assert!(shared_rooms(&conn, &[]).unwrap().is_empty());
     }
 }
