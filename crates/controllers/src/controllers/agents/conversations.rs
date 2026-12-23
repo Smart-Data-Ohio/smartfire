@@ -13,7 +13,7 @@ use campfire_db::models::{
         items::ItemSource,
     },
 };
-use campfire_db::{Agent, NewMessage};
+use campfire_db::{Agent, NewMessage, Room};
 use campfire_kit::{Ctx, Result};
 use serde_json::{Value, json};
 
@@ -471,8 +471,9 @@ async fn present_post(
                 };
                 let mut payload = p.agent_message_payload(&message)?;
                 payload["thread_id"] = json!(message.thread_id);
-                // A thread's default name quotes its first message, which takes read access.
-                if agent_access::is_owner_dm(p.conn, agent_id, message.room_id)?
+                // A thread's default name quotes its first message, which takes read access. The
+                // owner may have left the DM since the post, so this asks only what kind of room it is.
+                if Room::find_by_id(p.conn, message.room_id)?.is_none_or(|room| room.direct())
                     && !agent_access::capability_for_agent(
                         p.conn,
                         agent_id,

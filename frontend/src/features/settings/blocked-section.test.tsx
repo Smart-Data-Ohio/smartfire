@@ -10,6 +10,7 @@ import { userFixture } from "../../api/testing.ts";
 import type { BlockList } from "../../gen/BlockList.ts";
 import { mutations, store } from "../../store/store.ts";
 import { ignores } from "../../sync/admin.ts";
+import { toastSnapshot } from "../../ui/toast-store.ts";
 import { BlockedSection } from "./blocked-section.tsx";
 
 afterEach(() => {
@@ -78,6 +79,28 @@ it("stops ignoring someone and drops them from the list", async () => {
   await waitFor(() => expect(screen.queryByRole("link", { name: "Maya" })).toBeNull());
   expect(screen.getByRole("link", { name: "Jason" })).toBeTruthy();
   expect(store.getState().ignores.people[2]?.ignored).toBe(false);
+});
+
+it("says an agent is still ignored through its owner, and drops its own row", async () => {
+  await mount(LIST);
+
+  vi.spyOn(ignores, "set").mockResolvedValue({
+    viewerId: 7,
+    userId: 2,
+    ignoredByMe: true,
+    revision: 5,
+  });
+  vi.spyOn(ignores, "list").mockResolvedValue({
+    ...LIST,
+    revision: 5,
+    agentUserIds: [2],
+    people: LIST.people.slice(1),
+  });
+
+  fireEvent.click(await screen.findByRole("button", { name: "Stop ignoring Maya" }));
+
+  await waitFor(() => expect(screen.queryByRole("link", { name: "Maya" })).toBeNull());
+  expect(toastSnapshot().map((entry) => entry.title)).toContain("Maya is still ignored");
 });
 
 it("keeps a stopped person gone when the write's sync echo refetches the list", async () => {

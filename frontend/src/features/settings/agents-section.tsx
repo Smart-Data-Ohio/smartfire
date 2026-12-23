@@ -362,11 +362,13 @@ function AgentCard({
         <div>
           <dt className="settings-label">Abilities</dt>
           <dd>
-            {list.enabled
-              ? (rooms.length === 0 ? agent.chosenCapabilities : agent.capabilities)
-                  .map(abilityLabel)
-                  .join(", ") || "None"
-              : "None while personal agents are off"}
+            {agent.suspended
+              ? "None while suspended"
+              : list.enabled
+                ? (rooms.length === 0 ? agent.chosenCapabilities : agent.capabilities)
+                    .map(abilityLabel)
+                    .join(", ") || "None"
+                : "None while personal agents are off"}
           </dd>
         </div>
         <div>

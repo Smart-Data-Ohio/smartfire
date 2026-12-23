@@ -89,7 +89,20 @@ export function BlockedSection() {
     const key = `person-${person.user.id}`;
 
     void track(key, ignores.set(person.user.id, false)).then(
-      () => toast({ title: `You stopped ignoring ${person.user.name}`, tone: "success" }),
+      (change) => {
+        if (!change.ignoredByMe) {
+          toast({ title: `You stopped ignoring ${person.user.name}`, tone: "success" });
+
+          return;
+        }
+
+        // An agent stays ignored through its owner, whose own row is the one to stop.
+        fetchList();
+        toast({
+          title: `${person.user.name} is still ignored`,
+          description: "You ignore the person it belongs to. Stop ignoring them first.",
+        });
+      },
       (error: Error) => toastFailure(`Couldn't stop ignoring ${person.user.name}`, error),
     );
   };
@@ -102,7 +115,7 @@ export function BlockedSection() {
   return (
     <SettingsPage
       title="Ignored people"
-      description="Their messages stay collapsed for you, and they can't start new DMs with you. Only you see this list."
+      description="Their messages stay collapsed for you, and they can't start new DMs with you. The same goes for their personal agents. Only you see this list."
     >
       {load.status === "loading" ? <PaneListSkeleton rows={2} /> : null}
       {load.status === "error" ? <PaneError message={load.message} onRetry={reload} /> : null}

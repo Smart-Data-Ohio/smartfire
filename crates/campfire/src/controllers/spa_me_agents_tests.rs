@@ -838,16 +838,33 @@ async fn personal_agent_tokens_work_only_when_its_owner_issued_them() {
     let issued = a
         .db()
         .write(move |tx| {
-            Ok(
+            let (row, secret) =
                 campfire_db::models::agent_credential::AgentCredential::create_with_secret(
                     tx, id, "Snoop", DAVID, None,
-                )?
-                .1,
-            )
+                )?;
+            let origin = tx.env().default_url_origin.clone();
+            assert!(!campfire_db::models::mcp_events::principal_live(
+                tx.conn(),
+                row.id,
+                tx.now(),
+                &origin
+            )?);
+            Ok(secret)
         })
         .await
         .unwrap();
     assert_eq!(mcp(&a, &issued).await, StatusCode::UNAUTHORIZED);
+    let own = format!("/api/v1/me/agents/{id}/credentials");
+    for list in [admin.send(get(&path)).await, member.send(get(&own)).await] {
+        let list: Value = parse(&list);
+        let snoop = list["credentials"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["name"] == "Snoop")
+            .unwrap();
+        assert_eq!(snoop["state"], "revoked", "{list}");
+    }
     assert_eq!(mcp(&a, secret).await, StatusCode::OK);
 }
 

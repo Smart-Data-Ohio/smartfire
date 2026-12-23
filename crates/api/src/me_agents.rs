@@ -176,10 +176,12 @@ fn connection_for(conn: &Connection, id: i64) -> campfire_db::Result<Option<OAut
 }
 fn credential(
     row: AgentCredential,
+    owner_id: Option<i64>,
     now: Timestamp,
     connection: Option<api::PersonalAgentConnection>,
 ) -> api::PersonalAgentCredential {
-    let state = if row.revoked_at.is_some() {
+    // One an administrator issued stopped working when personal agents began reading owner DMs.
+    let state = if row.revoked_at.is_some() || owner_id != Some(row.created_by_id) {
         api::CredentialState::Revoked
     } else if !row.active(now) {
         api::CredentialState::Expired
@@ -230,7 +232,7 @@ pub(crate) fn present(
         .into_iter()
         .map(|r| {
             let connection = connections.remove(&r.id);
-            credential(r, now, connection)
+            credential(r, agent.owner_id, now, connection)
         })
         .collect::<Vec<_>>();
     let grants = campfire_db::AgentGrant::effective_for_agent(conn, agent.id)?;
@@ -705,7 +707,7 @@ async fn reply_credentials(c: &mut Ctx, agent_id: i64, owner_id: i64) -> Result 
                     .into_iter()
                     .map(|row| {
                         let connection = connections.remove(&row.id);
-                        credential(row, now, connection)
+                        credential(row, Some(owner_id), now, connection)
                     })
                     .collect(),
             })
@@ -751,7 +753,7 @@ async fn issue_credential(c: &mut Ctx) -> Result {
                 &context,
             )?;
             Ok(api::PersonalCredentialCreated {
-                credential: credential(row, tx.now(), None),
+                credential: credential(row, Some(owner.id), tx.now(), None),
                 secret,
             })
         })
@@ -787,7 +789,7 @@ async fn rotate_credential(c: &mut Ctx) -> Result {
         let (row,secret) = AgentCredential::create_personal_with_secret(tx,agent.id,input.name.as_deref().unwrap_or(&old.name),owner.id,expires_at)?;
         old.revoke(tx)?;
         audit(tx,&agent,"agent.credential.rotate",json!({"id":row.id,"previous_id":old.id,"name":row.name,"expires_at":row.expires_at.map(time)}),&context)?;
-        Ok(api::PersonalCredentialCreated {credential:credential(row,tx.now(),None),secret})
+        Ok(api::PersonalCredentialCreated {credential:credential(row,Some(owner.id),tx.now(),None),secret})
     }).await.map_err(saved_error)?;
     c.json(StatusCode::CREATED, &response)
 }

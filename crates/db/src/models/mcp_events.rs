@@ -1,6 +1,6 @@
 //! Credential-owned MCP webhook subscriptions and their durable delivery ledger.
 use crate::sql::{exists, query_all, query_one};
-use crate::{Agent, AgentCredential, Connection, Event, Job, Result, Timestamp, Tx};
+use crate::{Agent, AgentCredential, AgentKind, Connection, Event, Job, Result, Timestamp, Tx};
 use jiff::SignedDuration;
 use rand::RngCore;
 use rusqlite::{Row, params};
@@ -129,7 +129,8 @@ pub fn principal_live(
     let Some(a) = Agent::find(conn, c.agent_id)? else {
         return Ok(false);
     };
-    if !a.active(conn)? {
+    // As for signing in: only a credential its owner issued speaks for a personal agent.
+    if !a.active(conn)? || (a.kind == AgentKind::Personal && a.owner_id != Some(c.created_by_id)) {
         return Ok(false);
     }
     let connection = query_one(

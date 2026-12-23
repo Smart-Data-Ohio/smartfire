@@ -8,7 +8,7 @@ pub fn credentials(
     agent_id: i64,
     zone: &campfire_presentation::time::Zone,
 ) -> Result<Vec<Credential>> {
-    let mut statement=conn.prepare("SELECT u.*,c.id AS credential_id,c.name AS credential_name,c.token_last_four,c.created_at AS credential_created_at,c.expires_at,c.last_used_at,c.revoked_at IS NOT NULL AS revoked FROM agent_credentials c JOIN users u ON u.id=c.created_by_id WHERE c.agent_id=? ORDER BY c.created_at DESC")?;
+    let mut statement=conn.prepare("SELECT u.*,c.id AS credential_id,c.name AS credential_name,c.token_last_four,c.created_at AS credential_created_at,c.expires_at,c.last_used_at,(c.revoked_at IS NOT NULL OR EXISTS (SELECT 1 FROM agents a WHERE a.id=c.agent_id AND a.kind='personal' AND a.owner_id!=c.created_by_id)) AS revoked FROM agent_credentials c JOIN users u ON u.id=c.created_by_id WHERE c.agent_id=? ORDER BY c.created_at DESC")?;
     Ok(statement
         .query_map([agent_id], |r| {
             Ok(Credential {
