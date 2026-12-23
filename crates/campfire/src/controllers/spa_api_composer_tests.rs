@@ -1731,6 +1731,17 @@ async fn group_mention_check_counts_the_saved_audience_and_requires_posting_acce
     let estimate: api::GroupMentionCheck = parse(&reply);
     assert_eq!(estimate.count, Some(6));
     assert!(estimate.confirm);
+    // An edit asks only about a group it adds: one in code mentioned nobody.
+    for (previous, confirm) in [("`@everyone`", true), ("Hi @everyone", false)] {
+        let edited =
+            json!({"markdownSource":"@everyone","previousMarkdownSource":previous,"threadId":null});
+        let reply = david.write(json_body(Method::POST, &path, &edited)).await;
+        assert_eq!(
+            parse::<api::GroupMentionCheck>(&reply).confirm,
+            confirm,
+            "{previous}"
+        );
+    }
     let saved = a
         .db()
         .write(|tx| {

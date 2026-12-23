@@ -235,6 +235,7 @@ impl ActivityItem {
             return Ok(());
         }
         let recipients = candidates(tx.conn(), tx.rich_text(), message, tx.now())?.recipients;
+        let ignoring = super::super::ignore_policy::blockers_of(tx.conn(), message.creator_id)?;
         let mut removed = Vec::new();
         for item in obsolete {
             if let Some(candidate) = recipients
@@ -242,11 +243,7 @@ impl ActivityItem {
                 .find(|candidate| candidate.user_id == item.user_id)
             {
                 // Recompute the remaining reason without reopening activity the recipient handled.
-                let updated_at = if super::super::ignore_policy::ignored(
-                    tx.conn(),
-                    item.user_id,
-                    message.creator_id,
-                )? {
+                let updated_at = if ignoring.contains(&item.user_id) {
                     item.updated_at
                 } else {
                     tx.now()
@@ -266,11 +263,7 @@ impl ActivityItem {
             let item = if candidate.event_type == "mention"
                 && !previous_mentionees.contains(&candidate.user_id)
             {
-                if super::super::ignore_policy::ignored(
-                    tx.conn(),
-                    candidate.user_id,
-                    message.creator_id,
-                )? {
+                if ignoring.contains(&candidate.user_id) {
                     None
                 } else {
                     let item = Self::refresh_unread_quietly(
@@ -321,18 +314,6 @@ impl ActivityItem {
             return Ok(Vec::new());
         }
         let candidates = candidates(tx.conn(), tx.rich_text(), message, now)?;
-        let mut items = Vec::new();
-        for candidate in candidates.recipients {
-            if let Some(item) = Self::record_message_for_recipient(
-                tx,
-                candidate.user_id,
-                message.id,
-                candidate.event_type,
-                candidate.already_read,
-            )? {
-                items.push(item);
-            }
-        }
-        Ok(items)
+        Self::record_message_for_recipients(tx, message, &candidates.recipients)
     }
 }

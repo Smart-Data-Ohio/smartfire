@@ -46,7 +46,8 @@ export const composerActions = {
     threadId: number | null,
     markdown: string,
     newThread: GroupMentionNewThread | null = null,
-  ) => runAction(checkGroupMentions(roomId, threadId, markdown, newThread)),
+    previousMarkdown: string | null = null,
+  ) => runAction(checkGroupMentions(roomId, threadId, markdown, newThread, previousMarkdown)),
   /** People to `@`-mention in the room, matching `query` anywhere in the name. */
   suggestUsers: async (roomId: number, query: string): Promise<readonly UserSuggestion[]> =>
     (await runAction(suggestUsers(roomId, query))).suggestions,

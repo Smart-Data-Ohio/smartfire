@@ -283,6 +283,9 @@ function fitHeight(textarea: HTMLTextAreaElement): void {
   textarea.style.height = `${textarea.scrollHeight}px`;
 }
 
+/** The commands that post what the author typed after them (`/remind` after its time). */
+const POSTING_COMMANDS: ReadonlySet<string> = new Set(["me", "remind", "shrug"]);
+
 /**
  * The Markdown composer grows with its text to half the viewport. It sends by button on mobile
  * and supports desktop shortcuts. It formats with the toolbar or the chords, completes `@` `:` `/`
@@ -1097,11 +1100,10 @@ export function Composer({
     const commands = await loadCommands(roomId, threadId).catch(() => []);
     const route = routeSlash(typed, commands);
 
-    // `/me` and `/shrug` post what follows them; no other command posts the author's words.
     const posted =
       route.kind === "message"
         ? route.markdown
-        : route.command.name === "me" || route.command.name === "shrug"
+        : POSTING_COMMANDS.has(route.command.name)
           ? route.text.replace(/^\/\S+\s*/, "")
           : "";
 
@@ -1658,64 +1660,69 @@ export function Composer({
       <Beam active={agentReplying} radius={12}>
         <AutocompleteList autocomplete={autocomplete} onPick={pick} />
         <div className="composer-card" data-drop={drop.active || undefined}>
-          {reply === null ? null : (
-            <ReplyChip
-              target={reply}
-              onNotifyChange={(notify) => setReplyNotify(key, notify)}
-              onCancel={() => {
-                cancelReply(key);
+          {/* What a check is asking about is what gets sent. */}
+          <div className="composer-held" inert={groupConfirmation.checking}>
+            {reply === null ? null : (
+              <ReplyChip
+                target={reply}
+                onNotifyChange={(notify) => setReplyNotify(key, notify)}
+                onCancel={() => {
+                  cancelReply(key);
+                  focusInput();
+                }}
+              />
+            )}
+            <LazyPreviewPanel
+              open={previewOpen}
+              roomId={roomId}
+              markdown={serializeDraft(text, mentions, suppressedEmoticons)}
+              onClose={() => {
+                setPreviewOpen(false);
                 focusInput();
               }}
             />
-          )}
-          <LazyPreviewPanel
-            open={previewOpen}
-            roomId={roomId}
-            markdown={serializeDraft(text, mentions, suppressedEmoticons)}
-            onClose={() => {
-              setPreviewOpen(false);
-              focusInput();
-            }}
-          />
-          <AttachmentTray
-            files={attachments.files}
-            onRemove={attachments.remove}
-            onRetry={attachments.retry}
-            onToggleSpoiler={attachments.toggleSpoiler}
-          />
-          <DrivePendingChips
-            files={driveFiles}
-            onRemove={(id) => setDriveFiles((current) => current.filter((file) => file.id !== id))}
-          />
-          {pendingSticker === null ? null : (
-            <ul className="tray" aria-label="Attached sticker">
-              <li
-                className="tray-chip"
-                data-kind="sticker"
-                aria-label={`${pendingSticker.name} sticker`}
-              >
-                <span className="tray-thumb">
-                  <EmojiImage
-                    src={pendingSticker.imageUrl}
-                    still={pendingSticker.stillUrl}
-                    alt={stickerText(pendingSticker.name)}
-                    draggable={false}
+            <AttachmentTray
+              files={attachments.files}
+              onRemove={attachments.remove}
+              onRetry={attachments.retry}
+              onToggleSpoiler={attachments.toggleSpoiler}
+            />
+            <DrivePendingChips
+              files={driveFiles}
+              onRemove={(id) =>
+                setDriveFiles((current) => current.filter((file) => file.id !== id))
+              }
+            />
+            {pendingSticker === null ? null : (
+              <ul className="tray" aria-label="Attached sticker">
+                <li
+                  className="tray-chip"
+                  data-kind="sticker"
+                  aria-label={`${pendingSticker.name} sticker`}
+                >
+                  <span className="tray-thumb">
+                    <EmojiImage
+                      src={pendingSticker.imageUrl}
+                      still={pendingSticker.stillUrl}
+                      alt={stickerText(pendingSticker.name)}
+                      draggable={false}
+                    />
+                  </span>
+                  <IconButton
+                    icon="x"
+                    label={`Remove ${pendingSticker.name} sticker`}
+                    disabled={stickerLocked}
+                    size="sm"
+                    className="tray-remove"
+                    onClick={() => {
+                      setPendingSticker(null);
+                      focusInput();
+                    }}
                   />
-                </span>
-                <IconButton
-                  icon="x"
-                  label={`Remove ${pendingSticker.name} sticker`}
-                  disabled={stickerLocked}
-                  size="sm"
-                  className="tray-remove"
-                  onClick={() => {
-                    setPendingSticker(null);
-                    focusInput();
-                  }}
-                />
-              </li>
-            </ul>
-          )}
+                </li>
+              </ul>
+            )}
+          </div>
           <DrivePicker
             roomId={roomId}
             attachedFileIds={driveFiles.map((file) => file.id)}

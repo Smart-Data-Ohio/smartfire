@@ -82,7 +82,7 @@ const BLOCK_TAGS: &[&str] = &[
     "ul",
 ];
 static MENTION_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"@\[([^\[\]\r\n]+)\]|<@([1-9][0-9]*)>|@(channel|here|everyone)\b").unwrap()
+    Regex::new(r"@\[([^\[\]\r\n]+)\]|<@([1-9][0-9]*)>|@(?i:channel|here|everyone)\b").unwrap()
 });
 static GROUP_MENTION_LEFT_WORD_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"[\w@]$").unwrap());
@@ -216,7 +216,7 @@ pub fn render(
     }
     let (protected, tokens, pattern) = protect_mentions(source);
     let (mut dom, root) = render_dom(&protected)?;
-    if !tokens.is_empty() {
+    if protected != source {
         restore_mentions(&mut dom, root, &tokens, &pattern, mentions);
     }
     expand_shortcodes(&mut dom, root, icons);
@@ -471,7 +471,9 @@ pub fn retarget_user_mentions(
             && !skipped(&dom, node, NON_MENTION_TAGS)
         {
             for capture in pattern.captures_iter(text) {
-                rendered[capture[1].parse::<usize>().unwrap()] = true;
+                if let Placeholder::Person(index) = placeholder(&capture) {
+                    rendered[index] = true;
+                }
             }
         }
     }
@@ -522,11 +524,11 @@ impl GroupMention {
             Self::Everyone => "everyone",
         }
     }
-    fn from_token(token: &str) -> Option<Self> {
-        match token {
-            "@channel" => Some(Self::Channel),
-            "@here" => Some(Self::Here),
-            "@everyone" => Some(Self::Everyone),
+    fn from_word(word: &str) -> Option<Self> {
+        match word {
+            "channel" => Some(Self::Channel),
+            "here" => Some(Self::Here),
+            "everyone" => Some(Self::Everyone),
             _ => None,
         }
     }
@@ -538,11 +540,11 @@ pub fn group_mentions(source: &str) -> Result<Vec<GroupMention>, Error> {
     }
     if !MENTION_RE
         .find_iter(source)
-        .any(|token| GroupMention::from_token(token.as_str()).is_some())
+        .any(|token| GroupMention::from_word(&token.as_str()[1..]).is_some())
     {
         return Ok(Vec::new());
     }
-    let (protected, tokens, pattern) = protect_mentions(source);
+    let (protected, _, pattern) = protect_mentions(source);
     let (dom, root) = render_dom(&protected)?;
     let mut kinds = std::collections::BTreeSet::new();
     for node in dom.descendants(root) {
@@ -550,8 +552,8 @@ pub fn group_mentions(source: &str) -> Result<Vec<GroupMention>, Error> {
             && !skipped(&dom, node, NON_MENTION_TAGS)
         {
             for capture in pattern.captures_iter(text) {
-                if let Some(kind) =
-                    GroupMention::from_token(tokens[capture[1].parse::<usize>().unwrap()].as_str())
+                if let Placeholder::Group(word) = placeholder(&capture)
+                    && let Some(kind) = GroupMention::from_word(word)
                 {
                     kinds.insert(kind);
                 }
@@ -559,6 +561,19 @@ pub fn group_mentions(source: &str) -> Result<Vec<GroupMention>, Error> {
         }
     }
     Ok(kinds.into_iter().collect())
+}
+
+/// Whether `node` is the chip `render` makes for a group word.
+pub fn is_group_mention(dom: &Dom, node: NodeId) -> bool {
+    let (Some("span"), Some(kind), [word]) = (
+        dom.local_name(node),
+        dom.attr(node, "data-group-mention"),
+        dom.children(node),
+    ) else {
+        return false;
+    };
+    GroupMention::from_word(kind).is_some()
+        && dom.text(*word).and_then(|text| text.strip_prefix('@')) == Some(kind)
 }
 
 /// Non-person and imported messages retain literal words through render and later edits.
@@ -580,6 +595,21 @@ pub fn literal_group_mentions(html: &str) -> String {
     dom.to_html(root)
 }
 
+enum Placeholder<'t> {
+    /// An index into the tokens `protect_mentions` set aside.
+    Person(usize),
+    /// The word as written: only the exact lowercase one is a group mention.
+    Group(&'t str),
+}
+
+fn placeholder<'t>(capture: &regex::Captures<'t>) -> Placeholder<'t> {
+    match (capture.get(1), capture.get(2)) {
+        (Some(index), _) => Placeholder::Person(index.as_str().parse().unwrap()),
+        (None, word) => Placeholder::Group(word.unwrap().as_str()),
+    }
+}
+
+/// Sets mention tokens aside while the Markdown is parsed, so nothing in them is read as markup.
 fn protect_mentions(source: &str) -> (String, Vec<regex::Match<'_>>, Regex) {
     // Unpredictable and absent from the input, so a user cannot forge an attachment placeholder.
     let prefix = loop {
@@ -600,27 +630,26 @@ fn protect_mentions(source: &str) -> (String, Vec<regex::Match<'_>>, Regex) {
         if m.start() > 0 && source.as_bytes()[m.start() - 1] == b'\\' {
             continue;
         }
-        if GroupMention::from_token(m.as_str()).is_some()
-            && GROUP_MENTION_LEFT_WORD_RE.is_match(&source[..m.start()])
-        {
+        let group = m.as_str().strip_prefix('@').filter(|m| !m.starts_with('['));
+        if group.is_some() && GROUP_MENTION_LEFT_WORD_RE.is_match(&source[..m.start()]) {
             continue;
         }
         protected.push_str(&source[cursor..m.start()]);
-        // A reference link's label must match its definition, so one group word is one token.
-        let index = tokens
-            .iter()
-            .position(|token: &regex::Match<'_>| {
-                GroupMention::from_token(m.as_str()).is_some() && token.as_str() == m.as_str()
-            })
-            .unwrap_or(tokens.len());
-        protected.push_str(&format!("{prefix}{index}TOKEN"));
-        if index == tokens.len() {
-            tokens.push(m);
+        match group {
+            // Carries its own letters: a reference link's label matches its definition in any case.
+            Some(word) => protected.push_str(&format!("{prefix}{word}END")),
+            None => {
+                protected.push_str(&format!("{prefix}{}TOKEN", tokens.len()));
+                tokens.push(m);
+            }
         }
         cursor = m.end();
     }
     protected.push_str(&source[cursor..]);
-    let pattern = Regex::new(&format!("{prefix}([0-9]+)TOKEN")).unwrap();
+    let pattern = Regex::new(&format!(
+        "{prefix}(?:([0-9]+)TOKEN|((?i:channel|here|everyone))END)"
+    ))
+    .unwrap();
     (protected, tokens, pattern)
 }
 
@@ -770,11 +799,7 @@ pub fn constrain_body_markup(dom: &mut Dom, root: NodeId) {
         let Some(name) = dom.local_name(node).map(str::to_owned) else {
             continue;
         };
-        let group = name == "span"
-            && dom.attr(node, "data-group-mention").is_some_and(|kind| {
-                GroupMention::from_token(&format!("@{kind}")).is_some()
-                    && dom.text_content(node) == format!("@{kind}")
-            });
+        let group = is_group_mention(dom, node);
         if !group {
             dom.remove_attr(node, "data-group-mention");
         }
@@ -864,22 +889,22 @@ fn restore_mentions(
             let token = token.as_str();
             let user = if token.starts_with("@[") {
                 mentions.unique_active_member(&token[2..token.len() - 1])
-            } else if token.starts_with("<@") {
+            } else {
                 token[2..token.len() - 1]
                     .parse()
                     .ok()
                     .and_then(|id| mentions.active_member(id))
-            } else {
-                None
             };
             (token, user)
         })
         .collect::<HashMap<_, _>>();
     for node in dom.descendants(root) {
         for (key, value) in dom.attrs(node) {
-            let restored = pattern.replace_all(&value, |c: &regex::Captures| {
-                tokens[c[1].parse::<usize>().unwrap()].as_str()
-            });
+            let restored =
+                pattern.replace_all(&value, |c: &regex::Captures| match placeholder(c) {
+                    Placeholder::Person(index) => tokens[index].as_str().to_owned(),
+                    Placeholder::Group(word) => format!("@{word}"),
+                });
             dom.set_attr(node, &key, &restored);
         }
         let Some(text) = dom.text(node).map(str::to_owned) else {
@@ -899,30 +924,37 @@ fn restore_mentions(
             if cursor < m.start() {
                 pending_text.push_str(&text[cursor..m.start()]);
             }
-            let token = tokens[c[1].parse::<usize>().unwrap()].as_str();
+            let token = match placeholder(&c) {
+                Placeholder::Person(index) => tokens[index].as_str(),
+                Placeholder::Group(word) => {
+                    if let Some(kind) = GroupMention::from_word(word).filter(|_| !skip) {
+                        if !pending_text.is_empty() {
+                            replacements.push(dom.create_text(&pending_text));
+                            pending_text.clear();
+                        }
+                        let chip = dom.create_element(
+                            "span",
+                            &[
+                                ("class", "mention mention--group"),
+                                ("data-group-mention", kind.name()),
+                            ],
+                        );
+                        let text = dom.create_text(&format!("@{word}"));
+                        dom.append(chip, text);
+                        replacements.push(chip);
+                    } else {
+                        pending_text.push('@');
+                        pending_text.push_str(word);
+                    }
+                    cursor = m.end();
+                    continue;
+                }
+            };
             let user = if skip {
                 None
             } else {
                 users.get(token).and_then(Option::as_ref)
             };
-            if !skip && let Some(kind) = GroupMention::from_token(token) {
-                if !pending_text.is_empty() {
-                    replacements.push(dom.create_text(&pending_text));
-                    pending_text.clear();
-                }
-                let chip = dom.create_element(
-                    "span",
-                    &[
-                        ("class", "mention mention--group"),
-                        ("data-group-mention", kind.name()),
-                    ],
-                );
-                let text = dom.create_text(token);
-                dom.append(chip, text);
-                replacements.push(chip);
-                cursor = m.end();
-                continue;
-            }
             match user {
                 Some(user) => {
                     if !pending_text.is_empty() {
@@ -1209,6 +1241,8 @@ mod group_mention_tests {
             "![alt @here](https://example.com)",
             "@Here",
             "[@here]\n\n[@here]: https://example.com",
+            "[@here]\n\n[@HERE]: https://example.com",
+            "[@Here]\n\n[@here]: https://example.com",
         ] {
             assert!(group_mentions(source).unwrap().is_empty(), "{source}");
         }
@@ -1245,6 +1279,7 @@ mod group_mention_tests {
         for forged in [
             r#"<span class="mention mention--group" data-group-mention="here">Click me</span>"#,
             r#"<b class="mention mention--group" data-group-mention="here">@here</b>"#,
+            r#"<span class="mention mention--group" data-group-mention="here"><b>@here</b></span>"#,
             r#"<span class="mention mention--group" data-group-mention="all">@all</span>"#,
         ] {
             let mut dom = Dom::new();

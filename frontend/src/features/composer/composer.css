@@ -140,6 +140,10 @@
   }
 
   /* The message being replied to, above the text: who, the start of it, Notify author and ×. */
+  .composer-held {
+    display: contents;
+  }
+
   .composer-reply {
     display: flex;
     align-items: center;

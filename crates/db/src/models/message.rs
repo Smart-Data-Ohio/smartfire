@@ -2,6 +2,7 @@
 //! Searchable; Broadcasts belong to the app, except the thread indicator and quote cards, which
 //! are emitted as [`Event::Broadcast`]).
 
+use std::collections::HashSet;
 use std::fmt::Write;
 
 use rusqlite::{Connection, Row, params};
@@ -1462,7 +1463,11 @@ impl Message {
         }
         Room::touch(tx, self.room_id)?;
         self.reload(tx.conn())?;
-        super::message_group_mentions::reconcile(tx, self, previous_group_source.as_deref())?;
+        super::message_group_mentions::reconcile(
+            tx,
+            self,
+            Some(previous_group_source.as_deref().unwrap_or("")),
+        )?;
         if references_changed {
             tx.emit_after_commit(Event::job(
                 &crate::models::message_reference::QuoteCardsRefreshJob {
@@ -2011,23 +2016,39 @@ impl Message {
     }
 
     pub fn mentionees(&self, conn: &Connection, rich_text: &dyn RichText) -> Result<Vec<User>> {
+        self.mentionees_for(conn, rich_text, false)
+    }
+
+    /// `mentionees`, for the push the message was sent with.
+    pub fn pushed_mentionees(
+        &self,
+        conn: &Connection,
+        rich_text: &dyn RichText,
+    ) -> Result<Vec<User>> {
+        self.mentionees_for(conn, rich_text, true)
+    }
+
+    fn mentionees_for(
+        &self,
+        conn: &Connection,
+        rich_text: &dyn RichText,
+        push: bool,
+    ) -> Result<Vec<User>> {
         let mut candidates = self.parent_room_mentionees(conn, rich_text)?;
-        for user in super::message_group_mentions::recipients(conn, self)? {
-            if !candidates.iter().any(|candidate| candidate.id == user.id) {
-                candidates.push(user);
-            }
+        let named: HashSet<i64> = candidates.iter().map(|user| user.id).collect();
+        candidates.extend(
+            super::message_group_mentions::recipients(conn, self, push)?
+                .into_iter()
+                .filter(|user| !named.contains(&user.id)),
+        );
+        if let Some(thread_id) = self.thread_id
+            && !candidates.is_empty()
+        {
+            let ids: Vec<i64> = candidates.iter().map(|user| user.id).collect();
+            let readers = ChannelThread::readers_among(conn, thread_id, &ids)?;
+            candidates.retain(|user| readers.contains(&user.id));
         }
-        let Some(thread_id) = self.thread_id else {
-            return Ok(candidates);
-        };
-        let thread = ChannelThread::find(conn, thread_id)?;
-        let mut visible = Vec::new();
-        for candidate in candidates {
-            if thread.readable_by(conn, candidate.id)? {
-                visible.push(candidate);
-            }
-        }
-        Ok(visible)
+        Ok(candidates)
     }
 
     fn invite_mentionees(&self, tx: &mut Tx<'_>, actor_id: i64) -> Result<()> {

@@ -42,6 +42,8 @@ export function ScheduledPopover({ items }: ScheduledPopoverProps) {
     const target = { roomId: item.roomId, threadId: item.threadId };
 
     if (await groupConfirmation.request(target, item.markdownSource, "Send")) {
+      // The answer was for this one: another may say the same.
+      groupConfirmation.forget();
       run(item, () => scheduled.sendNow(item), "Couldn't send it now");
     }
   };

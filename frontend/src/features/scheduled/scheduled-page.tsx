@@ -9,10 +9,7 @@ import { Dialog } from "../../ui/dialog.tsx";
 import { useOpenedOnce } from "../../ui/opened-once.ts";
 import { toast } from "../../ui/toast-store.ts";
 import { LazyCustomTimeDialog } from "../composer/schedule/lazy-custom-time-dialog.tsx";
-import {
-  addsGroupMention,
-  useGroupMentionConfirmation,
-} from "../composer/use-group-mention-confirmation.tsx";
+import { useGroupMentionConfirmation } from "../composer/use-group-mention-confirmation.tsx";
 import { conversationText } from "../destinations/conversation-label.tsx";
 import { type MotionRow, useListMotion } from "../destinations/list-motion.ts";
 import { PageFrame } from "../destinations/page-frame.tsx";
@@ -153,6 +150,8 @@ export function ScheduledPage() {
       const target = { roomId: item.roomId, threadId: item.threadId };
 
       if (!(await groupConfirmation.request(target, item.markdownSource, "Send"))) return;
+      // The answer was for this one: another may say the same.
+      groupConfirmation.forget();
 
       setSending((ids) => new Set([...ids, item.id]));
       actions.scheduled
@@ -271,17 +270,23 @@ export function ScheduledPage() {
         item={editing}
         onClose={() => setEditing(null)}
         onSave={async (item, edit) => {
-          const source = edit.markdownSource ?? "";
-          const target = { roomId: item.roomId, threadId: item.threadId };
+          const source = edit.markdownSource ?? item.markdownSource;
+
+          const target = {
+            roomId: item.roomId,
+            threadId: item.threadId,
+            previous: item.markdownSource,
+          };
 
           if (
-            addsGroupMention(item.markdownSource, source) &&
+            source !== item.markdownSource &&
             !(await groupConfirmation.request(target, source, "Schedule"))
           ) {
             throw new Error("Your changes aren't saved yet.");
           }
 
           await actions.scheduled.update(item.id, edit);
+          groupConfirmation.forget();
           toast({ title: "Scheduled message updated", tone: "success" });
         }}
       />

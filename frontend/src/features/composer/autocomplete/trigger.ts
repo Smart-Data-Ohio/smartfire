@@ -29,7 +29,7 @@ function boundaryBefore(text: string, index: number): boolean {
 const MENTION_QUERY = /^(?! )[^\n@[\]]{0,50}$/;
 
 /** A finished group word: what follows it is the message. */
-const GROUP_DONE = /^(?:channel|here|everyone)\s/;
+const GROUP_DONE = /^(?:channel|here|everyone)\W/;
 
 const EMOJI_QUERY = /^[a-z0-9_+-]{2,40}$/i;
 

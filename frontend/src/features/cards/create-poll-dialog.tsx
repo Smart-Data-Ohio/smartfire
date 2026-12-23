@@ -292,6 +292,9 @@ function CreatePollForm({
   const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
 
+  // What's being checked is what is sent.
+  const locked = busy || groupConfirmation.checking || groupConfirmation.asking;
+
   const dirty =
     question !== startQuestion ||
     options.length !== MIN_OPTIONS ||
@@ -318,7 +321,7 @@ function CreatePollForm({
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
-    if (busy) return;
+    if (locked) return;
 
     const found = pollProblems(
       question,
@@ -425,6 +428,7 @@ function CreatePollForm({
         value={question}
         placeholder="What should we have for lunch?"
         maxLength={2000}
+        readOnly={locked}
         data-autofocus
         error={problems.question}
         attempt={attempt}
@@ -433,7 +437,7 @@ function CreatePollForm({
           setProblems((current) => ({ ...current, question: undefined }));
         }}
       />
-      <fieldset className="create-poll-options" disabled={busy}>
+      <fieldset className="create-poll-options" disabled={locked}>
         <legend className="create-poll-legend">Options</legend>
         {options.map((option, index) => (
           // Options have no identity but their place while drafting.
@@ -524,7 +528,12 @@ function CreatePollForm({
         <Button variant="secondary" onClick={() => onOpenChange(false)}>
           Cancel
         </Button>
-        <Button type="submit" variant="primary" loading={busy} loadingLabel="Posting">
+        <Button
+          type="submit"
+          variant="primary"
+          loading={busy || groupConfirmation.checking}
+          loadingLabel="Posting"
+        >
           Post poll
         </Button>
       </div>

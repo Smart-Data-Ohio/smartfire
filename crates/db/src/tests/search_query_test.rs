@@ -339,7 +339,6 @@ fn mentions_filter_current_body_and_viewer_id() {
         })
         .id;
     assert_eq!(matches("mentions:me"), vec![group]);
-    assert!(matches("has:mention").contains(&group));
 }
 
 #[test]

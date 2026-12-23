@@ -1,6 +1,7 @@
 //! app/services/activity_items/recorder.rb. Known sources authorize recipients;
 //! the board opener caller may bypass the source check after authorizing its roster.
-use crate::{ActivityItem, Error, Result, Tx, User, WorkThreadEvent};
+use crate::sql::CachedStatements;
+use crate::{ActivityItem, Error, Message, Result, Tx, User, WorkThreadEvent};
 use rusqlite::params;
 use std::collections::{HashMap, HashSet};
 
@@ -236,46 +237,76 @@ impl ActivityItem {
         Self::record_with_facts(tx, &user, facts, event_type, authorization)
     }
 
-    /// Records a message activity item for one authorized candidate, optionally already marked
-    /// read when the recipient is live-connected and caught up on the root message.
-    pub(crate) fn record_message_for_recipient(
+    /// Records a message for its authorized candidates, optionally already marked read for one who
+    /// is live-connected and caught up on the root message. A group mention can bring a whole
+    /// room, so what they share is read once.
+    pub(crate) fn record_message_for_recipients(
         tx: &mut Tx<'_>,
-        user_id: i64,
-        message_id: i64,
-        event_type: &str,
-        already_read: bool,
-    ) -> Result<Option<Self>> {
-        let event_type = super::ActivityEventType::parse(event_type)?;
+        message: &Message,
+        candidates: &[super::message_recorder::MessageCandidate],
+    ) -> Result<Vec<Self>> {
+        let mut items = Vec::new();
+        if candidates.is_empty() {
+            return Ok(items);
+        }
+        let authorization = super::SourceAuthorization::CallerAuthorized;
         let Some(facts) = source_facts(
             tx,
-            ActivitySource::Message(message_id),
-            super::SourceAuthorization::CallerAuthorized,
+            ActivitySource::Message(message.id),
+            authorization,
             Some(&PersistedBudgetNoticeReader),
         )?
         else {
-            return Ok(None);
+            return Ok(items);
         };
-        let Some(user) = User::find_by_id(tx.conn(), user_id)? else {
-            return Ok(None);
-        };
-        if !Self::can_record_for_recipient(
-            &user,
-            &facts,
-            super::SourceAuthorization::CallerAuthorized,
-        ) {
-            return Ok(None);
+        let ids: Vec<i64> = candidates
+            .iter()
+            .map(|candidate| candidate.user_id)
+            .collect();
+        let users: HashMap<i64, User> = User::where_ids(tx.conn(), &ids)?
+            .into_iter()
+            .map(|user| (user.id, user))
+            .collect();
+        let ignoring: HashSet<i64> =
+            super::super::ignore_policy::blockers_of(tx.conn(), message.creator_id)?
+                .into_iter()
+                .collect();
+        for candidate in candidates {
+            let event_type = super::ActivityEventType::parse(candidate.event_type)?;
+            let Some(user) = users
+                .get(&candidate.user_id)
+                .filter(|user| Self::can_record_for_recipient(user, &facts, authorization))
+            else {
+                continue;
+            };
+            let item = if ignoring.contains(&user.id) {
+                None
+            } else {
+                Self::record_visible_for_recipient(
+                    tx,
+                    user.id,
+                    facts.source_type,
+                    facts.source_id,
+                    facts.thread_id,
+                    event_type.as_str(),
+                    Some(user),
+                    candidate.already_read,
+                )?
+            };
+            Self::publish_recording_for_user(
+                tx,
+                user,
+                &super::ActivityItemRecorded {
+                    id: item.as_ref().map_or(0, |item| item.id),
+                    user_id: user.id,
+                    room_id: Some(message.room_id),
+                    source_type: facts.source_type.into(),
+                    source_id: facts.source_id,
+                },
+            );
+            items.extend(item);
         }
-        let thread = facts.thread_id;
-        Self::record_authorized_with_recipient(
-            tx,
-            user.id,
-            facts.source_type,
-            facts.source_id,
-            thread,
-            event_type.as_str(),
-            Some(&user),
-            already_read,
-        )
+        Ok(items)
     }
 
     fn record_with_facts(
@@ -478,7 +509,7 @@ impl ActivityItem {
             }
         }
         let read_at = already_read.then(|| tx.now());
-        let inserted = tx.conn().execute(
+        let inserted = tx.conn().execute_cached(
             "INSERT INTO activity_items(user_id,source_type,source_id,event_type,read_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT(user_id,source_type,source_id) DO NOTHING",
             params![user_id, source_type, source_id, event_type, read_at, tx.now(), tx.now()],
         )?;

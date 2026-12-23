@@ -882,7 +882,14 @@ async fn check_group_mentions(c: &mut Ctx) -> Result {
     let (_, room) = set_room(c).await?;
     features::active_human(c)?;
     let input: api::CheckGroupMentions = body(c).await?;
-    if input.markdown_source.chars().count() > campfire_db::message::SOURCE_LIMIT {
+    if [
+        Some(&input.markdown_source),
+        input.previous_markdown_source.as_ref(),
+    ]
+    .into_iter()
+    .flatten()
+    .any(|source| source.chars().count() > campfire_db::message::SOURCE_LIMIT)
+    {
         return Err(too_long(c));
     }
     let author = concerns::require_current_user(c)?.id;
@@ -916,6 +923,11 @@ async fn check_group_mentions(c: &mut Ctx) -> Result {
                             || !room.direct();
                     }
                 }
+            }
+            if let Some(previous) = &input.previous_markdown_source
+                && !message_group_mentions::adds_kind(previous, &input.markdown_source)?
+            {
+                return Ok(Audience::default());
             }
             // A new thread has no followers yet, except a direct room's, which enrolls everyone.
             if starts_empty {

@@ -1294,6 +1294,7 @@ describe("group mention confirmation", () => {
     vi.spyOn(composerActions, "slashCommands").mockResolvedValue([
       { ...remind, name: "me" },
       { ...remind, name: "remind" },
+      { ...remind, name: "status" },
     ]);
 
     const run = vi
@@ -1308,13 +1309,20 @@ describe("group mention confirmation", () => {
     fireEvent.change(input, { target: { value: "    /me @everyone now" } });
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
     await screen.findByRole("alertdialog", { name: "Notify 6 people?" });
-    expect(check).toHaveBeenCalledWith(ROOM, null, "@everyone now", null);
+    expect(check).toHaveBeenCalledWith(ROOM, null, "@everyone now", null, null);
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(run).not.toHaveBeenCalled();
     fireEvent.change(input, { target: { value: "/remind in 5 minutes @everyone" } });
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await screen.findByRole("alertdialog", { name: "Notify 6 people?" });
+    expect(check).toHaveBeenLastCalledWith(ROOM, null, "in 5 minutes @everyone", null, null);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(run).not.toHaveBeenCalled();
+    // A status posts nothing.
+    fireEvent.change(input, { target: { value: "/status 🚂 off to see @everyone" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
     await waitFor(() => expect(run).toHaveBeenCalledOnce());
-    expect(check).toHaveBeenCalledOnce();
+    expect(check).toHaveBeenCalledTimes(2);
   });
   it("says the message wasn't sent when its author left before the check came back", async () => {
     const answer = Promise.withResolvers<GroupMentionCheck>();
@@ -1325,6 +1333,7 @@ describe("group mention confirmation", () => {
     fireEvent.change(input, { target: { value: "Heads up @channel now" } });
     fireEvent.keyDown(input, { key: "Enter" });
     expect(input).toHaveProperty("readOnly", true);
+    expect(view.container.querySelector(".composer-held")?.hasAttribute("inert")).toBe(true);
     view.unmount();
     await act(async () => answer.resolve({ kinds: ["channel"], count: 6, confirm: true }));
     expect(send).not.toHaveBeenCalled();

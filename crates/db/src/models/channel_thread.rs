@@ -1386,7 +1386,7 @@ impl ChannelThread {
             room_memberships.insert(membership.user_id, membership);
         }
         let mention_ids: HashSet<i64> = message
-            .mentionees(conn, rich_text)?
+            .pushed_mentionees(conn, rich_text)?
             .into_iter()
             .map(|user| user.id)
             .collect();

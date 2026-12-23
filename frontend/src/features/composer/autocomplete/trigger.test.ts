@@ -32,6 +32,8 @@ describe("findTrigger", () => {
     expect(at("@here|")).toMatchObject({ kind: "mention", query: "here" });
     expect(at("@here |")).toBeNull();
     expect(at("@channel lunch|")).toBeNull();
+    expect(at("@everyone!|")).toBeNull();
+    expect(at("@here, look|")).toBeNull();
     expect(at("@Channel Smith|")).toMatchObject({ query: "Channel Smith" });
   });
 

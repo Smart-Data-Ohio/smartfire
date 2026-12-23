@@ -44,9 +44,8 @@ pub fn resolve(
     source: &str,
     now: Timestamp,
 ) -> Result<Audience> {
-    let kinds = group_mentions(source).map_err(|error| crate::Error::Other(error.to_string()))?;
     let mut audience = Audience {
-        kinds,
+        kinds: kinds(source)?,
         recipients: Vec::new(),
     };
     if audience.kinds.is_empty() || !person(conn, author)? {
@@ -125,6 +124,16 @@ fn thread_followers(conn: &Connection, room_id: i64, thread_id: i64) -> Result<H
     .collect())
 }
 
+/// Whether `source` mentions a group `previous` didn't.
+pub fn adds_kind(previous: &str, source: &str) -> Result<bool> {
+    let previous = kinds(previous)?;
+    Ok(kinds(source)?.iter().any(|kind| !previous.contains(kind)))
+}
+
+fn kinds(source: &str) -> Result<Vec<GroupMention>> {
+    group_mentions(source).map_err(|error| crate::Error::Other(error.to_string()))
+}
+
 pub fn enabled(conn: &Connection, message_id: i64) -> Result<bool> {
     let (enabled, author, excluded): (Option<bool>, i64, bool) = conn.query_row(
         "SELECT group_mentions_enabled, creator_id, system_note OR forwarded_at IS NOT NULL OR forwarded_from_message_id IS NOT NULL OR EXISTS (SELECT 1 FROM channel_webhook_messages WHERE message_id=messages.id) OR EXISTS (SELECT 1 FROM slack_import_records WHERE record_type='Message' AND record_id=messages.id) FROM messages WHERE id=?",
@@ -145,9 +154,8 @@ pub fn reconcile(tx: &mut Tx<'_>, message: &Message, previous_source: Option<&st
         return Ok(());
     }
     let source = message.markdown_source.as_deref().unwrap_or("");
-    let previous = group_mentions(previous_source.unwrap_or(""))
-        .map_err(|error| crate::Error::Other(error.to_string()))?;
-    let current = group_mentions(source).map_err(|error| crate::Error::Other(error.to_string()))?;
+    let previous = kinds(previous_source.unwrap_or(""))?;
+    let current = kinds(source)?;
     for kind in previous.iter().filter(|kind| !current.contains(kind)) {
         tx.conn().execute(
             "DELETE FROM message_group_mentions WHERE message_id=? AND kind=?",
@@ -169,20 +177,21 @@ pub fn reconcile(tx: &mut Tx<'_>, message: &Message, previous_source: Option<&st
             .filter(|(kind, _)| !previous.contains(kind))
         {
             tx.conn().execute_cached(
-                "INSERT INTO message_group_mentions(message_id,kind,user_id) VALUES (?,?,?)",
-                params![message.id, kind.name(), user],
+                "INSERT INTO message_group_mentions(message_id,kind,user_id,added_by_edit) VALUES (?,?,?,?)",
+                params![message.id, kind.name(), user, previous_source.is_some()],
             )?;
         }
     }
     Ok(())
 }
 
-/// The saved audience still in the room, as for a personal mention.
-pub fn recipients(conn: &Connection, message: &Message) -> Result<Vec<User>> {
+/// The saved audience still in the room, as for a personal mention. For a push, only what the
+/// message was sent with: an edit adds a group mention quietly, even before the push goes out.
+pub fn recipients(conn: &Connection, message: &Message, push: bool) -> Result<Vec<User>> {
     let ids = crate::sql::query_all(
         conn,
-        "SELECT DISTINCT user_id FROM message_group_mentions WHERE message_id=? ORDER BY user_id",
-        [message.id],
+        "SELECT DISTINCT user_id FROM message_group_mentions WHERE message_id=? AND NOT (? AND added_by_edit) ORDER BY user_id",
+        params![message.id, push],
         |r| r.get(0),
     )?;
     super::message::mentionees_in_room(conn, message.room_id, &ids)

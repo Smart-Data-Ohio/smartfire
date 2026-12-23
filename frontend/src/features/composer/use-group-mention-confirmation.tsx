@@ -11,6 +11,8 @@ export interface GroupMentionTarget {
   readonly roomId: number;
   readonly threadId: number | null;
   readonly newThread?: GroupMentionNewThread | undefined;
+  /** What an edit starts from: it asks only about a group word it adds. */
+  readonly previous?: string;
 }
 
 interface Pending {
@@ -21,19 +23,10 @@ interface Pending {
 
 const CHECK_TIMEOUT_MS = 3000;
 
-const GROUP_WORD = /(?<![\w\\@])@(channel|here|everyone)\b/g;
-
-const groupWords = (source: string): readonly string[] => source.match(GROUP_WORD) ?? [];
+const GROUP_WORD = /(?<![\w\\@])@(channel|here|everyone)\b/;
 
 /** Only a lexical prefilter: the server owns Markdown parsing and the notification threshold. */
-export const hasGroupMention = (source: string): boolean => groupWords(source).length > 0;
-
-/** Whether `after` has a group word `before` didn't. */
-export function addsGroupMention(before: string, after: string): boolean {
-  const known = new Set(groupWords(before));
-
-  return groupWords(after).some((word) => !known.has(word));
-}
+export const hasGroupMention = (source: string): boolean => GROUP_WORD.test(source);
 
 interface GroupMentionConfirmationOptions {
   /** Where focus goes when the question closes. */
@@ -106,6 +99,7 @@ export function useGroupMentionConfirmation({
           target.threadId,
           source,
           target.newThread ?? null,
+          target.previous ?? null,
         ),
         new Promise<never>((_, reject) => {
           timer = setTimeout(

@@ -116,7 +116,10 @@ it("asks before sending a scheduled group mention now", async () => {
   mutations.landScheduledPage(
     "pending",
     {
-      scheduledMessages: [{ ...item, markdownSource: "@channel lunch" }],
+      scheduledMessages: [
+        { ...item, markdownSource: "@channel lunch" },
+        { ...item, id: 9, markdownSource: "@channel lunch" },
+      ],
       conversations: [],
       nextCursor: null,
     },
@@ -131,11 +134,22 @@ it("asks before sending a scheduled group mention now", async () => {
   });
 
   renderPage();
-  fireEvent.click(await screen.findByRole("button", { name: "Send now" }));
+  const [first] = await screen.findAllByRole("button", { name: "Send now" });
+
+  if (first === undefined) throw new Error("missing the first message");
+  fireEvent.click(first);
   const question = await screen.findByRole("alertdialog", { name: "Notify 6 people?" });
   expect(send).not.toHaveBeenCalled();
   fireEvent.click(within(question).getByRole("button", { name: "Send" }));
   await waitFor(() => expect(send).toHaveBeenCalledWith(4));
+
+  // One that says the same is asked about on its own.
+  const second = screen.getAllByRole("button", { name: "Send now" }).at(-1);
+
+  if (second === undefined) throw new Error("missing the second message");
+  fireEvent.click(second);
+  await screen.findByRole("alertdialog", { name: "Notify 6 people?" });
+  expect(send).toHaveBeenCalledOnce();
 });
 
 it("shows a scheduled file on the page and sends that draft now", async () => {

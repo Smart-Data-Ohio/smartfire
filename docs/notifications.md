@@ -186,9 +186,10 @@ message, which everyone in it follows. Automatic calendar announcements, publish
 announcement copies, and messages that arrive by email keep group words literal.
 
 Before sending or scheduling a message that would notify six or more distinct people,
-the composer asks for confirmation and names the count. Send now asks too, and so does an edit
-to a scheduled message that adds a group word. Cancel keeps the draft, attachments, and reply.
+the composer asks for confirmation and names the count. `/me`, `/shrug`, `/remind`, polls and
+Send now ask too, and so does an edit to a scheduled message that adds a group mention. Cancel keeps the draft, attachments, and reply.
 Scheduling shows the current count; the audience is resolved when the message is sent.
 The saved audience stays fixed while that mention kind remains in the message. Adding a
-kind on edit updates Activity without push; removing it clears its unread Activity.
+kind on edit updates Activity without push, even when the message's own push is still waiting.
+Removing it clears its unread Activity.
 Do not disturb and quiet hours silence push under the same rules as personal mentions.

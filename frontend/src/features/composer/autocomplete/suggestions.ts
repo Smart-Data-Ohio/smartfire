@@ -95,6 +95,15 @@ export function clearCommandCache(): void {
   commandCache.clear();
 }
 
+function groupHint(online: boolean, inThread: boolean): string {
+  if (inThread)
+    return online
+      ? "Notify this thread's followers who are online"
+      : "Notify this thread's followers";
+
+  return `Notify ${online ? "people online" : "everyone"} in this room`;
+}
+
 export async function mentionSuggestions(
   roomId: number,
   query: string,
@@ -104,17 +113,24 @@ export async function mentionSuggestions(
 
   const groups: Suggestion[] = [];
 
+  const typed = query.trim().toLowerCase();
+
   for (const name of ["channel", "here", "everyone"]) {
-    if (!name.startsWith(query.trim().toLowerCase())) continue;
+    if (!name.startsWith(typed)) continue;
     groups.push({
       kind: "group",
       key: `group-${name}`,
       insert: `@${name}`,
-      hint: `Notify ${name === "here" ? "people online" : "everyone"} in this ${inThread ? "thread" : "room"}`,
+      hint: groupHint(name === "here", inThread),
     });
   }
 
+  // Its whole name typed out means the group, not a Theresa.
+  const [exact] = groups;
+  const first = exact?.key === `group-${typed}` ? groups.splice(0, 1) : [];
+
   return [
+    ...first,
     ...found.slice(0, MAX_SUGGESTIONS).map((entry): Suggestion => ({
       kind: "mention",
       key: `user-${entry.user.id}`,

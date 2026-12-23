@@ -408,6 +408,8 @@ pub struct ScheduledMessageRemoved {
 #[ts(export)]
 pub struct CheckGroupMentions {
     pub markdown_source: String,
+    /// What an edit starts from: only a group word it adds is asked about.
+    pub previous_markdown_source: Option<String>,
     pub thread_id: Option<i64>,
     pub new_thread: Option<GroupMentionNewThread>,
 }

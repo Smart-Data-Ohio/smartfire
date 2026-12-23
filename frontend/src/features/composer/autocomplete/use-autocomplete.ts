@@ -188,15 +188,16 @@ export function useAutocomplete(
   const pendingMention = active && kind === "mention" && current?.query !== query;
   let items = current?.items ?? [];
 
-  // Keep matching people available through the debounce and request, even for a quick Enter.
+  // Keep matches available through the debounce and request, even for a quick Enter.
   if (pendingMention) {
     const needle = query.trim().toLowerCase();
 
     items = items.filter(
       (item) =>
-        item.kind === "mention" &&
-        (item.user.name.toLowerCase().includes(needle) ||
-          item.user.accountName.toLowerCase().includes(needle)),
+        (item.kind === "group" && item.insert.startsWith(`@${needle}`)) ||
+        (item.kind === "mention" &&
+          (item.user.name.toLowerCase().includes(needle) ||
+            item.user.accountName.toLowerCase().includes(needle))),
     );
   }
 

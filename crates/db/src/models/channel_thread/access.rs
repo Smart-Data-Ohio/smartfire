@@ -94,6 +94,25 @@ impl ChannelThread {
         )?)
     }
 
+    /// Which of `user_ids` pass `readable_by`.
+    pub(crate) fn readers_among(
+        conn: &Connection,
+        thread_id: i64,
+        user_ids: &[i64],
+    ) -> Result<std::collections::HashSet<i64>> {
+        Ok(query_all(
+            conn,
+            &format!(
+                "SELECT candidate.value FROM json_each(?2) candidate WHERE {}",
+                readable_by_sql("?1", "candidate.value")
+            ),
+            rusqlite::params![thread_id, serde_json::json!(user_ids).to_string()],
+            |row| row.get(0),
+        )?
+        .into_iter()
+        .collect())
+    }
+
     pub fn access_members(&self, conn: &Connection) -> Result<Vec<ThreadAccessMembership>> {
         if self.visibility != ThreadVisibility::Private {
             return Err(ThreadAccessError::NotPrivate.into());

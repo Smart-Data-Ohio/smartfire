@@ -4,4 +4,8 @@ import type { GroupMentionNewThread } from "./GroupMentionNewThread";
 /**
  * Read-only group notification estimate for a draft at its current destination.
  */
-export type CheckGroupMentions = { markdownSource: string, threadId: number | null, newThread: GroupMentionNewThread | null, };
+export type CheckGroupMentions = { markdownSource: string,
+/**
+ * What an edit starts from: only a group word it adds is asked about.
+ */
+previousMarkdownSource: string | null, threadId: number | null, newThread: GroupMentionNewThread | null, };

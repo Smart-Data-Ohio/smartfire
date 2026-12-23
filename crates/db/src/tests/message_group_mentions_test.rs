@@ -115,6 +115,11 @@ fn group_mentions_snapshot_eligibility_and_edit_activity() {
             .iter()
             .all(|e| !format!("{e:?}").contains("PushMessageJob"))
     );
+    // The message's own push may still be waiting: it doesn't reach whom an edit added.
+    let pushed = |m: &Message| t.read(|c| m.pushed_mentionees(c, &BasicRichText)).len();
+    assert_eq!(pushed(&m), 0);
+    let m = edit(&t, post(&t, "@channel", None), "@channel @everyone");
+    assert_eq!(pushed(&m), 3);
 }
 
 #[test]
