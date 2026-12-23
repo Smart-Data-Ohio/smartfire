@@ -6,7 +6,7 @@ import {
   Outlet,
   RouterProvider,
 } from "@tanstack/react-router";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ScheduledMessage } from "../../gen/ScheduledMessage.ts";
 import type { SyncEvent } from "../../gen/SyncEvent.ts";
@@ -15,8 +15,11 @@ import type { ScheduledListKey } from "../../store/scheduled.ts";
 import { scheduledListOf } from "../../store/scheduled.ts";
 import { initialState } from "../../store/state.ts";
 import { mutations, store } from "../../store/store.ts";
+import { composerActions } from "../../sync/composer-actions.ts";
 import { actions } from "../../sync/runtime.ts";
 import { ScheduledPage } from "./scheduled-page.tsx";
+// The page loads the editor on first use; loading it here keeps that out of the test's time.
+import "./edit-scheduled-dialog.tsx";
 
 const item = {
   id: 4,
@@ -109,6 +112,90 @@ function renderPage() {
 
   return router;
 }
+
+it("asks before sending a scheduled group mention now", async () => {
+  vi.spyOn(actions.scheduled, "load").mockResolvedValue(undefined);
+  mutations.landScheduledPage(
+    "pending",
+    {
+      scheduledMessages: [
+        { ...item, markdownSource: "@channel lunch" },
+        { ...item, id: 9, markdownSource: "@channel lunch" },
+      ],
+      conversations: [],
+      nextCursor: null,
+    },
+    "replace",
+    scheduledListOf(store.getState(), "pending").generation,
+  );
+  const send = vi.spyOn(actions.scheduled, "sendNow").mockResolvedValue("sent");
+  vi.spyOn(composerActions, "checkGroupMentions").mockResolvedValue({
+    kinds: ["channel"],
+    count: 6,
+    confirm: true,
+  });
+
+  renderPage();
+  const [first] = await screen.findAllByRole("button", { name: "Send now" });
+
+  if (first === undefined) throw new Error("missing the first message");
+  fireEvent.click(first);
+  const question = await screen.findByRole("alertdialog", { name: "Notify 6 people?" });
+  expect(send).not.toHaveBeenCalled();
+  fireEvent.click(within(question).getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(send).toHaveBeenCalledWith(4));
+
+  // One that says the same is asked about on its own.
+  const second = screen.getAllByRole("button", { name: "Send now" }).at(-1);
+
+  if (second === undefined) throw new Error("missing the second message");
+  fireEvent.click(second);
+  await screen.findByRole("alertdialog", { name: "Notify 6 people?" });
+  expect(send).toHaveBeenCalledOnce();
+});
+
+it("asks again about a group an edit adds once a failed save's editor is closed", async () => {
+  vi.spyOn(actions.scheduled, "load").mockResolvedValue(undefined);
+  mutations.landScheduledPage(
+    "pending",
+    {
+      scheduledMessages: [{ ...item, attachments: [], markdownSource: "lunch" }],
+      conversations: [],
+      nextCursor: null,
+    },
+    "replace",
+    scheduledListOf(store.getState(), "pending").generation,
+  );
+  const update = vi.spyOn(actions.scheduled, "update").mockRejectedValue(new Error("Offline"));
+  vi.spyOn(composerActions, "checkGroupMentions").mockResolvedValue({
+    kinds: ["channel"],
+    count: 6,
+    confirm: true,
+  });
+  renderPage();
+
+  const addGroup = async () => {
+    fireEvent.click(await screen.findByRole("button", { name: "Edit message" }));
+    const input = await screen.findByRole("textbox", { name: "Message" });
+    fireEvent.change(input, { target: { value: "@channel lunch" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+    return screen.findByRole("alertdialog", { name: "Notify 6 people?" });
+  };
+
+  const question = await addGroup();
+  const editor = screen.getByRole("dialog", { name: "Edit scheduled message" });
+  // What was asked about is what gets saved: nothing in the form changes meanwhile.
+  expect(editor.querySelector(".scheduled-edit-held")?.hasAttribute("inert")).toBe(true);
+  fireEvent.click(within(question).getByRole("button", { name: "Schedule" }));
+  await waitFor(() => expect(update).toHaveBeenCalledOnce());
+  await screen.findByText("Offline");
+  expect(editor.querySelector(".scheduled-edit-held")?.hasAttribute("inert")).toBe(false);
+  fireEvent.click(within(editor).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull());
+  await addGroup();
+  expect(update).toHaveBeenCalledOnce();
+});
 
 it("shows a scheduled file on the page and sends that draft now", async () => {
   vi.spyOn(actions.scheduled, "load").mockResolvedValue(undefined);

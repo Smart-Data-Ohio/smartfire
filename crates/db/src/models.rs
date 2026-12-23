@@ -203,3 +203,5 @@ pub mod soundboard;
 pub mod sticker;
 
 pub mod mcp_events;
+
+pub mod message_group_mentions;

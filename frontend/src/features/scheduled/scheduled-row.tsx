@@ -36,11 +36,18 @@ interface ScheduledMenuItemsProps {
   readonly item: ScheduledMessage;
   /** "Send now" is on its way for this one. */
   readonly sending: boolean;
+  /** Another one is being checked before it's sent: one at a time. */
+  readonly sendHeld?: boolean;
   readonly handlers: ScheduledRowHandlers;
 }
 
 /** The row's menu (a long press, a right click, Shift+F10): the hover actions, or View message. */
-export function ScheduledMenuItems({ item, sending, handlers }: ScheduledMenuItemsProps) {
+export function ScheduledMenuItems({
+  item,
+  sending,
+  sendHeld = false,
+  handlers,
+}: ScheduledMenuItemsProps) {
   if (scheduledSection(item) === "past") {
     return (
       <MenuItem icon="arrow-up-right" onSelect={() => handlers.onView(item)}>
@@ -58,7 +65,7 @@ export function ScheduledMenuItems({ item, sending, handlers }: ScheduledMenuIte
       </MenuItem>
       <MenuItem
         icon="send"
-        disabled={busy || !item.sendable}
+        disabled={busy || sendHeld || !item.sendable}
         onSelect={() => handlers.onSendNow(item)}
       >
         Send now
@@ -81,6 +88,8 @@ interface ScheduledRowProps {
   readonly motion: RowMotion;
   /** "Send now" is on its way for this one. */
   readonly sending: boolean;
+  /** Another one is being checked before it's sent: one at a time. */
+  readonly sendHeld?: boolean;
   readonly handlers: ScheduledRowHandlers;
 }
 
@@ -135,6 +144,7 @@ export function ScheduledRow({
   now,
   motion,
   sending,
+  sendHeld = false,
   handlers,
 }: ScheduledRowProps) {
   const section = scheduledSection(item);
@@ -203,7 +213,7 @@ export function ScheduledRow({
               className="scheduled-send-now"
               loading={busy}
               loadingLabel="Sending"
-              disabled={!item.sendable}
+              disabled={sendHeld || !item.sendable}
               onClick={() => handlers.onSendNow(item)}
             >
               Send now

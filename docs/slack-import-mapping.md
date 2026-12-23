@@ -105,3 +105,7 @@ Undo is last-in, first-out per conversation. A run cannot be undone while a late
 ## Known limitations
 
 Files, custom emoji images, user avatars, canvases, huddles, channel topics, and scheduled or draft messages are not imported. Bot attachment payloads survive only as quoted text. Forward catch-up re-reads the last 30 days of top-level history (and replies on parents inside that lookback window); new replies on threads whose parent is older than 30 days are not refetched during a forward catch-up. Undo preserves rooms, threads, and placeholder users that gained newer activity after the import.
+
+Imported `@channel`, `@here`, and `@everyone` remain literal text, including after edits.
+They do not create group mention snapshots or notify current members of the destination.
+New messages typed by people can use these words under Smartfire's group mention rules.

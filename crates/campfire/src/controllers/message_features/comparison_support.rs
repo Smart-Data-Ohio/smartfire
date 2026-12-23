@@ -78,15 +78,17 @@ pub(super) fn same_row(actual: &Value, expected: &Value, context: &str) {
         return;
     }
     let expected_columns = expected.as_object().unwrap();
+    // Group mention provenance has no Rails counterpart, including on newly authored rows.
     let actual_columns = actual
         .as_object()
         .unwrap()
         .iter()
         .filter(|(key, value)| {
             expected_columns.contains_key(*key)
-                || !(POST_RAILS_COLUMNS.contains(&key.as_str())
-                    && (value.is_null()
-                        || (key.as_str() == "spoiler" && value.as_i64() == Some(0))))
+                || (key.as_str() != "group_mentions_enabled"
+                    && !(POST_RAILS_COLUMNS.contains(&key.as_str())
+                        && (value.is_null()
+                            || (key.as_str() == "spoiler" && value.as_i64() == Some(0)))))
         })
         .count();
     assert_eq!(actual_columns, expected_columns.len(), "{context} columns");

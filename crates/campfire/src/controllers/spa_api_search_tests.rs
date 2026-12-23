@@ -641,4 +641,21 @@ async fn search_mentions_use_persisted_user_identity_and_current_body() {
             .await,
     );
     assert!(current.messages.is_empty());
+
+    // A group mention is found whether or not it notified anyone, so that doesn't show.
+    let group = post(&mut david, DESIGNERS, 213, "groupword @channel").await;
+    a.db()
+        .write(|tx| {
+            tx.conn()
+                .execute("DELETE FROM message_group_mentions", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let found: api::SearchResults = parse(
+        &david
+            .send(get("/api/v1/search?q=groupword&has=mention"))
+            .await,
+    );
+    assert_eq!(ids(&found), [group.id]);
 }

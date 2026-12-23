@@ -9,6 +9,7 @@ import { Dialog } from "../../ui/dialog.tsx";
 import { useOpenedOnce } from "../../ui/opened-once.ts";
 import { toast } from "../../ui/toast-store.ts";
 import { LazyCustomTimeDialog } from "../composer/schedule/lazy-custom-time-dialog.tsx";
+import { useGroupMentionConfirmation } from "../composer/use-group-mention-confirmation.tsx";
 import { conversationText } from "../destinations/conversation-label.tsx";
 import { type MotionRow, useListMotion } from "../destinations/list-motion.ts";
 import { PageFrame } from "../destinations/page-frame.tsx";
@@ -107,6 +108,9 @@ export function ScheduledPage() {
   const [rescheduling, setRescheduling] = useState<ScheduledMessage | null>(null);
   const [cancelling, setCancelling] = useState<ScheduledMessage | null>(null);
   const [menu, setMenu] = useState<{ request: PointMenuRequest; itemId: number } | null>(null);
+  const groupConfirmation = useGroupMentionConfirmation();
+  // The editor's own: closing it takes back only what it asked.
+  const editConfirmation = useGroupMentionConfirmation();
   const keyOf = (row: ScheduledEntry) => row.message.id;
 
   const pendingRows = useListMotion(
@@ -144,7 +148,13 @@ export function ScheduledPage() {
         });
       }
     },
-    onSendNow: (item) => {
+    onSendNow: async (item) => {
+      const target = { roomId: item.roomId, threadId: item.threadId, scheduledId: item.id };
+
+      if (!(await groupConfirmation.request(target, item.markdownSource, "Send"))) return;
+      // The answer was for this one: another may say the same.
+      groupConfirmation.forget();
+
       setSending((ids) => new Set([...ids, item.id]));
       actions.scheduled
         .sendNow(item.id)
@@ -188,6 +198,7 @@ export function ScheduledPage() {
       now={now}
       motion={row.motion}
       sending={sending.has(row.key)}
+      sendHeld={groupConfirmation.checking}
       handlers={handlers}
     />
   );
@@ -253,15 +264,39 @@ export function ScheduledPage() {
           <ScheduledMenuItems
             item={menuItem}
             sending={sending.has(menuItem.id)}
+            sendHeld={groupConfirmation.checking}
             handlers={handlers}
           />
         </PointMenu>
       )}
+      {groupConfirmation.dialog}
+      {editConfirmation.dialog}
       <LazyEditDialog
         item={editing}
-        onClose={() => setEditing(null)}
+        onClose={() => {
+          editConfirmation.cancel();
+          editConfirmation.forget();
+          setEditing(null);
+        }}
         onSave={async (item, edit) => {
+          const source = edit.markdownSource ?? item.markdownSource;
+
+          const target = {
+            roomId: item.roomId,
+            threadId: item.threadId,
+            previous: item.markdownSource,
+            scheduledId: item.id,
+          };
+
+          if (
+            source !== item.markdownSource &&
+            !(await editConfirmation.request(target, source, "Schedule"))
+          ) {
+            throw new Error("Your changes aren't saved yet.");
+          }
+
           await actions.scheduled.update(item.id, edit);
+          editConfirmation.forget();
           toast({ title: "Scheduled message updated", tone: "success" });
         }}
       />

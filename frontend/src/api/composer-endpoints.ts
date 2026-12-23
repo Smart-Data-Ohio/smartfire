@@ -5,6 +5,8 @@
 import { Effect } from "effect";
 import type { CommandValues } from "../gen/CommandValues.ts";
 import type { CreateScheduledMessage } from "../gen/CreateScheduledMessage.ts";
+import type { GroupMentionCheck } from "../gen/GroupMentionCheck.ts";
+import type { GroupMentionNewThread } from "../gen/GroupMentionNewThread.ts";
 import type { IconList } from "../gen/IconList.ts";
 import type { MessagePreview } from "../gen/MessagePreview.ts";
 import type { ScheduledMessage } from "../gen/ScheduledMessage.ts";
@@ -14,7 +16,8 @@ import type { SlashCommandList } from "../gen/SlashCommandList.ts";
 import type { SlashCommandResult } from "../gen/SlashCommandResult.ts";
 import type { UpdateScheduledMessage } from "../gen/UpdateScheduledMessage.ts";
 import type { UserSuggestionList } from "../gen/UserSuggestionList.ts";
-import { call, get, noContent, wire } from "./call.ts";
+import { call, get, guarded, noContent, wire } from "./call.ts";
+import { arrayOf, type Guard, isBoolean, isInt, literal, nullOr, struct } from "./json.ts";
 
 /** `GET /autocomplete/users?roomId=&query=`: people to `@`-mention, members of the room first. */
 export const suggestUsers = Effect.fn("api.suggestUsers")(function* (
@@ -152,5 +155,31 @@ export const sendScheduledNow = Effect.fn("api.sendScheduledNow")(function* (
   return yield* call(
     { method: "POST", path: `/scheduled_messages/${scheduledMessageId}/send_now` },
     wire<ScheduledMessage>(),
+  );
+});
+
+const isRecipientCount: Guard<number> = (value): value is number => isInt(value) && value >= 0;
+
+const isGroupMentionCheck: Guard<GroupMentionCheck> = struct({
+  kinds: arrayOf(literal(["channel", "here", "everyone"])),
+  count: nullOr(isRecipientCount),
+  confirm: isBoolean,
+});
+
+export const checkGroupMentions = Effect.fn("api.checkGroupMentions")(function* (
+  roomId: number,
+  threadId: number | null,
+  markdownSource: string,
+  newThread: GroupMentionNewThread | null = null,
+  previousMarkdownSource: string | null = null,
+  command: string | null = null,
+) {
+  return yield* call(
+    {
+      method: "POST",
+      path: `/rooms/${roomId}/messages/group_mentions`,
+      body: { markdownSource, previousMarkdownSource, command, threadId, newThread },
+    },
+    guarded(isGroupMentionCheck, "group mention check"),
   );
 });

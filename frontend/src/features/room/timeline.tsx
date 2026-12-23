@@ -13,6 +13,7 @@ import { hasCards, useCardsChunkLoaded, useCardsChunkSettled } from "../cards/ca
 import { useEditingId } from "../messages/editing-store.ts";
 import { useListEdges } from "../messages/list-edges.ts";
 import { IgnoredNotice, useIgnoredReveal } from "../messages/message-content.tsx";
+import { mentionsViewer } from "../messages/message-mentions.ts";
 import { isUnreadHeld, releaseUnread } from "../messages/unread-hold.ts";
 import { useChatSounds } from "../messages/use-chat-sounds.ts";
 import { useToday } from "../messages/use-today.ts";
@@ -69,10 +70,6 @@ function focusKey(focusMessageId: number | null, generation: number): string | n
 const NO_PENDING: readonly string[] = [];
 
 const LIST_STYLE = { display: "flex", flexDirection: "column" } as const;
-
-function mentionsViewer(bodyHtml: string, viewerId: number | null): boolean {
-  return viewerId !== null && bodyHtml.includes(`data-user-id="${viewerId}"`);
-}
 
 /** The label of the nearest day divider at or above `index`. */
 function dayAt(items: readonly TimelineItem[], index: number): string | null {
@@ -770,7 +767,7 @@ export function Timeline({ roomId, focusMessageId }: TimelineProps) {
             key={item.key}
             message={item.message}
             groupStart={item.groupStart}
-            mentionsMe={mentionsViewer(item.message.bodyHtml, viewerId)}
+            mentionsMe={mentionsViewer(item.message, viewerId)}
             focused={item.message.id === focusMessageId}
             live={created > openedAt && Date.now() - created < LIVE_WINDOW_MS}
             onNavigate={(allowEnd) => {

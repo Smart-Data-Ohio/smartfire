@@ -325,6 +325,20 @@ fn mentions_filter_current_body_and_viewer_id() {
         matches("mentions:me").is_empty(),
         "does not search stale notification rows"
     );
+    let group = t
+        .write(|tx| {
+            Message::create(
+                tx,
+                NewMessage {
+                    room_id: id("designers"),
+                    creator_id: id("kevin"),
+                    markdown_source: Some("@channel".into()),
+                    ..Default::default()
+                },
+            )
+        })
+        .id;
+    assert_eq!(matches("mentions:me"), vec![group]);
 }
 
 #[test]

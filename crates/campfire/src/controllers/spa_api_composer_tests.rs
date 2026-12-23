@@ -1710,3 +1710,178 @@ async fn a_second_generation_forward_from_before_the_fix_keeps_only_renderer_mar
         "{shown}"
     );
 }
+
+#[tokio::test]
+async fn group_mention_check_counts_the_saved_audience_and_requires_posting_access() {
+    let Some(a) = app(true).await else { return };
+    a.db().write(|tx| {
+        tx.conn().execute_batch("UPDATE memberships SET involvement='mentions'; UPDATE users SET inbox_preferences=NULL;")?;
+        for number in 0..3_i64 {
+            let user_id=990010+number;
+            tx.conn().execute("INSERT INTO users(id,name,email_address,role,status,created_at,updated_at,password_digest) SELECT ?,?,?,0,0,?,?,password_digest FROM users WHERE id=?", rusqlite::params![user_id,format!("Group {number}"),format!("group{number}@example.test"),tx.now(),tx.now(),DAVID])?;
+            campfire_db::Membership::create_default(tx,DESIGNERS,user_id)?;
+        }
+        Ok(())
+    }).await.unwrap();
+    let mut david = a.sign_in(DAVID).await;
+    let path = format!("/api/v1/rooms/{DESIGNERS}/messages/group_mentions");
+    let input = json!({"markdownSource":"@channel @here @everyone","threadId":null});
+    let reply = david.write(json_body(Method::POST, &path, &input)).await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+    let estimate: api::GroupMentionCheck = parse(&reply);
+    assert_eq!(estimate.count, Some(6));
+    assert!(estimate.confirm);
+    // An edit asks only about a group it adds: one in code mentioned nobody.
+    for (previous, confirm) in [("`@everyone`", true), ("Hi @everyone", false)] {
+        let edited =
+            json!({"markdownSource":"@everyone","previousMarkdownSource":previous,"threadId":null});
+        let reply = david.write(json_body(Method::POST, &path, &edited)).await;
+        assert_eq!(
+            parse::<api::GroupMentionCheck>(&reply).confirm,
+            confirm,
+            "{previous}"
+        );
+    }
+    // A command is asked about for what it posts: a reminder's text after its time, a shrug's
+    // with the shrug (which ends what would have been a link's definition).
+    for (command, source, confirm) in [
+        ("remind", "tomorrow@everyone", true),
+        ("remind", "in 5 minutes @everyone", true),
+        ("remind", "tomorrow mail a@everyone.com", false),
+        ("remind", "@everyone", false),
+        ("remind", "2020-01-01 09:00 @everyone", false),
+        (
+            "me",
+            "[@everyone]\n\n[@everyone]: https://example.com",
+            false,
+        ),
+        (
+            "shrug",
+            "[@everyone]\n\n[@everyone]: https://example.com",
+            true,
+        ),
+        ("status", "@everyone", false),
+    ] {
+        let typed = json!({"markdownSource":source,"command":command,"threadId":null});
+        let reply = david.write(json_body(Method::POST, &path, &typed)).await;
+        assert_eq!(
+            parse::<api::GroupMentionCheck>(&reply).confirm,
+            confirm,
+            "/{command} {source}"
+        );
+    }
+    let saved = a
+        .db()
+        .write(|tx| {
+            let message = campfire_db::Message::create(
+                tx,
+                campfire_db::NewMessage {
+                    room_id: DESIGNERS,
+                    creator_id: DAVID,
+                    markdown_source: Some("@channel @here @everyone".into()),
+                    ..Default::default()
+                },
+            )?;
+            Ok(message.mentionees(tx.conn(), tx.rich_text())?.len())
+        })
+        .await
+        .unwrap();
+    assert_eq!(estimate.count, Some(saved));
+    a.db()
+        .write(|tx| {
+            tx.conn().execute(
+                "UPDATE memberships SET involvement='muted' WHERE user_id=990010",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let reply = david.write(json_body(Method::POST, &path, &input)).await;
+    let estimate: api::GroupMentionCheck = parse(&reply);
+    assert_eq!(estimate.count, None);
+    assert!(!estimate.confirm);
+    let reply=david.write(json_body(Method::POST,&path,&json!({"markdownSource":"@everyone","threadId":null,"newThread":{"parentMessageId":null,"visibility":"public"}}))).await;
+    assert!(!parse::<api::GroupMentionCheck>(&reply).confirm);
+    let reply = david
+        .write(json_body(
+            Method::POST,
+            &path,
+            &json!({"markdownSource":"@everyone","threadId":BOARD_THREAD}),
+        ))
+        .await;
+    assert_eq!(reply.status, StatusCode::NOT_FOUND);
+    let mut kevin = a.sign_in(KEVIN).await;
+    let reply = kevin
+        .write(json_body(
+            Method::POST,
+            &format!("/api/v1/rooms/{ALL_PETS}/messages/group_mentions"),
+            &input,
+        ))
+        .await;
+    assert_eq!(reply.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn group_mention_chips_render_for_people_and_stay_literal_for_excluded_sources() {
+    let Some(a) = app(true).await else { return };
+    let results = a
+        .db()
+        .write(|tx| {
+            let mut results = Vec::new();
+            for kind in [
+                "person", "bot", "webhook", "import", "system", "html", "forward",
+            ] {
+                let mut attributes = campfire_db::NewMessage {
+                    room_id: DESIGNERS,
+                    creator_id: if kind == "bot" { DEPLOY_BOT } else { DAVID },
+                    markdown_source: Some("@channel @here @everyone".into()),
+                    ..Default::default()
+                };
+                if kind == "system" {
+                    attributes.system_note = true;
+                }
+                if kind == "html" {
+                    attributes.markdown_source = None;
+                    attributes.body = Some("@channel @here @everyone".into());
+                }
+                if kind == "webhook" {
+                    use campfire_db::models::channel_webhook::{ChannelWebhook, WebhookMessage};
+                    let (hook, _) = ChannelWebhook::create(tx, DESIGNERS, DAVID, "Group test")?;
+                    attributes.creator_id = hook.author_id;
+                    attributes.webhook = Some(WebhookMessage::Post {
+                        webhook_id: hook.id,
+                        token_digest: None,
+                        username: None,
+                        embeds: json!([]),
+                    });
+                }
+                if kind == "forward" {
+                    attributes.forwarded_at = Some(tx.now());
+                    attributes.forwarded_from_message_id = Some(ROOT_MESSAGE);
+                }
+                let message = if kind == "import" {
+                    campfire_db::Message::create_imported(tx, attributes, tx.now(), None)?
+                } else {
+                    campfire_db::Message::create(tx, attributes)?
+                };
+                results.push((
+                    kind,
+                    message.body_html(tx.conn())?.unwrap(),
+                    message.mentionees(tx.conn(), tx.rich_text())?.len(),
+                ));
+            }
+            Ok(results)
+        })
+        .await
+        .unwrap();
+    for (kind, html, count) in results {
+        if kind == "person" {
+            assert!(html.contains("data-group-mention=\"channel\""), "{html}");
+            assert!(count > 0);
+        } else {
+            assert!(!html.contains("data-group-mention"), "{kind}: {html}");
+            assert_eq!(count, 0, "{kind}");
+        }
+    }
+}

@@ -5,6 +5,7 @@ import { IconButton } from "../../../ui/icon-button.tsx";
 import { Popover } from "../../../ui/popover.tsx";
 import { toast } from "../../../ui/toast-store.ts";
 import { scheduledExcerpt } from "../../scheduled/scheduled-format.ts";
+import { useGroupMentionConfirmation } from "../use-group-mention-confirmation.tsx";
 import { LazyCustomTimeDialog } from "./lazy-custom-time-dialog.tsx";
 import { sendAtLabel } from "./presets.ts";
 import { scheduled } from "./scheduled-store.ts";
@@ -24,8 +25,9 @@ function failed(title: string) {
 export function ScheduledPopover({ items }: ScheduledPopoverProps) {
   const [editing, setEditing] = useState<ScheduledMessage | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
+  const groupConfirmation = useGroupMentionConfirmation();
 
-  if (items.length === 0 && editing === null) {
+  if (items.length === 0 && editing === null && !groupConfirmation.asking) {
     return null;
   }
 
@@ -34,6 +36,16 @@ export function ScheduledPopover({ items }: ScheduledPopoverProps) {
     work()
       .catch(failed(failure))
       .finally(() => setBusyId(null));
+  };
+
+  const sendNow = async (item: ScheduledMessage) => {
+    const target = { roomId: item.roomId, threadId: item.threadId, scheduledId: item.id };
+
+    if (await groupConfirmation.request(target, item.markdownSource, "Send")) {
+      // The answer was for this one: another may say the same.
+      groupConfirmation.forget();
+      run(item, () => scheduled.sendNow(item), "Couldn't send it now");
+    }
   };
 
   const label = `${items.length} scheduled`;
@@ -91,10 +103,8 @@ export function ScheduledPopover({ items }: ScheduledPopoverProps) {
                       icon="send"
                       label="Send now"
                       size="sm"
-                      disabled={busyId === item.id}
-                      onClick={() =>
-                        run(item, () => scheduled.sendNow(item), "Couldn't send it now")
-                      }
+                      disabled={busyId === item.id || groupConfirmation.checking}
+                      onClick={() => sendNow(item)}
                     />
                     <IconButton
                       icon="trash"
@@ -111,6 +121,7 @@ export function ScheduledPopover({ items }: ScheduledPopoverProps) {
           )}
         </div>
       </Popover>
+      {groupConfirmation.dialog}
       <LazyCustomTimeDialog
         open={editing !== null}
         onOpenChange={(open) => {

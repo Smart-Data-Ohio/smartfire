@@ -1146,3 +1146,36 @@ test("Press Enter to send and Convert emoticons toggles persist from Appearance 
     release.resolve();
   }
 });
+
+test("group mention cancel preserves the draft and Enter confirms once", async ({ page }) => {
+  let checks = 0;
+  await page.route("**/api/v1/rooms/*/messages/group_mentions", async (route) => {
+    checks += 1;
+    await route.fulfill({ json: { kinds: ["channel"], count: 6, confirm: true } });
+  });
+  let sends = 0;
+  page.on("request", (request) => {
+    if (
+      request.method() === "POST" &&
+      /\/rooms\/\d+\/messages$/.test(new URL(request.url()).pathname)
+    )
+      sends += 1;
+  });
+  await openApp(page, GENERAL);
+  await composer(page).fill("Group confirmation @channel now");
+  await page.getByRole("button", { name: "Send message" }).click();
+  const dialog = page.getByRole("alertdialog", { name: "Notify 6 people?" });
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(composer(page)).toHaveValue("Group confirmation @channel now");
+  await expect(composer(page)).toBeFocused();
+  expect(sends).toBe(0);
+  await page.getByRole("button", { name: "Send message" }).click();
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await expect(composer(page)).toHaveValue("");
+  await expect.poll(() => sends).toBe(1);
+  expect(checks).toBe(2);
+});

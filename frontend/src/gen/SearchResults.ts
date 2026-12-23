@@ -17,7 +17,8 @@ import type { User } from "./User";
  * - `from_id:ID`, `in_id:ID`: exact author/channel IDs, preserved through renames.
  * - `has:link`, `has:file`, `has:image`, `has:audio`, `has:video`, `has:mention`, `has:pin`:
  *   each must hold. Media types come from current uploaded blobs, not Drive metadata.
- * - `mentions:me`: the current body contains a mention attachment for the viewer's ID.
+ * - `mentions:me`: the current body contains a mention attachment for the viewer's ID, or a group
+ *   mention that notified them.
  * - `sort:newest`, `sort:oldest`, `sort:relevance`: last wins; relevance without text uses newest.
  * - `before:YYYY-MM-DD`, `after:YYYY-MM-DD` (strictly after that day), `on:YYYY-MM-DD`: days in
  *   the viewer's time zone; the last of each wins.

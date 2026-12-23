@@ -108,6 +108,13 @@ export function AutocompleteList({ autocomplete, onPick }: AutocompleteListProps
 
 function SuggestionRow({ item }: { readonly item: Suggestion }) {
   switch (item.kind) {
+    case "group":
+      return (
+        <>
+          <span className="autocomplete-label">{item.insert}</span>
+          <span className="autocomplete-detail">{item.hint}</span>
+        </>
+      );
     case "mention":
       return (
         <>

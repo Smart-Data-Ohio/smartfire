@@ -379,7 +379,7 @@ impl PushSubscription {
         now: Timestamp,
     ) -> Result<Vec<Membership>> {
         let mentionee_ids: Vec<i64> = message
-            .mentionees(conn, rich_text)?
+            .pushed_mentionees(conn, rich_text)?
             .iter()
             .map(|u: &User| u.id)
             .collect();

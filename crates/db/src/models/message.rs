@@ -2,6 +2,7 @@
 //! Searchable; Broadcasts belong to the app, except the thread indicator and quote cards, which
 //! are emitted as [`Event::Broadcast`]).
 
+use std::collections::HashSet;
 use std::fmt::Write;
 
 use rusqlite::{Connection, Row, params};
@@ -87,6 +88,8 @@ pub struct NewMessage {
     /// Posts into a thread instead of the room's root timeline.
     pub thread_id: Option<i64>,
     pub system_note: bool,
+    /// Generated announcements can name a human creator without being authored messages.
+    pub suppress_group_mentions: bool,
     pub streaming: bool,
     /// Markdown source: rendered into the body before validation (`render_markdown_body`).
     pub markdown_source: Option<String>,
@@ -596,7 +599,19 @@ impl Message {
         loaded_associations: bool,
     ) -> Result<Self> {
         let importing = imported_time.is_some();
-        let prepared = Self::rendered_body(tx, &attributes)?;
+        let groups_enabled = !importing
+            && !attributes.suppress_group_mentions
+            && !attributes.system_note
+            && attributes.webhook.is_none()
+            && attributes.forwarded_from_message_id.is_none()
+            && attributes.forwarded_at.is_none()
+            && super::message_group_mentions::person(tx.conn(), attributes.creator_id)?;
+        let mut prepared = Self::rendered_body(tx, &attributes)?;
+        if (!groups_enabled || attributes.markdown_source.is_none())
+            && let Some(body) = &mut prepared
+        {
+            body.html = campfire_richtext::markdown::literal_group_mentions(&body.html);
+        }
         let body = prepared.as_ref().map(|body| body.html.as_str());
         Self::validate_with_associations(tx.conn(), &attributes, true, loaded_associations)?
             .into_result()?;
@@ -619,8 +634,9 @@ impl Message {
         // `before_save :touch_streaming_activity, if: :streaming?`
         let streaming_updated_at = attributes.streaming.then_some(now);
         let id: i64 = tx.conn().query_row_cached(
-            r#"INSERT INTO "messages" ("action", "board_post_opener", "client_message_id", "created_at", "creator_id", "embeds_suppressed", "forward_note", "forwarded_at", "forwarded_from_message_id", "forwarded_markdown", "markdown_source", "reply_notify_author", "reply_to_message_id", "room_id", "streaming", "streaming_updated_at", "system_note", "thread_id", "updated_at", "sticker_id", "sticker_name") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING "id""#,
+            r#"INSERT INTO "messages" ("group_mentions_enabled", "action", "board_post_opener", "client_message_id", "created_at", "creator_id", "embeds_suppressed", "forward_note", "forwarded_at", "forwarded_from_message_id", "forwarded_markdown", "markdown_source", "reply_notify_author", "reply_to_message_id", "room_id", "streaming", "streaming_updated_at", "system_note", "thread_id", "updated_at", "sticker_id", "sticker_name") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING "id""#,
             params![
+                groups_enabled,
                 attributes.action,
                 attributes.board_post_opener,
                 client_message_id,
@@ -719,6 +735,7 @@ impl Message {
         }
 
         if !message.streaming {
+            super::message_group_mentions::reconcile(tx, &message, None)?;
             if !importing {
                 message.invite_mentionees(tx, message.creator_id)?;
             }
@@ -1184,6 +1201,7 @@ impl Message {
         let conn = tx.conn();
         let content_changes =
             stamp_edited && self.body_content_will_change(conn, tx.rich_text(), &changes)?;
+        let previous_group_source = self.markdown_source.clone();
         let markdown_source = if changes.clear_markdown_source {
             None
         } else if self.markdown_source_will_change(&changes) {
@@ -1212,6 +1230,14 @@ impl Message {
             }
             _ => changes.body.clone(),
         };
+        let groups_enabled = super::message_group_mentions::enabled(conn, self.id)?;
+        let body = body.map(|body| {
+            if groups_enabled && markdown_source.is_some() {
+                body
+            } else {
+                campfire_richtext::markdown::literal_group_mentions(&body)
+            }
+        });
         let body = body
             .as_deref()
             .map(|body| {
@@ -1297,6 +1323,7 @@ impl Message {
             attachment_blob_ids: blob_ids,
             thread_id: self.thread_id,
             system_note: self.system_note,
+            suppress_group_mentions: !groups_enabled,
             streaming: self.streaming,
             markdown_source: markdown_source.clone(),
             action: self.action,
@@ -1436,6 +1463,11 @@ impl Message {
         }
         Room::touch(tx, self.room_id)?;
         self.reload(tx.conn())?;
+        super::message_group_mentions::reconcile(
+            tx,
+            self,
+            Some(previous_group_source.as_deref().unwrap_or("")),
+        )?;
         if references_changed {
             tx.emit_after_commit(Event::job(
                 &crate::models::message_reference::QuoteCardsRefreshJob {
@@ -1962,7 +1994,7 @@ impl Message {
     /// `mentionees`: mentioned users who are members of the room. A forward's body is a
     /// snapshot whose mentions never notify anyone; only its note's `@[Name]` tokens do, each
     /// naming exactly one active member of the destination room (`forward_note_mentionees`).
-    fn parent_room_mentionees(
+    pub(super) fn parent_room_mentionees(
         &self,
         conn: &Connection,
         rich_text: &dyn RichText,
@@ -1984,18 +2016,39 @@ impl Message {
     }
 
     pub fn mentionees(&self, conn: &Connection, rich_text: &dyn RichText) -> Result<Vec<User>> {
-        let candidates = self.parent_room_mentionees(conn, rich_text)?;
-        let Some(thread_id) = self.thread_id else {
-            return Ok(candidates);
-        };
-        let thread = ChannelThread::find(conn, thread_id)?;
-        let mut visible = Vec::new();
-        for candidate in candidates {
-            if thread.readable_by(conn, candidate.id)? {
-                visible.push(candidate);
-            }
+        self.mentionees_for(conn, rich_text, false)
+    }
+
+    /// `mentionees`, for the push the message was sent with.
+    pub fn pushed_mentionees(
+        &self,
+        conn: &Connection,
+        rich_text: &dyn RichText,
+    ) -> Result<Vec<User>> {
+        self.mentionees_for(conn, rich_text, true)
+    }
+
+    fn mentionees_for(
+        &self,
+        conn: &Connection,
+        rich_text: &dyn RichText,
+        push: bool,
+    ) -> Result<Vec<User>> {
+        let mut candidates = self.parent_room_mentionees(conn, rich_text)?;
+        let named: HashSet<i64> = candidates.iter().map(|user| user.id).collect();
+        candidates.extend(
+            super::message_group_mentions::recipients(conn, self, push)?
+                .into_iter()
+                .filter(|user| !named.contains(&user.id)),
+        );
+        if let Some(thread_id) = self.thread_id
+            && !candidates.is_empty()
+        {
+            let ids: Vec<i64> = candidates.iter().map(|user| user.id).collect();
+            let readers = ChannelThread::readers_among(conn, thread_id, &ids)?;
+            candidates.retain(|user| readers.contains(&user.id));
         }
-        Ok(visible)
+        Ok(candidates)
     }
 
     fn invite_mentionees(&self, tx: &mut Tx<'_>, actor_id: i64) -> Result<()> {
@@ -2166,6 +2219,7 @@ impl Message {
             if !allowed {
                 return self.finalize_claimed_stream_quietly(tx);
             }
+            super::message_group_mentions::reconcile(tx, self, None)?;
             self.invite_mentionees(tx, self.creator_id)?;
             self.create_in_index(tx, None)?;
             let received_at = self.receive_in_conversation(tx)?;

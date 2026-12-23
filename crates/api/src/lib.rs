@@ -533,6 +533,10 @@ pub fn routes(app: &AppState) -> Router<Kit> {
                 .post(unparsed_action(composer::run_slash_command)),
         )
         .route(
+            "/api/v1/rooms/{room_id}/messages/group_mentions",
+            post(unparsed_action(composer::group_mentions)),
+        )
+        .route(
             "/api/v1/rooms/{room_id}/messages/preview",
             post(unparsed_action(composer::preview)),
         )

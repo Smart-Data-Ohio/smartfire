@@ -357,6 +357,7 @@ async fn post_reply(c: &Ctx, source: &Source, number: &str, url: &str) -> Outcom
                 creator_id,
                 reply_to_message_id: Some(reply_to),
                 markdown_source: Some(markdown),
+                suppress_group_mentions: true,
                 ..Default::default()
             };
             let message = if let Some(thread) = thread.as_mut() {

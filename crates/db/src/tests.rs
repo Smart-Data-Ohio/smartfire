@@ -304,3 +304,5 @@ mod agent_event_clock_test;
 mod cutover_drive_attachment_test;
 
 mod workspace_category_test;
+
+mod message_group_mentions_test;

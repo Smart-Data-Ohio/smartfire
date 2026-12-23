@@ -10,6 +10,7 @@ import { toast } from "../../ui/toast-store.ts";
 import { Toggle } from "../../ui/toggle.tsx";
 import { Composer, type ComposerDraft } from "../composer/composer.tsx";
 import { newThreadDraftKey } from "../composer/draft.ts";
+import { mentionsViewer } from "../messages/message-mentions.ts";
 import { PaneFrame } from "../panes/pane-frame.tsx";
 import { PaneEmpty } from "../panes/pane-states.tsx";
 import { MessageRow } from "../room/message-row.tsx";
@@ -49,6 +50,8 @@ export function NewThreadPane({
   const viewerId = useStore((state) => state.me?.user.id ?? state.boot?.user.id ?? null);
   const [name, setName] = useState("");
   const [choseSecret, setSecret] = useState(false);
+  // While its first reply is being checked or sent, the thread is what it was submitted as.
+  const [held, setHeld] = useState(false);
 
   const roomKind = useStore(
     (state) =>
@@ -131,6 +134,8 @@ export function NewThreadPane({
           <Composer
             roomId={roomId}
             onSubmit={submit}
+            onHeldChange={setHeld}
+            newThread={{ parentMessageId: parent.id, visibility: secret ? "private" : "public" }}
             placeholder="Reply…"
             draftKey={newThreadDraftKey(roomId, parent.id)}
           />
@@ -152,7 +157,7 @@ export function NewThreadPane({
           <MessageRow
             message={parent}
             groupStart
-            mentionsMe={viewerId !== null && parent.bodyHtml.includes(`data-user-id="${viewerId}"`)}
+            mentionsMe={mentionsViewer(parent, viewerId)}
             focused={false}
             live={false}
             inThread
@@ -166,6 +171,7 @@ export function NewThreadPane({
               value={name}
               maxLength={100}
               placeholder={placeholder}
+              readOnly={held}
               onChange={(event) => setName(event.target.value)}
             />
           </div>
@@ -174,6 +180,7 @@ export function NewThreadPane({
               <Toggle
                 checked={secret}
                 onCheckedChange={setSecret}
+                disabled={held}
                 label={
                   <span className="new-thread-private-label">
                     <Icon name="lock" size={14} />

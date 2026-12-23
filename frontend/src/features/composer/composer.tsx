@@ -7,6 +7,7 @@ import {
   useState,
 } from "react";
 import type { GifItem } from "../../gen/GifItem.ts";
+import type { GroupMentionNewThread } from "../../gen/GroupMentionNewThread.ts";
 import type { SlashCommand } from "../../gen/SlashCommand.ts";
 import type { SlashCommandResult } from "../../gen/SlashCommandResult.ts";
 import type { Sticker } from "../../gen/Sticker.ts";
@@ -123,6 +124,7 @@ import {
 } from "./slash.ts";
 import { ComposerStickerButton } from "./sticker-picker.tsx";
 import { TypingIndicator, useAgentReplying } from "./typing-indicator.tsx";
+import { hasGroupMention, useGroupMentionConfirmation } from "./use-group-mention-confirmation.tsx";
 import { isTypedEmoticonInput, useMentionEdit, useTextareaInputMeta } from "./use-mention-edit.ts";
 import "./composer.css";
 import "./schedule/schedule.css";
@@ -145,6 +147,7 @@ export interface ComposerDraft {
 
 export interface ComposerProps {
   readonly roomId: number;
+  readonly newThread?: GroupMentionNewThread;
   /** Reply in this thread: drafts, typing and sends are per thread. */
   readonly threadId?: number | null;
   /**
@@ -160,6 +163,8 @@ export interface ComposerProps {
    * thread's first reply, so it neither shows nor clears the room's draft.
    */
   readonly draftKey?: string;
+  /** A submit is being checked or sent: what goes with it shouldn't change meanwhile. */
+  readonly onHeldChange?: (held: boolean) => void;
 }
 
 /** What one submit took, read as the author submits: only this is sent and then cleared. */
@@ -280,6 +285,9 @@ function fitHeight(textarea: HTMLTextAreaElement): void {
   textarea.style.height = `${textarea.scrollHeight}px`;
 }
 
+/** The commands that post what the author typed after them (`/remind` after its time). */
+const POSTING_COMMANDS: ReadonlySet<string> = new Set(["me", "remind", "shrug"]);
+
 /**
  * The Markdown composer grows with its text to half the viewport. It sends by button on mobile
  * and supports desktop shortcuts. It formats with the toolbar or the chords, completes `@` `:` `/`
@@ -290,9 +298,11 @@ function fitHeight(textarea: HTMLTextAreaElement): void {
 export function Composer({
   roomId,
   threadId = null,
+  newThread,
   onSubmit,
   placeholder: placeholderOverride,
   draftKey,
+  onHeldChange,
 }: ComposerProps) {
   const key = draftKey ?? conversationDraftKey(roomId, threadId);
   const creating = onSubmit !== undefined;
@@ -356,6 +366,8 @@ export function Composer({
   const [poll, setPoll] = useState({ open: false, question: "" });
   const [running, setRunning] = useState(false);
   const submitting = useRef(false);
+  const [scheduling, setScheduling] = useState(false);
+  const schedulingRef = useRef(false);
   const [usage, setUsage] = useState<SlashCommand | null>(null);
   /** A typed command being filled in: its fields stand in for the text until it runs or Esc. */
   const [entry, setEntry] = useState<CommandEntry | null>(null);
@@ -367,6 +379,27 @@ export function Composer({
   const rootRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const editInputMentions = useMentionEdit(textareaRef, { text, mentions });
+
+  const groupConfirmation = useGroupMentionConfirmation({
+    // Over the custom time picker, back to the picker.
+    returnFocus: customOpen ? undefined : () => textareaRef.current,
+    onLeft: () =>
+      toast({
+        title: "Your message wasn't sent",
+        description: "It would notify many people, so it needs your OK. It's still in your draft.",
+      }),
+  });
+
+  const askGroupMention = (
+    markdown: string,
+    mode: "Send" | "Schedule" = "Send",
+    command: string | null = null,
+  ) => groupConfirmation.request({ roomId, threadId, newThread, command }, markdown, mode);
+
+  const held = running || groupConfirmation.checking || groupConfirmation.asking;
+
+  useEffect(() => onHeldChange?.(held), [held, onHeldChange]);
+
   const consumeInputMeta = useTextareaInputMeta(textareaRef);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const conversation = useConversationName(roomId);
@@ -377,11 +410,22 @@ export function Composer({
   const [driveOpen, setDriveOpen] = useState(false);
   const [pendingSticker, setPendingSticker] = useState<Sticker | null>(null);
   const scheduledHere = useScheduled(roomId, threadId, !creating);
-  const candidate = focused && entry === null ? findTrigger(text, caret.start, caret.end) : null;
+
+  const candidate =
+    focused && entry === null && !groupConfirmation.checking
+      ? findTrigger(text, caret.start, caret.end)
+      : null;
 
   const trigger = mentions.some((mention) => mention.start === candidate?.start) ? null : candidate;
 
-  const autocomplete = useAutocomplete(roomId, threadId, trigger, !creating);
+  const autocomplete = useAutocomplete(
+    roomId,
+    threadId,
+    trigger,
+    !creating,
+    threadId !== null || creating,
+  );
+
   const hasText = text.trim() !== "";
   const hasFiles = attachments.files.length > 0;
   const hasDrive = driveFiles.length > 0;
@@ -389,12 +433,14 @@ export function Composer({
   const typedReady = entry !== null && entryValid(entry);
 
   const canSend =
-    (entry === null ? hasText || hasFiles || hasDrive || hasSticker : typedReady) && !running;
+    (entry === null ? hasText || hasFiles || hasDrive || hasSticker : typedReady) &&
+    !running &&
+    !groupConfirmation.checking;
 
   // A new thread's submit holds the tray: files added now would not be in the request, and the
   // tray goes with the navigation that follows a created thread.
-  const addingLocked = creating && running;
-  const stickerLocked = creating && (waiting || running);
+  const addingLocked = groupConfirmation.checking || (creating && running);
+  const stickerLocked = groupConfirmation.checking || (creating && (waiting || running));
   // An inline reply (classic's Reply): a new thread's first message never carries one.
   const reply = useReplyTarget(creating ? null : key);
 
@@ -625,6 +671,7 @@ export function Composer({
   };
 
   const apply = (edit: TextEdit) => {
+    if (groupConfirmation.checking) return;
     const next = formatMentions({ text: textRef.current, mentions: mentionsRef.current }, edit);
     update(next.text, next.mentions);
     setRestore({ start: edit.start, end: edit.end });
@@ -659,6 +706,7 @@ export function Composer({
   };
 
   const clear = () => {
+    groupConfirmation.forget();
     draftEdits.current += 1;
     entrySaving.current = true;
     textRef.current = "";
@@ -763,6 +811,7 @@ export function Composer({
         drive.length === 0 ? options : { ...options, driveFileIds: drive.map((file) => file.id) },
       );
 
+      groupConfirmation.forget();
       attachments.clearSent(files);
       clearSentDrive(drive);
       trackSentReply(key, snapshot, [clientMessageId]);
@@ -816,6 +865,27 @@ export function Composer({
       suppressedEmoticonsRef.current,
     ).trimEnd();
 
+    if (!(await askGroupMention(markdown))) return;
+
+    // The draft stays until the GIF is posted: sending it meanwhile would post its text twice.
+    if (submitting.current) return;
+    submitting.current = true;
+    setRunning(true);
+
+    try {
+      await deliverGif(item, markdown, submitted, revision);
+    } finally {
+      submitting.current = false;
+      setRunning(false);
+    }
+  };
+
+  const deliverGif = async (
+    item: GifItem,
+    markdown: string,
+    submitted: string,
+    revision: number,
+  ): Promise<void> => {
     if (onSubmit !== undefined) {
       await onSubmit({
         markdown,
@@ -828,6 +898,7 @@ export function Composer({
         // One GIF or one sticker per message: the GIF button is off while a sticker is pending.
         stickerId: null,
       });
+      groupConfirmation.forget();
       clearSubmitted(submitted, revision);
 
       return;
@@ -842,6 +913,8 @@ export function Composer({
       clientMessageId: uuid7(Date.now()),
       markdownSource: markdown === "" ? undefined : markdown,
     });
+
+    groupConfirmation.forget();
 
     // No pending row leads the list to a GIF (the server saved it whole): note it, as a
     // slash command's post is noted, and the list follows down to it.
@@ -1065,6 +1138,14 @@ export function Composer({
     const route = routeSlash(typed, commands);
 
     if (route.kind === "message") {
+      if (!(await askGroupMention(route.markdown))) return;
+    } else if (POSTING_COMMANDS.has(route.command.name)) {
+      const typedAfter = route.text.replace(/^\/\S+\s*/, "");
+
+      if (!(await askGroupMention(typedAfter, "Send", route.command.name))) return;
+    }
+
+    if (route.kind === "message") {
       await deliver(route.markdown, [], snapshot, submitted, [], revision);
 
       return;
@@ -1208,51 +1289,78 @@ export function Composer({
     waitingSubmission.current = null;
     setWaiting(false);
 
-    actions.setTyping(roomId, false, threadId);
+    // Asks for itself once it knows what it posts.
+    const command =
+      onSubmit === undefined &&
+      files.length === 0 &&
+      drive.length === 0 &&
+      looksLikeCommand(markdown);
 
-    if (onSubmit !== undefined) {
-      // One request at a time: a second Enter while the first is out would post twice.
-      if (submitting.current) {
+    const proceed = () => {
+      actions.setTyping(roomId, false, threadId);
+
+      if (onSubmit !== undefined) {
+        // One request at a time: a second Enter while the first is out would post twice.
+        if (submitting.current) {
+          return;
+        }
+
+        submitting.current = true;
+        setRunning(true);
+
+        const uploaded = fileOptions(files);
+
+        void onSubmit({
+          markdown,
+          attachmentSignedId: uploaded.attachmentSignedId ?? null,
+          attachmentSignedIds: uploaded.attachmentSignedIds ?? [],
+          attachmentSpoilers: uploaded.attachmentSpoilers ?? [],
+          driveFileIds: drive.map((file) => file.id),
+          stickerId: submission.stickerId,
+        })
+          .then(
+            () => {
+              groupConfirmation.forget();
+              attachments.clearSent(files);
+              clearSentDrive(drive);
+              setPendingSticker(null);
+              clearSubmitted(submission.text, submission.revision);
+            },
+            () => undefined,
+          )
+          .finally(() => {
+            submitting.current = false;
+            setRunning(false);
+          });
+
         return;
       }
 
-      submitting.current = true;
-      setRunning(true);
+      if (command) {
+        void runCommand(markdown, submission.snapshot, submission.text, submission.revision);
 
-      const uploaded = fileOptions(files);
+        return;
+      }
 
-      void onSubmit({
+      void deliver(
         markdown,
-        attachmentSignedId: uploaded.attachmentSignedId ?? null,
-        attachmentSignedIds: uploaded.attachmentSignedIds ?? [],
-        attachmentSpoilers: uploaded.attachmentSpoilers ?? [],
-        driveFileIds: drive.map((file) => file.id),
-        stickerId: submission.stickerId,
-      })
-        .then(
-          () => {
-            attachments.clearSent(files);
-            clearSentDrive(drive);
-            setPendingSticker(null);
-            clearSubmitted(submission.text, submission.revision);
-          },
-          () => undefined,
-        )
-        .finally(() => {
-          submitting.current = false;
-          setRunning(false);
-        });
+        files,
+        submission.snapshot,
+        submission.text,
+        drive,
+        submission.revision,
+      );
+    };
+
+    if (command || !hasGroupMention(markdown)) {
+      proceed();
 
       return;
     }
 
-    if (files.length === 0 && drive.length === 0 && looksLikeCommand(markdown)) {
-      void runCommand(markdown, submission.snapshot, submission.text, submission.revision);
-
-      return;
-    }
-
-    void deliver(markdown, files, submission.snapshot, submission.text, drive, submission.revision);
+    void askGroupMention(markdown).then((confirmed) => {
+      if (confirmed) proceed();
+    });
   };
 
   // Enter while files upload: send as soon as the submitted ones are up (or stop if one fails).
@@ -1276,7 +1384,22 @@ export function Composer({
     }
   }, [waiting, uploadsSettled]);
 
-  const schedule = (at: Date): Promise<void> => {
+  /** Whether it was scheduled: `false` when the author said no to who it would notify. */
+  const schedule = async (at: Date): Promise<boolean> => {
+    // One request at a time: a second pick while the first is out would schedule it twice.
+    if (schedulingRef.current) return false;
+    schedulingRef.current = true;
+    setScheduling(true);
+
+    try {
+      return await scheduleDraft(at);
+    } finally {
+      schedulingRef.current = false;
+      setScheduling(false);
+    }
+  };
+
+  const scheduleDraft = async (at: Date): Promise<boolean> => {
     const submitted = text;
     const revision = draftRevision(key);
 
@@ -1293,6 +1416,8 @@ export function Composer({
       return Promise.reject(new Error("Wait for the files to upload, or retry failed uploads."));
     }
 
+    if (!(await askGroupMention(markdown, "Schedule"))) return false;
+
     return scheduled
       .create(roomId, {
         markdownSource: markdown,
@@ -1306,6 +1431,7 @@ export function Composer({
         ),
       })
       .then(() => {
+        groupConfirmation.forget();
         actions.setTyping(roomId, false, threadId);
         // The reply it took, not one picked while the request was out.
         cancelReplyAt(key, taken.revision);
@@ -1315,6 +1441,8 @@ export function Composer({
           title: `Scheduled for ${sendAtLabel(at, new Date()).replace(/^T/, "t")}`,
           tone: "success",
         });
+
+        return true;
       });
   };
 
@@ -1371,6 +1499,24 @@ export function Composer({
     if (event.key === "Enter" && sendMode === "button") return;
 
     const plain = !event.metaKey && !event.ctrlKey && !event.altKey;
+
+    // Read-only while it's checked: the keys that change it wait, and moving and copying don't.
+    if (groupConfirmation.checking) {
+      const chord = event.metaKey || event.ctrlKey;
+
+      const edits =
+        event.key === "Enter" ||
+        event.key === "Escape" ||
+        (chord &&
+          (event.key.toLowerCase() === "u" || markerForChord(event.key, event.shiftKey) !== null));
+
+      if (edits) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+
+      return;
+    }
 
     if (event.key === "Backspace" && plain && !event.shiftKey) {
       const undone = undoEmoticonConversion(
@@ -1469,6 +1615,12 @@ export function Composer({
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
     const files = [...event.clipboardData.files];
 
+    if (groupConfirmation.checking) {
+      event.preventDefault();
+
+      return;
+    }
+
     if (files.length > 0) {
       event.preventDefault();
 
@@ -1530,7 +1682,7 @@ export function Composer({
       id: "schedule",
       label: "Schedule message…",
       icon: "clock",
-      disabled: !canSend || scheduleBlocked !== null || entry !== null,
+      disabled: !canSend || scheduling || scheduleBlocked !== null || entry !== null,
       onSelect: () => setCustomOpen(true),
     });
   }
@@ -1582,64 +1734,69 @@ export function Composer({
       <Beam active={agentReplying} radius={12}>
         <AutocompleteList autocomplete={autocomplete} onPick={pick} />
         <div className="composer-card" data-drop={drop.active || undefined}>
-          {reply === null ? null : (
-            <ReplyChip
-              target={reply}
-              onNotifyChange={(notify) => setReplyNotify(key, notify)}
-              onCancel={() => {
-                cancelReply(key);
+          {/* What a check is asking about is what gets sent. */}
+          <div className="composer-held" inert={groupConfirmation.checking}>
+            {reply === null ? null : (
+              <ReplyChip
+                target={reply}
+                onNotifyChange={(notify) => setReplyNotify(key, notify)}
+                onCancel={() => {
+                  cancelReply(key);
+                  focusInput();
+                }}
+              />
+            )}
+            <LazyPreviewPanel
+              open={previewOpen}
+              roomId={roomId}
+              markdown={serializeDraft(text, mentions, suppressedEmoticons)}
+              onClose={() => {
+                setPreviewOpen(false);
                 focusInput();
               }}
             />
-          )}
-          <LazyPreviewPanel
-            open={previewOpen}
-            roomId={roomId}
-            markdown={serializeDraft(text, mentions, suppressedEmoticons)}
-            onClose={() => {
-              setPreviewOpen(false);
-              focusInput();
-            }}
-          />
-          <AttachmentTray
-            files={attachments.files}
-            onRemove={attachments.remove}
-            onRetry={attachments.retry}
-            onToggleSpoiler={attachments.toggleSpoiler}
-          />
-          <DrivePendingChips
-            files={driveFiles}
-            onRemove={(id) => setDriveFiles((current) => current.filter((file) => file.id !== id))}
-          />
-          {pendingSticker === null ? null : (
-            <ul className="tray" aria-label="Attached sticker">
-              <li
-                className="tray-chip"
-                data-kind="sticker"
-                aria-label={`${pendingSticker.name} sticker`}
-              >
-                <span className="tray-thumb">
-                  <EmojiImage
-                    src={pendingSticker.imageUrl}
-                    still={pendingSticker.stillUrl}
-                    alt={stickerText(pendingSticker.name)}
-                    draggable={false}
+            <AttachmentTray
+              files={attachments.files}
+              onRemove={attachments.remove}
+              onRetry={attachments.retry}
+              onToggleSpoiler={attachments.toggleSpoiler}
+            />
+            <DrivePendingChips
+              files={driveFiles}
+              onRemove={(id) =>
+                setDriveFiles((current) => current.filter((file) => file.id !== id))
+              }
+            />
+            {pendingSticker === null ? null : (
+              <ul className="tray" aria-label="Attached sticker">
+                <li
+                  className="tray-chip"
+                  data-kind="sticker"
+                  aria-label={`${pendingSticker.name} sticker`}
+                >
+                  <span className="tray-thumb">
+                    <EmojiImage
+                      src={pendingSticker.imageUrl}
+                      still={pendingSticker.stillUrl}
+                      alt={stickerText(pendingSticker.name)}
+                      draggable={false}
+                    />
+                  </span>
+                  <IconButton
+                    icon="x"
+                    label={`Remove ${pendingSticker.name} sticker`}
+                    disabled={stickerLocked}
+                    size="sm"
+                    className="tray-remove"
+                    onClick={() => {
+                      setPendingSticker(null);
+                      focusInput();
+                    }}
                   />
-                </span>
-                <IconButton
-                  icon="x"
-                  label={`Remove ${pendingSticker.name} sticker`}
-                  disabled={stickerLocked}
-                  size="sm"
-                  className="tray-remove"
-                  onClick={() => {
-                    setPendingSticker(null);
-                    focusInput();
-                  }}
-                />
-              </li>
-            </ul>
-          )}
+                </li>
+              </ul>
+            )}
+          </div>
           <DrivePicker
             roomId={roomId}
             attachedFileIds={driveFiles.map((file) => file.id)}
@@ -1668,6 +1825,7 @@ export function Composer({
               className="composer-input"
               value={text}
               mentions={mentions}
+              readOnly={groupConfirmation.checking}
               placeholder={placeholder}
               enterKeyHint={sendMode === "button" ? "enter" : undefined}
               aria-label={placeholder}
@@ -1764,42 +1922,47 @@ export function Composer({
             />
           )}
           <div className="composer-toolbar">
-            <PlusMenu actions={plusActions} />
-            <span className="composer-divider" aria-hidden="true" />
-            <div className="composer-formats" hidden={entry !== null}>
-              {FORMATS.map((entry) => (
-                <IconButton
-                  key={entry.id}
-                  icon={entry.icon}
-                  label={entry.label}
-                  shortcut={shortcutKeys(entry.id)}
-                  size="sm"
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => format(entry.marker)}
-                />
-              ))}
+            <div className="composer-held composer-tools" inert={groupConfirmation.checking}>
+              <PlusMenu actions={plusActions} />
               <span className="composer-divider" aria-hidden="true" />
+              <div className="composer-formats" hidden={entry !== null}>
+                {FORMATS.map((entry) => (
+                  <IconButton
+                    key={entry.id}
+                    icon={entry.icon}
+                    label={entry.label}
+                    shortcut={shortcutKeys(entry.id)}
+                    size="sm"
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => format(entry.marker)}
+                  />
+                ))}
+                <span className="composer-divider" aria-hidden="true" />
+              </div>
+              {entry === null ? (
+                <>
+                  <ComposerEmojiButton onInsert={insertAtCaret} />
+                  <ComposerStickerButton
+                    key={roomId}
+                    onPick={creating ? attachSticker : sendSticker}
+                    disabled={stickerLocked}
+                  />
+                  {/* The composer sends one GIF or one sticker per message: a pending sticker holds the GIF. */}
+                  <ComposerGifButton
+                    onPick={sendGif}
+                    disabled={hasSticker || waiting || running || groupConfirmation.checking}
+                  />
+                  <IconButton
+                    icon="at"
+                    label="Mention someone"
+                    size="sm"
+                    className="composer-mention"
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => insertAtCaret("@")}
+                  />
+                </>
+              ) : null}
             </div>
-            {entry === null ? (
-              <>
-                <ComposerEmojiButton onInsert={insertAtCaret} />
-                <ComposerStickerButton
-                  key={roomId}
-                  onPick={creating ? attachSticker : sendSticker}
-                  disabled={stickerLocked}
-                />
-                {/* The composer sends one GIF or one sticker per message: a pending sticker holds the GIF. */}
-                <ComposerGifButton onPick={sendGif} disabled={hasSticker} />
-                <IconButton
-                  icon="at"
-                  label="Mention someone"
-                  size="sm"
-                  className="composer-mention"
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => insertAtCaret("@")}
-                />
-              </>
-            ) : null}
             <span className="composer-spacer" />
             {sendMode === "button" ? null : (
               <span
@@ -1819,13 +1982,17 @@ export function Composer({
             <SendButton
               sendMode={sendMode}
               canSend={canSend}
-              waiting={waiting || running}
+              waiting={waiting || running || groupConfirmation.checking}
               onSend={() => send()}
               schedule={
                 creating
                   ? null
                   : {
-                      enabled: scheduleBlocked === null && entry === null,
+                      enabled:
+                        scheduleBlocked === null &&
+                        entry === null &&
+                        !scheduling &&
+                        !groupConfirmation.checking,
                       reason: entry === null ? scheduleBlocked : "Commands can't be scheduled",
                       onPreset: schedulePreset,
                       onCustom: () => setCustomOpen(true),
@@ -1848,6 +2015,7 @@ export function Composer({
           event.target.value = "";
         }}
       />
+      {groupConfirmation.dialog}
       <DropOverlay
         target={drop}
         label={dropLabelFor(conversation, threadId !== null || creating)}
@@ -1855,10 +2023,16 @@ export function Composer({
       {creating ? null : (
         <LazyCustomTimeDialog
           open={customOpen}
-          onOpenChange={setCustomOpen}
+          onOpenChange={(open) => {
+            if (!open) groupConfirmation.cancel();
+            setCustomOpen(open);
+          }}
           title="Schedule message"
           confirmLabel="Schedule"
-          onConfirm={schedule}
+          onConfirm={async (at) => {
+            // Refusing keeps the picked time.
+            if (!(await schedule(at))) throw new Error("It isn't scheduled yet.");
+          }}
         />
       )}
       {canPoll ? (

@@ -16,6 +16,7 @@ import { Icon } from "../../ui/icons/icon.tsx";
 import { Popover } from "../../ui/popover.tsx";
 import { TextField } from "../../ui/text-field.tsx";
 import { Toggle } from "../../ui/toggle.tsx";
+import { useGroupMentionConfirmation } from "../composer/use-group-mention-confirmation.tsx";
 import { loadCustomIcons } from "../messages/commands.ts";
 import "./create-poll.css";
 
@@ -250,10 +251,17 @@ function CreatePollForm({
   onOpenChange,
   initialQuestion = "",
   onDirty,
+  open,
 }: CreatePollFormProps) {
   const [sent, setSent] = useState<Sent | null>(null);
   const [startQuestion] = useState(initialQuestion);
   const [question, setQuestion] = useState(initialQuestion);
+  const questionRef = useRef<HTMLInputElement | null>(null);
+
+  const groupConfirmation = useGroupMentionConfirmation({
+    returnFocus: () => questionRef.current,
+    open,
+  });
 
   const [options, setOptions] = useState<readonly DraftOption[]>([
     { label: "", media: null },
@@ -286,6 +294,9 @@ function CreatePollForm({
   const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
 
+  // What's being checked is what is sent.
+  const locked = busy || groupConfirmation.checking || groupConfirmation.asking;
+
   const dirty =
     question !== startQuestion ||
     options.length !== MIN_OPTIONS ||
@@ -312,7 +323,7 @@ function CreatePollForm({
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
-    if (busy) return;
+    if (locked) return;
 
     const found = pollProblems(
       question,
@@ -325,6 +336,8 @@ function CreatePollForm({
 
       return;
     }
+
+    if (!(await groupConfirmation.request({ roomId, threadId }, question.trim(), "Send"))) return;
 
     const span = CLOSES.find((choice) => choice.id === closes)?.ms ?? null;
 
@@ -393,7 +406,10 @@ function CreatePollForm({
           closesAt: span === null ? null : new Date(Date.now() + span).toISOString(),
         })
         .then(
-          () => onOpenChange(false),
+          () => {
+            groupConfirmation.forget();
+            onOpenChange(false);
+          },
           (error: Error) => {
             setBusy(false);
             setFailure(error.message);
@@ -409,10 +425,12 @@ function CreatePollForm({
   return (
     <form className="create-poll" onSubmit={submit} noValidate>
       <TextField
+        ref={questionRef}
         label="Question"
         value={question}
         placeholder="What should we have for lunch?"
         maxLength={2000}
+        readOnly={locked}
         data-autofocus
         error={problems.question}
         attempt={attempt}
@@ -421,7 +439,7 @@ function CreatePollForm({
           setProblems((current) => ({ ...current, question: undefined }));
         }}
       />
-      <fieldset className="create-poll-options" disabled={busy}>
+      <fieldset className="create-poll-options" disabled={locked}>
         <legend className="create-poll-legend">Options</legend>
         {options.map((option, index) => (
           // Options have no identity but their place while drafting.
@@ -477,17 +495,19 @@ function CreatePollForm({
         <Toggle
           checked={multiple}
           onCheckedChange={setMultiple}
+          disabled={locked}
           label="Allow multiple choices"
           description="Voters can pick more than one option."
         />
         <Toggle
           checked={anonymous}
           onCheckedChange={setAnonymous}
+          disabled={locked}
           label="Anonymous"
           description="Show counts only, not who voted."
         />
       </div>
-      <fieldset className="create-poll-closes">
+      <fieldset className="create-poll-closes" disabled={locked}>
         <legend className="create-poll-legend">Voting closes</legend>
         <div className="create-poll-close-choices">
           {CLOSES.map((choice) => (
@@ -512,10 +532,16 @@ function CreatePollForm({
         <Button variant="secondary" onClick={() => onOpenChange(false)}>
           Cancel
         </Button>
-        <Button type="submit" variant="primary" loading={busy} loadingLabel="Posting">
+        <Button
+          type="submit"
+          variant="primary"
+          loading={busy || groupConfirmation.checking}
+          loadingLabel="Posting"
+        >
           Post poll
         </Button>
       </div>
+      {groupConfirmation.dialog}
     </form>
   );
 }

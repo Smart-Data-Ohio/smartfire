@@ -80,15 +80,15 @@
   }
 
   /* Formatting and the emoji/mention buttons recede until the card is in use. */
-  .composer-toolbar > .icon-button,
+  .composer-tools > .icon-button,
   .composer-formats {
     opacity: 0.72;
     transition: opacity var(--duration-small) var(--ease-enter);
   }
 
-  .composer-card:focus-within .composer-toolbar > .icon-button,
+  .composer-card:focus-within .composer-tools > .icon-button,
   .composer-card:focus-within .composer-formats,
-  .composer-toolbar > .icon-button:hover,
+  .composer-tools > .icon-button:hover,
   .composer-formats:hover {
     opacity: 1;
   }
@@ -140,6 +140,10 @@
   }
 
   /* The message being replied to, above the text: who, the start of it, Notify author and ×. */
+  .composer-held {
+    display: contents;
+  }
+
   .composer-reply {
     display: flex;
     align-items: center;
@@ -313,7 +317,7 @@
     .composer-formats,
     .composer-mention,
     .composer-formats + .composer-divider,
-    .composer-toolbar > .composer-divider,
+    .composer-tools > .composer-divider,
     .composer-usage-text {
       display: none;
     }
@@ -342,7 +346,7 @@
     .composer-formats,
     .composer-mention,
     .composer-formats + .composer-divider,
-    .composer-toolbar > .composer-divider {
+    .composer-tools > .composer-divider {
       display: none;
     }
 

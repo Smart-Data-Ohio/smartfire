@@ -72,3 +72,16 @@ The code highlighting cases in the same suite cover language aliases, exact code
 The highlighter loads lazily in a background worker, independently of channel navigation and composition. Code stays readable and copyable if highlighting is unavailable. The worker, grammars, and two themes are served locally; no code is sent to an external service. The worker builds with the React app from `frontend/src/lib/code-highlight/`; run `pnpm check` in `frontend/`. Highlight.js provides detection for unlabelled blocks; Shiki supplies the syntax tokens and colors.
 
 See [huddles.md](huddles.md) for the separately configured huddle services.
+
+## Group mentions
+
+Type `@channel`, `@here`, or `@everyone`, or choose one after typing `@`.
+`@channel` and `@everyone` notify eligible people in the room. `@here` notifies eligible
+people who are Online at send time. In threads and board posts, only existing followers
+are eligible. Group mentions respect room and category mutes and ignore preferences.
+The composer asks before notifying six or more people, including when scheduling.
+
+Use exact lowercase words. Escaped words (`\@here`), code, links, URLs, email addresses,
+and longer words such as `@hereafter` stay plain text. Group chips have no profile card.
+Only messages authored by people can notify groups. Agent, bot, webhook, integration,
+imported, system, and forwarded text cannot use group mentions.

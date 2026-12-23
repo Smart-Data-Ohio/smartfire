@@ -204,6 +204,10 @@
     gap: var(--space-4);
   }
 
+  .scheduled-edit-held {
+    display: contents;
+  }
+
   .scheduled-edit-field {
     --mt-min-height: 96px;
     --mt-max-height: 40vh;

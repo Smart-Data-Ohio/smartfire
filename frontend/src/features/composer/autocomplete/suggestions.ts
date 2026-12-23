@@ -13,6 +13,7 @@ import { filterCommands, type PickedValue } from "../slash.ts";
 import { roomLink, type TriggerKind } from "./trigger.ts";
 
 export type Suggestion =
+  | { readonly kind: "group"; readonly key: string; readonly insert: string; readonly hint: string }
   | {
       readonly kind: "mention";
       readonly key: string;
@@ -94,18 +95,50 @@ export function clearCommandCache(): void {
   commandCache.clear();
 }
 
+function groupHint(online: boolean, inThread: boolean): string {
+  if (inThread)
+    return online
+      ? "Notify this thread's followers who are online"
+      : "Notify this thread's followers";
+
+  return `Notify ${online ? "people online" : "everyone"} in this room`;
+}
+
 export async function mentionSuggestions(
   roomId: number,
   query: string,
+  inThread = false,
 ): Promise<readonly Suggestion[]> {
   const found = await composerActions.suggestUsers(roomId, query.trim());
 
-  return found.slice(0, MAX_SUGGESTIONS).map((entry) => ({
-    kind: "mention",
-    key: `user-${entry.user.id}`,
-    user: entry.user,
-    insert: entry.mentionToken,
-  }));
+  const groups: Suggestion[] = [];
+
+  const typed = query.trim().toLowerCase();
+
+  for (const name of ["channel", "here", "everyone"]) {
+    if (!name.startsWith(typed)) continue;
+    groups.push({
+      kind: "group",
+      key: `group-${name}`,
+      insert: `@${name}`,
+      hint: groupHint(name === "here", inThread),
+    });
+  }
+
+  // Its whole name typed out means the group, not a Theresa.
+  const [exact] = groups;
+  const first = exact?.key === `group-${typed}` ? groups.splice(0, 1) : [];
+
+  return [
+    ...first,
+    ...found.slice(0, MAX_SUGGESTIONS).map((entry): Suggestion => ({
+      kind: "mention",
+      key: `user-${entry.user.id}`,
+      user: entry.user,
+      insert: entry.mentionToken,
+    })),
+    ...groups,
+  ];
 }
 
 export async function emojiSuggestions(query: string): Promise<readonly Suggestion[]> {

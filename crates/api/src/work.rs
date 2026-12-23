@@ -348,6 +348,7 @@ fn result_html(
         .env()
         .rich_text
         .render_markdown(conn, source, room.id)
+        .map(|html| campfire_richtext::markdown::literal_group_mentions(&html))
         .map_err(campfire_db::Error::Other)?;
     let presenter = Presenter::new(conn, app, None);
     let resolver = presenter.resolver();

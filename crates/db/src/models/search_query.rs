@@ -418,7 +418,8 @@ impl SearchQuery {
             values.push(user.into());
         }
         if self.mentions_me {
-            sql.push_str(" AND EXISTS (SELECT 1 FROM action_text_rich_texts rt WHERE rt.record_type='Message' AND rt.record_id=messages.id AND rt.name='body' AND search_mentions(rt.body,?))");
+            sql.push_str(" AND (EXISTS (SELECT 1 FROM action_text_rich_texts rt WHERE rt.record_type='Message' AND rt.record_id=messages.id AND rt.name='body' AND search_mentions(rt.body,?)) OR EXISTS (SELECT 1 FROM message_group_mentions gm WHERE gm.message_id=messages.id AND gm.user_id=?))");
+            values.push(user.into());
             values.push(user.into());
         }
         let ranked = self.sort == SearchSort::Relevance && self.match_expression().is_some();
@@ -644,6 +645,8 @@ impl SearchQuery {
 }
 
 /// Persisted mention attachments contain their user identity, independent of display names.
+/// For anyone (user 0), a group mention counts whether or not it reached somebody: the author
+/// mustn't learn who opted out.
 fn register_mentions(conn: &Connection) -> Result<()> {
     use campfire_richtext::{attachables::MENTION_CONTENT_TYPE, dom::Dom};
     use rusqlite::functions::FunctionFlags;
@@ -655,7 +658,8 @@ fn register_mentions(conn: &Connection) -> Result<()> {
             let html = ctx.get::<String>(0)?;
             // HTML tag names are case insensitive, including in imported messages.
             static ATTACHMENT: LazyLock<regex::bytes::Regex> = LazyLock::new(|| {
-                regex::bytes::Regex::new("(?i-u:<action-text-attachment)").unwrap()
+                regex::bytes::Regex::new("(?i-u:<action-text-attachment|data-group-mention)")
+                    .unwrap()
             });
             if !ATTACHMENT.is_match(html.as_bytes()) {
                 return Ok(false);
@@ -666,12 +670,13 @@ fn register_mentions(conn: &Connection) -> Result<()> {
                 .parse_fragment(&html)
                 .map_err(|error| rusqlite::Error::UserFunctionError(Box::new(error)))?;
             Ok(dom.descendants(root).into_iter().any(|node| {
-                dom.local_name(node) == Some("action-text-attachment")
-                    && dom.attr(node, "content-type") == Some(MENTION_CONTENT_TYPE)
-                    && dom
-                        .attr(node, "sgid")
-                        .and_then(crate::rich_text::user_id_from_sgid)
-                        .is_some_and(|id| user == 0 || id == user)
+                (user == 0 && campfire_richtext::markdown::is_group_mention(&dom, node))
+                    || (dom.local_name(node) == Some("action-text-attachment")
+                        && dom.attr(node, "content-type") == Some(MENTION_CONTENT_TYPE)
+                        && dom
+                            .attr(node, "sgid")
+                            .and_then(crate::rich_text::user_id_from_sgid)
+                            .is_some_and(|id| user == 0 || id == user))
             }))
         },
     )?;

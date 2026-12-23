@@ -4,6 +4,7 @@
 
 use campfire_api_types as api;
 use campfire_app::app::AppCtx;
+use campfire_db::models::message_group_mentions::{self, Audience, CONFIRMATION_THRESHOLD};
 use campfire_db::{
     ChannelThread, Message, NewScheduledMessage, Room, ScheduledMessage, UserStatusSettings,
     autocomplete_users, command_suggestions, slash_commands,
@@ -869,4 +870,92 @@ async fn send_now(c: &mut Ctx) -> Result {
     };
     let row = scheduled_reply(c, row).await?;
     c.json(status, &row)
+}
+
+endpoint!(
+    /// `POST /api/v1/rooms/:room_id/messages/group_mentions`: estimate without writes.
+    group_mentions => check_group_mentions
+);
+
+async fn check_group_mentions(c: &mut Ctx) -> Result {
+    before_actions(c).await?;
+    let (_, room) = set_room(c).await?;
+    features::active_human(c)?;
+    let input: api::CheckGroupMentions = body(c).await?;
+    if [
+        Some(&input.markdown_source),
+        input.previous_markdown_source.as_ref(),
+    ]
+    .into_iter()
+    .flatten()
+    .any(|source| source.chars().count() > campfire_db::message::SOURCE_LIMIT)
+    {
+        return Err(too_long(c));
+    }
+    let author = concerns::require_current_user(c)?.id;
+    let thread_id = room_thread(c, &room, input.thread_id).await?;
+    let now = now(c);
+    let audience = c
+        .app()
+        .db
+        .read(move |conn| {
+            let markdown_source = match &input.command {
+                Some(name) => {
+                    slash_commands::posted_text(conn, author, name, &input.markdown_source, now)?
+                        .unwrap_or_default()
+                }
+                None => input.markdown_source,
+            };
+            let mut thread_id = thread_id;
+            let mut starts_empty = false;
+            if let Some(new_thread) = &input.new_thread {
+                let existing = match new_thread.parent_message_id {
+                    Some(id) => {
+                        let parent = Message::find_reachable(conn, author, id)?;
+                        if parent.room_id != room.id {
+                            return Err(campfire_db::Error::RecordNotFound("Message"));
+                        }
+                        ChannelThread::find_by_parent_message(conn, id)?
+                    }
+                    None => None,
+                };
+                // One the author can't read isn't told apart from one that doesn't exist.
+                match existing {
+                    Some(thread) if thread.readable_by(conn, author)? => {
+                        thread_id = Some(thread.id);
+                    }
+                    Some(_) => starts_empty = true,
+                    None => {
+                        starts_empty = new_thread.visibility == api::ThreadVisibility::Private
+                            || !room.direct();
+                    }
+                }
+            }
+            if let Some(previous) = &input.previous_markdown_source
+                && !message_group_mentions::adds_kind(previous, &markdown_source)?
+            {
+                return Ok(Audience::default());
+            }
+            // A new thread has no followers yet, except a direct room's, which enrolls everyone.
+            if starts_empty {
+                return Ok(Audience::default());
+            }
+            message_group_mentions::resolve(conn, room.id, thread_id, author, &markdown_source, now)
+        })
+        .await
+        .map_err(db_error)?;
+    let count = audience.count();
+    let confirm = count >= CONFIRMATION_THRESHOLD;
+    c.json(
+        StatusCode::OK,
+        &api::GroupMentionCheck {
+            kinds: audience
+                .kinds
+                .iter()
+                .map(|kind| kind.name().to_owned())
+                .collect(),
+            count: confirm.then_some(count),
+            confirm,
+        },
+    )
 }

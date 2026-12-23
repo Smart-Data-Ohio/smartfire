@@ -105,6 +105,7 @@ export function useAutocomplete(
   threadId: number | null,
   trigger: Trigger | null,
   commandsEnabled: boolean,
+  inThread = threadId !== null,
 ): Autocomplete {
   const listboxId = useId();
   const kind = trigger?.kind ?? null;
@@ -164,7 +165,7 @@ export function useAutocomplete(
 
     const timer = window.setTimeout(() => {
       const lookup =
-        kind === "mention" ? mentionSuggestions(roomId, query) : emojiSuggestions(query);
+        kind === "mention" ? mentionSuggestions(roomId, query, inThread) : emojiSuggestions(query);
 
       lookup.then(land, () => land([]));
     }, DEBOUNCE_MS);
@@ -173,7 +174,7 @@ export function useAutocomplete(
       live = false;
       window.clearTimeout(timer);
     };
-  }, [kind, query, roomId, threadId, sidebar, commandsEnabled]);
+  }, [kind, query, roomId, threadId, sidebar, commandsEnabled, inThread]);
 
   // A different trigger (or none) clears an Esc.
   const triggerStart = trigger?.start ?? null;
@@ -186,21 +187,31 @@ export function useAutocomplete(
   const current = results?.roomId === roomId && results.kind === kind ? results : null;
   const pendingMention = active && kind === "mention" && current?.query !== query;
   let items = current?.items ?? [];
+  let exactGroup = false;
 
-  // Keep matching people available through the debounce and request, even for a quick Enter.
+  // Keep matches available through the debounce and request, even for a quick Enter.
   if (pendingMention) {
     const needle = query.trim().toLowerCase();
 
     items = items.filter(
       (item) =>
-        item.kind === "mention" &&
-        (item.user.name.toLowerCase().includes(needle) ||
-          item.user.accountName.toLowerCase().includes(needle)),
+        (item.kind === "group" && item.insert.startsWith(`@${needle}`)) ||
+        (item.kind === "mention" &&
+          (item.user.name.toLowerCase().includes(needle) ||
+            item.user.accountName.toLowerCase().includes(needle))),
     );
+
+    // A whole group name means the group at once, whoever was highlighted before its last letter.
+    const group = items.find((item) => item.kind === "group" && item.insert === `@${needle}`);
+
+    if (group !== undefined) {
+      exactGroup = true;
+      items = [group, ...items.filter((item) => item !== group)];
+    }
   }
 
   const open = active && items.length > 0;
-  const found = items.findIndex((item) => item.key === activeKey);
+  const found = exactGroup ? 0 : items.findIndex((item) => item.key === activeKey);
   const index = found < 0 ? Math.max(0, items.findIndex(selectable)) : found;
 
   return {

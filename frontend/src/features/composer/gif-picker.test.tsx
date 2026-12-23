@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { messageFixture } from "../../api/testing.ts";
 import type { GifItem } from "../../gen/GifItem.ts";
 import type { GifList } from "../../gen/GifList.ts";
+import type { MessageDTO } from "../../gen/MessageDTO.ts";
 import { emptyTimeline, initialState } from "../../store/state.ts";
 import { store } from "../../store/store.ts";
 import { composerActions } from "../../sync/composer-actions.ts";
@@ -424,6 +425,31 @@ describe("sending a GIF from the composer", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(readDraft(key)).toBe("");
     expect(screen.getByRole("textbox", { name: /Message/ })).toHaveProperty("value", "");
+  });
+
+  it("doesn't send the draft a second time while the GIF is taking it", async () => {
+    stubReads();
+
+    const posted = Promise.withResolvers<MessageDTO>();
+    const sendGif = vi.spyOn(gifActions, "send").mockReturnValue(posted.promise);
+    const send = vi.spyOn(actions, "send").mockImplementation(() => undefined);
+
+    writeDraft(draftKey(ROOM, null), "look at this");
+    render(<Composer roomId={ROOM} />);
+
+    const picker = await openPicker();
+
+    await waitFor(() => expect(names(picker)).toEqual(["Hello Wave", "Celebration Cheer"]));
+    fireEvent.click(within(picker).getByRole("option", { name: "Hello Wave" }));
+    await waitFor(() => expect(sendGif).toHaveBeenCalledOnce());
+
+    const input = screen.getByRole("textbox", { name: /Message/ });
+
+    fireEvent.keyDown(input, { key: "Enter" });
+    await act(async () => {});
+    expect(send).not.toHaveBeenCalled();
+    await act(async () => posted.resolve(messageFixture(23, ROOM)));
+    expect(input).toHaveProperty("value", "");
   });
 
   it("sends into the thread a thread's composer is for", async () => {
