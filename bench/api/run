@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""Times the JSON API of a built server on a dataset from bench/api/seed.
+
+  bench/api/run BINARY DATASET [--seconds 0.6] [--only NAME] [--json OUT]
+
+Each request runs serially on one kept-alive connection. For each it prints the median and p95
+latency, the server's CPU time per request (/proc/PID/stat, so client overhead doesn't count) and
+the reply size. The dataset is copied first, so runs don't affect each other.
+"""
+import argparse, json, statistics, sys, time, uuid
+
+from server import Client, Server
+
+p = argparse.ArgumentParser()
+p.add_argument("binary")
+p.add_argument("dataset")
+p.add_argument("--seconds", type=float, default=0.6)
+p.add_argument("--only")
+p.add_argument("--json")
+p.add_argument("--port", type=int, default=4390)
+p.add_argument("--hold", action="store_true", help="wait for Enter with the server up, for a profiler")
+a = p.parse_args()
+
+with Server(a.binary, a.dataset, a.port) as server:
+    info, cpu = server.info, server.cpu
+    # The frozen seed's own signed-in session for its test user.
+    client = Client(a.port, info["session_token"])
+    big, small, direct, thread, message, older = (info[k] for k in ("big_room", "small_room", "direct", "thread", "message", "older"))
+    reads = {
+        "boot": "/api/v1/boot", "me": "/api/v1/me", "sidebar": "/api/v1/sidebar", "presence": "/api/v1/presence",
+        "unread_count": "/api/v1/activity/unread_count", "activity": "/api/v1/activity", "room": f"/api/v1/rooms/{big}",
+        "messages": f"/api/v1/rooms/{big}/messages", "messages_small": f"/api/v1/rooms/{small}/messages",
+        "messages_direct": f"/api/v1/rooms/{direct}/messages", "messages_before": f"/api/v1/rooms/{big}/messages?before={older}",
+        "messages_around": f"/api/v1/rooms/{big}/messages?around={older}", "members": f"/api/v1/rooms/{big}/members", "threads": f"/api/v1/rooms/{big}/threads",
+        "thread": f"/api/v1/threads/{thread}", "thread_messages": f"/api/v1/threads/{thread}/messages", "pins": f"/api/v1/rooms/{big}/pins",
+        "files": f"/api/v1/rooms/{big}/files", "search_common": "/api/v1/search?q=deploy", "search_two": "/api/v1/search?q=deploy+pizza",
+        "search_rare": "/api/v1/search?q=nothinghasthis", "browse": "/api/v1/rooms/browse", "people": "/api/v1/people", "directs": "/api/v1/directs/candidates?q=per",
+        "autocomplete": f"/api/v1/autocomplete/users?roomId={big}&q=per", "saved": "/api/v1/saved", "scheduled": "/api/v1/scheduled_messages",
+        "settings": "/api/v1/settings", "blocks": "/api/v1/blocks", "app_shell": "/app/",
+    }
+    calls = {name: (lambda path=path: client.call("GET", path)) for name, path in reads.items()}
+    post = lambda room: lambda: client.call("POST", f"/api/v1/rooms/{room}/messages", {"clientMessageId": str(uuid.uuid4()), "markdownSource": "Ship the **deploy** review"})
+    calls.update({
+        "post_big": post(big), "post_small": post(small), "post_direct": post(direct),
+        "post_thread": lambda: client.call("POST", f"/api/v1/threads/{thread}/messages", {"clientMessageId": str(uuid.uuid4()), "markdownSource": "Ship it"}),
+        "mark_read": lambda: client.call("POST", "/api/v1/rooms/read", {"roomIds": [big]}),
+        "boost": lambda: client.call("POST", f"/api/v1/messages/{message}/boosts", {"content": "👍"}),
+    })
+    if a.hold:
+        print(server.process.pid, flush=True)
+        input()
+    results = {}
+    print(f"{'request':<17}{'p50 ms':>9}{'p95 ms':>9}{'cpu ms':>9}{'n':>7}{'bytes':>9}")
+    for name, call in calls.items():
+        if a.only and not any(part in name for part in a.only.split(",")):
+            continue
+        status, body = call()
+        if status >= 400:
+            print(f"{name:<17} HTTP {status} {body[:160]!r}")
+            continue
+        for _ in range(4):
+            call()
+        times, started, spent = [], time.perf_counter(), cpu()
+        while time.perf_counter() - started < a.seconds or len(times) < 5:
+            t = time.perf_counter()
+            if call()[0] != status:
+                sys.exit(f"{name} changed its answer")
+            times.append((time.perf_counter() - t) * 1000)
+        spent = (cpu() - spent) / len(times)
+        times.sort()
+        results[name] = {"p50": statistics.median(times), "p95": times[int(len(times) * 0.95)], "cpu": spent, "n": len(times), "bytes": len(body)}
+        r = results[name]
+        print(f"{name:<17}{r['p50']:>9.2f}{r['p95']:>9.2f}{r['cpu']:>9.2f}{r['n']:>7}{r['bytes']:>9}", flush=True)
+    if a.json:
+        json.dump(results, open(a.json, "w"), indent=1)
