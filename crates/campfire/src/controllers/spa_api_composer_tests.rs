@@ -1742,6 +1742,21 @@ async fn group_mention_check_counts_the_saved_audience_and_requires_posting_acce
             "{previous}"
         );
     }
+    // A reminder is asked about for what it posts: the text after its time.
+    for (source, confirm) in [
+        ("tomorrow@everyone", true),
+        ("in 5 minutes @everyone", true),
+        ("tomorrow mail a@everyone.com", false),
+        ("@everyone", false),
+    ] {
+        let reminder = json!({"markdownSource":source,"reminder":true,"threadId":null});
+        let reply = david.write(json_body(Method::POST, &path, &reminder)).await;
+        assert_eq!(
+            parse::<api::GroupMentionCheck>(&reply).confirm,
+            confirm,
+            "{source}"
+        );
+    }
     let saved = a
         .db()
         .write(|tx| {

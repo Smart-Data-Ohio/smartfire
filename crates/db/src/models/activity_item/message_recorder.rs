@@ -259,6 +259,29 @@ impl ActivityItem {
             }
         }
         Self::emit_removed_in_room(tx, removed, message.room_id, None)?;
+        let recorded: HashSet<i64> = query_all(
+            tx.conn(),
+            "SELECT user_id FROM activity_items WHERE source_type='Message' AND source_id=?",
+            [message.id],
+            |row| row.get(0),
+        )?
+        .into_iter()
+        .collect();
+        // A group word can add the whole room at once: those with nothing to refresh are recorded
+        // together, as a new message's recipients are.
+        let (added, recipients): (Vec<_>, Vec<_>) = recipients.into_iter().partition(|candidate| {
+            candidate.event_type == "mention"
+                && !previous_mentionees.contains(&candidate.user_id)
+                && !recorded.contains(&candidate.user_id)
+        });
+        let added: Vec<_> = added
+            .into_iter()
+            .map(|candidate| MessageCandidate {
+                already_read: false,
+                ..candidate
+            })
+            .collect();
+        Self::record_message_for_recipients(tx, message, &added)?;
         for candidate in recipients {
             let item = if candidate.event_type == "mention"
                 && !previous_mentionees.contains(&candidate.user_id)

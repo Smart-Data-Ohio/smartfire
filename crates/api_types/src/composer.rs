@@ -410,6 +410,9 @@ pub struct CheckGroupMentions {
     pub markdown_source: String,
     /// What an edit starts from: only a group word it adds is asked about.
     pub previous_markdown_source: Option<String>,
+    /// The source is what follows `/remind`: its time isn't posted.
+    #[serde(default)]
+    pub reminder: bool,
     pub thread_id: Option<i64>,
     pub new_thread: Option<GroupMentionNewThread>,
 }

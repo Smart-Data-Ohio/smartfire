@@ -187,6 +187,7 @@ export function useAutocomplete(
   const current = results?.roomId === roomId && results.kind === kind ? results : null;
   const pendingMention = active && kind === "mention" && current?.query !== query;
   let items = current?.items ?? [];
+  let exactGroup = false;
 
   // Keep matches available through the debounce and request, even for a quick Enter.
   if (pendingMention) {
@@ -199,10 +200,18 @@ export function useAutocomplete(
           (item.user.name.toLowerCase().includes(needle) ||
             item.user.accountName.toLowerCase().includes(needle))),
     );
+
+    // A whole group name means the group at once, whoever was highlighted before its last letter.
+    const group = items.find((item) => item.kind === "group" && item.insert === `@${needle}`);
+
+    if (group !== undefined) {
+      exactGroup = true;
+      items = [group, ...items.filter((item) => item !== group)];
+    }
   }
 
   const open = active && items.length > 0;
-  const found = items.findIndex((item) => item.key === activeKey);
+  const found = exactGroup ? 0 : items.findIndex((item) => item.key === activeKey);
   const index = found < 0 ? Math.max(0, items.findIndex(selectable)) : found;
 
   return {

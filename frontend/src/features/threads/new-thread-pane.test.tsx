@@ -7,9 +7,11 @@ import {
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { sidebarRowFixture } from "../../api/testing.ts";
+import type { GroupMentionCheck } from "../../gen/GroupMentionCheck.ts";
 import type { RoomKind } from "../../store/model.ts";
 import { initialState } from "../../store/state.ts";
 import { store } from "../../store/store.ts";
+import { composerActions } from "../../sync/composer-actions.ts";
 import { actions } from "../../sync/runtime.ts";
 import { NewThreadPane } from "./new-thread-pane.tsx";
 import { messageFixture } from "./test-fixtures.ts";
@@ -300,4 +302,50 @@ it("offers the Private switch only once the room is known not to be a direct mes
   act(() => store.setState({ sidebar: sidebarWithRoom("open") }));
 
   expect(screen.getByRole("switch", { name: /Private thread/ })).toBeTruthy();
+});
+
+it("keeps the thread as it was submitted while its group mention is checked", async () => {
+  store.setState({
+    messages: { 1: messageFixture(1) },
+    sidebar: sidebarWithRoom("open"),
+  });
+  const create = vi.spyOn(actions.threads, "create").mockRejectedValue(new Error("Keep the draft"));
+  vi.spyOn(actions, "setTyping").mockImplementation(() => undefined);
+  vi.stubGlobal("matchMedia", (query: string) =>
+    Object.assign(new EventTarget(), { matches: false, media: query, onchange: null }),
+  );
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  const answer = Promise.withResolvers<GroupMentionCheck>();
+  vi.spyOn(composerActions, "checkGroupMentions").mockReturnValue(answer.promise);
+  const root = createRootRoute({ component: () => <NewThreadPane roomId={4} parentId={1} /> });
+
+  const router = createRouter({
+    routeTree: root,
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+  });
+
+  render(<RouterProvider router={router} />);
+  await act(() => router.load());
+  const input = screen.getByRole("textbox", { name: "Reply…" });
+  fireEvent.change(input, { target: { value: "Heads up @channel" } });
+  fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+  const toggle = screen.getByRole("switch", { name: /Private thread/ });
+  expect(toggle).toHaveProperty("disabled", true);
+  await act(async () => answer.resolve({ kinds: [], count: null, confirm: false }));
+  await waitFor(() =>
+    expect(create).toHaveBeenCalledWith(
+      4,
+      1,
+      "Heads up @channel",
+      expect.objectContaining({ visibility: "public" }),
+    ),
+  );
+  await waitFor(() => expect(toggle).toHaveProperty("disabled", false));
 });

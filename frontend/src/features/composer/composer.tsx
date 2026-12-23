@@ -163,6 +163,8 @@ export interface ComposerProps {
    * thread's first reply, so it neither shows nor clears the room's draft.
    */
   readonly draftKey?: string;
+  /** A submit is being checked or sent: what goes with it shouldn't change meanwhile. */
+  readonly onHeldChange?: (held: boolean) => void;
 }
 
 /** What one submit took, read as the author submits: only this is sent and then cleared. */
@@ -283,8 +285,10 @@ function fitHeight(textarea: HTMLTextAreaElement): void {
   textarea.style.height = `${textarea.scrollHeight}px`;
 }
 
+const REMIND = "remind";
+
 /** The commands that post what the author typed after them (`/remind` after its time). */
-const POSTING_COMMANDS: ReadonlySet<string> = new Set(["me", "remind", "shrug"]);
+const POSTING_COMMANDS: ReadonlySet<string> = new Set(["me", REMIND, "shrug"]);
 
 /**
  * The Markdown composer grows with its text to half the viewport. It sends by button on mobile
@@ -300,6 +304,7 @@ export function Composer({
   onSubmit,
   placeholder: placeholderOverride,
   draftKey,
+  onHeldChange,
 }: ComposerProps) {
   const key = draftKey ?? conversationDraftKey(roomId, threadId);
   const creating = onSubmit !== undefined;
@@ -363,6 +368,8 @@ export function Composer({
   const [poll, setPoll] = useState({ open: false, question: "" });
   const [running, setRunning] = useState(false);
   const submitting = useRef(false);
+  const [scheduling, setScheduling] = useState(false);
+  const schedulingRef = useRef(false);
   const [usage, setUsage] = useState<SlashCommand | null>(null);
   /** A typed command being filled in: its fields stand in for the text until it runs or Esc. */
   const [entry, setEntry] = useState<CommandEntry | null>(null);
@@ -376,7 +383,8 @@ export function Composer({
   const editInputMentions = useMentionEdit(textareaRef, { text, mentions });
 
   const groupConfirmation = useGroupMentionConfirmation({
-    returnFocus: () => textareaRef.current,
+    // Over the custom time picker, back to the picker.
+    returnFocus: customOpen ? undefined : () => textareaRef.current,
     onLeft: () =>
       toast({
         title: "Your message wasn't sent",
@@ -384,8 +392,15 @@ export function Composer({
       }),
   });
 
-  const askGroupMention = (markdown: string, mode: "Send" | "Schedule" = "Send") =>
-    groupConfirmation.request({ roomId, threadId, newThread }, markdown, mode);
+  const askGroupMention = (
+    markdown: string,
+    mode: "Send" | "Schedule" = "Send",
+    reminder = false,
+  ) => groupConfirmation.request({ roomId, threadId, newThread, reminder }, markdown, mode);
+
+  const held = running || groupConfirmation.checking || groupConfirmation.asking;
+
+  useEffect(() => onHeldChange?.(held), [held, onHeldChange]);
 
   const consumeInputMeta = useTextareaInputMeta(textareaRef);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -422,8 +437,8 @@ export function Composer({
 
   // A new thread's submit holds the tray: files added now would not be in the request, and the
   // tray goes with the navigation that follows a created thread.
-  const addingLocked = creating && running;
-  const stickerLocked = creating && (waiting || running);
+  const addingLocked = groupConfirmation.checking || (creating && running);
+  const stickerLocked = groupConfirmation.checking || (creating && (waiting || running));
   // An inline reply (classic's Reply): a new thread's first message never carries one.
   const reply = useReplyTarget(creating ? null : key);
 
@@ -654,6 +669,7 @@ export function Composer({
   };
 
   const apply = (edit: TextEdit) => {
+    if (groupConfirmation.checking) return;
     const next = formatMentions({ text: textRef.current, mentions: mentionsRef.current }, edit);
     update(next.text, next.mentions);
     setRestore({ start: edit.start, end: edit.end });
@@ -1107,7 +1123,9 @@ export function Composer({
           ? route.text.replace(/^\/\S+\s*/, "")
           : "";
 
-    if (!(await askGroupMention(posted))) return;
+    const reminder = route.kind !== "message" && route.command.name === REMIND;
+
+    if (!(await askGroupMention(posted, "Send", reminder))) return;
 
     if (route.kind === "message") {
       await deliver(route.markdown, [], snapshot, submitted, [], revision);
@@ -1350,6 +1368,20 @@ export function Composer({
 
   /** Whether it was scheduled: `false` when the author said no to who it would notify. */
   const schedule = async (at: Date): Promise<boolean> => {
+    // One request at a time: a second pick while the first is out would schedule it twice.
+    if (schedulingRef.current) return false;
+    schedulingRef.current = true;
+    setScheduling(true);
+
+    try {
+      return await scheduleDraft(at);
+    } finally {
+      schedulingRef.current = false;
+      setScheduling(false);
+    }
+  };
+
+  const scheduleDraft = async (at: Date): Promise<boolean> => {
     const submitted = text;
     const revision = draftRevision(key);
 
@@ -1450,6 +1482,24 @@ export function Composer({
 
     const plain = !event.metaKey && !event.ctrlKey && !event.altKey;
 
+    // Read-only while it's checked: the keys that change it wait, and moving and copying don't.
+    if (groupConfirmation.checking) {
+      const chord = event.metaKey || event.ctrlKey;
+
+      const edits =
+        event.key === "Enter" ||
+        event.key === "Escape" ||
+        (chord &&
+          (event.key.toLowerCase() === "u" || markerForChord(event.key, event.shiftKey) !== null));
+
+      if (edits) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+
+      return;
+    }
+
     if (event.key === "Backspace" && plain && !event.shiftKey) {
       const undone = undoEmoticonConversion(
         { text: textRef.current, mentions: mentionsRef.current },
@@ -1546,6 +1596,12 @@ export function Composer({
 
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
     const files = [...event.clipboardData.files];
+
+    if (groupConfirmation.checking) {
+      event.preventDefault();
+
+      return;
+    }
 
     if (files.length > 0) {
       event.preventDefault();
@@ -1848,45 +1904,47 @@ export function Composer({
             />
           )}
           <div className="composer-toolbar">
-            <PlusMenu actions={plusActions} />
-            <span className="composer-divider" aria-hidden="true" />
-            <div className="composer-formats" hidden={entry !== null}>
-              {FORMATS.map((entry) => (
-                <IconButton
-                  key={entry.id}
-                  icon={entry.icon}
-                  label={entry.label}
-                  shortcut={shortcutKeys(entry.id)}
-                  size="sm"
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => format(entry.marker)}
-                />
-              ))}
+            <div className="composer-held composer-tools" inert={groupConfirmation.checking}>
+              <PlusMenu actions={plusActions} />
               <span className="composer-divider" aria-hidden="true" />
+              <div className="composer-formats" hidden={entry !== null}>
+                {FORMATS.map((entry) => (
+                  <IconButton
+                    key={entry.id}
+                    icon={entry.icon}
+                    label={entry.label}
+                    shortcut={shortcutKeys(entry.id)}
+                    size="sm"
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => format(entry.marker)}
+                  />
+                ))}
+                <span className="composer-divider" aria-hidden="true" />
+              </div>
+              {entry === null ? (
+                <>
+                  <ComposerEmojiButton onInsert={insertAtCaret} />
+                  <ComposerStickerButton
+                    key={roomId}
+                    onPick={creating ? attachSticker : sendSticker}
+                    disabled={stickerLocked}
+                  />
+                  {/* The composer sends one GIF or one sticker per message: a pending sticker holds the GIF. */}
+                  <ComposerGifButton
+                    onPick={sendGif}
+                    disabled={hasSticker || groupConfirmation.checking}
+                  />
+                  <IconButton
+                    icon="at"
+                    label="Mention someone"
+                    size="sm"
+                    className="composer-mention"
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => insertAtCaret("@")}
+                  />
+                </>
+              ) : null}
             </div>
-            {entry === null ? (
-              <>
-                <ComposerEmojiButton onInsert={insertAtCaret} />
-                <ComposerStickerButton
-                  key={roomId}
-                  onPick={creating ? attachSticker : sendSticker}
-                  disabled={stickerLocked}
-                />
-                {/* The composer sends one GIF or one sticker per message: a pending sticker holds the GIF. */}
-                <ComposerGifButton
-                  onPick={sendGif}
-                  disabled={hasSticker || groupConfirmation.checking}
-                />
-                <IconButton
-                  icon="at"
-                  label="Mention someone"
-                  size="sm"
-                  className="composer-mention"
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => insertAtCaret("@")}
-                />
-              </>
-            ) : null}
             <span className="composer-spacer" />
             {sendMode === "button" ? null : (
               <span
@@ -1913,7 +1971,10 @@ export function Composer({
                   ? null
                   : {
                       enabled:
-                        scheduleBlocked === null && entry === null && !groupConfirmation.checking,
+                        scheduleBlocked === null &&
+                        entry === null &&
+                        !scheduling &&
+                        !groupConfirmation.checking,
                       reason: entry === null ? scheduleBlocked : "Commands can't be scheduled",
                       onPreset: schedulePreset,
                       onCustom: () => setCustomOpen(true),
@@ -1944,7 +2005,10 @@ export function Composer({
       {creating ? null : (
         <LazyCustomTimeDialog
           open={customOpen}
-          onOpenChange={setCustomOpen}
+          onOpenChange={(open) => {
+            if (!open) groupConfirmation.cancel();
+            setCustomOpen(open);
+          }}
           title="Schedule message"
           confirmLabel="Schedule"
           onConfirm={async (at) => {

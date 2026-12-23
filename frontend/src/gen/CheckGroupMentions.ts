@@ -8,4 +8,8 @@ export type CheckGroupMentions = { markdownSource: string,
 /**
  * What an edit starts from: only a group word it adds is asked about.
  */
-previousMarkdownSource: string | null, threadId: number | null, newThread: GroupMentionNewThread | null, };
+previousMarkdownSource: string | null,
+/**
+ * The source is what follows `/remind`: its time isn't posted.
+ */
+reminder: boolean, threadId: number | null, newThread: GroupMentionNewThread | null, };

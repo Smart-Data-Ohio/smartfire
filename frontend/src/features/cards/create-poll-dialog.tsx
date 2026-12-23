@@ -251,6 +251,7 @@ function CreatePollForm({
   onOpenChange,
   initialQuestion = "",
   onDirty,
+  open,
 }: CreatePollFormProps) {
   const [sent, setSent] = useState<Sent | null>(null);
   const [startQuestion] = useState(initialQuestion);
@@ -259,6 +260,7 @@ function CreatePollForm({
 
   const groupConfirmation = useGroupMentionConfirmation({
     returnFocus: () => questionRef.current,
+    open,
   });
 
   const [options, setOptions] = useState<readonly DraftOption[]>([
@@ -493,17 +495,19 @@ function CreatePollForm({
         <Toggle
           checked={multiple}
           onCheckedChange={setMultiple}
+          disabled={locked}
           label="Allow multiple choices"
           description="Voters can pick more than one option."
         />
         <Toggle
           checked={anonymous}
           onCheckedChange={setAnonymous}
+          disabled={locked}
           label="Anonymous"
           description="Show counts only, not who voted."
         />
       </div>
-      <fieldset className="create-poll-closes">
+      <fieldset className="create-poll-closes" disabled={locked}>
         <legend className="create-poll-legend">Voting closes</legend>
         <div className="create-poll-close-choices">
           {CLOSES.map((choice) => (

@@ -15,6 +15,7 @@ describe("group mention estimates", () => {
         threadId: 7,
         newThread: null,
         previousMarkdownSource: null,
+        reminder: false,
       });
     }).pipe(Effect.provide(FakeApi.layerClient)),
   );

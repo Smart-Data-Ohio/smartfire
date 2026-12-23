@@ -39,7 +39,7 @@ export function ScheduledPopover({ items }: ScheduledPopoverProps) {
   };
 
   const sendNow = async (item: ScheduledMessage) => {
-    const target = { roomId: item.roomId, threadId: item.threadId };
+    const target = { roomId: item.roomId, threadId: item.threadId, scheduledId: item.id };
 
     if (await groupConfirmation.request(target, item.markdownSource, "Send")) {
       // The answer was for this one: another may say the same.
@@ -103,7 +103,7 @@ export function ScheduledPopover({ items }: ScheduledPopoverProps) {
                       icon="send"
                       label="Send now"
                       size="sm"
-                      disabled={busyId === item.id}
+                      disabled={busyId === item.id || groupConfirmation.checking}
                       onClick={() => sendNow(item)}
                     />
                     <IconButton

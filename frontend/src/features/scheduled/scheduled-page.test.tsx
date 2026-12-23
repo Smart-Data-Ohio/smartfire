@@ -152,6 +152,48 @@ it("asks before sending a scheduled group mention now", async () => {
   expect(send).toHaveBeenCalledOnce();
 });
 
+it("asks again about a group an edit adds once a failed save's editor is closed", async () => {
+  vi.spyOn(actions.scheduled, "load").mockResolvedValue(undefined);
+  mutations.landScheduledPage(
+    "pending",
+    {
+      scheduledMessages: [{ ...item, attachments: [], markdownSource: "lunch" }],
+      conversations: [],
+      nextCursor: null,
+    },
+    "replace",
+    scheduledListOf(store.getState(), "pending").generation,
+  );
+  const update = vi.spyOn(actions.scheduled, "update").mockRejectedValue(new Error("Offline"));
+  vi.spyOn(composerActions, "checkGroupMentions").mockResolvedValue({
+    kinds: ["channel"],
+    count: 6,
+    confirm: true,
+  });
+  // The page loads the editor on first use.
+  await import("./edit-scheduled-dialog.tsx");
+  renderPage();
+
+  const addGroup = async () => {
+    fireEvent.click(await screen.findByRole("button", { name: "Edit message" }));
+    const input = await screen.findByRole("textbox", { name: "Message" });
+    fireEvent.change(input, { target: { value: "@channel lunch" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+    return screen.findByRole("alertdialog", { name: "Notify 6 people?" });
+  };
+
+  const question = await addGroup();
+  fireEvent.click(within(question).getByRole("button", { name: "Schedule" }));
+  await waitFor(() => expect(update).toHaveBeenCalledOnce());
+  await screen.findByText("Offline");
+  const editor = screen.getByRole("dialog", { name: "Edit scheduled message" });
+  fireEvent.click(within(editor).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull());
+  await addGroup();
+  expect(update).toHaveBeenCalledOnce();
+});
+
 it("shows a scheduled file on the page and sends that draft now", async () => {
   vi.spyOn(actions.scheduled, "load").mockResolvedValue(undefined);
   const send = vi.spyOn(actions.scheduled, "sendNow").mockResolvedValue("sent");

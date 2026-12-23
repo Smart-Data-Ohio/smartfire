@@ -147,7 +147,7 @@ export function ScheduledPage() {
       }
     },
     onSendNow: async (item) => {
-      const target = { roomId: item.roomId, threadId: item.threadId };
+      const target = { roomId: item.roomId, threadId: item.threadId, scheduledId: item.id };
 
       if (!(await groupConfirmation.request(target, item.markdownSource, "Send"))) return;
       // The answer was for this one: another may say the same.
@@ -196,6 +196,7 @@ export function ScheduledPage() {
       now={now}
       motion={row.motion}
       sending={sending.has(row.key)}
+      sendHeld={groupConfirmation.checking}
       handlers={handlers}
     />
   );
@@ -261,6 +262,7 @@ export function ScheduledPage() {
           <ScheduledMenuItems
             item={menuItem}
             sending={sending.has(menuItem.id)}
+            sendHeld={groupConfirmation.checking}
             handlers={handlers}
           />
         </PointMenu>
@@ -268,7 +270,11 @@ export function ScheduledPage() {
       {groupConfirmation.dialog}
       <LazyEditDialog
         item={editing}
-        onClose={() => setEditing(null)}
+        onClose={() => {
+          groupConfirmation.cancel();
+          groupConfirmation.forget();
+          setEditing(null);
+        }}
         onSave={async (item, edit) => {
           const source = edit.markdownSource ?? item.markdownSource;
 
@@ -276,6 +282,7 @@ export function ScheduledPage() {
             roomId: item.roomId,
             threadId: item.threadId,
             previous: item.markdownSource,
+            scheduledId: item.id,
           };
 
           if (

@@ -1,7 +1,8 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { messageFixture, userFixture } from "../../api/testing.ts";
 import type { GroupMentionCheck } from "../../gen/GroupMentionCheck.ts";
+import type { ScheduledMessage } from "../../gen/ScheduledMessage.ts";
 import type { Thread } from "../../gen/Thread.ts";
 import { showAccountPreferences } from "../../lib/appearance.ts";
 import { emptyTimeline, initialState } from "../../store/state.ts";
@@ -1309,20 +1310,64 @@ describe("group mention confirmation", () => {
     fireEvent.change(input, { target: { value: "    /me @everyone now" } });
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
     await screen.findByRole("alertdialog", { name: "Notify 6 people?" });
-    expect(check).toHaveBeenCalledWith(ROOM, null, "@everyone now", null, null);
+    expect(check).toHaveBeenCalledWith(ROOM, null, "@everyone now", null, null, false);
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(run).not.toHaveBeenCalled();
     fireEvent.change(input, { target: { value: "/remind in 5 minutes @everyone" } });
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
     await screen.findByRole("alertdialog", { name: "Notify 6 people?" });
-    expect(check).toHaveBeenLastCalledWith(ROOM, null, "in 5 minutes @everyone", null, null);
+    expect(check).toHaveBeenLastCalledWith(ROOM, null, "in 5 minutes @everyone", null, null, true);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(run).not.toHaveBeenCalled();
+    // The time ends at the @, so what's posted starts with it.
+    fireEvent.change(input, { target: { value: "/remind tomorrow@everyone" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await screen.findByRole("alertdialog", { name: "Notify 6 people?" });
+    expect(check).toHaveBeenLastCalledWith(ROOM, null, "tomorrow@everyone", null, null, true);
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(run).not.toHaveBeenCalled();
     // A status posts nothing.
     fireEvent.change(input, { target: { value: "/status 🚂 off to see @everyone" } });
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
     await waitFor(() => expect(run).toHaveBeenCalledOnce());
-    expect(check).toHaveBeenCalledTimes(2);
+    expect(check).toHaveBeenCalledTimes(3);
+  });
+  it("schedules once however often a time is picked while the first request is out", async () => {
+    vi.spyOn(composerActions, "checkGroupMentions").mockResolvedValue({
+      kinds: ["channel"],
+      count: 6,
+      confirm: true,
+    });
+    const created = Promise.withResolvers<ScheduledMessage>();
+    const create = vi.spyOn(actions.scheduled, "create").mockReturnValue(created.promise);
+    compose();
+    const openMenu = () => screen.getByRole("button", { name: "Schedule message" });
+    fireEvent.click(openMenu());
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Tomorrow/ }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Notify 6 people?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Schedule" }));
+    await waitFor(() => expect(create).toHaveBeenCalledOnce());
+    fireEvent.click(openMenu());
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Tomorrow/ }));
+    await act(async () => {});
+    expect(create).toHaveBeenCalledOnce();
+    // A failed one can be tried again, without asking again.
+    await act(async () => created.reject(new Error("Keep the draft")));
+    fireEvent.click(screen.queryByRole("menuitem", { name: /Tomorrow/ }) ?? openMenu());
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
+  });
+  it("picks the group on a quick Enter after its last letter, not who was highlighted", async () => {
+    vi.spyOn(composerActions, "suggestUsers").mockResolvedValue([
+      { user: userFixture(14, "Theresa"), mentionToken: "<@14>" },
+    ]);
+    Element.prototype.scrollIntoView = () => undefined;
+    const { input } = compose();
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "@her" } });
+    await screen.findByRole("option", { name: /Theresa/ });
+    fireEvent.change(input, { target: { value: "@here" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(input).toHaveProperty("value", "@here ");
   });
   it("says the message wasn't sent when its author left before the check came back", async () => {
     const answer = Promise.withResolvers<GroupMentionCheck>();
@@ -1338,6 +1383,45 @@ describe("group mention confirmation", () => {
     await act(async () => answer.resolve({ kinds: ["channel"], count: 6, confirm: true }));
     expect(send).not.toHaveBeenCalled();
     expect(toastSnapshot().map((entry) => entry.title)).toContain("Your message wasn't sent");
+  });
+  it("keeps the draft and its reply as they were submitted while they're checked", async () => {
+    const answer = Promise.withResolvers<GroupMentionCheck>();
+    vi.spyOn(composerActions, "checkGroupMentions").mockReturnValue(answer.promise);
+    const { input, send } = compose();
+    act(() => {
+      store.setState((state) => ({
+        messages: { ...state.messages, 99: messageFixture(99, ROOM) },
+      }));
+      startReply({ id: 99, roomId: ROOM, threadId: null });
+    });
+    fireEvent.keyDown(input, { key: "Enter" });
+    fireEvent.keyDown(input, { key: "b", ctrlKey: true });
+    fireEvent.keyDown(input, { key: "Escape" });
+    fireEvent.click(screen.getByRole("button", { name: "Bold" }));
+    fireEvent.paste(input, {
+      clipboardData: { files: [new File(["late"], "late.txt")], getData: () => "" },
+    });
+    expect(input).toHaveProperty("value", "Heads up @channel now");
+    expect(snapshotReply(draftKey(ROOM, null)).target?.messageId).toBe(99);
+    expect(screen.queryByText("late.txt")).toBeNull();
+    await act(async () => answer.resolve({ kinds: ["channel"], count: null, confirm: false }));
+    await waitFor(() => expect(send).toHaveBeenCalledOnce());
+    expect(input).toHaveProperty("value", "");
+  });
+  it("schedules nothing when the time picker is closed during the check", async () => {
+    const answer = Promise.withResolvers<GroupMentionCheck>();
+    vi.spyOn(composerActions, "checkGroupMentions").mockReturnValue(answer.promise);
+    const create = vi.spyOn(actions.scheduled, "create");
+    await import("./schedule/custom-time-dialog.tsx");
+    compose();
+    fireEvent.click(screen.getByRole("button", { name: "Schedule message" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Custom time/ }));
+    const picker = await screen.findByRole("dialog", { name: "Schedule message" });
+    fireEvent.click(within(picker).getByRole("button", { name: "Schedule" }));
+    fireEvent.click(within(picker).getByRole("button", { name: "Cancel" }));
+    await act(async () => answer.resolve({ kinds: ["channel"], count: 6, confirm: true }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(create).not.toHaveBeenCalled();
   });
   it("asks without a number when the check fails", async () => {
     vi.spyOn(composerActions, "checkGroupMentions").mockRejectedValue(new Error("offline"));

@@ -172,12 +172,13 @@ export const checkGroupMentions = Effect.fn("api.checkGroupMentions")(function* 
   markdownSource: string,
   newThread: GroupMentionNewThread | null = null,
   previousMarkdownSource: string | null = null,
+  reminder = false,
 ) {
   return yield* call(
     {
       method: "POST",
       path: `/rooms/${roomId}/messages/group_mentions`,
-      body: { markdownSource, previousMarkdownSource, threadId, newThread },
+      body: { markdownSource, previousMarkdownSource, reminder, threadId, newThread },
     },
     guarded(isGroupMentionCheck, "group mention check"),
   );

@@ -899,6 +899,12 @@ async fn check_group_mentions(c: &mut Ctx) -> Result {
         .app()
         .db
         .read(move |conn| {
+            let markdown_source = if input.reminder {
+                slash_commands::reminder_text(conn, author, &input.markdown_source, now)?
+                    .unwrap_or_default()
+            } else {
+                input.markdown_source
+            };
             let mut thread_id = thread_id;
             let mut starts_empty = false;
             if let Some(new_thread) = &input.new_thread {
@@ -925,7 +931,7 @@ async fn check_group_mentions(c: &mut Ctx) -> Result {
                 }
             }
             if let Some(previous) = &input.previous_markdown_source
-                && !message_group_mentions::adds_kind(previous, &input.markdown_source)?
+                && !message_group_mentions::adds_kind(previous, &markdown_source)?
             {
                 return Ok(Audience::default());
             }
@@ -933,14 +939,7 @@ async fn check_group_mentions(c: &mut Ctx) -> Result {
             if starts_empty {
                 return Ok(Audience::default());
             }
-            message_group_mentions::resolve(
-                conn,
-                room.id,
-                thread_id,
-                author,
-                &input.markdown_source,
-                now,
-            )
+            message_group_mentions::resolve(conn, room.id, thread_id, author, &markdown_source, now)
         })
         .await
         .map_err(db_error)?;

@@ -185,11 +185,12 @@ post therefore notifies nobody through a group word, except in a public thread o
 message, which everyone in it follows. Automatic calendar announcements, published
 announcement copies, and messages that arrive by email keep group words literal.
 
-Before sending or scheduling a message that would notify six or more distinct people,
-the composer asks for confirmation and names the count. `/me`, `/shrug`, `/remind`, polls and
-Send now ask too, and so does an edit to a scheduled message that adds a group mention. Cancel keeps the draft, attachments, and reply.
-Scheduling shows the current count; the audience is resolved when the message is sent.
-The saved audience stays fixed while that mention kind remains in the message. Adding a
-kind on edit updates Activity without push, even when the message's own push is still waiting.
-Removing it clears its unread Activity.
+Before sending or scheduling a message that would notify six or more distinct people, the composer
+asks for confirmation and names the count. The count is the group words' own audience: someone
+also mentioned by name, whom the author picked, isn't added to it. `/me`, `/shrug`, `/remind`,
+polls and Send now ask too, and so does an edit to a scheduled message that adds a group mention.
+Cancel keeps the draft, attachments, and reply. Scheduling shows the current count; the audience
+is resolved when the message is sent. The saved audience stays fixed while that mention kind
+remains in the message. Adding a kind on edit updates Activity without push, even when the
+message's own push is still waiting. Removing it clears its unread Activity.
 Do not disturb and quiet hours silence push under the same rules as personal mentions.

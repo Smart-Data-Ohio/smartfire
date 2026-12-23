@@ -13,6 +13,10 @@ export interface GroupMentionTarget {
   readonly newThread?: GroupMentionNewThread | undefined;
   /** What an edit starts from: it asks only about a group word it adds. */
   readonly previous?: string;
+  /** What's typed after `/remind`: the server takes its time off to find what it posts. */
+  readonly reminder?: boolean;
+  /** The scheduled message asked about: a yes to one isn't a yes to another that says the same. */
+  readonly scheduledId?: number;
 }
 
 interface Pending {
@@ -25,26 +29,34 @@ const CHECK_TIMEOUT_MS = 3000;
 
 const GROUP_WORD = /(?<![\w\\@])@(channel|here|everyone)\b/;
 
+/** A reminder's text can start right after its time (`tomorrow@here`), so any one may count. */
+const REMINDER_GROUP_WORD = /@(channel|here|everyone)\b/;
+
 /** Only a lexical prefilter: the server owns Markdown parsing and the notification threshold. */
 export const hasGroupMention = (source: string): boolean => GROUP_WORD.test(source);
 
 interface GroupMentionConfirmationOptions {
   /** Where focus goes when the question closes. */
-  readonly returnFocus?: () => HTMLElement | null;
+  readonly returnFocus?: (() => HTMLElement | null) | undefined;
   /** The message would have asked, but its author had already left the page. */
   readonly onLeft?: () => void;
+  /** The dialog this asks for: closing it takes back what it was about to send. */
+  readonly open?: boolean;
 }
 
 /** Asks before a message notifies many people at once. */
 export function useGroupMentionConfirmation({
   returnFocus,
   onLeft,
+  open,
 }: GroupMentionConfirmationOptions = {}) {
   const [pending, setPending] = useState<Pending | null>(null);
   const [checking, setChecking] = useState(false);
   const pendingRef = useRef<Pending | null>(null);
   const busy = useRef(false);
   const mounted = useRef(true);
+  // Which request the check is for: a cancelled one's answer is dropped.
+  const attempt = useRef(0);
   // What the author agreed to, so retrying a failed send doesn't ask twice.
   const approved = useRef<string | null>(null);
 
@@ -73,18 +85,47 @@ export function useGroupMentionConfirmation({
     };
   }, []);
 
+  /** Takes back whatever is being checked or asked about. */
+  const cancel = () => {
+    if (!busy.current) return;
+    attempt.current += 1;
+    busy.current = false;
+    setChecking(false);
+    settle(false);
+  };
+
+  const cancelRef = useRef(cancel);
+
+  useEffect(() => {
+    cancelRef.current = cancel;
+  });
+
+  useEffect(() => {
+    if (open === undefined) return undefined;
+
+    if (!open) cancelRef.current();
+
+    return () => cancelRef.current();
+  }, [open]);
+
   /** Whether to go ahead with `source`. One question at a time: a second one is refused. */
   const request = async (
     target: GroupMentionTarget,
     source: string,
     mode: Mode,
   ): Promise<boolean> => {
-    if (!hasGroupMention(source)) return true;
+    const mayNotify =
+      target.reminder === true ? REMINDER_GROUP_WORD.test(source) : hasGroupMention(source);
+
+    if (!mayNotify) return true;
 
     if (busy.current) return false;
     const key = JSON.stringify([target, mode, source]);
 
     if (approved.current === key) return true;
+
+    attempt.current += 1;
+    const mine = attempt.current;
 
     busy.current = true;
     setChecking(true);
@@ -100,6 +141,7 @@ export function useGroupMentionConfirmation({
           source,
           target.newThread ?? null,
           target.previous ?? null,
+          target.reminder ?? false,
         ),
         new Promise<never>((_, reject) => {
           timer = setTimeout(
@@ -115,8 +157,11 @@ export function useGroupMentionConfirmation({
       // A failed estimate still asks before sending.
     } finally {
       clearTimeout(timer);
-      setChecking(false);
+
+      if (attempt.current === mine) setChecking(false);
     }
+
+    if (attempt.current !== mine) return false;
 
     if (!confirm || !mounted.current) {
       busy.current = false;
@@ -179,6 +224,7 @@ export function useGroupMentionConfirmation({
     asking: pending !== null,
     /** The check is out: what's being sent shouldn't change under it. */
     checking,
+    cancel,
     forget: () => {
       approved.current = null;
     },

@@ -110,6 +110,12 @@ fn group_mentions_snapshot_eligibility_and_edit_activity() {
     let before = t.events().len();
     let m = edit(&t, m, "@everyone");
     assert_eq!(ids(&t, &m).len(), 3);
+    for user in ids(&t, &m) {
+        let item = t
+            .read(|c| ActivityItem::find_by_user_and_source(c, user, "Message", m.id))
+            .unwrap();
+        assert!(item.event_type == "mention" && item.read_at.is_none());
+    }
     assert!(
         t.events()[before..]
             .iter()

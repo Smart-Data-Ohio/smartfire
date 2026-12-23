@@ -86,6 +86,10 @@ static MENTION_RE: LazyLock<Regex> = LazyLock::new(|| {
 });
 static GROUP_MENTION_LEFT_WORD_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"[\w@]$").unwrap());
+/// The rest of an email address whose local part ends in punctuation (`support-@here.com`).
+static EMAIL_LOCAL_END_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[.+\-]$").unwrap());
+static EMAIL_DOMAIN_REST_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_\-]*\.[A-Za-z0-9]").unwrap());
 static SHORTCODE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r":([a-z0-9_]+):").unwrap());
 static ICON_ALT_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^:([a-z0-9_]+):$").unwrap());
 static LANGUAGE_RE: LazyLock<Regex> =
@@ -631,7 +635,12 @@ fn protect_mentions(source: &str) -> (String, Vec<regex::Match<'_>>, Regex) {
             continue;
         }
         let group = m.as_str().strip_prefix('@').filter(|m| !m.starts_with('['));
-        if group.is_some() && GROUP_MENTION_LEFT_WORD_RE.is_match(&source[..m.start()]) {
+        let before = &source[..m.start()];
+        if group.is_some()
+            && (GROUP_MENTION_LEFT_WORD_RE.is_match(before)
+                || (EMAIL_LOCAL_END_RE.is_match(before)
+                    && EMAIL_DOMAIN_REST_RE.is_match(&source[m.end()..])))
+        {
             continue;
         }
         protected.push_str(&source[cursor..m.start()]);
@@ -919,8 +928,12 @@ fn restore_mentions(
         // same text run: shortcode expansion must not see its preceding space as a blank tail.
         let mut pending_text = String::new();
         let mut cursor = 0;
+        // Rails drops a blank tail after a personal mention; a group word keeps its space from
+        // the link or bold text that follows.
+        let mut keeps_blank_tail = false;
         for c in pattern.captures_iter(&text) {
             let m = c.get(0).unwrap();
+            keeps_blank_tail = matches!(placeholder(&c), Placeholder::Group(_));
             if cursor < m.start() {
                 pending_text.push_str(&text[cursor..m.start()]);
             }
@@ -973,7 +986,7 @@ fn restore_mentions(
             }
             cursor = m.end();
         }
-        if !is_blank(&text[cursor..]) {
+        if keeps_blank_tail || !is_blank(&text[cursor..]) {
             pending_text.push_str(&text[cursor..]);
         }
         if !pending_text.is_empty() {
@@ -1227,9 +1240,18 @@ mod group_mention_tests {
                 GroupMention::Everyone
             ]
         );
+        for source in ["Ready -@here.", "Ready...@here. Go", "@here.com"] {
+            assert_eq!(
+                group_mentions(source).unwrap(),
+                [GroupMention::Here],
+                "{source}"
+            );
+        }
         for source in [
             r"\@here",
             "a@here.com",
+            "support-@here.com",
+            "mail a.b+@here.co.uk today",
             "@hereafter",
             "x_@here",
             "a\u{0301}@here",
@@ -1246,6 +1268,29 @@ mod group_mention_tests {
         ] {
             assert!(group_mentions(source).unwrap().is_empty(), "{source}");
         }
+        let context = RenderContext {
+            resolver: &NoAttachables,
+            request_host: None,
+        };
+        for (source, plain) in [
+            ("@here **deploy** now", "@here deploy now"),
+            (
+                "@channel https://a.example/x",
+                "@channel https://a.example/x",
+            ),
+            ("@everyone `v2`", "@everyone v2"),
+            ("@Here **deploy**", "@Here deploy"),
+            ("@here\n**deploy**", "@here\ndeploy"),
+        ] {
+            let html = render(source, &(|_: &str| None), &IconCatalog::default()).unwrap();
+            for html in [html.clone(), literal_group_mentions(&html)] {
+                assert_eq!(
+                    plain_text(&html, &context, &IconCatalog::default()).unwrap(),
+                    plain,
+                    "{html}"
+                );
+            }
+        }
         let html = render("Hi @here", &(|_: &str| None), &IconCatalog::default()).unwrap();
         assert!(
             html.contains(
@@ -1253,10 +1298,6 @@ mod group_mention_tests {
             ),
             "{html}"
         );
-        let context = RenderContext {
-            resolver: &NoAttachables,
-            request_host: None,
-        };
         assert_eq!(
             plain_text(&html, &context, &IconCatalog::default()).unwrap(),
             "Hi @here"

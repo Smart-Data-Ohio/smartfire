@@ -5,7 +5,7 @@ use crate::{
     ChannelThread, Error, Errors, Event, Membership, Message, NewMessage, Result, Room, SavedItem,
     Timestamp, Tx,
 };
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 mod calendar;
@@ -235,9 +235,8 @@ pub fn sentence(messages: Vec<String>) -> String {
         ),
     }
 }
-fn user_zone(tx: &Tx<'_>, id: i64) -> Result<String> {
-    Ok(tx
-        .conn()
+fn user_zone(conn: &Connection, id: i64) -> Result<String> {
+    Ok(conn
         .query_row("SELECT time_zone FROM users WHERE id=?", [id], |r| {
             r.get::<_, Option<String>>(0)
         })?
@@ -284,6 +283,16 @@ fn wide_long(time: Timestamp, zone_name: &str, clock: bool) -> String {
 fn past(time: Timestamp, zone_name: &str) -> CommandResult {
     CommandResult::error(format!("“{}” is in the past.", long(time, zone_name)))
 }
+/// The text `/remind` posts from what follows it: what is left after its time.
+pub fn reminder_text(
+    conn: &Connection,
+    user_id: i64,
+    args: &str,
+    now: Timestamp,
+) -> Result<Option<String>> {
+    let zone_name = user_zone(conn, user_id)?;
+    Ok(time_parser::split_leading_time(args, &zone_name, now).and_then(|(_, text)| text))
+}
 fn handle(
     tx: &mut Tx<'_>,
     c: &Context,
@@ -291,7 +300,7 @@ fn handle(
     args: &str,
     use_user_time_zone: bool,
 ) -> Result<CommandResult> {
-    let zone_name = user_zone(tx, c.user_id)?;
+    let zone_name = user_zone(tx.conn(), c.user_id)?;
     let duration_zone = if use_user_time_zone {
         &zone_name
     } else {
