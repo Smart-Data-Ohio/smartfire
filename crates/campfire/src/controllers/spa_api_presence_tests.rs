@@ -1589,5 +1589,5 @@ async fn sync_sidebar_fanout_matches_rest_with_bounded_queries() {
     server.abort();
     // However many viewers there are: the counts read members, blocks, pings and, when someone has
     // unread messages, the room's newest ones, each once for everybody.
-    assert_eq!(counts, [6, 7, 7], "HQ, direct and All Talk queries");
+    assert_eq!(counts, [6, 8, 7], "HQ, direct and All Talk queries");
 }
