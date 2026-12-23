@@ -11,7 +11,7 @@ use crate::database::Tx;
 use crate::error::{Errors, OptionalExt, Result};
 use crate::events::Event;
 use crate::models::{Membership, Message, StageRole, User};
-use crate::sql::{self, CachedStatements, placeholders, query_all, query_one};
+use crate::sql::{self, CachedStatements, field, placeholders, query_all, query_one};
 use crate::time::Timestamp;
 
 /// The STI `type` column: `app/models/rooms/{open,closed,direct,voice,stage,board}.rb`.
@@ -137,23 +137,23 @@ pub const DEFAULT_VOICE_BITRATE: i64 = 48_000;
 impl Room {
     pub(crate) fn from_row(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
-            name: row.get("name")?,
-            room_type: row.get("type")?,
-            creator_id: row.get("creator_id")?,
-            deleted_at: row.get("deleted_at")?,
-            destroy_enqueued_at: row.get("destroy_enqueued_at")?,
-            direct_member_key: row.get("direct_member_key")?,
-            icon_name: row.get("icon_name")?,
-            inbound_email_token: row.get("inbound_email_token")?,
-            pins_changed_at: row.get("pins_changed_at")?,
-            created_at: row.get("created_at")?,
-            updated_at: row.get("updated_at")?,
-            topic: row.get("topic")?,
-            announcement: row.get("announcement")?,
-            voice_bitrate: row.get("voice_bitrate")?,
-            voice_user_limit: row.get("voice_user_limit")?,
-            workspace_category_id: row.get("workspace_category_id")?,
+            id: field(row, "id")?,
+            name: field(row, "name")?,
+            room_type: field(row, "type")?,
+            creator_id: field(row, "creator_id")?,
+            deleted_at: field(row, "deleted_at")?,
+            destroy_enqueued_at: field(row, "destroy_enqueued_at")?,
+            direct_member_key: field(row, "direct_member_key")?,
+            icon_name: field(row, "icon_name")?,
+            inbound_email_token: field(row, "inbound_email_token")?,
+            pins_changed_at: field(row, "pins_changed_at")?,
+            created_at: field(row, "created_at")?,
+            updated_at: field(row, "updated_at")?,
+            topic: field(row, "topic")?,
+            announcement: field(row, "announcement")?,
+            voice_bitrate: field(row, "voice_bitrate")?,
+            voice_user_limit: field(row, "voice_user_limit")?,
+            workspace_category_id: field(row, "workspace_category_id")?,
         })
     }
 
@@ -163,23 +163,23 @@ impl Room {
 
     pub(crate) fn from_prefixed_row(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("r_id")?,
-            name: row.get("r_name")?,
-            room_type: row.get("r_type")?,
-            creator_id: row.get("r_creator_id")?,
-            deleted_at: row.get("r_deleted_at")?,
-            destroy_enqueued_at: row.get("r_destroy_enqueued_at")?,
-            direct_member_key: row.get("r_direct_member_key")?,
-            icon_name: row.get("r_icon_name")?,
-            inbound_email_token: row.get("r_inbound_email_token")?,
-            pins_changed_at: row.get("r_pins_changed_at")?,
-            created_at: row.get("r_created_at")?,
-            updated_at: row.get("r_updated_at")?,
-            topic: row.get("r_topic")?,
-            announcement: row.get("r_announcement")?,
-            voice_bitrate: row.get("r_voice_bitrate")?,
-            voice_user_limit: row.get("r_voice_user_limit")?,
-            workspace_category_id: row.get("r_workspace_category_id")?,
+            id: field(row, "r_id")?,
+            name: field(row, "r_name")?,
+            room_type: field(row, "r_type")?,
+            creator_id: field(row, "r_creator_id")?,
+            deleted_at: field(row, "r_deleted_at")?,
+            destroy_enqueued_at: field(row, "r_destroy_enqueued_at")?,
+            direct_member_key: field(row, "r_direct_member_key")?,
+            icon_name: field(row, "r_icon_name")?,
+            inbound_email_token: field(row, "r_inbound_email_token")?,
+            pins_changed_at: field(row, "r_pins_changed_at")?,
+            created_at: field(row, "r_created_at")?,
+            updated_at: field(row, "r_updated_at")?,
+            topic: field(row, "r_topic")?,
+            announcement: field(row, "r_announcement")?,
+            voice_bitrate: field(row, "r_voice_bitrate")?,
+            voice_user_limit: field(row, "r_voice_user_limit")?,
+            workspace_category_id: field(row, "r_workspace_category_id")?,
         })
     }
 
@@ -1049,11 +1049,8 @@ impl Room {
         let cutoff = Membership::connection_cutoff(now);
         let preferences = "(SELECT inbox_preferences FROM users WHERE id=memberships.user_id)";
         let involvement = super::notification_policy::involvement_sql("memberships", preferences);
-        let unmuted = super::notification_policy::unmuted_membership_sql(
-            "memberships",
-            preferences,
-            "?2",
-        );
+        let unmuted =
+            super::notification_policy::unmuted_membership_sql("memberships", preferences, "?2");
         let visible = super::ignore_policy::visible_sql("memberships.user_id", "?5");
         tx.conn().execute_cached(
             &format!(r#"UPDATE "memberships" SET "unread_at" = ?1, "updated_at" = ?2 WHERE "memberships"."room_id" = ?3 AND ({involvement}) != 'invisible' AND {unmuted} AND {visible} AND ("memberships"."connected_at" IS NULL OR "memberships"."connected_at" < ?4) AND "memberships"."user_id" != ?5 AND ({involvement}) != 'muted'"#),
@@ -1061,11 +1058,8 @@ impl Room {
         )?;
 
         // Only a room with muted recipients needs the message's mentions.
-        let unmuted_recipients = super::notification_policy::unmuted_membership_sql(
-            "memberships",
-            preferences,
-            "?4",
-        );
+        let unmuted_recipients =
+            super::notification_policy::unmuted_membership_sql("memberships", preferences, "?4");
         let muted_recipients = sql::exists(
             tx.conn(),
             &format!(

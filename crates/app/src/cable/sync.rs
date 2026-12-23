@@ -265,6 +265,7 @@ pub fn message_notified_later(
                 &*rich_text,
                 &message,
                 now,
+                &server.sync_people(),
             )?;
             Ok(Some((message, recipients)))
         });

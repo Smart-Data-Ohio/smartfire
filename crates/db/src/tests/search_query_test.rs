@@ -855,3 +855,78 @@ fn every_new_filter_keeps_room_and_thread_visibility() {
         );
     }
 }
+
+/// A common word is searched near the page first. Whatever that finds, every page is the one the
+/// whole search has, in both orders: with ids out of date order (imports), and for someone who
+/// can only see matches far from the edge.
+#[test]
+fn a_common_words_pages_match_the_whole_search() {
+    use crate::models::search_query::SearchSort;
+    let t = TestDb::with_clock(
+        TestClock::frozen_at(Timestamp::parse_db("2026-03-10 12:00:00").unwrap()),
+        4,
+    );
+    let private = t.write(|tx| {
+        let members = [id("david"), id("kevin")];
+        let shared = Room::create_for(tx, RoomType::Closed, Some("Shared"), id("david"), &members)?;
+        let private = Room::create_for(tx, RoomType::Closed, Some("Mine"), id("david"), &[id("david")])?;
+        // Newest and oldest thousands are David's alone; Kevin sees some of the middle.
+        tx.conn().execute(
+            "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM n WHERE i<14999)
+             INSERT INTO messages(id,client_message_id,creator_id,room_id,created_at,updated_at)
+             SELECT 9000000+i,'common-'||i,?1,CASE WHEN at BETWEEN 7000 AND 7100 THEN ?2 ELSE ?3 END,
+                    datetime('2026-01-01','+'||at||' seconds'),datetime('2026-01-01')
+             FROM (SELECT i,(i*7919)%15000 AS at FROM n)",
+            rusqlite::params![id("david"), shared.id, private.id],
+        )?;
+        tx.conn().execute(
+            "INSERT INTO message_search_index(rowid,body) SELECT id,CASE WHEN id%3=0 THEN 'quokka' ELSE 'quokka wombat' END FROM messages WHERE id BETWEEN 9000000 AND 9014999",
+            [],
+        )?;
+        Ok(private.id)
+    });
+    for (user, query, sort, pages) in [
+        ("david", "quokka", SearchSort::Newest, 4),
+        ("david", "quokka wombat", SearchSort::Oldest, 4),
+        ("david", "quokka", SearchSort::Oldest, 4),
+        ("kevin", "quokka", SearchSort::Newest, 4),
+        ("kevin", "quokka wombat", SearchSort::Oldest, 4),
+    ] {
+        let direction = if sort == SearchSort::Oldest {
+            "ASC"
+        } else {
+            "DESC"
+        };
+        let expected: Vec<i64> = t.read(|c| {
+            crate::sql::query_all(
+                c,
+                &format!(
+                    "SELECT id FROM messages WHERE id BETWEEN 9000000 AND 9014999 AND (?1 OR room_id!=?2) AND (?3 OR id%3!=0)
+                     ORDER BY created_at {direction},id {direction} LIMIT 161"
+                ),
+                rusqlite::params![user == "david", private, query == "quokka"],
+                |row| row.get(0),
+            )
+        });
+        let mut search = SearchQuery::parse_extended(query);
+        search.sort = sort;
+        let (mut found, mut cursor) = (Vec::new(), None);
+        for _ in 0..pages {
+            let page = t.read(|c| {
+                search.messages_for_user_sorted(c, id(user), jiff::tz::TimeZone::UTC, cursor)
+            });
+            found.extend(page.page.messages.iter().rev().map(|message| message.id));
+            cursor = page.next;
+            if cursor.is_none() {
+                break;
+            }
+        }
+        assert!(found.len() > 60, "{user} {query}: {}", found.len());
+        assert_eq!(found, expected[..found.len()], "{user} {query}");
+        assert_eq!(
+            cursor.is_none(),
+            found.len() == expected.len(),
+            "{user} {query}"
+        );
+    }
+}

@@ -1,0 +1,150 @@
+#!/usr/bin/env python3
+"""Builds a busy-workspace dataset for the JSON API benchmark from the frozen default seed:
+
+  bench/api/seed DEST [--people 135] [--rooms 90] [--messages 200000]
+
+Everything is generated from a fixed random seed. The frozen seed's people, rooms and messages stay,
+so its sign-in (labels.json) works. Bulk rows go in with the triggers dropped, then put back.
+"""
+import argparse, datetime, hashlib, json, os, random, shutil, sqlite3
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+p = argparse.ArgumentParser()
+p.add_argument("dest")
+p.add_argument("--seed-dir", default=os.path.join(ROOT, "parity", ".seed", "default"))
+p.add_argument("--people", type=int, default=135)
+p.add_argument("--rooms", type=int, default=90)
+p.add_argument("--messages", type=int, default=200_000)
+a = p.parse_args()
+
+rng = random.Random(20261222)
+shutil.rmtree(a.dest, ignore_errors=True)
+os.makedirs(a.dest)
+shutil.copytree(os.path.join(a.seed_dir, "db"), os.path.join(a.dest, "db"))
+shutil.copytree(os.path.join(a.seed_dir, "storage"), os.path.join(a.dest, "files"))
+labels = json.load(open(os.path.join(a.seed_dir, "labels.json")))
+db = sqlite3.connect(os.path.join(a.dest, "db", "production.sqlite3"))
+db.execute("PRAGMA synchronous=OFF")
+db.execute("PRAGMA cache_size=-400000")
+db.execute("UPDATE push_subscriptions SET endpoint = 'https://127.0.0.1:9/push/' || id")
+db.execute("UPDATE webhooks SET url = 'http://127.0.0.1:9/hook/' || id")
+triggers = db.execute("SELECT name, sql FROM sqlite_master WHERE type='trigger'").fetchall()
+for name, _ in triggers:
+    db.execute(f'DROP TRIGGER "{name}"')
+
+NOW = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None, microsecond=0)
+SPAN = 365 * 86400
+
+
+def stamp(seconds_ago):
+    return (NOW - datetime.timedelta(seconds=seconds_ago)).strftime("%Y-%m-%d %H:%M:%S")
+
+
+# The seed's sessions date from its frozen clock: idle for too long by now.
+db.execute("UPDATE sessions SET created_at = ?1, updated_at = ?1, last_active_at = ?1, two_factor_verified_at = ?1", (stamp(60),))
+
+WORDS = ("deploy review pizza launch design customer invoice server meeting budget roadmap ticket release staging "
+         "the a we to for of and with after before should could will is are was just please thanks great maybe "
+         "monday friday tomorrow today morning report numbers update merge branch database query screen button").split()
+
+
+def sentence():
+    return " ".join(rng.choice(WORDS) for _ in range(rng.randint(4, 30))).capitalize() + "."
+
+
+david = db.execute("SELECT id FROM users WHERE email_address=?", (labels["emails.david"],)).fetchone()[0]
+digest = db.execute("SELECT password_digest FROM users WHERE id=?", (david,)).fetchone()[0]
+people = [david]
+for i in range(a.people):
+    uid = 1_000_000 + i
+    db.execute("INSERT INTO users(id,name,email_address,password_digest,role,status,created_at,updated_at,tour_completed_at) VALUES (?,?,?,?,0,0,?,?,?)",
+               (uid, f"Person {i:03}", f"person{i}@example.test", digest, stamp(SPAN), stamp(SPAN), stamp(SPAN)))
+    people.append(uid)
+
+for uid in people[1:]:
+    db.execute("INSERT INTO sessions(user_id,token,created_at,updated_at,last_active_at,two_factor_verified_at) VALUES (?1,?2,?3,?3,?3,?3)",
+               (uid, f"bench-{uid}", stamp(60)))
+
+rooms = []  # (id, member ids, weight)
+for i in range(a.rooms):
+    rid = 2_000_000 + i
+    size = a.people + 1 if i < 6 else rng.randint(5, 70)
+    members = [david] + rng.sample(people[1:], min(size, a.people) - (0 if i < 6 else 1))
+    kind = "Rooms::Open" if i < 6 else rng.choice(["Rooms::Open", "Rooms::Closed"])
+    db.execute("INSERT INTO rooms(id,name,type,creator_id,created_at,updated_at) VALUES (?,?,?,?,?,?)",
+               (rid, f"room-{i:02}", kind, david, stamp(SPAN), stamp(3600)))
+    rooms.append((rid, members, 40 if i == 0 else 12 if i < 6 else 2))
+keys = {key for (key,) in db.execute("SELECT direct_member_key FROM rooms WHERE direct_member_key IS NOT NULL")}
+for i in range(260):
+    rid = 3_000_000 + i
+    members = [david, people[1 + i]] if i < 60 else rng.sample(people[1:], rng.choice([2, 2, 2, 3, 5]))
+    # Room::direct_member_key_for
+    key = "dm:" + hashlib.sha256(",".join(map(str, sorted(members))).encode()).hexdigest()
+    if key in keys:
+        key += f"#{rid}"
+    keys.add(key)
+    db.execute("INSERT INTO rooms(id,type,creator_id,direct_member_key,created_at,updated_at) VALUES (?,'Rooms::Direct',?,?,?,?)",
+               (rid, members[0], key, stamp(SPAN), stamp(3600)))
+    rooms.append((rid, members, 1))
+
+BASE = 1_000_000_000
+picks = rng.choices(range(len(rooms)), weights=[r[2] for r in rooms], k=a.messages)
+ages = sorted((rng.random() ** 1.3 * SPAN for _ in range(a.messages)), reverse=True)
+messages, bodies, index, boosts, threads, tmembers, activity, references = ([] for _ in range(8))
+last, recent, thread_by_room = {}, {}, {}
+for n in range(a.messages):
+    rid, members, _ = rooms[picks[n]]
+    mid, at, author = BASE + n, stamp(ages[n]), rng.choice(members)
+    text, thread, reply = sentence(), None, None
+    roll = rng.random()
+    if roll < 0.08 and thread_by_room.get(rid):
+        thread = rng.choice(thread_by_room[rid][-12:])
+    elif roll < 0.2 and recent.get(rid):
+        reply = rng.choice(recent[rid])
+    html = f"<p>{text}</p>"
+    messages.append((mid, f"bench-{n}", at, at, author, rid, text, thread, reply))
+    bodies.append((mid, html, at, at))
+    index.append((mid, text))
+    if reply is not None:
+        references.append((mid, reply, at, at))
+    if thread is None:
+        last[rid] = mid
+        recent.setdefault(rid, []).append(mid)
+        del recent[rid][:-40]
+        if rng.random() < 0.012:
+            tid = 5_000_000 + len(threads)
+            threads.append((tid, david, at, at, at, text[:60], mid, rid))
+            thread_by_room.setdefault(rid, []).append(tid)
+            tmembers += [(tid, u, at, at, at, rng.choice(["everything", "mentions"])) for u in rng.sample(members, min(6, len(members)))]
+    if rng.random() < 0.15:
+        boosts += [(b, rng.choice(["👍", "🎉", "😂", "❤️"]), mid, at, at) for b in rng.sample(members, min(rng.randint(1, 4), len(members)))]
+    if rng.random() < 0.04:
+        who = david if rng.random() < 0.25 else rng.choice(members)
+        if who != author:
+            activity.append((who, mid, at, at, None if rng.random() < 0.3 else at))
+
+db.executemany("INSERT INTO channel_threads(id,creator_id,created_at,updated_at,last_activity_at,name,parent_message_id,room_id) VALUES (?,?,?,?,?,?,?,?)", threads)
+db.executemany("INSERT INTO messages(id,client_message_id,created_at,updated_at,creator_id,room_id,markdown_source,thread_id,reply_to_message_id) VALUES (?,?,?,?,?,?,?,?,?)", messages)
+db.executemany("INSERT INTO action_text_rich_texts(record_id,body,created_at,updated_at,name,record_type) VALUES (?,?,?,?,'body','Message')", bodies)
+db.executemany("INSERT INTO message_search_index(rowid,body) VALUES (?,?)", index)
+db.executemany("INSERT INTO boosts(booster_id,content,message_id,created_at,updated_at) VALUES (?,?,?,?,?)", boosts)
+db.executemany("INSERT INTO thread_memberships(thread_id,user_id,created_at,updated_at,joined_at,involvement) VALUES (?,?,?,?,?,?)", tmembers)
+db.executemany("INSERT INTO message_references(message_id,referenced_message_id,created_at,updated_at) VALUES (?,?,?,?)", references)
+db.executemany("INSERT OR IGNORE INTO activity_items(user_id,source_id,created_at,updated_at,read_at,event_type,source_type) VALUES (?,?,?,?,?,'mention','Message')", activity)
+db.execute("UPDATE channel_threads SET messages_count=(SELECT count(*) FROM messages WHERE thread_id=channel_threads.id) WHERE id>=5000000")
+for rid, members, _ in rooms:
+    for u in members:
+        unread = rng.random() < 0.2
+        db.execute("INSERT INTO memberships(user_id,room_id,involvement,created_at,updated_at,last_read_message_id,unread_at) VALUES (?,?,?,?,?,?,?)",
+                   (u, rid, rng.choice(["mentions", "everything", "mentions"]), stamp(SPAN), stamp(60),
+                    None if rid not in last else last[rid] - (rng.randint(1, 3000) if unread else 0), stamp(60) if unread else None))
+for _, sql in triggers:
+    db.execute(sql)
+db.commit()
+# No ANALYZE: production has no planner statistics, and they change the plans.
+db.commit()
+print(json.dumps({t: db.execute(f"SELECT count(*) FROM {t}").fetchone()[0] for t in
+                  ("users", "rooms", "memberships", "messages", "boosts", "channel_threads", "activity_items", "message_references")}))
+json.dump({"session_token": labels["session_cookies.david"], "big_room": rooms[0][0], "small_room": rooms[50][0],
+           "direct": rooms[a.rooms][0], "thread": db.execute("SELECT id FROM channel_threads WHERE room_id = ? ORDER BY messages_count DESC LIMIT 1", (rooms[0][0],)).fetchone()[0], "message": last[rooms[0][0]],
+           "older": db.execute("SELECT id FROM messages WHERE room_id = ? AND thread_id IS NULL ORDER BY id LIMIT 1 OFFSET ?", (rooms[0][0], a.messages // 40)).fetchone()[0]}, open(os.path.join(a.dest, "bench.json"), "w"))

@@ -4,7 +4,7 @@ use crate::app::AppCtx;
 use crate::concerns::{self, require_current_user};
 use crate::controllers::presenters::page::db_error;
 pub use crate::controllers::presenters::params::param_string;
-use campfire_db::{Role, Room, Timestamp};
+use campfire_db::{CachedStatements, Role, Room, Timestamp};
 use campfire_kit::{Ctx, Error, Param, Redirect, Result, StatusCode, halt};
 
 pub async fn room(c: &mut Ctx) -> Result<Room> {
@@ -69,7 +69,7 @@ pub async fn user_zone(c: &Ctx) -> Result<campfire_presentation::time::Zone> {
         .db
         .read(move |conn| {
             Ok(
-                conn.query_row("SELECT time_zone FROM users WHERE id = ?", [id], |row| {
+                conn.query_row_cached("SELECT time_zone FROM users WHERE id = ?", [id], |row| {
                     row.get(0)
                 })?,
             )

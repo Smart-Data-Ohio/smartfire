@@ -14,7 +14,7 @@ use crate::models::{
     Attachment, Blob, Boost, ChannelThread, RichTextRecord, Room, RoomType, Sound, User,
 };
 use crate::rich_text::{RichText, mention_token_names};
-use crate::sql::{self, CachedStatements, placeholders, query_all, query_one};
+use crate::sql::{self, CachedStatements, field, placeholders, query_all, query_one};
 use crate::time::Timestamp;
 
 /// `Message::Pagination::PAGE_SIZE`
@@ -200,31 +200,31 @@ const SELECT_REACHABLE: &str = r#"SELECT "messages".* FROM "messages" INNER JOIN
 impl Message {
     pub(crate) fn from_row(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
-            room_id: row.get("room_id")?,
-            creator_id: row.get("creator_id")?,
-            sticker_id: row.get("sticker_id")?,
-            sticker_name: row.get("sticker_name")?,
-            client_message_id: row.get("client_message_id")?,
-            thread_id: row.get("thread_id")?,
-            system_note: row.get("system_note")?,
-            streaming: row.get("streaming")?,
-            streaming_updated_at: row.get("streaming_updated_at")?,
-            stream_broadcast_at: row.get("stream_broadcast_at")?,
-            markdown_source: row.get("markdown_source")?,
-            action: row.get("action")?,
-            board_post_opener: row.get("board_post_opener")?,
-            edited_at: row.get("edited_at")?,
-            embeds_suppressed: row.get("embeds_suppressed")?,
-            reply_to_message_id: row.get("reply_to_message_id")?,
-            reply_target_deleted_at: row.get("reply_target_deleted_at")?,
-            reply_notify_author: row.get("reply_notify_author")?,
-            forwarded_from_message_id: row.get("forwarded_from_message_id")?,
-            forwarded_at: row.get("forwarded_at")?,
-            forward_note: row.get("forward_note")?,
-            forwarded_markdown: row.get("forwarded_markdown")?,
-            created_at: row.get("created_at")?,
-            updated_at: row.get("updated_at")?,
+            id: field(row, "id")?,
+            room_id: field(row, "room_id")?,
+            creator_id: field(row, "creator_id")?,
+            sticker_id: field(row, "sticker_id")?,
+            sticker_name: field(row, "sticker_name")?,
+            client_message_id: field(row, "client_message_id")?,
+            thread_id: field(row, "thread_id")?,
+            system_note: field(row, "system_note")?,
+            streaming: field(row, "streaming")?,
+            streaming_updated_at: field(row, "streaming_updated_at")?,
+            stream_broadcast_at: field(row, "stream_broadcast_at")?,
+            markdown_source: field(row, "markdown_source")?,
+            action: field(row, "action")?,
+            board_post_opener: field(row, "board_post_opener")?,
+            edited_at: field(row, "edited_at")?,
+            embeds_suppressed: field(row, "embeds_suppressed")?,
+            reply_to_message_id: field(row, "reply_to_message_id")?,
+            reply_target_deleted_at: field(row, "reply_target_deleted_at")?,
+            reply_notify_author: field(row, "reply_notify_author")?,
+            forwarded_from_message_id: field(row, "forwarded_from_message_id")?,
+            forwarded_at: field(row, "forwarded_at")?,
+            forward_note: field(row, "forward_note")?,
+            forwarded_markdown: field(row, "forwarded_markdown")?,
+            created_at: field(row, "created_at")?,
+            updated_at: field(row, "updated_at")?,
         })
     }
 

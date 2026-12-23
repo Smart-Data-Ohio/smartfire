@@ -9,8 +9,9 @@ use serde::{Deserialize, Serialize};
 use crate::database::Tx;
 use crate::error::{OptionalExt, Result};
 use crate::events::{Broadcast, Event};
+use crate::models::notification_policy::NotificationPreferences;
 use crate::models::{Room, User, WorkspaceCategory};
-use crate::sql::{self, CachedStatements, query_all, query_one};
+use crate::sql::{self, CachedStatements, field, query_all, query_one};
 use crate::time::Timestamp;
 
 /// The person read the room by being present in it in the classic app (`PresenceChannel#present`,
@@ -154,23 +155,23 @@ pub struct Membership {
 impl Membership {
     pub(crate) fn from_row(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
-            room_id: row.get("room_id")?,
-            user_id: row.get("user_id")?,
-            involvement: row.get("involvement")?,
-            unread_at: row.get("unread_at")?,
-            connected_at: row.get("connected_at")?,
-            connections: row.get("connections")?,
-            last_read_message_id: row.get("last_read_message_id")?,
-            stage_role: row.get("stage_role")?,
-            hand_raised_at: row.get("hand_raised_at")?,
-            server_muted_at: row.get("server_muted_at")?,
-            last_huddle_join_push_at: row.get("last_huddle_join_push_at")?,
-            room_category_id: row.get("room_category_id")?,
-            favorite_position: row.get("favorite_position")?,
-            closed_at: row.get("closed_at")?,
-            created_at: row.get("created_at")?,
-            updated_at: row.get("updated_at")?,
+            id: field(row, "id")?,
+            room_id: field(row, "room_id")?,
+            user_id: field(row, "user_id")?,
+            involvement: field(row, "involvement")?,
+            unread_at: field(row, "unread_at")?,
+            connected_at: field(row, "connected_at")?,
+            connections: field(row, "connections")?,
+            last_read_message_id: field(row, "last_read_message_id")?,
+            stage_role: field(row, "stage_role")?,
+            hand_raised_at: field(row, "hand_raised_at")?,
+            server_muted_at: field(row, "server_muted_at")?,
+            last_huddle_join_push_at: field(row, "last_huddle_join_push_at")?,
+            room_category_id: field(row, "room_category_id")?,
+            favorite_position: field(row, "favorite_position")?,
+            closed_at: field(row, "closed_at")?,
+            created_at: field(row, "created_at")?,
+            updated_at: field(row, "updated_at")?,
         })
     }
 
@@ -208,7 +209,7 @@ impl Membership {
 
     fn from_policy_row(row: &Row<'_>) -> rusqlite::Result<Self> {
         let mut membership = Self::from_row(row)?;
-        membership.unread_at = row.get("visible_unread_at")?;
+        membership.unread_at = field(row, "visible_unread_at")?;
         Ok(membership)
     }
 
@@ -258,6 +259,26 @@ impl Membership {
             r#"SELECT * FROM "memberships" WHERE "memberships"."room_id" = ?"#,
             [room_id],
             Self::from_row,
+        )
+    }
+
+    /// [`Self::for_room`], each with its member's notification preferences.
+    pub fn for_room_with_preferences(
+        conn: &Connection,
+        room_id: i64,
+    ) -> Result<Vec<(Self, NotificationPreferences)>> {
+        query_all(
+            conn,
+            "SELECT m.*, u.inbox_preferences AS member_preferences FROM memberships m \
+             LEFT JOIN users u ON u.id=m.user_id WHERE m.room_id=?",
+            [room_id],
+            |row| {
+                let preferences: Option<String> = field(row, "member_preferences")?;
+                Ok((
+                    Self::from_row(row)?,
+                    NotificationPreferences::parse(preferences.as_deref()),
+                ))
+            },
         )
     }
 
@@ -387,7 +408,7 @@ impl Membership {
     /// `user.memberships.unread.count`: the push badge. Restricted to the SPA's visible
     /// sidebar rows, including a read room with unread thread notifications (`rowUnread`).
     pub fn unread_count(conn: &Connection, user_id: i64, now: Timestamp) -> Result<i64> {
-        let preferences = super::notification_policy::NotificationPreferences::load(conn, user_id)?;
+        let preferences = NotificationPreferences::load(conn, user_id)?;
         let counts = super::room_counts::notification_counts(conn, user_id, None, now)?;
         Ok(Self::visible_with_ordered_room(conn, user_id)?
             .into_iter()
@@ -506,7 +527,7 @@ impl Membership {
         new_personal: Option<i64>,
     ) -> Result<bool> {
         let preferences =
-            super::notification_policy::NotificationPreferences::load(conn, self.user_id)?;
+            NotificationPreferences::load(conn, self.user_id)?;
         if old_personal
             .into_iter()
             .chain(new_personal)
@@ -518,7 +539,8 @@ impl Membership {
             let ws_cat = Room::find_by_id(conn, self.room_id)?
                 .filter(|room| !room.direct())
                 .and_then(|room| room.workspace_category_id);
-            if ws_cat.is_some_and(|id| preferences.workspace_category_mute_until.contains_key(&id)) {
+            if ws_cat.is_some_and(|id| preferences.workspace_category_mute_until.contains_key(&id))
+            {
                 return Ok(true);
             }
         }
@@ -593,7 +615,7 @@ impl Membership {
 
     fn inherits_configured_category_mute(&self, conn: &Connection) -> Result<bool> {
         let preferences =
-            super::notification_policy::NotificationPreferences::load(conn, self.user_id)?;
+            NotificationPreferences::load(conn, self.user_id)?;
         if let Some(category_id) = self.room_category_id {
             return Ok(preferences
                 .room_category_mute_until
@@ -603,7 +625,8 @@ impl Membership {
             let ws_cat = Room::find_by_id(conn, self.room_id)?
                 .filter(|room| !room.direct())
                 .and_then(|room| room.workspace_category_id);
-            if ws_cat.is_some_and(|id| preferences.workspace_category_mute_until.contains_key(&id)) {
+            if ws_cat.is_some_and(|id| preferences.workspace_category_mute_until.contains_key(&id))
+            {
                 return Ok(true);
             }
         }

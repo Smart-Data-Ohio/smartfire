@@ -1,5 +1,5 @@
 //! Assignments made by Users::ProfilesController, including the model normalizers.
-use crate::{Result, Tx};
+use crate::{CachedStatements, Result, Tx};
 use campfire_richtext::ruby::{is_blank, strip};
 use rails_compat::unicode;
 use serde_json::{Map, Value};
@@ -38,7 +38,7 @@ pub struct Appearance {
     pub appearance_preferences: Option<Value>,
 }
 pub fn appearance(conn: &rusqlite::Connection, user: i64) -> Result<Appearance> {
-    Ok(conn.query_row(
+    Ok(conn.query_row_cached(
         "SELECT theme,text_size,time_zone,appearance_preferences FROM users WHERE id=?",
         [user],
         |r| {

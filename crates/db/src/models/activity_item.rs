@@ -17,7 +17,7 @@ use crate::broadcasts::Broadcast;
 use crate::database::Tx;
 use crate::error::{Errors, OptionalExt, Result};
 use crate::models::User;
-use crate::sql::{CachedStatements, query_one};
+use crate::sql::{CachedStatements, field, query_one};
 use crate::time::Timestamp;
 
 /// Removed inbox items, as `(id, user_id)`. The classic inbox drops them only on
@@ -113,15 +113,15 @@ pub struct ActivityItem {
 impl ActivityItem {
     fn from_row(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
-            user_id: row.get("user_id")?,
-            source_type: row.get("source_type")?,
-            source_id: row.get("source_id")?,
-            event_type: row.get("event_type")?,
-            read_at: row.get("read_at")?,
-            handled_at: row.get("handled_at")?,
-            created_at: row.get("created_at")?,
-            updated_at: row.get("updated_at")?,
+            id: field(row, "id")?,
+            user_id: field(row, "user_id")?,
+            source_type: field(row, "source_type")?,
+            source_id: field(row, "source_id")?,
+            event_type: field(row, "event_type")?,
+            read_at: field(row, "read_at")?,
+            handled_at: field(row, "handled_at")?,
+            created_at: field(row, "created_at")?,
+            updated_at: field(row, "updated_at")?,
         })
     }
 

@@ -3,7 +3,8 @@ use super::Cable;
 use super::sync::{self, RendererSlot, SyncRenderer};
 use campfire_db::models::activity_item::{ActivityItemsRead, ActivityItemsRemoved};
 use campfire_db::rich_text::RichText;
-use campfire_db::{Connection, Involvement, Membership, Message, Room, UserStatusSettings};
+use campfire_db::models::notification_policy::NotificationPreferences;
+use campfire_db::{Connection, Involvement, Membership, Message, Room};
 
 #[derive(Clone)]
 pub struct Broadcasts {
@@ -290,32 +291,33 @@ impl Broadcasts {
         message: &Message,
         rich_text: &dyn RichText,
     ) -> campfire_db::Result<()> {
+        if !self.server.sync_wanted() {
+            return Ok(());
+        }
         let user_ids = unread_user_ids(conn, room, message, rich_text, self.clock.now())?;
-        if self.server.sync_wanted() {
-            let mentioned: Vec<i64> = message
-                .mentionees(conn, rich_text)?
-                .iter()
-                .map(|user| user.id)
-                .collect();
-            let blockers =
-                campfire_db::models::ignore_policy::blockers_of(conn, message.creator_id)?;
-            // Authors still need their sidebar refreshed, but never get an unread ping.
-            for &user_id in user_ids.iter().filter(|id| **id != message.creator_id) {
-                sync::room_unread_with_policy(
-                    &self.server,
-                    user_id,
-                    room.id,
-                    Some(message.id),
-                    mentioned.contains(&user_id),
-                    blockers.contains(&user_id),
-                );
-            }
-            // A direct row previews its newest root, so every member's row changes with one.
-            if room.direct() && previews(message) {
-                self.direct_preview_later(room, message);
-            } else {
-                sync::sidebar_rows_later(&self.server, &self.sync, room.id, Some(user_ids));
-            }
+        let mentioned: Vec<i64> = message
+            .mentionees(conn, rich_text)?
+            .iter()
+            .map(|user| user.id)
+            .collect();
+        let blockers =
+            campfire_db::models::ignore_policy::blockers_of(conn, message.creator_id)?;
+        // Authors still need their sidebar refreshed, but never get an unread ping.
+        for &user_id in user_ids.iter().filter(|id| **id != message.creator_id) {
+            sync::room_unread_with_policy(
+                &self.server,
+                user_id,
+                room.id,
+                Some(message.id),
+                mentioned.contains(&user_id),
+                blockers.contains(&user_id),
+            );
+        }
+        // A direct row previews its newest root, so every member's row changes with one.
+        if room.direct() && previews(message) {
+            self.direct_preview_later(room, message);
+        } else {
+            sync::sidebar_rows_later(&self.server, &self.sync, room.id, Some(user_ids));
         }
         Ok(())
     }
@@ -400,43 +402,21 @@ fn unread_user_ids(
     rich_text: &dyn RichText,
     now: campfire_db::Timestamp,
 ) -> campfire_db::Result<Vec<i64>> {
-    let mut memberships = Membership::for_room(conn, room.id)?;
-    let ids = memberships
-        .iter()
-        .map(|membership| membership.user_id)
-        .collect::<Vec<_>>();
-    let users = UserStatusSettings::for_ids(conn, &ids)?;
-    memberships.retain(|membership| {
-        !users.get(&membership.user_id).is_some_and(|user| {
-            user.notification_preferences
-                .muted_for_room(membership, room, now)
-        })
-    });
-    let muted = |membership: &Membership| {
-        users
-            .get(&membership.user_id)
-            .map(|user| {
-                user.notification_preferences
-                    .involvement(room.id, membership.involvement)
-            })
-            .unwrap_or(membership.involvement)
-            == Some(Involvement::Muted)
+    let mut members = Membership::for_room_with_preferences(conn, room.id)?;
+    members.retain(|(membership, preferences)| !preferences.muted_for_room(membership, room, now));
+    let muted = |(membership, preferences): &(Membership, NotificationPreferences)| {
+        preferences.involvement(room.id, membership.involvement) == Some(Involvement::Muted)
     };
-    if !memberships.iter().any(muted) {
-        return Ok(memberships
-            .iter()
-            .map(|membership| membership.user_id)
-            .collect());
-    }
-    let mentioned: Vec<i64> = message
-        .mentionees(conn, rich_text)?
+    let mentioned: Vec<i64> = if members.iter().any(muted) {
+        let mentionees = message.mentionees(conn, rich_text)?;
+        mentionees.iter().map(|user| user.id).collect()
+    } else {
+        Vec::new()
+    };
+    Ok(members
         .iter()
-        .map(|user| user.id)
-        .collect();
-    Ok(memberships
-        .iter()
-        .filter(|m| !muted(m) || mentioned.contains(&m.user_id))
-        .map(|m| m.user_id)
+        .filter(|member| !muted(member) || mentioned.contains(&member.0.user_id))
+        .map(|(membership, _)| membership.user_id)
         .collect())
 }
 

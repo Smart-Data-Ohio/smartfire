@@ -1,8 +1,9 @@
 //! ActivityItem.accessible_to and ActivityItemsController's ordered/filter/cursor query.
 use std::collections::BTreeSet;
+use std::sync::LazyLock;
 
 use crate::database::Tx;
-use crate::sql::query_all;
+use crate::sql::{CachedStatements, query_all};
 use crate::{ActivityItem, Connection, Result, Timestamp, User};
 use rusqlite::types::Value;
 
@@ -25,7 +26,13 @@ pub struct ActivityUnread {
     pub evaluated_at: Timestamp,
 }
 
-fn authorized_sql() -> String {
+/// The access queries are long and assembled from parts, so each is put together once.
+fn authorized_sql() -> &'static str {
+    static SQL: LazyLock<String> = LazyLock::new(build_authorized_sql);
+    &SQL
+}
+
+fn build_authorized_sql() -> String {
     let mut sql = include_str!("access.sql").to_owned();
     for (marker, expression) in [
         ("MESSAGE_THREAD_ACCESS", "activity_messages.thread_id"),
@@ -44,12 +51,54 @@ fn authorized_sql() -> String {
     sql
 }
 
-fn access_sql() -> String {
-    let visible =
-        crate::models::ignore_policy::visible_sql("activity_items.user_id", activity_author_sql());
+fn access_sql() -> &'static str {
+    static SQL: LazyLock<String> = LazyLock::new(|| {
+        let visible = crate::models::ignore_policy::visible_sql(
+            "activity_items.user_id",
+            activity_author_sql(),
+        );
+        format!(
+            "{} AND (activity_items.source_type = 'SavedItem' OR {visible})",
+            authorized_sql()
+        )
+    });
+    &SQL
+}
+
+/// How many unread, unmuted items `?1` can see at `?2`.
+fn unread_count_sql() -> &'static str {
+    static SQL: LazyLock<String> = LazyLock::new(|| {
+        let others = access_sql().replacen("SELECT activity_items.*", "SELECT COUNT(*)", 1)
+            + " AND activity_items.source_type != 'Message'"
+            + &unread_activity_sql()
+            + &unmuted_activity_sql();
+        format!("SELECT ({}) + ({others})", unread_messages_sql())
+    });
+    &SQL
+}
+
+/// The part of [`unread_count_sql`] about messages, by the same rules. Nearly every item is about
+/// one, and the full query looks up every kind of source for each: this reads the viewer's
+/// unmuted rooms once, then only each item's message.
+fn unread_messages_sql() -> String {
+    let unmuted = crate::models::notification_policy::unmuted_membership_sql(
+        "memberships",
+        "users.inbox_preferences",
+        "?2",
+    );
+    let visible = crate::models::ignore_policy::visible_sql("?1", "messages.creator_id");
+    let thread = super::super::channel_thread::readable_by_sql("messages.thread_id", "?1");
     format!(
-        "{} AND (activity_items.source_type = 'SavedItem' OR {visible})",
-        authorized_sql()
+        "WITH open_rooms AS MATERIALIZED (
+            SELECT memberships.room_id FROM memberships JOIN users ON users.id=memberships.user_id
+            WHERE memberships.user_id=?1 AND users.status=0 AND users.role!=2 AND {unmuted}
+        )
+        SELECT COUNT(*) FROM activity_items INDEXED BY index_activity_items_on_unread_message_pings
+        CROSS JOIN messages ON messages.id=activity_items.source_id
+        WHERE activity_items.user_id=?1 AND activity_items.source_type='Message'
+            AND activity_items.read_at IS NULL AND activity_items.handled_at IS NULL
+            AND messages.room_id IN (SELECT room_id FROM open_rooms) AND {visible}
+            AND (messages.thread_id IS NULL OR {thread})"
     )
 }
 
@@ -89,12 +138,12 @@ impl ActivityItem {
         user_id: i64,
         now: Timestamp,
     ) -> Result<ActivityUnread> {
-        let count = access_sql().replacen("SELECT activity_items.*", "SELECT COUNT(*)", 1)
-            + &unread_activity_sql()
-            + &unmuted_activity_sql();
-        let sql = format!("SELECT ({count}), activity_revision FROM users WHERE id = ?1");
+        static SQL: LazyLock<String> = LazyLock::new(|| {
+            let count = unread_count_sql();
+            format!("SELECT ({count}), activity_revision FROM users WHERE id = ?1")
+        });
         Ok(
-            crate::sql::query_one(conn, &sql, rusqlite::params![user_id, now], |row| {
+            crate::sql::query_one(conn, &SQL, rusqlite::params![user_id, now], |row| {
                 Ok(ActivityUnread {
                     count: row.get(0)?,
                     revision: row.get(1)?,
@@ -134,10 +183,11 @@ impl ActivityItem {
         if !user.is_active() || user.is_bot() {
             return Ok(0);
         }
-        let sql = access_sql().replacen("SELECT activity_items.*", "SELECT COUNT(*)", 1)
-            + &unread_activity_sql()
-            + &unmuted_activity_sql();
-        Ok(conn.query_row(&sql, rusqlite::params![user.id, now], |row| row.get(0))?)
+        Ok(
+            conn.query_row_cached(unread_count_sql(), rusqlite::params![user.id, now], |row| {
+                row.get(0)
+            })?,
+        )
     }
 
     pub fn query_accessible(
@@ -180,7 +230,7 @@ impl ActivityItem {
         query: &ActivityQuery<'_>,
         key: Option<(crate::Timestamp, i64)>,
     ) -> Result<Vec<Self>> {
-        let mut sql = access_sql();
+        let mut sql = access_sql().to_owned();
         let mut values = vec![Value::Integer(user.id)];
         if let Some((updated_at, id)) = key {
             sql.push_str(" AND (activity_items.updated_at < ? OR (activity_items.updated_at = ? AND activity_items.id < ?))");
@@ -256,7 +306,7 @@ impl ActivityItem {
         // Unfiltered authorized active `huddle_started` items (independent of `read_at` so
         // repeated mark-all-read calls allocate identical global ring slots whether the caller is
         // ignored or not, since ignored rows keep `read_at IS NULL` in SQLite).
-        let huddle_sql = authorized_sql()
+        let huddle_sql = authorized_sql().to_owned()
             + " AND activity_items.source_type = 'HuddleGrant' \
                AND activity_items.event_type = 'huddle_started' \
                AND activity_items.handled_at IS NULL \
@@ -451,5 +501,131 @@ impl ActivityItem {
             room_ids: Vec::new(),
         }));
         Ok(ids)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The split count against the full query it replaces, over random inboxes: rooms left,
+    /// deleted and muted each way, private and public threads, ignored authors, handled and read
+    /// items, saved items, and people who can't have an inbox.
+    #[test]
+    fn unread_messages_counted_apart_match_the_full_query() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::schema::prepare(&mut conn, "production", &crate::SystemClock).unwrap();
+        conn.pragma_update(None, "foreign_keys", false).unwrap();
+        conn.pragma_update(None, "ignore_check_constraints", true)
+            .unwrap();
+        let now = Timestamp::parse_db("2026-01-01 12:00:00").unwrap();
+        let full = access_sql().replacen("SELECT activity_items.*", "SELECT COUNT(*)", 1)
+            + &unread_activity_sql()
+            + &unmuted_activity_sql();
+        let mut seed = 11u64;
+        let mut pick = move |n: u64| {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) % n
+        };
+        let run = |sql: &str, values: &[&dyn rusqlite::ToSql]| {
+            conn.execute(sql, values).unwrap();
+        };
+        let (mut counted, mut differed_by_room) = (0, 0);
+        for round in 0..80 {
+            for table in [
+                "users",
+                "rooms",
+                "memberships",
+                "messages",
+                "channel_threads",
+                "thread_access_memberships",
+                "activity_items",
+                "saved_items",
+                "user_blocks",
+                "agents",
+            ] {
+                run(&format!("DELETE FROM {table}"), &[]);
+            }
+            for user in 1..=6i64 {
+                let preferences = [
+                    "{}",
+                    "{}",
+                    r#"{"room_mute_until":{"2":null,"3":"2026-01-01T13:00:00Z"}}"#,
+                    r#"{"room_mute_until":{"2":"2026-01-01T11:00:00Z"}}"#,
+                    r#"{"room_category_mute_until":{"7":null}}"#,
+                    r#"{"workspace_category_mute_until":{"8":"2026-01-02T00:00:00Z"}}"#,
+                ][pick(6) as usize];
+                let role = [0, 0, 0, 1, 2, 3][pick(6) as usize];
+                run(
+                    "INSERT INTO users(id,name,role,status,inbox_preferences,created_at,updated_at) VALUES (?1,'u',?2,?3,?4,'x','x')",
+                    &[&user, &role, &i64::from(pick(8) == 0), &preferences],
+                );
+                if pick(3) == 0 {
+                    run(
+                        "INSERT INTO user_blocks(blocker_id,blocked_id,created_at) VALUES (?,?,'x')",
+                        &[&user, &(user % 6 + 1)],
+                    );
+                }
+            }
+            for room in 1..=5i64 {
+                let kind = if room == 5 { "Rooms::Direct" } else { "Rooms::Open" };
+                run(
+                    "INSERT INTO rooms(id,name,type,creator_id,workspace_category_id,deleted_at,created_at,updated_at) VALUES (?,'r',?,1,?,?,'x','x')",
+                    &[&room, &kind, &(pick(2) == 0).then_some(8), &(pick(8) == 0).then_some("x")],
+                );
+                let visibility = if pick(2) == 0 { "private" } else { "public" };
+                run(
+                    "INSERT INTO channel_threads(id,room_id,creator_id,name,visibility,last_activity_at,created_at,updated_at) VALUES (?1,?1,1,'t',?2,'x','x','x')",
+                    &[&room, &visibility],
+                );
+                for user in 1..=6i64 {
+                    if pick(5) > 0 {
+                        run(
+                            "INSERT INTO memberships(room_id,user_id,favorite_position,room_category_id,created_at,updated_at) VALUES (?,?,?,?,'x','x')",
+                            &[&room, &user, &(pick(4) == 0).then_some(1), &(pick(3) == 0).then_some(7)],
+                        );
+                    }
+                    if pick(2) == 0 {
+                        run(
+                            "INSERT INTO thread_access_memberships(thread_id,user_id,created_at) VALUES (?,?,'x')",
+                            &[&room, &user],
+                        );
+                    }
+                }
+            }
+            for message in 1..=30i64 {
+                let room = 1 + pick(5) as i64;
+                run(
+                    "INSERT INTO messages(id,client_message_id,room_id,thread_id,creator_id,created_at,updated_at) VALUES (?1,?1,?2,?3,?4,'x','x')",
+                    &[&message, &room, &(pick(3) == 0).then_some(room), &(1 + pick(6) as i64)],
+                );
+            }
+            for user in 1..=6i64 {
+                for source in 1..=32i64 {
+                    let kind = if pick(6) == 0 { "SavedItem" } else { "Message" };
+                    if kind == "SavedItem" {
+                        run(
+                            "INSERT OR IGNORE INTO saved_items(id,user_id,message_id,created_at,updated_at) VALUES (?,?,?,'x','x')",
+                            &[&source, &user, &(1 + pick(30) as i64)],
+                        );
+                    }
+                    run(
+                        "INSERT INTO activity_items(user_id,source_type,source_id,event_type,read_at,handled_at,created_at,updated_at) VALUES (?,?,?,'mention',?,?,'x','x')",
+                        &[&user, &kind, &source, &(pick(4) == 0).then_some("x"), &(pick(6) == 0).then_some("x")],
+                    );
+                }
+                let count = |sql: &str| -> i64 {
+                    conn.query_row(sql, rusqlite::params![user, now], |row| row.get(0))
+                        .unwrap()
+                };
+                let expected = count(&full);
+                assert_eq!(count(unread_count_sql()), expected, "round {round}, user {user}");
+                counted += expected;
+                differed_by_room += i64::from(expected > 0 && expected < 20);
+            }
+        }
+        assert!(counted > 2000 && differed_by_room > 100, "{counted} {differed_by_room}");
     }
 }

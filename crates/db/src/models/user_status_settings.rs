@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use rusqlite::{Connection, Row};
 use serde_json::Value;
 
-use crate::sql::{placeholders, query_all};
+use crate::sql::{field, query_all};
 use crate::{Result, Role, Status, Timestamp, User};
 
 pub mod updates;
@@ -86,19 +86,18 @@ impl MeetingCache {
     }
 
     fn from_row(row: &Row<'_>) -> rusqlite::Result<Self> {
-        let json = |name| -> rusqlite::Result<Value> {
-            Ok(row
-                .get::<_, Option<String>>(name)?
+        let json = |name: &'static str| -> rusqlite::Result<Value> {
+            Ok(field::<Option<String>>(row, name)?
                 .and_then(|s| serde_json::from_str(&s).ok())
                 .unwrap_or(Value::Null))
         };
         Ok(Self {
-            id: row.get("id")?,
-            user_id: row.get("user_id")?,
+            id: field(row, "id")?,
+            user_id: field(row, "user_id")?,
             busy_intervals: json("busy_intervals")?,
             ooo_intervals: json("ooo_intervals")?,
-            fetched_at: row.get("fetched_at")?,
-            in_meeting_broadcast: row.get("in_meeting_broadcast")?,
+            fetched_at: field(row, "fetched_at")?,
+            in_meeting_broadcast: field(row, "in_meeting_broadcast")?,
         })
     }
 
@@ -170,33 +169,32 @@ impl UserStatusSettings {
         let mut user = Self {
             user: User::from_row(row)?,
             notification_preferences: super::notification_policy::NotificationPreferences::parse(
-                row.get::<_, Option<String>>("inbox_preferences")?
-                    .as_deref(),
+                field::<Option<String>>(row, "inbox_preferences")?.as_deref(),
             ),
-            presence_setting: row.get("presence_setting")?,
-            custom_status_emoji: row.get("custom_status_emoji")?,
-            custom_status_text: row.get("custom_status_text")?,
-            custom_status_expires_at: row.get("custom_status_expires_at")?,
-            dnd_enabled: row.get("dnd_enabled")?,
-            dnd_until: row.get("dnd_until")?,
-            quiet_hours_enabled: row.get("quiet_hours_enabled")?,
-            quiet_hours_start_minute: row.get("quiet_hours_start_minute")?,
-            quiet_hours_end_minute: row.get("quiet_hours_end_minute")?,
-            time_zone: row.get("time_zone")?,
-            time_zone_explicit: row.get("time_zone_explicit")?,
-            theme: row.get("theme")?,
-            text_size: row.get("text_size")?,
-            meeting_status_enabled: row.get("meeting_status_enabled")?,
-            meeting_dnd_enabled: row.get("meeting_dnd_enabled")?,
-            ooo_until: row.get("ooo_until")?,
-            ooo_note: row.get("ooo_note")?,
-            ooo_calendar_enabled: row.get("ooo_calendar_enabled")?,
-            ooo_notify_enabled: row.get("ooo_notify_enabled")?,
-            ooo_broadcast: row.get("ooo_broadcast")?,
+            presence_setting: field(row, "presence_setting")?,
+            custom_status_emoji: field(row, "custom_status_emoji")?,
+            custom_status_text: field(row, "custom_status_text")?,
+            custom_status_expires_at: field(row, "custom_status_expires_at")?,
+            dnd_enabled: field(row, "dnd_enabled")?,
+            dnd_until: field(row, "dnd_until")?,
+            quiet_hours_enabled: field(row, "quiet_hours_enabled")?,
+            quiet_hours_start_minute: field(row, "quiet_hours_start_minute")?,
+            quiet_hours_end_minute: field(row, "quiet_hours_end_minute")?,
+            time_zone: field(row, "time_zone")?,
+            time_zone_explicit: field(row, "time_zone_explicit")?,
+            theme: field(row, "theme")?,
+            text_size: field(row, "text_size")?,
+            meeting_status_enabled: field(row, "meeting_status_enabled")?,
+            meeting_dnd_enabled: field(row, "meeting_dnd_enabled")?,
+            ooo_until: field(row, "ooo_until")?,
+            ooo_note: field(row, "ooo_note")?,
+            ooo_calendar_enabled: field(row, "ooo_calendar_enabled")?,
+            ooo_notify_enabled: field(row, "ooo_notify_enabled")?,
+            ooo_broadcast: field(row, "ooo_broadcast")?,
             meeting_cache: None,
             original_attributes: Vec::new(),
         };
-        user.notification_preferences.settings_revision = row.get("activity_revision")?;
+        user.notification_preferences.settings_revision = field(row, "activity_revision")?;
         user.original_attributes = user.attributes();
         Ok(user)
     }
@@ -206,23 +204,20 @@ impl UserStatusSettings {
         if ids.is_empty() {
             return Ok(HashMap::new());
         }
-        let sql = format!(
-            "SELECT * FROM users WHERE id IN ({})",
-            placeholders(ids.len())
-        );
-        let mut users: HashMap<i64, Self> =
-            query_all(conn, &sql, rusqlite::params_from_iter(ids), Self::from_row)?
-                .into_iter()
-                .map(|u| (u.user.id, u))
-                .collect();
-        let sql = format!(
-            "SELECT * FROM calendar_meeting_caches WHERE user_id IN ({})",
-            placeholders(ids.len())
-        );
+        let ids = serde_json::json!(ids).to_string();
+        let mut users: HashMap<i64, Self> = query_all(
+            conn,
+            "SELECT * FROM users WHERE id IN (SELECT value FROM json_each(?))",
+            [&ids],
+            Self::from_row,
+        )?
+        .into_iter()
+        .map(|u| (u.user.id, u))
+        .collect();
         for cache in query_all(
             conn,
-            &sql,
-            rusqlite::params_from_iter(ids),
+            "SELECT * FROM calendar_meeting_caches WHERE user_id IN (SELECT value FROM json_each(?))",
+            [&ids],
             MeetingCache::from_row,
         )? {
             if let Some(user) = users.get_mut(&cache.user_id) {

@@ -119,7 +119,7 @@ impl PullRequest {
             .collect::<rusqlite::Result<_>>()?)
     }
     pub fn for_message(conn: &Connection, message_id: i64) -> Result<Vec<Self>> {
-        Ok(conn.prepare("SELECT p.* FROM github_pull_requests p JOIN github_pull_request_references r ON r.github_pull_request_id=p.id WHERE r.message_id=? ORDER BY p.owner,p.repo,p.number")?.query_map([message_id],Self::from_row)?.collect::<rusqlite::Result<_>>()?)
+        Ok(conn.prepare_cached("SELECT p.* FROM github_pull_requests p JOIN github_pull_request_references r ON r.github_pull_request_id=p.id WHERE r.message_id=? ORDER BY p.owner,p.repo,p.number")?.query_map([message_id],Self::from_row)?.collect::<rusqlite::Result<_>>()?)
     }
     /// Rails message rendering preloads the page's pull requests in one read.
     pub fn for_messages(
@@ -132,7 +132,7 @@ impl PullRequest {
         }
         let sql = "SELECT r.message_id,p.* FROM github_pull_requests p JOIN github_pull_request_references r ON r.github_pull_request_id=p.id WHERE r.message_id IN (SELECT value FROM json_each(?)) ORDER BY p.owner,p.repo,p.number";
         for row in conn
-            .prepare(sql)?
+            .prepare_cached(sql)?
             .query_map([serde_json::json!(ids).to_string()], |row| {
                 Ok((row.get::<_, i64>("message_id")?, Self::from_row(row)?))
             })?

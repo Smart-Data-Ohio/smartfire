@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use super::ChannelThread;
 use crate::database::Tx;
 use crate::error::{Error, Result};
-use crate::sql::{query_all, query_one};
+use crate::sql::{CachedStatements, query_all, query_one};
 use crate::{Membership, Room, Timestamp, User};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,7 +87,7 @@ impl ChannelThread {
     /// Parent-room access is always required, including for administrators.
     /// Bots and agents receive no exception; private threads require an explicit grant.
     pub fn readable_by(&self, conn: &Connection, user_id: i64) -> Result<bool> {
-        Ok(conn.query_row(
+        Ok(conn.query_row_cached(
             &format!("SELECT {}", readable_by_sql("?1", "?2")),
             [self.id, user_id],
             |row| row.get(0),

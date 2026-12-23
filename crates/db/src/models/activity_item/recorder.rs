@@ -1,7 +1,6 @@
 //! app/services/activity_items/recorder.rb. Known sources authorize recipients;
 //! the board opener caller may bypass the source check after authorizing its roster.
-use crate::sql::CachedStatements;
-use crate::{ActivityItem, Error, Message, Result, Tx, User, WorkThreadEvent};
+use crate::{ActivityItem, CachedStatements, Error, Message, Result, Tx, User, WorkThreadEvent};
 use rusqlite::params;
 use std::collections::{HashMap, HashSet};
 
@@ -497,7 +496,7 @@ impl ActivityItem {
                     || before.read_at.is_some()
                     || before.updated_at != tx.now()
                 {
-                    tx.conn().execute("UPDATE activity_items SET source_type=?,source_id=?,read_at=NULL,updated_at=? WHERE id=?",params![source_type,source_id,tx.now(),before.id])?;
+                    tx.conn().execute_cached("UPDATE activity_items SET source_type=?,source_id=?,read_at=NULL,updated_at=? WHERE id=?",params![source_type,source_id,tx.now(),before.id])?;
                 }
                 let item = Self::find(tx.conn(), before.id)?;
                 // app/models/activity_item.rb: source/updated_at changes alone do not broadcast.

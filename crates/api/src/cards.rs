@@ -19,6 +19,7 @@ use campfire_app::integrations::twitter::post::Post;
 use campfire_db::models::calendar_event::attendance::RESPONSES;
 use campfire_db::models::poll::{LABEL_LIMIT, MAX_OPTIONS, MIN_OPTIONS};
 use campfire_db::{
+    CachedStatements,
     CalendarEvent, ChannelThread, Connection, Message, NewMessage, NewPoll, Poll, Room, Timestamp,
     User, message_quote,
 };
@@ -94,7 +95,7 @@ impl Fetches {
         now: Timestamp,
     ) -> campfire_db::Result<()> {
         use rusqlite::OptionalExtension;
-        let id = conn.query_row(
+        let id = conn.query_row_cached(
             "SELECT github_pull_request_id FROM github_pull_request_threads WHERE channel_thread_id=? AND room_id=?",
             rusqlite::params![thread.id, thread.room_id],
             |row| row.get::<_, i64>(0),

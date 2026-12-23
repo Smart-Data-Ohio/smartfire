@@ -11,6 +11,7 @@
 //! Only what sync needs from a client is supported: text messages, fragmented or not,
 //! compressed or not, and control frames. Protocol errors close the connection.
 
+use std::cell::RefCell;
 use std::io::{self, IoSlice};
 use std::sync::{Arc, OnceLock};
 
@@ -100,22 +101,31 @@ impl PartialEq<&str> for Frame {
     }
 }
 
+thread_local! {
+    /// Setting up a deflate stream costs more than compressing a small frame, so each thread
+    /// keeps one and resets it between messages.
+    static COMPRESS: RefCell<Compress> =
+        RefCell::new(Compress::new(Compression::default(), false));
+}
+
 /// Raw deflate at level 6, sync-flushed, without the trailing empty block's 4 bytes.
 fn deflate(input: &[u8]) -> Box<[u8]> {
-    let mut compress = Compress::new(Compression::default(), false);
     let mut out = Vec::with_capacity(input.len() / 3 + 64);
-    loop {
-        if out.capacity() - out.len() < 64 {
-            out.reserve(out.capacity());
+    COMPRESS.with_borrow_mut(|compress| {
+        compress.reset();
+        loop {
+            if out.capacity() - out.len() < 64 {
+                out.reserve(out.capacity());
+            }
+            let consumed = compress.total_in() as usize;
+            compress
+                .compress_vec(&input[consumed..], &mut out, FlushCompress::Sync)
+                .expect("deflate doesn't fail on valid input");
+            if compress.total_in() as usize == input.len() && out.len() < out.capacity() {
+                break;
+            }
         }
-        let consumed = compress.total_in() as usize;
-        compress
-            .compress_vec(&input[consumed..], &mut out, FlushCompress::Sync)
-            .expect("deflate doesn't fail on valid input");
-        if compress.total_in() as usize == input.len() && out.len() < out.capacity() {
-            break;
-        }
-    }
+    });
     if out.ends_with(&DEFLATE_TAIL) {
         out.truncate(out.len() - DEFLATE_TAIL.len());
     }

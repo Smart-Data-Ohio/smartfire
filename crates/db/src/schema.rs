@@ -25,6 +25,7 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
+use rusqlite::config::DbConfig;
 use rusqlite::{Connection, OptionalExtension, params};
 use sha1::{Digest, Sha1};
 
@@ -114,6 +115,9 @@ pub fn configure_connection(conn: &Connection) -> Result<()> {
     conn.pragma_update(None, "journal_size_limit", 67_108_864)?;
     conn.pragma_update(None, "cache_size", 2000)?;
     conn.pragma_update(None, "temp_store", "memory")?;
+    // Otherwise SQLite plans a cached statement again each time its values change, looking for a
+    // plan that suits them. It has nothing to go on: no database here has statistics.
+    conn.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_QPSG, true)?;
     Ok(())
 }
 

@@ -98,7 +98,7 @@ fn rows<T>(
     }
     let sql = sql.replace("$ids", "SELECT value FROM json_each(?)");
     Ok(conn
-        .prepare(&sql)?
+        .prepare_cached(&sql)?
         .query_map([serde_json::json!(ids).to_string()], map)?
         .collect::<rusqlite::Result<Vec<_>>>()?)
 }

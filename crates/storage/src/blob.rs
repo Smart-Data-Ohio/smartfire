@@ -205,7 +205,7 @@ impl Blob {
             "SELECT {BLOB_COLUMNS} FROM active_storage_blobs WHERE id IN ({})",
             vec!["?"; ids.len()].join(",")
         );
-        let mut statement = conn.prepare(&sql)?;
+        let mut statement = conn.prepare_cached(&sql)?;
         let blobs = statement.query_map(rusqlite::params_from_iter(ids), Self::from_row)?;
         Ok(blobs
             .map(|blob| blob.map(|b| (b.id, b)))
@@ -263,7 +263,7 @@ impl Blob {
         let sql = format!(
             "SELECT {columns},a.record_id,a.name,a.spoiler FROM active_storage_blobs b JOIN active_storage_attachments a ON a.blob_id=b.id WHERE a.record_type='Message' AND a.name IN ('attachment','attachments') AND a.record_id IN (SELECT value FROM json_each(?)) ORDER BY a.id"
         );
-        let mut statement = conn.prepare(&sql)?;
+        let mut statement = conn.prepare_cached(&sql)?;
         let rows = statement.query_map([serde_json::json!(ids).to_string()], |row| {
             Ok((
                 row.get::<_, i64>(9)?,

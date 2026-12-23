@@ -2,6 +2,7 @@ use super::*;
 use crate::models::notification_push::{MessageNotified, NotifiedUser};
 use crate::models::user_block::UserBlock;
 use crate::rich_text::mention_attachment_for;
+use crate::sql::query_all;
 use crate::{
     ChannelThread, Involvement, Membership, Message, MessageChanges, NewChannelThread, NewMessage,
     PushSubscription, Room, ThreadInvolvement, ThreadMembership,
@@ -18,7 +19,19 @@ fn post(t: &TestDb, room: &str, creator: &str, body: String) -> Message {
 }
 
 fn recipients(t: &TestDb, message: &Message) -> Vec<NotifiedUser> {
-    t.read(|c| MessageNotified::recipients(c, &BasicRichText, message, t.now()))
+    recipients_among(t, message, &everyone(t))
+}
+
+fn everyone(t: &TestDb) -> Vec<i64> {
+    t.read(|c| {
+        query_all(c, "SELECT id FROM users ORDER BY id", [], |row| {
+            row.get::<_, i64>(0)
+        })
+    })
+}
+
+fn recipients_among(t: &TestDb, message: &Message, among: &[i64]) -> Vec<NotifiedUser> {
+    t.read(|c| MessageNotified::recipients(c, &BasicRichText, message, t.now(), among))
 }
 
 fn notified(t: &TestDb, message: &Message) -> Vec<i64> {
@@ -50,6 +63,21 @@ fn emitted(t: &TestDb) -> Vec<i64> {
         })
         .map(|notified| notified.message_id)
         .collect()
+}
+
+#[test]
+fn only_the_people_asked_about_are_notified() {
+    let t = TestDb::new();
+    let message = post(&t, "designers", "david", "hello".into());
+    let all = notified(&t, &message);
+    assert!(all.len() > 1, "{all:?}");
+    let among = |ids: &[i64]| -> Vec<i64> {
+        let recipients = recipients_among(&t, &message, ids).into_iter();
+        recipients.map(|recipient| recipient.user_id).collect()
+    };
+    assert!(among(&[]).is_empty());
+    assert_eq!(among(&all[..1]), all[..1]);
+    assert!(among(&[id("david")]).is_empty(), "its author");
 }
 
 #[test]
@@ -350,4 +378,66 @@ fn an_active_computer_silences_the_phone_push_but_not_the_notification() {
         "{:?}",
         notified(&t, &in_thread)
     );
+}
+
+#[test]
+fn every_membership_and_room_level_notifies_as_the_policy_says() {
+    let t = TestDb::new();
+    let (jason, designers) = (id("jason"), id("designers"));
+    let messages = [
+        (false, post(&t, "designers", "david", "Hello".into())),
+        (
+            true,
+            post(&t, "designers", "david", mention_attachment_for(jason)),
+        ),
+    ];
+    for stored in [
+        Some("everything"),
+        Some("mentions"),
+        Some("muted"),
+        Some("nothing"),
+        Some("invisible"),
+        None,
+    ] {
+        for level in [
+            None,
+            Some(r#""everything""#),
+            Some(r#""mentions""#),
+            Some(r#""nothing""#),
+            Some("null"),
+        ] {
+            let preferences = level.map_or("{}".into(), |level| {
+                format!(r#"{{"room_notification_levels":{{"{designers}":{level}}}}}"#)
+            });
+            t.write(move |tx| {
+                tx.conn().execute(
+                    "UPDATE memberships SET involvement=? WHERE room_id=? AND user_id=?",
+                    rusqlite::params![stored, designers, jason],
+                )?;
+                tx.conn().execute(
+                    "UPDATE users SET inbox_preferences=? WHERE id=?",
+                    rusqlite::params![preferences, jason],
+                )?;
+                Ok(())
+            });
+            let effective = match level {
+                Some("null") => Some("everything"),
+                Some(level) => Some(level.trim_matches('"')),
+                None => stored,
+            };
+            for (mentioned, message) in &messages {
+                let expected = stored != Some("invisible")
+                    && match effective {
+                        Some("everything") => true,
+                        Some("mentions" | "muted") => *mentioned,
+                        _ => false,
+                    };
+                assert_eq!(
+                    notified(&t, message).contains(&jason),
+                    expected,
+                    "stored {stored:?}, level {level:?}, mentioned {mentioned}"
+                );
+            }
+        }
+    }
 }

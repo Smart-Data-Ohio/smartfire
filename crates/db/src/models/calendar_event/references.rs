@@ -1,6 +1,6 @@
 //! app/models/event/reference_sync.rb. URLs match on any host and even a mismatched
 //! room-id path, but the referenced event must belong to the message's actual room.
-use crate::{Message, Result, Tx};
+use crate::{CachedStatements, Message, Result, Tx};
 use regex::Regex;
 use rusqlite::params;
 use std::sync::LazyLock;
@@ -41,7 +41,7 @@ pub(crate) fn sync_from_plain_text(tx: &mut Tx<'_>, message: &Message, plain: &s
             desired.push(id);
         }
     }
-    tx.conn().execute(
+    tx.conn().execute_cached(
         "DELETE FROM event_references WHERE message_id=? AND event_id NOT IN (SELECT value FROM json_each(?))",
         params![message.id, serde_json::json!(desired).to_string()],
     )?;

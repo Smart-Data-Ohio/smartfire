@@ -459,10 +459,27 @@ impl SearchQuery {
             });
         }
         values.push((super::message::PAGE_SIZE + 1).into());
-        let mut keys: Vec<(Timestamp, i64, u32)> =
-            query_all(conn, &sql, rusqlite::params_from_iter(values), |row| {
+        let page = |sql: &str| -> Result<Vec<(Timestamp, i64, u32)>> {
+            query_all(conn, sql, rusqlite::params_from_iter(&values), |row| {
                 Ok((row.get(1)?, row.get(0)?, row.get(2)?))
-            })?;
+            })
+        };
+        let full = super::message::PAGE_SIZE as usize + 1;
+        let mut keys = Vec::new();
+        if !ranked
+            && let Some(expression) = self.match_expression()
+            && matches_many(conn, &expression)?
+        {
+            for window in NEARBY_WINDOWS {
+                keys = page(&nearby(&sql, window, self.sort, after))?;
+                if keys.len() == full {
+                    break;
+                }
+            }
+        }
+        if keys.len() < full {
+            keys = page(&sql)?;
+        }
         let has_more = keys.len() > super::message::PAGE_SIZE as usize;
         keys.truncate(super::message::PAGE_SIZE as usize);
         let next = if !has_more {
@@ -642,6 +659,49 @@ impl SearchQuery {
         }
         Ok(sections)
     }
+}
+
+/// A word this many messages hold is searched near the page first ([`nearby`]).
+const MANY_MATCHES: i64 = 2_000;
+
+/// How many messages past the cursor [`nearby`] looks through, in turn.
+const NEARBY_WINDOWS: [u32; 2] = [2_000, 10_000];
+
+fn matches_many(conn: &Connection, expression: &str) -> Result<bool> {
+    Ok(conn
+        .prepare_cached(
+            "SELECT COUNT(*) FROM (SELECT 1 FROM message_search_index WHERE body MATCH ? LIMIT ?)",
+        )?
+        .query_row(rusqlite::params![expression, MANY_MATCHES], |row| {
+            row.get::<_, i64>(0)
+        })?
+        == MANY_MATCHES)
+}
+
+/// `sql` (a search in date order) over only the `window` messages that come next in its order.
+/// They precede every other message, so a page they fill is the page the whole search has. The
+/// search alone checks and sorts every message with the word to show the first few.
+fn nearby(sql: &str, window: u32, sort: SearchSort, after: Option<SearchCursor>) -> String {
+    let (order, comparison, bound, edge) = if sort == SearchSort::Oldest {
+        ("ASC", ">", "<=", "MAX")
+    } else {
+        ("DESC", "<", ">=", "MIN")
+    };
+    let start = match after {
+        Some(SearchCursor::Message { created_at, id }) => format!(
+            "WHERE (created_at,id){comparison}('{}',{id})",
+            created_at.to_db()
+        ),
+        _ => String::new(),
+    };
+    let sql = sql.replacen(
+        " AND idx.body MATCH ?",
+        &format!(" AND idx.body MATCH ? AND idx.rowid{bound}(SELECT {edge}(id) FROM nearby) AND messages.id IN (SELECT id FROM nearby)"),
+        1,
+    );
+    format!(
+        "WITH nearby AS MATERIALIZED (SELECT id FROM messages {start} ORDER BY created_at {order},id {order} LIMIT {window}) {sql}"
+    )
 }
 
 /// Persisted mention attachments contain their user identity, independent of display names.

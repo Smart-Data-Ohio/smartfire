@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+"""Times a message from POST to every connected screen: everyone in the big room holds a sync socket.
+
+  bench/api/live BINARY DATASET [--people 135] [--posts 40]
+
+Prints the POST latency, the time until the last socket has the message, the server's CPU time per
+message and the bytes each message puts on the wire.
+"""
+import argparse, base64, json, os, selectors, socket, statistics, struct, time, uuid, zlib
+
+from server import Client, Server, session_cookie
+
+p = argparse.ArgumentParser()
+p.add_argument("binary")
+p.add_argument("dataset")
+p.add_argument("--people", type=int, default=135)
+p.add_argument("--posts", type=int, default=40)
+p.add_argument("--port", type=int, default=4390)
+p.add_argument("--json")
+a = p.parse_args()
+
+
+def text_frame(value):
+    data, mask = json.dumps(value).encode(), os.urandom(4)
+    size = struct.pack("!BB", 0x81, 0x80 | len(data)) if len(data) < 126 else struct.pack("!BBH", 0x81, 0xFE, len(data))
+    return size + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+
+
+class Screen:
+    def __init__(self, uid, room):
+        self.sock = socket.create_connection(("127.0.0.1", a.port))
+        key = base64.b64encode(os.urandom(16)).decode()
+        self.sock.sendall((f"GET /api/v1/sync HTTP/1.1\r\nHost: 127.0.0.1:{a.port}\r\nOrigin: http://127.0.0.1:{a.port}\r\nUpgrade: websocket\r\n"
+                           f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n"
+                           "Sec-WebSocket-Extensions: permessage-deflate\r\n"
+                           f"Cookie: session_token={session_cookie(f'bench-{uid}')}\r\n\r\n").encode())
+        self.buffer = b""
+        while b"\r\n\r\n" not in self.buffer:
+            self.buffer += self.sock.recv(65536)
+        head, self.buffer = self.buffer.split(b"\r\n\r\n", 1)
+        if b" 101 " not in head.split(b"\r\n", 1)[0]:
+            raise RuntimeError(head.decode())
+        self.sock.sendall(text_frame({"t": "hello", "v": 1, "resume": None, "topics": [f"room:{room}"], "deviceClass": "desktop"}))
+        self.received = 0
+
+    def read(self):
+        """The text of the frames that arrived, inflated as a browser would."""
+        data = self.sock.recv(1 << 20)
+        if not data:
+            raise RuntimeError("a screen was disconnected")
+        self.received += len(data)
+        self.buffer += data
+        texts = []
+        while len(self.buffer) >= 2:
+            first, size, start = self.buffer[0], self.buffer[1], 2
+            if size == 126:
+                size, start = int.from_bytes(self.buffer[2:4]), 4
+            elif size == 127:
+                size, start = int.from_bytes(self.buffer[2:10]), 10
+            if len(self.buffer) < start + size:
+                break
+            payload, self.buffer = self.buffer[start:start + size], self.buffer[start + size:]
+            texts.append(zlib.decompressobj(-15).decompress(payload + b"\0\0\xff\xff") if first & 0x40 else payload)
+        return b"".join(texts)
+
+
+with Server(a.binary, a.dataset, a.port) as server:
+    room = server.info["big_room"]
+    poster = Client(a.port, server.info["session_token"])
+    screens = [Screen(1_000_000 + n, room) for n in range(a.people)]
+    selector = selectors.DefaultSelector()
+    for screen in screens:
+        selector.register(screen.sock, selectors.EVENT_READ, screen)
+
+    def drain(until_quiet):
+        while ready := selector.select(until_quiet):
+            for key, _ in ready:
+                key.data.read()
+
+    drain(1.0)
+    posts, delivered = [], []
+    for screen in screens:
+        screen.received = 0
+    spent, cycles = server.cpu(), server.cycles()
+    for n in range(a.posts):
+        marker = str(uuid.uuid4())
+        waiting = set(screens)
+        started = time.perf_counter()
+        status, reply = poster.call("POST", f"/api/v1/rooms/{room}/messages", {"clientMessageId": marker, "markdownSource": f"Ship the **deploy** review {n}"})
+        posts.append((time.perf_counter() - started) * 1000)
+        assert status == 201, (status, reply[:300])
+        while waiting:
+            ready = selector.select(10)
+            assert ready, f"{len(waiting)} screens never got the message"
+            for key, _ in ready:
+                if marker.encode() in key.data.read():
+                    waiting.discard(key.data)
+        delivered.append((time.perf_counter() - started) * 1000)
+        drain(0.1)
+    spent, cycles = (server.cpu() - spent) / a.posts, (server.cycles() - cycles) / a.posts
+    wire = sum(screen.received for screen in screens) / a.posts
+    result = {"post": statistics.median(posts), "delivered": statistics.median(delivered), "delivered_p95": sorted(delivered)[int(a.posts * 0.95)],
+              "cpu": spent, "mcycles": cycles, "wire_kb": wire / 1024, "rss_mb": server.rss()}
+    for name, value in result.items():
+        print(f"{name:<15}{value:>9.2f}")
+    if a.json:
+        json.dump(result, open(a.json, "w"), indent=1)

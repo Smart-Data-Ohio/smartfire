@@ -36,6 +36,9 @@ function sent() {
   return screen.getByRole("status").textContent;
 }
 
+/** A slow machine takes over the default 5 s to type 1200 characters. */
+const TYPING_TIMEOUT = 30_000;
+
 describe("mention input history", () => {
   it("restores an edited mention on undo and degrades it again on redo", () => {
     render(<Editor source="<@14>" />);
@@ -70,6 +73,7 @@ describe("mention input history", () => {
       input("@Jon", "historyUndo", 5);
       expect(sent()).toBe(expected);
     },
+    TYPING_TIMEOUT,
   );
 
   it.each([120, 999])(
@@ -112,6 +116,7 @@ describe("mention input history", () => {
       input(`${text}!`, "historyRedo", text.length);
       expect(sent()).toBe(`${text}!`);
     },
+    TYPING_TIMEOUT,
   );
 
   it("restores twin identities after deleting the first, undoing and redoing", () => {

@@ -31,17 +31,24 @@ pub struct NotifiedUser {
 }
 
 impl MessageNotified {
-    /// Who the push policy notifies of `message`, whether or not they watch it live or have a
-    /// device to push to.
+    /// Who of `among` the push policy notifies of `message`, whether or not they watch it live or
+    /// have a device to push to.
     pub fn recipients(
         conn: &Connection,
         rich_text: &dyn crate::rich_text::RichText,
         message: &crate::Message,
         now: Timestamp,
+        among: &[i64],
     ) -> Result<Vec<NotifiedUser>> {
-        let user_ids = match message.thread_id {
-            Some(_) => crate::ChannelThread::notified_user_ids(conn, rich_text, message, now)?,
-            None => PushSubscription::room_notified(conn, rich_text, message, now)?
+        if among.is_empty() {
+            return Ok(Vec::new());
+        }
+        let user_ids: Vec<i64> = match message.thread_id {
+            Some(_) => crate::ChannelThread::notified_user_ids(conn, rich_text, message, now)?
+                .into_iter()
+                .filter(|id| among.contains(id))
+                .collect(),
+            None => PushSubscription::room_notified(conn, rich_text, message, now, among)?
                 .into_iter()
                 .map(|membership| membership.user_id)
                 .collect(),

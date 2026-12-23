@@ -238,32 +238,20 @@ pub fn direct_placeholder_user_rows(
     conn: &Connection,
     user: &User,
 ) -> campfire_db::Result<Vec<User>> {
-    let direct_room_ids: Vec<i64> = Room::for_user_of_type(conn, user.id, RoomType::Direct)?
-        .iter()
-        .map(|room| room.id)
-        .collect();
-    let mut exclude_user_ids: Vec<i64> = Vec::new();
-    if !direct_room_ids.is_empty() {
-        let sql = format!(
-            r#"SELECT "memberships"."user_id" FROM "memberships" WHERE "memberships"."room_id" IN ({})"#,
-            placeholders(direct_room_ids.len())
-        );
-        let mut statement = conn.prepare_cached(&sql)?;
-        let ids = statement.query_map(rusqlite::params_from_iter(&direct_room_ids), |row| {
-            row.get::<_, i64>(0)
-        })?;
-        for id in ids {
-            let id = id?;
-            if !exclude_user_ids.contains(&id) {
-                exclude_user_ids.push(id);
-            }
-        }
-    }
+    let mut exclude_user_ids: Vec<i64> = conn
+        .prepare_cached(
+            r#"SELECT DISTINCT peer.user_id FROM memberships mine CROSS JOIN rooms ON rooms.id = mine.room_id CROSS JOIN memberships peer ON peer.room_id = rooms.id WHERE mine.user_id = ? AND rooms.deleted_at IS NULL AND rooms.type = 'Rooms::Direct'"#,
+        )?
+        .query_map([user.id], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
     exclude_user_ids.push(user.id);
 
     // The limit goes in the SQL: under ORDER BY, SQLite recompiles a statement with a bound LIMIT
     // every time it runs.
-    let limit = (DIRECT_PLACEHOLDERS - exclude_user_ids.len() as i64).max(0);
+    let limit = DIRECT_PLACEHOLDERS - exclude_user_ids.len() as i64;
+    if limit <= 0 {
+        return Ok(Vec::new());
+    }
     let sql = format!(
         r#"SELECT * FROM "users" WHERE "users"."status" = 0 AND "users"."id" NOT IN ({}) ORDER BY "users"."created_at" ASC LIMIT {limit}"#,
         placeholders(exclude_user_ids.len())

@@ -101,7 +101,7 @@ fn uploads_scoped(
     sql.push_str(" ORDER BY a.created_at DESC,a.id DESC LIMIT ?");
     values.push(Value::Integer(size + 1));
     Ok(conn
-        .prepare(&sql)?
+        .prepare_cached(&sql)?
         .query_map(rusqlite::params_from_iter(values), |r| {
             Ok(Upload {
                 id: r.get("file_id")?,
@@ -116,5 +116,5 @@ fn uploads_scoped(
         .collect::<rusqlite::Result<_>>()?)
 }
 pub fn drives(conn: &Connection, room_id: i64, size: i64) -> Result<Vec<Drive>> {
-    Ok(conn.prepare("SELECT d.file_id,m.id AS file_message_id,m.thread_id,d.created_at AS file_created_at,u.* FROM drive_attachments d JOIN messages m ON m.id=d.message_id JOIN users u ON u.id=m.creator_id WHERE m.room_id=? ORDER BY d.created_at DESC,d.id DESC LIMIT ?")?.query_map(params![room_id,size+1],|r|Ok(Drive{file_id:r.get(0)?,message_id:r.get("file_message_id")?,thread_id:r.get(2)?,creator_name:crate::User::from_row(r)?.display_name().to_owned(),created_at:r.get("file_created_at")?}))?.collect::<rusqlite::Result<_>>()?)
+    Ok(conn.prepare_cached("SELECT d.file_id,m.id AS file_message_id,m.thread_id,d.created_at AS file_created_at,u.* FROM drive_attachments d JOIN messages m ON m.id=d.message_id JOIN users u ON u.id=m.creator_id WHERE m.room_id=? ORDER BY d.created_at DESC,d.id DESC LIMIT ?")?.query_map(params![room_id,size+1],|r|Ok(Drive{file_id:r.get(0)?,message_id:r.get("file_message_id")?,thread_id:r.get(2)?,creator_name:crate::User::from_row(r)?.display_name().to_owned(),created_at:r.get("file_created_at")?}))?.collect::<rusqlite::Result<_>>()?)
 }

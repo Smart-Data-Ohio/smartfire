@@ -203,10 +203,11 @@ pub fn cgi_escape(value: &str) -> String {
 
 /// `direct :fresh_user_avatar`: `user_avatar_path(user.avatar_token, v: user.updated_at.to_fs(:number))`.
 pub fn fresh_user_avatar(avatar_token: impl Display, updated_at_number: impl Display) -> String {
-    USER_AVATAR.path_with(
-        &[&avatar_token],
-        None,
-        &[("v", Some(&updated_at_number.to_string()))],
+    // `USER_AVATAR.path_with`, written out: a page holds one of these for every person on it.
+    format!(
+        "/users/{}/avatar?v={}",
+        escape(&avatar_token.to_string(), false),
+        cgi_escape(&updated_at_number.to_string())
     )
 }
 

@@ -93,7 +93,7 @@ pub enum ServerFrame {
         /// state must check this before it applies anything replayed.
         viewer_id: i64,
     },
-    /// Events in sequence order, flushed every 25 ms or 64 events.
+    /// Events in sequence order, at most one batch per 25 ms, or per 64 events.
     Batch { events: Vec<SyncEvent> },
     /// The server can't replay these topics (epoch changed, the replay ring rolled over, or
     /// events were skipped for this person while they had no socket open): refetch them over
