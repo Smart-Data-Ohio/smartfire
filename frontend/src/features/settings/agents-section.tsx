@@ -352,9 +352,11 @@ function AgentCard({
         <div>
           <dt className="settings-label">Direct messages</dt>
           <dd>
-            {list.enabled
-              ? dmAccessText(agent.chosenCapabilities)
-              : "None while personal agents are off"}
+            {agent.suspended
+              ? "None while suspended"
+              : list.enabled
+                ? dmAccessText(agent.chosenCapabilities)
+                : "None while personal agents are off"}
           </dd>
         </div>
         <div>

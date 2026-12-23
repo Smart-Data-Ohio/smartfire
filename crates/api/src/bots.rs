@@ -15,8 +15,8 @@ use campfire_api_types as api;
 use campfire_app::app::AppCtx;
 use campfire_db::User;
 use campfire_db::models::user::icon::normalize_input;
-use campfire_db::{AgentChanges, Timestamp};
-use campfire_kit::{Ctx, Error, Kit, Param, Result, StatusCode, action, unparsed_action};
+use campfire_db::{Agent, AgentChanges, AgentKind, Timestamp};
+use campfire_kit::{Ctx, Error, Kit, Param, Result, StatusCode, action, halt, unparsed_action};
 use campfire_people::controllers::accounts::bots::{
     self as classic, BotUpdate, NewBot, credentials, github_connections, grants, keys,
     webhook_secrets,
@@ -549,7 +549,8 @@ async fn unlink_github(c: &mut Ctx) -> Result {
 // --- Credentials -------------------------------------------------------------------------------
 
 /// The bot's credentials, newest first, as `accounts/bots/credentials#index` lists them.
-async fn credential_list(c: &Ctx, bot: &User, agent_id: i64) -> Result<api::CredentialList> {
+async fn credential_list(c: &Ctx, bot: &User, agent: &Agent) -> Result<api::CredentialList> {
+    let agent_id = agent.id;
     let zone = presenters::bots::viewer_zone(c).await?;
     let rows = c
         .app()
@@ -586,7 +587,7 @@ async fn credential_list(c: &Ctx, bot: &User, agent_id: i64) -> Result<api::Cred
     Ok(api::CredentialList {
         bot_id: bot.id,
         bot_name: bot.name.clone(),
-        can_issue: concerns::current_user(c).is_some_and(User::is_administrator),
+        can_issue: may_issue(c, agent),
         credentials,
     })
 }
@@ -597,8 +598,16 @@ async fn index_credentials(c: &mut Ctx) -> Result {
     let bot = active_bot(c).await?;
     classic::ensure_can_manage_bot(c, &bot).await?;
     let agent = classic::ensure_agent(c, &bot).await?;
-    let list = credential_list(c, &bot, agent.id).await?;
+    let list = credential_list(c, &bot, &agent).await?;
     c.json(StatusCode::OK, &list)
+}
+
+/// Administrators, but for a personal agent only its owner: it reads that person's DMs.
+fn may_issue(c: &Ctx, agent: &Agent) -> bool {
+    concerns::current_user(c).is_some_and(|user| {
+        user.is_administrator()
+            && (agent.kind != AgentKind::Personal || agent.owner_id == Some(user.id))
+    })
 }
 
 /// `accounts/bots/credentials#create`: administrators, with the password confirmed. The secret
@@ -609,6 +618,9 @@ async fn save_credential(c: &mut Ctx) -> Result {
     concerns::ensure_can_administer(c)?;
     require_sudo(c).await?;
     let agent = classic::ensure_agent(c, &bot).await?;
+    if !may_issue(c, &agent) {
+        return halt(c.head(StatusCode::FORBIDDEN));
+    }
     let create: api::CreateCredential = body(c).await?;
     let zone = presenters::bots::viewer_zone(c).await?;
     let raw = create.expires_at.map(Param::Str);
@@ -628,7 +640,7 @@ async fn save_credential(c: &mut Ctx) -> Result {
         )
         .await?,
     )?;
-    let credentials = credential_list(c, &bot, agent.id).await?;
+    let credentials = credential_list(c, &bot, &agent).await?;
     c.json(
         StatusCode::OK,
         &api::CredentialCreated {
@@ -650,7 +662,7 @@ async fn delete_credential(c: &mut Ctx) -> Result {
     if !credentials::revoke(c, &bot, agent.id, id).await? {
         return Err(Error::NotFound);
     }
-    let list = credential_list(c, &bot, agent.id).await?;
+    let list = credential_list(c, &bot, &agent).await?;
     c.json(StatusCode::OK, &list)
 }
 

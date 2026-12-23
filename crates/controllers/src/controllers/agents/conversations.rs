@@ -471,6 +471,19 @@ async fn present_post(
                 };
                 let mut payload = p.agent_message_payload(&message)?;
                 payload["thread_id"] = json!(message.thread_id);
+                // A thread's default name quotes its first message, which takes read access.
+                if agent_access::is_owner_dm(p.conn, agent_id, message.room_id)?
+                    && !agent_access::capability_for_agent(
+                        p.conn,
+                        agent_id,
+                        "read_messages",
+                        Some(message.room_id),
+                    )?
+                    && let Some(payload) = payload.as_object_mut()
+                {
+                    payload.remove("thread_context");
+                    payload.remove("thread_summary");
+                }
                 if streaming {
                     payload["streaming"] = json!(message.streaming);
                 }

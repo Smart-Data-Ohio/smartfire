@@ -10,6 +10,7 @@ import { userFixture } from "../../api/testing.ts";
 import type { User } from "../../store/model.ts";
 import { mutations, store } from "../../store/store.ts";
 import { ignores, peoplePages } from "../../sync/admin.ts";
+import { toastSnapshot } from "../../ui/toast-store.ts";
 import { PersonPage } from "./person-page.tsx";
 
 afterEach(() => {
@@ -129,6 +130,24 @@ it("ignores someone after a confirm that says what it does, and stops without on
   await waitFor(() => expect(screen.getByRole("button", { name: "Ignore" })).toBeTruthy());
   expect(screen.queryByText("Ignored")).toBeNull();
   expect(screen.queryByRole("alertdialog", { name: "Ignore Maya?" })).toBeNull();
+});
+
+it("says when an agent stays ignored along with its owner", async () => {
+  await mount("Helper", "Helper", null);
+  act(() => mutations.applyBlockState({ viewerId: 7, userId: 2, ignoredByMe: true, revision: 3 }));
+  vi.spyOn(ignores, "set").mockResolvedValue({
+    viewerId: 7,
+    userId: 2,
+    ignoredByMe: true,
+    revision: 4,
+  });
+
+  fireEvent.click(await screen.findByRole("button", { name: "Stop ignoring" }));
+
+  await waitFor(() =>
+    expect(toastSnapshot().map((entry) => entry.title)).toContain("Helper is still ignored"),
+  );
+  expect(screen.getByRole("button", { name: "Stop ignoring" })).toBeTruthy();
 });
 
 it("follows an ignore made in another session", async () => {

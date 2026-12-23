@@ -856,6 +856,10 @@ async fn personal_agent_member_owner_thread_removal_filters_board_work_and_event
                 "UPDATE agents SET owner_id=? WHERE id=?",
                 params![KEVIN, AGENT],
             )?;
+            tx.conn().execute(
+                "UPDATE agent_credentials SET created_by_id=? WHERE agent_id=?",
+                params![KEVIN, AGENT],
+            )?;
             let board = Room::create_for(
                 tx,
                 campfire_db::RoomType::Board,
@@ -1385,6 +1389,10 @@ async fn owner_dm_authority_is_live_and_abilities_apply() {
                 "UPDATE agents SET owner_id=? WHERE id=?",
                 params![KEVIN, AGENT],
             )?;
+            tx.conn().execute(
+                "UPDATE agent_credentials SET created_by_id=? WHERE agent_id=?",
+                params![KEVIN, AGENT],
+            )?;
             Ok(())
         })
         .await
@@ -1420,6 +1428,19 @@ async fn ignoring_the_owner_silences_their_agent_without_telling_them() {
     .await;
     assert_eq!(post["result"]["isError"], false, "{post}");
     let message = post["result"]["structuredContent"]["id"].as_i64().unwrap();
+    // Un-ignoring the agent alone changes nothing while its owner is ignored.
+    let mut jason = a.sign_in(JASON).await;
+    let unblock = jason
+        .write(
+            Req::new(Method::DELETE, &format!("/api/v1/people/{BENDER}/block"))
+                .header("accept", "application/json"),
+        )
+        .await;
+    assert_eq!(unblock.status.as_u16(), 200, "{}", unblock.text());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&unblock.body).unwrap()["ignoredByMe"],
+        true
+    );
     a.db()
         .read(move |conn| {
             assert!(ignore_policy::ignored(conn, JASON, BENDER)?);
@@ -1492,6 +1513,83 @@ async fn an_unfinished_stream_ends_quietly_once_the_agent_loses_the_dm() {
         })
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn a_paused_agents_unfinished_stream_ends_quietly() {
+    use super::presenters::test_support::DIRECT_DAVID_JASON as DM;
+    let a = personal().await;
+    let started = tool(
+        &a,
+        "start_stream",
+        json!({"room_id":DM,"markdown_source":format!("Hello <@{JASON}>")}),
+    )
+    .await;
+    let stream = started["result"]["structuredContent"]["id"]
+        .as_i64()
+        .unwrap_or_else(|| panic!("{started}"));
+    let notified = a
+        .db()
+        .write(move |tx| {
+            tx.conn().execute(
+                "UPDATE agents SET paused_at=? WHERE id=?",
+                params![tx.now(), AGENT],
+            )?;
+            assert!(campfire_db::Message::find(tx.conn(), stream)?.finalize_stream(tx)?);
+            Ok(tx.conn().query_row(
+                "SELECT COUNT(*) FROM activity_items WHERE source_type='Message' AND source_id=?",
+                [stream],
+                |r| r.get::<_, i64>(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(notified, 0);
+}
+
+#[tokio::test]
+async fn an_agent_that_only_posts_is_not_shown_the_threads_name() {
+    use super::presenters::test_support::DIRECT_DAVID_JASON as DM;
+    let a = personal().await;
+    let thread = a
+        .db()
+        .write(|tx| {
+            let thread = ChannelThread::create(
+                tx,
+                NewChannelThread {
+                    room_id: DM,
+                    creator_id: JASON,
+                    name: Some("Salary review".into()),
+                    ..Default::default()
+                },
+            )?;
+            Ok(thread.id)
+        })
+        .await
+        .unwrap();
+    for (chosen, named) in [
+        (r#"["post_messages"]"#, false),
+        (r#"["post_messages","read_messages"]"#, true),
+    ] {
+        a.db()
+            .write(move |tx| {
+                tx.conn().execute(
+                    "UPDATE agents SET chosen_capabilities=? WHERE id=?",
+                    params![chosen, AGENT],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let post = tool(
+            &a,
+            "post_message",
+            json!({"room_id":DM,"thread_id":thread,"body":chosen}),
+        )
+        .await;
+        assert_eq!(post["result"]["isError"], false, "{post}");
+        assert_eq!(post.to_string().contains("Salary review"), named, "{post}");
+    }
 }
 
 #[tokio::test]

@@ -474,3 +474,71 @@ fn pause_regression_pending_mcp_is_discarded_but_expired_history_is_preserved() 
         Ok(())
     });
 }
+
+#[test]
+fn chosen_capabilities_backfill_keeps_only_the_owners_last_choice() {
+    let catalog = crate::migrations::catalog();
+    let at = catalog
+        .iter()
+        .position(|m| m.version == "20261222120000")
+        .unwrap();
+    let old = crate::schema::generate(&catalog[..at]).unwrap();
+    let conn = rusqlite::Connection::open_in_memory().unwrap();
+    conn.execute_batch(&old.schema_sql).unwrap();
+    // (agent, capability, room, granted by, created, revoked). The owner is 9, an administrator 8.
+    // The bots are users 1 to 6, and room 1 is a channel its owner belongs to.
+    conn.execute_batch(
+        "INSERT INTO users(id,name,created_at,updated_at) SELECT value,'User '||value,'2026','2026' FROM json_each('[1,2,3,4,5,6,8,9]');
+         INSERT INTO rooms(id,name,type,creator_id,created_at,updated_at) VALUES(1,'General','Rooms::Closed',9,'2026','2026');
+         INSERT INTO agents(id,user_id,owner_id,kind,created_at,updated_at) SELECT value,value,9,'personal','2026','2026' FROM json_each('[1,2,3,4,5]');
+         INSERT INTO agents(id,user_id,owner_id,kind,created_at,updated_at) VALUES(6,6,9,'workspace','2026','2026');
+         INSERT INTO memberships(room_id,user_id,created_at,updated_at) VALUES(1,9,'2026','2026');",
+    )
+    .unwrap();
+    for (agent, capability, by, created, revoked) in [
+        // Narrowed to read only, then its last room was lost.
+        (1, "read_messages", 9, "2026-01-01", Some("2026-02-01")),
+        (1, "post_messages", 9, "2026-01-01", Some("2026-02-01")),
+        (1, "read_messages", 9, "2026-02-01", Some("2026-03-01")),
+        // Read only today, with an administrator's extra grant.
+        (2, "post_messages", 9, "2026-01-01", Some("2026-02-01")),
+        (2, "read_messages", 9, "2026-02-01", None),
+        (2, "react", 8, "2026-04-01", None),
+        // Later saved with rooms and no abilities.
+        (3, "post_messages", 9, "2026-01-01", Some("2026-02-01")),
+        (6, "read_messages", 9, "2026-01-01", None),
+    ] {
+        conn.execute(
+            "INSERT INTO agent_grants(agent_id,room_id,capability,granted_by_id,created_at,updated_at,revoked_at) VALUES(?,1,?,?,?,?,?)",
+            rusqlite::params![agent, capability, by, created, created, revoked],
+        )
+        .unwrap();
+    }
+    for (agent, details) in [
+        (3, r#"{"room_ids":[1],"capabilities":["post_messages"]}"#),
+        (3, r#"{"room_ids":[1],"capabilities":[]}"#),
+        // The old form sent no abilities when no rooms were picked, which was not a choice.
+        (4, r#"{"room_ids":[],"capabilities":[]}"#),
+    ] {
+        conn.execute(
+            "INSERT INTO audit_logs(action,target_type,target_id,details,created_at,updated_at) VALUES('agent.access.update','Agent',?,?,'2026','2026')",
+            rusqlite::params![agent, details],
+        )
+        .unwrap();
+    }
+    conn.execute_batch(&catalog[at].sql).unwrap();
+    let chosen = |agent: i64| {
+        conn.query_row(
+            "SELECT chosen_capabilities FROM agents WHERE id=?",
+            [agent],
+            |r| r.get::<_, Option<String>>(0),
+        )
+        .unwrap()
+    };
+    assert_eq!(chosen(1).as_deref(), Some(r#"["read_messages"]"#));
+    assert_eq!(chosen(2).as_deref(), Some(r#"["read_messages"]"#));
+    assert_eq!(chosen(3).as_deref(), Some("[]"));
+    for agent in [4, 5, 6] {
+        assert_eq!(chosen(agent), None, "agent {agent}");
+    }
+}

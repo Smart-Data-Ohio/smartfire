@@ -120,7 +120,8 @@ async fn change_block(c: &mut Ctx, ignored: bool) -> Result {
             Ok(api::BlockState {
                 viewer_id: viewer,
                 user_id: person,
-                ignored_by_me: ignored,
+                // A personal agent stays ignored while its owner is.
+                ignored_by_me: ignored || ignore_policy::ignored(tx.conn(), viewer, person)?,
                 revision,
             })
         })

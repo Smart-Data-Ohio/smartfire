@@ -247,15 +247,11 @@ async fn history(c: &Ctx, agent_id: i64, args: Value) -> Result<ServiceResult> {
                     room_id: room.id,
                     thread_id: None,
                 });
-            let mut owner = Vec::new();
-            for &id in ids {
-                if agent_access::is_owner_dm(p.conn, agent_id, id)? {
-                    owner.push(Conversation {
-                        room_id: id,
-                        thread_id: None,
-                    });
-                }
-            }
+            let owner =
+                agent_access::first_owner_dm(p.conn, agent_id, ids)?.map(|room_id| Conversation {
+                    room_id,
+                    thread_id: None,
+                });
             let Some(selected) = member
                 .chain(owner)
                 .filter(|c| ids.contains(&c.room_id()))

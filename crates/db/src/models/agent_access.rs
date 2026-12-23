@@ -101,7 +101,8 @@ pub fn chosen_capabilities(conn: &Connection, agent_id: i64) -> Result<Option<Ve
 
 /// Whether a personal agent may still post here. Its unfinished streams outlive its access.
 pub fn may_post(conn: &Connection, agent: &Agent, room: i64, thread: Option<i64>) -> Result<bool> {
-    Ok(find_room(conn, agent, room)?.is_some()
+    Ok(!agent.paused()
+        && find_room(conn, agent, room)?.is_some()
         && capability_for_agent(conn, agent.id, "post_messages", Some(room))?
         && match thread {
             Some(id) => thread_readable(conn, agent, &ChannelThread::find(conn, id)?)?,
@@ -118,6 +119,18 @@ pub fn is_owner_dm(conn: &Connection, agent_id: i64, room_id: i64) -> Result<boo
         ),
         params![agent_id, room_id],
     )
+}
+
+/// The lowest of `room_ids` that is an owner DM.
+pub fn first_owner_dm(conn: &Connection, agent_id: i64, room_ids: &[i64]) -> Result<Option<i64>> {
+    Ok(conn.query_row(
+        &format!(
+            "SELECT MIN(wanted.value) FROM agents a JOIN json_each(?2) wanted WHERE a.id=?1 AND ({})",
+            owner_dm_sql("a", "wanted.value")
+        ),
+        params![agent_id, serde_json::json!(room_ids).to_string()],
+        |row| row.get(0),
+    )?)
 }
 
 pub fn find_room(conn: &Connection, agent: &Agent, room_id: i64) -> Result<Option<Room>> {
@@ -325,6 +338,7 @@ fn credential_for_secret(
             .map(|credential| (credential, true)),
     )
 }
+/// A personal agent reads its owner's DMs, so only a credential its owner issued speaks for it.
 fn identity_for_credential(
     conn: &Connection,
     credential: &super::agent_credential::AgentCredential,
@@ -332,14 +346,17 @@ fn identity_for_credential(
 ) -> Result<Option<AuthenticatedAgent>> {
     static SQL: LazyLock<String> = LazyLock::new(|| {
         format!(
-            "SELECT a.user_id,a.paused_at IS NOT NULL FROM agents a WHERE a.id=?1 AND (?2=0 OR a.kind='personal') AND ({})",
+            "SELECT a.user_id,a.paused_at IS NOT NULL FROM agents a WHERE a.id=?1 AND (?2=0 OR a.kind='personal') AND (a.kind!='personal' OR a.owner_id=?3) AND ({})",
             agent_live("a")
         )
     });
     let agent_id = credential.agent_id;
-    let identity = query_one(conn, &SQL, params![agent_id, oauth], |r| {
-        Ok((r.get::<_, i64>(0)?, r.get::<_, bool>(1)?))
-    })?;
+    let identity = query_one(
+        conn,
+        &SQL,
+        params![agent_id, oauth, credential.created_by_id],
+        |r| Ok((r.get::<_, i64>(0)?, r.get::<_, bool>(1)?)),
+    )?;
     let Some((user_id, paused)) = identity else {
         return Ok(None);
     };
