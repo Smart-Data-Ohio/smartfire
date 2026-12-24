@@ -19,11 +19,11 @@ Both ran from the [Deploy to GCP](../../.github/workflows/deploy-gcp.yml) workfl
 
 - Tabs that were open during the release need a reload.
 - Sign-in links that nobody had used stopped working. An administrator creates a new one from the member's profile.
-- Signing out turns notifications off on devices that enrolled in that session. Turn them on again there.
-- A new password or email address asks for a recent confirmation.
-- Names can have 100 characters, event descriptions 10,000, and messages that agents and bots send as HTML 200,000. Typed messages keep their limit of 50,000. [Uploads and request limits](../uploads.md#request-body-limits) lists the limits on requests.
-- `@name` in text from GitHub, email or an incoming webhook shows the name and notifies nobody.
-- A [Slack import](../slack-import.md) credits an existing member only when Smartfire can confirm the match. It gives everyone else a placeholder to claim, including people whose account was deactivated.
+- Signing out another device also turns off its notifications. So do changing or resetting a password and turning on two-step sign-in, which sign out every other device. Turn notifications on again there after signing in.
+- Setting a new password without the current one asks for a recent confirmation. So does changing the email address of an account that has no password.
+- Names of the workspace, members, rooms, threads and agent credentials can have 100 characters, event descriptions 10,000, and messages sent as HTML, as agents and bots can, 200,000. Typed messages keep their limit of 50,000. [Uploads and request limits](../uploads.md#request-body-limits) lists the limits on requests.
+- Mentions in text from GitHub, email or an incoming webhook, such as `@[Name]` and `@here`, stay words and notify nobody.
+- A [Slack import](../slack-import.md) credits an existing member only when Smartfire can confirm the match. In a workspace channel import, other active people get a placeholder to claim, including those whose Smartfire account was deactivated.
 - Requests over IPv6 are counted per /64 network.
 
 ## The 502s
