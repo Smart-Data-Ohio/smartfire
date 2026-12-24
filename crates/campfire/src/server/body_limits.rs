@@ -113,7 +113,12 @@ impl Head {
                 ..Limits::default()
             });
         }
-        if self.path == "/github/webhooks" || self.path.starts_with("/github/webhooks.") {
+        // The two routes that read the body themselves; another spelling, such as one with a
+        // trailing slash, has its body parsed like any other request's.
+        if let Some(format) = self.path.strip_prefix("/github/webhooks")
+            && (format.is_empty()
+                || format.starts_with('.') && format.len() > 1 && !format.contains('/'))
+        {
             return Ok(Limits {
                 body: self.github_delivery(),
                 unparsed: true,

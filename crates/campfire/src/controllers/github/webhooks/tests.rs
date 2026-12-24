@@ -264,6 +264,32 @@ async fn webhook_forms_are_not_parsed_before_their_signature_is_checked() {
 }
 
 #[tokio::test]
+async fn webhook_paths_that_parse_the_body_have_the_default_limit() {
+    let app = Fresh::new(Some("fixture-webhook-secret")).await;
+    let body = " ".repeat(campfire_kit::body::DEFAULT_BODY_LIMIT + 1);
+    let signed = signature("fixture-webhook-secret", &body);
+    for (path, status) in [
+        ("/github/webhooks", StatusCode::OK),
+        ("/github/webhooks.json", StatusCode::OK),
+        ("/github/webhooks/", StatusCode::PAYLOAD_TOO_LARGE),
+        ("/github/webhooks.", StatusCode::PAYLOAD_TOO_LARGE),
+        ("/github/webhooks.json/", StatusCode::PAYLOAD_TOO_LARGE),
+        ("/github/webhooks.json/x", StatusCode::PAYLOAD_TOO_LARGE),
+    ] {
+        let request = Request::post(path)
+            .header("Host", "campfire.test")
+            .header("Content-Type", "application/json")
+            .header("X-Hub-Signature-256", &signed)
+            .header("X-GitHub-Delivery", path)
+            .header("X-GitHub-Event", "ping")
+            .body(Body::from(body.clone()))
+            .unwrap();
+        let response = app.router.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), status, "{path}");
+    }
+}
+
+#[tokio::test]
 async fn webhook_deliveries_have_githubs_size_limit() {
     use crate::integrations::github::webhooks::MAX_PAYLOAD_BYTES;
 
