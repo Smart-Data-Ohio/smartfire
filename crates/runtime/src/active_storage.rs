@@ -3,7 +3,8 @@
 //!
 //! Poll media and private-thread attachments require current conversation access;
 //! scheduled files also require their scheduler. Restricted media and unattached uploads
-//! stay uncached, including variants, previews and disk redirects.
+//! stay uncached, including variants, previews and disk redirects. The stored files of profile
+//! pictures and banners answer signed-in people, bots and agents only.
 //! Other downloads stay public behind signed
 //! URLs; the disk `PUT` and direct uploads require a
 //! Campfire session (`reference/config/initializers/active_storage_authentication.rb`). The disk
@@ -182,7 +183,8 @@ fn proxy_blob(c: &mut Ctx, blob: &Blob) -> Result {
         );
     }
     let restricted = matches!(blob.metadata.get("private_media"), Some(Json::Bool(true)));
-    if !restricted && let Some(not_modified) = http_cache_forever(c) {
+    let public = !needs_session(blob);
+    if !restricted && let Some(not_modified) = http_cache_forever(c, public) {
         return Ok(not_modified);
     }
     let response =
@@ -239,8 +241,9 @@ pub async fn representations_proxy(c: &mut Ctx) -> Result {
     c.verify_authenticity_token()?;
     let blob = set_blob(c).await?;
     let restricted = matches!(blob.metadata.get("private_media"), Some(Json::Bool(true)));
+    let public = !needs_session(&blob);
     let image = set_representation(c, blob).await?;
-    if !restricted && let Some(not_modified) = http_cache_forever(c) {
+    if !restricted && let Some(not_modified) = http_cache_forever(c, public) {
         return Ok(not_modified);
     }
     let disposition = c.param_str("disposition").map(str::to_string);
@@ -279,15 +282,34 @@ async fn set_blob(c: &mut Ctx) -> Result<Blob> {
         .await
         .map_err(Error::internal)?
         .ok_or(Error::NotFound)?;
-    if authorize_private_media(c, blob_id).await? {
-        blob.metadata.set("private_media", Json::Bool(true));
+    match authorize_media(c, blob_id, true).await? {
+        MediaAccess::Public => {}
+        MediaAccess::SignedIn => blob.metadata.set("signed_in_media", Json::Bool(true)),
+        MediaAccess::Restricted => blob.metadata.set("private_media", Json::Bool(true)),
     }
     Ok(blob)
 }
 
 /// Follow still/variant images back to their original, including redirected disk URLs.
 pub async fn authorize_private_media(c: &mut Ctx, blob_id: i64) -> Result<bool> {
-    let (restricted, unpublished, rooms, owners, notification_sound) = c.app().db.read_snapshot(move |conn| {
+    Ok(authorize_media(c, blob_id, false).await? == MediaAccess::Restricted)
+}
+
+/// Who may keep a copy of a stored file the request may read.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MediaAccess {
+    /// Anyone with the link, so shared caches too.
+    Public,
+    /// The browser of the signed-in person who asked.
+    SignedIn,
+    /// Nobody.
+    Restricted,
+}
+
+/// `authorize_private_media`; with `stored_file`, for the links to a stored file itself, someone's
+/// picture also needs a signed-in person, bot or agent, as the avatar endpoint does.
+async fn authorize_media(c: &mut Ctx, blob_id: i64, stored_file: bool) -> Result<MediaAccess> {
+    let (restricted, unpublished, profile, rooms, owners, notification_sound) = c.app().db.read_snapshot(move |conn| {
         let mut roots = conn.prepare_cached(
             "WITH RECURSIVE roots(id) AS (
                 VALUES (?1)
@@ -302,21 +324,28 @@ pub async fn authorize_private_media(c: &mut Ctx, blob_id: i64) -> Result<bool> 
                  json_extract(b.metadata, '$.uploader_id') IS NOT NULL AND NOT EXISTS (
                     SELECT 1 FROM active_storage_attachments a JOIN messages m ON m.id=a.record_id
                     WHERE a.blob_id=b.id AND a.record_type='Message' AND a.name IN ('attachment','attachments')
+                 ), EXISTS (
+                    SELECT 1 FROM active_storage_attachments a WHERE a.blob_id=b.id
+                    AND ((a.record_type='User' AND a.name IN ('avatar','banner'))
+                        OR (a.record_type='ChannelWebhook' AND a.name='avatar')
+                        OR (a.record_type='Message' AND a.name='webhook_avatar'))
                  ) FROM roots r JOIN active_storage_blobs b ON b.id=r.id"
         )?;
-        let blobs = roots.query_map([blob_id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<bool>>(1)?.unwrap_or(false), r.get::<_, Option<i64>>(2)?, r.get::<_, Option<i64>>(3)?, r.get::<_, bool>(4)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let blobs = roots.query_map([blob_id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<bool>>(1)?.unwrap_or(false), r.get::<_, Option<i64>>(2)?, r.get::<_, Option<i64>>(3)?, r.get::<_, bool>(4)?, r.get::<_, bool>(5)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
         // Purge may have committed since the URL lookup. A missing blob is never public.
         if !blobs.iter().any(|(id, ..)| *id == blob_id) { return Ok(None); }
         let mut restricted = false;
         let mut unpublished = false;
+        let mut profile = false;
         let mut rooms = Vec::new();
         let mut owners = Vec::new();
         let mut notification_sound = false;
-        for (id, marked, scheduler, sound_owner, pending) in blobs {
+        for (id, marked, scheduler, sound_owner, pending, picture) in blobs {
             notification_sound |= sound_owner.is_some();
             owners.extend(sound_owner);
             restricted |= marked;
             unpublished |= pending;
+            profile |= picture;
             owners.extend(scheduler);
             let mut personal = conn.prepare_cached(
                 "SELECT s.user_id, 0 FROM active_storage_attachments a JOIN scheduled_messages s ON s.id=a.record_id
@@ -344,12 +373,19 @@ pub async fn authorize_private_media(c: &mut Ctx, blob_id: i64) -> Result<bool> 
             restricted |= attached.iter().any(|(_, _, private)| *private);
             rooms.extend(attached.into_iter().map(|(room, thread, _)| (room, thread, None)));
         }
-        Ok(Some((restricted, unpublished, rooms, owners, notification_sound)))
+        Ok(Some((restricted, unpublished, profile, rooms, owners, notification_sound)))
     }).await.map_err(Error::internal)?.ok_or(Error::NotFound)?;
-    if !restricted && owners.is_empty() {
-        return Ok(unpublished);
+    let picture_only = !restricted && owners.is_empty();
+    if picture_only && !(stored_file && profile) {
+        return Ok(if unpublished {
+            MediaAccess::Restricted
+        } else {
+            MediaAccess::Public
+        });
     }
-    let (user_id, verified) = if let Some(session) = find_session_by_cookie(c).await? {
+    let session = find_session_by_cookie(c).await?;
+    let browser = session.is_some();
+    let (user_id, verified) = if let Some(session) = session {
         (session.user_id, session.two_factor_verified())
     } else if notification_sound {
         return Err(Error::NotFound);
@@ -445,7 +481,11 @@ pub async fn authorize_private_media(c: &mut Ctx, blob_id: i64) -> Result<bool> 
     if !allowed {
         return Err(Error::NotFound);
     }
-    Ok(true)
+    Ok(if picture_only && browser {
+        MediaAccess::SignedIn
+    } else {
+        MediaAccess::Restricted
+    })
 }
 
 /// `set_representation`: `@blob.representation(params[:variation_key]).processed`. A bad
@@ -1043,13 +1083,19 @@ fn blob_url(c: &Ctx, blob: &Blob, disposition: Option<&str>) -> String {
     c.url_for(&path)
 }
 
+/// Whether `set_blob` found that only the signed-in person who asked may keep a copy.
+fn needs_session(blob: &Blob) -> bool {
+    matches!(blob.metadata.get("signed_in_media"), Some(Json::Bool(true)))
+}
+
 /// `http_cache_forever(public: true)`: cache for 100 years, ETag on the full path, and a fixed
 /// Last-Modified. `Some(304)` when the client's copy is fresh.
-fn http_cache_forever(c: &mut Ctx) -> Option<Response> {
+/// A file that needs a session is only the asking browser's to keep.
+fn http_cache_forever(c: &mut Ctx, public: bool) -> Option<Response> {
     c.expires_in(
         HUNDRED_YEARS,
         ExpiresIn {
-            public: true,
+            public,
             immutable: true,
             ..ExpiresIn::default()
         },
@@ -1058,7 +1104,7 @@ fn http_cache_forever(c: &mut Ctx) -> Option<Response> {
     c.fresh_when(Freshness {
         etag: Some(c.request.fullpath()),
         last_modified: Some(last_modified),
-        public: true,
+        public,
         ..Freshness::default()
     })
 }
@@ -1259,14 +1305,14 @@ pub async fn disk_show(c: &mut Ctx) -> Result {
         .await
         .map_err(Error::internal)?
         .ok_or(Error::NotFound)?;
-    let restricted = authorize_private_media(c, blob_id).await?;
+    let access = authorize_media(c, blob_id, true).await?;
     let response = disk_serve(c, key)?;
     Ok(response.header(
         header::CACHE_CONTROL,
-        if restricted {
-            "private, no-store"
-        } else {
-            "max-age=3600, public"
+        match access {
+            MediaAccess::Public => "max-age=3600, public",
+            MediaAccess::SignedIn => "max-age=3600, private",
+            MediaAccess::Restricted => "private, no-store",
         },
     ))
 }

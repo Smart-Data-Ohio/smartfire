@@ -35,6 +35,15 @@ Production serves HSTS (`max-age=31556952; includeSubDomains`) with its
 HTTPS redirect, unless `DISABLE_SSL` is set (`KitConfig::production` in
 `crates/kit/src/app.rs`).
 
+## Pictures
+
+Profile pictures, initials, bot and agent pictures, profile banners and webhook
+pictures need a signed-in session (or a bot's or agent's own key), at their
+addresses and at the storage addresses those lead to. Browsers keep them for
+themselves; the shared response cache doesn't hold them. The workspace logo,
+the invite picture and the app's own icons stay public, because the signed-out
+pages, email and push notifications show them.
+
 ## Sudo mode
 
 Sensitive actions require the member to have confirmed their identity

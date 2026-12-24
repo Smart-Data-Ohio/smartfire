@@ -914,7 +914,7 @@ async fn serves_the_account_logo_and_avatars() {
     );
     assert_eq!(
         avatar.header("cache-control"),
-        Some("max-age=1800, public, stale-while-revalidate=604800")
+        Some("max-age=1800, private, stale-while-revalidate=604800")
     );
     let jason = browser
         .get(&format!(
