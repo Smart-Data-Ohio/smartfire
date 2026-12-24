@@ -10,7 +10,7 @@ import { IconButton } from "../../ui/icon-button.tsx";
 import { Icon } from "../../ui/icons/icon.tsx";
 import { Skeleton, SkeletonReveal } from "../../ui/skeleton.tsx";
 import { Tabs } from "../../ui/tabs.tsx";
-import { saveUrl } from "../files/save-file.ts";
+import { followFileLink, saveUrl } from "../files/save-file.ts";
 import { FileSpoiler } from "../messages/file-spoiler.tsx";
 import { messageFiles } from "../messages/message-files.ts";
 import { UNKNOWN_NAME, useUser } from "../people/people.ts";
@@ -100,6 +100,7 @@ function FileRow({ file, now, onJump }: FileItemProps) {
           href={attachment.url}
           target="_blank"
           rel="noopener noreferrer"
+          onClick={(event) => followFileLink(event, attachment)}
         >
           {attachment.thumbnailUrl === null ? (
             <span className="file-glyph" data-kind={fileIcon(attachment)} aria-hidden="true">
@@ -154,6 +155,7 @@ function FileTile({ file, onJump }: Omit<FileItemProps, "now">) {
           target="_blank"
           rel="noopener noreferrer"
           aria-label={`Open ${attachment.filename}`}
+          onClick={(event) => followFileLink(event, attachment)}
         >
           {attachment.thumbnailUrl === null ? (
             <span className="file-tile-glyph" aria-hidden="true">

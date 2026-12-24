@@ -4,7 +4,7 @@ import { lazyForUpdate as lazy } from "../../service-worker/lazy.ts";
 import type { PendingAttachment } from "../../store/model.ts";
 import { IconButton } from "../../ui/icon-button.tsx";
 import { Icon } from "../../ui/icons/icon.tsx";
-import { saveUrl } from "../files/save-file.ts";
+import { followFileLink, openFile, saveUrl } from "../files/save-file.ts";
 import { FileSpoiler, SpoilerCover } from "./file-spoiler.tsx";
 import { fileIcon, fileKind, fitWithin, formatBytes } from "./format.ts";
 
@@ -108,7 +108,7 @@ function ImageFrame({
           label={`Open original ${attachment.filename}`}
           size="sm"
           tooltipPlacement="bottom"
-          onClick={() => window.open(attachment.url, "_blank", "noopener")}
+          onClick={() => openFile(attachment)}
         />
       </div>
     </div>
@@ -168,6 +168,7 @@ function FileAttachment({ attachment }: { readonly attachment: Attachment }) {
             target="_blank"
             rel="noopener noreferrer"
             title={attachment.filename}
+            onClick={(event) => followFileLink(event, attachment)}
           >
             {attachment.filename}
           </a>

@@ -1,8 +1,25 @@
+import type { MouseEvent } from "react";
+import type { Attachment } from "../../gen/Attachment.ts";
 import { gatedFetch } from "../../lib/network-gate.ts";
 import { dismissToast, toast } from "../../ui/toast-store.ts";
 
 /** WebKit's name for an app opened from the iPhone or iPad Home Screen; TypeScript has none. */
 type HomeScreenNavigator = Navigator & { readonly standalone?: boolean };
+
+type OpenedFile = Pick<Attachment, "url" | "downloadUrl" | "filename" | "contentType">;
+
+/**
+ * What a new view can show. The server sends all but images and PDFs as downloads
+ * (`ALLOWED_INLINE` in `crates/storage/src/content_types.rs`).
+ */
+const VIEWABLE: ReadonlySet<string> = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+  "image/avif",
+  "application/pdf",
+]);
 
 /** How long a file may take to arrive before the person is told it's on its way. */
 const SLOW_MS = 600;
@@ -32,6 +49,28 @@ export function saveUrl(url: string, filename: string): void {
   } else {
     followDownloadLink(url, filename);
   }
+}
+
+/** Opens a file in a new tab or view. */
+export function openFile(file: OpenedFile): void {
+  if (opensBlank(file)) {
+    saveUrl(file.downloadUrl, file.filename);
+  } else {
+    window.open(file.url, "_blank", "noopener");
+  }
+}
+
+/** The click on a link to a file, which opens in a new tab or view unless that would stay blank. */
+export function followFileLink(event: MouseEvent<HTMLAnchorElement>, file: OpenedFile): void {
+  if (!event.defaultPrevented && opensBlank(file)) {
+    event.preventDefault();
+    saveUrl(file.downloadUrl, file.filename);
+  }
+}
+
+/** A Home Screen app opens a white page over itself for a file that arrives as a download. */
+function opensBlank(file: OpenedFile): boolean {
+  return savesByShareSheet() && !VIEWABLE.has(file.contentType);
 }
 
 /** Saves a file the page made itself. */

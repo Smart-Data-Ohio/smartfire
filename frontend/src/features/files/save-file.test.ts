@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { removeToast, toastSnapshot } from "../../ui/toast-store.ts";
-import { saveBlob, saveUrl } from "./save-file.ts";
+import { openFile, saveBlob, saveUrl } from "./save-file.ts";
 
 const URL_PATH = "/rails/active_storage/blobs/redirect/signed/notes.md?disposition=attachment";
 
@@ -58,6 +58,42 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+describe("opening a file", () => {
+  const file = (contentType: string) => ({
+    url: "/rails/active_storage/blobs/redirect/signed/notes.md",
+    downloadUrl: URL_PATH,
+    filename: "notes.md",
+    contentType,
+  });
+
+  it.each([
+    ["a picture in a Home Screen app", "image/png", { maxTouchPoints: 5, standalone: true }],
+    ["a PDF in a Home Screen app", "application/pdf", { maxTouchPoints: 5, standalone: true }],
+    ["any file in a phone's browser", "text/markdown", { maxTouchPoints: 5, standalone: false }],
+    ["any file in a desktop browser", "text/markdown", { maxTouchPoints: 0 }],
+  ])("opens a new view for %s", (_name, contentType, facts) => {
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+
+    browser(facts);
+    openFile(file(contentType));
+
+    expect(open).toHaveBeenCalledExactlyOnceWith(file("").url, "_blank", "noopener");
+    expect(fetched).not.toHaveBeenCalled();
+  });
+
+  it("opens the share sheet for a file a Home Screen app's new view would leave blank", async () => {
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+
+    browser({ maxTouchPoints: 5, standalone: true });
+    openFile(file("text/markdown"));
+    await vi.waitFor(() => expect(share).toHaveBeenCalledOnce());
+
+    expect(fetched).toHaveBeenCalledExactlyOnceWith(URL_PATH, undefined);
+    expect(sharedFile()?.name).toBe("notes.md");
+    expect(open).not.toHaveBeenCalled();
+  });
 });
 
 describe("saving a file", () => {

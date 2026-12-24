@@ -101,6 +101,9 @@ Home Screen can't: the link does nothing, or shows an "Open in…" page with no 
 and opens the share sheet, where "Save to Files" or "Save Image" keeps it. When the file takes so
 long that iOS no longer counts the tap, a "Save" button opens the sheet instead.
 
+The server sends every file but images and PDFs as a download, so opening one there would leave a
+white page over the app. Its name opens the share sheet too.
+
 ## Notifications
 
 Both workers show notifications and update the app badge on each push. Push tags group

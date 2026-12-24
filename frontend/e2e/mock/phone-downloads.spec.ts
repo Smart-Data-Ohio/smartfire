@@ -63,17 +63,23 @@ test("a Home Screen app hands a file and a picture to the share sheet, and stays
   await page.getByRole("button", { name: "Download notes.md" }).tap();
   await expect.poll(() => sharedFiles(page)).toHaveLength(1);
 
+  // Its name would open a view that stays white: the file is no page.
+  await page.getByRole("link", { name: "notes.md" }).tap();
+  await expect.poll(() => sharedFiles(page)).toHaveLength(2);
+
   await page.getByRole("button", { name: "Open chart.png", exact: true }).tap();
   await page
     .getByRole("dialog", { name: "chart.png" })
     .getByRole("button", { name: "Download", exact: true })
     .tap();
-  await expect.poll(() => sharedFiles(page)).toHaveLength(2);
+  await expect.poll(() => sharedFiles(page)).toHaveLength(3);
 
   expect(await sharedFiles(page)).toEqual([
+    { name: "notes.md", type: "text/markdown", bytes: [...notes.buffer] },
     { name: "notes.md", type: "text/markdown", bytes: [...notes.buffer] },
     { name: "chart.png", type: "image/png", bytes: [...chart.buffer] },
   ]);
   expect(downloads).toBe(0);
+  expect(page.context().pages()).toHaveLength(1);
   expect(page.url()).toBe(address);
 });
