@@ -20,8 +20,9 @@
 #     out (ImageMagick, OpenSlide, PDF, SVG, JPEG XL, JPEG 2000, OpenEXR, FITS, Matlab), and
 #     text rendering, Deep Zoom and FFT. Loads PNG, GIF, JPEG, TIFF, WebP, AVIF and HEIC/HEIF,
 #     with EXIF orientation and ICC colour management; saves PNG, JPEG, GIF and WebP.
-#   * ffmpeg: every built-in demuxer, decoder and parser, plus dav1d for AV1, so ffprobe and the
-#     preview see the same files as before; one encoder and muxer (a JPEG frame on stdout, what
+#   * ffmpeg: every built-in demuxer (except concat, whose files only list other files), decoder
+#     and parser, plus dav1d for AV1, so ffprobe and the preview see the same files as before;
+#     one encoder and muxer (a JPEG frame on stdout, what
 #     ActiveStorage.video_preview_arguments asks for), the filters that command line and
 #     autorotation insert, and the file and pipe protocols. No hardware, network, device or
 #     external codec libraries (encoders, speech synthesis, Vulkan/LLVM via libplacebo, ...).
@@ -86,6 +87,7 @@ RUN apt-get source -qq ffmpeg=${FFMPEG_VERSION} && \
       --enable-shared --disable-static --disable-doc --disable-ffplay --disable-avdevice \
       --disable-autodetect --disable-network --disable-hwaccels --disable-devices \
       --enable-libdav1d --enable-zlib --enable-bzlib --enable-lzma \
+      --disable-demuxer=concat \
       --disable-encoders --enable-encoder=mjpeg \
       --disable-muxers --enable-muxer=image2 \
       --disable-protocols --enable-protocol=file,pipe \
