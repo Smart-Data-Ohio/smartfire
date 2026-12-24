@@ -37,29 +37,36 @@ pub(super) async fn show_operation(c: &Ctx, agent_id: i64, id: i64) -> Result<Se
     .await
 }
 
-/// Answers from a reader. Only the overdue requests it came across need the writer.
+/// Answers from a reader. Only the overdue requests it came across need the writer. The answer is
+/// read again after that: a decision may have reached one of them just in time.
 async fn read_operation(
     c: &Ctx,
     agent_id: i64,
-    read: impl FnOnce(&Connection, Timestamp, &mut Vec<i64>) -> agent_approvals::ReadResult
+    read: impl Fn(&Connection, Timestamp, &mut Vec<i64>) -> agent_approvals::ReadResult
+    + Clone
     + Send
     + 'static,
 ) -> Result<ServiceResult> {
     let db = &c.app().db;
     let now = db.env().now();
-    let result = db
-        .read_snapshot(move |conn| {
+    let snapshot = async || {
+        let read = read.clone();
+        db.read_snapshot(move |conn| {
             let mut overdue = Vec::new();
             Ok((read(conn, now, &mut overdue)?, overdue))
         })
-        .await;
-    let result = match result {
-        Ok((answer, overdue)) if !overdue.is_empty() => db
-            .write(move |tx| AgentApproval::settle_overdue(tx, &overdue))
-            .await
-            .map(|()| answer),
-        result => result.map(|(answer, _)| answer),
+        .await
     };
+    let result: agent_approvals::ReadResult = async {
+        let (answer, overdue) = snapshot().await?;
+        if overdue.is_empty() {
+            return Ok(answer);
+        }
+        db.write(move |tx| AgentApproval::settle_overdue(tx, &overdue))
+            .await?;
+        Ok(snapshot().await?.0)
+    }
+    .await;
     super::commit_operation(c, agent_id, result).await
 }
 
