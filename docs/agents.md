@@ -305,7 +305,9 @@ to the triggering message: inside its thread when it has one (board
 posts included), otherwise a root message referencing it. A reply
 that cannot be stored (a locked thread, a deleted parent) is logged
 for agent deliveries and the POST still counts as delivered; legacy
-deliveries raise. A webhook that does not answer within 7 seconds
+deliveries raise. A text reply may take up to 800,000 bytes and an
+attachment reply up to 100 MiB; a longer one is logged and dropped, and
+the POST still counts as delivered. A webhook that does not answer within 7 seconds
 records a timeout in the agent's ledger row and retries like any
 transport failure, with no timeout message; legacy bots keep the
 "Failed to respond within 7 seconds" message.
@@ -864,6 +866,11 @@ must not be locked (422); the message goes through the same
 `thread_id` (null for root messages), and the ledger `posted` row
 records it in `metadata.thread_id`. Replies generate the same
 mention/reply events as root posts.
+
+A message takes `markdown_source` (up to 50,000 characters) or an HTML
+`body` (up to 200,000), here, in `POST /agents/dms` and in the matching
+MCP tools. A longer body, or one nested too deeply to parse, is 422. The
+legacy bot endpoint has the same `body` limit.
 
 ```sh
 curl -X POST https://campfire.example.com/rooms/3/agents/messages \

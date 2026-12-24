@@ -696,9 +696,9 @@ pub(crate) fn checked_drive_file_ids(
         if !ids.iter().any(|stored: &String| stored == id) {
             ids.push(id.to_owned());
         }
-    }
-    if ids.len() > campfire_db::message::DRIVE_ATTACHMENTS_PER_MESSAGE {
-        return Err("are limited to 10 per message");
+        if ids.len() > campfire_db::message::DRIVE_ATTACHMENTS_PER_MESSAGE {
+            return Err("are limited to 10 per message");
+        }
     }
     Ok(ids)
 }
@@ -709,6 +709,7 @@ pub(crate) fn require_drive_file_ids(c: &mut Ctx, raw: &[String]) -> Result<Vec<
 
 /// Ids to drop from a message. Same id rules as a create; the ten-file cap is on what remains.
 pub(crate) fn require_removed_drive_file_ids(c: &mut Ctx, raw: &[String]) -> Result<Vec<String>> {
+    let mut seen = std::collections::HashSet::new();
     let mut ids = Vec::new();
     for raw in raw {
         let id = raw.trim_matches([' ', '\t', '\r', '\n', '\u{000b}', '\u{000c}', '\0']);
@@ -721,9 +722,27 @@ pub(crate) fn require_removed_drive_file_ids(c: &mut Ctx, raw: &[String]) -> Res
                 validation("removeDriveFileIds", "includes an invalid file id"),
             ));
         }
-        if !ids.iter().any(|stored: &String| stored == id) {
+        if seen.insert(id) {
             ids.push(id.to_owned());
         }
     }
     Ok(ids)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::checked_drive_file_ids;
+
+    #[test]
+    fn drive_file_ids_past_the_limit_are_not_read() {
+        let mut ids: Vec<String> = (0..11)
+            .map(|n| format!("1AbcDefGhIjKlMnOpQr{n:02}"))
+            .collect();
+        assert_eq!(checked_drive_file_ids(&ids[..10]).unwrap(), ids[..10]);
+        ids.push("not an id".into());
+        assert_eq!(
+            checked_drive_file_ids(&ids),
+            Err("are limited to 10 per message")
+        );
+    }
 }

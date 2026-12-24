@@ -726,9 +726,10 @@ fn register_mentions(conn: &Connection) -> Result<()> {
             }
             let user = ctx.get::<i64>(1)?;
             let mut dom = Dom::new();
-            let root = dom
-                .parse_fragment(&html)
-                .map_err(|error| rusqlite::Error::UserFunctionError(Box::new(error)))?;
+            // One stored body that can't be parsed doesn't fail the search
+            let Ok(root) = dom.parse_fragment(&html) else {
+                return Ok(false);
+            };
             Ok(dom.descendants(root).into_iter().any(|node| {
                 (user == 0 && campfire_richtext::markdown::is_group_mention(&dom, node))
                     || (dom.local_name(node) == Some("action-text-attachment")

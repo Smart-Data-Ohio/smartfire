@@ -19,7 +19,9 @@ use crate::concerns::{self, Before, before_actions, cast_integer, require_curren
 use crate::controllers::presenters::attachments::{self, Assignment};
 use crate::controllers::presenters::page::db_error;
 use crate::controllers::presenters::{DbResolver, Presenter};
-pub use crate::messaging::{canonicalize_body, process_attachment, save_staged};
+pub use crate::messaging::{
+    canonicalize_body, canonicalize_edited_body, process_attachment, save_staged,
+};
 use crate::queue::{WEBHOOK_HOLD, WebhookJob};
 
 // --- Actions ------------------------------------------------------------------------------------
@@ -204,7 +206,8 @@ pub async fn update_markdown_source(
                     .as_ref()
                     .is_some_and(|source| !source.trim().is_empty())
             {
-                let body = Presenter::new(tx.conn(), &app, host).rendered_body_html(&message)?;
+                let body =
+                    Presenter::new(tx.conn(), &app, host).try_rendered_body_html(&message)?;
                 changes.legacy_attachment_snapshot = Some(
                     campfire_richtext::legacy_markdown::non_mention_attachments(&body)
                         .map_err(|error| campfire_db::Error::Other(error.to_string()))?,
@@ -829,7 +832,9 @@ pub(crate) async fn update_message(
         return Err(invalid_attachment());
     }
     let body = match attributes.body {
-        Some(body) => Some(canonicalize_body(c.app(), body, Some(c.request.host())).await?),
+        Some(body) => {
+            Some(canonicalize_edited_body(c.app(), &message, body, Some(c.request.host())).await?)
+        }
         None => None,
     };
     let actor_id = require_current_user(c)?.id;

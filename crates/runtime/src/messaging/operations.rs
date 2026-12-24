@@ -1,6 +1,7 @@
 //! What posting and processing a message's body and attachment take beyond the database: shared
 //! by the messages controller, the mail and integration jobs that post messages, and the
 //! attachment processing job.
+use campfire_db::Message;
 use campfire_kit::{Error, Result};
 use campfire_richtext::Content;
 use campfire_storage::{Blob, Staged, Variation};
@@ -19,32 +20,59 @@ pub fn save_staged(tx: &mut campfire_db::Tx<'_>, staged: Staged) -> campfire_db:
     Ok(blob)
 }
 
-/// [`canonical_body`] on a reader, ahead of the write that stores it.
+/// [`canonical_body`] of a new message on a reader, ahead of the write that stores it.
 pub async fn canonicalize_body(
     app: &App,
     body: String,
     request_host: Option<String>,
 ) -> Result<String> {
+    Message::check_body_length(&body).map_err(db_error)?;
     let app2 = app.clone();
     app.db
-        .read(move |conn| Ok(canonical_body(conn, &app2, &body, request_host)))
+        .read(move |conn| canonical_body(conn, &app2, &body, request_host))
+        .await
+        .map_err(db_error)
+}
+
+/// [`canonicalize_body`] for an edit of `message`.
+pub async fn canonicalize_edited_body(
+    app: &App,
+    message: &Message,
+    body: String,
+    request_host: Option<String>,
+) -> Result<String> {
+    let app2 = app.clone();
+    let message = message.clone();
+    app.db
+        .read(move |conn| {
+            message.check_edited_body_length(conn, &body)?;
+            canonical_body(conn, &app2, &body, request_host)
+        })
         .await
         .map_err(db_error)
 }
 
 /// Assigning a String to a rich text attribute stores the canonicalized content
-/// (`ActionText::Content.new(body, canonicalize: true).to_html`).
-pub fn canonical_body(
+/// (`ActionText::Content.new(body, canonicalize: true).to_html`). A body that can't be parsed is
+/// the writer's mistake, so it's invalid rather than an error.
+fn canonical_body(
     conn: &campfire_db::Connection,
     app: &App,
     body: &str,
     request_host: Option<String>,
-) -> String {
+) -> campfire_db::Result<String> {
     let resolver = DbResolver::new(conn, &app.secrets, app.clock.now());
     let ctx = resolver.render_context(request_host);
     Content::load(body, &ctx)
         .map(|content| content.to_html())
-        .unwrap_or_else(|_| body.to_string())
+        .map_err(|error| match error {
+            campfire_richtext::Error::Parse(_) => {
+                let mut errors = campfire_db::Errors::default();
+                errors.add("body", "is nested too deeply or too complex");
+                campfire_db::Error::RecordInvalid(errors)
+            }
+            error => campfire_db::Error::Other(error.to_string()),
+        })
 }
 
 /// `Message#process_attachment`: analyze the blob now (its `after_update` touches the message),

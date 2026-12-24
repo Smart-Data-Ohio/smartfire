@@ -83,6 +83,7 @@ mod mail_merge_test;
 mod membership_test;
 mod message_activity_test;
 mod message_edit_test;
+mod message_limits_test;
 mod message_mentions_test;
 mod message_notified_test;
 mod message_pin_test;

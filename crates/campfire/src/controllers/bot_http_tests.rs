@@ -206,3 +206,62 @@ async fn bot_http_reply_invalid_scope() {
     ])
     .await;
 }
+
+#[tokio::test]
+async fn a_body_that_is_too_long_or_too_deep_is_invalid() {
+    let app = setup().await.without_job_runner().await;
+    let path = format!("/rooms/486777696/{BENDER_KEY}/messages");
+    let send = |method: Method, path: String, body: String| {
+        let app = &app;
+        async move {
+            let req = Req::new(method, &path)
+                .header("accept", "application/json")
+                .header("content-type", "text/plain")
+                .body(body);
+            app.anonymous().send(req).await
+        }
+    };
+    let created = send(Method::POST, path.clone(), "Hello".into()).await;
+    assert_eq!(created.status.as_u16(), 201, "{}", created.text());
+    let id = app
+        .db()
+        .read(
+            |conn| Ok(conn.query_row("SELECT MAX(id) FROM messages", [], |r| r.get::<_, i64>(0))?),
+        )
+        .await
+        .unwrap();
+
+    let limit = campfire_db::message::BODY_LIMIT;
+    for (body, error) in [
+        (
+            "a".repeat(limit + 1),
+            format!("is too long (maximum is {limit} characters)"),
+        ),
+        (
+            "<div>".repeat(500),
+            "is nested too deeply or too complex".into(),
+        ),
+    ] {
+        for (method, path) in [
+            (Method::POST, path.clone()),
+            (Method::PATCH, format!("{path}/{id}")),
+        ] {
+            let reply = send(method, path, body.clone()).await;
+            assert_eq!(reply.status.as_u16(), 422, "{}", reply.text());
+            assert_eq!(reply.json(), json!({"errors": {"body": [error]}}));
+        }
+    }
+    let count = app
+        .db()
+        .read(move |conn| {
+            assert_eq!(Message::find(conn, id)?.body_html(conn)?.unwrap(), "Hello");
+            Ok(
+                conn.query_row("SELECT COUNT(*) FROM messages WHERE id>=?", [id], |r| {
+                    r.get::<_, i64>(0)
+                })?,
+            )
+        })
+        .await
+        .unwrap();
+    assert_eq!(count, 1, "nothing else was posted");
+}
