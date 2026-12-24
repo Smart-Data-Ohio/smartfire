@@ -401,7 +401,7 @@ pub async fn link(c: &mut Ctx) -> Result {
         redirect(c, path, "Google sign-in is already linked.", true)
     } else {
         // The linked account signs in as this person from then on.
-        concerns::sudo::require_sudo_mode(c).await?;
+        concerns::sudo::require_sudo_mode_if_possible(c).await?;
         let response = c.app().google.clone().start(c, "link", Some(id))?;
         let session_id = concerns::sudo::session_id(c);
         if let Some(mut flow) = c.session().get(sign_in::FLOW_SESSION_KEY).cloned() {

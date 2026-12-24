@@ -752,13 +752,9 @@ async fn confirm_current_password(
 
 /// A new password without the current one needs a fresh sudo confirmation, which is also how a
 /// member who signs in with Google sets their first password or changes their email address (where
-/// a reset link goes). A member with no password, authenticator or linked Google account has
-/// nothing to confirm with, and may still make both changes.
+/// a reset link goes).
 async fn confirm_without_password(c: &mut Ctx) -> Result<()> {
-    if concerns::sudo::methods(c).await?.is_empty() {
-        return Ok(());
-    }
-    crate::admin::require_sudo(c).await
+    concerns::sudo::require_sudo_mode_if_possible(c).await
 }
 
 /// `user.updated` for everyone, with the person as the directory has them, and their direct
@@ -1737,17 +1733,31 @@ async fn human_viewer(c: &mut Ctx) -> Result<User> {
 }
 
 /// The link that signs `user` in on another device, made by them or by an administrator, with its
-/// QR code.
-pub(crate) async fn transfer_link(c: &Ctx, issuer: &User, user: &User) -> Result<api::SignInLink> {
+/// QR code. A session that has ended since it asked gets none: the link names the sign-outs so far.
+pub(crate) async fn transfer_link(
+    c: &mut Ctx,
+    issuer: &User,
+    user: &User,
+) -> Result<api::SignInLink> {
     let (issuer, user) = (issuer.clone(), user.clone());
+    let session_id = current_session(c).map(|session| session.id);
     let secrets = c.app().secrets.clone();
     let now = c.app().db.env().now();
+    #[cfg(feature = "test-support")]
+    crate::test_hooks::before_sign_in_link(c.app().db.path(), issuer.id).await;
     let transfer = c
         .app()
         .db
-        .read_snapshot(move |conn| transfer_links::generate(conn, &secrets, &issuer, &user, now))
+        .read_snapshot(move |conn| {
+            Session::exists(conn, session_id)?
+                .then(|| transfer_links::generate(conn, &secrets, &issuer, &user, now))
+                .transpose()
+        })
         .await
         .map_err(Error::internal)?;
+    let Some(transfer) = transfer else {
+        return campfire_kit::halt(c.head(StatusCode::UNAUTHORIZED));
+    };
     let transfer_url = c.url_for(&campfire_routes::session_transfer(&transfer));
     let transfer_qr_svg = qr_code::transfer_svg(&transfer_url).ok_or_else(|| {
         Error::internal(std::io::Error::other(

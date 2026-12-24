@@ -102,6 +102,21 @@ async fn clear_devices(a: &TestApp, user_id: i64) {
         .unwrap();
 }
 
+async fn end_every_session(a: &TestApp, user_id: i64) {
+    a.db()
+        .write(move |tx| {
+            let user = User::find(tx.conn(), user_id)?;
+            authentication::revoke_other_sessions(
+                tx,
+                &user,
+                CurrentBrowser::default(),
+                &Default::default(),
+            )
+        })
+        .await
+        .unwrap();
+}
+
 async fn follow_link(a: &TestApp, token: &str) -> Reply {
     a.anonymous()
         .write(
@@ -405,20 +420,27 @@ async fn a_sign_in_waiting_for_its_second_step_ends_with_its_link() {
     };
     let before = challenge(&mut waiting).await;
     assert!(!before.contains("/app/session/new"), "{before}");
-    a.db()
-        .write(|tx| {
-            let user = User::find(tx.conn(), DAVID)?;
-            authentication::revoke_other_sessions(
-                tx,
-                &user,
-                CurrentBrowser::default(),
-                &Default::default(),
-            )
-        })
-        .await
-        .unwrap();
+    end_every_session(&a, DAVID).await;
     let after = challenge(&mut waiting).await;
     assert!(after.contains("/app/session/new"), "{after}");
+}
+
+/// A link request authorized just before its session ended gets no link.
+#[tokio::test]
+async fn an_ended_session_gets_no_sign_in_link() {
+    let (a, _) = app().await;
+    let mut browser = a.sign_in(DAVID).await;
+    let hold = campfire_api::test_hooks::hold_before_sign_in_link(a.db().path(), DAVID);
+    let (reply, ()) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tokio::join!(browser.get("/api/v1/settings/account"), async {
+            hold.reached.wait().await;
+            end_every_session(&a, DAVID).await;
+            hold.release.wait().await;
+        })
+    })
+    .await
+    .expect("the request reached its link");
+    assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "{}", reply.text());
 }
 
 /// Subscriptions stored before removal ended them are never sent to, whichever way they're found.

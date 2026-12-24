@@ -837,3 +837,79 @@ async fn a_replacing_save_swaps_the_saved_row_in_one_write() {
     assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(davids_subscriptions(&app).await, saved);
 }
+
+/// Answers once released, so a test can act while an enrollment waits on DNS.
+#[derive(Default)]
+struct HeldResolver {
+    reached: tokio::sync::Notify,
+    release: tokio::sync::Notify,
+}
+
+impl crate::net::Resolver for HeldResolver {
+    fn lookup<'a>(
+        &'a self,
+        _host: &'a str,
+    ) -> crate::net::BoxFuture<'a, std::io::Result<Vec<std::net::IpAddr>>> {
+        Box::pin(async move {
+            self.reached.notify_one();
+            self.release.notified().await;
+            Ok(vec![PUBLIC.parse().unwrap()])
+        })
+    }
+}
+
+/// A browser signed out while its endpoint resolves saves no subscription, new or replacing.
+#[tokio::test]
+async fn a_session_that_ends_during_enrollment_saves_no_subscription() {
+    for replacing in [false, true] {
+        let resolver = Arc::new(HeldResolver::default());
+        let mut network = crate::net::Network::system();
+        network.resolver = resolver.clone();
+        let clock = Arc::new(FrozenClock::new(SEED_NOW.parse().unwrap()));
+        let Some(app) = TestApp::boot_with_network_clock_and_env(network, clock, &[]).await else {
+            return;
+        };
+        let app = app.without_job_runner().await;
+        let mut browser = app.sign_in(DAVID).await;
+        let mut input = body(ENDPOINT, "p256", "auth");
+        let (reply, kept) = tokio::time::timeout(std::time::Duration::from_secs(20), async {
+            if replacing {
+                // Outlives the sign-out, as the subscription of the browser making it does.
+                input["replaceSubscriptionId"] = json!(saved_subscription(&app).await);
+            }
+            tokio::join!(browser.write(json_body(Method::POST, PATH, input)), async {
+                resolver.reached.notified().await;
+                app.db()
+                    .write(|tx| {
+                        for session in campfire_db::Session::for_user(tx.conn(), DAVID)? {
+                            session.destroy(tx)?;
+                        }
+                        Ok(())
+                    })
+                    .await
+                    .unwrap();
+                let kept = rows(&app).await["subscriptions"].clone();
+                resolver.release.notify_one();
+                kept
+            },)
+        })
+        .await
+        .expect("the enrollment reached name resolution and finished");
+        assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "{}", reply.text());
+        assert_eq!(rows(&app).await["subscriptions"], kept, "{replacing}");
+    }
+}
+
+async fn saved_subscription(app: &TestApp) -> i64 {
+    app.db()
+        .write(|tx| {
+            Ok(tx.conn().query_row(
+                "INSERT INTO push_subscriptions(user_id,endpoint,p256dh_key,auth_key,created_at,updated_at)
+                 VALUES (?1,'https://fcm.googleapis.com/fcm/send/kept','key','auth',?2,?2) RETURNING id",
+                rusqlite::params![DAVID, tx.now()],
+                |row| row.get(0),
+            )?)
+        })
+        .await
+        .unwrap()
+}

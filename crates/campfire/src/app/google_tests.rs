@@ -960,6 +960,27 @@ async fn link_waits_for_a_fresh_confirmation_and_stays_with_its_session() {
     callback(&mut b, &q["state"]).await;
     assert_eq!(actions(&a).await, vec!["google.sign_in.link"]);
 }
+/// A member whose only way in was a Google account that has been unlinked links another.
+#[tokio::test]
+async fn a_member_with_nothing_to_confirm_with_links_google() {
+    let (a, _) = app().await;
+    a.db()
+        .write(|tx| {
+            campfire_db::User::find(tx.conn(), DAVID)?.reset_two_factor(tx)?;
+            tx.conn()
+                .execute("UPDATE users SET password_digest=NULL WHERE id=?", [DAVID])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let mut b = a.sign_in(DAVID).await;
+    let started = b.write(Req::new(Method::POST, LINK)).await;
+    let location = started.location().unwrap();
+    assert!(
+        location.starts_with("https://accounts.google.com/"),
+        "{location}"
+    );
+}
 #[tokio::test]
 async fn security_link_and_step_up_flow_cannot_move_to_another_signed_in_member() {
     let (a, r) = app().await;

@@ -82,6 +82,15 @@ pub async fn require_sudo_mode(c: &mut Ctx) -> Result<()> {
     halt(c.redirect_to(&location)?)
 }
 
+/// As [`require_sudo_mode`], for a member adding a way to sign in: one with no password,
+/// authenticator or linked Google account has nothing to confirm with, and goes straight on.
+pub async fn require_sudo_mode_if_possible(c: &mut Ctx) -> Result<()> {
+    if methods(c).await?.is_empty() {
+        return Ok(());
+    }
+    require_sudo_mode(c).await
+}
+
 /// Count one check of the signed-in member's password or code, and say whether their account has
 /// had too many. The account's own sessions share the count; signing in has its own limits, so
 /// reaching this one never keeps anyone from signing in.

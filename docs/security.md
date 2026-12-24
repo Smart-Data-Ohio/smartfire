@@ -52,7 +52,7 @@ Gated actions:
 - making a sign-in link for another member, and allowing or removing a member's
   Google sign-in, including linking your own Google account;
 - a new password without the current one, and an email change by a member who
-  has no password (someone with nothing to confirm with may still do both);
+  has no password (someone with nothing to confirm with may still do both, and link Google);
 - bot and agent credentials (issue, reset, revoke), grants, webhook URL
   changes (only when the URL actually changes), and webhook secret
   resets, including the agent's own GitHub connection;
