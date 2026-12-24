@@ -123,7 +123,8 @@ for a normal release; see [`ops/README.md`](../ops/README.md#writing-a-migration
 The six required checks report on every PR and main push. Irrelevant jobs skip
 expensive steps internally so their check names still appear.
 
-- `Rust port` aggregates two nextest shards, clippy/binaries/doctests and the frozen-seed check.
+- `Rust port` aggregates one test build, the four nextest shards that run it,
+  clippy/binaries/doctests and the frozen-seed check.
   Main pushes run all Rust checks. PRs select them by Rust, Cargo, CI, asset and fixture inputs.
 - `Frontend` aggregates four Vitest shards, lint and typecheck, a build and `crates/spa` tests with
   that dist, and the production-preview tests. Five advisory e2e shards run the Vite mock server.
