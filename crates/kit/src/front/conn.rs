@@ -23,12 +23,13 @@ use std::time::Duration;
 use axum::body::Body;
 use axum::http::{HeaderValue, Request, Response, StatusCode, Version, header};
 use bytes::Bytes;
+use http_body_util::BodyExt;
 use hyper::body::{Frame, Incoming, SizeHint};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::server::conn::auto::Builder;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{Notify, watch};
+use tokio::sync::{Notify, oneshot, watch};
 use tokio::time::{Instant, Sleep};
 
 use super::handler::ConnInfo;
@@ -75,6 +76,11 @@ const MAX_HEAD: usize = 64 * 1024;
 /// How many write timeouts an idle HTTP/2 connection gets to finish. All it can still be sending is
 /// what hyper buffers per stream (400 KB at most).
 const HTTP2_DRAIN: u32 = 10;
+
+/// How long the server goes on reading an HTTP/1.1 body that was answered before its end, and how
+/// long it waits for more of it.
+const LINGER: Duration = Duration::from_secs(10);
+const LINGER_PAUSE: Duration = Duration::from_secs(2);
 
 /// Tracks connections so a shutdown can wait for them to finish.
 #[derive(Clone)]
@@ -192,6 +198,7 @@ pub async fn serve_connection<I>(
     let executor = StreamExecutor::new(options.write_timeout);
     let hyper_service = {
         let (activity, wire, executor) = (activity.clone(), wire.clone(), executor.clone());
+        let shutdown = shutdown.clone();
         hyper::service::service_fn(move |request: Request<Incoming>| {
             let service = service.clone();
             let wire = wire.clone();
@@ -205,8 +212,24 @@ pub async fn serve_connection<I>(
             let started = Instant::now();
             let read_deadline = options.read_timeout.map(|t| started + t);
             let write_deadline = options.write_timeout.map(|t| started + t);
-            let mut request =
-                request.map(|body| Body::new(Deadline::new(body, read_deadline, "read")));
+            let http1 = request.version() != Version::HTTP_2;
+            let (answering, answered) = oneshot::channel();
+            let mut request = request.map(|body| {
+                let body = Deadline::new(body, read_deadline, "read");
+                if http1 {
+                    Body::new(Lingering {
+                        rest: Some(Rest {
+                            body,
+                            answered,
+                            activity: activity.clone(),
+                            shutdown: shutdown.clone(),
+                        }),
+                        over: false,
+                    })
+                } else {
+                    Body::new(body)
+                }
+            });
             if let Some(end) = write_deadline {
                 request
                     .extensions_mut()
@@ -234,6 +257,7 @@ pub async fn serve_connection<I>(
                     wire.upgraded();
                     return Ok::<_, std::io::Error>(response);
                 }
+                let _ = answering.send(());
                 Ok(response.map(|body| {
                     let body = InFlight {
                         inner: Deadline::new(body, write_deadline, "write"),
@@ -447,6 +471,102 @@ impl<B: hyper::body::Body<Data = Bytes> + Unpin> hyper::body::Body for InFlight<
 
     fn size_hint(&self) -> SizeHint {
         self.inner.size_hint()
+    }
+}
+
+/// An HTTP/1.1 request's body. When the app is done with it before its end, the rest is read and
+/// discarded once the answer is on its way, for [`LINGER`] at most. hyper closes the connection when
+/// nobody wants the rest, and a client that is still sending then gets a broken pipe and may never
+/// read its answer: a Go proxy, such as the one ONCE runs in front of the app, turns that into a 502.
+struct Lingering {
+    /// Until it's dropped.
+    rest: Option<Rest>,
+    /// The body ended or failed.
+    over: bool,
+}
+
+/// What's left of a request's body, and what reading it depends on.
+struct Rest {
+    body: Deadline<Incoming>,
+    /// Resolves when hyper gets the answer, or fails when there won't be one.
+    answered: oneshot::Receiver<()>,
+    activity: Arc<Activity>,
+    shutdown: Shutdown,
+}
+
+impl Rest {
+    /// Reads the rest until it ends, its client pauses, or the server stops. That waits for the
+    /// answer because a read before it has hyper ask a client that sent `Expect: 100-continue` for
+    /// the body. Such a client may send it without being asked, as a Go proxy does.
+    async fn discard(self) {
+        let Self {
+            mut body,
+            answered,
+            shutdown,
+            ..
+        } = self;
+        let read = async {
+            if answered.await.is_ok() {
+                let rest = async {
+                    while let Ok(Some(Ok(_))) =
+                        tokio::time::timeout(LINGER_PAUSE, body.frame()).await
+                    {}
+                };
+                let _ = tokio::time::timeout(LINGER, rest).await;
+            }
+        };
+        tokio::select! {
+            _ = read => {}
+            _ = shutdown.closing() => {}
+        }
+    }
+}
+
+impl hyper::body::Body for Lingering {
+    type Data = Bytes;
+    type Error = axum::Error;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, axum::Error>>> {
+        let Some(rest) = &mut self.rest else {
+            return Poll::Ready(None);
+        };
+        let polled = Pin::new(&mut rest.body).poll_frame(cx);
+        self.over = matches!(polled, Poll::Ready(None | Some(Err(_))));
+        polled
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.rest
+            .as_ref()
+            .is_none_or(|rest| rest.body.is_end_stream())
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        self.rest
+            .as_ref()
+            .map_or_else(SizeHint::new, |rest| rest.body.size_hint())
+    }
+}
+
+impl Drop for Lingering {
+    fn drop(&mut self) {
+        let Some(rest) = self.rest.take() else {
+            return;
+        };
+        if self.over || hyper::body::Body::is_end_stream(&rest.body) {
+            return;
+        }
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            // The connection isn't idle while its client is still sending.
+            let in_flight = rest.activity.begin();
+            runtime.spawn(async move {
+                rest.discard().await;
+                drop(in_flight);
+            });
+        }
     }
 }
 
