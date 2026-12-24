@@ -57,7 +57,7 @@ env:
 jobs:
   amd64:
     name: Build linux/amd64 and publish to Artifact Registry
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-8vcpu-ubuntu-2404
     environment: ${{ inputs.environment }}
     permissions:
       contents: read
