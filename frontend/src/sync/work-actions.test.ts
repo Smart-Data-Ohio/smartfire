@@ -609,6 +609,45 @@ describe("work actions", () => {
     }).pipe(Effect.provide(FakeApi.layerClient)),
   );
 
+  it.effect("drop a next page asked for while a reload changed where it starts", () =>
+    Effect.gen(function* () {
+      mutations.reset();
+
+      const fake = yield* FakeApi;
+      const reload = yield* Deferred.make<void>();
+      const more = yield* Deferred.make<void>();
+
+      yield* fake.reply("GET /work", { threads: [rowFixture(3)], users: [], nextCursor: "c1" });
+      yield* work.loadList("open");
+      yield* fake.route("GET /work", (request) =>
+        request.query?.before === undefined
+          ? Deferred.await(reload).pipe(
+              Effect.as({ threads: [rowFixture(9)], users: [], nextCursor: "c2" }),
+            )
+          : Deferred.await(more).pipe(
+              Effect.as({ threads: [rowFixture(1)], users: [], nextCursor: null }),
+            ),
+      );
+
+      const reloading = yield* Effect.forkChild(work.loadList("open"));
+
+      yield* Effect.yieldNow;
+
+      const late = yield* Effect.forkChild(work.loadMore("open"));
+
+      yield* Effect.yieldNow;
+      yield* Deferred.succeed(reload, undefined);
+      yield* Fiber.join(reloading);
+      yield* Deferred.succeed(more, undefined);
+      yield* Fiber.join(late);
+
+      const list = workListOf(store.getState(), "open");
+
+      expect(list).toMatchObject({ pages: 1, nextCursor: "c2", loadingMore: false });
+      expect(list.rows.map((row) => row.thread.id)).toEqual([9]);
+    }).pipe(Effect.provide(FakeApi.layerClient)),
+  );
+
   it.effect("merge list and detail responses into the same work key", () =>
     Effect.gen(function* () {
       seed(factsFixture({ status: "blocked", updatedAt: "2026-10-06T09:10:00.000000Z" }));

@@ -36,8 +36,11 @@ export const loadList = Effect.fn("work.loadList")(function* (filter: WorkFilter
   yield* firstPages(pages, (before) => api.workList(filter, before)).pipe(
     Effect.tap((loaded) =>
       Effect.sync(() => {
-        for (const [index, page] of loaded.entries()) {
-          mutations.landWorkList(filter, page, generation, read, index === 0 ? "replace" : "more");
+        let before: string | null = null;
+
+        for (const page of loaded) {
+          mutations.landWorkList(filter, page, generation, read, before);
+          before = page.nextCursor;
         }
       }),
     ),
@@ -52,7 +55,9 @@ export const loadMore = Effect.fn("work.loadMore")(function* (filter: WorkFilter
   const state = store.getState();
   const list = workListOf(state, filter);
 
-  if (list.nextCursor === null || list.loadingMore || list.status !== "ready") {
+  const before = list.nextCursor;
+
+  if (before === null || list.loadingMore || list.status !== "ready") {
     return;
   }
 
@@ -60,12 +65,14 @@ export const loadMore = Effect.fn("work.loadMore")(function* (filter: WorkFilter
 
   mutations.setWorkListLoadingMore(filter);
 
-  yield* api.workList(filter, list.nextCursor).pipe(
+  yield* api.workList(filter, before).pipe(
     Effect.tap((page) =>
-      Effect.sync(() => mutations.landWorkList(filter, page, list.generation, read, "more")),
+      Effect.sync(() => mutations.landWorkList(filter, page, list.generation, read, before)),
     ),
     Effect.catch((error) =>
-      Effect.sync(() => mutations.setWorkListMoreFailed(filter, error.message, list.generation)),
+      Effect.sync(() =>
+        mutations.setWorkListMoreFailed(filter, error.message, list.generation, before),
+      ),
     ),
   );
 });

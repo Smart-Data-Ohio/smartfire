@@ -781,9 +781,12 @@ export function setWorkListMoreFailed(
   filter: WorkFilter,
   error: string,
   generation: number,
+  before: string,
 ): State {
   return updateList(state, filter, (list) =>
-    list.generation === generation ? { ...list, loadingMore: false, moreError: error } : list,
+    list.generation === generation && list.nextCursor === before
+      ? { ...list, loadingMore: false, moreError: error }
+      : list,
   );
 }
 
@@ -802,9 +805,10 @@ export function setWorkListFailed(
 }
 
 /**
- * Merge each row's facts and users; only the current load changes the list's rows. `replace` makes
- * the page the list, and `more` adds it at the end, without the rows already held (one updated
- * since moved to an earlier page).
+ * Merge each row's facts and users; only the current load changes the list's rows. Without `before`
+ * the page becomes the list. With it, it's the page after that cursor: it joins the end if that's
+ * still the list's next one, without the rows already held (one updated since moved to an earlier
+ * page).
  */
 export function landWorkList(
   state: State,
@@ -812,7 +816,7 @@ export function landWorkList(
   list: WorkList,
   generation: number,
   read?: WorkRead,
-  mode: "replace" | "more" = "replace",
+  before: string | null = null,
 ): State {
   const users = mergeUserList(state.users, list.users);
 
@@ -828,13 +832,15 @@ export function landWorkList(
       return { ...row, thread: next.threads[row.thread.id] ?? row.thread };
     });
 
-  return workListOf(state, filter).generation !== generation
+  const current = workListOf(state, filter);
+
+  return current.generation !== generation || (before !== null && current.nextCursor !== before)
     ? next
     : updateList(next, filter, (held) => ({
         ...held,
         status: "ready",
-        rows: mode === "replace" ? rows : [...held.rows, ...unlisted(rows, held.rows)],
-        pages: mode === "replace" ? 1 : held.pages + 1,
+        rows: before === null ? rows : [...held.rows, ...unlisted(rows, held.rows)],
+        pages: before === null ? 1 : held.pages + 1,
         nextCursor: list.nextCursor,
         loadingMore: false,
         error: null,

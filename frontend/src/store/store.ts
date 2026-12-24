@@ -900,15 +900,15 @@ export const mutations = {
     apply((state) => work.setWorkListFailed(state, filter, error, generation)),
   setWorkListLoadingMore: (filter: WorkFilter) =>
     apply((state) => work.setWorkListLoadingMore(state, filter)),
-  setWorkListMoreFailed: (filter: WorkFilter, error: string, generation: number) =>
-    apply((state) => work.setWorkListMoreFailed(state, filter, error, generation)),
+  setWorkListMoreFailed: (filter: WorkFilter, error: string, generation: number, before: string) =>
+    apply((state) => work.setWorkListMoreFailed(state, filter, error, generation, before)),
   landWorkList: (
     filter: WorkFilter,
     list: WorkList,
     generation: number,
     read?: work.WorkRead,
-    mode?: "replace" | "more",
-  ) => apply((state) => work.landWorkList(state, filter, list, generation, read, mode)),
+    before?: string | null,
+  ) => apply((state) => work.landWorkList(state, filter, list, generation, read, before)),
   // --- S4: agents ---
   setAgentDirectoryLoading: () => apply((state) => agents.setDirectoryLoading(state)),
   landAgentDirectory: (page: AgentDirectory, generation: number, read?: agents.AgentRead) =>

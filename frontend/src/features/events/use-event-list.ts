@@ -59,10 +59,16 @@ export function useEventList(roomId: number) {
 
     const before = more.cursor;
 
+    const settle = (settled: NextEvents | null) =>
+      setNext((held) => (held?.section === section && held.before === before ? settled : held));
+
     setNext({ section, before, state: "loading" });
     actions.events.more(roomId, section, before).then(
       (page) => {
-        // Read again meanwhile: the page belongs to a list no longer shown.
+        settle(null);
+
+        // Read again meanwhile: the page belongs to a list no longer shown, and is asked for again
+        // if it's still the next one.
         if (latest.current !== read) {
           return;
         }
@@ -75,10 +81,7 @@ export function useEventList(roomId: number) {
             : held;
         });
       },
-      () =>
-        setNext((held) =>
-          held?.section === section && held.before === before ? { ...held, state: "failed" } : held,
-        ),
+      () => settle({ section, before, state: "failed" }),
     );
   };
 
