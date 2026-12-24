@@ -88,14 +88,18 @@ describe("visibleThreads", () => {
   });
 
   it("says when there's another page", () => {
-    const view = visibleThreads("all", {
-      roomId,
-      list: { ...list("all", [1]), nextCursor: "c1", more: "failed" },
-      threads,
-      memberships,
-    });
+    const more = (status?: RoomThreadList["status"], state: RoomThreadList["more"] = "idle") =>
+      visibleThreads("all", {
+        roomId,
+        list: { ...list("all", [1], status), nextCursor: "c1", more: state },
+        threads,
+        memberships,
+      }).more;
 
-    expect(view.more).toEqual({ cursor: "c1", state: "failed" });
+    expect(more("ready", "failed")).toEqual({ cursor: "c1", state: "failed" });
+    // It waits for a reload, then loads if the end is still in view.
+    expect(more("loading")).toEqual({ cursor: "c1", state: "loading" });
+    expect(more("ready")).toEqual({ cursor: "c1", state: "idle" });
   });
 
   it("keeps the rows it had through a reload, and reports errors with them", () => {

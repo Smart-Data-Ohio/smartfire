@@ -54,7 +54,10 @@ export function visibleThreads(tab: ThreadTab, input: ThreadListInput): ThreadLi
 
   const ids = tab === "following" ? followed(input, list.ids) : list.ids;
   const rows = ids.flatMap((id) => threads[id] ?? []);
-  const more = list.nextCursor === null ? null : { cursor: list.nextCursor, state: list.more };
+
+  // No next page is asked for during a reload, which may change where it starts.
+  const state = list.status === "loading" ? ("loading" as const) : list.more;
+  const more = list.nextCursor === null ? null : { cursor: list.nextCursor, state };
 
   if (list.status === "error") {
     return { status: "error", threads: rows, more };
