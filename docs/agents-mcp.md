@@ -321,10 +321,13 @@ grants 24 hours. Refresh before the RFC 3339 `refreshBefore` timestamp. The resu
 also includes `cursor`, `truncated`, and `deliveryStatus` with `active`,
 `lastDeliveryAt`, `lastError`, and `failedSince`.
 
-A null or absent cursor starts at the agent's current ledger position. A numeric
+A null or absent cursor starts at the agent's newest event of that type. A numeric
 string replays readable, delivered message events after that ID. `maxAgeMs` bounds
-replay age, with a maximum and default of 24 hours. `truncated` reports older
-matching events skipped by that bound. An explicit replay cursor below the stored
+replay age, with a maximum and default of 24 hours. One call queues at most the
+newest 1,000 missed events and looks through at most 5,000 after the cursor.
+`truncated: true` reports that a bound left older matching events out. The returned
+`cursor` is then where the replay starts, or lower while an earlier delivery is
+still owed. Resuming from it doesn't repeat the cut. An explicit replay cursor below the stored
 watermark resets it to that replay start. Pending live deliveries survive a refresh.
 
 `events/unsubscribe` accepts the original `name`, canonical `arguments`, and
@@ -420,8 +423,8 @@ Failures expose only `connection_refused`, `timeout`, `tls_error`, `http_4xx`,
 The cursor stays below the lowest matching unsettled obligation. This includes
 pending delivery rows and ledger events awaiting fan-out for the subscription's
 event name and `roomIds`. Otherwise it advances to the highest settled ID.
-Events skipped by the replay age bound count as settled for that replay.
-A later replay with a larger age bound can still queue them. Polling acknowledgements do not cancel owed webhook deliveries.
+Events skipped by the replay bounds count as settled for that replay.
+A later replay with an older cursor and a larger age bound can still queue them. Polling acknowledgements do not cancel owed webhook deliveries.
 
 Subscribing requires `read_messages` in at least one accessible room, not counting
 an owner's DMs the agent isn't in: those send no events. Every

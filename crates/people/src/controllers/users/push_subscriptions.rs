@@ -27,8 +27,7 @@ pub async fn enroll_for_device(
     let params = push_subscription_params(c)?;
 
     let network = c.app().subscription_network.clone();
-    let session_id = current_session(c).map(|session| session.id);
-    let signed_in_at = current_session(c).map(|session| session.created_at);
+    let session = current_session(c).cloned();
     let existing = {
         let params = params.clone();
         c.app()
@@ -48,10 +47,10 @@ pub async fn enroll_for_device(
                 .db
                 .write(move |tx| {
                     // Signed out while the endpoint resolved.
-                    if !Session::exists(tx.conn(), session_id)? {
+                    if !Session::exists(tx.conn(), session.as_ref().map(|session| session.id))? {
                         return Ok(false);
                     }
-                    subscription.touch_for_device(tx, device_class, signed_in_at)?;
+                    subscription.touch_for_device(tx, device_class, session.as_ref())?;
                     Ok(true)
                 })
                 .await
@@ -72,13 +71,14 @@ pub async fn enroll_for_device(
                 c.request.user_agent(),
             );
             subscription.device_class = device_class;
+            subscription.session_id = session.as_ref().map(|session| session.id);
             let resolved = resolve_endpoint(&subscription, &network).await;
             let result = c
                 .app()
                 .db
                 .write(move |tx| {
                     // Signed out while the endpoint resolved.
-                    if !Session::exists(tx.conn(), session_id)? {
+                    if !Session::exists(tx.conn(), session.as_ref().map(|session| session.id))? {
                         return Ok(Enrolled::SignedOut);
                     }
                     let resolve = |host: &str| resolved.get(host).cloned().flatten();
@@ -91,7 +91,7 @@ pub async fn enroll_for_device(
                         if !subscription.validate(&resolve).is_empty() {
                             return Ok(Enrolled::OverlapRefused);
                         }
-                        saved.touch_for_device(tx, device_class, signed_in_at)?;
+                        saved.touch_for_device(tx, device_class, session.as_ref())?;
                         return Ok(Enrolled::OverlapTouched);
                     }
                     PushSubscription::create(tx, &subscription, &resolve)?;
@@ -138,14 +138,14 @@ pub async fn replace_for_device(
         c.request.user_agent(),
     );
     subscription.device_class = device_class;
+    let session = current_session(c).cloned();
+    subscription.session_id = session.as_ref().map(|session| session.id);
     let resolved = resolve_endpoint(&subscription, &network).await;
-    let session_id = current_session(c).map(|session| session.id);
-    let signed_in_at = current_session(c).map(|session| session.created_at);
     let result = c
         .app()
         .db
         .write(move |tx| {
-            if !Session::exists(tx.conn(), session_id)? {
+            if !Session::exists(tx.conn(), session.as_ref().map(|session| session.id))? {
                 return Ok(Replaced::SignedOut);
             }
             let replaced = match PushSubscription::find(tx.conn(), replaced_id) {
@@ -159,7 +159,7 @@ pub async fn replace_for_device(
             }
             let kept = match find_by(tx.conn(), user_id, &params)? {
                 Some(saved) => {
-                    saved.touch_for_device(tx, device_class, signed_in_at)?;
+                    saved.touch_for_device(tx, device_class, session.as_ref())?;
                     saved.id
                 }
                 None => PushSubscription::create(tx, &subscription, &resolve)?.id,

@@ -958,3 +958,126 @@ async fn saved_subscription(app: &TestApp) -> i64 {
         .await
         .unwrap()
 }
+
+/// The id of the newest session David has.
+async fn newest_session(app: &TestApp) -> i64 {
+    app.db()
+        .read(|conn| {
+            Ok(campfire_db::Session::for_user(conn, DAVID)?
+                .into_iter()
+                .map(|session| session.id)
+                .max()
+                .unwrap())
+        })
+        .await
+        .unwrap()
+}
+
+async fn endpoints(app: &TestApp) -> Vec<String> {
+    davids_subscriptions(app)
+        .await
+        .into_iter()
+        .map(|(_, endpoint, _)| endpoint)
+        .collect()
+}
+
+const PHONE: &str = "https://fcm.googleapis.com/fcm/send/phone";
+const TABLET: &str = "https://fcm.googleapis.com/fcm/send/tablet";
+
+async fn revoke(browser: &mut Browser<'_>, session: i64) -> api::SessionList {
+    let reply = browser
+        .write(Req::new(
+            Method::DELETE,
+            &format!("/api/v1/settings/sessions/{session}"),
+        ))
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+    parse(&reply)
+}
+
+/// Three browsers in use at the same time. Ending one takes its own subscription only.
+#[tokio::test]
+async fn signing_out_a_session_removes_exactly_what_it_enrolled() {
+    let Some((app, clock, _)) = app(&[]).await else {
+        return;
+    };
+    without_davids_subscriptions(&app).await;
+    let mut laptop = app.sign_in(DAVID).await;
+    let mut phone = app.sign_in(DAVID).await;
+    let phones = newest_session(&app).await;
+    let mut tablet = app.sign_in(DAVID).await;
+    let tablets = newest_session(&app).await;
+    clock.advance(jiff::SignedDuration::from_mins(1));
+    create(&mut laptop, ENDPOINT, "p256", "auth").await;
+    create(&mut phone, PHONE, "p256", "auth").await;
+    create(&mut tablet, TABLET, "p256", "auth").await;
+
+    let list = revoke(&mut laptop, phones).await;
+    assert_eq!(list.notice.as_deref(), Some("Signed out that session."));
+    assert_eq!(endpoints(&app).await, [ENDPOINT, TABLET]);
+
+    // The laptop's browser enrolls the tablet's subscription again: it's the laptop's now.
+    create(&mut laptop, TABLET, "p256", "auth").await;
+    revoke(&mut laptop, tablets).await;
+    assert_eq!(endpoints(&app).await, [ENDPOINT, TABLET]);
+}
+
+/// A browser that signs itself out without naming its endpoint leaves nothing behind either.
+#[tokio::test]
+async fn signing_out_removes_what_the_session_enrolled() {
+    let Some((app, _, _)) = app(&[]).await else {
+        return;
+    };
+    without_davids_subscriptions(&app).await;
+    let mut laptop = app.sign_in(DAVID).await;
+    let mut phone = app.sign_in(DAVID).await;
+    create(&mut laptop, ENDPOINT, "p256", "auth").await;
+    create(&mut phone, PHONE, "p256", "auth").await;
+    let phones = newest_session(&app).await;
+    let reply = phone
+        .write(Req::new(
+            Method::DELETE,
+            &format!("/api/v1/settings/sessions/{phones}"),
+        ))
+        .await;
+    assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "{}", reply.text());
+    assert_eq!(endpoints(&app).await, [ENDPOINT]);
+}
+
+/// A subscription saved before sessions were recorded, or whose session is gone, goes with any
+/// session that was in use when it was made.
+#[tokio::test]
+async fn a_subscription_without_a_live_session_keeps_the_time_rule() {
+    for unlinked in ["NULL", "999999999"] {
+        let Some((app, clock, _)) = app(&[]).await else {
+            return;
+        };
+        without_davids_subscriptions(&app).await;
+        let mut laptop = app.sign_in(DAVID).await;
+        create(&mut laptop, ENDPOINT, "p256", "auth").await;
+        clock.advance(jiff::SignedDuration::from_mins(1));
+        let mut phone = app.sign_in(DAVID).await;
+        let phones = newest_session(&app).await;
+        clock.advance(jiff::SignedDuration::from_mins(1));
+        create(&mut phone, PHONE, "p256", "auth").await;
+        app.db()
+            .write(move |tx| {
+                tx.conn().execute(
+                    &format!("UPDATE push_subscriptions SET session_id={unlinked} WHERE user_id=?"),
+                    [DAVID],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let list = revoke(&mut laptop, phones).await;
+        assert_eq!(
+            list.notice.as_deref(),
+            Some(
+                "Signed out that session. Your other devices may need notifications turned on again."
+            )
+        );
+        // Made before the phone signed in.
+        assert_eq!(endpoints(&app).await, [ENDPOINT], "{unlinked}");
+    }
+}

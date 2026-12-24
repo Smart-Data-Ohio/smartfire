@@ -29,13 +29,7 @@ pub async fn index(c: &mut Ctx) -> Result {
         return campfire_runtime::navigation::redirect(c).await;
     }
     let viewer = concerns::require_current_user(c)?.clone();
-    let viewer_id = viewer.id;
-    c.app()
-        .db
-        .write(move |tx| {
-            campfire_db::models::huddle_invitations::resolve_overdue(tx, Some(viewer_id))?;
-            campfire_db::AgentApproval::resolve_overdue(tx, Some(viewer_id))
-        })
+    ActivityItem::settle_overdue(&c.app().db, viewer.id)
         .await
         .map_err(Error::internal)?;
     let (filter, kind) = filters(c);

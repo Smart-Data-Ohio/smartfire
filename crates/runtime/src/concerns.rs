@@ -55,7 +55,10 @@ pub struct CurrentAgent {
     pub paused: bool,
 }
 
-use campfire_db::{Ban, Membership, NewSession, PasswordDigest, Room, Session, User};
+use campfire_db::models::agent_access;
+use campfire_db::{
+    Ban, Membership, NewSession, PasswordDigest, PushSubscription, Room, Session, User,
+};
 use campfire_kit::{Cookie, Ctx, Error, Result, SameSite, StatusCode, halt};
 
 use crate::app::AppCtx;
@@ -846,15 +849,24 @@ pub async fn agent_authentication(c: &mut Ctx) -> Result<bool> {
         return Ok(false);
     };
     let ip = c.request.remote_ip()?.to_string();
-    let identity = c
-        .app()
-        .db
-        .write(move |tx| campfire_db::models::agent_access::authenticate_identity(tx, &secret, &ip))
+    let db = &c.app().db;
+    let now = db.env().now();
+    let origin = db.env().default_url_origin.clone();
+    let identity = db
+        .read_snapshot(move |conn| agent_access::verify_identity(conn, &secret, now, &origin))
         .await
         .map_err(Error::internal)?;
     let Some(identity) = identity else {
         return halt(head(StatusCode::UNAUTHORIZED));
     };
+    // Only a credential that works needs the writer, which records its use.
+    let identity = db
+        .write(move |tx| {
+            agent_access::record_identity_use(tx, &identity, &ip)?;
+            Ok(identity)
+        })
+        .await
+        .map_err(Error::internal)?;
     if identity.oauth && c.request.path() != "/agents/mcp" {
         return halt(head(StatusCode::UNAUTHORIZED));
     }
@@ -1276,13 +1288,17 @@ fn set_authentication_cookie(c: &mut Ctx, session: &Session) -> Result<()> {
     c.cookies.set_signed("session_token", cookie)
 }
 
-/// `terminate_current_session`: destroy the session, reset the Rails session, drop the cookie,
-/// and disconnect the user's sockets (`reset_remote_connections`, errors only logged).
+/// `terminate_current_session`: destroy the session with the push subscriptions it enrolled,
+/// reset the Rails session, drop the cookie, and disconnect the user's sockets
+/// (`reset_remote_connections`, errors only logged).
 pub async fn terminate_current_session(c: &mut Ctx) -> Result<()> {
     if let Some(session) = current_session(c).cloned() {
         c.app()
             .db
-            .write(move |tx| session.destroy(tx))
+            .write(move |tx| {
+                session.destroy(tx)?;
+                PushSubscription::destroy_enrolled_by(tx, session.id, None)
+            })
             .await
             .map_err(Error::internal)?;
     }

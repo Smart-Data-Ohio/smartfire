@@ -520,7 +520,8 @@ in the ledger. Personal agents cannot hold `external_action`.
 - `GET /agents/approvals/:id` returns the row with its effective status,
   decision, note, and decider name. 404 for another agent's rows.
 - `GET /agents/approvals?status=pending` lists the agent's own rows,
-  newest first, max 100.
+  newest first, max 100. A request past its deadline reads as `expired`
+  at once, and a sweep records that within a minute or so.
 - `DELETE /agents/approvals/:id` cancels a pending request (200); 422
   once decided or expired.
 

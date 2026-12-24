@@ -290,6 +290,7 @@ async fn github_claim_registered_periodic_task_executes_and_obeys_its_interval()
                 "clear plaintext bot tokens",
                 "OAuth sweep",
                 "stranded agent webhooks",
+                "overdue approvals",
                 "event reminders",
                 "saved item reminders",
                 "scheduled messages",

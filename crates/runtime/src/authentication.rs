@@ -302,8 +302,9 @@ pub fn visible_sessions(
     Ok(sessions)
 }
 
-/// End one session, with every push subscription it may have registered but the one at
-/// `push_endpoint`, the browser revoking it. Returns how many subscriptions went.
+/// End one session, with its push subscriptions but the one at `push_endpoint`, the browser
+/// revoking it. Returns how many went that may be other devices'
+/// ([`PushSubscription::destroy_for_session`]).
 pub fn revoke_session(
     tx: &mut Tx<'_>,
     user: &User,

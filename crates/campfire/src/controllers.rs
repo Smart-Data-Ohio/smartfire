@@ -134,6 +134,8 @@ mod personal_agent_grant_admin_tests;
 mod personal_agent_owner_ceiling_tests;
 #[cfg(test)]
 mod personal_agent_tests;
+#[cfg(test)]
+mod writer_use_tests;
 
 /// Anything that can serve a route: every `async fn(&mut Ctx) -> Result` qualifies.
 pub trait Action: Send + Sync + 'static {

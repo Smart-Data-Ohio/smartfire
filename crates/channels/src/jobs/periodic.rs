@@ -14,6 +14,7 @@
 //! | poll closing | `EVENT_REMINDERS_INTERVAL` | WS8 |
 //! | stuck rooms (`Room::DestroyJob.reenqueue_stuck!`) | 5 min | WS8 |
 //! | stranded agent webhooks | 30 s | WS11 |
+//! | overdue approvals | 1 min | WS11 |
 //! | stuck GitHub claims | 30 s | WS15 |
 //! | stuck Fizzy claims | 30 s | WS15 |
 //! | calendar push channels | 1 h (`Calendar::PushChannel::RENEW_INTERVAL`) | WS14 |
@@ -164,6 +165,14 @@ pub fn periodic(intervals: PeriodicIntervals) -> Periodic<App> {
         "stranded agent webhooks",
         Duration::from_secs(30),
         |app: App| async move { stranded_agent_webhooks(&app.db).await },
+    ));
+    periodic.task(Task::new(
+        "overdue approvals",
+        Duration::from_secs(MINUTE),
+        |app: App| async move {
+            campfire_db::AgentApproval::sweep_overdue(&app.db).await?;
+            Ok(())
+        },
     ));
     periodic.task(Task::new(
         "event reminders",
