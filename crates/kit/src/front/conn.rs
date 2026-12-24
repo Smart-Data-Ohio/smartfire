@@ -6,6 +6,9 @@
 //! - HTTP_WRITE_TIMEOUT bounds the rest of the exchange, from the request to the response's end;
 //! - HTTP_IDLE_TIMEOUT closes a keep-alive connection with no request in flight.
 //!
+//! The write timeout also ends a connection or an HTTP/2 stream whose client takes nothing of what
+//! was sent for that long ([`super::wire`]).
+//!
 //! An upgraded connection (Action Cable's WebSocket) has none: Go clears the deadlines when
 //! `httputil.ReverseProxy` hijacks it.
 
@@ -18,10 +21,10 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use axum::body::Body;
-use axum::http::{HeaderValue, Request, Response, StatusCode, header};
+use axum::http::{HeaderValue, Request, Response, StatusCode, Version, header};
 use bytes::Bytes;
 use hyper::body::{Frame, Incoming, SizeHint};
-use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
+use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::server::conn::auto::Builder;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpListener, TcpStream};
@@ -29,6 +32,7 @@ use tokio::sync::{Notify, watch};
 use tokio::time::{Instant, Sleep};
 
 use super::handler::ConnInfo;
+use super::wire::{Chunked, StreamExecutor, WireState};
 
 pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
@@ -67,6 +71,9 @@ pub enum Protocol {
 /// hyper stops buffering an HTTP/1.1 request line and headers past this (a 431, at the latest at
 /// twice the size). It's several times what browsers and proxies send. HTTP/2 has hyper's 16 KB.
 const MAX_HEAD: usize = 64 * 1024;
+
+/// How often a connection being closed for idleness is checked for what keeps it open.
+const DRAIN_CHECK: Duration = Duration::from_secs(10);
 
 /// Tracks connections so a shutdown can wait for them to finish.
 #[derive(Clone)]
@@ -167,9 +174,11 @@ where
     }
 }
 
-/// Serves one connection until it closes, goes idle, or the server shuts down.
+/// Serves one connection until it closes, goes idle, or the server shuts down. `wire` is the state
+/// of the [`super::wire::Wire`] under `io`.
 pub async fn serve_connection<I>(
     io: I,
+    wire: Arc<WireState>,
     info: ConnInfo,
     protocol: Protocol,
     service: Service,
@@ -179,11 +188,14 @@ pub async fn serve_connection<I>(
     I: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     let activity = Arc::new(Activity::default());
+    let executor = StreamExecutor::new(options.write_timeout);
     let hyper_service = {
-        let activity = activity.clone();
+        let (activity, wire, executor) = (activity.clone(), wire.clone(), executor.clone());
         hyper::service::service_fn(move |request: Request<Incoming>| {
             let service = service.clone();
+            let wire = wire.clone();
             let in_flight = activity.begin();
+            let progress = (request.version() == Version::HTTP_2).then(|| executor.start_stream());
             let started = Instant::now();
             let read_deadline = options.read_timeout.map(|t| started + t);
             let write_deadline = options.write_timeout.map(|t| started + t);
@@ -213,13 +225,15 @@ pub async fn serve_connection<I>(
                         .or_insert_with(http_date);
                 }
                 if response.status() == StatusCode::SWITCHING_PROTOCOLS {
+                    wire.upgraded();
                     return Ok::<_, std::io::Error>(response);
                 }
                 Ok(response.map(|body| {
-                    Body::new(InFlight {
+                    let body = InFlight {
                         inner: Deadline::new(body, write_deadline, "write"),
                         _in_flight: in_flight,
-                    })
+                    };
+                    Body::new(Chunked::new(body, progress))
                 }))
             }
         })
@@ -232,20 +246,28 @@ pub async fn serve_connection<I>(
         }
     };
     // Runs a connection until it ends, or shuts it down gracefully when it idles or the server
-    // stops. (The connection types share no trait covering upgrades.)
+    // stops. (The connection types share no trait covering upgrades.) A client that doesn't let an
+    // idle connection finish has it dropped; the server's stop has its own limit.
     macro_rules! drive {
         ($connection:expr) => {{
             let mut connection = std::pin::pin!($connection);
-            tokio::select! {
+            let idled = tokio::select! {
                 result = connection.as_mut() => {
                     if let Err(error) = result { tracing::trace!(%error, "connection failed"); }
                     return;
                 }
-                _ = shutdown.closing() => {}
-                _ = idle => {}
-            }
+                _ = shutdown.closing() => false,
+                _ = idle => true,
+            };
             connection.as_mut().graceful_shutdown();
-            let _ = connection.await;
+            if idled {
+                tokio::select! {
+                    _ = connection => {}
+                    _ = activity.drained(&wire, options) => {}
+                }
+            } else {
+                let _ = connection.await;
+            }
         }};
     }
     let io = TokioIo::new(io);
@@ -260,12 +282,12 @@ pub async fn serve_connection<I>(
             drive!(builder.serve_connection(io, hyper_service).with_upgrades())
         }
         Protocol::Http2 => {
-            let mut builder = hyper::server::conn::http2::Builder::new(TokioExecutor::new());
+            let mut builder = hyper::server::conn::http2::Builder::new(executor);
             builder.timer(TokioTimer::new()).auto_date_header(false);
             drive!(builder.serve_connection(io, hyper_service))
         }
         Protocol::Auto => {
-            let mut builder = Builder::new(TokioExecutor::new());
+            let mut builder = Builder::new(executor);
             builder
                 .http1()
                 .timer(TokioTimer::new())
@@ -361,6 +383,29 @@ impl Activity {
             tokio::select! {
                 _ = tokio::time::sleep_until(deadline) => {}
                 _ = self.ended.notified() => {}
+            }
+        }
+    }
+}
+
+impl Activity {
+    /// Resolves once a connection told to close has nothing in flight and is only kept open by the
+    /// client: nothing more was sent since the last check, or it has gone on for the write timeout.
+    async fn drained(&self, wire: &WireState, options: Options) {
+        let every = options
+            .idle_timeout
+            .map_or(DRAIN_CHECK, |idle| idle.min(DRAIN_CHECK));
+        let mut end = None;
+        loop {
+            let written = wire.written();
+            tokio::time::sleep(every).await;
+            if self.in_flight.load(Ordering::SeqCst) > 0 {
+                end = None;
+                continue;
+            }
+            let end = *end.get_or_insert_with(|| options.write_timeout.map(|t| Instant::now() + t));
+            if wire.written() == written || end.is_some_and(|end| Instant::now() >= end) {
+                return;
             }
         }
     }

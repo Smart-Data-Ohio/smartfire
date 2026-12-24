@@ -9,7 +9,7 @@ use axum::http::{HeaderValue, Method, Request, Response, StatusCode, header};
 use rustls::server::{Acceptor, ClientHello, ResolvesServerCert};
 use rustls::sign::CertifiedKey;
 use rustls::{ServerConfig, crypto::ring};
-use tokio::net::TcpStream;
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio_rustls::LazyConfigAcceptor;
 use tokio_rustls::server::TlsStream;
 
@@ -46,10 +46,10 @@ impl Tls {
 
     /// Completes a handshake, obtaining the certificate first if need be. `None` for a TLS-ALPN-01
     /// validation, which ends with the handshake.
-    pub async fn accept(
+    pub async fn accept<S: AsyncRead + AsyncWrite + Unpin>(
         &self,
-        stream: TcpStream,
-    ) -> Result<Option<(TlsStream<TcpStream>, Protocol)>, Error> {
+        stream: S,
+    ) -> Result<Option<(TlsStream<S>, Protocol)>, Error> {
         let start = LazyConfigAcceptor::new(Acceptor::default(), stream).await?;
         let hello = start.client_hello();
         let server_name = hello.server_name().map(str::to_string);

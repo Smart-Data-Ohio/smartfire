@@ -218,7 +218,7 @@ compatibility input. Rollback switches pinned images through the existing releas
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` | Web Push; Rust also accepts `VAPID_SUBJECT` |
 | `ADMIN_SESSION_IDLE_TIMEOUT_DAYS` | administrator session lifetime |
 | `LIVEKIT_URL`, `LIVEKIT_INTERNAL_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `LIVEKIT_GATEWAY_SECRET` | CSP public origin and configured-huddle checks for room-removal broadcasts; full huddle integration is owned by WS13 |
-| `HTTP_IDLE_TIMEOUT`, `HTTP_READ_TIMEOUT`, `HTTP_WRITE_TIMEOUT` | front-server timeouts |
+| `HTTP_IDLE_TIMEOUT`, `HTTP_READ_TIMEOUT`, `HTTP_WRITE_TIMEOUT` | front-server timeouts in seconds (60, 30 and 30 by default). `HTTP_WRITE_TIMEOUT` also ends a connection, or resets an HTTP/2 stream, whose client accepts nothing for that long. A closing idle connection its client keeps open is dropped after at most the write timeout |
 | `EVENT_REMINDERS_INTERVAL`, `RETENTION_PRUNE_INTERVAL`, `HUDDLE_RECONCILE_INTERVAL` and the other periodic intervals | WS3's in-process scheduler; domain handlers remain with their owners |
 | `TLS_DOMAIN`, `HTTP_PORT`, `HTTPS_PORT`, `TARGET_PORT`, `TARGET_BIND`, `ACME_DIRECTORY`, `STORAGE_PATH` and other Thruster settings (including `THRUSTER_` aliases) | built-in HTTP/TLS front server |
 
