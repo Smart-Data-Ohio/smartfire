@@ -1,0 +1,6 @@
+# Blacksmith's runner labels (https://docs.blacksmith.sh/blacksmith-runners/overview), which
+# actionlint would otherwise report as unknown.
+self-hosted-runner:
+  labels:
+    - blacksmith-4vcpu-ubuntu-2404
+    - blacksmith-8vcpu-ubuntu-2404

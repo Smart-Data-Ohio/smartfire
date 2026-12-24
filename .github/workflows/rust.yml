@@ -215,7 +215,7 @@ jobs:
     name: Rust test build
     needs: [source, changes]
     if: needs.changes.outputs.rust == 'true'
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-8vcpu-ubuntu-2404
     env:
       CI_SOURCE_SHA: ${{ needs.source.outputs.sha }}
     permissions:
@@ -287,7 +287,7 @@ jobs:
     name: Rust tests (${{ matrix.shard }}/${{ strategy.job-total }})
     needs: [source, changes, test_build]
     if: needs.changes.outputs.rust == 'true'
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-8vcpu-ubuntu-2404
     env:
       CI_SOURCE_SHA: ${{ needs.source.outputs.sha }}
     permissions:
@@ -329,7 +329,7 @@ jobs:
         run: |
           status=0
           bash ci/cargo.sh nextest run --archive-file target/archive/nextest.tar.zst --workspace-remap "$PWD" \
-            --profile ci -j 4 --no-fail-fast --no-tests fail --partition "slice:$SHARD" 2>&1 |
+            --profile ci -j "$(nproc)" --no-fail-fast --no-tests fail --partition "slice:$SHARD" 2>&1 |
             tee "$RUNNER_TEMP/nextest.log" || status=$?
           mkdir -p "$RUNNER_TEMP/results"
           cp target/nextest/ci/junit.xml "$RUNNER_TEMP/results/junit-${SHARD/\//of}.xml"
@@ -354,7 +354,7 @@ jobs:
     name: Rust clippy, binaries and doctests
     needs: [source, changes]
     if: needs.changes.outputs.rust == 'true'
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-8vcpu-ubuntu-2404
     env:
       CI_SOURCE_SHA: ${{ needs.source.outputs.sha }}
     permissions:

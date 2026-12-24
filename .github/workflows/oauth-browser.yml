@@ -16,7 +16,7 @@ concurrency:
 jobs:
   acceptance:
     name: OAuth browser
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-8vcpu-ubuntu-2404
     permissions:
       contents: read
     timeout-minutes: 35
@@ -67,7 +67,7 @@ jobs:
           SMARTFIRE_E2E_PORT: '4398'
           TMPDIR: ${{ runner.temp }}
           CI: 'true'
-        run: cargo test --locked -j 4 -p campfire --bin campfire controllers::oauth_browser_tests::oauth_browser_acceptance -- --ignored --exact --nocapture
+        run: cargo test --locked -j 8 -p campfire --bin campfire controllers::oauth_browser_tests::oauth_browser_acceptance -- --ignored --exact --nocapture
       - name: Keep failed browser traces
         if: failure() && steps.scope.outputs.run == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

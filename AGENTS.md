@@ -88,7 +88,7 @@ Every retained test runs on PRs that change its inputs. The separate browser, AC
 Drive, LiveKit, messaging, agents UI and PWA correctness suites and their unused tooling
 have been deleted. There is no nightly or heavy test tier. Keep fixtures and vectors used
 by ordinary tests or production code. See `ci/README.md` for scopes and job names.
-All builds/tests use at most four slots.
+Local builds/tests use at most four slots. CI jobs use every vCPU of their runner.
 
 Schema changes are SQL migrations in `crates/db/migrations/<VERSION>_<name>.sql` (a 14-digit UTC
 timestamp after the last Rails migration, 20261003180000), compiled into the binary and applied only

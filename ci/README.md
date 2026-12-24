@@ -33,6 +33,11 @@ all Rust checks.
 full SHA. Reruns restore the first attempt's pin rather than following a moved
 branch. Missing or mismatched pins fail and require a new run.
 
+Jobs that compile or test run on [Blacksmith](https://docs.blacksmith.sh/blacksmith-runners/overview)
+runners, which are billed by the minute. The short jobs that select, gate or audit stay on GitHub's
+free runners. So does everything that publishes, deploys or holds production credentials.
+Blacksmith keeps its runners' `actions/cache` entries in its own store.
+
 | Job | Work |
 | --- | --- |
 | Rust seeds | Verify the committed seeds against their manifest and schema. |
@@ -44,8 +49,8 @@ branch. Missing or mismatched pins fail and require a new run.
 `check_gate_needs.py` rejects any Rust job outside the aggregate's dependencies.
 `summarize-tests.py` requires each selected test to pass exactly once and checks
 the doctest logs. The setup action restores committed seeds before app tests.
-`ci/cargo.sh` uses the Dockerfile's toolchain and media libraries, four build
-slots, and the CI profile in `cargo-config.toml`. Local builds keep their normal
+`ci/cargo.sh` uses the Dockerfile's toolchain and media libraries, one build slot
+per vCPU, and the CI profile in `cargo-config.toml`. Local builds keep their normal
 profile and linker. Cargo caches retain dependencies; workspace outputs are
 pruned before a main push saves a new cache.
 

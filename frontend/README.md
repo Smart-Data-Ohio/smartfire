@@ -107,7 +107,7 @@ python3 parity/bin/frozen-seeds restore
 cargo test -j 4 -p campfire url_contract_tests -- --nocapture
 ```
 
-CI runs the mock suite in five Frontend e2e shards. Each shard runs two workers at once:
+CI runs the mock suite in five Frontend e2e shards. Each shard runs four workers at once:
 `SMARTFIRE_E2E_WORKERS` sets how many (default 1), and every worker gets its own mock server on
 the ports from `SMARTFIRE_E2E_PORT` up. The first shard also runs the inline layout specs against
 the production build. The required `Frontend` check runs the production-preview tests, including
