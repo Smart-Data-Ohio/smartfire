@@ -82,9 +82,12 @@ Generated API types and embedded dist files are Rust inputs too.
 The other required checks are `Frontend`, `GitHub Actions audit`,
 `Huddle authorization gateway`, `Ops scripts` and `Dependency audit`. Their
 jobs report on every PR and main push and skip expensive steps internally when
-irrelevant. The Frontend job runs lint, typecheck, Vitest and a production build,
-then tests `crates/spa` with that dist and runs the production preview tests. Its
-three advisory e2e shards use the Vite mock server, which does not compile Rust.
+irrelevant. `Frontend changes` decides whether the frontend jobs run. Then these
+run side by side: four Vitest shards, a job for lint, typecheck and a production
+build whose dist `crates/spa` is tested with, and the production preview tests.
+`Frontend` passes when all of them pass, or when all were skipped. The five
+advisory e2e shards start at the same time and stay outside that gate. They use
+the Vite mock server, which does not compile Rust.
 
 Only Dependency audit has a weekly schedule in the repository-check workflow.
 CodeQL runs weekly or manually. Operational backup and restore schedules remain

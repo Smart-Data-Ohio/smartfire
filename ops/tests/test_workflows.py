@@ -188,27 +188,51 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(set(on), {"push", "pull_request"})
         for event, trigger in on.items():
             self.assertFalse({"paths", "paths-ignore"} & set(trigger), f"frontend.yml filters {event} by path")
-        # The required "Frontend" job always runs: the scope step, not a job condition, skips the
-        # work when the PR leaves frontend/ alone, so its result never goes missing. The mock
-        # Playwright shards beside it are advisory: named apart from it, and nothing needs them.
-        self.assertEqual(set(frontend["jobs"]), {"frontend", "e2e"})
-        job = frontend["jobs"]["frontend"]
-        self.assertEqual(job["name"], "Frontend")
-        self.assertNotIn("if", job)
-        self.assertNotIn("needs", job)
-        e2e = frontend["jobs"]["e2e"]
+        # The required "Frontend" job always runs, so its result never goes missing. It gates on
+        # every job but the mock Playwright shards, which are advisory: named apart from it.
+        jobs = frontend["jobs"]
+        self.assertEqual(set(jobs), {"changes", "unit", "build", "preview", "frontend", "e2e"})
+        self.assertNotIn("if", jobs["changes"])
+        self.assertNotIn("needs", jobs["changes"])
+        gate = jobs["frontend"]
+        self.assertEqual(gate["name"], "Frontend")
+        self.assertEqual(gate["if"], "${{ always() }}")
+        self.assertEqual(set(gate["needs"]), set(jobs) - {"frontend", "e2e"})
+        for name in ["unit", "build", "preview", "e2e"]:
+            self.assertEqual(jobs[name]["needs"], "changes", name)
+            self.assertEqual(jobs[name]["if"], "needs.changes.outputs.run == 'true'", name)
+        self.assertEqual(jobs["unit"]["strategy"]["matrix"]["shard"], [1, 2, 3, 4])
+        e2e = jobs["e2e"]
         self.assertTrue(e2e["name"].startswith("Frontend e2e ("), e2e["name"])
-        self.assertEqual(e2e["if"], "needs.frontend.outputs.run == 'true'")
         self.assertEqual(e2e["strategy"]["matrix"]["shard"], [1, 2, 3, 4, 5])
         self.assertEqual(frontend["permissions"], {})
         self.assertGreater(audit_actions(frontend), 0)
         # The only CI build of crates/spa against a real dist: the job builds one and embeds it.
-        steps = [step.get("run", "") for step in job["steps"]]
-        build = next(i for i, run in enumerate(steps) if run.strip() == "pnpm build")
-        embed = next(i for i, step in enumerate(job["steps"]) if "-p campfire_spa" in step.get("run", ""))
+        steps = jobs["build"]["steps"]
+        build = next(i for i, step in enumerate(steps) if step.get("run", "").strip() == "pnpm build")
+        embed = next(i for i, step in enumerate(steps) if "-p campfire_spa" in step.get("run", ""))
         self.assertGreater(embed, build)
-        self.assertEqual(job["steps"][embed]["env"]["SPA_DIST"], "frontend/dist")
-        print("WORKFLOW FRONTEND: an always-run 'Frontend' job gating nothing on e2e, no path filter, pinned actions, real-dist crates/spa tests")
+        self.assertEqual(steps[embed]["env"]["SPA_DIST"], "frontend/dist")
+        print("WORKFLOW FRONTEND: an always-run 'Frontend' gate over everything but e2e, no path filter, pinned actions, real-dist crates/spa tests")
+
+    def test_frontend_gate_needs_every_job_to_succeed_or_all_to_be_skipped(self):
+        frontend = yaml_json((ROOT / ".github/workflows/frontend.yml").read_text())
+        script = frontend["jobs"]["frontend"]["steps"][0]["run"]
+        jobs = ["unit", "build", "preview"]
+
+        def passes(run, changes="success", **results):
+            needs = {"changes": changes, **dict.fromkeys(jobs, "success" if run == "true" else "skipped"), **results}
+            env = {**os.environ, "RUN": run, "NEEDS": json.dumps({job: {"result": r} for job, r in needs.items()})}
+            return subprocess.run(["bash", "-c", script], env=env, capture_output=True).returncode == 0
+
+        self.assertTrue(passes("true"))
+        self.assertTrue(passes("false"))
+        for job in jobs:
+            for result in ["failure", "cancelled", "skipped"]:
+                self.assertFalse(passes("true", **{job: result}), (job, result))
+            self.assertFalse(passes("false", **{job: "failure"}), job)
+        for changes in ["failure", "cancelled", "skipped"]:
+            self.assertFalse(passes("", changes=changes), changes)
 
     def test_rust_gates_skip_frontend_only_changes(self):
         rust = yaml_json((ROOT / ".github/workflows/rust.yml").read_text())
