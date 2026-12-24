@@ -12,49 +12,49 @@
  * returns the message already created, with 200 instead of 201. The response body is the
  * [`MessageDTO`], the same one the `message.created` event carries.
  */
-export type CreateMessage = {
+export type CreateMessage = { 
 /**
  * Chosen by the client (a UUID v7); the pending row is matched to the created message by
  * it, whichever of the response and the `message.created` event arrives first.
  */
-clientMessageId: string,
+clientMessageId: string, 
 /**
  * The workspace sticker to send, with or without text.
  */
-stickerId?: number,
+stickerId?: number, 
 /**
  * The Markdown source, rendered by the server's pipeline into `bodyHtml`. Up to
  * `Message::SOURCE_LIMIT` (50 000) characters. May be empty with an attachment or sticker.
  */
-markdownSource: string,
+markdownSource: string, 
 /**
  * The message this one replies to, on the same timeline; `null` for none.
  */
-replyToMessageId: number | null,
+replyToMessageId: number | null, 
 /**
  * Whether the replied-to author is notified; `null` keeps the default (true).
  */
-replyNotifyAuthor: boolean | null,
+replyNotifyAuthor: boolean | null, 
 /**
  * A finished direct upload's `signedId` ([`crate::DirectUpload`]), attached as the
  * message's one legacy file (`message[attachment]` given a signed blob id); `null` for none.
  */
-attachmentSignedId: string | null,
+attachmentSignedId: string | null, 
 /**
  * Finished direct uploads to attach as one message, in this order. At most ten, with
  * no repeats; cannot be combined with `attachmentSignedId`. Omitted on the legacy path.
  */
-attachmentSignedIds?: Array<string>,
+attachmentSignedIds?: Array<string>, 
 /**
  * One flag per uploaded file, in signed-id order. Omitted means public on create.
  */
-attachmentSpoilers?: Array<boolean>,
+attachmentSpoilers?: Array<boolean>, 
 /**
  * Google Drive file ids to pin (`message[drive_file_ids][]`). Left out when there are none.
  * At most ten; an invalid id is a 422, as the classic composer is. A message may be empty
  * of Markdown when it carries one of these or a file.
  */
-driveFileIds?: Array<string>,
+driveFileIds?: Array<string>, 
 /**
  * A KLIPY GIF to send (`GifItem.slug` from `/api/v1/gifs/search`): the server
  * downloads the GIF and attaches it as a normal file on the message. A message

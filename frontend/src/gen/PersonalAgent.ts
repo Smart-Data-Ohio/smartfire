@@ -3,24 +3,24 @@ import type { BotAvatarSpec } from "./BotAvatarSpec";
 import type { PersonalAgentCredential } from "./PersonalAgentCredential";
 import type { WakePolicy } from "./WakePolicy";
 
-export type PersonalAgent = { id: number, userId: number, name: string, iconName: string | null,
+export type PersonalAgent = { id: number, userId: number, name: string, iconName: string | null, 
 /**
  * The bot's avatar icon image, as `User.avatarIcon.imageUrl` resolves it; null for an emoji
  * or unknown icon.
  */
-iconUrl: string | null,
+iconUrl: string | null, 
 /**
  * The picked bot avatar; the client draws it in place of the icon and picture.
  */
-botAvatar: BotAvatarSpec | null,
+botAvatar: BotAvatarSpec | null, 
 /**
  * The uploaded picture (or the bot avatar's still render), versioned; null without one.
  */
-avatarUrl: string | null, provider: string | null, runtime: string | null, description: string | null, dailyMessageCap: number | null, suspended: boolean, wakePolicy: WakePolicy, pausedAt: string | null, pausedBy: string | null, roomIds: Array<number>,
+avatarUrl: string | null, provider: string | null, runtime: string | null, description: string | null, dailyMessageCap: number | null, suspended: boolean, wakePolicy: WakePolicy, pausedAt: string | null, pausedBy: string | null, roomIds: Array<number>, 
 /**
  * What it can do in at least one of its rooms.
  */
-capabilities: Array<string>,
+capabilities: Array<string>, 
 /**
  * The abilities its owner chose, every one until they choose. The chat ones apply in the
  * owner's DMs, with or without rooms.

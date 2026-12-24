@@ -13,7 +13,7 @@ import type { WorkLinkEventCandidate } from "./WorkLinkEventCandidate";
  * 422 `Validation` on `base` when it isn't tracked as work. Work management rights aren't
  * needed, as for the two link writers.
  */
-export type WorkLinkForm = { events: Array<WorkLinkEventCandidate>,
+export type WorkLinkForm = { events: Array<WorkLinkEventCandidate>, 
 /**
  * The next page's `before`; `null` on the last page.
  */

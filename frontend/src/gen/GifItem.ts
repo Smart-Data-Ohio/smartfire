@@ -5,15 +5,15 @@
  * `CreateMessage.gifSlug`; `klipyId` is KLIPY's numeric id, kept as a string
  * because it can exceed the JSON safe-integer range in browsers.
  */
-export type GifItem = { slug: string, klipyId: string, title: string, attribution: string,
+export type GifItem = { slug: string, klipyId: string, title: string, attribution: string, 
 /**
  * Animated preview, through this server's media proxy (`/api/v1/gifs/media`).
  */
-previewUrl: string,
+previewUrl: string, 
 /**
  * A still frame, through the same proxy; shown when motion is reduced.
  */
-stillUrl: string | null,
+stillUrl: string | null, 
 /**
  * The preview rendition's pixel size; `0` when KLIPY didn't say.
  */

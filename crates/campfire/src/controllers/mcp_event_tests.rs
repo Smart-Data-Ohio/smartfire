@@ -2682,7 +2682,7 @@ async fn mcp_events_expired_before_the_start_of_a_replay_are_settled_whatever_th
 }
 
 /// An event whose fan-out isn't over takes a place like any other. Past the limit it is left out,
-/// and a fan-out that ends later still delivers it.
+/// also when the fan-out ends later: the client's cursor is past it.
 #[tokio::test]
 async fn mcp_events_still_fanning_out_past_the_limit_are_left_out() {
     let (app, _server, clock) = setup().await;
@@ -2698,7 +2698,67 @@ async fn mcp_events_still_fanning_out_past_the_limit_are_left_out() {
     // Past the minute the rate limit counts.
     clock.advance(jiff::SignedDuration::from_mins(2));
     let waiting = publish(&app, waiting).await;
-    assert_eq!(delivery_events(&app).await[..2], [waiting, events[0]]);
+    assert!(waiting < events[0]);
+    assert_eq!(delivery_events(&app).await[0], events[0]);
+}
+
+/// The place of an event still fanning out isn't given to one the replay has left out.
+#[tokio::test]
+async fn mcp_events_left_out_dont_fill_in_for_one_still_fanning_out() {
+    let (app, _server, clock) = setup().await;
+    let subscription = subscribe(&app, "mention").await;
+    let m = post(&app, "Hey @[Bender Bot]", None, DAVID).await;
+    let first = publish(&app, m).await;
+    let events = more_like(&app, first, domain::REPLAY_LIMIT - 1).await;
+    expire_all(&app, subscription, first).await;
+    // Past the minute the rate limit counts.
+    clock.advance(jiff::SignedDuration::from_mins(2));
+    post(&app, "Hey @[Bender Bot]", None, DAVID).await;
+    let mut p = params("mention");
+    p["cursor"] = json!("0");
+    let result = rpc(&app, "events/subscribe", p).await;
+    assert_eq!(result["result"]["truncated"], true, "{result}");
+    assert_eq!(result["result"]["cursor"], (events[0] - 1).to_string());
+    assert_eq!(jobs(&app).await.len(), domain::REPLAY_LIMIT - 1);
+}
+
+/// A replay from further back takes in what an earlier one left out, and an event among those that
+/// is still fanning out holds the cursor again.
+#[tokio::test]
+async fn mcp_events_left_out_are_owed_again_after_a_replay_from_further_back() {
+    let (app, _server, clock) = setup().await;
+    let m = post(&app, "Hey @[Bender Bot]", None, DAVID).await;
+    let first = publish(&app, m).await;
+    let waiting = post(&app, "Hey @[Bender Bot]", None, DAVID).await;
+    clock.advance(jiff::SignedDuration::from_mins(2));
+    let mut p = params("mention");
+    p["cursor"] = json!("0");
+    p["maxAgeMs"] = json!(60_000);
+    let result = rpc(&app, "events/subscribe", p.clone()).await;
+    assert_eq!(result["result"]["truncated"], true, "{result}");
+    p["maxAgeMs"] = json!(3_600_000);
+    let result = rpc(&app, "events/subscribe", p).await;
+    assert_eq!(result["result"]["truncated"], false, "{result}");
+    deliver(&app, jobs(&app).await[0].clone()).await;
+    assert_eq!(stored_cursor(&app).await, first);
+    let waiting = publish(&app, waiting).await;
+    assert_eq!(delivery_events(&app).await, [first, waiting]);
+}
+
+/// The age bound leaves out what wasn't delivered. What was says nothing about a gap.
+#[tokio::test]
+async fn mcp_events_delivered_before_the_age_bound_are_not_left_out() {
+    let (app, _server, clock) = setup().await;
+    subscribe(&app, "mention").await;
+    let m = post(&app, "Hey @[Bender Bot]", None, DAVID).await;
+    publish(&app, m).await;
+    deliver(&app, jobs(&app).await[0].clone()).await;
+    clock.advance(jiff::SignedDuration::from_mins(2));
+    let mut p = params("mention");
+    p["cursor"] = json!("0");
+    p["maxAgeMs"] = json!(60_000);
+    let result = rpc(&app, "events/subscribe", p).await;
+    assert_eq!(result["result"]["truncated"], false, "{result}");
 }
 
 /// The replay is selected before the write that queues it. What happens in between isn't lost.

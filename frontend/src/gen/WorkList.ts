@@ -10,11 +10,11 @@ import type { WorkListRow } from "./WorkListRow";
  *
  * `before` is the previous page's `nextCursor`; anything else is a 422 `Validation`.
  */
-export type WorkList = { threads: Array<WorkListRow>,
+export type WorkList = { threads: Array<WorkListRow>, 
 /**
  * The threads' creators, once each. (Owners are whole on [`WorkFacts::owner`].)
  */
-users: Array<User>,
+users: Array<User>, 
 /**
  * The next page's `before`; `null` on the last page.
  */

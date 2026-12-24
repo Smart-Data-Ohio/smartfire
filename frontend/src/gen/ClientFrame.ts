@@ -5,12 +5,12 @@ import type { ResumePoint } from "./ResumePoint";
 /**
  * A frame the client sends.
  */
-export type ClientFrame = { "t": "hello", v: number, resume: ResumePoint | null, topics: Array<string>, deviceClass?: DeviceClass,
+export type ClientFrame = { "t": "hello", v: number, resume: ResumePoint | null, topics: Array<string>, deviceClass?: DeviceClass, 
 /**
  * Whether the person used this tab recently. Absent (older clients) counts as active;
  * false opens an idle lease that doesn't hold back the person's mobile pushes.
  */
-active?: boolean,
+active?: boolean, 
 /**
  * Seconds since the person last used this tab, when `active`: a reconnect near the
  * idle cutoff keeps its input time instead of restarting it. Absent counts as zero.

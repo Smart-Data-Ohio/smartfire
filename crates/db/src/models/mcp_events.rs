@@ -294,13 +294,14 @@ pub fn replay(conn: &Connection, grant: &Grant, now: Timestamp) -> Result<Replay
     let unseen = (events.len() > REPLAY_SCAN).then(|| events.pop()).flatten();
     for missed in events.iter().filter(|missed| missed.readable) {
         let full = replay.queue.len() == REPLAY_LIMIT;
-        if missed.at < cutoff || (full && missed.undelivered()) {
+        if !missed.undelivered() {
+            continue;
+        }
+        if full || missed.at < cutoff {
             replay.floor = Some(missed.event);
             break;
         }
-        if missed.undelivered() {
-            replay.queue.push(missed.event);
-        }
+        replay.queue.push(missed.event);
     }
     replay.floor = replay.floor.or(unseen.map(|missed| missed.event));
     Ok(replay)
@@ -349,7 +350,7 @@ pub fn subscribe(
             .decrypt(&old.secret)
             .map_err(|e| crate::Error::Other(e.to_string()))?
             != grant.secret;
-        tx.conn().execute("UPDATE mcp_event_subscriptions SET secret=?,previous_secret=CASE WHEN ? THEN secret ELSE previous_secret END,previous_secret_expires_at=CASE WHEN ? THEN ? ELSE previous_secret_expires_at END,refresh_before=?,watermark_event_id=MIN(watermark_event_id,?),updated_at=? WHERE id=?",params![encrypted,changed,changed,tx.now().since(SignedDuration::from_mins(5)),refresh,grant.cursor.unwrap_or(old.watermark),tx.now(),id])?;
+        tx.conn().execute("UPDATE mcp_event_subscriptions SET secret=?,previous_secret=CASE WHEN ? THEN secret ELSE previous_secret END,previous_secret_expires_at=CASE WHEN ? THEN ? ELSE previous_secret_expires_at END,refresh_before=?,watermark_event_id=MIN(watermark_event_id,?),replay_floor_event_id=MIN(replay_floor_event_id,COALESCE(?,replay_floor_event_id)),updated_at=? WHERE id=?",params![encrypted,changed,changed,tx.now().since(SignedDuration::from_mins(5)),refresh,grant.cursor.unwrap_or(old.watermark),grant.cursor,tx.now(),id])?;
     } else {
         let watermark = match grant.cursor {
             Some(cursor) => cursor,
@@ -408,7 +409,8 @@ fn queue_replay(tx: &mut Tx<'_>, id: &str, grant: &Grant, replay: &Replay) -> Re
     let mut truncated = replay.floor.is_some();
     let mut settled = truncated;
     for missed in expired {
-        if queue.contains(&missed.event) {
+        let left_out = replay.floor.is_some_and(|floor| missed.event <= floor);
+        if left_out || queue.contains(&missed.event) {
             continue;
         }
         if !missed.readable || missed.at < cutoff {
@@ -509,14 +511,15 @@ fn enqueue(tx: &mut Tx<'_>, subscription: &str, event: i64) -> Result<()> {
     }
     Ok(())
 }
+/// Queues `event` for the agent's subscriptions, but not where a replay has left it out.
 pub fn fan_out(tx: &mut Tx<'_>, event: &super::agent_delivery::AgentEvent) -> Result<()> {
     if super::agent_delivery::suppress_if_paused(tx, event.id)? {
         return Ok(());
     }
     let ids = query_all(
         tx.conn(),
-        "SELECT id,arguments FROM mcp_event_subscriptions WHERE agent_id=? AND name=? AND refresh_before>? AND verified_at IS NOT NULL",
-        params![event.agent_id, event.event_type, tx.now()],
+        "SELECT id,arguments FROM mcp_event_subscriptions WHERE agent_id=? AND name=? AND refresh_before>? AND verified_at IS NOT NULL AND replay_floor_event_id<?",
+        params![event.agent_id, event.event_type, tx.now(), event.id],
         |r| Ok((r.get::<_, String>(0)?, Arguments::from_row(r)?)),
     )?;
     for (id, arguments) in ids {

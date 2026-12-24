@@ -4,47 +4,47 @@ import type { AfkPolicy } from "./AfkPolicy";
 /**
  * `GET /api/v1/admin/workspace`, and the answer to every workspace write.
  */
-export type Workspace = { afkPolicy: AfkPolicy, name: string,
+export type Workspace = { afkPolicy: AfkPolicy, name: string, 
 /**
  * The logo image (the stock app icon when none is attached), with a cache version.
  */
-logoUrl: string, logoStillUrl: string | null, bannerUrl: string | null, bannerStillUrl: string | null,
+logoUrl: string, logoStillUrl: string | null, bannerUrl: string | null, bannerStillUrl: string | null, 
 /**
  * Decorative join/About background, a still image, or null when unset.
  */
-inviteSplashUrl: string | null,
+inviteSplashUrl: string | null, 
 /**
  * An uploaded logo is attached (it can be removed).
  */
-logoAttached: boolean,
+logoAttached: boolean, 
 /**
  * The full join link everyone may share (`/join/:join_code`).
  */
-joinUrl: string,
+joinUrl: string, 
 /**
  * The signed-in person is an administrator: they see the controls.
  */
-canAdminister: boolean,
+canAdminister: boolean, 
 /**
  * "Must be admin to create new rooms".
  */
-restrictRoomCreationToAdministrators: boolean,
+restrictRoomCreationToAdministrators: boolean, 
 /**
  * Maximum bytes per uploaded file. Defaults to 100 MiB.
  */
-uploadLimitBytes: number,
+uploadLimitBytes: number, 
 /**
  * Declared audience admission limit per stage, default 300.
  */
-stageAudienceBudget: number, memberAgentsEnabled: boolean, memberAgentLimit: number,
+stageAudienceBudget: number, memberAgentsEnabled: boolean, memberAgentLimit: number, 
 /**
  * The footer's "Smartfire version" badge text.
  */
-version: string,
+version: string, 
 /**
  * Plain-text workspace description, empty when unset.
  */
-description: string,
+description: string, 
 /**
  * The optional single-instance invite alias.
  */

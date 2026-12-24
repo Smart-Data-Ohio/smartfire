@@ -7,7 +7,7 @@ import type { BotAvatarType } from "./BotAvatarType";
  * A bot's avatar from Jakub Antalik's bot-avatars library: one of its eighteen bodies in a
  * colour, with a face and at most one thing to wear. The library's own shading and states apply.
  */
-export type BotAvatarSpec = { type: BotAvatarType,
+export type BotAvatarSpec = { type: BotAvatarType, 
 /**
  * The body colour, `#rrggbb` in lowercase.
  */

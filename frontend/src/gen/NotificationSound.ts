@@ -3,7 +3,7 @@
 /**
  * One of the viewer's own uploaded sounds.
  */
-export type NotificationSound = { id: number, name: string, audioUrl: string,
+export type NotificationSound = { id: number, name: string, audioUrl: string, 
 /**
  * Playback volume, 0–100 percent.
  */

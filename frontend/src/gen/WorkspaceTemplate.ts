@@ -3,7 +3,7 @@ import type { TemplateCategory } from "./TemplateCategory";
 import type { TemplateFormat } from "./TemplateFormat";
 import type { TemplateRoom } from "./TemplateRoom";
 
-export type WorkspaceTemplate = { format: TemplateFormat, version: number, categories: Array<TemplateCategory>,
+export type WorkspaceTemplate = { format: TemplateFormat, version: number, categories: Array<TemplateCategory>, 
 /**
  * Uncategorized rooms, in shared sidebar order.
  */
