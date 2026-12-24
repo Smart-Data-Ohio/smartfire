@@ -15,8 +15,9 @@ fn work_link_form_and_create_round_trip() {
                 starts_at: "2026-10-08T14:00:00.000Z".into(),
                 time_zone: "America/New_York".into(),
             }],
+            next_cursor: None,
         },
-        json!({"events": [{"id":9,"title":"Review","startsAt":"2026-10-08T14:00:00.000Z","timeZone":"America/New_York"}]}),
+        json!({"events": [{"id":9,"title":"Review","startsAt":"2026-10-08T14:00:00.000Z","timeZone":"America/New_York"}], "nextCursor": null}),
     );
     for (kind, input) in [
         (

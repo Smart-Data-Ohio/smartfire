@@ -25,6 +25,7 @@ import {
   loadThreadList,
   setThreadListFailed,
   setThreadListLoading,
+  setThreadListMore,
   setThreadMembership,
   setThreadPaneError,
   THREAD_ACCESS_LOST,
@@ -335,6 +336,7 @@ describe("threads", () => {
       {
         threads: [{ thread: thread("active", 5, 70), membership: null }],
         users: [],
+        nextCursor: null,
       },
       0,
     );
@@ -379,6 +381,7 @@ describe("threads", () => {
           { thread: thread("active", 6, 71), membership: null },
         ],
         users: [],
+        nextCursor: null,
       },
       0,
     );
@@ -434,6 +437,7 @@ describe("threads", () => {
           },
         ],
         users: [],
+        nextCursor: null,
       },
       0,
     );
@@ -554,7 +558,7 @@ describe("threads", () => {
       initialState,
       ROOM,
       "all",
-      { threads: [{ thread: secret, membership: null }], users: [] },
+      { threads: [{ thread: secret, membership: null }], users: [], nextCursor: null },
       0,
     );
 
@@ -639,6 +643,7 @@ describe("threads", () => {
           },
         ],
         users: [],
+        nextCursor: null,
       },
       0,
     );
@@ -807,6 +812,7 @@ describe("thread lists", () => {
   const list = (id: number) => ({
     threads: [{ thread: thread("active", 5, id), membership: null }],
     users: [],
+    nextCursor: null,
   });
 
   it("ignore a late answer for a filter the pane has left", () => {
@@ -818,13 +824,27 @@ describe("thread lists", () => {
 
     const late = loadThreadList(switched, ROOM, "active", list(70), 0);
 
-    expect(late.roomThreads[ROOM]).toEqual({ filter: "closed", ids: [], status: "loading" });
+    expect(late.roomThreads[ROOM]).toEqual({
+      filter: "closed",
+      ids: [],
+      status: "loading",
+      pages: 0,
+      nextCursor: null,
+      more: "idle",
+    });
     expect(late.threads[70]?.id).toBe(70);
     expect(setThreadListFailed(late, ROOM, "active").roomThreads[ROOM]?.status).toBe("loading");
 
     const current = loadThreadList(late, ROOM, "closed", list(71), 0);
 
-    expect(current.roomThreads[ROOM]).toEqual({ filter: "closed", ids: [71], status: "ready" });
+    expect(current.roomThreads[ROOM]).toEqual({
+      filter: "closed",
+      ids: [71],
+      status: "ready",
+      pages: 1,
+      nextCursor: null,
+      more: "idle",
+    });
   });
 
   it("keep out a thread removed after the listing was asked for", () => {
@@ -854,5 +874,55 @@ describe("thread lists", () => {
     expect(fresh.threads[70]?.id).toBe(70);
     expect(fresh.roomThreads[ROOM]?.ids).toEqual([70]);
     expect(fresh.removedThreads[70]).toBeUndefined();
+  });
+
+  const page = (nextCursor: string | null, ...listed: readonly ReturnType<typeof thread>[]) => ({
+    threads: listed.map((each) => ({ thread: each, membership: null })),
+    users: [],
+    nextCursor,
+  });
+
+  const at = (id: number, minute: number) => ({
+    ...thread("active", 5, id),
+    lastActivityAt: `2026-10-06T09:0${minute}:00.000Z`,
+  });
+
+  it("add the next page to the list it belongs to, in activity order and once", () => {
+    const asked = setThreadListLoading(initialState, ROOM, "active");
+    const first = loadThreadList(asked, ROOM, "active", page("c1", at(70, 5), at(71, 4)), 0);
+
+    expect(first.roomThreads[ROOM]).toMatchObject({ ids: [70, 71], pages: 1, nextCursor: "c1" });
+
+    const loading = setThreadListMore(first, ROOM, "active", "c1", "loading");
+
+    expect(loading.roomThreads[ROOM]?.more).toBe("loading");
+
+    const second = page(null, at(71, 4), at(72, 3));
+    const both = loadThreadList(loading, ROOM, "active", second, 0, undefined, "c1");
+
+    expect(both.roomThreads[ROOM]).toEqual({
+      filter: "active",
+      ids: [70, 71, 72],
+      status: "ready",
+      pages: 2,
+      nextCursor: null,
+      more: "idle",
+    });
+  });
+
+  it("leave out a page asked for before the list was read again", () => {
+    const first = loadThreadList(
+      setThreadListLoading(initialState, ROOM, "active"),
+      ROOM,
+      "active",
+      page("c2", at(70, 5)),
+      0,
+    );
+
+    const late = loadThreadList(first, ROOM, "active", page(null, at(72, 3)), 0, undefined, "c1");
+
+    expect(late.roomThreads[ROOM]).toEqual(first.roomThreads[ROOM]);
+    expect(late.threads[72]?.id).toBe(72);
+    expect(setThreadListMore(first, ROOM, "active", "c1", "failed")).toBe(first);
   });
 });

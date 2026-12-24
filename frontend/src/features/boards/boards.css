@@ -1397,6 +1397,10 @@
     line-height: var(--leading-meta);
   }
 
+  .post-link-add-more {
+    align-self: flex-start;
+  }
+
   .post-link-add-error {
     margin: 0;
     color: var(--danger-text);

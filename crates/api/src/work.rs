@@ -199,15 +199,14 @@ pub fn facts(
     threads: &[ChannelThread],
     now: Timestamp,
 ) -> campfire_db::Result<HashMap<i64, api::WorkFacts>> {
-    let tracked: Vec<ChannelThread> = threads
+    let tracked: Vec<&ChannelThread> = threads
         .iter()
         .filter(|thread| thread.work() && status(thread.work_status.as_deref()).is_some())
-        .cloned()
         .collect();
     if tracked.is_empty() {
         return Ok(HashMap::new());
     }
-    let available = ChannelThread::work_owners(conn, &tracked)?;
+    let available = ChannelThread::work_owners(conn, tracked.iter().copied())?;
     let owners: HashMap<i64, api::User> = dto::users(
         conn,
         secrets,
@@ -245,7 +244,7 @@ pub fn facts(
         grouped.entry(row.channel_thread_id).or_default().push(row);
     }
     let mut out = HashMap::with_capacity(tracked.len());
-    for thread in &tracked {
+    for thread in tracked {
         let links = sources.items(
             thread.room_id,
             grouped.remove(&thread.id).unwrap_or_default(),
@@ -453,12 +452,14 @@ async fn list_work(c: &mut Ctx) -> Result {
         state @ ("all" | "done" | "agents" | "boards") => state.to_string(),
         _ => "open".to_string(),
     };
+    let before = crate::cursor::before(c)?;
     let (secrets, now) = (c.app().secrets.clone(), now(c));
     let list = c
         .app()
         .db
         .read(move |conn| {
-            let threads = ChannelThread::visible_work_threads(conn, &viewer, &state)?;
+            let page = ChannelThread::visible_work_threads(conn, &viewer, &state, before)?;
+            let threads = page.threads;
             let room_ids: BTreeSet<i64> = threads.iter().map(|thread| thread.room_id).collect();
             let rooms = Room::for_ids(conn, &room_ids.into_iter().collect::<Vec<_>>())?;
             let names = Room::display_names_for(conn, &rooms, Some(&viewer))?;
@@ -487,6 +488,7 @@ async fn list_work(c: &mut Ctx) -> Result {
                     now,
                 )?,
                 threads: rows,
+                next_cursor: page.next.map(|(at, id)| crate::cursor::encode(at, id)),
             })
         })
         .await

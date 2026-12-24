@@ -1,5 +1,6 @@
 //! Work read policies and candidates use the merged WS11 agent model APIs.
 use super::*;
+use crate::channel_thread::THREADS_PER_PAGE;
 use crate::{
     AgentGrant, ChannelThread, Membership, NewChannelThread, NewGrant, Room, RoomType, User,
 };
@@ -28,7 +29,7 @@ fn fixture(t: &TestDb) -> (Room, ChannelThread) {
 }
 
 #[test]
-fn workspace_work_relation_rechecks_membership_is_unbounded_and_rejects_inactive_or_bot_viewers() {
+fn workspace_work_pages_recheck_membership_and_reject_inactive_or_bot_viewers() {
     let t = channel_thread_test::frozen();
     let (room, hidden, ids) = t.write(|tx| {
         tx.conn()
@@ -48,7 +49,7 @@ fn workspace_work_relation_rechecks_membership_is_unbounded_and_rejects_inactive
             &[id("david")],
         )?;
         let mut ids = Vec::new();
-        for i in 0..105 {
+        for i in 0..THREADS_PER_PAGE + 5 {
             ids.push(
                 ChannelThread::create(
                     tx,
@@ -77,7 +78,12 @@ fn workspace_work_relation_rechecks_membership_is_unbounded_and_rejects_inactive
     });
     t.read(|conn| {
         let viewer = User::find(conn, id("jz"))?;
-        let rows = ChannelThread::visible_work_threads(conn, &viewer, "all")?;
+        let first = ChannelThread::visible_work_threads(conn, &viewer, "all", None)?;
+        assert_eq!(first.threads.len(), THREADS_PER_PAGE as usize);
+        assert!(first.next.is_some());
+        let last = ChannelThread::visible_work_threads(conn, &viewer, "all", first.next)?;
+        assert_eq!(last.next, None);
+        let rows = [first.threads, last.threads].concat();
         assert_eq!(
             rows.iter().map(|row| row.id).collect::<Vec<_>>(),
             ids.iter().rev().copied().collect::<Vec<_>>()
@@ -85,10 +91,20 @@ fn workspace_work_relation_rechecks_membership_is_unbounded_and_rejects_inactive
         assert!(!rows.iter().any(|row| row.room_id == hidden));
         let mut inactive = viewer.clone();
         inactive.status = crate::models::user::Status::Deactivated;
-        assert!(ChannelThread::visible_work_threads(conn, &inactive, "all")?.is_empty());
         assert!(
-            ChannelThread::visible_work_threads(conn, &User::find(conn, id("bender"))?, "all")?
+            ChannelThread::visible_work_threads(conn, &inactive, "all", None)?
+                .threads
                 .is_empty()
+        );
+        assert!(
+            ChannelThread::visible_work_threads(
+                conn,
+                &User::find(conn, id("bender"))?,
+                "all",
+                None
+            )?
+            .threads
+            .is_empty()
         );
         Ok(())
     });
@@ -100,7 +116,8 @@ fn workspace_work_relation_rechecks_membership_is_unbounded_and_rejects_inactive
     });
     t.read(|conn| {
         assert!(
-            ChannelThread::visible_work_threads(conn, &User::find(conn, id("jz"))?, "all")?
+            ChannelThread::visible_work_threads(conn, &User::find(conn, id("jz"))?, "all", None)?
+                .threads
                 .is_empty()
         );
         Ok(())

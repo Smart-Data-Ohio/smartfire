@@ -48,6 +48,7 @@ function remove(
 const listing = (): ThreadList => ({
   threads: [{ thread: boardThread(1), membership: null }],
   users: [],
+  nextCursor: null,
 });
 
 /**
@@ -269,6 +270,9 @@ describe("replies that can't tell whether a thread was removed", () => {
         filter: "all",
         ids: [1],
         status: "ready",
+        pages: 1,
+        nextCursor: null,
+        more: "idle",
       });
       expect(list.calls()).toBe(2);
     }).pipe(Effect.provide(FakeApi.layerClient)),

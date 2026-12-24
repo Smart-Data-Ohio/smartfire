@@ -3,10 +3,11 @@ import { useId, useState } from "react";
 import type { ChannelEvent } from "../../gen/ChannelEvent.ts";
 import type { EventDetail } from "../../gen/EventDetail.ts";
 import type { EventList } from "../../gen/EventList.ts";
-import { actions } from "../../sync/runtime.ts";
+import type { EventSection } from "../../sync/runtime.ts";
 import { Icon } from "../../ui/icons/icon.tsx";
 import { Tabs, tabId } from "../../ui/tabs.tsx";
 import { toast } from "../../ui/toast-store.ts";
+import { NextPage } from "../destinations/next-page.tsx";
 import { PageFrame } from "../destinations/page-frame.tsx";
 import { PaneEmpty, PaneError, PaneListSkeleton } from "../panes/pane-states.tsx";
 import { usePhoneLayout } from "../panes/use-right-pane.ts";
@@ -15,12 +16,11 @@ import { EventFormDialog } from "./event-form-dialog.tsx";
 import { EventTileMark, EventWhen, relativeDay, scheduledNotice } from "./event-format.tsx";
 import { overPageState, useCloseOverlay } from "./overlay-history.ts";
 import { useEventChanges } from "./use-event-changes.ts";
-import { type Loaded, useLoad } from "./use-load.ts";
+import { useEventList } from "./use-event-list.ts";
+import type { Loaded } from "./use-load.ts";
 import "./events.css";
 
-const SECTIONS = ["upcoming", "past", "cancelled"] as const;
-
-type Section = (typeof SECTIONS)[number];
+const SECTIONS = ["upcoming", "past", "cancelled"] as const satisfies readonly EventSection[];
 
 const EMPTY = {
   upcoming: {
@@ -29,7 +29,7 @@ const EMPTY = {
   },
   past: { title: "No past events", text: "Events move here once they're over." },
   cancelled: { title: "Nothing cancelled", text: "Cancelled events stay here for the record." },
-} as const satisfies Record<Section, { title: string; text: string }>;
+} as const satisfies Record<EventSection, { title: string; text: string }>;
 
 /** A row's second line: how many are going, maybe, and can't. */
 function Counts({ event }: { readonly event: ChannelEvent }) {
@@ -114,14 +114,10 @@ function ListPending({
   return <PaneListSkeleton rows={4} square={44} />;
 }
 
-function sectionRows(list: EventList, section: Section): readonly ChannelEvent[] {
-  return list[section];
-}
-
 /**
  * `/app/r/$roomId/events`: a room's calendar (the classic events page). Upcoming, past and
- * cancelled events in tabs, each row linking its event's page; "New event" opens the form at
- * `…/events/new`, and scheduling one goes on to its page.
+ * cancelled events in tabs, more loading as the end nears, each row linking its event's page;
+ * "New event" opens the form at `…/events/new`, and scheduling one goes on to its page.
  */
 export function EventsRoute() {
   const { roomId } = useParams({ from: "/shell/r/$roomId/events" });
@@ -134,8 +130,8 @@ export function EventsRoute() {
   const phone = usePhoneLayout();
   const tabsId = useId();
   const panelId = useId();
-  const [section, setSection] = useState<Section>("upcoming");
-  const { state, reload, refresh } = useLoad(`${roomId}`, () => actions.events.list(roomId));
+  const [section, setSection] = useState<EventSection>("upcoming");
+  const { state, reload, refresh, moreOf, loadMore } = useEventList(roomId);
   const list = state.status === "ready" ? state.value : null;
 
   useEventChanges(roomId, refresh);
@@ -170,14 +166,15 @@ export function EventsRoute() {
         value={section}
         onValueChange={(value) => setSection(SECTIONS.find((each) => each === value) ?? "upcoming")}
         items={[
-          { value: "upcoming", label: `Upcoming ${list.upcoming.length}` },
-          { value: "past", label: `Past ${list.past.length}` },
-          { value: "cancelled", label: `Cancelled ${list.cancelled.length}` },
+          { value: "upcoming", label: `Upcoming ${list.totals.upcoming}` },
+          { value: "past", label: `Past ${list.totals.past}` },
+          { value: "cancelled", label: `Cancelled ${list.totals.cancelled}` },
         ]}
       />
     );
 
-  const rows = list === null ? [] : sectionRows(list, section);
+  const rows = list === null ? [] : list[section];
+  const more = moreOf(section);
 
   return (
     <PageFrame
@@ -230,6 +227,15 @@ export function EventsRoute() {
                   <EventRow key={event.id} event={event} now={now} />
                 ))}
               </ul>
+            )}
+            {more === null ? null : (
+              <NextPage
+                key={more.cursor}
+                state={more.state}
+                what="events"
+                root=".ev-scroll"
+                onLoad={() => loadMore(section)}
+              />
             )}
           </div>
         )}

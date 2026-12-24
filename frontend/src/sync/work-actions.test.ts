@@ -322,6 +322,7 @@ describe("work actions", () => {
             Effect.as({
               threads: [{ ...row, thread: { ...row.thread, work: deleted } }],
               users: [],
+              nextCursor: null,
             }),
           ),
         );
@@ -485,7 +486,11 @@ describe("work actions", () => {
 
       const fake = yield* FakeApi;
 
-      yield* fake.reply("GET /work", { threads: [rowFixture(1)], users: [userFixture(2)] });
+      yield* fake.reply("GET /work", {
+        threads: [rowFixture(1)],
+        users: [userFixture(2)],
+        nextCursor: null,
+      });
       yield* work.loadList("open");
 
       expect(workListOf(store.getState(), "open").rows.map((row) => row.thread.id)).toEqual([1]);
@@ -508,7 +513,9 @@ describe("work actions", () => {
       const gate = yield* Deferred.make<void>();
 
       yield* fake.route("GET /work", () =>
-        Deferred.await(gate).pipe(Effect.as({ threads: [rowFixture(5)], users: [] })),
+        Deferred.await(gate).pipe(
+          Effect.as({ threads: [rowFixture(5)], users: [], nextCursor: null }),
+        ),
       );
 
       const stale = yield* Effect.forkChild(work.loadList("done"));
@@ -519,6 +526,125 @@ describe("work actions", () => {
       yield* Fiber.join(stale);
 
       expect(workListOf(store.getState(), "done").rows).toEqual([]);
+    }).pipe(Effect.provide(FakeApi.layerClient)),
+  );
+
+  it.effect("load a list page by page, and read as many pages again", () =>
+    Effect.gen(function* () {
+      mutations.reset();
+
+      const fake = yield* FakeApi;
+      const ids = () => workListOf(store.getState(), "open").rows.map((row) => row.thread.id);
+
+      yield* fake.route("GET /work", (request) =>
+        Effect.succeed(
+          request.query?.before === "c1"
+            ? { threads: [rowFixture(1), rowFixture(2)], users: [], nextCursor: null }
+            : { threads: [rowFixture(3), rowFixture(1)], users: [], nextCursor: "c1" },
+        ),
+      );
+      yield* work.loadList("open");
+
+      expect(ids()).toEqual([3, 1]);
+
+      yield* work.loadMore("open");
+
+      expect(ids()).toEqual([3, 1, 2]);
+      expect(workListOf(store.getState(), "open")).toMatchObject({ pages: 2, nextCursor: null });
+
+      // The last page is here: nothing more to ask for.
+      yield* work.loadMore("open");
+      expect((yield* fake.requests).length).toBe(2);
+
+      yield* work.loadList("open");
+
+      expect(ids()).toEqual([3, 1, 2]);
+      expect((yield* fake.requests).slice(2).map((request) => request.query)).toEqual([
+        { state: "open" },
+        { state: "open", before: "c1" },
+      ]);
+    }).pipe(Effect.provide(FakeApi.layerClient)),
+  );
+
+  it.effect("keep the rows when the next page fails, and drop one from before a reload", () =>
+    Effect.gen(function* () {
+      mutations.reset();
+
+      const fake = yield* FakeApi;
+      const gate = yield* Deferred.make<void>();
+      const first = { threads: [rowFixture(3)], users: [], nextCursor: "c1" };
+
+      yield* fake.route("GET /work", (request) =>
+        request.query?.before === undefined
+          ? Effect.succeed(first)
+          : Effect.fail(new ServerError({ status: 500, message: "Down" })),
+      );
+      yield* work.loadList("open");
+      yield* work.loadMore("open");
+
+      expect(workListOf(store.getState(), "open")).toMatchObject({
+        status: "ready",
+        nextCursor: "c1",
+        loadingMore: false,
+        moreError: "Down",
+      });
+
+      yield* fake.route("GET /work", (request) =>
+        request.query?.before === undefined
+          ? Effect.succeed(first)
+          : Deferred.await(gate).pipe(
+              Effect.as({ threads: [rowFixture(1)], users: [], nextCursor: null }),
+            ),
+      );
+
+      const late = yield* Effect.forkChild(work.loadMore("open"));
+
+      yield* Effect.yieldNow;
+      yield* work.loadList("open");
+      yield* Deferred.succeed(gate, undefined);
+      yield* Fiber.join(late);
+
+      expect(workListOf(store.getState(), "open")).toMatchObject({ pages: 1, nextCursor: "c1" });
+      expect(workListOf(store.getState(), "open").rows).toHaveLength(1);
+    }).pipe(Effect.provide(FakeApi.layerClient)),
+  );
+
+  it.effect("drop a next page asked for while a reload changed where it starts", () =>
+    Effect.gen(function* () {
+      mutations.reset();
+
+      const fake = yield* FakeApi;
+      const reload = yield* Deferred.make<void>();
+      const more = yield* Deferred.make<void>();
+
+      yield* fake.reply("GET /work", { threads: [rowFixture(3)], users: [], nextCursor: "c1" });
+      yield* work.loadList("open");
+      yield* fake.route("GET /work", (request) =>
+        request.query?.before === undefined
+          ? Deferred.await(reload).pipe(
+              Effect.as({ threads: [rowFixture(9)], users: [], nextCursor: "c2" }),
+            )
+          : Deferred.await(more).pipe(
+              Effect.as({ threads: [rowFixture(1)], users: [], nextCursor: null }),
+            ),
+      );
+
+      const reloading = yield* Effect.forkChild(work.loadList("open"));
+
+      yield* Effect.yieldNow;
+
+      const late = yield* Effect.forkChild(work.loadMore("open"));
+
+      yield* Effect.yieldNow;
+      yield* Deferred.succeed(reload, undefined);
+      yield* Fiber.join(reloading);
+      yield* Deferred.succeed(more, undefined);
+      yield* Fiber.join(late);
+
+      const list = workListOf(store.getState(), "open");
+
+      expect(list).toMatchObject({ pages: 1, nextCursor: "c2", loadingMore: false });
+      expect(list.rows.map((row) => row.thread.id)).toEqual([9]);
     }).pipe(Effect.provide(FakeApi.layerClient)),
   );
 
@@ -540,6 +666,7 @@ describe("work actions", () => {
           },
         ],
         users: [],
+        nextCursor: null,
       });
       yield* work.loadList("done");
 

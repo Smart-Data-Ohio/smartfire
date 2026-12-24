@@ -193,8 +193,10 @@ export const unsave = Effect.fn("messages.unsave")(function* (messageId: number)
 });
 
 /** Where the viewer may forward to. */
-export const forwardDestinations = Effect.fn("messages.forwardDestinations")(function* () {
-  return yield* api.forwardDestinations();
+export const forwardDestinations = Effect.fn("messages.forwardDestinations")(function* (
+  search: api.ForwardSearch,
+) {
+  return yield* api.forwardDestinations(search);
 });
 
 /** Forwards it with an optional note; the copies join their timelines. */

@@ -277,7 +277,7 @@ matrix("the work page", async ({ page, theme }) => {
 
   // An empty tab: the seed fills every tab, so the empty answer is stubbed.
   await page.route("**/api/v1/work?*", (route) =>
-    route.fulfill({ json: { threads: [], users: [] } }),
+    route.fulfill({ json: { threads: [], users: [], nextCursor: null } }),
   );
   await openApp(page, "work?state=done", theme);
   await expect(page.getByText(/^No completed work yet/)).toBeVisible();

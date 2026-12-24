@@ -5,4 +5,8 @@ export type ForwardDestination = { roomId: number,
 /**
  * The name the viewer knows the room by (a direct message's is relative to them).
  */
-name: string, direct: boolean, threads: Array<ForwardThread>, };
+name: string, direct: boolean, threads: Array<ForwardThread>,
+/**
+ * Where this room's next threads start; `null` when `threads` has the last of them.
+ */
+nextCursor: string | null, };

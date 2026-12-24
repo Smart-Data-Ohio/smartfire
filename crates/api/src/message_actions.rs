@@ -573,11 +573,16 @@ async fn patch_saved(c: &mut Ctx) -> Result {
 async fn index_forward_destinations(c: &mut Ctx) -> Result {
     before_actions(c).await?;
     let viewer = concerns::require_current_user(c)?.clone();
+    let search = dto::ForwardSearch {
+        query: c.param_str("query").unwrap_or_default().to_owned(),
+        room_id: c.param_str("roomId").and_then(concerns::cast_integer),
+        before: crate::cursor::before(c)?,
+    };
     let now = now(c);
     let list = c
         .app()
         .db
-        .read(move |conn| dto::forward_destinations(conn, &viewer, now))
+        .read(move |conn| dto::forward_destinations(conn, &viewer, &search, now))
         .await
         .map_err(db_error)?;
     c.json(StatusCode::OK, &list)

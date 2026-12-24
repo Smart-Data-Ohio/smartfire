@@ -5,12 +5,48 @@ import * as api from "../api/event-endpoints.ts";
 import type { AttendanceResponse } from "../gen/AttendanceResponse.ts";
 import type { CancelEvent } from "../gen/CancelEvent.ts";
 import type { CreateEvent } from "../gen/CreateEvent.ts";
+import type { EventList } from "../gen/EventList.ts";
 import type { SyncEvent } from "../gen/SyncEvent.ts";
 import type { UpdateEvent } from "../gen/UpdateEvent.ts";
 import * as cards from "./card-actions.ts";
 import { Topics } from "./topics.ts";
 
-export const list = api.events;
+/** `list` with a section's next page (`page`) at its end, without the rows it already has. */
+export function withMoreEvents(
+  list: EventList,
+  section: api.EventSection,
+  page: EventList,
+): EventList {
+  const held = new Set(list[section].map((event) => event.id));
+
+  return {
+    ...list,
+    [section]: [...list[section], ...page[section].filter((event) => !held.has(event.id))],
+    totals: page.totals,
+    nextCursors: { ...list.nextCursors, [section]: page.nextCursors[section] },
+  };
+}
+
+/** The room's events: of each section, the pages that hold its first `rows`, and one at least. */
+export const list = Effect.fn("events.list")(function* (
+  roomId: number,
+  rows: Readonly<Record<api.EventSection, number>>,
+) {
+  let events = yield* api.events(roomId);
+
+  for (const section of ["upcoming", "past", "cancelled"] as const) {
+    let before = events.nextCursors[section];
+
+    while (before !== null && events[section].length < rows[section]) {
+      events = withMoreEvents(events, section, yield* api.moreEvents(roomId, section, before));
+      before = events.nextCursors[section];
+    }
+  }
+
+  return events;
+});
+
+export const more = api.moreEvents;
 
 export const newForm = api.newEvent;
 

@@ -13,6 +13,7 @@ import { forbidden, HttpError, notFound, ok, validation } from "../http.ts";
 import { booleanField, type Json, stringField } from "../json.ts";
 import { firstId, route, type S2Context } from "../s2/context.ts";
 import { plainDraft } from "../s2/model.ts";
+import { beforeOf, EVENTS_PER_PAGE, keysetPage } from "../s3/model.ts";
 import { ROOM_IDS, timestamp, USER_IDS, VIEWER_ID, type World } from "../seed.ts";
 import {
   type CalendarRecord,
@@ -669,7 +670,7 @@ export function createEvents(ctx: S2Context) {
     return ok(detail(event));
   };
 
-  const list = (roomId: number): EventList => {
+  const list = (roomId: number, query: URLSearchParams): EventList => {
     const record = room(roomId);
 
     const events = [...state().events.values()]
@@ -698,22 +699,44 @@ export function createEvents(ctx: S2Context) {
       );
     }
 
+    const past = events
+      .filter((event) => !event.cancelled && Date.parse(event.endsAt ?? event.startsAt) < ctx.now())
+      .map((event) => row(event));
+
+    const cancelled = events.filter((event) => event.cancelled).map((event) => row(event));
+    const section = query.get("section");
+
+    const page = (name: string, all: readonly ChannelEvent[], ascending: boolean) =>
+      section === null || section === name
+        ? keysetPage(
+            all,
+            (event) => ({ at: event.startsAt, id: event.id }),
+            beforeOf(query),
+            EVENTS_PER_PAGE,
+            ascending,
+          )
+        : { rows: [], nextCursor: null };
+
+    const pages = {
+      upcoming: page("upcoming", rows, true),
+      past: page("past", past, false),
+      cancelled: page("cancelled", cancelled, false),
+    };
+
     return {
       roomId,
       roomName: ctx.displayName(record),
       roomKind: record.room.kind,
       mayCreate: true,
-      upcoming: rows,
-      past: events
-        .filter(
-          (event) => !event.cancelled && Date.parse(event.endsAt ?? event.startsAt) < ctx.now(),
-        )
-        .reverse()
-        .map((event) => row(event)),
-      cancelled: events
-        .filter((event) => event.cancelled)
-        .reverse()
-        .map((event) => row(event)),
+      upcoming: [...pages.upcoming.rows],
+      past: [...pages.past.rows],
+      cancelled: [...pages.cancelled.rows],
+      totals: { upcoming: rows.length, past: past.length, cancelled: cancelled.length },
+      nextCursors: {
+        upcoming: pages.upcoming.nextCursor,
+        past: pages.past.nextCursor,
+        cancelled: pages.cancelled.nextCursor,
+      },
     };
   };
 
@@ -733,7 +756,9 @@ export function createEvents(ctx: S2Context) {
 
   return {
     routes: [
-      route("GET", /^\/rooms\/(\d+)\/events$/, (request) => ok(list(firstId(request)))),
+      route("GET", /^\/rooms\/(\d+)\/events$/, (request) =>
+        ok(list(firstId(request), request.query)),
+      ),
       route("GET", /^\/rooms\/(\d+)\/events\/new$/, (request) =>
         ok(form(firstId(request), null, request.query)),
       ),
@@ -765,6 +790,31 @@ export function createEvents(ctx: S2Context) {
         ({ ids: [roomId = 0, eventId = 0], body }) => cancel(find(roomId, eventId), body),
       ),
     ],
+    /** `count` events a day apart, for a list longer than a page: past ones before the first. */
+    addMany(roomId: number, firstId: number, count: number, direction: "upcoming" | "past") {
+      for (let index = 0; index < count; index += 1) {
+        const days = direction === "upcoming" ? index + 1 : -(index + 1);
+        const startsAt = timestamp(ctx.now() + days * DAY);
+        const id = firstId + index;
+
+        state().events.set(id, {
+          id,
+          roomId,
+          organizerId: VIEWER_ID,
+          seriesId: null,
+          values: {
+            ...emptyValues(),
+            title: `Numbered ${direction} event ${index + 1}`,
+            startsAt: localTime(startsAt, "UTC"),
+          },
+          startsAt,
+          endsAt: null,
+          cancelled: false,
+          responses: new Map(),
+          calendarCopies: new Set(),
+        });
+      }
+    },
     readAttendance(roomId: number, eventId: number) {
       if (!state().events.has(eventId)) return null;
 

@@ -14,9 +14,12 @@ use crate::{
 
 pub mod attendance;
 pub mod changes;
+mod listing;
 pub mod pusher;
 pub mod references;
 pub mod reminders;
+
+pub use listing::{EVENTS_PER_PAGE, EventCursor, EventPage, EventSection, EventTotals};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct CalendarEvent {
@@ -153,40 +156,6 @@ impl CalendarEvent {
             conn,
             "SELECT * FROM events WHERE id IN (SELECT value FROM json_each(?))",
             [serde_json::json!(ids).to_string()],
-            Self::from_row,
-        )
-    }
-    pub fn for_room(conn: &Connection, room_id: i64) -> Result<Vec<Self>> {
-        query_all(
-            conn,
-            "SELECT * FROM events WHERE room_id=? ORDER BY starts_at,id",
-            [room_id],
-            Self::from_row,
-        )
-    }
-    /// Preserve the series association's ordering, including equal-time cancelled rows.
-    pub fn for_series_ids(conn: &Connection, ids: &[i64]) -> Result<Vec<Self>> {
-        if ids.is_empty() {
-            return Ok(Vec::new());
-        }
-        query_all(
-            conn,
-            "SELECT * FROM events WHERE series_id IN (SELECT value FROM json_each(?)) ORDER BY series_id,starts_at,cancelled_at ASC NULLS FIRST,id",
-            [serde_json::json!(ids).to_string()],
-            Self::from_row,
-        )
-    }
-    /// Upcoming, unlinked choices for the work pane; retain Rails' starts_at/id order.
-    pub fn work_link_candidates(
-        conn: &Connection,
-        room_id: i64,
-        thread_id: i64,
-        now: Timestamp,
-    ) -> Result<Vec<Self>> {
-        query_all(
-            conn,
-            "SELECT * FROM events WHERE room_id=? AND cancelled_at IS NULL AND COALESCE(ends_at,starts_at)>=? AND id NOT IN (SELECT event_id FROM work_thread_links WHERE channel_thread_id=? AND event_id IS NOT NULL) ORDER BY starts_at,id",
-            params![room_id, now, thread_id],
             Self::from_row,
         )
     }

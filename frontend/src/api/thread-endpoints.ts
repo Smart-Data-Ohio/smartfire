@@ -15,9 +15,16 @@ import type { UpdateThread } from "../gen/UpdateThread.ts";
 import { call, get, noContent, wire } from "./call.ts";
 import { cursorQuery, type PageCursor, sentMessage } from "./endpoints.ts";
 
-/** `GET /rooms/:id/threads?state=`: the room's threads, most recently active first. */
-export const threads = Effect.fn("api.threads")(function* (roomId: number, state: ThreadFilter) {
-  return yield* call(get(`/rooms/${roomId}/threads`, { state }), wire<ThreadList>());
+/** `GET /rooms/:id/threads?state=&before=`: a page of its threads, most recently active first. */
+export const threads = Effect.fn("api.threads")(function* (
+  roomId: number,
+  state: ThreadFilter,
+  before: string | null = null,
+) {
+  return yield* call(
+    get(`/rooms/${roomId}/threads`, before === null ? { state } : { state, before }),
+    wire<ThreadList>(),
+  );
 });
 
 /** `GET /threads/:id`: the pane's header data. */

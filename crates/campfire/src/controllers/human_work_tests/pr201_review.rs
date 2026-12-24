@@ -3,7 +3,7 @@ use super::*;
 use std::io::Read;
 
 #[tokio::test]
-async fn pr201_unbounded_work_json_matches_all_32767_rails_rows_byte_for_byte() {
+async fn pr201_large_work_json_pages_match_the_rails_rows() {
     let app = TestApp::boot_frozen()
         .await
         .unwrap()
@@ -19,26 +19,25 @@ async fn pr201_unbounded_work_json_matches_all_32767_rails_rows_byte_for_byte() 
     }).await.unwrap();
     let mut browser = app.david();
     browser.authenticity_token().await;
-    let response = browser.get("/work.json?state=all").await;
-    assert_eq!(response.status, 200);
     let mut expected = String::new();
     flate2::read::GzDecoder::new(crate::controllers::presenters::test_support::repo_bytes(
         "vectors/work_large.json.gz",
     ))
     .read_to_string(&mut expected)
     .unwrap();
-    let actual = response.text();
-    assert!(
-        actual == expected,
-        "complete large JSON differs: Rust {} bytes; Rails {} bytes",
-        actual.len(),
-        expected.len()
-    );
-    assert_eq!(response.json()["threads"].as_array().unwrap().len(), 32767);
-    println!(
-        "WS12 PR201 large work JSON: 32767 threads; HTTP 200; {} bytes; byte-identical Rails response; 0 masks",
-        actual.len()
-    );
+    // Rails answered every row at once; the pages are its rows in the same order.
+    let expected: Value = serde_json::from_str(&expected).unwrap();
+    let expected = expected["threads"].as_array().unwrap();
+    assert_eq!(expected.len(), 32767);
+    let mut path = "/work.json?state=all".to_owned();
+    for rows in expected.chunks(200).take(3) {
+        let response = browser.get(&path).await;
+        assert_eq!(response.status, 200);
+        let page = response.json();
+        assert_eq!(page["threads"].as_array().unwrap(), rows);
+        let next = page["next_cursor"].as_str().expect("another page");
+        path = format!("/work.json?state=all&before={next}");
+    }
 }
 
 #[tokio::test]
@@ -122,8 +121,11 @@ async fn pr201_each_id_loader_obeys_the_same_sqlite_limit_at_two_sizes() {
                         size as usize,
                     ),
                     (
-                        "ChannelThread::for_rooms",
-                        campfire_db::ChannelThread::for_rooms(conn, &rooms).map(|v| v.len()),
+                        "ChannelThread::forwardable_for_rooms",
+                        campfire_db::ChannelThread::forwardable_for_rooms(
+                            conn, &rooms, DAVID, None, None, 1,
+                        )
+                        .map(|v| v.len()),
                         size as usize,
                     ),
                     (

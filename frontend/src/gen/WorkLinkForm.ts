@@ -5,10 +5,16 @@ import type { WorkLinkEventCandidate } from "./WorkLinkEventCandidate";
  * `GET /api/v1/threads/:thread_id/work/links/new` (200, `Cache-Control: no-store`): the
  * classic `work_threads/links#index` event choices (`CalendarEvent::work_link_candidates`).
  * Upcoming means `COALESCE(ends_at, starts_at) >= now`; cancelled and already linked events
- * are excluded. Only the thread's room is searched, in start/id order.
+ * are excluded. Only the thread's room is searched, in start/id order, 100 at a time.
+ *
+ * `?before=…` is the previous page's `nextCursor`; anything else is a 422 `Validation`.
  *
  * Errors: 404 unless the thread exists and the viewer is an active human room member;
  * 422 `Validation` on `base` when it isn't tracked as work. Work management rights aren't
  * needed, as for the two link writers.
  */
-export type WorkLinkForm = { events: Array<WorkLinkEventCandidate>, };
+export type WorkLinkForm = { events: Array<WorkLinkEventCandidate>,
+/**
+ * The next page's `before`; `null` on the last page.
+ */
+nextCursor: string | null, };

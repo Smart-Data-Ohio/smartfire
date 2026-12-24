@@ -1,5 +1,4 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import type { ForwardDestination } from "../../gen/ForwardDestination.ts";
 import type { ForwardTarget } from "../../gen/ForwardTarget.ts";
 import { SuccessCheck } from "../../motion/success-check.tsx";
 import type { MessageDTO } from "../../store/model.ts";
@@ -14,8 +13,9 @@ import { toast } from "../../ui/toast-store.ts";
 import { useNoteToSelfRoomId } from "../directs/note-to-self.ts";
 import { YouLabel } from "../directs/you-label.tsx";
 import { plainText } from "./commands.ts";
-import { filterDestinations, MAX_FORWARDS, targetKey } from "./forward-targets.ts";
+import { MAX_FORWARDS, targetKey } from "./forward-targets.ts";
 import { fileSummary, messageFiles, wordlessSummary } from "./message-files.ts";
+import { useForwardDestinations } from "./use-forward-destinations.ts";
 import { displayedAuthor } from "./webhook-attribution.ts";
 
 interface ForwardDialogProps {
@@ -23,11 +23,6 @@ interface ForwardDialogProps {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
 }
-
-type Load =
-  | { readonly status: "loading" }
-  | { readonly status: "error"; readonly message: string }
-  | { readonly status: "ready"; readonly destinations: readonly ForwardDestination[] };
 
 /** How long the "Forwarded" check shows before the dialog closes. */
 const DONE_DWELL_MS = 900;
@@ -58,8 +53,11 @@ function Preview({ message }: { readonly message: MessageDTO }) {
  * five, add an optional note, send. The button turns into a drawn check before the dialog closes.
  */
 export default function ForwardDialog({ message, open, onOpenChange }: ForwardDialogProps) {
-  const [load, setLoad] = useState<Load>({ status: "loading" });
   const [query, setQuery] = useState("");
+
+  const { shown, loading, error, retry, loadThreads, loadingThreads } =
+    useForwardDestinations(query);
+
   const selfRoomId = useNoteToSelfRoomId();
   const [selected, setSelected] = useState<readonly ForwardTarget[]>([]);
   const [note, setNote] = useState("");
@@ -67,23 +65,7 @@ export default function ForwardDialog({ message, open, onOpenChange }: ForwardDi
   const [done, setDone] = useState(false);
   const closeTimer = useRef(0);
 
-  useEffect(() => {
-    let live = true;
-
-    actions.messages.forwardDestinations().then(
-      (list) => {
-        if (live) setLoad({ status: "ready", destinations: list.destinations });
-      },
-      (error: ActionError) => {
-        if (live) setLoad({ status: "error", message: error.message });
-      },
-    );
-
-    return () => {
-      live = false;
-      window.clearTimeout(closeTimer.current);
-    };
-  }, []);
+  useEffect(() => () => window.clearTimeout(closeTimer.current), []);
 
   const isSelected = (target: ForwardTarget) =>
     selected.some((entry) => targetKey(entry) === targetKey(target));
@@ -121,18 +103,24 @@ export default function ForwardDialog({ message, open, onOpenChange }: ForwardDi
   };
 
   const full = selected.length >= MAX_FORWARDS;
-  const shown = load.status === "ready" ? filterDestinations(load.destinations, query) : [];
 
   let list: ReactNode;
 
-  if (load.status === "loading") {
+  if (shown.length === 0 && loading) {
     list = (
       <div className="forward-status" role="status">
         <Spinner label="Loading conversations" />
       </div>
     );
-  } else if (load.status === "error") {
-    list = <p className="forward-status">Couldn't load conversations: {load.message}</p>;
+  } else if (shown.length === 0 && error !== null) {
+    list = (
+      <div className="forward-status" role="alert">
+        <span>Couldn't load conversations: {error}</span>
+        <Button variant="ghost" size="sm" icon="rotate-ccw" onClick={retry}>
+          Try again
+        </Button>
+      </div>
+    );
   } else if (shown.length === 0) {
     list = <p className="forward-status">No conversations match “{query.trim()}”.</p>;
   } else {
@@ -187,11 +175,37 @@ export default function ForwardDialog({ message, open, onOpenChange }: ForwardDi
                       </li>
                     );
                   })}
+                  {destination.nextCursor === null || loadThreads === null ? null : (
+                    <li className="forward-option">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        loading={loadingThreads.has(destination.roomId)}
+                        aria-label={`Show more threads in ${destination.name}`}
+                        onClick={() => loadThreads(destination)}
+                      >
+                        Show more threads
+                      </Button>
+                    </li>
+                  )}
                 </ul>
               ) : null}
             </li>
           );
         })}
+        {loading ? (
+          <li className="forward-more" role="status">
+            <Spinner label="Searching all conversations" />
+          </li>
+        ) : null}
+        {error === null ? null : (
+          <li className="forward-more" role="alert">
+            <span>Couldn't load more: {error}</span>
+            <Button variant="ghost" size="sm" icon="rotate-ccw" onClick={retry}>
+              Try again
+            </Button>
+          </li>
+        )}
       </ul>
     );
   }

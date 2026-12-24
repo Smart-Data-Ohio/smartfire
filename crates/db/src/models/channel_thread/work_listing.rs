@@ -1,7 +1,7 @@
-//! WorkThreadsController's unbounded workspace relation, independent of HTTP rendering.
+//! The facts the classic thread lists' rows show, preloaded for a page and independent of HTTP rendering.
 use super::*;
 
-/// Read-only page snapshot for the work index's JSON rows. These facts are not write
+/// Read-only page snapshot for the classic lists' JSON rows. These facts are not write
 /// authority: mutations continue to check the live model policies in their transaction.
 pub struct WorkReadFacts {
     rooms: HashMap<i64, Room>,
@@ -52,17 +52,13 @@ impl WorkReadFacts {
     }
 
     pub fn permissions(&self, thread: &ChannelThread) -> Result<WorkReadPermissions> {
-        let lifecycle =
-            self.viewer.is_administrator() || self.viewer.id == self.room(thread)?.creator_id;
-        let settings = lifecycle || self.viewer.id == thread.creator_id;
-        let viewable = self.viewer.is_active()
-            && !self.viewer.is_bot()
-            && self.viewer_rooms.contains(&thread.room_id);
+        let (room, viewer) = (self.room(thread)?, &self.viewer);
+        let member = self.viewer_rooms.contains(&thread.room_id);
         Ok(WorkReadPermissions {
-            settings,
-            lifecycle,
-            assignment: viewable && settings,
-            manageable: viewable && (settings || thread.work_owner_id == Some(self.viewer.id)),
+            settings: thread.settings_manageable_in_room(room, viewer),
+            lifecycle: thread.manageable_in_room(room, viewer),
+            assignment: thread.work_assignment_manageable_in_room(room, viewer, member),
+            manageable: thread.work_manageable_in_room(room, viewer, member),
         })
     }
 }
@@ -146,34 +142,5 @@ impl ChannelThread {
             viewer: viewer.clone(),
             custom_icons,
         })
-    }
-
-    pub fn visible_work_threads(
-        conn: &Connection,
-        viewer: &User,
-        state: &str,
-    ) -> Result<Vec<Self>> {
-        if !viewer.is_active() || viewer.is_bot() {
-            return Ok(Vec::new());
-        }
-        let predicate = match state {
-            "all" => "",
-            "done" => " AND channel_threads.work_status='done'",
-            "agents" => " AND channel_threads.work_owner_id IN (SELECT user_id FROM agents)",
-            "boards" => {
-                " AND channel_threads.room_id IN (SELECT id FROM rooms WHERE type='Rooms::Board')"
-            }
-            _ => " AND channel_threads.work_status!='done'",
-        };
-        query_all(
-            conn,
-            &format!(
-                "SELECT channel_threads.* FROM channel_threads WHERE work_status IS NOT NULL AND room_id IN (SELECT room_id FROM memberships WHERE user_id=?){predicate} AND {thread_access} ORDER BY updated_at DESC,id DESC",
-                thread_access =
-                    super::readable_by_sql("channel_threads.id", &viewer.id.to_string())
-            ),
-            [viewer.id],
-            Self::from_row,
-        )
     }
 }

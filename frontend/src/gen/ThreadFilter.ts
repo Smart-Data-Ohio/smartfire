@@ -3,4 +3,4 @@
 /**
  * Which threads `GET /api/v1/rooms/:id/threads` lists.
  */
-export type ThreadFilter = "active" | "closed" | "locked" | "all";
+export type ThreadFilter = "active" | "closed" | "locked" | "all" | "following";

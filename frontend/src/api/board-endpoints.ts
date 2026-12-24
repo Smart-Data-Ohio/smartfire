@@ -13,8 +13,6 @@ import type { ThreadDetail } from "../gen/ThreadDetail.ts";
 import type { UpdateBoardSlaTimers } from "../gen/UpdateBoardSlaTimers.ts";
 import type { UpdateBoardTagPolicy } from "../gen/UpdateBoardTagPolicy.ts";
 import type { UpdateWork } from "../gen/UpdateWork.ts";
-import type { WorkFilter } from "../gen/WorkFilter.ts";
-import type { WorkList } from "../gen/WorkList.ts";
 import { call, get, wire } from "./call.ts";
 
 export const boardAutomations = Effect.fn("api.boardAutomations")(function* (roomId: number) {
@@ -150,8 +148,4 @@ export const handoffWork = Effect.fn("api.handoffWork")(function* (
     { method: "POST", path: `/threads/${threadId}/work/handoff`, body },
     wire<ThreadDetail>(),
   );
-});
-
-export const workList = Effect.fn("api.workList")(function* (state: WorkFilter) {
-  return yield* call(get("/work", { state }), wire<WorkList>());
 });

@@ -105,6 +105,9 @@ mod api_cards_tests;
 #[path = "spa_api_limits_tests.rs"]
 mod api_limits_tests;
 #[cfg(test)]
+#[path = "spa_api_list_pages_tests.rs"]
+mod api_list_pages_tests;
+#[cfg(test)]
 #[path = "spa_api_organize_tests.rs"]
 mod api_organize_tests;
 #[cfg(test)]

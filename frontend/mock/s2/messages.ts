@@ -26,6 +26,7 @@ import {
   stringField,
 } from "../json.ts";
 import { renderMarkdown } from "../markdown.ts";
+import { beforeOf, FORWARD_THREADS, keysetPage } from "../s3/model.ts";
 import { VIEWER_ID } from "../seed.ts";
 import { mockSound } from "../sounds.ts";
 import type { Outgoing } from "../sync.ts";
@@ -567,10 +568,15 @@ export function createMessages(
       )
       .sort((a, b) => Date.parse(b.lastActivityAt) - Date.parse(a.lastActivityAt) || b.id - a.id);
 
-  const destinations = (): ForwardDestinationList => {
+  const destinations = (query: URLSearchParams): ForwardDestinationList => {
+    const needle = (query.get("query") ?? "").trim().toLowerCase();
+    const only = query.get("roomId");
+
     const rooms = [...ctx.world().rooms.values()]
       .flatMap((record) =>
-        record.membership.involvement !== "invisible" && record.room.kind !== "board"
+        record.membership.involvement !== "invisible" &&
+        record.room.kind !== "board" &&
+        (only === null || record.room.id === Number(only))
           ? [{ record, name: ctx.displayName(record) }]
           : [],
       )
@@ -581,19 +587,35 @@ export function createMessages(
       });
 
     return {
-      destinations: rooms.map(({ record, name }) => {
-        const direct = record.room.kind === "direct";
+      destinations: rooms.flatMap(({ record, name }) => {
+        const named = name.toLowerCase().includes(needle);
 
-        return {
-          roomId: record.room.id,
-          name,
-          direct,
-          threads: forwardableThreads(record.room.id).map((thread) => ({
-            id: thread.id,
-            name: thread.name,
-            status: threadStatus(thread, ctx.now()),
-          })),
-        };
+        const threads = forwardableThreads(record.room.id).filter(
+          (thread) => named || thread.name.toLowerCase().includes(needle),
+        );
+
+        if (!named && threads.length === 0) return [];
+
+        const page = keysetPage(
+          threads,
+          (thread) => ({ at: new Date(thread.lastActivityAt).toISOString(), id: thread.id }),
+          beforeOf(query),
+          FORWARD_THREADS,
+        );
+
+        return [
+          {
+            roomId: record.room.id,
+            name,
+            direct: record.room.kind === "direct",
+            threads: page.rows.map((thread) => ({
+              id: thread.id,
+              name: thread.name,
+              status: threadStatus(thread, ctx.now()),
+            })),
+            nextCursor: page.nextCursor,
+          },
+        ];
       }),
     };
   };
@@ -734,7 +756,7 @@ export function createMessages(
         return ok(save(messageId, stringField(request.body, "remindAt")), 201);
       }),
       route("DELETE", /^\/saved\/(\d+)$/, (request) => unsave(firstId(request))),
-      route("GET", /^\/forward_destinations$/, () => ok(destinations())),
+      route("GET", /^\/forward_destinations$/, ({ query }) => ok(destinations(query))),
       route("POST", /^\/messages\/(\d+)\/forwards$/, (request) =>
         forward(firstId(request), request.body),
       ),

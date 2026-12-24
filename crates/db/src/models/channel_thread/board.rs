@@ -236,11 +236,14 @@ impl ChannelThread {
     }
 
     /// WorkThreadsController/board includes, across every room and owner on the page.
-    pub fn work_owners(conn: &Connection, posts: &[Self]) -> Result<WorkOwners> {
+    pub fn work_owners<'a>(
+        conn: &Connection,
+        posts: impl IntoIterator<Item = &'a Self>,
+    ) -> Result<WorkOwners> {
         WorkOwners::load(
             conn,
             &posts
-                .iter()
+                .into_iter()
                 .filter_map(|post| post.work_owner_id.map(|owner| (post.room_id, owner)))
                 .collect::<Vec<_>>(),
         )
