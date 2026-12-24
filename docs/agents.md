@@ -625,7 +625,9 @@ endpoint never calls Fizzy: it returns 202 with the approval's `id`,
 existing row with 200. Only this endpoint may create `fizzy.*`
 approvals (`POST /agents/approvals` refuses the prefix with 422), and
 at execution time the payload must rebuild to exactly the action name
-and summary the decider saw.
+and summary the decider saw. The approval card shows the whole comment,
+or the title and description, that the request posts, marking hidden
+comments and invisible characters.
 
 ```sh
 curl -X POST https://smartfire.example.com/agents/fizzy/card_actions \

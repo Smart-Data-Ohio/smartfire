@@ -294,6 +294,8 @@ export function applyApproval(
   if (overlay !== undefined && confirmed.updatedAt <= overlay.before.updatedAt) {
     const shown = {
       ...confirmed,
+      // Never changes, and `sameRecord` compares the array by identity.
+      outgoingTexts: overlay.shown.outgoingTexts,
       status: overlay.shown.status,
       decidedById: overlay.shown.decidedById,
       decidedAt: overlay.shown.decidedAt,

@@ -586,6 +586,7 @@ describe("S4 revisions through held network responses", () => {
           decisionNote: null,
           githubLogin: null,
           fizzyUserName: null,
+          outgoingTexts: [],
           adminOnly: false,
           approvable: true,
           deniable: true,

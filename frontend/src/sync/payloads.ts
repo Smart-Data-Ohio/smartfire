@@ -353,6 +353,7 @@ const agentApproval = fieldsOf<AgentApproval>({
   roomName: nullableString,
   action: isString,
   summary: isString,
+  outgoingTexts: arrayOf(struct({ label: isString, text: isString })),
   status: isString,
   expiresAt: isString,
   createdAt: isString,

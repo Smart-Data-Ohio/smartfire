@@ -60,6 +60,7 @@ function approval(id: number, status: AgentApprovalStatus = "pending"): AgentApp
     decisionNote: null,
     githubLogin: null,
     fizzyUserName: null,
+    outgoingTexts: [],
     adminOnly: false,
     approvable: true,
     deniable: true,

@@ -27,6 +27,7 @@ const pending: AgentApproval = {
   decisionNote: null,
   githubLogin: "ember-bot",
   fizzyUserName: null,
+  outgoingTexts: [],
   adminOnly: true,
   approvable: true,
   deniable: true,

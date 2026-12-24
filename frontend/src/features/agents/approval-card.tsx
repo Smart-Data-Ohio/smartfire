@@ -18,6 +18,7 @@ import {
   decisionLine,
   shownStatus,
 } from "./approval-format.ts";
+import { OutgoingText, RevealedText } from "./outgoing-text.tsx";
 import "./agents.css";
 
 /** The longest note a decision may carry (the server's limit). */
@@ -114,7 +115,8 @@ function Decide({
 }
 
 /**
- * One approval request as a card: what the agent wants to do and where, its status, and either
+ * One approval request as a card: what the agent wants to do and where, all the text it would post,
+ * its status, and either
  * Approve and Deny (with an optional note) while it's pending, or who decided it and when. The
  * newest pending card carries the agent's beam; the other pending cards a still violet edge.
  */
@@ -198,7 +200,7 @@ export function ApprovalCard({ approval, now, motion, beamed, onDecide }: Approv
               <div className="approval-main">
                 {/* The row's main element: arrows and row focus land here; the buttons follow. */}
                 <h3 ref={summaryRef} className="approval-summary list-row-open" tabIndex={-1}>
-                  {approval.summary}
+                  <RevealedText text={approval.summary} />
                 </h3>
                 <p className="approval-meta">
                   <code className="approval-action">{approval.action}</code>
@@ -210,6 +212,9 @@ export function ApprovalCard({ approval, now, motion, beamed, onDecide }: Approv
               </span>
             </div>
             {actsAs === null ? null : <p className="approval-acts">{actsAs}</p>}
+            {approval.outgoingTexts.map((outgoing) => (
+              <OutgoingText key={outgoing.label} outgoing={outgoing} />
+            ))}
             <Tooltip
               content={formatFull(approval.decidedAt ?? approval.createdAt)}
               describe={false}

@@ -319,7 +319,8 @@ pub struct AgentStepsChanged {
 ///
 /// Built per viewer, so it only reaches people who may decide it: administrators and the
 /// agent's owner, while both they and the agent's user are active (`AgentApproval#decidable_by`).
-/// The request's raw `payload` and `externalId` stay with the agent.
+/// The request's raw `payload` and `externalId` stay with the agent; `outgoingTexts` names what
+/// a GitHub or Fizzy write posts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -337,8 +338,12 @@ pub struct AgentApproval {
     /// The action asked for, e.g. `github.merge_pull_request` (up to 60 characters of
     /// `[a-z0-9_.-]`).
     pub action: String,
-    /// Up to 500 characters of plain text.
+    /// Up to 500 characters of plain text. For `github.*` and `fizzy.*` it may cut or leave out
+    /// text the request posts: `outgoingTexts` holds all of it.
     pub summary: String,
+    /// Everything a `github.*` or `fizzy.*` request posts once approved, whole and unformatted.
+    /// The card shows it before Approve. Empty when it posts no text, and for other actions.
+    pub outgoing_texts: Vec<OutgoingText>,
     /// The effective state: a pending request past `expiresAt` reads `expired`
     /// (`AgentApproval#effective_status`).
     pub status: AgentApprovalStatus,
@@ -373,6 +378,17 @@ pub struct AgentApproval {
     /// every path (reads, write replies, events and refetches), so a late or replayed copy never
     /// undoes a newer one.
     pub updated_at: Timestamp,
+}
+
+/// One text an approved request posts: a comment, a review comment, a card's title or
+/// description, or the reviewers it asks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct OutgoingText {
+    pub label: String,
+    /// The exact text, Markdown source included. Show it unrendered.
+    pub text: String,
 }
 
 /// `GET /api/v1/agents/:agentId/approvals?status=&before=`: the agent's approval requests,

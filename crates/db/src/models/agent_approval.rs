@@ -79,6 +79,12 @@ impl Default for NewApproval {
         }
     }
 }
+/// One piece of text an approved GitHub or Fizzy write sends, exactly as it will be sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutgoingText {
+    pub label: &'static str,
+    pub text: String,
+}
 impl NewApproval {
     fn normalized(&self, now: Timestamp) -> Self {
         let mut a = self.clone();
@@ -550,6 +556,45 @@ impl AgentApproval {
     }
     pub fn fizzy_action(&self) -> bool {
         self.action.starts_with("fizzy.")
+    }
+    /// Every text this request posts once approved. The summary cuts some and omits others, so a
+    /// decider reads these. They come from the stored payload, which never changes and is what
+    /// the action's job performs.
+    pub fn outgoing_texts(&self) -> Vec<OutgoingText> {
+        let fields: &[(&str, &'static str)] = match self.action.as_str() {
+            "github.comment" | "fizzy.comment" => &[("body", "Comment")],
+            "github.approve" | "github.request_changes" => &[("body", "Review comment")],
+            "github.request_review" => &[("reviewers", "Reviewers")],
+            "fizzy.create" => &[("title", "Card title"), ("description", "Card description")],
+            _ => &[],
+        };
+        let payload = self
+            .payload
+            .as_deref()
+            .and_then(|payload| serde_json::from_str::<Value>(payload).ok())
+            .unwrap_or_default();
+        fields
+            .iter()
+            .filter_map(|(key, label)| {
+                let text = match &payload[*key] {
+                    Value::String(text) => text.clone(),
+                    Value::Array(logins) => logins
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(|login| format!("@{login}"))
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    _ => return None,
+                };
+                (!text.is_empty()).then_some(OutgoingText { label, text })
+            })
+            .collect()
+    }
+    /// Whether the summary leaves out any of the text this request posts.
+    pub fn summary_incomplete(&self) -> bool {
+        self.outgoing_texts()
+            .iter()
+            .any(|outgoing| !self.summary.contains(&outgoing.text))
     }
     pub fn github_identity_matches(&self, id: i64, login: &str) -> bool {
         self.github_account_id == Some(id)
