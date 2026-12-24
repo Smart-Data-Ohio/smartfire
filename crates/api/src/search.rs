@@ -38,18 +38,24 @@ endpoint!(
 /// `searches#create`'s refusal of a blank query.
 const BLANK: &str = "Enter a word to search for.";
 
-/// The longest `q` (and stored recent search), in characters. New: the classic page has no
-/// limit; this one keeps a query's SQL (one term per word and name filter) well inside
-/// SQLite's limits.
-pub const MAX_QUERY_CHARS: usize = 500;
-/// The most `from:` values, and separately the most `in:` values, in one query. New, as above.
+/// The most `from:` values, and separately the most `in:` values, in one query.
 pub const MAX_NAME_FILTERS: usize = 10;
+
+/// A `q` (or recent search) past [`SearchQuery::MAX_CHARS`], refused before it's parsed.
+fn too_long(field: &str) -> api::ApiError {
+    let limit = SearchQuery::MAX_CHARS;
+    validation(
+        field,
+        &format!("is too long (maximum is {limit} characters)"),
+    )
+}
 
 /// `q`'s bounds, as `field`'s 422 when they don't hold.
 fn bounded(field: &str, query: &SearchQuery) -> Option<api::ApiError> {
-    let message = if query.raw.chars().count() > MAX_QUERY_CHARS {
-        format!("is too long (maximum is {MAX_QUERY_CHARS} characters)")
-    } else if query.from_names.len() + query.author_ids.len() > MAX_NAME_FILTERS {
+    if SearchQuery::too_long(&query.raw) {
+        return Some(too_long(field));
+    }
+    let message = if query.from_names.len() + query.author_ids.len() > MAX_NAME_FILTERS {
         format!("has too many from: filters (maximum is {MAX_NAME_FILTERS})")
     } else if query.in_rooms.len() + query.channel_ids.len() > MAX_NAME_FILTERS {
         format!("has too many in: filters (maximum is {MAX_NAME_FILTERS})")
@@ -128,7 +134,10 @@ fn section(section: SearchSection) -> api::SearchSection {
 async fn index_search(c: &mut Ctx) -> Result {
     before_actions(c).await?;
     let viewer = concerns::require_current_user(c)?.clone();
-    let raw = c.param_str("q").unwrap_or_default().to_owned();
+    let raw = squish(c.param_str("q").unwrap_or_default());
+    if SearchQuery::too_long(&raw) {
+        return Err(fail(c, too_long("q")));
+    }
     let filters = typed_filters(c).map_err(|error| fail(c, error))?;
     let raw = filtered_query(&raw, &filters, c.param_str("sort").is_some());
     let query = SearchQuery::parse_extended(&raw);
@@ -235,6 +244,9 @@ async fn create_recent(c: &mut Ctx) -> Result {
     before_actions(c).await?;
     let user_id = concerns::require_current_user(c)?.id;
     let api::RecordSearch { query } = body(c).await?;
+    if SearchQuery::too_long(&query) {
+        return Err(fail(c, too_long("query")));
+    }
     let parsed = SearchQuery::parse_extended(&query);
     if let Some(error) = bounded("query", &parsed) {
         return Err(fail(c, error));

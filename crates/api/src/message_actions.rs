@@ -271,13 +271,6 @@ async fn destroy_message(c: &mut Ctx) -> Result {
     Ok(c.head(StatusCode::NO_CONTENT))
 }
 
-/// The classic boost form's `maxlength`.
-const BOOST_LIMIT: usize = 16;
-
-/// `Boost::SHORTCODE_CONTENT_PATTERN`.
-static SHORTCODE: std::sync::LazyLock<regex::Regex> =
-    std::sync::LazyLock::new(|| regex::Regex::new(r"\A:[a-z0-9_]+:\z").expect("pattern"));
-
 async fn reactions_reply(c: &mut Ctx, message_id: i64) -> Result {
     let app = c.app().clone();
     let reactions = c
@@ -300,12 +293,7 @@ async fn post_boost(c: &mut Ctx) -> Result {
     }
     // A `:shortcode:` from the icon picker resolves to its icon, so only free text is held to
     // the classic form's 16 characters.
-    if !SHORTCODE.is_match(trimmed) && trimmed.chars().count() > BOOST_LIMIT {
-        return Err(fail(
-            c,
-            validation("content", "is too long (maximum is 16 characters)"),
-        ));
-    }
+    Boost::check_content(trimmed).map_err(db_error)?;
     // `messages/boosts#create`: a reaction toggles, anything else is a new boost.
     let (message_id, booster_id, app) = (
         message.id,

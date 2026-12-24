@@ -11,7 +11,7 @@ use campfire_api_types as api;
 use campfire_app::app::{AppCtx, AppState};
 use campfire_app::integrations::github::pull_requests::PullRequest;
 use campfire_db::models::audit_log::{Actor, Context};
-use campfire_db::models::channel_thread::{WORK_UPDATE_FORBIDDEN, WorkChanges};
+use campfire_db::models::channel_thread::{WORK_UPDATE_FORBIDDEN, WorkChanges, checked_tag_names};
 use campfire_db::{
     Agent, CalendarEvent, ChannelThread, Connection, HandoffPackage, Room, Timestamp, User,
     WorkHandoff, WorkThreadEvent, WorkThreadLink,
@@ -527,7 +527,10 @@ fn forbidden(c: &mut Ctx, message: &str) -> campfire_kit::Error {
 async fn update_work(c: &mut Ctx) -> Result {
     before_actions(c).await?;
     let (thread, _, viewer) = work_scope(c).await?;
-    let input: api::UpdateWork = body(c).await?;
+    let mut input: api::UpdateWork = body(c).await?;
+    if let Some(tags) = &mut input.tags {
+        *tags = checked_tag_names(tags).map_err(db_error)?;
+    }
     let thread_id = thread.id;
     let actor = viewer.clone();
     let result = c
@@ -617,6 +620,13 @@ async fn create_handoff(c: &mut Ctx) -> Result {
         return Err(forbidden(c, WORK_UPDATE_FORBIDDEN));
     }
     let input: api::CreateWorkHandoff = body(c).await?;
+    let package = HandoffPackage {
+        summary: input.summary,
+        links: serde_json::json!(input.links),
+        open_questions: serde_json::json!(input.open_questions),
+    }
+    .checked()
+    .map_err(db_error)?;
     let context = Context {
         actor: Some(Actor::from(&viewer)),
         ip_address: Some(c.request.remote_ip()?.to_string()),
@@ -634,11 +644,6 @@ async fn create_handoff(c: &mut Ctx) -> Result {
                 return Ok(Err(error));
             }
             let receiver = receiver.expect("receiver policy passed");
-            let package = HandoffPackage {
-                summary: input.summary,
-                links: serde_json::json!(input.links),
-                open_questions: serde_json::json!(input.open_questions),
-            };
             thread.hand_off(tx, &sender, &receiver, package, &context)?;
             Ok(Ok(()))
         })

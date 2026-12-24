@@ -37,7 +37,7 @@ pub use access::{
     ThreadAccessChange, ThreadAccessError, ThreadAccessMembership, ThreadVisibility,
     readable_by_sql,
 };
-pub use agent_work::{AgentWorkChanges, tag_names_from_value};
+pub use agent_work::{AgentWorkChanges, normalized_tag_value, tag_names_from_value};
 pub use board::{BOARD_POSTS_MAX_PAGE, BOARD_POSTS_PER_PAGE, WorkOwners, board_page_number};
 pub use work::{WORK_UPDATE_FORBIDDEN, WorkChanges, normalize_owner_id};
 pub use work_listing::{WorkReadFacts, WorkReadPermissions};
@@ -609,16 +609,10 @@ impl ChannelThread {
                 &stored
             }
         };
-        if names.len() > TAG_LIMIT {
-            errors.add("tags", format!("are limited to {TAG_LIMIT} per post"));
-        }
+        check_tag_sizes(names, &mut errors);
         for name in names {
-            if name.chars().count() > thread_tag::TAG_NAME_LIMIT {
-                errors.add(
-                    "tags",
-                    format!("must be at most {} characters", thread_tag::TAG_NAME_LIMIT),
-                );
-            } else if !thread_tag::valid_tag_name(name)
+            if name.chars().count() <= thread_tag::TAG_NAME_LIMIT
+                && !thread_tag::valid_tag_name(name)
                 && !(room.board()
                     && crate::BoardTag::canonical_name(conn, room.id, name)?.as_deref()
                         == Some(name.as_str()))
@@ -1682,6 +1676,10 @@ pub fn truncate(text: &str, limit: usize, omission: &str) -> String {
     out
 }
 
+/// Distinct names read from one tag list. Past [`TAG_LIMIT`] the list is refused, so the rest of a
+/// longer one is never looked at.
+const TAG_NAMES_READ: usize = 50;
+
 /// `tag_names=`: stripped, downcased, blanks dropped, deduplicated in order.
 pub fn normalize_tag_names(names: &[String]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
@@ -1689,7 +1687,34 @@ pub fn normalize_tag_names(names: &[String]) -> Vec<String> {
         let name = rails_compat::unicode::downcase(campfire_richtext::ruby::strip(name));
         if !campfire_richtext::ruby::is_blank(&name) && !out.contains(&name) {
             out.push(name);
+            if out.len() == TAG_NAMES_READ {
+                break;
+            }
         }
     }
     out
+}
+
+fn check_tag_sizes(names: &[String], errors: &mut Errors) {
+    if names.len() > TAG_LIMIT {
+        errors.add("tags", format!("are limited to {TAG_LIMIT} per post"));
+    }
+    for name in names {
+        if name.chars().count() > thread_tag::TAG_NAME_LIMIT {
+            errors.add(
+                "tags",
+                format!("must be at most {} characters", thread_tag::TAG_NAME_LIMIT),
+            );
+        }
+    }
+}
+
+/// The normalized names, refused when they're too many or too long. Callers run this before they
+/// take the writer; saving the thread checks again.
+pub fn checked_tag_names(names: &[String]) -> Result<Vec<String>> {
+    let names = normalize_tag_names(names);
+    let mut errors = Errors::default();
+    check_tag_sizes(&names, &mut errors);
+    errors.into_result()?;
+    Ok(names)
 }

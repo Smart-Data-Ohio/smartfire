@@ -3,6 +3,7 @@ use crate::app::AppCtx;
 use crate::controllers::presenters::page::db_error;
 use campfire_db::{OpenRoomGrants, Room, RoomType, User};
 use campfire_kit::{Ctx, Result};
+use std::collections::HashSet;
 
 pub struct RoomChanges {
     pub name: Option<Option<String>>,
@@ -126,6 +127,7 @@ pub async fn revise_members(c: &Ctx, room: &Room, grantee_ids: Vec<i64>) -> Resu
         .write(move |tx| {
             let before = revised.user_ids(tx.conn())?;
             let granted = super::existing_user_ids(tx.conn(), &grantee_ids)?;
+            let grantee_ids: HashSet<i64> = grantee_ids.into_iter().collect();
             let revoked: Vec<i64> = before
                 .iter()
                 .copied()

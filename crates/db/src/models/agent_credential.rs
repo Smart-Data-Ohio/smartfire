@@ -5,6 +5,9 @@ use crate::{Connection, Errors, Result, Timestamp, Tx};
 use rand::RngCore;
 use rusqlite::{Row, params};
 
+/// The longest name a new credential may have.
+pub const NAME_LIMIT: usize = 100;
+
 #[derive(Debug, Clone)]
 pub struct AgentCredential {
     pub id: i64,
@@ -115,7 +118,9 @@ impl AgentCredential {
         a: &NewCredential,
         expiry: &dyn rusqlite::ToSql,
     ) -> Result<i64> {
-        Self::validate(tx.conn(), a, None)?.into_result()?;
+        let mut errors = Self::validate(tx.conn(), a, None)?;
+        errors.limit_length("name", Some(&a.name), None, NAME_LIMIT);
+        errors.into_result()?;
         Ok(tx.conn().query_row("INSERT INTO agent_credentials(agent_id,created_by_id,name,token_digest,token_last_four,expires_at,revoked_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?) RETURNING id",params![a.agent_id,a.created_by_id,a.name,a.token_digest,a.token_last_four,expiry,a.revoked_at,tx.now(),tx.now()],|r|r.get(0))?)
     }
     pub fn create(tx: &Tx<'_>, a: NewCredential) -> Result<Self> {

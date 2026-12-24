@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 pub mod cap_input;
 pub use cap_input::BudgetCapInput;
 
+/// The longest provider or runtime label.
+pub const PROVIDER_LIMIT: usize = 100;
 pub const STATUSES: [&str; 4] = ["idle", "working", "waiting", "failed"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -333,6 +335,24 @@ impl Agent {
                     format!("is too long (maximum is {limit} characters)"),
                 );
             }
+        }
+        let stored: Option<(Option<String>, Option<String>)> = query_one(
+            conn,
+            "SELECT provider,runtime FROM agents WHERE id=?",
+            [exclude],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        let (provider, runtime) = stored.unwrap_or_default();
+        for (field, text, stored) in [
+            ("provider", &a.provider, provider),
+            ("runtime", &a.runtime, runtime),
+        ] {
+            errors.limit_length(
+                field,
+                text.as_deref(),
+                Some(stored.as_deref().unwrap_or("")),
+                PROVIDER_LIMIT,
+            );
         }
         for (field, cap) in [
             ("daily_message_cap", a.daily_message_cap),

@@ -87,6 +87,14 @@ impl Search {
     /// `before_create :set_dedup_key` (`dedup_key ||= query`), the key of the unique
     /// `[user_id, dedup_key]` index.
     fn create(tx: &mut Tx<'_>, user_id: i64, query: &str) -> Result<Self> {
+        let mut errors = crate::Errors::default();
+        errors.limit_length(
+            "query",
+            Some(query),
+            None,
+            super::search_query::SearchQuery::MAX_CHARS,
+        );
+        errors.into_result()?;
         let now = tx.now();
         let id: i64 = tx.conn().query_row_cached(
             r#"INSERT INTO "searches" ("created_at", "dedup_key", "query", "updated_at", "user_id") VALUES (?, ?, ?, ?, ?) RETURNING "id""#,

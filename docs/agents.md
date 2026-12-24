@@ -416,8 +416,9 @@ their minimal profile and are not listed.
 
 ### Fields
 
-`provider` (e.g. "OpenAI"), `runtime` (e.g. "Codex CLI 0.9"), and
-`description` (plain text, max 500 characters) say what the agent is.
+`provider` (e.g. "OpenAI"), `runtime` (e.g. "Codex CLI 0.9"; both max 100
+characters), and `description` (plain text, max 500 characters) say what the
+agent is.
 `status` is the agent's self-reported state, one of `idle`, `working`,
 `waiting` (waiting on a human), or `failed`; `status_note` (max 200
 characters) is a free-text companion, `status_changed_at` records the last

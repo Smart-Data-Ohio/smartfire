@@ -96,6 +96,9 @@ mod push_enrollment_tests;
 #[path = "spa_api_cards_tests.rs"]
 mod api_cards_tests;
 #[cfg(test)]
+#[path = "spa_api_limits_tests.rs"]
+mod api_limits_tests;
+#[cfg(test)]
 #[path = "spa_api_organize_tests.rs"]
 mod api_organize_tests;
 #[cfg(test)]

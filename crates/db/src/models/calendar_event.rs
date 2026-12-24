@@ -18,9 +18,6 @@ pub mod pusher;
 pub mod references;
 pub mod reminders;
 
-/// The longest description an event may be given.
-pub const DESCRIPTION_LIMIT: usize = 10_000;
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct CalendarEvent {
     pub id: i64,
@@ -75,6 +72,33 @@ impl Job for MeetLinkJob {
     const CLASS: &'static str = "Calendar::MeetLinkJob";
 }
 pub use crate::models::room_delete::RemoteDeleteJob;
+
+/// The longest `title` and `description` a write may store.
+pub const TITLE_LIMIT: usize = 255;
+pub const DESCRIPTION_LIMIT: usize = 10_000;
+
+/// Checks an event's texts against what `stored` already holds. Callers run this before they take
+/// the writer; creating or editing the event checks again.
+pub fn validate_lengths(
+    title: Option<&str>,
+    description: Option<&str>,
+    stored: Option<&CalendarEvent>,
+) -> Result<()> {
+    let mut errors = Errors::default();
+    errors.limit_length(
+        "title",
+        title,
+        stored.map(|e| e.title.as_str()),
+        TITLE_LIMIT,
+    );
+    errors.limit_length(
+        "description",
+        description,
+        stored.map(|e| e.description.as_deref().unwrap_or("")),
+        DESCRIPTION_LIMIT,
+    );
+    errors.into_result()
+}
 
 impl CalendarEvent {
     pub(super) fn from_row(row: &Row<'_>) -> rusqlite::Result<Self> {
@@ -262,20 +286,7 @@ impl CalendarEvent {
     /// All create validations from app/models/event.rb. Series ids cannot be supplied by
     /// callers; only materialization can construct a follower.
     pub fn validate(conn: &Connection, a: &NewCalendarEvent) -> Result<Errors> {
-        let mut errors = Self::validate_fields(conn, a, true, true)?;
-        Self::validate_description(&mut errors, None, a.description.as_deref());
-        Ok(errors)
-    }
-
-    /// Refuses a description over `DESCRIPTION_LIMIT`, unless the event already holds one as long.
-    fn validate_description(errors: &mut Errors, old: Option<&str>, new: Option<&str>) {
-        let length = |text: Option<&str>| text.unwrap_or_default().chars().count();
-        if length(new) > DESCRIPTION_LIMIT.max(length(old)) {
-            errors.add(
-                "description",
-                format!("is too long (maximum is {DESCRIPTION_LIMIT} characters)"),
-            );
-        }
+        Self::validate_fields(conn, a, true, true)
     }
 
     fn validate_fields(
@@ -346,11 +357,12 @@ impl CalendarEvent {
                         "recurrence_until",
                         "must be at most one year after the start date",
                     );
-                }
-                let count =
-                    recurrence::slots(a.starts_at, None, &a.time_zone, rule, Some(until)).len();
-                if count > recurrence::MAX_OCCURRENCES {
-                    errors.add("recurrence_until",format!("would create {count} occurrences (maximum 52); pick an earlier end date"));
+                } else {
+                    let count =
+                        recurrence::slots(a.starts_at, None, &a.time_zone, rule, Some(until)).len();
+                    if count > recurrence::MAX_OCCURRENCES {
+                        errors.add("recurrence_until",format!("would create {count} occurrences (maximum 52); pick an earlier end date"));
+                    }
                 }
             }
         }
@@ -389,6 +401,11 @@ impl CalendarEvent {
             attributes.recurrence_rule = attributes
                 .recurrence_rule
                 .filter(|s| !campfire_richtext::ruby::is_blank(s));
+            validate_lengths(
+                Some(&attributes.title),
+                attributes.description.as_deref(),
+                None,
+            )?;
             Self::validate(tx.conn(), &attributes)?.into_result()?;
             let mut event = Self::insert(tx, &attributes, None)?;
             if let Some(rule) = &attributes.recurrence_rule {

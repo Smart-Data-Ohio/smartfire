@@ -2,6 +2,7 @@
 //! Only adapter coercion, board authorization and payload rendering live here.
 use super::{attribute_string, mcp::blank, reads::lookup_ids, ruby_i64};
 use crate::{app::AppCtx, concerns, controllers::presenters::page::db_error};
+use campfire_db::models::channel_thread::normalized_tag_value;
 use campfire_db::models::{
     agent_access, agent_payloads, agent_reading,
     agent_service::ServiceResult,
@@ -37,14 +38,46 @@ fn saved(outcome: agent_work::Outcome<ChannelThread>) -> Written {
     }
 }
 
+/// The operation's lists, normalized before its write takes the only writer. The service refuses
+/// one that's too long, after its access checks.
+fn normalize_lists(operation: &str, args: &mut Value, rest: bool) -> HandoffPackage {
+    // The service reads a missing or false list as an empty one.
+    let list = |name| {
+        args.get(name)
+            .filter(|list| **list != Value::Bool(false))
+            .cloned()
+            .unwrap_or_default()
+    };
+    match operation {
+        "create_board_post" | "update_work" | "update_board_post" => {
+            if let Some(tags) = args.get("tags").map(normalized_tag_value) {
+                args["tags"] = tags;
+            }
+            HandoffPackage::default()
+        }
+        "handoff_work" => HandoffPackage {
+            summary: if rest {
+                json_value_to_s(&args["summary"])
+            } else {
+                attribute_string(args.get("summary")).unwrap_or_default()
+            },
+            links: list("links"),
+            open_questions: list("open_questions"),
+        }
+        .normalized(),
+        _ => HandoffPackage::default(),
+    }
+}
+
 pub(super) async fn operation(
     c: &Ctx,
     agent_id: i64,
     operation: &str,
-    args: Value,
+    mut args: Value,
     rest: bool,
 ) -> Result<ServiceResult> {
     let creating = operation == "create_board_post";
+    let package = normalize_lists(operation, &mut args, rest);
     let operation = operation.to_owned();
     let audit = audit_log::Context {
         actor: concerns::current_user(c).map(Into::into),
@@ -95,10 +128,6 @@ pub(super) async fn operation(
                 let receiver=if raw.is_array() {
                     tx.conn().query_row("SELECT id FROM agents WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id LIMIT 1",[json!(lookup_ids(raw)).to_string()],|row|row.get::<_,i64>(0)).optional()?.unwrap_or(0)
                 }else {lookup_ids(raw).first().copied().unwrap_or_else(||ruby_i64(raw))};
-                let package=HandoffPackage {
-                    summary:if rest {json_value_to_s(&args["summary"])} else {attribute_string(args.get("summary")).unwrap_or_default()},
-                    links:args["links"].clone(),open_questions:args["open_questions"].clone(),
-                };
                 Ok(match agent_work::handoff_work(tx,&agent,id,receiver,package,&audit)? {
                     agent_work::Outcome::Success{payload,status}=>Written::Saved{id:payload.thread.id,status,handoff:Some(payload.handoff)},
                     agent_work::Outcome::Denied(denial)=>Written::Denied(denial),

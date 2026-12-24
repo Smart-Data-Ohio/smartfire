@@ -375,6 +375,7 @@ pub fn resolve(
                 } else {
                     format!("{} +{}", names[..3].join(", "), names.len() - 3)
                 };
+                let name = User::clip(&name, campfire_db::room::NAME_LIMIT);
                 let room = Room::create(tx, RoomType::Closed, Some(&name), run.user_id)?;
                 room.grant_to(tx, &members)?;
                 record_memberships(tx, run, c, &room, users, member_ids, false)?;
@@ -416,6 +417,7 @@ pub fn resolve(
                 .map(str::trim)
                 .filter(|name| !name.is_empty())
                 .map_or_else(|| channel_name(c), str::to_owned);
+            let name = User::clip(&name, campfire_db::room::NAME_LIMIT);
             let room = Room::create(tx, room_type(c), Some(&name), run.user_id)?;
             let members = mapped_members(member_ids, users);
             let mut grants = if room.open() {

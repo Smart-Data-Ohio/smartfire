@@ -341,7 +341,7 @@ async fn new_post(c: &mut Ctx) -> Result {
 
 /// The receipt kind for a board post made with a `clientPostId`.
 /// The longest `clientPostId` honoured.
-const CLIENT_POST_ID_LIMIT: usize = 255;
+pub(crate) const CLIENT_POST_ID_LIMIT: usize = 255;
 
 /// A client id is a board creation receipt only when it names this creator's board opener.
 fn duplicate(
@@ -455,6 +455,8 @@ async fn create_post(c: &mut Ctx) -> Result {
             validation("name", "is too long (maximum is 100 characters)"),
         ));
     }
+    let tags =
+        campfire_db::models::channel_thread::checked_tag_names(&input.tags).map_err(db_error)?;
     // A new post has no messages yet, so its opener cannot reply on that conversation.
     if message
         .as_ref()
@@ -587,7 +589,7 @@ async fn create_post(c: &mut Ctx) -> Result {
                     name: Some(input.name),
                     work_status: Some(crate::work::stored_status(input.status).to_string()),
                     work_owner_id: input.owner_id,
-                    tag_names: Some(input.tags),
+                    tag_names: Some(tags),
                     client_post_id: post_key,
                     ..Default::default()
                 },

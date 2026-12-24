@@ -3,7 +3,7 @@
 //! retained `/first_run` goes to the SPA's page.
 
 use campfire_api_types::{FirstRunState, FirstRunSubmission};
-use campfire_db::{Account, FirstRun, PasswordDigest};
+use campfire_db::{Account, FirstRun, PasswordDigest, User};
 use campfire_kit::{Ctx, Error, Result, StatusCode, format, halt};
 use campfire_people::controllers::auth::{self, ResponseMode};
 
@@ -113,6 +113,14 @@ async fn set_up(c: &mut Ctx, submission: Submission, mode: ResponseMode) -> Resu
         avatar,
     } = submission;
     let password = password.filter(|s| !s.is_empty());
+    // The account row below outlives a refused administrator, so refuse one first.
+    if let Err(campfire_db::Error::RecordInvalid(errors)) = User::validate_lengths(
+        name.as_deref().unwrap_or(""),
+        email_address.as_deref(),
+        None,
+    ) {
+        return mode.invalid(c, &errors);
+    }
     // Rails commits Account.create! before building/saving the room and its creator.
     // A later failure leaves the account present, so subsequent first runs redirect.
     match c

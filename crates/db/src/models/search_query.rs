@@ -113,6 +113,15 @@ fn next_midnight(date: Date, zone: &TimeZone) -> Option<Timestamp> {
     midnight(date.checked_add(jiff::Span::new().days(1)).ok()?, zone)
 }
 impl SearchQuery {
+    /// The longest query, in characters, which also keeps its SQL (one term per word and name
+    /// filter) well inside SQLite's limits. The parser reads no further; callers that can refuse one
+    /// check [`Self::too_long`] first.
+    pub const MAX_CHARS: usize = 500;
+
+    pub fn too_long(raw: &str) -> bool {
+        raw.chars().nth(Self::MAX_CHARS).is_some()
+    }
+
     /// The pinned Rails grammar, with unrecognized operators left as literal text.
     pub fn parse(raw: &str) -> Self {
         Self::parse_with_operators(raw, false)
@@ -128,6 +137,11 @@ impl SearchQuery {
             raw: raw.into(),
             ..Default::default()
         };
+        // Each operator copies the query for its chip.
+        let raw = raw
+            .char_indices()
+            .nth(Self::MAX_CHARS)
+            .map_or(raw, |(end, _)| &raw[..end]);
         let mut remaining = raw.to_string();
         for captures in OPERATORS.captures_iter(raw) {
             let token = &captures[1];

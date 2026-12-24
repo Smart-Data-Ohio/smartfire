@@ -127,6 +127,9 @@ const SELECT_FOR_USER: &str = r#"SELECT "rooms".* FROM "rooms" INNER JOIN "membe
 /// `Rooms::Direct::MAX_MEMBERS`: ad hoc group DMs hold at most this many members.
 pub const DIRECT_MAX_MEMBERS: usize = 10;
 
+/// The longest name a write may store. Everyone's sidebar loads the names of its rooms.
+pub const NAME_LIMIT: usize = 100;
+
 /// Audio targets in bits per second: the existing 48 kbps preset plus Discord tiers.
 /// These are room policy, not a promise of codec or device support.
 pub const VOICE_BITRATES: [i64; 6] = [48_000, 64_000, 96_000, 128_000, 256_000, 384_000];
@@ -363,6 +366,14 @@ impl Room {
         )
     }
 
+    /// Checks a name being written over `stored`. Callers run this before they take the writer;
+    /// saving the room checks again.
+    pub fn validate_name(name: Option<&str>, stored: Option<&str>) -> Result<()> {
+        let mut errors = Errors::default();
+        errors.limit_length("name", name, Some(stored.unwrap_or("")), NAME_LIMIT);
+        errors.into_result()
+    }
+
     fn insert(
         tx: &mut Tx<'_>,
         room_type: RoomType,
@@ -371,9 +382,7 @@ impl Room {
         direct_member_key: Option<&str>,
         grants: OpenRoomGrants,
     ) -> Result<Self> {
-        if room_type == RoomType::Direct {
-            crate::models::direct_room::validate_name(name)?;
-        }
+        Self::validate_name(name, None)?;
         let now = tx.now();
         let id: i64 = tx.conn().query_row_cached(
             r#"INSERT INTO "rooms" ("created_at", "creator_id", "direct_member_key", "name", "type", "updated_at") VALUES (?, ?, ?, ?, ?, ?) RETURNING "id""#,
@@ -744,10 +753,8 @@ impl Room {
             errors.add("type", "can't be changed for a direct room");
             return errors.into_result();
         }
-        if self.direct() {
-            crate::models::direct_room::validate_name(
-                name.as_ref().unwrap_or(&self.name).as_deref(),
-            )?;
+        if let Some(name) = &name {
+            Self::validate_name(name.as_deref(), self.name.as_deref())?;
         }
         if name.is_none() && room_type.is_none() {
             return Ok(());
@@ -1104,7 +1111,7 @@ impl Room {
     pub fn regenerate_inbound_email_token(&mut self, tx: &Tx<'_>) -> Result<String> {
         // `update!` validates the existing direct name too; rotation changes neither type nor icon.
         if self.direct() {
-            crate::models::direct_room::validate_name(self.name.as_deref())?;
+            Self::validate_name(self.name.as_deref(), None)?;
         }
         loop {
             let token = hex::encode(rand::random::<[u8; 16]>());

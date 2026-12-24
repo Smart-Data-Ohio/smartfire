@@ -1800,8 +1800,29 @@ mod modal {
             .unwrap();
         let listing = read_catalog(&mut admin, ADMIN).await;
         assert_eq!(listing["channels"][0]["lockedRoomId"], Value::Null);
+        let mut long_name = form.clone();
+        long_name["channels"][0]["name"] = json!("n".repeat(101));
+        refused(
+            &mut admin,
+            Method::POST,
+            START_ADMIN,
+            long_name,
+            "#hq: the room name is too long (maximum is 100 characters).",
+        )
+        .await;
         let started: api::SlackRunChange = spa(&mut admin, Method::POST, START_ADMIN, form).await;
         let id = started.run.id;
+        // A run started before names were limited keeps the start of a longer one.
+        a.db()
+            .write(move |tx| {
+                tx.conn().execute(
+                    "UPDATE slack_imports SET options=json_set(options,'$.channel_names.CGEN',?) WHERE id=?",
+                    params!["n".repeat(150), id],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
         let result = drive_import(&a, id).await;
         assert_eq!(result.stats["counts"]["messages"], 2);
         assert_eq!(result.stats["conversations"][1]["target"]["action"], "skip");
@@ -1816,7 +1837,14 @@ mod modal {
                     .message
                     .contains("Channel visibility or archive state changed")
         }));
-        assert_ne!(page.run.imported_rooms[0].room_id, room);
+        let imported = page.run.imported_rooms[0].room_id;
+        assert_ne!(imported, room);
+        let name = a
+            .db()
+            .read(move |conn| Ok(Room::find(conn, imported)?.name))
+            .await
+            .unwrap();
+        assert_eq!(name, Some("n".repeat(100)));
         assert!(
             server.received.lock().unwrap().iter().all(|request| {
                 !request

@@ -102,7 +102,7 @@ pub fn begin_destroy(tx: &mut Tx<'_>, room: &Room, config: &HuddleConfig) -> Res
 }
 fn validate_room(tx: &Tx<'_>, room: &Room) -> Result<()> {
     if room.direct() {
-        crate::models::direct_room::validate_name(room.name.as_deref())?;
+        Room::validate_name(room.name.as_deref(), None)?;
     }
     let mut errors = Errors::default();
     if crate::User::find_by_id(tx.conn(), room.creator_id)?.is_none() {

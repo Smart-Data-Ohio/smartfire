@@ -2,6 +2,7 @@
 use crate::integrations::{linkedin, twitter};
 use campfire_richtext::uri;
 use regex::Regex;
+use std::collections::HashSet;
 use std::sync::LazyLock;
 
 static URL_PATTERN: LazyLock<Regex> =
@@ -103,15 +104,18 @@ pub fn special_url(url: &str) -> bool {
 
 pub fn clean_candidate(url: &str) -> &str {
     let mut cleaned = url;
+    // Counted once: the only brackets dropped below are closers, each lowering its own count.
+    let mut unopened = [('(', ')'), ('[', ']')].map(|(opener, closer)| {
+        let closers = url.matches(closer).count();
+        (closer, closers.saturating_sub(url.matches(opener).count()))
+    });
     loop {
         let before = cleaned;
         cleaned = cleaned.trim_end_matches(['.', ',', ';', ':', '!', '?', '}']);
-        for (opener, closer) in [('(', ')'), ('[', ']')] {
-            while cleaned.ends_with(closer)
-                && cleaned.chars().filter(|c| *c == closer).count()
-                    > cleaned.chars().filter(|c| *c == opener).count()
-            {
+        for (closer, unopened) in &mut unopened {
+            while *unopened > 0 && cleaned.ends_with(*closer) {
                 cleaned = &cleaned[..cleaned.len() - 1];
+                *unopened -= 1;
             }
         }
         if cleaned == before {
@@ -121,11 +125,12 @@ pub fn clean_candidate(url: &str) -> &str {
 }
 
 pub fn suppressed_urls(sources: &[&str]) -> Vec<String> {
+    let mut seen = HashSet::new();
     let mut suppressed = Vec::new();
     for source in sources {
         for matched in SUPPRESSED_PATTERN.captures_iter(source) {
             if let Some(url) = normalize_url(clean_candidate(&matched[1]))
-                && !suppressed.contains(&url)
+                && seen.insert(url.clone())
             {
                 suppressed.push(url);
             }
@@ -135,13 +140,16 @@ pub fn suppressed_urls(sources: &[&str]) -> Vec<String> {
 }
 
 pub fn extract(text: &str, suppressed: &[String]) -> Vec<String> {
+    let suppressed: HashSet<&str> = suppressed.iter().map(String::as_str).collect();
     let mut urls = Vec::new();
     for matched in URL_PATTERN.find_iter(text) {
         let candidate = clean_candidate(matched.as_str());
         let Some(normalized) = normalize_url(candidate) else {
             continue;
         };
-        if urls.contains(&normalized) || suppressed.contains(&normalized) || special_url(candidate)
+        if urls.contains(&normalized)
+            || suppressed.contains(normalized.as_str())
+            || special_url(candidate)
         {
             continue;
         }
@@ -165,6 +173,47 @@ pub fn first_seen_url(text: &str, normalized: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every short tail of brackets and punctuation, against the rule as stated: drop trailing
+    /// punctuation, and a closing bracket while closers outnumber openers in what is left.
+    #[test]
+    fn clean_candidate_drops_unopened_brackets_and_punctuation() {
+        fn stated(url: &str) -> &str {
+            let Some(last) = url.chars().last() else {
+                return url;
+            };
+            let count = |bracket| url.chars().filter(|c| *c == bracket).count();
+            let dropped = match last {
+                ')' => count(')') > count('('),
+                ']' => count(']') > count('['),
+                _ => ".,;:!?}".contains(last),
+            };
+            if dropped {
+                stated(&url[..url.len() - 1])
+            } else {
+                url
+            }
+        }
+        let marks = ['(', ')', '[', ']', '.', 'a'];
+        for n in 0..marks.len().pow(6) {
+            let tail: String = (0..6u32)
+                .map(|place| marks[n / marks.len().pow(place) % marks.len()])
+                .collect();
+            let url = format!("https://example.com/{tail}");
+            assert_eq!(clean_candidate(&url), stated(&url), "{url}");
+        }
+    }
+
+    /// The brackets are counted once, so a long run costs one pass.
+    #[test]
+    fn clean_candidate_reads_a_long_run_of_brackets() {
+        let run = 1_000_000;
+        let url = format!("https://example.com/(a{}", ")".repeat(run));
+        assert_eq!(clean_candidate(&url), "https://example.com/(a)");
+        let mixed = format!("https://example.com/a{}", ")]".repeat(run));
+        assert_eq!(clean_candidate(&mixed), "https://example.com/a");
+    }
+
     #[test]
     fn ws15e_link_url_policy_matches_rails() {
         let vectors: serde_json::Value =

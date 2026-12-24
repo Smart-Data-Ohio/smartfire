@@ -174,6 +174,7 @@ function FirstRunForm({ flash }: { readonly flash: SignedOutFlash | null }) {
           autoComplete="name"
           data-1p-ignore
           value={name}
+          maxLength={100}
           onChange={(event) => setName(event.target.value)}
         />
         <TextField
