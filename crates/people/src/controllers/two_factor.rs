@@ -29,7 +29,8 @@ fn scalar(c: &Ctx, name: &'static str) -> String {
 fn profile(c: &mut Ctx, mode: ResponseMode) -> Result {
     mode.navigate(c, &c.url_for("/users/me/profile"))
 }
-/// IP and per-user limits share the app's WS4 in-process store, as Rails does.
+/// IP and per-user limits share the app's WS4 in-process store, as Rails does. Without a user only
+/// the IP limit applies, so visitors don't use up one another's tries.
 fn limited(
     c: &mut Ctx,
     scope: &'static str,
@@ -38,11 +39,13 @@ fn limited(
 ) -> Result<bool> {
     let ip = RateLimit::new(scope, 10, SignedDuration::from_mins(3));
     let user = RateLimit::new(scope, 10, SignedDuration::from_mins(15)).named(name);
-    Ok(c.rate_limited(&ip, None)?
-        || c.rate_limited(
-            &user,
-            Some(&user_id.map(|id| id.to_string()).unwrap_or_default()),
-        )?)
+    if c.rate_limited(&ip, None)? {
+        return Ok(true);
+    }
+    match user_id {
+        Some(id) => c.rate_limited(&user, Some(&id.to_string())),
+        None => Ok(false),
+    }
 }
 pub fn no_store(c: &mut Ctx) {
     c.no_store();
@@ -429,6 +432,33 @@ pub async fn challenge_create_json(c: &mut Ctx) -> Result {
     auth::complete(c, result)
 }
 
+/// Records that the person waiting at the challenge is out of tries, once per window.
+async fn record_limited_challenge(c: &mut Ctx, user: &User) -> Result<()> {
+    let recorded = RateLimit::new("two_factor/challenges", 1, SignedDuration::from_mins(15));
+    if c.rate_limited(&recorded.named("audit"), Some(&user.id.to_string()))? {
+        return Ok(());
+    }
+    let method = concerns::session_keys::two_factor_pending_method(c.session());
+    let mut context = audit_context(c)?;
+    context.actor = Some(Actor::from(user));
+    c.app()
+        .db
+        .write(move |tx| {
+            AuditLog::record(
+                tx,
+                NewAuditLog {
+                    action: "sign_in.two_factor.failure".into(),
+                    changes: Some(json!({"method":method,"rate_limited":true})),
+                    ..Default::default()
+                },
+                &context,
+            )?;
+            Ok(())
+        })
+        .await
+        .map_err(Error::internal)
+}
+
 async fn challenge_create_response(c: &mut Ctx, mode: ResponseMode) -> Result {
     auth::before_actions(
         c,
@@ -446,26 +476,9 @@ async fn challenge_create_response(c: &mut Ctx, mode: ResponseMode) -> Result {
     let id = concerns::session_keys::two_factor_pending_user_id(c.session(), now);
     if limited(c, "two_factor/challenges", "per-user", id)? {
         no_store(c);
-        let user = concerns::two_factor_pending_user(c).await?;
-        let method = concerns::session_keys::two_factor_pending_method(c.session());
-        let context = audit_context(c)?;
-        c.app()
-            .db
-            .write(move |tx| {
-                AuditLog::record(
-                    tx,
-                    NewAuditLog {
-                        action: "sign_in.two_factor.failure".into(),
-                        actor: user.as_ref().map(Actor::from),
-                        changes: Some(json!({"method":method,"rate_limited":true})),
-                        ..Default::default()
-                    },
-                    &context,
-                )?;
-                Ok(())
-            })
-            .await
-            .map_err(Error::internal)?;
+        if let Some(user) = concerns::two_factor_pending_user(c).await? {
+            record_limited_challenge(c, &user).await?;
+        }
         c.flash()
             .now("alert", "Too many attempts. Try again in a few minutes.");
         return render_challenge(c, StatusCode::TOO_MANY_REQUESTS, mode).await;

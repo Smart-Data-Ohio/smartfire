@@ -16,7 +16,7 @@ history. There are no foreign keys from the log to users or targets.
 | Area | Actions |
 | --- | --- |
 | Sign-in | `session.sign_in.success`, `session.sign_in.failure` (password, Google, transfer, password reset link). Failures collapse per IP and email label inside a 5-minute window, with a per-IP cap of 20 rows per window; past the cap the latest row's `suppressed_count` counts the rest. |
-| Two-step | `sign_in.two_factor.failure` (wrong code at the challenge), `sign_in.two_factor.lockout` (challenge locked after 5 wrong codes), `two_factor.enable`, `two_factor.disable`, `two_factor.reset`, `two_factor.backup_codes.regenerate`, `two_factor.reauthenticate` (Google step-up for sensitive self-service), `two_factor.devices.revoke_all`. Codes and secrets never reach the log. |
+| Two-step | `sign_in.two_factor.failure` (wrong code at the challenge; with `rate_limited`, once per person in 15 minutes when they are out of attempts), `sign_in.two_factor.lockout` (challenge locked after 5 wrong codes), `two_factor.enable`, `two_factor.disable`, `two_factor.reset`, `two_factor.backup_codes.regenerate`, `two_factor.reauthenticate` (Google step-up for sensitive self-service), `two_factor.devices.revoke_all`. Codes and secrets never reach the log. |
 | Sessions | `session.revoke` (one session, with its id), `session.revoke_others` (with the count) |
 | Sudo | `sudo.confirm.success`, `sudo.confirm.failure` (with the verifier: password, google, totp) |
 | Members | `user.create` (Google-provisioned), `user.email.change`, `user.password.change`, `user.password.reset` (a reset link, by the member themself), `user.role.change`, `user.ban`, `user.unban`, `user.deactivate`, `user.sign_in_link.create` (an administrator makes a sign-in link for a member) |
