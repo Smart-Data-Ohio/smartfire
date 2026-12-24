@@ -16,6 +16,9 @@ export function isOauthPath(pathname: string): boolean {
   return oauthCallbacks.has(pathname.replace(/\.[^/.]+$/u, "")) || pathname.startsWith("/oauth/");
 }
 
+/** Where uploaded files are opened and downloaded. */
+export const FILES_PATH = "/rails/active_storage/";
+
 /** Propshaft's classic asset names end in a hexadecimal content fingerprint. */
 export function isClassicAsset(path: string): boolean {
   return /^\/assets\/.+-[a-f0-9]{8,}\.[^/]+$/.test(path);
@@ -40,7 +43,8 @@ export function requestPolicy(
 
   // A navigation always asks the server, even when it names offline.html itself.
   if (request.mode === "navigate") {
-    if (isOauthPath(url.pathname)) {
+    // WebKit drops some downloads that come through a worker, and an open file needs nothing of it.
+    if (isOauthPath(url.pathname) || url.pathname.startsWith(FILES_PATH)) {
       return "network";
     }
 

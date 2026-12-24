@@ -1,4 +1,4 @@
-import { OAUTH_NAVIGATION_PATHS } from "./policy.ts";
+import { FILES_PATH, OAUTH_NAVIGATION_PATHS } from "./policy.ts";
 import type { WorkerBuild } from "./runtime.ts";
 
 type WorkerRequest =
@@ -10,7 +10,7 @@ export interface NetworkRoute {
   readonly source: "network";
 }
 
-export interface OAuthNetworkRoute {
+export interface NavigationNetworkRoute {
   readonly condition: {
     readonly requestMethod: "GET";
     readonly requestMode: "navigate";
@@ -19,14 +19,14 @@ export interface OAuthNetworkRoute {
   readonly source: "network";
 }
 
-export type StaticRoute = OAuthNetworkRoute | NetworkRoute;
+export type StaticRoute = NavigationNetworkRoute | NetworkRoute;
 
 interface RoutingInstallEvent extends Event {
   addRoutes?(route: StaticRoute | readonly StaticRoute[]): Promise<void>;
 }
 
 /** OAuth start and callback navigations bypass the worker completely so state is never intercepted. */
-export function oauthNetworkRoutes(origin: string): readonly OAuthNetworkRoute[] {
+export function oauthNetworkRoutes(origin: string): readonly NavigationNetworkRoute[] {
   const patterns = [
     // `{.:format}?` also matches the routes' optional Rails format suffix (`.json`).
     ...OAUTH_NAVIGATION_PATHS.map((path) => `${new URL(path, origin).href}{.:format}?`),
@@ -37,6 +37,18 @@ export function oauthNetworkRoutes(origin: string): readonly OAuthNetworkRoute[]
     condition: { requestMethod: "GET", requestMode: "navigate", urlPattern },
     source: "network",
   }));
+}
+
+/** Opening or downloading an uploaded file bypasses the worker, so the browser does all of it. */
+export function fileNetworkRoute(origin: string): NavigationNetworkRoute {
+  return {
+    condition: {
+      requestMethod: "GET",
+      requestMode: "navigate",
+      urlPattern: `${new URL(FILES_PATH, origin).href}*`,
+    },
+    source: "network",
+  };
 }
 
 /** Pass-through requests reach the network without waking the worker during a script swap. */
@@ -65,9 +77,9 @@ export function networkRoute(origin: string, build: WorkerBuild): NetworkRoute {
   return { condition: { not: { or: handled } }, source: "network" };
 }
 
-/** All static routes in evaluation order: OAuth bypasses first, then the general pass-through. */
+/** All static routes in evaluation order: OAuth and file bypasses first, then the general pass-through. */
 export function staticRoutes(origin: string, build: WorkerBuild): readonly StaticRoute[] {
-  return [...oauthNetworkRoutes(origin), networkRoute(origin, build)];
+  return [...oauthNetworkRoutes(origin), fileNetworkRoute(origin), networkRoute(origin, build)];
 }
 
 /** addRoutes must be called synchronously during install, before its first awaited work. */

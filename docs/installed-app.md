@@ -30,7 +30,9 @@ names; identical builds produce the same version. No list is maintained by hand.
 The SPA worker handles only same-origin GET requests:
 
 - Precached assets use cache first, including assets retained from the previous build.
-- Navigations use the network. Only a failed network request falls back to the
+- Opening or downloading an uploaded file (`/rails/active_storage/`) and the OAuth pages are
+  left to the browser.
+- Other navigations use the network. Only a failed network request falls back to the
   precached offline page. Navigation responses and the authenticated shell are
   never cached.
 - Retained media under `/assets/` retain cache-first runtime caching.
@@ -89,6 +91,20 @@ cleanup keeps `smartfire-spa-*` caches, and it answers `/app/assets/` requests f
 them (ignoring Vary, like the SPA worker) before falling back to the network. It
 never writes to those caches. An SPA tab still open on an older build can keep
 loading its unloaded chunks after the SPA is disabled.
+
+## Saving files
+
+`frontend/src/features/files/save-file.ts` saves every file: attachments, backup codes, the audit
+log export and templates. Browsers follow a download link. An app opened from the iPhone or iPad
+Home Screen can't: the link does nothing, or shows an "Open in…" page with no way back
+([WebKit 290847](https://bugs.webkit.org/show_bug.cgi?id=290847)). There the app fetches the file
+and opens the share sheet, where "Save to Files" or "Save Image" keeps it. When the file takes so
+long that iOS no longer counts the tap, a toast with a "Save" button opens the sheet instead, and
+stays until it's used or dismissed.
+
+The server sends most files as downloads, so opening one there would leave a white page over the
+app. Only common images and PDFs open in a view of their own (`VIEWABLE`); the name of any other
+file opens the share sheet too.
 
 ## Notifications
 

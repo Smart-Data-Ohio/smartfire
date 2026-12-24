@@ -67,15 +67,3 @@ export function fitWithin(
 
   return { width: Math.round(width * scale), height: Math.round(height * scale) };
 }
-
-/** Downloads through a throwaway link, so the browser saves instead of navigating. */
-export function download(url: string, filename: string): void {
-  const link = document.createElement("a");
-
-  link.href = url;
-  link.download = filename;
-  link.rel = "noopener";
-  document.body.append(link);
-  link.click();
-  link.remove();
-}

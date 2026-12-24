@@ -3,6 +3,7 @@
 import { URLPattern } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
+  fileNetworkRoute,
   installNetworkRoute,
   type NetworkRoute,
   networkRoute,
@@ -78,6 +79,22 @@ describe("service worker static network route", () => {
         path,
       ).toBe(false);
     }
+  });
+
+  it("bypasses opening and downloading an uploaded file ahead of the general route", () => {
+    const { condition, source } = fileNetworkRoute(origin);
+    const pattern = new URLPattern(condition.urlPattern);
+
+    expect(source).toBe("network");
+    expect(condition.requestMode).toBe("navigate");
+    expect(
+      pattern.test(
+        `${origin}/rails/active_storage/blobs/redirect/signed/a.md?disposition=attachment`,
+      ),
+    ).toBe(true);
+    expect(pattern.test(`${origin}/rails/active_storage/disk/signed/a.md`)).toBe(true);
+    expect(pattern.test(`${origin}/app/r/1`)).toBe(false);
+    expect(staticRoutes(origin, build).at(-2)).toEqual(fileNetworkRoute(origin));
   });
 
   it.each([

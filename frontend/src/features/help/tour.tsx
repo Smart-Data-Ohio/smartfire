@@ -14,6 +14,7 @@ import { useReducedMotion } from "../../motion/reduced-motion.ts";
 import { useStore } from "../../store/store.ts";
 import { completeTour } from "../../sync/settings.ts";
 import { Button } from "../../ui/button.tsx";
+import { closeModal, openModal } from "../../ui/modal.ts";
 import { usePhoneLayout } from "../panes/use-right-pane.ts";
 import { type Box, cardPosition, dockFor, sameBox } from "./tour-placement.ts";
 import { createTour, useTourState } from "./tour-state.ts";
@@ -147,16 +148,10 @@ function TourCallout({ dialogRef, state, step, index, count }: TourCalloutProps)
 
     const opener = document.activeElement;
 
-    if ("showModal" in dialog && !dialog.open) {
-      dialog.showModal();
-    } else {
-      dialog.setAttribute("open", "");
-    }
+    openModal(dialog);
 
     return () => {
-      if ("close" in dialog && dialog.open) {
-        dialog.close();
-      }
+      closeModal(dialog);
 
       duringAppFocus(() => {
         if (opener instanceof HTMLElement && opener !== document.body && opener.isConnected) {

@@ -14,6 +14,8 @@ export interface ToastInput {
   readonly description?: string;
   readonly tone?: ToastTone;
   readonly action?: ToastAction;
+  /** Stays until it's dismissed: it waits for something, or for someone. */
+  readonly persist?: boolean;
 }
 
 export interface ToastRecord extends ToastInput {

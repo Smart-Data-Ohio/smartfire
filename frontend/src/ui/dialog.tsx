@@ -12,6 +12,7 @@ import { COARSE_QUERY, PHONE_QUERY } from "../lib/breakpoints.ts";
 import { duringAppFocus } from "../lib/reader-focus.ts";
 import { usePresence } from "../motion/presence.ts";
 import { IconButton } from "./icon-button.tsx";
+import { closeModal, openModal } from "./modal.ts";
 import "./dialog.css";
 
 interface DialogProps {
@@ -54,7 +55,7 @@ const FOCUSABLE = [
 
 function focusables(root: HTMLElement): HTMLElement[] {
   return [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
-    (element) => element.closest("[hidden], [inert], [popover]") === null,
+    (element) => element.closest("[hidden], [inert], [popover]:not(.toaster)") === null,
   );
 }
 
@@ -323,18 +324,12 @@ export function Dialog({
 
     const opener = document.activeElement;
 
-    if ("showModal" in dialog && !dialog.open) {
-      dialog.showModal();
-    } else {
-      dialog.setAttribute("open", "");
-    }
+    openModal(dialog);
 
     initialFocus(dialog).focus();
 
     return () => {
-      if ("close" in dialog && dialog.open) {
-        dialog.close();
-      }
+      closeModal(dialog);
 
       // The body isn't an opener (a dialog that opened with the page): use the fallback instead.
       // Restoring focus is the app's, even when Escape or the close click was a moment ago.

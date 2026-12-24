@@ -4,8 +4,9 @@ import { lazyForUpdate as lazy } from "../../service-worker/lazy.ts";
 import type { PendingAttachment } from "../../store/model.ts";
 import { IconButton } from "../../ui/icon-button.tsx";
 import { Icon } from "../../ui/icons/icon.tsx";
+import { followFileLink, openFile, saveUrl } from "../files/save-file.ts";
 import { FileSpoiler, SpoilerCover } from "./file-spoiler.tsx";
-import { download, fileIcon, fileKind, fitWithin, formatBytes } from "./format.ts";
+import { fileIcon, fileKind, fitWithin, formatBytes } from "./format.ts";
 
 /** The lightbox loads the first time someone opens an image. */
 const Lightbox = lazy(() => import("./lightbox.tsx"));
@@ -100,14 +101,14 @@ function ImageFrame({
           label={`Download ${attachment.filename}`}
           size="sm"
           tooltipPlacement="bottom"
-          onClick={() => download(attachment.downloadUrl, attachment.filename)}
+          onClick={() => saveUrl(attachment.downloadUrl, attachment.filename)}
         />
         <IconButton
           icon="external-link"
           label={`Open original ${attachment.filename}`}
           size="sm"
           tooltipPlacement="bottom"
-          onClick={() => window.open(attachment.url, "_blank", "noopener")}
+          onClick={() => openFile(attachment)}
         />
       </div>
     </div>
@@ -167,6 +168,7 @@ function FileAttachment({ attachment }: { readonly attachment: Attachment }) {
             target="_blank"
             rel="noopener noreferrer"
             title={attachment.filename}
+            onClick={(event) => followFileLink(event, attachment)}
           >
             {attachment.filename}
           </a>
@@ -179,7 +181,7 @@ function FileAttachment({ attachment }: { readonly attachment: Attachment }) {
           icon="download"
           label={`Download ${attachment.filename}`}
           size="sm"
-          onClick={() => download(attachment.downloadUrl, attachment.filename)}
+          onClick={() => saveUrl(attachment.downloadUrl, attachment.filename)}
         />
       </div>
       {audio ? (
