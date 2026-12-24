@@ -31,6 +31,50 @@ fn security_configuration_requires_smtp_sender_and_origin() {
     }
 }
 #[test]
+fn notices_need_smtp_credentials_that_deliveries_accept() {
+    let settings = |extra: &[(&str, &str)]| {
+        let mut pairs = vec![
+            ("SMTP_ADDRESS", "smtp.example.com"),
+            ("MAILER_FROM", "Smartfire <mail@example.com>"),
+            ("APP_URL", "https://chat.example.com"),
+        ];
+        pairs.extend(extra);
+        config(&pairs)
+    };
+    let (user, password) = (("SMTP_USER_NAME", "mailer"), ("SMTP_PASSWORD", "secret"));
+    for accepted in [
+        &[][..],
+        &[password],
+        &[("SMTP_AUTHENTICATION", "xoauth2")],
+        &[user, password],
+        &[user, password, ("SMTP_AUTHENTICATION", "plain")],
+        &[user, password, ("SMTP_AUTHENTICATION", "login")],
+        &[user, password, ("SMTP_AUTHENTICATION", "cram_md5")],
+    ] {
+        let c = settings(accepted);
+        assert!(
+            c.security_configured() && c.two_factor_configured(),
+            "{accepted:?}"
+        );
+        assert_eq!(c.smtp_problem(), None, "{accepted:?}");
+    }
+    for (refused, problem) in [
+        (&[user][..], "SMTP_PASSWORD"),
+        (
+            &[user, password, ("SMTP_AUTHENTICATION", "xoauth2")],
+            "SMTP_AUTHENTICATION",
+        ),
+    ] {
+        let c = settings(refused);
+        assert!(
+            !c.security_configured() && !c.two_factor_configured(),
+            "{refused:?}"
+        );
+        assert!(c.smtp_problem().unwrap().contains(problem), "{refused:?}");
+    }
+    assert_eq!(Config::default().smtp_problem(), None);
+}
+#[test]
 fn mail_is_unconfigured_by_default() {
     assert!(!Config::default().two_factor_configured());
     assert!(!Config::default().security_configured());

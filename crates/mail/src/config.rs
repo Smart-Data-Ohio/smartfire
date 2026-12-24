@@ -75,15 +75,26 @@ impl Config {
     pub fn url_origin(&self) -> &str {
         self.app_url.as_deref().unwrap_or("http://example.com")
     }
+    /// The SMTP settings, unless their credentials are ones every delivery refuses.
+    pub fn usable_smtp(&self) -> Option<&Smtp> {
+        self.smtp
+            .as_ref()
+            .filter(|smtp| crate::outbound::validate_smtp_credentials(smtp).is_ok())
+    }
+    /// Why no mail can be sent although SMTP is configured.
+    pub fn smtp_problem(&self) -> Option<String> {
+        let smtp = self.smtp.as_ref()?;
+        crate::outbound::validate_smtp_credentials(smtp)
+            .err()
+            .map(|error| error.to_string())
+    }
     pub fn security_configured(&self) -> bool {
-        self.smtp.is_some() && self.mailer_from.is_some() && self.app_url.is_some()
+        self.usable_smtp().is_some() && self.mailer_from.is_some() && self.app_url.is_some()
     }
     /// Whether reset mail has acceptable SMTP credentials, a deliverable sender address
     /// and a configured app origin for the link.
     pub fn password_reset_available(&self) -> bool {
-        self.smtp
-            .as_ref()
-            .is_some_and(|smtp| crate::outbound::validate_smtp_credentials(smtp).is_ok())
+        self.usable_smtp().is_some()
             && self
                 .mailer_from
                 .as_deref()
@@ -91,7 +102,7 @@ impl Config {
             && self.validated_app_url().is_some()
     }
     pub fn two_factor_configured(&self) -> bool {
-        self.smtp.is_some()
+        self.usable_smtp().is_some()
     }
 }
 fn validate_app_url(origin: &str) -> anyhow::Result<String> {

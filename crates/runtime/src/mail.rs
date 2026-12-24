@@ -68,7 +68,7 @@ pub async fn relay(c: &mut Ctx) -> Result {
 }
 /// Send one queued account mail. One to an account that is no longer active is discarded.
 async fn delivery(app: App, job: DeliveryJob, execution: campfire_jobs::Execution) -> JobResult {
-    let Some(settings) = &app.mail.config.smtp else {
+    let Some(settings) = app.mail.config.usable_smtp() else {
         return Ok(Outcome::Done);
     };
     let message = match job.notification {

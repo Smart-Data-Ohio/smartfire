@@ -310,3 +310,53 @@ async fn ws10_relay_http_enqueue_failure_rolls_back_acceptance() {
     );
     b.jobs.shutdown(crate::test_support::WAIT).await;
 }
+
+#[tokio::test]
+async fn mail_with_unusable_smtp_credentials_is_not_attempted() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = crate::config::Config::from_lookup(|key| match key {
+        "SECRET_KEY_BASE" => Some("ws10-isolated-http-reference-secret".repeat(4)),
+        "CAMPFIRE_STORAGE_PATH" => Some(dir.path().to_string_lossy().into_owned()),
+        "DISABLE_SSL" => Some("true".into()),
+        "SMTP_ADDRESS" => Some("smtp.invalid".into()),
+        "SMTP_USER_NAME" => Some("mailer".into()),
+        _ => None,
+    })
+    .unwrap();
+    let b = crate::server::boot(cfg).await.unwrap();
+    open_address(&b).await;
+    let user_id = campfire_db::fixtures::identify("david");
+    b.app
+        .db
+        .write(move |tx| {
+            campfire_mail::jobs::lockout_notice_later(tx, user_id);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    // A finished job's row is gone; a failed one stays.
+    let left = tokio::time::timeout(crate::test_support::WAIT, async {
+        loop {
+            let left: Vec<String> = b
+                .app
+                .db
+                .read(|c| {
+                    Ok(c.prepare(
+                        "SELECT status FROM background_jobs WHERE job_class='Smartfire::MailDeliveryJob'",
+                    )?
+                    .query_map([], |r| r.get(0))?
+                    .collect::<rusqlite::Result<_>>()?)
+                })
+                .await
+                .unwrap();
+            if !left.iter().any(|status| status == "ready" || status == "running") {
+                break left;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the job is performed");
+    assert_eq!(left, Vec::<String>::new());
+    b.jobs.shutdown(crate::test_support::WAIT).await;
+}

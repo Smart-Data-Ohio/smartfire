@@ -191,6 +191,9 @@ pub(crate) async fn boot_with_integrations(
 
     // The job classes first: the database's sink enqueues them on their queues.
     let mail = crate::mail::State::new(config.mail.clone());
+    if let Some(problem) = config.mail.smtp_problem() {
+        tracing::warn!(%problem, "no mail will be sent until the SMTP settings are corrected");
+    }
     let registry = jobs::registry();
     let runner_config = crate::queue::runner_config(&config);
     let (jobs, ad_hoc) = crate::queue::Jobs::new(&registry, &runner_config)?;
