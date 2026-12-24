@@ -7,19 +7,19 @@ import type { SlackSample } from "./SlackSample";
  * `GET /api/v1/admin/slack/runs/:id/plan` (`accounts/slack_import_runs#plan`): a completed
  * dry run's plan.
  */
-export type SlackPlan = { runId: number, conversations: Array<SlackPlanConversation>, 
+export type SlackPlan = { runId: number, conversations: Array<SlackPlanConversation>,
 /**
  * The open and closed rooms, by name.
  */
-rooms: Array<SlackRoomTarget>, samples: Array<SlackSample>, 
+rooms: Array<SlackRoomTarget>, samples: Array<SlackSample>,
 /**
  * A test import's default oldest day (`YYYY-MM-DD`, two weeks back).
  */
-defaultOldest: string, 
+defaultOldest: string,
 /**
  * The dry run's date bounds, when it had them: it counted only messages between them.
  */
-scannedFrom: string | null, scannedUntil: string | null, 
+scannedFrom: string | null, scannedUntil: string | null,
 /**
  * When the dry run started: the plan measures "the past year" back from it, since the run
  * may have read a channel any time after.

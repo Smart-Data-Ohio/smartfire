@@ -5,17 +5,17 @@ import type { OAuthClientBadge } from "./OAuthClientBadge";
 import type { PersonalAgent } from "./PersonalAgent";
 import type { PersonalAgentRoom } from "./PersonalAgentRoom";
 
-export type OAuthConsent = { clientName: string, redirectHostname: string, badge: OAuthClientBadge, agents: Array<PersonalAgent>, selectedAgentId: number | null, rooms: Array<PersonalAgentRoom>, capabilities: Array<string>, enabled: boolean, limit: number | null, 
+export type OAuthConsent = { clientName: string, redirectHostname: string, badge: OAuthClientBadge, agents: Array<PersonalAgent>, selectedAgentId: number | null, rooms: Array<PersonalAgentRoom>, capabilities: Array<string>, enabled: boolean, limit: number | null,
 /**
  * Existing agents expose their current rooms and capabilities for the consent diff.
  */
-accessAppliesToAllConnections: boolean, 
+accessAppliesToAllConnections: boolean,
 /**
  * What each existing agent can do in each room it's in now, so the page can show exactly
  * what approval changes room by room. Approval replaces all of it with the chosen rooms,
  * each getting the chosen capabilities.
  */
-roomAccess: Array<OAuthAgentRoomAccess>, 
+roomAccess: Array<OAuthAgentRoomAccess>,
 /**
  * Per agent, how many rooms it's in that the member can no longer see (they left a private
  * room, say). Only counted, never named; approval takes the agent out of them. Agents with

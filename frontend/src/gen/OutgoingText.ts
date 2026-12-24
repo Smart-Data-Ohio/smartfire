@@ -4,7 +4,7 @@
  * One text an approved request posts: a comment, a review comment, a card's title or
  * description, or the reviewers it asks.
  */
-export type OutgoingText = { label: string, 
+export type OutgoingText = { label: string,
 /**
  * The exact text, Markdown source included. Show it unrendered.
  */

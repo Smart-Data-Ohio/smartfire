@@ -5,31 +5,31 @@ import type { User } from "./User";
 /**
  * `GET /api/v1/people/{id}` (`users#show`): what the classic page shows this viewer.
  */
-export type PersonProfile = { user: User, ignoredByMe: boolean, 
+export type PersonProfile = { user: User, ignoredByMe: boolean,
 /**
  * `profile_status_in_zone`, worded in the request's time zone. Set for a person who isn't
  * deactivated, including banned people; `None` for bots (`users/show.html:21,45-49`).
  */
-status: PersonStatus | null, 
+status: PersonStatus | null,
 /**
  * `Some(allowed)` for an active person other than the viewer (`users/show.html:51` and
  * `users/statuses/_allowance.html:2-8`); otherwise `None`.
  */
-dndAllowed: boolean | null, 
+dndAllowed: boolean | null,
 /**
  * Administrators only, for a person who isn't deactivated (`users/show.html:45-47`).
  */
-emailAddress: string | null, 
+emailAddress: string | null,
 /**
  * An administrator, for an active person: `POST /api/v1/people/{id}/sign_in_link` makes the
  * link that signs them in on another device.
  */
-canCreateSignInLink: boolean, 
+canCreateSignInLink: boolean,
 /**
  * Administrator, not the viewer, a person, not deactivated (`users/show.html:45,62-65`).
  * The button bans or removes the ban according to `user.status` (`users/_ban_button.html:1-7`).
  */
-canBan: boolean, 
+canBan: boolean,
 /**
  * Active bot and administrator or agent owner (`users/show.html:28`): the capability-grants link.
  */

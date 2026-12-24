@@ -9,11 +9,11 @@ import type { User } from "./User";
  *
  * `before` is the previous page's `nextCursor`; anything else is a 422 `Validation`.
  */
-export type ThreadList = { threads: Array<ThreadSummary>, 
+export type ThreadList = { threads: Array<ThreadSummary>,
 /**
  * The threads' creators, once each.
  */
-users: Array<User>, 
+users: Array<User>,
 /**
  * The next page's `before`; `null` on the last page.
  */

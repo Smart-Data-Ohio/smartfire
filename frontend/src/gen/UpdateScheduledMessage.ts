@@ -21,15 +21,15 @@
  * again in a moment."). Any of the three on one that isn't the viewer's or isn't pending is a
  * 404.
  */
-export type UpdateScheduledMessage = { markdownSource?: string, sendAt?: string, 
+export type UpdateScheduledMessage = { markdownSource?: string, sendAt?: string,
 /**
  * Omit to keep the target; null clears it. A target must be visible in the same stream.
  */
-replyToMessageId?: number | null, attachmentSignedId?: string, 
+replyToMessageId?: number | null, attachmentSignedId?: string,
 /**
  * Replace the ordered file list, including retained signed ids; an empty list removes all.
  */
-attachmentSignedIds?: Array<string>, 
+attachmentSignedIds?: Array<string>,
 /**
  * One flag per uploaded file, in signed-id order. Omitted means public on create.
  */

@@ -3,11 +3,11 @@
 /**
  * One curated KLIPY category (`GET /api/v1/gifs/categories`).
  */
-export type GifCategory = { name: string, 
+export type GifCategory = { name: string,
 /**
  * The search query this category runs.
  */
-query: string, 
+query: string,
 /**
  * A representative preview, through the media proxy; `null` when none.
  */

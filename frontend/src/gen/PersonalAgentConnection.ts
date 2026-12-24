@@ -4,16 +4,16 @@ import type { ConnectionRevokedReason } from "./ConnectionRevokedReason";
 /**
  * An OAuth connection's client, and why the server ended it when the owner didn't.
  */
-export type PersonalAgentConnection = { clientName: string, 
+export type PersonalAgentConnection = { clientName: string,
 /**
  * The host of the client's id (its metadata document URL).
  */
-clientHost: string, 
+clientHost: string,
 /**
  * The client's id: the exact URL of its metadata document. It identifies the product; the
  * host alone doesn't.
  */
-clientId: string, 
+clientId: string,
 /**
  * An administrator blocked the client: the connection doesn't work until they unblock it.
  */

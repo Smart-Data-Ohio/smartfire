@@ -4,11 +4,11 @@
  * `POST /api/v1/people/{id}/sign_in_link`: a link that signs the person in on another device for
  * the next four hours.
  */
-export type SignInLink = { 
+export type SignInLink = {
 /**
  * The absolute sign-in transfer URL, as `AccountSettings` has the member's own.
  */
-transferUrl: string, 
+transferUrl: string,
 /**
  * `transfer_url`'s QR code, a whole SVG document drawn here, so the page needn't put the link
  * in a `/qr_code/...` URL.

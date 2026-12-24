@@ -10,7 +10,7 @@ import type { DirectoryChannel } from "./DirectoryChannel";
  * `limit` per page, 1 to 50 (default 50). A cursor belongs to the `q` and `joinable` it came
  * from.
  */
-export type ChannelDirectory = { channels: Array<DirectoryChannel>, 
+export type ChannelDirectory = { channels: Array<DirectoryChannel>,
 /**
  * Pass back as `cursor` for the next page; null on the last page.
  */

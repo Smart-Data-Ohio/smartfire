@@ -18,20 +18,20 @@ import type { WorkspaceLayout } from "./WorkspaceLayout";
  * - **Voice**: non-favourite voice rooms;
  * - **Direct messages**: non-favourite direct rooms, newest `room.updatedAt` first.
  */
-export type Sidebar = { 
+export type Sidebar = {
 /**
  * One per membership whose involvement isn't `invisible`, in the server's order
  * (`ORDER BY LOWER(rooms.name)`).
  */
-rows: Array<SidebarRow>, 
+rows: Array<SidebarRow>,
 /**
  * The viewer's own categories, by `(position, id)`.
  */
-categories: Array<RoomCategory>, 
+categories: Array<RoomCategory>,
 /**
  * The people the direct rows and `directPlaceholderUserIds` name, once each.
  */
-users: Array<User>, 
+users: Array<User>,
 /**
  * Up to 20 active people the viewer has no direct room with yet, oldest account first
  * (`find_direct_placeholder_users`): the "start a conversation" suggestions under the
@@ -39,12 +39,12 @@ users: Array<User>,
  * (one marked `noteToSelf`), so every client can offer it before it exists or after it was
  * hidden: `POST /api/v1/directs` with no `userIds` opens it, creating it on first use.
  */
-directPlaceholderUserIds: Array<number>, 
+directPlaceholderUserIds: Array<number>,
 /**
  * The viewer's note-to-self, shown or hidden; absent until they first open it. Labels
  * elsewhere (saved, scheduled, search, forward) name it "(you)" by this id.
  */
-noteToSelfRoomId?: number, 
+noteToSelfRoomId?: number,
 /**
  * Whether the viewer may create channels: an administrator, or anyone when the account
  * doesn't restrict room creation to administrators.

@@ -4,11 +4,11 @@ import type { GroupMentionNewThread } from "./GroupMentionNewThread";
 /**
  * Read-only group notification estimate for a draft at its current destination.
  */
-export type CheckGroupMentions = { markdownSource: string, 
+export type CheckGroupMentions = { markdownSource: string,
 /**
  * What an edit starts from: only a group word it adds is asked about.
  */
-previousMarkdownSource: string | null, 
+previousMarkdownSource: string | null,
 /**
  * The slash command the source follows (`remind`): what it posts from that is checked.
  */

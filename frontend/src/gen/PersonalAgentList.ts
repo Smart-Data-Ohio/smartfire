@@ -2,11 +2,11 @@
 import type { PersonalAgent } from "./PersonalAgent";
 import type { PersonalAgentRoom } from "./PersonalAgentRoom";
 
-export type PersonalAgentList = { agents: Array<PersonalAgent>, enabled: boolean, 
+export type PersonalAgentList = { agents: Array<PersonalAgent>, enabled: boolean,
 /**
  * Null for administrators, who have no per-member creation limit.
  */
-limit: number | null, capabilities: Array<string>, rooms: Array<PersonalAgentRoom>, 
+limit: number | null, capabilities: Array<string>, rooms: Array<PersonalAgentRoom>,
 /**
  * Null until a valid APP_URL is configured; request headers never supply this URL.
  */
