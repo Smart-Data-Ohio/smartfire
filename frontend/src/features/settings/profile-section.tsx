@@ -204,17 +204,23 @@ export function ProfileSection() {
       nickname: nickname === (profile.nickname ?? "") ? null : nickname,
     };
 
-    const others = Object.values({ ...change, password: null }).some((value) => value !== null);
-
-    // A first password may have to be confirmed with Google, which leaves the page and never keeps
-    // it: the other changes are saved on their own first.
-    if (profile.hasPassword || change.password === null || !others) {
+    if (profile.hasPassword || change.password === null) {
       return settingsActions.updateProfile(change);
     }
 
-    saved(await settingsActions.updateProfile({ ...change, password: null }));
+    // A first password may have to be confirmed with Google, which leaves the page and never keeps
+    // it: the changes that need no confirmation are saved on their own first. The email address
+    // goes with the password. On its own it would be kept and saved on the return, hiding that
+    // the password wasn't.
+    const { emailAddress, password: firstPassword } = change;
+    const others = { ...change, emailAddress: null, password: null };
 
-    return settingsActions.updateProfile({ password: change.password });
+    if (Object.values(others).some((value) => value !== null)) {
+      saved(await settingsActions.updateProfile(others));
+      setEmail(email);
+    }
+
+    return settingsActions.updateProfile({ emailAddress, password: firstPassword });
   };
 
   const submit = (event: FormEvent) => {

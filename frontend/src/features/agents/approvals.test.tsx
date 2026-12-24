@@ -425,10 +425,8 @@ describe("the approval card", () => {
     expect(screen.getByRole("link", { name: "engineering" })).toBeTruthy();
   });
 
-  it("shows all the text the request would post", async () => {
-    const text = `Looks good.${"\n".repeat(40)}Then this.${"x".repeat(3000)}<!-- and this -->`;
-
-    await inRouter(
+  const commentCard = (text: string) =>
+    inRouter(
       <ApprovalCard
         approval={approval({
           action: "github.comment",
@@ -442,15 +440,29 @@ describe("the approval card", () => {
       />,
     );
 
-    const outgoing = screen.getByRole("region", { name: "Comment" });
+  const outgoing = () => screen.getByRole("region", { name: "Comment" });
 
-    expect(outgoing.textContent).toContain("Contains a hidden comment");
-    expect(outgoing.querySelector("pre")?.textContent).not.toContain("Then this.");
+  it("shows all the text the request would post", async () => {
+    const text = `Looks good.${"\n".repeat(40)}Then this.${"x".repeat(3000)}`;
 
-    await userEvent.click(screen.getByRole("button", { name: "Show all 3,078 characters" }));
+    await commentCard(text);
 
-    expect(outgoing.querySelector("pre")?.textContent).toBe(text);
-    expect(outgoing.querySelector("mark")?.textContent).toBe("<!-- and this -->");
+    expect(outgoing().querySelector("pre")?.textContent).not.toContain("Then this.");
+
+    await userEvent.click(screen.getByRole("button", { name: "Show all 3,061 characters" }));
+
+    expect(outgoing().querySelector("pre")?.textContent).toBe(text);
+  });
+
+  it("starts with all the text when part of it is hidden", async () => {
+    const text = `Looks good.${"\n".repeat(40)}Then this.<!-- and this -->`;
+
+    await commentCard(text);
+
+    expect(outgoing().textContent).toContain("Contains a hidden comment");
+    expect(outgoing().querySelector("pre")?.textContent).toBe(text);
+    expect(outgoing().querySelector("mark")?.textContent).toBe("<!-- and this -->");
+    expect(screen.queryByRole("button", { name: /Show all/ })).toBeNull();
   });
 
   it("offers only Deny with the admin-only reason, and names a hidden room", async () => {

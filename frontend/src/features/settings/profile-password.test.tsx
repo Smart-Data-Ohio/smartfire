@@ -43,15 +43,16 @@ afterEach(() => {
   mutations.reset();
 });
 
-/** Lapses the confirmation on the mock: guarded writes answer `SudoRequired`. */
-async function lapseSudo() {
-  await network.server.handle({
+const control = (name: string, body: Json) =>
+  network.server.handle({
     method: "POST",
-    path: "/__mock/lapse-sudo",
-    body: { on: true, methods: ["password"] },
+    path: `/__mock/${name}`,
+    body,
     headers: { "x-csrf-token": network.server.csrfToken() },
   });
-}
+
+/** Lapses the confirmation on the mock: guarded writes answer `SudoRequired`. */
+const lapseSudo = () => control("lapse-sudo", { on: true, methods: ["password"] });
 
 /** What each write to `path` carried, in order. */
 function writesTo(path: string) {
@@ -129,12 +130,22 @@ it("confirms a new password another way when the current one is left blank", asy
   expect((await settings.load()).profile.bio).toContain("Hello");
 });
 
-it("saves the other changes before a first password, which a Google confirmation can't keep", async () => {
-  const loaded = await settings.load();
+/** The form for someone who signs in with Google alone. */
+async function withoutPassword() {
+  await control("no-password", {});
+  render(<Harness initial={await settings.load()} />);
+}
+
+const emailField = () => screen.getByLabelText("Email address");
+
+it("sends a first password with the email address, after the other changes", async () => {
+  await withoutPassword();
+
   const writes = writesTo("/api/v1/settings/profile");
 
-  render(<Harness initial={{ ...loaded, profile: { ...loaded.profile, hasPassword: false } }} />);
   await userEvent.type(screen.getByRole("textbox", { name: "Pronouns" }), "they/them");
+  await userEvent.clear(emailField());
+  await userEvent.type(emailField(), "new@smartdata.example");
   await userEvent.type(newPassword(), NEW_PASSWORD);
   expect(screen.queryByLabelText("Current password")).toBeNull();
   await save();
@@ -143,8 +154,23 @@ it("saves the other changes before a first password, which a Google confirmation
 
   const bodies = writes.map((write) => (isRecord(write.body) ? write.body : {}));
 
+  // A Google confirmation can't keep the password, so nothing that needs one goes without it.
   expect(bodies).toMatchObject([
-    { pronouns: "they/them", password: null },
-    { pronouns: null, password: NEW_PASSWORD },
+    { pronouns: "they/them", emailAddress: null, password: null },
+    { pronouns: null, emailAddress: "new@smartdata.example", password: NEW_PASSWORD },
   ]);
+});
+
+it("keeps a refused email address and first password in the form", async () => {
+  await withoutPassword();
+  await userEvent.type(screen.getByRole("textbox", { name: "Pronouns" }), "they/them");
+  await userEvent.clear(emailField());
+  await userEvent.type(emailField(), "nobody");
+  await userEvent.type(newPassword(), NEW_PASSWORD);
+  await save();
+
+  expect(await screen.findByText(/is invalid/)).toBeTruthy();
+  expect(emailField()).toHaveProperty("value", "nobody");
+  expect(newPassword()).toHaveProperty("value", NEW_PASSWORD);
+  expect((await settings.load()).profile.pronouns).toBe("they/them");
 });

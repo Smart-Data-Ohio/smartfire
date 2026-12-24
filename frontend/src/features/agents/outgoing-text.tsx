@@ -32,7 +32,9 @@ export function RevealedText({ text }: { readonly text: string }) {
 /** One text the request posts: its source in full, never rendered, with warnings above it. */
 export function OutgoingText({ outgoing }: { readonly outgoing: Outgoing }) {
   const { label, text } = outgoing;
-  const [expanded, setExpanded] = useState(false);
+  const notes = concealedNotes(text);
+  // A warning says what is marked below, so the mark has to be on the page.
+  const [expanded, setExpanded] = useState(notes.length > 0);
   const preview = previewOf(text);
   const cut = !expanded && preview !== text;
   const length = Array.from(text).length;
@@ -40,7 +42,7 @@ export function OutgoingText({ outgoing }: { readonly outgoing: Outgoing }) {
   return (
     <section className="outgoing" aria-label={label}>
       <h4 className="outgoing-label">{label}</h4>
-      {concealedNotes(text).map((note) => (
+      {notes.map((note) => (
         <p key={note} className="outgoing-note">
           <Icon name="alert" size={14} />
           {note}

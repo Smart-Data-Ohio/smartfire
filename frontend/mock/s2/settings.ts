@@ -303,6 +303,8 @@ export interface SettingsModule {
   readonly isRoomMuted: (record: RoomRecord) => boolean;
   /** The viewer's primary email address, which linked addresses can replace. */
   readonly primaryAddress: PrimaryAddress;
+  /** Makes the viewer someone who signs in with Google alone (`/__mock/no-password`). */
+  readonly dropPassword: () => void;
 }
 
 /** A value of `body[key]` when the key is present and not null. */
@@ -1187,6 +1189,9 @@ export function createSettings(
       set: (emailAddress) => {
         update((held) => ({ ...held, profile: { ...held.profile, emailAddress } }));
       },
+    },
+    dropPassword: () => {
+      update((held) => ({ ...held, profile: { ...held.profile, hasPassword: false } }));
     },
     appearance: () => {
       const { theme, textSize, appearancePreferences } = current().settings.appearance;
