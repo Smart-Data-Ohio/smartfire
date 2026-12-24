@@ -200,8 +200,7 @@ impl Facts {
                 .description
                 .as_deref()
                 .filter(|s| !campfire_richtext::ruby::is_blank(s))
-                .map(simple_format)
-                .transpose()?,
+                .map(simple_format),
             calendar_copy: self.copies.contains(&e.id),
             attendances: self.attendances.get(&e.id).cloned().unwrap_or_default(),
         })

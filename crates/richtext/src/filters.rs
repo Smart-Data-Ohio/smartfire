@@ -61,7 +61,7 @@ pub fn remove_solo_unfurled_link_text(
         {
             continue;
         }
-        for child in dom.children(div).to_vec() {
+        for child in dom.children(div).collect::<Vec<_>>() {
             if dom.local_name(child) != Some(ATTACHMENT_TAG) {
                 dom.detach(child);
             }

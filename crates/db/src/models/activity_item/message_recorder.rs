@@ -43,7 +43,7 @@ pub fn candidates(
         .transpose()?
         .flatten()
         .map(|m| m.creator_id);
-    let text = message.plain_text_body(conn, rich_text)?;
+    let text = message.written_text(conn, rich_text)?;
     let threads: Vec<(i64, ThreadInvolvement)> = match message.thread_id {
         Some(id) => query_all(
             conn,

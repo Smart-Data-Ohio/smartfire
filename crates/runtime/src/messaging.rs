@@ -4,7 +4,10 @@ use campfire_storage::Storage;
 use std::sync::Arc;
 
 mod operations;
-pub use operations::{canonicalize_body, process_attachment, process_attachment_now, save_staged};
+pub use operations::{
+    canonicalize_body, canonicalize_edited_body, process_attachment, process_attachment_now,
+    save_staged,
+};
 
 pub struct ForwarderCopier {
     storage: Arc<Storage>,

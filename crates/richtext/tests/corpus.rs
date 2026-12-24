@@ -144,7 +144,7 @@ fn normalized_dom(html: &str) -> String {
 }
 
 fn normalize_into(dom: &Dom, node: usize, out: &mut String) {
-    for &child in dom.children(node) {
+    for child in dom.children(node) {
         if let Some(text) = dom.text(child) {
             let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
             if !collapsed.is_empty() {

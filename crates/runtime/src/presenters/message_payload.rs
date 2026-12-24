@@ -156,7 +156,11 @@ pub fn actions(p: &Presenter<'_>, message: &Message, viewer: &User, base: &str) 
         ),
         None => format!("/rooms/{}/messages/{}", message.room_id, message.id),
     };
-    let edit_source = p.editable_markdown_source(message)?;
+    // A body that can't be rendered has no source to edit, but can still be deleted.
+    let edit_source = match p.editable_markdown_source(message) {
+        Err(campfire_db::Error::Other(_)) => None,
+        source => Some(source?),
+    };
     let boosts = campfire_db::Boost::for_message(p.conn, message.id)?;
     let mut reactions = serde_json::Map::new();
     for (character, title) in campfire_presentation::messages::REACTIONS {
@@ -171,11 +175,11 @@ pub fn actions(p: &Presenter<'_>, message: &Message, viewer: &User, base: &str) 
         );
     }
     let mut result = json!({
-        "can_edit": !message.system_note && author && !locked,
+        "can_edit": !message.system_note && author && !locked && edit_source.is_some(),
         "can_delete": !message.system_note && (author || viewer.is_administrator()),
         "can_remove_embeds": !message.system_note && author && !message.embeds_suppressed && !locked && renderable_embeds(p, message)?,
         "suppress_embeds_url": format!("{base}{path}/embed_suppression"),
-        "edit_source": edit_source, "edit_format": if message.markdown() {"markdown"} else {"rich_text"},
+        "edit_source": edit_source.unwrap_or_default(), "edit_format": if message.markdown() {"markdown"} else {"rich_text"},
         "copy_text": p.plain_text_body(message)?
     });
     if let Some(summary) = summary
@@ -266,6 +270,10 @@ fn thread_payload_readable(p: &Presenter<'_>, thread: &ChannelThread, viewer: i6
 }
 
 fn html(p: &Presenter<'_>, message: &Message) -> Result<String> {
+    super::or_unrenderable(message, try_html(p, message))
+}
+
+fn try_html(p: &Presenter<'_>, message: &Message) -> Result<String> {
     if message.markdown() {
         let resolver = p.resolver();
         let body = p.stored_body(message)?.unwrap_or_default();

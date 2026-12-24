@@ -82,6 +82,9 @@ mod spa_api_board_tests;
 #[path = "spa_api_work_links_tests.rs"]
 mod spa_api_work_links_tests;
 #[cfg(test)]
+#[path = "spa_unrenderable_message_tests.rs"]
+mod unrenderable_message_tests;
+#[cfg(test)]
 #[path = "spa_upload_size_tests.rs"]
 mod upload_size_tests;
 

@@ -5,7 +5,7 @@ use crate::concerns;
 use crate::controllers::{messages, presenters::page::db_error};
 use campfire_db::models::{
     agent_access, agent_context, agent_direct_messages, agent_posting,
-    agent_service::ServiceResult,
+    agent_service::{ServiceResult, invalid},
     agent_streaming, audit_log,
     swarm::{
         SwarmError, boards,
@@ -217,6 +217,7 @@ fn drive(args: &Value, rest: bool) -> agent_posting::DriveInput {
     match fields.get("drive_file_ids") {
         None => agent_posting::DriveInput::Absent,
         Some(Value::Array(ids)) => {
+            // One id past the limit is enough for the model to refuse the message
             let mut result = Vec::new();
             for id in ids {
                 let id = text(Some(id)).unwrap_or_default();
@@ -224,20 +225,41 @@ fn drive(args: &Value, rest: bool) -> agent_posting::DriveInput {
                 if !campfire_richtext::ruby::is_blank(&id) && !result.contains(&id) {
                     result.push(id);
                 }
+                if result.len() > campfire_db::message::DRIVE_ATTACHMENTS_PER_MESSAGE {
+                    break;
+                }
             }
             agent_posting::DriveInput::Ids(result)
         }
         _ => agent_posting::DriveInput::Invalid,
     }
 }
-async fn canonical(c: &Ctx, args: &Value, rest: bool, dm: bool) -> Result<NewMessage> {
+async fn canonical(
+    c: &Ctx,
+    args: &Value,
+    rest: bool,
+    dm: bool,
+) -> Result<std::result::Result<NewMessage, ServiceResult>> {
     let mut a = attributes(args, rest, dm);
     if a.markdown_source.is_none()
         && let Some(body) = a.body.take()
     {
-        a.body = Some(messages::canonicalize_body(c.app(), body, Some(c.request.host())).await?);
+        match messages::canonicalize_body(c.app(), body, Some(c.request.host())).await {
+            Ok(body) => a.body = Some(body),
+            Err(error) => return invalid_body(error).map(Err),
+        }
     }
-    Ok(a)
+    Ok(Ok(a))
+}
+fn invalid_body(error: campfire_kit::Error) -> Result<ServiceResult> {
+    match error {
+        campfire_kit::Error::Internal(error) => match error.downcast() {
+            Ok(campfire_db::Error::RecordInvalid(errors)) => Ok(invalid(errors)),
+            Ok(error) => Err(db_error(error)),
+            Err(error) => Err(campfire_kit::Error::Internal(error)),
+        },
+        error => Err(error),
+    }
 }
 
 pub async fn post(c: &Ctx, agent_id: i64, args: Value, rest: bool) -> Result<ServiceResult> {
@@ -261,7 +283,10 @@ async fn start(
         a.body = None;
         a
     } else {
-        canonical(c, &args, rest, false).await?
+        match canonical(c, &args, rest, false).await? {
+            Ok(a) => a,
+            Err(result) => return Ok(result),
+        }
     };
     if !rest && !streaming {
         a.sticker_id = args.get("sticker_id").and_then(Value::as_i64);
@@ -495,7 +520,10 @@ async fn present_post(
 }
 
 pub async fn dm(c: &Ctx, agent_id: i64, args: Value, rest: bool) -> Result<ServiceResult> {
-    let a = canonical(c, &args, rest, true).await?;
+    let a = match canonical(c, &args, rest, true).await? {
+        Ok(a) => a,
+        Err(result) => return Ok(result),
+    };
     let drive = drive(&args, rest);
     let target = args.get("user_id").map_or(0, ruby_i64);
     let audit = audit_log::Context {
@@ -547,4 +575,23 @@ pub async fn stream(
         .await
         .map_err(db_error)?;
     present_post(c, agent_id, outcome, 200, true).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drive_file_ids_past_the_limit_are_not_read() {
+        let limit = campfire_db::message::DRIVE_ATTACHMENTS_PER_MESSAGE;
+        let read = |count: usize| {
+            let ids: Vec<String> = (0..count).map(|n| format!("file-{n}")).collect();
+            match drive(&json!({"drive_file_ids": ids}), false) {
+                agent_posting::DriveInput::Ids(ids) => ids.len(),
+                _ => panic!("expected ids"),
+            }
+        };
+        assert_eq!(read(limit), limit);
+        assert_eq!(read(1_000), limit + 1);
+    }
 }

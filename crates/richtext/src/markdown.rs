@@ -2,15 +2,17 @@
 //! signed user attachment IDs, and the current icon catalog (including digested asset URLs).
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::ops::Range;
 use std::sync::LazyLock;
 
 use comrak::Options;
+use comrak::arena_tree::NodeEdge;
 use comrak::nodes::{AstNode, NodeValue};
 use regex::Regex;
 
 use crate::attachables::{self, Attachable, MENTION_CONTENT_TYPE, MentionUser, RenderContext};
 use crate::content::{Content, attachment_nodes};
-use crate::dom::{Dom, NodeId};
+use crate::dom::{Dom, MAX_TREE_DEPTH, NodeId, ParseError};
 use crate::ruby::{is_blank, strip};
 use crate::sanitizer::{self, ATTACHMENT_ATTRIBUTES, SafeList};
 use crate::{Error, uri};
@@ -93,9 +95,10 @@ static EMAIL_LOCAL_END_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"[.!#$%&'*+/=?^`{|}~\-]$").unwrap());
 static EMAIL_DOMAIN_REST_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_\-]*\.[A-Za-z0-9]").unwrap());
-/// The start of a link without its scheme, whose path goes on with an `@` (`youtube.com/@here`).
+/// The start of a link without its scheme. Its path may go on with an `@` after any `/`
+/// (`youtube.com/@here`).
 static BARE_LINK_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"[A-Za-z0-9\-]\.[A-Za-z]{2,}(?::[0-9]+)?/(?:.*/)?$").unwrap());
+    LazyLock::new(|| Regex::new(r"[A-Za-z0-9\-]\.[A-Za-z]{2,}(?::[0-9]+)?/").unwrap());
 static SHORTCODE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r":([a-z0-9_]+):").unwrap());
 static ICON_ALT_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^:([a-z0-9_]+):$").unwrap());
 static LANGUAGE_RE: LazyLock<Regex> =
@@ -251,6 +254,9 @@ fn render_dom(protected: &str) -> Result<(Dom, NodeId), Error> {
     let protected = end_autolinks_at_spoilers(protected, &options);
     let arena = comrak::Arena::new();
     let doc = comrak::parse_document(&arena, &protected, &options);
+    if deeper_than(doc, 2 * MAX_TREE_DEPTH) {
+        return Err(Error::Parse(ParseError::TreeDepthExceeded));
+    }
     let softbreak_marker = replace_softbreaks(doc, &protected);
     let mut html = String::new();
     comrak::format_html(doc, &options, &mut html).expect("formatting into String cannot fail");
@@ -262,6 +268,19 @@ fn render_dom(protected: &str) -> Result<(Dom, NodeId), Error> {
     }
     constrain_generated_markup(&mut dom, root);
     Ok((dom, root))
+}
+
+/// Whether the document nests nodes more than `limit` deep. Nearly every node that holds others
+/// is an element in the HTML, so a document twice as deep as the HTML may be can't render.
+fn deeper_than<'a>(root: &'a AstNode<'a>, limit: usize) -> bool {
+    let mut depth = 0;
+    root.traverse().any(|edge| {
+        match edge {
+            NodeEdge::Start(_) => depth += 1,
+            NodeEdge::End(_) => depth -= 1,
+        }
+        depth > limit
+    })
 }
 
 /// Replaces Comrak `SoftBreak` nodes (single newlines in paragraphs) with a unique text marker so
@@ -343,6 +362,7 @@ fn end_autolinks_at_spoilers<'s>(source: &'s str, options: &Options) -> Cow<'s, 
         let arena = comrak::Arena::new();
         let root = comrak::parse_document(&arena, &attempt, options);
         let lines = line_starts(&attempt);
+        let positions: Vec<usize> = breaks.keys().copied().collect();
         let mut spoilered = BTreeSet::new();
         let mut candidates = Vec::new();
         for node in root.descendants() {
@@ -350,7 +370,7 @@ fn end_autolinks_at_spoilers<'s>(source: &'s str, options: &Options) -> Cow<'s, 
                 continue;
             };
             // A link's text never holds a break: the `<` in it ends the URL.
-            let start = source_offset(at, &breaks);
+            let start = source_offset(at, &positions);
             if node
                 .ancestors()
                 .any(|ancestor| matches!(ancestor.data().value, NodeValue::SpoileredText))
@@ -400,12 +420,17 @@ fn with_breaks(source: &str, breaks: &BTreeMap<usize, usize>) -> String {
 }
 
 /// An offset in `with_breaks(source, breaks)`, outside any break, mapped back to `source`.
-fn source_offset(at: usize, breaks: &BTreeMap<usize, usize>) -> usize {
-    let before = breaks
-        .keys()
-        .enumerate()
-        .take_while(|&(index, &position)| position + index * AUTOLINK_BREAK.len() < at)
-        .count();
+fn source_offset(at: usize, breaks: &[usize]) -> usize {
+    // Bisects over how many breaks come before `at`, which grows with their positions
+    let (mut before, mut after) = (0, breaks.len());
+    while before < after {
+        let middle = (before + after) / 2;
+        if breaks[middle] + middle * AUTOLINK_BREAK.len() < at {
+            before = middle + 1;
+        } else {
+            after = middle;
+        }
+    }
     at - before * AUTOLINK_BREAK.len()
 }
 
@@ -581,15 +606,17 @@ pub fn group_mentions(source: &str) -> Result<Vec<GroupMention>, Error> {
 
 /// Whether `node` is the chip `render` makes for a group word.
 pub fn is_group_mention(dom: &Dom, node: NodeId) -> bool {
-    let (Some("span"), Some(kind), [word]) = (
+    let mut children = dom.children(node);
+    let (Some("span"), Some(kind), Some(word), None) = (
         dom.local_name(node),
         dom.attr(node, "data-group-mention"),
-        dom.children(node),
+        children.next(),
+        children.next(),
     ) else {
         return false;
     };
     GroupMention::from_word(kind).is_some()
-        && dom.text(*word).and_then(|text| text.strip_prefix('@')) == Some(kind)
+        && dom.text(word).and_then(|text| text.strip_prefix('@')) == Some(kind)
 }
 
 /// Text from another service, with an invisible space inside each person mention so that it stays
@@ -635,6 +662,47 @@ fn placeholder<'t>(capture: &regex::Captures<'t>) -> Placeholder<'t> {
     }
 }
 
+/// The word around a token, kept for the word's other tokens: one word can hold thousands.
+struct Word<'s> {
+    source: &'s str,
+    range: Range<usize>,
+    /// Where the host of the word's first bare link ends, after its `/`.
+    link: Option<usize>,
+}
+
+impl<'s> Word<'s> {
+    fn before(source: &'s str) -> Self {
+        Word {
+            source,
+            range: 0..0,
+            link: None,
+        }
+    }
+
+    /// Whether the group word at `token` goes on from the text right before it, as part of an
+    /// address or a link. Tokens are given in order.
+    fn continues_into(&mut self, token: Range<usize>) -> bool {
+        if token.start > self.range.end {
+            let between = &self.source[self.range.end..token.start];
+            let start = token.start - between.rsplit(char::is_whitespace).next().unwrap().len();
+            let rest = &self.source[token.start..];
+            let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+            #[cfg(test)]
+            crate::dom::steps::add(between.len() + end);
+            self.range = start..token.start + end;
+            self.link = BARE_LINK_RE
+                .find(&self.source[self.range.clone()])
+                .map(|link| start + link.end());
+        }
+        let before = &self.source[self.range.start..token.start];
+        let last = &before[before.char_indices().next_back().map_or(0, |(at, _)| at)..];
+        GROUP_MENTION_LEFT_WORD_RE.is_match(last)
+            || (last == "/" && self.link.is_some_and(|end| end <= token.start))
+            || (EMAIL_LOCAL_END_RE.is_match(last)
+                && EMAIL_DOMAIN_REST_RE.is_match(&self.source[token.end..]))
+    }
+}
+
 /// Sets mention tokens aside while the Markdown is parsed, so nothing in them is read as markup.
 fn protect_mentions(source: &str) -> (String, Vec<regex::Match<'_>>, Option<Regex>) {
     // Unpredictable and absent from the input, so a user cannot forge an attachment placeholder.
@@ -652,22 +720,14 @@ fn protect_mentions(source: &str) -> (String, Vec<regex::Match<'_>>, Option<Rege
     };
     let mut protected = String::with_capacity(source.len());
     let mut tokens = Vec::new();
+    let mut word = Word::before(source);
     let mut cursor = 0;
     for m in MENTION_RE.find_iter(source) {
         if m.start() > 0 && source.as_bytes()[m.start() - 1] == b'\\' {
             continue;
         }
         let group = m.as_str().strip_prefix('@').filter(|m| !m.starts_with('['));
-        let before = source[..m.start()]
-            .rsplit(char::is_whitespace)
-            .next()
-            .unwrap_or_default();
-        if group.is_some()
-            && (GROUP_MENTION_LEFT_WORD_RE.is_match(before)
-                || BARE_LINK_RE.is_match(before)
-                || (EMAIL_LOCAL_END_RE.is_match(before)
-                    && EMAIL_DOMAIN_REST_RE.is_match(&source[m.end()..])))
-        {
+        if group.is_some() && word.continues_into(m.range()) {
             continue;
         }
         protected.push_str(&source[cursor..m.start()]);
@@ -770,7 +830,7 @@ fn constrain_generated_markup(dom: &mut Dom, root: NodeId) {
             if spoiler && !nested {
                 dom.set_attr(node, "data-spoiler", "");
             } else if dom.parent(node).is_some() {
-                for child in dom.children(node).to_vec() {
+                for child in dom.children(node).collect::<Vec<_>>() {
                     dom.insert_before(node, child);
                 }
                 dom.detach(node);
@@ -922,21 +982,19 @@ fn restore_mentions(
     pattern: &Regex,
     mentions: &dyn MentionResolver,
 ) {
-    let users = tokens
-        .iter()
-        .map(|token| {
-            let token = token.as_str();
-            let user = if token.starts_with("@[") {
+    let mut users = HashMap::new();
+    for token in tokens.iter().map(regex::Match::as_str) {
+        users.entry(token).or_insert_with(|| {
+            if token.starts_with("@[") {
                 mentions.unique_active_member(&token[2..token.len() - 1])
             } else {
                 token[2..token.len() - 1]
                     .parse()
                     .ok()
                     .and_then(|id| mentions.active_member(id))
-            };
-            (token, user)
-        })
-        .collect::<HashMap<_, _>>();
+            }
+        });
+    }
     for node in dom.descendants(root) {
         for (key, value) in dom.attrs(node) {
             let restored =
@@ -1206,8 +1264,7 @@ pub fn plain_text(
     }
     let text = dom
         .children(root)
-        .iter()
-        .map(|&n| plain_node(&dom, n, icons))
+        .map(|n| plain_node(&dom, n, icons))
         .collect::<String>();
     let text = text
         .split_inclusive('\n')
@@ -1244,8 +1301,7 @@ fn plain_node(dom: &Dom, node: NodeId, icons: &dyn IconResolver) -> String {
     }
     let text = dom
         .children(node)
-        .iter()
-        .map(|&n| plain_node(dom, n, icons))
+        .map(|n| plain_node(dom, n, icons))
         .collect::<String>();
     if matches!(name, "td" | "th") {
         format!("{text}\t")
@@ -1253,6 +1309,110 @@ fn plain_node(dom: &Dom, node: NodeId, icons: &dyn IconResolver) -> String {
         format!("{text}\n\n")
     } else {
         text
+    }
+}
+
+#[cfg(test)]
+mod scaling_tests {
+    use super::*;
+    use crate::dom::steps;
+
+    #[test]
+    fn a_long_word_is_read_once_for_all_its_mentions() {
+        for token in ["<@1>", "@here/", "@[Jane Doe]", "a.example/@here"] {
+            steps::assert_linear(100, |times| {
+                protect_mentions(&format!("{}@here", token.repeat(times)));
+            });
+        }
+    }
+
+    #[test]
+    fn each_mentioned_member_is_looked_up_once() {
+        let lookups = std::cell::Cell::new(0);
+        let member = |_: &str| {
+            lookups.set(lookups.get() + 1);
+            None
+        };
+        render(
+            &"@[Jane] @[Joe] ".repeat(100),
+            &member,
+            &IconCatalog::default(),
+        )
+        .unwrap();
+        assert_eq!(lookups.get(), 2);
+    }
+
+    /// The left context as one expression over the text before the token.
+    fn continues_from(before: &str, after: &str) -> bool {
+        let link = Regex::new(r"[A-Za-z0-9\-]\.[A-Za-z]{2,}(?::[0-9]+)?/(?:.*/)?$").unwrap();
+        let word = before.rsplit(char::is_whitespace).next().unwrap();
+        GROUP_MENTION_LEFT_WORD_RE.is_match(word)
+            || link.is_match(word)
+            || (EMAIL_LOCAL_END_RE.is_match(word) && EMAIL_DOMAIN_REST_RE.is_match(after))
+    }
+
+    #[test]
+    fn a_group_word_is_told_from_an_address_or_a_link() {
+        const PARTS: &[&str] = &[
+            "@here",
+            "@here",
+            "@channel",
+            "a.example",
+            "/",
+            "/",
+            ".",
+            ".com",
+            ":80",
+            "-",
+            "é",
+            " ",
+            "\n",
+            "\u{a0}",
+            "x",
+            "(",
+            "@[Jo Do]",
+        ];
+        for _ in 0..5_000 {
+            let source: String = (0..12)
+                .map(|_| PARTS[rand::random_range(0..PARTS.len())])
+                .collect();
+            let mut word = Word::before(&source);
+            for m in MENTION_RE.find_iter(&source) {
+                assert_eq!(
+                    word.continues_into(m.range()),
+                    continues_from(&source[..m.start()], &source[m.end()..]),
+                    "{:?} in {source:?}",
+                    m.range()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn breaks_before_an_offset_are_subtracted_from_it() {
+        let source = "0123456789";
+        let breaks = BTreeMap::from([(2, 0), (3, 0), (7, 0)]);
+        let positions: Vec<usize> = breaks.keys().copied().collect();
+        let broken = with_breaks(source, &breaks);
+        for (at, digit) in source.char_indices() {
+            assert_eq!(source_offset(broken.find(digit).unwrap(), &positions), at);
+        }
+    }
+
+    #[test]
+    fn nesting_far_past_the_html_limit_is_refused_before_rendering() {
+        let quotes = format!("{}a\n{}", ">".repeat(20_000), "a\n".repeat(10_000));
+        let mut error = None;
+        let steps = steps::during(|| {
+            error = render(&quotes, &(|_: &str| None), &IconCatalog::default()).err();
+        });
+        assert!(matches!(
+            error,
+            Some(Error::Parse(ParseError::TreeDepthExceeded))
+        ));
+        assert_eq!(steps, 0);
+        let fine = format!("{}a", ">".repeat(390));
+        render(&fine, &(|_: &str| None), &IconCatalog::default()).unwrap();
     }
 }
 

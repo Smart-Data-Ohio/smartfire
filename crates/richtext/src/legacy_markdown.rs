@@ -35,11 +35,10 @@ struct Renderer<'a, 'b> {
     ctx: &'a RenderContext<'b>,
 }
 impl Renderer<'_, '_> {
-    fn blocks(&self, nodes: &[NodeId]) -> String {
+    fn blocks(&self, nodes: impl Iterator<Item = NodeId>) -> String {
         strip(
             &nodes
-                .iter()
-                .map(|&n| self.block(n))
+                .map(|n| self.block(n))
                 .filter(|s| !is_blank(s))
                 .collect::<Vec<_>>()
                 .join("\n\n"),
@@ -88,13 +87,10 @@ impl Renderer<'_, '_> {
                 let children = self
                     .dom
                     .children(item)
-                    .iter()
-                    .copied()
-                    .filter(|&n| !matches!(self.dom.local_name(n), Some("ul" | "ol")))
-                    .collect::<Vec<_>>();
+                    .filter(|&n| !matches!(self.dom.local_name(n), Some("ul" | "ol")));
                 let mut parts = vec![format!(
                     "{prefix} {}",
-                    strip(&self.inline_children(&children))
+                    strip(&self.inline_children(children))
                 )];
                 for nested in self
                     .dom
@@ -142,8 +138,8 @@ impl Renderer<'_, '_> {
     fn inline(&self, node: NodeId) -> String {
         self.inline_children(self.dom.children(node))
     }
-    fn inline_children(&self, nodes: &[NodeId]) -> String {
-        nodes.iter().map(|&n| self.inline_node(n)).collect()
+    fn inline_children(&self, nodes: impl Iterator<Item = NodeId>) -> String {
+        nodes.map(|n| self.inline_node(n)).collect()
     }
     fn inline_node(&self, node: NodeId) -> String {
         if let Some(text) = self.dom.text(node) {

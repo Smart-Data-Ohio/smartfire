@@ -57,7 +57,7 @@ Keep chat interactions close to Discord's model: replies stay visible in the cha
 
 `messages.markdown_source` is nullable. A value selects Markdown; `nil` retains the existing rich-text behavior. There is no conversion of old messages. The rendered body is stored through Action Text so existing search, notifications, exports, and bot integrations continue to consume the message body.
 
-Commonmarker renders Markdown with raw HTML disabled. A separate allowlist sanitizes the generated markup, and a second presentation sanitizer handles the existing server-rendered mention attachments. Markdown input is limited to 50,000 characters.
+Commonmarker renders Markdown with raw HTML disabled. A separate allowlist sanitizes the generated markup, and a second presentation sanitizer handles the existing server-rendered mention attachments. Markdown input is limited to 50,000 characters. An HTML body, which agents and bots may send instead, is limited to 200,000.
 
 Forwarded messages snapshot the source's rendered HTML and record whether the source was Markdown, so the forward renders through the same presentation. Forwards made before that flag shipped — including forwards of Markdown sources — keep legacy rendering.
 

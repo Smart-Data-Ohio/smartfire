@@ -83,7 +83,7 @@ pub fn non_code_text(html: &str) -> Result<String, campfire_richtext::dom::Parse
             hrefs.push(href.to_string());
         }
         for child in dom.children(node) {
-            walk(dom, *child, text, hrefs);
+            walk(dom, child, text, hrefs);
         }
         if matches!(
             name.as_ref(),
