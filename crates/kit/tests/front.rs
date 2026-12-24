@@ -1050,7 +1050,8 @@ async fn closes_a_connection_whose_client_stops_reading() {
 #[tokio::test]
 async fn a_slow_client_gets_a_response_that_outlasts_every_timeout() {
     let (app, _released) = large_app();
-    let server = Server::start(&SHORT_TIMEOUTS, app).await;
+    let timeouts = [("HTTP_IDLE_TIMEOUT", "1"), ("HTTP_WRITE_TIMEOUT", "2")];
+    let server = Server::start(&timeouts, app).await;
     let socket = tokio::net::TcpSocket::new_v4().unwrap();
     socket.set_recv_buffer_size(64 * 1024).unwrap();
     let address = SocketAddr::from(([127, 0, 0, 1], server.http));

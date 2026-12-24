@@ -15,7 +15,7 @@
 use std::future::Future;
 use std::net::SocketAddr;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::time::Duration;
@@ -71,6 +71,10 @@ pub enum Protocol {
 /// hyper stops buffering an HTTP/1.1 request line and headers past this (a 431, at the latest at
 /// twice the size). It's several times what browsers and proxies send. HTTP/2 has hyper's 16 KB.
 const MAX_HEAD: usize = 64 * 1024;
+
+/// How many write timeouts an idle HTTP/2 connection gets to finish. All it can still be sending is
+/// what hyper buffers per stream (400 KB at most).
+const HTTP2_DRAIN: u32 = 10;
 
 /// Tracks connections so a shutdown can wait for them to finish.
 #[derive(Clone)]
@@ -192,7 +196,12 @@ pub async fn serve_connection<I>(
             let service = service.clone();
             let wire = wire.clone();
             let in_flight = activity.begin();
-            let progress = (request.version() == Version::HTTP_2).then(|| executor.start_stream());
+            let progress = if request.version() == Version::HTTP_2 {
+                Some(executor.start_stream())
+            } else {
+                activity.http1.store(true, Ordering::Relaxed);
+                None
+            };
             let started = Instant::now();
             let read_deadline = options.read_timeout.map(|t| started + t);
             let write_deadline = options.write_timeout.map(|t| started + t);
@@ -344,6 +353,8 @@ fn wall_clock() -> jiff::Timestamp {
 /// Requests in flight on a connection, and when the last one ended.
 struct Activity {
     in_flight: AtomicUsize,
+    /// The connection has carried an HTTP/1.1 request.
+    http1: AtomicBool,
     last_active: Mutex<Instant>,
     ended: Notify,
 }
@@ -352,6 +363,7 @@ impl Default for Activity {
     fn default() -> Self {
         Self {
             in_flight: AtomicUsize::new(0),
+            http1: AtomicBool::new(false),
             last_active: Mutex::new(Instant::now()),
             ended: Notify::new(),
         }
@@ -387,12 +399,15 @@ impl Activity {
 
     /// Resolves once only the client keeps open a connection that was told to close: nothing is in
     /// flight and the client has taken nothing for `timeout`. (A response can still be on its way
-    /// then, as hyper buffers the end of a body.)
+    /// then, as hyper buffers the end of a body.) An HTTP/2 client can have PINGs answered forever,
+    /// so there the whole wait has a limit too.
     async fn drained(&self, wire: &WireState, timeout: Duration) {
+        let end = Instant::now() + timeout * HTTP2_DRAIN;
         loop {
             let written = wire.written();
             tokio::time::sleep(timeout).await;
-            if self.in_flight.load(Ordering::SeqCst) == 0 && wire.written() == written {
+            let over = !self.http1.load(Ordering::Relaxed) && Instant::now() >= end;
+            if self.in_flight.load(Ordering::SeqCst) == 0 && (over || wire.written() == written) {
                 return;
             }
         }
@@ -485,5 +500,43 @@ where
 
     fn size_hint(&self) -> SizeHint {
         self.inner.size_hint()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::wire::Wire;
+    use super::*;
+    use tokio::io::AsyncWriteExt;
+
+    const TIMEOUT: Duration = Duration::from_secs(30);
+
+    /// How many seconds a closing connection is kept, up to an hour, while its client takes a byte
+    /// every five seconds until `writes_end`.
+    async fn drain_time(http1: bool, writes_end: Duration) -> Option<u64> {
+        let activity = Activity::default();
+        activity.http1.store(http1, Ordering::Relaxed);
+        let (mut wire, state) = Wire::new(tokio::io::sink(), None);
+        let started = Instant::now();
+        let writes = tokio::spawn(async move {
+            while started.elapsed() < writes_end {
+                wire.write_all(b"1").await.unwrap();
+                tokio::time::sleep(Duration::from_secs(5)).await;
+            }
+        });
+        let drained = activity.drained(&state, TIMEOUT);
+        let drained = tokio::time::timeout(Duration::from_secs(3600), drained).await;
+        writes.abort();
+        drained.ok().map(|()| started.elapsed().as_secs())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_closing_connection_is_kept_while_its_client_takes_a_response() {
+        let forever = Duration::MAX;
+        assert_eq!(drain_time(true, Duration::ZERO).await, Some(30));
+        assert_eq!(drain_time(true, Duration::from_secs(44)).await, Some(90));
+        assert_eq!(drain_time(true, forever).await, None);
+        assert_eq!(drain_time(false, Duration::ZERO).await, Some(30));
+        assert_eq!(drain_time(false, forever).await, Some(300));
     }
 }
