@@ -2,9 +2,9 @@
 use super::runner::{conversation_type, present, string, truthy};
 use super::users::{self, SLACKBOT_ID};
 use campfire_db::models::slack_import::{IssueLevel, SlackImport};
-use campfire_db::{Result, Room, RoomType, Tx, User};
+use campfire_db::{Connection, Membership, Result, Room, RoomType, Tx, User};
 use indexmap::IndexMap;
-use rusqlite::OptionalExtension;
+use rusqlite::{OptionalExtension, params};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
@@ -14,6 +14,12 @@ pub struct Target {
     pub reason: Option<&'static str>,
     pub display_name: Option<&'static str>,
     pub notes: bool,
+    pub left_out: Vec<LeftOut>,
+}
+/// A channel member an import didn't add to a room that isn't open to everyone.
+pub struct LeftOut {
+    pub slack_id: String,
+    pub user: User,
 }
 impl Target {
     fn skip(reason: &'static str) -> Self {
@@ -23,6 +29,7 @@ impl Target {
             reason: Some(reason),
             display_name: None,
             notes: false,
+            left_out: Vec::new(),
         }
     }
     fn room(room: Option<Room>, created: bool) -> Self {
@@ -32,7 +39,11 @@ impl Target {
             reason: None,
             display_name: None,
             notes: false,
+            left_out: Vec::new(),
         }
+    }
+    fn left_out(self, left_out: Vec<LeftOut>) -> Self {
+        Self { left_out, ..self }
     }
     fn notes(room: Option<Room>, created: bool) -> Self {
         Self {
@@ -43,6 +54,8 @@ impl Target {
     }
 }
 pub const NOTES_NAME: &str = "your notes";
+/// `slack_import_records.slack_kind` for a channel member left out of the room, by room id.
+pub const LEFT_OUT: &str = "left_out_member";
 
 pub fn connected_self_dm(c: &Value, member_ids: &[Value], owner_key: &str) -> bool {
     let peer = present(&c["user"]);
@@ -138,6 +151,146 @@ fn mapped_members(member_ids: &[Value], users: &IndexMap<String, User>) -> Vec<i
         }
     }
     result
+}
+/// The account that gets this Slack person's access. A stored match decides who their history
+/// belongs to, but it can predate the current rules, so access needs proof at the time it is
+/// given: of the match, or else of the member who signed in to Slack as this person.
+fn access_member(
+    conn: &Connection,
+    run: &SlackImport,
+    slack_id: &str,
+    matched: &User,
+) -> Result<Option<i64>> {
+    if users::identity_proven(conn, run.slack_workspace_id, slack_id, matched.id)? {
+        return Ok(Some(matched.id));
+    }
+    let connected: Option<i64> = conn
+        .query_row(
+            "SELECT user_id FROM slack_connections WHERE slack_workspace_id=? AND slack_user_id=?",
+            params![run.slack_workspace_id, slack_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    match connected {
+        Some(id) => Ok(User::find_by_id(conn, id)?
+            .filter(User::is_active)
+            .map(|user| user.id)),
+        None => Ok(None),
+    }
+}
+fn room_access(
+    conn: &Connection,
+    run: &SlackImport,
+    member_ids: &[Value],
+    users: &IndexMap<String, User>,
+) -> Result<(Vec<i64>, Vec<LeftOut>)> {
+    let mut grants = Vec::new();
+    let mut left_out: Vec<LeftOut> = Vec::new();
+    for slack_id in member_ids.iter().map(string) {
+        let Some(user) = users.get(&slack_id) else {
+            continue;
+        };
+        match access_member(conn, run, &slack_id, user)? {
+            Some(id) if !grants.contains(&id) => grants.push(id),
+            Some(_) => (),
+            None => left_out.push(LeftOut {
+                slack_id,
+                user: user.clone(),
+            }),
+        }
+    }
+    left_out.retain(|person| !grants.contains(&person.user.id));
+    Ok((grants, left_out))
+}
+/// Remembered so that a later import of the channel can add these people, and only these: someone
+/// removed from the room since stays removed.
+fn record_left_out(
+    tx: &Tx<'_>,
+    run: &SlackImport,
+    c: &Value,
+    room: &Room,
+    left_out: &[LeftOut],
+) -> Result<()> {
+    for person in left_out {
+        users::record(
+            tx,
+            run,
+            LEFT_OUT,
+            &format!("{}:{}", string(&c["id"]), person.slack_id),
+            "Room",
+            room.id,
+            false,
+        )?;
+    }
+    Ok(())
+}
+/// Slack ids left out of this conversation's room that no import has added since.
+fn left_out_ids(conn: &Connection, workspace: i64, conversation: &str) -> Result<Vec<String>> {
+    let mut statement = conn.prepare_cached(
+        "SELECT slack_key FROM slack_import_records r
+         WHERE slack_workspace_id=?1 AND slack_kind=?2 AND slack_key>=?3 || ':' AND slack_key<?3 || ';'
+           AND NOT EXISTS (SELECT 1 FROM slack_import_records m
+                           WHERE m.slack_workspace_id=?1 AND m.slack_kind='membership'
+                             AND m.slack_key=r.slack_key)
+         ORDER BY id",
+    )?;
+    let keys = statement
+        .query_map(params![workspace, LEFT_OUT, conversation], |row| {
+            row.get::<_, String>(0)
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(keys
+        .iter()
+        .map(|key| key[conversation.len() + 1..].to_owned())
+        .collect())
+}
+pub fn has_left_out(conn: &Connection, workspace: i64, conversation: &str) -> Result<bool> {
+    Ok(!left_out_ids(conn, workspace, conversation)?.is_empty())
+}
+/// Adds the people an earlier import left out who are still in the Slack channel and can be
+/// confirmed now, and returns the ones who still can't be.
+pub fn add_left_out(
+    tx: &mut Tx<'_>,
+    run: &SlackImport,
+    conversation: &str,
+    room: &Room,
+    member_ids: &[Value],
+    users: &IndexMap<String, User>,
+) -> Result<Vec<LeftOut>> {
+    let mut left_out = Vec::new();
+    for slack_id in left_out_ids(tx.conn(), run.slack_workspace_id, conversation)? {
+        let Some(user) = users
+            .get(&slack_id)
+            .filter(|_| member_ids.iter().any(|id| string(id) == slack_id))
+        else {
+            continue;
+        };
+        let key = format!("{conversation}:{slack_id}");
+        let member = access_member(tx.conn(), run, &slack_id, user)?;
+        if Membership::find_by_room_and_user(tx.conn(), room.id, member.unwrap_or(user.id))?
+            .is_some()
+        {
+            // Someone added them by hand, so the room's members are up to people from here on.
+            tx.conn().execute(
+                "DELETE FROM slack_import_records
+                 WHERE slack_workspace_id=? AND slack_kind=? AND slack_key=?",
+                params![run.slack_workspace_id, LEFT_OUT, key],
+            )?;
+            continue;
+        }
+        let Some(member) = member else {
+            left_out.push(LeftOut {
+                slack_id,
+                user: user.clone(),
+            });
+            continue;
+        };
+        room.grant_to(tx, &[member])?;
+        if let Some(added) = Membership::find_by_room_and_user(tx.conn(), room.id, member)? {
+            users::record(tx, run, "membership", &key, "Membership", added.id, true)?;
+        }
+    }
+    Ok(left_out)
 }
 fn record_memberships(
     tx: &Tx<'_>,
@@ -377,8 +530,10 @@ pub fn resolve(
                 };
                 let name = User::clip(&name, campfire_db::room::NAME_LIMIT);
                 let room = Room::create(tx, RoomType::Closed, Some(&name), run.user_id)?;
-                room.grant_to(tx, &members)?;
+                let (grants, left_out) = room_access(tx.conn(), run, member_ids, users)?;
+                room.grant_to(tx, &grants)?;
                 record_memberships(tx, run, c, &room, users, member_ids, false)?;
+                record_left_out(tx, run, c, &room, &left_out)?;
                 users::record(
                     tx,
                     run,
@@ -388,7 +543,7 @@ pub fn resolve(
                     room.id,
                     true,
                 )?;
-                Ok(Target::room(Some(room), true))
+                Ok(Target::room(Some(room), true).left_out(left_out))
             }
         }
         _ => {
@@ -420,8 +575,8 @@ pub fn resolve(
             let name = User::clip(&name, campfire_db::room::NAME_LIMIT);
             let room = Room::create(tx, room_type(c), Some(&name), run.user_id)?;
             let members = mapped_members(member_ids, users);
-            let mut grants = if room.open() {
-                User::active(tx.conn())?
+            let (grants, left_out) = if room.open() {
+                let mut grants = User::active(tx.conn())?
                     .into_iter()
                     .map(|u| {
                         Ok((
@@ -432,15 +587,16 @@ pub fn resolve(
                     .collect::<Result<Vec<_>>>()?
                     .into_iter()
                     .filter_map(|(id, personal)| (!personal).then_some(id))
-                    .collect::<Vec<_>>()
-            } else {
-                Vec::new()
-            };
-            for member in &members {
-                if !grants.contains(member) {
-                    grants.push(*member);
+                    .collect::<Vec<_>>();
+                for member in &members {
+                    if !grants.contains(member) {
+                        grants.push(*member);
+                    }
                 }
-            }
+                (grants, Vec::new())
+            } else {
+                room_access(tx.conn(), run, member_ids, users)?
+            };
             room.grant_to(tx, &grants)?;
             for mut membership in room.memberships(tx.conn())? {
                 if truthy(&c["is_archived"])
@@ -459,7 +615,8 @@ pub fn resolve(
                 true,
             )?;
             record_memberships(tx, run, c, &room, users, member_ids, true)?;
-            Ok(Target::room(Some(room), true))
+            record_left_out(tx, run, c, &room, &left_out)?;
+            Ok(Target::room(Some(room), true).left_out(left_out))
         }
     }
 }
@@ -508,6 +665,24 @@ fn direct(
     }
     if dry {
         return Ok(Target::room(None, true));
+    }
+    for (slack_id, user) in users {
+        if user.id != run.user_id
+            && members.contains(&user.id)
+            && !users::identity_proven(tx.conn(), run.slack_workspace_id, slack_id, user.id)?
+        {
+            issue(
+                tx,
+                run,
+                c,
+                IssueLevel::Warning,
+                &format!(
+                    "Direct message skipped: Smartfire can't confirm that {} is the person in Slack",
+                    user.name
+                ),
+            )?;
+            return Ok(Target::skip("DM peer is not confirmed"));
+        }
     }
     let room = Room::find_or_create_direct_for(tx, members, run.user_id)?;
     users::record(

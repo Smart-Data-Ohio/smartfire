@@ -141,6 +141,7 @@ async fn arrange(a: &TestApp) -> i64 {
                 [run.id],
             )?;
             let input: Value = serde_json::from_str(INPUT).unwrap();
+            slack::store::tests::save_directory(tx, w.id, &input["members"])?;
             users::map_page(
                 tx,
                 &run,

@@ -529,7 +529,7 @@ impl Undo<'_> {
             [self.run.id],
         )?;
         tx.conn().execute("DELETE FROM slack_import_records WHERE slack_import_id=?1 AND NOT (
-            (slack_kind='conversation' AND record_id IN (SELECT value FROM json_each(?2))) OR
+            (slack_kind IN ('conversation','left_out_member') AND record_id IN (SELECT value FROM json_each(?2))) OR
             (slack_kind='membership' AND record_id IN (SELECT id FROM memberships WHERE room_id IN (SELECT value FROM json_each(?2)))) OR
             (slack_kind='thread' AND record_id IN (SELECT value FROM json_each(?3))) OR
             (slack_kind='message' AND record_id IN (SELECT value FROM json_each(?4))) OR

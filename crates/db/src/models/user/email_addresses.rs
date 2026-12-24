@@ -149,6 +149,59 @@ impl EmailAddress {
         Ok(false)
     }
 
+    /// Whether something other than the member's own word ties this address to them: a mail
+    /// confirmation, their Google sign-in, an administrator allowing the address, or the Slack
+    /// directory their imported account came from. An address typed at sign-up or in the profile
+    /// is unproven until one of these happens.
+    pub fn ownership_proven(conn: &Connection, user_id: i64, address: &str) -> Result<bool> {
+        let normalized = normalize(address);
+        let proven = query_all(
+            conn,
+            "SELECT email_address FROM user_email_addresses WHERE user_id = ?1
+             UNION ALL
+             SELECT email FROM google_identities WHERE user_id = ?1
+             UNION ALL
+             SELECT email_address FROM users
+             WHERE id = ?1 AND email_address IS NOT NULL AND email_self_changed_at IS NULL
+               AND (google_email_link_allowed
+                    OR EXISTS (SELECT 1 FROM slack_import_records
+                               WHERE slack_kind = 'user' AND record_type = 'User'
+                                 AND record_id = ?1 AND created_record = 1))",
+            [user_id],
+            |row| row.get::<_, String>(0),
+        )?;
+        if proven.iter().any(|known| normalize(known) == normalized) {
+            return Ok(true);
+        }
+        // Making a confirmed address primary leaves its confirmation only in the audit log.
+        let primary = User::find_by_id(conn, user_id)?.and_then(|user| user.email_address);
+        if primary.is_none_or(|primary| normalize(&primary) != normalized) {
+            return Ok(false);
+        }
+        let confirmed = query_all(
+            conn,
+            "SELECT id, json_extract(details, '$.email_address') FROM audit_logs
+             WHERE target_type = 'User' AND target_id = ? AND action = 'user.email_address.add'
+             ORDER BY id DESC",
+            [user_id],
+            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?)),
+        )?
+        .into_iter()
+        .find(|(_, added)| {
+            added
+                .as_deref()
+                .is_some_and(|added| normalize(added) == normalized)
+        });
+        let Some((audit_id, _)) = confirmed else {
+            return Ok(false);
+        };
+        let cursor = ConfirmationCursor {
+            audit_id,
+            deactivation_id: 0,
+        };
+        Ok(!Self::confirmation_retired(conn, user_id, address, cursor)?)
+    }
+
     pub fn is_available(conn: &Connection, address: &str) -> Result<bool> {
         Ok(!primary_conflict_for_secondary(conn, address, None)?
             && Self::by_address(conn, address)?.is_none())
@@ -486,6 +539,120 @@ mod tests {
                 User::find(tx.conn(), stale.id)?.email_address.as_deref(),
                 Some(original)
             );
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn ownership_needs_more_than_a_typed_address() {
+        use crate::audit_log::{AuditLog, Context, NewAuditLog, Target};
+
+        let db = TestDb::new();
+        db.write(|tx| {
+            let mut user = create(tx, "typed@example.test")?;
+            let id = user.id;
+            let proven = |tx: &Tx<'_>, address: &str| {
+                EmailAddress::ownership_proven(tx.conn(), id, address)
+            };
+            assert!(!proven(tx, "typed@example.test")?);
+
+            // An administrator allows the address, then the member types another.
+            user.update(
+                tx,
+                UserChanges {
+                    allow_google_email_link: true,
+                    ..Default::default()
+                },
+            )?;
+            assert!(proven(tx, " Typed@Example.test ")?);
+            assert!(!proven(tx, "other@example.test")?);
+            let now = tx.now();
+            user.update(
+                tx,
+                UserChanges {
+                    email_address: Some(Some("other@example.test".into())),
+                    email_self_changed_at: Some(now),
+                    ..Default::default()
+                },
+            )?;
+            assert!(!proven(tx, "other@example.test")?);
+            assert!(!proven(tx, "typed@example.test")?);
+
+            // Google vouches for its own address, whatever the primary is.
+            tx.conn().execute(
+                "INSERT INTO google_identities (user_id, subject, email, created_at, updated_at)
+                 VALUES (?1, 'subject', 'google@example.test', ?2, ?2)",
+                params![id, now],
+            )?;
+            assert!(proven(tx, "GOOGLE@example.test")?);
+            assert!(!proven(tx, "other@example.test")?);
+
+            // A confirmed address stays proven as the primary, until it is given up.
+            let audit = |tx: &Tx<'_>, user: &User, action: &str, changes| {
+                AuditLog::record(
+                    tx,
+                    NewAuditLog {
+                        action: action.into(),
+                        target: Some(Target::from(user)),
+                        changes: Some(changes),
+                        ..Default::default()
+                    },
+                    &Context::default(),
+                )
+            };
+            EmailAddress::confirm(tx, &user, "mail@example.test")?;
+            assert!(proven(tx, "mail@example.test")?);
+            audit(
+                tx,
+                &user,
+                "user.email_address.add",
+                serde_json::json!({"email_address": "mail@example.test"}),
+            )?;
+            let secondary = EmailAddress::for_user(tx.conn(), id)?.remove(0);
+            user.promote_email_address(tx, secondary.id)?;
+            assert!(proven(tx, "mail@example.test")?);
+            audit(
+                tx,
+                &user,
+                "user.email.change",
+                serde_json::json!({"email_address": {"before": "mail@example.test", "after": "x"}}),
+            )?;
+            assert!(!proven(tx, "mail@example.test")?);
+
+            // An imported account keeps the address Slack's directory gave it.
+            let imported = User::create_slack_placeholder(
+                tx,
+                NewUser {
+                    name: "Imported".into(),
+                    email_address: Some("imported@example.test".into()),
+                    ..Default::default()
+                },
+                true,
+                None,
+                false,
+            )?;
+            let imported_proven = |tx: &Tx<'_>| {
+                EmailAddress::ownership_proven(tx.conn(), imported.id, "imported@example.test")
+            };
+            assert!(!imported_proven(tx)?);
+            tx.conn().execute_batch("PRAGMA defer_foreign_keys = ON")?;
+            tx.conn().execute(
+                "INSERT INTO slack_workspaces (id, client_id, client_secret, created_at, updated_at)
+                 VALUES (1, 'client', 'secret', ?1, ?1)",
+                [now],
+            )?;
+            tx.conn().execute(
+                "INSERT INTO slack_imports (id, slack_workspace_id, user_id, kind, mode, created_at, updated_at)
+                 VALUES (1, 1, ?1, 'workspace', 'import', ?2, ?2)",
+                params![id, now],
+            )?;
+            tx.conn().execute(
+                "INSERT INTO slack_import_records (slack_workspace_id, slack_import_id, slack_kind,
+                   slack_key, record_type, record_id, created_record, created_at, updated_at)
+                 VALUES (1, 1, 'user', 'UIMPORTED', 'User', ?1, 1, ?2, ?2)",
+                params![imported.id, now],
+            )?;
+            assert!(imported_proven(tx)?);
             Ok(())
         });
     }

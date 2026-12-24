@@ -97,6 +97,14 @@ pub enum Operation {
 }
 pub trait Store: Send + Sync {
     fn load(&self, id: i64) -> impl Future<Output = anyhow::Result<Option<SlackImport>>> + Send;
+    /// Whether earlier imports left members out of this conversation's room.
+    fn has_left_out(
+        &self,
+        _workspace: i64,
+        _conversation: String,
+    ) -> impl Future<Output = anyhow::Result<bool>> + Send {
+        async { Ok(false) }
+    }
     fn commit(
         &self,
         progress: Progress,
@@ -307,6 +315,12 @@ impl<S: Store> Runner<S> {
                     let item = self.progress.conversation();
                     let kind = conversation_type(&item);
                     let merge = self.progress.run.options["room_targets"][string(&id)].is_i64();
+                    // Adding someone now depends on who is in the channel now.
+                    let merge = merge
+                        && !self
+                            .store
+                            .has_left_out(self.progress.run.slack_workspace_id, string(&id))
+                            .await?;
                     if merge || kind == "im" || (kind == "mpim" && item["member_ids"].is_array()) {
                         self.progress.state["convo"]["member_ids"] = item["member_ids"].clone();
                         self.progress.state["convo"]["members_done"] = json!(true);
@@ -613,7 +627,9 @@ impl<S: Store> Runner<S> {
                         .conversations_replies(&id, &ts, bounds, cursor.as_deref(), 1000)
                         .await
                     {
-                        Err(error) if error.is_reply_target_missing() => Ok(json!({"messages": []})),
+                        Err(error) if error.is_reply_target_missing() => {
+                            Ok(json!({"messages": []}))
+                        }
                         other => other,
                     };
                     cursor = page

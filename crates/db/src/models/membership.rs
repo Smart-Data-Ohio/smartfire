@@ -526,8 +526,7 @@ impl Membership {
         old_personal: Option<i64>,
         new_personal: Option<i64>,
     ) -> Result<bool> {
-        let preferences =
-            NotificationPreferences::load(conn, self.user_id)?;
+        let preferences = NotificationPreferences::load(conn, self.user_id)?;
         if old_personal
             .into_iter()
             .chain(new_personal)
@@ -614,8 +613,7 @@ impl Membership {
     }
 
     fn inherits_configured_category_mute(&self, conn: &Connection) -> Result<bool> {
-        let preferences =
-            NotificationPreferences::load(conn, self.user_id)?;
+        let preferences = NotificationPreferences::load(conn, self.user_id)?;
         if let Some(category_id) = self.room_category_id {
             return Ok(preferences
                 .room_category_mute_until
@@ -911,6 +909,7 @@ impl Membership {
             r#"DELETE FROM "memberships" WHERE "memberships"."id" = ?"#,
             [self.id],
         )?;
+        crate::models::slack_import::forget_left_out(tx.conn(), self.room_id, self.user_id)?;
         if self.stage_role == Some(StageRole::Host) {
             super::stage::host_departed(
                 tx,
