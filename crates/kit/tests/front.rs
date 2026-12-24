@@ -594,6 +594,122 @@ async fn limits_request_bodies() {
     server.stop().await;
 }
 
+/// Reads one reply that has a `Content-Length` and leaves the connection open.
+async fn read_reply(stream: &mut TcpStream) -> std::io::Result<Reply> {
+    let mut raw = Vec::new();
+    let mut buffer = [0; 4096];
+    loop {
+        let n = stream.read(&mut buffer).await?;
+        raw.extend_from_slice(&buffer[..n]);
+        if n == 0 || raw.windows(4).any(|w| w == b"\r\n\r\n") {
+            let reply = parse(&raw);
+            let length: usize = reply.get("content-length").unwrap().parse().unwrap();
+            if n == 0 || reply.body.len() >= length {
+                return Ok(reply);
+            }
+        }
+    }
+}
+
+/// An app that answers without reading the body.
+fn refusing_app() -> Router {
+    let refuse = || async { (axum::http::StatusCode::UNAUTHORIZED, "no") };
+    let size = |body: axum::body::Bytes| async move { body.len().to_string() };
+    Router::new()
+        .route("/refuse", post(refuse))
+        .route("/size", post(size))
+}
+
+/// A proxy that can't finish sending never looks for the answer: Go's, kamal-proxy among them,
+/// reports the broken pipe as a 502.
+#[tokio::test]
+async fn an_early_answer_reaches_a_client_that_sends_its_whole_body_first() {
+    const SIZE: usize = 32 * 1024 * 1024;
+    let server = Server::start(&[("MAX_REQUEST_BODY", "40000000")], refusing_app()).await;
+    let limited = Server::start(&[("MAX_REQUEST_BODY", "4096")], refusing_app()).await;
+    let body = vec![b'x'; SIZE];
+    for (port, path, status) in [
+        (server.http, "/refuse", 401),
+        (server.target, "/refuse", 401),
+        (limited.http, "/size", 413),
+        (limited.target, "/size", 413),
+    ] {
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        // Twice, since the connection is as good as new once the body has been read.
+        for attempt in 1..=2 {
+            let what = format!("{path} on port {port}, request {attempt}");
+            let head = format!("POST {path} HTTP/1.1\r\nHost: x\r\nContent-Length: {SIZE}\r\n\r\n");
+            stream.write_all(head.as_bytes()).await.expect(&what);
+            stream.write_all(&body).await.expect(&what);
+            let reply = tokio::time::timeout(Duration::from_secs(10), read_reply(&mut stream))
+                .await
+                .expect(&what)
+                .expect(&what);
+            assert_eq!(reply.status, status, "{what}");
+        }
+    }
+    server.stop().await;
+    limited.stop().await;
+}
+
+/// The answer doesn't wait for the body, and a client that stops sending doesn't keep its
+/// connection. One that waits for a `100 Continue` isn't asked for a body nobody reads.
+#[tokio::test]
+async fn an_early_answer_is_immediate_and_the_rest_of_the_body_has_a_limit() {
+    let server = Server::start(&[], refusing_app()).await;
+    for (extra, sent, held) in [
+        (
+            "",
+            "some of it",
+            Duration::from_secs(1)..Duration::from_secs(5),
+        ),
+        (
+            "Expect: 100-continue\r\n",
+            "",
+            Duration::ZERO..Duration::from_secs(1),
+        ),
+    ] {
+        let mut stream = TcpStream::connect(("127.0.0.1", server.http))
+            .await
+            .unwrap();
+        let request = format!(
+            "POST /refuse HTTP/1.1\r\nHost: x\r\n{extra}Content-Length: 1000000\r\n\r\n{sent}"
+        );
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let started = std::time::Instant::now();
+        let reply = read_reply(&mut stream).await.unwrap();
+        assert_eq!(reply.status, 401, "{extra}");
+        assert!(started.elapsed() < Duration::from_secs(1), "{extra}");
+        let mut buffer = [0; 16];
+        let closed = tokio::time::timeout(Duration::from_secs(8), stream.read(&mut buffer));
+        assert_eq!(closed.await.expect("closed").unwrap_or(0), 0, "{extra}");
+        assert!(
+            held.contains(&started.elapsed()),
+            "{extra}{:?}",
+            started.elapsed()
+        );
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn a_client_that_never_stops_sending_is_cut_off_after_its_answer() {
+    let server = Server::start(&[], refusing_app()).await;
+    let mut stream = TcpStream::connect(("127.0.0.1", server.http))
+        .await
+        .unwrap();
+    let head = "POST /refuse HTTP/1.1\r\nHost: x\r\nContent-Length: 1000000\r\n\r\n";
+    stream.write_all(head.as_bytes()).await.unwrap();
+    assert_eq!(read_reply(&mut stream).await.unwrap().status, 401);
+    let started = std::time::Instant::now();
+    while stream.write_all(b"x").await.is_ok() {
+        assert!(started.elapsed() < Duration::from_secs(15), "still open");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    assert!(started.elapsed() > Duration::from_secs(5));
+    server.stop().await;
+}
+
 /// Counts the bytes allocated and not yet freed, and their peak, so a test can see whether a
 /// body was held in memory on its way through.
 struct CountingAllocator;
@@ -707,12 +823,13 @@ async fn post_chunked(port: u16, path: &str, total: usize, end: bool) -> u16 {
         }
         let _ = stream.write_all(b"0\r\n\r\n").await;
     }
-    let mut raw = Vec::new();
-    tokio::time::timeout(Duration::from_secs(30), stream.read_to_end(&mut raw))
+    // Only the head: the server goes on reading an unfinished body for a while.
+    let mut status = [0; 12];
+    tokio::time::timeout(Duration::from_secs(30), stream.read_exact(&mut status))
         .await
         .expect("a reply")
         .unwrap();
-    parse(&raw).status
+    std::str::from_utf8(&status[9..]).unwrap().parse().unwrap()
 }
 
 #[tokio::test]

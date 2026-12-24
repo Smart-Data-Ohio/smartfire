@@ -23,6 +23,7 @@ use std::time::Duration;
 use axum::body::Body;
 use axum::http::{HeaderValue, Request, Response, StatusCode, Version, header};
 use bytes::Bytes;
+use http_body_util::BodyExt;
 use hyper::body::{Frame, Incoming, SizeHint};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::server::conn::auto::Builder;
@@ -75,6 +76,11 @@ const MAX_HEAD: usize = 64 * 1024;
 /// How many write timeouts an idle HTTP/2 connection gets to finish. All it can still be sending is
 /// what hyper buffers per stream (400 KB at most).
 const HTTP2_DRAIN: u32 = 10;
+
+/// How long the server goes on reading an HTTP/1.1 body that was answered before its end, and how
+/// long it waits for more of it.
+const LINGER: Duration = Duration::from_secs(10);
+const LINGER_PAUSE: Duration = Duration::from_secs(2);
 
 /// Tracks connections so a shutdown can wait for them to finish.
 #[derive(Clone)]
@@ -205,8 +211,16 @@ pub async fn serve_connection<I>(
             let started = Instant::now();
             let read_deadline = options.read_timeout.map(|t| started + t);
             let write_deadline = options.write_timeout.map(|t| started + t);
-            let mut request =
-                request.map(|body| Body::new(Deadline::new(body, read_deadline, "read")));
+            let http1 = request.version() != Version::HTTP_2;
+            let expects_continue = request.headers().contains_key(header::EXPECT);
+            let mut request = request.map(|body| {
+                let body = Deadline::new(body, read_deadline, "read");
+                if http1 {
+                    Body::new(Lingering::new(body, expects_continue))
+                } else {
+                    Body::new(body)
+                }
+            });
             if let Some(end) = write_deadline {
                 request
                     .extensions_mut()
@@ -447,6 +461,71 @@ impl<B: hyper::body::Body<Data = Bytes> + Unpin> hyper::body::Body for InFlight<
 
     fn size_hint(&self) -> SizeHint {
         self.inner.size_hint()
+    }
+}
+
+/// An HTTP/1.1 request's body, whose rest is read and discarded when the app is done with it early,
+/// for [`LINGER`] at most. hyper closes the connection when nobody wants the rest, and a client that
+/// is still sending then gets a broken pipe and may never read its answer: a Go proxy, such as the
+/// one ONCE runs in front of the app, turns that into a 502.
+struct Lingering {
+    /// Until it's dropped.
+    body: Option<Deadline<Incoming>>,
+    /// Nothing more is coming: the body ended or failed, or its client still waits for the
+    /// `100 Continue` that the first read sends.
+    over: bool,
+}
+
+impl Lingering {
+    fn new(body: Deadline<Incoming>, expects_continue: bool) -> Self {
+        Self {
+            body: Some(body),
+            over: expects_continue,
+        }
+    }
+}
+
+impl hyper::body::Body for Lingering {
+    type Data = Bytes;
+    type Error = axum::Error;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, axum::Error>>> {
+        let Some(body) = &mut self.body else {
+            return Poll::Ready(None);
+        };
+        let polled = Pin::new(body).poll_frame(cx);
+        self.over = matches!(polled, Poll::Ready(None | Some(Err(_))));
+        polled
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.body.as_ref().is_none_or(|body| body.is_end_stream())
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        self.body
+            .as_ref()
+            .map_or_else(SizeHint::new, |body| body.size_hint())
+    }
+}
+
+impl Drop for Lingering {
+    fn drop(&mut self) {
+        let Some(mut body) = self.body.take() else {
+            return;
+        };
+        if self.over || hyper::body::Body::is_end_stream(&body) {
+            return;
+        }
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(tokio::time::timeout(LINGER, async move {
+                while let Ok(Some(Ok(_))) = tokio::time::timeout(LINGER_PAUSE, body.frame()).await {
+                }
+            }));
+        }
     }
 }
 
