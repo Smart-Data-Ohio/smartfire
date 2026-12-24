@@ -530,7 +530,8 @@ fn require_transaction(tx: &Tx<'_>) -> Result<()> {
     }
 }
 
-/// Someone who was in a room and left it no longer waits for an import to add them to it.
+/// Someone who was in a room and left it no longer waits for an import to add them to it, nor to
+/// put them in the place of the deactivated author it added for them.
 pub(crate) fn forget_left_out(conn: &Connection, room_id: i64, user_id: i64) -> Result<()> {
     conn.execute_cached(
         "DELETE FROM slack_import_records AS r
@@ -542,6 +543,17 @@ pub(crate) fn forget_left_out(conn: &Connection, room_id: i64, user_id: i64) -> 
              UNION ALL
              SELECT slack_user_id FROM slack_connections
              WHERE user_id=?2 AND slack_workspace_id=r.slack_workspace_id)",
+        [room_id, user_id],
+    )?;
+    conn.execute_cached(
+        "DELETE FROM slack_import_records
+         WHERE record_type='Membership' AND slack_kind='membership' AND record_id IN (
+           SELECT m.id FROM slack_connections c
+           JOIN slack_import_records person ON person.slack_workspace_id=c.slack_workspace_id
+             AND person.slack_kind='user' AND person.slack_key=c.slack_user_id
+           JOIN users author ON author.id=person.record_id AND author.status=1
+           JOIN memberships m ON m.user_id=author.id AND m.room_id=?1
+           WHERE c.user_id=?2 AND author.id<>?2)",
         [room_id, user_id],
     )?;
     Ok(())
