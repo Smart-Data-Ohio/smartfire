@@ -1,10 +1,11 @@
 //! The request as a Rails controller sees it: method after `_method` override, URL pieces with
 //! proxy-derived host and protocol, `remote_ip`, and the raw body.
 
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 
 use axum::body::Bytes;
-use axum::http::{HeaderMap, Method, Uri};
+use axum::extract::ConnectInfo;
+use axum::http::{Extensions, HeaderMap, Method, Uri};
 
 use crate::{Error, Result};
 
@@ -362,8 +363,15 @@ fn forwarded_for(headers: &HeaderMap) -> Option<Vec<String>> {
     header("x-forwarded-for").map(|value| split_header(value).map(authority_address).collect())
 }
 
+/// The TCP peer of a request that isn't a [`Request`] yet.
+pub(crate) fn peer(extensions: &Extensions) -> Option<IpAddr> {
+    extensions
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|connection| connection.0.ip())
+}
+
 /// `ActionDispatch::RemoteIp::GetIp#calculate_ip`.
-fn calculate_remote_ip(
+pub(crate) fn calculate_remote_ip(
     headers: &HeaderMap,
     peer: Option<IpAddr>,
     proxy: &ProxyConfig,

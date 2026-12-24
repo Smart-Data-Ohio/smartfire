@@ -16,7 +16,7 @@ use crate::csrf::{self, AuthenticityTokens, RealToken};
 use crate::deflater::splice::PageParts;
 use crate::format::{self, Format, InvalidMimeType, NegotiationInput};
 use crate::params::{Param, ParamMap};
-use crate::rate_limit::RateLimit;
+use crate::rate_limit::{RateLimit, address_key};
 use crate::request::Request;
 use crate::response::{self, Body, CacheControl, ExpiresIn, Response, SendBody, SendOptions};
 use crate::session::{Flash, Session};
@@ -161,7 +161,7 @@ impl Ctx {
             let body = body
                 .into_inner()
                 .map_err(|error| Error::internal(anyhow::anyhow!(error.to_string())))?;
-            self.unread_body = crate::body::validate_unparsed(body, Some(limit))
+            self.unread_body = crate::body::validate_unparsed(body, limit)
                 .await
                 .map_err(|error| Error::Status(error.status()))?;
             self.defer_spooled_params();
@@ -484,12 +484,12 @@ impl Ctx {
     // --- Rate limiting ---------------------------------------------------------------------------
 
     /// `rate_limit to:, within:, by:, with:` as a before-action: counts this request under `by`
-    /// (`request.remote_ip` when `None`) and says whether it's over the limit, for the caller to
+    /// (the caller's address, [`address_key`], when `None`) and says whether it's over the limit, for the caller to
     /// run its `with:`.
     pub fn rate_limited(&mut self, limit: &RateLimit, by: Option<&str>) -> Result<bool> {
         let by = match by {
             Some(by) => by.to_string(),
-            None => self.request.remote_ip()?.to_string(),
+            None => address_key(self.request.remote_ip()?),
         };
         let now = self.now();
         Ok(limit.exceeded(self.kit.rate_limits(), &by, now))

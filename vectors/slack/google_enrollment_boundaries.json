@@ -885,12 +885,21 @@
             "last_active_at": "2026-03-02 16:00:00"
           },
           {
+            "label": "other-1",
+            "two_factor_verified_at": null,
+            "last_active_at": "2026-03-02 16:00:00"
+          },
+          {
             "label": "other-2",
             "two_factor_verified_at": null,
             "last_active_at": "2026-03-02 16:00:00"
           }
         ],
         "pending": [
+          {
+            "label": "other-1",
+            "expires_at": "2026-03-02 16:30:00"
+          },
           {
             "label": "other-2",
             "expires_at": "2026-03-02 16:30:00"
@@ -935,16 +944,11 @@
           ]
         },
         {
-          "outcome": "commit",
+          "outcome": "rollback",
           "writes": [
             "presence.delete",
             "setup.delete",
-            "session.destroy"
-          ]
-        },
-        {
-          "outcome": "rollback",
-          "writes": [
+            "session.destroy",
             "presence.delete",
             "setup.delete",
             "session.destroy"
@@ -1035,12 +1039,21 @@
             "last_active_at": "2026-03-02 16:00:00"
           },
           {
+            "label": "other-1",
+            "two_factor_verified_at": null,
+            "last_active_at": "2026-03-02 16:00:00"
+          },
+          {
             "label": "other-2",
             "two_factor_verified_at": null,
             "last_active_at": "2026-03-02 16:00:00"
           }
         ],
         "pending": [
+          {
+            "label": "other-1",
+            "expires_at": "2026-03-02 16:30:00"
+          },
           {
             "label": "other-2",
             "expires_at": "2026-03-02 16:30:00"
@@ -1085,16 +1098,11 @@
           ]
         },
         {
-          "outcome": "commit",
+          "outcome": "rollback",
           "writes": [
             "presence.delete",
             "setup.delete",
-            "session.destroy"
-          ]
-        },
-        {
-          "outcome": "rollback",
-          "writes": [
+            "session.destroy",
             "presence.delete",
             "setup.delete"
           ]
@@ -1228,12 +1236,7 @@
           "writes": [
             "presence.delete",
             "setup.delete",
-            "session.destroy"
-          ]
-        },
-        {
-          "outcome": "commit",
-          "writes": [
+            "session.destroy",
             "presence.delete",
             "setup.delete",
             "session.destroy"
@@ -1378,12 +1381,7 @@
           "writes": [
             "presence.delete",
             "setup.delete",
-            "session.destroy"
-          ]
-        },
-        {
-          "outcome": "commit",
-          "writes": [
+            "session.destroy",
             "presence.delete",
             "setup.delete",
             "session.destroy"

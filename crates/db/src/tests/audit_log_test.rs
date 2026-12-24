@@ -49,6 +49,12 @@ fn action_vocabulary_keeps_rails_actions_and_includes_smartfire_additions() {
             json!("user.email_address.remove"),
         ],
     );
+    let at = expected
+        .iter()
+        .position(|a| a == "user.deactivate")
+        .unwrap()
+        + 1;
+    expected.insert(at, json!("user.sign_in_link.create"));
     assert_eq!(json!(audit::actions()), json!(expected));
 }
 #[test]

@@ -245,12 +245,50 @@ async fn mcp_presence_coercions() {
 }
 
 #[tokio::test]
-async fn mcp_retains_the_kit_body_bound() {
+async fn mcp_requests_have_the_default_body_limit() {
     let app = setup().await;
-    let body = " ".repeat(campfire_kit::body::MAX_BUFFERED_BODY + 1);
+    let body = " ".repeat(campfire_kit::body::DEFAULT_BODY_LIMIT + 1);
     let case = json!({"method":"post","body":body,"headers":{}});
     assert_eq!(request(&app, &case).await.status.as_u16(), 413);
 }
+
+#[tokio::test]
+async fn mcp_authenticates_before_parsing_the_body() {
+    let app = setup().await;
+    let form = "application/x-www-form-urlencoded";
+    for (media, body) in [
+        ("application/json", "{"),
+        ("application/json", "[0"),
+        (
+            "application/json",
+            r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#,
+        ),
+        (form, "a=1&a[b]=2"),
+        (form, "a=%zz"),
+    ] {
+        let request = Req::new(Method::POST, "/agents/mcp")
+            .header("content-type", media)
+            .header("authorization", "Bearer unknown")
+            .body(body);
+        let reply = app.anonymous().send(request).await;
+        assert_eq!(reply.status.as_u16(), 401, "{body}: {}", reply.text());
+    }
+}
+
+#[tokio::test]
+async fn mcp_limits_the_values_in_a_request() {
+    let app = setup().await;
+    let body = |values: usize| {
+        let ids = vec!["0"; values].join(",");
+        format!(r#"{{"jsonrpc":"2.0","id":1,"method":"ping","params":{{"ids":[{ids}]}}}}"#)
+    };
+    for (values, status) in [(10_000, 200), (60_000, 400)] {
+        let case = json!({"method":"post","body":body(values),"headers":{}});
+        let reply = request(&app, &case).await;
+        assert_eq!(reply.status.as_u16(), status, "{}", reply.text());
+    }
+}
+
 #[tokio::test]
 async fn mcp_protocol_vectors() {
     check(&[

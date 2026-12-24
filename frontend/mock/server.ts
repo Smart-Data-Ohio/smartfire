@@ -1846,6 +1846,10 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
         });
 
         return ok;
+      case "no-password":
+        settings.dropPassword();
+
+        return ok;
       case "lapse-sudo": {
         const methods = stringArrayField(body, "methods")?.filter(
           (method): method is SudoMethod =>

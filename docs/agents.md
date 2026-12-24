@@ -305,7 +305,9 @@ to the triggering message: inside its thread when it has one (board
 posts included), otherwise a root message referencing it. A reply
 that cannot be stored (a locked thread, a deleted parent) is logged
 for agent deliveries and the POST still counts as delivered; legacy
-deliveries raise. A webhook that does not answer within 7 seconds
+deliveries raise. A text reply may have up to 200,000 characters and
+an attachment reply up to 100 MiB; a longer one is logged and dropped, and
+the POST still counts as delivered. A webhook that does not answer within 7 seconds
 records a timeout in the agent's ledger row and retries like any
 transport failure, with no timeout message; legacy bots keep the
 "Failed to respond within 7 seconds" message.
@@ -414,8 +416,9 @@ their minimal profile and are not listed.
 
 ### Fields
 
-`provider` (e.g. "OpenAI"), `runtime` (e.g. "Codex CLI 0.9"), and
-`description` (plain text, max 500 characters) say what the agent is.
+`provider` (e.g. "OpenAI"), `runtime` (e.g. "Codex CLI 0.9"; both max 100
+characters), and `description` (plain text, max 500 characters) say what the
+agent is.
 `status` is the agent's self-reported state, one of `idle`, `working`,
 `waiting` (waiting on a human), or `failed`; `status_note` (max 200
 characters) is a free-text companion, `status_changed_at` records the last
@@ -625,7 +628,9 @@ endpoint never calls Fizzy: it returns 202 with the approval's `id`,
 existing row with 200. Only this endpoint may create `fizzy.*`
 approvals (`POST /agents/approvals` refuses the prefix with 422), and
 at execution time the payload must rebuild to exactly the action name
-and summary the decider saw.
+and summary the decider saw. The approval card shows the whole comment,
+or the title and description, that the request posts, marking hidden
+comments and invisible characters.
 
 ```sh
 curl -X POST https://smartfire.example.com/agents/fizzy/card_actions \
@@ -865,6 +870,11 @@ must not be locked (422); the message goes through the same
 records it in `metadata.thread_id`. Replies generate the same
 mention/reply events as root posts.
 
+A message takes `markdown_source` (up to 50,000 characters) or an HTML
+`body` (up to 200,000), here, in `POST /agents/dms` and in the matching
+MCP tools. A longer body, or one nested too deeply to parse, is 422. The
+legacy bot endpoint has the same `body` limit.
+
 ```sh
 curl -X POST https://campfire.example.com/rooms/3/agents/messages \
   -H "Authorization: Bearer $AGENT_TOKEN" \
@@ -1085,8 +1095,9 @@ under `command` with the standard `agent` key.
 
 Agents with `post_messages` create polls and read live results through
 Bearer-only JSON endpoints; see [polls](polls.md) for the human
-behavior (builder, voting, live cards). Both creation and reads use
-the posting grant.
+behavior (builder, voting, live cards). Creation and reads use the
+posting grant; reading a poll someone else created, or its images,
+also takes `read_messages`.
 
 - `POST /rooms/:room_id/agents/polls` posts a root message carrying a
   poll: `question`, 2–10 `options`, optional `multiple`, `anonymous`,
@@ -1097,7 +1108,7 @@ the posting grant.
 
 Creation answers 404 outside the agent's membership and 403 without
 `post_messages`, throttled at 60/minute; reads answer 404 for polls
-outside the room and 403 without `post_messages`, throttled at
+outside the room and 403 without the grants above, throttled at
 120/minute. Agents cannot vote.
 
 ## Streaming messages

@@ -383,6 +383,9 @@ impl UserStatusSettings {
                     .then(|| "📅 In a meeting".into())
             })
     }
+    pub fn invisible(&self) -> bool {
+        self.presence_setting == "invisible"
+    }
     pub fn effective_presence(
         &self,
         lease_state: crate::models::workspace_presence_lease::Presence,

@@ -130,7 +130,11 @@ fn authentication_parts(value: &str, separator: impl Fn(char) -> bool) -> Option
     Some(parts)
 }
 
+/// How much of an HTML part is read. A posted email keeps `Email::source`'s 50,000 characters.
+const MAX_HTML_BYTES: usize = 2 * 1024 * 1024;
+
 pub fn html_to_text(html: &str) -> anyhow::Result<String> {
+    let html = &html[..html.floor_char_boundary(MAX_HTML_BYTES)];
     let mut dom = Dom::new();
     let root = dom.parse_fragment(html)?;
     fn text(dom: &Dom, id: NodeId, out: &mut String) {
@@ -145,7 +149,7 @@ pub fn html_to_text(html: &str) -> anyhow::Result<String> {
         if let NodeData::Text(s) = &dom.node(id).data {
             out.push_str(s);
         }
-        for &child in dom.children(id) {
+        for child in dom.children(id) {
             text(dom, child, out);
         }
         if tag.is_some_and(|t| {
@@ -638,7 +642,8 @@ impl Email {
         if let Some(note) = note {
             parts.push(note);
         }
-        let source = parts.join("\n\n");
+        // Before the cut below, which must hold for the source as stored.
+        let source = campfire_richtext::markdown::literal_person_mentions(&parts.join("\n\n"));
         Some(if source.chars().count() > 50_000 {
             source.chars().take(49_997).collect::<String>() + "..."
         } else {
@@ -743,5 +748,12 @@ mod tests {
         assert!(email.room_token().is_none());
         assert!(email.body.is_empty());
         assert!(email.files.is_empty());
+    }
+
+    #[test]
+    fn a_limited_part_of_an_html_body_is_read() {
+        let html = format!("a{}", "é".repeat(MAX_HTML_BYTES / 2));
+        assert!(!html.is_char_boundary(MAX_HTML_BYTES));
+        assert_eq!(html_to_text(&html).unwrap(), html[..MAX_HTML_BYTES - 1]);
     }
 }

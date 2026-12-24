@@ -4,6 +4,7 @@ use rails_compat::ar_encryption::ArEncryption;
 use rusqlite::{Connection, Row, params};
 
 use crate::sql::query_one;
+use crate::user::Status;
 use crate::{Error, Errors, Result, Timestamp, Tx};
 
 #[derive(Clone)]
@@ -288,7 +289,26 @@ impl SlackConnection {
         slack_user_id: Option<&str>,
         user_id: i64,
     ) -> Result<bool> {
-        Ok(conn.query_row("SELECT EXISTS(SELECT 1 FROM slack_connections WHERE slack_workspace_id=?1 AND slack_user_id IS ?2 AND user_id!=?3)",params![workspace_id,slack_user_id,user_id],|r|r.get(0))?)
+        let held: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM slack_connections WHERE slack_workspace_id=?1 AND slack_user_id IS ?2 AND user_id!=?3)",params![workspace_id,slack_user_id,user_id],|r|r.get(0))?;
+        Ok(held
+            && Self::left_behind(conn, workspace_id, slack_user_id.unwrap_or_default())?.is_none())
+    }
+    /// The connection to this Slack user that a deactivated account still holds and none of its
+    /// imports needs any more.
+    pub fn left_behind(
+        conn: &Connection,
+        workspace_id: i64,
+        slack_user_id: &str,
+    ) -> Result<Option<Self>> {
+        query_one(
+            conn,
+            "SELECT c.* FROM slack_connections c JOIN users u ON u.id=c.user_id
+             WHERE c.slack_workspace_id=? AND c.slack_user_id=? AND u.status=?
+             AND NOT EXISTS (SELECT 1 FROM slack_imports i
+                             WHERE i.user_id=u.id AND i.status IN ('queued','running','undoing'))",
+            params![workspace_id, slack_user_id, Status::Deactivated],
+            Self::from_row,
+        )
     }
     pub fn destroy(tx: &mut Tx<'_>, id: i64) -> Result<()> {
         require_transaction(tx)?;

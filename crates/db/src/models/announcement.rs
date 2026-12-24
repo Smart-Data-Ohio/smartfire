@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::sql::{placeholders, query_all, query_one};
 use crate::{
     CachedStatements, Errors, Event, Job, Message, MessageChanges, NewMessage, Room, RoomType,
-    Snapshot, Timestamp, Tx,
+    Snapshot, Timestamp, Tx, User,
 };
 
 #[derive(Debug, Clone)]
@@ -53,6 +53,9 @@ fn invalid(field: &'static str, text: &str) -> crate::Error {
     errors.add(field, text);
     crate::Error::RecordInvalid(errors)
 }
+
+/// Whoever set up an `announcement_follows` row is inactive or no longer in its source.
+const LAPSED_SQL: &str = "NOT EXISTS(SELECT 1 FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.room_id=announcement_follows.source_room_id AND u.id=announcement_follows.creator_id AND u.status=0)";
 
 fn alive(conn: &Connection, id: i64) -> crate::Result<Room> {
     let room = Room::find(conn, id)?;
@@ -102,7 +105,11 @@ pub fn follow(tx: &mut Tx<'_>, source: i64, target: i64, creator: i64) -> crate:
             "would create an announcement cycle",
         ));
     }
-    tx.conn().execute_cached("INSERT INTO announcement_follows VALUES (?, ?, ?, ?) ON CONFLICT(source_room_id,target_room_id) DO NOTHING", params![source, target, creator, tx.now()])?;
+    // A second follow changes nothing, unless whoever set up the first can no longer read the source.
+    tx.conn().execute_cached(
+        &format!("INSERT INTO announcement_follows VALUES (?, ?, ?, ?) ON CONFLICT(source_room_id,target_room_id) DO UPDATE SET creator_id=excluded.creator_id WHERE {LAPSED_SQL}"),
+        params![source, target, creator, tx.now()],
+    )?;
     Ok(())
 }
 
@@ -111,8 +118,45 @@ pub fn unfollow(tx: &mut Tx<'_>, source: i64, target: i64) -> crate::Result<()> 
         "DELETE FROM announcement_follows WHERE source_room_id=? AND target_room_id=?",
         [source, target],
     )?;
-    // A pending delivery no longer has a destination. Delivered copies still receive edits.
+    // A pending delivery no longer has a destination. Delivered copies may still get edits (`deliver`).
     tx.conn().execute_cached("DELETE FROM announcement_deliveries WHERE target_room_id=? AND message_id IS NULL AND publication_id IN (SELECT id FROM announcement_publications WHERE source_message_id IN (SELECT id FROM messages WHERE room_id=?))", [target, source])?;
+    Ok(())
+}
+
+/// A follow copies posts on behalf of whoever set it up, so it ends when they can no longer read
+/// the source. The target is told in a note, which doesn't name the source: its members may never
+/// have been able to see it.
+fn end_lapsed_follows(tx: &mut Tx<'_>, source: i64) -> crate::Result<()> {
+    let lapsed = query_all(
+        tx.conn(),
+        &format!(
+            "SELECT target_room_id,creator_id FROM announcement_follows WHERE source_room_id=? AND {LAPSED_SQL} ORDER BY target_room_id"
+        ),
+        [source],
+        |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
+    )?;
+    for (target, creator) in lapsed {
+        unfollow(tx, source, target)?;
+        let room = Room::find(tx.conn(), target)?;
+        if room.deleted() {
+            continue;
+        }
+        let creator = User::find(tx.conn(), creator)?;
+        let note = Message::create_quiet_note(
+            tx,
+            &room,
+            &creator,
+            campfire_richtext::ruby::html_escape(&format!(
+                "This channel stopped following an announcement channel, because {} can no longer read it.",
+                creator.display_name()
+            )),
+        )?;
+        tx.emit_after_commit(Event::broadcast(
+            &crate::broadcasts::Broadcast::MessageCreated {
+                message_id: note.id,
+            },
+        ));
+    }
     Ok(())
 }
 
@@ -171,6 +215,7 @@ pub fn publish(tx: &mut Tx<'_>, message: &Message, publisher: i64) -> crate::Res
             "cannot publish a copy, system note or unfinished message",
         ));
     }
+    end_lapsed_follows(tx, message.room_id)?;
     let publication: i64 = tx.conn().query_row_cached("INSERT INTO announcement_publications(source_message_id,publisher_id,published_at) VALUES (?,?,?) RETURNING id", params![message.id, publisher, tx.now()], |r| r.get(0))?;
     // Reserve the follower set now, never on a retry. Later follows do not backfill.
     tx.conn().execute_cached("INSERT INTO announcement_deliveries(publication_id,target_room_id) SELECT ?, f.target_room_id FROM announcement_follows f JOIN rooms r ON r.id=f.target_room_id WHERE f.source_room_id=? AND r.deleted_at IS NULL AND r.type IN ('Rooms::Open','Rooms::Closed','Rooms::Voice','Rooms::Stage')", [publication, message.room_id])?;
@@ -328,10 +373,15 @@ pub fn deliver(tx: &mut Tx<'_>, publication: i64) -> crate::Result<Vec<(Message,
     if source.room(tx.conn())?.deleted() {
         return Ok(Vec::new());
     }
+    end_lapsed_follows(tx, source.room_id)?;
+    // A copy made by a follow that has since ended takes further edits only while someone who
+    // manages the target can read the source.
     let destinations = query_all(
         tx.conn(),
-        "SELECT d.target_room_id,d.message_id FROM announcement_deliveries d JOIN rooms r ON r.id=d.target_room_id WHERE d.publication_id=? AND r.deleted_at IS NULL AND r.type IN ('Rooms::Open','Rooms::Closed','Rooms::Voice','Rooms::Stage') ORDER BY d.target_room_id",
-        [publication],
+        "SELECT d.target_room_id,d.message_id FROM announcement_deliveries d JOIN rooms r ON r.id=d.target_room_id WHERE d.publication_id=? AND r.deleted_at IS NULL AND r.type IN ('Rooms::Open','Rooms::Closed','Rooms::Voice','Rooms::Stage') \
+         AND (EXISTS(SELECT 1 FROM announcement_follows f WHERE f.source_room_id=? AND f.target_room_id=r.id) \
+          OR EXISTS(SELECT 1 FROM users u JOIN memberships t ON t.user_id=u.id AND t.room_id=r.id JOIN memberships s ON s.user_id=u.id AND s.room_id=? WHERE u.status=0 AND (u.id=r.creator_id OR u.role=1))) ORDER BY d.target_room_id",
+        [publication, source.room_id, source.room_id],
         |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?)),
     )?;
     let body = source.body_html(tx.conn())?;
@@ -384,6 +434,7 @@ pub fn deliver(tx: &mut Tx<'_>, publication: i64) -> crate::Result<Vec<(Message,
                     } else {
                         body.clone()
                     },
+                    copied_body: true,
                     legacy_attachment_snapshot: legacy_attachment_snapshot.clone(),
                     embeds_suppressed: Some(source.embeds_suppressed),
                     drive_file_ids: Some(drive_ids.clone()),
@@ -401,6 +452,7 @@ pub fn deliver(tx: &mut Tx<'_>, publication: i64) -> crate::Result<Vec<(Message,
                     creator_id: source.creator_id,
                     suppress_group_mentions: true,
                     body: body.clone(),
+                    copied_body: true,
                     markdown_source: source.markdown_source.clone(),
                     action: source.action,
                     forward_note: source.forward_note.clone(),

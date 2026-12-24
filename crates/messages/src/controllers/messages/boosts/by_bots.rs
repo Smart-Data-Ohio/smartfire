@@ -30,15 +30,19 @@ pub async fn create(c: &mut Ctx) -> Result {
         return halt(concerns::head(StatusCode::UNPROCESSABLE_ENTITY));
     }
     let (message_id, room_id, user_id) = (message.id, message.room_id, require_current_user(c)?.id);
-    let boost = match c
-        .app()
-        .db
-        .write(move |tx| {
-            campfire_db::models::swarm::boards::require_unmanaged(tx.conn(), room_id)?;
-            Boost::create(tx, message_id, user_id, &content)
-        })
-        .await
-    {
+    let created = match Boost::check_content(&content) {
+        Ok(()) => {
+            c.app()
+                .db
+                .write(move |tx| {
+                    campfire_db::models::swarm::boards::require_unmanaged(tx.conn(), room_id)?;
+                    Boost::create(tx, message_id, user_id, &content)
+                })
+                .await
+        }
+        Err(error) => Err(error),
+    };
+    let boost = match created {
         Ok(boost) => boost,
         Err(campfire_db::Error::Swarm(error)) => return render_swarm_status(c, &error),
         Err(campfire_db::Error::RecordInvalid(errors)) => {

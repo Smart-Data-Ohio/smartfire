@@ -694,11 +694,11 @@ pub(crate) fn checked_drive_file_ids(
             return Err("includes an invalid file id");
         }
         if !ids.iter().any(|stored: &String| stored == id) {
+            if ids.len() == campfire_db::message::DRIVE_ATTACHMENTS_PER_MESSAGE {
+                return Err("are limited to 10 per message");
+            }
             ids.push(id.to_owned());
         }
-    }
-    if ids.len() > campfire_db::message::DRIVE_ATTACHMENTS_PER_MESSAGE {
-        return Err("are limited to 10 per message");
     }
     Ok(ids)
 }
@@ -707,23 +707,26 @@ pub(crate) fn require_drive_file_ids(c: &mut Ctx, raw: &[String]) -> Result<Vec<
     checked_drive_file_ids(raw).map_err(|message| fail(c, validation("driveFileIds", message)))
 }
 
-/// Ids to drop from a message. Same id rules as a create; the ten-file cap is on what remains.
+/// Ids to drop from a message. Same rules as a create: a message has at most ten files to drop.
 pub(crate) fn require_removed_drive_file_ids(c: &mut Ctx, raw: &[String]) -> Result<Vec<String>> {
-    let mut ids = Vec::new();
-    for raw in raw {
-        let id = raw.trim_matches([' ', '\t', '\r', '\n', '\u{000b}', '\u{000c}', '\0']);
-        if id.chars().all(char::is_whitespace) {
-            continue;
-        }
-        if !campfire_db::message::valid_drive_file_id(id) {
-            return Err(fail(
-                c,
-                validation("removeDriveFileIds", "includes an invalid file id"),
-            ));
-        }
-        if !ids.iter().any(|stored: &String| stored == id) {
-            ids.push(id.to_owned());
-        }
+    checked_drive_file_ids(raw)
+        .map_err(|message| fail(c, validation("removeDriveFileIds", message)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::checked_drive_file_ids;
+
+    #[test]
+    fn drive_file_ids_past_the_limit_are_not_read() {
+        let mut ids: Vec<String> = (0..11)
+            .map(|n| format!("1AbcDefGhIjKlMnOpQr{n:02}"))
+            .collect();
+        assert_eq!(checked_drive_file_ids(&ids[..10]).unwrap(), ids[..10]);
+        ids.push("not an id".into());
+        assert_eq!(
+            checked_drive_file_ids(&ids),
+            Err("are limited to 10 per message")
+        );
     }
-    Ok(ids)
 }

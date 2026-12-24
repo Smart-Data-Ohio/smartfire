@@ -21,6 +21,12 @@ impl Store for SqlStore {
     async fn load(&self, id: i64) -> anyhow::Result<Option<SlackImport>> {
         Ok(self.db.read(move |c| SlackImport::find(c, id)).await?)
     }
+    async fn has_left_out(&self, workspace: i64, conversation: String) -> anyhow::Result<bool> {
+        Ok(self
+            .db
+            .read(move |c| conversations::has_left_out(c, workspace, &conversation))
+            .await?)
+    }
     async fn commit(
         &self,
         mut progress: Progress,
@@ -260,6 +266,9 @@ const OPEN_UNCONFIRMED: &str =
 
 struct PageDestination {
     room: Option<Room>,
+    /// The members a personal import puts in the room.
+    members: Vec<i64>,
+    /// Who may author, by Slack id. Anyone else on the page gets a historical author.
     users: IndexMap<String, campfire_db::User>,
 }
 
@@ -274,7 +283,12 @@ fn write_page<T>(
         &mut Value,
     ) -> Result<T>,
 ) -> Result<Option<T>> {
-    let Some(PageDestination { room, mut users }) = page_destination(tx, p)? else {
+    let Some(PageDestination {
+        room,
+        members,
+        mut users,
+    }) = page_destination(tx, p)?
+    else {
         return Ok(None);
     };
     let key = mapping_key(p);
@@ -289,7 +303,6 @@ fn write_page<T>(
         )
         .map(Some);
     }
-    let members = mapped_members(&users);
     let run = p.run.clone();
     let mut thread_state = p.state["convo"]["thread_state"].take();
     let result = write(
@@ -328,7 +341,7 @@ fn page_destination(tx: &mut Tx<'_>, p: &mut Progress) -> Result<Option<PageDest
         skip_conversation(tx, p, Some(OPEN_UNCONFIRMED))?;
         return Ok(None);
     }
-    let users = if p.personal_modal() {
+    let (members, users) = if p.personal_modal() {
         let Some(mapped) = modal_dm_users(tx, p)? else {
             skip_conversation(tx, p, Some(MAPPING_INVALID))?;
             return Ok(None);
@@ -355,11 +368,33 @@ fn page_destination(tx: &mut Tx<'_>, p: &mut Progress) -> Result<Option<PageDest
             let name = string(&p.entry_mut()["target"]["room_name"]);
             set_modal_dm_room(tx, p, room, &key, name, false, false)?;
         }
-        mapped
+        (members, proven_authors(tx, p, mapped)?)
     } else {
-        convo_users(tx, p)?
+        (Vec::new(), convo_users(tx, p)?)
     };
-    Ok(Some(PageDestination { room, users }))
+    Ok(Some(PageDestination {
+        room,
+        members,
+        users,
+    }))
+}
+
+/// The importing member chooses who is in the room, but that choice alone never puts messages
+/// under another member's name.
+fn proven_authors(
+    tx: &Tx<'_>,
+    p: &Progress,
+    mapped: IndexMap<String, campfire_db::User>,
+) -> Result<IndexMap<String, campfire_db::User>> {
+    let mut authors = IndexMap::new();
+    for (slack_id, user) in mapped {
+        if user.id == p.run.user_id
+            || users::identity_proven(tx.conn(), p.run.slack_workspace_id, &slack_id, user.id)?
+        {
+            authors.insert(slack_id, user);
+        }
+    }
+    Ok(authors)
 }
 
 fn unconfirmed_open_room(p: &Progress, room: &Room) -> bool {
@@ -753,7 +788,7 @@ fn mapped_room(tx: &Tx<'_>, p: &Progress, key: &str) -> Result<Option<Room>> {
             "UPDATE slack_import_records SET slack_key='retired:' || id || ':' || slack_key
              WHERE slack_workspace_id=?1 AND (
                  (slack_kind='conversation' AND slack_key=?2) OR
-                 (slack_kind IN ('membership','message','thread','thread_membership','reaction','pin')
+                 (slack_kind IN ('membership','left_out_member','message','thread','thread_membership','reaction','pin')
                   AND slack_key>=?2 || ':' AND slack_key<?2 || ';')
              )",
             params![workspace, key],
@@ -920,6 +955,11 @@ fn resolve(tx: &mut Tx<'_>, p: &mut Progress) -> Result<()> {
                 )?;
                 return Ok(());
             }
+            if room.closed() && !truthy(&p.state["convo"]["resolved"]) {
+                let left_out =
+                    conversations::add_left_out(tx, &p.run, &id, &room, &members, &users)?;
+                warn_left_out(tx, p, &left_out)?;
+            }
             let unchanged = truthy(&p.state["convo"]["resolved"])
                 && p.entry_mut()["target"]["room_id"] == room.id;
             let action = if unchanged && p.entry_mut()["target"]["action"] == "create" {
@@ -1006,6 +1046,7 @@ fn resolve(tx: &mut Tx<'_>, p: &mut Progress) -> Result<()> {
     } else if target.action == "merge" {
         add(&mut p.stats["counts"]["rooms_merged"], 1);
     }
+    warn_left_out(tx, p, &target.left_out)?;
     let room_id = target.room.as_ref().map(|r| r.id);
     if let Some(room_id) = room_id {
         set_mapping(p, &id, &key, room_id, target.notes);
@@ -1034,6 +1075,70 @@ fn resolve(tx: &mut Tx<'_>, p: &mut Progress) -> Result<()> {
     p.state["convo"]["resolved"] = json!(true);
     p.state["convo"]["skipped"] = json!(target.action == "skip");
     Ok(())
+}
+
+const LEFT_OUT_CHANNELS_NAMED: usize = 5;
+
+/// One warning per person and run. It grows as the run leaves them out of more channels.
+fn warn_left_out(
+    tx: &mut Tx<'_>,
+    p: &mut Progress,
+    left_out: &[conversations::LeftOut],
+) -> Result<()> {
+    let channel = string(&p.entry_mut()["name"]);
+    for person in left_out.iter().filter(|person| person.user.is_active()) {
+        let slack_ref = format!("user:{}", person.slack_id);
+        let mut noted = p.state["left_out"][&person.slack_id].clone();
+        let earlier = (!noted.is_null()).then(|| left_out_message(&noted));
+        if noted.is_null() {
+            noted = json!({"name":person.user.display_name(),"channels":[],"more":0});
+        }
+        if array(&noted["channels"]).len() < LEFT_OUT_CHANNELS_NAMED {
+            noted["channels"]
+                .as_array_mut()
+                .expect("channel names")
+                .push(json!(channel));
+        } else {
+            add(&mut noted["more"], 1);
+        }
+        let message = left_out_message(&noted);
+        if let Some(earlier) = earlier {
+            tx.conn().execute(
+                "UPDATE slack_import_issues SET message=?
+                 WHERE slack_import_id=? AND slack_ref=? AND message=?",
+                params![message, p.run.id, slack_ref, earlier],
+            )?;
+        } else {
+            SlackImport::record_issue(
+                tx,
+                p.run.id,
+                IssueLevel::Warning,
+                Some(&slack_ref),
+                &message,
+            )?;
+        }
+        if p.state["left_out"].is_null() {
+            p.state["left_out"] = json!({});
+        }
+        p.state["left_out"][&person.slack_id] = noted;
+    }
+    Ok(())
+}
+
+fn left_out_message(noted: &Value) -> String {
+    let name = string(&noted["name"]);
+    let mut channels = array(&noted["channels"])
+        .iter()
+        .map(|channel| format!("#{}", string(channel)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let more = integer(&noted["more"]);
+    if more > 0 {
+        channels = format!("{channels} and {more} more");
+    }
+    format!(
+        "{name} was not added to {channels}: Smartfire can't confirm that they are this person in Slack. An administrator can add them, or they can connect Slack and you can import again"
+    )
 }
 
 fn mapping_key(p: &Progress) -> String {

@@ -8,6 +8,8 @@ use serde_json::Value;
 
 const SOURCE_LIMIT: usize = 50_000;
 const OMISSION: &str = "… (import truncated)";
+/// Stands in for each link while emphasis is converted.
+const SHIELD: char = '\u{1a}';
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Converted {
     pub markdown: String,
@@ -51,8 +53,8 @@ static PATTERNS: LazyLock<Patterns> = LazyLock::new(|| {
         subteam_label: re(r"<!subteam\^[A-Z0-9]+\|@?([^>]+)>"),
         subteam: re(r"<!subteam\^[A-Z0-9]+>"),
         date: re(r"<!date\^[^\s|>]+(?:\|([^>]*))?>"),
-        shield_link: re(r"\[[^\]\n]*\]\([^)\n]*\)"),
-        shield_url: re(r"https?://[^\s<>\]]+"),
+        shield_link: re(r"\x1a|\[[^\]\n]*\]\([^)\n]*\)"),
+        shield_url: re(r"\x1a|https?://[^\s<>\]]+"),
         bullet: re(r"(?m)^([\t\n\r\x0b\x0c ]*)• "),
         skin: re(r"::skin-tone-[0-9]+"),
     }
@@ -347,22 +349,34 @@ fn prose(
     let s = p.subteam_label.replace_all(&s, "@$1");
     let s = p.subteam.replace_all(&s, "@group");
     let s = p.date.replace_all(&s, "$1");
-    let mut shields = Vec::new();
-    let mut shield = |c: &Captures<'_>| {
-        let key = format!("SMARTFIRESLACKLINK{}END", shields.len());
-        shields.push((key.clone(), c[0].to_owned()));
-        key
-    };
-    let s = p.shield_link.replace_all(&s, &mut shield);
-    let s = p.shield_url.replace_all(&s, &mut shield);
+    let (s, links) = shield(&p.shield_link, &s);
+    let (s, urls) = shield(&p.shield_url, &s);
     let s = emphasis(&s, b'*');
     let s = emphasis(&s, b'_');
-    let mut s = emphasis(&s, b'~');
-    for (key, link) in shields {
-        s = s.replace(&key, &link);
-    }
+    let s = emphasis(&s, b'~');
+    let s = unshield(&unshield(&s, urls), links);
     let s = p.bullet.replace_all(&s, "$1- ");
     p.skin.replace_all(&s, "").into_owned()
+}
+/// Replaces every match with `SHIELD`, returning the matches in order. The patterns also match
+/// `SHIELD` itself, so the nth one in the result always stands for the nth match, whatever the
+/// text contained. `emphasis` neither drops, repeats nor reorders them.
+fn shield(pattern: &Regex, s: &str) -> (String, Vec<String>) {
+    let mut shielded = Vec::new();
+    let s = pattern.replace_all(s, |c: &Captures<'_>| {
+        shielded.push(c[0].to_owned());
+        SHIELD.to_string()
+    });
+    (s.into_owned(), shielded)
+}
+fn unshield(s: &str, shielded: Vec<String>) -> String {
+    let mut parts = s.split(SHIELD);
+    let mut out = parts.next().unwrap_or_default().to_owned();
+    for (link, part) in shielded.iter().zip(parts) {
+        out.push_str(link);
+        out.push_str(part);
+    }
+    out
 }
 // Linear scan with Ruby's lookaround boundaries. A rejected candidate resumes after its
 // opening delimiter, so a later candidate sharing that closing delimiter is still considered.
@@ -371,7 +385,8 @@ fn emphasis(s: &str, delimiter: u8) -> String {
     let mut out = String::new();
     let mut emitted = 0;
     let mut i = 0;
-    let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    // A shielded link counts as a word, so an underscore against it stays literal.
+    let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == SHIELD as u8;
     while i < bytes.len() {
         if bytes[i] != delimiter
             || (i > 0
@@ -498,6 +513,43 @@ mod tests {
             convert(&message, &HashMap::new()).markdown,
             format!(" Keep `{url}` and ```\n{url}\n```.")
         );
+    }
+
+    #[test]
+    fn slack_markdown_keeps_text_that_resembles_a_link_placeholder() {
+        // Links whose labels name each other's position, which must not expand into one another.
+        let text: String = (0..8)
+            .map(|index| {
+                let label = format!("SMARTFIRESLACKLINK{}END\u{1a}", index + 1).repeat(4);
+                format!("<https://example.com/{index}|{label}> ")
+            })
+            .collect();
+        let expected: String = (0..8)
+            .map(|index| {
+                let label = format!("SMARTFIRESLACKLINK{}END\u{1a}", index + 1).repeat(4);
+                format!("[{label}](https://example.com/{index}) ")
+            })
+            .collect();
+        let converted = convert(&serde_json::json!({"text": text}), &HashMap::new());
+        assert_eq!(converted.markdown, expected);
+
+        for (text, expected) in [
+            (
+                "\u{1a} *a* <https://b.example|b> \u{1a}",
+                "\u{1a} **a** [b](https://b.example) \u{1a}",
+            ),
+            (
+                "https://a.example/<https://b.example|b_c_> _d_",
+                "https://a.example/[b_c_](https://b.example) *d*",
+            ),
+            (
+                "https://a.example/\u{1a}<https://b.example|b> <https://c.example|c>",
+                "https://a.example/\u{1a}[b](https://b.example) [c](https://c.example)",
+            ),
+        ] {
+            let converted = convert(&serde_json::json!({"text": text}), &HashMap::new());
+            assert_eq!(converted.markdown, expected);
+        }
     }
 
     #[test]

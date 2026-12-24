@@ -4,12 +4,11 @@
 //! `ActionDispatch::SSL`, `ActionDispatch::RequestId`).
 
 use std::future::Future;
-use std::net::SocketAddr;
 use std::pin::Pin;
 
 use axum::Router;
 use axum::body::{Body as AxumBody, Bytes};
-use axum::extract::{ConnectInfo, FromRequestParts, RawPathParams, State};
+use axum::extract::{FromRequestParts, RawPathParams, State};
 use axum::handler::Handler;
 use axum::http::header::{self, HeaderValue};
 use axum::http::{Method, StatusCode};
@@ -197,16 +196,7 @@ where
         .get::<OriginalMethod>()
         .map(|m| m.0.clone())
         .unwrap_or(parts.method.clone());
-    let body_limit = [
-        kit.config().max_body_bytes,
-        parts
-            .extensions
-            .get::<body::RequestBodyLimit>()
-            .map(|limit| limit.0),
-    ]
-    .into_iter()
-    .flatten()
-    .min();
+    let body_limit = kit.body_limit(&parts.extensions);
     // DiskController's session gate precedes formatted JSON parsing. Rack form
     // parsing still happens before that gate; keep its malformed-body precedence.
     let defer_spooled_params = matches!(body_parser, BodyParser::Spooled)
@@ -252,7 +242,7 @@ where
                 &original_method,
                 &parts.headers,
                 body,
-                body_limit,
+                Some(body_limit),
                 &file_limits,
             )
             .await
@@ -274,10 +264,7 @@ where
     {
         parsed.params = params;
     }
-    let peer = parts
-        .extensions
-        .get::<ConnectInfo<SocketAddr>>()
-        .map(|c| c.0.ip());
+    let peer = request::peer(&parts.extensions);
     let head = parts.method == Method::HEAD;
 
     let (raw, body_params) = match parsed {
@@ -514,18 +501,9 @@ async fn method_override(
             "multipart/mixed",
         ]
         .contains(&media),
-    };
+    } && req.extensions().get::<body::UnparsedForm>().is_none();
     let (mut parts, body) = req.into_parts();
-    let body_limit = [
-        kit.config().max_body_bytes,
-        parts
-            .extensions
-            .get::<body::RequestBodyLimit>()
-            .map(|limit| limit.0),
-    ]
-    .into_iter()
-    .flatten()
-    .min();
+    let body_limit = kit.body_limit(&parts.extensions);
     // Only form data can carry `_method`, so other bodies (JSON, a raw upload) are left for the
     // action to read, rather than parsed here for every POST, before routing.
     let (parsed, from_param, body) = if form_data {
@@ -538,7 +516,7 @@ async fn method_override(
             &Method::POST,
             &parts.headers,
             body,
-            body_limit,
+            Some(body_limit),
             &file_limits,
         )
         .await

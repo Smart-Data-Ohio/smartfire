@@ -46,13 +46,9 @@ pub struct PersonProfile {
     pub dnd_allowed: Option<bool>,
     /// Administrators only, for a person who isn't deactivated (`users/show.html:45-47`).
     pub email_address: Option<String>,
-    /// Administrators only, for an active person (`users/show.html:51,58-61`). The absolute
-    /// sign-in transfer URL (`users/profiles/_transfer.html:1`), as `AccountSettings` builds it.
-    pub transfer_url: Option<String>,
-    /// The classic QR encoder's SVG of `transfer_url` (`qr_code::transfer_svg`), so the page can draw
-    /// the code itself instead of putting the link in a `/qr_code/...` URL. Set exactly when
-    /// `transfer_url` is.
-    pub transfer_qr_svg: Option<String>,
+    /// An administrator, for an active person: `POST /api/v1/people/{id}/sign_in_link` makes the
+    /// link that signs them in on another device.
+    pub can_create_sign_in_link: bool,
     /// Administrator, not the viewer, a person, not deactivated (`users/show.html:45,62-65`).
     /// The button bans or removes the ban according to `user.status` (`users/_ban_button.html:1-7`).
     pub can_ban: bool,
@@ -93,6 +89,19 @@ pub struct BlockState {
     pub ignored_by_me: bool,
     /// Orders concurrent changes and the viewer's notification badge refresh.
     pub revision: i64,
+}
+
+/// `POST /api/v1/people/{id}/sign_in_link`: a link that signs the person in on another device for
+/// the next four hours.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SignInLink {
+    /// The absolute sign-in transfer URL, as `AccountSettings` has the member's own.
+    pub transfer_url: String,
+    /// `transfer_url`'s QR code, a whole SVG document drawn here, so the page needn't put the link
+    /// in a `/qr_code/...` URL.
+    pub transfer_qr_svg: String,
 }
 
 /// The badge rendered by `users/statuses/_profile_status.html:2`.

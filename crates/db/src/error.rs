@@ -65,6 +65,24 @@ impl Errors {
         self.0.push((attribute, message.into()));
     }
 
+    /// Limits a text to `limit` characters. `stored` is what a save would replace: a value written
+    /// before the limit may stay as it is or get shorter.
+    pub fn limit_length(
+        &mut self,
+        attribute: &'static str,
+        value: Option<&str>,
+        stored: Option<&str>,
+        limit: usize,
+    ) {
+        let length = value.map_or(0, |value| value.chars().count());
+        if length > limit && stored.is_none_or(|stored| length > stored.chars().count()) {
+            self.add(
+                attribute,
+                format!("is too long (maximum is {limit} characters)"),
+            );
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }

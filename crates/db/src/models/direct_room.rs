@@ -1,7 +1,7 @@
 //! `app/models/rooms/direct.rb`. HTTP selection/access and huddle-specific rendering are WS8b/WS13.
 use crate::broadcasts::Broadcast;
 use crate::sql::{exists, query_all};
-use crate::{Connection, Errors, Event, Membership, Message, NewMessage, Result, Room, Tx, User};
+use crate::{Connection, Event, Membership, Message, NewMessage, Result, Room, Tx, User};
 use campfire_richtext::ruby::{is_blank, strip};
 use rails_compat::unicode;
 use rusqlite::params;
@@ -251,11 +251,4 @@ impl Room {
         }
         Ok(())
     }
-}
-pub(crate) fn validate_name(name: Option<&str>) -> Result<()> {
-    let mut errors = Errors::default();
-    if name.is_some_and(|name| name.chars().count() > 100) {
-        errors.add("name", "is too long (maximum is 100 characters)");
-    }
-    errors.into_result()
 }

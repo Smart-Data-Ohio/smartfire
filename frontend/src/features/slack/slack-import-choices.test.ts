@@ -30,6 +30,7 @@ import {
   selectedDms,
   shortAgo,
   takenUserIds,
+  unprovenPeers,
   verifiedMatch,
   windowCutoffMs,
   windowLabel,
@@ -338,6 +339,20 @@ describe("the personal modal's DM choices", () => {
     expect(choices.D8).toEqual({ checked: true, mappings: { U8: 5 }, confirmed: [] });
     // Confirming is one click: the row is importable as it stands.
     expect(dmProblem(named, at(choices, "D7"))).toBeNull();
+  });
+
+  it("count a match as proven only when the scan confirmed that same person", () => {
+    const byName = { ...peer("U1", 1), matchSource: "name", verified: false };
+    const byEmail = { ...peer("U2", 2), matchSource: "email", verified: false };
+    const group = dm({ kind: "mpim", peers: [byName, byEmail, peer("U3", 3), peer("U4", null)] });
+
+    const unproven = (mappings: Record<string, number | null>) =>
+      unprovenPeers(group, { checked: true, mappings, confirmed: ["U1"] }).map(
+        (each) => each.slackUserId,
+      );
+
+    expect(unproven({ U1: 1, U2: 2, U3: 3, U4: null })).toEqual(["U1"]);
+    expect(unproven({ U1: null, U2: 9, U3: 3, U4: 4 })).toEqual(["U2", "U4"]);
   });
 
   it("lock a match their Slack sign-in verified", () => {

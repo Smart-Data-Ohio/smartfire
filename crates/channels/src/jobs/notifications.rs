@@ -49,12 +49,14 @@ async fn test_notification(app: App, job: TestNotification, _: Execution) -> Job
     let now = app.db.env().now();
     app.db
         .read(move |conn| {
-            let subscription =
-                match campfire_db::PushSubscription::find(conn, job.0.subscription_id) {
-                    Ok(subscription) if subscription.user_id == job.0.user_id => subscription,
-                    Ok(_) | Err(campfire_db::Error::RecordNotFound(_)) => return Ok(()),
-                    Err(error) => return Err(error),
-                };
+            // An active account's only.
+            let Some(subscription) =
+                campfire_db::PushSubscription::for_ids(conn, &[job.0.subscription_id])?
+                    .pop()
+                    .filter(|subscription| subscription.user_id == job.0.user_id)
+            else {
+                return Ok(());
+            };
             // The explicit test sends even in DND/quiet/OOO, as the Rails controller does.
             let payload = campfire_db::PushPayload::new(
                 "Smartfire Test".into(),

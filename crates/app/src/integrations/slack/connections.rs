@@ -6,7 +6,7 @@ use campfire_db::user::slack_placeholder::{
     audit_claim, claim_slack_placeholder, has_active_slack_import,
 };
 use campfire_db::{
-    Database, Error, Result, User,
+    Database, Error, Result, Tx, User,
     audit_log::{AuditLog, Context, NewAuditLog},
     models::slack::{NewConnection, SlackConnection, SlackWorkspace},
 };
@@ -25,6 +25,25 @@ fn dig<'a>(v: &'a Value, first: &str, second: &str) -> Result<&'a Value> {
         Value::Object(o) => Ok(o.get(second).unwrap_or(&Value::Null)),
         _ => Err(Error::Other("Slack OAuth response TypeError".into())),
     }
+}
+fn remove(
+    tx: &mut Tx<'_>,
+    connection: &SlackConnection,
+    user: &User,
+    context: &Context,
+) -> Result<()> {
+    SlackConnection::destroy(tx, connection.id)?;
+    AuditLog::record(
+        tx,
+        NewAuditLog {
+            action: "slack.account.disconnect".into(),
+            target: Some(user.into()),
+            changes: Some(json!({"slack_user_id":connection.slack_user_id})),
+            ..Default::default()
+        },
+        context,
+    )?;
+    Ok(())
 }
 impl Service<'_> {
     pub async fn current_workspace(&self) -> Result<Option<SlackWorkspace>> {
@@ -107,6 +126,14 @@ impl Service<'_> {
         let connection = self
             .db
             .write(move |tx| {
+                // Slack just said who this is, so someone back with a new account can connect it.
+                // The old token isn't revoked: Slack may have handed out the same one again.
+                if let Some(id) = slack_id.as_deref()
+                    && let Some(old) = SlackConnection::left_behind(tx.conn(), wid, id)?
+                {
+                    let holder = User::find(tx.conn(), old.user_id)?;
+                    remove(tx, &old, &holder, &claim_context)?;
+                }
                 let connection = match SlackConnection::relink(
                     tx,
                     &crypto,
@@ -204,20 +231,7 @@ impl Service<'_> {
                 self.oauth.revoke(&token).await;
             }
             self.db
-                .write(move |tx| {
-                    SlackConnection::destroy(tx, c.id)?;
-                    AuditLog::record(
-                        tx,
-                        NewAuditLog {
-                            action: "slack.account.disconnect".into(),
-                            target: Some((&user).into()),
-                            changes: Some(json!({"slack_user_id":c.slack_user_id})),
-                            ..Default::default()
-                        },
-                        &context,
-                    )?;
-                    Ok(())
-                })
+                .write(move |tx| remove(tx, &c, &user, &context))
                 .await?;
         }
         Ok(true)

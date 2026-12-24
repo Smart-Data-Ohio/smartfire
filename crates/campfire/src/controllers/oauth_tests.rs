@@ -96,17 +96,18 @@ async fn oauth_switch_on_advertises_cimd_dcr_client_authentication_and_challenge
         owner.get("/api/v1/me/agents").await.json()["oauthAvailable"],
         true
     );
-    let missing = app
-        .anonymous()
-        .send(Req::new(Method::POST, "/agents/mcp").json_body(&json!({"method":"tools/list"})))
-        .await;
-    assert_eq!(missing.status.as_u16(), 401);
-    assert_eq!(
-        missing.header("www-authenticate"),
-        Some(
-            "Bearer resource_metadata=\"https://smartfire.example/.well-known/oauth-protected-resource/agents/mcp\", scope=\"agent\""
-        )
-    );
+    let request = Req::new(Method::POST, "/agents/mcp").json_body(&json!({"method":"tools/list"}));
+    // The body doesn't matter until the caller has a token.
+    for request in [request.clone(), request.body("{")] {
+        let missing = app.anonymous().send(request).await;
+        assert_eq!(missing.status.as_u16(), 401);
+        assert_eq!(
+            missing.header("www-authenticate"),
+            Some(
+                "Bearer resource_metadata=\"https://smartfire.example/.well-known/oauth-protected-resource/agents/mcp\", scope=\"agent\""
+            )
+        );
+    }
     let missing_session = owner
         .send(Req::new(Method::POST, "/agents/mcp").json_body(&json!({"method":"tools/list"})))
         .await;
@@ -293,6 +294,21 @@ async fn mcp(app: &TestApp, token: &str) -> Reply {
                 .json_body(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})),
         )
         .await
+}
+#[tokio::test]
+async fn oauth_tokens_do_not_raise_the_body_limit_of_other_agent_routes() {
+    let f = fixture(metadata()).await;
+    let pair = tokens(&f).await;
+    let token = pair["access_token"].as_str().unwrap();
+    let file = vec![b'x'; campfire_kit::body::DEFAULT_BODY_LIMIT + 1];
+    let request = Req::new(Method::POST, "/rooms/1/agents/messages")
+        .header("authorization", &["Bearer", token].join(" "))
+        .multipart(
+            &[],
+            ("message[attachment]", "large.txt", "text/plain", &file),
+        );
+    let reply = f.app.anonymous().send(request).await;
+    assert_eq!(reply.status.as_u16(), 413, "{}", reply.text());
 }
 fn invalid(reply: Reply) {
     assert_eq!(reply.status.as_u16(), 400, "{}", reply.text());
@@ -1197,6 +1213,194 @@ async fn oauth_changed_app_url_rejects_refresh_without_consuming_it() {
         .await
         .unwrap();
 }
+async fn stored_clients(app: &TestApp) -> i64 {
+    app.db()
+        .read(|conn| Ok(conn.query_row("SELECT COUNT(*) FROM oauth_clients", [], |r| r.get(0))?))
+        .await
+        .unwrap()
+}
+fn redirected_to(reply: &Reply, path: &str) {
+    let location = reply.location().unwrap_or_default();
+    assert!(location.contains(path), "{location} {}", reply.text());
+}
+/// Spends the visitors' whole metadata budget: ten fetches from each of three networks.
+async fn spend_visitors_budget(app: &TestApp) {
+    for network in 1..=3 {
+        for i in 0..11 {
+            let request = Req::new(
+                Method::GET,
+                &authorize_url(&format!("https://missing.example/{i}"), REDIRECT),
+            )
+            .header("accept", "text/html")
+            .header("x-forwarded-for", &format!("2001:db8:0:{network}::{i}"));
+            let reply = app.anonymous().send(request).await;
+            let path = if i < 10 {
+                "/app/oauth/error?error=invalid_client"
+            } else {
+                "/app/session/new"
+            };
+            redirected_to(&reply, path);
+        }
+    }
+}
+
+#[tokio::test]
+async fn oauth_visitors_metadata_budget_is_separate_and_leads_to_sign_in() {
+    let f = fixture(metadata()).await;
+    spend_visitors_budget(&f.app).await;
+    assert_eq!(f.resolver.lookups().len(), 30);
+
+    // A visitor with an unknown client signs in first, and only then is the client checked.
+    let start = authorize_url(CLIENT, REDIRECT);
+    let (browser, _) = oauth_signed_out_to_consent(&f, &start, "opaque state & value").await;
+    drop(browser);
+    // Before that, no error is sent to a redirect URI nothing vouches for.
+    let mut visitor = f.app.anonymous();
+    let start = authorize_url("https://client.example/other.json", REDIRECT);
+    for (path, error) in [
+        (
+            format!("{start}&scope=admin").replacen("scope=agent&", "", 1),
+            "invalid_scope",
+        ),
+        (
+            start.replace("response_type=code", "response_type=token"),
+            "unsupported_response_type",
+        ),
+        (format!("{start}{}", "a".repeat(1400)), "invalid_request"),
+    ] {
+        redirected_to(
+            &visitor.get(&path).await,
+            &format!("/app/oauth/error?error={error}"),
+        );
+    }
+}
+
+#[tokio::test]
+async fn oauth_visitors_store_no_client_and_members_have_their_own_metadata_budget() {
+    let f = fixture(metadata()).await;
+    let reply = f
+        .app
+        .anonymous()
+        .get(&authorize_url(CLIENT, REDIRECT))
+        .await;
+    redirected_to(&reply, "/app/session/new");
+    assert_eq!(f.server.received.lock().unwrap().len(), 1);
+    assert_eq!(stored_clients(&f.app).await, 0);
+
+    f.clock.advance(jiff::SignedDuration::from_mins(1));
+    spend_visitors_budget(&f.app).await;
+    let mut member = f.app.sign_in(DAVID).await;
+    for i in 0..9 {
+        let unknown = authorize_url(&format!("https://missing.example/{i}"), REDIRECT);
+        redirected_to(
+            &member.get(&unknown).await,
+            "/app/oauth/error?error=invalid_client",
+        );
+    }
+    redirected_to(
+        &member.get(&authorize_url(CLIENT, REDIRECT)).await,
+        "/app/oauth/consent/",
+    );
+    assert_eq!(stored_clients(&f.app).await, 1);
+    let limited = member
+        .get(&authorize_url("https://missing.example/9", REDIRECT))
+        .await;
+    assert_eq!(limited.status.as_u16(), 429, "{}", limited.text());
+    assert!(limited.header("retry-after").is_some());
+    redirected_to(
+        &member.get(&authorize_url(CLIENT, REDIRECT)).await,
+        "/app/oauth/consent/",
+    );
+}
+
+#[tokio::test]
+async fn oauth_stored_client_outlives_its_refetch_time_while_there_is_no_budget() {
+    let f = fixture(metadata()).await;
+    tokens(&f).await;
+    let fetched = f.server.received.lock().unwrap().len();
+    // One second short of a day after the document's ten minutes.
+    f.clock
+        .advance(jiff::SignedDuration::from_secs(600 + 24 * 60 * 60 - 1));
+    spend_visitors_budget(&f.app).await;
+    let trusted = authorize_url(CLIENT, REDIRECT).replace("scope=agent", "scope=admin");
+    let reply = f.app.anonymous().get(&trusted).await;
+    redirected_to(&reply, "https://client.example/callback?");
+    assert_eq!(f.server.received.lock().unwrap().len(), fetched);
+    f.clock.advance(jiff::SignedDuration::from_secs(60));
+    spend_visitors_budget(&f.app).await;
+    let reply = f.app.anonymous().get(&trusted).await;
+    redirected_to(&reply, "/app/oauth/error?error=invalid_scope");
+    assert_eq!(f.server.received.lock().unwrap().len(), fetched);
+}
+
+#[tokio::test]
+async fn oauth_token_limits_unknown_clients_together_and_each_address_as_a_whole() {
+    let clock = Arc::new(FrozenClock::new("2026-10-13T16:00:00Z".parse().unwrap()));
+    let app = TestApp::boot_with_clock_and_env(
+        clock.clone(),
+        &[
+            ("APP_URL", "https://smartfire.example"),
+            ("SMARTFIRE_MCP_OAUTH", "1"),
+        ],
+    )
+    .await
+    .unwrap()
+    .without_job_runner()
+    .await;
+    let registered = register(&app, &registration(), "203.0.113.7").await.json();
+    let registered = registered["client_id"].as_str().unwrap();
+    let send = |path: &'static str, client: String, ip: &'static str| {
+        let request = Req::new(Method::POST, path)
+            .header("x-forwarded-for", ip)
+            .form(&[
+                ("grant_type", "refresh_token"),
+                ("refresh_token", "unknown"),
+                ("token", "unknown"),
+                ("client_id", client.as_str()),
+            ]);
+        let app = &app;
+        async move { app.anonymous().send(request).await.status.as_u16() }
+    };
+    for i in 0..60 {
+        assert_eq!(
+            send("/oauth/token", format!("made-up-{i}"), "2001:db8::1").await,
+            400
+        );
+    }
+    assert_eq!(
+        send("/oauth/token", "made-up".into(), "2001:db8::2").await,
+        429
+    );
+    assert_eq!(
+        send("/oauth/revoke", "made-up".into(), "2001:db8::3").await,
+        429
+    );
+    assert_eq!(
+        send("/oauth/token", registered.into(), "2001:db8::1").await,
+        400
+    );
+    assert_eq!(
+        send("/oauth/token", "made-up".into(), "2001:db8:0:1::1").await,
+        400
+    );
+
+    // Everything an address sends counts, whatever it holds.
+    clock.advance(jiff::SignedDuration::from_mins(1));
+    for _ in 0..600 {
+        let empty =
+            Req::new(Method::POST, "/oauth/revoke").header("x-forwarded-for", "2001:db8::1");
+        assert_eq!(app.anonymous().send(empty).await.status.as_u16(), 200);
+    }
+    assert_eq!(
+        send("/oauth/token", registered.into(), "2001:db8::1").await,
+        429
+    );
+    assert_eq!(
+        send("/oauth/token", registered.into(), "2001:db8:0:1::1").await,
+        400
+    );
+}
+
 #[tokio::test]
 async fn oauth_token_and_discovery_cors_and_token_rate_limit() {
     let app = setup(true).await;

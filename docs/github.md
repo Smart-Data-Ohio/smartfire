@@ -62,7 +62,7 @@ Each selected event arrives once as a normal message from the workspace
 **GitHub** bot (created lazily, member only of subscribed rooms), with one
 line of Markdown plus the PR URL on its own line so the PR card renders
 beneath it. The card fills in when the regular PR fetch runs; posting never
-waits for it.
+waits for it. Mentions in text from GitHub, such as a PR title, stay words.
 
 Dedupe rules (`github_notifications`, one row per subscription and key):
 
@@ -241,7 +241,9 @@ Deciders are the existing approval deciders deciding from the activity
 inbox; approving a `github.*` request needs a current administrator (the
 owner may deny). The request records the agent's linked account and
 login (`github_account_id`, `github_login`), and the card shows "Acts on
-GitHub as @login". Approving is refused (422) if the connection changed
+GitHub as @login". The card also shows the whole comment or reviewer list
+the request posts, marking hidden comments and invisible characters; the
+inbox item says when its summary isn't the full text. Approving is refused (422) if the connection changed
 since the request. When a `github.*` request is approved, the server
 re-checks everything (still approved, agent active, still a member,
 grant still held, thread still mapped, account still usable and still

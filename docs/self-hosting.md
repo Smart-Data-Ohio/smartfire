@@ -167,6 +167,20 @@ untrusted address from the right, skipping loopback, private, and link-local
 proxy addresses. A conflicting `Client-IP` header is rejected. Without the
 correct forwarded IP, users behind the proxy share its registration limit.
 
+These limits also apply, each per minute unless it says otherwise. An IPv6
+client counts as its /64 network here and in every other per-IP limit.
+
+- **Token and revocation:** 600 requests per client IP, and 60 per client IP for
+  each client app. Unknown client IDs share one count of 60.
+- **Client metadata documents** (clients identified by a URL): 10 fetches per
+  signed-in member and 60 for all members. Signed-out visitors have their own 10
+  per client IP and 30 in total. When those run out, a visitor signs in before
+  Smartfire checks the client. A stored document serves for up to 24 hours after
+  it was due for renewal while no fetch is allowed.
+- **Unused clients:** clients without a connection are removed after 24 hours.
+  Past 5,000 of them, a new client replaces the oldest. Blocked metadata clients
+  stay.
+
 To turn OAuth off, set `SMARTFIRE_MCP_OAUTH=0` and restart. `false`, `off`, and
 `no` also disable it, regardless of case or surrounding whitespace. Unset,
 blank, or other values leave it on. This hides OAuth discovery, authorization,

@@ -124,6 +124,8 @@ mod agent_mcp_tests;
 #[cfg(test)]
 mod agent_swarm_tests;
 #[cfg(test)]
+mod body_limit_tests;
+#[cfg(test)]
 mod mcp_event_tests;
 #[cfg(test)]
 mod oauth_data_tests;
@@ -803,6 +805,8 @@ mod sticker_bot_tests;
 
 #[cfg(test)]
 mod agent_conversation_tests;
+#[cfg(test)]
+mod agent_read_scope_tests;
 
 #[cfg(test)]
 mod agent_fizzy_tests;

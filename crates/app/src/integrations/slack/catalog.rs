@@ -623,7 +623,8 @@ pub fn human_users(conn: &Connection) -> Result<Vec<User>> {
     Ok(humans)
 }
 
-/// A verified Slack identity is reserved in both directions within its workspace.
+/// A verified Slack identity is reserved in both directions within its workspace, until its
+/// holder's account is deactivated.
 pub fn identity_conflicts(
     conn: &Connection,
     workspace: i64,
@@ -631,10 +632,16 @@ pub fn identity_conflicts(
     user_id: i64,
 ) -> Result<bool> {
     Ok(conn.query_row_cached(
-        "SELECT EXISTS(SELECT 1 FROM slack_connections
+        "SELECT EXISTS(SELECT 1 FROM slack_connections c JOIN users u ON u.id=c.user_id
          WHERE slack_workspace_id=?1 AND access_token IS NOT NULL AND disconnected_reason IS NULL
-           AND ((slack_user_id=?2 AND user_id!=?3) OR (user_id=?3 AND slack_user_id!=?2)))",
-        params![workspace, slack_id, user_id],
+           AND ((slack_user_id=?2 AND user_id!=?3) OR (user_id=?3 AND slack_user_id!=?2))
+           AND u.status!=?4)",
+        params![
+            workspace,
+            slack_id,
+            user_id,
+            campfire_db::user::Status::Deactivated
+        ],
         |row| row.get(0),
     )?)
 }
@@ -646,7 +653,9 @@ pub fn peers(
     directory: &[SlackWorkspaceProfile],
     eligible: &[User],
 ) -> Result<HashMap<String, campfire_api_types::SlackCatalogPeer>> {
-    use campfire_db::user::email_addresses::{ExternalEmailMatch, match_external_addresses};
+    use campfire_db::user::email_addresses::{
+        EmailAddress, ExternalEmailMatch, match_external_addresses,
+    };
 
     let users_by_id: HashMap<_, _> = eligible.iter().map(|user| (user.id, user)).collect();
     let directory: HashMap<_, _> = directory
@@ -666,9 +675,9 @@ pub fn peers(
             .and_modify(|id| *id = None)
             .or_insert(Some(user.id));
     }
-    let mut verified_query = conn.prepare_cached(
-        "SELECT user_id FROM slack_connections WHERE slack_workspace_id=? AND slack_user_id=?
-         AND access_token IS NOT NULL AND disconnected_reason IS NULL ORDER BY id",
+    let mut connected_query = conn.prepare_cached(
+        "SELECT user_id, access_token IS NOT NULL AND disconnected_reason IS NULL
+         FROM slack_connections WHERE slack_workspace_id=? AND slack_user_id=?",
     )?;
     participants
         .iter()
@@ -689,35 +698,49 @@ pub fn peers(
                     },
                 ));
             }
-            let verified = verified_query
+            let connected = connected_query
                 .query_row(params![grant.slack_workspace_id, id], |row| {
-                    row.get::<_, i64>(0)
+                    Ok((row.get::<_, i64>(0)?, row.get::<_, bool>(1)?))
                 })
                 .optional()?
-                .filter(|uid| users_by_id.contains_key(uid));
+                .filter(|(uid, _)| users_by_id.contains_key(uid));
+            let verified = connected.and_then(|(uid, live)| live.then_some(uid));
             let mapped = if verified.is_none()
                 && let Some(uid) = users::mapped_id(conn, grant.slack_workspace_id, "user", id)?
                 && users_by_id.contains_key(&uid)
+                && users::identity_proven(conn, grant.slack_workspace_id, id, uid)?
             {
                 Some(uid)
             } else {
                 None
             };
-            let matched_email = || match emails.get(email.as_deref()?)? {
-                ExternalEmailMatch::Existing(users) => {
+            let matched_email = match email
+                .as_deref()
+                .and_then(|email| emails.get_key_value(email))
+            {
+                Some((address, ExternalEmailMatch::Existing(users))) => {
                     let mut ids = users
                         .iter()
                         .filter(|user| users_by_id.contains_key(&user.id))
                         .map(|user| user.id);
-                    let first = ids.next()?;
-                    ids.all(|other| other == first).then_some(first)
+                    match ids.next() {
+                        Some(first)
+                            if ids.all(|other| other == first)
+                                && EmailAddress::ownership_proven(conn, first, address)? =>
+                        {
+                            Some(first)
+                        }
+                        _ => None,
+                    }
                 }
-                ExternalEmailMatch::Taken => None,
+                _ => None,
             };
             let suggestion = verified
                 .or(mapped)
                 .map(|id| (id, "verified"))
-                .or_else(|| matched_email().map(|id| (id, "email")))
+                .or(matched_email.map(|id| (id, "email")))
+                // A sign-in that Slack has since revoked still proves the match.
+                .or(connected.map(|(uid, _)| (uid, "verified")))
                 .or_else(|| {
                     names
                         .get(&super::payload::downcase(&cached?.display_name))

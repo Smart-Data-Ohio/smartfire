@@ -1,5 +1,46 @@
 //! Personal-agent creation and access replacement, using the shared S1 policy.
 use crate::{Agent, AgentKind, NewAgent, NewUser, Result, Tx, User};
+use std::collections::{BTreeSet, HashSet};
+
+/// The most rooms one agent can be given.
+pub const ACCESS_ROOM_LIMIT: usize = 1000;
+
+/// The rooms and capabilities chosen for an agent, each once. Building one bounds both lists, so
+/// it happens before the write that applies it.
+#[derive(Debug, Clone)]
+pub struct Access {
+    room_ids: BTreeSet<i64>,
+    capabilities: BTreeSet<String>,
+}
+impl Access {
+    pub fn new(room_ids: Vec<i64>, capabilities: Vec<String>) -> Result<Self> {
+        let access = Self {
+            room_ids: room_ids.into_iter().collect(),
+            capabilities: capabilities.into_iter().collect(),
+        };
+        let mut errors = crate::Errors::default();
+        if access.room_ids.len() > ACCESS_ROOM_LIMIT {
+            errors.add(
+                "room_ids",
+                format!("has too many rooms (maximum is {ACCESS_ROOM_LIMIT})"),
+            );
+        }
+        if access
+            .capabilities
+            .iter()
+            .any(|name| !super::agent_access::PERSONAL_CAPABILITIES.contains(&name.as_str()))
+        {
+            errors.add("capabilities", "is not available to personal agents");
+        }
+        errors.into_result()?;
+        Ok(access)
+    }
+
+    /// The choice as the audit log records it.
+    pub fn audit_details(&self) -> serde_json::Value {
+        serde_json::json!({"room_ids": self.room_ids, "capabilities": self.capabilities})
+    }
+}
 
 pub fn create(tx: &mut Tx<'_>, mut user: NewUser, owner_id: i64) -> Result<Agent> {
     user.role = crate::Role::Bot;
@@ -70,26 +111,25 @@ pub fn replace_access(
     tx: &mut Tx<'_>,
     agent: &Agent,
     owner_id: i64,
-    room_ids: &[i64],
-    capabilities: &[String],
+    access: &Access,
 ) -> Result<()> {
     use crate::{AgentGrant, Membership, NewGrant, Room};
     let mut errors = crate::Errors::default();
-    let offered = grantable_rooms(tx.conn(), owner_id)?;
+    let Access {
+        room_ids,
+        capabilities,
+    } = access;
+    let offered: HashSet<i64> = grantable_rooms(tx.conn(), owner_id)?
+        .into_iter()
+        .map(|room| room.id)
+        .collect();
     // A room the owner can't choose gets this one error and no other check, so the answer is the
     // same whether it doesn't exist, is someone else's private room, or is a direct room.
-    let (rooms, refused): (Vec<i64>, Vec<i64>) = room_ids
-        .iter()
-        .partition(|room| offered.iter().any(|offered| offered.id == **room));
-    if !refused.is_empty() {
+    if room_ids.iter().any(|room| !offered.contains(room)) {
         errors.add("room_ids", "must be a non-direct room you belong to");
     }
     for capability in capabilities {
-        // Validate even an empty room set against S1's capability allowlist.
-        if !super::agent_access::PERSONAL_CAPABILITIES.contains(&capability.as_str()) {
-            errors.add("capabilities", "is not available to personal agents");
-        }
-        for room in &rooms {
+        for room in room_ids.iter().filter(|room| offered.contains(room)) {
             let shape = AgentGrant::validate_request_shape(
                 tx.conn(),
                 &NewGrant {
@@ -105,10 +145,9 @@ pub fn replace_access(
     }
     errors.into_result()?;
     AgentGrant::revoke_for_agent(tx, agent.id)?;
-    let chosen: std::collections::BTreeSet<_> = capabilities.iter().collect();
     tx.conn().execute(
         "UPDATE agents SET chosen_capabilities=? WHERE id=?",
-        rusqlite::params![serde_json::json!(chosen).to_string(), agent.id],
+        rusqlite::params![serde_json::json!(capabilities).to_string(), agent.id],
     )?;
     for membership in Membership::for_user(tx.conn(), agent.user_id)? {
         let room = Room::find(tx.conn(), membership.room_id)?;
@@ -116,16 +155,9 @@ pub fn replace_access(
             room.revoke_from(tx, &[agent.user_id])?;
         }
     }
-    for room in room_ids
-        .iter()
-        .copied()
-        .collect::<std::collections::BTreeSet<_>>()
-    {
+    for &room in room_ids {
         Room::find(tx.conn(), room)?.grant_to(tx, &[agent.user_id])?;
-        for capability in capabilities
-            .iter()
-            .collect::<std::collections::BTreeSet<_>>()
-        {
+        for capability in capabilities {
             AgentGrant::create(
                 tx,
                 NewGrant {

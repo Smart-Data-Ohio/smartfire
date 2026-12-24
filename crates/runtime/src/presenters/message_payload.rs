@@ -35,7 +35,10 @@ pub fn message(p: &Presenter<'_>, message: &Message, viewer: &User, base: &str) 
     )? {
         result["sticker"] = json!(sticker);
     }
-    if let Some(id) = message.thread_id {
+    // A thread's default name quotes its first message, so the thread facts take read access too.
+    if let Some(id) = message.thread_id
+        && reads_room(p, viewer.id, message.room_id)?
+    {
         let record = payload_thread(p, id)?;
         result["thread_context"] = thread(p, &record, viewer, base)?;
     }
@@ -49,6 +52,7 @@ pub fn message(p: &Presenter<'_>, message: &Message, viewer: &User, base: &str) 
     };
     if let Some(summary) = summary
         && thread_payload_readable(p, &summary, viewer.id)?
+        && reads_room(p, viewer.id, message.room_id)?
     {
         result["thread_summary"] = thread(p, &summary, viewer, base)?;
     }
@@ -152,7 +156,11 @@ pub fn actions(p: &Presenter<'_>, message: &Message, viewer: &User, base: &str) 
         ),
         None => format!("/rooms/{}/messages/{}", message.room_id, message.id),
     };
-    let edit_source = p.editable_markdown_source(message)?;
+    // A body that can't be rendered has no source to edit, but can still be deleted.
+    let edit_source = match p.editable_markdown_source(message) {
+        Err(campfire_db::Error::Other(_)) => None,
+        source => Some(source?),
+    };
     let boosts = campfire_db::Boost::for_message(p.conn, message.id)?;
     let mut reactions = serde_json::Map::new();
     for (character, title) in campfire_presentation::messages::REACTIONS {
@@ -167,11 +175,11 @@ pub fn actions(p: &Presenter<'_>, message: &Message, viewer: &User, base: &str) 
         );
     }
     let mut result = json!({
-        "can_edit": !message.system_note && author && !locked,
+        "can_edit": !message.system_note && author && !locked && edit_source.is_some(),
         "can_delete": !message.system_note && (author || viewer.is_administrator()),
         "can_remove_embeds": !message.system_note && author && !message.embeds_suppressed && !locked && renderable_embeds(p, message)?,
         "suppress_embeds_url": format!("{base}{path}/embed_suppression"),
-        "edit_source": edit_source, "edit_format": if message.markdown() {"markdown"} else {"rich_text"},
+        "edit_source": edit_source.unwrap_or_default(), "edit_format": if message.markdown() {"markdown"} else {"rich_text"},
         "copy_text": p.plain_text_body(message)?
     });
     if let Some(summary) = summary
@@ -206,6 +214,16 @@ fn quoted_content_visible(p: &Presenter<'_>, source: &Message, viewer: i64) -> R
     let visible = campfire_db::message_quote::content_visible(p.conn, source, viewer)?;
     p.quoted_places.borrow_mut().insert(place, visible);
     Ok(visible)
+}
+
+/// `agent_access::reads_room`, asked once for each room.
+fn reads_room(p: &Presenter<'_>, viewer: i64, room_id: i64) -> Result<bool> {
+    if let Some(&reads) = p.read_rooms.borrow().get(&(viewer, room_id)) {
+        return Ok(reads);
+    }
+    let reads = campfire_db::models::agent_access::reads_room(p.conn, viewer, room_id)?;
+    p.read_rooms.borrow_mut().insert((viewer, room_id), reads);
+    Ok(reads)
 }
 
 fn payload_room(p: &Presenter<'_>, id: i64) -> Result<campfire_db::Room> {
@@ -252,6 +270,10 @@ fn thread_payload_readable(p: &Presenter<'_>, thread: &ChannelThread, viewer: i6
 }
 
 fn html(p: &Presenter<'_>, message: &Message) -> Result<String> {
+    super::or_unrenderable(message, try_html(p, message))
+}
+
+fn try_html(p: &Presenter<'_>, message: &Message) -> Result<String> {
     if message.markdown() {
         let resolver = p.resolver();
         let body = p.stored_body(message)?.unwrap_or_default();

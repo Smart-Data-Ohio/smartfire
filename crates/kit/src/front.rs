@@ -25,6 +25,7 @@ mod config;
 mod conn;
 mod handler;
 mod tls;
+mod wire;
 
 use std::future::Future;
 use std::sync::Arc;
@@ -34,6 +35,8 @@ use axum::Router;
 use axum::body::Body;
 use axum::extract::ConnectInfo;
 use tower::ServiceExt;
+
+use wire::Wire;
 
 pub use acme::{AcmeOptions, CertManager};
 pub use config::{FrontConfig, LETS_ENCRYPT_URL};
@@ -246,7 +249,8 @@ pub async fn serve_plain(
     conn::accept_loop(listener, shutdown, move |stream, remote| {
         let (service, shutdown) = (service.clone(), connections.clone());
         let info = ConnInfo { remote, tls: false };
-        conn::serve_connection(stream, info, protocol, service, options, shutdown)
+        let (stream, wire) = Wire::new(stream, options.write_timeout);
+        conn::serve_connection(stream, wire, info, protocol, service, options, shutdown)
     })
     .await;
 }
@@ -261,6 +265,7 @@ async fn serve_tls(
     let connections = shutdown.clone();
     conn::accept_loop(listener, shutdown, move |stream, remote| {
         let (service, shutdown, tls) = (service.clone(), connections.clone(), tls.clone());
+        let (stream, wire) = Wire::new(stream, options.write_timeout);
         async move {
             // Go bounds the handshake by the connection's read deadline.
             let handshake = tls.accept(stream);
@@ -273,8 +278,10 @@ async fn serve_tls(
             match accepted {
                 Ok(Some((stream, protocol))) => {
                     let info = ConnInfo { remote, tls: true };
-                    conn::serve_connection(stream, info, protocol, service, options, shutdown)
-                        .await;
+                    conn::serve_connection(
+                        stream, wire, info, protocol, service, options, shutdown,
+                    )
+                    .await;
                 }
                 Ok(None) => {}
                 Err(error) => tracing::debug!(%remote, %error, "http: TLS handshake error"),

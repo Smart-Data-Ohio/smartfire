@@ -19,6 +19,29 @@ fn decodes_like_ruby_urlsafe_decode64() {
 }
 
 #[tokio::test]
+async fn qr_http_draws_short_inputs_and_limits_requests_per_address() {
+    use crate::controllers::presenters::test_support::TestApp;
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+    let Some(app) = TestApp::boot().await else {
+        return;
+    };
+    let get = |length: usize| {
+        let id = URL_SAFE_NO_PAD.encode("a".repeat(length));
+        let app = &app;
+        async move {
+            let reply = app.anonymous().get(&format!("/qr_code/{id}")).await;
+            reply.status.as_u16()
+        }
+    };
+    assert_eq!(get(512).await, 200);
+    assert_eq!(get(513).await, 500);
+    for _ in 2..60 {
+        assert_eq!(get(8).await, 200);
+    }
+    assert_eq!(get(8).await, 429);
+}
+
+#[tokio::test]
 async fn qr_http_matches_rails_bytes_cache_and_capacity_errors() {
     use crate::controllers::presenters::test_support::TestApp;
     let Some(app) = TestApp::boot().await else {

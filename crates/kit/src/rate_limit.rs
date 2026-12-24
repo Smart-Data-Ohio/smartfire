@@ -10,15 +10,90 @@
 //! worker, is to Rails; the port is one process). A limit can bring its own store, as
 //! `csp_reports` does with its per-process `MemoryStore`.
 
-use std::collections::HashMap;
+use std::cmp::Reverse;
+use std::collections::hash_map::RandomState;
+use std::collections::{BinaryHeap, HashMap};
+use std::hash::BuildHasher;
+use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 
 use jiff::{SignedDuration, Timestamp};
+use sha2::{Digest, Sha256};
+
+/// How many keys get a counter of their own at a time. Callers choose some keys, so past this new
+/// ones share the [`SHARED`] counters.
+const EXACT: usize = 100_000;
+/// How many counters each window length has for the keys beyond [`EXACT`].
+const SHARED: u64 = 65_536;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+enum Key {
+    /// The key's digest, so a counter takes the same memory whatever the key's length.
+    Exact([u8; 32]),
+    Shared(SignedDuration, u64),
+}
+
+#[derive(Debug, Default)]
+struct Counters {
+    live: HashMap<Key, u64>,
+    /// How many of `live` are exact.
+    exact: usize,
+    /// Each live counter once, the next to expire first: an expiry never moves.
+    expiries: BinaryHeap<Reverse<(Timestamp, Key)>>,
+    /// How many expiries have been looked at.
+    #[cfg(test)]
+    examined: usize,
+}
+
+impl Counters {
+    /// Drops the counters whose window has ended, and looks at one more.
+    fn expire(&mut self, now: Timestamp) {
+        while let Some(&Reverse((expires_at, key))) = self.expiries.peek() {
+            #[cfg(test)]
+            {
+                self.examined += 1;
+            }
+            if expires_at > now {
+                return;
+            }
+            self.expiries.pop();
+            self.live.remove(&key);
+            self.exact -= usize::from(matches!(key, Key::Exact(_)));
+        }
+    }
+
+    fn count(&mut self, key: Key, within: SignedDuration, now: Timestamp) -> u64 {
+        if let Some(count) = self.live.get_mut(&key) {
+            *count += 1;
+            return *count;
+        }
+        self.live.insert(key, 1);
+        self.exact += usize::from(matches!(key, Key::Exact(_)));
+        self.expiries.push(Reverse((now + within, key)));
+        1
+    }
+}
 
 /// Counters with a fixed expiry each: `ActiveSupport::Cache::Store#increment` with `expires_in`.
-#[derive(Debug, Default)]
+///
+/// A live counter is never dropped to make room. Once [`EXACT`] keys have one, a new key counts in
+/// one of the [`SHARED`] counters of its window length, together with the other keys that hash
+/// there. Such a key can be limited early, by its neighbors' requests, but its own always count.
+#[derive(Debug)]
 pub struct RateLimitStore {
-    counters: Mutex<HashMap<String, (u64, Timestamp)>>,
+    counters: Mutex<Counters>,
+    hasher: RandomState,
+    exact: usize,
+}
+
+impl Default for RateLimitStore {
+    fn default() -> Self {
+        Self {
+            counters: Mutex::default(),
+            hasher: RandomState::new(),
+            exact: EXACT,
+        }
+    }
 }
 
 impl RateLimitStore {
@@ -33,23 +108,45 @@ impl RateLimitStore {
             .counters
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        counters.retain(|_, (_, expires_at)| *expires_at > now);
-        let counter = counters.entry(key.to_string()).or_insert((0, now + within));
-        counter.0 += 1;
-        counter.0
+        counters.expire(now);
+        let exact = Key::Exact(Sha256::digest(key).into());
+        let shared = Key::Shared(within, self.hasher.hash_one(key) % SHARED);
+        // A key that began in a shared counter stays there until that window ends.
+        let key = if !counters.live.contains_key(&exact)
+            && (counters.exact >= self.exact || counters.live.contains_key(&shared))
+        {
+            shared
+        } else {
+            exact
+        };
+        counters.count(key, within, now)
     }
 
     /// `Rails.cache.clear`, for tests.
     pub fn clear(&self) {
-        self.counters
+        *self
+            .counters
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clear();
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Counters::default();
+    }
+}
+
+/// The address a per-address limit counts by. An IPv6 subscriber holds at least a /64 and can send
+/// from any address in it, so IPv6 callers count by that network. Not for bans or the audit log,
+/// which keep the exact address.
+pub fn address_key(address: &str) -> String {
+    match address.parse::<IpAddr>().map(|ip| ip.to_canonical()) {
+        Ok(IpAddr::V6(ip)) => {
+            let [a, b, c, d, ..] = ip.segments();
+            format!("{a:x}:{b:x}:{c:x}:{d:x}::/64")
+        }
+        Ok(ip) => ip.to_string(),
+        Err(_) => address.to_string(),
     }
 }
 
 /// One `rate_limit` declaration. `scope` defaults to the controller path and `by` (given when
-/// checking) to `request.remote_ip`.
+/// checking) to the caller's address ([`address_key`]).
 #[derive(Debug, Clone)]
 pub struct RateLimit {
     pub to: u64,
@@ -134,6 +231,69 @@ mod tests {
         assert!(limit.exceeded(&store, "10.0.0.1", at(179)));
         assert!(!limit.exceeded(&store, "10.0.0.1", at(180)), "reset");
         assert!(!limit.exceeded(&store, "10.0.0.1", at(181)));
+    }
+
+    #[test]
+    fn counting_looks_only_at_expired_counters() {
+        let store = RateLimitStore::new();
+        let within = SignedDuration::from_mins(1);
+        for i in 0..1000 {
+            assert_eq!(store.increment(&format!("key {i}"), within, at(0)), 1);
+        }
+        assert!(store.counters.lock().unwrap().examined <= 1000);
+        assert_eq!(store.increment("later", within, at(30)), 1);
+        assert_eq!(store.increment("key 7", within, at(59)), 2);
+        assert_eq!(store.increment("key 7", within, at(60)), 1);
+        let counters = store.counters.lock().unwrap();
+        assert_eq!(counters.live.len(), 2, "every ended window is dropped");
+        assert_eq!(counters.expiries.len(), 2);
+        assert_eq!(counters.exact, 2);
+        assert!(counters.examined <= 2003, "{}", counters.examined);
+    }
+
+    #[test]
+    fn a_full_store_forgets_no_counter_and_stays_bounded() {
+        let store = RateLimitStore {
+            exact: 100,
+            ..RateLimitStore::new()
+        };
+        let within = SignedDuration::from_mins(1);
+        for _ in 0..5 {
+            store.increment("limited", within, at(0));
+        }
+        for i in 0..100_000 {
+            store.increment(&format!("other {i}"), within, at(1));
+        }
+        let live = store.counters.lock().unwrap().live.len();
+        assert!(live <= 100 + SHARED as usize, "{live} counters");
+        assert_eq!(store.increment("limited", within, at(2)), 6);
+
+        // A key without a counter of its own is still counted.
+        let before = store.increment("late", within, at(2));
+        assert!(store.increment("late", within, at(3)) > before);
+        // Also once there is room again: its shared counter is still live.
+        let store = RateLimitStore { exact: 1, ..store };
+        store.clear();
+        store.increment("first", within, at(0));
+        assert_eq!(store.increment("second", within, at(30)), 1);
+        assert_eq!(store.increment("second", within, at(70)), 2);
+        assert_eq!(store.increment("second", within, at(90)), 1);
+    }
+
+    #[test]
+    fn addresses_count_by_ipv4_address_or_ipv6_network() {
+        assert_eq!(address_key("203.0.113.7"), "203.0.113.7");
+        assert_eq!(address_key("::ffff:203.0.113.7"), "203.0.113.7");
+        assert_eq!(address_key("2001:db8:1:2::1"), "2001:db8:1:2::/64");
+        assert_eq!(
+            address_key("2001:db8:1:2:ffff:ffff:ffff:ffff"),
+            address_key("2001:db8:1:2::1")
+        );
+        assert_ne!(
+            address_key("2001:db8:1:3::1"),
+            address_key("2001:db8:1:2::1")
+        );
+        assert_eq!(address_key(""), "");
     }
 
     #[test]

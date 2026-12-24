@@ -9,7 +9,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { userFixture } from "../../api/testing.ts";
 import type { User } from "../../store/model.ts";
 import { mutations, store } from "../../store/store.ts";
-import { ignores, peoplePages } from "../../sync/admin.ts";
+import { ignores, peoplePages, signInLinks } from "../../sync/admin.ts";
 import { toastSnapshot } from "../../ui/toast-store.ts";
 import { PersonPage } from "./person-page.tsx";
 
@@ -24,14 +24,14 @@ async function mount(
   pronouns: string | null,
   banner: Partial<User> = {},
   ignoredByMe = false,
+  canCreateSignInLink = false,
 ) {
   vi.spyOn(peoplePages, "profile").mockResolvedValue({
     user: { ...userFixture(2, name), accountName, pronouns, ...banner },
     status: null,
     dndAllowed: null,
     emailAddress: null,
-    transferUrl: null,
-    transferQrSvg: null,
+    canCreateSignInLink,
     canBan: false,
     ignoredByMe,
     canManageBot: false,
@@ -176,4 +176,27 @@ it("follows an unignore made in another session once the snapshot drops them", a
 
   expect(screen.getByRole("button", { name: "Ignore" })).toBeTruthy();
   expect(screen.queryByText("Ignored")).toBeNull();
+});
+
+it("makes a sign-in link only when an administrator asks for one", async () => {
+  const transferUrl = "https://chat.example/session/transfers/t";
+
+  const create = vi
+    .spyOn(signInLinks, "create")
+    .mockResolvedValue({ transferUrl, transferQrSvg: "<svg/>" });
+
+  await mount("Maya", "Maya", null, {}, false, true);
+
+  const button = await screen.findByRole("button", { name: "Create sign-in link" });
+
+  expect(create).not.toHaveBeenCalled();
+  expect(screen.queryByRole("button", { name: "Copy link" })).toBeNull();
+  fireEvent.click(button);
+
+  expect(await screen.findByLabelText("Share to get them back into their account")).toHaveProperty(
+    "value",
+    transferUrl,
+  );
+  expect(create).toHaveBeenCalledExactlyOnceWith(2);
+  expect(screen.getByRole("button", { name: "Show QR code" })).toBeTruthy();
 });

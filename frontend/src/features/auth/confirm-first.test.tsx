@@ -9,6 +9,7 @@ import userEvent from "@testing-library/user-event";
 import { type ReactNode, useState } from "react";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SudoMethod } from "../../gen/SudoMethod.ts";
+import * as classicForm from "../../lib/classic-form.ts";
 import { mutations } from "../../store/store.ts";
 import { admin } from "../../sync/admin.ts";
 import { ActionError } from "../../sync/run.ts";
@@ -190,6 +191,23 @@ const callers = [
     },
     control: () => screen.findByRole("link", { name: "Export CSV" }),
     target: "SAVE /account/audit_log.csv",
+  },
+  {
+    name: "Settings › Integrations' Link Google sign-in",
+    show: async () => {
+      const initial = await settings.load();
+
+      vi.spyOn(classicForm, "postClassicForm").mockImplementation((path) => {
+        left.push(`POST ${path}`);
+      });
+      await show(
+        <SettingsContext value={{ settings: initial, replace: () => {}, update: () => {} }}>
+          <IntegrationsSection />
+        </SettingsContext>,
+      );
+    },
+    control: () => screen.findByRole("button", { name: "Link Google sign-in" }),
+    target: "POST /user/profile/google_sign_in_link",
   },
 ] as const;
 

@@ -653,3 +653,133 @@ fn announcement_publication_preserves_legacy_inline_attachments_in_markdown() {
         }
     }
 }
+
+fn leave(t: &TestDb, room: i64, user: &'static str) {
+    t.write(move |tx| {
+        tx.conn().execute(
+            "DELETE FROM memberships WHERE room_id=? AND user_id=?",
+            (room, id(user)),
+        )?;
+        Ok(())
+    });
+}
+
+fn copied_rooms(t: &TestDb, publication: i64) -> Vec<i64> {
+    t.write(move |tx| announcement::deliver(tx, publication));
+    t.read(move |c| announcement::copies(c, publication))
+        .iter()
+        .map(|copy| copy.room_id)
+        .collect()
+}
+
+fn notes(t: &TestDb, room: i64) -> Vec<String> {
+    t.read(move |c| {
+        let mut notes = c.prepare(
+            "SELECT b.body FROM messages m JOIN action_text_rich_texts b ON b.record_type='Message' AND b.record_id=m.id WHERE m.room_id=? AND m.system_note=1",
+        )?;
+        let notes = notes.query_map([room], |r| r.get(0))?;
+        Ok(notes.collect::<Result<_, _>>()?)
+    })
+}
+
+#[test]
+fn announcement_follow_ends_when_its_creator_can_no_longer_read_the_source() {
+    for deactivated in [false, true] {
+        let (t, source, first, second, message) = setup();
+        t.write(move |tx| {
+            announcement::unfollow(tx, source, second)?;
+            announcement::follow(tx, source, second, id("jason"))
+        });
+        if deactivated {
+            t.write(|tx| {
+                tx.conn()
+                    .execute("UPDATE users SET status=1 WHERE id=?", [id("jason")])?;
+                Ok(())
+            });
+        } else {
+            leave(&t, source, "jason");
+        }
+        let publication = t.write(move |tx| announcement::publish(tx, &message, id("david")));
+        assert_eq!(copied_rooms(&t, publication), [first]);
+        assert_eq!(
+            t.read(move |c| announcement::followers(c, source))
+                .iter()
+                .map(|f| f.target_room_id)
+                .collect::<Vec<_>>(),
+            [first]
+        );
+        assert_eq!(notes(&t, first), Vec::<String>::new());
+        // Told once, without naming the source.
+        assert_eq!(copied_rooms(&t, publication), [first]);
+        let told = notes(&t, second);
+        assert_eq!(told.len(), 1);
+        assert!(told[0].contains("stopped following"), "{}", told[0]);
+        assert!(!told[0].contains("Designers"), "{}", told[0]);
+    }
+}
+
+#[test]
+fn announcement_reserved_copy_is_not_made_after_its_follow_lapses() {
+    let (t, source, _, _, message) = setup();
+    let publication = t.write(move |tx| {
+        let publication = announcement::publish(tx, &message, id("david"))?;
+        tx.conn().execute(
+            "DELETE FROM memberships WHERE room_id=? AND user_id=?",
+            (source, id("david")),
+        )?;
+        Ok(publication)
+    });
+    assert_eq!(copied_rooms(&t, publication), Vec::<i64>::new());
+}
+
+#[test]
+fn announcement_edits_reach_old_copies_only_while_a_target_manager_reads_the_source() {
+    let (t, source, _, _, mut message) = setup();
+    let original = message.clone();
+    let publication = t.write(move |tx| announcement::publish(tx, &original, id("david")));
+    let mut edit = |text: &str| {
+        let changes = MessageChanges {
+            body: Some(text.into()),
+            ..Default::default()
+        };
+        let mut edited = message.clone();
+        message = t.write(move |tx| {
+            edited.edit(tx, changes)?;
+            Ok(edited)
+        });
+        t.write(move |tx| announcement::deliver(tx, publication));
+        t.read(move |c| {
+            announcement::copies(c, publication)?
+                .iter()
+                .map(|copy| copy.body_html(c))
+                .collect::<Result<Vec<_>, _>>()
+        })
+    };
+    // Jason, an administrator in both targets, still reads the source.
+    leave(&t, source, "david");
+    assert_eq!(edit("<p>Second</p>"), vec![Some("<p>Second</p>".into()); 2]);
+    leave(&t, source, "jason");
+    assert_eq!(edit("<p>Third</p>"), vec![Some("<p>Second</p>".into()); 2]);
+}
+
+#[test]
+fn announcement_follow_again_takes_over_only_a_lapsed_follow() {
+    let (t, source, first, second, message) = setup();
+    let creators = |t: &TestDb| {
+        t.read(move |c| announcement::followers(c, source))
+            .iter()
+            .map(|f| f.creator_id)
+            .collect::<Vec<_>>()
+    };
+    t.write(move |tx| announcement::follow(tx, source, first, id("jason")));
+    assert_eq!(creators(&t), [id("david"); 2]);
+    leave(&t, source, "david");
+    t.write(move |tx| {
+        announcement::follow(tx, source, first, id("jason"))?;
+        announcement::follow(tx, source, second, id("jason"))
+    });
+    assert_eq!(creators(&t), [id("jason"); 2]);
+    let publication = t.write(move |tx| announcement::publish(tx, &message, id("jason")));
+    assert_eq!(copied_rooms(&t, publication).len(), 2);
+    assert_eq!(notes(&t, first), Vec::<String>::new());
+}

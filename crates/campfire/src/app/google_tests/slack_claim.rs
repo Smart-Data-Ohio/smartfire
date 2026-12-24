@@ -79,6 +79,7 @@ async fn app() -> (TestApp, Arc<Recorded>, FakeServer) {
         response: Mutex::new(Err(())),
         calls: Mutex::new(vec![]),
         certs: Mutex::new(None),
+        meanwhile: Mutex::new(None),
     });
     a.booted.app.google.install(SignIn::with_client(
         Config {
@@ -141,6 +142,7 @@ async fn arrange(a: &TestApp) -> i64 {
                 [run.id],
             )?;
             let input: Value = serde_json::from_str(INPUT).unwrap();
+            slack::store::tests::save_directory(tx, w.id, &input["members"])?;
             users::map_page(
                 tx,
                 &run,

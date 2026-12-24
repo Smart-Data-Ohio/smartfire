@@ -387,7 +387,20 @@ async fn spa_api_events_list_and_details_match_every_classic_presenter_fact() {
                 );
                 assert_eq!(detail["calendarCopy"], user_id == DAVID);
                 assert_eq!(detail["event"]["venue"]["member"], user_id == DAVID);
-                assert_eq!(detail["event"]["venue"]["liveUser"], "David");
+                // Who is live in a private stage is for its members.
+                let live = if user_id == DAVID {
+                    json!("David")
+                } else {
+                    Value::Null
+                };
+                assert_eq!(detail["event"]["venue"]["liveUser"], live);
+                let row = list["upcoming"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|row| row["id"] == LAUNCH)
+                    .unwrap();
+                assert_eq!(row["venue"]["liveUser"], live);
             }
         }
     }
@@ -1445,4 +1458,35 @@ async fn spa_api_events_never_join_an_open_room() {
         0,
         "event URLs joined nothing"
     );
+}
+
+#[tokio::test]
+async fn spa_api_events_description_is_limited_and_a_stored_one_that_cannot_be_parsed_is_escaped() {
+    let Some(a) = app().await else { return };
+    let mut david = a.sign_in(DAVID).await;
+    let mut body = event_body("Long", "2026-03-03T09:00", Some("2026-03-03T10:00"));
+    body["description"] = "a".repeat(10_001).into();
+    let path = format!("/api/v1/rooms/{DESIGNERS}/events");
+    let reply = send(&mut david, Method::POST, &path, &body).await;
+    assert_eq!(
+        fields(&reply)["description"],
+        ["is too long (maximum is 10000 characters)"]
+    );
+
+    a.db()
+        .write(|tx| {
+            tx.conn().execute(
+                "UPDATE events SET description=? WHERE id=?",
+                rusqlite::params![format!("Agenda{}", "<b>".repeat(500)), LAUNCH],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let list = david.send(get(&path)).await;
+    assert_eq!(list.status, StatusCode::OK, "{}", list.text());
+    let reply = david.send(get(&format!("{path}/{LAUNCH}"))).await;
+    let detail: api::EventDetail = parse(&reply);
+    let html = detail.description_html.unwrap();
+    assert!(html.contains("Agenda&lt;b&gt;&lt;b&gt;"), "{html}");
 }

@@ -64,6 +64,15 @@ impl Session {
         .or_not_found("Session")
     }
 
+    /// Whether `id` still names a session, for a write that must not outlive the one that asked.
+    pub fn exists(conn: &Connection, id: Option<i64>) -> Result<bool> {
+        Ok(conn.query_row_cached(
+            r#"SELECT EXISTS(SELECT 1 FROM "sessions" WHERE "sessions"."id" = ?)"#,
+            [id],
+            |row| row.get(0),
+        )?)
+    }
+
     /// `Session.find_by(token:)`
     pub fn find_by_token(conn: &Connection, token: &str) -> Result<Option<Self>> {
         query_one(
@@ -225,9 +234,7 @@ impl Session {
             [self.id],
         )?;
         if leases > 0 {
-            tx.broadcast_after_commit_once(&crate::broadcasts::Broadcast::UserStatus {
-                user_id: self.user_id,
-            });
+            crate::WorkspacePresenceLease::broadcast_removal(tx, self.user_id)?;
         }
         tx.conn().execute_cached(
             r#"DELETE FROM "two_factor_setup_secrets" WHERE "two_factor_setup_secrets"."session_id" = ?"#,

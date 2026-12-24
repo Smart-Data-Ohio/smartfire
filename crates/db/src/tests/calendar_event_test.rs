@@ -1526,3 +1526,54 @@ fn a_google_reconnect_keeps_calendar_copies_only_for_the_same_account() {
 mod cutover_reference_test;
 mod cutover_reminder_test;
 mod cutover_venue_test;
+
+#[test]
+fn a_description_is_limited_unless_the_event_already_holds_one_as_long() {
+    use crate::models::calendar_event::{DESCRIPTION_LIMIT, changes::EventChanges};
+    let too_long = |result: Result<CalendarEvent>| {
+        matches!(result, Err(Error::RecordInvalid(errors))
+            if errors.on("description") == ["is too long (maximum is 10000 characters)"])
+    };
+    let t = frozen();
+    let described = |length| NewCalendarEvent {
+        description: Some("é".repeat(length)),
+        ..attrs(&t)
+    };
+    let over = described(DESCRIPTION_LIMIT + 1);
+    assert!(too_long(
+        t.try_write(move |tx| CalendarEvent::create(tx, over))
+    ));
+    let at_limit = described(DESCRIPTION_LIMIT);
+    let event = t.write(move |tx| CalendarEvent::create(tx, at_limit)).id;
+
+    let update = |description: Option<String>, title: Option<&str>| {
+        let title = title.map(str::to_owned);
+        t.try_write(move |tx| {
+            let changes = EventChanges {
+                title,
+                description: description.map(Some),
+                ..Default::default()
+            };
+            CalendarEvent::update(tx, event, changes)
+        })
+    };
+    assert!(too_long(update(
+        Some("a".repeat(DESCRIPTION_LIMIT + 1)),
+        None
+    )));
+
+    let stored = "a".repeat(DESCRIPTION_LIMIT + 10);
+    t.write(move |tx| {
+        tx.conn().execute(
+            "UPDATE events SET description=? WHERE id=?",
+            params![stored, event],
+        )?;
+        Ok(())
+    });
+    assert_eq!(update(None, Some("Renamed")).unwrap().title, "Renamed");
+    assert!(too_long(update(
+        Some("a".repeat(DESCRIPTION_LIMIT + 11)),
+        None
+    )));
+    update(Some("b".repeat(DESCRIPTION_LIMIT + 5)), None).unwrap();
+}

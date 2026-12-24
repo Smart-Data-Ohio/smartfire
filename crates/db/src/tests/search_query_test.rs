@@ -311,6 +311,15 @@ fn mentions_filter_current_body_and_viewer_id() {
     };
     assert_eq!(matches("has:mention"), vec![mine, other]);
     assert_eq!(matches("mentions:me"), vec![mine]);
+    // A stored body nested too deeply to parse matches nothing
+    t.write(move |tx| {
+        tx.conn().execute(
+            "UPDATE action_text_rich_texts SET body=? || body WHERE record_type='Message' AND record_id=?",
+            rusqlite::params!["<div>".repeat(500), other],
+        )?;
+        Ok(())
+    });
+    assert_eq!(matches("has:mention"), vec![mine]);
     t.write(move |tx| {
         Message::find(tx.conn(), mine)?.update(
             tx,

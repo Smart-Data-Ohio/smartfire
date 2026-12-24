@@ -1129,6 +1129,12 @@ async fn show_poll(c: &mut Ctx) -> Result {
 async fn post_vote(c: &mut Ctx) -> Result {
     let (room, poll_id, viewer_id) = set_poll(c).await?;
     let api::VotePoll { option_ids } = body(c).await?;
+    let Some(ids) = campfire_db::models::poll::ballot(&option_ids) else {
+        return Err(fail(
+            c,
+            validation("optionIds", "aren't all options of this poll"),
+        ));
+    };
     let room_id = room.id;
     #[cfg(feature = "test-support")]
     crate::test_hooks::before_poll_vote_write(poll_id).await;
@@ -1141,12 +1147,6 @@ async fn post_vote(c: &mut Ctx) -> Result {
             let mut poll = Poll::find_in_room(tx.conn(), room_id, poll_id)?;
             if poll.closed(tx.now()) {
                 return Ok(Err(validation("poll", "is closed")));
-            }
-            let mut ids: Vec<i64> = Vec::new();
-            for id in option_ids {
-                if !ids.contains(&id) {
-                    ids.push(id);
-                }
             }
             let options: Vec<i64> = poll
                 .options(tx.conn())?

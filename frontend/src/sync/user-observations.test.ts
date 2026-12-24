@@ -199,6 +199,7 @@ describe("user presentation observations across API requests", () => {
                 decisionNote: null,
                 githubLogin: null,
                 fizzyUserName: null,
+                outgoingTexts: [],
                 adminOnly: false,
                 approvable: true,
                 deniable: true,

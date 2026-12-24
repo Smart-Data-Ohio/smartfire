@@ -273,7 +273,8 @@ const SCENARIO_TABLES: [(&str, &str); 13] = [
 ];
 
 /// `scenario_matches_ruby` without the reference: the normalized rows pinned Rails wrote after
-/// `scenario.rb` (recorded 2026-10-05 when that test last passed).
+/// `scenario.rb` (recorded 2026-10-05 when that test last passed), less Kevin's push subscription:
+/// a ban now deletes the member's.
 #[test]
 fn scenario_matches_frozen_rails_rows() {
     let t = TestDb::new();

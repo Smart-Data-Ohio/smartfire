@@ -758,25 +758,31 @@ async fn malformed_json_csp_reports_are_rate_limited_not_refused() {
     assert_eq!(&Value::Array(statuses), expected);
 }
 
-/// A report of any size is read only as far as `MAX_BODY + 1` bytes, never refused for its size.
+/// A report is read only as far as `MAX_BODY + 1` bytes, and refused only over the limit every
+/// request has.
 #[tokio::test]
-async fn csp_reports_read_a_bounded_prefix_of_any_body() {
+async fn csp_reports_read_a_bounded_prefix_of_a_body_within_the_default_limit() {
     let vectors = vectors();
     let expected = &vectors["rate_limit"]["csp_reports"]["seventeen_mib_statuses"];
     let app = boot_fresh(false).await;
     let mut body = br#"{"csp-report":{"violated-directive":"img-src"}}"#.to_vec();
-    body.resize(17 * 1024 * 1024, b' ');
     for (content_type, status) in expected.as_object().unwrap() {
-        let report = request("POST", "/csp_reports")
-            .header("x-forwarded-for", "10.4.0.4")
-            .header(header::CONTENT_TYPE, content_type.as_str())
-            .body(Body::from(body.clone()))
-            .unwrap();
-        assert_eq!(
-            json!(app.send(report).await.status.as_u16()),
-            *status,
-            "{content_type}"
-        );
+        for (size, status) in [
+            (campfire_kit::body::DEFAULT_BODY_LIMIT, &json!(204)),
+            (17 * 1024 * 1024, status),
+        ] {
+            body.resize(size, b' ');
+            let report = request("POST", "/csp_reports")
+                .header("x-forwarded-for", "10.4.0.4")
+                .header(header::CONTENT_TYPE, content_type.as_str())
+                .body(Body::from(body.clone()))
+                .unwrap();
+            assert_eq!(
+                json!(app.send(report).await.status.as_u16()),
+                *status,
+                "{content_type}, {size}"
+            );
+        }
     }
 }
 

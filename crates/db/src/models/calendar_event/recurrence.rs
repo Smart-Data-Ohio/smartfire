@@ -1,4 +1,4 @@
-//! app/models/event/recurrence.rb. Generate every slot, including an over-cap range:
+//! app/models/event/recurrence.rb. Generate every slot of a year, including an over-cap range:
 //! the model needs the actual count to construct Rails' validation message.
 use jiff::{Span, civil::Date};
 
@@ -8,6 +8,8 @@ use crate::slash_commands::time_parser::{known_zone, local};
 pub const RULES: [&str; 4] = ["daily", "weekly", "biweekly", "monthly"];
 pub const SCOPES: [&str; 2] = ["this_event", "this_and_following"];
 pub const MAX_OCCURRENCES: usize = 52;
+/// Where a range stops being expanded: past the days of the year a series may last.
+const SLOT_LIMIT: usize = 400;
 
 pub fn slots(
     starts_at: Option<Timestamp>,
@@ -27,7 +29,7 @@ pub fn slots(
     let mut date = first.date();
     let mut result = Vec::new();
     let mut month = date.first_of_month();
-    while date <= until {
+    while date <= until && result.len() < SLOT_LIMIT {
         let Some(start) = local(date, first.hour(), first.minute(), first.second(), 0, &zone)
         else {
             return Vec::new();

@@ -7,6 +7,7 @@ pub mod mail;
 pub mod messaging;
 pub mod presenters;
 pub mod rich_text;
+pub mod transfer_links;
 pub mod controllers {
     pub use crate::presenters;
 }

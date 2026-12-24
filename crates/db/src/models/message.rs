@@ -23,6 +23,16 @@ pub const PAGE_SIZE: i64 = 40;
 /// `Message::Markdown::SOURCE_LIMIT`: the longest Markdown source (and forward note).
 pub const SOURCE_LIMIT: usize = 50_000;
 
+/// The longest HTML body a writer may give a message. HTML is longer than the text it shows, and
+/// each mention or attachment in it adds a few hundred characters.
+pub const BODY_LIMIT: usize = 4 * SOURCE_LIMIT;
+
+/// The longest id a client may give its message: far more than a UUID.
+pub const CLIENT_MESSAGE_ID_LIMIT: usize = 1_000;
+
+/// What a reader sees for a stored body that can't be rendered (`messages/_unrenderable`).
+pub const UNRENDERABLE_TEXT: &str = "This message can't be shown.";
+
 /// `DriveAttachment::MAX_PER_MESSAGE`
 pub const DRIVE_ATTACHMENTS_PER_MESSAGE: usize = 10;
 
@@ -79,6 +89,8 @@ pub struct NewMessage {
     pub client_message_id: Option<String>,
     /// The stored Action Text body, if one was assigned.
     pub body: Option<String>,
+    /// The body comes from a stored message, so `BODY_LIMIT` doesn't apply.
+    pub copied_body: bool,
     /// An already-saved blob to attach as `attachment`.
     pub attachment_blob_id: Option<i64>,
     /// Already-saved blobs for the `attachments` slot, in insertion order.
@@ -90,6 +102,9 @@ pub struct NewMessage {
     pub system_note: bool,
     /// Generated announcements can name a human creator without being authored messages.
     pub suppress_group_mentions: bool,
+    /// Text another service wrote: it names people and groups without mentioning them.
+    /// Incoming webhook posts always count as such.
+    pub outside_text: bool,
     pub streaming: bool,
     /// Markdown source: rendered into the body before validation (`render_markdown_body`).
     pub markdown_source: Option<String>,
@@ -127,6 +142,8 @@ pub struct MessageChanges {
     pub reply_notify_author: Option<bool>,
     /// A legacy (Action Text) body.
     pub body: Option<String>,
+    /// The body comes from a stored message, so `BODY_LIMIT` doesn't apply.
+    pub copied_body: bool,
     pub forward_note: Option<Option<String>>,
     pub embeds_suppressed: Option<bool>,
     /// The whole Drive set (`apply_drive_file_ids!`): ids missing from it are destroyed, new
@@ -593,12 +610,24 @@ impl Message {
 
     fn create_with_options(
         tx: &mut Tx<'_>,
-        attributes: NewMessage,
+        mut attributes: NewMessage,
         imported_time: Option<(Timestamp, Option<Timestamp>)>,
         defer_agent_delivery: bool,
         loaded_associations: bool,
     ) -> Result<Self> {
         let importing = imported_time.is_some();
+        if attributes.outside_text
+            || matches!(
+                attributes.webhook,
+                Some(crate::models::channel_webhook::WebhookMessage::Post { .. })
+            )
+        {
+            attributes.suppress_group_mentions = true;
+            attributes.markdown_source = attributes
+                .markdown_source
+                .as_deref()
+                .map(campfire_richtext::markdown::literal_person_mentions);
+        }
         let groups_enabled = !importing
             && !attributes.suppress_group_mentions
             && !attributes.system_note
@@ -817,7 +846,7 @@ impl Message {
     }
 
     /// `render_markdown_body`: the body a Markdown source renders to, when it's within the
-    /// limit (a longer one fails validation instead); otherwise the body given.
+    /// limit (a longer one fails validation instead); otherwise the body given, likewise.
     fn rendered_body(tx: &Tx<'_>, attributes: &NewMessage) -> Result<Option<PreparedBody>> {
         match &attributes.markdown_source {
             Some(source) if source.chars().count() <= SOURCE_LIMIT => {
@@ -829,12 +858,45 @@ impl Message {
                 Ok(Some(Self::prepare_body(tx, &rendered, true)?))
             }
             Some(_) => Ok(None),
+            None if Self::given_body_too_long(attributes) => Ok(None),
             None => attributes
                 .body
                 .as_deref()
                 .map(|body| Self::prepare_body(tx, body, false))
                 .transpose(),
         }
+    }
+
+    /// Whether the body is the writer's own, not rendered from Markdown or copied, and too long.
+    fn given_body_too_long(attributes: &NewMessage) -> bool {
+        attributes.markdown_source.is_none()
+            && !attributes.copied_body
+            && attributes
+                .body
+                .as_deref()
+                .is_some_and(|body| longer_than(body, BODY_LIMIT))
+    }
+
+    /// Refuses a new message's body over `BODY_LIMIT`. Callers that parse a body before the model
+    /// does check it first.
+    pub fn check_body_length(body: &str) -> Result<()> {
+        if longer_than(body, BODY_LIMIT) {
+            return Err(body_too_long());
+        }
+        Ok(())
+    }
+
+    /// Refuses an edited body over `BODY_LIMIT`, unless the message already holds one as long.
+    pub fn check_edited_body_length(&self, conn: &Connection, body: &str) -> Result<()> {
+        if longer_than(body, BODY_LIMIT)
+            && longer_than(
+                body,
+                self.body_html(conn)?.unwrap_or_default().chars().count(),
+            )
+        {
+            return Err(body_too_long());
+        }
+        Ok(())
     }
 
     fn prepare_body(tx: &Tx<'_>, body: &str, markdown: bool) -> Result<PreparedBody> {
@@ -948,6 +1010,17 @@ impl Message {
                 "markdown_source",
                 format!("is too long (maximum is {SOURCE_LIMIT} characters)"),
             );
+        }
+        if new_record && Self::given_body_too_long(attributes) {
+            errors.add("body", too_long(BODY_LIMIT));
+        }
+        if new_record
+            && attributes
+                .client_message_id
+                .as_deref()
+                .is_some_and(|id| longer_than(id, CLIENT_MESSAGE_ID_LIMIT))
+        {
+            errors.add("client_message_id", too_long(CLIENT_MESSAGE_ID_LIMIT));
         }
         // `markdown_source_or_attachment`, if `requires_body?` (Markdown, not streaming)
         if let Some(source) = &attributes.markdown_source
@@ -1199,6 +1272,9 @@ impl Message {
     ) -> Result<()> {
         self.validate_streaming_state(tx.conn())?;
         let conn = tx.conn();
+        if let Some(body) = changes.body.as_deref().filter(|_| !changes.copied_body) {
+            self.check_edited_body_length(conn, body)?;
+        }
         let content_changes =
             stamp_edited && self.body_content_will_change(conn, tx.rich_text(), &changes)?;
         let previous_group_source = self.markdown_source.clone();
@@ -1261,11 +1337,7 @@ impl Message {
             .drive_file_ids
             .unwrap_or_else(|| current_drive_ids.clone());
         drive_file_ids.retain(|id| !changes.remove_drive_file_ids.contains(id));
-        for id in changes.add_drive_file_ids {
-            if !drive_file_ids.contains(&id) {
-                drive_file_ids.push(id);
-            }
-        }
+        add_drive_file_ids(&mut drive_file_ids, changes.add_drive_file_ids);
         let forward_note = changes
             .forward_note
             .clone()
@@ -1318,12 +1390,14 @@ impl Message {
             sticker_name: self.sticker_name.clone(),
             client_message_id: client_message_id.clone(),
             body: body.clone(),
+            copied_body: changes.copied_body,
             attachment_spoilers: flags.clone(),
             attachment_blob_id: None,
             attachment_blob_ids: blob_ids,
             thread_id: self.thread_id,
             system_note: self.system_note,
             suppress_group_mentions: !groups_enabled,
+            outside_text: false,
             streaming: self.streaming,
             markdown_source: markdown_source.clone(),
             action: self.action,
@@ -1761,9 +1835,7 @@ impl Message {
             {
                 self.display_text(body.plain.clone())
             }
-            _ => {
-                self.plain_text_body_from_html(tx.conn(), tx.rich_text(), html.as_deref(), None)?
-            }
+            _ => self.indexed_text(tx.conn(), tx.rich_text(), html.as_deref())?,
         };
         tx.conn().execute_cached(
             "insert into message_search_index(rowid, body) values (?, ?)",
@@ -1773,7 +1845,7 @@ impl Message {
     }
 
     pub(crate) fn update_in_index(&self, tx: &Tx<'_>) -> Result<()> {
-        let body = self.plain_text_body(tx.conn(), tx.rich_text())?;
+        let body = self.written_text(tx.conn(), tx.rich_text())?;
         tx.conn().execute_cached(
             "update message_search_index set body = ? where rowid = ?",
             params![body, self.id],
@@ -1856,48 +1928,88 @@ impl Message {
 
     /// `plain_text_body`: the body's plain text (`Markdown.plain_text` for a Markdown message),
     /// else the attachment filenames, else ""; a forward note goes first, a blank line between.
+    /// A stored body that can't be rendered reads as `UNRENDERABLE_TEXT`, so it doesn't take the
+    /// list, notification or job it's part of down with it.
     pub fn plain_text_body(&self, conn: &Connection, rich_text: &dyn RichText) -> Result<String> {
-        self.plain_text_body_from_html(conn, rich_text, self.body_html(conn)?.as_deref(), None)
+        self.readable_text(conn, rich_text, None)
     }
 
     /// `plain_text_body` for a push notification: the same text, except that a file-only
     /// message's filenames are bounded by `NOTIFICATION_FILENAME_BYTES` (web push rejects a
     /// record over 4096 bytes, so a long list would deliver nothing).
     pub fn notification_text(&self, conn: &Connection, rich_text: &dyn RichText) -> Result<String> {
-        self.plain_text_body_from_html(
-            conn,
-            rich_text,
-            self.body_html(conn)?.as_deref(),
-            Some(NOTIFICATION_FILENAME_BYTES),
-        )
+        self.readable_text(conn, rich_text, Some(NOTIFICATION_FILENAME_BYTES))
     }
 
     /// `budget`: `Some` bounds a file-only summary by `bounded_filenames`; `None` keeps every name.
-    fn plain_text_body_from_html(
+    fn readable_text(
+        &self,
+        conn: &Connection,
+        rich_text: &dyn RichText,
+        budget: Option<usize>,
+    ) -> Result<String> {
+        let text = self
+            .rendered_text(conn, rich_text, self.body_html(conn)?.as_deref())
+            .unwrap_or_else(|error| self.unrenderable_text(&error));
+        self.text_or_filenames(conn, text, budget)
+    }
+
+    /// `plain_text_body` for a write: a body that can't be rendered fails it.
+    pub(crate) fn written_text(
+        &self,
+        conn: &Connection,
+        rich_text: &dyn RichText,
+    ) -> Result<String> {
+        self.indexed_text(conn, rich_text, self.body_html(conn)?.as_deref())
+    }
+
+    /// `written_text` of a body already read.
+    fn indexed_text(
         &self,
         conn: &Connection,
         rich_text: &dyn RichText,
         html: Option<&str>,
+    ) -> Result<String> {
+        let text = self
+            .rendered_text(conn, rich_text, html)
+            .map_err(crate::Error::Other)?;
+        self.text_or_filenames(conn, text, None)
+    }
+
+    /// Logs why the body can't be rendered, and gives the text shown for it.
+    pub fn unrenderable_text(&self, error: &dyn std::fmt::Display) -> String {
+        tracing::warn!(message_id = self.id, %error, "message body can't be rendered");
+        UNRENDERABLE_TEXT.into()
+    }
+
+    fn rendered_text(
+        &self,
+        conn: &Connection,
+        rich_text: &dyn RichText,
+        html: Option<&str>,
+    ) -> std::result::Result<String, String> {
+        let Some(html) = html else {
+            return Ok(String::new());
+        };
+        let names = |id| {
+            User::find_by_id(conn, id)
+                .ok()
+                .flatten()
+                .map(|u| u.display_name().to_owned())
+        };
+        if self.markdown() {
+            rich_text.try_markdown_plain_text(conn, html, &names)
+        } else {
+            rich_text.try_to_plain_text(conn, html, &names)
+        }
+    }
+
+    fn text_or_filenames(
+        &self,
+        conn: &Connection,
+        mut text: String,
         budget: Option<usize>,
     ) -> Result<String> {
-        let mut text = String::new();
-        if let Some(html) = html {
-            let names = |id| {
-                User::find_by_id(conn, id)
-                    .ok()
-                    .flatten()
-                    .map(|u| u.display_name().to_owned())
-            };
-            text = if self.markdown() {
-                rich_text
-                    .try_markdown_plain_text(conn, html, &names)
-                    .map_err(crate::Error::Other)?
-            } else {
-                rich_text
-                    .try_to_plain_text(conn, html, &names)
-                    .map_err(crate::Error::Other)?
-            };
-        }
         if text.trim().is_empty() {
             text = match budget {
                 Some(budget) => bounded_filenames(&self.filenames(conn)?, budget),
@@ -2176,12 +2288,7 @@ impl Message {
         if phase == crate::callbacks::Phase::MessageEventReferences {
             match body {
                 Some(body) => {
-                    let plain = self.plain_text_body_from_html(
-                        tx.conn(),
-                        tx.rich_text(),
-                        Some(body),
-                        None,
-                    )?;
+                    let plain = self.indexed_text(tx.conn(), tx.rich_text(), Some(body))?;
                     crate::models::calendar_event::references::sync_from_plain_text(
                         tx, self, &plain,
                     )?;
@@ -2282,6 +2389,21 @@ impl Message {
     }
 }
 
+fn too_long(limit: usize) -> String {
+    format!("is too long (maximum is {limit} characters)")
+}
+
+fn body_too_long() -> crate::Error {
+    let mut errors = Errors::default();
+    errors.add("body", too_long(BODY_LIMIT));
+    crate::Error::RecordInvalid(errors)
+}
+
+/// Whether `text` has more than `limit` characters, without counting them all.
+fn longer_than(text: &str, limit: usize) -> bool {
+    text.len() > limit && text.chars().nth(limit).is_some()
+}
+
 fn drive_file_ids(conn: &Connection, message_id: i64) -> Result<Vec<String>> {
     query_all(
         conn,
@@ -2344,9 +2466,21 @@ pub fn mentionees_in_room(conn: &Connection, room_id: i64, user_ids: &[i64]) -> 
     )
 }
 
-/// `Google::DriveLink.valid_id?`: `/\A[A-Za-z0-9_-]{10,}\z/`
+/// Appends the ids `current` lacks, up to one past the limit: enough for the message to refuse them.
+pub(crate) fn add_drive_file_ids(current: &mut Vec<String>, added: Vec<String>) {
+    for id in added {
+        if current.len() > DRIVE_ATTACHMENTS_PER_MESSAGE {
+            break;
+        }
+        if !current.contains(&id) {
+            current.push(id);
+        }
+    }
+}
+
+/// `Google::DriveLink.valid_id?`: `/\A[A-Za-z0-9_-]{10,}\z/`, and no longer than any id Drive makes.
 pub fn valid_drive_file_id(id: &str) -> bool {
-    id.len() >= 10
+    (10..=255).contains(&id.len())
         && id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')

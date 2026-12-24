@@ -19,6 +19,8 @@ struct Recorded {
     response: Mutex<Result<(u16, Vec<u8>), ()>>,
     calls: Mutex<Vec<(String, String, Vec<u8>)>>,
     certs: Mutex<Option<HttpResult>>,
+    /// Runs while the next code is exchanged for a token.
+    meanwhile: Mutex<Option<BoxFuture<'static, ()>>>,
 }
 impl Client for Recorded {
     fn request<'a>(
@@ -52,6 +54,10 @@ impl Client for Recorded {
                 (host, method, target),
                 ("oauth2.googleapis.com", Method::POST, "/token")
             );
+            let meanwhile = self.meanwhile.lock().unwrap().take();
+            if let Some(meanwhile) = meanwhile {
+                meanwhile.await;
+            }
             self.response
                 .lock()
                 .unwrap()
@@ -81,6 +87,7 @@ async fn app_with_clock(
         response: Mutex::new(Err(())),
         calls: Mutex::new(vec![]),
         certs: Mutex::new(None),
+        meanwhile: Mutex::new(None),
     });
     app.booted.app.google.install(SignIn::with_client(
         Config {
@@ -125,7 +132,12 @@ fn token_with_key(claims: Value, kid: &str, key_bytes: &[u8]) -> String {
     .unwrap();
     format!("{input}.{}", URL_SAFE_NO_PAD.encode(signature))
 }
+/// Linking a Google account, which needs a fresh confirmation first.
+const LINK: &str = "/user/profile/google_sign_in_link";
 async fn start(b: &mut Browser<'_>, path: &str) -> std::collections::BTreeMap<String, String> {
+    if path == LINK {
+        b.grant_sudo().await;
+    }
     let r = b.write(Req::new(Method::POST, path)).await;
     assert_eq!(r.status, StatusCode::FOUND, "{}", r.text());
     let u = url::Url::parse(r.location().unwrap()).unwrap();
@@ -705,6 +717,9 @@ async fn link_owns_flow_and_sudo_and_reauth_require_fresh_matching_subject() {
         Some("http://campfire.test/app/settings/integrations")
     );
     assert_eq!(actions(&a).await, vec!["google.sign_in.link"]);
+    // A session that hasn't confirmed yet.
+    let mut b = a.sign_in(DAVID).await;
+    b.get("/users/me/profile").await;
     a.db()
         .write(|tx| {
             tx.conn()
@@ -828,6 +843,7 @@ async fn admin_trust_and_unlink_audit_only_actual_changes_and_deny_members() {
     );
     let mut admin = a.sign_in(DAVID).await;
     admin.get("/users/me/profile").await;
+    admin.grant_sudo().await;
     for _ in 0..2 {
         assert_eq!(
             admin.write(Req::new(Method::POST, &path)).await.location(),
@@ -921,6 +937,85 @@ async fn enrolled_google_sign_in_is_pending_until_second_factor_and_remembered_d
     assert_eq!(b.get("/api/v1/sudo").await.json()["kind"], "confirmed");
     clock.advance(crate::concerns::session_keys::SUDO_TIMEOUT);
     assert_eq!(b.get("/api/v1/sudo").await.json()["kind"], "ready");
+}
+/// Linking waits for a fresh confirmation, and Google's answer links only in the session that
+/// confirmed.
+#[tokio::test]
+async fn link_waits_for_a_fresh_confirmation_and_stays_with_its_session() {
+    let (a, r) = app().await;
+    let mut b = a.sign_in(DAVID).await;
+    b.get("/app/").await;
+    let held = b.write(Req::new(Method::POST, LINK)).await;
+    assert_eq!(held.location(), Some("http://campfire.test/app/sudo/new"));
+
+    let q = start(&mut b, LINK).await;
+    let flow_cookie = b
+        .cookie_header()
+        .split(';')
+        .find(|pair| pair.trim().starts_with("_campfire_session="))
+        .unwrap()
+        .trim()
+        .to_owned();
+    // The same person, signed in again elsewhere.
+    let mut another = a.sign_in(DAVID).await;
+    another.absorb_cookie_header(&flow_cookie);
+    callback(&mut another, &q["state"]).await;
+    assert!(r.calls.lock().unwrap().is_empty());
+    assert!(actions(&a).await.is_empty());
+
+    answer(&r, claims(&a, &q, "david", "david@smartdata.net"));
+    callback(&mut b, &q["state"]).await;
+    assert_eq!(actions(&a).await, vec!["google.sign_in.link"]);
+}
+/// A session that ends while Google answers links nothing.
+#[tokio::test]
+async fn an_ended_session_links_no_google_account() {
+    let (a, r) = app().await;
+    let mut b = a.sign_in(DAVID).await;
+    b.get("/app/").await;
+    let q = start(&mut b, LINK).await;
+    answer(&r, claims(&a, &q, "david", "david@smartdata.net"));
+    let db = a.db().clone();
+    *r.meanwhile.lock().unwrap() = Some(Box::pin(async move {
+        db.write(|tx| {
+            for session in campfire_db::Session::for_user(tx.conn(), DAVID)? {
+                session.destroy(tx)?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    }));
+    callback(&mut b, &q["state"]).await;
+    assert!(!r.calls.lock().unwrap().is_empty());
+    assert!(actions(&a).await.is_empty());
+    let linked = a
+        .db()
+        .read(|conn| campfire_db::models::google_identity::GoogleIdentity::for_user(conn, DAVID))
+        .await
+        .unwrap();
+    assert!(linked.is_none());
+}
+/// A member whose only way in was a Google account that has been unlinked links another.
+#[tokio::test]
+async fn a_member_with_nothing_to_confirm_with_links_google() {
+    let (a, _) = app().await;
+    a.db()
+        .write(|tx| {
+            campfire_db::User::find(tx.conn(), DAVID)?.reset_two_factor(tx)?;
+            tx.conn()
+                .execute("UPDATE users SET password_digest=NULL WHERE id=?", [DAVID])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let mut b = a.sign_in(DAVID).await;
+    let started = b.write(Req::new(Method::POST, LINK)).await;
+    let location = started.location().unwrap();
+    assert!(
+        location.starts_with("https://accounts.google.com/"),
+        "{location}"
+    );
 }
 #[tokio::test]
 async fn security_link_and_step_up_flow_cannot_move_to_another_signed_in_member() {

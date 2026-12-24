@@ -1591,3 +1591,56 @@ async fn sync_sidebar_fanout_matches_rest_with_bounded_queries() {
     // unread messages, the room's newest ones, each once for everybody.
     assert_eq!(counts, [6, 8, 7], "HQ, direct and All Talk queries");
 }
+
+#[tokio::test]
+async fn an_invisible_person_connecting_or_leaving_publishes_nothing() {
+    let Some(a) = app(true).await else { return };
+    let mut browser = a.sign_in(DAVID).await;
+    let reply = browser
+        .write(json_body(
+            Method::PATCH,
+            "/api/v1/settings/status",
+            &json!({
+                "presenceSetting": "invisible", "customStatusText": "", "customStatusEmoji": "",
+            }),
+        ))
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+    let (addr, server) = serve(&a).await;
+    let mut observer = Observer::open(&a, addr).await;
+    let mut only = device(&a, addr).await;
+    heartbeat(&mut only, true).await;
+    assert_eq!(observer.sequence(&a).await, [], "connected");
+    heartbeat(&mut only, false).await;
+    assert_eq!(observer.sequence(&a).await, [], "away");
+    close_device(&a, only, 0).await;
+    assert_eq!(observer.sequence(&a).await, [], "closed");
+
+    let mut lost = device(&a, addr).await;
+    heartbeat(&mut lost, true).await;
+    let pruned = a
+        .db()
+        .write(|tx| {
+            tx.conn().execute(
+                "UPDATE workspace_presence_leases SET expires_at=? WHERE user_id=?",
+                rusqlite::params![tx.now().ago(jiff::SignedDuration::from_secs(1)), DAVID],
+            )?;
+            campfire_db::WorkspacePresenceLease::prune(tx, 100)
+        })
+        .await
+        .unwrap();
+    assert_eq!(pruned, 1);
+    assert_eq!(observer.sequence(&a).await, [], "lost");
+    heartbeat(&mut lost, true).await;
+    a.db()
+        .write(|tx| {
+            for session in campfire_db::Session::for_user(tx.conn(), DAVID)? {
+                session.destroy(tx)?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert_eq!(observer.sequence(&a).await, [], "signed out");
+    server.abort();
+}

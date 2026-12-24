@@ -65,6 +65,7 @@ function approval(change: Partial<AgentApproval> = {}): AgentApproval {
     decisionNote: null,
     githubLogin: null,
     fizzyUserName: null,
+    outgoingTexts: [],
     adminOnly: false,
     approvable: true,
     deniable: true,
@@ -422,6 +423,46 @@ describe("the approval card", () => {
 
     expect(onDecide).toHaveBeenCalledWith(approval(), "approved", "Go ahead");
     expect(screen.getByRole("link", { name: "engineering" })).toBeTruthy();
+  });
+
+  const commentCard = (text: string) =>
+    inRouter(
+      <ApprovalCard
+        approval={approval({
+          action: "github.comment",
+          summary: "Comment on a/b#1: Looks good.",
+          outgoingTexts: [{ label: "Comment", text }],
+        })}
+        now={NOW}
+        motion={undefined}
+        beamed={false}
+        onDecide={() => undefined}
+      />,
+    );
+
+  const outgoing = () => screen.getByRole("region", { name: "Comment" });
+
+  it("shows all the text the request would post", async () => {
+    const text = `Looks good.${"\n".repeat(40)}Then this.${"x".repeat(3000)}`;
+
+    await commentCard(text);
+
+    expect(outgoing().querySelector("pre")?.textContent).not.toContain("Then this.");
+
+    await userEvent.click(screen.getByRole("button", { name: "Show all 3,061 characters" }));
+
+    expect(outgoing().querySelector("pre")?.textContent).toBe(text);
+  });
+
+  it("starts with all the text when part of it is hidden", async () => {
+    const text = `Looks good.${"\n".repeat(40)}Then this.<!-- and this -->`;
+
+    await commentCard(text);
+
+    expect(outgoing().textContent).toContain("Contains a hidden comment");
+    expect(outgoing().querySelector("pre")?.textContent).toBe(text);
+    expect(outgoing().querySelector("mark")?.textContent).toBe("<!-- and this -->");
+    expect(screen.queryByRole("button", { name: /Show all/ })).toBeNull();
   });
 
   it("offers only Deny with the admin-only reason, and names a hidden room", async () => {

@@ -15,7 +15,7 @@ use campfire_db::models::{
     agent_access,
     audit_log::{self, AuditLog, Context, NewAuditLog, Target},
     oauth::OAuthConnection,
-    personal_agents,
+    personal_agents::{self, Access},
 };
 use campfire_db::{
     Agent, AgentChanges, AgentCredential, Connection, NewUser, Timestamp, Tx, User, UserChanges,
@@ -408,6 +408,7 @@ async fn create_agent(c: &mut Ctx) -> Result {
     let owner = member(c).await?;
     require_sudo(c).await?;
     let input: api::CreatePersonalAgent = body(c).await?;
+    let access = Access::new(input.room_ids, input.capabilities).map_err(saved_error)?;
     let expires_at = expiry(c, input.expires_at.as_deref())?;
     let (avatar, bot_avatar) = avatar_input(c, input.avatar, input.bot_avatar).await?;
     let secrets = c.app().secrets.clone();
@@ -444,13 +445,7 @@ async fn create_agent(c: &mut Ctx) -> Result {
                     ..Default::default()
                 },
             )?;
-            personal_agents::replace_access(
-                tx,
-                &agent,
-                owner.id,
-                &input.room_ids,
-                &input.capabilities,
-            )?;
+            personal_agents::replace_access(tx, &agent, owner.id, &access)?;
             let (row, secret) = AgentCredential::create_personal_with_secret(
                 tx,
                 agent.id,
@@ -469,7 +464,7 @@ async fn create_agent(c: &mut Ctx) -> Result {
                 tx,
                 &agent,
                 "agent.access.update",
-                json!({"room_ids":input.room_ids,"capabilities":input.capabilities}),
+                access.audit_details(),
                 &context,
             )?;
             audit(
@@ -663,6 +658,7 @@ async fn update_access(c: &mut Ctx) -> Result {
     let owner = member(c).await?;
     let agent = owned(c, owner.id).await?;
     let input: api::PersonalAgentAccess = body(c).await?;
+    let access = Access::new(input.room_ids, input.capabilities).map_err(saved_error)?;
     let context = campfire_people::controllers::two_factor::audit_context(c)?;
     let agent_id = agent.id;
     c.app()
@@ -670,18 +666,12 @@ async fn update_access(c: &mut Ctx) -> Result {
         .write(move |tx| {
             let agent = personal_agents::owned(tx.conn(), owner.id, agent_id)?;
             enabled(tx.conn())?;
-            personal_agents::replace_access(
-                tx,
-                &agent,
-                owner.id,
-                &input.room_ids,
-                &input.capabilities,
-            )?;
+            personal_agents::replace_access(tx, &agent, owner.id, &access)?;
             audit(
                 tx,
                 &agent,
                 "agent.access.update",
-                json!({"room_ids":input.room_ids,"capabilities":input.capabilities}),
+                access.audit_details(),
                 &context,
             )
         })
@@ -786,7 +776,8 @@ async fn rotate_credential(c: &mut Ctx) -> Result {
         enabled(tx.conn())?;
         let mut old = find_credential(tx.conn(),agent.id,cid)?;
         if old.revoked_at.is_some() || connection_for(tx.conn(),cid)?.is_some() {return Err(campfire_db::Error::RecordNotFound("AgentCredential"));}
-        let (row,secret) = AgentCredential::create_personal_with_secret(tx,agent.id,input.name.as_deref().unwrap_or(&old.name),owner.id,expires_at)?;
+        let name = input.name.unwrap_or_else(|| User::clip(&old.name, campfire_db::models::agent_credential::NAME_LIMIT));
+        let (row,secret) = AgentCredential::create_personal_with_secret(tx,agent.id,&name,owner.id,expires_at)?;
         old.revoke(tx)?;
         audit(tx,&agent,"agent.credential.rotate",json!({"id":row.id,"previous_id":old.id,"name":row.name,"expires_at":row.expires_at.map(time)}),&context)?;
         Ok(api::PersonalCredentialCreated {credential:credential(row,Some(owner.id),tx.now(),None),secret})

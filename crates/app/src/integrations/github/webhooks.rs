@@ -2,6 +2,7 @@
 //! `Github::WebhookDelivery`). A delivery claim, privacy writes and its durable jobs commit
 //! together. No network calls or HTML enter this transaction.
 use std::collections::BTreeSet;
+use std::io::{self, Read, Seek};
 
 use campfire_db::{Database, Event, Tx};
 use jiff::SignedDuration;
@@ -13,26 +14,50 @@ use super::{
     jobs::{DeliverSubscriptionEventJob, FetchPullRequestJob},
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Authentication {
-    Accepted,
+    /// The delivery's payload.
+    Accepted(Vec<u8>),
     Unauthorized,
     Unavailable,
 }
 
+/// The largest payload GitHub delivers.
+pub const MAX_PAYLOAD_BYTES: usize = 25 * 1024 * 1024;
+
+/// Whether a delivery's headers could authenticate it, before its body is read.
+pub fn well_formed(signature: Option<&str>, guid: &str) -> bool {
+    !blank(guid)
+        && signature
+            .and_then(|signature| signature.strip_prefix("sha256="))
+            .is_some_and(|hex| {
+                hex.len() == 64
+                    && hex
+                        .bytes()
+                        .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+            })
+}
+
+/// Checks `body` against its signature in chunks, and loads it only if they match. This blocks on
+/// reading `body`, twice for a delivery it accepts.
 pub fn authenticate(
     secret: Option<&str>,
     signature: Option<&str>,
     guid: &str,
-    raw: &[u8],
-) -> Authentication {
+    mut body: impl Read + Seek,
+) -> io::Result<Authentication> {
     let Some(secret) = secret.filter(|secret| !blank(secret)) else {
-        return Authentication::Unavailable;
+        return Ok(Authentication::Unavailable);
     };
-    if !rails_compat::webhook::verify_github_signature(secret, raw, signature) || blank(guid) {
-        return Authentication::Unauthorized;
+    if !well_formed(signature, guid)
+        || !rails_compat::webhook::verify_github_signature(secret, &mut body, signature)?
+    {
+        return Ok(Authentication::Unauthorized);
     }
-    Authentication::Accepted
+    body.rewind()?;
+    let mut payload = Vec::new();
+    body.read_to_end(&mut payload)?;
+    Ok(Authentication::Accepted(payload))
 }
 
 /// Authentication must precede this call. Duplicate deliveries never parse the payload or

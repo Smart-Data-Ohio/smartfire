@@ -197,7 +197,7 @@ curl https://smartfire.example.com/agents/mcp \
 | `create_fizzy_card`, `comment_on_fizzy_card`, `move_fizzy_card`, `close_fizzy_card`, `reopen_fizzy_card` | workspace-wide `external_action` | `POST /agents/fizzy/card_actions` |
 | `pin_message`, `unpin_message` | `post_messages` in the room | `POST`/`DELETE /agents/messages/:id/pin` |
 | `register_slash_command`, `unregister_slash_command` | `post_messages` in the room | `POST`/`DELETE /rooms/:id/agents/slash_commands` |
-| `create_poll`, `get_poll` | `post_messages` in the room | `POST`/`GET /rooms/:id/agents/polls` |
+| `create_poll`, `get_poll` | `post_messages` in the room; `get_poll` of a poll someone else created also takes `read_messages` | `POST`/`GET /rooms/:id/agents/polls` |
 | `handoff_work` | ownership + `manage_threads` | `POST /agents/work/:id/handoff` |
 | `start_stream`, `append_stream`, `finalize_stream` | `post_messages` in the room | streaming messages endpoints |
 | `set_presence` | the agent itself | `PATCH /agents/me` (`working_presence`) |

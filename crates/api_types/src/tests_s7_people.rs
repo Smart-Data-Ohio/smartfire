@@ -81,16 +81,14 @@ fn profile_and_status_round_trip() {
                 status: Some(status.clone()),
                 dnd_allowed: Some(allowed),
                 email_address: Some("ada@example.com".into()),
-                transfer_url: Some("https://chat.example/session/transfers/token".into()),
-                transfer_qr_svg: Some("<svg>transfer</svg>".into()),
+                can_create_sign_in_link: true,
                 can_ban: true,
                 can_manage_bot: false,
             },
             json!({
                 "user": user_json(), "ignoredByMe": false, "status": wire, "dndAllowed": allowed,
                 "emailAddress": "ada@example.com",
-                "transferUrl": "https://chat.example/session/transfers/token",
-                "transferQrSvg": "<svg>transfer</svg>", "canBan": true, "canManageBot": false
+                "canCreateSignInLink": true, "canBan": true, "canManageBot": false
             }),
         );
     }
@@ -101,13 +99,22 @@ fn profile_and_status_round_trip() {
             status: None,
             dnd_allowed: None,
             email_address: None,
-            transfer_url: None,
-            transfer_qr_svg: None,
+            can_create_sign_in_link: false,
             can_ban: false,
             can_manage_bot: false,
         },
         json!({"user": user_json(), "ignoredByMe": false, "status": null, "dndAllowed": null,
-        "emailAddress": null, "transferUrl": null, "transferQrSvg": null, "canBan": false,
+        "emailAddress": null, "canCreateSignInLink": false, "canBan": false,
         "canManageBot": false}),
+    );
+    assert_wire(
+        &SignInLink {
+            transfer_url: "https://chat.example/session/transfers/token".into(),
+            transfer_qr_svg: "<svg>transfer</svg>".into(),
+        },
+        json!({
+            "transferUrl": "https://chat.example/session/transfers/token",
+            "transferQrSvg": "<svg>transfer</svg>"
+        }),
     );
 }

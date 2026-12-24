@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import { Effect } from "effect";
-import { blocks, personProfile, setIgnored } from "./people-endpoints.ts";
-import { FakeApi, userFixture } from "./testing.ts";
+import { blocks, createSignInLink, setIgnored } from "./people-endpoints.ts";
+import { FakeApi } from "./testing.ts";
 
 describe("personal ignore endpoints", () => {
   it.effect("reads only the viewer's ignore list", () =>
@@ -37,34 +37,23 @@ describe("personal ignore endpoints", () => {
   );
 });
 
-describe("a person's profile", () => {
-  it.effect("asks for the user card's read with card=1, and the page's without it", () =>
+describe("a person's sign-in link", () => {
+  it.effect("asks for a new link, and marks the write as one never to keep", () =>
     Effect.gen(function* () {
       const fake = yield* FakeApi;
 
-      const profile = {
-        user: userFixture(2, "Ada"),
-        status: null,
-        dndAllowed: null,
-        emailAddress: null,
-        transferUrl: null,
-        transferQrSvg: null,
-        canBan: false,
-        ignoredByMe: false,
-        canManageBot: false,
+      const link = {
+        transferUrl: "https://chat.example/session/transfers/t",
+        transferQrSvg: "<svg/>",
       };
 
-      yield* fake.reply("GET /people/2", profile);
-      yield* personProfile(2, true);
+      yield* fake.reply("POST /people/2/sign_in_link", link);
+      expect(yield* createSignInLink(2)).toEqual(link);
       expect((yield* fake.requests).at(-1)).toMatchObject({
-        method: "GET",
-        path: "/people/2",
-        query: { card: "1" },
+        method: "POST",
+        path: "/people/2/sign_in_link",
+        secret: true,
       });
-
-      yield* fake.reply("GET /people/2", profile);
-      yield* personProfile(2);
-      expect((yield* fake.requests).at(-1)?.query).toBeUndefined();
     }).pipe(Effect.provide(FakeApi.layerClient)),
   );
 });

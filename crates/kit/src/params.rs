@@ -17,6 +17,11 @@ pub const DEPTH_LIMIT: usize = 100;
 /// `Rack::QueryParser` limits, applied to form bodies (Rack parses those, not Rails).
 pub const FORM_BYTESIZE_LIMIT: usize = 4 * 1024 * 1024;
 pub const FORM_PARAMS_LIMIT: usize = 4096;
+/// The most hashes and arrays the bracketed keys of one query string or form may create together:
+/// four for each parameter a form may have. The depth limit alone would allow 400,000.
+pub const NESTED_PARAMS_LIMIT: usize = 4 * FORM_PARAMS_LIMIT;
+/// The most values, counting nested ones and hash members, in a JSON body.
+pub const JSON_VALUES_LIMIT: usize = 50_000;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ParamError {
@@ -631,6 +636,10 @@ pub(crate) fn from_pairs_with_depth_limit(
     depth_limit: usize,
 ) -> Result<ParamMap, ParamError> {
     let mut params = ParamMap::new();
+    let mut limits = NestingLimits {
+        depth: depth_limit,
+        containers: NESTED_PARAMS_LIMIT,
+    };
     for pair in pairs {
         let RawPair { key, value } = pair;
         let key = match String::from_utf8(key) {
@@ -658,7 +667,7 @@ pub(crate) fn from_pairs_with_depth_limit(
                 }
             },
         };
-        store_nested_param(&mut params, &key, value, 0, depth_limit)?;
+        store_nested_param(&mut params, &key, value, 0, &mut limits)?;
     }
     Ok(params)
 }
@@ -713,14 +722,36 @@ impl Stored {
     }
 }
 
+/// What nested keys may still create.
+struct NestingLimits {
+    depth: usize,
+    containers: usize,
+}
+
+impl NestingLimits {
+    fn take_container(&mut self) -> Result<(), ParamError> {
+        self.containers = self.containers.checked_sub(1).ok_or_else(|| {
+            ParamError::Limit(format!(
+                "total number of nested parameters exceeds limit ({NESTED_PARAMS_LIMIT})"
+            ))
+        })?;
+        Ok(())
+    }
+
+    fn new_hash(&mut self) -> Result<ParamMap, ParamError> {
+        self.take_container()?;
+        Ok(ParamMap::new())
+    }
+}
+
 fn store_nested_param(
     params: &mut ParamMap,
     name: &str,
     v: Param,
     depth: usize,
-    depth_limit: usize,
+    limits: &mut NestingLimits,
 ) -> Result<Stored, ParamError> {
-    if depth >= depth_limit {
+    if depth >= limits.depth {
         return Err(ParamError::TooDeep);
     }
 
@@ -755,7 +786,7 @@ fn store_nested_param(
     } else if after == "[" {
         params.insert(name, v);
     } else if after == "[]" {
-        let array = array_slot(params, k)?;
+        let array = array_slot(params, k, limits)?;
         if !v.is_null() {
             array.push(v);
         }
@@ -767,14 +798,14 @@ fn store_nested_param(
             }
             _ => nested,
         };
-        let array = array_slot(params, k)?;
+        let array = array_slot(params, k, limits)?;
         match array.last_mut() {
             Some(Param::Hash(last)) if !params_hash_has_key(last, child_key) => {
-                store_nested_param(last, child_key, v, depth + 1, depth_limit)?;
+                store_nested_param(last, child_key, v, depth + 1, limits)?;
             }
             _ => {
-                let mut child = ParamMap::new();
-                let stored = store_nested_param(&mut child, child_key, v, depth + 1, depth_limit)?;
+                let mut child = limits.new_hash()?;
+                let stored = store_nested_param(&mut child, child_key, v, depth + 1, limits)?;
                 array.push(stored.into_param(child));
             }
         }
@@ -783,7 +814,7 @@ fn store_nested_param(
             .get_mut(k)
             .map(|slot| std::mem::replace(slot, Param::Null))
         {
-            None | Some(Param::Null) => ParamMap::new(),
+            None | Some(Param::Null) => limits.new_hash()?,
             Some(Param::Hash(existing)) => existing,
             Some(other) => {
                 return Err(ParamError::Type(format!(
@@ -792,7 +823,7 @@ fn store_nested_param(
                 )));
             }
         };
-        let stored = store_nested_param(&mut child, after, v, depth + 1, depth_limit)?;
+        let stored = store_nested_param(&mut child, after, v, depth + 1, limits)?;
         params.insert(k, stored.into_param(child));
     }
 
@@ -800,8 +831,13 @@ fn store_nested_param(
 }
 
 /// `params[k] ||= []` followed by the Array type check.
-fn array_slot<'a>(params: &'a mut ParamMap, k: &str) -> Result<&'a mut Vec<Param>, ParamError> {
+fn array_slot<'a>(
+    params: &'a mut ParamMap,
+    k: &str,
+    limits: &mut NestingLimits,
+) -> Result<&'a mut Vec<Param>, ParamError> {
     if params.get(k).is_none_or(Param::is_null) {
+        limits.take_container()?;
         params.insert(k, Param::Array(vec![]));
     }
     match params.get_mut(k) {
@@ -846,7 +882,7 @@ fn ruby_class(param: &Param) -> &'static str {
 /// `ParamBuilder.from_hash` for a JSON body: `Parameters::DEFAULT_PARSERS[:json]` wraps non-hash
 /// documents as `{ "_json" => data }`.
 pub fn from_json_body(body: &[u8]) -> Result<ParamMap, ParamError> {
-    validate_json_nesting(body)?;
+    validate_json_shape(body)?;
     let value: serde_json::Value = serde_json::from_slice(body).map_err(|_| ParamError::Parse)?;
     Ok(match Param::from_json(value) {
         Param::Hash(map) => map,
@@ -858,11 +894,14 @@ pub fn from_json_body(body: &[u8]) -> Result<ParamMap, ParamError> {
     })
 }
 
-/// Pinned JSON::Ext::Parser uses max_nesting=100, counting the whole document.
+/// Pinned JSON::Ext::Parser uses max_nesting=100, counting the whole document. A document may
+/// hold [`JSON_VALUES_LIMIT`] values too: a parsed value takes many times the memory of its text.
 /// Check before either Value or a route-specific RawValue parser can recurse.
 /// Syntax validation remains the responsibility of the JSON parser.
-pub fn validate_json_nesting(body: &[u8]) -> Result<(), ParamError> {
+pub fn validate_json_shape(body: &[u8]) -> Result<(), ParamError> {
     let (mut depth, mut quoted, mut escaped) = (0_u16, false, false);
+    // Every value but the document itself follows a comma or opens its container.
+    let mut values = 1;
     for &byte in body {
         if quoted {
             if escaped {
@@ -880,9 +919,16 @@ pub fn validate_json_nesting(body: &[u8]) -> Result<(), ParamError> {
                     if depth > 100 {
                         return Err(ParamError::Parse);
                     }
+                    values += 1;
                 }
                 b']' | b'}' => depth = depth.saturating_sub(1),
+                b',' => values += 1,
                 _ => (),
+            }
+            if values > JSON_VALUES_LIMIT {
+                return Err(ParamError::Limit(format!(
+                    "total number of JSON values exceeds limit ({JSON_VALUES_LIMIT})"
+                )));
             }
         }
     }
@@ -1019,6 +1065,49 @@ mod tests {
         assert!(try_parse_nested(&deep).is_ok());
         let too_deep = format!("a{}=1", "[b]".repeat(DEPTH_LIMIT));
         assert_eq!(try_parse_nested(&too_deep), Err(ParamError::TooDeep));
+    }
+
+    #[test]
+    fn nested_params_are_limited_together() {
+        let nested = |keys: usize| {
+            let depth = "[b]".repeat(DEPTH_LIMIT - 1);
+            let pairs: Vec<_> = (0..keys).map(|key| format!("a{key}{depth}=1")).collect();
+            from_pairs(form_pairs(pairs.join("&").as_bytes()).unwrap())
+        };
+        let most = NESTED_PARAMS_LIMIT / (DEPTH_LIMIT - 1);
+        assert!(nested(most).is_ok());
+        assert!(matches!(nested(most + 1), Err(ParamError::Limit(_))));
+
+        // Keys that share a hash or an array count it once.
+        let shared: Vec<_> = (0..FORM_PARAMS_LIMIT)
+            .map(|n| format!("a[b][k{n}][]=1"))
+            .collect();
+        assert!(from_pairs(form_pairs(shared.join("&").as_bytes()).unwrap()).is_ok());
+        let arrays = "a[][b][]=1&".repeat(NESTED_PARAMS_LIMIT);
+        assert!(from_query_string(&arrays).is_ok());
+        let hashes = "a[][b]=1&".repeat(NESTED_PARAMS_LIMIT);
+        assert!(matches!(
+            from_query_string(&hashes),
+            Err(ParamError::Limit(_))
+        ));
+    }
+
+    #[test]
+    fn json_values_are_limited() {
+        let array = |values: usize| format!("[{}]", vec!["0"; values].join(","));
+        assert!(from_json_body(array(JSON_VALUES_LIMIT - 1).as_bytes()).is_ok());
+        assert!(matches!(
+            from_json_body(array(JSON_VALUES_LIMIT + 1).as_bytes()),
+            Err(ParamError::Limit(_))
+        ));
+        let empty = format!("[{}[]]", "[],".repeat(JSON_VALUES_LIMIT));
+        assert!(matches!(
+            from_json_body(empty.as_bytes()),
+            Err(ParamError::Limit(_))
+        ));
+        // Punctuation inside a string isn't a value.
+        let text = format!("{{\"a\":\"{}\"}}", ",[{".repeat(JSON_VALUES_LIMIT));
+        assert!(from_json_body(text.as_bytes()).is_ok());
     }
 
     #[test]

@@ -5,11 +5,13 @@ use super::runner::{present, string, truthy};
 use campfire_db::audit_log::Context;
 use campfire_db::models::slack::SlackConnection;
 use campfire_db::models::slack_import::{IssueLevel, SlackImport};
-use campfire_db::user::email_addresses::{ExternalEmailMatch, match_external_addresses, normalize};
+use campfire_db::user::email_addresses::{
+    EmailAddress, ExternalEmailMatch, match_external_addresses, normalize,
+};
 use campfire_db::user::slack_placeholder::{
     audit_claim, claim_slack_placeholder, has_running_slack_import, is_unclaimed_slack_placeholder,
 };
-use campfire_db::{Connection, Error, NewUser, Result, Room, Tx, User};
+use campfire_db::{CachedStatements, Connection, Error, NewUser, Result, Room, Tx, User};
 use indexmap::{IndexMap, IndexSet};
 use rusqlite::{OptionalExtension, params};
 use serde_json::{Value, json};
@@ -19,6 +21,74 @@ pub const SLACKBOT_ID: &str = "USLACKBOT";
 pub fn mapped_id(conn: &Connection, workspace: i64, kind: &str, key: &str) -> Result<Option<i64>> {
     Ok(conn.query_row("SELECT record_id FROM slack_import_records WHERE slack_workspace_id=? AND slack_kind=? AND slack_key=?",
         params![workspace,kind,key],|r|r.get(0)).optional()?)
+}
+
+/// Whether something other than an importing member's choice says this Slack person is this
+/// member: their own Slack sign-in, the account an import created for them, or their Slack
+/// address when the member is known to own it.
+pub fn identity_proven(
+    conn: &Connection,
+    workspace: i64,
+    slack_id: &str,
+    user_id: i64,
+) -> Result<bool> {
+    let linked: bool = conn.query_row_cached(
+        "SELECT EXISTS(SELECT 1 FROM slack_connections
+                       WHERE slack_workspace_id=?1 AND slack_user_id=?2 AND user_id=?3)
+             OR EXISTS(SELECT 1 FROM slack_import_records
+                       WHERE slack_workspace_id=?1 AND slack_kind='user' AND slack_key=?2
+                         AND record_type='User' AND record_id=?3 AND created_record=1)",
+        params![workspace, slack_id, user_id],
+        |row| row.get(0),
+    )?;
+    if linked {
+        return Ok(true);
+    }
+    let email: Option<String> = conn
+        .query_row_cached(
+            "SELECT email FROM slack_workspace_users
+             WHERE slack_workspace_id=? AND slack_user_id=? AND NOT is_bot AND NOT is_deleted",
+            params![workspace, slack_id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
+    match email {
+        Some(email) => EmailAddress::ownership_proven(conn, user_id, &email),
+        None => Ok(false),
+    }
+}
+
+/// The member an import may give this Slack person's history to: the last address match that is
+/// proven theirs, or the member who signed in to Slack as this person. Once that member's account
+/// is deactivated, the person gets a new one to claim instead.
+fn proven_match(
+    conn: &Connection,
+    address: Option<&str>,
+    matches: &HashMap<String, ExternalEmailMatch>,
+    connected: Option<i64>,
+) -> Result<Option<User>> {
+    if let Some(address) = address
+        && let Some(ExternalEmailMatch::Existing(users)) = matches.get(address)
+    {
+        for user in users.iter().rev() {
+            if EmailAddress::ownership_proven(conn, user.id, address)? {
+                return Ok(Some(user.clone()));
+            }
+        }
+    }
+    let connected = connected.map_or(Ok(None), |id| User::find_by_id(conn, id))?;
+    Ok(connected.filter(|user| !user.is_deactivated()))
+}
+
+/// The members who signed in to Slack, by the Slack user they signed in as.
+fn connected_members(conn: &Connection, workspace: i64) -> Result<HashMap<String, i64>> {
+    Ok(conn
+        .prepare_cached(
+            "SELECT slack_user_id, user_id FROM slack_connections WHERE slack_workspace_id=?",
+        )?
+        .query_map([workspace], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?)
 }
 
 pub(crate) fn run_connection(
@@ -280,7 +350,7 @@ fn placeholder(tx: &mut Tx<'_>, run: &SlackImport, key: &str, name: &str) -> Res
     let user = User::create_slack_placeholder(
         tx,
         NewUser {
-            name: name.into(),
+            name: User::clip(name, campfire_db::user::NAME_LIMIT),
             ..Default::default()
         },
         false,
@@ -414,15 +484,26 @@ pub fn map_page(
         delta["total"] = json!(1);
     }
     let email_index = matchable_users(tx.conn(), &candidates)?;
+    let connected = connected_members(tx.conn(), run.slack_workspace_id)?;
     let mut new_claims = HashSet::new();
     for member in fresh {
         let key = string(&member["id"]);
         let name = member_name(member);
-        let email = email(member);
+        let mut email = email(member);
+        let mut unconfirmed = false;
         let (bucket, existing) = if connection.as_ref().is_some_and(|c| c.slack_user_id == key)
             && owner.is_some()
         {
             ("matched", owner.clone())
+        } else if !placeholder_only(member)
+            && let Some(user) = proven_match(
+                tx.conn(),
+                email.as_deref(),
+                &email_index,
+                connected.get(&key).copied(),
+            )?
+        {
+            ("matched", Some(user))
         } else if bot_like(member) {
             ("bots", None)
         } else if placeholder_only(member) || email.as_ref().is_none_or(|s| s.trim().is_empty()) {
@@ -430,7 +511,12 @@ pub fn map_page(
         } else {
             let address = email.as_deref().expect("nonempty email");
             match email_index.get(address) {
-                Some(ExternalEmailMatch::Existing(users)) => ("matched", users.last().cloned()),
+                Some(ExternalEmailMatch::Existing(_)) => {
+                    // The member keeps the address, so the placeholder goes without it.
+                    unconfirmed = true;
+                    email = None;
+                    ("placeholders", None)
+                }
                 Some(ExternalEmailMatch::Taken) => return Err(email_in_use(&key)),
                 None if new_claims.insert(normalize(address)) => ("placeholders", None),
                 None => return Err(email_in_use(&key)),
@@ -457,11 +543,12 @@ pub fn map_page(
                 User::create_slack_placeholder(
                     tx,
                     NewUser {
-                        name,
+                        name: User::clip(&name, campfire_db::user::NAME_LIMIT),
                         email_address: active.then(|| email.clone()).flatten(),
                         bio: active
                             .then(|| present(&member["profile"]["title"]))
-                            .flatten(),
+                            .flatten()
+                            .map(|title| User::clip(&title, campfire_db::user::BIO_LIMIT)),
                         ..Default::default()
                     },
                     active,
@@ -470,6 +557,17 @@ pub fn map_page(
                 )?
             };
             record(tx, run, "user", &key, "User", user.id, created)?;
+            if unconfirmed {
+                SlackImport::record_issue(
+                    tx,
+                    run.id,
+                    IssueLevel::Warning,
+                    Some(&format!("user:{key}")),
+                    &format!(
+                        "Slack user {name} was not matched because a member uses the same email address without having confirmed it; imported as a separate account. The person can claim it by connecting Slack"
+                    ),
+                )?;
+            }
             if bucket == "deactivated"
                 && !placeholder_only(member)
                 && email.as_ref().is_none_or(|s| s.trim().is_empty())
@@ -495,11 +593,14 @@ fn email_in_use(key: &str) -> Error {
     ))
 }
 
+/// The author for a Slack person a personal import can't tie to a member. Slack lets people pick
+/// their own display name, so the label says where the name comes from. Earlier imports left
+/// unlabeled authors under `historical:` keys, which stay as they are.
 pub fn import_author(tx: &mut Tx<'_>, run: &SlackImport, key: &str) -> Result<User> {
     if run.kind != "personal" || run.options["modal_workflow"] != true {
         return ensure_author(tx, run, key);
     }
-    let history_key = format!("historical:{key}");
+    let history_key = format!("historical-labeled:{key}");
     if let Some(id) = mapped_id(tx.conn(), run.slack_workspace_id, "user", &history_key)?
         && let Some(user) = User::find_by_id(tx.conn(), id)?
     {
@@ -509,10 +610,10 @@ pub fn import_author(tx: &mut Tx<'_>, run: &SlackImport, key: &str) -> Result<Us
         "SELECT display_name FROM slack_workspace_users WHERE slack_workspace_id=? AND slack_user_id=?",
         params![run.slack_workspace_id, key], |row| row.get(0),
     ).optional()?;
-    placeholder(
-        tx,
-        run,
-        &history_key,
+    const LABEL: &str = " (Slack)";
+    let name = User::clip(
         name.as_deref().unwrap_or("Slack user"),
-    )
+        campfire_db::user::NAME_LIMIT - LABEL.len(),
+    );
+    placeholder(tx, run, &history_key, &format!("{name}{LABEL}"))
 }

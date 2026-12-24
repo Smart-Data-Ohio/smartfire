@@ -906,7 +906,7 @@
     },
     {
       "name": "get_poll",
-      "description": "Read a poll with live counts (voter names unless anonymous). Requires post_messages.",
+      "description": "Read a poll with live counts (voter names unless anonymous). Requires post_messages, and read_messages for a poll someone else created.",
       "inputSchema": {
         "type": "object",
         "properties": {

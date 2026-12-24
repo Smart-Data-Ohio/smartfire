@@ -4,6 +4,7 @@ use crate::app::AppCtx;
 use campfire_db::models::{
     agent_access,
     agent_service::ServiceResult,
+    agent_work,
     swarm::{
         boards,
         exposures::{Disclosure, Exposed},
@@ -15,6 +16,10 @@ use campfire_kit::{Ctx, Result};
 use serde_json::{Value, json};
 
 pub(super) async fn operation(c: &Ctx, agent_id: i64, args: Value) -> Result<ServiceResult> {
+    let content = text(args.get("content")).unwrap_or_default();
+    if let Err(campfire_db::Error::RecordInvalid(errors)) = Boost::check_content(&content) {
+        return Ok(agent_work::refusal(&errors));
+    }
     let result = c.app().db.write(move |tx| {
         let agent = Agent::find(tx.conn(), agent_id)?.ok_or(campfire_db::Error::RecordNotFound("Agent"))?;
         let ids = lookup_ids(&args["message_id"]);
@@ -29,7 +34,6 @@ pub(super) async fn operation(c: &Ctx, agent_id: i64, args: Value) -> Result<Ser
         if !agent_access::capability_for_agent(tx.conn(), agent_id, "react", Some(message.room_id))? {
             return Ok(Err(ServiceResult::fail("Forbidden: agent lacks react capability", 403)));
         }
-        let content = text(args.get("content")).unwrap_or_default();
         let content = tx.rich_text().resolve_boost_content(tx.conn(), &content).map_err(campfire_db::Error::Other)?;
         if campfire_richtext::ruby::is_blank(&content) {return Ok(Err(ServiceResult::fail("Reaction content can't be blank", 422)));}
         let existing = Boost::for_message(tx.conn(), message.id)?.into_iter().find(|boost| boost.booster_id == agent.user_id && boost.content == content);

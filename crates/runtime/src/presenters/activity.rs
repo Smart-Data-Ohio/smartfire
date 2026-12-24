@@ -549,7 +549,7 @@ pub fn source_refs(
                     Some(agent) => sources.user_name(conn, agent.user_id)?,
                     None => None,
                 };
-                refs.approval_body = Some(truncate(approval.summary.clone()));
+                refs.approval_body = Some(approval_body(&approval));
             }
         }
         "AgentBudgetNotice" => {
@@ -947,7 +947,7 @@ pub fn payload_with_sources(
                 .ok_or(campfire_db::Error::RecordNotFound("Agent"))?;
             source.room_id = approval.room_id;
             source.creator_id = Some(agent.user_id);
-            source.body = approval.summary.clone();
+            source.body = approval_body(&approval);
             source.path = format!("/agents/{}/approvals", agent.id);
             source.status = Some(approval.effective_status(app.db.env().now()).into());
             Some(source)
@@ -993,6 +993,16 @@ pub fn payload_with_sources(
         created_at: stamp(row.created_at),
         source,
     })
+}
+/// The request's summary, which says so when it doesn't hold all the text the request posts.
+fn approval_body(approval: &campfire_db::AgentApproval) -> String {
+    let summary = truncate(approval.summary.clone());
+    if approval.summary_incomplete() {
+        // First, so that a client that cuts the body short still shows it.
+        format!("Not the full text, open to read it all: {summary}")
+    } else {
+        summary
+    }
 }
 fn truncate(text: String) -> String {
     if text.chars().count() > 500 {

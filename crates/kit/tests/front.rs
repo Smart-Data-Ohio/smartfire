@@ -663,7 +663,10 @@ fn kit_app() -> Router {
         .route("/spooled", post(campfire_kit::spooled_action(file)))
         .route("/parsed", post(campfire_kit::action(parsed)));
     let kit = campfire_kit::Kit::new(
-        campfire_kit::KitConfig::default(),
+        campfire_kit::KitConfig {
+            default_body_bytes: usize::MAX,
+            ..Default::default()
+        },
         campfire_kit::testing::crypto(),
         campfire_kit::testing::frozen_clock(),
         (),
@@ -903,6 +906,29 @@ async fn parsed_actions_wait_for_the_whole_body_before_running() {
 }
 
 #[tokio::test]
+async fn refuses_oversized_request_heads() {
+    for h2c in ["false", "true"] {
+        let (app, _) = test_app();
+        let server = Server::start(&[("H2C_ENABLED", h2c)], app).await;
+        for (length, status) in [(48 * 1024, 200), (160 * 1024, 431)] {
+            let mut stream = TcpStream::connect(("127.0.0.1", server.http))
+                .await
+                .unwrap();
+            let head = format!(
+                "GET /private HTTP/1.1\r\nHost: x\r\nConnection: close\r\nX-Long: {}\r\n\r\n",
+                "a".repeat(length)
+            );
+            // The server may answer and close before it has read everything.
+            let _ = stream.write_all(head.as_bytes()).await;
+            let mut start = [0; 12];
+            stream.read_exact(&mut start).await.unwrap();
+            assert_eq!(start, format!("HTTP/1.1 {status}").as_bytes());
+        }
+        server.stop().await;
+    }
+}
+
+#[tokio::test]
 async fn closes_idle_and_slow_connections() {
     let (app, _) = test_app();
     let server = Server::start(
@@ -961,6 +987,148 @@ async fn closes_idle_and_slow_connections() {
         .unwrap()
         .unwrap_or(0);
     assert_eq!(n, 0, "dropped without a response");
+    server.stop().await;
+}
+
+/// A response body that reports when the server lets go of it.
+struct Held(Vec<u8>, tokio::sync::mpsc::UnboundedSender<()>);
+
+impl AsRef<[u8]> for Held {
+    fn as_ref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let _ = self.1.send(());
+    }
+}
+
+const LARGE: usize = 16 * 1024 * 1024;
+
+/// `test_app` with `/large`, whose body is one 16 MB piece, and what tells when one is released.
+fn large_app() -> (Router, tokio::sync::mpsc::UnboundedReceiver<()>) {
+    let (sender, released) = tokio::sync::mpsc::unbounded_channel();
+    let app = test_app().0.route(
+        "/large",
+        get(move || {
+            let held = Held(vec![7; LARGE], sender.clone());
+            async move {
+                Response::builder()
+                    .header("content-type", "video/mp4")
+                    .body(Body::from(axum::body::Bytes::from_owner(held)))
+                    .unwrap()
+            }
+        }),
+    );
+    (app, released)
+}
+
+const SHORT_TIMEOUTS: [(&str, &str); 4] = [
+    ("H2C_ENABLED", "true"),
+    ("HTTP_IDLE_TIMEOUT", "1"),
+    ("HTTP_READ_TIMEOUT", "1"),
+    ("HTTP_WRITE_TIMEOUT", "1"),
+];
+
+#[tokio::test]
+async fn closes_a_connection_whose_client_stops_reading() {
+    let (app, mut released) = large_app();
+    let server = Server::start(&SHORT_TIMEOUTS, app).await;
+    let mut stream = TcpStream::connect(("127.0.0.1", server.http))
+        .await
+        .unwrap();
+    stream
+        .write_all(get_request("/large", "").as_bytes())
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(10), released.recv())
+        .await
+        .expect("the response is let go of");
+    drop(stream);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn a_slow_client_gets_a_response_that_outlasts_every_timeout() {
+    let (app, _released) = large_app();
+    let timeouts = [("HTTP_IDLE_TIMEOUT", "1"), ("HTTP_WRITE_TIMEOUT", "2")];
+    let server = Server::start(&timeouts, app).await;
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.set_recv_buffer_size(64 * 1024).unwrap();
+    let address = SocketAddr::from(([127, 0, 0, 1], server.http));
+    let mut stream = socket.connect(address).await.unwrap();
+    stream
+        .write_all(get_request("/large", "").as_bytes())
+        .await
+        .unwrap();
+    let (mut total, mut buffer) = (0, vec![0; 1024 * 1024]);
+    loop {
+        let mut read = 0;
+        while read < buffer.len() {
+            match stream.read(&mut buffer[read..]).await.unwrap() {
+                0 => break,
+                n => read += n,
+            }
+        }
+        total += read;
+        if read < buffer.len() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    assert!(total > LARGE, "{total} bytes");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn resets_an_http2_stream_whose_client_stops_reading() {
+    let (app, mut released) = large_app();
+    let server = Server::start(&SHORT_TIMEOUTS, app).await;
+    let stream = TcpStream::connect(("127.0.0.1", server.http))
+        .await
+        .unwrap();
+    let (mut sender, connection) =
+        hyper::client::conn::http2::Builder::new(hyper_util::rt::TokioExecutor::new())
+            .initial_stream_window_size(1024)
+            .handshake(hyper_util::rt::TokioIo::new(stream))
+            .await
+            .unwrap();
+    tokio::spawn(connection);
+    let mut request = |path: &str| {
+        let url = format!("http://127.0.0.1:{}{path}", server.http);
+        let request = axum::http::Request::get(url).body(Body::empty()).unwrap();
+        sender.send_request(request)
+    };
+    let unread = request("/large").await.unwrap();
+    tokio::time::timeout(Duration::from_secs(10), released.recv())
+        .await
+        .expect("the response is let go of");
+    // The connection and its other streams go on.
+    assert_eq!(request("/private").await.unwrap().status(), 200);
+    let body = http_body_util::BodyExt::collect(unread.into_body()).await;
+    assert!(body.is_err(), "the stream was reset");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn drops_an_idle_http2_connection_its_client_keeps_open() {
+    let (app, _) = test_app();
+    let server = Server::start(&SHORT_TIMEOUTS, app).await;
+    const PREFACE: &[u8] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n\0\0\0\x04\0\0\0\0\0";
+    // The client never answers the server's GOAWAY and PING.
+    let mut stream = TcpStream::connect(("127.0.0.1", server.http))
+        .await
+        .unwrap();
+    stream.write_all(PREFACE).await.unwrap();
+    let closed = async {
+        let mut buffer = [0; 1024];
+        while matches!(stream.read(&mut buffer).await, Ok(1..)) {}
+    };
+    tokio::time::timeout(Duration::from_secs(10), closed)
+        .await
+        .expect("closed");
     server.stop().await;
 }
 

@@ -146,7 +146,7 @@ impl GoogleIdentity {
         let user = User::create(
             tx,
             NewUser {
-                name: display_name(claims, &email),
+                name: User::clip(&display_name(claims, &email), crate::user::NAME_LIMIT),
                 email_address: Some(email.clone()),
                 role: Role::Member,
                 ..Default::default()

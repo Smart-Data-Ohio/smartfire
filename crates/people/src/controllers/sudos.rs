@@ -199,6 +199,9 @@ pub async fn create(c: &mut Ctx) -> Result {
     }
     before_actions(c, "sudos#create").await?;
     rate_limit(c).await?;
+    if sudo::too_many_attempts(c)? {
+        return too_many_attempts(c).await;
+    }
     if sudo::json_request(c)? {
         let input = match auth::body::<SudoSubmission>(c).await {
             Ok(input) => input,
@@ -511,14 +514,11 @@ async fn rate_limit(c: &mut Ctx) -> Result<()> {
         &RateLimit::new("sudos", 10, SignedDuration::from_mins(3)),
         None,
     )? {
-        return halt(
-            reject(
-                c,
-                StatusCode::TOO_MANY_REQUESTS,
-                "Too many confirmation attempts. Try again in a few minutes.",
-            )
-            .await?,
-        );
+        return halt(too_many_attempts(c).await?);
     }
     Ok(())
+}
+
+async fn too_many_attempts(c: &mut Ctx) -> Result {
+    reject(c, StatusCode::TOO_MANY_REQUESTS, sudo::TOO_MANY_ATTEMPTS).await
 }

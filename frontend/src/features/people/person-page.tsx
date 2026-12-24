@@ -1,8 +1,9 @@
 import { Link, Navigate, useNavigate, useParams } from "@tanstack/react-router";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { PersonProfile } from "../../gen/PersonProfile.ts";
+import type { SignInLink } from "../../gen/SignInLink.ts";
 import { useStore } from "../../store/store.ts";
-import { ignores, peoplePages } from "../../sync/admin.ts";
+import { ignores, peoplePages, signInLinks } from "../../sync/admin.ts";
 import { directs } from "../../sync/directs.ts";
 import { ActionError } from "../../sync/run.ts";
 import { Avatar } from "../../ui/avatar.tsx";
@@ -77,15 +78,48 @@ function StatusBadge({ profile }: { readonly profile: PersonProfile }) {
   );
 }
 
-/** An administrator's sign-in link for them (or your own): copy, QR code and share. */
-function TransferGroup({
-  url,
-  qrSvg,
+/** An administrator's way to a sign-in link for them (or your own): made only when asked for. */
+function SignInLinkGroup({
+  userId,
   own,
   name,
 }: {
-  readonly url: string;
-  readonly qrSvg: string | null;
+  readonly userId: number;
+  readonly own: boolean;
+  readonly name: string;
+}) {
+  const [link, setLink] = useState<SignInLink | null>(null);
+  const [creating, setCreating] = useState(false);
+
+  if (link !== null) return <TransferGroup link={link} own={own} name={name} />;
+
+  const create = () => {
+    setCreating(true);
+    signInLinks
+      .create(userId)
+      .then(setLink, (error: Error) => adminFailure("Couldn't create a sign-in link", error))
+      .finally(() => setCreating(false));
+  };
+
+  return (
+    <section className="person-transfer" aria-label="Sign-in link">
+      <p className="person-transfer-label">{own ? OWN_TRANSFER_HINT : TRANSFER_HINT}</p>
+      <div className="person-transfer-actions">
+        <Button variant="secondary" size="sm" icon="link" loading={creating} onClick={create}>
+          Create sign-in link
+        </Button>
+      </div>
+    </section>
+  );
+}
+
+/** A sign-in link just made: copy, QR code and share. */
+function TransferGroup({
+  link: { transferUrl: url, transferQrSvg: qrSvg },
+  own,
+  name,
+}: {
+  readonly link: SignInLink;
   readonly own: boolean;
   readonly name: string;
 }) {
@@ -123,33 +157,29 @@ function TransferGroup({
         <Button variant="secondary" size="sm" icon="copy" onClick={copy}>
           Copy link
         </Button>
-        {qrSvg === null ? null : (
-          <Button variant="secondary" size="sm" data-qr onClick={() => setQr(true)}>
-            Show QR code
-          </Button>
-        )}
+        <Button variant="secondary" size="sm" data-qr onClick={() => setQr(true)}>
+          Show QR code
+        </Button>
         {canShare ? (
           <Button variant="secondary" size="sm" icon="arrow-up-right" onClick={share}>
             Share
           </Button>
         ) : null}
       </div>
-      {qrSvg === null ? null : (
-        <Dialog
-          open={qr}
-          onOpenChange={setQr}
-          size="sm"
-          returnFocus={qrControl}
-          title="Scan to sign in"
-          description={
-            own
-              ? "Point your phone's camera at the code. Don't show it to anyone else."
-              : `Only show this to ${name}: it signs them in.`
-          }
-        >
-          <img className="person-qr" src={svgDataUrl(qrSvg)} alt="QR code for the sign-in link" />
-        </Dialog>
-      )}
+      <Dialog
+        open={qr}
+        onOpenChange={setQr}
+        size="sm"
+        returnFocus={qrControl}
+        title="Scan to sign in"
+        description={
+          own
+            ? "Point your phone's camera at the code. Don't show it to anyone else."
+            : `Only show this to ${name}: it signs them in.`
+        }
+      >
+        <img className="person-qr" src={svgDataUrl(qrSvg)} alt="QR code for the sign-in link" />
+      </Dialog>
     </section>
   );
 }
@@ -416,14 +446,9 @@ function Profile({
           {ignoreButton}
         </div>
       ) : null}
-      {profile.transferUrl === null || !active ? null : (
-        <TransferGroup
-          url={profile.transferUrl}
-          qrSvg={profile.transferQrSvg}
-          own={own}
-          name={user.name}
-        />
-      )}
+      {profile.canCreateSignInLink && active ? (
+        <SignInLinkGroup key={user.id} userId={user.id} own={own} name={user.name} />
+      ) : null}
       {profile.canBan ? (
         <Button
           variant={active ? "secondary" : "danger"}

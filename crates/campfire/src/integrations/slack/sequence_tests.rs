@@ -2,7 +2,7 @@
 //! Smartfire's expected Undo and reimport rows reflect placeholder retention in kept rooms.
 use super::client::tests::fake;
 use super::jobs::tests::setup_sequence;
-use super::store::tests::{import, routes};
+use super::store::tests::{import, routes, save_directory};
 use super::undoer::tests::undo;
 use campfire_db::Database;
 use campfire_db::models::slack_import::{Kind, Mode, NewImport, SlackImport};
@@ -168,14 +168,41 @@ async fn slack_sequence_matches_rails_import_undo_reimport_database_rows() {
 async fn slack_sequence_personal_matches_rails_import_undo_reimport_database_rows() {
     compare_sequence(true, "vectors/slack/sequence_personal.json").await;
 }
+/// Imports match an address only once something proves the member owns it. Rails recorded these
+/// rows without that rule, so have an administrator allow the existing member's address.
+fn allow_existing_address(oracle: &mut Value) {
+    for phase in ["initial", "imported", "changed", "undone", "reimported"] {
+        let Some(users) = oracle
+            .get_mut(phase)
+            .and_then(|phase| phase["users"].as_array_mut())
+        else {
+            continue;
+        };
+        for user in users {
+            if user["name"] == "Existing Kevin" {
+                user["google_email_link_allowed"] = json!(1);
+            }
+        }
+    }
+}
 async fn compare_sequence(personal: bool, path: &'static str) {
-    let oracle = crate::controllers::presenters::test_support::repo_json(path);
+    let mut oracle = crate::controllers::presenters::test_support::repo_json(path).clone();
+    allow_existing_address(&mut oracle);
     let (db, crypto, _dir) = setup_sequence().await;
     restore_initial(&db, oracle["initial"].clone()).await;
     assert_eq!(
         snapshot(&db, oracle["json_columns"].clone()).await,
         oracle["initial"]
     );
+    let workspace = oracle["initial"]["slack_workspaces"][0]["id"]
+        .as_i64()
+        .unwrap();
+    db.write(move |tx| {
+        let users: Value = serde_json::from_str(include_str!("fixtures/users.json")).unwrap();
+        save_directory(tx, workspace, &users["members"])
+    })
+    .await
+    .unwrap();
     let (_server, network) = fake(routes(personal)).await;
     let options = oracle["imported"]["slack_imports"][0]["options"].clone();
     let id = create(&db, personal, options).await;

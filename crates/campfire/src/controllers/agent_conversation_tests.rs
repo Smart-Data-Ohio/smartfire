@@ -196,3 +196,63 @@ async fn agent_owner_lifecycle_credentials() {
 async fn agent_owner_lifecycle_bot_keys() {
     group("security_owner_bot_").await;
 }
+
+#[tokio::test]
+async fn agent_body_that_is_too_long_or_too_deep_is_invalid() {
+    let app = setup().await.without_job_runner().await;
+    let send = |path: &'static str, body: Value| {
+        let app = &app;
+        async move {
+            let req = Req::new(Method::POST, path)
+                .header("accept", "application/json")
+                .header("content-type", "application/json")
+                .header("authorization", &["Bearer", SECRET].join(" "))
+                .body(body.to_string());
+            app.anonymous().send(req).await
+        }
+    };
+    let count = |conn: &campfire_db::Connection| {
+        Ok(conn.query_row("SELECT COUNT(*) FROM messages", [], |r| r.get::<_, i64>(0))?)
+    };
+    let before = app.db().read(count).await.unwrap();
+    let limit = campfire_db::message::BODY_LIMIT;
+    for (body, error) in [
+        (
+            "a".repeat(limit + 1),
+            format!("is too long (maximum is {limit} characters)"),
+        ),
+        (
+            "<div>".repeat(500),
+            "is nested too deeply or too complex".into(),
+        ),
+    ] {
+        for (path, request) in [
+            (
+                "/rooms/486777696/agents/messages",
+                json!({"message": {"body": body}}),
+            ),
+            ("/agents/dms", json!({"user_id": 127326141, "body": body})),
+        ] {
+            let reply = send(path, request).await;
+            assert_eq!(reply.status.as_u16(), 422, "{path}: {}", reply.text());
+            assert_eq!(reply.json(), json!({"errors": {"body": [error]}}), "{path}");
+        }
+        for (name, target) in [
+            ("post_message", ("room_id", 486777696)),
+            ("open_dm", ("user_id", 127326141)),
+        ] {
+            let mut arguments = json!({"body": body});
+            arguments[target.0] = target.1.into();
+            let call = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": {"name": name, "arguments": arguments}});
+            let result = send("/agents/mcp", call).await.json()["result"].clone();
+            assert_eq!(result["isError"], true, "{name}: {result}");
+            assert_eq!(
+                result["structuredContent"]["status"],
+                "unprocessable_entity"
+            );
+            assert_eq!(result["content"][0]["text"], format!("Body {error}"));
+        }
+    }
+    assert_eq!(app.db().read(count).await.unwrap(), before);
+}

@@ -91,32 +91,6 @@ pub async fn method_not_allowed(c: &mut Ctx) -> Result {
 }
 
 pub async fn create(c: &mut Ctx) -> Result {
-    // The unparsed kit adapter bounds/spools the complete upload before here.
-    // Rails parses application/json params before authentication callbacks.
-    let limit = c
-        .kit()
-        .config()
-        .max_body_bytes
-        .unwrap_or(usize::MAX)
-        .min(campfire_kit::body::MAX_BUFFERED_BODY);
-    let raw = c.read_body(limit + 1).await;
-    if raw.len() > limit {
-        return Err(campfire_kit::Error::Status(StatusCode::PAYLOAD_TOO_LARGE));
-    }
-    let parsed = serde_json::from_slice::<Value>(&raw);
-    if c.request.media_type().as_deref() == Some("application/json")
-        && !raw.is_empty()
-        && parsed.is_err()
-    {
-        return Ok(rpc_error(
-            c,
-            Value::Null,
-            -32700,
-            "Parse error",
-            None,
-            StatusCode::BAD_REQUEST,
-        ));
-    }
     let identity = agent_api::require_token(c, true).await?;
     agent_api::no_store(c);
     agent_api::throttle(c, 600, "agents/mcp", "create")?;
@@ -130,9 +104,15 @@ pub async fn create(c: &mut Ctx) -> Result {
             StatusCode::FORBIDDEN,
         ));
     }
+    // Rails parses application/json params before authentication callbacks. Here a caller without
+    // a token gets the 401 challenge whatever it sent, and only an agent's body is parsed.
+    let raw = c.read_body(usize::MAX).await;
+    let parsed = campfire_kit::params::validate_json_shape(&raw)
+        .ok()
+        .and_then(|()| serde_json::from_slice::<Value>(&raw).ok());
     let envelope = match parsed {
-        Ok(value) => value,
-        Err(_) => {
+        Some(value) => value,
+        None => {
             return Ok(rpc_error(
                 c,
                 Value::Null,

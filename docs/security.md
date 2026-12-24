@@ -48,7 +48,11 @@ the originating page after confirmation and the member resubmits once.
 
 Gated actions:
 
-- member role changes, bans, and deactivation;
+- member role changes, bans, deactivation, and two-step resets;
+- making a sign-in link for another member, and allowing or removing a member's
+  Google sign-in, including linking your own Google account;
+- a new password without the current one, and an email change by a member who
+  has no password (someone with nothing to confirm with may still do both, and link Google);
 - bot and agent credentials (issue, reset, revoke), grants, webhook URL
   changes (only when the URL actually changes), and webhook secret
   resets, including the agent's own GitHub connection;
@@ -69,8 +73,11 @@ that fresh `iat`: Google step-up then proves live possession of the linked
 Google session in this browser rather than fresh password entry at Google.
 When the token does carry `auth_time`, it must fall inside the same five-minute
 window; an older one is rejected as stale and a malformed or future one as a
-bad token. Confirmations are rate-limited, bound to the authenticated database
-session, and audit-logged (`sudo.confirm.success`, `sudo.confirm.failure`).
+bad token. Confirmations are rate-limited per address, and password and code
+checks per account too: 10 in 15 minutes, shared by the prompt and the profile
+form's current password. Only a signed-in session can use that limit up, and
+signing in doesn't count toward it. Confirmations are bound to the authenticated
+database session, and audit-logged (`sudo.confirm.success`, `sudo.confirm.failure`).
 Password and Google sign-ins start with a 15-minute sudo window once any
 required two-step challenge or mandatory two-step enrollment completes; an
 unenrolled member gets no sudo until that enrollment finishes, and none from
@@ -106,12 +113,39 @@ connection with reconnect on, so a revoked browser's sockets reconnect
 and are rejected at connect while surviving sessions resubscribe.
 Revocations are audit-logged (`session.revoke`, `session.revoke_others`).
 
+Signing out all other sessions, changing or resetting the password, enabling
+two-step sign-in, an administrator's two-step reset, a ban, and a deactivation
+all end the member's other sessions, push subscriptions, and open sign-in links
+in the same change. The browser making the change names its own push endpoint
+(`push_subscription_endpoint`) and keeps its session and notifications; other
+devices sign in again and turn notifications on again. A push subscription
+doesn't record its session, so signing out one session removes the ones made
+while that session was in use. Notifications and account mail go only to active
+members.
+
 Administrator sessions expire after 7 days idle (members never
 expire). Override with `ADMIN_SESSION_IDLE_TIMEOUT_DAYS` (whole days;
 unparseable values fall back to 7). Expired sessions are hidden from
 the sessions page, destroyed on their next request or cable connect,
 and rejected on the next presence heartbeat, so already-open cables
 close within seconds of the timeout.
+
+## Sign-in links
+
+"Sign in on another device" shows a link and QR code that last four hours. A
+link is signed and names its member, its issuer, and the last time each was
+signed out by one of the changes above, so the next such change ends it. Nothing
+is stored. An administrator makes one for another member from their profile
+("Create sign-in link"), after a fresh confirmation, and it is audit-logged
+(`user.sign_in_link.create`).
+
+## Join codes
+
+An address gets 400 tries at join codes in 15 minutes, and a wrong code counts
+as 10, so 40 wrong codes use them up. A form over 2 MiB, such as one with a large
+avatar, has its code checked before the rest is read, and that counts as a try
+too. After that the join page answers 429 until the window ends, and larger forms
+answer 413. Workspace invites carry long random tokens and have no limit.
 
 ## New-device sign-in alerts
 
@@ -145,9 +179,11 @@ user and a fingerprint of their current password digest and email
 address, so it stops working once it is used or the address changes;
 nothing is stored. Requesting a link answers the same for every address,
 and the delivery job decides whether to send. Requests are limited to 5
-per IP and 3 per address in 15 minutes. Setting the password signs the
+per IP (per /64 network for IPv6, as in every per-IP limit) and 3 per
+address in 15 minutes. Setting the password signs the
 user out of every session, revokes remembered two-step devices, and is
-audit-logged (`user.password.reset`); the user then signs in again,
+audit-logged (`user.password.reset`); as with a password change, push
+subscriptions and open sign-in links go too. The user then signs in again,
 second step included.
 
 ## Dependency updates

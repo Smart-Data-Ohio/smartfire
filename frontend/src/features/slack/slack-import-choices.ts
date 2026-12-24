@@ -445,6 +445,18 @@ export function verifiedMatch(peer: SlackCatalogPeer): boolean {
   return peer.verified && peer.suggestedUserId !== null;
 }
 
+/**
+ * People picked for a DM whose Slack identity isn't proven: only an address known to be the
+ * member's or a Slack sign-in proves one. The server labels their messages with the Slack name.
+ */
+export function unprovenPeers(dm: SlackCatalogDm, choice: DmChoice): readonly SlackCatalogPeer[] {
+  return dm.peers.filter((peer) => {
+    const picked = choice.mappings[peer.slackUserId] ?? null;
+
+    return picked !== null && (picked !== peer.suggestedUserId || nameMatch(peer));
+  });
+}
+
 /** Whether a DM still rests on a display-name suggestion the person hasn't confirmed. */
 export function unconfirmedNameMatch(dm: SlackCatalogDm, choice: DmChoice): boolean {
   return dm.peers.some(

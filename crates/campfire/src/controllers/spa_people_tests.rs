@@ -11,7 +11,7 @@ use super::admin_tests::{
 };
 use crate::controllers::presenters::{
     self,
-    test_support::{BENDER, BENDER_KEY, Browser, DAVID, JASON, KEVIN, TestApp},
+    test_support::{BENDER, BENDER_KEY, Browser, DAVID, JASON, KEVIN, Req, TestApp},
 };
 
 const RITA: i64 = 773523954;
@@ -172,15 +172,8 @@ async fn ban_and_remove_ban_match_classic() {
             assert!(profile.email_address.is_some());
             assert!(profile.can_ban);
             assert_eq!(
-                profile.transfer_url.is_some(),
+                profile.can_create_sign_in_link,
                 status == api::UserStatus::Active
-            );
-            assert_eq!(
-                profile.transfer_qr_svg,
-                profile
-                    .transfer_url
-                    .as_deref()
-                    .and_then(qr_code::transfer_svg)
             );
             assert_eq!(
                 profile.dnd_allowed.is_some(),
@@ -544,14 +537,7 @@ async fn profile_fields_share_the_row_after_a_racing_ban_or_unban() {
             }
         );
         assert_eq!(profile.dnd_allowed, (!racing_ban).then_some(false));
-        assert_eq!(profile.transfer_url.is_some(), !racing_ban);
-        assert_eq!(
-            profile.transfer_qr_svg,
-            profile
-                .transfer_url
-                .as_deref()
-                .and_then(qr_code::transfer_svg)
-        );
+        assert_eq!(profile.can_create_sign_in_link, !racing_ban);
         assert_eq!(
             profile.email_address.as_deref(),
             Some("after-race@example.com")
@@ -632,30 +618,15 @@ async fn check_profile(
             None
         }
     );
-    let transfer =
-        presenters::accounts::transfer_id(&a.booted.app.secrets, id, a.booted.app.clock.now());
     assert_eq!(
-        profile.transfer_url,
-        if person && user.is_active() && administrator {
-            Some(format!(
-                "http://campfire.test{}",
-                campfire_routes::session_transfer(&transfer)
-            ))
-        } else {
-            None
-        }
+        profile.can_create_sign_in_link,
+        person && user.is_active() && administrator
     );
+    assert!(!reply.text().contains("/session/transfers/"));
     assert_eq!(profile.can_ban, person && administrator && viewer != id);
     assert_eq!(
         profile.can_manage_bot,
         user.is_bot() && user.is_active() && (administrator || manages_agent),
-    );
-    assert_eq!(
-        profile.transfer_qr_svg,
-        profile
-            .transfer_url
-            .as_deref()
-            .and_then(qr_code::transfer_svg)
     );
     profile
 }
@@ -691,7 +662,7 @@ async fn legacy_bot_profiles_keep_classic_actions_and_admin_visibility() {
         assert!(profile.status.is_none());
         assert!(profile.dnd_allowed.is_none());
         assert!(profile.email_address.is_none());
-        assert!(profile.transfer_url.is_none());
+        assert!(!profile.can_create_sign_in_link);
         assert!(!profile.can_ban);
         assert_eq!(profile.can_manage_bot, viewer == DAVID);
     }
@@ -749,33 +720,75 @@ async fn inactive_legacy_bot_profiles_hide_classic_actions() {
     assert!(profile.status.is_none());
     assert!(profile.dnd_allowed.is_none());
     assert!(profile.email_address.is_none());
-    assert!(profile.transfer_url.is_none());
+    assert!(!profile.can_create_sign_in_link);
 }
 
 #[tokio::test]
-async fn people_profile_card_omits_admin_transfer_credentials() {
+async fn an_administrator_makes_a_sign_in_link_after_a_fresh_confirmation() {
     let a = app().await.expect("restored default seed");
+    let path = format!("/api/v1/people/{KEVIN}/sign_in_link");
+    let link = || Req::new(Method::POST, &path);
+    let links = async || {
+        a.db()
+            .read(|conn| {
+                Ok(conn.query_row(
+                    "SELECT count(*), max(actor_id), max(target_id) FROM audit_logs \
+                     WHERE action='user.sign_in_link.create'",
+                    [],
+                    |row| {
+                        Ok((
+                            row.get::<_, i64>(0)?,
+                            row.get::<_, Option<i64>>(1)?,
+                            row.get::<_, Option<i64>>(2)?,
+                        ))
+                    },
+                )?)
+            })
+            .await
+            .unwrap()
+    };
+
+    let mut member = a.sign_in(KEVIN).await;
+    member.grant_sudo().await;
+    assert_eq!(member.write(link()).await.status, StatusCode::FORBIDDEN);
+
     let mut browser = a.sign_in(DAVID).await;
-    let path = format!("/api/v1/people/{KEVIN}");
+    let waiting = browser.write(link()).await;
+    assert_eq!(waiting.status, StatusCode::FORBIDDEN);
+    assert_eq!(error(&waiting)["_tag"], "SudoRequired");
+    assert_eq!(links().await, (0, None, None));
 
-    let response = browser.send(get(&format!("{path}?card=1"))).await;
-    assert_eq!(response.status, StatusCode::OK, "{}", response.text());
-    let card: api::PersonProfile = parse(&response);
-    assert_eq!(card.user.id, KEVIN);
-    assert!(card.status.is_some());
-    assert!(card.email_address.is_some());
-    assert_eq!(card.transfer_url, None);
-    assert_eq!(card.transfer_qr_svg, None);
+    browser.grant_sudo().await;
+    let reply = browser.write(link()).await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+    assert_eq!(reply.header("cache-control"), Some("no-store"));
+    let made: api::SignInLink = parse(&reply);
+    assert_eq!(
+        Some(made.transfer_qr_svg),
+        qr_code::transfer_svg(&made.transfer_url)
+    );
+    assert_eq!(links().await, (1, Some(DAVID), Some(KEVIN)));
 
-    let response = browser.send(get(&path)).await;
-    assert_eq!(response.status, StatusCode::OK, "{}", response.text());
-    let profile: api::PersonProfile = parse(&response);
-    assert_eq!(profile.email_address, card.email_address);
-    let url = profile.transfer_url.expect("administrator's transfer URL");
-    let qr = profile
-        .transfer_qr_svg
-        .expect("administrator's transfer QR");
-    assert_eq!(Some(qr), qr_code::transfer_svg(&url));
+    let token = made.transfer_url.rsplit('/').next().unwrap();
+    let signed_in = a
+        .anonymous()
+        .write(Req::new(
+            Method::PUT,
+            &format!("/api/v1/session/transfers/{token}"),
+        ))
+        .await;
+    assert_eq!(signed_in.status, StatusCode::OK, "{}", signed_in.text());
+
+    for id in [BENDER, RITA] {
+        let refused = browser
+            .write(Req::new(
+                Method::POST,
+                &format!("/api/v1/people/{id}/sign_in_link"),
+            ))
+            .await;
+        assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{id}");
+    }
+    assert_eq!(links().await.0, 1);
 }
 
 #[tokio::test]
@@ -793,14 +806,7 @@ async fn profile_fields_follow_classic_visibility_and_request_zone() {
     let before = dump(&a).await;
     let member = check_profile(&a, &mut b, DAVID, KEVIN).await;
     assert_eq!(member.dnd_allowed, Some(false));
-    assert!(member.email_address.is_some() && member.transfer_url.is_some() && member.can_ban);
-    assert_eq!(
-        member.transfer_qr_svg,
-        member
-            .transfer_url
-            .as_deref()
-            .and_then(qr_code::transfer_svg)
-    );
+    assert!(member.email_address.is_some() && member.can_create_sign_in_link && member.can_ban);
     let now = a.db().env().now();
     let utc = a
         .db()
@@ -822,11 +828,7 @@ async fn profile_fields_follow_classic_visibility_and_request_zone() {
     );
     let own = check_profile(&a, &mut b, DAVID, DAVID).await;
     assert_eq!(own.dnd_allowed, None);
-    assert!(!own.can_ban && own.transfer_url.is_some());
-    assert_eq!(
-        own.transfer_qr_svg,
-        own.transfer_url.as_deref().and_then(qr_code::transfer_svg)
-    );
+    assert!(!own.can_ban && own.can_create_sign_in_link);
     for id in [MALLORY, RITA, BENDER] {
         check_profile(&a, &mut b, DAVID, id).await;
     }
@@ -855,14 +857,7 @@ async fn profile_fields_follow_classic_visibility_and_request_zone() {
     for id in [KEVIN, member_id, JASON, MALLORY, RITA, BENDER] {
         let profile = check_profile(&a, &mut member, member_id, id).await;
         assert_eq!(profile.email_address, None);
-        assert_eq!(profile.transfer_url, None);
-        assert_eq!(
-            profile.transfer_qr_svg,
-            profile
-                .transfer_url
-                .as_deref()
-                .and_then(qr_code::transfer_svg)
-        );
+        assert!(!profile.can_create_sign_in_link);
         assert!(!profile.can_ban);
     }
     assert_eq!(dump(&a).await, before);
@@ -943,4 +938,33 @@ async fn both_ban_writes_require_csrf() {
         assert_eq!(dump(&a).await, before);
     }
     assert!(settle(&capture).await.is_empty());
+}
+
+#[tokio::test]
+async fn directory_shows_an_invisible_person_as_offline() {
+    let Some(a) = app().await else { return };
+    a.db()
+        .write(|tx| {
+            let session = Session::start(tx, KEVIN, Some("People"), Some("203.0.113.5"))?;
+            WorkspacePresenceLease::establish(tx, KEVIN, session.id)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let mut b = a.sign_in(DAVID).await;
+    for (setting, online) in [("auto", true), ("dnd", true), ("invisible", false)] {
+        a.db()
+            .write(move |tx| {
+                tx.conn().execute(
+                    "UPDATE users SET presence_setting=? WHERE id=?",
+                    rusqlite::params![setting, KEVIN],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let directory: api::PeopleDirectory = parse(&b.send(get("/api/v1/people")).await);
+        let kevin = directory.people.iter().find(|p| p.user_id == KEVIN);
+        assert_eq!(kevin.unwrap().online, online, "{setting}");
+    }
 }

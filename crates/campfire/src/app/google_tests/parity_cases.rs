@@ -321,6 +321,16 @@ async fn run_cases(oracle: &Value) {
         // by its boot's alert; the pinned retained page (`follow`) is not served any more.
         row["result"].as_object_mut().unwrap().remove("follow");
         let now = jiff::Timestamp::from_second(oracle["now"].as_i64().unwrap()).unwrap();
+        // Linking needs a fresh confirmation here, where the retained page asked for none: the
+        // confirmation stays in the session cookie until the session ends.
+        if purpose == "link"
+            && !matches!(
+                row["spec"]["scenario"].as_str(),
+                Some("anonymous" | "signed_out" | "other_member")
+            )
+        {
+            row["result"]["markers"]["sudo_verified_at"] = json!(now.as_second());
+        }
         // A completed sign-in proves the member, but sudo waits until this unverified session
         // completes two-step enrollment.
         if purpose == "sign_in" && row["result"]["delta"][1].as_i64().is_some_and(|n| n > 0) {
@@ -342,6 +352,7 @@ async fn run_cases(oracle: &Value) {
             response: Mutex::new(Err(())),
             calls: Mutex::new(vec![]),
             certs: Mutex::new(None),
+            meanwhile: Mutex::new(None),
         });
         let purpose = row["spec"]["purpose"].as_str().unwrap();
         let scenario = row["spec"]["scenario"].as_str().unwrap();
@@ -474,6 +485,9 @@ async fn run_cases(oracle: &Value) {
         } else {
             b.get("/users/me/profile").await
         };
+        if purpose == "link" && scenario != "anonymous" {
+            b.grant_sudo().await;
+        }
         let device = if matches!(scenario, "consume_device" | "consume_all_devices") {
             Some(
                 a.db()
@@ -734,6 +748,8 @@ async fn run_cases(oracle: &Value) {
                     tx.conn().execute("UPDATE sessions SET two_factor_verified_at=? WHERE id=(SELECT max(id) FROM sessions WHERE user_id=?)",rusqlite::params![tx.now(),id])?;
                     Ok(id)
                 }).await.unwrap();
+                // They have no password, so they confirm it's them before the change.
+                b.grant_sudo().await;
                 let response = b
                     .write(
                         Req::new(Method::PATCH, "/api/v1/settings/profile").json_body(

@@ -3,7 +3,8 @@
 
 mod rqrcode;
 
-use campfire_kit::{Ctx, Error, ExpiresIn, Result, StatusCode, halt};
+use campfire_kit::{Ctx, Error, ExpiresIn, RateLimit, Result, StatusCode, halt};
+use jiff::SignedDuration;
 
 use crate::concerns::{self, Before};
 
@@ -18,8 +19,13 @@ pub fn transfer_svg(url: &str) -> Option<String> {
     rqrcode::svg_bytes(url.as_bytes())
 }
 
+/// The longest input `/qr_code/:id` draws. The links it is for are a few hundred bytes at most, and
+/// drawing gets expensive well before a code's capacity.
+const MAX_BYTES: usize = 512;
+
 /// `allow_unauthenticated_access`
 pub async fn show(c: &mut Ctx) -> Result {
+    c.rate_limit(&RateLimit::new("qr_code", 60, SignedDuration::from_mins(1)))?;
     concerns::before_actions(c, Before::default().allow_unauthenticated_access()).await?;
     // A bad token is not an image. Same empty 404 as a bad avatar signature (`head :not_found`).
     let id = c.param_str("id").unwrap_or_default().to_string();
@@ -27,11 +33,10 @@ pub async fn show(c: &mut Ctx) -> Result {
         return halt(c.head(StatusCode::NOT_FOUND));
     };
     // Too much to encode is the client's doing (rqrcode raises, a 500 in Rails).
-    let qr_code = rqrcode::svg_bytes(&url).ok_or_else(|| {
-        Error::internal(anyhow::anyhow!(
-            "Data length exceed maximum capacity of version 40"
-        ))
-    })?;
+    let qr_code = (url.len() <= MAX_BYTES)
+        .then(|| rqrcode::svg_bytes(&url))
+        .flatten()
+        .ok_or_else(|| Error::internal(anyhow::anyhow!("Data is too long for a QR code image")))?;
 
     // `expires_in 1.year, public: true`
     c.expires_in(

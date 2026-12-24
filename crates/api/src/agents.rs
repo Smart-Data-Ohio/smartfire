@@ -367,6 +367,14 @@ impl<'a> ApprovalCards<'a> {
             room_name,
             action: approval.action.clone(),
             summary: approval.summary.clone(),
+            outgoing_texts: approval
+                .outgoing_texts()
+                .into_iter()
+                .map(|outgoing| api::OutgoingText {
+                    label: outgoing.label.into(),
+                    text: outgoing.text,
+                })
+                .collect(),
             status: wire(approval.effective_status(now))?,
             expires_at: dto::time(approval.expires_at),
             created_at: dto::time(approval.created_at),

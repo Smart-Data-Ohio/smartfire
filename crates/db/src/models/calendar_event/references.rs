@@ -22,7 +22,7 @@ pub fn sync(tx: &mut Tx<'_>, message: &Message) -> Result<()> {
     sync_from_plain_text(
         tx,
         message,
-        &message.plain_text_body(tx.conn(), tx.env().rich_text.as_ref())?,
+        &message.written_text(tx.conn(), tx.env().rich_text.as_ref())?,
     )
 }
 pub(crate) fn sync_from_plain_text(tx: &mut Tx<'_>, message: &Message, plain: &str) -> Result<()> {

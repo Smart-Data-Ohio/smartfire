@@ -213,6 +213,7 @@ export function createApprovals(
       roomName: viewerRoomName(ctx, record.roomId),
       action: record.action,
       summary: record.summary,
+      outgoingTexts: [],
       status: effectiveStatus(record),
       expiresAt: iso(record.expiresAt),
       createdAt: iso(record.createdAt),

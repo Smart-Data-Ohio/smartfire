@@ -74,7 +74,6 @@
   ],
   "push_subscriptions": [
     "auth_key=Text(\"xxx2DtgvmLkevKRwoyahJl0efg\") created_at=time:6 endpoint=Text(\"https://fcm.googleapis.com/fcm/send/123\") id=Integer(56887440) p256dh_key=Text(\"123-RIXcMgkdjhRnFZaYjjGvo00dydRQbCpQTuXFjLaCPSE7ofxi19awgGc3Doqa1RmYQqsbQDfQTifFZgc\") updated_at=time:6 user_agent=Text(\"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/113.0.0.0 Safari/537.36\") user_id=Integer(127326141)",
-    "auth_key=Text(\"xxx2DtgvmLkevKRwoyahJl0efg\") created_at=time:6 endpoint=Text(\"https://fcm.googleapis.com/fcm/send/789\") id=Integer(283769004) p256dh_key=Text(\"456-RIXcMgkdjhRnFZaYjjGvo00dydRQbCpQTuXFjLaCPSE7ofxi19awgGc3Doqa1RmYQqsbQDfQTifFZgc\") updated_at=time:6 user_agent=Text(\"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/113.0.0.0 Safari/537.36\") user_id=Integer(712064548)",
     "auth_key=Text(\"xxx2DtgvmLkevKRwoyahJl0efg\") created_at=time:6 endpoint=Text(\"https://fcm.googleapis.com/fcm/send/567\") id=Integer(782661003) p256dh_key=Text(\"456-RIXcMgkdjhRnFZaYjjGvo00dydRQbCpQTuXFjLaCPSE7ofxi19awgGc3Doqa1RmYQqsbQDfQTifFZgc\") updated_at=time:6 user_agent=Text(\"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/113.0.0.0 Safari/537.36\") user_id=Integer(149087659)"
   ],
   "rooms": [

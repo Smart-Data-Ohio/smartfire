@@ -1,6 +1,8 @@
 use crate::controllers::presenters::test_support::{Browser, DAVID, Req, TestApp};
 use axum::http::{Method, StatusCode};
-use campfire_db::{Session, TwoFactorBackupCode, TwoFactorCredential, TwoFactorSetupSecret, User};
+use campfire_db::{
+    PushSubscription, Session, TwoFactorBackupCode, TwoFactorCredential, TwoFactorSetupSecret, User,
+};
 use campfire_kit::{Crypto, RailsCrypto};
 use rails_compat::{ar_encryption::ArEncryption, totp};
 use serde_json::{Value, json};
@@ -663,11 +665,7 @@ async fn setup_contract_retained_paths_negotiate_the_same_json_and_share_body_cs
 #[tokio::test]
 async fn setup_contract_after_a_transfer_sign_in_grants_no_sudo() {
     let app = app().await;
-    let token = crate::controllers::presenters::accounts::transfer_id(
-        &app.booted.app.secrets,
-        DAVID,
-        app.booted.app.clock.now(),
-    );
+    let token = app.sign_in_link(DAVID, app.db().env().now()).await;
     let mut browser = app.anonymous();
     browser.get("/app/session/new").await;
     let transferred = browser
@@ -706,4 +704,52 @@ async fn setup_contract_after_a_transfer_sign_in_grants_no_sudo() {
         .await;
     assert_eq!(gated.status, StatusCode::FORBIDDEN, "{}", gated.text());
     assert_eq!(gated.json()["error"]["_tag"], "SudoRequired");
+}
+
+/// Turning two-step sign-in on signs the other devices out with their push subscriptions and the
+/// open sign-in links, and leaves this browser's subscription.
+#[tokio::test]
+async fn setup_contract_ends_other_devices_subscriptions_and_links() {
+    const OWN: &str = "https://push.example.com/this-browser";
+    let app = app().await;
+    let mut browser = app.sign_in(DAVID).await;
+    app.db()
+        .write(|tx| {
+            for endpoint in [OWN, "https://push.example.com/another-browser"] {
+                tx.conn().execute(
+                    "INSERT INTO push_subscriptions(user_id,endpoint,p256dh_key,auth_key,created_at,updated_at)
+                     VALUES (?1,?2,'key','auth',?3,?3)",
+                    rusqlite::params![DAVID, endpoint, tx.now()],
+                )?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let link = app.sign_in_link(DAVID, app.db().env().now()).await;
+    browser.send(show()).await;
+    let (_, secret) = setup(&app).await;
+    let code = totp::at(&secret, app.booted.app.clock.now().as_second()).unwrap();
+    let named = crate::controllers::presenters::test_support::encode(OWN);
+    let path = format!("{API}?push_subscription_endpoint={named}");
+    let confirmed = browser.write(submission(&path, &code)).await;
+    assert_eq!(confirmed.json()["kind"], "recoveryCodes");
+    let endpoints = app
+        .db()
+        .read(|conn| PushSubscription::for_user(conn, DAVID))
+        .await
+        .unwrap()
+        .into_iter()
+        .filter_map(|subscription| subscription.endpoint)
+        .collect::<Vec<_>>();
+    assert_eq!(endpoints, [OWN]);
+    let followed = app
+        .anonymous()
+        .write(request(
+            Method::PUT,
+            &format!("/api/v1/session/transfers/{link}"),
+            json!({}),
+        ))
+        .await;
+    assert_ne!(followed.status, StatusCode::OK, "{}", followed.text());
 }

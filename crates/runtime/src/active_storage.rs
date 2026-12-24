@@ -331,18 +331,18 @@ pub async fn authorize_private_media(c: &mut Ctx, blob_id: i64) -> Result<bool> 
                 notification_sound |= sound;
             }
             let mut statement = conn.prepare_cached(
-                "SELECT m.room_id,m.thread_id FROM active_storage_attachments a
+                "SELECT m.room_id,m.thread_id,m.creator_id FROM active_storage_attachments a
                  JOIN poll_options o ON o.id=a.record_id JOIN polls p ON p.id=o.poll_id
                  JOIN messages m ON m.id=p.message_id
                  WHERE a.blob_id=? AND a.record_type='PollOption' AND a.name='media'"
             )?;
-            let found = statement.query_map([id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+            let found = statement.query_map([id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?, r.get::<_, i64>(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
             restricted |= !found.is_empty();
-            rooms.extend(found.into_iter().map(|(room, thread)| (room, thread, true)));
+            rooms.extend(found.into_iter().map(|(room, thread, creator)| (room, thread, Some(creator))));
             let mut statement = conn.prepare_cached("SELECT m.room_id,m.thread_id,COALESCE(t.visibility='private',0) FROM active_storage_attachments a LEFT JOIN action_text_rich_texts rt ON a.record_type='ActionText::RichText' AND rt.id=a.record_id JOIN messages m ON m.id=CASE WHEN a.record_type='Message' THEN a.record_id WHEN rt.record_type='Message' THEN rt.record_id END LEFT JOIN channel_threads t ON t.id=m.thread_id WHERE a.blob_id=?")?;
             let attached = statement.query_map([id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?, r.get::<_, bool>(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
             restricted |= attached.iter().any(|(_, _, private)| *private);
-            rooms.extend(attached.into_iter().map(|(room, thread, _)| (room, thread, false)));
+            rooms.extend(attached.into_iter().map(|(room, thread, _)| (room, thread, None)));
         }
         Ok(Some((restricted, unpublished, rooms, owners, notification_sound)))
     }).await.map_err(Error::internal)?.ok_or(Error::NotFound)?;
@@ -393,10 +393,10 @@ pub async fn authorize_private_media(c: &mut Ctx, blob_id: i64) -> Result<bool> 
             if agent.as_ref().is_some_and(campfire_db::Agent::paused) {
                 return Ok(false);
             }
-            for (room, thread, poll) in rooms {
+            for (room, thread, poll_creator) in rooms {
                 // An owner DM opens its messages' files to the agent, but not its polls.
                 let owner_dm = match &agent {
-                    Some(agent) if !poll => {
+                    Some(agent) if poll_creator.is_none() => {
                         campfire_db::models::agent_access::is_owner_dm(conn, agent.id, room)?
                     }
                     _ => false,
@@ -426,7 +426,8 @@ pub async fn authorize_private_media(c: &mut Ctx, blob_id: i64) -> Result<bool> 
                     && campfire_db::models::agent_access::capability_for_user(
                         conn,
                         user_id,
-                        if private || owner_dm {
+                        // As in `get_poll`, posting covers an agent's own poll only.
+                        if private || owner_dm || poll_creator.is_some_and(|id| id != user_id) {
                             "read_messages"
                         } else {
                             "post_messages"
@@ -1486,70 +1487,6 @@ pub async fn upload_limit_bytes(app: &App) -> Result<i64> {
         })
         .await
         .map_err(Error::internal)
-}
-
-/// Install file limits before the kit parses multipart bodies for method overrides or actions.
-pub async fn limit_multipart_uploads(
-    axum::extract::State(app): axum::extract::State<App>,
-    mut request: axum::extract::Request,
-    next: axum::middleware::Next,
-) -> axum::response::Response {
-    if request.method() == axum::http::Method::POST
-        && let Some(encoded) = request
-            .uri()
-            .path()
-            .strip_prefix("/rails/active_storage/disk/")
-    {
-        let encoded = percent_encoding::percent_decode_str(encoded.split('.').next().unwrap_or(""))
-            .decode_utf8_lossy();
-        if let Some(token) =
-            disk::decode_verified_token(&*app.storage.verifier, &encoded, app.clock.now())
-            && let Ok(limit) = usize::try_from(token.content_length)
-        {
-            request
-                .extensions_mut()
-                .insert(campfire_kit::body::RequestBodyLimit(limit));
-        }
-    }
-    let media = campfire_kit::request::media_type(
-        request
-            .headers()
-            .get(header::CONTENT_TYPE)
-            .and_then(|value| value.to_str().ok()),
-    );
-    if matches!(
-        media.as_deref(),
-        Some("multipart/form-data" | "multipart/related" | "multipart/mixed")
-    ) && !request
-        .uri()
-        .path()
-        .starts_with("/rails/active_storage/disk/")
-    {
-        let limit = match upload_limit_bytes(&app).await {
-            Ok(limit) => limit as u64,
-            Err(error) => {
-                tracing::error!(%error, "reading multipart upload limit");
-                return axum::response::IntoResponse::into_response(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                );
-            }
-        };
-        request
-            .extensions_mut()
-            .insert(campfire_kit::body::MultipartFileLimits(vec![
-                ("attachment".into(), limit),
-                ("workspace_icon[image]".into(), 256 * 1024),
-                (
-                    "account[logo]".into(),
-                    campfire_storage::branding::MAX_BYTES,
-                ),
-                (
-                    "account[banner]".into(),
-                    campfire_storage::branding::MAX_BYTES,
-                ),
-            ]));
-    }
-    next.run(request).await
 }
 
 fn upload_limit_response(c: &mut Ctx, limit: i64) -> Result<Response> {

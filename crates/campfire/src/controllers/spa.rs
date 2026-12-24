@@ -9,8 +9,14 @@ pub use campfire_controllers::controllers::spa::*;
 pub(crate) mod signed_out_contracts_tests;
 
 #[cfg(test)]
+#[path = "credential_change_tests.rs"]
+mod credential_change_tests;
+#[cfg(test)]
 #[path = "email_address_tests.rs"]
 mod email_address_tests;
+#[cfg(test)]
+#[path = "join_limit_tests.rs"]
+mod join_limit_tests;
 #[cfg(test)]
 #[path = "password_reset_tests.rs"]
 mod password_reset_tests;
@@ -82,6 +88,9 @@ mod spa_api_board_tests;
 #[path = "spa_api_work_links_tests.rs"]
 mod spa_api_work_links_tests;
 #[cfg(test)]
+#[path = "spa_unrenderable_message_tests.rs"]
+mod unrenderable_message_tests;
+#[cfg(test)]
 #[path = "spa_upload_size_tests.rs"]
 mod upload_size_tests;
 
@@ -92,6 +101,9 @@ mod push_enrollment_tests;
 #[cfg(test)]
 #[path = "spa_api_cards_tests.rs"]
 mod api_cards_tests;
+#[cfg(test)]
+#[path = "spa_api_limits_tests.rs"]
+mod api_limits_tests;
 #[cfg(test)]
 #[path = "spa_api_organize_tests.rs"]
 mod api_organize_tests;

@@ -172,6 +172,29 @@ impl ResponseMode {
         json(c, StatusCode::OK, &response)
     }
 
+    /// A refused save: each attribute's messages, as sentences, on its request field.
+    pub fn invalid(self, c: &mut Ctx, errors: &campfire_db::Errors) -> Result {
+        if self == Self::Html {
+            return Ok(c.head(StatusCode::UNPROCESSABLE_ENTITY));
+        }
+        let mut field_errors: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+        for ((attribute, _), message) in errors.0.iter().zip(errors.full_messages()) {
+            let field = if *attribute == "email_address" {
+                "emailAddress"
+            } else {
+                attribute
+            };
+            field_errors.entry(field.into()).or_default().push(message);
+        }
+        json(
+            c,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            &AuthResponse::Error {
+                field_errors: field_errors.into_iter().collect(),
+            },
+        )
+    }
+
     pub fn challenge(self, c: &mut Ctx) -> Result {
         if self == Self::Html {
             return c.redirect_to(&c.url_for("/app/two_factor/challenge"));

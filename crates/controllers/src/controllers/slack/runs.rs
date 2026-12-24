@@ -332,6 +332,13 @@ fn modal_options(
                             return Ok(Err(mapping_conflict()));
                         }
                         let name = name.trim();
+                        if campfire_db::Room::validate_name(Some(name), None).is_err() {
+                            return Ok(Err(format!(
+                                "#{}: the room name is too long (maximum is {} characters).",
+                                item.name,
+                                campfire_db::room::NAME_LIMIT
+                            )));
+                        }
                         names.insert(
                             id.clone(),
                             json!(if name.is_empty() { &item.name } else { name }),

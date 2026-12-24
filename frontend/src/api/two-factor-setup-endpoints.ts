@@ -2,7 +2,7 @@ import { Effect } from "effect";
 import type { TwoFactorSetupResponse } from "../gen/TwoFactorSetupResponse.ts";
 import type { TwoFactorSetupState } from "../gen/TwoFactorSetupState.ts";
 import type { TwoFactorSetupSubmission } from "../gen/TwoFactorSetupSubmission.ts";
-import { answer } from "./call.ts";
+import { answer, forPushEndpoint } from "./call.ts";
 import { ApiClient } from "./client.ts";
 import { arrayOf, type Guard, isInt, isString, struct } from "./json.ts";
 
@@ -31,13 +31,22 @@ export const readTwoFactorSetup = Effect.fn("readTwoFactorSetup")(function* () {
   );
 });
 
+/** Confirming signs the other browsers out; `endpoint` is this one's push subscription. */
 export const submitTwoFactorSetup = Effect.fn("submitTwoFactorSetup")(function* (
   body: TwoFactorSetupSubmission,
+  endpoint: string | null,
 ) {
   const client = yield* ApiClient;
 
   return yield* client.execute(
-    { method: "POST", path: "/two_factor/setup", body, auth: true, ownsNavigation: true },
+    {
+      method: "POST",
+      path: "/two_factor/setup",
+      body,
+      ...forPushEndpoint(endpoint),
+      auth: true,
+      ownsNavigation: true,
+    },
     decodeSetup,
   );
 });

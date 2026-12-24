@@ -16,12 +16,16 @@ use campfire_api_types::{
 };
 use campfire_db::models::workspace_invite::{InviteState, WorkspaceInvite};
 use campfire_db::{Account, NewUser, User};
-use campfire_kit::{Ctx, Error, Param, ParamMap, Result, StatusCode, halt, permit_keys};
+use campfire_kit::{
+    Ctx, Error, Kit, Param, ParamMap, RateLimit, Result, StatusCode, address_key, halt, permit_keys,
+};
+use campfire_runtime::active_storage::upload_limit_bytes;
+use jiff::SignedDuration;
 
 use super::auth::{self, ResponseMode};
 use super::presenters::attachments::{self, Assignment, Record};
 use super::presenters::{self};
-use crate::app::AppCtx;
+use crate::app::{App, AppCtx};
 use crate::concerns::{self, Before, cast_integer};
 
 // Joining with the join code or a workspace invite is the SPA's (`/app/join/:join_code`,
@@ -233,16 +237,16 @@ async fn invite_refusal(c: &Ctx) -> Result<Option<InviteRefusal>> {
 
 /// The status the retained join or invite page answers for these params, for the SPA shell that
 /// draws its counterpart (`/app/join/:join_code`, `/app/invite/:token`).
-pub async fn page_status(c: &Ctx, invite: bool) -> Result<StatusCode> {
+pub async fn page_status(c: &mut Ctx, invite: bool) -> Result<StatusCode> {
     if invite {
         return Ok(invite_refusal(c)
             .await?
             .map_or(StatusCode::OK, refusal_status));
     }
-    Ok(if join_code_account(c).await?.1 {
-        StatusCode::OK
-    } else {
-        StatusCode::NOT_FOUND
+    Ok(match check_join_code(c).await? {
+        JoinCode::Valid(_) => StatusCode::OK,
+        JoinCode::Wrong => StatusCode::NOT_FOUND,
+        JoinCode::TooMany => StatusCode::TOO_MANY_REQUESTS,
     })
 }
 
@@ -268,8 +272,9 @@ async fn create_user(c: &mut Ctx, invite_token: Option<String>, mode: ResponseMo
         .await?,
         ..NewUser::default()
     };
+    let limit = upload_limit_bytes(c.app()).await? as u64;
     let avatar = Assignment::from_params(&params, "avatar")?
-        .stage(c.app())
+        .stage_with_limit(c.app(), limit)
         .await?;
 
     // `User.create!(user_params)`
@@ -307,6 +312,7 @@ async fn create_user(c: &mut Ctx, invite_token: Option<String>, mode: ResponseMo
             }
             mode.navigate(c, &location)
         }
+        Err(campfire_db::Error::RecordInvalid(errors)) => mode.invalid(c, &errors),
         Err(error) => Err(Error::internal(error)),
     }
 }
@@ -358,28 +364,61 @@ pub async fn find_user(c: &Ctx, key: &str) -> Result<User> {
 
 /// `head :not_found if Current.account.join_code != params[:join_code]`
 async fn verify_join_code(c: &mut Ctx) -> Result<Account> {
-    let (account, valid) = join_code_account(c).await?;
-    if !valid {
-        return halt(c.head(StatusCode::NOT_FOUND));
+    match check_join_code(c).await? {
+        JoinCode::Valid(account) => Ok(*account),
+        JoinCode::Wrong => halt(c.head(StatusCode::NOT_FOUND)),
+        JoinCode::TooMany => halt(auth::field_error(
+            c,
+            StatusCode::TOO_MANY_REQUESTS,
+            "base",
+            "Too many tries. Wait a few minutes, then open the join link again.",
+        )?),
     }
-    Ok(account)
 }
 
-/// `Current.account`, and whether `params[:join_code]` is its join code (or its vanity slug).
-async fn join_code_account(c: &Ctx) -> Result<(Account, bool)> {
-    let account = c
-        .app()
+pub enum JoinCode {
+    Valid(Box<Account>),
+    Wrong,
+    /// The address has used up its tries: the code isn't checked.
+    TooMany,
+}
+
+/// What a wrong join code costs of [`JOIN_CODE_TRIES`], where a right one costs one try. A vanity
+/// code is short enough to guess, but a team joining from one office shares an address.
+const WRONG_JOIN_CODE_COST: u64 = 10;
+/// Per address and [`JOIN_CODE_WINDOW`]: 40 wrong codes, or 400 requests with the right one (a
+/// person joining makes three).
+const JOIN_CODE_TRIES: u64 = 400;
+const JOIN_CODE_WINDOW: SignedDuration = SignedDuration::from_mins(15);
+
+async fn check_join_code(c: &Ctx) -> Result<JoinCode> {
+    try_join_code(c.kit(), c.request.remote_ip()?, c.param_str("join_code")).await
+}
+
+/// Checks a join code (or vanity slug) against `Current.account` and counts the try against
+/// `address`. Anything that treats a right code differently from a wrong one has to count here.
+pub async fn try_join_code(kit: &Kit, address: &str, code: Option<&str>) -> Result<JoinCode> {
+    let limit = RateLimit::new("users", JOIN_CODE_TRIES, JOIN_CODE_WINDOW).named("join-code");
+    let address = address_key(address);
+    let count = || limit.exceeded(kit.rate_limits(), &address, kit.clock().now());
+    if count() {
+        return Ok(JoinCode::TooMany);
+    }
+    let account = kit
+        .state::<App>()
         .db
         .read(Account::first)
         .await
         .map_err(Error::internal)?
         // `Current.account.join_code` on nil raises NoMethodError.
         .ok_or_else(|| Error::internal(anyhow::anyhow!("undefined method 'join_code' for nil")))?;
-    let settings = account.settings();
-    let valid = c
-        .param_str("join_code")
-        .is_some_and(|code| code == account.join_code || settings.vanity_slug() == Some(code));
-    Ok((account, valid))
+    if code.is_some_and(|code| account.accepts_join_code(code)) {
+        return Ok(JoinCode::Valid(Box::new(account)));
+    }
+    for _ in 1..WRONG_JOIN_CODE_COST {
+        count();
+    }
+    Ok(JoinCode::Wrong)
 }
 
 /// `params.require(:user).permit(:name, :avatar, :email_address, :password)`

@@ -22,6 +22,7 @@ async fn google_status_races_and_link_csrf_match_pinned_rails_requests() {
             response: Mutex::new(Err(())),
             calls: Mutex::new(vec![]),
             certs: Mutex::new(None),
+            meanwhile: Mutex::new(None),
         });
         a.booted
             .app

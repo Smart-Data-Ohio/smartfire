@@ -91,7 +91,7 @@ pub async fn deliver(db: &Database, event: String, payload: Value) -> campfire_d
         db.write(move|tx| {
             let thread_id:Option<i64>=tx.conn().query_row("SELECT t.channel_thread_id FROM github_pull_request_threads t JOIN github_pull_requests p ON p.id=t.github_pull_request_id WHERE t.room_id=? AND p.owner=? AND p.repo=? AND p.number=? LIMIT 1",params![subscription.room_id,post.owner,post.repo,integer_for_query(&post.number)],|r|r.get(0)).optional()?;
             let source=format!("{}\n{}",if redact {&post.redacted}else{&post.line},post.url);
-            let attributes=NewMessage {room_id:subscription.room_id,creator_id:bot,markdown_source:Some(source.clone()),..Default::default()};
+            let attributes=NewMessage {room_id:subscription.room_id,creator_id:bot,markdown_source:Some(source.clone()),outside_text:true,..Default::default()};
             let message=match thread_id.map(|id|ChannelThread::find_by_id(tx.conn(),id)).transpose()?.flatten() {
                 Some(mut thread) if thread.locked_at.is_none()=>thread.post_message(tx,bot,attributes)?,
                 _=>Message::create_markdown(tx,attributes,&source)?,
@@ -166,7 +166,7 @@ fn value_blank(v: &Value) -> bool {
     }
 }
 fn inline(value: &Value) -> String {
-    let text = ruby_string(value).replace("@[", "@\u{200b}[");
+    let text = campfire_richtext::markdown::literal_person_mentions(&ruby_string(value));
     let text = text
         .split(['\r', '\n'])
         .filter(|part| !part.is_empty())

@@ -6,6 +6,7 @@ use std::collections::HashMap;
 
 use campfire_api_types as api;
 use campfire_app::app::AppCtx;
+use campfire_db::models::calendar_event;
 use campfire_db::{CalendarEvent, Connection, NewCalendarEvent, Room, User};
 use campfire_kit::{Ctx, Error, Param, Result, StatusCode, params::ParamMap};
 use campfire_messages::controllers::message_features::active_human;
@@ -248,7 +249,7 @@ fn form(view: FormView) -> api::EventForm {
             .collect(),
         repeat_options,
         limits: api::EventLimits {
-            title_max_length: 255,
+            title_max_length: calendar_event::TITLE_LIMIT as _,
             max_occurrences: campfire_db::models::calendar_event::recurrence::MAX_OCCURRENCES
                 as i64,
             max_recurrence_years: 1,
@@ -377,6 +378,8 @@ async fn create_event(c: &mut Ctx) -> Result {
     let zone = viewer_zone(c, viewer.id).await?;
     let changes = input::attributes(&params, None, &zone, now(c))?;
     let values = input::new_attributes(changes, room.id, viewer.id);
+    calendar_event::validate_lengths(Some(&values.title), values.description.as_deref(), None)
+        .map_err(|error| write_error(c, error))?;
     let outcome = c
         .app()
         .db
@@ -439,6 +442,9 @@ async fn update_event(c: &mut Ctx) -> Result {
     let scope = input.update_scope.unwrap_or_default();
     let zone = viewer_zone(c, viewer.id).await?;
     let changes = input::attributes(&params, Some(&event), &zone, now(c))?;
+    changes
+        .validate_lengths(&event)
+        .map_err(|error| write_error(c, error))?;
     let (event_id, actor) = (event.id, viewer.id);
     c.app()
         .db

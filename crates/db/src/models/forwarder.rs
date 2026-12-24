@@ -303,6 +303,7 @@ fn build_forward(
         creator_id,
         client_message_id: Some(client_id),
         body: Some(body),
+        copied_body: true,
         attachment_blob_id,
         attachment_blob_ids,
         attachment_spoilers,

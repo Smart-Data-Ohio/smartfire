@@ -50,6 +50,7 @@ subtle.workspace = true
 test-support = []
 
 [dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
 campfire_kit = { path = ".", features = ["test-support"] }
 tower = { workspace = true, features = ["util"] }
 tempfile.workspace = true

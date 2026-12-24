@@ -1800,8 +1800,29 @@ mod modal {
             .unwrap();
         let listing = read_catalog(&mut admin, ADMIN).await;
         assert_eq!(listing["channels"][0]["lockedRoomId"], Value::Null);
+        let mut long_name = form.clone();
+        long_name["channels"][0]["name"] = json!("n".repeat(101));
+        refused(
+            &mut admin,
+            Method::POST,
+            START_ADMIN,
+            long_name,
+            "#hq: the room name is too long (maximum is 100 characters).",
+        )
+        .await;
         let started: api::SlackRunChange = spa(&mut admin, Method::POST, START_ADMIN, form).await;
         let id = started.run.id;
+        // A run started before names were limited keeps the start of a longer one.
+        a.db()
+            .write(move |tx| {
+                tx.conn().execute(
+                    "UPDATE slack_imports SET options=json_set(options,'$.channel_names.CGEN',?) WHERE id=?",
+                    params!["n".repeat(150), id],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
         let result = drive_import(&a, id).await;
         assert_eq!(result.stats["counts"]["messages"], 2);
         assert_eq!(result.stats["conversations"][1]["target"]["action"], "skip");
@@ -1816,7 +1837,14 @@ mod modal {
                     .message
                     .contains("Channel visibility or archive state changed")
         }));
-        assert_ne!(page.run.imported_rooms[0].room_id, room);
+        let imported = page.run.imported_rooms[0].room_id;
+        assert_ne!(imported, room);
+        let name = a
+            .db()
+            .read(move |conn| Ok(Room::find(conn, imported)?.name))
+            .await
+            .unwrap();
+        assert_eq!(name, Some("n".repeat(100)));
         assert!(
             server.received.lock().unwrap().iter().all(|request| {
                 !request
@@ -2895,7 +2923,7 @@ mod modal {
                  WHERE r.slack_import_id=? AND r.slack_key LIKE 'GTEAM:%'",
                 [first_id], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)),
             )?;
-            assert_eq!(historical.1, "Former colleague");
+            assert_eq!(historical.1, "Former colleague (Slack)");
             assert_eq!(historical.2, 1);
             let other = item("GOTHER")["target"]["room_id"].as_i64().unwrap();
             assert_ne!(other, group);
@@ -2975,6 +3003,117 @@ mod modal {
         assert!(server.received.lock().unwrap().iter().all(|call| {
             !call.target.contains("DSTAY&oldest=") || call.target.ends_with("limit=10")
         }));
+    }
+
+    /// (author id, author name) of the DM's one message, its reaction's author, and the members.
+    async fn imported_pair(a: &TestApp, run: &SlackImport) -> ((i64, String), i64, Vec<i64>) {
+        let item = run.stats["conversations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["id"] == "DPAIR")
+            .unwrap();
+        let room = item["target"]["room_id"].as_i64().unwrap();
+        a.db()
+            .read(move |conn| {
+                let author = conn.query_row(
+                    "SELECT u.id,u.name FROM messages m JOIN users u ON u.id=m.creator_id
+                     JOIN slack_import_records r ON r.record_id=m.id AND r.slack_kind='message'
+                     WHERE r.slack_key LIKE 'DPAIR:%'",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )?;
+                let reactor = conn.query_row(
+                    "SELECT b.booster_id FROM boosts b
+                     JOIN slack_import_records r ON r.record_id=b.id AND r.slack_kind='reaction'",
+                    [],
+                    |row| row.get(0),
+                )?;
+                let mut members = Room::find(conn, room)?.user_ids(conn)?;
+                members.sort_unstable();
+                Ok((author, reactor, members))
+            })
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn slack_personal_import_writes_as_a_member_only_when_their_slack_identity_is_proven() {
+        let mut routes = dm_routes("UFIXTURE", "UPEER");
+        let pair_path = history("DPAIR", ONE, false, vec![]).path;
+        routes.retain(|route| route.path != pair_path);
+        let mut message = text_at(RECENT, "UPEER", "A message from the other side");
+        message["reactions"] = json!([{"name":"thumbsup","users":["UPEER"]}]);
+        routes.push(history("DPAIR", ONE, false, vec![message]));
+        let Some((a, _server, _clock)) = fixture(routes).await else {
+            return;
+        };
+        let mut browser = a.sign_in(DAVID).await;
+        scan(&mut browser, PERSONAL, json!({})).await;
+        assert_eq!(
+            catalog_finished(&mut browser, PERSONAL).await["status"],
+            "completed"
+        );
+        // Slack has Kevin's address for this person, but nothing shows that Kevin owns it yet.
+        a.db()
+            .write(|tx| {
+                tx.conn().execute(
+                    "UPDATE slack_workspace_users SET email=(SELECT email_address FROM users WHERE id=?)
+                     WHERE slack_user_id='UPEER'",
+                    [KEVIN],
+                )?;
+                tx.conn().execute("DELETE FROM google_identities WHERE user_id=?", [KEVIN])?;
+                tx.conn().execute(
+                    "UPDATE users SET google_email_link_allowed=0 WHERE id=?",
+                    [KEVIN],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let start = async |browser: &mut Browser<'_>| -> i64 {
+            let started: api::SlackRunChange = spa(browser, Method::POST, START_DM, json!({
+                "window":"1m","conversations":[{"conversationId":"DPAIR","userMappings":{"UPEER":KEVIN}}]
+            })).await;
+            started.run.id
+        };
+        let mut both = vec![DAVID, KEVIN];
+        both.sort_unstable();
+
+        let first = start(&mut browser).await;
+        let first_run = drive_import(&a, first).await;
+        assert_eq!(first_run.stats["counts"]["messages"], 1);
+        let (author, reactor, members) = imported_pair(&a, &first_run).await;
+        assert_eq!(author.1, "Kevin (Slack)");
+        assert_ne!(author.0, KEVIN);
+        assert_eq!(reactor, author.0);
+        assert_eq!(
+            members, both,
+            "the chosen member still joins the conversation"
+        );
+
+        let again = start(&mut browser).await;
+        let again_run = drive_import(&a, again).await;
+        assert_eq!(again_run.stats["counts"]["messages"], 0);
+        assert_eq!(imported_pair(&a, &again_run).await.0, author);
+        undo(&a, &mut browser, again).await;
+        undo(&a, &mut browser, first).await;
+
+        a.db()
+            .write(|tx| {
+                tx.conn().execute(
+                    "UPDATE users SET google_email_link_allowed=1 WHERE id=?",
+                    [KEVIN],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let proven = start(&mut browser).await;
+        let proven_run = drive_import(&a, proven).await;
+        let (author, reactor, members) = imported_pair(&a, &proven_run).await;
+        assert_eq!((author.0, reactor), (KEVIN, KEVIN));
+        assert_eq!(members, both);
     }
 
     #[tokio::test]
@@ -3592,6 +3731,11 @@ mod modal {
     }
 
     fn closed_channel_member_routes() -> Vec<Route> {
+        channel_member_routes("UFIXTURE", true)
+    }
+
+    /// Two channels that David (UFIXTURE) and UGUEST are in; the second can be public.
+    fn channel_member_routes(author: &str, other_private: bool) -> Vec<Route> {
         let mut routes = vec![
             slack(
                 "/api/users.list?limit=1000",
@@ -3604,21 +3748,23 @@ mod modal {
                 "/api/conversations.list?types=public_channel%2Cprivate_channel&exclude_archived=true&limit=1000",
                 json!({"ok":true,"channels":[
                     {"id":"CPRIVATE","name":"first-private","num_members":2,"is_private":true},
-                    {"id":"COTHER","name":"second-private","num_members":2,"is_private":true}
+                    {"id":"COTHER","name":"second-private","num_members":2,"is_private":other_private}
                 ]}),
             ),
         ];
-        for channel in ["CPRIVATE", "COTHER"] {
-            let text = text_at(RECENT, "UFIXTURE", "Private channel history");
+        for (channel, private) in [("CPRIVATE", true), ("COTHER", other_private)] {
+            let text = text_at(RECENT, author, "Private channel history");
             routes.extend([
                 slack(
                     &format!("/api/conversations.info?channel={channel}"),
-                    json!({"ok":true,"channel":{"id":channel,"is_private":true,"is_archived":false}}),
+                    json!({"ok":true,"channel":{"id":channel,"is_private":private,"is_archived":false}}),
                 ),
                 slack(
                     &format!("/api/conversations.members?channel={channel}&limit=1000"),
                     json!({"ok":true,"members":["UFIXTURE","UGUEST"]}),
                 ),
+                // A repeat import reads the last 30 days again.
+                history(channel, "2026-01-31T16:00:00Z", false, vec![text.clone()]),
                 history(channel, SIX, true, vec![text.clone()]),
                 history(channel, SIX, false, vec![text]),
             ]);
@@ -3643,6 +3789,370 @@ mod modal {
         )
         .await;
         drive_import(a, started.run.id).await
+    }
+
+    /// An earlier import matched UGUEST to Kevin.
+    async fn match_guest_to_kevin(a: &TestApp) {
+        let earlier = run(a, "workspace", "import", "cancelled", json!({})).await;
+        a.db()
+            .write(move |tx| {
+                let run = SlackImport::find(tx.conn(), earlier)?.unwrap();
+                campfire_app::integrations::slack::users::record(
+                    tx, &run, "user", "UGUEST", "User", KEVIN, false,
+                )
+            })
+            .await
+            .unwrap();
+    }
+
+    async fn connect_guest(a: &TestApp, user_id: i64) {
+        let crypto = rails_compat::ar_encryption::ArEncryption::new(&a.booted.app.secrets);
+        a.db()
+            .write(move |tx| {
+                let workspace_id = SlackWorkspace::current(tx.conn())?.unwrap().id;
+                SlackConnection::create(
+                    tx,
+                    &crypto,
+                    NewConnection {
+                        workspace_id,
+                        user_id,
+                        slack_user_id: "UGUEST",
+                        access_token: Some("fixture-guest-grant"),
+                        scopes: None,
+                    },
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
+
+    /// Imports the channels, into these rooms when they are given and into new ones otherwise.
+    async fn import_channels(
+        a: &TestApp,
+        admin: &mut Browser<'_>,
+        catalog: &Value,
+        channels: &[(&str, Option<i64>)],
+    ) -> SlackImport {
+        let channels: Vec<_> = channels
+            .iter()
+            .map(|(id, room)| match room {
+                Some(room) => json!({"conversationId":id,"action":"merge","roomId":room}),
+                None => json!({"conversationId":id,"action":"create","name":id}),
+            })
+            .collect();
+        let started: api::SlackRunChange = spa(
+            admin,
+            Method::POST,
+            START_ADMIN,
+            json!({"scanId":catalog["scanId"],"includePrivate":true,"channels":channels}),
+        )
+        .await;
+        drive_import(a, started.run.id).await
+    }
+
+    async fn undo_channels(a: &TestApp, admin: &mut Browser<'_>, id: i64) {
+        let path = format!("/api/v1/admin/slack/runs/{id}/undo");
+        let _: api::SlackRunChange = spa(admin, Method::POST, &path, json!({})).await;
+        drive_undo(a, id).await;
+    }
+
+    fn room_of(run: &SlackImport, channel: &str) -> i64 {
+        run.stats["conversations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["id"] == channel)
+            .unwrap()["target"]["room_id"]
+            .as_i64()
+            .unwrap()
+    }
+
+    async fn in_room(a: &TestApp, room: i64, user: i64) -> bool {
+        a.db()
+            .read(move |conn| Ok(Room::find(conn, room)?.user_ids(conn)?.contains(&user)))
+            .await
+            .unwrap()
+    }
+
+    async fn guest_warnings(a: &TestApp, run: &SlackImport) -> Vec<String> {
+        let id = run.id;
+        a.db()
+            .read(move |conn| {
+                Ok(conn
+                    .prepare(
+                        "SELECT message FROM slack_import_issues
+                         WHERE slack_import_id=? AND slack_ref='user:UGUEST' AND level='warning'",
+                    )?
+                    .query_map([id], |row| row.get(0))?
+                    .collect::<rusqlite::Result<_>>()?)
+            })
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn slack_channel_import_adds_a_matched_member_to_private_rooms_once_confirmed() {
+        let Some((a, _server, _clock)) = fixture(channel_member_routes("UGUEST", true)).await
+        else {
+            return;
+        };
+        match_guest_to_kevin(&a).await;
+        let mut admin = a.sign_in(DAVID).await;
+        scan(&mut admin, ADMIN, json!({"includePrivate":true})).await;
+        let catalog = catalog_finished(&mut admin, ADMIN).await;
+        let first = import_channels(
+            &a,
+            &mut admin,
+            &catalog,
+            &[("CPRIVATE", None), ("COTHER", None)],
+        )
+        .await;
+        let (room, other) = (room_of(&first, "CPRIVATE"), room_of(&first, "COTHER"));
+        for room in [room, other] {
+            assert!(in_room(&a, room, DAVID).await);
+            assert!(!in_room(&a, room, KEVIN).await);
+        }
+        let warnings = guest_warnings(&a, &first).await;
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(
+            warnings[0].starts_with("Kevin was not added to #second-private, #first-private:"),
+            "{warnings:?}"
+        );
+        // The history still belongs to the member it was matched to.
+        let author: i64 = a
+            .db()
+            .read(move |conn| {
+                Ok(conn.query_row(
+                    "SELECT creator_id FROM messages WHERE room_id=?",
+                    [room],
+                    |row| row.get(0),
+                )?)
+            })
+            .await
+            .unwrap();
+        assert_eq!(author, KEVIN);
+
+        let repeat = [("CPRIVATE", Some(room))];
+        let unchanged = import_channels(&a, &mut admin, &catalog, &repeat).await;
+        assert!(!in_room(&a, room, KEVIN).await);
+        assert_eq!(guest_warnings(&a, &unchanged).await.len(), 1);
+
+        connect_guest(&a, KEVIN).await;
+        let added = import_channels(&a, &mut admin, &catalog, &repeat).await;
+        assert_eq!(added.stats["counts"]["messages"], 0);
+        assert!(in_room(&a, room, KEVIN).await);
+        assert!(
+            !in_room(&a, other, KEVIN).await,
+            "only the repeated channel"
+        );
+        assert!(guest_warnings(&a, &added).await.is_empty());
+
+        undo_channels(&a, &mut admin, added.id).await;
+        assert!(!in_room(&a, room, KEVIN).await);
+        import_channels(&a, &mut admin, &catalog, &repeat).await;
+        assert!(in_room(&a, room, KEVIN).await);
+
+        // Someone removed from the room later stays removed.
+        a.db()
+            .write(move |tx| Room::find(tx.conn(), room)?.revoke_from(tx, &[KEVIN]))
+            .await
+            .unwrap();
+        import_channels(&a, &mut admin, &catalog, &repeat).await;
+        assert!(!in_room(&a, room, KEVIN).await);
+    }
+
+    #[tokio::test]
+    async fn slack_warning_about_a_left_out_member_survives_a_new_nickname() {
+        let Some((a, _server, _clock)) = fixture(closed_channel_member_routes()).await else {
+            return;
+        };
+        match_guest_to_kevin(&a).await;
+        let mut admin = a.sign_in(DAVID).await;
+        scan(&mut admin, ADMIN, json!({"includePrivate":true})).await;
+        let catalog = catalog_finished(&mut admin, ADMIN).await;
+        // Kevin picks a nickname between the two channels.
+        a.db()
+            .write(|tx| {
+                tx.conn().execute_batch(&format!(
+                    "CREATE TRIGGER new_nickname AFTER INSERT ON slack_import_issues BEGIN
+                       UPDATE users SET nickname='Kev' WHERE id={KEVIN}; END"
+                ))?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let channels = [("CPRIVATE", None), ("COTHER", None)];
+        let import = import_channels(&a, &mut admin, &catalog, &channels).await;
+        let warnings = guest_warnings(&a, &import).await;
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(
+            warnings[0].starts_with("Kevin was not added to #second-private, #first-private:"),
+            "{warnings:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn slack_private_rooms_go_to_the_connected_member_and_not_an_inactive_author() {
+        let mut routes = closed_channel_member_routes();
+        routes[0] = slack(
+            "/api/users.list?limit=1000",
+            json!({"ok":true,"members":[
+                {"id":"UFIXTURE","real_name":"David"},
+                {"id":"UGUEST","real_name":"Guest"}
+            ]}),
+        );
+        let Some((a, _server, _clock)) = fixture(routes).await else {
+            return;
+        };
+        let mut admin = a.sign_in(DAVID).await;
+        scan(&mut admin, ADMIN, json!({"includePrivate":true})).await;
+        let catalog = catalog_finished(&mut admin, ADMIN).await;
+        import_channels(&a, &mut admin, &catalog, &[("CPRIVATE", None)]).await;
+        let author: i64 = a
+            .db()
+            .read(|conn| {
+                Ok(conn.query_row(
+                    "SELECT u.id FROM users u JOIN slack_import_records r ON r.record_id=u.id
+                     WHERE r.slack_kind='user' AND r.slack_key='UGUEST' AND r.created_record=1
+                       AND u.status=1",
+                    [],
+                    |row| row.get(0),
+                )?)
+            })
+            .await
+            .expect("someone without an email address is imported as an inactive author");
+
+        connect_guest(&a, KEVIN).await;
+        let second = import_channels(&a, &mut admin, &catalog, &[("COTHER", None)]).await;
+        let room = room_of(&second, "COTHER");
+        assert!(in_room(&a, room, KEVIN).await);
+        assert!(!in_room(&a, room, author).await);
+        assert!(guest_warnings(&a, &second).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn slack_repeat_import_leaves_out_someone_added_by_hand_and_then_removed() {
+        let Some((a, _server, _clock)) = fixture(closed_channel_member_routes()).await else {
+            return;
+        };
+        match_guest_to_kevin(&a).await;
+        let mut admin = a.sign_in(DAVID).await;
+        scan(&mut admin, ADMIN, json!({"includePrivate":true})).await;
+        let catalog = catalog_finished(&mut admin, ADMIN).await;
+        let first = import_channels(&a, &mut admin, &catalog, &[("CPRIVATE", None)]).await;
+        let room = room_of(&first, "CPRIVATE");
+        a.db()
+            .write(move |tx| {
+                let room = Room::find(tx.conn(), room)?;
+                room.grant_to(tx, &[KEVIN])?;
+                room.revoke_from(tx, &[KEVIN])
+            })
+            .await
+            .unwrap();
+        connect_guest(&a, KEVIN).await;
+        import_channels(&a, &mut admin, &catalog, &[("CPRIVATE", Some(room))]).await;
+        assert!(!in_room(&a, room, KEVIN).await);
+    }
+
+    #[tokio::test]
+    async fn slack_repeat_import_adds_only_people_still_in_the_channel() {
+        let Some((a, server, _clock)) = fixture(closed_channel_member_routes()).await else {
+            return;
+        };
+        match_guest_to_kevin(&a).await;
+        let mut admin = a.sign_in(DAVID).await;
+        scan(&mut admin, ADMIN, json!({"includePrivate":true})).await;
+        let catalog = catalog_finished(&mut admin, ADMIN).await;
+        let first = import_channels(&a, &mut admin, &catalog, &[("CPRIVATE", None)]).await;
+        let room = room_of(&first, "CPRIVATE");
+        connect_guest(&a, KEVIN).await;
+        let mut routes = closed_channel_member_routes();
+        let members = "/api/conversations.members?channel=CPRIVATE&limit=1000";
+        routes.retain(|route| route.path != members);
+        routes.push(slack(members, json!({"ok":true,"members":["UFIXTURE"]})));
+        server.replace_routes(routes);
+        import_channels(&a, &mut admin, &catalog, &[("CPRIVATE", Some(room))]).await;
+        assert!(!in_room(&a, room, KEVIN).await);
+    }
+
+    #[tokio::test]
+    async fn slack_channel_import_adds_confirmed_members_and_keeps_existing_ones() {
+        let Some((a, _server, _clock)) = fixture(closed_channel_member_routes()).await else {
+            return;
+        };
+        match_guest_to_kevin(&a).await;
+        let mut admin = a.sign_in(DAVID).await;
+        scan(&mut admin, ADMIN, json!({"includePrivate":true})).await;
+        let catalog = catalog_finished(&mut admin, ADMIN).await;
+        let first = import_channels(&a, &mut admin, &catalog, &[("CPRIVATE", None)]).await;
+        let room = room_of(&first, "CPRIVATE");
+        assert!(!in_room(&a, room, KEVIN).await);
+        a.db()
+            .write(move |tx| Room::find(tx.conn(), room)?.grant_to(tx, &[KEVIN]))
+            .await
+            .unwrap();
+        let repeat = import_channels(&a, &mut admin, &catalog, &[("CPRIVATE", Some(room))]).await;
+        assert!(in_room(&a, room, KEVIN).await);
+        assert!(guest_warnings(&a, &repeat).await.is_empty());
+        undo_channels(&a, &mut admin, repeat.id).await;
+        assert!(in_room(&a, room, KEVIN).await);
+
+        // Slack's address for this person is one Kevin has confirmed.
+        a.db()
+            .write(|tx| {
+                tx.conn().execute(
+                    "INSERT INTO user_email_addresses (user_id,email_address,created_at,updated_at)
+                     VALUES (?,'slack-guest@example.test',?,?)",
+                    params![KEVIN, tx.now(), tx.now()],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let proven = import_channels(&a, &mut admin, &catalog, &[("COTHER", None)]).await;
+        assert!(in_room(&a, room_of(&proven, "COTHER"), KEVIN).await);
+        assert!(guest_warnings(&a, &proven).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn slack_channel_import_adds_the_member_connected_as_that_person() {
+        let Some((a, _server, _clock)) = fixture(channel_member_routes("UGUEST", false)).await
+        else {
+            return;
+        };
+        match_guest_to_kevin(&a).await;
+        let mut admin = a.sign_in(DAVID).await;
+        scan(&mut admin, ADMIN, json!({"includePrivate":true})).await;
+        let catalog = catalog_finished(&mut admin, ADMIN).await;
+
+        // Rooms open to everyone are unaffected.
+        let open = import_channels(&a, &mut admin, &catalog, &[("COTHER", None)]).await;
+        let open_room = room_of(&open, "COTHER");
+        a.db()
+            .read(move |conn| {
+                assert!(Room::find(conn, open_room)?.open());
+                let involvement = |user: i64| {
+                    conn.query_row(
+                        "SELECT involvement FROM memberships WHERE room_id=? AND user_id=?",
+                        params![open_room, user],
+                        |row| row.get::<_, String>(0),
+                    )
+                };
+                assert_eq!(involvement(KEVIN)?, involvement(DAVID)?);
+                assert_eq!(involvement(JASON)?, "invisible");
+                Ok(())
+            })
+            .await
+            .unwrap();
+        assert!(guest_warnings(&a, &open).await.is_empty());
+
+        connect_guest(&a, JASON).await;
+        let private = import_channels(&a, &mut admin, &catalog, &[("CPRIVATE", None)]).await;
+        let room = room_of(&private, "CPRIVATE");
+        assert!(in_room(&a, room, JASON).await);
+        assert!(!in_room(&a, room, KEVIN).await);
+        assert!(guest_warnings(&a, &private).await.is_empty());
     }
 
     #[tokio::test]
@@ -3821,12 +4331,16 @@ mod modal {
             .db()
             .read(move |conn| {
                 let run = SlackImport::find(conn, second)?.unwrap();
-                let placeholder =
-                    mapped_id(conn, run.slack_workspace_id, "user", "historical:UHISTORY")?
-                        .unwrap();
+                let placeholder = mapped_id(
+                    conn,
+                    run.slack_workspace_id,
+                    "user",
+                    "historical-labeled:UHISTORY",
+                )?
+                .unwrap();
                 assert_eq!(
                     campfire_db::User::find(conn, placeholder)?.display_name(),
-                    "Former colleague"
+                    "Former colleague (Slack)"
                 );
                 assert_eq!(conn.query_row(
                 "SELECT count(*) FROM boosts b JOIN slack_import_records r ON r.record_id=b.id
@@ -3850,7 +4364,7 @@ mod modal {
             .read(move |conn| {
                 assert!(campfire_db::User::find_by_id(conn, placeholder)?.is_none());
                 assert_eq!(
-                    mapped_id(conn, workspace, "user", "historical:UHISTORY")?,
+                    mapped_id(conn, workspace, "user", "historical-labeled:UHISTORY")?,
                     None
                 );
                 Ok(())

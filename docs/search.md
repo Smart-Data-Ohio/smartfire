@@ -13,7 +13,7 @@ list. Submitting goes through `POST /searches`, which records the query
 in your recent searches and redirects to the results page; the field
 keeps the query there. The list's **Clear** button (and the one on the
 results page) empties your recent searches in place, without leaving
-the page you are on.
+the page you are on. A search can be up to 500 characters.
 
 The header is a size container: once the member or thread panel (or a
 narrow viewport) leaves it under 68rem, the room's header actions drop

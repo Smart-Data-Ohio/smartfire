@@ -164,6 +164,7 @@ export function BotNewSection() {
           <TextField
             label="Name"
             value={draft.name}
+            maxLength={100}
             required
             autoComplete="off"
             placeholder="Name the bot"

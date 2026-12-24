@@ -232,7 +232,7 @@ pub fn sanitize_with_escaped_attribute_brackets(
 fn scrubbed(html: &str, list: &SafeList) -> Result<(Dom, NodeId), ParseError> {
     let mut dom = Dom::new();
     let fragment = dom.parse_fragment(html)?;
-    for child in dom.children(fragment).to_vec() {
+    for child in dom.children(fragment).collect::<Vec<_>>() {
         scrub_bottom_up(&mut dom, child, list);
     }
     Ok((dom, fragment))
@@ -241,7 +241,7 @@ fn scrubbed(html: &str, list: &SafeList) -> Result<(Dom, NodeId), ParseError> {
 /// `Loofah::Scrubber#traverse_conditionally_bottom_up`: children (as they were before any of them
 /// was scrubbed) first, then the node itself.
 fn scrub_bottom_up(dom: &mut Dom, node: NodeId, list: &SafeList) {
-    for child in dom.children(node).to_vec() {
+    for child in dom.children(node).collect::<Vec<_>>() {
         scrub_bottom_up(dom, child, list);
     }
     scrub(dom, node, list);
@@ -260,7 +260,7 @@ fn scrub(dom: &mut Dom, node: NodeId, list: &SafeList) {
         // MathML) elements together with their contents, since they carry a namespace.
         let foreign = dom.is_element(node) && !dom.is_html_element(node);
         if !foreign {
-            for child in dom.children(node).to_vec() {
+            for child in dom.children(node).collect::<Vec<_>>() {
                 dom.insert_before(node, child);
             }
         }
@@ -659,6 +659,20 @@ fn decode_numeric_character_references(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dom::steps;
+
+    #[test]
+    fn unwrapping_and_removing_take_steps_in_proportion_to_the_siblings() {
+        let list = SafeList::content_filter();
+        for part in ["<x-a>b</x-a>", "<!-- c -->", "<svg></svg>"] {
+            steps::assert_linear(200, |times| {
+                sanitize(&part.repeat(times), &list).unwrap();
+            });
+            steps::assert_linear(200, |times| {
+                sanitize(&format!("<x-a>{}</x-a>", part.repeat(times)), &list).unwrap();
+            });
+        }
+    }
 
     #[test]
     fn scrubs_like_rails() {

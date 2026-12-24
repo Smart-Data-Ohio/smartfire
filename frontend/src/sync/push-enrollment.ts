@@ -193,6 +193,21 @@ export async function inspectPush(
   };
 }
 
+/**
+ * This browser's push endpoint, for the server to keep when it signs the other browsers out; `null`
+ * without one, or when the browser won't say.
+ */
+export async function currentPushEndpoint(browser = pushBrowser()): Promise<string | null> {
+  try {
+    const registration = await browser?.currentRegistration();
+    const subscription = await registration?.pushManager.getSubscription();
+
+    return subscription?.endpoint ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /** Whether `subscription` names a server key other than the current one; false when unknown. */
 async function madeForAnotherKey(
   subscription: Subscription,

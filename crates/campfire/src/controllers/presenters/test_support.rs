@@ -729,6 +729,18 @@ impl TestApp {
         browser
     }
 
+    /// The token of a sign-in link `user_id` made for their own account at `now`.
+    pub async fn sign_in_link(&self, user_id: i64, now: campfire_db::Timestamp) -> String {
+        let secrets = self.booted.app.secrets.clone();
+        self.db()
+            .read(move |conn| {
+                let user = campfire_db::User::find(conn, user_id)?;
+                campfire_runtime::transfer_links::generate(conn, &secrets, &user, &user, now)
+            })
+            .await
+            .unwrap()
+    }
+
     /// A browser signed in as `user_id` with a new session of its own (two-factor verified, as
     /// the seed's are), for anyone the session vectors don't cover.
     pub async fn sign_in(&self, user_id: i64) -> Browser<'_> {

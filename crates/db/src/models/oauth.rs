@@ -5,7 +5,10 @@ use jiff::SignedDuration;
 use rand::RngCore;
 use rusqlite::{Row, params};
 
-pub const DCR_UNUSED_LIFETIME: SignedDuration = SignedDuration::from_hours(24);
+pub const UNUSED_CLIENT_LIFETIME: SignedDuration = SignedDuration::from_hours(24);
+/// How many clients without a connection are kept. Registering takes no account, so past this a new
+/// client replaces the oldest.
+pub const UNUSED_CLIENT_LIMIT: i64 = 5_000;
 pub const CONNECTION_LIFETIME: SignedDuration = SignedDuration::from_hours(180 * 24);
 pub const ACCESS_LIFETIME: SignedDuration = SignedDuration::from_hours(1);
 pub const REFRESH_LIFETIME: SignedDuration = SignedDuration::from_hours(30 * 24);
@@ -49,6 +52,30 @@ impl OAuthClient {
             [client_id],
             Self::from_row,
         )
+    }
+
+    pub fn stored(conn: &Connection, client_id: &str) -> Result<bool> {
+        exists(
+            conn,
+            "SELECT 1 FROM oauth_clients WHERE client_id=?",
+            [client_id],
+        )
+    }
+
+    /// Inserts the client, or updates the one with its `client_id`, and returns the stored row.
+    pub fn save(self, tx: &Tx<'_>) -> Result<Self> {
+        if !Self::stored(tx.conn(), &self.client_id)? {
+            replace_oldest_unused_clients(tx)?;
+        }
+        tx.conn().execute(
+            "INSERT INTO oauth_clients(client_id,registration,client_name,client_uri,redirect_uris,auth_methods,jwks_uri,metadata,fetched_at,refetch_after,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(client_id) DO UPDATE SET client_name=excluded.client_name,client_uri=excluded.client_uri,redirect_uris=excluded.redirect_uris,auth_methods=excluded.auth_methods,jwks_uri=excluded.jwks_uri,metadata=excluded.metadata,fetched_at=excluded.fetched_at,refetch_after=excluded.refetch_after,updated_at=excluded.updated_at",
+            params![self.client_id, self.registration, self.client_name, self.client_uri,
+                self.redirect_uris, self.auth_methods, self.jwks_uri, self.metadata,
+                self.fetched_at, self.refetch_after, tx.now(), tx.now()],
+        )?;
+        Self::find_by_client_id(tx.conn(), &self.client_id)?
+            .filter(|client| client.blocked_at.is_none())
+            .ok_or(crate::Error::RecordNotFound("OAuthClient"))
     }
 
     fn from_row(r: &Row<'_>) -> rusqlite::Result<Self> {
@@ -110,7 +137,7 @@ impl OAuthConnection {
             NewCredential {
                 agent_id,
                 created_by_id: owner_id,
-                name: client.client_name,
+                name: crate::User::clip(&client.client_name, super::agent_credential::NAME_LIMIT),
                 token_digest: format!("oauth:{}", hex::encode(random)),
                 token_last_four: "oauth".into(),
                 expires_at: Some(expires_at),
@@ -286,6 +313,26 @@ fn dead_connection_sql(connection: &str) -> String {
     )
 }
 
+/// Clients nobody has connected or is being asked to connect. A blocked metadata client stays, or
+/// it would come back unblocked. `?1` is the time now.
+const UNUSED_CLIENT: &str = "(registration='dcr' OR blocked_at IS NULL) AND id NOT IN (SELECT oauth_client_id FROM oauth_connections) AND id NOT IN (SELECT oauth_client_id FROM oauth_authorizations WHERE status='pending' AND expires_at>?1)";
+
+/// Makes room for one more client within [`UNUSED_CLIENT_LIMIT`].
+fn replace_oldest_unused_clients(tx: &Tx<'_>) -> Result<()> {
+    let unused: i64 = tx.conn().query_row(
+        "SELECT (SELECT COUNT(*) FROM oauth_clients)-(SELECT COUNT(DISTINCT oauth_client_id) FROM oauth_connections)",
+        [],
+        |r| r.get(0),
+    )?;
+    if unused >= UNUSED_CLIENT_LIMIT {
+        tx.conn().execute(
+            &format!("DELETE FROM oauth_clients WHERE id IN (SELECT id FROM oauth_clients WHERE {UNUSED_CLIENT} ORDER BY id LIMIT ?2)"),
+            params![tx.now(), unused - UNUSED_CLIENT_LIMIT + 1],
+        )?;
+    }
+    Ok(())
+}
+
 pub fn sweep(tx: &Tx<'_>) -> Result<()> {
     tx.conn().execute(
         "DELETE FROM oauth_assertion_jtis WHERE expires_at<=?",
@@ -305,8 +352,8 @@ pub fn sweep(tx: &Tx<'_>) -> Result<()> {
     )?;
     // Leave time to complete first consent, and preserve every linked connection/tombstone.
     tx.conn().execute(
-        "DELETE FROM oauth_clients WHERE registration='dcr' AND created_at<=?1 AND NOT EXISTS (SELECT 1 FROM oauth_connections connection WHERE connection.oauth_client_id=oauth_clients.id) AND NOT EXISTS (SELECT 1 FROM oauth_authorizations authorization WHERE authorization.oauth_client_id=oauth_clients.id AND authorization.status='pending' AND authorization.expires_at>?2)",
-        params![tx.now().ago(DCR_UNUSED_LIFETIME), tx.now()],
+        &format!("DELETE FROM oauth_clients WHERE created_at<=?2 AND {UNUSED_CLIENT}"),
+        params![tx.now(), tx.now().ago(UNUSED_CLIENT_LIFETIME)],
     )?;
     Ok(())
 }

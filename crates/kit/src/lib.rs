@@ -54,7 +54,7 @@ pub use ctx::{Ctx, Freshness, Redirect};
 pub use error::{Error, Result, halt};
 pub use format::{Format, Mime};
 pub use params::{Param, ParamMap, Permit, UploadedFile, parse_nested, permit_keys};
-pub use rate_limit::{RateLimit, RateLimitStore};
+pub use rate_limit::{RateLimit, RateLimitStore, address_key};
 pub use request::Request;
 pub use response::{Body, CacheControl, ExpiresIn, Response, SendOptions};
 pub use session::{Flash, Session};

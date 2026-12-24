@@ -13,7 +13,8 @@ avatarUrl: string,
  */
 avatarAttached: boolean,
 /**
- * The person signs in with a password, so changing the email needs `currentPassword`.
+ * The person signs in with a password, so changing the email needs `currentPassword`, and
+ * changing the password takes it.
  */
 hasPassword: boolean, githubLogin: string | null,
 /**

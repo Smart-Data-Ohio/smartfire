@@ -186,6 +186,15 @@ pub(super) async fn operation(
                     403,
                 )));
             }
+            // Its own poll's results come with posting it; anyone else's question is a room message.
+            if message.creator_id != agent.user_id
+                && !agent.can(conn, "read_messages", Some(message.room_id))?
+            {
+                return Ok(Err(ServiceResult::fail(
+                    "Forbidden: agent lacks read_messages capability",
+                    403,
+                )));
+            }
             let payload = poll.results_payload(conn, &*rich_text, now, Some(viewer), &*verifier)?;
             let disclosures = managed
                 .then(|| {

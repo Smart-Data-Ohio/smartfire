@@ -125,7 +125,7 @@ pub use agents::{
     AgentGrant, AgentGrants, AgentKind, AgentLedgerEvent, AgentLedgerEventType, AgentLedgerPage,
     AgentManagement, AgentProfile, AgentProfileRoom, AgentStatus, AgentStatusChanged, AgentStep,
     AgentStepStatus, AgentStepsChanged, AgentWebhookStatus, ApprovalDecision, ApprovalUpdated,
-    DecideApproval,
+    DecideApproval, OutgoingText,
 };
 pub use attachment::{Attachment, AttachmentPreview, CreateUpload, DirectUpload};
 pub use board::{
@@ -204,7 +204,7 @@ pub use organize::{
 pub use panes::{FileList, FileType, Member, MemberList, RoomFile, RoomFilesChanged, StarState};
 pub use people::{
     BlockList, BlockState, BlockedPerson, DirectoryPerson, PeopleDirectory, PersonProfile,
-    PersonStatus,
+    PersonStatus, SignInLink,
 };
 pub use presence::{Presence, PresenceList, UserPresence};
 pub use reaction::{Boost, CreateBoost, MessageReactions, Reaction};

@@ -61,6 +61,7 @@ function approval(offset: number, change: Partial<AgentApproval> = {}): AgentApp
     decisionNote: null,
     githubLogin: null,
     fizzyUserName: null,
+    outgoingTexts: [],
     adminOnly: false,
     approvable: true,
     deniable: true,

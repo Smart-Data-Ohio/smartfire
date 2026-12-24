@@ -4,6 +4,8 @@
 //! string, `inner_html=`, a filter returning HTML) does the same here, in the same parse context,
 //! because those round trips are where the output takes its shape.
 
+use std::collections::HashSet;
+
 use serde_json::Value;
 
 use crate::Error;
@@ -55,7 +57,7 @@ impl Content {
                 }
                 PlainTextRepresentation::Content(content) => {
                     let fragment = load_into(&mut dom, &content, ctx)?;
-                    let children = dom.children(fragment).to_vec();
+                    let children = dom.children(fragment).collect::<Vec<_>>();
                     dom.replace_with_nodes(node, &children);
                 }
             }
@@ -465,26 +467,31 @@ fn is_gallery_attachment(dom: &Dom, node: NodeId) -> bool {
 /// `AttachmentGallery.find_attachment_gallery_nodes`: `div:has(A + A)` for gallery attachments A,
 /// whose children are all gallery attachments or newline/space text.
 pub fn attachment_gallery_nodes(dom: &Dom, root: NodeId) -> Vec<NodeId> {
-    dom.descendants(root)
+    let descendants = dom.descendants(root);
+    let mut has_adjacent = HashSet::new();
+    for &node in &descendants {
+        if is_gallery_attachment(dom, node)
+            && dom
+                .previous_elements(node)
+                .next()
+                .is_some_and(|previous| is_gallery_attachment(dom, previous))
+        {
+            let mut container = dom.parent(node);
+            while let Some(id) = container
+                && has_adjacent.insert(id)
+            {
+                container = dom.parent(id);
+            }
+        }
+    }
+    descendants
         .into_iter()
-        .filter(|&div| dom.local_name(div) == Some("div"))
+        .filter(|&div| dom.local_name(div) == Some("div") && has_adjacent.contains(&div))
         .filter(|&div| {
-            dom.descendants(div).into_iter().any(|n| {
-                is_gallery_attachment(dom, n) && {
-                    let parent = dom.parent(n).unwrap();
-                    let siblings = dom.element_children(parent);
-                    let index = siblings.iter().position(|&s| s == n).unwrap();
-                    index > 0 && is_gallery_attachment(dom, siblings[index - 1])
-                }
+            dom.children(div).all(|child| match dom.text(child) {
+                Some(text) => text.chars().all(|c| c == '\n' || c == ' '),
+                None => is_gallery_attachment(dom, child),
             })
-        })
-        .filter(|&div| {
-            dom.children(div)
-                .iter()
-                .all(|&child| match dom.text(child) {
-                    Some(text) => text.chars().all(|c| c == '\n' || c == ' '),
-                    None => is_gallery_attachment(dom, child),
-                })
         })
         .collect()
 }
@@ -522,4 +529,46 @@ fn render_attachment_galleries(
             .map_err(Error::Parse)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dom::steps;
+
+    fn galleries(html: &str) -> Vec<String> {
+        let mut dom = Dom::new();
+        let root = dom.parse_fragment(html).unwrap();
+        attachment_gallery_nodes(&dom, root)
+            .into_iter()
+            .map(|node| dom.attr(node, "id").unwrap_or_default().to_owned())
+            .collect()
+    }
+
+    const PICTURE: &str =
+        "<action-text-attachment presentation=\"gallery\"></action-text-attachment>";
+
+    #[test]
+    fn a_gallery_is_a_div_of_attachments_only() {
+        let html = format!(
+            "<div id=pair>{PICTURE}\n {PICTURE}</div>\
+             <div id=one>{PICTURE}</div>\
+             <div id=comment>{PICTURE}<!-- x -->{PICTURE}</div>\
+             <div id=words>{PICTURE}{PICTURE}words</div>\
+             <div id=outer><div id=inner>{PICTURE}{PICTURE}</div></div>\
+             <p id=paragraph>{PICTURE}{PICTURE}</p>"
+        );
+        assert_eq!(galleries(&html), ["pair", "inner"]);
+    }
+
+    #[test]
+    fn finding_galleries_takes_steps_in_proportion_to_the_attachments() {
+        steps::assert_linear(100, |times| {
+            galleries(&format!("<div>{}</div>", PICTURE.repeat(times)));
+        });
+        steps::assert_linear(100, |times| {
+            let nested = "<div>".repeat(200) + &PICTURE.repeat(times);
+            galleries(&nested);
+        });
+    }
 }

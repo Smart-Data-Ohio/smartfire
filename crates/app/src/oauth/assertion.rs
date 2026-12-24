@@ -189,20 +189,38 @@ impl Verified {
     }
 }
 
+/// Why verifying an assertion needs a fetch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fetch {
+    /// The stored document or key set has expired.
+    Expired,
+    /// The assertion names a key the key set doesn't have.
+    UnknownKey,
+}
+
+/// Verifies a stored client's assertion. `may_fetch` spends its fetch budget; `None` means a
+/// needed fetch had none left.
 pub async fn verify(
     app: &App,
     assertion: Assertion,
-    mut may_fetch: impl FnMut() -> Result<()>,
-) -> Result<Verified> {
+    mut may_fetch: impl FnMut(Fetch) -> bool,
+) -> Result<Option<Verified>> {
     let id = assertion.client_id.clone();
     let digest = assertion.jti_digest.clone();
-    let replay = app.db.read(move |conn| {
-        Ok(conn.query_row("SELECT EXISTS(SELECT 1 FROM oauth_assertion_jtis j JOIN oauth_clients c ON c.id=j.oauth_client_id WHERE c.client_id=? AND j.jti_digest=?)", params![id, digest], |r| r.get::<_, bool>(0))?)
+    // Nobody has signed in here, so an unknown client is refused rather than looked up.
+    let usable = app.db.read(move |conn| {
+        Ok(conn.query_row("SELECT EXISTS(SELECT 1 FROM oauth_clients c WHERE c.client_id=?1 AND NOT EXISTS(SELECT 1 FROM oauth_assertion_jtis j WHERE j.oauth_client_id=c.id AND j.jti_digest=?2))", params![id, digest], |r| r.get::<_, bool>(0))?)
     }).await.map_err(Error::internal)?;
-    if replay {
+    if !usable {
         return Err(Error::NotFound);
     }
-    let client = client::identify(app, &assertion.client_id, &mut may_fetch).await?;
+    let Some(client) = client::identify(app, &assertion.client_id, false, || {
+        may_fetch(Fetch::Expired)
+    })
+    .await?
+    else {
+        return Ok(None);
+    };
     if client.registration != "cimd" || !client::allows(&client, AuthMethod::PrivateKeyJwt) {
         return Err(Error::NotFound);
     }
@@ -214,31 +232,32 @@ pub async fn verify(
     let mut cache = entry.0.lock().await;
     let now = Timestamp::from_jiff(app.clock.now());
     if cache.as_ref().is_none_or(|keys| keys.refetch_after <= now) {
-        *cache = Some(fetch_keys(app, &url, &mut may_fetch).await?);
+        if !may_fetch(Fetch::Expired) {
+            return Ok(None);
+        }
+        *cache = Some(fetch_keys(app, &url).await?);
     }
     let mut key = select_key(&cache.as_ref().expect("fetched keys").values, &assertion);
     // Only an unknown explicit kid allows one rotation fetch. Bad signatures never do.
     if matches!(key, Selection::UnknownKid) {
-        *cache = Some(fetch_keys(app, &url, &mut may_fetch).await?);
+        if !may_fetch(Fetch::UnknownKey) {
+            return Ok(None);
+        }
+        *cache = Some(fetch_keys(app, &url).await?);
         key = select_key(&cache.as_ref().expect("refetched keys").values, &assertion);
     }
     let Selection::Key(key) = key else {
         return Err(Error::NotFound);
     };
     verify_signature(key, &assertion).map_err(|_| Error::NotFound)?;
-    Ok(Verified {
+    Ok(Some(Verified {
         oauth_client_id: client.id,
         jti_digest: assertion.jti_digest,
         expires_at: assertion.expires_at,
-    })
+    }))
 }
 
-async fn fetch_keys(
-    app: &App,
-    url: &url::Url,
-    may_fetch: &mut impl FnMut() -> Result<()>,
-) -> Result<Keys> {
-    may_fetch()?;
+async fn fetch_keys(app: &App, url: &url::Url) -> Result<Keys> {
     let (value, seconds) = client::fetch_json(
         &app.subscription_network,
         url,

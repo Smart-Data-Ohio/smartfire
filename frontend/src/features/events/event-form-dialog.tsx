@@ -631,6 +631,7 @@ function EventFormBody({ formId, form, onBusy, onDirty, onSubmit, touched }: Eve
             {...control}
             className="input ev-description-input"
             value={draft.description}
+            maxLength={10_000}
             rows={4}
             placeholder="Agenda, links, what to bring"
             onChange={(event) => edit({ description: event.target.value })}

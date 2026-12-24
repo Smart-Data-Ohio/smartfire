@@ -1,7 +1,7 @@
 //! `app/controllers/two_factor`: domain writes are transactional; page rendering stays separate.
 use super::auth::{self, ResponseMode};
 use crate::app::AppCtx;
-use crate::authentication::PasswordSignInProof;
+use crate::authentication::SignInProof;
 use crate::concerns::{self, Before, current_session, require_current_user};
 use campfire_api_types::{TwoFactorSetupResponse, TwoFactorSetupState, TwoFactorSetupSubmission};
 use campfire_db::models::audit_log::{Actor, AuditLog, Context, NewAuditLog, Target};
@@ -164,6 +164,7 @@ pub async fn setup_create(c: &mut Ctx) -> Result {
         &c.app().db,
         user,
         session_id,
+        concerns::current_push_endpoint(c),
         c.app().ar_encryption.clone(),
         code,
     )
@@ -295,7 +296,7 @@ pub async fn begin_session_response(
     c: &mut Ctx,
     user: User,
     method: &str,
-    proof: Option<PasswordSignInProof>,
+    proof: Option<SignInProof>,
     mode: ResponseMode,
 ) -> Result {
     let return_url = concerns::post_authenticating_url(c).await?;
@@ -326,13 +327,13 @@ pub async fn begin_session_response(
     };
     match started {
         concerns::SessionStart::Started(_) => sign_in_audit(c, user, method.into(), factor).await?,
-        concerns::SessionStart::PasswordSignInInvalid => return restart_sign_in(c, mode),
+        concerns::SessionStart::SignInInvalid => return restart_sign_in(c, mode),
         concerns::SessionStart::ChallengeRequired => {
             let now = c.now();
             c.session()
                 .insert(concerns::session_keys::RETURN_TO_KEY, return_url);
             concerns::session_keys::stash_two_factor_pending(c.session(), user_id, method, now);
-            concerns::session_keys::stash_two_factor_pending_password(c.session(), proof);
+            concerns::session_keys::stash_two_factor_pending_proof(c.session(), proof);
             return mode.challenge(c);
         }
     }
@@ -483,7 +484,7 @@ async fn challenge_create_response(c: &mut Ctx, mode: ResponseMode) -> Result {
     let code = scalar(c, "code");
     let method = concerns::session_keys::two_factor_pending_method(c.session());
     let grant_sudo = credentialed(&method);
-    let proof = concerns::session_keys::two_factor_pending_password(c.session());
+    let proof = concerns::session_keys::two_factor_pending_proof(c.session());
     let mut context = audit_context(c)?;
     context.actor = Some(Actor::from(&user));
     let secrets = c.app().secrets.clone();
@@ -510,7 +511,7 @@ async fn challenge_create_response(c: &mut Ctx, mode: ResponseMode) -> Result {
                 &encryption,
                 crate::authentication::ChallengeSignIn {
                     user_id,
-                    password_proof: proof.as_ref(),
+                    proof: proof.as_ref(),
                     code: &code,
                     method: &method,
                     device_id: &device_id,

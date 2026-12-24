@@ -94,7 +94,7 @@ pub fn non_code_text(html: &str) -> Result<String> {
             text.push('\n');
         }
         for child in dom.children(node) {
-            walk(dom, *child, text, hrefs);
+            walk(dom, child, text, hrefs);
         }
         if BLOCKS.contains(&name) {
             text.push('\n');

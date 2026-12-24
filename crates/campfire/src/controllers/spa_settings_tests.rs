@@ -1077,7 +1077,11 @@ async fn sessions_list_and_revoke_through_the_api() {
         .await;
     assert_eq!(revoked.status, StatusCode::OK, "{}", revoked.text());
     let list: api::SessionList = parse(&revoked);
-    assert_eq!(list.notice.as_deref(), Some("Signed out that session."));
+    // The seed's push subscriptions were made while that session was in use.
+    assert_eq!(
+        list.notice.as_deref(),
+        Some("Signed out that session. Your other devices may need notifications turned on again.")
+    );
     assert!(list.sessions.iter().all(|session| session.id != others[0]));
 
     let missing = b

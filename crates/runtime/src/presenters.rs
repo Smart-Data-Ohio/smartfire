@@ -275,6 +275,8 @@ pub struct Presenter<'a> {
     pub attachment_recoveries: std::rc::Rc<RefCell<BTreeSet<(i64, i64)>>>,
     users: RefCell<HashMap<i64, User>>,
     quoted_places: RefCell<QuotedPlaces>,
+    /// Whether a viewer reads a room's messages.
+    read_rooms: RefCell<HashMap<(i64, i64), bool>>,
     pub render_account: RefCell<Option<Option<campfire_db::Account>>>,
     // WS8bm2 shared rendering-details seam for root and search pages.
     pub search_preloads: Option<search_preloads::Preloads>,
@@ -306,6 +308,7 @@ impl<'a> Presenter<'a> {
             attachment_recoveries: Default::default(),
             users: RefCell::default(),
             quoted_places: RefCell::default(),
+            read_rooms: RefCell::default(),
             render_account: RefCell::default(),
             search_preloads: None,
             link_fetches: Default::default(),
@@ -404,6 +407,7 @@ impl<'a> Presenter<'a> {
             render_zone: self.render_zone.clone(),
             users: RefCell::default(),
             quoted_places: RefCell::default(),
+            read_rooms: RefCell::default(),
             render_account: self.render_account.clone(),
             search_preloads: Some(data),
             link_fetches: self.link_fetches.clone(),
@@ -511,7 +515,18 @@ impl<'a> Presenter<'a> {
         })
     }
 
+    /// A stored body that can't be rendered reads as `UNRENDERABLE_TEXT`, so the page it's on
+    /// still loads.
     pub fn plain_text_body(&self, message: &Message) -> Result<String> {
+        match self.try_plain_text_body(message) {
+            Err(campfire_db::Error::Other(error)) => {
+                Ok(message.display_text(message.unrenderable_text(&error)))
+            }
+            text => text,
+        }
+    }
+
+    fn try_plain_text_body(&self, message: &Message) -> Result<String> {
         if let Some(data) = &self.search_preloads {
             return data.plain_text(self, message);
         }
@@ -764,8 +779,14 @@ impl<'a> Presenter<'a> {
 
     /// The body as the SPA shows it. A Markdown body, or a forward still holding its Markdown
     /// snapshot (`forwarded_markdown_snapshot`), keeps its tables, which Action Text's allowlist
-    /// would drop, and preserves server-generated `data-user-id` on mention chips.
+    /// would drop, and preserves server-generated `data-user-id` on mention chips. A body that
+    /// can't be rendered shows as `UNRENDERABLE_TEXT`, so the page it's on still loads.
     pub fn rendered_body_html(&self, message: &Message) -> Result<String> {
+        or_unrenderable(message, self.try_rendered_body_html(message))
+    }
+
+    /// `rendered_body_html` for a write: a body that can't be rendered fails it.
+    pub fn try_rendered_body_html(&self, message: &Message) -> Result<String> {
         let Some(body) = self.stored_body(message)? else {
             return Ok(String::new());
         };
@@ -970,6 +991,17 @@ pub fn dimension(blob: &campfire_storage::Blob, name: &str) -> Option<RubyNumber
         campfire_storage::Json::Int(value) => Some(RubyNumber::Int(*value)),
         campfire_storage::Json::Float(value) => Some(RubyNumber::Float(*value)),
         _ => None,
+    }
+}
+
+/// A stored body's HTML, or `UNRENDERABLE_TEXT` in its place when it couldn't be rendered.
+fn or_unrenderable(message: &Message, html: Result<String>) -> Result<String> {
+    match html {
+        Err(campfire_db::Error::Other(error)) => Ok(format!(
+            "<div class=\"trix-content\">\n  <em>{}</em>\n</div>\n",
+            message.unrenderable_text(&error)
+        )),
+        html => html,
     }
 }
 

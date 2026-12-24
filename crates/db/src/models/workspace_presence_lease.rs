@@ -121,9 +121,18 @@ impl WorkspacePresenceLease {
             .into_iter()
             .collect::<std::collections::BTreeSet<_>>()
         {
-            tx.broadcast_after_commit_once(&crate::broadcasts::Broadcast::UserStatus { user_id });
+            Self::broadcast_removal(tx, user_id)?;
         }
         Ok(count)
+    }
+
+    /// Publishes the presence of someone whose lease was just removed. Not an Invisible person's:
+    /// even an "offline" row would tell when they leave.
+    pub(crate) fn broadcast_removal(tx: &mut Tx<'_>, user_id: i64) -> Result<()> {
+        if !crate::UserStatusSettings::find(tx.conn(), user_id)?.invisible() {
+            tx.broadcast_after_commit_once(&crate::broadcasts::Broadcast::UserStatus { user_id });
+        }
+        Ok(())
     }
     fn from_row(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {

@@ -13,6 +13,8 @@ use url::Url;
 
 const DEADLINE: Duration = Duration::from_secs(5);
 const LIMIT: usize = 16 * 1024;
+/// How long past its refetch time a stored document may stand in for one there's no budget to fetch.
+const STALE: jiff::SignedDuration = jiff::SignedDuration::from_hours(24);
 
 pub fn metadata_url(value: &str) -> anyhow::Result<Url> {
     let url = Url::parse(value)?;
@@ -189,6 +191,28 @@ pub struct Document {
     pub cache_seconds: i64,
 }
 
+impl Document {
+    fn into_client(self, client_id: &str, now: Timestamp) -> OAuthClient {
+        let text = |key: &str| self.value[key].as_str().map(str::to_owned);
+        OAuthClient {
+            id: 0,
+            client_id: client_id.to_owned(),
+            registration: "cimd".into(),
+            client_name: text("client_name").unwrap_or_default(),
+            client_uri: text("client_uri"),
+            redirect_uris: serde_json::json!(self.redirect_uris).to_string(),
+            auth_methods: serde_json::json!(self.methods).to_string(),
+            jwks_uri: text("jwks_uri"),
+            metadata: Some(self.value.to_string()),
+            fetched_at: Some(now),
+            refetch_after: Some(now.since(jiff::SignedDuration::from_secs(self.cache_seconds))),
+            blocked_at: None,
+            created_at: now,
+            updated_at: now,
+        }
+    }
+}
+
 /// Includes DNS, TLS, headers and the bounded body in one total deadline.
 pub async fn fetch(network: &Network, client_id: &str) -> anyhow::Result<Document> {
     let url = metadata_url(client_id)?;
@@ -313,43 +337,55 @@ fn cache_seconds(header: Option<&str>) -> i64 {
         .clamp(300, 86400)
 }
 
+/// Finds a client by its id, fetching its metadata document when there is no fresh copy.
+///
+/// `may_fetch` spends the caller's fetch budget. Without budget, a copy up to [`STALE`] past its
+/// refetch time still serves; `None` means there is none. A client seen for the first time is only
+/// stored when `store` says so, and otherwise comes back with id 0.
 pub async fn identify(
     app: &App,
     client_id: &str,
-    may_fetch: impl FnOnce() -> campfire_kit::Result<()>,
-) -> campfire_kit::Result<OAuthClient> {
+    store: bool,
+    may_fetch: impl FnOnce() -> bool,
+) -> campfire_kit::Result<Option<OAuthClient>> {
     use campfire_kit::Error;
-    use rusqlite::params;
     let id = client_id.to_string();
     let cached = app
         .db
         .read(move |conn| OAuthClient::find_by_client_id(conn, &id))
         .await
         .map_err(Error::internal)?;
-    if let Some(client) = cached {
+    let fresh = |client: &OAuthClient, extra: jiff::SignedDuration| {
+        client
+            .refetch_after
+            .is_some_and(|at| at.since(extra) > Timestamp::from_jiff(app.clock.now()))
+            && !stale_default_method(client)
+    };
+    if let Some(client) = &cached {
         if client.blocked_at.is_some() {
             return Err(Error::NotFound);
         }
-        if client.registration == "dcr"
-            || (client
-                .refetch_after
-                .is_some_and(|at| at > Timestamp::from_jiff(app.clock.now()))
-                && !stale_default_method(&client))
-        {
-            return Ok(client);
+        if client.registration == "dcr" || fresh(client, jiff::SignedDuration::ZERO) {
+            return Ok(cached);
         }
     }
     metadata_url(client_id).map_err(|_| Error::NotFound)?;
-    may_fetch()?;
+    if !may_fetch() {
+        return Ok(cached.filter(|client| fresh(client, STALE)));
+    }
     let document = fetch(&app.subscription_network, client_id)
         .await
         .map_err(|_| Error::NotFound)?;
+    if cached.is_none() && !store {
+        let now = Timestamp::from_jiff(app.clock.now());
+        return Ok(Some(document.into_client(client_id, now)));
+    }
     let id = client_id.to_string();
-    app.db.write(move |tx| {
-        let sql = "INSERT INTO oauth_clients(client_id,registration,client_name,client_uri,redirect_uris,auth_methods,jwks_uri,metadata,fetched_at,refetch_after,created_at,updated_at) VALUES(?,'cimd',?,?,?,?,?,?,?,?,?,?) ON CONFLICT(client_id) DO UPDATE SET client_name=excluded.client_name,client_uri=excluded.client_uri,redirect_uris=excluded.redirect_uris,auth_methods=excluded.auth_methods,jwks_uri=excluded.jwks_uri,metadata=excluded.metadata,fetched_at=excluded.fetched_at,refetch_after=excluded.refetch_after,updated_at=excluded.updated_at";
-        tx.conn().execute(sql, params![id,document.value["client_name"].as_str(),document.value["client_uri"].as_str(),serde_json::json!(document.redirect_uris).to_string(),serde_json::json!(document.methods).to_string(),document.value["jwks_uri"].as_str(),document.value.to_string(),tx.now(),tx.now().since(jiff::SignedDuration::from_secs(document.cache_seconds)),tx.now(),tx.now()])?;
-        OAuthClient::find_by_client_id(tx.conn(),&id)?.filter(|client|client.blocked_at.is_none()).ok_or(campfire_db::Error::RecordNotFound("OAuthClient"))
-    }).await.map_err(Error::internal)
+    app.db
+        .write(move |tx| document.into_client(&id, tx.now()).save(tx))
+        .await
+        .map(Some)
+        .map_err(Error::internal)
 }
 
 #[cfg(test)]

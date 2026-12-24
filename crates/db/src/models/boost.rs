@@ -3,10 +3,14 @@
 use rusqlite::{Connection, Row, params};
 
 use crate::database::Tx;
-use crate::error::{OptionalExt, Result};
+use crate::error::{Errors, OptionalExt, Result};
 use crate::models::Message;
 use crate::sql::{CachedStatements, query_all, query_one};
 use crate::time::Timestamp;
+
+/// The longest free text of a boost, and the longest icon name between a shortcode's colons.
+pub const CONTENT_LIMIT: usize = 16;
+pub const SHORTCODE_LIMIT: usize = 100;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Boost {
@@ -84,6 +88,26 @@ impl Boost {
         .or_not_found("Boost")
     }
 
+    /// Refuses content longer than an emoji, a few words or a `:shortcode:`. Callers check before
+    /// they take the writer, and [`Self::create`] checks again.
+    pub fn check_content(content: &str) -> Result<()> {
+        let content = campfire_richtext::ruby::strip(content);
+        let shortcode = content
+            .strip_prefix(':')
+            .and_then(|name| name.strip_suffix(':'))
+            .filter(|name| {
+                (1..=SHORTCODE_LIMIT).contains(&name.len())
+                    && name
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+            });
+        let mut errors = Errors::default();
+        if shortcode.is_none() {
+            errors.limit_length("content", Some(content), None, CONTENT_LIMIT);
+        }
+        errors.into_result()
+    }
+
     /// `message.boosts.create!(content:, booster:)`: touches the message (and so the room).
     pub fn create(
         tx: &mut Tx<'_>,
@@ -91,6 +115,7 @@ impl Boost {
         booster_id: i64,
         content: &str,
     ) -> Result<Self> {
+        Self::check_content(content)?;
         let content = tx
             .rich_text()
             .resolve_boost_content(tx.conn(), content)

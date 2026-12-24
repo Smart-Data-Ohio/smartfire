@@ -10,6 +10,7 @@ import type { BlockState } from "../../src/gen/BlockState.ts";
 import type { DirectoryPerson } from "../../src/gen/DirectoryPerson.ts";
 import type { PeopleDirectory } from "../../src/gen/PeopleDirectory.ts";
 import type { PersonProfile } from "../../src/gen/PersonProfile.ts";
+import type { SignInLink } from "../../src/gen/SignInLink.ts";
 import type { User } from "../../src/gen/User.ts";
 import { forbidden, notFound, ok, validation } from "../http.ts";
 import { type Agents, viewerManages } from "../s4/agents.ts";
@@ -22,7 +23,7 @@ export interface PeopleModule {
   readonly routes: readonly Route[];
 }
 
-/** The sign-in link the mock shows on someone else's page. */
+/** The sign-in link the mock makes for someone. */
 export function mockPersonTransferUrl(userId: number): string {
   return `http://localhost/session/transfers/mock-person-${userId}`;
 }
@@ -70,8 +71,7 @@ export function createPeople(
     return { people, users };
   };
 
-  /** `card` (`?card=1`, the hover card's read) leaves out the sign-in link: no link is minted. */
-  const profile = (userId: number, card = false): PersonProfile => {
+  const profile = (userId: number): PersonProfile => {
     const world = ctx.world();
     const user = world.users.get(userId);
 
@@ -82,7 +82,6 @@ export function createPeople(
     const active = person && user.status === "active";
     const other = userId !== VIEWER_ID;
     const presence = world.presence.get(userId);
-    const transferUrl = admin && active && !card ? mockPersonTransferUrl(userId) : null;
     const agent = user.agent === null ? null : agents.record(user.agent.agentId);
 
     return {
@@ -95,8 +94,7 @@ export function createPeople(
         : null,
       dndAllowed: active && other ? world.dndAllowed.has(userId) : null,
       emailAddress: admin && person ? emailOf(user) : null,
-      transferUrl,
-      transferQrSvg: transferUrl === null ? null : MOCK_TRANSFER_QR_SVG,
+      canCreateSignInLink: admin && active,
       canBan: admin && person && other,
       ignoredByMe: world.ignored.has(userId),
       canManageBot:
@@ -123,6 +121,22 @@ export function createPeople(
     });
 
     return ok(profile(userId));
+  };
+
+  /** `create_sign_in_link`: administrator, then an active person, then the password. */
+  const createSignInLink = (userId: number): SignInLink => {
+    if (!viewerIsAdmin()) throw forbidden("Not allowed");
+
+    if (!profile(userId).canCreateSignInLink) {
+      throw validation("person", "must be an active member");
+    }
+
+    requireSudo();
+
+    return {
+      transferUrl: mockPersonTransferUrl(userId),
+      transferQrSvg: MOCK_TRANSFER_QR_SVG,
+    };
   };
 
   /** `GET /blocks`: the people the viewer ignores, oldest first. */
@@ -174,8 +188,9 @@ export function createPeople(
         ok(setIgnored(firstId(request), false)),
       ),
       route("GET", /^\/people$/, () => ok(directory())),
-      route("GET", /^\/people\/(\d+)$/, (request) =>
-        ok(profile(firstId(request), request.query.get("card") === "1")),
+      route("GET", /^\/people\/(\d+)$/, (request) => ok(profile(firstId(request)))),
+      route("POST", /^\/people\/(\d+)\/sign_in_link$/, (request) =>
+        ok(createSignInLink(firstId(request))),
       ),
       route("POST", /^\/people\/(\d+)\/ban$/, (request) => setBanned(firstId(request), true)),
       route("DELETE", /^\/people\/(\d+)\/ban$/, (request) => setBanned(firstId(request), false)),

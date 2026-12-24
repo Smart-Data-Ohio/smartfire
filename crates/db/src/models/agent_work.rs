@@ -324,10 +324,11 @@ pub fn handoff_work(
     }
 }
 fn invalid<T>(errors: crate::Errors) -> Outcome<T> {
-    Outcome::Denied(ServiceResult::fail(
-        crate::slash_commands::sentence(errors.full_messages()),
-        422,
-    ))
+    Outcome::Denied(refusal(&errors))
+}
+/// An agent's answer to a refused save.
+pub fn refusal(errors: &crate::Errors) -> ServiceResult {
+    ServiceResult::fail(crate::slash_commands::sentence(errors.full_messages()), 422)
 }
 
 // The public batch reader checks live agent/user/grant/room state in one SELECT.

@@ -1,4 +1,5 @@
-//! Rails' individual enrollment commit boundaries, exercised through signed HTTP.
+//! Rails' individual enrollment commit boundaries, exercised through signed HTTP. The other
+//! sessions now end in one transaction, with their push subscriptions.
 use super::*;
 use campfire_db::{
     NewSession, NewUser, Session, TwoFactorBackupCode, TwoFactorCredential, TwoFactorSetupSecret,

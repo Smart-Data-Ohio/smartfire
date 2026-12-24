@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { PeopleDirectory } from "../../src/gen/PeopleDirectory.ts";
 import type { PersonProfile } from "../../src/gen/PersonProfile.ts";
+import type { SignInLink } from "../../src/gen/SignInLink.ts";
 import type { ThreadDetail } from "../../src/gen/ThreadDetail.ts";
 import type { Json } from "../json.ts";
 import { AGENT_IDS } from "../s4/agents.ts";
@@ -32,19 +33,25 @@ describe("the mock's people pages", () => {
     const { server } = harness();
     const profile = await get<PersonProfile>(server, `/api/v1/people/${USER_IDS.theo}`);
     expect(profile.emailAddress).toBe("theo@smartdata.example");
-    expect(profile.transferUrl).not.toBeNull();
-    expect(profile.transferQrSvg).not.toBeNull();
+    expect(profile.canCreateSignInLink).toBe(true);
     expect(profile.canBan).toBe(true);
     expect(profile.dndAllowed).not.toBeNull();
     expect(profile.status?.presence).toBe("online");
   });
 
-  it("leaves the sign-in link out of a card's read, and keeps the email", async () => {
+  it("makes a sign-in link for an administrator once they confirm, and none for a bot", async () => {
     const { server } = harness();
-    const card = await get<PersonProfile>(server, `/api/v1/people/${USER_IDS.theo}?card=1`);
-    expect(card.emailAddress).toBe("theo@smartdata.example");
-    expect(card.transferUrl).toBeNull();
-    expect(card.transferQrSvg).toBeNull();
+    const path = `/api/v1/people/${USER_IDS.theo}/sign_in_link`;
+
+    await send(server, "POST", "/__mock/lapse-sudo", { on: true });
+    await expectStatus(server, "POST", path, null, 403);
+    await send(server, "POST", "/__mock/lapse-sudo", { on: false });
+
+    const link = await expectStatus<SignInLink>(server, "POST", path, null, 200);
+
+    expect(link.transferUrl).toContain("/session/transfers/");
+    expect(link.transferQrSvg).toContain("<svg");
+    await expectStatus(server, "POST", `/api/v1/people/${BOT_ID}/sign_in_link`, null, 422);
   });
 
   it("offers no DND toggle or ban button on your own page", async () => {
@@ -53,7 +60,7 @@ describe("the mock's people pages", () => {
 
     expect(profile.dndAllowed).toBeNull();
     expect(profile.canBan).toBe(false);
-    expect(profile.transferUrl).not.toBeNull();
+    expect(profile.canCreateSignInLink).toBe(true);
   });
 
   it("gives bots and deactivated people no status", async () => {
@@ -117,7 +124,7 @@ describe("the mock's people pages", () => {
     const banned = await expectStatus<PersonProfile>(server, "POST", path, null, 200);
 
     expect(banned.user.status).toBe("banned");
-    expect(banned.transferUrl).toBeNull();
+    expect(banned.canCreateSignInLink).toBe(false);
     expect(banned.canBan).toBe(true);
 
     const directory = await get<PeopleDirectory>(server, "/api/v1/people");

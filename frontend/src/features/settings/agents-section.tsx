@@ -596,6 +596,7 @@ function TokenDialog({
           <TextField
             label="Token name"
             value={name}
+            maxLength={100}
             required
             autoComplete="off"
             placeholder="Laptop"

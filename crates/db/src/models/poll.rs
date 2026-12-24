@@ -20,6 +20,20 @@ pub const MAX_OPTIONS: usize = 10;
 /// `PollOption::LABEL_LIMIT`
 pub const LABEL_LIMIT: usize = 200;
 
+/// The distinct options a vote names, in order. `None` when it names more than a poll can have.
+pub fn ballot(option_ids: &[i64]) -> Option<Vec<i64>> {
+    let mut ids = Vec::new();
+    for id in option_ids {
+        if !ids.contains(id) {
+            if ids.len() == MAX_OPTIONS {
+                return None;
+            }
+            ids.push(*id);
+        }
+    }
+    Some(ids)
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Poll {
     pub id: i64,
@@ -289,12 +303,9 @@ impl Poll {
     /// be this poll's, a single-choice poll takes one, and a closed poll none. The poll is touched
     /// so the message's fragment cache key moves with every vote, and the card re-broadcast.
     pub fn cast_vote(&mut self, tx: &mut Tx<'_>, voter_id: i64, option_ids: &[i64]) -> Result<()> {
-        let mut ids: Vec<i64> = Vec::new();
-        for id in option_ids {
-            if !ids.contains(id) {
-                ids.push(*id);
-            }
-        }
+        let Some(ids) = ballot(option_ids) else {
+            return Err(invalid("base", "That option is not part of this poll"));
+        };
         let options: Vec<i64> = self
             .options(tx.conn())?
             .into_iter()
