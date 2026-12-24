@@ -6,6 +6,7 @@ use campfire_api_types::{FirstRunState, FirstRunSubmission};
 use campfire_db::{Account, FirstRun, PasswordDigest};
 use campfire_kit::{Ctx, Error, Result, StatusCode, format, halt};
 use campfire_people::controllers::auth::{self, ResponseMode};
+use campfire_runtime::active_storage::upload_limit_bytes;
 
 use super::presenters;
 use super::presenters::attachments::{self, Assignment, Record};
@@ -133,7 +134,8 @@ async fn set_up(c: &mut Ctx, submission: Submission, mode: ResponseMode) -> Resu
             "NOT NULL constraint failed: users.name"
         )));
     };
-    let avatar = avatar.stage(c.app()).await?;
+    let limit = upload_limit_bytes(c.app()).await? as u64;
+    let avatar = avatar.stage_with_limit(c.app(), limit).await?;
     let password_digest = match password {
         Some(password) => Some(
             PasswordDigest::hash(password, c.app().db.env().bcrypt_cost)

@@ -12,6 +12,9 @@ pub(crate) mod signed_out_contracts_tests;
 #[path = "email_address_tests.rs"]
 mod email_address_tests;
 #[cfg(test)]
+#[path = "join_limit_tests.rs"]
+mod join_limit_tests;
+#[cfg(test)]
 #[path = "password_reset_tests.rs"]
 mod password_reset_tests;
 

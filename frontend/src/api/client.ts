@@ -393,7 +393,10 @@ function readFailure(
 
     const fallback = new ServerError({
       status: response.status,
-      message: `The server answered ${response.status}`,
+      message:
+        response.status === 413
+          ? "That file is too large. Choose a smaller one."
+          : `The server answered ${response.status}`,
     });
 
     if (response.status === 401) {

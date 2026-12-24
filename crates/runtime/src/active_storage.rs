@@ -1538,6 +1538,7 @@ pub async fn limit_multipart_uploads(
             .extensions_mut()
             .insert(campfire_kit::body::MultipartFileLimits(vec![
                 ("attachment".into(), limit),
+                ("avatar".into(), limit),
                 ("workspace_icon[image]".into(), 256 * 1024),
                 (
                     "account[logo]".into(),

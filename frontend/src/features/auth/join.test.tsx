@@ -148,6 +148,37 @@ describe("the join code's page", () => {
     expect(assign).not.toHaveBeenCalled();
   });
 
+  it("says to wait after too many tries at a code, and lets the person try again", async () => {
+    const message = "Too many tries. Wait a few minutes, then open the join link again.";
+
+    vi.spyOn(auth, "joinPage").mockResolvedValueOnce({
+      kind: "error",
+      fieldErrors: { base: [message] },
+    });
+    await renderAuth(`/app/join/${MOCK_JOIN_CODE}`);
+
+    expect(await screen.findByText(message)).toBeTruthy();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("button", { name: "Create account" })).toBeTruthy();
+  });
+
+  it("says when the picture is too large, and keeps the form", async () => {
+    await renderAuth(`/app/join/${MOCK_JOIN_CODE}`);
+    await fill("Ada", "ada@example.com", "a passphrase");
+
+    const handle = network.server.handle.bind(network.server);
+
+    vi.spyOn(network.server, "handle").mockImplementation((request) =>
+      request.method === "POST" && request.path.startsWith("/api/v1/join/")
+        ? Promise.resolve({ status: 413, json: "" })
+        : handle(request),
+    );
+    await create();
+
+    expect(await screen.findByText("That file is too large. Choose a smaller one.")).toBeTruthy();
+    expect(field("Name")).toHaveProperty("value", "Ada");
+  });
+
   it("says a wrong code isn't a join link", async () => {
     await renderAuth("/app/join/wrong-code");
 
