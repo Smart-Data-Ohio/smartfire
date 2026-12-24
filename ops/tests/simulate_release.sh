@@ -12,8 +12,9 @@
 #
 #   PREVIOUS   a deployed Rust image (local tag), e.g. the current production one
 #   CANDIDATE  an image built from this checkout with no pending migrations
-#   MIGRATING  the same, built with one extra example migration and its blessed
-#              schema files (never committed). For example:
+#   MIGRATING  a release image with one or more migrations CANDIDATE doesn't have,
+#              or CANDIDATE built with an example one and its blessed schema
+#              files (never committed). For example:
 #                git worktree add ../mig && cd ../mig
 #                $EDITOR crates/db/migrations/<VERSION>_<name>.sql
 #                CAMPFIRE_SCHEMA_DUMP=write cargo test -p campfire_db --lib schema::tests::schema_files
@@ -96,6 +97,11 @@ cat > "$SIM/bin/curl" <<'EOF'
 # HTTP port is published on 127.0.0.1:18443. SIM_UNHEALTHY=1 reports 503 (a
 # front-door fault) while the candidate really runs, jobs and all.
 if [ "${SIM_UNHEALTHY:-0}" = 1 ]; then printf 503; exit 0; fi
+# check-frontend.py reads the public pages and assets; the address comes last, after --url.
+url="${!#}"
+case " $* " in
+  *" --url "*) exec "$REAL_CURL" "${@:1:$#-1}" "${url/https:/http:}" --connect-to ::127.0.0.1:18443 ;;
+esac
 exec "$REAL_CURL" -s -o /dev/null -w '%{http_code}' --max-time 10 http://127.0.0.1:18443/up
 EOF
 cat > "$SIM/bin/systemctl" <<'EOF'
@@ -108,6 +114,7 @@ if [ "${1:-}" = -u ]; then echo 0; else exec /usr/bin/id "$@"; fi
 EOF
 chmod +x "$SIM/bin/"*
 grep -v '^#' "$ROOT/parity/.env.reference" | grep . > "$SIM/app.env"
+echo 'SMARTFIRE_SETUP_CODE=simulation-setup-code' >> "$SIM/app.env"
 
 export PATH="$SIM/bin:$PATH" REGISTRY_HOST=127.0.0.1:5000 STATE_ROOT="$SIM/state" \
   LOCK_FILE="$SIM/release.lock" ALLOW_BACKUP_WINDOW=1 FEED_DRAIN_TIMEOUT=5 \
@@ -182,9 +189,9 @@ expect a 0 "$CANDIDATE" preflight freeze cutover finish
 [ "$(result a '.applied | length' live-migration-result.json)" = 0 ] || fail "A applied migrations"
 serving "$CANDIDATE" "A is not serving the candidate"
 
-say "B: release MIGRATING over CANDIDATE (one migration, strict boot afterwards)"
+say "B: release MIGRATING over CANDIDATE (its migrations, strict boot afterwards)"
 expect b 0 "$MIGRATING" preflight freeze cutover finish
-[ "$(result b '.migrations | length' rehearsal-result.json)" = 1 ] || fail "B rehearsal did not migrate"
+[ "$(result b '.migrations | length' rehearsal-result.json)" -ge 1 ] || fail "B rehearsal did not migrate"
 [ "$(result b '.matches_rehearsal' live-migration-result.json)" = true ] || fail "B live != rehearsal"
 serving "$MIGRATING" "B is not serving the migrated database"
 migrated_versions="$(sqlite3 -readonly "$(db)" 'select count(*) from schema_migrations')"
