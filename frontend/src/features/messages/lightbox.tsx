@@ -3,7 +3,8 @@ import type { Attachment } from "../../gen/Attachment.ts";
 import { Button } from "../../ui/button.tsx";
 import { Dialog } from "../../ui/dialog.tsx";
 import { IconButton } from "../../ui/icon-button.tsx";
-import { download, formatBytes } from "./format.ts";
+import { openFile, saveUrl } from "../files/save-file.ts";
+import { formatBytes } from "./format.ts";
 
 interface LightboxProps {
   /** The message's images, in order; the lightbox steps between them. */
@@ -75,17 +76,13 @@ export default function Lightbox({
         .join(" · ")}
       footer={
         <>
-          <Button
-            variant="ghost"
-            icon="external-link"
-            onClick={() => window.open(attachment.url, "_blank", "noopener")}
-          >
+          <Button variant="ghost" icon="external-link" onClick={() => openFile(attachment)}>
             Open original
           </Button>
           <Button
             variant="primary"
             icon="download"
-            onClick={() => download(attachment.downloadUrl, attachment.filename)}
+            onClick={() => saveUrl(attachment.downloadUrl, attachment.filename)}
           >
             Download
           </Button>

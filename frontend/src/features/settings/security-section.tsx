@@ -11,6 +11,7 @@ import { Button } from "../../ui/button.tsx";
 import { Dialog } from "../../ui/dialog.tsx";
 import { TextField } from "../../ui/text-field.tsx";
 import { toast } from "../../ui/toast-store.ts";
+import { saveBlob } from "../files/save-file.ts";
 import { PaneError, PaneListSkeleton } from "../panes/pane-states.tsx";
 import { useNow } from "../threads/use-now.ts";
 import { reauthLabel, rememberedMeta, svgDataUrl, twoFactorSince } from "./settings-format.ts";
@@ -463,14 +464,8 @@ function CodesDialog({
     );
   };
 
-  const download = () => {
-    const link = document.createElement("a");
-
-    link.href = URL.createObjectURL(new Blob([`${text}\n`], { type: "text/plain" }));
-    link.download = "backup-codes.txt";
-    link.click();
-    URL.revokeObjectURL(link.href);
-  };
+  const download = () =>
+    saveBlob(new Blob([`${text}\n`], { type: "text/plain" }), "backup-codes.txt");
 
   return (
     <Dialog
