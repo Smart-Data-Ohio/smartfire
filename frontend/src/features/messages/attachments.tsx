@@ -4,8 +4,9 @@ import { lazyForUpdate as lazy } from "../../service-worker/lazy.ts";
 import type { PendingAttachment } from "../../store/model.ts";
 import { IconButton } from "../../ui/icon-button.tsx";
 import { Icon } from "../../ui/icons/icon.tsx";
+import { saveUrl } from "../files/save-file.ts";
 import { FileSpoiler, SpoilerCover } from "./file-spoiler.tsx";
-import { download, fileIcon, fileKind, fitWithin, formatBytes } from "./format.ts";
+import { fileIcon, fileKind, fitWithin, formatBytes } from "./format.ts";
 
 /** The lightbox loads the first time someone opens an image. */
 const Lightbox = lazy(() => import("./lightbox.tsx"));
@@ -100,7 +101,7 @@ function ImageFrame({
           label={`Download ${attachment.filename}`}
           size="sm"
           tooltipPlacement="bottom"
-          onClick={() => download(attachment.downloadUrl, attachment.filename)}
+          onClick={() => saveUrl(attachment.downloadUrl, attachment.filename)}
         />
         <IconButton
           icon="external-link"
@@ -179,7 +180,7 @@ function FileAttachment({ attachment }: { readonly attachment: Attachment }) {
           icon="download"
           label={`Download ${attachment.filename}`}
           size="sm"
-          onClick={() => download(attachment.downloadUrl, attachment.filename)}
+          onClick={() => saveUrl(attachment.downloadUrl, attachment.filename)}
         />
       </div>
       {audio ? (

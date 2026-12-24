@@ -10,6 +10,7 @@ import { Skeleton } from "../../ui/skeleton.tsx";
 import { TextField } from "../../ui/text-field.tsx";
 import { toast } from "../../ui/toast-store.ts";
 import { Toaster } from "../../ui/toast.tsx";
+import { saveBlob } from "../files/save-file.ts";
 import { svgDataUrl } from "../settings/settings-format.ts";
 import "./two-factor-setup.css";
 
@@ -482,14 +483,8 @@ function CodesStep({ titleId, codes, signedOut, onDone }: CodesStepProps) {
     );
   };
 
-  const download = () => {
-    const link = document.createElement("a");
-
-    link.href = URL.createObjectURL(new Blob([`${text}\n`], { type: "text/plain" }));
-    link.download = "smartfire-backup-codes.txt";
-    link.click();
-    URL.revokeObjectURL(link.href);
-  };
+  const download = () =>
+    saveBlob(new Blob([`${text}\n`], { type: "text/plain" }), "smartfire-backup-codes.txt");
 
   return (
     <>

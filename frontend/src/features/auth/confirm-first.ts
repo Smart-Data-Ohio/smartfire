@@ -1,6 +1,7 @@
 import { type MouseEvent, useEffect, useMemo, useRef } from "react";
 import { actions } from "../../sync/runtime.ts";
 import { toast } from "../../ui/toast-store.ts";
+import { saveUrl } from "../files/save-file.ts";
 import { pageExit } from "./auth-navigation.ts";
 
 /** The action under way, if any: a second click waits for it rather than going twice. */
@@ -182,20 +183,8 @@ export function confirmLink(event: MouseEvent<HTMLAnchorElement>, signal?: Abort
   const { href, download } = event.currentTarget;
   const saves = event.currentTarget.hasAttribute("download");
 
-  void confirmThen(() => (saves ? save(href, download) : pageExit.assign(href)), {
+  void confirmThen(() => (saves ? saveUrl(href, download) : pageExit.assign(href)), {
     stays: saves,
     signal,
   });
-}
-
-/** Saves `href` as the link would have (a download, named `name` when it sets one). */
-function save(href: string, name: string): void {
-  const link = document.createElement("a");
-
-  link.href = href;
-  link.download = name;
-  link.hidden = true;
-  document.body.append(link);
-  link.click();
-  link.remove();
 }

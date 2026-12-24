@@ -46,6 +46,17 @@ describe("service worker request policy", () => {
     expect(policy("/google/callback.json/more", "GET", "navigate")).toBe("navigation");
   });
 
+  it("leaves opening and downloading an uploaded file to the browser", () => {
+    for (const path of [
+      "/rails/active_storage/blobs/redirect/signed/report.md?disposition=attachment",
+      "/rails/active_storage/disk/signed/report.md",
+    ]) {
+      expect(policy(path, "GET", "navigate")).toBe("network");
+    }
+
+    expect(policy("/rails/elsewhere", "GET", "navigate")).toBe("navigation");
+  });
+
   it("passes foreign origins, writes, shells and private requests through", () => {
     expect(policy("https://elsewhere.test/assets/application-12345678.js")).toBe("network");
     expect(policy("/app/assets/index-abcd1234.js", "POST")).toBe("network");

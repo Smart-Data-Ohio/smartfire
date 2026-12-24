@@ -1,0 +1,179 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { removeToast, toastSnapshot } from "../../ui/toast-store.ts";
+import { saveBlob, saveUrl } from "./save-file.ts";
+
+const URL_PATH = "/rails/active_storage/blobs/redirect/signed/notes.md?disposition=attachment";
+
+const share = vi.fn<(data: ShareData) => Promise<void>>();
+
+const canShare = vi.fn<(data: ShareData) => boolean>();
+
+const fetched = vi.fn<typeof fetch>();
+
+let clicked: { readonly href: string; readonly download: string }[] = [];
+
+/** The browser the page runs in: `standalone` is only ever set by WebKit. */
+function browser(facts: { readonly standalone?: boolean; readonly maxTouchPoints: number }): void {
+  const all = { canShare, share, standalone: undefined, ...facts };
+
+  for (const [name, value] of Object.entries(all)) {
+    Object.defineProperty(navigator, name, { configurable: true, value });
+  }
+}
+
+function attachment(body = "# Notes\n"): Response {
+  return new Response(body, {
+    headers: { "Content-Type": "text/markdown", "Content-Disposition": "attachment" },
+  });
+}
+
+function sharedFile(call = 0): File | undefined {
+  return share.mock.calls[call]?.[0].files?.[0];
+}
+
+const titles = () => toastSnapshot().map((record) => record.title);
+
+beforeEach(() => {
+  clicked = [];
+  share.mockReset().mockResolvedValue();
+  canShare.mockReset().mockReturnValue(true);
+  fetched.mockReset().mockImplementation(() => Promise.resolve(attachment()));
+  vi.stubGlobal("fetch", fetched);
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function click(
+    this: HTMLAnchorElement,
+  ) {
+    clicked.push({ href: this.getAttribute("href") ?? "", download: this.download });
+  });
+});
+
+afterEach(() => {
+  for (const name of ["canShare", "share", "standalone", "maxTouchPoints"]) {
+    Reflect.deleteProperty(navigator, name);
+  }
+
+  for (const { id } of toastSnapshot()) {
+    removeToast(id);
+  }
+
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe("saving a file", () => {
+  it.each([
+    ["a desktop browser", { maxTouchPoints: 0 }],
+    ["a phone's browser", { maxTouchPoints: 5, standalone: false }],
+    ["an installed app outside iOS", { maxTouchPoints: 5 }],
+    ["a Mac Dock app", { maxTouchPoints: 0, standalone: true }],
+  ])("follows a download link in %s", (_name, facts) => {
+    browser(facts);
+    saveUrl(URL_PATH, "notes.md");
+
+    expect(clicked).toEqual([{ href: URL_PATH, download: "notes.md" }]);
+    expect(document.querySelector("a[download]")).toBeNull();
+    expect(fetched).not.toHaveBeenCalled();
+    expect(share).not.toHaveBeenCalled();
+  });
+
+  describe("in an iPhone Home Screen app", () => {
+    beforeEach(() => browser({ maxTouchPoints: 5, standalone: true }));
+
+    it("opens the share sheet with the file alone, and follows no link", async () => {
+      saveUrl(URL_PATH, "notes.md");
+      await vi.waitFor(() => expect(share).toHaveBeenCalledOnce());
+
+      const file = sharedFile();
+
+      expect(Object.keys(share.mock.calls[0]?.[0] ?? {})).toEqual(["files"]);
+      expect(file?.name).toBe("notes.md");
+      expect(file?.type).toBe("text/markdown");
+      await expect(file?.text()).resolves.toBe("# Notes\n");
+      expect(clicked).toEqual([]);
+      expect(titles()).toEqual([]);
+    });
+
+    it("names an unnamed file as the server does", async () => {
+      fetched.mockResolvedValue(
+        new Response("a,b\n", {
+          headers: { "Content-Disposition": 'attachment; filename="audit-log-20261224.csv"' },
+        }),
+      );
+      saveUrl("/account/audit_log.csv", "");
+      await vi.waitFor(() => expect(share).toHaveBeenCalledOnce());
+
+      expect(sharedFile()?.name).toBe("audit-log-20261224.csv");
+    });
+
+    it("shares a file the page made", async () => {
+      saveBlob(new Blob(["one\n"], { type: "text/plain" }), "backup-codes.txt");
+      await vi.waitFor(() => expect(share).toHaveBeenCalledOnce());
+
+      expect(sharedFile()?.name).toBe("backup-codes.txt");
+      expect(clicked).toEqual([]);
+    });
+
+    it("says nothing when the person closes the sheet", async () => {
+      share.mockRejectedValue(new DOMException("Closed", "AbortError"));
+      saveUrl(URL_PATH, "notes.md");
+      await vi.waitFor(() => expect(share).toHaveBeenCalledOnce());
+      await Promise.resolve();
+
+      expect(titles()).toEqual([]);
+    });
+
+    it("offers a second tap when the first no longer counts", async () => {
+      share.mockRejectedValueOnce(new DOMException("Too late", "NotAllowedError"));
+      saveUrl(URL_PATH, "notes.md");
+      await vi.waitFor(() => expect(titles()).toEqual(["notes.md is ready"]));
+
+      toastSnapshot()[0]?.action?.onClick();
+      await vi.waitFor(() => expect(share).toHaveBeenCalledTimes(2));
+
+      expect(sharedFile(1)).toBe(sharedFile(0));
+      expect(fetched).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+      ["a refused request", () => Promise.resolve(new Response("", { status: 404 }))],
+      ["a sign-in page", () => Promise.resolve(new Response("<html>"))],
+      ["a lost connection", () => Promise.reject(new TypeError("Load failed"))],
+    ])("shares nothing and says so after %s", async (_name, answer) => {
+      fetched.mockImplementation(answer);
+      saveUrl(URL_PATH, "notes.md");
+      await vi.waitFor(() => expect(titles()).toEqual(["Couldn't download notes.md"]));
+
+      expect(share).not.toHaveBeenCalled();
+    });
+
+    it("says so when the device can't share the file", async () => {
+      canShare.mockReturnValue(false);
+      saveUrl(URL_PATH, "notes.md");
+      await vi.waitFor(() => expect(titles()).toEqual(["This device can't save notes.md"]));
+
+      expect(share).not.toHaveBeenCalled();
+    });
+
+    it("fetches a slow file once however often it's tapped, and says it's coming", async () => {
+      vi.useFakeTimers();
+
+      const answer = Promise.withResolvers<Response>();
+
+      fetched.mockReturnValue(answer.promise);
+      saveUrl(URL_PATH, "notes.md");
+      saveUrl(URL_PATH, "notes.md");
+      vi.advanceTimersByTime(600);
+      expect(titles()).toEqual(["Getting notes.md"]);
+
+      vi.useRealTimers();
+      answer.resolve(attachment());
+      await vi.waitFor(() => expect(share).toHaveBeenCalledOnce());
+
+      expect(fetched).toHaveBeenCalledOnce();
+      expect(toastSnapshot().every((record) => record.closing)).toBe(true);
+
+      saveUrl(URL_PATH, "notes.md");
+      await vi.waitFor(() => expect(fetched).toHaveBeenCalledTimes(2));
+    });
+  });
+});

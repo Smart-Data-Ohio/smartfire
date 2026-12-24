@@ -3,6 +3,7 @@ import type { TemplatePreview } from "../../gen/TemplatePreview.ts";
 import type { TemplateRoom } from "../../gen/TemplateRoom.ts";
 import { templates } from "../../sync/admin.ts";
 import { Button } from "../../ui/button.tsx";
+import { saveBlob } from "../files/save-file.ts";
 import { SettingsGroup, SettingsPage } from "../settings/settings-parts.tsx";
 import { AdministratorsOnly, useAdmin } from "./admin-parts.tsx";
 import "./templates.css";
@@ -141,18 +142,10 @@ function TemplatesForm() {
     try {
       const template = await templates.export();
 
-      const url = URL.createObjectURL(
+      saveBlob(
         new Blob([JSON.stringify(template, null, 2)], { type: "application/json" }),
+        "smartfire-template-v1.json",
       );
-
-      const link = document.createElement("a");
-
-      link.href = url;
-      link.download = "smartfire-template-v1.json";
-      link.click();
-      const revoke = URL.revokeObjectURL;
-
-      setTimeout(() => revoke(url), 1000);
       setExportState("success");
     } catch (error) {
       setExportState("idle");
