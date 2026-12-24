@@ -1,7 +1,8 @@
 name: Frontend
 
-# The required Frontend job reports on every PR and main push. It runs format, lint, typecheck,
-# Vitest and a production build for frontend inputs, then embeds that dist in crates/spa.
+# The required Frontend job reports on every PR and main push. For frontend inputs it requires
+# format, lint, typecheck, Vitest, a production build embedded in crates/spa, and the preview
+# browser tests, which run side by side in the jobs above it.
 # The mock e2e server uses Vite and the in-memory backend; it does not compile Rust.
 # Five advisory browser shards run only when those inputs change.
 
@@ -21,23 +22,49 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  frontend:
-    name: Frontend
+  changes:
+    name: Frontend changes
     runs-on: ubuntu-latest
     permissions:
       contents: read
-    timeout-minutes: 15
+    timeout-minutes: 5
     outputs:
       run: ${{ steps.scope.outputs.run }}
-    defaults:
-      run:
-        working-directory: frontend
     steps:
-      # The history is for the PR diff; blobs are fetched only for the sparse paths checked out.
+      # The history is for the PR diff; only the detector's own files are fetched.
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+
+      - name: Decide whether the frontend checks are needed
+        id: scope
+        env:
+          PATTERN: '^(frontend/|crates/spa/|crates/api_types/|crates/rails_compat/src/unicode_tables\.json$|vectors/unicode_casing_parity\.json$|\.github/workflows/frontend\.yml$|\.github/scripts/)'
+        run: python3 .github/scripts/check-paths.py
+
+  unit:
+    name: Frontend unit tests (${{ matrix.shard }}/${{ strategy.job-total }})
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [ 1, 2, 3, 4 ]
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
           filter: blob:none
           persist-credentials: false
           # Cone mode also brings the root's files (Cargo.toml, Cargo.lock, rust-toolchain.toml).
@@ -49,15 +76,7 @@ jobs:
             .cargo
             vectors
 
-      - name: Decide whether the frontend checks are needed
-        id: scope
-        working-directory: .
-        env:
-          PATTERN: '^(frontend/|crates/spa/|crates/api_types/|crates/rails_compat/src/unicode_tables\.json$|vectors/unicode_casing_parity\.json$|\.github/workflows/frontend\.yml$|\.github/scripts/)'
-        run: python3 .github/scripts/check-paths.py
-
       - name: Set up Node
-        if: steps.scope.outputs.run == 'true'
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: 24
@@ -65,7 +84,6 @@ jobs:
 
       # The pnpm version comes from frontend/package.json's packageManager field.
       - name: Set up pnpm
-        if: steps.scope.outputs.run == 'true'
         uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
         with:
           package_json_file: frontend/package.json
@@ -73,33 +91,71 @@ jobs:
           cache_dependency_path: frontend/pnpm-lock.yaml
 
       - name: Install dependencies
-        if: steps.scope.outputs.run == 'true'
+        run: pnpm install --frozen-lockfile
+
+      - name: Unit tests (Vitest)
+        env:
+          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+        run: pnpm test --shard="$SHARD"
+
+  build:
+    name: Frontend lint, types and build
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          filter: blob:none
+          persist-credentials: false
+          # Cone mode also brings the root's files (Cargo.toml, Cargo.lock, rust-toolchain.toml).
+          sparse-checkout: |
+            frontend
+            .github/workflows/frontend.yml
+            .github/scripts
+            crates
+            .cargo
+            vectors
+
+      - name: Set up Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      # The pnpm version comes from frontend/package.json's packageManager field.
+      - name: Set up pnpm
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        with:
+          package_json_file: frontend/package.json
+          cache: true
+          cache_dependency_path: frontend/pnpm-lock.yaml
+
+      - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
       - name: Format (Oxfmt)
-        if: steps.scope.outputs.run == 'true'
         run: pnpm format:check
 
       - name: Lint (Oxlint)
-        if: steps.scope.outputs.run == 'true'
         run: pnpm lint
 
       - name: Type-check (tsc)
-        if: steps.scope.outputs.run == 'true'
         run: pnpm typecheck
 
-      - name: Unit tests (Vitest)
-        if: steps.scope.outputs.run == 'true'
-        run: pnpm test
-
       - name: Build (vite build)
-        if: steps.scope.outputs.run == 'true'
         run: pnpm build
 
       # Vite's manifest names the entry chunks and the chunks they import statically, i.e. what a
       # first visit downloads; each is reported with its CSS. Lazy chunks are left out.
       - name: Report bundle sizes
-        if: steps.scope.outputs.run == 'true'
         run: |
           set -euo pipefail
           {
@@ -128,24 +184,64 @@ jobs:
 
       # The nightly and components rust-toolchain.toml pins, as everywhere else in CI.
       - name: Set up Rust
-        if: steps.scope.outputs.run == 'true'
         working-directory: .
         run: rustup toolchain install && rustc -vV
 
       # crates/spa's build script embeds the dist just built (an SPA_DIST without an index.html
       # fails the build); its tests check the embedded table, encodings and the shell against it.
       - name: Embed the build (cargo test -p campfire_spa)
-        if: steps.scope.outputs.run == 'true'
         working-directory: .
         env:
           SPA_DIST: frontend/dist
           CARGO_TERM_COLOR: always
         run: cargo test -p campfire_spa --locked -j 4
 
+  preview:
+    name: Frontend preview
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          filter: blob:none
+          persist-credentials: false
+          # Cone mode also brings the root's files (Cargo.toml, Cargo.lock, rust-toolchain.toml).
+          sparse-checkout: |
+            frontend
+            .github/workflows/frontend.yml
+            .github/scripts
+            crates
+            .cargo
+            vectors
+
+      - name: Set up Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      # The pnpm version comes from frontend/package.json's packageManager field.
+      - name: Set up pnpm
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        with:
+          package_json_file: frontend/package.json
+          cache: true
+          cache_dependency_path: frontend/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
       # The runner image usually has the shell's system libraries (it ships Chrome). Fetching
       # them with apt only when the shell can't start keeps a slow mirror off the critical path.
       - name: Install the preview browser
-        if: steps.scope.outputs.run == 'true'
         run: |
           set -euo pipefail
           pnpm exec playwright install --only-shell chromium
@@ -155,13 +251,12 @@ jobs:
           fi
 
       - name: Playwright (production preview and installed app)
-        if: steps.scope.outputs.run == 'true'
         env:
           PLAYWRIGHT_HTML_OPEN: never
         run: pnpm test:e2e
 
       - name: Keep a failed preview report
-        if: ${{ failure() && steps.scope.outputs.run == 'true' }}
+        if: ${{ failure() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: playwright-preview-report
@@ -171,10 +266,36 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
-  # Each shard owns one mock server and runs one browser worker.
+  # Required by name in the branch ruleset, so it always reports: it passes when every job above
+  # succeeded, or when the change touched no frontend input and all of them were skipped.
+  frontend:
+    name: Frontend
+    needs: [changes, unit, build, preview]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    timeout-minutes: 5
+    steps:
+      - name: Gate on every frontend job
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          RUN: ${{ needs.changes.outputs.run }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+          results = {job: value["result"] for job, value in json.loads(os.environ["NEEDS"]).items()}
+          print("\n".join(f"{job}: {result}" for job, result in results.items()))
+          expected = "success" if os.environ["RUN"] == "true" else "skipped"
+          if expected == "skipped":
+              print("No frontend inputs changed: the frontend jobs were intentionally skipped.")
+          sys.exit(results.pop("changes") != "success"
+                   or any(result != expected for result in results.values()))
+          PY
+
+  # Advisory: outside the Frontend gate. Each shard owns its mock servers and browser workers.
   e2e:
-    needs: frontend
-    if: needs.frontend.outputs.run == 'true'
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     name: Frontend e2e (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-latest
     permissions:

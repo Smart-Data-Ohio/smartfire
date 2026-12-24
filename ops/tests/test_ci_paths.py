@@ -93,7 +93,7 @@ class PathScopeTest(unittest.TestCase):
 
     def test_frontend_mock_server_needs_no_rust_crates(self):
         frontend = yaml_json((ROOT / ".github/workflows/frontend.yml").read_text())
-        scope = next(step for step in frontend["jobs"]["frontend"]["steps"] if step.get("id") == "scope")
+        scope = next(step for step in frontend["jobs"]["changes"]["steps"] if step.get("id") == "scope")
         for path, expected in [("frontend/mock/vite-plugin.ts", "run=true"),
                                ("crates/spa/build.rs", "run=true"),
                                ("crates/runtime/src/lib.rs", "run=false"),

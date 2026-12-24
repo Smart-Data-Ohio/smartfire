@@ -125,8 +125,8 @@ expensive steps internally so their check names still appear.
 
 - `Rust port` aggregates two nextest shards, clippy/binaries/doctests and the frozen-seed check.
   Main pushes run all Rust checks. PRs select them by Rust, Cargo, CI, asset and fixture inputs.
-- `Frontend` runs lint, typecheck, Vitest, a build and `crates/spa` tests with that dist.
-  Three separate e2e shards run the Vite mock server and production-preview tests.
+- `Frontend` aggregates four Vitest shards, lint and typecheck, a build and `crates/spa` tests with
+  that dist, and the production-preview tests. Five advisory e2e shards run the Vite mock server.
 - `GitHub Actions audit` runs actionlint and zizmor for `.github` changes.
 - `Huddle authorization gateway` tests gateway and media inputs.
 - `Ops scripts` tests release, deployment and backup scripts and their workflows.
