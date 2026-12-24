@@ -63,7 +63,8 @@ fn load(conn: &Connection, viewer: i64, id: Option<i64>, now: Timestamp) -> Resu
                     })
                 })
                 .transpose()?;
-            let live: bool = field(row, "live")?;
+            let setting: String = field(row, "presence_setting")?;
+            let live = field(row, "live")? && setting != "invisible";
             let online = user.is_active()
                 && if user.is_bot() && agent.is_some() {
                     field::<Option<Timestamp>>(row, "agent_suspended_at")?
@@ -73,10 +74,9 @@ fn load(conn: &Connection, viewer: i64, id: Option<i64>, now: Timestamp) -> Resu
                 } else {
                     live
                 };
-            let setting: String = field(row, "presence_setting")?;
             let presence = if user.is_bot() && agent.is_some() {
                 if online { "agent" } else { "offline" }
-            } else if setting == "invisible" || !live {
+            } else if !live {
                 "offline"
             } else if setting == "dnd" {
                 "dnd"

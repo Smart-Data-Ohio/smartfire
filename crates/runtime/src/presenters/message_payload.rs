@@ -35,7 +35,10 @@ pub fn message(p: &Presenter<'_>, message: &Message, viewer: &User, base: &str) 
     )? {
         result["sticker"] = json!(sticker);
     }
-    if let Some(id) = message.thread_id {
+    // A thread's default name quotes its first message, so the thread facts take read access too.
+    if let Some(id) = message.thread_id
+        && reads_room(p, viewer.id, message.room_id)?
+    {
         let record = payload_thread(p, id)?;
         result["thread_context"] = thread(p, &record, viewer, base)?;
     }
@@ -49,6 +52,7 @@ pub fn message(p: &Presenter<'_>, message: &Message, viewer: &User, base: &str) 
     };
     if let Some(summary) = summary
         && thread_payload_readable(p, &summary, viewer.id)?
+        && reads_room(p, viewer.id, message.room_id)?
     {
         result["thread_summary"] = thread(p, &summary, viewer, base)?;
     }
@@ -206,6 +210,16 @@ fn quoted_content_visible(p: &Presenter<'_>, source: &Message, viewer: i64) -> R
     let visible = campfire_db::message_quote::content_visible(p.conn, source, viewer)?;
     p.quoted_places.borrow_mut().insert(place, visible);
     Ok(visible)
+}
+
+/// `agent_access::reads_room`, asked once for each room.
+fn reads_room(p: &Presenter<'_>, viewer: i64, room_id: i64) -> Result<bool> {
+    if let Some(&reads) = p.read_rooms.borrow().get(&(viewer, room_id)) {
+        return Ok(reads);
+    }
+    let reads = campfire_db::models::agent_access::reads_room(p.conn, viewer, room_id)?;
+    p.read_rooms.borrow_mut().insert((viewer, room_id), reads);
+    Ok(reads)
 }
 
 fn payload_room(p: &Presenter<'_>, id: i64) -> Result<campfire_db::Room> {

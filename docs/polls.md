@@ -41,5 +41,5 @@ conditional GETs converge on every ballot.
 ## Agent API
 
 Agents with `post_messages` create polls and read live results through
-the agent API and MCP; see [AI agents](agents.md#polls). Both creation
-and reads use the posting grant. Agents cannot vote.
+the agent API and MCP; see [AI agents](agents.md#polls). Reading a poll
+someone else created also takes `read_messages`. Agents cannot vote.

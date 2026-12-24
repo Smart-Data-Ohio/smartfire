@@ -387,7 +387,20 @@ async fn spa_api_events_list_and_details_match_every_classic_presenter_fact() {
                 );
                 assert_eq!(detail["calendarCopy"], user_id == DAVID);
                 assert_eq!(detail["event"]["venue"]["member"], user_id == DAVID);
-                assert_eq!(detail["event"]["venue"]["liveUser"], "David");
+                // Who is live in a private stage is for its members.
+                let live = if user_id == DAVID {
+                    json!("David")
+                } else {
+                    Value::Null
+                };
+                assert_eq!(detail["event"]["venue"]["liveUser"], live);
+                let row = list["upcoming"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|row| row["id"] == LAUNCH)
+                    .unwrap();
+                assert_eq!(row["venue"]["liveUser"], live);
             }
         }
     }

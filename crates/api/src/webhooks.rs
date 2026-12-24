@@ -538,11 +538,13 @@ async fn deliver(
 
 async fn render_message(c: &mut Ctx, message: Message) -> Result {
     let app = c.app().clone();
-    let message = c
+    let mut message = c
         .app()
         .db
         .read(move |conn| dto::message(conn, &app, &message))
         .await
         .map_err(db_error)?;
+    // Cards show what a link points at, which the URL's holder may not be able to read.
+    message.cards.clear();
     c.json(StatusCode::OK, &message)
 }

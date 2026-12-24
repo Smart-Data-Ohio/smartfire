@@ -244,7 +244,7 @@ async fn channel_webhook_json_wait_sync_unread_and_digest() {
     let mut sync = Sync::connect(addr, &kevin.cookie_header(), &[format!("room:{HQ}")]).await;
     sync.welcome().await;
     let mut guest = a.anonymous();
-    let payload = json!({"content":"Release **ready** @[Kevin]", "username":"Build server", "embeds":[{"title":"Release", "url":"https://example.test/release", "color":16777215,"fields":[{"name":"Status","value":"Passed","inline":true}],"footer":{"text":"CI"},"timestamp":"2026-10-11T17:00:00Z"}]});
+    let payload = json!({"content":format!("Release **ready** @[Kevin] <@{KEVIN}> @here"), "username":"Build server", "embeds":[{"title":"Release", "url":"https://example.test/release", "color":16777215,"fields":[{"name":"Status","value":"Passed","inline":true}],"footer":{"text":"CI"},"timestamp":"2026-10-11T17:00:00Z"}]});
     let response = guest
         .send(json_body(Method::POST, &execute(&hook, true), &payload))
         .await;
@@ -268,14 +268,18 @@ async fn channel_webhook_json_wait_sync_unread_and_digest() {
     published["cardsAsOf"] = message["cardsAsOf"].clone();
     assert_eq!(published, message);
     let message_id = message["id"].as_i64().unwrap();
+    let rich_text = a.db().env().rich_text.clone();
     a.db()
         .read(move |conn| {
-            let item = campfire_db::ActivityItem::find_by_user_and_source(
-                conn, KEVIN, "Message", message_id,
-            )?
-            .expect("mention notification");
-            assert_eq!(item.event_type, "mention");
-            assert!(item.unread());
+            let message = campfire_db::Message::find(conn, message_id)?;
+            assert!(message.mentionees(conn, &*rich_text)?.is_empty());
+            assert!(
+                campfire_db::ActivityItem::find_by_user_and_source(
+                    conn, KEVIN, "Message", message_id,
+                )?
+                .is_none(),
+                "a webhook post names people without mentioning them"
+            );
             Ok(())
         })
         .await
@@ -866,4 +870,52 @@ async fn channel_webhook_survives_room_settings_without_joining_the_roster() {
     let detail: api::RoomDetail = parse(&admin.send(get(&format!("/api/v1/rooms/{room}"))).await);
     assert_eq!(detail.member_count, 2);
     assert_eq!(detail.member_preview_ids.len(), 2);
+}
+
+#[tokio::test]
+async fn channel_webhook_wait_reply_has_no_card_for_a_linked_message() {
+    let a = app(true)
+        .await
+        .expect("restored seed")
+        .without_job_runner()
+        .await;
+    let hook = setup(&a, HQ).await;
+    let linked = a
+        .db()
+        .write(|tx| {
+            campfire_db::Message::create(
+                tx,
+                campfire_db::NewMessage {
+                    room_id: HQ,
+                    creator_id: DAVID,
+                    markdown_source: Some("Linked message body".into()),
+                    ..Default::default()
+                },
+            )
+        })
+        .await
+        .unwrap()
+        .id;
+    let content = format!("See http://campfire.test/rooms/{HQ}/@{linked}");
+    let response = a
+        .anonymous()
+        .send(json_body(
+            Method::POST,
+            &execute(&hook, true),
+            &json!({"content": content}),
+        ))
+        .await;
+    assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+    assert!(!response.text().contains("Linked message body"));
+    let message: Value = parse(&response);
+    assert_eq!(message["cards"], json!([]));
+    let id = message["id"].as_i64().unwrap();
+    // People in the room still see the card.
+    let mut david = a.sign_in(DAVID).await;
+    let shown = david.send(get(&format!("/api/v1/messages/{id}"))).await;
+    assert!(
+        shown.text().contains("Linked message body"),
+        "{}",
+        shown.text()
+    );
 }

@@ -2063,3 +2063,26 @@ async fn authenticated_sender_with_different_unicode_spelling_posts_as_email_bot
         assert!(author.is_bot(), "{sender}");
     }
 }
+
+#[tokio::test]
+async fn mail_names_people_without_mentioning_them() {
+    let h = Harness::new().await;
+    let body = "Hey @[Kevin] and <@17>, write to me@example.com.";
+    for verified in [&[][..], &["mx.mail.test; dkim=pass header.d=37signals.com"]] {
+        let message = h
+            .message(
+                h.deliver(h.raw("david@37signals.com", verified, "For <@18>", body))
+                    .await,
+            )
+            .await;
+        let source = message.markdown_source.unwrap();
+        for text in [
+            "@\u{200b}[Kevin]",
+            "<@\u{200b}17>",
+            "<@\u{200b}18>",
+            "me@example.com",
+        ] {
+            assert!(source.contains(text), "{source}");
+        }
+    }
+}

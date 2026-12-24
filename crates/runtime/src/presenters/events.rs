@@ -124,7 +124,7 @@ pub fn page_event(
         let member=exists(conn,"SELECT 1 FROM memberships WHERE room_id=? AND user_id=?",rusqlite::params![id,user.id])?;
         let stage=room.room_type==campfire_db::RoomType::Stage;
         // WS13 reader seam: only the current stream, never historical rows.
-        let live_user=if stage {query_one(conn,"SELECT u.* FROM streams s JOIN users u ON u.id=s.user_id WHERE s.room_id=? AND s.ended_at IS NULL LIMIT 1",[id],|r|Ok(User::from_row(r)?.display_name().to_owned()))?}else{None};
+        let live_user=if stage && member {query_one(conn,"SELECT u.* FROM streams s JOIN users u ON u.id=s.user_id WHERE s.room_id=? AND s.ended_at IS NULL LIMIT 1",[id],|r|Ok(User::from_row(r)?.display_name().to_owned()))?}else{None};
         Ok(VenueView{id,name:room.name.unwrap_or_default(),stage,member,live_user})
     }).transpose()?;
     let attendances = query_all(

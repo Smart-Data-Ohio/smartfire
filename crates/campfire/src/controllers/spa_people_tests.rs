@@ -944,3 +944,32 @@ async fn both_ban_writes_require_csrf() {
     }
     assert!(settle(&capture).await.is_empty());
 }
+
+#[tokio::test]
+async fn directory_shows_an_invisible_person_as_offline() {
+    let Some(a) = app().await else { return };
+    a.db()
+        .write(|tx| {
+            let session = Session::start(tx, KEVIN, Some("People"), Some("203.0.113.5"))?;
+            WorkspacePresenceLease::establish(tx, KEVIN, session.id)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let mut b = a.sign_in(DAVID).await;
+    for (setting, online) in [("auto", true), ("dnd", true), ("invisible", false)] {
+        a.db()
+            .write(move |tx| {
+                tx.conn().execute(
+                    "UPDATE users SET presence_setting=? WHERE id=?",
+                    rusqlite::params![setting, KEVIN],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let directory: api::PeopleDirectory = parse(&b.send(get("/api/v1/people")).await);
+        let kevin = directory.people.iter().find(|p| p.user_id == KEVIN);
+        assert_eq!(kevin.unwrap().online, online, "{setting}");
+    }
+}

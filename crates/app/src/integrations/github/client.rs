@@ -427,8 +427,9 @@ impl WriteClient {
                 "GitHub rejected the linked token",
             )),
             403 | 404 | 422 => {
-                let raw = ruby_string(&ruby_field(&parsed, "message")?.unwrap_or(Value::Null))
-                    .replace("@[", "@\u{200b}[");
+                let raw = campfire_richtext::markdown::literal_person_mentions(&ruby_string(
+                    &ruby_field(&parsed, "message")?.unwrap_or(Value::Null),
+                ));
                 let message = raw
                     .split(['\r', '\n'])
                     .filter(|s| !s.is_empty())

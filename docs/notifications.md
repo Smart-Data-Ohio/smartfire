@@ -185,6 +185,17 @@ post therefore notifies nobody through a group word, except in a public thread o
 message, which everyone in it follows. Automatic calendar announcements, published
 announcement copies, and messages that arrive by email keep group words literal.
 
+Text from another service never mentions anyone: messages from GitHub, incoming webhooks and
+email show `@[Name]` and `<@ID>` as words, so they add no mention to Activity and wake no agent.
+
+## Followed announcement channels
+
+A channel that follows an announcement channel receives its published posts on behalf of the
+person who set the follow up. That person's access is checked at each post: once they leave the
+announcement channel or are deactivated, the follow ends and a note in the following channel says
+so. Copies already posted there keep receiving edits only while someone who manages the following
+channel can read the announcement channel.
+
 Before sending or scheduling a message that would notify six or more distinct people, the composer
 asks for confirmation and names the count. The count is the group words' own audience: someone
 also mentioned by name, whom the author picked, isn't added to it. `/me`, `/shrug`, `/remind`,

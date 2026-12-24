@@ -1591,3 +1591,29 @@ async fn sync_sidebar_fanout_matches_rest_with_bounded_queries() {
     // unread messages, the room's newest ones, each once for everybody.
     assert_eq!(counts, [6, 8, 7], "HQ, direct and All Talk queries");
 }
+
+#[tokio::test]
+async fn an_invisible_person_connecting_or_leaving_publishes_nothing() {
+    let Some(a) = app(true).await else { return };
+    let mut browser = a.sign_in(DAVID).await;
+    let reply = browser
+        .write(json_body(
+            Method::PATCH,
+            "/api/v1/settings/status",
+            &json!({
+                "presenceSetting": "invisible", "customStatusText": "", "customStatusEmoji": "",
+            }),
+        ))
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+    let (addr, server) = serve(&a).await;
+    let mut observer = Observer::open(&a, addr).await;
+    let mut only = device(&a, addr).await;
+    heartbeat(&mut only, true).await;
+    assert_eq!(observer.sequence(&a).await, [], "connected");
+    heartbeat(&mut only, false).await;
+    assert_eq!(observer.sequence(&a).await, [], "away");
+    close_device(&a, only, 0).await;
+    assert_eq!(observer.sequence(&a).await, [], "closed");
+    server.abort();
+}

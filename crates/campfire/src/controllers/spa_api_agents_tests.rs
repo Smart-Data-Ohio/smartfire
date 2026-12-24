@@ -404,6 +404,81 @@ async fn only_an_administrator_approves_a_github_action() {
     );
 }
 
+#[tokio::test]
+async fn an_approval_card_and_its_inbox_item_show_what_the_summary_leaves_out() {
+    let Some(a) = app(true).await else { return };
+    let text = format!("Looks good. {} The end.", "x".repeat(600));
+    let mut ids = Vec::new();
+    for (action, summary, payload) in [
+        (
+            "github.comment",
+            "Comment on rails/rails#1: Looks good.".to_owned(),
+            json!({"kind": "comment", "body": &text}),
+        ),
+        (
+            "fizzy.create",
+            "Create a card: Short".to_owned(),
+            json!({"kind": "create", "title": "Short", "description": &text}),
+        ),
+        (
+            "fizzy.comment",
+            "Comment: Short".to_owned(),
+            json!({"kind": "comment", "body": "Short"}),
+        ),
+    ] {
+        ids.push(
+            a.db()
+                .write(move |tx| {
+                    let approval = AgentApproval::create(
+                        tx,
+                        NewApproval {
+                            agent_id: AGENT,
+                            room_id: Some(ALL_TALK),
+                            action: action.into(),
+                            summary,
+                            payload: Some(payload.to_string()),
+                            ..Default::default()
+                        },
+                    )?;
+                    Ok(approval.id)
+                })
+                .await
+                .unwrap(),
+        );
+    }
+    let mut david = a.sign_in(DAVID).await;
+    let page: api::AgentApprovalPage = parse(
+        &david
+            .send(get(&format!("/api/v1/agents/{AGENT}/approvals")))
+            .await,
+    );
+    let shown = ids.iter().map(|id| {
+        let card = page.approvals.iter().find(|card| card.id == *id).unwrap();
+        card.outgoing_texts
+            .iter()
+            .map(|outgoing| (outgoing.label.as_str(), outgoing.text.as_str()))
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(
+        shown.collect::<Vec<_>>(),
+        [
+            vec![("Comment", text.as_str())],
+            vec![("Card title", "Short"), ("Card description", text.as_str())],
+            vec![("Comment", "Short")],
+        ]
+    );
+    let inbox: api::ActivityList = parse(&david.send(get("/api/v1/activity")).await);
+    let bodies = ids.iter().map(|id| {
+        let item = inbox.items.iter().find(|item| {
+            item.source.source_type == api::ActivitySourceType::AgentApproval
+                && item.source.source_id == *id
+        });
+        &item.unwrap().source.body
+    });
+    let partial = |body: &String| body.contains("Not the full text");
+    assert_eq!(bodies.map(partial).collect::<Vec<_>>(), [true, true, false]);
+}
+
 fn agent_status(event: &api::SyncEvent) -> bool {
     matches!(&event.payload, api::SyncPayload::AgentStatus(changed) if changed.agent_id == AGENT)
 }

@@ -137,7 +137,7 @@ impl Blob {
                         || super::agent_access::capability_for_user(
                             conn,
                             user_id,
-                            if private {
+                            if private || source.creator_id != user_id {
                                 "read_messages"
                             } else {
                                 "post_messages"

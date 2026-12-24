@@ -90,6 +90,9 @@ pub struct NewMessage {
     pub system_note: bool,
     /// Generated announcements can name a human creator without being authored messages.
     pub suppress_group_mentions: bool,
+    /// Text another service wrote: it names people and groups without mentioning them.
+    /// Incoming webhook posts always count as such.
+    pub outside_text: bool,
     pub streaming: bool,
     /// Markdown source: rendered into the body before validation (`render_markdown_body`).
     pub markdown_source: Option<String>,
@@ -593,12 +596,24 @@ impl Message {
 
     fn create_with_options(
         tx: &mut Tx<'_>,
-        attributes: NewMessage,
+        mut attributes: NewMessage,
         imported_time: Option<(Timestamp, Option<Timestamp>)>,
         defer_agent_delivery: bool,
         loaded_associations: bool,
     ) -> Result<Self> {
         let importing = imported_time.is_some();
+        if attributes.outside_text
+            || matches!(
+                attributes.webhook,
+                Some(crate::models::channel_webhook::WebhookMessage::Post { .. })
+            )
+        {
+            attributes.suppress_group_mentions = true;
+            attributes.markdown_source = attributes
+                .markdown_source
+                .as_deref()
+                .map(campfire_richtext::markdown::literal_person_mentions);
+        }
         let groups_enabled = !importing
             && !attributes.suppress_group_mentions
             && !attributes.system_note
@@ -1324,6 +1339,7 @@ impl Message {
             thread_id: self.thread_id,
             system_note: self.system_note,
             suppress_group_mentions: !groups_enabled,
+            outside_text: false,
             streaming: self.streaming,
             markdown_source: markdown_source.clone(),
             action: self.action,

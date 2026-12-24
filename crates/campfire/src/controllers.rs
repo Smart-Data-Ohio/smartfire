@@ -803,6 +803,8 @@ mod sticker_bot_tests;
 
 #[cfg(test)]
 mod agent_conversation_tests;
+#[cfg(test)]
+mod agent_read_scope_tests;
 
 #[cfg(test)]
 mod agent_fizzy_tests;

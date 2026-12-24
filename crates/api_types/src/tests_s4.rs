@@ -114,6 +114,10 @@ fn approval() -> AgentApproval {
         room_name: Some("general".into()),
         action: "github.merge_pull_request".into(),
         summary: "Merge #42 into main".into(),
+        outgoing_texts: vec![OutgoingText {
+            label: "Comment".into(),
+            text: "Ship it".into(),
+        }],
         status: AgentApprovalStatus::Pending,
         expires_at: "2026-10-07T09:15:00.000Z".into(),
         created_at: "2026-10-06T09:15:00.000Z".into(),
@@ -138,6 +142,7 @@ fn approval_wire() -> serde_json::Value {
         "roomName": "general",
         "action": "github.merge_pull_request",
         "summary": "Merge #42 into main",
+        "outgoingTexts": [{"label": "Comment", "text": "Ship it"}],
         "status": "pending",
         "expiresAt": "2026-10-07T09:15:00.000Z",
         "createdAt": "2026-10-06T09:15:00.000Z",

@@ -53,14 +53,15 @@ impl Facts {
             .into_iter()
             .map(|v| {
                 let stage = v.room_type == campfire_db::RoomType::Stage;
+                let member = venue_members.contains(&v.id);
                 (
                     v.id,
                     VenueView {
                         id: v.id,
                         name: v.name.unwrap_or_default(),
                         stage,
-                        member: venue_members.contains(&v.id),
-                        live_user: if stage {
+                        member,
+                        live_user: if stage && member {
                             live_names.remove(&v.id)
                         } else {
                             None

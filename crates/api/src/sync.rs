@@ -721,6 +721,10 @@ fn publish_presence_after_commit(
         if !app.cable.sync_wanted() {
             return Ok(());
         }
+        // Even an "offline" row would tell when someone Invisible connects.
+        if campfire_db::UserStatusSettings::find(after.conn(), user_id)?.invisible() {
+            return Ok(());
+        }
         match dto::presences(after.conn(), &[user_id], after.now()) {
             Ok(presences) => {
                 for presence in presences {

@@ -625,7 +625,9 @@ endpoint never calls Fizzy: it returns 202 with the approval's `id`,
 existing row with 200. Only this endpoint may create `fizzy.*`
 approvals (`POST /agents/approvals` refuses the prefix with 422), and
 at execution time the payload must rebuild to exactly the action name
-and summary the decider saw.
+and summary the decider saw. The approval card shows the whole comment,
+or the title and description, that the request posts, marking hidden
+comments and invisible characters.
 
 ```sh
 curl -X POST https://smartfire.example.com/agents/fizzy/card_actions \
@@ -1085,8 +1087,9 @@ under `command` with the standard `agent` key.
 
 Agents with `post_messages` create polls and read live results through
 Bearer-only JSON endpoints; see [polls](polls.md) for the human
-behavior (builder, voting, live cards). Both creation and reads use
-the posting grant.
+behavior (builder, voting, live cards). Creation and reads use the
+posting grant; reading a poll someone else created, or its images,
+also takes `read_messages`.
 
 - `POST /rooms/:room_id/agents/polls` posts a root message carrying a
   poll: `question`, 2–10 `options`, optional `multiple`, `anonymous`,
@@ -1097,7 +1100,7 @@ the posting grant.
 
 Creation answers 404 outside the agent's membership and 403 without
 `post_messages`, throttled at 60/minute; reads answer 404 for polls
-outside the room and 403 without `post_messages`, throttled at
+outside the room and 403 without the grants above, throttled at
 120/minute. Agents cannot vote.
 
 ## Streaming messages
