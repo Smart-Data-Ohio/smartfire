@@ -7,8 +7,8 @@
 //! has moved past (the client fell behind, or asks to resume from before the oldest event kept)
 //! means events were lost: the client is told to refetch over REST instead.
 //!
-//! The ring keeps the last [`SyncConfig::ring_capacity`] events or [`SyncConfig::ring_max_age`]
-//! of them, whichever is fewer. It counts events, not bytes, and live-only events (typing) take
+//! The ring keeps the last [`SyncConfig::ring_capacity`] events, [`SyncConfig::ring_max_bytes`]
+//! or [`SyncConfig::ring_max_age`] of them, whichever is fewest. Live-only events (typing) take
 //! room like any other. Its epoch is random per boot, so a resume point from another process
 //! never matches.
 //!
@@ -37,6 +37,8 @@ use tokio::sync::Notify;
 pub struct SyncConfig {
     /// Events kept for replay at most.
     pub ring_capacity: usize,
+    /// Bytes of event JSON kept for replay at most. The newest event stays whatever its size.
+    pub ring_max_bytes: usize,
     /// How long an event stays replayable at most.
     pub ring_max_age: Duration,
     /// The least time between two batches to one connection: events in between go out together.
@@ -60,6 +62,7 @@ impl Default for SyncConfig {
     fn default() -> Self {
         Self {
             ring_capacity: 20_000,
+            ring_max_bytes: 64 * 1024 * 1024,
             ring_max_age: Duration::from_secs(15 * 60),
             flush_interval: Duration::from_millis(25),
             flush_settle: Duration::from_millis(2),
@@ -205,6 +208,11 @@ pub(crate) struct Entry {
 }
 
 impl Entry {
+    fn bytes(&self) -> usize {
+        let personalized = self.personalized.as_ref().map_or(0, |(_, json)| json.len());
+        self.json.len() + personalized
+    }
+
     /// Whether a connection of `user_id` following `topics` receives this event.
     pub fn delivered_to(&self, user_id: i64, follows: impl Fn(&str) -> bool) -> bool {
         if self.except_user == Some(user_id) {
@@ -265,6 +273,8 @@ impl Wake {
 struct RingState {
     listeners: HashMap<Audience, Vec<Arc<Wake>>>,
     entries: VecDeque<Arc<Entry>>,
+    /// [`Entry::bytes`] of `entries` together.
+    bytes: usize,
     /// The latest sequence published here (0 before any).
     head: u64,
     /// The latest sequence dropped from the ring (0 before any): a cursor below it missed events.
@@ -392,6 +402,7 @@ impl Ring {
                 }
             }
         }
+        state.bytes += entry.bytes();
         state.entries.push_back(entry);
         state.head = seq;
         self.evict(&mut state, now);
@@ -428,6 +439,7 @@ impl Ring {
             }
         }
         state.entries.clear();
+        state.bytes = 0;
         state.head = seq;
         state.evicted_through = seq;
         state.handed_out = false;
@@ -455,9 +467,12 @@ impl Ring {
     fn evict(&self, state: &mut RingState, now: Instant) {
         while let Some(front) = state.entries.front() {
             let expired = now.saturating_duration_since(front.at) > self.config.ring_max_age;
-            if state.entries.len() <= self.config.ring_capacity && !expired {
+            let full = state.entries.len() > self.config.ring_capacity
+                || state.bytes > self.config.ring_max_bytes && state.entries.len() > 1;
+            if !full && !expired {
                 break;
             }
+            state.bytes -= front.bytes();
             state.evicted_through = front.seq;
             state.entries.pop_front();
         }
@@ -651,6 +666,34 @@ mod tests {
             Read::Events(events, _) => events.iter().map(|entry| entry.seq).collect(),
             Read::Lost(head) => panic!("lost (head {head})"),
         }
+    }
+
+    #[test]
+    fn the_ring_keeps_a_limited_number_of_bytes_and_always_the_newest_event() {
+        let ring = Ring::new(SyncConfig {
+            ring_max_bytes: 1_000,
+            ..SyncConfig::default()
+        });
+        let sized = |bytes: usize| {
+            SyncPublication::new(
+                Audience::Topic("room:1".into()),
+                format!(r#"{{"type":"x","data":"{}"}}"#, "a".repeat(bytes)),
+            )
+        };
+        for seq in 1..=4 {
+            ring.push(seq, sized(400));
+        }
+        assert!(matches!(ring.read(1), Read::Lost(4)));
+        assert_eq!(seqs(ring.read(2)), vec![3, 4]);
+        ring.push(5, sized(5_000));
+        assert_eq!(seqs(ring.read(4)), vec![5]);
+        ring.push(6, sized(1));
+        ring.push(7, sized(1));
+        assert_eq!(seqs(ring.read(5)), vec![6, 7]);
+        ring.skip(8);
+        ring.push(9, sized(400));
+        ring.push(10, sized(400));
+        assert_eq!(seqs(ring.read(8)), vec![9, 10]);
     }
 
     #[test]
