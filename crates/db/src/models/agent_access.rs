@@ -217,6 +217,20 @@ pub fn capability_for_agent(
     )
 }
 
+/// Whether a payload for this viewer may carry other people's content from the room. False only
+/// for an agent without `read_messages` there; people and bots without an agent row pass, and
+/// their membership stays a caller check. Follows the event policy, so a workspace agent keeps
+/// its public history of an archived room.
+pub fn reads_room(conn: &Connection, user_id: i64, room_id: i64) -> Result<bool> {
+    static SQL: LazyLock<String> = LazyLock::new(|| {
+        format!(
+            "SELECT NOT EXISTS (SELECT 1 FROM agents WHERE user_id=?1) OR EXISTS (SELECT 1 FROM agents reader WHERE reader.user_id=?1 AND ({}))",
+            event_capability_sql("reader.id", "?2", "'read_messages'")
+        )
+    });
+    Ok(conn.query_row_cached(&SQL, params![user_id, room_id], |row| row.get(0))?)
+}
+
 pub fn capabilities_for_agents(
     conn: &Connection,
     capability: &str,

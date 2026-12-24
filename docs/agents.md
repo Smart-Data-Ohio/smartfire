@@ -1087,8 +1087,9 @@ under `command` with the standard `agent` key.
 
 Agents with `post_messages` create polls and read live results through
 Bearer-only JSON endpoints; see [polls](polls.md) for the human
-behavior (builder, voting, live cards). Both creation and reads use
-the posting grant.
+behavior (builder, voting, live cards). Creation and reads use the
+posting grant; reading a poll someone else created, or its images,
+also takes `read_messages`.
 
 - `POST /rooms/:room_id/agents/polls` posts a root message carrying a
   poll: `question`, 2–10 `options`, optional `multiple`, `anonymous`,
@@ -1099,7 +1100,7 @@ the posting grant.
 
 Creation answers 404 outside the agent's membership and 403 without
 `post_messages`, throttled at 60/minute; reads answer 404 for polls
-outside the room and 403 without `post_messages`, throttled at
+outside the room and 403 without the grants above, throttled at
 120/minute. Agents cannot vote.
 
 ## Streaming messages

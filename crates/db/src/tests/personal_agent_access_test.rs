@@ -691,10 +691,18 @@ fn personal_agent_poll_option_reuse_rechecks_source_room_after_owner_departure()
         let blob=tx.conn().last_insert_rowid();
         crate::Attachment::create(tx,"PollOption",option,"media",blob)?;
         let mut post=grant(tx,"post_messages",Some(id("watercooler")))?;
+        assert!(!crate::Blob::reusable_by(tx.conn(),blob,id("bender"),"PollOption")?);
+        // Posting covers the agent's own poll only.
+        tx.conn().execute("UPDATE messages SET creator_id=? WHERE id=?",[id("bender"),message.id])?;
         assert!(crate::Blob::reusable_by(tx.conn(),blob,id("bender"),"PollOption")?);
         post.revoke(tx)?;
         assert!(!crate::Blob::reusable_by(tx.conn(),blob,id("bender"),"PollOption")?);
-        tx.conn().execute("UPDATE agent_grants SET revoked_at=NULL WHERE id=?",[post.id])?;
+        tx.conn().execute("UPDATE messages SET creator_id=? WHERE id=?",[id("david"),message.id])?;
+        let mut read=grant(tx,"read_messages",Some(id("watercooler")))?;
+        assert!(crate::Blob::reusable_by(tx.conn(),blob,id("bender"),"PollOption")?);
+        read.revoke(tx)?;
+        assert!(!crate::Blob::reusable_by(tx.conn(),blob,id("bender"),"PollOption")?);
+        tx.conn().execute("UPDATE agent_grants SET revoked_at=NULL WHERE id=?",[read.id])?;
         tx.conn().execute("DELETE FROM memberships WHERE user_id=? AND room_id=?",params![id("david"),id("watercooler")])?;
         assert!(!crate::Blob::reusable_by(tx.conn(),blob,id("bender"),"PollOption")?);
         Ok(())

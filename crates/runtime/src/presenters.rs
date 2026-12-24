@@ -275,6 +275,8 @@ pub struct Presenter<'a> {
     pub attachment_recoveries: std::rc::Rc<RefCell<BTreeSet<(i64, i64)>>>,
     users: RefCell<HashMap<i64, User>>,
     quoted_places: RefCell<QuotedPlaces>,
+    /// Whether a viewer reads a room's messages.
+    read_rooms: RefCell<HashMap<(i64, i64), bool>>,
     pub render_account: RefCell<Option<Option<campfire_db::Account>>>,
     // WS8bm2 shared rendering-details seam for root and search pages.
     pub search_preloads: Option<search_preloads::Preloads>,
@@ -306,6 +308,7 @@ impl<'a> Presenter<'a> {
             attachment_recoveries: Default::default(),
             users: RefCell::default(),
             quoted_places: RefCell::default(),
+            read_rooms: RefCell::default(),
             render_account: RefCell::default(),
             search_preloads: None,
             link_fetches: Default::default(),
@@ -404,6 +407,7 @@ impl<'a> Presenter<'a> {
             render_zone: self.render_zone.clone(),
             users: RefCell::default(),
             quoted_places: RefCell::default(),
+            read_rooms: RefCell::default(),
             render_account: self.render_account.clone(),
             search_preloads: Some(data),
             link_fetches: self.link_fetches.clone(),

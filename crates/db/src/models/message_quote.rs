@@ -16,10 +16,7 @@ pub fn visible(conn: &Connection, source: &Message, viewer: i64) -> Result<bool>
 
 /// A write grant may name a source without granting disclosure of its content.
 pub fn content_visible(conn: &Connection, source: &Message, viewer: i64) -> Result<bool> {
-    if super::agent_access::is_personal_user(conn, viewer)?
-        && super::agent_access::capability_for_user(conn, viewer, "read_messages", source.room_id)?
-            == Some(false)
-    {
+    if !super::agent_access::reads_room(conn, viewer, source.room_id)? {
         return Ok(false);
     }
     if let Some(agent) = crate::sql::query_one(

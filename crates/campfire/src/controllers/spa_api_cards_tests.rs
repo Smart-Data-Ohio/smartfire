@@ -2369,9 +2369,33 @@ async fn poll_media_agent_downloads_follow_poll_access() {
         urls.extend([url, disk, proxy]);
     }
     a.db().write(move |tx| {
-        tx.conn().execute("INSERT INTO agent_grants(agent_id,capability,room_id,granted_by_id,created_at,updated_at) VALUES (?,'post_messages',?,?,?,?)", rusqlite::params![AGENT, ALL_PETS, DAVID, tx.now(), tx.now()])?;
+        for capability in ["post_messages", "read_messages"] {
+            tx.conn().execute("INSERT INTO agent_grants(agent_id,capability,room_id,granted_by_id,created_at,updated_at) VALUES (?,?,?,?,?,?)", rusqlite::params![AGENT, capability, ALL_PETS, DAVID, tx.now(), tx.now()])?;
+        }
         Ok(())
     }).await.unwrap();
+    assert_eq!(
+        a.anonymous().send(request(&poll_url)).await.status,
+        StatusCode::FORBIDDEN
+    );
+    for url in &urls {
+        assert_eq!(
+            a.anonymous().send(request(url)).await.status,
+            StatusCode::NOT_FOUND,
+            "{url}"
+        );
+    }
+    // Posting alone doesn't open a poll someone else created.
+    a.db()
+        .write(move |tx| {
+            tx.conn().execute(
+                "UPDATE agent_grants SET room_id=? WHERE agent_id=? AND capability='post_messages'",
+                [ALL_TALK, AGENT],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
     assert_eq!(
         a.anonymous().send(request(&poll_url)).await.status,
         StatusCode::FORBIDDEN
