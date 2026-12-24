@@ -110,7 +110,7 @@ impl OAuthConnection {
             NewCredential {
                 agent_id,
                 created_by_id: owner_id,
-                name: client.client_name,
+                name: crate::User::clip(&client.client_name, super::agent_credential::NAME_LIMIT),
                 token_digest: format!("oauth:{}", hex::encode(random)),
                 token_last_four: "oauth".into(),
                 expires_at: Some(expires_at),

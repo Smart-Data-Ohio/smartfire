@@ -280,7 +280,7 @@ fn placeholder(tx: &mut Tx<'_>, run: &SlackImport, key: &str, name: &str) -> Res
     let user = User::create_slack_placeholder(
         tx,
         NewUser {
-            name: name.into(),
+            name: User::clip(name, campfire_db::user::NAME_LIMIT),
             ..Default::default()
         },
         false,
@@ -457,11 +457,12 @@ pub fn map_page(
                 User::create_slack_placeholder(
                     tx,
                     NewUser {
-                        name,
+                        name: User::clip(&name, campfire_db::user::NAME_LIMIT),
                         email_address: active.then(|| email.clone()).flatten(),
                         bio: active
                             .then(|| present(&member["profile"]["title"]))
-                            .flatten(),
+                            .flatten()
+                            .map(|title| User::clip(&title, campfire_db::user::BIO_LIMIT)),
                         ..Default::default()
                     },
                     active,

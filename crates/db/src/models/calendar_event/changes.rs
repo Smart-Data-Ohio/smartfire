@@ -50,6 +50,15 @@ fn delta(new: Timestamp, old: Timestamp) -> SignedDuration {
 }
 
 impl EventChanges {
+    /// Checks the texts being written over `old`'s. A longer stored one stays until it's edited.
+    pub fn validate_lengths(&self, old: &CalendarEvent) -> Result<()> {
+        super::validate_lengths(
+            self.title.as_deref(),
+            self.description.as_ref().and_then(Option::as_deref),
+            Some(old),
+        )
+    }
+
     fn assign(&self, old: &CalendarEvent) -> NewCalendarEvent {
         NewCalendarEvent {
             room_id: old.room_id,
@@ -196,6 +205,7 @@ impl CalendarEvent {
     pub fn update(tx: &mut Tx<'_>, id: i64, changes: EventChanges) -> Result<Self> {
         tx.savepoint(|tx| {
             let old = Self::find(tx.conn(), id)?;
+            changes.validate_lengths(&old)?;
             let a = changes.assign(&old);
             let saved = old.save_attributes(tx, &a, SaveRules::default(), old.reminded_at)?;
             saved.update_callbacks(tx)?;
@@ -213,6 +223,7 @@ impl CalendarEvent {
     ) -> Result<bool> {
         tx.savepoint(|tx| {
             let old = Self::find(tx.conn(), id)?;
+            changes.validate_lengths(&old)?;
             let a = changes.assign(&old);
             if old.series() && scope == "this_and_following" {
                 old.update_following(tx, a, actor)

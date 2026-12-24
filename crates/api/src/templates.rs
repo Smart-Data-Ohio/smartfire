@@ -358,6 +358,15 @@ fn size_error(document: &api::WorkspaceTemplate) -> Option<String> {
         .chain(&document.rooms)
     {
         let label = room.name.as_deref().unwrap_or("Unnamed room");
+        if label.chars().count() > campfire_db::models::room::NAME_LIMIT {
+            let label: String = label
+                .chars()
+                .take(campfire_db::models::room::NAME_LIMIT)
+                .collect();
+            return Some(format!(
+                "Room {label:?}: name must be at most 100 characters."
+            ));
+        }
         if let Some(board) = &room.board {
             if board.tags.len() > campfire_db::models::thread_tag::BOARD_TAG_LIMIT {
                 return Some(format!("Room {label:?}: board tags are limited to 20."));
@@ -497,7 +506,11 @@ fn plan_room(
     names: &mut BTreeSet<Option<String>>,
     result: &mut api::TemplatePreview,
 ) {
-    let created_name = unique_name(room.name.as_deref(), names, None);
+    let created_name = unique_name(
+        room.name.as_deref(),
+        names,
+        Some(campfire_db::models::room::NAME_LIMIT),
+    );
     result.changes.push(api::TemplateChange {
         entity: api::TemplateEntity::Room,
         name: room.name.clone(),

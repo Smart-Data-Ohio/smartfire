@@ -356,6 +356,7 @@ function JoinForm({
           autoComplete="name"
           data-1p-ignore
           value={values.name}
+          maxLength={100}
           onChange={change("name")}
           error={errors.name}
           attempt={attempt}

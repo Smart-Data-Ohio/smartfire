@@ -228,6 +228,7 @@ export function ProfileSection() {
         <TextField
           label="Name"
           value={name}
+          maxLength={100}
           required
           autoComplete="name"
           placeholder="Enter your name"

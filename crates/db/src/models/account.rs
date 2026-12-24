@@ -28,6 +28,9 @@ pub struct AccountSettings {
     data: Map<String, Value>,
 }
 
+/// The longest workspace name, in characters.
+pub const NAME_LIMIT: usize = 100;
+
 const RESTRICT_ROOM_CREATION: &str = "restrict_room_creation_to_administrators";
 const UPLOAD_LIMIT: &str = "upload_limit_bytes";
 const STAGE_AUDIENCE_BUDGET: &str = "stage_audience_budget";
@@ -475,6 +478,9 @@ impl Account {
         custom_styles: Option<Option<&str>>,
         settings: Option<&[(&str, &str)]>,
     ) -> Result<()> {
+        let mut errors = crate::Errors::default();
+        errors.limit_length("name", name, Some(&self.name), NAME_LIMIT);
+        errors.into_result()?;
         let mut sets: Vec<(&str, Box<dyn rusqlite::ToSql>)> = Vec::new();
         if let Some(name) = name.filter(|n| *n != self.name) {
             self.name = name.into();

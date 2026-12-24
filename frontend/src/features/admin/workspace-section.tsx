@@ -39,6 +39,7 @@ function NameForm({ workspace }: { readonly workspace: Workspace }) {
       <TextField
         label="Name"
         value={name}
+        maxLength={100}
         autoComplete="off"
         placeholder="Name this account"
         onChange={(event) => setName(event.target.value)}

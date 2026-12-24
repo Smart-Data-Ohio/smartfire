@@ -105,6 +105,7 @@ function NewCredential({
         <TextField
           label="Name"
           value={name}
+          maxLength={100}
           required
           autoComplete="off"
           placeholder="Credential name"

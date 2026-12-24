@@ -652,6 +652,12 @@ async fn create_room(c: &mut Ctx) -> Result {
     if key.is_empty() {
         return Err(fail(c, validation("clientRoomId", "can't be blank")));
     }
+    if key.chars().count() > crate::boards::CLIENT_POST_ID_LIMIT {
+        return Err(fail(
+            c,
+            validation("clientRoomId", "is too long (maximum is 255 characters)"),
+        ));
+    }
     let creator = require_current_user(c)?.id;
     let lookup = key.clone();
     let duplicate = c
@@ -666,6 +672,7 @@ async fn create_room(c: &mut Ctx) -> Result {
     #[cfg(feature = "test-support")]
     crate::test_hooks::after_duplicate_check(&key).await;
     let fields = create_fields(input.clone());
+    Room::validate_name(fields.name.as_deref(), None).map_err(db_error)?;
     let app = c.app().clone();
     let audit = Context {
         actor: Some(require_current_user(c)?.into()),
@@ -759,6 +766,9 @@ async fn update_room(c: &mut Ctx) -> Result {
     rooms::ensure_can_administer(c, &room)?;
     let input = body(c).await?;
     let (kind, name, icon, ids, topic, voice_bitrate, voice_user_limit) = update_fields(input);
+    if let Some(name) = &name {
+        Room::validate_name(name.as_deref(), room.name.as_deref()).map_err(db_error)?;
+    }
     if let Some(bitrate) = voice_bitrate {
         Room::validate_voice_bitrate(bitrate).map_err(db_error)?;
     }

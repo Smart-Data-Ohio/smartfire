@@ -416,6 +416,7 @@ export function BotSection() {
           <TextField
             label="Name"
             value={form.name}
+            maxLength={100}
             required
             autoComplete="off"
             placeholder="Name the bot"
@@ -460,6 +461,7 @@ export function BotSection() {
               <TextField
                 label="Provider"
                 value={form.provider}
+                maxLength={100}
                 autoComplete="off"
                 placeholder="Provider (e.g. OpenAI)"
                 error={first("provider")}
@@ -468,6 +470,7 @@ export function BotSection() {
               <TextField
                 label="Runtime"
                 value={form.runtime}
+                maxLength={100}
                 autoComplete="off"
                 placeholder="Runtime (e.g. Codex CLI 0.9)"
                 error={first("runtime")}

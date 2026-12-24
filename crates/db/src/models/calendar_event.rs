@@ -73,6 +73,33 @@ impl Job for MeetLinkJob {
 }
 pub use crate::models::room_delete::RemoteDeleteJob;
 
+/// The longest `title` and `description` a write may store.
+pub const TITLE_LIMIT: usize = 255;
+pub const DESCRIPTION_LIMIT: usize = 10_000;
+
+/// Checks an event's texts against what `stored` already holds. Callers run this before they take
+/// the writer; creating or editing the event checks again.
+pub fn validate_lengths(
+    title: Option<&str>,
+    description: Option<&str>,
+    stored: Option<&CalendarEvent>,
+) -> Result<()> {
+    let mut errors = Errors::default();
+    errors.limit_length(
+        "title",
+        title,
+        stored.map(|e| e.title.as_str()),
+        TITLE_LIMIT,
+    );
+    errors.limit_length(
+        "description",
+        description,
+        stored.map(|e| e.description.as_deref().unwrap_or("")),
+        DESCRIPTION_LIMIT,
+    );
+    errors.into_result()
+}
+
 impl CalendarEvent {
     pub(super) fn from_row(row: &Row<'_>) -> rusqlite::Result<Self> {
         let date: Option<String> = row.get("recurrence_until")?;
@@ -329,11 +356,12 @@ impl CalendarEvent {
                         "recurrence_until",
                         "must be at most one year after the start date",
                     );
-                }
-                let count =
-                    recurrence::slots(a.starts_at, None, &a.time_zone, rule, Some(until)).len();
-                if count > recurrence::MAX_OCCURRENCES {
-                    errors.add("recurrence_until",format!("would create {count} occurrences (maximum 52); pick an earlier end date"));
+                } else {
+                    let count =
+                        recurrence::slots(a.starts_at, None, &a.time_zone, rule, Some(until)).len();
+                    if count > recurrence::MAX_OCCURRENCES {
+                        errors.add("recurrence_until",format!("would create {count} occurrences (maximum 52); pick an earlier end date"));
+                    }
                 }
             }
         }
@@ -372,6 +400,11 @@ impl CalendarEvent {
             attributes.recurrence_rule = attributes
                 .recurrence_rule
                 .filter(|s| !campfire_richtext::ruby::is_blank(s));
+            validate_lengths(
+                Some(&attributes.title),
+                attributes.description.as_deref(),
+                None,
+            )?;
             Self::validate(tx.conn(), &attributes)?.into_result()?;
             let mut event = Self::insert(tx, &attributes, None)?;
             if let Some(rule) = &attributes.recurrence_rule {

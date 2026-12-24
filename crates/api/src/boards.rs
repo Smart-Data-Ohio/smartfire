@@ -341,7 +341,7 @@ async fn new_post(c: &mut Ctx) -> Result {
 
 /// The receipt kind for a board post made with a `clientPostId`.
 /// The longest `clientPostId` honoured.
-const CLIENT_POST_ID_LIMIT: usize = 255;
+pub(crate) const CLIENT_POST_ID_LIMIT: usize = 255;
 
 /// A client id is a board creation receipt only when it names this creator's board opener.
 fn duplicate(

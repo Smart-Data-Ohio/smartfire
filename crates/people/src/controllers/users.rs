@@ -307,6 +307,7 @@ async fn create_user(c: &mut Ctx, invite_token: Option<String>, mode: ResponseMo
             }
             mode.navigate(c, &location)
         }
+        Err(campfire_db::Error::RecordInvalid(errors)) => mode.invalid(c, &errors),
         Err(error) => Err(Error::internal(error)),
     }
 }

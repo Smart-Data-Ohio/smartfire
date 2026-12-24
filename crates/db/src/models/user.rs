@@ -179,6 +179,12 @@ pub struct UserChanges {
     pub nickname: Option<Option<String>>,
 }
 
+/// The longest `name`, `bio` and `email_address` a write may store. Everyone's client loads names,
+/// and most queries load the whole row.
+pub const NAME_LIMIT: usize = 100;
+pub const BIO_LIMIT: usize = 200;
+pub const EMAIL_ADDRESS_LIMIT: usize = 255;
+
 const INSERT: &str = r#"INSERT INTO "users" ("bio", "bot_token_digest", "created_at", "email_address", "icon_name", "name", "password_digest", "role", "status", "updated_at", "pronouns", "nickname") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING "id""#;
 
 fn profile_text(
@@ -522,6 +528,24 @@ impl User {
 
     // Creating
 
+    /// Checks a new account's texts, for callers that must refuse them before other writes.
+    pub fn validate_lengths(
+        name: &str,
+        email_address: Option<&str>,
+        bio: Option<&str>,
+    ) -> Result<()> {
+        let mut errors = crate::Errors::default();
+        errors.limit_length("name", Some(name), None, NAME_LIMIT);
+        errors.limit_length("email_address", email_address, None, EMAIL_ADDRESS_LIMIT);
+        errors.limit_length("bio", bio, None, BIO_LIMIT);
+        errors.into_result()
+    }
+
+    /// The start of a name or bio from another service, which can't be sent back for a shorter one.
+    pub fn clip(text: &str, limit: usize) -> String {
+        text.chars().take(limit).collect()
+    }
+
     /// `User.create!`: inserts, then grants memberships to every open room after commit.
     pub fn create(tx: &mut Tx<'_>, attributes: NewUser) -> Result<Self> {
         Self::create_with_open_room_grant(tx, attributes, true)
@@ -583,6 +607,11 @@ impl User {
         mut attributes: NewUser,
         grant: bool,
     ) -> Result<Self> {
+        Self::validate_lengths(
+            &attributes.name,
+            attributes.email_address.as_deref(),
+            attributes.bio.as_deref(),
+        )?;
         attributes.pronouns = profile_text(attributes.pronouns, "pronouns", 40)?;
         attributes.nickname = profile_text(attributes.nickname, "nickname", 32)?;
         attributes.icon_name = icon::normalize_name(attributes.icon_name.as_deref());
@@ -730,6 +759,29 @@ impl User {
         self.reload(tx.conn())?;
         self.plain_bot_token = plain_bot_token;
         self.ensure_account_user()?;
+        let mut errors = crate::Errors::default();
+        errors.limit_length(
+            "name",
+            changes.name.as_deref(),
+            Some(&self.name),
+            NAME_LIMIT,
+        );
+        errors.limit_length(
+            "bio",
+            changes.bio.as_ref().and_then(Option::as_deref),
+            Some(self.bio.as_deref().unwrap_or("")),
+            BIO_LIMIT,
+        );
+        // Deactivation adds a marker to the address it already has.
+        if changes.status != Some(Status::Deactivated) {
+            errors.limit_length(
+                "email_address",
+                changes.email_address.as_ref().and_then(Option::as_deref),
+                Some(self.email_address.as_deref().unwrap_or("")),
+                EMAIL_ADDRESS_LIMIT,
+            );
+        }
+        errors.into_result()?;
         let email_change = changes
             .email_address
             .filter(|email| *email != self.email_address);
