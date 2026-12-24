@@ -9,7 +9,7 @@ import { filterDestinations, withMoreThreads } from "./forward-targets.ts";
 const SEARCH_DELAY_MS = 150;
 
 /** By the query asked for (`""`: every conversation): what the server answered. */
-type Answers = Readonly<Record<string, readonly ForwardDestination[]>>;
+type Answers = ReadonlyMap<string, readonly ForwardDestination[]>;
 
 export interface ForwardDestinations {
   readonly shown: readonly ForwardDestination[];
@@ -30,15 +30,16 @@ export interface ForwardDestinations {
  * rest too, a short pause after the last keystroke, and what's here already shows meanwhile.
  */
 export function useForwardDestinations(query: string): ForwardDestinations {
-  const [answers, setAnswers] = useState<Answers>({});
-  const [problem, setProblem] = useState<{ query: string; message: string } | null>(null);
+  const [answers, setAnswers] = useState<Answers>(new Map());
+  // Why a query failed, the same way: a slow answer to an earlier one says nothing about this one.
+  const [problems, setProblems] = useState<ReadonlyMap<string, string>>(new Map());
   const [tries, setTries] = useState(0);
   const [loadingThreads, setLoadingThreads] = useState<ReadonlySet<number>>(new Set());
   const needle = query.trim().toLowerCase();
-  const every = answers[""];
+  const every = answers.get("");
   const whole = every?.every((destination) => destination.nextCursor === null) === true;
   const asked = every === undefined || whole ? "" : needle;
-  const answer = answers[asked];
+  const answer = answers.get(asked);
   const pending = answer === undefined;
 
   useEffect(() => {
@@ -50,10 +51,9 @@ export function useForwardDestinations(query: string): ForwardDestinations {
       () => {
         actions.messages.forwardDestinations(asked === "" ? {} : { query: asked }).then(
           (list) => {
-            setAnswers((held) => ({ ...held, [asked]: list.destinations }));
-            setProblem(null);
+            setAnswers((held) => new Map(held).set(asked, list.destinations));
           },
-          (error: ActionError) => setProblem({ query: asked, message: error.message }),
+          (error: ActionError) => setProblems((held) => new Map(held).set(asked, error.message)),
         );
       },
       asked === "" ? 0 : SEARCH_DELAY_MS,
@@ -74,10 +74,12 @@ export function useForwardDestinations(query: string): ForwardDestinations {
     actions.messages.forwardDestinations({ query: asked, roomId, before: nextCursor }).then(
       (list) => {
         settled();
-        setAnswers((held) => ({
-          ...held,
-          [asked]: withMoreThreads(held[asked] ?? [], roomId, nextCursor, list.destinations),
-        }));
+        setAnswers((held) =>
+          new Map(held).set(
+            asked,
+            withMoreThreads(held.get(asked) ?? [], roomId, nextCursor, list.destinations),
+          ),
+        );
       },
       (error: ActionError) => {
         settled();
@@ -90,14 +92,14 @@ export function useForwardDestinations(query: string): ForwardDestinations {
     );
   };
 
-  const error = problem !== null && problem.query === asked ? problem.message : null;
+  const error = pending ? (problems.get(asked) ?? null) : null;
 
   return {
     shown: answer !== undefined && asked !== "" ? answer : filterDestinations(every ?? [], needle),
     loading: pending && error === null,
     error,
     retry: () => {
-      setProblem(null);
+      setProblems((held) => new Map([...held].filter(([failed]) => failed !== asked)));
       setTries((count) => count + 1);
     },
     loadThreads: pending ? null : loadThreads,

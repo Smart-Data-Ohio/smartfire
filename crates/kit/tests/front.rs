@@ -561,21 +561,27 @@ async fn only_named_proxies_forward_headers() {
         );
         server.stop().await;
     }
-    let (app, _) = test_app();
-    let server = Server::start(&[("TRUSTED_PROXIES", "10.0.0.2")], app).await;
-    let reply = exchange(
-        server.http,
-        &get_request(
-            "/headers?scheme",
-            "X-Forwarded-Ssl: on\r\nX-Forwarded-Scheme: https\r\nClient-Ip: 203.0.113.9\r\n",
-        ),
-    )
-    .await;
-    assert_eq!(
-        String::from_utf8(reply.body).unwrap(),
-        "ssl=- scheme=- client=-"
-    );
-    server.stop().await;
+    for setting in [
+        ("TRUSTED_PROXIES", "10.0.0.2"),
+        ("FORWARD_HEADERS", "false"),
+    ] {
+        let (app, _) = test_app();
+        let server = Server::start(&[setting], app).await;
+        let reply = exchange(
+            server.http,
+            &get_request(
+                "/headers?scheme",
+                "X-Forwarded-Ssl: on\r\nX-Forwarded-Scheme: https\r\nClient-Ip: 203.0.113.9\r\n",
+            ),
+        )
+        .await;
+        assert_eq!(
+            String::from_utf8(reply.body).unwrap(),
+            "ssl=- scheme=- client=-",
+            "{setting:?}"
+        );
+        server.stop().await;
+    }
 }
 
 /// A proxy may say the visitor came over https in any of the ways Rack reads.
@@ -631,6 +637,23 @@ async fn compression_can_leave_signed_in_responses_alone() {
         gzip
     );
     default.stop().await;
+}
+
+/// A response that says it isn't to be compressed is sent as it is, by the app and by the front.
+#[tokio::test]
+async fn a_response_can_refuse_compression() {
+    let (app, _) = test_app();
+    let image = || async { ([("no-gzip-compression", "1")], vec![b'x'; 4096]) };
+    let app = app
+        .route("/image", axum::routing::get(image))
+        .layer(axum::middleware::from_fn(campfire_kit::deflater::deflater));
+    let server = Server::start(&[], app).await;
+    let request = get_request("/image", "Accept-Encoding: gzip\r\n");
+    let reply = exchange(server.http, &request).await;
+    assert_eq!(reply.get("content-encoding"), None);
+    assert_eq!(reply.get("no-gzip-compression"), None);
+    assert_eq!(reply.body, [b'x'; 4096]);
+    server.stop().await;
 }
 
 #[tokio::test]

@@ -158,11 +158,12 @@ where
 {
     let limit = |status, content_type: Option<&str>| {
         let content_type = content_type.filter(|_| takes_reply && success(status))?;
-        Some(if text_reply(status, content_type) {
-            TEXT_REPLY_LIMIT
-        } else {
-            ATTACHMENT_REPLY_LIMIT
-        })
+        if text_reply(status, content_type) {
+            return Some(TEXT_REPLY_LIMIT);
+        }
+        mime_lookup(content_type)
+            .ok()
+            .map(|_| ATTACHMENT_REPLY_LIMIT)
     };
     let (posted, complete) = exchange_payload(net, url, payload, headers, limit).await?;
     if complete {
@@ -704,12 +705,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_text_reply_that_becomes_an_attachment_takes_the_attachment_limit() {
+    async fn a_replys_limit_follows_what_it_becomes() {
         let body = vec![b'a'; TEXT_REPLY_LIMIT + 1];
-        for (status, kept) in [(200, None), (201, Some("text/plain"))] {
+        for (status, content_type, kept, length) in [
+            (200, "text/plain", None, 0),
+            (201, "text/plain", Some("text/plain"), body.len()),
+            (201, "nonsense", Some("nonsense"), 0),
+        ] {
             let server = FakeServer::start(vec![
                 Route::new("POST", "*", "/hook", status)
-                    .header("Content-Type", "text/plain")
+                    .header("Content-Type", content_type)
                     .body(body.clone()),
             ])
             .await;
@@ -730,7 +735,7 @@ mod tests {
             .await
             .unwrap();
             assert_eq!(posted.content_type.as_deref(), kept);
-            assert_eq!(posted.body.len(), kept.map_or(0, |_| body.len()));
+            assert_eq!(posted.body.len(), length);
         }
     }
 

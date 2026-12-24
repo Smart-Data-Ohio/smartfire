@@ -5,7 +5,7 @@ import type { WorkLink } from "../../gen/WorkLink.ts";
 import type { WorkLinkEventCandidate } from "../../gen/WorkLinkEventCandidate.ts";
 import type { WorkLinkKind } from "../../gen/WorkLinkKind.ts";
 import { ActionError } from "../../sync/run.ts";
-import { actions } from "../../sync/runtime.ts";
+import { actions, withMoreLinkEvents } from "../../sync/runtime.ts";
 import { Button } from "../../ui/button.tsx";
 import { IconButton } from "../../ui/icon-button.tsx";
 import { Icon, type IconName } from "../../ui/icons/icon.tsx";
@@ -245,11 +245,7 @@ function AddLink({ threadId, linked, busy, onSubmit, onCancel }: AddLinkProps) {
             return shown;
           }
 
-          return {
-            status: "ready",
-            events: [...shown.events, ...page.events],
-            nextCursor: page.nextCursor,
-          };
+          return { status: "ready", ...withMoreLinkEvents(shown.events, page) };
         });
       },
       (error: Error) => {

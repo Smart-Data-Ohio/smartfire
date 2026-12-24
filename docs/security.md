@@ -46,11 +46,11 @@ name of its own if you use both. See
 ## Pictures
 
 Profile pictures, initials, bot and agent pictures, profile banners and webhook
-pictures need a signed-in session (or a bot's or agent's own key), at their
-addresses and at the storage addresses those lead to. Browsers keep them for
-themselves; the shared response cache doesn't hold them. The workspace logo,
-the invite picture and the app's own icons stay public, because the signed-out
-pages, email and push notifications show them.
+pictures need a signed-in session, at their addresses and at the storage
+addresses those lead to. The storage addresses also take a bot's or agent's own
+key. Browsers keep them for themselves; the shared response cache doesn't hold
+them. The workspace logo, the invite picture and the app's own icons stay
+public, because the signed-out pages, email and push notifications show them.
 
 ## Sudo mode
 

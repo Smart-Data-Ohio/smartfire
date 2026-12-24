@@ -93,6 +93,40 @@ describe("useForwardDestinations", () => {
     expect(ask).toHaveBeenLastCalledWith({ query: "", roomId: 1, before: "c1" });
   });
 
+  it("keeps a search's failure when an earlier search answers after it", async () => {
+    const earlier = Promise.withResolvers<{ destinations: ForwardDestination[] }>();
+
+    const ask = vi
+      .spyOn(actions.messages, "forwardDestinations")
+      .mockResolvedValueOnce({ destinations: [room(1, "general", [[7, "Launch"]], "c1")] })
+      .mockReturnValueOnce(earlier.promise)
+      .mockRejectedValueOnce(new ActionError("NetworkError", "Offline", {}));
+
+    const { result, rerender } = mount();
+
+    await waitFor(() => expect(result.current.shown).toHaveLength(1));
+    rerender({ query: "lau" });
+    await waitFor(() => expect(ask).toHaveBeenCalledTimes(2));
+    rerender({ query: "launch" });
+    await waitFor(() => expect(result.current.error).toBe("Offline"));
+    await act(async () => earlier.resolve({ destinations: [] }));
+
+    expect(result.current.error).toBe("Offline");
+    expect(result.current.loading).toBe(false);
+  });
+
+  it("asks the server for any word", async () => {
+    vi.spyOn(actions.messages, "forwardDestinations")
+      .mockResolvedValueOnce({ destinations: [room(1, "general", [[7, "Launch"]], "c1")] })
+      .mockResolvedValueOnce({ destinations: [room(1, "general", [[3, "The constructor"]])] });
+
+    const { result, rerender } = mount();
+
+    await waitFor(() => expect(result.current.shown).toHaveLength(1));
+    rerender({ query: "constructor" });
+    await waitFor(() => expect(result.current.shown[0]?.threads.map(({ id }) => id)).toEqual([3]));
+  });
+
   it("says why the conversations didn't load, and tries again", async () => {
     vi.spyOn(actions.messages, "forwardDestinations")
       .mockRejectedValueOnce(new ActionError("NetworkError", "Offline", {}))

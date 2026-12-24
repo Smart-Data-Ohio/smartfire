@@ -20,7 +20,7 @@
 
 mod acme;
 mod cache;
-mod compression;
+pub(crate) mod compression;
 mod config;
 mod conn;
 mod handler;

@@ -90,10 +90,11 @@ impl Handler {
     /// private or loopback when there is no such list. The app has the same rule.
     fn names_visitors(&self, conn: &ConnInfo) -> bool {
         let ip = conn.remote.ip();
-        match &self.trusted_proxies {
-            Some(nets) => request::any_contains(nets, &ip),
-            None => request::any_contains(&request::default_trusted_proxies(), &ip),
-        }
+        self.forward_headers
+            && match &self.trusted_proxies {
+                Some(nets) => request::any_contains(nets, &ip),
+                None => request::any_contains(&request::default_trusted_proxies(), &ip),
+            }
     }
 
     async fn compress(&self, mut request: Request<Body>, conn: ConnInfo) -> Response<Body> {
@@ -203,12 +204,12 @@ impl Handler {
             return too_large();
         };
         as_proxied_http1(&mut request);
-        if !self.may_be_proxy(&conn) {
+        let forward_headers = self.forward_headers && self.may_be_proxy(&conn);
+        if !forward_headers {
             for name in ["x-forwarded-ssl", "x-forwarded-scheme", "client-ip"] {
                 request.headers_mut().remove(name);
             }
         }
-        let forward_headers = self.forward_headers && self.may_be_proxy(&conn);
         set_forwarded_headers(&mut request, &conn, forward_headers);
         request.extensions_mut().insert(ConnectInfo(conn.remote));
         if self.only_front_compresses {
@@ -733,16 +734,26 @@ mod tests {
     /// Without TRUSTED_PROXIES the log believes the same peers the app does.
     #[test]
     fn request_log_takes_a_visitors_address_from_a_proxy_only() {
-        for (proxies, peer, believed) in [
+        for (setting, peer, believed) in [
             (None, "127.0.0.1", true),
             (None, "172.18.0.2", true),
             (None, "::ffff:172.18.0.2", true),
             (None, "203.0.113.9", false),
-            (Some("203.0.113.9"), "203.0.113.9", true),
-            (Some("203.0.113.9"), "172.18.0.2", false),
+            (
+                Some(("TRUSTED_PROXIES", "203.0.113.9")),
+                "203.0.113.9",
+                true,
+            ),
+            (
+                Some(("TRUSTED_PROXIES", "203.0.113.9")),
+                "172.18.0.2",
+                false,
+            ),
+            (Some(("FORWARD_HEADERS", "false")), "172.18.0.2", false),
         ] {
             let config = FrontConfig::from_lookup(|name| {
-                (name == "TRUSTED_PROXIES").then(|| proxies.map(str::to_string))?
+                let (_, value) = setting.filter(|(key, _)| *key == name)?;
+                Some(value.to_string())
             });
             let handler = Handler::new(&config, Router::new());
             let conn = ConnInfo {
@@ -760,7 +771,7 @@ mod tests {
             } else {
                 conn.remote.to_string()
             };
-            assert_eq!(logged.remote_addr, expected, "{proxies:?} {peer}");
+            assert_eq!(logged.remote_addr, expected, "{setting:?} {peer}");
         }
     }
 

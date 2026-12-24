@@ -95,6 +95,24 @@ describe("useEventList", () => {
     await waitFor(() => expect(ids()).toEqual([1, 9, 3]));
   });
 
+  it("says nothing of a page that failed after the list was read again", async () => {
+    const late = Promise.withResolvers<EventList>();
+
+    const list = vi.spyOn(actions.events, "list").mockResolvedValue(upcoming([1, 2], "c1"));
+
+    vi.spyOn(actions.events, "more").mockReturnValueOnce(late.promise);
+
+    const { result, ids } = await mount();
+
+    act(() => result.current.loadMore("upcoming"));
+    list.mockResolvedValue(upcoming([1, 9], "c1"));
+    act(() => result.current.refresh());
+    await waitFor(() => expect(ids()).toEqual([1, 9]));
+    await act(async () => late.reject(new ActionError("NetworkError", "Offline", {})));
+
+    expect(result.current.moreOf("upcoming")?.state).toBe("idle");
+  });
+
   it("keeps the rows when the next page fails, and tries again", async () => {
     vi.spyOn(actions.events, "list").mockResolvedValue(upcoming([1, 2], "c1"));
     vi.spyOn(actions.events, "more")

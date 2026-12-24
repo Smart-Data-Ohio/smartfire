@@ -15,6 +15,8 @@ import type { ThreadDetail } from "../gen/ThreadDetail.ts";
 import type { UpdateWork } from "../gen/UpdateWork.ts";
 import type { WorkFacts } from "../gen/WorkFacts.ts";
 import type { WorkFilter } from "../gen/WorkFilter.ts";
+import type { WorkLinkEventCandidate } from "../gen/WorkLinkEventCandidate.ts";
+import type { WorkLinkForm } from "../gen/WorkLinkForm.ts";
 import type { WorkStatus } from "../gen/WorkStatus.ts";
 import { mutations, store } from "../store/store.ts";
 import { captureWorkRead, optimisticFacts, workDetailStale, workListOf } from "../store/work.ts";
@@ -262,17 +264,27 @@ export const update = Effect.fn("work.update")(function* (threadId: number, body
  * least. A read: it doesn't install a thread detail.
  */
 export const linkForm = Effect.fn("work.linkForm")(function* (threadId: number, rows: number) {
-  let { events, nextCursor } = yield* links.workLinkForm(threadId);
+  let form = yield* links.workLinkForm(threadId);
 
-  while (nextCursor !== null && events.length < rows) {
-    const page = yield* links.workLinkForm(threadId, nextCursor);
-
-    events = events.concat(page.events);
-    nextCursor = page.nextCursor;
+  while (form.nextCursor !== null && form.events.length < rows) {
+    form = withMoreLinkEvents(form.events, yield* links.workLinkForm(threadId, form.nextCursor));
   }
 
-  return { events, nextCursor };
+  return form;
 });
+
+/** `events` with the next page at their end, without the ones it already has. */
+export function withMoreLinkEvents(
+  events: readonly WorkLinkEventCandidate[],
+  page: WorkLinkForm,
+): WorkLinkForm {
+  const held = new Set(events.map(({ id }) => id));
+
+  return {
+    events: [...events, ...page.events.filter(({ id }) => !held.has(id))],
+    nextCursor: page.nextCursor,
+  };
+}
 
 /** The picker's events after `before`. */
 export const moreLinkEvents = links.workLinkForm;

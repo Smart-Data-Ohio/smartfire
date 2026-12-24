@@ -41,7 +41,7 @@ describe("work link actions", () => {
         Effect.succeed(
           request.query?.before === undefined
             ? { events: [event(9)], nextCursor: "c1" }
-            : { events: [event(10)], nextCursor: "c2" },
+            : { events: [event(9), event(10)], nextCursor: "c2" },
         ),
       );
 

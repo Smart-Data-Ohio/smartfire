@@ -384,7 +384,8 @@ describe("a post's links", () => {
 
     const later = vi
       .spyOn(actions.work, "moreLinkEvents")
-      .mockResolvedValue({ events: [retro], nextCursor: null });
+      // The first one moved to a later time meanwhile, so it's on this page too.
+      .mockResolvedValue({ events: [planning, retro], nextCursor: null });
 
     const user = userEvent.setup();
 

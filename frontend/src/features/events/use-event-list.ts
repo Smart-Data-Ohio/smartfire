@@ -81,7 +81,7 @@ export function useEventList(roomId: number) {
             : held;
         });
       },
-      () => settle({ section, before, state: "failed" }),
+      () => settle(latest.current === read ? { section, before, state: "failed" } : null),
     );
   };
 

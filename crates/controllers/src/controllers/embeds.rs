@@ -18,7 +18,7 @@ pub async fn show(c: &mut Ctx) -> Result {
     match image_proxy::fetch_for(member_id, &net, &url).await {
         Ok((body, content_type)) => {
             c.expires_in(3600, ExpiresIn::default());
-            // The front would copy the image to compress it, and `body` counts it until it's sent.
+            // Compressing it would copy the image, and `body` only counts it until it's sent.
             c.set_header("no-gzip-compression", "1");
             Ok(c.send_data(body, SendOptions::inline(&content_type)))
         }

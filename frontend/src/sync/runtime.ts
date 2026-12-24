@@ -157,6 +157,8 @@ export type { ChannelFilter, EventPrefill, EventSection, GithubCardScope };
 
 export { withMoreEvents } from "./event-actions.ts";
 
+export { withMoreLinkEvents } from "./work-actions.ts";
+
 const API_BASE = "/api/v1";
 
 /**

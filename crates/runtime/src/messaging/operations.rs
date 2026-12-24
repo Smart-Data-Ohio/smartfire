@@ -111,9 +111,9 @@ pub async fn process_attachment(app: &App, blob: Blob) -> Result<()> {
 
 pub async fn process_attachment_now(app: &App, blob: Blob) -> Result<()> {
     let blob = analyze_attachment(app, blob).await?;
-    if blob.is_video() {
+    let image = if blob.is_video() {
         // attachment.preview(format: :webp).processed
-        active_storage::processed_preview(app, blob, Variation::format_only("webp")).await?;
+        active_storage::processed_preview(app, blob, Variation::format_only("webp")).await
     } else if blob.is_representable() {
         // attachment.representation(:thumb).processed
         let thumb = Variation::resize_to_limit(1200, 800, None);
@@ -139,13 +139,15 @@ pub async fn process_attachment_now(app: &App, blob: Blob) -> Result<()> {
                 return Ok(());
             }
         }
-        match active_storage::processed_representation(app, blob, thumb).await {
-            // It stays without a thumbnail; another attempt wouldn't change that.
-            Err(error) if active_storage::is_refused(&error) => (),
-            image => drop(image?),
-        }
+        active_storage::processed_representation(app, blob, thumb).await
+    } else {
+        return Ok(());
+    };
+    match image {
+        // It stays without a thumbnail; another attempt wouldn't change that.
+        Err(error) if active_storage::is_refused(&error) => Ok(()),
+        image => image.map(drop),
     }
-    Ok(())
 }
 
 /// `blob.analyze`: its `after_update` touches the attached records. The file is analyzed off the

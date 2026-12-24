@@ -16,6 +16,8 @@ use flate2::{Compression, GzBuilder};
 use futures_util::StreamExt;
 use http_body_util::BodyExt;
 
+use crate::front::compression::NO_COMPRESSION;
+
 pub mod splice;
 
 /// A response `ActionDispatch::Static` served (a public file or an asset). Marks responses the
@@ -130,12 +132,16 @@ pub async fn deflater(request: Request, next: Next) -> Response {
 /// without a body (1xx, 204, 304), `no-transform`, non-identity `Content-Encoding`, or a
 /// `Content-Length: 0` the app set (static files and error pages; an app response's length is
 /// otherwise the server's doing, after this middleware, so empty rendered bodies are gzipped).
+/// Nor for a response that says it isn't to be compressed, which the front server is told too.
 fn should_deflate(response: &Response) -> bool {
     let status = response.status().as_u16();
     if matches!(status, 100..=199 | 204 | 304) {
         return false;
     }
     let headers = response.headers();
+    if headers.contains_key(NO_COMPRESSION) {
+        return false;
+    }
     let get = |name| {
         headers
             .get(name)
