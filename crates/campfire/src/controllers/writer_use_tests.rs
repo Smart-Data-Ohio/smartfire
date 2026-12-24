@@ -5,6 +5,12 @@ use campfire_kit::{Method, StatusCode};
 use std::sync::mpsc;
 use tokio::sync::oneshot;
 
+/// The app without its job workers: each looks for due jobs with a write of its own, at boot and
+/// then every few seconds, which would count as one of the request's.
+async fn quiet_setup() -> TestApp {
+    setup().await.without_job_runner().await
+}
+
 /// A write that holds the database from when it starts until it's released.
 struct Held {
     started: oneshot::Receiver<()>,
@@ -68,7 +74,7 @@ fn bearer(path: &str, token: &str) -> Req {
 
 #[tokio::test]
 async fn an_unknown_bearer_token_is_refused_without_a_write() {
-    let app = setup().await;
+    let app = quiet_setup().await;
     let held = Held::start(&app).await;
     for path in ["/agents/me", "/agents/mcp", "/agents/approvals"] {
         let mut browser = app.anonymous();
@@ -82,7 +88,7 @@ async fn an_unknown_bearer_token_is_refused_without_a_write() {
 
 #[tokio::test]
 async fn a_known_bearer_token_still_records_its_use() {
-    let app = setup().await;
+    let app = quiet_setup().await;
     let reply = app.anonymous().send(bearer("/agents/me", SECRET)).await;
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
     let stamped: bool = app
@@ -103,7 +109,7 @@ async fn a_known_bearer_token_still_records_its_use() {
 /// Signing in is one write. The list itself then answers from a reader.
 #[tokio::test]
 async fn an_agents_approval_list_needs_no_write_of_its_own() {
-    let app = setup().await;
+    let app = quiet_setup().await;
     let approval = app
         .db()
         .write(|tx| {
@@ -161,7 +167,7 @@ async fn an_agents_approval_list_needs_no_write_of_its_own() {
 
 #[tokio::test]
 async fn an_inbox_with_nothing_overdue_is_listed_without_a_write() {
-    let app = setup().await;
+    let app = quiet_setup().await;
     let mut browser = app.sign_in(DAVID).await;
     for path in ["/activity.json", "/api/v1/activity"] {
         let get = || Req::new(Method::GET, path).header("accept", "application/json");
