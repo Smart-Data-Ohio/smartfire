@@ -304,21 +304,27 @@ pub fn replay(conn: &Connection, grant: &Grant, now: Timestamp) -> Result<Replay
         replay.floor = replay.floor.or(unseen.map(|missed| missed.event));
         replay.truncated = replay.floor.is_some();
     }
-    // The ones above the floor are in `queue` already.
-    let below = replay.floor.or(grant.cursor).unwrap_or(i64::MAX);
+    // The ones to deliver after the cursor are in `queue` already, newest first.
+    let selected = replay.queue.len();
     let expired = query_all(
         conn,
         &Missed::select(
             "FROM mcp_event_deliveries d JOIN agent_events e ON e.id=d.agent_event_id
              LEFT JOIN messages m ON m.id=e.message_id
-             WHERE d.subscription_id=?1 AND d.status='expired' AND d.agent_event_id<=?4
+             WHERE d.subscription_id=?1 AND d.status='expired'
              ORDER BY d.agent_event_id DESC LIMIT ?2",
             &format!("e.outcome IN ('delivered','acknowledged') AND ({room})"),
         ),
-        params![id, REPLAY_LIMIT, arguments, below],
+        params![id, REPLAY_LIMIT, arguments],
         Missed::from_row,
     )?;
     for missed in expired {
+        if replay.queue[..selected]
+            .binary_search_by(|event| missed.event.cmp(event))
+            .is_ok()
+        {
+            continue;
+        }
         if !missed.readable {
             replay.settle.push((missed.event, false));
         } else if missed.at < cutoff || replay.queue.len() == REPLAY_LIMIT {

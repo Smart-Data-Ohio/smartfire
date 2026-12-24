@@ -1826,7 +1826,8 @@ async fn mcp_events_broader_replay_can_include_previously_age_skipped_events() {
 
 #[tokio::test]
 async fn mcp_events_refresh_settles_ineligible_expired_deliveries() {
-    for reason in ["age", "access", "outcome"] {
+    let reasons = ["age", "access", "outcome"];
+    for (reason, resumes) in reasons.iter().flat_map(|r| [(*r, false), (*r, true)]) {
         let (app, server, clock) = setup().await;
         let subscription = subscribe(&app, "mention").await;
         let m = post(&app, "Hey @[Bender Bot]", None, DAVID).await;
@@ -1857,11 +1858,14 @@ async fn mcp_events_refresh_settles_ineligible_expired_deliveries() {
             .unwrap();
         let mut p = params("mention");
         p["maxAgeMs"] = json!(60_000);
+        if resumes {
+            p["cursor"] = json!((event - 1).to_string());
+        }
         let result = rpc(&app, "events/subscribe", p).await;
         assert!(result.get("error").is_none(), "{result}");
         assert_eq!(result["result"]["truncated"], reason == "age");
         assert!(jobs(&app).await.is_empty());
-        assert_eq!(status(&app).await[0], "suppressed", "{reason}");
+        assert_eq!(status(&app).await[0], "suppressed", "{reason} {resumes}");
         let cursor = app
             .db()
             .read(move |c| domain::delivery_cursor(c, &subscription, None))
