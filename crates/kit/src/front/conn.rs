@@ -72,9 +72,6 @@ pub enum Protocol {
 /// twice the size). It's several times what browsers and proxies send. HTTP/2 has hyper's 16 KB.
 const MAX_HEAD: usize = 64 * 1024;
 
-/// How often a connection being closed for idleness is checked for what keeps it open.
-const DRAIN_CHECK: Duration = Duration::from_secs(10);
-
 /// Tracks connections so a shutdown can wait for them to finish.
 #[derive(Clone)]
 pub struct Shutdown {
@@ -251,19 +248,20 @@ pub async fn serve_connection<I>(
     macro_rules! drive {
         ($connection:expr) => {{
             let mut connection = std::pin::pin!($connection);
-            let idled = tokio::select! {
+            let idle_timeout = tokio::select! {
                 result = connection.as_mut() => {
                     if let Err(error) = result { tracing::trace!(%error, "connection failed"); }
                     return;
                 }
-                _ = shutdown.closing() => false,
-                _ = idle => true,
+                _ = shutdown.closing() => None,
+                _ = idle => options.idle_timeout,
             };
             connection.as_mut().graceful_shutdown();
-            if idled {
+            if let Some(idle_timeout) = idle_timeout {
+                let timeout = options.write_timeout.unwrap_or(idle_timeout);
                 tokio::select! {
                     _ = connection => {}
-                    _ = activity.drained(&wire, options) => {}
+                    _ = activity.drained(&wire, timeout) => {}
                 }
             } else {
                 let _ = connection.await;
@@ -386,25 +384,15 @@ impl Activity {
             }
         }
     }
-}
 
-impl Activity {
-    /// Resolves once a connection told to close has nothing in flight and is only kept open by the
-    /// client: nothing more was sent since the last check, or it has gone on for the write timeout.
-    async fn drained(&self, wire: &WireState, options: Options) {
-        let every = options
-            .idle_timeout
-            .map_or(DRAIN_CHECK, |idle| idle.min(DRAIN_CHECK));
-        let mut end = None;
+    /// Resolves once only the client keeps open a connection that was told to close: nothing is in
+    /// flight and the client has taken nothing for `timeout`. (A response can still be on its way
+    /// then, as hyper buffers the end of a body.)
+    async fn drained(&self, wire: &WireState, timeout: Duration) {
         loop {
             let written = wire.written();
-            tokio::time::sleep(every).await;
-            if self.in_flight.load(Ordering::SeqCst) > 0 {
-                end = None;
-                continue;
-            }
-            let end = *end.get_or_insert_with(|| options.write_timeout.map(|t| Instant::now() + t));
-            if wire.written() == written || end.is_some_and(|end| Instant::now() >= end) {
+            tokio::time::sleep(timeout).await;
+            if self.in_flight.load(Ordering::SeqCst) == 0 && wire.written() == written {
                 return;
             }
         }

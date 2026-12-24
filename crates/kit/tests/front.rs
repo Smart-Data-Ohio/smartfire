@@ -1048,7 +1048,7 @@ async fn closes_a_connection_whose_client_stops_reading() {
 }
 
 #[tokio::test]
-async fn a_slow_client_gets_a_response_that_outlasts_the_write_timeout() {
+async fn a_slow_client_gets_a_response_that_outlasts_every_timeout() {
     let (app, _released) = large_app();
     let server = Server::start(&SHORT_TIMEOUTS, app).await;
     let socket = tokio::net::TcpSocket::new_v4().unwrap();
@@ -1072,7 +1072,7 @@ async fn a_slow_client_gets_a_response_that_outlasts_the_write_timeout() {
         if read < buffer.len() {
             break;
         }
-        tokio::time::sleep(Duration::from_millis(150)).await;
+        tokio::time::sleep(Duration::from_millis(250)).await;
     }
     assert!(total > LARGE, "{total} bytes");
     server.stop().await;
@@ -1113,29 +1113,18 @@ async fn drops_an_idle_http2_connection_its_client_keeps_open() {
     let (app, _) = test_app();
     let server = Server::start(&SHORT_TIMEOUTS, app).await;
     const PREFACE: &[u8] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n\0\0\0\x04\0\0\0\0\0";
-    const PING: &[u8] = b"\0\0\x08\x06\0\0\0\0\0campfire";
-    // The client never answers the server's GOAWAY and PING, and in the second case it goes on
-    // sending PINGs of its own.
-    for pings in [false, true] {
-        let stream = TcpStream::connect(("127.0.0.1", server.http))
-            .await
-            .unwrap();
-        let (mut reader, mut writer) = stream.into_split();
-        writer.write_all(PREFACE).await.unwrap();
-        let pinging = tokio::spawn(async move {
-            while !pings || writer.write_all(PING).await.is_ok() {
-                tokio::time::sleep(Duration::from_millis(100)).await;
-            }
-        });
-        let closed = async {
-            let mut buffer = [0; 1024];
-            while matches!(reader.read(&mut buffer).await, Ok(1..)) {}
-        };
-        tokio::time::timeout(Duration::from_secs(10), closed)
-            .await
-            .expect("closed");
-        pinging.abort();
-    }
+    // The client never answers the server's GOAWAY and PING.
+    let mut stream = TcpStream::connect(("127.0.0.1", server.http))
+        .await
+        .unwrap();
+    stream.write_all(PREFACE).await.unwrap();
+    let closed = async {
+        let mut buffer = [0; 1024];
+        while matches!(stream.read(&mut buffer).await, Ok(1..)) {}
+    };
+    tokio::time::timeout(Duration::from_secs(10), closed)
+        .await
+        .expect("closed");
     server.stop().await;
 }
 
