@@ -13,7 +13,7 @@ use html5ever::interface::{
 };
 use html5ever::tendril::StrTendril;
 use html5ever::tokenizer::{
-    BufferQueue, Token, TokenSink, TokenSinkResult, Tokenizer, TokenizerOpts,
+    BufferQueue, Tag, TagKind, Token, TokenSink, TokenSinkResult, Tokenizer, TokenizerOpts,
 };
 use html5ever::tree_builder::{TreeBuilder, TreeBuilderOpts};
 use html5ever::{Attribute, LocalName, Namespace, QualName, TokenizerResult, local_name, ns};
@@ -736,6 +736,7 @@ fn parse_with_html5ever(html: &str, context: &Context) -> Result<Dom, ParseError
     let limited = LimitedBuilder {
         builder,
         max_work: BASE_WORK + WORK_PER_BYTE * html.len(),
+        stale_markers: Cell::new(0),
         exceeded: Cell::new(None),
     };
     let tokenizer = Tokenizer::new(limited, tokenizer_opts);
@@ -770,13 +771,16 @@ impl From<Limit> for ParseError {
 struct LimitedBuilder {
     builder: TreeBuilder<NodeId, Sink>,
     max_work: usize,
+    /// At most how many markers the tree builder's list of formatting elements holds for elements
+    /// that are no longer open.
+    stale_markers: Cell<usize>,
     exceeded: Cell<Option<Limit>>,
 }
 
 impl LimitedBuilder {
-    /// The limit that handling one more tag with these attributes would exceed.
-    fn limit_for_tag(&self, attributes: usize) -> Option<Limit> {
-        if attributes > MAX_ATTRIBUTES {
+    /// The limit that handling one more tag would exceed.
+    fn limit_for_tag(&self, tag: &Tag) -> Option<Limit> {
+        if tag.attrs.len() > MAX_ATTRIBUTES {
             return Some(Limit::Attributes);
         }
         let sink = &self.builder.sink;
@@ -784,14 +788,34 @@ impl LimitedBuilder {
             sink,
             count: Cell::new(0),
             attributes: Cell::new(0),
+            cells: Cell::new(0),
+            templates: Cell::new(0),
         };
         self.builder.trace_handles(&held);
         if held.count.get() > MAX_HELD_ELEMENTS {
             return Some(Limit::Depth);
         }
-        // The tree builder may compare the tag with every element it holds
-        sink.add_work(held.count.get() + held.attributes.get());
+        self.count_stale_markers(tag, &held);
+        // The tree builder may compare the tag with every element and marker it holds
+        sink.add_work(held.count.get() + held.attributes.get() + self.stale_markers.get());
         self.limit_for_work()
+    }
+
+    /// Opening an object, a cell, a caption or a template adds a marker, and closing one removes
+    /// the last. An object can also be closed by the end of what it's in, which leaves a marker,
+    /// and a template closes every cell and caption opened in it but removes only one.
+    fn count_stale_markers(&self, tag: &Tag, held: &HeldElements) {
+        let added = match (tag.kind, &tag.name) {
+            (
+                TagKind::StartTag,
+                &local_name!("applet") | &local_name!("marquee") | &local_name!("object"),
+            ) => 1,
+            (TagKind::EndTag, &local_name!("template")) if held.templates.get() > 0 => {
+                held.cells.get()
+            }
+            _ => 0,
+        };
+        self.stale_markers.set(self.stale_markers.get() + added);
     }
 
     fn limit_for_work(&self) -> Option<Limit> {
@@ -805,7 +829,7 @@ impl TokenSink for LimitedBuilder {
     fn process_token(&self, token: Token, line_number: u64) -> TokenSinkResult<NodeId> {
         if self.exceeded.get().is_none() {
             self.exceeded.set(match &token {
-                Token::TagToken(tag) => self.limit_for_tag(tag.attrs.len()),
+                Token::TagToken(tag) => self.limit_for_tag(tag),
                 _ => self.limit_for_work(),
             });
         }
@@ -826,11 +850,13 @@ impl TokenSink for LimitedBuilder {
 }
 
 /// Counts the elements the tree builder holds, open or waiting to be reopened, and their
-/// attributes.
+/// attributes, and which are table cells, captions and templates.
 struct HeldElements<'a> {
     sink: &'a Sink,
     count: Cell<usize>,
     attributes: Cell<usize>,
+    cells: Cell<usize>,
+    templates: Cell<usize>,
 }
 
 impl Tracer for HeldElements<'_> {
@@ -841,6 +867,12 @@ impl Tracer for HeldElements<'_> {
         if let Some(element) = self.sink.dom.borrow().element(*node) {
             self.attributes
                 .set(self.attributes.get() + element.attrs.len());
+            let kind = match element.name.local {
+                local_name!("td") | local_name!("th") | local_name!("caption") => &self.cells,
+                local_name!("template") => &self.templates,
+                _ => return,
+            };
+            kind.set(kind.get() + 1);
         }
     }
 }
@@ -1163,6 +1195,22 @@ mod tests {
         };
         assert_eq!(parse_error(&html(2)), None);
         assert_eq!(parse_error(&html(100)), Some(ParseError::TooComplex));
+    }
+
+    #[test]
+    fn stops_when_closed_elements_leave_too_many_markers() {
+        let nested = format!("<template>{}</template>", "<table><td>".repeat(50));
+        for html in [
+            format!("<table>{}", "<td><object>".repeat(20_000)),
+            "<table><object></table>".repeat(10_000),
+            nested.repeat(300),
+        ] {
+            assert_eq!(parse_error(&html), Some(ParseError::TooComplex));
+        }
+        let closed = "<table><td><object data=a>b</object><td>c</table>";
+        assert_eq!(parse_error(&closed.repeat(1_000)), None);
+        let template = "<template><table><td>a</table></template>";
+        assert_eq!(parse_error(&template.repeat(2_000)), None);
     }
 
     #[test]
