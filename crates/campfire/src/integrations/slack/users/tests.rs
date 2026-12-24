@@ -463,6 +463,8 @@ async fn slack_import_matches_only_addresses_known_to_belong_to_the_member() {
             (14, "connected"),
             (15, "elsewhere"),
             (16, "unlisted"),
+            (17, "left"),
+            (18, "banned"),
         ] {
             member_with_address(tx, id, name, &format!("{name}@example.test"))?;
         }
@@ -479,8 +481,23 @@ async fn slack_import_matches_only_addresses_known_to_belong_to_the_member() {
             "UPDATE users SET email_self_changed_at=? WHERE id=13",
             [tx.now()],
         )?;
-        for (id, key) in [(14, "UCONNECTED"), (15, "UELSEWHERE"), (16, "UUNLISTED")] {
+        for (id, key) in [
+            (14, "UCONNECTED"),
+            (15, "UELSEWHERE"),
+            (16, "UUNLISTED"),
+            (17, "ULEFT"),
+            (18, "UBANNED"),
+        ] {
             connect_to_slack(tx, id, key)?;
+        }
+        for (id, status) in [
+            (17, campfire_db::user::Status::Deactivated),
+            (18, campfire_db::user::Status::Banned),
+        ] {
+            tx.conn().execute(
+                "UPDATE users SET status=? WHERE id=?",
+                params![status, id],
+            )?;
         }
         let mut page: Value = ["typed", "google", "allowed", "changed", "connected"]
             .iter()
@@ -494,8 +511,10 @@ async fn slack_import_matches_only_addresses_known_to_belong_to_the_member() {
         page.as_array_mut().unwrap().extend([
             json!({"id":"UELSEWHERE","profile":{"real_name":"elsewhere","email":"other@work.test"}}),
             json!({"id":"UUNLISTED","profile":{"real_name":"unlisted"}}),
+            json!({"id":"ULEFT","profile":{"real_name":"left","email":"back@work.test"}}),
+            json!({"id":"UBANNED","profile":{"real_name":"banned","email":"banned@work.test"}}),
         ]);
-        let expected = json!({"matched":5,"placeholders":2,"deactivated":0,"bots":0,"total":7});
+        let expected = json!({"matched":6,"placeholders":3,"deactivated":0,"bots":0,"total":9});
         let domains = ["example.test".to_owned()].into();
         assert_eq!(map_page(tx, &run, &page, true, &domains)?, expected);
         assert_eq!(map_page(tx, &run, &page, false, &domains)?, expected);
@@ -506,9 +525,18 @@ async fn slack_import_matches_only_addresses_known_to_belong_to_the_member() {
             ("UCONNECTED", 14),
             ("UELSEWHERE", 15),
             ("UUNLISTED", 16),
+            ("UBANNED", 18),
         ] {
             assert_eq!(mapped_id(tx.conn(), 1, "user", key)?, Some(member), "{key}");
         }
+        let returned = mapped_id(tx.conn(), 1, "user", "ULEFT")?.unwrap();
+        assert!(
+            campfire_db::user::slack_placeholder::is_unclaimed_slack_placeholder(
+                tx.conn(),
+                returned
+            )?,
+            "someone whose account was deactivated gets one to claim"
+        );
         for (key, member) in [("UTYPED", 10), ("UCHANGED", 13)] {
             let id = mapped_id(tx.conn(), 1, "user", key)?.unwrap();
             assert_ne!(id, member);
@@ -573,6 +601,12 @@ async fn slack_suggestions_use_only_addresses_known_to_belong_to_the_member() {
         member_with_address(tx, 11, "Allowed", "allowed@example.test")?;
         member_with_address(tx, 12, "Mapped", "mapped@example.test")?;
         member_with_address(tx, 13, "Imported", "imported@example.test")?;
+        member_with_address(tx, 14, "Revoked", "revoked@example.test")?;
+        connect_to_slack(tx, 14, "UREVOKED")?;
+        tx.conn().execute(
+            "UPDATE slack_connections SET disconnected_reason='token_revoked' WHERE user_id=14",
+            [],
+        )?;
         tx.conn().execute(
             "UPDATE users SET google_email_link_allowed=1 WHERE id=11",
             [],
@@ -582,7 +616,7 @@ async fn slack_suggestions_use_only_addresses_known_to_belong_to_the_member() {
         // The imported account has since been claimed.
         tx.conn()
             .execute("UPDATE users SET password_digest='digest' WHERE id=13", [])?;
-        let directory: Vec<_> = ["typed", "allowed", "mapped", "imported"]
+        let directory: Vec<_> = ["typed", "allowed", "mapped", "imported", "revoked"]
             .iter()
             .map(|name| SlackWorkspaceProfile {
                 slack_user_id: format!("U{}", name.to_uppercase()),
@@ -607,6 +641,8 @@ async fn slack_suggestions_use_only_addresses_known_to_belong_to_the_member() {
         assert_eq!(suggested("UMAPPED"), (None, None));
         assert_eq!(suggested("UALLOWED"), (Some(11), Some("email".into())));
         assert_eq!(suggested("UIMPORTED"), (Some(13), Some("verified".into())));
+        assert_eq!(suggested("UREVOKED"), (Some(14), Some("verified".into())));
+        assert!(!peers["UREVOKED"].verified);
         Ok(())
     })
     .await

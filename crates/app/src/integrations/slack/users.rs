@@ -60,7 +60,8 @@ pub fn identity_proven(
 }
 
 /// The member an import may give this Slack person's history to: the last address match that is
-/// proven theirs, or the member who signed in to Slack as this person.
+/// proven theirs, or the member who signed in to Slack as this person. Once that member's account
+/// is deactivated, the person gets a new one to claim instead.
 fn proven_match(
     conn: &Connection,
     address: Option<&str>,
@@ -76,7 +77,8 @@ fn proven_match(
             }
         }
     }
-    connected.map_or(Ok(None), |id| User::find_by_id(conn, id))
+    let connected = connected.map_or(Ok(None), |id| User::find_by_id(conn, id))?;
+    Ok(connected.filter(|user| !user.is_deactivated()))
 }
 
 /// The members who signed in to Slack, by the Slack user they signed in as.

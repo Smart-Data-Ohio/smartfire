@@ -1087,12 +1087,11 @@ fn warn_left_out(
 ) -> Result<()> {
     let channel = string(&p.entry_mut()["name"]);
     for person in left_out.iter().filter(|person| person.user.is_active()) {
-        let name = person.user.display_name();
         let slack_ref = format!("user:{}", person.slack_id);
         let mut noted = p.state["left_out"][&person.slack_id].clone();
-        let earlier = (!noted.is_null()).then(|| left_out_message(name, &noted));
+        let earlier = (!noted.is_null()).then(|| left_out_message(&noted));
         if noted.is_null() {
-            noted = json!({"channels":[],"more":0});
+            noted = json!({"name":person.user.display_name(),"channels":[],"more":0});
         }
         if array(&noted["channels"]).len() < LEFT_OUT_CHANNELS_NAMED {
             noted["channels"]
@@ -1102,7 +1101,7 @@ fn warn_left_out(
         } else {
             add(&mut noted["more"], 1);
         }
-        let message = left_out_message(name, &noted);
+        let message = left_out_message(&noted);
         if let Some(earlier) = earlier {
             tx.conn().execute(
                 "UPDATE slack_import_issues SET message=?
@@ -1126,7 +1125,8 @@ fn warn_left_out(
     Ok(())
 }
 
-fn left_out_message(name: &str, noted: &Value) -> String {
+fn left_out_message(noted: &Value) -> String {
+    let name = string(&noted["name"]);
     let mut channels = array(&noted["channels"])
         .iter()
         .map(|channel| format!("#{}", string(channel)))

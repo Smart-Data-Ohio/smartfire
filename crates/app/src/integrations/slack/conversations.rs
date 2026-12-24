@@ -154,14 +154,17 @@ fn mapped_members(member_ids: &[Value], users: &IndexMap<String, User>) -> Vec<i
 }
 /// The account that gets this Slack person's access. A stored match decides who their history
 /// belongs to, but it can predate the current rules, so access needs proof at the time it is
-/// given: of the match, or else of the member who signed in to Slack as this person.
+/// given: of the match, or else of the member who signed in to Slack as this person. That member
+/// also comes before a deactivated match, such as the author an import made for someone without an
+/// email address.
 fn access_member(
     conn: &Connection,
     run: &SlackImport,
     slack_id: &str,
     matched: &User,
 ) -> Result<Option<i64>> {
-    if users::identity_proven(conn, run.slack_workspace_id, slack_id, matched.id)? {
+    let proven = users::identity_proven(conn, run.slack_workspace_id, slack_id, matched.id)?;
+    if proven && !matched.is_deactivated() {
         return Ok(Some(matched.id));
     }
     let connected: Option<i64> = conn
@@ -171,12 +174,11 @@ fn access_member(
             |row| row.get(0),
         )
         .optional()?;
-    match connected {
-        Some(id) => Ok(User::find_by_id(conn, id)?
-            .filter(User::is_active)
-            .map(|user| user.id)),
-        None => Ok(None),
-    }
+    let connected = connected.map_or(Ok(None), |id| User::find_by_id(conn, id))?;
+    Ok(connected
+        .filter(User::is_active)
+        .map(|user| user.id)
+        .or(proven.then_some(matched.id)))
 }
 fn room_access(
     conn: &Connection,

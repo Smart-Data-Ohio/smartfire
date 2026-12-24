@@ -3963,6 +3963,75 @@ mod modal {
     }
 
     #[tokio::test]
+    async fn slack_warning_about_a_left_out_member_survives_a_new_nickname() {
+        let Some((a, _server, _clock)) = fixture(closed_channel_member_routes()).await else {
+            return;
+        };
+        match_guest_to_kevin(&a).await;
+        let mut admin = a.sign_in(DAVID).await;
+        scan(&mut admin, ADMIN, json!({"includePrivate":true})).await;
+        let catalog = catalog_finished(&mut admin, ADMIN).await;
+        // Kevin picks a nickname between the two channels.
+        a.db()
+            .write(|tx| {
+                tx.conn().execute_batch(&format!(
+                    "CREATE TRIGGER new_nickname AFTER INSERT ON slack_import_issues BEGIN
+                       UPDATE users SET nickname='Kev' WHERE id={KEVIN}; END"
+                ))?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let channels = [("CPRIVATE", None), ("COTHER", None)];
+        let import = import_channels(&a, &mut admin, &catalog, &channels).await;
+        let warnings = guest_warnings(&a, &import).await;
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(
+            warnings[0].starts_with("Kevin was not added to #second-private, #first-private:"),
+            "{warnings:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn slack_private_rooms_go_to_the_connected_member_and_not_an_inactive_author() {
+        let mut routes = closed_channel_member_routes();
+        routes[0] = slack(
+            "/api/users.list?limit=1000",
+            json!({"ok":true,"members":[
+                {"id":"UFIXTURE","real_name":"David"},
+                {"id":"UGUEST","real_name":"Guest"}
+            ]}),
+        );
+        let Some((a, _server, _clock)) = fixture(routes).await else {
+            return;
+        };
+        let mut admin = a.sign_in(DAVID).await;
+        scan(&mut admin, ADMIN, json!({"includePrivate":true})).await;
+        let catalog = catalog_finished(&mut admin, ADMIN).await;
+        import_channels(&a, &mut admin, &catalog, &[("CPRIVATE", None)]).await;
+        let author: i64 = a
+            .db()
+            .read(|conn| {
+                Ok(conn.query_row(
+                    "SELECT u.id FROM users u JOIN slack_import_records r ON r.record_id=u.id
+                     WHERE r.slack_kind='user' AND r.slack_key='UGUEST' AND r.created_record=1
+                       AND u.status=1",
+                    [],
+                    |row| row.get(0),
+                )?)
+            })
+            .await
+            .expect("someone without an email address is imported as an inactive author");
+
+        connect_guest(&a, KEVIN).await;
+        let second = import_channels(&a, &mut admin, &catalog, &[("COTHER", None)]).await;
+        let room = room_of(&second, "COTHER");
+        assert!(in_room(&a, room, KEVIN).await);
+        assert!(!in_room(&a, room, author).await);
+        assert!(guest_warnings(&a, &second).await.is_empty());
+    }
+
+    #[tokio::test]
     async fn slack_repeat_import_leaves_out_someone_added_by_hand_and_then_removed() {
         let Some((a, _server, _clock)) = fixture(closed_channel_member_routes()).await else {
             return;

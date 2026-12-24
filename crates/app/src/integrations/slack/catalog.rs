@@ -668,9 +668,9 @@ pub fn peers(
             .and_modify(|id| *id = None)
             .or_insert(Some(user.id));
     }
-    let mut verified_query = conn.prepare_cached(
-        "SELECT user_id FROM slack_connections WHERE slack_workspace_id=? AND slack_user_id=?
-         AND access_token IS NOT NULL AND disconnected_reason IS NULL ORDER BY id",
+    let mut connected_query = conn.prepare_cached(
+        "SELECT user_id, access_token IS NOT NULL AND disconnected_reason IS NULL
+         FROM slack_connections WHERE slack_workspace_id=? AND slack_user_id=?",
     )?;
     participants
         .iter()
@@ -691,12 +691,13 @@ pub fn peers(
                     },
                 ));
             }
-            let verified = verified_query
+            let connected = connected_query
                 .query_row(params![grant.slack_workspace_id, id], |row| {
-                    row.get::<_, i64>(0)
+                    Ok((row.get::<_, i64>(0)?, row.get::<_, bool>(1)?))
                 })
                 .optional()?
-                .filter(|uid| users_by_id.contains_key(uid));
+                .filter(|(uid, _)| users_by_id.contains_key(uid));
+            let verified = connected.and_then(|(uid, live)| live.then_some(uid));
             let mapped = if verified.is_none()
                 && let Some(uid) = users::mapped_id(conn, grant.slack_workspace_id, "user", id)?
                 && users_by_id.contains_key(&uid)
@@ -727,8 +728,10 @@ pub fn peers(
                 }
                 _ => None,
             };
+            // A sign-in that Slack has since revoked still proves the match.
             let suggestion = verified
                 .or(mapped)
+                .or(connected.map(|(uid, _)| uid))
                 .map(|id| (id, "verified"))
                 .or(matched_email.map(|id| (id, "email")))
                 .or_else(|| {
