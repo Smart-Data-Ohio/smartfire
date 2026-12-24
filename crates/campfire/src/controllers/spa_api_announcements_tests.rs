@@ -1049,8 +1049,8 @@ async fn announcement_webhook_copies_preserve_ignore_policy_in_http_live_and_rep
             let recipients = statement
                 .query_map([id], |row| row.get::<_, i64>(0))?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
-            assert!(recipients.contains(&DAVID));
-            assert!(!recipients.contains(&KEVIN));
+            // A webhook post names people without mentioning them, and so does its copy.
+            assert_eq!(recipients, Vec::<i64>::new());
             let unread: Option<campfire_db::Timestamp> = conn.query_row(
                 "SELECT unread_at FROM memberships WHERE room_id=? AND user_id=?",
                 (HQ, KEVIN),

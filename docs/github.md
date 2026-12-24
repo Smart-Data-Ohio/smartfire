@@ -62,7 +62,7 @@ Each selected event arrives once as a normal message from the workspace
 **GitHub** bot (created lazily, member only of subscribed rooms), with one
 line of Markdown plus the PR URL on its own line so the PR card renders
 beneath it. The card fills in when the regular PR fetch runs; posting never
-waits for it.
+waits for it. Mentions in text from GitHub, such as a PR title, stay words.
 
 Dedupe rules (`github_notifications`, one row per subscription and key):
 

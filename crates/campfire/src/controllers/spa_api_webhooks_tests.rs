@@ -244,7 +244,7 @@ async fn channel_webhook_json_wait_sync_unread_and_digest() {
     let mut sync = Sync::connect(addr, &kevin.cookie_header(), &[format!("room:{HQ}")]).await;
     sync.welcome().await;
     let mut guest = a.anonymous();
-    let payload = json!({"content":"Release **ready** @[Kevin]", "username":"Build server", "embeds":[{"title":"Release", "url":"https://example.test/release", "color":16777215,"fields":[{"name":"Status","value":"Passed","inline":true}],"footer":{"text":"CI"},"timestamp":"2026-10-11T17:00:00Z"}]});
+    let payload = json!({"content":format!("Release **ready** @[Kevin] <@{KEVIN}> @here"), "username":"Build server", "embeds":[{"title":"Release", "url":"https://example.test/release", "color":16777215,"fields":[{"name":"Status","value":"Passed","inline":true}],"footer":{"text":"CI"},"timestamp":"2026-10-11T17:00:00Z"}]});
     let response = guest
         .send(json_body(Method::POST, &execute(&hook, true), &payload))
         .await;
@@ -268,14 +268,18 @@ async fn channel_webhook_json_wait_sync_unread_and_digest() {
     published["cardsAsOf"] = message["cardsAsOf"].clone();
     assert_eq!(published, message);
     let message_id = message["id"].as_i64().unwrap();
+    let rich_text = a.db().env().rich_text.clone();
     a.db()
         .read(move |conn| {
-            let item = campfire_db::ActivityItem::find_by_user_and_source(
-                conn, KEVIN, "Message", message_id,
-            )?
-            .expect("mention notification");
-            assert_eq!(item.event_type, "mention");
-            assert!(item.unread());
+            let message = campfire_db::Message::find(conn, message_id)?;
+            assert!(message.mentionees(conn, &*rich_text)?.is_empty());
+            assert!(
+                campfire_db::ActivityItem::find_by_user_and_source(
+                    conn, KEVIN, "Message", message_id,
+                )?
+                .is_none(),
+                "a webhook post names people without mentioning them"
+            );
             Ok(())
         })
         .await

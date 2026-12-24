@@ -526,3 +526,47 @@ async fn github_notifier_runtime_uses_default_retry_policy_and_fails_nontransien
             .await;
     }
 }
+
+#[tokio::test]
+async fn github_notifier_text_names_people_without_mentioning_them() {
+    let vectors = vectors();
+    let case = vectors["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|case| case["name"] == "mention_security")
+        .unwrap();
+    let (fixture, _) = database(case).await;
+    let mut payload = case["deliveries"][0][1].clone();
+    payload["sender"]["login"] = json!("<@812>");
+    payload["pull_request"]["title"] = json!("Ping @[Kevin], <@812>, <@811> and @here");
+    deliver(&fixture.db, "pull_request".into(), payload)
+        .await
+        .unwrap();
+    let rich_text = fixture.db.env().rich_text.clone();
+    let (mentionees, body, items) = fixture
+        .db
+        .read(move |conn| {
+            let id = conn.query_row(
+                "SELECT id FROM messages WHERE room_id=815 ORDER BY id DESC LIMIT 1",
+                [],
+                |row| row.get(0),
+            )?;
+            let message = Message::find(conn, id)?;
+            let items: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM activity_items WHERE event_type='mention'",
+                [],
+                |row| row.get(0),
+            )?;
+            Ok((
+                message.mentionees(conn, &*rich_text)?.len(),
+                message.body_html(conn)?.unwrap(),
+                items,
+            ))
+        })
+        .await
+        .unwrap();
+    assert_eq!((mentionees, items), (0, 0), "{body}");
+    assert!(!body.contains("data-group-mention"), "{body}");
+    assert!(body.contains("812"), "{body}");
+}

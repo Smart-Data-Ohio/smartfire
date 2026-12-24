@@ -84,6 +84,8 @@ const BLOCK_TAGS: &[&str] = &[
 static MENTION_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"@\[([^\[\]\r\n]+)\]|<@([1-9][0-9]*)>|@(?i:channel|here|everyone)\b").unwrap()
 });
+static PERSON_MENTION_START_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"@\[|<@[0-9]").unwrap());
 static GROUP_MENTION_LEFT_WORD_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"[\w@]$").unwrap());
 /// The start of an email address whose local part ends in punctuation (`support-@here.com`).
@@ -588,6 +590,16 @@ pub fn is_group_mention(dom: &Dom, node: NodeId) -> bool {
     };
     GroupMention::from_word(kind).is_some()
         && dom.text(*word).and_then(|text| text.strip_prefix('@')) == Some(kind)
+}
+
+/// Text from another service, with an invisible space inside each person mention so that it stays
+/// words here and wherever the source is rendered again (an edit, a forward or a copy).
+pub fn literal_person_mentions(source: &str) -> String {
+    PERSON_MENTION_START_RE
+        .replace_all(source, |start: &regex::Captures<'_>| {
+            start[0].replace('@', "@\u{200b}")
+        })
+        .into_owned()
 }
 
 /// Non-person and imported messages retain literal words through render and later edits.
@@ -1247,6 +1259,22 @@ fn plain_node(dom: &Dom, node: NodeId, icons: &dyn IconResolver) -> String {
 #[cfg(test)]
 mod group_mention_tests {
     use super::*;
+
+    #[test]
+    fn literal_person_mentions_leave_no_mention_token() {
+        for (source, literal) in [
+            (
+                "Hi @[Kevin] and <@17>",
+                "Hi @\u{200b}[Kevin] and <@\u{200b}17>",
+            ),
+            ("@@[Kevin] <<@17>", "@@\u{200b}[Kevin] <<@\u{200b}17>"),
+            ("me@example.com @kevin @", "me@example.com @kevin @"),
+        ] {
+            assert_eq!(literal_person_mentions(source), literal);
+            assert_eq!(literal_person_mentions(literal), literal);
+            assert!(!MENTION_RE.is_match(literal), "{literal}");
+        }
+    }
 
     #[test]
     fn group_mentions_only_in_markdown_text_and_chips_survive_presentation() {

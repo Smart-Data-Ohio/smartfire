@@ -124,10 +124,9 @@ pub(super) fn message(body: &[u8]) -> Result<String, &'static str> {
             break;
         }
     }
-    let message = selected
-        .map(|v| v.to_s())
-        .unwrap_or_default()
-        .replace("@[", "@\u{200b}[");
+    let message = campfire_richtext::markdown::literal_person_mentions(
+        &selected.map(|v| v.to_s()).unwrap_or_default(),
+    );
     let message = regex::Regex::new(r"[\r\n]+")
         .unwrap()
         .replace_all(&message, " ");

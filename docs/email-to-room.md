@@ -42,6 +42,8 @@ everything that arrives posts as the **Email** bot.
 - Only images, PDFs, text files, and office documents are attached;
   other types are named with `file type not allowed` and never land on
   the message.
+- Mentions in the mail stay words. Mail can quote or forward someone else,
+  so it notifies nobody by name and wakes no agent.
 - Bodies are capped at the normal message length. Empty mail with no
   attachment posts nothing.
 - Each room accepts at most 30 emailed messages per hour (an in-process

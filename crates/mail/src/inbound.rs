@@ -302,7 +302,7 @@ pub fn post(
             body: Some(body),
             attachment_blob_id: blob_id,
             // The mail may quote or forward someone else's words.
-            suppress_group_mentions: true,
+            outside_text: true,
             ..Default::default()
         },
         &source,

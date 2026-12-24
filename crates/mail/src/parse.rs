@@ -638,7 +638,8 @@ impl Email {
         if let Some(note) = note {
             parts.push(note);
         }
-        let source = parts.join("\n\n");
+        // Before the cut below, which must hold for the source as stored.
+        let source = campfire_richtext::markdown::literal_person_mentions(&parts.join("\n\n"));
         Some(if source.chars().count() > 50_000 {
             source.chars().take(49_997).collect::<String>() + "..."
         } else {
