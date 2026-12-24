@@ -2745,13 +2745,14 @@ async fn mcp_events_left_out_are_owed_again_after_a_replay_from_further_back() {
     assert_eq!(delivery_events(&app).await, [first, waiting]);
 }
 
-/// The age bound leaves out what wasn't delivered. What was says nothing about a gap.
+/// The age bound leaves out what wasn't delivered. What was says nothing about a gap, and going
+/// back over it doesn't leave the cursor behind it.
 #[tokio::test]
 async fn mcp_events_delivered_before_the_age_bound_are_not_left_out() {
     let (app, _server, clock) = setup().await;
     subscribe(&app, "mention").await;
     let m = post(&app, "Hey @[Bender Bot]", None, DAVID).await;
-    publish(&app, m).await;
+    let delivered = publish(&app, m).await;
     deliver(&app, jobs(&app).await[0].clone()).await;
     clock.advance(jiff::SignedDuration::from_mins(2));
     let mut p = params("mention");
@@ -2759,6 +2760,7 @@ async fn mcp_events_delivered_before_the_age_bound_are_not_left_out() {
     p["maxAgeMs"] = json!(60_000);
     let result = rpc(&app, "events/subscribe", p).await;
     assert_eq!(result["result"]["truncated"], false, "{result}");
+    assert_eq!(result["result"]["cursor"], delivered.to_string());
 }
 
 /// The replay is selected before the write that queues it. What happens in between isn't lost.

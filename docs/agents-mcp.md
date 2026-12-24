@@ -326,10 +326,12 @@ string replays readable, delivered message events after that ID. `maxAgeMs` boun
 replay age, with a maximum and default of 24 hours. One call queues at most the
 newest 1,000 missed events and looks through at most 5,000 after the cursor.
 `truncated: true` reports that a bound left older matching events out. The returned
-`cursor` is then where the replay starts, or lower while an earlier delivery is
-still owed. Resuming from it doesn't repeat the cut. Expired deliveries past those 1,000
-that aren't left out wait for the next refresh. An explicit replay cursor below the stored
-watermark resets it to that replay start. Pending live deliveries survive a refresh.
+`cursor` is then where the replay starts, and resuming from there doesn't repeat the
+cut. While an earlier delivery is still owed, `cursor` is lower, and sending it back
+asks for the events in between again. Refresh without a cursor to keep them left out.
+Expired deliveries past those 1,000 that aren't left out wait for the next refresh.
+An explicit cursor below the stored one moves it back to that replay's start, unless
+everything since was already delivered. Pending live deliveries survive a refresh.
 
 `events/unsubscribe` accepts the original `name`, canonical `arguments`, and
 `delivery` with `mode: "webhook"` and `url`. It is idempotent. Unknown names and
