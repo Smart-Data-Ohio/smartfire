@@ -64,6 +64,10 @@ pub enum Protocol {
     Auto,
 }
 
+/// hyper stops buffering an HTTP/1.1 request line and headers past this (a 431, at the latest at
+/// twice the size). It's several times what browsers and proxies send. HTTP/2 has hyper's 16 KB.
+const MAX_HEAD: usize = 64 * 1024;
+
 /// Tracks connections so a shutdown can wait for them to finish.
 #[derive(Clone)]
 pub struct Shutdown {
@@ -251,6 +255,7 @@ pub async fn serve_connection<I>(
             builder
                 .timer(TokioTimer::new())
                 .header_read_timeout(options.read_timeout)
+                .max_buf_size(MAX_HEAD)
                 .auto_date_header(false);
             drive!(builder.serve_connection(io, hyper_service).with_upgrades())
         }
@@ -265,6 +270,7 @@ pub async fn serve_connection<I>(
                 .http1()
                 .timer(TokioTimer::new())
                 .header_read_timeout(options.read_timeout)
+                .max_buf_size(MAX_HEAD)
                 .auto_date_header(false);
             builder
                 .http2()

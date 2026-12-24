@@ -903,6 +903,29 @@ async fn parsed_actions_wait_for_the_whole_body_before_running() {
 }
 
 #[tokio::test]
+async fn refuses_oversized_request_heads() {
+    for h2c in ["false", "true"] {
+        let (app, _) = test_app();
+        let server = Server::start(&[("H2C_ENABLED", h2c)], app).await;
+        for (length, status) in [(48 * 1024, 200), (160 * 1024, 431)] {
+            let mut stream = TcpStream::connect(("127.0.0.1", server.http))
+                .await
+                .unwrap();
+            let head = format!(
+                "GET /private HTTP/1.1\r\nHost: x\r\nConnection: close\r\nX-Long: {}\r\n\r\n",
+                "a".repeat(length)
+            );
+            // The server may answer and close before it has read everything.
+            let _ = stream.write_all(head.as_bytes()).await;
+            let mut start = [0; 12];
+            stream.read_exact(&mut start).await.unwrap();
+            assert_eq!(start, format!("HTTP/1.1 {status}").as_bytes());
+        }
+        server.stop().await;
+    }
+}
+
+#[tokio::test]
 async fn closes_idle_and_slow_connections() {
     let (app, _) = test_app();
     let server = Server::start(

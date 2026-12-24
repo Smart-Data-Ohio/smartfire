@@ -19,19 +19,22 @@ pub type Rb<T> = Result<T, Raised>;
 
 const DEFAULT_USER_AGENT: &str = "Mozilla/4.0 (compatible)";
 
+/// How much of a header is read, several times the longest a browser or in-app browser sends.
+const MAX_CHARS: usize = 2048;
+
 /// `UserAgent.parse`: blank strings parse as "Mozilla/4.0 (compatible)".
 pub fn parse(user_agent: &str) -> Agent {
-    let mut rest: Vec<char> = if ruby_strip(user_agent).is_empty() {
+    let user_agent: Vec<char> = if ruby_strip(user_agent).is_empty() {
         DEFAULT_USER_AGENT.chars().collect()
     } else {
-        user_agent.chars().collect()
+        user_agent.chars().take(MAX_CHARS).collect()
     };
 
+    let mut rest = &user_agent[..];
     let mut products = Vec::new();
-    while let Some((length, product)) = match_product(&rest) {
+    while let Some((length, product)) = match_product(rest) {
         products.push(product);
-        let tail: String = rest[length..].iter().collect();
-        rest = ruby_strip(&tail).chars().collect();
+        rest = ruby_strip_chars(&rest[length..]);
     }
 
     let kind = Kind::ALL
@@ -153,6 +156,8 @@ fn scan_sequences(string: &str) -> Vec<Segment> {
     let bytes = string.as_bytes();
     let mut sequences = Vec::new();
     let mut i = 0;
+    // Where the last run of letters, digits and dashes ended without ending the string.
+    let mut run_end = 0;
     while i < bytes.len() {
         if bytes[i].is_ascii_digit() {
             let start = i;
@@ -160,7 +165,7 @@ fn scan_sequences(string: &str) -> Vec<Segment> {
                 i += 1;
             }
             sequences.push(Segment::int(&string[start..i]));
-        } else if bytes[i].is_ascii_alphabetic() {
+        } else if i >= run_end && bytes[i].is_ascii_alphabetic() {
             let mut end = i + 1;
             while end < bytes.len() && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'-') {
                 end += 1;
@@ -169,6 +174,7 @@ fn scan_sequences(string: &str) -> Vec<Segment> {
                 sequences.push(Segment::Str(string[i..].to_string()));
                 i = end;
             } else {
+                run_end = end;
                 i += 1;
             }
         } else {
@@ -232,6 +238,21 @@ fn is_ruby_space(c: char) -> bool {
 
 fn ruby_strip(string: &str) -> &str {
     string.trim_matches(|c: char| c == '\0' || is_ruby_space(c))
+}
+
+fn ruby_strip_chars(mut chars: &[char]) -> &[char] {
+    let stripped = |c: char| c == '\0' || is_ruby_space(c);
+    while let [first, rest @ ..] = chars
+        && stripped(*first)
+    {
+        chars = rest;
+    }
+    while let [rest @ .., last] = chars
+        && stripped(*last)
+    {
+        chars = rest;
+    }
+    chars
 }
 
 /// ActiveSupport's `present?` for strings.
@@ -1220,6 +1241,20 @@ pub(crate) mod tests {
         if !ok {
             failures.push(format!("{context}: expected {expected}, got {actual:?}"));
         }
+    }
+
+    #[test]
+    fn reads_the_start_of_a_long_header() {
+        let chrome = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
+        let long = format!("{chrome} {}", "a ".repeat(10_000));
+        let (short, long) = (parse(chrome), parse(&long));
+        assert!(
+            long.products.len() <= MAX_CHARS / 2,
+            "{}",
+            long.products.len()
+        );
+        assert_eq!(long.kind, short.kind);
+        assert_eq!(long.version(), short.version());
     }
 
     #[test]
