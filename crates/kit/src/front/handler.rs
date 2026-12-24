@@ -37,6 +37,9 @@ pub struct Handler {
     max_request_body: u64,
     forward_headers: bool,
     trusted_proxies: Option<Vec<IpNet>>,
+    /// GZIP_COMPRESSION_DISABLE_ON_AUTH: the app leaves compression to `compression`, which knows
+    /// which responses to leave alone.
+    only_front_compresses: bool,
     log_requests: bool,
 }
 
@@ -58,6 +61,7 @@ impl Handler {
             max_request_body: config.max_request_body.max(0) as u64,
             forward_headers: config.forward_headers,
             trusted_proxies: config.trusted_proxies.clone(),
+            only_front_compresses: config.gzip_compression_disable_on_auth,
             log_requests: config.log_requests,
         }
     }
@@ -196,6 +200,11 @@ impl Handler {
         let forward_headers = self.forward_headers && self.may_be_proxy(&conn);
         set_forwarded_headers(&mut request, &conn, forward_headers);
         request.extensions_mut().insert(ConnectInfo(conn.remote));
+        if self.only_front_compresses {
+            request
+                .extensions_mut()
+                .insert(crate::deflater::LeaveToFront);
+        }
         match self.app.clone().oneshot(request).await {
             Ok(response) => limit.checked(response),
             Err(infallible) => match infallible {},

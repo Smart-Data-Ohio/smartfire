@@ -600,6 +600,39 @@ async fn forwards_https_however_the_proxy_says_it() {
     server.stop().await;
 }
 
+/// GZIP_COMPRESSION_DISABLE_ON_AUTH covers the app's own compression too.
+#[tokio::test]
+async fn compression_can_leave_signed_in_responses_alone() {
+    let deflating = || {
+        let (app, _) = test_app();
+        app.layer(axum::middleware::from_fn(campfire_kit::deflater::deflater))
+    };
+    let encoding = async |server: &Server, extra: &str| {
+        let extra = format!("Accept-Encoding: gzip\r\n{extra}");
+        let reply = exchange(server.http, &get_request("/page", &extra)).await;
+        assert_eq!(reply.status, 200);
+        reply.get("content-encoding").map(str::to_string)
+    };
+    let gzip = Some("gzip".to_string());
+    let on_auth = Server::start(&[("GZIP_COMPRESSION_DISABLE_ON_AUTH", "true")], deflating()).await;
+    assert_eq!(
+        encoding(&on_auth, "Cookie: session_token=1\r\n").await,
+        None
+    );
+    assert_eq!(
+        encoding(&on_auth, "Authorization: Bearer x\r\n").await,
+        None
+    );
+    assert_eq!(encoding(&on_auth, "").await, gzip);
+    on_auth.stop().await;
+    let default = Server::start(&[], deflating()).await;
+    assert_eq!(
+        encoding(&default, "Cookie: session_token=1\r\n").await,
+        gzip
+    );
+    default.stop().await;
+}
+
 #[tokio::test]
 async fn the_app_still_listens_on_the_target_port() {
     let (app, _) = test_app();
