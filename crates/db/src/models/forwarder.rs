@@ -70,10 +70,11 @@ fn invalid(message: &str) -> Refusal {
     Refusal::InvalidDestination(message.into())
 }
 
-/// The storage half of `copy_attachment_to`: `campfire_storage` uploads a copy of the blob's
-/// file under a new key (`ActiveStorage::Blob.create_and_upload!`, `identify: false`, keeping the
-/// filename, content type and metadata) and inserts its row in `tx`. `discard` removes the copies'
-/// files when the forward fails (`purge_copied_blobs`); their rows roll back with the write.
+/// The storage half of `copy_attachment_to`: `campfire_storage` stores a copy of the blob's
+/// file under a new key before the write (`ActiveStorage::Blob.create_and_upload!`,
+/// `identify: false`, keeping the filename, content type and metadata), and inserts its row in
+/// `tx`. `discard` removes the copies' files when the forward fails (`purge_copied_blobs`); their
+/// rows roll back with the write.
 pub trait BlobCopier {
     fn copy(&self, tx: &mut Tx<'_>, blob: &Blob) -> Result<Blob>;
     fn discard(&self, blobs: &[Blob]);
@@ -82,6 +83,29 @@ pub trait BlobCopier {
     fn process(&self, _tx: &mut Tx<'_>, _message: &Message) -> Result<()> {
         Ok(())
     }
+}
+
+/// Whether [`forward`] would refuse the source or the destinations, for a caller to ask before it
+/// prepares the attachment copies.
+pub fn check(
+    conn: &Connection,
+    source: &Message,
+    destinations: &[Destination],
+    creator_id: i64,
+) -> Result<std::result::Result<(), Refusal>> {
+    Ok(targets(conn, source, destinations, creator_id)?.map(drop))
+}
+
+fn targets(
+    conn: &Connection,
+    source: &Message,
+    destinations: &[Destination],
+    creator_id: i64,
+) -> Result<std::result::Result<Vec<Target>, Refusal>> {
+    if !crate::models::message_quote::visible(conn, source, creator_id)? {
+        return Ok(Err(invalid("That message is unavailable")));
+    }
+    normalize_destinations(conn, destinations, creator_id)
 }
 
 /// `Messages::Forwarder.call(source:, destinations:, note:, creator:)`. The outer `Result` is
@@ -117,10 +141,7 @@ pub fn forward_with_client_ids(
     copier: &dyn BlobCopier,
     client_id: &mut dyn FnMut() -> String,
 ) -> Result<std::result::Result<Vec<Forwarded>, Refusal>> {
-    if !crate::models::message_quote::visible(tx.conn(), source, creator_id)? {
-        return Ok(Err(invalid("That message is unavailable")));
-    }
-    let destinations = match normalize_destinations(tx.conn(), destinations, creator_id)? {
+    let destinations = match targets(tx.conn(), source, destinations, creator_id)? {
         Ok(destinations) => destinations,
         Err(refusal) => return Ok(Err(refusal)),
     };

@@ -11,7 +11,7 @@ use campfire_messages::controllers::messages::rendered;
 use campfire_messages::controllers::messages::{self as classic, boosts};
 use campfire_runtime::concerns;
 use campfire_runtime::context::db_error;
-use campfire_runtime::messaging::ForwarderCopier;
+use campfire_runtime::messaging::{self, ForwarderCopier};
 
 use crate::dto;
 use crate::endpoints::{
@@ -598,13 +598,28 @@ async fn create_forwards(c: &mut Ctx) -> Result {
     let note = input
         .note
         .filter(|note| !campfire_presentation::helpers::is_blank(note));
-    let copier = ForwarderCopier::new(c.app().storage.clone());
     let creator = concerns::require_current_user(c)?.id;
+    let refused = |message: String| api::ApiError::Validation {
+        message,
+        fields: Default::default(),
+    };
+    let (source, targets) = (original.clone(), destinations.clone());
+    let checked = c
+        .app()
+        .db
+        .read(move |conn| forwarder::check(conn, &source, &targets, creator))
+        .await
+        .map_err(db_error)?;
+    if let Err(refusal) = checked {
+        return Err(fail(c, refused(refusal.to_string())));
+    }
+    // Files are copied before the write, which every other write waits for.
+    let copier = ForwarderCopier::stage(c.app(), &original, destinations.len()).await?;
     let results = c
         .app()
         .db
         .write(move |tx| {
-            // The source is checked again alongside the destination writes.
+            // The source and destinations are checked again alongside the destination writes.
             Message::find_reachable(tx.conn(), creator, original.id)?;
             forwarder::forward(
                 tx,
@@ -616,16 +631,16 @@ async fn create_forwards(c: &mut Ctx) -> Result {
             )
         })
         .await;
-    let refused = |message: String| api::ApiError::Validation {
-        message,
-        fields: Default::default(),
-    };
     let results = match results {
         Ok(Ok(results)) => results,
         Ok(Err(refusal)) => return Err(fail(c, refused(refusal.to_string()))),
         Err(campfire_db::Error::Other(message))
-            if ["You cannot forward to that room", "That thread is locked"]
-                .contains(&message.as_str()) =>
+            if [
+                "You cannot forward to that room",
+                "That thread is locked",
+                messaging::FILES_CHANGED,
+            ]
+            .contains(&message.as_str()) =>
         {
             return Err(fail(c, refused(message)));
         }

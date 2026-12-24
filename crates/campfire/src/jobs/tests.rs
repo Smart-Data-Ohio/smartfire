@@ -2048,7 +2048,9 @@ async fn ws8_storage_copies_match_rails_and_rollback_on_durable_enqueue_failure(
         .await
         .unwrap();
     let service = app.storage.service.clone();
-    let copier = crate::messaging::ForwarderCopier::new(app.storage.clone());
+    let copier = crate::messaging::ForwarderCopier::stage(&app, &message, 1)
+        .await
+        .unwrap();
     let msg = message.clone();
     let copy = app
         .db
@@ -2094,7 +2096,9 @@ async fn ws8_storage_copies_match_rails_and_rollback_on_durable_enqueue_failure(
         .await
         .unwrap();
     app.db.write(|tx|{tx.conn().execute_batch("DELETE FROM background_jobs; CREATE TRIGGER reject_ws8_copy_job BEFORE INSERT ON background_jobs BEGIN SELECT RAISE(ABORT,'queue unavailable'); END")?;Ok(())}).await.unwrap();
-    let copier = crate::messaging::ForwarderCopier::new(app.storage.clone());
+    let copier = crate::messaging::ForwarderCopier::stage(&app, &message, 1)
+        .await
+        .unwrap();
     assert!(
         app.db
             .write(move |tx| forwarder::forward(

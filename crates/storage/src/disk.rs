@@ -115,8 +115,20 @@ impl DiskService {
         Ok(())
     }
 
+    /// Stores `source`'s file under `key` too. Files are only ever replaced or removed, never
+    /// changed in place, so both keys can share one file; it goes when its last key does. Where
+    /// the filesystem can't link, the bytes are copied.
+    pub fn link(&self, source: &str, key: &str) -> Result<()> {
+        let original = self.path_for(source);
+        match fs::hard_link(&original, self.make_path_for(key)?) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Err(Error::FileNotFound),
+            Err(_) => self.upload(key, fs::File::open(&original).map_err(missing_file)?, None),
+        }
+    }
+
     pub fn download(&self, key: &str) -> Result<Vec<u8>> {
-        fs::read(self.path_for(key)).map_err(not_found)
+        fs::read(self.path_for(key)).map_err(missing_file)
     }
 
     pub fn delete(&self, key: &str) -> Result<()> {
@@ -260,7 +272,7 @@ fn folder_for(key: &str) -> String {
     format!("{a}/{b}")
 }
 
-fn not_found(e: io::Error) -> Error {
+pub(crate) fn missing_file(e: io::Error) -> Error {
     if e.kind() == io::ErrorKind::NotFound {
         Error::FileNotFound
     } else {
