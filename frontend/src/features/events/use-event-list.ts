@@ -3,8 +3,9 @@ import type { EventList } from "../../gen/EventList.ts";
 import { actions, type EventSection, withMoreEvents } from "../../sync/runtime.ts";
 import { type Loaded, useLoad } from "./use-load.ts";
 
-/** The next page of a section: on its way, or failed. */
+/** The next page of a section, for the list as `read`: on its way, or failed. */
 interface NextEvents {
+  readonly read: EventList;
   readonly section: EventSection;
   readonly before: string;
   readonly state: "loading" | "failed";
@@ -46,7 +47,9 @@ export function useEventList(roomId: number) {
       : {
           cursor,
           state:
-            next?.section === section && next.before === cursor ? next.state : ("idle" as const),
+            next?.read === read && next?.section === section && next.before === cursor
+              ? next.state
+              : ("idle" as const),
         };
   };
 
@@ -60,9 +63,11 @@ export function useEventList(roomId: number) {
     const before = more.cursor;
 
     const settle = (settled: NextEvents | null) =>
-      setNext((held) => (held?.section === section && held.before === before ? settled : held));
+      setNext((held) =>
+        held?.read === read && held.section === section && held.before === before ? settled : held,
+      );
 
-    setNext({ section, before, state: "loading" });
+    setNext({ read, section, before, state: "loading" });
     actions.events.more(roomId, section, before).then(
       (page) => {
         settle(null);
@@ -81,7 +86,7 @@ export function useEventList(roomId: number) {
             : held;
         });
       },
-      () => settle(latest.current === read ? { section, before, state: "failed" } : null),
+      () => settle({ read, section, before, state: "failed" }),
     );
   };
 

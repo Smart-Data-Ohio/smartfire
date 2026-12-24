@@ -49,13 +49,17 @@ impl Status {
 #[derive(Clone, Default)]
 pub struct Throttle(Arc<Mutex<HashMap<(i64, i64), u32>>>);
 impl Throttle {
+    /// Counts a message, unless the room already had its share this hour.
     pub fn rate_limited(&self, room_id: i64, now: Timestamp) -> bool {
         let hour = now.as_second().div_euclid(3600);
         let mut counters = self.0.lock().unwrap_or_else(|e| e.into_inner());
         counters.retain(|(_, bucket), _| *bucket >= hour - 1);
         let count = counters.entry((room_id, hour)).or_default();
-        *count = count.saturating_add(1);
-        *count > HOURLY_LIMIT
+        let limited = *count >= HOURLY_LIMIT;
+        if !limited {
+            *count += 1;
+        }
+        limited
     }
     /// Gives back a message counted at `now` that wasn't accepted.
     fn release(&self, room_id: i64, now: Timestamp) {
@@ -582,4 +586,21 @@ pub async fn route(
         .await?;
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_released_place_is_free_even_after_a_refusal() {
+        let (throttle, now) = (Throttle::default(), Timestamp::from_second(0));
+        for _ in 0..HOURLY_LIMIT {
+            assert!(!throttle.rate_limited(1, now));
+        }
+        assert!(throttle.rate_limited(1, now));
+        throttle.release(1, now);
+        assert!(!throttle.rate_limited(1, now));
+        assert!(throttle.rate_limited(1, now));
+    }
 }

@@ -642,18 +642,23 @@ async fn compression_can_leave_signed_in_responses_alone() {
 /// A response that says it isn't to be compressed is sent as it is, by the app and by the front.
 #[tokio::test]
 async fn a_response_can_refuse_compression() {
-    let (app, _) = test_app();
     let image = || async { ([("no-gzip-compression", "1")], vec![b'x'; 4096]) };
-    let app = app
-        .route("/image", axum::routing::get(image))
-        .layer(axum::middleware::from_fn(campfire_kit::deflater::deflater));
-    let server = Server::start(&[], app).await;
     let request = get_request("/image", "Accept-Encoding: gzip\r\n");
-    let reply = exchange(server.http, &request).await;
-    assert_eq!(reply.get("content-encoding"), None);
-    assert_eq!(reply.get("no-gzip-compression"), None);
-    assert_eq!(reply.body, [b'x'; 4096]);
-    server.stop().await;
+    for front_compresses in ["true", "false"] {
+        let (app, _) = test_app();
+        let app = app
+            .route("/image", axum::routing::get(image))
+            .layer(axum::middleware::from_fn(campfire_kit::deflater::deflater));
+        let settings = [("GZIP_COMPRESSION_ENABLED", front_compresses)];
+        let server = Server::start(&settings, app).await;
+        for port in [server.http, server.target] {
+            let reply = exchange(port, &request).await;
+            assert_eq!(reply.get("content-encoding"), None);
+            assert_eq!(reply.get("no-gzip-compression"), None);
+            assert_eq!(reply.body, [b'x'; 4096]);
+        }
+        server.stop().await;
+    }
 }
 
 #[tokio::test]

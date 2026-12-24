@@ -18,7 +18,7 @@ use hyper::body::{Body as _, Frame, SizeHint};
 use tower::ServiceExt;
 
 use super::cache::{self, CachedResponse, MemoryCache, Variant};
-use super::compression::{Compression, HeaderMerge};
+use super::compression::{Compression, HeaderMerge, NO_COMPRESSION};
 use super::config::FrontConfig;
 use crate::request::{self, IpNet};
 
@@ -100,12 +100,15 @@ impl Handler {
     async fn compress(&self, mut request: Request<Body>, conn: ConnInfo) -> Response<Body> {
         let negotiation = self.compression.as_ref().map(|c| c.negotiate(&request));
         set_request_start(&mut request);
-        let (response, merge) = self.cached(request, conn).await;
+        let (mut response, merge) = self.cached(request, conn).await;
         match (&self.compression, negotiation) {
             (Some(compression), Some(negotiation)) => {
                 compression.apply(negotiation, response, merge).await
             }
-            _ => response,
+            _ => {
+                response.headers_mut().remove(NO_COMPRESSION);
+                response
+            }
         }
     }
 

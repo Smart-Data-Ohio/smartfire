@@ -42,6 +42,9 @@ export function useForwardDestinations(query: string): ForwardDestinations {
   const answer = answers.get(asked);
   const pending = answer === undefined;
 
+  const forgetProblem = (query: string) =>
+    setProblems((held) => new Map([...held].filter(([failed]) => failed !== query)));
+
   useEffect(() => {
     if (!pending) {
       return;
@@ -49,6 +52,7 @@ export function useForwardDestinations(query: string): ForwardDestinations {
 
     const timer = window.setTimeout(
       () => {
+        forgetProblem(asked);
         actions.messages.forwardDestinations(asked === "" ? {} : { query: asked }).then(
           (list) => {
             setAnswers((held) => new Map(held).set(asked, list.destinations));
@@ -99,7 +103,7 @@ export function useForwardDestinations(query: string): ForwardDestinations {
     loading: pending && error === null,
     error,
     retry: () => {
-      setProblems((held) => new Map([...held].filter(([failed]) => failed !== asked)));
+      forgetProblem(asked);
       setTries((count) => count + 1);
     },
     loadThreads: pending ? null : loadThreads,

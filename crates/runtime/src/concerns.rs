@@ -859,6 +859,9 @@ pub async fn agent_authentication(c: &mut Ctx) -> Result<bool> {
     let Some(identity) = identity else {
         return halt(head(StatusCode::UNAUTHORIZED));
     };
+    if identity.oauth && c.request.path() != "/agents/mcp" {
+        return halt(head(StatusCode::UNAUTHORIZED));
+    }
     // Only a credential that works needs the writer, which records its use.
     let identity = db
         .write(move |tx| {
@@ -867,9 +870,6 @@ pub async fn agent_authentication(c: &mut Ctx) -> Result<bool> {
         })
         .await
         .map_err(Error::internal)?;
-    if identity.oauth && c.request.path() != "/agents/mcp" {
-        return halt(head(StatusCode::UNAUTHORIZED));
-    }
     c.set_current(CurrentAgent {
         agent_id: identity.agent_id,
         credential_id: identity.credential_id,

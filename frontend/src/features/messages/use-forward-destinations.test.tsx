@@ -115,6 +115,28 @@ describe("useForwardDestinations", () => {
     expect(result.current.loading).toBe(false);
   });
 
+  it("looks again when a failed search is typed again", async () => {
+    const again = Promise.withResolvers<{ destinations: ForwardDestination[] }>();
+
+    vi.spyOn(actions.messages, "forwardDestinations")
+      .mockResolvedValueOnce({ destinations: [room(1, "general", [[7, "Launch"]], "c1")] })
+      .mockRejectedValueOnce(new ActionError("NetworkError", "Offline", {}))
+      .mockReturnValueOnce(again.promise);
+
+    const { result, rerender } = mount();
+
+    await waitFor(() => expect(result.current.shown).toHaveLength(1));
+    rerender({ query: "launch" });
+    await waitFor(() => expect(result.current.error).toBe("Offline"));
+    rerender({ query: "" });
+    rerender({ query: "launch" });
+    await waitFor(() => expect(result.current.error).toBeNull());
+    expect(result.current.loading).toBe(true);
+
+    await act(async () => again.resolve({ destinations: [room(1, "general", [[3, "Launch 1"]])] }));
+    expect(result.current.shown[0]?.threads.map(({ id }) => id)).toEqual([3]);
+  });
+
   it("asks the server for any word", async () => {
     vi.spyOn(actions.messages, "forwardDestinations")
       .mockResolvedValueOnce({ destinations: [room(1, "general", [[7, "Launch"]], "c1")] })

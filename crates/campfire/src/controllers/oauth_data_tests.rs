@@ -71,6 +71,14 @@ async fn oauth_data_mcp_accepts_access_and_rest_search_and_sync_refuse_it() {
         owner.get("/api/v1/me/agents").await.json()["oauthAvailable"],
         false
     );
+    app.db()
+        .write(|tx| {
+            tx.conn()
+                .execute("UPDATE agents SET last_seen_at=NULL WHERE id=?", [AGENT])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
     for path in [
         "/agents/events",
         "/agents/events/stream",
@@ -80,6 +88,18 @@ async fn oauth_data_mcp_accepts_access_and_rest_search_and_sync_refuse_it() {
         let response = request(&app, ACCESS, Method::GET, path).await;
         assert_eq!(response.status.as_u16(), 401, "{path}: {}", response.text());
     }
+    let seen: bool = app
+        .db()
+        .read(|conn| {
+            Ok(conn.query_row(
+                "SELECT last_seen_at IS NOT NULL FROM agents WHERE id=?",
+                [AGENT],
+                |row| row.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert!(!seen, "a refused request was recorded as a use");
     for path in [
         "/oauth/authorize",
         "/.well-known/oauth-authorization-server",
