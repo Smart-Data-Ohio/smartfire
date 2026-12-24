@@ -52,6 +52,8 @@ pub enum Error {
     Unpreviewable(String),
     #[error("no previewer found and can't transform blob with content_type={0}")]
     Unrepresentable(String),
+    #[error("a {0} × {1} image is too large to transform")]
+    ImageTooLarge(i32, i32),
     #[error("libvips: {0}")]
     Vips(String),
     #[error("{0}")]

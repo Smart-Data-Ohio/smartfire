@@ -11,7 +11,7 @@ use crate::{Error, Result};
 
 mod cancellation;
 pub use cancellation::Cancellation;
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 pub use cancellation::StallPhase;
 
 #[repr(C)]
@@ -29,6 +29,14 @@ const VIPS_FAIL_ON_WARNING: c_int = 3;
 const VIPS_INTERPRETATION_SRGB: c_int = 22;
 const VIPS_EXTEND_WHITE: c_int = 4;
 const G_TYPE_INVALID: usize = 0;
+
+/// The most pixels an image may have and still be decoded for a thumbnail: 16384 × 16384, which
+/// takes the largest phone photos (200 megapixels), A0 scans at 300 dpi and every WebP. A
+/// resize decodes the whole image, however small its file is.
+pub const MAX_PIXELS: u64 = 1 << 28;
+/// The same for the decoded bytes, so many or deep channels can't multiply that: four 8-bit
+/// channels at [`MAX_PIXELS`].
+const MAX_DECODED_BYTES: u64 = 1 << 30;
 
 #[link(name = "vips")]
 #[link(name = "gobject-2.0")]
@@ -63,6 +71,9 @@ unsafe extern "C" {
     fn vips_image_set_double(image: *mut VipsImage, name: *const c_char, d: c_double);
     fn vips_image_get_width(image: *const VipsImage) -> c_int;
     fn vips_image_get_height(image: *const VipsImage) -> c_int;
+    fn vips_image_get_bands(image: *const VipsImage) -> c_int;
+    fn vips_image_get_format(image: *const VipsImage) -> c_int;
+    fn vips_format_sizeof(format: c_int) -> u64;
     fn vips_image_get_typeof(image: *const VipsImage, name: *const c_char) -> usize;
     fn vips_image_get_as_string(
         image: *const VipsImage,
@@ -260,8 +271,10 @@ impl Image {
     }
 
     /// `ImageProcessing::Vips::Processor.load_image(path, page: 0)`: `page: 0` only reaches loaders
-    /// that accept it (`Utils.select_valid_loader_options`), then `autorot`.
-    pub fn load_for_processing(path: &Path) -> Result<Image> {
+    /// that accept it (`Utils.select_valid_loader_options`), then `autorot`. Only the header is
+    /// read here; an image over the decoding budget is refused before its pixels are. libvips
+    /// caches an opened file, and `cancel` with it, by path: give each call a path of its own.
+    pub fn load_for_processing(path: &Path, cancel: &Cancellation) -> Result<Image> {
         init();
         let path = cstring(path)?;
         let image = if loader_accepts_page(&path) {
@@ -276,7 +289,22 @@ impl Image {
         } else {
             unsafe { vips_image_new_from_file(path.as_ptr(), std::ptr::null::<c_char>()) }
         };
-        Image::wrap(image)?.autorot()
+        let image = Image::wrap(image)?;
+        image.check_budget()?;
+        image.cancel_on(cancel)?;
+        image.autorot()
+    }
+
+    fn check_budget(&self) -> Result<()> {
+        let pixels =
+            u64::try_from(self.width()).unwrap_or(0) * u64::try_from(self.height()).unwrap_or(0);
+        let channel = unsafe { vips_format_sizeof(vips_image_get_format(self.0)) };
+        let bands = u64::try_from(unsafe { vips_image_get_bands(self.0) }).unwrap_or(0);
+        let bytes = pixels.saturating_mul(channel.saturating_mul(bands));
+        if pixels > MAX_PIXELS || bytes > MAX_DECODED_BYTES {
+            return Err(Error::ImageTooLarge(self.width(), self.height()));
+        }
+        Ok(())
     }
 
     pub fn width(&self) -> i32 {
