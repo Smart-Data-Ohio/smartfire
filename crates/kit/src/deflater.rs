@@ -315,6 +315,7 @@ fn compress(encoder: &mut GzEncoder<Vec<u8>>, chunk: &[u8]) -> std::io::Result<B
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tower::ServiceExt;
 
     fn best(header: &str) -> Option<&'static str> {
         select_best_encoding(&["gzip", "identity"], &parse_accept_encoding(header))
@@ -352,6 +353,30 @@ mod tests {
                 .read_to_end(&mut out)
                 .unwrap();
             assert_eq!(out, input);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_response_can_go_out_as_it_is() {
+        for (vetoed, encoding) in [(false, Some("gzip")), (true, None)] {
+            let respond = move || async move {
+                let mut response = Response::new(Body::from("image"));
+                if vetoed {
+                    let headers = response.headers_mut();
+                    headers.insert(NO_COMPRESSION, HeaderValue::from_static("1"));
+                }
+                response
+            };
+            let app = axum::Router::new()
+                .route("/", axum::routing::get(respond))
+                .layer(axum::middleware::from_fn(deflater));
+            let request = Request::builder()
+                .header(header::ACCEPT_ENCODING, "gzip")
+                .body(Body::empty())
+                .unwrap();
+            let response = app.oneshot(request).await.unwrap();
+            let sent = response.headers().get(header::CONTENT_ENCODING);
+            assert_eq!(sent.map(|v| v.to_str().unwrap()), encoding);
         }
     }
 }
