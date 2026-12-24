@@ -105,11 +105,19 @@ struct App {
 }
 
 async fn app(config: SyncConfig) -> App {
+    let listener = bind_listener().await;
+    let addr = listener.local_addr().unwrap();
+    app_on(listener, addr, config)
+}
+
+fn app_on<L>(listener: L, addr: std::net::SocketAddr, config: SyncConfig) -> App
+where
+    L: axum::serve::Listener,
+    L::Addr: std::fmt::Debug,
+{
     let cable = start(test_config());
     let log = Log::default();
     cable.server.install_sync(Handler(log.clone()), config);
-    let listener = bind_listener().await;
-    let addr = listener.local_addr().unwrap();
     let router = cable.server.sync_router::<()>("/api/v1/sync");
     tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
     App {
@@ -739,6 +747,31 @@ async fn a_client_counts_as_connected_once_it_is_signed_in() {
 
     let (_client, _) = app.hello(1, Value::Null, &[]).await;
     assert!(app.cable.server.sync_wanted());
+}
+
+#[tokio::test]
+async fn a_client_is_not_read_while_it_is_being_signed_in() {
+    let listener = bind_listener().await;
+    let addr = listener.local_addr().unwrap();
+    let listener = support::CountingListener::new(listener);
+    let read = listener.read.clone();
+    let read = |connection: usize| read.lock().unwrap()[connection];
+    let app = app_on(listener, addr, fast());
+    let mut checking = app.connect_with(Some("slow".into())).await;
+    support::SLOW_CHECK.notified().await;
+    let handshake = read(0);
+    checking
+        .send(json!({ "t": "hello", "v": 1, "resume": null, "topics": [] }))
+        .await;
+    // Another client's whole exchange gives the server ample time to read this one.
+    let (mut client, _) = app.hello(1, Value::Null, &[]).await;
+    let event = app.publish(Audience::User(1), json!("mine"));
+    assert_eq!(
+        client.batch().await,
+        [(event, "user".into(), json!("mine"))]
+    );
+    assert!(read(1) > 0);
+    assert_eq!(read(0), handshake);
 }
 
 #[tokio::test]

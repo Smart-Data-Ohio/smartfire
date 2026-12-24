@@ -1,5 +1,12 @@
+use std::io;
+use std::net::SocketAddr;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
+
 use campfire_cable::{Authenticate, Config, ConnectRequest, Identified, Server};
-use tokio::net::TcpStream;
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 pub struct User {
     pub id: u64,
@@ -72,3 +79,74 @@ pub fn test_config() -> Config {
 }
 
 pub type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+
+/// Counts the bytes the server reads from each connection, in the order they were accepted.
+pub struct CountingListener {
+    listener: TcpListener,
+    pub read: Arc<Mutex<Vec<usize>>>,
+}
+
+impl CountingListener {
+    pub fn new(listener: TcpListener) -> Self {
+        let read = Arc::default();
+        Self { listener, read }
+    }
+}
+
+impl axum::serve::Listener for CountingListener {
+    type Io = CountingStream;
+    type Addr = SocketAddr;
+
+    async fn accept(&mut self) -> (CountingStream, SocketAddr) {
+        let (stream, addr) = self.listener.accept().await.unwrap();
+        let mut read = self.read.lock().unwrap();
+        read.push(0);
+        let stream = CountingStream {
+            stream,
+            connection: read.len() - 1,
+            read: self.read.clone(),
+        };
+        (stream, addr)
+    }
+
+    fn local_addr(&self) -> io::Result<SocketAddr> {
+        self.listener.local_addr()
+    }
+}
+
+pub struct CountingStream {
+    stream: TcpStream,
+    connection: usize,
+    read: Arc<Mutex<Vec<usize>>>,
+}
+
+impl AsyncRead for CountingStream {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let before = buf.filled().len();
+        let polled = Pin::new(&mut self.stream).poll_read(cx, buf);
+        self.read.lock().unwrap()[self.connection] += buf.filled().len() - before;
+        polled
+    }
+}
+
+impl AsyncWrite for CountingStream {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.stream).poll_write(cx, buf)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.stream).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.stream).poll_shutdown(cx)
+    }
+}
