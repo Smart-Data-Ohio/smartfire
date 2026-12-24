@@ -37,9 +37,10 @@ HTTPS redirect, unless `DISABLE_SSL` is set (`KitConfig::production` in
 
 Cookies carry the `Secure` flag whenever the request came over HTTPS, told by
 the server's own TLS or by a trusted proxy's headers, with or without
-`DISABLE_SSL`. A browser keeps such a cookie for HTTPS: a workspace opened over
-plain HTTP on the same host name asks for a sign-in of its own, and a different
-name for the local address avoids the overlap. See
+`DISABLE_SSL`. A browser neither sends such a cookie over plain HTTP nor lets a
+plain HTTP page replace it, so someone signed in over HTTPS can't also sign in
+over HTTP on the same host name in that browser. Give the plain HTTP address a
+name of its own if you use both. See
 [behind a proxy](self-hosting.md#behind-a-proxy) for whose headers count.
 
 ## Pictures
