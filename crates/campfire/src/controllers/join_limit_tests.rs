@@ -80,6 +80,33 @@ async fn wrong_join_codes_are_limited_per_address() {
     assert_eq!(later.status, StatusCode::OK, "{}", later.text());
 }
 
+/// A form too large for the default body limit has its code checked before it's read.
+#[tokio::test]
+async fn oversized_forms_count_as_tries_at_the_code() {
+    let (a, _) = app().await;
+    let code = join_code(&a).await;
+    let avatar = vec![b'a'; campfire_kit::body::DEFAULT_BODY_LIMIT + 1];
+    let mut visitor = a.anonymous();
+    let mut join = async |code: &str| {
+        let form = Req::new(Method::POST, &format!("/api/v1/join/{code}"))
+            .header("accept", "application/json")
+            .multipart(&[], ("avatar", "avatar.txt", "text/plain", &avatar));
+        visitor.write(from(form, 1)).await.status
+    };
+    assert_ne!(join(&code).await, StatusCode::PAYLOAD_TOO_LARGE);
+    for attempt in 0..40 {
+        assert_eq!(
+            join("wrong").await,
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "{attempt}"
+        );
+    }
+    // Out of tries, the right code looks like a wrong one.
+    assert_eq!(join(&code).await, StatusCode::PAYLOAD_TOO_LARGE);
+    let page = a.anonymous().send(join_page(&code, 1)).await;
+    assert_eq!(page.status, StatusCode::TOO_MANY_REQUESTS);
+}
+
 /// A whole team can join from one office, each opening the link and sending the form.
 #[tokio::test]
 async fn a_team_joins_from_one_address() {

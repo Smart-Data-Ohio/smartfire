@@ -142,8 +142,10 @@ is stored. An administrator makes one for another member from their profile
 ## Join codes
 
 An address gets 400 tries at join codes in 15 minutes, and a wrong code counts
-as 10, so 40 wrong codes use them up. After that the join page answers 429 until
-the window ends. Workspace invites carry long random tokens and have no limit.
+as 10, so 40 wrong codes use them up. A form over 2 MiB, such as one with a large
+avatar, has its code checked before the rest is read, and that counts as a try
+too. After that the join page answers 429 until the window ends, and larger forms
+answer 413. Workspace invites carry long random tokens and have no limit.
 
 ## New-device sign-in alerts
 

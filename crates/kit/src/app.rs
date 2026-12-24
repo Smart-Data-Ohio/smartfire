@@ -4,7 +4,7 @@ use std::any::Any;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::http::{HeaderName, HeaderValue};
+use axum::http::{Extensions, HeaderMap, HeaderName, HeaderValue};
 
 use crate::body::{DEFAULT_BODY_LIMIT, RequestBodyLimit};
 use crate::clock::SharedClock;
@@ -12,8 +12,9 @@ use crate::crypto::SharedCrypto;
 use crate::csp::ContentSecurityPolicy;
 use crate::exceptions::ErrorPages;
 use crate::rate_limit::RateLimitStore;
-use crate::request::ProxyConfig;
+use crate::request::{self, ProxyConfig};
 use crate::session::SessionConfig;
+use crate::{Error, Result};
 
 #[derive(Debug, Clone)]
 pub struct KitConfig {
@@ -143,6 +144,12 @@ impl Kit {
             .get::<RequestBodyLimit>()
             .map_or(config.default_body_bytes, |limit| limit.0);
         limit.min(config.max_body_bytes.unwrap_or(usize::MAX))
+    }
+
+    /// [`crate::Request::remote_ip`], for middleware that runs before there is one.
+    pub fn remote_ip(&self, headers: &HeaderMap, extensions: &Extensions) -> Result<String> {
+        request::calculate_remote_ip(headers, request::peer(extensions), &self.config().proxy)
+            .map_err(|()| Error::IpSpoofAttack)
     }
 
     pub fn crypto(&self) -> &SharedCrypto {

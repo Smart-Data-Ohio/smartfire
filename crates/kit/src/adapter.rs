@@ -4,12 +4,11 @@
 //! `ActionDispatch::SSL`, `ActionDispatch::RequestId`).
 
 use std::future::Future;
-use std::net::SocketAddr;
 use std::pin::Pin;
 
 use axum::Router;
 use axum::body::{Body as AxumBody, Bytes};
-use axum::extract::{ConnectInfo, FromRequestParts, RawPathParams, State};
+use axum::extract::{FromRequestParts, RawPathParams, State};
 use axum::handler::Handler;
 use axum::http::header::{self, HeaderValue};
 use axum::http::{Method, StatusCode};
@@ -265,10 +264,7 @@ where
     {
         parsed.params = params;
     }
-    let peer = parts
-        .extensions
-        .get::<ConnectInfo<SocketAddr>>()
-        .map(|c| c.0.ip());
+    let peer = request::peer(&parts.extensions);
     let head = parts.method == Method::HEAD;
 
     let (raw, body_params) = match parsed {

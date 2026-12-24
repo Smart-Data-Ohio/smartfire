@@ -19,6 +19,7 @@ use campfire_mail::config::RelayAuth;
 use campfire_runtime::{active_storage, concerns};
 
 use crate::app::App;
+use crate::controllers::users::{JoinCode, try_join_code};
 use crate::integrations::github::webhooks as github_webhooks;
 
 pub(crate) async fn set_body_limits(
@@ -57,9 +58,14 @@ struct Limits {
 
 /// The parts of a request the limits depend on.
 struct Head {
+    kit: Kit,
     app: App,
+    /// `None` when the proxy headers contradict each other; the route refuses the request.
+    remote_ip: Option<String>,
     method: Method,
     path: String,
+    /// Whether the body is declared to fit [`DEFAULT_BODY_LIMIT`].
+    fits_default: bool,
     multipart: bool,
     authorization: Option<String>,
     session_token: Option<String>,
@@ -89,9 +95,15 @@ impl Head {
             kit.clock().clone(),
         );
         Self {
+            kit: kit.clone(),
             app: kit.state::<App>().clone(),
+            remote_ip: kit.remote_ip(request.headers(), request.extensions()).ok(),
             method: request.method().clone(),
             path: request.uri().path().to_owned(),
+            fits_default: header("transfer-encoding").is_none()
+                && header("content-length")
+                    .and_then(|length| length.parse::<usize>().ok())
+                    .is_some_and(|length| length <= DEFAULT_BODY_LIMIT),
             multipart: matches!(
                 media.as_deref(),
                 Some("multipart/form-data" | "multipart/related" | "multipart/mixed")
@@ -310,12 +322,14 @@ impl Head {
         .await
     }
 
+    /// A larger limit shows that the code is right, so this counts as a try at it. A form that
+    /// fits the default needs no larger limit, and only the route checks its code.
     async fn join_code(&self, code: &str) -> Result<bool> {
-        let code = decode(code);
-        self.read(move |conn| {
-            Ok(Account::first(conn)?.is_some_and(|account| account.accepts_join_code(&code)))
-        })
-        .await
+        let Some(address) = self.remote_ip.as_deref().filter(|_| !self.fits_default) else {
+            return Ok(false);
+        };
+        let tried = try_join_code(&self.kit, address, Some(&decode(code))).await?;
+        Ok(matches!(tried, JoinCode::Valid(_)))
     }
 
     async fn invite(&self, token: &str) -> Result<bool> {
