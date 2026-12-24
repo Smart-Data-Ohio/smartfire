@@ -15,8 +15,9 @@ use bytes::{Bytes, BytesMut};
 use futures_util::StreamExt;
 use futures_util::stream::{self, BoxStream};
 
-/// `gzhttp.HeaderNoCompression`: set by the guard to veto compression, never sent.
-const NO_COMPRESSION: &str = "no-gzip-compression";
+/// `gzhttp.HeaderNoCompression`: set by the guard to veto compression, never sent. The app's own
+/// compression ([`crate::deflater`]) leaves these responses alone too.
+pub(crate) const NO_COMPRESSION: &str = "no-gzip-compression";
 const MIN_SIZE: usize = 1024;
 const GZIP_LEVEL: u32 = 6;
 /// `zstd.SpeedFastest`

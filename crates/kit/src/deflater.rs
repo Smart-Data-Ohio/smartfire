@@ -16,6 +16,8 @@ use flate2::{Compression, GzBuilder};
 use futures_util::StreamExt;
 use http_body_util::BodyExt;
 
+use crate::front::compression::NO_COMPRESSION;
+
 pub mod splice;
 
 /// A response `ActionDispatch::Static` served (a public file or an asset). Marks responses the
@@ -123,12 +125,16 @@ pub async fn deflater(request: Request, next: Next) -> Response {
 /// without a body (1xx, 204, 304), `no-transform`, non-identity `Content-Encoding`, or a
 /// `Content-Length: 0` the app set (static files and error pages; an app response's length is
 /// otherwise the server's doing, after this middleware, so empty rendered bodies are gzipped).
+/// Nor for a response that vetoes the front server's compression.
 fn should_deflate(response: &Response) -> bool {
     let status = response.status().as_u16();
     if matches!(status, 100..=199 | 204 | 304) {
         return false;
     }
     let headers = response.headers();
+    if headers.contains_key(NO_COMPRESSION) {
+        return false;
+    }
     let get = |name| {
         headers
             .get(name)
@@ -302,6 +308,7 @@ fn compress(encoder: &mut GzEncoder<Vec<u8>>, chunk: &[u8]) -> std::io::Result<B
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tower::ServiceExt;
 
     fn best(header: &str) -> Option<&'static str> {
         select_best_encoding(&["gzip", "identity"], &parse_accept_encoding(header))
@@ -339,6 +346,30 @@ mod tests {
                 .read_to_end(&mut out)
                 .unwrap();
             assert_eq!(out, input);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_response_can_go_out_as_it_is() {
+        for (vetoed, encoding) in [(false, Some("gzip")), (true, None)] {
+            let respond = move || async move {
+                let mut response = Response::new(Body::from("image"));
+                if vetoed {
+                    let headers = response.headers_mut();
+                    headers.insert(NO_COMPRESSION, HeaderValue::from_static("1"));
+                }
+                response
+            };
+            let app = axum::Router::new()
+                .route("/", axum::routing::get(respond))
+                .layer(axum::middleware::from_fn(deflater));
+            let request = Request::builder()
+                .header(header::ACCEPT_ENCODING, "gzip")
+                .body(Body::empty())
+                .unwrap();
+            let response = app.oneshot(request).await.unwrap();
+            let sent = response.headers().get(header::CONTENT_ENCODING);
+            assert_eq!(sent.map(|v| v.to_str().unwrap()), encoding);
         }
     }
 }
