@@ -11,8 +11,12 @@ use super::swarm::{
 };
 use crate::sql::exists;
 use crate::{AgentApproval, Connection, NewApproval, Result, Timestamp, Tx};
-use rusqlite::params;
+use rusqlite::{ToSql, params};
 use serde_json::Value;
+use std::collections::HashMap;
+
+/// The most requests one list answers with.
+const LIST_LIMIT: usize = 100;
 
 #[derive(Debug, Default, Clone)]
 pub struct ApprovalRequest {
@@ -29,14 +33,15 @@ fn forbidden() -> ServiceResult {
 fn missing() -> ServiceResult {
     ServiceResult::fail("Approval not found", 404)
 }
-fn resolved_room(tx: &Tx<'_>, room_id: Option<i64>) -> Result<Option<i64>> {
+fn resolved_room(conn: &Connection, room_id: Option<i64>) -> Result<Option<i64>> {
     Ok(match room_id {
-        Some(id) if exists(tx.conn(), "SELECT 1 FROM rooms WHERE id=?", [id])? => Some(id),
+        Some(id) if exists(conn, "SELECT 1 FROM rooms WHERE id=?", [id])? => Some(id),
         _ => None,
     })
 }
 pub type ReadResult = Result<std::result::Result<(Exposed<Value>, u16), ServiceResult>>;
 
+#[derive(Clone, Copy)]
 enum ApprovalScope {
     Unmanaged,
     Denied,
@@ -68,75 +73,133 @@ fn scope(conn: &Connection, approval: &AgentApproval) -> Result<ApprovalScope> {
     }
 }
 
-pub fn list(tx: &mut Tx<'_>, agent_id: i64, status: Option<&str>) -> ReadResult {
-    if !has_capability_anywhere(tx.conn(), agent_id, "external_action")? {
+/// The agent's newest requests it may still see, at most [`LIST_LIMIT`] of them. A page can hold
+/// requests past their deadline that are still stored as pending: they read as expired, and their
+/// ids go to `overdue` for [`AgentApproval::settle_overdue`].
+pub fn list(
+    conn: &Connection,
+    now: Timestamp,
+    agent_id: i64,
+    status: Option<&str>,
+    overdue: &mut Vec<i64>,
+) -> ReadResult {
+    if !has_capability_anywhere(conn, agent_id, "external_action")? {
         return Ok(Err(forbidden()));
     }
+    // Each form reads one index newest first, so it can stop at the last visible row it needs.
     let status = status.filter(|s| STATUSES.contains(s));
-    let mut approvals = Vec::new();
-    {
-        let mut stmt = tx.conn().prepare_cached(
-            "SELECT * FROM agent_approvals WHERE agent_id=?1 AND
-            (?3 IS NULL OR (?3='pending' AND status='pending' AND expires_at>?2)
-             OR (?3='expired' AND (status='expired' OR (status='pending' AND expires_at<=?2)))
-             OR (?3 NOT IN ('pending','expired') AND status=?3)) ORDER BY id DESC",
-        )?;
-        let rows = stmt.query_map(params![agent_id, tx.now(), status], AgentApproval::from_row)?;
-        for approval in rows {
-            let approval = approval?;
-            let scope = scope(tx.conn(), &approval)?;
-            let visible = match scope {
-                ApprovalScope::Denied => false,
-                ApprovalScope::Unmanaged => true,
-                ApprovalScope::Managed { board, .. } => {
-                    capability_for_agent(tx.conn(), agent_id, "external_action", Some(board))?
-                }
-            };
-            if visible {
-                approvals.push((approval, scope));
-                if approvals.len() == 100 {
-                    break;
-                }
-            }
-        }
-    }
-    let mut disclosures = Vec::new();
+    let (sql, values): (&str, &[&dyn ToSql]) = match &status {
+        None => (
+            "SELECT * FROM agent_approvals WHERE agent_id=? ORDER BY id DESC",
+            &[&agent_id],
+        ),
+        Some("pending") => (
+            "SELECT * FROM agent_approvals WHERE agent_id=? AND status='pending' AND expires_at>? ORDER BY id DESC",
+            &[&agent_id, &now],
+        ),
+        Some("expired") => (
+            "SELECT * FROM agent_approvals WHERE agent_id=?1 AND status='expired'
+             UNION ALL
+             SELECT * FROM agent_approvals WHERE agent_id=?1 AND status='pending' AND expires_at<=?2
+             ORDER BY id DESC",
+            &[&agent_id, &now],
+        ),
+        Some(status) => (
+            "SELECT * FROM agent_approvals WHERE agent_id=? AND status=? ORDER BY id DESC",
+            &[&agent_id, status],
+        ),
+    };
     let mut payloads = Vec::new();
-    for (approval, scope) in approvals {
-        payloads.push(approval_payload(tx, approval, scope, &mut disclosures)?);
+    let mut disclosures = Vec::new();
+    let mut rooms = HashMap::new();
+    let mut stmt = conn.prepare_cached(sql)?;
+    for approval in stmt.query_map(values, AgentApproval::from_row)? {
+        let approval = approval?;
+        let Some(scope) = visible_scope(conn, &approval, &mut rooms)? else {
+            continue;
+        };
+        payloads.push(approval_payload(
+            conn,
+            now,
+            &approval,
+            scope,
+            &mut disclosures,
+            overdue,
+        )?);
+        if payloads.len() == LIST_LIMIT {
+            break;
+        }
     }
     Ok(Ok((Exposed::new(payloads.into(), disclosures), 200)))
 }
 
-pub fn show(tx: &mut Tx<'_>, agent_id: i64, id: i64) -> ReadResult {
-    let Some(approval) = AgentApproval::find(tx.conn(), id)?.filter(|a| a.agent_id == agent_id)
-    else {
+/// The scope of a listed request, or `None` when the agent may not see it. Every request in one
+/// room gets one answer, except a task review, so `rooms` keeps it.
+fn visible_scope(
+    conn: &Connection,
+    approval: &AgentApproval,
+    rooms: &mut HashMap<i64, Option<ApprovalScope>>,
+) -> Result<Option<ApprovalScope>> {
+    let room = approval
+        .room_id
+        .filter(|_| !approval.action.starts_with("swarm."));
+    if let Some(known) = room.and_then(|room| rooms.get(&room)) {
+        return Ok(*known);
+    }
+    let visible = match scope(conn, approval)? {
+        ApprovalScope::Denied => None,
+        ApprovalScope::Managed { board, .. }
+            if !capability_for_agent(conn, approval.agent_id, "external_action", Some(board))? =>
+        {
+            None
+        }
+        scope => Some(scope),
+    };
+    if let Some(room) = room {
+        rooms.insert(room, visible);
+    }
+    Ok(visible)
+}
+
+/// One of the agent's requests. `overdue` is as for [`list`].
+pub fn show(
+    conn: &Connection,
+    now: Timestamp,
+    agent_id: i64,
+    id: i64,
+    overdue: &mut Vec<i64>,
+) -> ReadResult {
+    let Some(approval) = AgentApproval::find(conn, id)?.filter(|a| a.agent_id == agent_id) else {
         return Ok(Err(missing()));
     };
-    let scope = scope(tx.conn(), &approval)?;
+    let scope = scope(conn, &approval)?;
     if matches!(scope, ApprovalScope::Denied) {
         return Ok(Err(missing()));
     }
     let room_id = match scope {
         ApprovalScope::Managed { board, .. } => Some(board),
-        _ => resolved_room(tx, approval.room_id)?,
+        _ => resolved_room(conn, approval.room_id)?,
     };
-    if !capability_for_agent(tx.conn(), agent_id, "external_action", room_id)? {
+    if !capability_for_agent(conn, agent_id, "external_action", room_id)? {
         return Ok(Err(forbidden()));
     }
     let mut disclosures = Vec::new();
-    let value = approval_payload(tx, approval, scope, &mut disclosures)?;
+    let value = approval_payload(conn, now, &approval, scope, &mut disclosures, overdue)?;
     Ok(Ok((Exposed::new(value, disclosures), 200)))
 }
 
 fn approval_payload(
-    tx: &mut Tx<'_>,
-    mut approval: AgentApproval,
+    conn: &Connection,
+    now: Timestamp,
+    approval: &AgentApproval,
     scope: ApprovalScope,
     disclosures: &mut Vec<Disclosure>,
+    overdue: &mut Vec<i64>,
 ) -> Result<Value> {
-    approval.expire_if_due(tx)?;
-    let value = approval.payload(tx.conn(), tx.now())?;
+    if approval.effective_status(now) != approval.status {
+        overdue.push(approval.id);
+    }
+    let value = approval.payload(conn, now)?;
     disclosures.extend(approval_disclosure(approval.id, scope, &value));
     Ok(value)
 }
@@ -288,7 +351,7 @@ pub fn cancel(tx: &mut Tx<'_>, agent_id: i64, id: i64) -> ReadResult {
     let room_id = match scope {
         ApprovalScope::Denied => return Ok(Err(missing())),
         ApprovalScope::Managed { board, .. } => Some(board),
-        ApprovalScope::Unmanaged => resolved_room(tx, approval.room_id)?,
+        ApprovalScope::Unmanaged => resolved_room(tx.conn(), approval.room_id)?,
     };
     if !capability_for_agent(tx.conn(), agent_id, "external_action", room_id)? {
         return Ok(Err(forbidden()));

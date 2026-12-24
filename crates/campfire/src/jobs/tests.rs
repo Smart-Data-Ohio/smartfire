@@ -1777,6 +1777,10 @@ fn ws8_periodic_tasks_match_rails_names_and_intervals() {
         0,
         serde_json::json!({"name":"event reminders","seconds":17}),
     );
+    expected.insert(
+        0,
+        serde_json::json!({"name":"overdue approvals","seconds":60}),
+    );
     expected.insert(0, serde_json::json!({"name":"OAuth sweep","seconds":3600}));
     // Preserve the relative order in the pinned Periodic::Runner for all registered tasks.
     let retention = expected.pop().unwrap();

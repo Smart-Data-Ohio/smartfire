@@ -7,7 +7,7 @@
 use campfire_api_types as api;
 use campfire_app::app::{AppCtx, AppState};
 use campfire_db::models::activity_item::ActivityQuery;
-use campfire_db::{ActivityItem, CachedStatements, Connection, Timestamp, User};
+use campfire_db::{ActivityItem, Connection, Timestamp, User};
 use campfire_kit::{Ctx, Error, Result, StatusCode};
 use campfire_runtime::concerns;
 use campfire_runtime::context::db_error;
@@ -200,28 +200,9 @@ async fn index_activity(c: &mut Ctx) -> Result {
         },
     };
     // Listing settles overdue huddle invitations and agent approvals first, as the page does.
-    let viewer_id = viewer.id;
-    let app = c.app().clone();
-    let overdue = c.app().db.read(move |conn| {
-        let env = app.db.env();
-        let now = env.now();
-        Ok(campfire_db::models::huddle_invitations::overdue_for(conn, env, viewer_id, now)?
-            || conn.query_row_cached(
-                "SELECT EXISTS(SELECT 1 FROM activity_items i JOIN agent_approvals a ON a.id=i.source_id
-                 WHERE i.user_id=? AND i.source_type='AgentApproval' AND i.event_type='agent_approval_request'
-                 AND i.handled_at IS NULL AND a.status='pending' AND a.expires_at<=?)",
-                rusqlite::params![viewer_id, now], |row| row.get(0))?)
-    }).await.map_err(db_error)?;
-    if overdue {
-        c.app()
-            .db
-            .write(move |tx| {
-                campfire_db::models::huddle_invitations::resolve_overdue(tx, Some(viewer_id))?;
-                campfire_db::AgentApproval::resolve_overdue(tx, Some(viewer_id))
-            })
-            .await
-            .map_err(db_error)?;
-    }
+    ActivityItem::settle_overdue(&c.app().db, viewer.id)
+        .await
+        .map_err(db_error)?;
     let (app, now) = (c.app().clone(), now(c));
     let list = c
         .app()

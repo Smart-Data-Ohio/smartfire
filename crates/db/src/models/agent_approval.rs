@@ -5,13 +5,18 @@ use crate::models::agent_delivery::{NewEvent, create_delivered, enqueue_delivere
 use crate::models::agent_payloads::{compact, json_time};
 use crate::models::swarm::{approvals as swarm_approvals, boards as swarm_boards};
 use crate::sql::{exists, query_all, query_one};
-use crate::{ActivityItem, Connection, Errors, Event, Job, Result, Timestamp, Tx, User};
+use crate::{ActivityItem, Connection, Database, Errors, Event, Job, Result, Timestamp, Tx, User};
 use rails_compat::unicode;
 use rusqlite::{Row, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 pub const STATUSES: [&str; 5] = ["pending", "approved", "denied", "cancelled", "expired"];
+
+/// The most overdue requests one write settles.
+pub const SETTLE_BATCH: usize = 50;
+/// An overdue request's deadline and id, the order [`AgentApproval::overdue`] pages in.
+pub type Overdue = (Timestamp, i64);
 
 #[derive(Debug, Clone)]
 pub struct AgentApproval {
@@ -688,19 +693,67 @@ impl AgentApproval {
         }
         Ok(())
     }
-    pub fn resolve_overdue(tx: &mut Tx<'_>, user_id: Option<i64>) -> Result<()> {
-        let ids = query_all(
-            tx.conn(),
-            "SELECT DISTINCT source_id FROM activity_items WHERE source_type='AgentApproval' AND event_type='agent_approval_request' AND handled_at IS NULL AND (? IS NULL OR user_id=?)",
-            params![user_id, user_id],
-            |r| r.get::<_, i64>(0),
-        )?;
-        for id in ids {
-            if let Some(mut approval) = Self::find(tx.conn(), id)? {
-                approval.expire_if_due(tx)?;
+    /// Requests past their deadline that are still stored as pending, oldest deadline first and
+    /// at most [`SETTLE_BATCH`]: all of them, or with `viewer` the ones waiting in that person's
+    /// inbox. `after` is the last one of the page before.
+    pub fn overdue(
+        conn: &Connection,
+        now: Timestamp,
+        viewer: Option<i64>,
+        after: Option<Overdue>,
+    ) -> Result<Vec<Overdue>> {
+        let page = |r: &Row<'_>| Ok((r.get(0)?, r.get(1)?));
+        let Some(viewer) = viewer else {
+            let (expires_at, id) = after.unwrap_or((Timestamp::from_second(0), 0));
+            return query_all(
+                conn,
+                "SELECT expires_at,id FROM agent_approvals WHERE status='pending' AND expires_at<=? AND (expires_at,id)>(?,?) ORDER BY expires_at,id LIMIT ?",
+                params![now, expires_at, id, SETTLE_BATCH],
+                page,
+            );
+        };
+        query_all(
+            conn,
+            "SELECT a.expires_at,a.id FROM agent_approvals a WHERE a.status='pending' AND a.expires_at<=? AND EXISTS (
+               SELECT 1 FROM activity_items i WHERE i.user_id=? AND i.source_type='AgentApproval' AND i.source_id=a.id
+                 AND i.event_type='agent_approval_request' AND i.handled_at IS NULL
+             ) ORDER BY a.expires_at,a.id LIMIT ?",
+            params![now, viewer, SETTLE_BATCH],
+            page,
+        )
+    }
+
+    /// Records the requests in `ids` that are past their deadline as expired. One that can't be
+    /// saved is logged, and the others still settle.
+    pub fn settle_overdue(tx: &mut Tx<'_>, ids: &[i64]) -> Result<()> {
+        for &id in ids {
+            let Some(mut approval) = Self::find(tx.conn(), id)? else {
+                continue;
+            };
+            if let Err(error) = tx.atomic(|tx| approval.expire_if_due(tx)) {
+                tracing::error!(approval_id = id, %error, "settling an overdue approval failed");
             }
         }
         Ok(())
+    }
+
+    /// The periodic sweep: every overdue request, one short write per batch.
+    pub async fn sweep_overdue(db: &Database) -> Result<()> {
+        let now = db.env().now();
+        let mut after = None;
+        loop {
+            let page = db
+                .read(move |conn| Self::overdue(conn, now, None, after))
+                .await?;
+            let ids: Vec<i64> = page.iter().map(|(_, id)| *id).collect();
+            if !ids.is_empty() {
+                db.write(move |tx| Self::settle_overdue(tx, &ids)).await?;
+            }
+            after = page.last().copied();
+            if page.len() < SETTLE_BATCH {
+                return Ok(());
+            }
+        }
     }
     pub fn created_payload(&self, now: Timestamp) -> Value {
         json!({"id":self.id,"status":self.effective_status(now),"expires_at":json_time(self.expires_at)})
