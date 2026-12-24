@@ -706,7 +706,9 @@ pub fn peers(
             } else {
                 None
             };
-            let matched_email = match email.as_deref().and_then(|email| emails.get_key_value(email))
+            let matched_email = match email
+                .as_deref()
+                .and_then(|email| emails.get_key_value(email))
             {
                 Some((address, ExternalEmailMatch::Existing(users))) => {
                     let mut ids = users

@@ -549,7 +549,9 @@ pub fn map_page(
                     run.id,
                     IssueLevel::Warning,
                     Some(&format!("user:{key}")),
-                    &format!("Slack user {name} was not matched because a member uses the same email address without having confirmed it; imported as a separate account. The person can claim it by connecting Slack"),
+                    &format!(
+                        "Slack user {name} was not matched because a member uses the same email address without having confirmed it; imported as a separate account. The person can claim it by connecting Slack"
+                    ),
                 )?;
             }
             if bucket == "deactivated"

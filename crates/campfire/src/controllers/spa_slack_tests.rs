@@ -3059,7 +3059,10 @@ mod modal {
         assert_eq!(author.1, "Kevin (Slack)");
         assert_ne!(author.0, KEVIN);
         assert_eq!(reactor, author.0);
-        assert_eq!(members, both, "the chosen member still joins the conversation");
+        assert_eq!(
+            members, both,
+            "the chosen member still joins the conversation"
+        );
 
         let again = start(&mut browser).await;
         let again_run = drive_import(&a, again).await;
@@ -3929,9 +3932,13 @@ mod modal {
             .db()
             .read(move |conn| {
                 let run = SlackImport::find(conn, second)?.unwrap();
-                let placeholder =
-                    mapped_id(conn, run.slack_workspace_id, "user", "historical-labeled:UHISTORY")?
-                        .unwrap();
+                let placeholder = mapped_id(
+                    conn,
+                    run.slack_workspace_id,
+                    "user",
+                    "historical-labeled:UHISTORY",
+                )?
+                .unwrap();
                 assert_eq!(
                     campfire_db::User::find(conn, placeholder)?.display_name(),
                     "Former colleague (Slack)"

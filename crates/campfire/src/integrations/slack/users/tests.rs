@@ -543,10 +543,8 @@ async fn slack_suggestions_use_only_addresses_known_to_belong_to_the_member() {
         record(tx, &run, "user", "UMAPPED", "User", 12, false)?;
         record(tx, &run, "user", "UIMPORTED", "User", 13, true)?;
         // The imported account has since been claimed.
-        tx.conn().execute(
-            "UPDATE users SET password_digest='digest' WHERE id=13",
-            [],
-        )?;
+        tx.conn()
+            .execute("UPDATE users SET password_digest='digest' WHERE id=13", [])?;
         let directory: Vec<_> = ["typed", "allowed", "mapped", "imported"]
             .iter()
             .map(|name| SlackWorkspaceProfile {
