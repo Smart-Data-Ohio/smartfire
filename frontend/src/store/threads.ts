@@ -557,10 +557,11 @@ export function loadThreadList(
   const current = state.roomThreads[roomId];
 
   // A response for a filter the pane has since left (an earlier tab answering late) still
-  // teaches us its threads, but mustn't replace the current tab's list.
+  // teaches us its threads, but mustn't replace the current tab's list. Nor does a next page
+  // join a list that is being read again: the reload would drop it.
   const stale =
     (current !== undefined && current.filter !== filter) ||
-    (before !== null && current?.nextCursor !== before);
+    (before !== null && (current?.status !== "ready" || current.nextCursor !== before));
 
   const threads = {
     ...state.threads,

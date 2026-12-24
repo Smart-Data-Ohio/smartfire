@@ -182,7 +182,7 @@ export function ThreadsPane({ roomId }: { readonly roomId: number }) {
               state={view.more.state}
               what="threads"
               root=".pane-body"
-              onLoad={loadMore}
+              onLoad={view.status === "error" ? retry : loadMore}
             />
           )}
         </SkeletonReveal>

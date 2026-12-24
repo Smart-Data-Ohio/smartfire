@@ -925,4 +925,25 @@ describe("thread lists", () => {
     expect(late.threads[72]?.id).toBe(72);
     expect(setThreadListMore(first, ROOM, "active", "c1", "failed")).toBe(first);
   });
+
+  it("leave out a page that lands while the list is being read again", () => {
+    const first = loadThreadList(
+      setThreadListLoading(initialState, ROOM, "active"),
+      ROOM,
+      "active",
+      page("c1", at(70, 5)),
+      0,
+    );
+
+    const reloading = setThreadListLoading(first, ROOM, "active");
+    const next = page(null, at(72, 3));
+    const late = loadThreadList(reloading, ROOM, "active", next, 0, undefined, "c1");
+
+    expect(late.roomThreads[ROOM]).toEqual(reloading.roomThreads[ROOM]);
+    expect(late.threads[72]?.id).toBe(72);
+
+    const reread = loadThreadList(late, ROOM, "active", page("c1", at(70, 5)), 0);
+
+    expect(reread.roomThreads[ROOM]).toEqual(first.roomThreads[ROOM]);
+  });
 });

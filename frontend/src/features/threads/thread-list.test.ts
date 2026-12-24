@@ -100,6 +100,8 @@ describe("visibleThreads", () => {
     // It waits for a reload, then loads if the end is still in view.
     expect(more("loading")).toEqual({ cursor: "c1", state: "loading" });
     expect(more("ready")).toEqual({ cursor: "c1", state: "idle" });
+    // A failed reload offers to try again.
+    expect(more("error")).toEqual({ cursor: "c1", state: "failed" });
   });
 
   it("keeps the rows it had through a reload, and reports errors with them", () => {
