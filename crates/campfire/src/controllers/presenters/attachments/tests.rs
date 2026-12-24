@@ -855,7 +855,7 @@ async fn durable_analysis_other_callers_roll_back() {
                     "/api/v1/first_run".into(),
                     vec![(
                         "submission",
-                        r#"{"name":"Rollback person","emailAddress":"attachment@example.test","password":"fixture-password"}"#,
+                        r#"{"name":"Rollback person","emailAddress":"attachment@example.test","password":"fixture-password","setupCode":"test-setup-code"}"#,
                     )],
                 )
             }

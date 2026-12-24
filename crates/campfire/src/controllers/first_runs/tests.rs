@@ -110,6 +110,7 @@ async fn first_run_http_and_persisted_state_match_all_rails_cases() {
             submission["emailAddress"] = email;
         }
         submission["account"] = case["params"]["account"].clone();
+        submission["setupCode"] = json!(SETUP_CODE);
         let reply = browser
             .send(
                 json_request(Method::POST, "/api/v1/first_run", submission)
@@ -160,6 +161,7 @@ async fn five_concurrent_first_runs_create_one_administrator_and_room() {
                 "name": format!("Attacker{i}"),
                 "emailAddress": format!("attacker{i}@example.com"),
                 "password": "password123",
+                "setupCode": SETUP_CODE,
             });
             browser
                 .send(
@@ -290,7 +292,7 @@ async fn submit(browser: &mut Browser<'_>, case: Case) -> (Reply, String) {
     let state = state.json();
     assert_eq!(state["kind"], "pending");
     let token = state["csrfToken"].as_str().unwrap().to_owned();
-    let mut submission = json!({"name": case.name});
+    let mut submission = json!({"name": case.name, "setupCode": SETUP_CODE});
     if let Some(email) = case.email {
         submission["emailAddress"] = json!(email);
     }
@@ -483,7 +485,7 @@ async fn json_first_run_refuses_malformed_submissions_before_creating_anything()
                     &[
                         (
                             "submission",
-                            r#"{"name":"A","emailAddress":"a@b.c","password":"x"}"#,
+                            r#"{"name":"A","emailAddress":"a@b.c","password":"x","setupCode":"test-setup-code"}"#,
                         ),
                         ("avatar", "not-a-signed-id"),
                     ],
@@ -506,8 +508,7 @@ async fn json_first_run_refuses_malformed_submissions_before_creating_anything()
 
 #[tokio::test]
 async fn json_first_run_takes_the_header_or_body_token_and_refuses_forgeries() {
-    let submission =
-        json!({"name":"New Person","emailAddress":"new@37signals.com","password":"secret123456"});
+    let submission = json!({"name":"New Person","emailAddress":"new@37signals.com","password":"secret123456","setupCode":SETUP_CODE});
     let app = app().await;
     let mut browser = app.anonymous();
     let token = browser.get("/api/v1/first_run").await.json()["csrfToken"]
@@ -568,6 +569,95 @@ async fn json_first_run_takes_the_header_or_body_token_and_refuses_forgeries() {
         .await;
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
     assert_eq!(rows(&app).await["attachments"].as_array().unwrap().len(), 1);
+}
+
+/// A first-run submission with `setup_code`, from the address `ip`.
+async fn submit_code(
+    browser: &mut Browser<'_>,
+    ip: &str,
+    setup_code: Option<&str>,
+    avatar: bool,
+) -> Reply {
+    let token = browser.get("/api/v1/first_run").await.json()["csrfToken"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mut submission =
+        json!({"name":"New Person","emailAddress":"new@37signals.com","password":"secret123456"});
+    if let Some(code) = setup_code {
+        submission["setupCode"] = json!(code);
+    }
+    let request = if avatar {
+        Req::new(Method::POST, "/api/v1/first_run")
+            .header("accept", "application/json")
+            .multipart(
+                &[("submission", &submission.to_string())],
+                ("avatar", "me.png", "image/png", AVATAR),
+            )
+    } else {
+        json_request(Method::POST, "/api/v1/first_run", submission)
+    };
+    browser
+        .send(
+            request
+                .header("x-csrf-token", &token)
+                .header("x-forwarded-for", ip),
+        )
+        .await
+}
+
+#[tokio::test]
+async fn first_run_takes_only_the_setup_code() {
+    let app = app().await;
+    let mut browser = app.anonymous();
+    let before = rows(&app).await;
+    for (code, avatar) in [
+        (None, false),
+        (Some(""), false),
+        (Some("another-setup-code"), false),
+        (Some("test-setup-codes"), true),
+        (None, true),
+    ] {
+        let reply = submit_code(&mut browser, "203.0.113.5", code, avatar).await;
+        assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY, "{code:?}");
+        assert_eq!(
+            reply.json(),
+            json!({"kind":"error","fieldErrors":{"setupCode":["That setup code isn't right. Check the server's log."]}})
+        );
+        assert_eq!(rows(&app).await, before, "{code:?}");
+    }
+    let reply = submit_code(&mut browser, "203.0.113.5", Some("TEST SETUP CODE"), true).await;
+    assert_eq!(reply.json()["kind"], "signedIn", "{}", reply.text());
+}
+
+#[tokio::test]
+async fn an_address_gets_ten_tries_at_the_setup_code() {
+    let app = app().await;
+    let mut browser = app.anonymous();
+    let before = rows(&app).await;
+    for _ in 0..10 {
+        let reply = submit_code(&mut browser, "203.0.113.5", Some("wrong"), false).await;
+        assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    let reply = submit_code(&mut browser, "203.0.113.5", Some(SETUP_CODE), false).await;
+    assert_eq!(reply.status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(rows(&app).await, before);
+    let reply = submit_code(&mut browser, "203.0.113.6", Some(SETUP_CODE), false).await;
+    assert_eq!(reply.json()["kind"], "signedIn", "{}", reply.text());
+}
+
+#[tokio::test]
+async fn the_setup_code_is_announced_only_without_an_account() {
+    let new = app().await;
+    let line = crate::server::setup_announcement(&new.booted.app)
+        .await
+        .unwrap()
+        .expect("a line for a new instance");
+    assert!(line.contains("SMARTFIRE_SETUP_CODE"), "{line}");
+
+    let set_up = TestApp::boot_frozen().await.expect("restored default seed");
+    let line = crate::server::setup_announcement(&set_up.booted.app).await;
+    assert_eq!(line.unwrap(), None);
 }
 
 #[tokio::test]

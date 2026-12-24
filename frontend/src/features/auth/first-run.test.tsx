@@ -2,7 +2,12 @@ import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { field, type Json, parseJson } from "../../../mock/json.ts";
-import { SIGNED_IN_LOCATION, UNREADABLE_SUBMISSION } from "../../../mock/s2/sign-in.ts";
+import {
+  SETUP_CODE,
+  SIGNED_IN_LOCATION,
+  UNREADABLE_SUBMISSION,
+  WRONG_SETUP_CODE,
+} from "../../../mock/s2/sign-in.ts";
 import { installMockNetwork } from "../../test/mock-network.ts";
 import { pageExit } from "./auth-navigation.ts";
 import { renderAuth, resetSignIn } from "./testing.tsx";
@@ -46,6 +51,8 @@ const nameField = () => screen.getByRole("textbox", { name: "Name" });
 
 const emailField = () => screen.getByRole("textbox", { name: "Email address" });
 
+const setupCodeField = () => screen.getByRole("textbox", { name: "Setup code" });
+
 // SAFETY: the password field is an <input>.
 const passwordField = () => screen.getByLabelText("Password") as HTMLInputElement;
 
@@ -65,6 +72,7 @@ async function fill(name: string): Promise<ReturnType<typeof userEvent.setup>> {
   await user.type(await screen.findByRole("textbox", { name: "Name" }), name);
   await user.type(emailField(), "ada@example.com");
   await user.type(passwordField(), "secret123456");
+  await user.type(setupCodeField(), SETUP_CODE);
 
   return user;
 }
@@ -105,6 +113,12 @@ describe("opening", () => {
     expect(avatarInput().accept).toBe("image/*");
     expect(avatarInput().required).toBe(false);
     expect(screen.getByText("Optional")).toBeTruthy();
+    expect(setupCodeField()).toHaveProperty("required", true);
+    expect(
+      screen.getByText(
+        "It's in the server's log, unless you set your own in SMARTFIRE_SETUP_CODE.",
+      ),
+    ).toBeTruthy();
 
     for (const field of ["name", "email address", "password"]) {
       expect(screen.getByRole("button", { name: `Translate ${field}` })).toBeTruthy();
@@ -157,6 +171,7 @@ describe("setting up", () => {
       name: "Ada",
       emailAddress: "ada@example.com",
       password: "secret123456",
+      setupCode: SETUP_CODE,
     });
     // The button stays busy while the page leaves, so a second press sends nothing.
     expect(createButton().getAttribute("aria-busy")).toBe("true");
@@ -186,6 +201,7 @@ describe("setting up", () => {
         name: "Ada",
         emailAddress: "ada@example.com",
         password: "secret123456",
+        setupCode: SETUP_CODE,
       }),
       avatar: { filename: "ada.png", contentType: "image/png", byteSize: 4 },
     });
@@ -224,6 +240,23 @@ describe("setting up", () => {
 
     await user.clear(nameField());
     await user.type(nameField(), "Ada");
+    await user.click(createButton());
+    await waitFor(() => expect(assign).toHaveBeenCalledWith(SIGNED_IN_LOCATION));
+  });
+
+  it("says when the setup code is wrong, and takes the right one", async () => {
+    await resetSignIn(network, { firstRunPending: true });
+    await renderAuth("/app/first_run");
+
+    const user = await fill("Ada");
+
+    await user.type(setupCodeField(), "x");
+    await user.click(createButton());
+    await waitFor(() => expect(screen.getByText(WRONG_SETUP_CODE)).toBeTruthy());
+    expect(assign).not.toHaveBeenCalled();
+
+    await user.clear(setupCodeField());
+    await user.type(setupCodeField(), SETUP_CODE);
     await user.click(createButton());
     await waitFor(() => expect(assign).toHaveBeenCalledWith(SIGNED_IN_LOCATION));
   });

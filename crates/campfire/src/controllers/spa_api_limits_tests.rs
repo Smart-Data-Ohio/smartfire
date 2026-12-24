@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use super::api_tests::{BOOSTED, app, get, json_body, parse};
 use crate::controllers::agent_http_tests::{AGENT, SECRET, initialize};
 use crate::controllers::presenters::test_support::{
-    ALL_TALK, BENDER, Browser, DAVID, JASON, Reply, Req, SEED_NOW, TestApp,
+    ALL_TALK, BENDER, Browser, DAVID, JASON, Reply, Req, SEED_NOW, SETUP_CODE, TestApp,
 };
 
 const DESIGNERS: i64 = 654632876;
@@ -482,7 +482,7 @@ async fn first_run_refuses_a_long_name_and_stays_available() {
         .await
         .expect("frozen seeds required");
     let mut visitor = a.anonymous();
-    let fields = |name: String| json!({"name": name, "emailAddress": "first@example.com", "password": "secret123456"});
+    let fields = |name: String| json!({"name": name, "emailAddress": "first@example.com", "password": "secret123456", "setupCode": SETUP_CODE});
     let over = fields("a".repeat(101));
     let reply = visitor
         .write(json_body(Method::POST, "/api/v1/first_run", &over))

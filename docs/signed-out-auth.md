@@ -127,6 +127,14 @@ use the same SPA mapping and redirect checks as the retained flow. A `return_to`
 the sign-in page does not override that state. Neither endpoint introduces a body field
 for an arbitrary redirect destination.
 
+## First run
+
+`GET /api/v1/first_run` returns `pending` with the CSRF token while no account exists, and `navigate`
+home afterwards. `POST` takes `FirstRunSubmission` (`name`, `emailAddress`, `password`, `setupCode`)
+as JSON, or as multipart with an `avatar` file part. A missing or wrong `setupCode` is a 422
+`setupCode` error and nothing is created. After 10 tries from an address in 3 minutes the
+answer is a 429 `base` error. See [first run](self-hosting.md#first-run) for where the code comes from.
+
 ## Joining the workspace
 
 Slice 46 adds the join code's page and a workspace invite's page to the SPA

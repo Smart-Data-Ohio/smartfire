@@ -17,6 +17,8 @@
 //!   `campfire_kit::front::FrontConfig`, which does Thruster's job in this binary.
 //! - `TRUSTED_PROXIES`: the addresses and networks whose `X-Forwarded-*` headers count, for the
 //!   front server and the app both. By default any private or loopback address.
+//! - `SMARTFIRE_SETUP_CODE`: the code the first account's form asks for (at least 12 characters);
+//!   without one the server makes its own ([`crate::setup_code`]).
 //! - Not applicable: `REDIS_URL` and `WEB_CONCURRENCY` (no Redis, one process), `PORT` (Puma's;
 //!   the app listens on Thruster's `TARGET_PORT`), and `SENTRY_DSN` and `SKIP_TELEMETRY` (the app
 //!   sends no telemetry).
@@ -47,6 +49,8 @@ pub struct Config {
     pub disable_ssl: bool,
     /// `TRUSTED_PROXIES`; `None` for the default.
     pub trusted_proxies: Option<Vec<campfire_kit::request::IpNet>>,
+    /// What the first account's form asks for.
+    pub setup_code: crate::setup_code::SetupCode,
     /// `Rails.application.config.app_version`
     pub app_version: String,
     /// `Rails.application.config.git_revision`
@@ -216,6 +220,9 @@ impl Config {
                     .map_err(|error| anyhow::anyhow!("TRUSTED_PROXIES: {error}"))?,
                 None => None,
             },
+            setup_code: crate::setup_code::SetupCode::new(
+                present("SMARTFIRE_SETUP_CODE").as_deref(),
+            ),
             app_version: present("APP_VERSION")
                 .or_else(|| present("GIT_REVISION"))
                 .unwrap_or_else(|| "0".into()),

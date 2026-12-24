@@ -25,6 +25,7 @@ pub mod queue;
 // Ruby core conversions.
 pub mod ruby;
 pub mod security;
+pub mod setup_code;
 // App state whose behaviour lives in the layers above.
 pub mod state;
 

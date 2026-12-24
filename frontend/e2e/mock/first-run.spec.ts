@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import { field, type Json, parseJson } from "../../mock/json.ts";
-import { UNREADABLE_SUBMISSION } from "../../mock/s2/sign-in.ts";
+import { SETUP_CODE, UNREADABLE_SUBMISSION } from "../../mock/s2/sign-in.ts";
 import {
   expect,
   expectNoHorizontalOverflow,
@@ -82,6 +82,7 @@ matrix("sets up the first administrator from the sign-in page", async ({ page, t
   await name.fill("fail");
   await page.getByRole("textbox", { name: "Email address" }).fill("ada@example.com");
   await page.getByLabel("Password", { exact: true }).fill("secret123456");
+  await page.getByRole("textbox", { name: "Setup code" }).fill(SETUP_CODE);
   await page.keyboard.press("Enter");
   await expect(page.getByRole("alert")).toHaveText(UNREADABLE_SUBMISSION);
   expect(await top(create)).toBe(before);
@@ -112,6 +113,7 @@ matrix("sets up the first administrator from the sign-in page", async ({ page, t
       name: "Ada Lovelace",
       emailAddress: "ada@example.com",
       password: "secret123456",
+      setupCode: SETUP_CODE,
     }),
     avatar: { filename: "square_64.png", contentType: "image/png" },
   });
@@ -149,6 +151,11 @@ test("completes first run from the keyboard alone", async ({ page }) => {
     await page.keyboard.press("Tab");
     await page.keyboard.type(value);
   }
+
+  // The setup code is only for whoever runs the server: it has no translation list.
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("textbox", { name: "Setup code" })).toBeFocused();
+  await page.keyboard.type(SETUP_CODE);
 
   await page.keyboard.press("Enter");
 

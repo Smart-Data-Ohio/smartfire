@@ -159,6 +159,13 @@ password starts a new count, and Google sign-in and sign-in links stay open. An
 address without an account is refused the same way. Counts are kept in memory and end with a
 restart.
 
+## First run
+
+While no account exists, creating the first one takes the setup code from the
+server's log or from `SMARTFIRE_SETUP_CODE`, compared in constant time. An
+address gets 10 tries in 3 minutes. See
+[self-hosting](self-hosting.md#first-run).
+
 ## Sign-in links
 
 "Sign in on another device" shows a link and QR code that last four hours. A

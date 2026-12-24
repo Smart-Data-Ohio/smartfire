@@ -191,6 +191,9 @@ pub const DIRECT_KEVIN_BENDER: i64 = 340026324;
 /// clock started there (`reference up --time 2026-03-02T16:00:00Z`).
 pub const SEED_NOW: &str = "2026-03-02T16:00:00Z";
 
+/// The setup code a test app's first run takes.
+pub const SETUP_CODE: &str = "test-setup-code";
+
 /// The clock a seeded app runs on: [`SEED_NOW`] when the app boots, then ticking, as the
 /// reference's libfaketime clock does. (On the real clock, the seed's administrator sessions,
 /// last active that afternoon, are long past `ADMIN_SESSION_IDLE_TIMEOUT_DAYS`.)
@@ -650,7 +653,8 @@ impl TestApp {
             _ => extra
                 .iter()
                 .find(|(key, _)| *key == name)
-                .map(|(_, value)| (*value).into()),
+                .map(|(_, value)| (*value).into())
+                .or_else(|| (name == "SMARTFIRE_SETUP_CODE").then(|| SETUP_CODE.into())),
         })
         .unwrap();
         // Every environment uses this private seed copy, not an empty environment-named database.

@@ -76,6 +76,10 @@ pub struct FirstRunSubmission {
     #[ts(optional)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub password: Option<String>,
+    /// The code from the server's log, or `SMARTFIRE_SETUP_CODE`. Refused without the right one.
+    #[ts(optional)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup_code: Option<String>,
 }
 
 /// `GET /api/v1/first_run`: whether the workspace can still be set up.
@@ -659,14 +663,16 @@ mod tests {
                 name: "Ada".into(),
                 email_address: Some("ada@example.com".into()),
                 password: Some(String::new()),
+                setup_code: Some("abcd-efgh".into()),
             },
-            json!({"name":"Ada","emailAddress":"ada@example.com","password":""}),
+            json!({"name":"Ada","emailAddress":"ada@example.com","password":"","setupCode":"abcd-efgh"}),
         );
         assert_wire(
             &FirstRunSubmission {
                 name: "Ada".into(),
                 email_address: None,
                 password: None,
+                setup_code: None,
             },
             json!({"name":"Ada"}),
         );
@@ -679,6 +685,7 @@ mod tests {
                 name: "Ada".into(),
                 email_address: None,
                 password: None,
+                setup_code: None,
             }
         );
         assert_wire(

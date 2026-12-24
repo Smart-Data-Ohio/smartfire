@@ -305,6 +305,17 @@ volumes:
 ### First run
 
 When you start Smartfire for the first time, you'll be guided through creating an admin account.
+The form asks for a setup code, which shows that you run the server. Smartfire writes one to its log each
+time it starts without an account:
+
+```sh
+docker logs smartfire 2>&1 | grep "setup code"
+```
+
+To choose the code yourself, set `SMARTFIRE_SETUP_CODE` to at least 12 characters before you start the
+server. It isn't written to the log. Capitals, spaces and dashes don't matter when you type a code. An
+address gets 10 tries in 3 minutes. Once the account exists, no code is made or asked for, and you
+can remove the variable.
 
 > [!TIP]
 > The email address of this admin account will be shown on the login page so that people who forget their password know who to contact for help.
