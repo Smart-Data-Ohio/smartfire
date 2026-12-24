@@ -227,8 +227,23 @@ test.describe("Create Fizzy card", () => {
     await page.locator(".sidebar").getByText("general", { exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`/app/r/${GENERAL}$`));
 
-    const last = page.getByRole("log", { name: "Messages" }).locator("[data-message-row]").last();
-    const form = await createFrom(page, last);
+    const log = page.getByRole("log", { name: "Messages" });
+
+    await expect(log).toHaveAttribute("data-placement-settled", "true");
+    await expect(log).toHaveAttribute("data-scroll-settled", "true");
+
+    // The room opens at its first unread message. How far below that the last row is depends on the
+    // time of day, so this takes a row that's on screen.
+    const onScreen = await log.evaluate((list) => {
+      const { top } = list.getBoundingClientRect();
+      const rows = [...list.querySelectorAll<HTMLElement>("[data-message-id]")];
+
+      return Number(
+        rows.find((each) => each.getBoundingClientRect().top >= top)?.dataset.messageId,
+      );
+    });
+
+    const form = await createFrom(page, row(page, onScreen));
     const release = await holdCreates(page);
 
     await submitTo(form, "Engineering");
