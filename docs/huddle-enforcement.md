@@ -14,6 +14,8 @@ flowchart LR
 
 The public gateway accepts only the supported LiveKit signaling and validation routes. LiveKit's raw signaling and administration endpoint must remain private. An exposed raw endpoint bypasses the gateway and invalidates this security boundary. WebRTC media ports have a separate purpose and retain their normal network configuration.
 
+The gateway passes on only the query parameters that the front end's LiveKit client sends (`FORWARDED_PARAMS` in `huddle-gateway/gateway.mjs`). Smartfire mutes and removes a participant by the identity in their grant, and some of LiveKit's other parameters change that identity. When upgrading `livekit-client`, compare the list with the parameters the new version sends.
+
 The gateway checks authorization before contacting LiveKit. It holds the first upstream signal, checks authorization again, and only then exposes the connection to the browser. This second check covers a grant revoked while the upstream join was being established.
 
 Each admitted grant is checked against Smartfire's current state once per second, including after its signaling socket disappears. A denied or failed check closes signaling and requests `RemoveParticipant` against LiveKit's private API. Closing a WebSocket by itself is insufficient evidence that audio or video has stopped.
