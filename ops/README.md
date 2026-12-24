@@ -212,6 +212,7 @@ compatibility input. Rollback switches pinned images through the existing releas
 | `SECRET_KEY_BASE`, `SECRET_KEY_BASE_DUMMY` | Rails-compatible keys; dummy only for tests/offline operations |
 | `RAILS_ENV` | database basename |
 | `DISABLE_SSL`, `RAILS_LOG_LEVEL` | SSL middleware and log level |
+| `TRUSTED_PROXIES` | whose forwarded headers count; not needed behind ONCE's proxy (see [self-hosting](../docs/self-hosting.md)) |
 | `APP_VERSION`, `GIT_REVISION` | version headers and UI |
 | `RAILS_MAX_THREADS`, `JOB_CONCURRENCY` | reader pool and in-process job concurrency |
 | `INBOUND_EMAIL_DOMAIN`, `RAILS_INBOUND_EMAIL_PASSWORD`, `INBOUND_EMAIL_AUTHSERV_ID` | email-to-room domain, relay basic-auth password, and optional trusted sender-verification authserv-id; see [email to room](../docs/email-to-room.md) |

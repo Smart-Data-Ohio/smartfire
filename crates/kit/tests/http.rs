@@ -1647,6 +1647,27 @@ async fn force_ssl_redirects_and_hardens() {
     );
 }
 
+/// With DISABLE_SSL the flag follows how each request came; the redirect and HSTS stay off.
+#[tokio::test]
+async fn cookies_are_secure_whenever_the_request_came_over_https() {
+    let app = app_with(KitConfig::production(true));
+    for (header, value, secure) in [
+        ("x-forwarded-proto", "https", true),
+        ("x-forwarded-ssl", "on", true),
+        ("x-forwarded-proto", "http", false),
+        ("accept", "*/*", false),
+    ] {
+        let request = get("/sign_in").header(header, value);
+        let reply = send(&app, request.body(AxumBody::empty()).unwrap()).await;
+        assert_eq!(reply.status, StatusCode::OK);
+        assert!(!reply.cookies().is_empty());
+        for cookie in reply.cookies() {
+            assert_eq!(cookie.ends_with("; secure"), secure, "{header}: {cookie}");
+        }
+        assert_eq!(reply.header("strict-transport-security"), None);
+    }
+}
+
 #[tokio::test]
 async fn body_limit_is_413() {
     let app = app_with(KitConfig {

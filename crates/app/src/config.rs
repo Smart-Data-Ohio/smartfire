@@ -15,6 +15,8 @@
 //! - `RAILS_LOG_LEVEL`: `config/environments/production.rb` log level.
 //! - Thruster's (`TLS_DOMAIN`, `HTTP_PORT`, `HTTP_*_TIMEOUT`, `TARGET_PORT`, ...): read by
 //!   `campfire_kit::front::FrontConfig`, which does Thruster's job in this binary.
+//! - `TRUSTED_PROXIES`: the addresses and networks whose `X-Forwarded-*` headers count, for the
+//!   front server and the app both. By default any private or loopback address.
 //! - Not applicable: `REDIS_URL` and `WEB_CONCURRENCY` (no Redis, one process), `PORT` (Puma's;
 //!   the app listens on Thruster's `TARGET_PORT`), and `SENTRY_DSN` and `SKIP_TELEMETRY` (the app
 //!   sends no telemetry).
@@ -43,6 +45,8 @@ pub struct Config {
     pub vapid_subject: String,
     /// `DISABLE_SSL` present: no `assume_ssl`, no `force_ssl`.
     pub disable_ssl: bool,
+    /// `TRUSTED_PROXIES`; `None` for the default.
+    pub trusted_proxies: Option<Vec<campfire_kit::request::IpNet>>,
     /// `Rails.application.config.app_version`
     pub app_version: String,
     /// `Rails.application.config.git_revision`
@@ -207,6 +211,11 @@ impl Config {
             vapid_private_key: present("VAPID_PRIVATE_KEY"),
             vapid_subject: "mailto:support@smartdata.net".into(),
             disable_ssl: present("DISABLE_SSL").is_some(),
+            trusted_proxies: match present("TRUSTED_PROXIES") {
+                Some(value) => campfire_kit::request::parse_trusted_proxies(&value)
+                    .map_err(|error| anyhow::anyhow!("TRUSTED_PROXIES: {error}"))?,
+                None => None,
+            },
             app_version: present("APP_VERSION")
                 .or_else(|| present("GIT_REVISION"))
                 .unwrap_or_else(|| "0".into()),
@@ -399,6 +408,17 @@ mod tests {
                 .unwrap()
                 .disable_ssl
         );
+    }
+
+    #[test]
+    fn trusted_proxies_are_named_or_left_to_the_default() {
+        let proxies = |value: &str| {
+            config(&[("SECRET_KEY_BASE", "abc"), ("TRUSTED_PROXIES", value)])
+                .map(|config| config.trusted_proxies.map(|nets| nets.len()))
+        };
+        assert_eq!(proxies(" ").unwrap(), None);
+        assert_eq!(proxies("10.0.0.2, 10.1.0.0/16").unwrap(), Some(2));
+        assert!(proxies("proxy.internal").is_err());
     }
 
     #[test]

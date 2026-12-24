@@ -5,6 +5,8 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::path::PathBuf;
 use std::time::Duration;
 
+use crate::request::{self, IpNet};
+
 const KB: i64 = 1024;
 const MB: i64 = 1024 * KB;
 
@@ -43,8 +45,13 @@ pub struct FrontConfig {
     pub http_write_timeout: Duration,
     /// `H2C_ENABLED`: HTTP/2 without TLS (prior knowledge).
     pub h2c_enabled: bool,
-    /// `FORWARD_HEADERS`: trust the client's `X-Forwarded-*` (default: only without TLS).
+    /// `FORWARD_HEADERS`: trust the client's `X-Forwarded-*` (default: only without TLS, or with
+    /// TRUSTED_PROXIES).
     pub forward_headers: bool,
+    /// `TRUSTED_PROXIES` (not Thruster's): the only peers whose `X-Forwarded-*` are trusted.
+    /// `None` leaves them all trusted. The app refuses to start with a list that doesn't parse;
+    /// here it names nobody.
+    pub trusted_proxies: Option<Vec<IpNet>>,
     /// `DEBUG`
     pub debug: bool,
     /// `LOG_REQUESTS`
@@ -109,10 +116,15 @@ impl FrontConfig {
             http_write_timeout: seconds("HTTP_WRITE_TIMEOUT", 30),
             h2c_enabled: boolean("H2C_ENABLED", false),
             forward_headers: false,
+            trusted_proxies: get("TRUSTED_PROXIES")
+                .and_then(|v| request::parse_trusted_proxies(&v).unwrap_or(Some(Vec::new()))),
             debug: boolean("DEBUG", false),
             log_requests: boolean("LOG_REQUESTS", true),
         };
-        config.forward_headers = boolean("FORWARD_HEADERS", !config.has_tls());
+        config.forward_headers = boolean(
+            "FORWARD_HEADERS",
+            !config.has_tls() || config.trusted_proxies.is_some(),
+        );
         config
     }
 
@@ -208,6 +220,14 @@ mod tests {
         assert!(c.has_tls() && !c.forward_headers);
         assert!(
             config(&[("TLS_DOMAIN", "a.example.com"), ("FORWARD_HEADERS", "true")]).forward_headers
+        );
+        // Named proxies are there to be believed.
+        assert!(
+            config(&[
+                ("TLS_DOMAIN", "a.example.com"),
+                ("TRUSTED_PROXIES", "10.0.0.2")
+            ])
+            .forward_headers
         );
         // Only TLS_DOMAIN counts (Thruster 0.1.23 doesn't read SSL_DOMAIN).
         assert!(!config(&[("SSL_DOMAIN", "a.example.com")]).has_tls());

@@ -238,6 +238,9 @@ pub(crate) async fn boot_with_integrations(
     let cable = channels::server(deps, cable_config);
 
     let mut kit_config = KitConfig::production(config.disable_ssl);
+    if let Some(proxies) = &config.trusted_proxies {
+        kit_config.proxy.trusted_proxies = proxies.clone();
+    }
     kit_config.error_pages = error_pages();
     kit_config.default_headers = crate::security::default_headers();
     kit_config.content_security_policy = Some(Arc::new(crate::security::content_security_policy(

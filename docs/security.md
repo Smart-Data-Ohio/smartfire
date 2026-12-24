@@ -35,6 +35,13 @@ Production serves HSTS (`max-age=31556952; includeSubDomains`) with its
 HTTPS redirect, unless `DISABLE_SSL` is set (`KitConfig::production` in
 `crates/kit/src/app.rs`).
 
+Cookies carry the `Secure` flag whenever the request came over HTTPS, told by
+the server's own TLS or by a trusted proxy's headers, with or without
+`DISABLE_SSL`. A browser keeps such a cookie for HTTPS: a workspace opened over
+plain HTTP on the same host name asks for a sign-in of its own, and a different
+name for the local address avoids the overlap. See
+[behind a proxy](self-hosting.md#behind-a-proxy) for whose headers count.
+
 ## Pictures
 
 Profile pictures, initials, bot and agent pictures, profile banners and webhook

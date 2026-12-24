@@ -469,12 +469,16 @@ pub async fn rails_middleware(
                 .insert("x-runtime", HeaderValue::from_str(&runtime).unwrap());
         }
     }
-    if config.force_ssl && ssl {
-        if let Ok(value) = HeaderValue::from_str(&config.hsts) {
-            response
-                .headers_mut()
-                .insert(header::STRICT_TRANSPORT_SECURITY, value);
-        }
+    if config.force_ssl
+        && ssl
+        && let Ok(value) = HeaderValue::from_str(&config.hsts)
+    {
+        response
+            .headers_mut()
+            .insert(header::STRICT_TRANSPORT_SECURITY, value);
+    }
+    // Also with DISABLE_SSL, whose people may still come over https through a proxy.
+    if ssl {
         flag_cookies_as_secure(response.headers_mut());
     }
     response
