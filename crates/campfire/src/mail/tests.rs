@@ -62,6 +62,28 @@ async fn boot(domain: bool, password: bool) -> (crate::server::Booted, tempfile:
     .unwrap();
     (crate::server::boot(cfg).await.unwrap(), dir)
 }
+/// Gives a room the address `RAW` is sent to.
+async fn open_address(b: &crate::server::Booted) {
+    b.app
+        .db
+        .write(|tx| {
+            campfire_db::fixtures::load(
+                tx.conn(),
+                &campfire_db::fixtures::reference_dir(),
+                &campfire_db::fixtures::Options {
+                    now: tx.now(),
+                    bcrypt_cost: 4,
+                },
+            )?;
+            tx.conn().execute(
+                "UPDATE rooms SET inbound_email_token='token' WHERE id=?",
+                [campfire_db::fixtures::identify("designers")],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
 async fn send(
     b: &crate::server::Booted,
     auth: Option<&str>,
@@ -152,6 +174,7 @@ async fn ws8_mail_runtime_posts_with_shared_markdown_and_queue() {
 #[tokio::test]
 async fn ws10_relay_http_auth_matrix_without_parity_seed() {
     let (b, _dir) = boot(true, true).await;
+    open_address(&b).await;
     use base64::Engine as _;
     let wrong = format!(
         "Basic {}",
@@ -236,6 +259,7 @@ async fn ws10_relay_http_disabled_domain_refuses() {
 #[tokio::test]
 async fn ws10_relay_http_enqueue_failure_rolls_back_acceptance() {
     let (b, _dir) = boot(true, true).await;
+    open_address(&b).await;
     b.app.db.write(|tx| {
         tx.conn().execute_batch("CREATE TRIGGER ws10_reject_routing BEFORE INSERT ON background_jobs BEGIN SELECT RAISE(ABORT, 'ws10 routing enqueue rejected'); END")?;
         Ok(())

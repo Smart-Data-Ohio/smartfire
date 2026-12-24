@@ -5,7 +5,7 @@ use campfire_db::{
 use campfire_jobs::{JobQueue, Outcome, QueueConfig, Registry, RunnerConfig};
 use campfire_mail::{
     config::Config,
-    inbound::{self, Routed, Status, Throttle},
+    inbound::{self, RAW_BUDGET, Received, Routed, Status, Throttle},
     jobs::{DeliveryJob, IncinerationJob, MessageCreated, RoutingJob},
     parse::{Email, MAX_ATTACHMENT_BYTES, Verdict, attachment_verdict},
 };
@@ -88,7 +88,6 @@ async fn review_transient_failure_remains_retryable() {
         &h.db,
         h.storage.clone(),
         h.config.clone(),
-        h.throttle.clone(),
         Some(Arc::new(busy)),
         id,
     )
@@ -104,7 +103,6 @@ async fn review_transient_failure_remains_retryable() {
         &h.db,
         h.storage.clone(),
         h.config.clone(),
-        h.throttle.clone(),
         Some(Arc::new(render)),
         id,
     )
@@ -133,7 +131,6 @@ struct RoutingContext {
     db: Database,
     storage: Arc<Storage>,
     config: Config,
-    throttle: Throttle,
 }
 
 #[tokio::test]
@@ -158,7 +155,6 @@ async fn durable_routing_retries_sqlite_busy_then_posts_once() {
             &context.db,
             context.storage,
             context.config,
-            context.throttle,
             Some(renderer),
             job.inbound_email_id,
         )
@@ -177,7 +173,6 @@ async fn durable_routing_retries_sqlite_busy_then_posts_once() {
             db: h.db.clone(),
             storage: h.storage.clone(),
             config: h.config.clone(),
-            throttle: h.throttle.clone(),
         },
         config,
     );
@@ -239,7 +234,6 @@ async fn durable_routing_retries_sqlite_busy_then_posts_once() {
             &h.db,
             h.storage.clone(),
             h.config.clone(),
-            h.throttle.clone(),
             Some(Arc::new(render)),
             id
         )
@@ -318,7 +312,6 @@ async fn review_routing_replay_does_not_duplicate_message() {
             &h.db,
             h.storage.clone(),
             h.config.clone(),
-            h.throttle.clone(),
             Some(Arc::new(render)),
             id,
         )
@@ -355,7 +348,6 @@ async fn review_deep_mime_bounces_without_posting() {
             &h.db,
             h.storage.clone(),
             h.config.clone(),
-            h.throttle.clone(),
             Some(Arc::new(render)),
             id
         )
@@ -396,7 +388,6 @@ async fn review_deep_room_bounces_without_posting() {
         &h.db,
         h.storage.clone(),
         h.config.clone(),
-        h.throttle.clone(),
         Some(Arc::new(render)),
         id,
     )
@@ -421,7 +412,6 @@ async fn review_deep_room_bounces_without_posting() {
             &h.db,
             h.storage.clone(),
             h.config.clone(),
-            h.throttle.clone(),
             Some(Arc::new(render)),
             id,
         )
@@ -480,16 +470,9 @@ async fn measured_mime_depth_boundary_matches_rails_with_terminal_bounce() {
         } else {
             Some(Arc::new(render))
         };
-        let routed = inbound::route(
-            &h.db,
-            h.storage.clone(),
-            h.config.clone(),
-            h.throttle.clone(),
-            renderer,
-            id,
-        )
-        .await
-        .unwrap();
+        let routed = inbound::route(&h.db, h.storage.clone(), h.config.clone(), renderer, id)
+            .await
+            .unwrap();
         let (status, posts) =
             h.db.read(move |c| {
                 Ok((
@@ -560,7 +543,6 @@ async fn concurrent_routing_replays_post_and_enqueue_once() {
             &h.db,
             h.storage.clone(),
             h.config.clone(),
-            h.throttle.clone(),
             Some(Arc::new(render)),
             id,
         )
@@ -629,6 +611,23 @@ impl Verifier for UnusedVerifier {
     fn verified(&self, _: &str, _: &str, _: jiff::Timestamp) -> Option<String> {
         None
     }
+}
+fn files(root: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut paths = Vec::new();
+    // Nothing was ever stored.
+    if !root.exists() {
+        return paths;
+    }
+    for entry in std::fs::read_dir(root).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_type().unwrap().is_dir() {
+            paths.extend(files(&entry.path()));
+        } else {
+            paths.push(entry.path());
+        }
+    }
+    paths.sort();
+    paths
 }
 struct Harness {
     db: Database,
@@ -734,12 +733,60 @@ impl Harness {
             &self.db,
             self.storage.clone(),
             self.config.clone(),
-            self.throttle.clone(),
             Some(Arc::new(render)),
             id,
         )
         .await
         .unwrap()
+    }
+    async fn receive(&self, raw: Vec<u8>) -> Received {
+        inbound::receive(
+            &self.db,
+            self.storage.clone(),
+            &self.config,
+            &self.throttle,
+            raw,
+        )
+        .await
+        .unwrap()
+    }
+    async fn route(&self, id: i64) -> Routed {
+        inbound::route(
+            &self.db,
+            self.storage.clone(),
+            self.config.clone(),
+            Some(Arc::new(render)),
+            id,
+        )
+        .await
+        .unwrap()
+    }
+    /// Stored emails, raw copies and files on disk.
+    async fn stored(&self) -> (i64, i64, usize) {
+        let (emails, copies) = self
+            .db
+            .read(|c| {
+                Ok(c.query_row(
+                    "SELECT (SELECT count(*) FROM action_mailbox_inbound_emails),
+                            (SELECT count(*) FROM active_storage_attachments WHERE name = 'raw_email')",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?)
+            })
+            .await
+            .unwrap();
+        (emails, copies, files(self.storage.service.root()).len())
+    }
+    async fn has_raw(&self, id: i64) -> bool {
+        self.db
+            .read(move |c| {
+                Ok(
+                    campfire_db::Attachment::find_for(c, inbound::RECORD_TYPE, id, "raw_email")?
+                        .is_some(),
+                )
+            })
+            .await
+            .unwrap()
     }
     async fn message(&self, routed: Routed) -> Message {
         let Routed::Posted(id) = routed else {
@@ -1445,23 +1492,193 @@ fn attachment_limit_and_allowlist_boundaries() {
 #[tokio::test]
 async fn room_rate_limit_is_thirty_and_resets_each_hour() {
     let h = Harness::new().await;
+    let mail = |i: usize| h.raw(&format!("outside{i}@example.com"), &[], "", "Hello");
     for i in 0..30 {
-        assert!(matches!(
-            h.deliver(h.raw(&format!("outside{i}@example.com"), &[], "", "Hello"))
-                .await,
-            Routed::Posted(_)
-        ));
+        assert!(matches!(h.receive(mail(i)).await, Received::Stored(_)));
+        // Sent again, it's the same message and doesn't count.
+        assert_eq!(h.receive(mail(i)).await, Received::Duplicate);
     }
-    assert_eq!(
-        h.deliver(h.raw("late@example.com", &[], "", "Hello")).await,
-        Routed::Dropped
-    );
+    let full = h.stored().await;
+    assert_eq!(full, (30, 30, 30));
+    assert_eq!(h.receive(mail(30)).await, Received::Dropped);
+    assert_eq!(h.stored().await, full);
     h.clock
         .travel_to(Timestamp::from_second(h.clock.now().as_second() + 3600));
-    assert!(matches!(
-        h.deliver(h.raw("next@example.com", &[], "", "Hello")).await,
-        Routed::Posted(_)
-    ));
+    let Received::Stored(id) = h.receive(mail(30)).await else {
+        panic!("the next hour takes mail again");
+    };
+    assert!(matches!(h.route(id).await, Routed::Posted(_)));
+}
+#[tokio::test]
+async fn mail_for_no_room_is_not_stored() {
+    let h = Harness::new().await;
+    let direct = fixtures::identify("david_and_jason");
+    h.db.write(move |tx| {
+        tx.conn().execute(
+            "UPDATE rooms SET inbound_email_token = 'direct' WHERE id = ?",
+            [direct],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let live = format!("room-{}@mail.test", h.token);
+    for to in [
+        "nobody@mail.test".to_owned(),
+        "room-unknown@mail.test".to_owned(),
+        "room-direct@mail.test".to_owned(),
+        format!("room-{}@elsewhere.test", h.token),
+    ] {
+        let raw = String::from_utf8(h.raw("outside@example.com", &[], "Hello", "World"))
+            .unwrap()
+            .replace(&live, &to);
+        assert_eq!(h.receive(raw.into_bytes()).await, Received::Dropped, "{to}");
+    }
+    assert_eq!(h.receive(Vec::new()).await, Received::Dropped);
+    assert_eq!(h.stored().await, (0, 0, 0));
+}
+#[tokio::test]
+async fn mail_naming_the_room_only_in_a_delivery_header_is_stored() {
+    let h = Harness::new().await;
+    for header in [
+        "X-Original-To",
+        "Delivered-To",
+        "X-Forwarded-To",
+        "Cc",
+        "Bcc",
+    ] {
+        let raw = String::from_utf8(h.raw("outside@example.com", &[], header, "Forwarded"))
+            .unwrap()
+            .replace(
+                &format!("To: room-{}@mail.test", h.token),
+                &format!(
+                    "To: list@example.com\r\n{header}: room-{}@MAIL.test",
+                    h.token
+                ),
+            );
+        let Received::Stored(id) = h.receive(raw.into_bytes()).await else {
+            panic!("{header} names the room");
+        };
+        assert!(matches!(h.route(id).await, Routed::Posted(_)), "{header}");
+    }
+}
+#[tokio::test]
+async fn mail_that_posts_nothing_keeps_no_raw_copy() {
+    let h = Harness::new().await;
+    let Received::Stored(id) = h.receive(h.raw("outside@example.com", &[], "", " ")).await else {
+        panic!("the room is live");
+    };
+    assert_eq!(h.route(id).await, Routed::Dropped);
+    assert!(!h.has_raw(id).await);
+    assert!(
+        h.sink
+            .record
+            .events()
+            .iter()
+            .any(|event| matches!(event, Event::PurgeBlob { .. }))
+    );
+    // It's still remembered, so the same mail isn't taken twice.
+    assert_eq!(
+        h.receive(h.raw("outside@example.com", &[], "", " ")).await,
+        Received::Duplicate
+    );
+}
+#[tokio::test]
+async fn kept_mail_makes_way_for_new_mail_once_it_was_routed() {
+    let h = Harness::new().await;
+    let receive = async |name: &str| {
+        let raw = h.raw(&format!("{name}@example.com"), &[], "", "Hello");
+        h.receive(raw).await
+    };
+    let mut ids = Vec::new();
+    for name in ["failed", "first", "second", "waiting"] {
+        let Received::Stored(id) = receive(name).await else {
+            panic!("{name}");
+        };
+        ids.push(id);
+    }
+    let [failed, first, second, waiting] = ids[..] else {
+        unreachable!()
+    };
+    for id in [first, second] {
+        assert!(matches!(h.route(id).await, Routed::Posted(_)));
+    }
+    h.db.write(move |tx| {
+        inbound::set_status(tx, failed, Status::Failed)?;
+        tx.conn().execute(
+            "DELETE FROM background_jobs WHERE job_class = 'ActionMailbox::RoutingJob'
+             AND json_extract(arguments, '$.inbound_email_id') != ?",
+            [waiting],
+        )?;
+        tx.conn().execute(
+            "UPDATE active_storage_blobs SET byte_size = ?1 WHERE id IN
+             (SELECT blob_id FROM active_storage_attachments WHERE name = 'raw_email')",
+            [RAW_BUDGET / 4],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let kept = async || {
+        let mut kept = Vec::new();
+        for id in [failed, first, second, waiting] {
+            kept.push(h.has_raw(id).await);
+        }
+        kept
+    };
+    assert!(matches!(receive("a").await, Received::Stored(_)));
+    assert_eq!(kept().await, [true, false, true, true]);
+    // Mail that wasn't routed yet is never removed. The relay keeps the new one instead.
+    h.db.write(move |tx| {
+        tx.conn().execute(
+            "UPDATE active_storage_blobs SET byte_size = ?1 WHERE id IN
+             (SELECT blob_id FROM active_storage_attachments
+              WHERE name = 'raw_email' AND record_id = ?2)",
+            [RAW_BUDGET, waiting],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let before = h.stored().await;
+    assert_eq!(receive("b").await, Received::Full);
+    assert_eq!(h.stored().await, before);
+    assert_eq!(kept().await, [true, false, true, true]);
+    h.db.write(move |tx| {
+        tx.conn().execute(
+            "UPDATE active_storage_blobs SET byte_size = 1 WHERE id IN
+             (SELECT blob_id FROM active_storage_attachments
+              WHERE name = 'raw_email' AND record_id = ?1)",
+            [waiting],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert!(matches!(receive("b").await, Received::Stored(_)));
+}
+#[tokio::test]
+async fn an_overlong_message_id_is_not_kept() {
+    let h = Harness::new().await;
+    for (length, kept) in [(998, true), (999, false)] {
+        let message_id = "m".repeat(length);
+        let mut raw = format!("Message-ID: <{message_id}>\r\n").into_bytes();
+        raw.extend(h.raw("outside@example.com", &[], "", "Hello"));
+        let Received::Stored(id) = h.receive(raw).await else {
+            panic!("the room is live");
+        };
+        let stored: String =
+            h.db.read(move |c| {
+                Ok(c.query_row(
+                    "SELECT message_id FROM action_mailbox_inbound_emails WHERE id = ?",
+                    [id],
+                    |r| r.get(0),
+                )?)
+            })
+            .await
+            .unwrap();
+        assert_eq!(stored == message_id, kept, "{length}");
+    }
 }
 #[tokio::test]
 async fn empty_mail_posts_nothing() {
@@ -1633,7 +1850,6 @@ async fn processing_failure_marks_failed_and_schedules_incineration() {
             &h.db,
             h.storage.clone(),
             h.config.clone(),
-            h.throttle.clone(),
             Some(Arc::new(broken)),
             id
         )
@@ -1788,19 +2004,6 @@ async fn index_failure_rolls_back_mail_post_and_staged_attachment() {
         .await
         .unwrap()
     }
-    fn files(root: &std::path::Path) -> Vec<std::path::PathBuf> {
-        let mut paths = Vec::new();
-        for entry in std::fs::read_dir(root).unwrap() {
-            let entry = entry.unwrap();
-            if entry.file_type().unwrap().is_dir() {
-                paths.extend(files(&entry.path()));
-            } else {
-                paths.push(entry.path());
-            }
-        }
-        paths.sort();
-        paths
-    }
     let before = counts(&h).await;
     let before_files = files(h.storage.service.root());
     let index_sql =
@@ -1820,7 +2023,6 @@ async fn index_failure_rolls_back_mail_post_and_staged_attachment() {
             &h.db,
             h.storage.clone(),
             h.config.clone(),
-            h.throttle.clone(),
             Some(Arc::new(render)),
             id
         )
@@ -1857,7 +2059,6 @@ async fn index_failure_rolls_back_mail_post_and_staged_attachment() {
         &h.db,
         h.storage.clone(),
         h.config.clone(),
-        h.throttle.clone(),
         Some(Arc::new(render)),
         id,
     )
@@ -1881,7 +2082,6 @@ async fn index_failure_rolls_back_mail_post_and_staged_attachment() {
             &h.db,
             h.storage.clone(),
             h.config.clone(),
-            h.throttle.clone(),
             Some(Arc::new(render)),
             id
         )
@@ -1892,7 +2092,7 @@ async fn index_failure_rolls_back_mail_post_and_staged_attachment() {
 }
 
 #[tokio::test]
-async fn missing_renderer_retains_valid_mail_pending_without_consuming_throttle() {
+async fn missing_renderer_retains_valid_mail_pending() {
     let h = Harness::new().await;
     let id = inbound::accept(
         &h.db,
@@ -1904,16 +2104,9 @@ async fn missing_renderer_retains_valid_mail_pending_without_consuming_throttle(
     .unwrap();
     for _ in 0..31 {
         assert_eq!(
-            inbound::route(
-                &h.db,
-                h.storage.clone(),
-                h.config.clone(),
-                h.throttle.clone(),
-                None,
-                id
-            )
-            .await
-            .unwrap(),
+            inbound::route(&h.db, h.storage.clone(), h.config.clone(), None, id)
+                .await
+                .unwrap(),
             Routed::WaitingForRenderer
         );
     }
@@ -1932,7 +2125,6 @@ async fn missing_renderer_retains_valid_mail_pending_without_consuming_throttle(
             &h.db,
             h.storage.clone(),
             h.config.clone(),
-            h.throttle.clone(),
             Some(Arc::new(render)),
             id
         )
@@ -1956,16 +2148,9 @@ async fn bounce_and_invalid_token_do_not_require_a_renderer() {
             .unwrap()
             .unwrap();
         assert_eq!(
-            inbound::route(
-                &h.db,
-                h.storage.clone(),
-                h.config.clone(),
-                h.throttle.clone(),
-                None,
-                id
-            )
-            .await
-            .unwrap(),
+            inbound::route(&h.db, h.storage.clone(), h.config.clone(), None, id)
+                .await
+                .unwrap(),
             expected
         );
     }
