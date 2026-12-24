@@ -501,6 +501,8 @@ async fn approve_consent(c: &mut Ctx) -> Result {
     throttle(c, &format!("authorize:{}", owner.id), 30)?;
     crate::admin::require_sudo(c).await?;
     let mut input: api::ApproveOAuthAuthorization = crate::admin::body(c).await?;
+    let access = personal_agents::Access::new(input.room_ids, input.capabilities)
+        .map_err(crate::me_agents::saved_error)?;
     // Only a new agent takes a picture here; an existing one keeps its own.
     let (avatar, bot_avatar) = if input.agent_id.is_none() {
         crate::me_agents::avatar_input(c, input.avatar.take(), input.bot_avatar.take()).await?
@@ -539,8 +541,8 @@ async fn approve_consent(c: &mut Ctx) -> Result {
                 agent
             }
         };
-        personal_agents::replace_access(tx, &agent, owner.id, &input.room_ids, &input.capabilities)?;
-        crate::me_agents::audit(tx, &agent, "agent.access.update", json!({"room_ids":input.room_ids,"capabilities":input.capabilities}), &context)?;
+        personal_agents::replace_access(tx, &agent, owner.id, &access)?;
+        crate::me_agents::audit(tx, &agent, "agent.access.update", access.audit_details(), &context)?;
         let connection = OAuthConnection::create(tx, agent.id, owner.id, auth.oauth_client_id)?;
         let code = oauth::secret();
         let sql = "UPDATE oauth_authorizations SET status='approved',code_digest=?,oauth_connection_id=?,expires_at=?,updated_at=? WHERE id=? AND status='pending'";

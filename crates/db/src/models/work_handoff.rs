@@ -36,6 +36,47 @@ pub struct HandoffPackage {
     pub links: Value,
     pub open_questions: Value,
 }
+impl HandoffPackage {
+    /// The package with its lists read only as far as their limit needs. Callers run this, or
+    /// [`Self::checked`], before they take the writer.
+    pub fn normalized(self) -> Self {
+        Self {
+            summary: self.summary,
+            links: json!(normalize_list(&self.links)),
+            open_questions: json!(normalize_list(&self.open_questions)),
+        }
+    }
+
+    /// [`Self::normalized`], refused when a part is too long. Saving the handoff checks again.
+    pub fn checked(self) -> Result<Self> {
+        let package = self.normalized();
+        let mut errors = Errors::default();
+        check_sizes(
+            &package.summary,
+            &normalize_list(&package.links),
+            &normalize_list(&package.open_questions),
+            &mut errors,
+        );
+        errors.into_result()?;
+        Ok(package)
+    }
+}
+fn check_sizes(summary: &str, links: &[String], open_questions: &[String], errors: &mut Errors) {
+    if summary.chars().count() > SUMMARY_LIMIT {
+        errors.add("summary", "is too long (maximum is 2000 characters)");
+    }
+    for (attribute, entries) in [("links", links), ("open_questions", open_questions)] {
+        if entries.len() > COLLECTION_LIMIT {
+            errors.add(attribute, "are limited to 10 per handoff");
+        }
+        if entries.iter().any(|entry| too_long(entry)) {
+            errors.add(attribute, "must be at most 500 characters each");
+        }
+    }
+}
+fn too_long(entry: &str) -> bool {
+    entry.chars().count() > ENTRY_LIMIT
+}
 impl WorkHandoff {
     fn from_row(row: &Row<'_>) -> rusqlite::Result<Self> {
         let links: Value = row.get("links")?;
@@ -99,15 +140,14 @@ impl WorkHandoff {
         if is_blank(&self.summary) {
             errors.add("summary", "can't be blank");
         }
-        if self.summary.chars().count() > SUMMARY_LIMIT {
-            errors.add("summary", "is too long (maximum is 2000 characters)");
-        }
-        if self.links.len() > COLLECTION_LIMIT {
-            errors.add("links", "are limited to 10 per handoff");
-        }
+        check_sizes(
+            &self.summary,
+            &self.links,
+            &self.open_questions,
+            &mut errors,
+        );
         for link in &self.links {
-            if link.chars().count() > ENTRY_LIMIT {
-                errors.add("links", "must be at most 500 characters each");
+            if too_long(link) {
                 break;
             } else if !link
                 .get(..7)
@@ -117,15 +157,6 @@ impl WorkHandoff {
                     .is_some_and(|s| s.eq_ignore_ascii_case("https://"))
             {
                 errors.add("links", "must be http(s) URLs");
-                break;
-            }
-        }
-        if self.open_questions.len() > COLLECTION_LIMIT {
-            errors.add("open_questions", "are limited to 10 per handoff");
-        }
-        for question in &self.open_questions {
-            if question.chars().count() > ENTRY_LIMIT {
-                errors.add("open_questions", "must be at most 500 characters each");
                 break;
             }
         }
@@ -202,20 +233,27 @@ impl WorkHandoff {
     }
 }
 
-/// Ruby `Array(value)`, newline splitting, String#strip, blank rejection and stable uniq.
+/// Ruby `Array(value)`, newline splitting, String#strip, blank rejection and stable uniq, up to one
+/// entry past [`COLLECTION_LIMIT`]: enough to refuse a longer list.
 pub fn normalize_list(value: &Value) -> Vec<String> {
-    let values = match value {
-        Value::Null => Vec::new(),
-        Value::Array(items) => items.clone(),
-        Value::Object(map) => map.iter().map(|(key, value)| json!([key, value])).collect(),
-        _ => vec![value.clone()],
+    let values: Box<dyn Iterator<Item = String>> = match value {
+        Value::Null => Box::new(std::iter::empty()),
+        Value::Array(items) => Box::new(items.iter().map(json_value_to_s)),
+        Value::Object(map) => Box::new(
+            map.iter()
+                .map(|(key, value)| json_value_to_s(&json!([key, value]))),
+        ),
+        _ => Box::new(std::iter::once(json_value_to_s(value))),
     };
-    let mut result = Vec::new();
+    let mut result: Vec<String> = Vec::new();
     for value in values {
-        for item in json_value_to_s(&value).split(['\r', '\n']) {
+        for item in value.split(['\r', '\n']) {
             let text = strip(item);
             if !is_blank(text) && !result.iter().any(|item| item == text) {
                 result.push(text.to_owned());
+                if result.len() > COLLECTION_LIMIT {
+                    return result;
+                }
             }
         }
     }

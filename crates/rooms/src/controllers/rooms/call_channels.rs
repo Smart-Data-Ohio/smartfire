@@ -8,6 +8,7 @@ use campfire_db::{CachedStatements, Membership, Room, RoomType, StageRole, User}
 use campfire_kit::{Ctx, Result, StatusCode};
 use campfire_presentation::helpers::IconSource;
 use serde_json::json;
+use std::collections::HashSet;
 
 type CreateOutcome = std::result::Result<Room, (Option<String>, Option<String>)>;
 type UpdateOutcome = std::result::Result<Room, (Room, Vec<String>)>;
@@ -109,6 +110,7 @@ pub async fn update_room_with_topic(
         voice_bitrate,
         voice_user_limit,
     } = changes;
+    let ids: Option<HashSet<i64>> = ids.map(|ids| ids.into_iter().collect());
     let app = c.app().clone();
     let audit = audit_context(c)?;
     c.app().db.write(move |tx| {
@@ -134,8 +136,8 @@ pub async fn update_room_with_topic(
         if let Some(limit)=voice_user_limit { room.update_voice_user_limit(tx,limit)?; }
         let Some(ids) = ids else { return Ok(Ok(room)); };
         let before=room.user_ids(tx.conn())?;
-        let granted=existing_user_ids(tx.conn(),&ids)?;
-        let revoked:Vec<_>=before.iter().filter(|id|!blank_only && !ids.contains(id)).copied().collect();
+        let granted=existing_user_ids(tx.conn(),&ids.iter().copied().collect::<Vec<_>>())?;
+        let revoked:Vec<_>=before.iter().filter(|id|!blank_only && !ids.contains(*id)).copied().collect();
         room.revise(tx,&granted,&revoked)?;
         if room.stage() {tx.conn().execute_cached("UPDATE memberships SET stage_role='listener' WHERE room_id=? AND stage_role IS NULL",[room.id])?;}
         let after=room.user_ids(tx.conn())?;

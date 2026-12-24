@@ -1261,11 +1261,7 @@ impl Message {
             .drive_file_ids
             .unwrap_or_else(|| current_drive_ids.clone());
         drive_file_ids.retain(|id| !changes.remove_drive_file_ids.contains(id));
-        for id in changes.add_drive_file_ids {
-            if !drive_file_ids.contains(&id) {
-                drive_file_ids.push(id);
-            }
-        }
+        add_drive_file_ids(&mut drive_file_ids, changes.add_drive_file_ids);
         let forward_note = changes
             .forward_note
             .clone()
@@ -2344,9 +2340,21 @@ pub fn mentionees_in_room(conn: &Connection, room_id: i64, user_ids: &[i64]) -> 
     )
 }
 
-/// `Google::DriveLink.valid_id?`: `/\A[A-Za-z0-9_-]{10,}\z/`
+/// Appends the ids `current` lacks, up to one past the limit: enough for the message to refuse them.
+pub(crate) fn add_drive_file_ids(current: &mut Vec<String>, added: Vec<String>) {
+    for id in added {
+        if current.len() > DRIVE_ATTACHMENTS_PER_MESSAGE {
+            break;
+        }
+        if !current.contains(&id) {
+            current.push(id);
+        }
+    }
+}
+
+/// `Google::DriveLink.valid_id?`: `/\A[A-Za-z0-9_-]{10,}\z/`, and no longer than any id Drive makes.
 pub fn valid_drive_file_id(id: &str) -> bool {
-    id.len() >= 10
+    (10..=255).contains(&id.len())
         && id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')

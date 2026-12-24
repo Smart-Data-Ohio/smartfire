@@ -1350,8 +1350,10 @@ async fn owner_dm_authority_is_live_and_abilities_apply() {
                 tx,
                 &agent,
                 DAVID,
-                &[ALL_TALK],
-                &["read_messages".into()],
+                &campfire_db::models::personal_agents::Access::new(
+                    vec![ALL_TALK],
+                    vec!["read_messages".into()],
+                )?,
             )
         })
         .await

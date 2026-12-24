@@ -27,6 +27,12 @@ pub fn tag_names_from_value(value: &Value) -> Vec<String> {
     super::normalize_tag_names(&names)
 }
 
+/// An agent's `tags`, read only as far as their limit needs. Callers run this before they take the
+/// writer; saving the thread refuses too many.
+pub fn normalized_tag_value(value: &Value) -> Value {
+    json!(tag_names_from_value(value))
+}
+
 fn invalid(attribute: &'static str, message: &str) -> Error {
     let mut errors = Errors::default();
     errors.add(attribute, message);
