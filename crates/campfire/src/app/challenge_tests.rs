@@ -460,6 +460,52 @@ async fn challenge_lockouts_escalate_refresh_one_item_and_limits_block_across_ip
         .await
         .unwrap();
 }
+/// The people recorded as out of tries at the challenge, in order.
+async fn limited_rows(a: &TestApp) -> Vec<Option<i64>> {
+    a.db()
+        .read(|c| {
+            let sql = "SELECT actor_id FROM audit_logs WHERE action='sign_in.two_factor.failure' AND json_extract(details,'$.rate_limited') ORDER BY id";
+            let mut rows = c.prepare(sql)?;
+            let actors = rows.query_map([], |r| r.get(0))?;
+            Ok(actors.collect::<Result<_, _>>()?)
+        })
+        .await
+        .unwrap()
+}
+#[tokio::test]
+async fn attempts_past_the_limit_are_recorded_once_for_the_person_waiting() {
+    let a = app().await;
+    prepare(&a).await;
+    // Nobody is waiting for a second factor here: the address runs out, and nothing is recorded.
+    let mut visitor = a.anonymous();
+    for attempt in 0..15 {
+        let response = visitor.write(challenge("invalid")).await;
+        let limited = response.status == StatusCode::TOO_MANY_REQUESTS;
+        assert_eq!(limited, attempt >= 10, "{attempt}");
+    }
+    assert!(limited_rows(&a).await.is_empty());
+
+    let mut b = a.anonymous();
+    sign_in(&mut b).await;
+    for n in 0..15 {
+        let request = challenge("invalid").header("x-forwarded-for", &format!("198.18.0.{n}"));
+        b.write(request).await;
+    }
+    assert_eq!(limited_rows(&a).await, [Some(DAVID)]);
+}
+#[tokio::test]
+async fn visitors_without_a_sign_in_do_not_share_their_attempts() {
+    let a = app().await;
+    for n in 0..15 {
+        let request = challenge("invalid").header("x-forwarded-for", &format!("198.18.0.{n}"));
+        let response = a.anonymous().write(request).await;
+        assert_eq!(
+            outcome(&response),
+            "navigate http://campfire.test/app/session/new",
+            "{n}"
+        );
+    }
+}
 #[tokio::test]
 async fn remembered_cookie_is_secure_and_revocation_restores_challenge() {
     let a = app().await;

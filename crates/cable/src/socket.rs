@@ -425,6 +425,11 @@ impl<W: AsyncWrite + Unpin> Writer<W> {
         }
     }
 
+    /// Ends the writing side, so the client sees the end of the stream after the close frame.
+    pub(crate) async fn shutdown(&mut self) -> io::Result<()> {
+        self.io.shutdown().await
+    }
+
     async fn control(&mut self, opcode: u8, payload: &[u8]) -> io::Result<()> {
         let (header, len) = header(opcode, false, payload.len());
         let mut slices = [IoSlice::new(&header[..len]), IoSlice::new(payload)];

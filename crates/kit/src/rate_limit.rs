@@ -122,6 +122,19 @@ impl RateLimitStore {
         counters.count(key, within, now)
     }
 
+    /// The count so far for `key`, without adding to it.
+    pub fn current(&self, key: &str, within: SignedDuration, now: Timestamp) -> u64 {
+        let mut counters = self
+            .counters
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        counters.expire(now);
+        let exact = Key::Exact(Sha256::digest(key).into());
+        let shared = Key::Shared(within, self.hasher.hash_one(key) % SHARED);
+        let count = |key| counters.live.get(&key).copied();
+        count(exact).or_else(|| count(shared)).unwrap_or(0)
+    }
+
     /// `Rails.cache.clear`, for tests.
     pub fn clear(&self) {
         *self
@@ -192,8 +205,19 @@ impl RateLimit {
 
     /// Counts this request in `store` (or the limit's own) and says whether it's over the limit.
     pub fn exceeded(&self, store: &RateLimitStore, by: &str, now: Timestamp) -> bool {
+        self.count(store, by, now) > self.to
+    }
+
+    /// Counts this request in `store` (or the limit's own) and returns the count.
+    pub fn count(&self, store: &RateLimitStore, by: &str, now: Timestamp) -> u64 {
         let store = self.store.as_deref().unwrap_or(store);
-        store.increment(&self.cache_key(by), self.within, now) > self.to
+        store.increment(&self.cache_key(by), self.within, now)
+    }
+
+    /// Whether the requests counted so far use the limit up, without counting this one.
+    pub fn reached(&self, store: &RateLimitStore, by: &str, now: Timestamp) -> bool {
+        let store = self.store.as_deref().unwrap_or(store);
+        store.current(&self.cache_key(by), self.within, now) >= self.to
     }
 }
 
@@ -203,6 +227,19 @@ mod tests {
 
     fn at(seconds: i64) -> Timestamp {
         Timestamp::from_second(1_767_268_800 + seconds).unwrap()
+    }
+
+    #[test]
+    fn a_limit_is_reached_by_what_was_counted_and_asking_counts_nothing() {
+        let store = RateLimitStore::new();
+        let limit = RateLimit::new("users", 2, SignedDuration::from_mins(15));
+        assert!(!limit.reached(&store, "a", at(0)));
+        assert_eq!(limit.count(&store, "a", at(0)), 1);
+        assert!(!limit.reached(&store, "a", at(1)));
+        assert_eq!(limit.count(&store, "a", at(1)), 2);
+        assert!(limit.reached(&store, "a", at(2)));
+        assert!(!limit.reached(&store, "b", at(2)));
+        assert!(!limit.reached(&store, "a", at(15 * 60)));
     }
 
     #[test]

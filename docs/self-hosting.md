@@ -177,6 +177,8 @@ client counts as its /64 network here and in every other per-IP limit.
   per client IP and 30 in total. When those run out, a visitor signs in before
   Smartfire checks the client. A stored document serves for up to 24 hours after
   it was due for renewal while no fetch is allowed.
+- **Personal agents off:** while "Members can connect their own agents" is off, no
+  client can register, and visitors sign in before Smartfire checks a client.
 - **Unused clients:** clients without a connection are removed after 24 hours.
   Past 5,000 of them, a new client replaces the oldest. Blocked metadata clients
   stay.

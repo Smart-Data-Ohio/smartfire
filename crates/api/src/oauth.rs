@@ -284,6 +284,16 @@ fn may_fetch_metadata(c: &Ctx, user_id: Option<i64>) -> bool {
         }),
     }
 }
+/// Whether members may connect their own agents, without which no OAuth client can be connected.
+async fn agents_enabled(c: &Ctx) -> Result<bool> {
+    match c.app().db.read(crate::me_agents::enabled).await {
+        Ok(()) | Err(campfire_db::Error::RecordNotFound(_)) => Ok(true),
+        Err(campfire_db::Error::Other(message)) if message == crate::me_agents::DISABLED => {
+            Ok(false)
+        }
+        Err(error) => Err(Error::internal(error)),
+    }
+}
 async fn authorize(c: &mut Ctx) -> Result {
     c.no_store();
     let overflow = error_page(c, "invalid_request")?;
@@ -291,8 +301,10 @@ async fn authorize(c: &mut Ctx) -> Result {
     let client_id = c.param_str("client_id").unwrap_or_default().to_string();
     let app = c.app().clone();
     let user_id = session_user_id(c).await?;
+    // While personal agents are off, a visitor signs in before anything is fetched for them.
+    let may_look_up = user_id.is_some() || agents_enabled(c).await?;
     let client = client::identify(&app, &client_id, user_id.is_some(), || {
-        may_fetch_metadata(c, user_id)
+        may_look_up && may_fetch_metadata(c, user_id)
     });
     let client = match client.await {
         Ok(client) => client,
@@ -316,8 +328,9 @@ async fn authorize(c: &mut Ctx) -> Result {
     } else if client::redirect_url(&redirect).is_none() {
         return error_page(c, "invalid_redirect_uri");
     }
-    // The visitors' fetch budget is spent: the visitor signs in first, and the client is checked
-    // when they come back. Until then its redirect URI is only the request's word.
+    // The visitors' fetch budget is spent, or personal agents are off: the visitor signs in first,
+    // and the client is checked when they come back. Until then its redirect URI is only the
+    // request's word.
     let refuse = {
         let known = client.is_some();
         move |c: &mut Ctx, redirect: &str, state: Option<&str>, error: &str| {
@@ -652,6 +665,13 @@ async fn register(c: &mut Ctx) -> Result {
     let address = campfire_kit::address_key(c.request.remote_ip()?);
     // Hosted connectors register from shared egress IPs, as do offices behind one NAT.
     throttle_window(c, &format!("register:{address}"), 120, 3600)?;
+    if !agents_enabled(c).await? {
+        let description = crate::me_agents::DISABLED_MESSAGE;
+        return c.json(
+            StatusCode::FORBIDDEN,
+            &json!({"error": "access_denied", "error_description": description}),
+        );
+    }
     let invalid = "invalid_client_metadata";
     if c.request.content_type().is_none_or(|value| {
         !value

@@ -2043,13 +2043,53 @@ async fn oauth_review_code_exchange_allows_omitted_redirect_uri_and_binds_presen
     }
 }
 
+async fn allow_member_agents(app: &TestApp, allowed: bool) {
+    app.db().write(move |tx| {
+        tx.conn().execute("UPDATE accounts SET settings=json_set(COALESCE(settings,'{}'),'$.member_agents_enabled',json(?))", [allowed.to_string()])?;
+        Ok(())
+    }).await.unwrap();
+}
+
+#[tokio::test]
+async fn oauth_registers_no_client_while_personal_agents_are_off() {
+    let f = fixture(metadata()).await;
+    allow_member_agents(&f.app, false).await;
+    let refused = register(&f.app, &registration(), "203.0.113.7").await;
+    assert_eq!(refused.status.as_u16(), 403, "{}", refused.text());
+    assert_eq!(
+        refused.json(),
+        json!({
+            "error": "access_denied",
+            "error_description": "Personal agents are turned off for this workspace.",
+        })
+    );
+    assert_eq!(refused.header("access-control-allow-origin"), Some("*"));
+    assert_eq!(stored_clients(&f.app).await, 0);
+
+    allow_member_agents(&f.app, true).await;
+    let registered = register(&f.app, &registration(), "203.0.113.7").await;
+    assert_eq!(registered.status.as_u16(), 201, "{}", registered.text());
+}
+
+#[tokio::test]
+async fn oauth_visitors_sign_in_before_a_client_is_fetched_while_personal_agents_are_off() {
+    let f = fixture(metadata()).await;
+    allow_member_agents(&f.app, false).await;
+    let start = authorize_url(CLIENT, REDIRECT);
+    let visitor = f.app.anonymous().get(&start).await;
+    redirected_to(&visitor, "/app/session/new");
+    assert!(f.resolver.lookups().is_empty());
+
+    allow_member_agents(&f.app, true).await;
+    let visitor = f.app.anonymous().get(&start).await;
+    redirected_to(&visitor, "/app/session/new");
+    assert_eq!(f.resolver.lookups().len(), 1);
+}
+
 #[tokio::test]
 async fn oauth_review_disabled_personal_agents_redirect_access_denied_to_trusted_client() {
     let f = fixture(metadata()).await;
-    f.app.db().write(|tx| {
-        tx.conn().execute("UPDATE accounts SET settings=json_set(COALESCE(settings,'{}'),'$.member_agents_enabled',json('false'))", [])?;
-        Ok(())
-    }).await.unwrap();
+    allow_member_agents(&f.app, false).await;
     let mut owner = f.app.sign_in(DAVID).await;
     let reply = owner.get(&authorize_url(CLIENT, REDIRECT)).await;
     assert_eq!(
