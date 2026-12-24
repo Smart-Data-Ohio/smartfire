@@ -145,7 +145,7 @@ pub fn html_to_text(html: &str) -> anyhow::Result<String> {
         if let NodeData::Text(s) = &dom.node(id).data {
             out.push_str(s);
         }
-        for &child in dom.children(id) {
+        for child in dom.children(id) {
             text(dom, child, out);
         }
         if tag.is_some_and(|t| {

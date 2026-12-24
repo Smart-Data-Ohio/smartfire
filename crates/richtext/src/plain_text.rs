@@ -5,14 +5,20 @@ use crate::ruby::{chomp_newlines, is_blank};
 
 /// `PlainTextConversion.node_to_plain_text`: a bottom-up reduction keyed on each node's name.
 pub fn node_to_plain_text(dom: &Dom, node: NodeId) -> String {
-    chomp_newlines(&plain_text_for(dom, node)).to_string()
+    let index = dom.previous_elements(node).count();
+    chomp_newlines(&plain_text_for(dom, node, index)).to_string()
 }
 
-fn plain_text_for(dom: &Dom, node: NodeId) -> String {
+/// `index` is the node's position among its parent's element children, which numbers list items.
+fn plain_text_for(dom: &Dom, node: NodeId, index: usize) -> String {
     let child_values = || -> Vec<String> {
+        let mut elements = 0;
         dom.children(node)
-            .iter()
-            .map(|&c| plain_text_for(dom, c))
+            .map(|c| {
+                let value = plain_text_for(dom, c, elements);
+                elements += usize::from(dom.is_element(c));
+                value
+            })
             .collect()
     };
     let name = dom.name(node);
@@ -51,7 +57,7 @@ fn plain_text_for(dom: &Dom, node: NodeId) -> String {
             text
         }
         "li" => {
-            let bullet = bullet_for_li(dom, node);
+            let bullet = bullet_for_li(dom, node, index);
             let text = chomp_newlines(&child_values().concat()).to_string();
             let depth = list_depth(dom, node);
             let indentation = if depth > 1 {
@@ -80,24 +86,52 @@ fn list_depth(dom: &Dom, node: NodeId) -> usize {
         .count()
 }
 
-fn bullet_for_li(dom: &Dom, node: NodeId) -> String {
+fn bullet_for_li(dom: &Dom, node: NodeId, index: usize) -> String {
     let list = dom
         .ancestors(node)
         .into_iter()
         .map(|a| dom.name(a).into_owned())
         .find(|n| is_list(n));
     if list.as_deref() == Some("ol") {
-        let index = dom
-            .parent(node)
-            .map(|p| {
-                dom.element_children(p)
-                    .iter()
-                    .position(|&c| c == node)
-                    .unwrap_or(0)
-            })
-            .unwrap_or(0);
         format!("{}.", index + 1)
     } else {
         "•".to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dom::steps;
+
+    fn plain_text(html: &str) -> String {
+        let mut dom = Dom::new();
+        let root = dom.parse_fragment(html).unwrap();
+        node_to_plain_text(&dom, root)
+    }
+
+    #[test]
+    fn list_items_are_numbered_among_their_element_siblings() {
+        assert_eq!(
+            plain_text(
+                "<ol>text<li>a</li><!-- note --><p>b</p>\n<li>c<ul><li>d</li></ul></li></ol>"
+            ),
+            "text1. a\nb\n\n3. c\n  • d"
+        );
+    }
+
+    #[test]
+    fn numbering_a_list_takes_steps_in_proportion_to_its_items() {
+        steps::assert_linear(200, |items| {
+            plain_text(&format!("<ol>{}</ol>", "<li>x</li>".repeat(items)));
+        });
+    }
+
+    #[test]
+    fn numbers_a_list_item_converted_on_its_own() {
+        let mut dom = Dom::new();
+        let root = dom.parse_fragment("<ol><li>a</li><li>b</li></ol>").unwrap();
+        let second = dom.children(dom.children(root).next().unwrap()).last();
+        assert_eq!(node_to_plain_text(&dom, second.unwrap()), "2. b");
     }
 }

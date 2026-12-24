@@ -6,11 +6,19 @@
 //! and Loofah's `to_html` produce for HTML5 documents.
 
 use std::borrow::Cow;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
-use html5ever::interface::{ElemName, ElementFlags, NodeOrText, QuirksMode, TreeSink};
-use html5ever::tendril::{StrTendril, TendrilSink};
-use html5ever::{Attribute, LocalName, Namespace, ParseOpts, QualName, local_name, ns};
+use html5ever::interface::{
+    ElemName, ElementFlags, NodeOrText, QuirksMode, Tracer, TreeSink, create_element,
+};
+use html5ever::tendril::StrTendril;
+use html5ever::tokenizer::{
+    BufferQueue, Token, TokenSink, TokenSinkResult, Tokenizer, TokenizerOpts,
+};
+use html5ever::tree_builder::{TreeBuilder, TreeBuilderOpts};
+use html5ever::{Attribute, LocalName, Namespace, QualName, TokenizerResult, local_name, ns};
+
+mod attribute_scan;
 
 pub type NodeId = usize;
 
@@ -19,12 +27,28 @@ pub type NodeId = usize;
 pub const MAX_TREE_DEPTH: usize = 400;
 pub const MAX_ATTRIBUTES: usize = 400;
 
+/// How many elements the parser may hold open, or hold ready to reopen, while it parses. The
+/// finished tree is still held to `MAX_TREE_DEPTH` exactly; this bounds what one tag can cost.
+const MAX_HELD_ELEMENTS: usize = 4 * MAX_TREE_DEPTH;
+
+/// The work a parse may do: a fixed allowance and a share for each byte of markup. Ordinary
+/// documents use a few percent of it. Misnested formatting can make one short tag cost as much as
+/// everything still open before it.
+const BASE_WORK: usize = 1 << 20;
+const WORK_PER_BYTE: usize = 128;
+/// What a node counts for, about its size in memory.
+const NODE_WORK: usize = 128;
+/// What an attribute counts for, besides the length of its value.
+const ATTR_WORK: usize = 32;
+
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ParseError {
     #[error("Document tree depth limit exceeded")]
     TreeDepthExceeded,
     #[error("Attributes per element limit exceeded")]
     TooManyAttributes,
+    #[error("Document complexity limit exceeded")]
+    TooComplex,
 }
 
 #[derive(Debug, Clone)]
@@ -62,8 +86,56 @@ pub enum NodeData {
 #[derive(Debug, Clone)]
 pub struct Node {
     pub data: NodeData,
-    pub parent: Option<NodeId>,
-    pub children: Vec<NodeId>,
+    parent: Option<NodeId>,
+    previous: Option<NodeId>,
+    next: Option<NodeId>,
+    first_child: Option<NodeId>,
+    last_child: Option<NodeId>,
+}
+
+impl Node {
+    fn new(data: NodeData) -> Self {
+        Node {
+            data,
+            parent: None,
+            previous: None,
+            next: None,
+            first_child: None,
+            last_child: None,
+        }
+    }
+
+    /// The same node in an arena where every id is `offset` higher.
+    fn shifted(self, offset: usize) -> Self {
+        let shift = |id: Option<NodeId>| id.map(|id| id + offset);
+        Node {
+            data: self.data,
+            parent: shift(self.parent),
+            previous: shift(self.previous),
+            next: shift(self.next),
+            first_child: shift(self.first_child),
+            last_child: shift(self.last_child),
+        }
+    }
+}
+
+/// A node's children in order.
+#[derive(Clone)]
+pub struct Children<'a> {
+    dom: &'a Dom,
+    next: Option<NodeId>,
+}
+
+impl Iterator for Children<'_> {
+    type Item = NodeId;
+
+    fn next(&mut self) -> Option<NodeId> {
+        let current = self.next?;
+        #[cfg(test)]
+        steps::add(1);
+        self.next = self.dom.nodes[current].next;
+        Some(current)
+    }
 }
 
 #[derive(Debug, Default, Clone)]
@@ -100,11 +172,7 @@ impl Dom {
     }
 
     fn push(&mut self, data: NodeData) -> NodeId {
-        self.nodes.push(Node {
-            data,
-            parent: None,
-            children: Vec::new(),
-        });
+        self.nodes.push(Node::new(data));
         self.nodes.len() - 1
     }
 
@@ -130,8 +198,11 @@ impl Dom {
         self.push(NodeData::Text(text.to_string()))
     }
 
-    pub fn children(&self, id: NodeId) -> &[NodeId] {
-        &self.nodes[id].children
+    pub fn children(&self, id: NodeId) -> Children<'_> {
+        Children {
+            dom: self,
+            next: self.nodes[id].first_child,
+        }
     }
 
     pub fn parent(&self, id: NodeId) -> Option<NodeId> {
@@ -240,28 +311,51 @@ impl Dom {
 
     /// Element children only (Nokogiri's `Node#elements`).
     pub fn element_children(&self, id: NodeId) -> Vec<NodeId> {
-        self.children(id)
-            .iter()
-            .copied()
-            .filter(|&c| self.is_element(c))
-            .collect()
+        self.children(id).filter(|&c| self.is_element(c)).collect()
+    }
+
+    /// The element siblings before `id`, nearest first.
+    pub fn previous_elements(&self, id: NodeId) -> impl Iterator<Item = NodeId> + '_ {
+        std::iter::successors(self.nodes[id].previous, |&n| self.nodes[n].previous)
+            .inspect(|_| {
+                #[cfg(test)]
+                steps::add(1);
+            })
+            .filter(|&n| self.is_element(n))
     }
 
     /// All descendants in document order, excluding `id` itself.
     pub fn descendants(&self, id: NodeId) -> Vec<NodeId> {
         let mut out = Vec::new();
-        let mut stack: Vec<NodeId> = self.children(id).iter().rev().copied().collect();
-        while let Some(n) = stack.pop() {
-            out.push(n);
-            stack.extend(self.children(n).iter().rev().copied());
+        let mut current = self.nodes[id].first_child;
+        while let Some(node) = current {
+            #[cfg(test)]
+            steps::add(1);
+            out.push(node);
+            current = self.nodes[node]
+                .first_child
+                .or_else(|| self.following(node, id));
         }
         out
+    }
+
+    /// The node after `node`'s subtree in document order, within `root`.
+    fn following(&self, mut node: NodeId, root: NodeId) -> Option<NodeId> {
+        while node != root {
+            if let Some(next) = self.nodes[node].next {
+                return Some(next);
+            }
+            node = self.nodes[node].parent?;
+        }
+        None
     }
 
     pub fn ancestors(&self, id: NodeId) -> Vec<NodeId> {
         let mut out = Vec::new();
         let mut current = self.parent(id);
         while let Some(p) = current {
+            #[cfg(test)]
+            steps::add(1);
             out.push(p);
             current = self.parent(p);
         }
@@ -269,15 +363,30 @@ impl Dom {
     }
 
     pub fn detach(&mut self, id: NodeId) {
-        if let Some(parent) = self.nodes[id].parent.take() {
-            self.nodes[parent].children.retain(|&c| c != id);
+        let Some(parent) = self.nodes[id].parent.take() else {
+            return;
+        };
+        let previous = self.nodes[id].previous.take();
+        let next = self.nodes[id].next.take();
+        match previous {
+            Some(previous) => self.nodes[previous].next = next,
+            None => self.nodes[parent].first_child = next,
+        }
+        match next {
+            Some(next) => self.nodes[next].previous = previous,
+            None => self.nodes[parent].last_child = previous,
         }
     }
 
     pub fn append(&mut self, parent: NodeId, child: NodeId) {
         self.detach(child);
+        let previous = self.nodes[parent].last_child.replace(child);
+        match previous {
+            Some(previous) => self.nodes[previous].next = Some(child),
+            None => self.nodes[parent].first_child = Some(child),
+        }
         self.nodes[child].parent = Some(parent);
-        self.nodes[parent].children.push(child);
+        self.nodes[child].previous = previous;
     }
 
     pub fn insert_before(&mut self, reference: NodeId, new: NodeId) {
@@ -285,13 +394,14 @@ impl Dom {
         let parent = self.nodes[reference]
             .parent
             .expect("reference node has a parent");
-        let index = self.nodes[parent]
-            .children
-            .iter()
-            .position(|&c| c == reference)
-            .unwrap();
+        let previous = self.nodes[reference].previous.replace(new);
+        match previous {
+            Some(previous) => self.nodes[previous].next = Some(new),
+            None => self.nodes[parent].first_child = Some(new),
+        }
         self.nodes[new].parent = Some(parent);
-        self.nodes[parent].children.insert(index, new);
+        self.nodes[new].previous = previous;
+        self.nodes[new].next = Some(reference);
     }
 
     /// The text content of a node, as libxml2's `xmlNodeGetContent` computes it.
@@ -320,10 +430,11 @@ impl Dom {
     pub fn deep_clone(&mut self, id: NodeId) -> NodeId {
         let data = self.nodes[id].data.clone();
         let copy = self.push(data);
-        for child in self.nodes[id].children.clone() {
-            let child_copy = self.deep_clone(child);
-            self.nodes[child_copy].parent = Some(copy);
-            self.nodes[copy].children.push(child_copy);
+        let mut child = self.nodes[id].first_child;
+        while let Some(original) = child {
+            let child_copy = self.deep_clone(original);
+            self.append(copy, child_copy);
+            child = self.nodes[original].next;
         }
         copy
     }
@@ -356,21 +467,17 @@ impl Dom {
         html: &str,
         context: &Context,
     ) -> Result<Vec<NodeId>, ParseError> {
-        let parsed = parse_with_html5ever(html, context);
+        let parsed = parse_with_html5ever(html, context)?;
         check_limits(&parsed)?;
-        let root = parsed.fragment_root();
-        let children = parsed.nodes[root].children.clone();
         let offset = self.nodes.len();
-        for node in parsed.nodes {
-            self.nodes.push(Node {
-                data: node.data,
-                parent: node.parent.map(|p| p + offset),
-                children: node.children.into_iter().map(|c| c + offset).collect(),
-            });
-        }
-        let top: Vec<NodeId> = children.into_iter().map(|c| c + offset).collect();
+        let top: Vec<NodeId> = parsed
+            .children(fragment_root(&parsed))
+            .map(|c| c + offset)
+            .collect();
+        self.nodes
+            .extend(parsed.nodes.into_iter().map(|node| node.shifted(offset)));
         for &n in &top {
-            self.nodes[n].parent = None;
+            self.detach(n);
         }
         Ok(top)
     }
@@ -379,10 +486,9 @@ impl Dom {
     pub fn set_inner_html(&mut self, id: NodeId, html: &str) -> Result<(), ParseError> {
         let context = self.context_for(id);
         let new_children = self.parse_nodes(html, &context)?;
-        for child in self.nodes[id].children.clone() {
-            self.nodes[child].parent = None;
+        while let Some(child) = self.nodes[id].first_child {
+            self.detach(child);
         }
-        self.nodes[id].children.clear();
         for child in new_children {
             self.append(id, child);
         }
@@ -446,7 +552,7 @@ impl Dom {
     }
 
     fn serialize_children(&self, id: NodeId, escaping: AttributeEscaping, out: &mut String) {
-        for &child in &self.nodes[id].children {
+        for child in self.children(id) {
             self.serialize_node(child, escaping, out);
         }
     }
@@ -575,13 +681,9 @@ fn escape_text(value: &str, out: &mut String) {
 
 // --- html5ever glue ------------------------------------------------------------------------------
 
-fn check_limits(parsed: &ParsedTree) -> Result<(), ParseError> {
-    let root = parsed.fragment_root();
-    let mut stack: Vec<(NodeId, usize)> = parsed.nodes[root]
-        .children
-        .iter()
-        .map(|&c| (c, 1))
-        .collect();
+fn check_limits(parsed: &Dom) -> Result<(), ParseError> {
+    let root = fragment_root(parsed);
+    let mut stack: Vec<(NodeId, usize)> = parsed.children(root).map(|c| (c, 1)).collect();
     while let Some((n, depth)) = stack.pop() {
         if let NodeData::Element(e) = &parsed.nodes[n].data {
             if depth > MAX_TREE_DEPTH {
@@ -590,47 +692,163 @@ fn check_limits(parsed: &ParsedTree) -> Result<(), ParseError> {
             if e.attrs.len() > MAX_ATTRIBUTES {
                 return Err(ParseError::TooManyAttributes);
             }
-            stack.extend(parsed.nodes[n].children.iter().map(|&c| (c, depth + 1)));
+            stack.extend(parsed.children(n).map(|c| (c, depth + 1)));
         }
     }
     Ok(())
 }
 
-struct ParsedTree {
-    nodes: Vec<Node>,
+/// html5ever puts the fragment's nodes under an `html` element beneath the document.
+fn fragment_root(parsed: &Dom) -> NodeId {
+    parsed
+        .children(0)
+        .find(|&c| {
+            parsed
+                .element(c)
+                .is_some_and(|e| e.name.local == local_name!("html"))
+        })
+        .unwrap_or(0)
 }
 
-impl ParsedTree {
-    /// html5ever puts the fragment's nodes under an `html` element beneath the document.
-    fn fragment_root(&self) -> NodeId {
-        self.nodes[0]
-            .children
-            .iter()
-            .copied()
-            .find(|&c| matches!(&self.nodes[c].data, NodeData::Element(e) if e.name.local == local_name!("html")))
-            .unwrap_or(0)
+/// `html5ever::driver::parse_fragment`, with its tree builder behind a `LimitedBuilder`.
+fn parse_with_html5ever(html: &str, context: &Context) -> Result<Dom, ParseError> {
+    if attribute_scan::exceeds(html, 4 * MAX_ATTRIBUTES) {
+        return Err(ParseError::TooManyAttributes);
+    }
+    let opts = TreeBuilderOpts {
+        // Gumbo parses without scripting, so <noscript> content is markup rather than raw text
+        scripting_enabled: false,
+        quirks_mode: QuirksMode::NoQuirks,
+        ..Default::default()
+    };
+    let sink = Sink {
+        dom: RefCell::new(Dom {
+            nodes: vec![Node::new(NodeData::Document)],
+        }),
+        work: Cell::new(0),
+    };
+    let context_element = create_element(&sink, context.name.clone(), Vec::new());
+    let builder = TreeBuilder::new_for_fragment(sink, context_element, None, opts);
+    let tokenizer_opts = TokenizerOpts {
+        initial_state: Some(builder.tokenizer_state_for_context_elem(false)),
+        ..Default::default()
+    };
+    let limited = LimitedBuilder {
+        builder,
+        max_work: BASE_WORK + WORK_PER_BYTE * html.len(),
+        exceeded: Cell::new(None),
+    };
+    let tokenizer = Tokenizer::new(limited, tokenizer_opts);
+    let input = BufferQueue::default();
+    input.push_back(StrTendril::from(html));
+    while let TokenizerResult::Script(_) = tokenizer.feed(&input) {}
+    tokenizer.end();
+    match tokenizer.sink.exceeded.get() {
+        Some(limit) => Err(limit.into()),
+        None => Ok(tokenizer.sink.builder.sink.dom.into_inner()),
     }
 }
 
-fn parse_with_html5ever(html: &str, context: &Context) -> ParsedTree {
-    let mut opts = ParseOpts::default();
-    // Gumbo parses without scripting, so <noscript> content is markup rather than raw text
-    opts.tree_builder.scripting_enabled = false;
-    opts.tree_builder.quirks_mode = QuirksMode::NoQuirks;
-    let sink = Sink {
-        nodes: RefCell::new(vec![Node {
-            data: NodeData::Document,
-            parent: None,
-            children: vec![],
-        }]),
-    };
-    let parser =
-        html5ever::driver::parse_fragment(sink, opts, context.name.clone(), Vec::new(), false);
-    parser.one(StrTendril::from(html))
+#[derive(Debug, Clone, Copy)]
+enum Limit {
+    Depth,
+    Attributes,
+    Work,
+}
+
+impl From<Limit> for ParseError {
+    fn from(limit: Limit) -> Self {
+        match limit {
+            Limit::Depth => ParseError::TreeDepthExceeded,
+            Limit::Attributes => ParseError::TooManyAttributes,
+            Limit::Work => ParseError::TooComplex,
+        }
+    }
+}
+
+/// Hands tokens to the tree builder until a limit is exceeded, and drops the rest.
+struct LimitedBuilder {
+    builder: TreeBuilder<NodeId, Sink>,
+    max_work: usize,
+    exceeded: Cell<Option<Limit>>,
+}
+
+impl LimitedBuilder {
+    /// The limit that handling one more tag with these attributes would exceed.
+    fn limit_for_tag(&self, attributes: usize) -> Option<Limit> {
+        if attributes > MAX_ATTRIBUTES {
+            return Some(Limit::Attributes);
+        }
+        let sink = &self.builder.sink;
+        let held = HeldElements {
+            sink,
+            count: Cell::new(0),
+            attributes: Cell::new(0),
+        };
+        self.builder.trace_handles(&held);
+        if held.count.get() > MAX_HELD_ELEMENTS {
+            return Some(Limit::Depth);
+        }
+        // The tree builder may compare the tag with every element it holds
+        sink.add_work(held.count.get() + held.attributes.get());
+        self.limit_for_work()
+    }
+
+    fn limit_for_work(&self) -> Option<Limit> {
+        (self.builder.sink.work.get() > self.max_work).then_some(Limit::Work)
+    }
+}
+
+impl TokenSink for LimitedBuilder {
+    type Handle = NodeId;
+
+    fn process_token(&self, token: Token, line_number: u64) -> TokenSinkResult<NodeId> {
+        if self.exceeded.get().is_none() {
+            self.exceeded.set(match &token {
+                Token::TagToken(tag) => self.limit_for_tag(tag.attrs.len()),
+                _ => self.limit_for_work(),
+            });
+        }
+        if self.exceeded.get().is_some() {
+            return TokenSinkResult::Continue;
+        }
+        self.builder.process_token(token, line_number)
+    }
+
+    fn end(&self) {
+        self.builder.end();
+    }
+
+    fn adjusted_current_node_present_but_not_in_html_namespace(&self) -> bool {
+        self.builder
+            .adjusted_current_node_present_but_not_in_html_namespace()
+    }
+}
+
+/// Counts the elements the tree builder holds, open or waiting to be reopened, and their
+/// attributes.
+struct HeldElements<'a> {
+    sink: &'a Sink,
+    count: Cell<usize>,
+    attributes: Cell<usize>,
+}
+
+impl Tracer for HeldElements<'_> {
+    type Handle = NodeId;
+
+    fn trace_handle(&self, node: &NodeId) {
+        self.count.set(self.count.get() + 1);
+        if let Some(element) = self.sink.dom.borrow().element(*node) {
+            self.attributes
+                .set(self.attributes.get() + element.attrs.len());
+        }
+    }
 }
 
 struct Sink {
-    nodes: RefCell<Vec<Node>>,
+    dom: RefCell<Dom>,
+    /// What building the tree has cost so far, in the unit of `BASE_WORK`.
+    work: Cell<usize>,
 }
 
 #[derive(Debug)]
@@ -647,62 +865,51 @@ impl ElemName for OwnedName {
 }
 
 impl Sink {
+    fn add_work(&self, work: usize) {
+        self.work.set(self.work.get().saturating_add(work));
+    }
+
     fn new_node(&self, data: NodeData) -> NodeId {
-        let mut nodes = self.nodes.borrow_mut();
-        nodes.push(Node {
-            data,
-            parent: None,
-            children: vec![],
-        });
-        nodes.len() - 1
+        self.add_work(NODE_WORK);
+        self.dom.borrow_mut().push(data)
     }
 
-    fn detach(&self, id: NodeId) {
-        let mut nodes = self.nodes.borrow_mut();
-        if let Some(parent) = nodes[id].parent.take() {
-            nodes[parent].children.retain(|&c| c != id);
-        }
-    }
-
-    fn insert_at(&self, parent: NodeId, index: usize, child: NodeOrText<NodeId>) {
-        match child {
-            NodeOrText::AppendNode(node) => {
-                self.detach(node);
-                let mut nodes = self.nodes.borrow_mut();
-                nodes[node].parent = Some(parent);
-                nodes[parent].children.insert(index, node);
-            }
+    /// Inserts before `reference`, or as the last child of `parent` when there is none.
+    fn insert(&self, parent: NodeId, reference: Option<NodeId>, child: NodeOrText<NodeId>) {
+        let node = match child {
+            NodeOrText::AppendNode(node) => node,
             NodeOrText::AppendText(text) => {
                 // Adjacent text merges into the preceding text node, as in the DOM
-                let previous = if index > 0 {
-                    Some(self.nodes.borrow()[parent].children[index - 1])
-                } else {
-                    None
+                let mut dom = self.dom.borrow_mut();
+                let previous = match reference {
+                    Some(reference) => dom.nodes[reference].previous,
+                    None => dom.nodes[parent].last_child,
                 };
-                if let Some(prev) = previous
-                    && let NodeData::Text(existing) = &mut self.nodes.borrow_mut()[prev].data
+                if let Some(previous) = previous
+                    && let NodeData::Text(existing) = &mut dom.nodes[previous].data
                 {
                     existing.push_str(&text);
                     return;
                 }
-                let node = self.new_node(NodeData::Text(text.to_string()));
-                let mut nodes = self.nodes.borrow_mut();
-                nodes[node].parent = Some(parent);
-                nodes[parent].children.insert(index, node);
+                drop(dom);
+                self.new_node(NodeData::Text(text.to_string()))
             }
+        };
+        let mut dom = self.dom.borrow_mut();
+        match reference {
+            Some(reference) => dom.insert_before(reference, node),
+            None => dom.append(parent, node),
         }
     }
 }
 
 impl TreeSink for Sink {
     type Handle = NodeId;
-    type Output = ParsedTree;
+    type Output = Dom;
     type ElemName<'a> = OwnedName;
 
-    fn finish(self) -> ParsedTree {
-        ParsedTree {
-            nodes: self.nodes.into_inner(),
-        }
+    fn finish(self) -> Dom {
+        self.dom.into_inner()
     }
 
     fn parse_error(&self, _msg: Cow<'static, str>) {}
@@ -712,9 +919,11 @@ impl TreeSink for Sink {
     }
 
     fn elem_name<'a>(&'a self, target: &'a NodeId) -> OwnedName {
-        match &self.nodes.borrow()[*target].data {
-            NodeData::Element(e) => OwnedName(e.name.clone()),
-            _ => panic!("not an element"),
+        #[cfg(test)]
+        steps::add(1);
+        match self.dom.borrow().element(*target) {
+            Some(e) => OwnedName(e.name.clone()),
+            None => panic!("not an element"),
         }
     }
 
@@ -733,6 +942,7 @@ impl TreeSink for Sink {
                 });
             }
         }
+        self.add_work(seen.iter().map(|a| ATTR_WORK + a.value.len()).sum());
         self.new_node(NodeData::Element(ElementData { name, attrs: seen }))
     }
 
@@ -745,8 +955,7 @@ impl TreeSink for Sink {
     }
 
     fn append(&self, parent: &NodeId, child: NodeOrText<NodeId>) {
-        let index = self.nodes.borrow()[*parent].children.len();
-        self.insert_at(*parent, index, child);
+        self.insert(*parent, None, child);
     }
 
     fn append_based_on_parent_node(
@@ -755,7 +964,7 @@ impl TreeSink for Sink {
         prev_element: &NodeId,
         child: NodeOrText<NodeId>,
     ) {
-        if self.nodes.borrow()[*element].parent.is_some() {
+        if self.dom.borrow().parent(*element).is_some() {
             self.append_before_sibling(element, child);
         } else {
             self.append(prev_element, child);
@@ -784,19 +993,16 @@ impl TreeSink for Sink {
     fn set_quirks_mode(&self, _mode: QuirksMode) {}
 
     fn append_before_sibling(&self, sibling: &NodeId, new_node: NodeOrText<NodeId>) {
-        let parent = self.nodes.borrow()[*sibling]
-            .parent
+        let parent = self
+            .dom
+            .borrow()
+            .parent(*sibling)
             .expect("sibling has a parent");
-        let index = self.nodes.borrow()[parent]
-            .children
-            .iter()
-            .position(|c| c == sibling)
-            .unwrap();
-        self.insert_at(parent, index, new_node);
+        self.insert(parent, Some(*sibling), new_node);
     }
 
     fn add_attrs_if_missing(&self, target: &NodeId, attrs: Vec<Attribute>) {
-        if let NodeData::Element(e) = &mut self.nodes.borrow_mut()[*target].data {
+        if let Some(e) = self.dom.borrow_mut().element_mut(*target) {
             for a in attrs {
                 if !e.attrs.iter().any(|existing| existing.name == a.name) {
                     e.attrs.push(Attr {
@@ -809,15 +1015,42 @@ impl TreeSink for Sink {
     }
 
     fn remove_from_parent(&self, target: &NodeId) {
-        self.detach(*target);
+        self.dom.borrow_mut().detach(*target);
     }
 
     fn reparent_children(&self, node: &NodeId, new_parent: &NodeId) {
-        let children = std::mem::take(&mut self.nodes.borrow_mut()[*node].children);
-        for child in children {
-            self.nodes.borrow_mut()[child].parent = None;
-            self.append(new_parent, NodeOrText::AppendNode(child));
+        let mut dom = self.dom.borrow_mut();
+        while let Some(child) = dom.nodes[*node].first_child {
+            dom.append(*new_parent, child);
         }
+    }
+}
+
+/// Counts what a test's thread reads (nodes, or bytes of a source), to show that work grows with
+/// the input's length.
+#[cfg(test)]
+pub(crate) mod steps {
+    use std::cell::Cell;
+
+    thread_local!(static STEPS: Cell<usize> = const { Cell::new(0) });
+
+    pub(crate) fn add(steps: usize) {
+        STEPS.set(STEPS.get() + steps);
+    }
+
+    pub(crate) fn during(work: impl FnOnce()) -> usize {
+        let before = STEPS.get();
+        work();
+        STEPS.get() - before
+    }
+
+    /// Asserts that `work` on eight times the input takes at most about eight times the steps.
+    #[track_caller]
+    pub(crate) fn assert_linear(size: usize, mut work: impl FnMut(usize)) {
+        let small = during(|| work(size));
+        let large = during(|| work(8 * size));
+        assert!(small > 0, "nothing was counted");
+        assert!(large <= 10 * small, "{small} steps became {large}");
     }
 }
 
@@ -880,5 +1113,112 @@ mod tests {
             dom.parse_fragment(&"<b>".repeat(401)),
             Err(ParseError::TreeDepthExceeded)
         );
+    }
+
+    fn parse_error(html: &str) -> Option<ParseError> {
+        Dom::new().parse_fragment(html).err()
+    }
+
+    #[test]
+    fn stops_building_a_tree_that_is_far_too_deep() {
+        for tag in ["<div>", "<b>", "<ul><li>", "<table><tr><td>", "<svg><g>"] {
+            let html = tag.repeat(100_000);
+            let steps = steps::during(|| {
+                assert_eq!(parse_error(&html), Some(ParseError::TreeDepthExceeded));
+            });
+            // One step for each element held open, for each tag up to the limit, a few times over
+            assert!(steps < 10 * MAX_HELD_ELEMENTS.pow(2), "{tag}: {steps}");
+        }
+    }
+
+    #[test]
+    fn stops_at_elements_left_open_outside_the_tree_depth() {
+        // Each closed <a> moves the <div> back up but leaves the elements around it open
+        let html = format!("<a>{}<div></a>", "<b><i><u><s><em>".repeat(70)).repeat(200);
+        assert_eq!(parse_error(&html), Some(ParseError::TreeDepthExceeded));
+    }
+
+    #[test]
+    fn stops_when_formatting_is_reopened_too_often() {
+        let formatting: String = (0..390).map(|n| format!("<b id={n}>")).collect();
+        let reopened = format!("<p>{formatting}</p>{}", "<p>x</p>".repeat(20_000));
+        assert_eq!(parse_error(&reopened), Some(ParseError::TooComplex));
+
+        let long_value = format!("<p><b title={}>", "x".repeat(50_000));
+        let copied = format!("{long_value}</p>{}", "<p>x</p>".repeat(2_000));
+        assert_eq!(parse_error(&copied), Some(ParseError::TooComplex));
+    }
+
+    #[test]
+    fn reopens_the_formatting_real_documents_leave_open() {
+        let paragraph =
+            "<p><font color=red face=Arial><b>Some words, as mail clients write them.</p>";
+        assert_eq!(parse_error(&paragraph.repeat(190)), None);
+        let line = "<p><b style=\"font-family: Arial; color: black\">A line of text</p>";
+        assert_eq!(parse_error(&line.repeat(350)), None);
+        let deep = format!(
+            "{}{}",
+            "<div>".repeat(398),
+            "<p>One <b>line</b></p>".repeat(2_000)
+        );
+        assert_eq!(parse_error(&deep), None);
+    }
+
+    #[test]
+    fn limits_attributes_before_the_tag_is_read() {
+        let tag = |count: usize| {
+            let names: String = (0..count).map(|n| format!(" a{n}")).collect();
+            format!("<b{names}>")
+        };
+        assert_eq!(parse_error(&tag(MAX_ATTRIBUTES)), None);
+        assert_eq!(
+            parse_error(&tag(MAX_ATTRIBUTES + 1)),
+            Some(ParseError::TooManyAttributes)
+        );
+        // Far over the limit, the parse never starts
+        let html = tag(10_000);
+        let steps = steps::during(|| {
+            assert_eq!(parse_error(&html), Some(ParseError::TooManyAttributes));
+        });
+        assert_eq!(steps, 0);
+    }
+
+    #[test]
+    fn edits_keep_siblings_in_order() {
+        let mut dom = Dom::new();
+        let root = dom.parse_fragment("<i>1</i><i>2</i><i>3</i>").unwrap();
+        let [first, second, third] = dom.children(root).collect::<Vec<_>>()[..] else {
+            panic!("three children");
+        };
+        dom.detach(second);
+        assert_eq!(dom.to_html(root), "<i>1</i><i>3</i>");
+        dom.insert_before(first, second);
+        assert_eq!(dom.to_html(root), "<i>2</i><i>1</i><i>3</i>");
+        dom.append(root, second);
+        assert_eq!(dom.to_html(root), "<i>1</i><i>3</i><i>2</i>");
+        let copy = dom.deep_clone(third);
+        dom.insert_before(third, copy);
+        assert_eq!(dom.to_html(root), "<i>1</i><i>3</i><i>3</i><i>2</i>");
+        dom.replace_with_nodes(first, &[]);
+        dom.detach(second);
+        assert_eq!(dom.children(root).last(), Some(third));
+        assert_eq!(dom.previous_elements(third).count(), 1);
+        dom.set_inner_html(root, "<u>4</u>5").unwrap();
+        assert_eq!(dom.to_html(root), "<u>4</u>5");
+        assert_eq!(dom.parent(third), None);
+    }
+    #[test]
+    fn parsing_takes_steps_in_proportion_to_the_markup() {
+        for part in [
+            "<p>One <b>two</b><br>three</p>",
+            "<ul><li>One<li>Two</ul>",
+            "<table><tr><td>a<td>b</table>",
+            "<table>text<tr><td>a</table>",
+            "<b><p>misnested</b></p>",
+        ] {
+            steps::assert_linear(500, |times| {
+                Dom::new().parse_fragment(&part.repeat(times)).unwrap();
+            });
+        }
     }
 }
