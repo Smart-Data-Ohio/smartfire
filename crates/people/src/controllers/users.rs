@@ -375,10 +375,9 @@ async fn join_code_account(c: &Ctx) -> Result<(Account, bool)> {
         .map_err(Error::internal)?
         // `Current.account.join_code` on nil raises NoMethodError.
         .ok_or_else(|| Error::internal(anyhow::anyhow!("undefined method 'join_code' for nil")))?;
-    let settings = account.settings();
     let valid = c
         .param_str("join_code")
-        .is_some_and(|code| code == account.join_code || settings.vanity_slug() == Some(code));
+        .is_some_and(|code| account.accepts_join_code(code));
     Ok((account, valid))
 }
 

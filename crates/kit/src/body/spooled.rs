@@ -162,6 +162,7 @@ fn validate_multipart_buffers<R: Read + Seek>(
     let first = format!("--{boundary}");
     let subsequent = format!("\r\n--{boundary}");
     let mut state = State::Preamble;
+    let mut parts = 0;
     let mut start = 0;
     let mut preamble_cursor = 0;
     let mut chunk = vec![0; 1024 * 1024];
@@ -180,14 +181,20 @@ fn validate_multipart_buffers<R: Read + Seek>(
             });
         } // Other EOF syntax errors belong to the multipart parser.
         buffered.extend_from_slice(&chunk[..count]);
+        // Everything before this has been checked. It's dropped once for each chunk read.
+        let mut checked = 0;
         loop {
             match state {
                 State::Headers => {
-                    if let Some(end) = memchr::memmem::find(&buffered, b"\r\n\r\n") {
-                        buffered.drain(..end + 4);
+                    if let Some(end) = memchr::memmem::find(&buffered[checked..], b"\r\n\r\n") {
+                        parts += 1;
+                        if MultipartPolicy::Disk.exceeds(parts, super::MULTIPART_PART_LIMIT) {
+                            return Err(multipart_error());
+                        }
+                        checked += end + 4;
                         state = State::Body;
                     } else {
-                        if buffered.len() > 64 * 1024 {
+                        if buffered.len() - checked > 64 * 1024 {
                             return Err(multipart_error());
                         }
                         break;
@@ -210,7 +217,7 @@ fn validate_multipart_buffers<R: Read + Seek>(
                             continue;
                         }
                         start = (end - first.len() - 2) as u64;
-                        buffered.drain(..end);
+                        checked = end;
                         state = State::Headers;
                     } else {
                         if buffered.len() > 16 * 1024 {
@@ -222,23 +229,23 @@ fn validate_multipart_buffers<R: Read + Seek>(
                 }
                 State::Body => {
                     let marker = subsequent.as_bytes();
-                    if let Some((end, closing)) = find_boundary(&buffered, marker) {
+                    if let Some((end, closing)) = find_boundary(&buffered[checked..], marker) {
                         if closing {
                             return Ok(MultipartPosition {
                                 start,
                                 consumed: file.stream_position()?,
                             });
                         }
-                        buffered.drain(..end);
+                        checked += end;
                         state = State::Headers;
                     } else {
-                        let retained = buffered.len().min(marker.len() + 1);
-                        buffered.drain(..buffered.len() - retained);
+                        checked = checked.max(buffered.len().saturating_sub(marker.len() + 1));
                         break;
                     }
                 }
             }
         }
+        buffered.drain(..checked);
     }
 }
 
@@ -586,6 +593,19 @@ mod tests {
             assert_eq!(position.start, 0, "{limit}");
             assert_eq!(position.consumed, 1024 * 1024, "{limit}");
         }
+    }
+
+    #[test]
+    fn multipart_parts_are_counted_while_the_file_is_checked() {
+        let parts = |count| format!("--B{}\r\n--B--\r\n", "\r\n\r\n\r\n\r\n--B".repeat(count));
+        let most = super::super::MULTIPART_PART_LIMIT - 1;
+        let mut input = std::io::Cursor::new(parts(most));
+        assert!(validate_multipart_buffers(&mut input, "B").is_ok());
+
+        // The rest of a file with too many parts isn't read.
+        let mut input = std::io::Cursor::new(parts(500_000));
+        assert!(validate_multipart_buffers(&mut input, "B").is_err());
+        assert_eq!(input.position(), 1024 * 1024);
     }
 
     #[tokio::test]

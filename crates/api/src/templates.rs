@@ -23,7 +23,7 @@ use std::collections::BTreeSet;
 
 pub const FILE_LIMIT: usize = 1024 * 1024;
 // JSON escaping plus the confirmed structure can expand a one-MiB file in the request envelope.
-const REQUEST_LIMIT: usize = FILE_LIMIT * 8;
+pub const REQUEST_LIMIT: usize = FILE_LIMIT * 8;
 const CATEGORY_LIMIT: usize = 100;
 const ROOM_LIMIT: usize = 1000;
 

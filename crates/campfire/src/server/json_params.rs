@@ -18,7 +18,7 @@ pub(crate) fn json_body_params(
     if !is_token {
         return params::from_json_body(raw);
     }
-    params::validate_json_nesting(raw)?;
+    params::validate_json_shape(raw)?;
     let value: Box<serde_json::value::RawValue> =
         serde_json::from_slice(raw).map_err(|_| ParamError::Parse)?;
     if !value.get().starts_with('{') {

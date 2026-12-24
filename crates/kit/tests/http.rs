@@ -512,6 +512,10 @@ async fn malformed_params_are_400() {
 async fn ordinary_form_limit_remains_four_mib_including_trailing_nul() {
     // The disk parser's Rack-compatible NUL handling must not change the ordinary
     // adapter or POST method-override middleware's existing size limit on main.
+    let app = app_with(KitConfig {
+        default_body_bytes: usize::MAX,
+        ..KitConfig::default()
+    });
     for method in [axum::http::Method::POST, axum::http::Method::PATCH] {
         let bytes = vec![b'x'; campfire_kit::params::FORM_BYTESIZE_LIMIT];
         let request = HttpRequest::builder()
@@ -520,11 +524,7 @@ async fn ordinary_form_limit_remains_four_mib_including_trailing_nul() {
             .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
             .body(AxumBody::from(bytes.clone()))
             .unwrap();
-        assert_eq!(
-            send(&app(), request).await.status,
-            StatusCode::OK,
-            "{method}"
-        );
+        assert_eq!(send(&app, request).await.status, StatusCode::OK, "{method}");
         let mut bytes = bytes;
         bytes.push(0);
         let request = HttpRequest::builder()
@@ -534,7 +534,7 @@ async fn ordinary_form_limit_remains_four_mib_including_trailing_nul() {
             .body(AxumBody::from(bytes))
             .unwrap();
         assert_eq!(
-            send(&app(), request).await.status,
+            send(&app, request).await.status,
             StatusCode::BAD_REQUEST,
             "{method}"
         );
@@ -1663,6 +1663,76 @@ async fn body_limit_is_413() {
     )
     .await;
     assert_eq!(reply.status, StatusCode::PAYLOAD_TOO_LARGE);
+}
+
+/// Every kind of body has the same limit, before its action runs, unless the app gave the request
+/// its own.
+#[tokio::test]
+async fn bodies_have_a_default_limit_that_the_app_can_replace() {
+    use campfire_kit::body::{DEFAULT_BODY_LIMIT, RequestBodyLimit};
+
+    async fn done(c: &mut Ctx) -> Result {
+        Ok(c.head(StatusCode::NO_CONTENT))
+    }
+    let app = |raised: Option<usize>, config: KitConfig| {
+        let routes = axum::Router::new()
+            .route("/parsed", axum::routing::any(campfire_kit::action(done)))
+            .route(
+                "/raw",
+                axum::routing::any(campfire_kit::unparsed_action(done)),
+            )
+            .route(
+                "/spooled",
+                axum::routing::any(campfire_kit::spooled_action(done)),
+            );
+        let kit = Kit::new(config, testing::crypto(), testing::frozen_clock(), ());
+        let app = campfire_kit::app(routes, kit);
+        match raised {
+            Some(limit) => app.layer(axum::Extension(RequestBodyLimit(limit))),
+            None => app,
+        }
+    };
+    let status = async |app: &axum::Router, path: &str, media: &str, size: usize| {
+        let start = "--B\r\nContent-Disposition: form-data; name=\"a\"; filename=\"a\"\r\n\r\n";
+        let end = "\r\n--B--\r\n";
+        let body = match media {
+            "application/json" => format!("\"{}\"", "x".repeat(size - 2)),
+            "multipart/form-data; boundary=B" => {
+                format!("{start}{}{end}", "x".repeat(size - start.len() - end.len()))
+            }
+            _ => "x".repeat(size),
+        };
+        let request = HttpRequest::post(path).header("content-type", media);
+        send(app, request.body(AxumBody::from(body)).unwrap())
+            .await
+            .status
+    };
+    let kinds = [
+        "application/json",
+        "application/octet-stream",
+        "application/x-www-form-urlencoded",
+        "multipart/form-data; boundary=B",
+    ];
+    let default = app(None, KitConfig::default());
+    let raised = app(Some(DEFAULT_BODY_LIMIT + 10), KitConfig::default());
+    let capped = KitConfig {
+        max_body_bytes: Some(1000),
+        ..KitConfig::default()
+    };
+    let capped = app(Some(DEFAULT_BODY_LIMIT + 10), capped);
+    for path in ["/parsed", "/raw", "/spooled"] {
+        for media in kinds {
+            for (app, limit) in [
+                (&default, DEFAULT_BODY_LIMIT),
+                (&raised, DEFAULT_BODY_LIMIT + 10),
+                (&capped, 1000),
+            ] {
+                let case = format!("{path}, {media}, {limit}");
+                assert_eq!(status(app, path, media, limit).await, 204, "{case}");
+                assert_eq!(status(app, path, media, limit + 1).await, 413, "{case}");
+            }
+        }
+    }
 }
 
 #[tokio::test]

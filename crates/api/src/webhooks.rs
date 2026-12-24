@@ -23,6 +23,9 @@ use crate::{
     error::{fail, validation},
 };
 
+/// The most files one webhook message may carry.
+pub const FILE_COUNT_LIMIT: usize = 10;
+
 pub fn routes() -> Router<Kit> {
     Router::new()
         .route("/api/webhooks/{id}/{token}", post(unparsed_action(execute)))
@@ -383,10 +386,13 @@ async fn execute_webhook(c: &mut Ctx) -> Result {
                 files.push(Assignment::Create(upload));
             }
         }
-        if files.len() > 10 {
+        if files.len() > FILE_COUNT_LIMIT {
             return Err(fail(
                 c,
-                validation("files", "must contain at most 10 files"),
+                validation(
+                    "files",
+                    &format!("must contain at most {FILE_COUNT_LIMIT} files"),
+                ),
             ));
         }
         (input, files)
