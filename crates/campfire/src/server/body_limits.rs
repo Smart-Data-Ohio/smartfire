@@ -12,7 +12,7 @@ use campfire_db::models::workspace_invite::{InviteState, WorkspaceInvite};
 use campfire_db::models::{agent_access, channel_webhook::ChannelWebhook};
 use campfire_db::{Account, Session, Timestamp, User};
 use campfire_kit::body::{
-    DEFAULT_BODY_LIMIT, MAX_BUFFERED_BODY, MultipartFileLimits, RequestBodyLimit,
+    DEFAULT_BODY_LIMIT, MAX_BUFFERED_BODY, MultipartFileLimits, RequestBodyLimit, UnparsedForm,
 };
 use campfire_kit::{CookieJar, Kit, StatusCode};
 use campfire_mail::config::RelayAuth;
@@ -40,6 +40,9 @@ pub(crate) async fn set_body_limits(
     if let Some(body) = limits.body {
         request.extensions_mut().insert(RequestBodyLimit(body));
     }
+    if limits.unparsed {
+        request.extensions_mut().insert(UnparsedForm);
+    }
     next.run(request).await
 }
 
@@ -48,6 +51,8 @@ struct Limits {
     /// `None` keeps the default.
     body: Option<usize>,
     files: Option<MultipartFileLimits>,
+    /// Whether the route authenticates the body itself, so not even a form may be parsed first.
+    unparsed: bool,
 }
 
 /// The parts of a request the limits depend on.
@@ -59,7 +64,7 @@ struct Head {
     authorization: Option<String>,
     session_token: Option<String>,
     github_signature: Option<String>,
-    github_delivery: Option<String>,
+    github_delivery_id: Option<String>,
 }
 
 type Result<T> = campfire_kit::Result<T>;
@@ -94,7 +99,7 @@ impl Head {
             authorization: header("authorization"),
             session_token: cookies.signed("session_token"),
             github_signature: header("x-hub-signature-256"),
-            github_delivery: header("x-github-delivery"),
+            github_delivery_id: header("x-github-delivery"),
         }
     }
 
@@ -105,13 +110,25 @@ impl Head {
         if let Some(token) = self.path.strip_prefix("/rails/active_storage/disk/") {
             return Ok(Limits {
                 body: self.direct_upload(token),
-                files: None,
+                ..Limits::default()
+            });
+        }
+        // The two routes that read the body themselves; another spelling, such as one with a
+        // trailing slash, has its body parsed like any other request's.
+        if let Some(format) = self.path.strip_prefix("/github/webhooks")
+            && (format.is_empty()
+                || format.starts_with('.') && format.len() > 1 && !format.contains('/'))
+        {
+            return Ok(Limits {
+                body: self.github_delivery(),
+                unparsed: true,
+                ..Limits::default()
             });
         }
         if !self.multipart {
             return Ok(Limits {
                 body: self.payload().await?,
-                files: None,
+                ..Limits::default()
             });
         }
         let file = active_storage::upload_limit_bytes(&self.app).await? as u64;
@@ -125,6 +142,7 @@ impl Head {
                 default: Some(file),
                 fields: vec![("workspace_icon[image]".into(), 256 * 1024)],
             }),
+            unparsed: false,
         })
     }
 
@@ -144,6 +162,17 @@ impl Head {
         .and_then(|token| usize::try_from(token.content_length).ok())
     }
 
+    /// The largest payload GitHub delivers, if the headers could authenticate it.
+    fn github_delivery(&self) -> Option<usize> {
+        let signed = self.method == Method::POST
+            && self.app.config.github_webhook_secret.is_some()
+            && github_webhooks::well_formed(
+                self.github_signature.as_deref(),
+                self.github_delivery_id.as_deref().unwrap_or(""),
+            );
+        signed.then_some(github_webhooks::MAX_PAYLOAD_BYTES)
+    }
+
     /// The limit for a body that isn't a form with files, if it may pass the default.
     async fn payload(&self) -> Result<Option<usize>> {
         if self.method != Method::POST {
@@ -161,14 +190,6 @@ impl Head {
                 .await?
                 .is_some_and(|user| user.is_administrator())
                 .then_some(limit));
-        }
-        if path == "/github/webhooks" || path.starts_with("/github/webhooks.") {
-            let signed = self.app.config.github_webhook_secret.is_some()
-                && github_webhooks::well_formed(
-                    self.github_signature.as_deref(),
-                    self.github_delivery.as_deref().unwrap_or(""),
-                );
-            return Ok(signed.then_some(github_webhooks::MAX_PAYLOAD_BYTES));
         }
         if self.endpoint(&Method::POST).is_some_and(|(endpoint, _)| {
             endpoint == "action_mailbox/ingresses/relay/inbound_emails#create"

@@ -1,5 +1,7 @@
 //! Webhook signatures: the ones Smartfire sends (`Webhook#post_payload`, `app/models/webhook.rb`)
 //! and the ones GitHub sends us (`Github::WebhooksController#valid_signature?`).
+use std::io::{ErrorKind, Read};
+
 use hmac::{Hmac, Mac};
 use jiff::Timestamp;
 use sha2::Sha256;
@@ -124,14 +126,29 @@ pub fn verify_standard_signature(
 
 /// `valid_signature?(secret)`: the `X-Hub-Signature-256` header (missing is `""`) starts with
 /// `sha256=` and equals `sha256=<hex HMAC-SHA256(secret, raw body)>` exactly (so the hex is
-/// lowercase), compared in constant time.
-pub fn verify_github_signature(secret: &str, raw_body: &[u8], signature: Option<&str>) -> bool {
+/// lowercase), compared in constant time. The body is read in chunks, never held whole.
+pub fn verify_github_signature(
+    secret: &str,
+    mut raw_body: impl Read,
+    signature: Option<&str>,
+) -> std::io::Result<bool> {
     let signature = signature.unwrap_or("");
-    let expected = format!(
-        "{PREFIX}{}",
-        hmac_sha256_hex(secret.as_bytes(), &[raw_body])
-    );
-    signature.starts_with(PREFIX) && bool::from(signature.as_bytes().ct_eq(expected.as_bytes()))
+    let mut mac =
+        Hmac::<Sha256>::new_from_slice(secret.as_bytes()).expect("HMAC takes a key of any length");
+    let mut chunk = vec![0; 64 * 1024];
+    loop {
+        match raw_body.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(count) => mac.update(&chunk[..count]),
+            Err(error) if error.kind() == ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    }
+    let expected = format!("{PREFIX}{}", hex::encode(mac.finalize().into_bytes()));
+    Ok(
+        signature.starts_with(PREFIX)
+            && bool::from(signature.as_bytes().ct_eq(expected.as_bytes())),
+    )
 }
 
 #[cfg(test)]
@@ -215,6 +232,9 @@ mod tests {
 
     #[test]
     fn github_signatures_need_the_exact_prefixed_lowercase_hmac() {
+        let verify_github_signature = |secret: &str, body: &[u8], signature: Option<&str>| {
+            verify_github_signature(secret, body, signature).unwrap()
+        };
         let body = br#"{"action":"opened"}"#;
         let valid = format!("sha256={}", hmac_sha256_hex(b"secret", &[body]));
         assert!(verify_github_signature("secret", body, Some(&valid)));

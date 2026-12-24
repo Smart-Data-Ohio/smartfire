@@ -58,11 +58,24 @@ impl Fresh {
         guid: Option<&str>,
         event: Option<&str>,
     ) -> (StatusCode, String) {
+        self.send_as("application/json", method, body, signature, guid, event)
+            .await
+    }
+
+    async fn send_as(
+        &self,
+        content_type: &str,
+        method: &str,
+        body: &str,
+        signature: Option<&str>,
+        guid: Option<&str>,
+        event: Option<&str>,
+    ) -> (StatusCode, String) {
         let mut request = Request::builder()
             .method(method)
             .uri("/github/webhooks")
             .header("Host", "campfire.test")
-            .header("Content-Type", "application/json");
+            .header("Content-Type", content_type);
         for (name, value) in [
             ("X-Hub-Signature-256", signature),
             ("X-GitHub-Delivery", guid),
@@ -144,6 +157,136 @@ async fn webhook_security_authenticates_exact_raw_bytes_and_lowercase_prefix() {
         .await,
         (StatusCode::OK, String::new())
     );
+}
+
+/// A body that keeps count of how it was read.
+struct CountedBody {
+    body: std::io::Cursor<Vec<u8>>,
+    read: usize,
+    largest_read: usize,
+}
+
+impl std::io::Read for &mut CountedBody {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        self.largest_read = self.largest_read.max(buffer.len());
+        let count = self.body.read(buffer)?;
+        self.read += count;
+        Ok(count)
+    }
+}
+
+impl std::io::Seek for &mut CountedBody {
+    fn seek(&mut self, position: std::io::SeekFrom) -> std::io::Result<u64> {
+        self.body.seek(position)
+    }
+}
+
+#[test]
+fn webhook_payloads_are_loaded_only_once_their_signature_matches() {
+    use crate::integrations::github::webhooks::{Authentication, authenticate};
+
+    let payload = " ".repeat(1024 * 1024);
+    let authenticate = |signature: &str| {
+        let mut body = CountedBody {
+            body: std::io::Cursor::new(payload.clone().into_bytes()),
+            read: 0,
+            largest_read: 0,
+        };
+        let result = authenticate(Some("secret"), Some(signature), "delivery", &mut body);
+        (result.unwrap(), body)
+    };
+
+    let (result, body) = authenticate(&signature("other", &payload));
+    assert_eq!(result, Authentication::Unauthorized);
+    assert_eq!(body.read, payload.len());
+    assert!(body.largest_read <= 64 * 1024, "{}", body.largest_read);
+
+    let (result, _) = authenticate(&signature("secret", &payload));
+    assert!(result == Authentication::Accepted(payload.clone().into_bytes()));
+}
+
+#[tokio::test]
+async fn webhook_deliveries_of_any_size_need_their_own_signature() {
+    let app = Fresh::new(Some("fixture-webhook-secret")).await;
+    for padding in [0, 3 * 1024 * 1024] {
+        let body = format!("{{\"zen\":\"{}\"}}", "x".repeat(padding));
+        let guid = format!("delivery-{padding}");
+        for (secret, status) in [
+            ("other", StatusCode::UNAUTHORIZED),
+            ("fixture-webhook-secret", StatusCode::OK),
+        ] {
+            let signed = signature(secret, &body);
+            assert_eq!(
+                app.post(&body, Some(&signed), Some(&guid), Some("ping"))
+                    .await,
+                (status, String::new()),
+                "{padding}, {secret}"
+            );
+        }
+    }
+}
+
+/// These bodies would be a 400 if they were parsed.
+#[tokio::test]
+async fn webhook_forms_are_not_parsed_before_their_signature_is_checked() {
+    let app = Fresh::new(Some("fixture-webhook-secret")).await;
+    let conflicting = "a=1&a[b]=2".to_owned();
+    let long = "x".repeat(campfire_kit::params::FORM_BYTESIZE_LIMIT + 1);
+    for (content_type, body) in [
+        ("application/x-www-form-urlencoded", &conflicting),
+        ("application/x-www-form-urlencoded", &long),
+        ("multipart/form-data; boundary=B", &conflicting),
+        ("", &long),
+    ] {
+        for (secret, status) in [
+            ("other", StatusCode::UNAUTHORIZED),
+            ("fixture-webhook-secret", StatusCode::OK),
+        ] {
+            let signed = signature(secret, body);
+            let guid = format!("{content_type}{}", body.len());
+            assert_eq!(
+                app.send_as(
+                    content_type,
+                    "POST",
+                    body,
+                    Some(&signed),
+                    Some(&guid),
+                    Some("ping")
+                )
+                .await
+                .0,
+                status,
+                "{content_type}, {}, {secret}",
+                body.len()
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn webhook_paths_that_parse_the_body_have_the_default_limit() {
+    let app = Fresh::new(Some("fixture-webhook-secret")).await;
+    let body = " ".repeat(campfire_kit::body::DEFAULT_BODY_LIMIT + 1);
+    let signed = signature("fixture-webhook-secret", &body);
+    for (path, status) in [
+        ("/github/webhooks", StatusCode::OK),
+        ("/github/webhooks.json", StatusCode::OK),
+        ("/github/webhooks/", StatusCode::PAYLOAD_TOO_LARGE),
+        ("/github/webhooks.", StatusCode::PAYLOAD_TOO_LARGE),
+        ("/github/webhooks.json/", StatusCode::PAYLOAD_TOO_LARGE),
+        ("/github/webhooks.json/x", StatusCode::PAYLOAD_TOO_LARGE),
+    ] {
+        let request = Request::post(path)
+            .header("Host", "campfire.test")
+            .header("Content-Type", "application/json")
+            .header("X-Hub-Signature-256", &signed)
+            .header("X-GitHub-Delivery", path)
+            .header("X-GitHub-Event", "ping")
+            .body(Body::from(body.clone()))
+            .unwrap();
+        let response = app.router.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), status, "{path}");
+    }
 }
 
 #[tokio::test]

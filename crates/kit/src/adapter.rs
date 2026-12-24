@@ -505,7 +505,7 @@ async fn method_override(
             "multipart/mixed",
         ]
         .contains(&media),
-    };
+    } && req.extensions().get::<body::UnparsedForm>().is_none();
     let (mut parts, body) = req.into_parts();
     let body_limit = kit.body_limit(&parts.extensions);
     // Only form data can carry `_method`, so other bodies (JSON, a raw upload) are left for the

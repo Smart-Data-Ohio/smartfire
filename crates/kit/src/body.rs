@@ -47,6 +47,11 @@ const RECEIVE_BUFFER: usize = 64 * 1024;
 #[derive(Clone, Copy, Debug)]
 pub struct RequestBodyLimit(pub usize);
 
+/// Leaves a form's body for the action, like any other body, instead of parsing it before routing.
+/// The form can't carry `_method`, and an [`crate::unparsed_action`] gets it unread.
+#[derive(Clone, Copy, Debug)]
+pub struct UnparsedForm;
+
 /// Per-file limits supplied before form parsing, including pre-routing method overrides.
 #[derive(Clone, Debug, Default)]
 pub struct MultipartFileLimits {
