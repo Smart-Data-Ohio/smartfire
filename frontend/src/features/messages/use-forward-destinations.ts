@@ -47,7 +47,9 @@ export function useForwardDestinations(query: string): ForwardDestinations {
       return;
     }
 
-    setProblems((held) => new Map([...held].filter(([failed]) => failed !== asked)));
+    setProblems((held) =>
+      held.has(asked) ? new Map([...held].filter(([failed]) => failed !== asked)) : held,
+    );
 
     const timer = window.setTimeout(
       () => {

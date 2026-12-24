@@ -424,6 +424,8 @@ fn queue_replay(tx: &mut Tx<'_>, id: &str, grant: &Grant, replay: &Replay) -> Re
             queue.insert(missed.event);
         }
     }
+    // A cursor that goes back only over what was already delivered has nothing to wait for.
+    settled |= grant.cursor.is_some() && queue.is_empty();
     // In the order things happened.
     for event in queue {
         enqueue(tx, id, event)?;
