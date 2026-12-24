@@ -3,13 +3,19 @@ import type { User } from "./User";
 import type { WorkListRow } from "./WorkListRow";
 
 /**
- * `GET /api/v1/work?state=open|done|all|agents|boards` (`work_threads#index`): tracked threads
- * in the viewer's rooms, most recently updated first (`updated_at DESC, id DESC`). An unknown
- * or missing `state` is `open`. Not paged, as in the classic app. No live updates either: the
- * list refetches when it's shown again.
+ * `GET /api/v1/work?state=open|done|all|agents|boards&before=…` (`work_threads#index`): tracked
+ * threads in the viewer's rooms, most recently updated first (`updated_at DESC, id DESC`), 200
+ * at a time. An unknown or missing `state` is `open`. No live updates: the list refetches when
+ * it's shown again.
+ *
+ * `before` is the previous page's `nextCursor`; anything else is a 422 `Validation`.
  */
 export type WorkList = { threads: Array<WorkListRow>,
 /**
  * The threads' creators, once each. (Owners are whole on [`WorkFacts::owner`].)
  */
-users: Array<User>, };
+users: Array<User>,
+/**
+ * The next page's `before`; `null` on the last page.
+ */
+nextCursor: string | null, };

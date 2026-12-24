@@ -79,7 +79,8 @@ fn private_thread_followers_do_not_reveal_search_saved_activity_or_files() {
                 visible
             );
             assert_eq!(
-                crate::ChannelThread::visible_work_threads(conn, &viewer, "all")?
+                crate::ChannelThread::visible_work_threads(conn, &viewer, "all", None)?
+                    .threads
                     .iter()
                     .any(|row| row.id == thread),
                 visible

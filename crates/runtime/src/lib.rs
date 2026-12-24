@@ -3,6 +3,7 @@ pub mod active_storage;
 pub mod authentication;
 pub mod concerns;
 pub mod context;
+pub mod cursor;
 pub mod mail;
 pub mod messaging;
 pub mod presenters;

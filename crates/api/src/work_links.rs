@@ -71,26 +71,30 @@ async fn scope(c: &mut Ctx) -> Result<(ChannelThread, User)> {
 
 async fn link_form(c: &mut Ctx) -> Result {
     let (thread, _) = scope(c).await?;
+    let before = crate::cursor::before(c)?;
     let at = now(c);
-    let events = c
+    let page = c
         .app()
         .db
         .read(move |conn| {
-            Ok(
-                CalendarEvent::work_link_candidates(conn, thread.room_id, thread.id, at)?
-                    .into_iter()
-                    .map(|event| api::WorkLinkEventCandidate {
-                        id: event.id,
-                        title: event.title,
-                        starts_at: crate::dto::time(event.starts_at),
-                        time_zone: event.time_zone,
-                    })
-                    .collect(),
-            )
+            CalendarEvent::work_link_candidates(conn, thread.room_id, thread.id, at, before)
         })
         .await
         .map_err(db_error)?;
-    c.json(StatusCode::OK, &api::WorkLinkForm { events })
+    let form = api::WorkLinkForm {
+        events: page
+            .events
+            .into_iter()
+            .map(|event| api::WorkLinkEventCandidate {
+                id: event.id,
+                title: event.title,
+                starts_at: crate::dto::time(event.starts_at),
+                time_zone: event.time_zone,
+            })
+            .collect(),
+        next_cursor: page.next.map(|(at, id)| crate::cursor::encode(at, id)),
+    };
+    c.json(StatusCode::OK, &form)
 }
 
 async fn create_link(c: &mut Ctx) -> Result {

@@ -3,8 +3,11 @@
 use crate::app::AppCtx;
 use crate::concerns::{self, Before, before_actions, cast_integer, require_current_user};
 use crate::controllers::{messages, presenters::page::db_error};
-use campfire_db::{ChannelThread, Message, Room, Timeline, Timestamp};
+use campfire_db::channel_thread::{RoomThreads, ThreadCursor, ThreadPage};
+use campfire_db::{ChannelThread, Message, Room, Timeline, Timestamp, User};
 use campfire_kit::{Ctx, Error, Result, StatusCode, format};
+use campfire_runtime::cursor;
+use campfire_runtime::presenters::Presenter;
 use serde_json::{Value, json};
 
 pub async fn index(c: &mut Ctx) -> Result {
@@ -18,53 +21,53 @@ pub async fn index(c: &mut Ctx) -> Result {
         .get("state")
         .and_then(|value| value.to_s())
         .unwrap_or_default();
-    let (room_id, board, now) = (room.id, room.board(), Timestamp::from_jiff(c.now()));
-    let viewer_id = require_current_user(c)?.id;
-    let threads = c
-        .app()
-        .db
-        .read(move |conn| {
-            let threads = if state == "closed" {
-                ChannelThread::effectively_closed_for_room(conn, room_id, now)?
-            } else {
-                ChannelThread::for_room(conn, room_id)?
-            };
-            let threads = threads
-                .into_iter()
-                .map(|thread| Ok(thread.readable_by(conn, viewer_id)?.then_some(thread)))
-                .collect::<campfire_db::Result<Vec<_>>>()?
-                .into_iter()
-                .flatten();
-            Ok(threads
-                .filter(|thread| match state.as_str() {
-                    "all" | "closed" => true,
-                    "locked" => thread.locked_at.is_some(),
-                    "work" | "working" => {
-                        thread.work() && thread.work_status.as_deref() != Some("done")
-                    }
-                    "done" | "completed" => thread.work_status.as_deref() == Some("done"),
-                    _ => {
-                        thread.closed_at.is_none()
-                            && thread.locked_at.is_none()
-                            && (board || thread.auto_archive_at() > now)
-                    }
-                })
-                .collect::<Vec<_>>())
-        })
-        .await
-        .map_err(db_error)?;
-    let viewer = require_current_user(c)?.clone();
-    let base = c.url_for("");
     if c.format()? == Some(&format::JSON) {
         c.no_store();
         c.set_header("pragma", "no-cache");
     }
     if *c.respond_to(&[&format::HTML, &format::JSON])? == format::JSON {
-        let payload = messages::present(c, move |p| Ok(json!({"threads": threads.iter()
-            .map(|thread| messages::payload::thread(p, thread, &viewer, &base)).collect::<campfire_db::Result<Vec<_>>>()?}))).await?;
+        let shown = match state.as_str() {
+            "all" => RoomThreads::All,
+            "closed" => RoomThreads::Closed,
+            "locked" => RoomThreads::Locked,
+            "work" | "working" => RoomThreads::Working,
+            "done" | "completed" => RoomThreads::Done,
+            _ => RoomThreads::Active,
+        };
+        let (room_id, now) = (room.id, Timestamp::from_jiff(c.now()));
+        let viewer = require_current_user(c)?.clone();
+        let before = before(c);
+        let base = c.url_for("");
+        let payload = messages::present(c, move |p| {
+            let page =
+                ChannelThread::page_for_room(p.conn, room_id, viewer.id, shown, now, before)?;
+            page_payload(p, &page, &viewer, &base)
+        })
+        .await?;
         return render_json(c, StatusCode::OK, &payload);
     }
     campfire_runtime::navigation::redirect(c).await
+}
+
+/// The `before` cursor of a thread or work list: the previous page's `next_cursor`. Anything
+/// else starts from the top, as an unknown `state` falls back to the default one.
+pub(super) fn before(c: &Ctx) -> Option<ThreadCursor> {
+    c.param_str("before").and_then(cursor::decode)
+}
+
+/// A page of either list. `next_cursor` is there only when another page follows.
+pub(super) fn page_payload(
+    p: &Presenter<'_>,
+    page: &ThreadPage,
+    viewer: &User,
+    base: &str,
+) -> campfire_db::Result<Value> {
+    let mut payload =
+        json!({"threads": messages::payload::thread_rows(p, &page.threads, viewer, base)?});
+    if let Some((at, id)) = page.next {
+        payload["next_cursor"] = cursor::encode(at, id).into();
+    }
+    Ok(payload)
 }
 
 pub async fn show(c: &mut Ctx) -> Result {

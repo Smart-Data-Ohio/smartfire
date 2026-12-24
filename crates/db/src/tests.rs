@@ -80,6 +80,7 @@ mod huddle_ring_revocation_test;
 mod huddle_user_limit_test;
 mod keyword_alert_test;
 mod length_limits_test;
+mod list_pages_test;
 mod mail_merge_test;
 mod membership_test;
 mod message_activity_test;

@@ -371,9 +371,9 @@ fn owner_user(mut value: Value, owner: &User) -> Value {
     value
 }
 
-/// Work index JSON uses one association snapshot for the entire page. The serializer
+/// The thread and work indexes' JSON uses one association snapshot for the entire page. The serializer
 /// below is shared with ordinary thread reads so their response shapes stay identical.
-pub fn work_threads(
+pub fn thread_rows(
     p: &Presenter<'_>,
     threads: &[ChannelThread],
     viewer: &User,

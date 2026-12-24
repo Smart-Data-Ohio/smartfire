@@ -30,6 +30,7 @@ use crate::time::Timestamp;
 mod access;
 mod agent_work;
 mod board;
+mod listing;
 mod tag_assignment;
 mod work;
 mod work_listing;
@@ -39,6 +40,7 @@ pub use access::{
 };
 pub use agent_work::{AgentWorkChanges, normalized_tag_value, tag_names_from_value};
 pub use board::{BOARD_POSTS_MAX_PAGE, BOARD_POSTS_PER_PAGE, WorkOwners, board_page_number};
+pub use listing::{RoomThreads, THREADS_PER_PAGE, ThreadCursor, ThreadPage};
 pub use work::{WORK_UPDATE_FORBIDDEN, WorkChanges, normalize_owner_id};
 pub use work_listing::{WorkReadFacts, WorkReadPermissions};
 
@@ -269,73 +271,6 @@ impl ChannelThread {
             params![room_id, creator_id, client_post_id],
             Self::from_row,
         )
-    }
-
-    /// `room.channel_threads.ordered`: most recently active first.
-    pub fn for_room(conn: &Connection, room_id: i64) -> Result<Vec<Self>> {
-        query_all(
-            conn,
-            r#"SELECT "channel_threads".* FROM "channel_threads" WHERE "channel_threads"."room_id" = ? ORDER BY "channel_threads"."last_activity_at" DESC, "channel_threads"."id" DESC"#,
-            [room_id],
-            Self::from_row,
-        )
-    }
-
-    /// Preload the forward picker's threads in one query, retaining each room's ordering.
-    pub fn for_rooms(conn: &Connection, room_ids: &[i64]) -> Result<Vec<Self>> {
-        if room_ids.is_empty() {
-            return Ok(Vec::new());
-        }
-        query_all(
-            conn,
-            "SELECT * FROM channel_threads WHERE room_id IN (SELECT value FROM json_each(?)) ORDER BY last_activity_at DESC, id DESC",
-            [serde_json::json!(room_ids).to_string()],
-            Self::from_row,
-        )
-    }
-
-    /// Resolve the forward picker's access in the same query as its thread records.
-    pub fn readable_for_rooms(
-        conn: &Connection,
-        room_ids: &[i64],
-        viewer: i64,
-    ) -> Result<Vec<Self>> {
-        if room_ids.is_empty() {
-            return Ok(Vec::new());
-        }
-        query_all(
-            conn,
-            &format!(
-                "SELECT * FROM channel_threads WHERE room_id IN (SELECT value FROM json_each(?1)) AND {} ORDER BY last_activity_at DESC, id DESC",
-                readable_by_sql("channel_threads.id", "?2")
-            ),
-            params![serde_json::json!(room_ids).to_string(), viewer],
-            Self::from_row,
-        )
-    }
-
-    /// `room.channel_threads.active.ordered`: neither closed nor locked (stale ones included:
-    /// `status` reads them as closed).
-    pub fn active_for_room(conn: &Connection, room_id: i64) -> Result<Vec<Self>> {
-        query_all(
-            conn,
-            r#"SELECT "channel_threads".* FROM "channel_threads" WHERE "channel_threads"."room_id" = ? AND "channel_threads"."closed_at" IS NULL AND "channel_threads"."locked_at" IS NULL ORDER BY "channel_threads"."last_activity_at" DESC, "channel_threads"."id" DESC"#,
-            [room_id],
-            Self::from_row,
-        )
-    }
-
-    /// `room.channel_threads.effectively_closed.ordered`: closed (locked ones too), or stale
-    /// outside boards.
-    pub fn effectively_closed_for_room(
-        conn: &Connection,
-        room_id: i64,
-        now: Timestamp,
-    ) -> Result<Vec<Self>> {
-        let sql = format!(
-            r#"SELECT "channel_threads".* FROM "channel_threads" WHERE "channel_threads"."room_id" = ? AND ("channel_threads"."closed_at" IS NOT NULL OR ("channel_threads"."closed_at" IS NULL AND "channel_threads"."locked_at" IS NULL AND "channel_threads"."room_id" NOT IN (SELECT "rooms"."id" FROM "rooms" WHERE "rooms"."type" = 'Rooms::Board') AND ({STALE_SQL}))) ORDER BY "channel_threads"."last_activity_at" DESC, "channel_threads"."id" DESC"#
-        );
-        query_all(conn, &sql, params![room_id, now.to_db()], Self::from_row)
     }
 
     /// `user.followed_threads`: the threads a user has a thread membership in, in live rooms.

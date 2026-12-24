@@ -65,7 +65,33 @@ pub struct ChannelEvent {
     pub series: bool,
 }
 
-/// `GET /api/v1/rooms/:roomId/events`. Series are grouped exactly as on the classic list.
+/// How many events each section of the list has over all its pages; a series counts once among
+/// the upcoming ones, as it's listed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct EventTotals {
+    pub upcoming: i64,
+    pub past: i64,
+    pub cancelled: i64,
+}
+
+/// Each section's next page, as its `before`; `null` when the section has no more.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct EventCursors {
+    pub upcoming: Option<String>,
+    pub past: Option<String>,
+    pub cancelled: Option<String>,
+}
+
+/// `GET /api/v1/rooms/:roomId/events`: the first 100 events of each section, the upcoming ones
+/// soonest first and the others latest first. Series are grouped exactly as on the classic list.
+///
+/// `?section=upcoming|past|cancelled&before=…` answers that section's next page and leaves the
+/// other two empty. `before` is the section's cursor in `nextCursors`; anything else, or a
+/// `before` without a `section`, is a 422 `Validation`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -77,6 +103,8 @@ pub struct EventList {
     pub upcoming: Vec<ChannelEvent>,
     pub past: Vec<ChannelEvent>,
     pub cancelled: Vec<ChannelEvent>,
+    pub totals: EventTotals,
+    pub next_cursors: EventCursors,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

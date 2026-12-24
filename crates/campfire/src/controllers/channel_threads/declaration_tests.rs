@@ -42,10 +42,8 @@ async fn closed_listing_uses_one_thread_query_including_locked_and_stale_without
     let selects = captured
         .iter()
         .filter(|sql| {
-            let sql = sql.to_lowercase();
-            sql.starts_with("select \"channel_threads\".* from \"channel_threads\"")
-                || sql.starts_with("select * from \"channel_threads\"")
-                || sql.starts_with("select * from channel_threads")
+            sql.to_lowercase()
+                .contains(" from channel_threads where room_id=")
         })
         .collect::<Vec<_>>();
     assert_eq!(selects.len(), 1, "{selects:#?}");

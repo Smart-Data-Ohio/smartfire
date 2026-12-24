@@ -24,7 +24,6 @@ pub struct PageEvent {
     pub recurrence_label: Option<String>,
     pub recurrence_phrase: Option<String>,
     pub recurrence_until: Option<String>,
-    pub remaining: Option<i64>,
     pub manageable: bool,
     pub respondable: bool,
     pub current_response: Option<String>,
@@ -35,13 +34,17 @@ pub struct PageEvent {
     pub calendar_copy: bool,
     pub attendances: Vec<AttendeeView>,
 }
-#[derive(Clone, Debug, serde::Deserialize)]
-pub struct IndexView {
-    pub room_id: i64,
-    pub room_name: String,
-    pub upcoming: Vec<PageEvent>,
-    pub past: Vec<PageEvent>,
-    pub cancelled: Vec<PageEvent>,
+/// What the event list shows of an event.
+#[derive(Clone, Debug)]
+pub struct ListedEvent {
+    pub card: CardView,
+    pub venue: Option<VenueView>,
+    pub going: i64,
+    pub maybe: i64,
+    pub declined: i64,
+    pub recurrence_label: Option<String>,
+    /// The occurrences still to come, on the row that stands for a series.
+    pub remaining: Option<i64>,
 }
 #[derive(Clone, Debug, serde::Deserialize)]
 pub struct ShowView {
@@ -78,7 +81,7 @@ impl AttendeeView {
     }
 }
 
-impl PageEvent {
+impl ListedEvent {
     pub fn zone_label(&self) -> String {
         let z = crate::time::Zone::for_user(Some(&self.card.time_zone));
         let mut t = self.card.starts_at.format(&z, "%-I:%M %p");
@@ -87,6 +90,20 @@ impl PageEvent {
             t.push_str(&end.format(&z, "%-I:%M %p"));
         }
         format!("({t} {})", self.card.starts_at.format(&z, "%Z"))
+    }
+}
+
+impl PageEvent {
+    pub fn listed(&self) -> ListedEvent {
+        ListedEvent {
+            card: self.card.clone(),
+            venue: self.venue.clone(),
+            going: self.going,
+            maybe: self.maybe,
+            declined: self.declined,
+            recurrence_label: self.recurrence_label.clone(),
+            remaining: None,
+        }
     }
     pub fn counts(&self, which: &str) -> String {
         match which {
@@ -100,14 +117,5 @@ impl PageEvent {
     }
     pub fn edit_path(&self) -> String {
         format!("{}/edit", self.card.path())
-    }
-}
-
-impl IndexView {
-    pub fn path(&self) -> String {
-        format!("/rooms/{}/events", self.room_id)
-    }
-    pub fn room_path(&self) -> String {
-        format!("/rooms/{}", self.room_id)
     }
 }

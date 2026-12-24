@@ -1657,17 +1657,32 @@ pub fn thread_status(
     }
 }
 
+/// Threads the forward picker's first page offers for each room, and for all of them together:
+/// someone in many rooms gets fewer of each, down to `FORWARD_THREADS_MIN`.
+const FORWARD_THREADS: i64 = 50;
+const FORWARD_THREADS_TOTAL: i64 = 2_000;
+const FORWARD_THREADS_MIN: i64 = 5;
+
+/// What the forward picker asks for: names that contain `query`, and one room's next threads.
+#[derive(Default)]
+pub struct ForwardSearch {
+    pub query: String,
+    pub room_id: Option<i64>,
+    pub before: Option<campfire_db::channel_thread::ThreadCursor>,
+}
+
 /// `message_forwards#destinations`: the viewer's rooms except boards, sorted by lowercased name,
-/// with each room's unlocked threads. A direct room is named by its other members.
+/// with a page of each room's unlocked threads. A direct room is named by its other members. In
+/// a search, a room whose name matches has all its threads, and any other only the matching ones.
 pub fn forward_destinations(
     conn: &Connection,
     viewer: &User,
+    search: &ForwardSearch,
     now: Timestamp,
 ) -> Result<api::ForwardDestinationList> {
     let mut rooms = Room::for_user(conn, viewer.id)?;
+    rooms.retain(|room| !room.board() && search.room_id.is_none_or(|id| id == room.id));
     rooms.sort_by_cached_key(|room| room.name.as_ref().map(|name| name.to_ascii_lowercase()));
-    let ids: Vec<i64> = rooms.iter().map(|room| room.id).collect();
-    let threads = campfire_db::ChannelThread::readable_for_rooms(conn, &ids, viewer.id)?;
     let mut direct_names = HashMap::<i64, Vec<String>>::new();
     let mut statement = conn.prepare_cached(
         "SELECT memberships.room_id AS member_room_id, users.* FROM memberships \
@@ -1691,9 +1706,8 @@ pub fn forward_destinations(
             direct_names.entry(room).or_default().push(name);
         }
     }
-    let destinations = rooms
-        .iter()
-        .filter(|room| !room.board())
+    let named: Vec<(Room, String)> = rooms
+        .into_iter()
         .map(|room| {
             let name = if room.direct() {
                 let names = direct_names.get(&room.id).map_or(&[][..], Vec::as_slice);
@@ -1706,21 +1720,51 @@ pub fn forward_destinations(
             } else {
                 room.name.clone().unwrap_or_default()
             };
-            let threads = threads
-                .iter()
-                .filter(|thread| thread.room_id == room.id && thread.locked_at.is_none())
-                .map(|thread| api::ForwardThread {
-                    id: thread.id,
-                    name: thread.name.clone(),
-                    status: thread_status(thread.status_in_room(room, now)),
-                })
-                .collect();
-            api::ForwardDestination {
+            (room, name)
+        })
+        .collect();
+    let query = search.query.trim().to_lowercase();
+    let (whole, partial): (Vec<_>, Vec<_>) = named
+        .iter()
+        .partition(|(_, name)| name.to_lowercase().contains(&query));
+    let ids = |rooms: Vec<&(Room, String)>| rooms.iter().map(|(room, _)| room.id).collect();
+    let (whole, partial): (Vec<i64>, Vec<i64>) = (ids(whole), ids(partial));
+    let limit = (FORWARD_THREADS_TOTAL / (named.len() as i64).max(1))
+        .clamp(FORWARD_THREADS_MIN, FORWARD_THREADS);
+    let threads = |rooms: &[i64], query| {
+        campfire_db::ChannelThread::forwardable_for_rooms(
+            conn,
+            rooms,
+            viewer.id,
+            query,
+            search.before,
+            limit,
+        )
+    };
+    let mut pages = threads(&whole, None)?;
+    pages.extend(threads(&partial, Some(&query))?);
+    let destinations = named
+        .into_iter()
+        .filter_map(|(room, name)| {
+            let page = pages.remove(&room.id);
+            if page.is_none() && partial.contains(&room.id) {
+                return None;
+            }
+            let (threads, next) = page.map_or((Vec::new(), None), |page| (page.threads, page.next));
+            Some(api::ForwardDestination {
                 room_id: room.id,
                 name,
                 direct: room.direct(),
-                threads,
-            }
+                threads: threads
+                    .into_iter()
+                    .map(|thread| api::ForwardThread {
+                        id: thread.id,
+                        status: thread_status(thread.status_in_room(&room, now)),
+                        name: thread.name,
+                    })
+                    .collect(),
+                next_cursor: next.map(|(at, id)| crate::cursor::encode(at, id)),
+            })
         })
         .collect();
     Ok(api::ForwardDestinationList { destinations })
@@ -1867,54 +1911,36 @@ pub(crate) fn thread_detail(
     Ok((detail, fetches))
 }
 
-/// `GET /api/v1/rooms/:id/threads`: `channel_threads#index`'s filters, most recently active
-/// first, with the viewer's memberships and the creators.
+/// `GET /api/v1/rooms/:id/threads`: a page of `channel_threads#index`'s filters, most recently
+/// active first, with the viewer's memberships and the creators.
 pub fn thread_list(
     conn: &Connection,
     secrets: &Secrets,
     viewer_id: i64,
     room: &Room,
     filter: api::ThreadFilter,
+    before: Option<campfire_db::channel_thread::ThreadCursor>,
     now: Timestamp,
 ) -> Result<api::ThreadList> {
-    use campfire_db::ChannelThread;
-    let threads: Vec<ChannelThread> = match filter {
-        api::ThreadFilter::Closed => {
-            ChannelThread::effectively_closed_for_room(conn, room.id, now)?
-        }
-        api::ThreadFilter::All => ChannelThread::for_room(conn, room.id)?,
-        api::ThreadFilter::Locked => ChannelThread::for_room(conn, room.id)?
-            .into_iter()
-            .filter(|thread| thread.locked_at.is_some())
-            .collect(),
-        api::ThreadFilter::Active => ChannelThread::for_room(conn, room.id)?
-            .into_iter()
-            .filter(|thread| {
-                thread.closed_at.is_none()
-                    && thread.locked_at.is_none()
-                    && (room.board() || thread.auto_archive_at() > now)
-            })
-            .collect(),
+    use campfire_db::channel_thread::RoomThreads;
+    let shown = match filter {
+        api::ThreadFilter::Active => RoomThreads::Active,
+        api::ThreadFilter::Closed => RoomThreads::Closed,
+        api::ThreadFilter::Locked => RoomThreads::Locked,
+        api::ThreadFilter::All => RoomThreads::All,
+        api::ThreadFilter::Following => RoomThreads::Following,
     };
-    let threads = threads
-        .into_iter()
-        .map(|thread| {
-            thread
-                .readable_by(conn, viewer_id)
-                .map(|readable| readable.then_some(thread))
-        })
-        .collect::<Result<Vec<_>>>()?
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>();
+    let page =
+        campfire_db::ChannelThread::page_for_room(conn, room.id, viewer_id, shown, now, before)?;
     Ok(api::ThreadList {
         users: users(
             conn,
             secrets,
-            threads.iter().map(|thread| thread.creator_id),
+            page.threads.iter().map(|thread| thread.creator_id),
             now,
         )?,
-        threads: thread_summaries(conn, secrets, viewer_id, room, &threads, now)?,
+        threads: thread_summaries(conn, secrets, viewer_id, room, &page.threads, now)?,
+        next_cursor: page.next.map(|(at, id)| crate::cursor::encode(at, id)),
     })
 }
 

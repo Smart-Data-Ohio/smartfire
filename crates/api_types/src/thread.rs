@@ -130,10 +130,15 @@ pub enum ThreadFilter {
     Closed,
     Locked,
     All,
+    /// The threads the viewer's membership follows with `everything`, whatever their state.
+    Following,
 }
 
-/// `GET /api/v1/rooms/:id/threads?state=active|closed|locked|all` (`channel_threads#index`):
-/// the room's threads, most recently active first (`last_activity_at DESC, id DESC`). No paging.
+/// `GET /api/v1/rooms/:id/threads?state=active|closed|locked|all|following&before=…`
+/// (`channel_threads#index`): the room's threads the viewer can read, most recently active first
+/// (`last_activity_at DESC, id DESC`), 200 at a time.
+///
+/// `before` is the previous page's `nextCursor`; anything else is a 422 `Validation`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -141,6 +146,8 @@ pub struct ThreadList {
     pub threads: Vec<ThreadSummary>,
     /// The threads' creators, once each.
     pub users: Vec<User>,
+    /// The next page's `before`; `null` on the last page.
+    pub next_cursor: Option<String>,
 }
 
 /// What the viewer may do to a thread (`thread_with_facts`' permissions). A moderator is an
