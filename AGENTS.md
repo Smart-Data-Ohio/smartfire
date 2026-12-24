@@ -72,9 +72,8 @@ builds the SPA in a Node stage; the runtime image has no Node. Oxlint restricts 
 
 CI for this tree is `.github/workflows/rust.yml`. `Rust port` reports on every PR and main
 push. `Rust changes` skips its build jobs for unrelated PRs; the aggregate still succeeds.
-Every ordinary nextest test and runnable doctest is required. One job builds the tests as a
-nextest archive and four partitions run it; those, the frozen-seed check, and
-clippy/binaries/doctests feed that aggregate.
+Every ordinary nextest test and runnable doctest is required. Two nextest partitions,
+the frozen-seed check, and clippy/binaries/doctests feed that aggregate.
 `ci/cargo.sh` uses the Dockerfile's toolchain/media and mold, and the CI-only
 `ci/cargo-config.toml`; local builds retain their normal linker and profile.
 `.github/actions/rust-setup` restores the committed seeds and the toolchain image.

@@ -41,8 +41,7 @@ Blacksmith keeps its runners' `actions/cache` entries in its own store.
 | Job | Work |
 | --- | --- |
 | Rust seeds | Verify the committed seeds against their manifest and schema. |
-| Rust test build | Compile every ordinary workspace test once, with `ci/llvm.toml` so panic-recovery tests can unwind. Upload them as a nextest archive with the complete test list. |
-| Rust tests (1/4) to (4/4) | Run the archive in four nextest partitions. These jobs compile nothing. |
+| Rust tests (1/2), Rust tests (2/2) | Run every ordinary workspace test in two nextest partitions. Both use `ci/llvm.toml` so panic-recovery tests can unwind. |
 | Rust clippy, binaries and doctests | Run CI helper tests, clippy, generated TypeScript checks, the production-input binary build and runnable doctests. |
 | Rust port | Require all selected jobs to succeed and reconcile the shards' JUnit receipts with the complete nextest list. |
 

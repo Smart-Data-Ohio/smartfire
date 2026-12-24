@@ -9,7 +9,7 @@ name: Rust
 # nothing is pushed or published. Deploys stay behind the manual Deploy to GCP workflow, which
 # requires a successful main push run for Rust candidates.
 #
-# One job builds the tests and parallel shards run them. "Rust port" requires every shard and prerequisite to succeed
+# Tests run in parallel shards. "Rust port" requires every shard and prerequisite to succeed
 # and checks their receipts against the complete test list.
 
 on:
@@ -209,10 +209,10 @@ jobs:
       - name: Check the committed seeds
         run: python3 parity/bin/frozen-seeds check
 
-  # Compiling the workspace's tests takes longer than running a shard of them, so one job builds
-  # them and hands every shard the same nextest archive. LLVM lets the panic-recovery tests unwind.
-  test_build:
-    name: Rust test build
+  # Every ordinary test runs in two round-robin partitions. LLVM lets the panic-recovery
+  # tests unwind within these same shards.
+  test:
+    name: Rust tests (${{ matrix.shard }})
     needs: [source, changes]
     if: needs.changes.outputs.rust == 'true'
     runs-on: blacksmith-8vcpu-ubuntu-2404
@@ -221,83 +221,11 @@ jobs:
     permissions:
       contents: read
       packages: read
-    timeout-minutes: 30
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.source.outputs.sha }}
-          persist-credentials: false
-
-      - name: Prepare shared Rust CI inputs
-        id: setup
-        uses: ./.github/actions/rust-setup # zizmor: ignore[self-repository] -- setup must follow the selected checkout, including a manual PR ref
-        with:
-          parity: none
-          cargo-cache: tests
-
-      - name: Build the test archive
-        run: |
-          bash ci/cargo.sh nextest archive --config ci/llvm.toml --locked --workspace --exclude html5ever \
-            --profile ci --archive-file target/nextest.tar.zst
-
-      # What the shards together must run. `Rust port` checks their receipts against this
-      # unpartitioned list.
-      - name: List the tests the shards must run
-        shell: bash
-        run: |
-          mkdir -p "$RUNNER_TEMP/results"
-          bash ci/cargo.sh nextest list --config ci/llvm.toml --locked --message-format json \
-            --workspace --exclude html5ever --profile ci \
-            > "$RUNNER_TEMP/results/list-shards.json"
-
-      - name: Share the test archive
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          overwrite: true
-          name: rust-archive-${{ needs.source.outputs.sha }}
-          path: target/nextest.tar.zst
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 3
-
-      - name: Retain the test list
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          overwrite: true
-          name: rust-tests-list-${{ needs.source.outputs.sha }}
-          path: ${{ runner.temp }}/results/
-          if-no-files-found: error
-
-      - name: Keep only dependency artifacts for the cache
-        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.setup.outputs.cargo-cache-hit != 'true' }}
-        run: python3 ci/prune-target.py target
-
-      - name: Save cargo registry and target
-        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.setup.outputs.cargo-cache-hit != 'true' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            .cargo-home/registry
-            target
-          key: ${{ steps.setup.outputs.cargo-cache-key }}
-
-  # Every ordinary test runs in round-robin partitions of that archive.
-  test:
-    name: Rust tests (${{ matrix.shard }}/${{ strategy.job-total }})
-    needs: [source, changes, test_build]
-    if: needs.changes.outputs.rust == 'true'
-    runs-on: blacksmith-8vcpu-ubuntu-2404
-    env:
-      CI_SOURCE_SHA: ${{ needs.source.outputs.sha }}
-    permissions:
-      contents: read
-      packages: read
-    timeout-minutes: 30
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: ["1/2", "2/2"]
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -310,13 +238,7 @@ jobs:
         uses: ./.github/actions/rust-setup # zizmor: ignore[self-repository] -- setup must follow the selected checkout, including a manual PR ref
         with:
           parity: seeds
-          free-disk: 'false'
-
-      - name: Fetch the test archive
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: rust-archive-${{ needs.source.outputs.sha }}
-          path: target/archive
+          cargo-cache: tests
 
       # Capture all failures and keep running; the explicit gate below then makes missing
       # seeds and failed tests fail the job.
@@ -325,15 +247,26 @@ jobs:
         continue-on-error: true
         shell: bash
         env:
-          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+          SHARD: ${{ matrix.shard }}
         run: |
           status=0
-          bash ci/cargo.sh nextest run --archive-file target/archive/nextest.tar.zst --workspace-remap "$PWD" \
+          bash ci/cargo.sh nextest run --config ci/llvm.toml --locked --workspace --exclude html5ever \
             --profile ci -j "$(nproc)" --no-fail-fast --no-tests fail --partition "slice:$SHARD" 2>&1 |
             tee "$RUNNER_TEMP/nextest.log" || status=$?
           mkdir -p "$RUNNER_TEMP/results"
           cp target/nextest/ci/junit.xml "$RUNNER_TEMP/results/junit-${SHARD/\//of}.xml"
           exit "$status"
+
+      # What the shards together must run, listed from the workspace harnesses compiled above.
+      # `Rust port` checks their receipts against this unpartitioned list.
+      - name: List the tests the shards must run
+        if: ${{ !cancelled() && matrix.shard == '1/2' }}
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/results"
+          bash ci/cargo.sh nextest list --config ci/llvm.toml --locked --message-format json \
+            --workspace --exclude html5ever --profile ci \
+            > "$RUNNER_TEMP/results/list-shards.json"
 
       - name: Retain test results
         if: ${{ !cancelled() }}
@@ -349,6 +282,19 @@ jobs:
         run: |
           echo '::error::Rust tests failed; see the Tests step log.'
           exit 1
+
+      - name: Keep only dependency artifacts for the cache
+        if: ${{ matrix.shard == '1/2' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.setup.outputs.cargo-cache-hit != 'true' }}
+        run: python3 ci/prune-target.py target
+
+      - name: Save cargo registry and target
+        if: ${{ matrix.shard == '1/2' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.setup.outputs.cargo-cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .cargo-home/registry
+            target
+          key: ${{ steps.setup.outputs.cargo-cache-key }}
 
   clippy:
     name: Rust clippy, binaries and doctests
@@ -448,7 +394,7 @@ jobs:
   rust:
     # Required by name in the branch ruleset, and deploy-gcp.yml looks this job up by name too.
     name: Rust port
-    needs: [source, changes, seeds, test_build, test, clippy]
+    needs: [source, changes, seeds, test, clippy]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     env:
@@ -499,7 +445,7 @@ jobs:
           shopt -s nullglob
           args=()
           results="$RUNNER_TEMP/results"
-          shards=("$results"/junit-*of*.xml)
+          shards=("$results"/junit-*of2.xml)
           for path in "${shards[@]}"; do args+=(--junit "$path"); done
           args+=(--doc-log "$results/db-doc.log" --doc-log "$results/workspace-doc.log")
           # Each listed test passed exactly once, each #[ignore] test was reported, and libtest
