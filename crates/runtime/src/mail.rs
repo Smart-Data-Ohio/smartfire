@@ -60,6 +60,7 @@ pub async fn relay(c: &mut Ctx) -> Result {
     .map_err(Error::internal)?;
     Ok(c.head(StatusCode::NO_CONTENT))
 }
+/// Send one queued account mail. One to an account that is no longer active is discarded.
 async fn delivery(app: App, job: DeliveryJob, execution: campfire_jobs::Execution) -> JobResult {
     let Some(settings) = &app.mail.config.smtp else {
         return Ok(Outcome::Done);
@@ -68,7 +69,7 @@ async fn delivery(app: App, job: DeliveryJob, execution: campfire_jobs::Executio
         Notification::OAuthRefreshReuse { user_id } => {
             let user = app
                 .db
-                .read(move |conn| User::find(conn, user_id))
+                .read(move |conn| User::find_active(conn, user_id))
                 .await
                 .map_err(crate::queue::discard_missing)?;
             outbound::oauth_refresh_reuse(
@@ -82,7 +83,7 @@ async fn delivery(app: App, job: DeliveryJob, execution: campfire_jobs::Executio
         Notification::Lockout { user_id } => {
             let user = app
                 .db
-                .read(move |conn| User::find(conn, user_id))
+                .read(move |conn| User::find_active(conn, user_id))
                 .await
                 .map_err(crate::queue::discard_missing)?;
             outbound::lockout_notice(&outbound::User {
@@ -105,7 +106,7 @@ async fn delivery(app: App, job: DeliveryJob, execution: campfire_jobs::Executio
         Notification::NewSignIn { activity_item_id } => {
             let item = app.db.read(move |conn| {
                 let row = conn.query_row("SELECT user_id, source_id, source_type, created_at FROM activity_items WHERE id = ?", [activity_item_id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?, r.get::<_, Timestamp>(3)?))).optional()?.ok_or(campfire_db::Error::RecordNotFound("ActivityItem"))?;
-                let user = User::find(conn, row.0)?;
+                let user = User::find_active(conn, row.0)?;
                 if row.2 != "Session" {return Ok(None);}
                 let ua = conn.query_row("SELECT user_agent FROM sessions WHERE id = ?", [row.1], |r| r.get::<_, Option<String>>(0)).optional()?;
                 let Some(ua) = ua else {return Ok(None);};

@@ -79,6 +79,7 @@ static BEFORE_PROFILE_READ: Holds = Mutex::new(None);
 static BEFORE_APPROVAL_PAGE_SNAPSHOT: Holds<(PathBuf, i64)> = Mutex::new(None);
 static AFTER_APPROVAL_PAGE_READ: Holds = Mutex::new(None);
 static BEFORE_EMAIL_ADDRESS_WRITE: Holds<(PathBuf, i64)> = Mutex::new(None);
+static BEFORE_SIGN_IN_LINK: Holds<(PathBuf, i64)> = Mutex::new(None);
 
 fn hold<K: Eq + std::hash::Hash>(holds: &Holds<K>, id: K) -> WriteHold {
     let held = WriteHold {
@@ -116,6 +117,15 @@ pub fn hold_before_email_address_write(database: &Path, user_id: i64) -> WriteHo
 
 pub(crate) async fn before_email_address_write(database: &Path, user_id: i64) {
     wait(&BEFORE_EMAIL_ADDRESS_WRITE, (database.to_owned(), user_id)).await;
+}
+
+/// Holds the next sign-in link this account makes after its request authorization.
+pub fn hold_before_sign_in_link(database: &Path, issuer_id: i64) -> WriteHold {
+    hold(&BEFORE_SIGN_IN_LINK, (database.to_owned(), issuer_id))
+}
+
+pub(crate) async fn before_sign_in_link(database: &Path, issuer_id: i64) {
+    wait(&BEFORE_SIGN_IN_LINK, (database.to_owned(), issuer_id)).await;
 }
 
 /// Holds the next `PATCH /api/v1/room_categories/:id` of this category just before its write

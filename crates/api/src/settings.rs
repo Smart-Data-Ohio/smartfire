@@ -22,11 +22,12 @@ use campfire_people::controllers::{
     qr_code, two_factor,
     users::push_subscriptions::{self, test_notifications},
 };
-use campfire_runtime::authentication;
+use campfire_runtime::authentication::{self, CurrentBrowser};
 use campfire_runtime::concerns::{self, Authentication, Before, current_session};
 use campfire_runtime::context::db_error;
 use campfire_runtime::presenters::attachments::{self, Assignment, Record};
 use campfire_runtime::presenters::{self, profile_sections};
+use campfire_runtime::transfer_links;
 use serde::de::DeserializeOwned;
 
 use crate::dto::time;
@@ -619,6 +620,7 @@ async fn write_profile(
 ) -> Result<()> {
     let audit = audit_context(c)?;
     let session_id = current_session(c).map(|session| session.id);
+    let push_endpoint = concerns::current_push_endpoint(c);
     let saved = c
         .app()
         .db
@@ -629,7 +631,10 @@ async fn write_profile(
                 &mut user,
                 changes,
                 audit_email_change,
-                session_id,
+                CurrentBrowser {
+                    session_id,
+                    push_endpoint: push_endpoint.as_deref(),
+                },
                 false,
                 &audit,
             )? {
@@ -671,35 +676,25 @@ async fn save_profile(c: &mut Ctx) -> Result {
         .email_address
         .as_deref()
         .is_some_and(|email| user.email_change_requested(email));
-    if email_change_requested {
-        let password = update.current_password.clone();
-        let missing = password
-            .as_deref()
-            .is_none_or(campfire_richtext::ruby::is_blank);
-        let existing = user.clone();
-        let confirmed = tokio::task::spawn_blocking(move || {
-            existing.current_password_confirmed(&password.unwrap_or_default())
-        })
-        .await
-        .map_err(Error::internal)?;
-        if !confirmed {
-            let message = if missing {
-                "is required to change your email address"
-            } else {
-                "is incorrect"
-            };
+    // `password=` ignores an empty password.
+    let new_password = update.password.filter(|password| !password.is_empty());
+    let current_password = update
+        .current_password
+        .filter(|password| !campfire_richtext::ruby::is_blank(password));
+    if email_change_requested || new_password.is_some() {
+        let confirmed = confirm_current_password(c, &user, current_password).await?;
+        if email_change_requested && !confirmed && has_password(&user) {
+            let message = "is required to change your email address";
             return Err(fail(c, validation("currentPassword", message)));
+        }
+        if !confirmed {
+            confirm_without_password(c).await?;
         }
     }
     let changes = UserChanges {
         name: update.name,
         email_address: update.email_address.map(Some),
-        // `password=` ignores an empty password.
-        password_digest: concerns::password_digest(
-            c,
-            update.password.filter(|password| !password.is_empty()),
-        )
-        .await?,
+        password_digest: concerns::password_digest(c, new_password).await?,
         bio: update.bio.map(Some),
         pronouns: update.pronouns.map(Some),
         nickname: update.nickname.map(Some),
@@ -718,6 +713,48 @@ async fn save_profile(c: &mut Ctx) -> Result {
         publish_identity(c, id).await?;
     }
     reply(c, id).await
+}
+
+fn has_password(user: &User) -> bool {
+    user.password_digest
+        .as_deref()
+        .is_some_and(|digest| !campfire_richtext::ruby::is_blank(digest))
+}
+
+/// Whether `submitted` is the member's current password; false when they sent none or have none.
+/// A wrong one is refused, and guesses count toward the account's confirmation limit.
+async fn confirm_current_password(
+    c: &mut Ctx,
+    user: &User,
+    submitted: Option<String>,
+) -> Result<bool> {
+    let Some(password) = submitted.filter(|_| has_password(user)) else {
+        return Ok(false);
+    };
+    if concerns::sudo::too_many_attempts(c)? {
+        return Err(fail(
+            c,
+            api::ApiError::RateLimited {
+                message: concerns::sudo::TOO_MANY_ATTEMPTS.into(),
+                retry_after: 0,
+            },
+        ));
+    }
+    let existing = user.clone();
+    let confirmed = tokio::task::spawn_blocking(move || existing.authenticate(&password))
+        .await
+        .map_err(Error::internal)?;
+    if !confirmed {
+        return Err(fail(c, validation("currentPassword", "is incorrect")));
+    }
+    Ok(true)
+}
+
+/// A new password without the current one needs a fresh sudo confirmation, which is also how a
+/// member who signs in with Google sets their first password or changes their email address (where
+/// a reset link goes).
+async fn confirm_without_password(c: &mut Ctx) -> Result<()> {
+    concerns::sudo::require_sudo_mode_if_possible(c).await
 }
 
 /// `user.updated` for everyone, with the person as the directory has them, and their direct
@@ -1348,10 +1385,7 @@ async fn destroy_session(c: &mut Ctx) -> Result {
     };
     if current_session(c).is_some_and(|current| current.id == id) {
         // Signing this browser out, as the classic page does: its push subscription goes too.
-        if let Some(endpoint) = c
-            .param_str("push_subscription_endpoint")
-            .map(str::to_string)
-        {
+        if let Some(endpoint) = concerns::current_push_endpoint(c) {
             c.app()
                 .db
                 .write(move |tx| PushSubscription::destroy_by_endpoint(tx, user_id, &endpoint))
@@ -1368,25 +1402,47 @@ async fn destroy_session(c: &mut Ctx) -> Result {
     }
     let context = audit_context(c)?;
     let revoker = user.clone();
-    c.app()
+    let push_endpoint = concerns::current_push_endpoint(c);
+    let unsubscribed = c
+        .app()
         .db
-        .write(move |tx| authentication::revoke_session(tx, &revoker, &session, &context))
+        .write(move |tx| {
+            authentication::revoke_session(
+                tx,
+                &revoker,
+                &session,
+                push_endpoint.as_deref(),
+                &context,
+            )
+        })
         .await
         .map_err(Error::internal)?;
-    session_list(c, user, Some("Signed out that session.".into())).await
+    let notice = if unsubscribed > 0 {
+        "Signed out that session. Your other devices may need notifications turned on again."
+    } else {
+        "Signed out that session."
+    };
+    session_list(c, user, Some(notice.into())).await
 }
 
 async fn destroy_other_sessions(c: &mut Ctx) -> Result {
     let user = session_viewer(c).await?;
-    let Some(current) = current_session(c).map(|session| session.id) else {
+    let Some(session_id) = current_session(c).map(|session| session.id) else {
         return Err(fail(c, not_found()));
     };
     let context = audit_context(c)?;
     let revoker = user.clone();
+    let push_endpoint = concerns::current_push_endpoint(c);
     let count = c
         .app()
         .db
-        .write(move |tx| authentication::revoke_other_sessions(tx, &revoker, current, &context))
+        .write(move |tx| {
+            let current = CurrentBrowser {
+                session_id: Some(session_id),
+                push_endpoint: push_endpoint.as_deref(),
+            };
+            authentication::revoke_other_sessions(tx, &revoker, current, &context)
+        })
         .await
         .map_err(Error::internal)?;
     let notice = match count {
@@ -1676,6 +1732,44 @@ async fn human_viewer(c: &mut Ctx) -> Result<User> {
     Ok(user)
 }
 
+/// The link that signs `user` in on another device, made by them or by an administrator, with its
+/// QR code. A session that has ended since it asked gets none: the link names the sign-outs so far.
+pub(crate) async fn transfer_link(
+    c: &mut Ctx,
+    issuer: &User,
+    user: &User,
+) -> Result<api::SignInLink> {
+    let (issuer, user) = (issuer.clone(), user.clone());
+    let session_id = current_session(c).map(|session| session.id);
+    let secrets = c.app().secrets.clone();
+    let now = c.app().db.env().now();
+    #[cfg(feature = "test-support")]
+    crate::test_hooks::before_sign_in_link(c.app().db.path(), issuer.id).await;
+    let transfer = c
+        .app()
+        .db
+        .read_snapshot(move |conn| {
+            Session::exists(conn, session_id)?
+                .then(|| transfer_links::generate(conn, &secrets, &issuer, &user, now))
+                .transpose()
+        })
+        .await
+        .map_err(Error::internal)?;
+    let Some(transfer) = transfer else {
+        return campfire_kit::halt(c.head(StatusCode::UNAUTHORIZED));
+    };
+    let transfer_url = c.url_for(&campfire_routes::session_transfer(&transfer));
+    let transfer_qr_svg = qr_code::transfer_svg(&transfer_url).ok_or_else(|| {
+        Error::internal(std::io::Error::other(
+            "the sign-in link doesn't fit a QR code",
+        ))
+    })?;
+    Ok(api::SignInLink {
+        transfer_url,
+        transfer_qr_svg,
+    })
+}
+
 async fn show_account(c: &mut Ctx) -> Result {
     let user = human_viewer(c).await?;
     two_factor::no_store(c);
@@ -1687,13 +1781,7 @@ async fn show_account(c: &mut Ctx) -> Result {
         .await
         .map_err(Error::internal)?;
     let two_factor = account_two_factor(c, &user).await?;
-    let transfer = presenters::accounts::transfer_id(&c.app().secrets, user.id, c.now());
-    let transfer_url = c.url_for(&campfire_routes::session_transfer(&transfer));
-    let transfer_qr_svg = qr_code::transfer_svg(&transfer_url).ok_or_else(|| {
-        Error::internal(std::io::Error::other(
-            "the sign-in link doesn't fit a QR code",
-        ))
-    })?;
+    let link = transfer_link(c, &user, &user).await?;
     let settings = api::AccountSettings {
         shared_rooms: shared
             .into_iter()
@@ -1704,8 +1792,8 @@ async fn show_account(c: &mut Ctx) -> Result {
             .map(account_membership)
             .collect::<Result<_>>()?,
         two_factor,
-        transfer_url,
-        transfer_qr_svg,
+        transfer_url: link.transfer_url,
+        transfer_qr_svg: link.transfer_qr_svg,
     };
     c.json(StatusCode::OK, &settings)
 }

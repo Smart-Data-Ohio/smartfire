@@ -1152,10 +1152,11 @@ impl User {
         }
         // apply_ban
         self.close_remote_connections(tx, false);
-        tx.conn().execute_cached(
-            r#"DELETE FROM "sessions" WHERE "sessions"."user_id" = ?"#,
-            [self.id],
-        )?;
+        super::stream::Stream::end_for_user(tx, self.id)?;
+        for session in self.sessions(tx.conn())? {
+            session.destroy(tx)?;
+        }
+        super::PushSubscription::destroy_for_user(tx, self.id, None)?;
         tx.emit_after_commit(Event::RemoveBannedContent { user_id: self.id });
         super::agent_lifecycle::suspend_owned(tx, self.id, audit)?;
         self.update(

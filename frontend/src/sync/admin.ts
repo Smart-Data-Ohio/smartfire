@@ -54,6 +54,7 @@ import {
 import { oauthClients as listOAuthClients, setOAuthClientBlocked } from "../api/oauth-endpoints.ts";
 import {
   blocks,
+  createSignInLink,
   peopleDirectory,
   personProfile,
   setBanned,
@@ -111,6 +112,7 @@ import type { PersonChange } from "../gen/PersonChange.ts";
 import type { PersonRemoved } from "../gen/PersonRemoved.ts";
 import type { PersonRole } from "../gen/PersonRole.ts";
 import type { SaveSlackCredentials } from "../gen/SaveSlackCredentials.ts";
+import type { SignInLink } from "../gen/SignInLink.ts";
 import type { SlackAdminCatalog } from "../gen/SlackAdminCatalog.ts";
 import type { SlackDisconnected } from "../gen/SlackDisconnected.ts";
 import type { SlackPersonal } from "../gen/SlackPersonal.ts";
@@ -367,10 +369,15 @@ export const slack = {
 /** The people pages over the S7 people endpoints; see `peoplePagesOver`. */
 export const peoplePages = peoplePagesOver({
   directory: () => runAction(peopleDirectory()),
-  profile: (userId, card) => runAction(personProfile(userId, card)),
+  profile: (userId) => runAction(personProfile(userId)),
   setBanned: (userId, banned) => runAction(setBanned(userId, banned)),
   setDndAllowance: (userId, allowed) => runAction(setDndAllowance(userId, allowed)),
 });
+
+/** The links an administrator makes to sign someone in. */
+export const signInLinks = {
+  create: (userId: number): Promise<SignInLink> => runAction(createSignInLink(userId)),
+};
 
 /**
  * Every `/blocks` reply and ignore write reply passes here: one the server answered for someone

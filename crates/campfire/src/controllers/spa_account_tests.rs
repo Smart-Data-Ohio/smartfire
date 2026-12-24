@@ -1075,8 +1075,8 @@ async fn account_read_uses_classic_membership_order_device_rows_transfer_and_nul
                     .any(|device| device.description == "Expired browser")
             );
         }
-        let transfer =
-            accounts::transfer_id(&a.booted.app.secrets, user_id, a.booted.app.clock.now());
+        let now = a.db().env().now();
+        let transfer = a.sign_in_link(user_id, now).await;
         assert_eq!(
             account.transfer_url,
             format!(
@@ -1084,12 +1084,14 @@ async fn account_read_uses_classic_membership_order_device_rows_transfer_and_nul
                 campfire_routes::session_transfer(&transfer)
             )
         );
+        let secrets = a.booted.app.secrets.clone();
         assert_eq!(
-            accounts::user_id_from_transfer_id(
-                &a.booted.app.secrets,
-                &transfer,
-                a.booted.app.clock.now()
-            ),
+            a.db()
+                .read(move |conn| campfire_runtime::transfer_links::verify(
+                    conn, &secrets, &transfer, now
+                ))
+                .await
+                .unwrap(),
             Some(user_id)
         );
         assert_eq!(

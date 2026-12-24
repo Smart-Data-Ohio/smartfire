@@ -40,8 +40,9 @@ again later. You can make a fresh set at any time from your profile
 ("New backup codes"), which invalidates the old set.
 
 Confirming the code also signs out your other browsers and devices
-("Signed out your other devices") and drops their live connections, so
-no session from before enrollment keeps working. The sign-out is
+("Signed out your other devices"), drops their live connections, and
+turns off their notifications, so no session from before enrollment keeps
+working. The sign-out is
 recorded in the audit log alongside the enrollment.
 
 ## Signing in

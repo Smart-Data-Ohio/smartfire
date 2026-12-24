@@ -154,7 +154,7 @@ function useCardProfile(
 
     const controller = new AbortController();
 
-    peoplePages.cardProfile(userId, controller.signal).then(
+    peoplePages.profile(userId, controller.signal).then(
       (reply) => {
         if (controller.signal.aborted) {
           return;

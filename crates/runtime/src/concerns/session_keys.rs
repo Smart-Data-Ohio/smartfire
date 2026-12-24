@@ -23,7 +23,7 @@ use serde_json::{Map, Value, json};
 use std::sync::LazyLock;
 
 use super::ruby_to_i;
-use crate::authentication::PasswordSignInProof;
+use crate::authentication::SignInProof;
 
 pub const TWO_FACTOR_PENDING_USER_KEY: &str = "two_factor_pending_user_id";
 pub const TWO_FACTOR_PENDING_EXPIRY_KEY: &str = "two_factor_pending_expires_at";
@@ -76,12 +76,9 @@ pub fn stash_two_factor_pending(session: &mut Session, user_id: i64, method: &st
     session.insert(TWO_FACTOR_PENDING_METHOD_KEY, method);
 }
 
-/// A password sign-in's proof of the password it checked, kept with its pending second factor;
+/// The password or sign-in link a first factor proved, kept with its pending second factor;
 /// `None` for a sign-in by another method.
-pub fn stash_two_factor_pending_password(
-    session: &mut Session,
-    proof: Option<PasswordSignInProof>,
-) {
+pub fn stash_two_factor_pending_proof(session: &mut Session, proof: Option<SignInProof>) {
     match proof {
         Some(proof) => session.insert(TWO_FACTOR_PENDING_PASSWORD_KEY, json!(proof)),
         None => {
@@ -90,8 +87,8 @@ pub fn stash_two_factor_pending_password(
     }
 }
 
-/// The pending password sign-in's proof, if it has one.
-pub fn two_factor_pending_password(session: &Session) -> Option<PasswordSignInProof> {
+/// The pending sign-in's proof, if it has one.
+pub fn two_factor_pending_proof(session: &Session) -> Option<SignInProof> {
     serde_json::from_value(session.get(TWO_FACTOR_PENDING_PASSWORD_KEY)?.clone()).ok()
 }
 

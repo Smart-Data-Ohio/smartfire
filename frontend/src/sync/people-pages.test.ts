@@ -25,8 +25,7 @@ function page(user: User, dndAllowed: boolean | null = false): PersonProfile {
     status: { presence: active ? "online" : "offline", statusText: null },
     dndAllowed: active ? dndAllowed : null,
     emailAddress: null,
-    transferUrl: active ? "https://chat.example/session/transfers/t" : null,
-    transferQrSvg: active ? "<svg/>" : null,
+    canCreateSignInLink: active,
     canBan: true,
     ignoredByMe: false,
     canManageBot: false,
@@ -55,7 +54,6 @@ function fakeRequests() {
   const bans: Promise<PersonProfile>[] = [];
   const allowances: Promise<Settings>[] = [];
   let profileCalls = 0;
-  const cardReads: boolean[] = [];
 
   const next = <A>(queue: Promise<A>[]): Promise<A> => {
     const reply = queue.shift();
@@ -67,9 +65,8 @@ function fakeRequests() {
 
   const requests: PeopleRequests = {
     directory: () => Promise.reject(new Error("unused")),
-    profile: (_userId, card) => {
+    profile: () => {
       profileCalls += 1;
-      cardReads.push(card);
 
       return next(profiles);
     },
@@ -83,7 +80,6 @@ function fakeRequests() {
     bans,
     allowances,
     profileCalls: () => profileCalls,
-    cardReads: () => cardReads,
   };
 }
 
@@ -133,7 +129,7 @@ describe("the people pages", () => {
     const profile = await loading;
 
     expect(profile.user.status).toBe("active");
-    expect(profile.transferUrl).not.toBeNull();
+    expect(profile.canCreateSignInLink).toBe(true);
     expect(fake.profileCalls()).toBe(2);
     expect(store.getState().users[SAM]?.status).toBe("active");
   });
@@ -166,7 +162,7 @@ describe("the people pages", () => {
     const profile = await loading;
 
     expect(profile.user.status).toBe("active");
-    expect(profile.transferUrl).not.toBeNull();
+    expect(profile.canCreateSignInLink).toBe(true);
     expect(fake.profileCalls()).toBe(2);
     expect(store.getState().users[SAM]?.status).toBe("active");
   });
@@ -293,17 +289,6 @@ describe("the people pages", () => {
     expect(store.getState().dndAllowances[SAM]).toBe(true);
   });
 
-  it("ask for the card's read (no sign-in link) only from the user card", async () => {
-    const fake = fakeRequests();
-    const pages = peoplePagesOver(fake.requests);
-
-    fake.profiles.push(Promise.resolve(page(sam(1))), Promise.resolve(page(sam(1))));
-    await pages.profile(SAM);
-    await pages.cardProfile(SAM);
-
-    expect(fake.cardReads()).toEqual([false, true]);
-  });
-
   it("reconcile stale store presence when a fresh card or profile loads", async () => {
     const fake = fakeRequests();
     const pages = peoplePagesOver(fake.requests);
@@ -316,7 +301,7 @@ describe("the people pages", () => {
       }),
     );
 
-    await pages.cardProfile(SAM);
+    await pages.profile(SAM);
 
     expect(store.getState().presence[SAM]).toEqual({
       userId: SAM,
@@ -333,7 +318,7 @@ describe("the people pages", () => {
     mutations.setPresence([{ userId: SAM, presence: "offline", statusText: null }]);
     fake.profiles.push(inFlight.promise);
 
-    const loading = pages.cardProfile(SAM);
+    const loading = pages.profile(SAM);
 
     // Live sync delivers a newer presence change while the card fetch is in flight.
     mutations.applyEvents(

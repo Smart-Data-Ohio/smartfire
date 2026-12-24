@@ -6,11 +6,12 @@ pub mod test_notifications;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use campfire_db::{CachedStatements, Connection, DeviceClass, PushSubscription};
-use campfire_kit::{Ctx, Error, ParamMap, Result, StatusCode, permit_keys};
+use campfire_db::{CachedStatements, Connection, DeviceClass, PushSubscription, Session};
+use campfire_kit::{Ctx, Error, ParamMap, Result, StatusCode, halt, permit_keys};
 use rusqlite::types::Value;
 
 use crate::app::AppCtx;
+use crate::concerns::current_session;
 use crate::net::{Network, guard};
 
 /// The classic save path after the caller has authenticated the owner and supplied its params.
@@ -59,10 +60,15 @@ pub async fn enroll_for_device(
             );
             subscription.device_class = device_class;
             let resolved = resolve_endpoint(&subscription, &network).await;
+            let session_id = current_session(c).map(|session| session.id);
             let result = c
                 .app()
                 .db
                 .write(move |tx| {
+                    // Signed out while the endpoint resolved.
+                    if !Session::exists(tx.conn(), session_id)? {
+                        return Ok(Enrolled::SignedOut);
+                    }
                     let resolve = |host: &str| resolved.get(host).cloned().flatten();
                     // Two requests for one subscription (two tabs, or the SPA's retry) can both
                     // find no row and then await DNS. The write lock serializes them here, so the
@@ -88,6 +94,7 @@ pub async fn enroll_for_device(
             }
             match result {
                 Ok(Enrolled::Inserted | Enrolled::OverlapTouched) => Ok(c.head(StatusCode::OK)),
+                Ok(Enrolled::SignedOut) => halt(c.head(StatusCode::UNAUTHORIZED)),
                 Ok(Enrolled::OverlapRefused) | Err(campfire_db::Error::RecordInvalid(_)) => {
                     Ok(c.head(StatusCode::UNPROCESSABLE_ENTITY))
                 }
@@ -120,10 +127,14 @@ pub async fn replace_for_device(
     );
     subscription.device_class = device_class;
     let resolved = resolve_endpoint(&subscription, &network).await;
+    let session_id = current_session(c).map(|session| session.id);
     let result = c
         .app()
         .db
         .write(move |tx| {
+            if !Session::exists(tx.conn(), session_id)? {
+                return Ok(Replaced::SignedOut);
+            }
             let replaced = match PushSubscription::find(tx.conn(), replaced_id) {
                 Ok(saved) if saved.user_id == user_id => saved,
                 Ok(_) | Err(campfire_db::Error::RecordNotFound(_)) => return Ok(Replaced::Gone),
@@ -148,6 +159,7 @@ pub async fn replace_for_device(
         .await;
     match result {
         Ok(Replaced::Saved) => Ok(c.head(StatusCode::OK)),
+        Ok(Replaced::SignedOut) => halt(c.head(StatusCode::UNAUTHORIZED)),
         Ok(Replaced::Gone) => Ok(c.head(StatusCode::NOT_FOUND)),
         Ok(Replaced::Refused) | Err(campfire_db::Error::RecordInvalid(_)) => {
             Ok(c.head(StatusCode::UNPROCESSABLE_ENTITY))
@@ -161,15 +173,19 @@ enum Replaced {
     Saved,
     Gone,
     Refused,
+    /// The session that asked had ended by then.
+    SignedOut,
 }
 
 /// How a new enrollment's write ended: its own row, or the row an overlapping request saved
-/// first (touched when this request's endpoint still validates, refused when it doesn't).
+/// first (touched when this request's endpoint still validates, refused when it doesn't), or
+/// nothing, as the session that asked had ended.
 #[derive(Debug, Clone, Copy)]
 enum Enrolled {
     Inserted,
     OverlapTouched,
     OverlapRefused,
+    SignedOut,
 }
 
 /// `params.require(:push_subscription).permit(:endpoint, :p256dh_key, :auth_key)`

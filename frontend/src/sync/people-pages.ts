@@ -10,8 +10,7 @@ import { mutations, store } from "../store/store.ts";
 /** The requests the people pages make, as promises (the runtime's in the app, fakes in tests). */
 export interface PeopleRequests {
   readonly directory: () => Promise<PeopleDirectory>;
-  /** `card`: the user card's read, with no sign-in link. */
-  readonly profile: (userId: number, card: boolean) => Promise<PersonProfile>;
+  readonly profile: (userId: number) => Promise<PersonProfile>;
   readonly setBanned: (userId: number, banned: boolean) => Promise<PersonProfile>;
   readonly setDndAllowance: (userId: number, allowed: boolean) => Promise<Settings>;
 }
@@ -102,13 +101,12 @@ export function peoplePagesOver(requests: PeopleRequests) {
 
   async function readProfile(
     userId: number,
-    card: boolean,
     signal: AbortSignal | undefined,
   ): Promise<PersonProfile> {
     for (let refetches = 0; ; refetches += 1) {
       const mark = dndMark(userId);
       const presenceRead = mutations.beginPresenceRead();
-      const profile = await requests.profile(userId, card);
+      const profile = await requests.profile(userId);
 
       mutations.mergeUsers([profile.user]);
 
@@ -140,11 +138,7 @@ export function peoplePagesOver(requests: PeopleRequests) {
      * page goes.
      */
     profile: (userId: number, signal?: AbortSignal): Promise<PersonProfile> =>
-      readProfile(userId, false, signal),
-
-    /** What the user card shows of them: their page without the sign-in link, read the same way. */
-    cardProfile: (userId: number, signal?: AbortSignal): Promise<PersonProfile> =>
-      readProfile(userId, true, signal),
+      readProfile(userId, signal),
 
     /** Bans them (`true`) or removes the ban (`false`); answers their page as it now stands. */
     setBanned: async (

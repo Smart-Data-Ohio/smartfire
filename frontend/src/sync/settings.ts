@@ -108,7 +108,11 @@ import { serverNow } from "../store/server-clock.ts";
 import type { State } from "../store/state.ts";
 import { mutations, sidebarRowClock, store } from "../store/store.ts";
 import { loadUnreadCount } from "./activity-actions.ts";
-import { type SignedOutHere, signOutWithPushCleanup } from "./push-enrollment.ts";
+import {
+  currentPushEndpoint,
+  type SignedOutHere,
+  signOutWithPushCleanup,
+} from "./push-enrollment.ts";
 import { runAction } from "./runtime.ts";
 import {
   applyNotificationSoundLibraryPlayback,
@@ -346,8 +350,12 @@ export const settings = {
 
   connectGoogle: (drive: boolean, signal: AbortSignal) => runAction(connectGoogle(drive), signal),
 
-  updateProfile: (change: Partial<UpdateProfile>): Promise<Settings> =>
-    write(settingsSnapshot(() => runAction(updateProfile({ ...UNCHANGED.profile, ...change })))),
+  updateProfile: async (change: Partial<UpdateProfile>): Promise<Settings> => {
+    const body = { ...UNCHANGED.profile, ...change };
+    const endpoint = body.password === null ? null : await currentPushEndpoint();
+
+    return write(settingsSnapshot(() => runAction(updateProfile(body, endpoint))));
+  },
 
   setAvatar: (signedId: string): Promise<Settings> =>
     write(settingsSnapshot(() => runAction(updateAvatar(signedId)))),
@@ -451,12 +459,9 @@ export const settings = {
   /** Makes the linked address primary, releases the old primary, and emails it a link to re-link it. */
   setPrimaryEmailAddress: (id: number): Promise<void> => runAction(setPrimaryEmailAddress(id)),
 
-  /**
-   * Signs a session out. For this browser's own session pass its push subscription's endpoint;
-   * the server signs it out and the app goes to the sign-in page.
-   */
-  revokeSession: (sessionId: number, endpoint: string | null = null): Promise<SessionList> =>
-    runAction(revokeSession(sessionId, endpoint)),
+  /** Signs another browser's session out; `signOutHere` is for this one's. */
+  revokeSession: async (sessionId: number): Promise<SessionList> =>
+    runAction(revokeSession(sessionId, await currentPushEndpoint())),
 
   /**
    * Signs this browser out and drops its push subscription with it, on the server and then in
@@ -467,7 +472,8 @@ export const settings = {
       runAction(signOut({ pushSubscriptionEndpoint: endpoint })),
     ),
 
-  revokeOtherSessions: (): Promise<SessionList> => runAction(revokeOtherSessions()),
+  revokeOtherSessions: async (): Promise<SessionList> =>
+    runAction(revokeOtherSessions(await currentPushEndpoint())),
 
   pushSubscriptions: (expectedUserId?: number): Promise<PushSubscriptionList> =>
     runAction(pushSubscriptions(expectedUserId)),

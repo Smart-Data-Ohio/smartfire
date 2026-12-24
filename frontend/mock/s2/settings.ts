@@ -451,17 +451,25 @@ export function createSettings(
 
     if (name !== null && name.trim() === "") throw validation("name", "can't be blank");
 
-    if (email !== null && email !== settings.profile.emailAddress) {
-      const password = stringField(body, "currentPassword");
+    const emailChanged = email !== null && email !== settings.profile.emailAddress;
+    const newPassword = (stringField(body, "password") ?? "") !== "";
 
-      if (password === null || password === "") {
+    if (emailChanged || newPassword) {
+      const password = stringField(body, "currentPassword") ?? "";
+      const { hasPassword } = settings.profile;
+
+      if (hasPassword && password !== "" && password !== MOCK_PASSWORD) {
+        throw validation("currentPassword", "is incorrect");
+      }
+
+      if (hasPassword && emailChanged && password === "") {
         throw validation("currentPassword", "is required to change your email address");
       }
 
-      if (password !== MOCK_PASSWORD) throw validation("currentPassword", "is incorrect");
-
-      if (!email.includes("@")) throw validation("emailAddress", "is invalid");
+      if (!hasPassword || password === "") requireSudo();
     }
+
+    if (emailChanged && !email.includes("@")) throw validation("emailAddress", "is invalid");
 
     const bio = stringField(body, "bio");
 
@@ -483,6 +491,7 @@ export function createSettings(
           : changedTo(github, held.profile.githubLogin),
         pronouns,
         nickname,
+        hasPassword: held.profile.hasPassword || newPassword,
       },
     }));
   };

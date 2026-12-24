@@ -11,6 +11,7 @@ import { Dialog } from "../../ui/dialog.tsx";
 import { Icon } from "../../ui/icons/icon.tsx";
 import { TextField } from "../../ui/text-field.tsx";
 import { toast } from "../../ui/toast-store.ts";
+import { useConfirmFirst } from "../auth/confirm-first.ts";
 import { useConnectGoogle } from "../auth/connect-google.ts";
 import { connectionSummary, withConnection, withDependents } from "./settings-format.ts";
 import {
@@ -256,6 +257,7 @@ const GITHUB_TOKEN_HINT =
  * with Google or GitHub is a full page load to the provider and back, as on the classic page.
  */
 export function IntegrationsSection() {
+  const { confirmThen } = useConfirmFirst();
   const { settings, update } = useSettings();
   const { integrations } = settings;
   const { google, github, fizzy } = integrations;
@@ -339,7 +341,11 @@ export function IntegrationsSection() {
                 it with Google.
               </p>
               <div className="settings-actions">
-                <Button onClick={() => postClassicForm("/user/profile/google_sign_in_link")}>
+                <Button
+                  onClick={() =>
+                    void confirmThen(() => postClassicForm("/user/profile/google_sign_in_link"))
+                  }
+                >
                   Link Google sign-in
                 </Button>
               </div>

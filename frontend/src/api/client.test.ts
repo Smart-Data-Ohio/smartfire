@@ -167,7 +167,7 @@ describe("two-factor setup HTTP statuses", () => {
 
         yield* client.setCsrfToken("held-csrf");
 
-        expect(yield* submitTwoFactorSetup({ code: "123 456" })).toEqual(body);
+        expect(yield* submitTwoFactorSetup({ code: "123 456" }, null)).toEqual(body);
 
         expect(seen).toMatchObject([
           { method: "POST", csrf: "held-csrf", body: '{"code":"123 456"}' },

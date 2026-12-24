@@ -132,9 +132,12 @@ test("an administrator sees a person's email, status and sign-in link", async ({
   await expect(person.getByRole("link", { name: "priya@smartdata.example" })).toBeVisible();
   await expect(person).toContainText("Do not disturb");
   await expect(person).toContainText("Heads down until 3pm");
-  await expect(page.getByLabel("Share to get them back into their account")).toHaveValue(
-    /mock-person-4$/,
-  );
+
+  const share = page.getByLabel("Share to get them back into their account");
+
+  await expect(share).toHaveCount(0);
+  await page.getByRole("button", { name: "Create sign-in link" }).click();
+  await expect(share).toHaveValue(/mock-person-4$/);
 
   const show = page.getByRole("button", { name: "Show QR code" });
 

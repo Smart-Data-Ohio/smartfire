@@ -66,11 +66,15 @@ export function JoinPage({ target }: { readonly target: JoinTarget }) {
         setLoad({ status: "ready", page: next });
 
         return;
-      // A wrong join code: the retained page's empty 404.
-      case "error":
-        setLoad({ status: "notFound" });
+      // A wrong join code (the retained page's empty 404), or too many tries at one.
+      case "error": {
+        const busy = next.fieldErrors.base?.[0];
+
+        setLoad(busy === undefined ? { status: "notFound" } : { status: "failed", message: busy });
 
         return;
+      }
+
       default:
         // Already signed in: on to the app, as the retained page redirects.
         follow(next);

@@ -34,6 +34,7 @@ pub async fn create(c: &mut Ctx) -> Result {
             None,
         );
     }
+    concerns::sudo::require_sudo_mode(c).await?;
     let name = user.name.clone();
     let context = crate::controllers::two_factor::audit_context(c)?;
     c.app()

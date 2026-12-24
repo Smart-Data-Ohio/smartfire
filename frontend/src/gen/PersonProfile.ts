@@ -21,16 +21,10 @@ dndAllowed: boolean | null,
  */
 emailAddress: string | null,
 /**
- * Administrators only, for an active person (`users/show.html:51,58-61`). The absolute
- * sign-in transfer URL (`users/profiles/_transfer.html:1`), as `AccountSettings` builds it.
+ * An administrator, for an active person: `POST /api/v1/people/{id}/sign_in_link` makes the
+ * link that signs them in on another device.
  */
-transferUrl: string | null,
-/**
- * The classic QR encoder's SVG of `transfer_url` (`qr_code::transfer_svg`), so the page can draw
- * the code itself instead of putting the link in a `/qr_code/...` URL. Set exactly when
- * `transfer_url` is.
- */
-transferQrSvg: string | null,
+canCreateSignInLink: boolean,
 /**
  * Administrator, not the viewer, a person, not deactivated (`users/show.html:45,62-65`).
  * The button bans or removes the ban according to `user.status` (`users/_ban_button.html:1-7`).

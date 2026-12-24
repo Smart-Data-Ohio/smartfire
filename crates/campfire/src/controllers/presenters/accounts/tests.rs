@@ -672,17 +672,22 @@ async fn transfers_sign_in_on_another_device() {
     let mut admin = test.browser("198.51.100.5");
     admin.sign_in(&test.label("emails.david")).await;
     let kevin_id = test.label("users.kevin");
-    let profile = admin
-        .request(
-            Method::GET,
-            &format!("/api/v1/people/{kevin_id}"),
-            &[("accept", "application/json")],
-            None,
+    let confirmed = admin
+        .json(
+            "/api/v1/sudo",
+            serde_json::json!({"kind": "password", "password": PASSWORD}),
         )
         .await;
-    assert_eq!(profile.status, StatusCode::OK, "{}", profile.text());
-    let profile: serde_json::Value = serde_json::from_str(&profile.text()).unwrap();
-    let transfer_url = profile["transferUrl"]
+    assert_eq!(confirmed.status, StatusCode::OK, "{}", confirmed.text());
+    let link = admin
+        .json(
+            &format!("/api/v1/people/{kevin_id}/sign_in_link"),
+            serde_json::json!({}),
+        )
+        .await;
+    assert_eq!(link.status, StatusCode::OK, "{}", link.text());
+    let link = json(&link);
+    let transfer_url = link["transferUrl"]
         .as_str()
         .expect("administrator's transfer link");
     let transfer_id = transfer_url.rsplit('/').next().unwrap().to_owned();

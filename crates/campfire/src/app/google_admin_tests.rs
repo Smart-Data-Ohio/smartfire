@@ -27,6 +27,7 @@ async fn google_admin_link_controls_and_all_security_audits_match_pinned_rails()
         }).await.unwrap();
         let mut actor = a.sign_in(case["actor_id"].as_i64().unwrap()).await;
         actor.get("/users/me/profile").await;
+        actor.grant_sudo().await;
         let path = case["target_id"]
             .as_i64()
             .map(|id| format!("/account/users/{id}/google_link"))
@@ -87,4 +88,57 @@ async fn google_admin_link_controls_and_all_security_audits_match_pinned_rails()
         assert!(recorded.calls.lock().unwrap().is_empty());
     }
     println!("Pinned Rails admin Google links: 9 exercised; 0 skipped");
+}
+
+/// Letting someone link a Google account, or unlinking theirs, waits for the administrator's
+/// fresh confirmation on the retained route and the SPA's.
+#[tokio::test]
+async fn google_admin_link_controls_wait_for_a_fresh_confirmation() {
+    use crate::controllers::presenters::test_support::{DAVID, KEVIN};
+    let a = TestApp::boot().await.unwrap();
+    let mut admin = a.sign_in(DAVID).await;
+    a.db()
+        .write(|tx| {
+            tx.conn().execute(
+                "UPDATE users SET google_email_link_allowed=0 WHERE id=?",
+                [KEVIN],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let allowed = |a: &TestApp| {
+        let db = a.db().clone();
+        async move {
+            db.read(|c| {
+                Ok(c.query_row(
+                    "SELECT google_email_link_allowed FROM users WHERE id=?",
+                    [KEVIN],
+                    |r| r.get::<_, bool>(0),
+                )?)
+            })
+            .await
+            .unwrap()
+        }
+    };
+    for method in [Method::POST, Method::DELETE] {
+        let classic = format!("/account/users/{KEVIN}/google_link");
+        assert_eq!(
+            admin
+                .write(Req::new(method.clone(), &classic))
+                .await
+                .location(),
+            Some("http://campfire.test/app/sudo/new"),
+            "{method}"
+        );
+        let spa = format!("/api/v1/admin/people/{KEVIN}/google_link");
+        let held = admin.write(Req::new(method.clone(), &spa)).await;
+        assert_eq!(held.json()["error"]["_tag"], "SudoRequired", "{method}");
+    }
+    assert!(!allowed(&a).await);
+    admin.grant_sudo().await;
+    let spa = format!("/api/v1/admin/people/{KEVIN}/google_link");
+    let reply = admin.write(Req::new(Method::POST, &spa)).await;
+    assert_eq!(reply.status, hyper::StatusCode::OK, "{}", reply.text());
+    assert!(allowed(&a).await);
 }

@@ -94,7 +94,7 @@ pub fn prepare_push(
     let ids: Vec<i64> = query_all(
         tx.conn(),
         &format!(
-            "SELECT s.id FROM push_subscriptions s JOIN users u ON u.id=s.user_id JOIN memberships m ON m.user_id=u.id WHERE u.id=? AND m.room_id=? AND {involvement} NOT IN ({excluded}) AND (m.connected_at IS NULL OR m.connected_at<?) ORDER BY s.id"
+            "SELECT s.id FROM push_subscriptions s JOIN users u ON u.id=s.user_id JOIN memberships m ON m.user_id=u.id WHERE u.id=? AND u.status=0 AND m.room_id=? AND {involvement} NOT IN ({excluded}) AND (m.connected_at IS NULL OR m.connected_at<?) ORDER BY s.id"
         ),
         params![
             request.recipient_id,
