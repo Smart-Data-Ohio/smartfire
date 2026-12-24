@@ -352,6 +352,7 @@ async fn run_cases(oracle: &Value) {
             response: Mutex::new(Err(())),
             calls: Mutex::new(vec![]),
             certs: Mutex::new(None),
+            meanwhile: Mutex::new(None),
         });
         let purpose = row["spec"]["purpose"].as_str().unwrap();
         let scenario = row["spec"]["scenario"].as_str().unwrap();

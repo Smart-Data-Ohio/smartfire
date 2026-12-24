@@ -681,6 +681,31 @@ fn personal_agent_cannot_reuse_private_media_after_read_grant_revocation() {
 }
 
 #[test]
+fn agent_poll_option_reuse_needs_the_source_room() {
+    let t = super::channel_thread_test::frozen();
+    t.write(|tx| {
+        let message=crate::Message::create(tx,crate::NewMessage{room_id:id("watercooler"),creator_id:id("david"),markdown_source:Some("Poll media".into()),..Default::default()})?;
+        let poll=crate::Poll::create_for_message(tx,&message,crate::NewPoll{labels:vec!["one".into(),"two".into()],..Default::default()})?;
+        let option:i64=tx.conn().query_row("SELECT id FROM poll_options WHERE poll_id=? LIMIT 1",[poll.id],|r|r.get(0))?;
+        tx.conn().execute("INSERT INTO active_storage_blobs(key,filename,content_type,metadata,service_name,byte_size,checksum,created_at) VALUES('agent-poll-reuse','poll.txt','text/plain','{\"poll_media\":true}','local',4,'fixture',?)",[tx.now()])?;
+        let blob=tx.conn().last_insert_rowid();
+        crate::Attachment::create(tx,"PollOption",option,"media",blob)?;
+        let reusable=|tx:&Tx<'_>,user:&str|crate::Blob::reusable_by(tx.conn(),blob,id(user),"PollOption");
+        tx.conn().execute("DELETE FROM agent_grants WHERE agent_id=?",[id("bender_agent")])?;
+        tx.conn().execute("DELETE FROM memberships WHERE room_id=? AND user_id IN (?,?)",params![id("watercooler"),id("bender"),id("kevin")])?;
+        let mut read=grant(tx,"read_messages",None)?;
+        assert!(!reusable(tx,"bender")?);
+        // People are held to the rooms of private media only.
+        assert!(reusable(tx,"kevin")?);
+        Room::find(tx.conn(),id("watercooler"))?.grant_to(tx,&[id("bender")])?;
+        assert!(reusable(tx,"bender")?);
+        read.revoke(tx)?;
+        assert!(!reusable(tx,"bender")?);
+        Ok(())
+    });
+}
+
+#[test]
 fn personal_agent_poll_option_reuse_rechecks_source_room_after_owner_departure() {
     let t = personal();
     t.write(|tx| {

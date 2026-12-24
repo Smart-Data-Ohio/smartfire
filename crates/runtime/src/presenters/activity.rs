@@ -996,11 +996,13 @@ pub fn payload_with_sources(
 }
 /// The request's summary, which says so when it doesn't hold all the text the request posts.
 fn approval_body(approval: &campfire_db::AgentApproval) -> String {
-    let mut body = truncate(approval.summary.clone());
+    let summary = truncate(approval.summary.clone());
     if approval.summary_incomplete() {
-        body.push_str(" (Not the full text. Open the request to read all of it.)");
+        // First, so that a client that cuts the body short still shows it.
+        format!("Not the full text, open to read it all: {summary}")
+    } else {
+        summary
     }
-    body
 }
 fn truncate(text: String) -> String {
     if text.chars().count() > 500 {

@@ -1,6 +1,7 @@
 //! `sessions/google` and Google sign-in link controllers.
 use crate::{
     app::AppCtx,
+    authentication,
     concerns::{self, Before},
     integrations::google::sign_in::{self, Error as GoogleError},
 };
@@ -267,6 +268,8 @@ async fn step_up_profile(c: &Ctx, purpose: &str) -> campfire_kit::Result<&'stati
     }
     Ok("/users/me/profile")
 }
+const LINK_EXPIRED: &str = "Google linking expired. Try again.";
+
 async fn step_up(c: &mut Ctx, flow: &Value, purpose: &str) -> Result {
     let user = concerns::current_user(c).cloned();
     // A link belongs to the session that confirmed it.
@@ -287,7 +290,7 @@ async fn step_up(c: &mut Ctx, flow: &Value, purpose: &str) -> Result {
             "/app/session/new"
         };
         let message = match purpose {
-            "link" => "Google linking expired. Try again.",
+            "link" => LINK_EXPIRED,
             "sudo" => "Confirmation expired. Try again.",
             _ => "Google confirmation expired. Try again.",
         };
@@ -353,10 +356,15 @@ async fn step_up(c: &mut Ctx, flow: &Value, purpose: &str) -> Result {
                 claims.get("email").unwrap_or(&Value::Null),
             );
             let context = super::two_factor::audit_context(c)?;
+            let session_id = concerns::sudo::session_id(c);
             let result = c
                 .app()
                 .db
                 .write(move |tx| {
+                    // Signed out, or their password changed, while Google answered.
+                    if !authentication::credential_write_authorized(tx, &user, session_id)? {
+                        return Ok(false);
+                    }
                     google_identity::GoogleIdentity::link_to_user(tx, &claims, user.id)?;
                     AuditLog::record(
                         tx,
@@ -368,11 +376,12 @@ async fn step_up(c: &mut Ctx, flow: &Value, purpose: &str) -> Result {
                         },
                         &context,
                     )?;
-                    Ok(())
+                    Ok(true)
                 })
                 .await;
             match result {
-                Ok(()) => redirect(c, path, &format!("Google sign-in linked to {email}."), true),
+                Ok(true) => redirect(c, path, &format!("Google sign-in linked to {email}."), true),
+                Ok(false) => redirect(c, path, LINK_EXPIRED, false),
                 Err(campfire_db::Error::GoogleSignInRejected(reason)) => {
                     tracing::warn!("Google link rejected: {reason}");
                     redirect(c, path, &link_alert(c, reason), false)

@@ -475,7 +475,7 @@ async fn an_approval_card_and_its_inbox_item_show_what_the_summary_leaves_out() 
         });
         &item.unwrap().source.body
     });
-    let partial = |body: &String| body.contains("Not the full text");
+    let partial = |body: &String| body.starts_with("Not the full text");
     assert_eq!(bodies.map(partial).collect::<Vec<_>>(), [true, true, false]);
 }
 

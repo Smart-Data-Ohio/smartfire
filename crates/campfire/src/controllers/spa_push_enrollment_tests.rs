@@ -838,6 +838,41 @@ async fn a_replacing_save_swaps_the_saved_row_in_one_write() {
     assert_eq!(davids_subscriptions(&app).await, saved);
 }
 
+/// A browser that signs in again keeps its subscription, which then goes with the new session.
+#[tokio::test]
+async fn a_subscription_enrolled_again_goes_with_the_session_that_did_it() {
+    let Some((app, clock, _)) = app(&[]).await else {
+        return;
+    };
+    without_davids_subscriptions(&app).await;
+    let mut input = body(ENDPOINT, "p256", "auth");
+    input["deviceClass"] = json!("desktop");
+    let enroll = async |browser: &mut Browser<'_>| {
+        let reply = browser
+            .write(json_body(Method::POST, PATH, input.clone()))
+            .await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+    };
+    enroll(&mut app.sign_in(DAVID).await).await;
+    clock.advance(jiff::SignedDuration::from_hours(1));
+    let mut again = app.sign_in(DAVID).await;
+    clock.advance(jiff::SignedDuration::from_mins(1));
+    enroll(&mut again).await;
+    let left = app
+        .db()
+        .write(|tx| {
+            let session = campfire_db::Session::for_user(tx.conn(), DAVID)?
+                .into_iter()
+                .max_by_key(|session| session.id)
+                .unwrap();
+            campfire_db::PushSubscription::destroy_for_session(tx, &session, None)?;
+            campfire_db::PushSubscription::for_user(tx.conn(), DAVID)
+        })
+        .await
+        .unwrap();
+    assert!(left.is_empty(), "{left:?}");
+}
+
 /// Answers once released, so a test can act while an enrollment waits on DNS.
 #[derive(Default)]
 struct HeldResolver {
@@ -858,10 +893,11 @@ impl crate::net::Resolver for HeldResolver {
     }
 }
 
-/// A browser signed out while its endpoint resolves saves no subscription, new or replacing.
+/// A browser signed out while its endpoint resolves saves no subscription: new, saved before, or
+/// replacing another.
 #[tokio::test]
 async fn a_session_that_ends_during_enrollment_saves_no_subscription() {
-    for replacing in [false, true] {
+    for enrolling in ["new", "saved", "replacing"] {
         let resolver = Arc::new(HeldResolver::default());
         let mut network = crate::net::Network::system();
         network.resolver = resolver.clone();
@@ -873,9 +909,16 @@ async fn a_session_that_ends_during_enrollment_saves_no_subscription() {
         let mut browser = app.sign_in(DAVID).await;
         let mut input = body(ENDPOINT, "p256", "auth");
         let (reply, kept) = tokio::time::timeout(std::time::Duration::from_secs(20), async {
-            if replacing {
-                // Outlives the sign-out, as the subscription of the browser making it does.
-                input["replaceSubscriptionId"] = json!(saved_subscription(&app).await);
+            // The saved one outlives the sign-out, as the subscription of the browser making it does.
+            match enrolling {
+                "saved" => {
+                    saved_subscription(&app).await;
+                    input = body(KEPT_ENDPOINT, "key", "auth");
+                }
+                "replacing" => {
+                    input["replaceSubscriptionId"] = json!(saved_subscription(&app).await);
+                }
+                _ => {}
             }
             tokio::join!(browser.write(json_body(Method::POST, PATH, input)), async {
                 resolver.reached.notified().await;
@@ -896,17 +939,19 @@ async fn a_session_that_ends_during_enrollment_saves_no_subscription() {
         .await
         .expect("the enrollment reached name resolution and finished");
         assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "{}", reply.text());
-        assert_eq!(rows(&app).await["subscriptions"], kept, "{replacing}");
+        assert_eq!(rows(&app).await["subscriptions"], kept, "{enrolling}");
     }
 }
+
+const KEPT_ENDPOINT: &str = "https://fcm.googleapis.com/fcm/send/kept";
 
 async fn saved_subscription(app: &TestApp) -> i64 {
     app.db()
         .write(|tx| {
             Ok(tx.conn().query_row(
                 "INSERT INTO push_subscriptions(user_id,endpoint,p256dh_key,auth_key,created_at,updated_at)
-                 VALUES (?1,'https://fcm.googleapis.com/fcm/send/kept','key','auth',?2,?2) RETURNING id",
-                rusqlite::params![DAVID, tx.now()],
+                 VALUES (?1,?3,'key','auth',?2,?2) RETURNING id",
+                rusqlite::params![DAVID, tx.now(), KEPT_ENDPOINT],
                 |row| row.get(0),
             )?)
         })

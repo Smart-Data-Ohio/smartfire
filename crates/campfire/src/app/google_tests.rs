@@ -19,6 +19,8 @@ struct Recorded {
     response: Mutex<Result<(u16, Vec<u8>), ()>>,
     calls: Mutex<Vec<(String, String, Vec<u8>)>>,
     certs: Mutex<Option<HttpResult>>,
+    /// Runs while the next code is exchanged for a token.
+    meanwhile: Mutex<Option<BoxFuture<'static, ()>>>,
 }
 impl Client for Recorded {
     fn request<'a>(
@@ -52,6 +54,10 @@ impl Client for Recorded {
                 (host, method, target),
                 ("oauth2.googleapis.com", Method::POST, "/token")
             );
+            let meanwhile = self.meanwhile.lock().unwrap().take();
+            if let Some(meanwhile) = meanwhile {
+                meanwhile.await;
+            }
             self.response
                 .lock()
                 .unwrap()
@@ -81,6 +87,7 @@ async fn app_with_clock(
         response: Mutex::new(Err(())),
         calls: Mutex::new(vec![]),
         certs: Mutex::new(None),
+        meanwhile: Mutex::new(None),
     });
     app.booted.app.google.install(SignIn::with_client(
         Config {
@@ -959,6 +966,35 @@ async fn link_waits_for_a_fresh_confirmation_and_stays_with_its_session() {
     answer(&r, claims(&a, &q, "david", "david@smartdata.net"));
     callback(&mut b, &q["state"]).await;
     assert_eq!(actions(&a).await, vec!["google.sign_in.link"]);
+}
+/// A session that ends while Google answers links nothing.
+#[tokio::test]
+async fn an_ended_session_links_no_google_account() {
+    let (a, r) = app().await;
+    let mut b = a.sign_in(DAVID).await;
+    b.get("/app/").await;
+    let q = start(&mut b, LINK).await;
+    answer(&r, claims(&a, &q, "david", "david@smartdata.net"));
+    let db = a.db().clone();
+    *r.meanwhile.lock().unwrap() = Some(Box::pin(async move {
+        db.write(|tx| {
+            for session in campfire_db::Session::for_user(tx.conn(), DAVID)? {
+                session.destroy(tx)?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    }));
+    callback(&mut b, &q["state"]).await;
+    assert!(!r.calls.lock().unwrap().is_empty());
+    assert!(actions(&a).await.is_empty());
+    let linked = a
+        .db()
+        .read(|conn| campfire_db::models::google_identity::GoogleIdentity::for_user(conn, DAVID))
+        .await
+        .unwrap();
+    assert!(linked.is_none());
 }
 /// A member whose only way in was a Google account that has been unlinked links another.
 #[tokio::test]

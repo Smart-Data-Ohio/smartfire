@@ -215,14 +215,19 @@ impl PushSubscription {
         })
     }
 
+    /// Enrolled again, by the session that started at `signed_in_at`. A subscription older than
+    /// that session counts as made now, for [`Self::destroy_for_session`].
     pub fn touch_for_device(
         &self,
         tx: &mut Tx<'_>,
         device_class: Option<DeviceClass>,
+        signed_in_at: Option<Timestamp>,
     ) -> Result<()> {
         tx.conn().execute_cached(
-            "UPDATE push_subscriptions SET updated_at=?1, device_class=COALESCE(?2,device_class) WHERE id=?3 AND (?2 IS NULL OR device_class IS NOT ?2)",
-            params![tx.now(), device_class, self.id],
+            "UPDATE push_subscriptions SET updated_at=?1, device_class=COALESCE(?2,device_class), \
+             created_at=CASE WHEN created_at < ?4 THEN ?1 ELSE created_at END \
+             WHERE id=?3 AND (?2 IS NULL OR device_class IS NOT ?2 OR created_at < ?4)",
+            params![tx.now(), device_class, self.id, signed_in_at],
         )?;
         Ok(())
     }

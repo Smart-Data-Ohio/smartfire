@@ -1615,5 +1615,32 @@ async fn an_invisible_person_connecting_or_leaving_publishes_nothing() {
     assert_eq!(observer.sequence(&a).await, [], "away");
     close_device(&a, only, 0).await;
     assert_eq!(observer.sequence(&a).await, [], "closed");
+
+    let mut lost = device(&a, addr).await;
+    heartbeat(&mut lost, true).await;
+    let pruned = a
+        .db()
+        .write(|tx| {
+            tx.conn().execute(
+                "UPDATE workspace_presence_leases SET expires_at=? WHERE user_id=?",
+                rusqlite::params![tx.now().ago(jiff::SignedDuration::from_secs(1)), DAVID],
+            )?;
+            campfire_db::WorkspacePresenceLease::prune(tx, 100)
+        })
+        .await
+        .unwrap();
+    assert_eq!(pruned, 1);
+    assert_eq!(observer.sequence(&a).await, [], "lost");
+    heartbeat(&mut lost, true).await;
+    a.db()
+        .write(|tx| {
+            for session in campfire_db::Session::for_user(tx.conn(), DAVID)? {
+                session.destroy(tx)?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert_eq!(observer.sequence(&a).await, [], "signed out");
     server.abort();
 }

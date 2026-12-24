@@ -79,6 +79,7 @@ async fn app() -> (TestApp, Arc<Recorded>, FakeServer) {
         response: Mutex::new(Err(())),
         calls: Mutex::new(vec![]),
         certs: Mutex::new(None),
+        meanwhile: Mutex::new(None),
     });
     a.booted.app.google.install(SignIn::with_client(
         Config {

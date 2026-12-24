@@ -108,7 +108,13 @@ impl Blob {
         {
             return Ok(false);
         }
-        let poll_media = personal
+        // An agent's grants or rooms may no longer cover the poll it got the image from.
+        let bot = crate::sql::exists(
+            conn,
+            "SELECT 1 FROM users WHERE id=? AND role=2",
+            [user_id],
+        )?;
+        let poll_media = bot
             && crate::sql::exists(
                 conn,
                 "SELECT 1 FROM active_storage_blobs b WHERE b.id IN (SELECT value FROM json_each(?1)) AND COALESCE(json_extract(b.metadata,'$.poll_media'),0)=1 UNION ALL SELECT 1 FROM active_storage_attachments a WHERE a.blob_id IN (SELECT value FROM json_each(?1)) AND a.record_type='PollOption'",
@@ -133,7 +139,8 @@ impl Blob {
                         .is_some_and(|thread| {
                             thread.visibility == super::channel_thread::ThreadVisibility::Private
                         });
-                    if !personal
+                    // `None` for people, and for bots from before agents.
+                    if !bot
                         || super::agent_access::capability_for_user(
                             conn,
                             user_id,
@@ -143,7 +150,7 @@ impl Blob {
                                 "post_messages"
                             },
                             source.room_id,
-                        )? == Some(true)
+                        )? != Some(false)
                     {
                         return Ok(true);
                     }
