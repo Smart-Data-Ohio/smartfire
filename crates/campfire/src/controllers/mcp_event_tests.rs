@@ -2519,3 +2519,164 @@ async fn swarm_hard_deleted_board_suppresses_review_in_poll_and_both_webhooks() 
     assert_eq!(status(&app).await[0], "suppressed");
     assert_eq!(server.received().len(), calls);
 }
+
+/// `count` more delivered mentions like the one `event` recorded.
+async fn more_like(app: &TestApp, event: i64, count: usize) -> Vec<i64> {
+    app.db()
+        .write(move |tx| {
+            let mut copy = tx.conn().prepare(
+                "INSERT INTO agent_events(agent_id,event_type,message_id,room_id,actor_id,outcome,metadata,created_at)
+                 SELECT agent_id,event_type,message_id,room_id,actor_id,outcome,metadata,? FROM agent_events WHERE id=? RETURNING id",
+            )?;
+            (0..count)
+                .map(|_| Ok(copy.query_row(rusqlite::params![tx.now(), event], |r| r.get(0))?))
+                .collect()
+        })
+        .await
+        .unwrap()
+}
+/// The event of every delivery, oldest first.
+async fn delivery_events(app: &TestApp) -> Vec<i64> {
+    app.db()
+        .read(|c| {
+            let mut q = c.prepare(
+                "SELECT agent_event_id FROM mcp_event_deliveries ORDER BY agent_event_id",
+            )?;
+            Ok(q.query_map([], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?)
+        })
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn mcp_events_a_long_replay_queues_the_newest_events_and_says_it_was_cut() {
+    let (app, _server, _) = setup().await;
+    let m = post(&app, "Hey @[Bender Bot]", None, DAVID).await;
+    let first = publish(&app, m).await;
+    let mut events = more_like(&app, first, domain::REPLAY_LIMIT + 4).await;
+    events.insert(0, first);
+    let kept = events[events.len() - domain::REPLAY_LIMIT..].to_vec();
+    let mut p = params("mention");
+    p["cursor"] = json!("0");
+    let result = rpc(&app, "events/subscribe", p.clone()).await;
+    assert_eq!(result["result"]["truncated"], true, "{result}");
+    assert_eq!(delivery_events(&app).await, kept);
+    // The cursor says where the replay starts: right before the oldest event queued.
+    let cursor = (kept[0] - 1).to_string();
+    assert_eq!(result["result"]["cursor"], cursor);
+    p["cursor"] = json!(cursor);
+    let result = rpc(&app, "events/subscribe", p).await;
+    assert_eq!(result["result"]["truncated"], false, "{result}");
+    assert_eq!(result["result"]["cursor"], cursor);
+    assert_eq!(delivery_events(&app).await, kept);
+}
+
+#[tokio::test]
+async fn mcp_events_older_than_the_age_bound_are_settled_by_the_cursor_alone() {
+    let (app, _server, clock) = setup().await;
+    let m = post(&app, "Hey @[Bender Bot]", None, DAVID).await;
+    let first = publish(&app, m).await;
+    more_like(&app, first, 20).await;
+    clock.advance(jiff::SignedDuration::from_hours(25));
+    let missed = more_like(&app, first, 3).await;
+    let mut p = params("mention");
+    p["cursor"] = json!("0");
+    let result = rpc(&app, "events/subscribe", p).await;
+    assert_eq!(result["result"]["truncated"], true, "{result}");
+    assert_eq!(delivery_events(&app).await, missed);
+    assert_eq!(result["result"]["cursor"], (missed[0] - 1).to_string());
+}
+
+/// Enough expired deliveries for two calls: each call settles or queues a bounded number.
+#[tokio::test]
+async fn mcp_events_a_refresh_reactivates_a_bounded_number_of_expired_deliveries() {
+    let (app, _server, clock) = setup().await;
+    let subscription = subscribe(&app, "mention").await;
+    let m = post(&app, "Hey @[Bender Bot]", None, DAVID).await;
+    let first = publish(&app, m).await;
+    more_like(&app, first, domain::REPLAY_LIMIT + 4).await;
+    app.db()
+        .write(move |tx| {
+            tx.conn().execute(
+                "INSERT INTO mcp_event_deliveries(subscription_id,agent_event_id,webhook_id,status,next_attempt_at,created_at,updated_at)
+                 SELECT ?1,id,'copy-'||id,'expired',?2,?2,?2 FROM agent_events WHERE agent_id=?3 AND event_type='mention' AND id>?4",
+                rusqlite::params![subscription, tx.now(), AGENT, first],
+            )?;
+            tx.conn()
+                .execute("UPDATE mcp_event_deliveries SET status='expired'", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    clock.advance(jiff::SignedDuration::from_mins(1));
+    let first_call = rpc(&app, "events/subscribe", params("mention")).await;
+    assert!(first_call.get("error").is_none(), "{first_call}");
+    assert_eq!(jobs(&app).await.len(), domain::REPLAY_LIMIT);
+    // The ones not reached yet still hold the cursor, and the next refresh takes them.
+    let cursor = first_call["result"]["cursor"].as_str().unwrap();
+    assert!(cursor.parse::<i64>().unwrap() < first, "{cursor}");
+    let second_call = rpc(&app, "events/subscribe", params("mention")).await;
+    assert_eq!(second_call["result"]["truncated"], false, "{second_call}");
+    assert_eq!(jobs(&app).await.len(), domain::REPLAY_LIMIT + 5);
+}
+
+/// The replay is selected before the write that queues it. What happens in between isn't lost.
+#[tokio::test]
+async fn mcp_events_recorded_while_a_replay_is_selected_are_queued_too() {
+    let (app, _server, _) = setup().await;
+    subscribe(&app, "mention").await;
+    let cutoff = app.db().env().now();
+    let grant = || {
+        let p = params("mention");
+        domain::Grant {
+            agent: AGENT,
+            credential: 0,
+            name: "mention".into(),
+            url: p["delivery"]["url"].as_str().unwrap().into(),
+            secret: KEY.into(),
+            arguments: domain::Arguments::parse(&json!({})).unwrap(),
+            ttl_ms: 3_600_000,
+            cursor: Some(0),
+            max_age_ms: 86_400_000,
+            verified_at: cutoff,
+        }
+    };
+    let credential: i64 = app
+        .db()
+        .write(|tx| {
+            // Lapsed, so events recorded now reach it only through a replay.
+            tx.conn().execute(
+                "UPDATE mcp_event_subscriptions SET refresh_before='2026-01-01 00:00:00'",
+                [],
+            )?;
+            Ok(tx.conn().query_row(
+                "SELECT agent_credential_id FROM mcp_event_subscriptions",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    let grant = || domain::Grant {
+        credential,
+        ..grant()
+    };
+    let waiting = post(&app, "Hey @[Bender Bot]", None, DAVID).await;
+    let (selected, now) = (grant(), cutoff);
+    let replay = app
+        .db()
+        .read_snapshot(move |conn| domain::replay(conn, &selected, now))
+        .await
+        .unwrap();
+    // One finishes its fan-out and another is recorded before the write.
+    let waiting = publish(&app, waiting).await;
+    let later = post(&app, "Hey @[Bender Bot]", None, DAVID).await;
+    let later = publish(&app, later).await;
+    let (granted, encryption) = (grant(), app.booted.app.ar_encryption.clone());
+    app.db()
+        .write(move |tx| domain::subscribe(tx, granted, replay, &encryption).map(|_| ()))
+        .await
+        .unwrap();
+    assert_eq!(delivery_events(&app).await, [waiting, later]);
+}
