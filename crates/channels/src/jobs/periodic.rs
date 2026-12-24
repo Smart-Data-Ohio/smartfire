@@ -387,10 +387,12 @@ pub async fn scheduled_messages(db: &Database) -> anyhow::Result<()> {
         .read(move |conn| campfire_db::ScheduledMessage::due_candidate_ids(conn, now))
         .await?;
     for id in ids {
-        if let Err(error) = db
-            .write(move |tx| campfire_db::ScheduledMessage::dispatch(tx, id, now, false))
-            .await
-        {
+        let sent = async {
+            let read = campfire_db::ScheduledMessage::stored_checksums(db, id).await?;
+            db.write(move |tx| campfire_db::ScheduledMessage::dispatch(tx, id, now, false, &read))
+                .await
+        };
+        if let Err(error) = sent.await {
             tracing::error!(id,%error,"Scheduled message failed");
         }
     }

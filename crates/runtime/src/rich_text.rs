@@ -421,7 +421,13 @@ mod tests {
                         reply_to_message_id: None,
                     },
                 )?;
-                assert!(ScheduledMessage::dispatch(tx, item.id, now, true)?);
+                assert!(ScheduledMessage::dispatch(
+                    tx,
+                    item.id,
+                    now,
+                    true,
+                    &Default::default()
+                )?);
                 Message::find(
                     tx.conn(),
                     ScheduledMessage::find(tx.conn(), item.id)?

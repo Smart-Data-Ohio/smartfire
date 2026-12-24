@@ -1330,7 +1330,8 @@ async fn scheduled_private_drafts_keep_own_source_and_hide_current_parent_facts(
                 tx,
                 sent.id,
                 tx.now(),
-                true
+                true,
+                &Default::default()
             )?);
             Ok((thread.id, pending.id, sent.id))
         })

@@ -17,6 +17,9 @@ use crate::{
 
 pub const STALE_CLAIM_AFTER: SignedDuration = SignedDuration::from_mins(5);
 
+/// The checksums of stored files as they are now, by blob id.
+pub type StoredChecksums = std::collections::HashMap<i64, String>;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct ScheduledMessage {
     pub id: i64,
@@ -492,7 +495,43 @@ impl ScheduledMessage {
         Ok(())
     }
 
-    fn dispatch_files(&self, tx: &Tx<'_>) -> Result<std::result::Result<Vec<i64>, String>> {
+    /// Reads the checksums of the files [`Self::dispatch`] is about to check, before its write:
+    /// large files take a while to read.
+    pub async fn stored_checksums(db: &Database, id: i64) -> Result<StoredChecksums> {
+        let Some(service) = db.env().attachment_service.clone() else {
+            return Ok(StoredChecksums::new());
+        };
+        let keys: Vec<(i64, String)> = db
+            .read(move |conn| {
+                query_all(
+                    conn,
+                    "SELECT b.id,b.key FROM active_storage_attachments a JOIN active_storage_blobs b ON b.id=a.blob_id WHERE a.record_type='ScheduledMessage' AND a.record_id=? AND a.name='attachments' AND b.checksum IS NOT NULL",
+                    [id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+            })
+            .await?;
+        if keys.is_empty() {
+            return Ok(StoredChecksums::new());
+        }
+        // One that can't be read is left out, for the dispatch to say why.
+        tokio::task::spawn_blocking(move || {
+            keys.into_iter()
+                .filter_map(|(id, key)| {
+                    let checksum = campfire_storage::key::checksum_file(&service.path_for(&key));
+                    Some((id, checksum.ok()?))
+                })
+                .collect()
+        })
+        .await
+        .map_err(|error| crate::Error::Other(error.to_string()))
+    }
+
+    fn dispatch_files(
+        &self,
+        tx: &Tx<'_>,
+        read: &StoredChecksums,
+    ) -> Result<std::result::Result<Vec<i64>, String>> {
         let slots = self.attachment_slots(tx.conn())?;
         if slots.is_empty() {
             return Ok(Ok(Vec::new()));
@@ -539,7 +578,11 @@ impl ScheduledMessage {
                 ));
             }
             if let Some(checksum) = &blob.checksum {
-                let received_checksum = match campfire_storage::key::checksum_file(&path) {
+                let stored = match read.get(&blob.id) {
+                    Some(checksum) => Ok(checksum.clone()),
+                    None => campfire_storage::key::checksum_file(&path),
+                };
+                let received_checksum = match stored {
                     Ok(checksum) => checksum,
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                         return Ok(Err("an attachment no longer exists".into()));
@@ -734,7 +777,15 @@ impl ScheduledMessage {
     ///
     /// The claim never outlives the transaction (it commits with the post, or a release puts it
     /// back), so other readers never see it change on its own and it sends no `scheduled.changed`.
-    pub fn dispatch(tx: &mut Tx<'_>, id: i64, now: Timestamp, immediate: bool) -> Result<bool> {
+    ///
+    /// `read` is [`Self::stored_checksums`]; a file it leaves out is read here.
+    pub fn dispatch(
+        tx: &mut Tx<'_>,
+        id: i64,
+        now: Timestamp,
+        immediate: bool,
+        read: &StoredChecksums,
+    ) -> Result<bool> {
         let count = tx.conn().execute_cached(
             "UPDATE scheduled_messages SET claimed_at = ?, updated_at = ? WHERE id = ? AND sent_at IS NULL AND dropped_at IS NULL AND (claimed_at IS NULL OR claimed_at < ?) AND (? OR send_at <= ?)",
             params![now, now, id, now.ago(STALE_CLAIM_AFTER), immediate, now])?;
@@ -792,7 +843,7 @@ impl ScheduledMessage {
             return Ok(false);
         }
         let reply_id = reply_source.map(|message| message.id);
-        let attachment_blob_ids = match scheduled.dispatch_files(tx)? {
+        let attachment_blob_ids = match scheduled.dispatch_files(tx, read)? {
             Ok(ids) => ids,
             Err(reason) => {
                 scheduled.drop(tx, Some(&reason), now)?;
@@ -869,7 +920,9 @@ impl ScheduledMessage {
         let ids = db.read_blocking(|conn| Self::due_candidate_ids(conn, now))?;
         let mut sent = Vec::new();
         for id in ids {
-            match db.write_blocking(move |tx| Self::dispatch(tx, id, now, false)) {
+            match db.write_blocking(move |tx| {
+                Self::dispatch(tx, id, now, false, &StoredChecksums::new())
+            }) {
                 Ok(true) => sent.push(id),
                 Ok(false) => {}
                 Err(error) => tracing::error!(id, %error, "Scheduled message failed"),

@@ -221,7 +221,13 @@ async fn ws15e_ws8_model_create_edit_and_scheduled_send_sync_refs_transactionall
                     reply_to_message_id: None,
                 },
             )?;
-            assert!(ScheduledMessage::dispatch(tx, item.id, tx.now(), true)?);
+            assert!(ScheduledMessage::dispatch(
+                tx,
+                item.id,
+                tx.now(),
+                true,
+                &Default::default()
+            )?);
             let scheduled = ScheduledMessage::find(tx.conn(), item.id)?;
             let sent = Message::find(tx.conn(), scheduled.sent_message_id.unwrap())?;
             assert_eq!(Reference::for_message(tx.conn(), &sent)?.len(), 1);

@@ -850,13 +850,16 @@ async fn send_now(c: &mut Ctx) -> Result {
     let user_id = prepare_scheduled(c).await?;
     let initial = pending(c, user_id).await?;
     let zone = features::user_zone(c).await?;
+    let read = ScheduledMessage::stored_checksums(&c.app().db, initial.id)
+        .await
+        .map_err(db_error)?;
     let (sent, row) = c
         .app()
         .db
         .write_scoped(
             move || page::enter_time_zone(zone),
             move |tx| {
-                let sent = ScheduledMessage::dispatch(tx, initial.id, tx.now(), true)?;
+                let sent = ScheduledMessage::dispatch(tx, initial.id, tx.now(), true, &read)?;
                 Ok((sent, ScheduledMessage::find(tx.conn(), initial.id)?))
             },
         )

@@ -196,7 +196,9 @@ fn scheduled_thread_post_rolls_back_claim_and_history_with_a_failed_enqueue() {
         .unwrap()
         .id;
     reject_jobs(&h);
-    let dispatch = move |tx: &mut Tx<'_>| ScheduledMessage::dispatch(tx, scheduled, tx.now(), true);
+    let dispatch = move |tx: &mut Tx<'_>| {
+        ScheduledMessage::dispatch(tx, scheduled, tx.now(), true, &Default::default())
+    };
     assert!(h.db.write_blocking(dispatch).is_err());
     let row =
         h.db.read_blocking(|conn| ScheduledMessage::find(conn, scheduled))

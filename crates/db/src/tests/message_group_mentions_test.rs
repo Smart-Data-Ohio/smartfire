@@ -283,7 +283,7 @@ fn group_mentions_scheduled_resolves_on_dispatch_and_import_bot_literal() {
         Ok(())
     });
     let m = t.write(move |tx| {
-        ScheduledMessage::dispatch(tx, row.id, tx.now(), true)?;
+        ScheduledMessage::dispatch(tx, row.id, tx.now(), true, &Default::default())?;
         Message::find(
             tx.conn(),
             ScheduledMessage::find(tx.conn(), row.id)?
