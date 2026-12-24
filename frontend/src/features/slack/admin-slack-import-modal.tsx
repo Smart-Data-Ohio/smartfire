@@ -701,6 +701,7 @@ function ChannelRow({
               <input
                 className="input slack-row-input"
                 aria-label={`New room name for ${title}`}
+                maxLength={100}
                 value={choice.name}
                 aria-invalid={problem !== null || undefined}
                 onChange={(event) => onChange({ name: event.target.value })}
