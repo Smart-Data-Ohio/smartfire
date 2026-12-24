@@ -90,8 +90,9 @@ async fn preview_read_count(size: usize) {
         expected["selects"]
     );
     assert_eq!(delta, expected["delta"], "preview {size}: Rails decisions");
+    // One more than Rails, for the members who connected Slack.
     assert_eq!(
-        json!(queries.len()),
+        json!(queries.len() - 1),
         expected["selects"],
         "preview {size}: SELECT count"
     );
@@ -460,6 +461,8 @@ async fn slack_import_matches_only_addresses_known_to_belong_to_the_member() {
             (12, "allowed"),
             (13, "changed"),
             (14, "connected"),
+            (15, "elsewhere"),
+            (16, "unlisted"),
         ] {
             member_with_address(tx, id, name, &format!("{name}@example.test"))?;
         }
@@ -476,8 +479,10 @@ async fn slack_import_matches_only_addresses_known_to_belong_to_the_member() {
             "UPDATE users SET email_self_changed_at=? WHERE id=13",
             [tx.now()],
         )?;
-        connect_to_slack(tx, 14, "UCONNECTED")?;
-        let page: Value = ["typed", "google", "allowed", "changed", "connected"]
+        for (id, key) in [(14, "UCONNECTED"), (15, "UELSEWHERE"), (16, "UUNLISTED")] {
+            connect_to_slack(tx, id, key)?;
+        }
+        let mut page: Value = ["typed", "google", "allowed", "changed", "connected"]
             .iter()
             .map(|name| {
                 json!({"id":format!("U{}", name.to_uppercase()),"profile":{
@@ -486,12 +491,22 @@ async fn slack_import_matches_only_addresses_known_to_belong_to_the_member() {
             })
             .collect::<Vec<_>>()
             .into();
-        let expected = json!({"matched":3,"placeholders":2,"deactivated":0,"bots":0,"total":5});
+        page.as_array_mut().unwrap().extend([
+            json!({"id":"UELSEWHERE","profile":{"real_name":"elsewhere","email":"other@work.test"}}),
+            json!({"id":"UUNLISTED","profile":{"real_name":"unlisted"}}),
+        ]);
+        let expected = json!({"matched":5,"placeholders":2,"deactivated":0,"bots":0,"total":7});
         let domains = ["example.test".to_owned()].into();
         assert_eq!(map_page(tx, &run, &page, true, &domains)?, expected);
         assert_eq!(map_page(tx, &run, &page, false, &domains)?, expected);
 
-        for (key, member) in [("UGOOGLE", 11), ("UALLOWED", 12), ("UCONNECTED", 14)] {
+        for (key, member) in [
+            ("UGOOGLE", 11),
+            ("UALLOWED", 12),
+            ("UCONNECTED", 14),
+            ("UELSEWHERE", 15),
+            ("UUNLISTED", 16),
+        ] {
             assert_eq!(mapped_id(tx.conn(), 1, "user", key)?, Some(member), "{key}");
         }
         for (key, member) in [("UTYPED", 10), ("UCHANGED", 13)] {
@@ -516,6 +531,28 @@ async fn slack_import_matches_only_addresses_known_to_belong_to_the_member() {
         }
         let repeated = map_page(tx, &run, &page, false, &domains)?;
         assert_eq!(repeated["total"], 0);
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn slack_labels_a_historical_author_whose_name_fills_the_limit() {
+    let (db, _, _dir) = setup().await;
+    let job = start(&db).await;
+    let mut run = run(&db, job).await;
+    run.kind = "personal".into();
+    run.options = json!({"modal_workflow":true});
+    db.write(move |tx| {
+        tx.conn().execute(
+            "INSERT INTO slack_workspace_users (slack_workspace_id,slack_user_id,display_name,raw_json,synced_at)
+             VALUES (1,'ULONG',?,'{}',?)",
+            params!["n".repeat(campfire_db::user::NAME_LIMIT), tx.now()],
+        )?;
+        let name = import_author(tx, &run, "ULONG")?.name;
+        assert_eq!(name.chars().count(), campfire_db::user::NAME_LIMIT);
+        assert!(name.ends_with("n (Slack)"), "{name}");
         Ok(())
     })
     .await

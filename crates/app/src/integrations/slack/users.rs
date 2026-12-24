@@ -63,24 +63,30 @@ pub fn identity_proven(
 /// proven theirs, or the member who signed in to Slack as this person.
 fn proven_match(
     conn: &Connection,
-    workspace: i64,
-    slack_id: &str,
-    address: &str,
-    users: &[User],
+    address: Option<&str>,
+    matches: &HashMap<String, ExternalEmailMatch>,
+    connected: Option<i64>,
 ) -> Result<Option<User>> {
-    for user in users.iter().rev() {
-        if EmailAddress::ownership_proven(conn, user.id, address)? {
-            return Ok(Some(user.clone()));
+    if let Some(address) = address
+        && let Some(ExternalEmailMatch::Existing(users)) = matches.get(address)
+    {
+        for user in users.iter().rev() {
+            if EmailAddress::ownership_proven(conn, user.id, address)? {
+                return Ok(Some(user.clone()));
+            }
         }
     }
-    let connected: Option<i64> = conn
-        .query_row_cached(
-            "SELECT user_id FROM slack_connections WHERE slack_workspace_id=? AND slack_user_id=?",
-            params![workspace, slack_id],
-            |row| row.get(0),
-        )
-        .optional()?;
     connected.map_or(Ok(None), |id| User::find_by_id(conn, id))
+}
+
+/// The members who signed in to Slack, by the Slack user they signed in as.
+fn connected_members(conn: &Connection, workspace: i64) -> Result<HashMap<String, i64>> {
+    Ok(conn
+        .prepare_cached(
+            "SELECT slack_user_id, user_id FROM slack_connections WHERE slack_workspace_id=?",
+        )?
+        .query_map([workspace], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?)
 }
 
 pub(crate) fn run_connection(
@@ -476,6 +482,7 @@ pub fn map_page(
         delta["total"] = json!(1);
     }
     let email_index = matchable_users(tx.conn(), &candidates)?;
+    let connected = connected_members(tx.conn(), run.slack_workspace_id)?;
     let mut new_claims = HashSet::new();
     for member in fresh {
         let key = string(&member["id"]);
@@ -486,6 +493,15 @@ pub fn map_page(
             && owner.is_some()
         {
             ("matched", owner.clone())
+        } else if !placeholder_only(member)
+            && let Some(user) = proven_match(
+                tx.conn(),
+                email.as_deref(),
+                &email_index,
+                connected.get(&key).copied(),
+            )?
+        {
+            ("matched", Some(user))
         } else if bot_like(member) {
             ("bots", None)
         } else if placeholder_only(member) || email.as_ref().is_none_or(|s| s.trim().is_empty()) {
@@ -493,16 +509,11 @@ pub fn map_page(
         } else {
             let address = email.as_deref().expect("nonempty email");
             match email_index.get(address) {
-                Some(ExternalEmailMatch::Existing(users)) => {
-                    match proven_match(tx.conn(), run.slack_workspace_id, &key, address, users)? {
-                        Some(user) => ("matched", Some(user)),
-                        None => {
-                            // The member keeps the address, so the placeholder goes without it.
-                            unconfirmed = true;
-                            email = None;
-                            ("placeholders", None)
-                        }
-                    }
+                Some(ExternalEmailMatch::Existing(_)) => {
+                    // The member keeps the address, so the placeholder goes without it.
+                    unconfirmed = true;
+                    email = None;
+                    ("placeholders", None)
                 }
                 Some(ExternalEmailMatch::Taken) => return Err(email_in_use(&key)),
                 None if new_claims.insert(normalize(address)) => ("placeholders", None),
@@ -597,6 +608,10 @@ pub fn import_author(tx: &mut Tx<'_>, run: &SlackImport, key: &str) -> Result<Us
         "SELECT display_name FROM slack_workspace_users WHERE slack_workspace_id=? AND slack_user_id=?",
         params![run.slack_workspace_id, key], |row| row.get(0),
     ).optional()?;
-    let name = name.as_deref().unwrap_or("Slack user");
-    placeholder(tx, run, &history_key, &format!("{name} (Slack)"))
+    const LABEL: &str = " (Slack)";
+    let name = User::clip(
+        name.as_deref().unwrap_or("Slack user"),
+        campfire_db::user::NAME_LIMIT - LABEL.len(),
+    );
+    placeholder(tx, run, &history_key, &format!("{name}{LABEL}"))
 }

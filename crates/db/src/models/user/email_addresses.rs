@@ -195,9 +195,11 @@ impl EmailAddress {
         let Some((audit_id, _)) = confirmed else {
             return Ok(false);
         };
+        // The log has everything that took the address from this member since. The separate list
+        // of deactivations can't be ordered against it, and may hold an earlier owner's release.
         let cursor = ConfirmationCursor {
             audit_id,
-            deactivation_id: 0,
+            deactivation_id: i64::MAX,
         };
         Ok(!Self::confirmation_retired(conn, user_id, address, cursor)?)
     }
@@ -587,7 +589,9 @@ mod tests {
             assert!(proven(tx, "GOOGLE@example.test")?);
             assert!(!proven(tx, "other@example.test")?);
 
-            // A confirmed address stays proven as the primary, until it is given up.
+            // A confirmed address stays proven as the primary, whoever had it before, until it
+            // is given up.
+            create(tx, "mail@example.test")?.deactivate(tx)?;
             let audit = |tx: &Tx<'_>, user: &User, action: &str, changes| {
                 AuditLog::record(
                     tx,
