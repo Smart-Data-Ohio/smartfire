@@ -747,6 +747,8 @@ async fn run_cases(oracle: &Value) {
                     tx.conn().execute("UPDATE sessions SET two_factor_verified_at=? WHERE id=(SELECT max(id) FROM sessions WHERE user_id=?)",rusqlite::params![tx.now(),id])?;
                     Ok(id)
                 }).await.unwrap();
+                // They have no password, so they confirm it's them before the change.
+                b.grant_sudo().await;
                 let response = b
                     .write(
                         Req::new(Method::PATCH, "/api/v1/settings/profile").json_body(

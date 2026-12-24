@@ -6,7 +6,7 @@ import type { SlackRunSummary } from "./SlackRunSummary";
 /**
  * `GET /api/v1/slack/imports` (`slack/imports#index`): a person's connection and their runs.
  */
-export type SlackPersonal = { activeRun: SlackRunSummary | null,
+export type SlackPersonal = { activeRun: SlackRunSummary | null, 
 /**
  * An administrator has set up the import (a connection named the Slack workspace).
  */

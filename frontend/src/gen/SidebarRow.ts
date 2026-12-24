@@ -7,43 +7,43 @@ import type { SidebarLastMessage } from "./SidebarLastMessage";
  * A room as it appears in one person's sidebar. Carried by `GET /api/v1/sidebar` and by the
  * `sidebar.row.upserted` event on that person's `user` topic.
  */
-export type SidebarRow = {
+export type SidebarRow = { 
 /**
  * The viewer's persisted notification settings revision.
  */
-revision: number,
+revision: number, 
 /**
  * The injected server clock used for these counts, in UTC with nanoseconds.
  */
-evaluatedAt: string, room: Room,
+evaluatedAt: string, room: Room, 
 /**
  * The viewer's membership: involvement (`muted` rows are dimmed), favourite position,
  * category and read state (`unreadAt` set means unread, shown bold).
  */
-membership: Membership,
+membership: Membership, 
 /**
  * The room label used outside the sidebar, with the short-name DM format.
  */
-displayName: string,
+displayName: string, 
 /**
  * The sidebar label: full DM member names, or the room's explicit name.
  */
-sidebarDisplayName: string,
+sidebarDisplayName: string, 
 /**
  * Direct messages only: the other members in membership order, or just the viewer for a
  * note-to-self; drives the avatar and presence dot. Empty for every other kind.
  */
-directMemberIds: Array<number>,
+directMemberIds: Array<number>, 
 /**
  * Root messages from the first unread one to the newest, inclusive (the room page's unread
  * count); 0 when the room is read.
  */
-unreadCount: number,
+unreadCount: number, 
 /**
  * The viewer's unread `mention` activity items for messages in this room
  * (`activity_items` with `event_type = 'mention'` and `read_at IS NULL`).
  */
-mentionCount: number,
+mentionCount: number, 
 /**
  * The red pill: the unread messages classic would have pushed to the viewer
  * (`Notifications::Policy#push`, leaving out quiet hours and do-not-disturb, which only hold
@@ -57,25 +57,25 @@ mentionCount: number,
  * counting once its inbox item is read. Keyword alerts alone don't push, so they don't
  * count, and a `nothing` room never pushes, so it counts none.
  */
-notificationCount: number,
+notificationCount: number, 
 /**
  * The part of `notification_count` in threads: what's left of it once the room is read.
  */
-threadNotificationCount: number,
+threadNotificationCount: number, 
 /**
  * Direct messages only: the newest root message, for the phone list's preview line. Absent
  * for every other kind and for a direct room with no messages yet.
  */
-lastMessage?: SidebarLastMessage,
+lastMessage?: SidebarLastMessage, 
 /**
  * Management changed the room's metadata or membership; reload a loaded room's detail.
  */
-refreshRoom?: boolean,
+refreshRoom?: boolean, 
 /**
  * `true` for the viewer's note-to-self, the direct room opened for just them (its canonical
  * member key); absent otherwise, a group everyone else left included.
  */
-noteToSelf?: boolean,
+noteToSelf?: boolean, 
 /**
  * `true` for a Direct room with group controls. Absent otherwise.
  */

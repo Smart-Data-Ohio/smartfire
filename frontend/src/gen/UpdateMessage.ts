@@ -8,31 +8,31 @@
  * `removeDriveFileIds` are dropped from the message (`message[drive_file_ids][]` on the classic
  * edit form is the set that remains; this is the inverse). The creator only, same as the text.
  */
-export type UpdateMessage = {
+export type UpdateMessage = { 
 /**
  * Flags for retained files in row id order, then new files in request order.
  * Omit to preserve retained flags and leave new files unspoiled.
  */
-attachmentSpoilers?: Array<boolean>,
+attachmentSpoilers?: Array<boolean>, 
 /**
  * The new Markdown, up to 50 000 characters; blank only when the message has an
  * attachment or a Drive file left. Always sent: the classic update without it turns the
  * message into rich text.
  */
-markdownSource: string,
+markdownSource: string, 
 /**
  * Attachment row ids to remove. Ids outside this message are ignored.
  */
-removeAttachmentIds?: Array<number>,
+removeAttachmentIds?: Array<number>, 
 /**
  * Finished, unattached uploads owned by the editor.
  */
-addAttachmentSignedIds?: Array<string>,
+addAttachmentSignedIds?: Array<string>, 
 /**
  * Drive file ids to remove. Left out when the edit doesn't touch attachments. An invalid
  * id is a 422 (`includes an invalid file id`), as the classic edit is.
  */
-removeDriveFileIds?: Array<string>,
+removeDriveFileIds?: Array<string>, 
 /**
  * Drive file ids to add after removals.
  */

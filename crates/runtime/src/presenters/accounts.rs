@@ -21,29 +21,6 @@ use rusqlite::{OptionalExtension, params};
 
 use super::{attachments, user_summary};
 
-/// `User::Transferable::TRANSFER_LINK_EXPIRY_DURATION`
-pub const TRANSFER_LINK_EXPIRY: jiff::SignedDuration = jiff::SignedDuration::from_hours(4);
-
-/// `user.transfer_id`: `signed_id(purpose: :transfer, expires_in: 4.hours)`.
-pub fn transfer_id(secrets: &Secrets, user_id: i64, now: jiff::Timestamp) -> String {
-    rails_compat::signed_id::generate(
-        secrets,
-        "User",
-        user_id,
-        Some("transfer"),
-        Some(now + TRANSFER_LINK_EXPIRY),
-    )
-}
-
-/// `User.find_by_transfer_id(id)`: the user id, if the signature and expiry check out.
-pub fn user_id_from_transfer_id(
-    secrets: &Secrets,
-    transfer_id: &str,
-    now: jiff::Timestamp,
-) -> Option<i64> {
-    rails_compat::signed_id::verify(secrets, "User", transfer_id, Some("transfer"), now)
-}
-
 /// `User.from_avatar_token(sid)`'s verification half (`find_signed!(sid, purpose: :avatar)`).
 pub fn user_id_from_avatar_token(
     secrets: &Secrets,

@@ -262,11 +262,7 @@ async fn unenrolled_public_shells_match_retained_forms_and_preserve_return_path(
                 return_path,
                 "http://campfire.test/app/settings/security?return=1"
             );
-            let token = crate::controllers::presenters::accounts::transfer_id(
-                &app.booted.app.secrets,
-                DAVID,
-                app.booted.app.clock.now(),
-            );
+            let token = app.sign_in_link(DAVID, app.db().env().now()).await;
             let retained = if transfer {
                 format!("/session/transfers/{token}")
             } else {
@@ -1098,15 +1094,13 @@ async fn transfer_valid_reused_expired_and_invalid_links_match_retained_behavior
         let token = if mode == "invalid" {
             "invalid".into()
         } else {
-            crate::controllers::presenters::accounts::transfer_id(
-                &app.booted.app.secrets,
-                DAVID,
-                if mode == "expired" {
-                    now - jiff::SignedDuration::from_hours(5)
-                } else {
-                    now
-                },
-            )
+            let made = if mode == "expired" {
+                now - jiff::SignedDuration::from_hours(5)
+            } else {
+                now
+            };
+            app.sign_in_link(DAVID, campfire_db::Timestamp::from_jiff(made))
+                .await
         };
         let path = format!("/api/v1/session/transfers/{token}");
         let mut browser = app.anonymous();
@@ -1151,11 +1145,7 @@ async fn transfer_valid_reused_expired_and_invalid_links_match_retained_behavior
 async fn transfer_two_factor_uses_the_same_pending_session_and_audit() {
     let app = app().await;
     let (secret, _) = reset_factor(&app, true).await;
-    let token = crate::controllers::presenters::accounts::transfer_id(
-        &app.booted.app.secrets,
-        DAVID,
-        app.booted.app.clock.now(),
-    );
+    let token = app.sign_in_link(DAVID, app.db().env().now()).await;
     let mut browser = app.anonymous();
     assert_retained_redirect(
         &app,

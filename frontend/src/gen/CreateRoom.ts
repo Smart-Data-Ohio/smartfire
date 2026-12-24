@@ -5,11 +5,11 @@
  * `clientRoomId` identifies one create attempt, scoped to the viewer. Replays return 200.
  * No name presence/length rule is added beyond the classic domain's validations.
  */
-export type CreateRoom = { "type": "open", clientRoomId: string, name: string | null, iconName: string | null,
+export type CreateRoom = { "type": "open", clientRoomId: string, name: string | null, iconName: string | null, 
 /**
  * Optional initial members; the creator is always granted membership.
  */
-userIds?: Array<number>,
+userIds?: Array<number>, 
 /**
  * Grant membership to every active non-personal-agent user when true.
  */

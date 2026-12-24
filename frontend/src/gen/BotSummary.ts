@@ -6,23 +6,23 @@ import type { BotRoom } from "./BotRoom";
 /**
  * One bot on the list.
  */
-export type BotSummary = { id: number, name: string, avatarUrl: string,
+export type BotSummary = { id: number, name: string, avatarUrl: string, 
 /**
  * Shown instead of `avatar_url` when set (no picture is uploaded).
  */
-icon: BotIcon | null,
+icon: BotIcon | null, 
 /**
  * The picked bot avatar, drawn instead of `avatar_url` (its still render) when set.
  */
-botAvatar: BotAvatarSpec | null,
+botAvatar: BotAvatarSpec | null, 
 /**
  * "Workspace agent · Owned by Grace", "no owner recorded", as the classic list reads.
  */
-ownership: string,
+ownership: string, 
 /**
  * Its agent is paused: it keeps its access but gets no deliveries.
  */
-paused: boolean,
+paused: boolean, 
 /**
  * Personal agents use bearer credentials and cannot issue bot keys.
  */

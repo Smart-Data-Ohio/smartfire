@@ -3,7 +3,7 @@
 /**
  * A room the member can grant their agent.
  */
-export type PersonalAgentRoom = { id: number, name: string,
+export type PersonalAgentRoom = { id: number, name: string, 
 /**
  * Not an open room: its member list shows the agent once it joins.
  */

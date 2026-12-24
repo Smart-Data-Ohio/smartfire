@@ -4,7 +4,7 @@ import type { GrantStatus } from "./GrantStatus";
 /**
  * A recorded capability grant, including inactive or incompatible audit records.
  */
-export type Grant = { id: number, capability: string,
+export type Grant = { id: number, capability: string, 
 /**
  * "Workspace-wide", the room's name, or "Deleted room".
  */

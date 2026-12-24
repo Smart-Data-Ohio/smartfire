@@ -2,12 +2,12 @@
 import type { BotAvatarSpec } from "./BotAvatarSpec";
 import type { WakePolicy } from "./WakePolicy";
 
-export type UpdatePersonalAgent = { wakePolicy: WakePolicy | null, name: string | null, iconName: string | null,
+export type UpdatePersonalAgent = { wakePolicy: WakePolicy | null, name: string | null, iconName: string | null, 
 /**
  * A blob uploaded with `POST /api/v1/uploads` becomes the picture. Without `botAvatar` it
  * replaces the picked bot avatar too.
  */
-avatar: string | null,
+avatar: string | null, 
 /**
  * A picked bot avatar, `avatar` carrying its still render.
  */

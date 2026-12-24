@@ -3,7 +3,8 @@ use super::{current_session, require_current_user, session_keys};
 use crate::app::AppCtx;
 use campfire_api_types::{ApiError, ApiErrorResponse, SudoMethod, SudoRetry, SudoState};
 use campfire_db::AuthAudit;
-use campfire_kit::{Ctx, Error, Result, StatusCode, format, halt};
+use campfire_kit::{Ctx, Error, RateLimit, Result, StatusCode, format, halt};
+use jiff::SignedDuration;
 use rusqlite::OptionalExtension;
 
 pub use crate::state::sudo::State;
@@ -80,6 +81,17 @@ pub async fn require_sudo_mode(c: &mut Ctx) -> Result<()> {
     let location = super::auth_page_url(c, "/app/sudo/new", &campfire_routes::new_sudo());
     halt(c.redirect_to(&location)?)
 }
+
+/// Count one check of the signed-in member's password or code, and say whether their account has
+/// had too many. The account's own sessions share the count; signing in has its own limits, so
+/// reaching this one never keeps anyone from signing in.
+pub fn too_many_attempts(c: &mut Ctx) -> Result<bool> {
+    let user_id = require_current_user(c)?.id.to_string();
+    let limit = RateLimit::new("sudos", 10, SignedDuration::from_mins(15)).named("per-user");
+    c.rate_limited(&limit, Some(&user_id))
+}
+
+pub const TOO_MANY_ATTEMPTS: &str = "Too many confirmation attempts. Try again in a few minutes.";
 
 pub fn json_request(c: &mut Ctx) -> Result<bool> {
     Ok(c.request.path().starts_with("/api/v1/")

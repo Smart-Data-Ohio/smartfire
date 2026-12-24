@@ -20,7 +20,7 @@ import type { UpdateCalls } from "../gen/UpdateCalls.ts";
 import type { UpdateNotifications } from "../gen/UpdateNotifications.ts";
 import type { UpdateProfile } from "../gen/UpdateProfile.ts";
 import type { UpdateStatus } from "../gen/UpdateStatus.ts";
-import { call, get, guarded, noContent, wire } from "./call.ts";
+import { call, forPushEndpoint, get, guarded, noContent, wire } from "./call.ts";
 import type { ApiRequest } from "./client.ts";
 import { isString, literal, struct } from "./json.ts";
 
@@ -58,9 +58,24 @@ export const settings = Effect.fn("api.settings")(function* () {
   return yield* call(get("/settings"), settingsReply);
 });
 
-/** `PATCH /settings/profile`: name, email, password, bio and GitHub username. */
-export const updateProfile = Effect.fn("api.updateProfile")(function* (body: UpdateProfile) {
-  return yield* call({ method: "PATCH", path: "/settings/profile", body }, settingsReply);
+/**
+ * `PATCH /settings/profile`: name, email, password, bio and GitHub username. A new password signs
+ * the other browsers out; `endpoint` is this one's push subscription, which stays.
+ */
+export const updateProfile = Effect.fn("api.updateProfile")(function* (
+  body: UpdateProfile,
+  endpoint: string | null,
+) {
+  const request: ApiRequest = {
+    method: "PATCH",
+    path: "/settings/profile",
+    body,
+    ...forPushEndpoint(endpoint),
+  };
+
+  const secret = body.password !== null || body.currentPassword !== null;
+
+  return yield* call(secret ? { ...request, secret: true } : request, settingsReply);
 });
 
 /** `PUT /settings/avatar`: a finished direct upload's signed id becomes the avatar. */
@@ -132,26 +147,31 @@ export const sessions = Effect.fn("api.sessions")(function* () {
 });
 
 /**
- * `DELETE /settings/sessions/:id`. Another session answers the list; this browser's own answers
- * `Unauthorized` once it is signed out, with its push subscription (`endpoint`) dropped too.
+ * `DELETE /settings/sessions/:id`. Another session answers the list, and keeps this browser's push
+ * subscription (`endpoint`); this browser's own answers `Unauthorized` once it is signed out, with
+ * that subscription dropped too.
  */
 export const revokeSession = Effect.fn("api.revokeSession")(function* (
   sessionId: number,
   endpoint: string | null,
 ) {
-  const path = `/settings/sessions/${sessionId}`;
-
-  const request: ApiRequest =
-    endpoint === null
-      ? { method: "DELETE", path }
-      : { method: "DELETE", path, query: { push_subscription_endpoint: endpoint } };
-
-  return yield* call(request, sessionsReply);
+  return yield* call(
+    { method: "DELETE", path: `/settings/sessions/${sessionId}`, ...forPushEndpoint(endpoint) },
+    sessionsReply,
+  );
 });
 
-/** `POST /settings/sessions/revoke_others`: signs out everywhere but here. */
-export const revokeOtherSessions = Effect.fn("api.revokeOtherSessions")(function* () {
-  return yield* call({ method: "POST", path: "/settings/sessions/revoke_others" }, sessionsReply);
+/**
+ * `POST /settings/sessions/revoke_others`: signs out everywhere but here, and stops every push
+ * subscription but this browser's (`endpoint`).
+ */
+export const revokeOtherSessions = Effect.fn("api.revokeOtherSessions")(function* (
+  endpoint: string | null,
+) {
+  return yield* call(
+    { method: "POST", path: "/settings/sessions/revoke_others", ...forPushEndpoint(endpoint) },
+    sessionsReply,
+  );
 });
 
 const pushReply = wire<PushSubscriptionList>();

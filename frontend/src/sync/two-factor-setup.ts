@@ -12,7 +12,11 @@ import {
 } from "../api/two-factor-gate.ts";
 import { readTwoFactorSetup, submitTwoFactorSetup } from "../api/two-factor-setup-endpoints.ts";
 import type { TwoFactorSetupResponse } from "../gen/TwoFactorSetupResponse.ts";
-import { type SignedOutHere, signOutWithPushCleanup } from "./push-enrollment.ts";
+import {
+  currentPushEndpoint,
+  type SignedOutHere,
+  signOutWithPushCleanup,
+} from "./push-enrollment.ts";
 import { runAction } from "./runtime.ts";
 
 /** A setup answer: `ready`, `error` (with the setup to retry), `recoveryCodes` or `navigate`. */
@@ -25,7 +29,8 @@ export const twoFactorSetup = {
   /** Starts or resumes this browser's setup: its key and QR code, or where to go instead. */
   read: (): Promise<SetupAnswer> => runAction(readTwoFactorSetup()),
   /** Confirms the first code: the one-time backup codes, or the refusal with the setup to retry. */
-  confirm: (code: string): Promise<SetupAnswer> => runAction(submitTwoFactorSetup({ code })),
+  confirm: async (code: string): Promise<SetupAnswer> =>
+    runAction(submitTwoFactorSetup({ code }, await currentPushEndpoint())),
   /**
    * Signs this browser out (allowed before setup is done), dropping its push subscription too.
    * Rejects, changing nothing locally, when the server keeps the session.

@@ -394,6 +394,7 @@ pub const ACTIONS: &[&str] = &[
     "user.ban",
     "user.unban",
     "user.deactivate",
+    "user.sign_in_link.create",
     "google.sign_in.link",
     "google.sign_in.link_allow",
     "google.sign_in.unlink",

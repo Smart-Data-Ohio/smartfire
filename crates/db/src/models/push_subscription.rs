@@ -48,6 +48,10 @@ impl crate::Job for TestNotificationJob {
     const CLASS: &'static str = "Push::Subscription::TestNotificationJob";
 }
 
+/// Only an active account's devices are notified.
+const ACTIVE_OWNER: &str =
+    r#""push_subscriptions"."user_id" IN (SELECT id FROM users WHERE status = 0)"#;
+
 /// How long a payload's title and body may be, counted as the bytes they take in the JSON
 /// message. An encrypted Web Push record holds at most 4096 bytes: 4078 of JSON once the padding
 /// and tag are in, and the icon, path and badge take under 150 of that.
@@ -137,7 +141,9 @@ impl PushSubscription {
     pub fn for_user(conn: &Connection, user_id: i64) -> Result<Vec<Self>> {
         query_all(
             conn,
-            r#"SELECT * FROM "push_subscriptions" WHERE "push_subscriptions"."user_id" = ?"#,
+            &format!(
+                r#"SELECT * FROM "push_subscriptions" WHERE "push_subscriptions"."user_id" = ? AND {ACTIVE_OWNER}"#
+            ),
             [user_id],
             Self::from_row,
         )
@@ -150,7 +156,7 @@ impl PushSubscription {
         query_all(
             conn,
             &format!(
-                "SELECT * FROM push_subscriptions WHERE user_id IN ({})",
+                "SELECT * FROM push_subscriptions WHERE user_id IN ({}) AND {ACTIVE_OWNER}",
                 placeholders(user_ids.len())
             ),
             rusqlite::params_from_iter(user_ids),
@@ -164,7 +170,7 @@ impl PushSubscription {
         query_all(
             conn,
             &format!(
-                "SELECT * FROM push_subscriptions WHERE id IN ({}) ORDER BY id",
+                "SELECT * FROM push_subscriptions WHERE id IN ({}) AND {ACTIVE_OWNER} ORDER BY id",
                 placeholders(ids.len())
             ),
             rusqlite::params_from_iter(ids),
@@ -250,6 +256,37 @@ impl PushSubscription {
         Ok(!ids.is_empty())
     }
 
+    /// Delete a member's subscriptions, all but the one at `kept_endpoint` (the browser that stays
+    /// signed in). Returns how many went.
+    pub fn destroy_for_user(
+        tx: &mut Tx<'_>,
+        user_id: i64,
+        kept_endpoint: Option<&str>,
+    ) -> Result<usize> {
+        Ok(tx.conn().execute_cached(
+            "DELETE FROM push_subscriptions WHERE user_id = ?1 AND (?2 IS NULL OR endpoint IS NOT ?2)",
+            params![user_id, kept_endpoint],
+        )?)
+    }
+
+    /// As [`Self::destroy_for_user`], for the subscriptions `session` may have registered. A
+    /// subscription doesn't name its session, so this takes every one made while the session was
+    /// in use: from its sign-in until its last recorded activity could next have moved.
+    pub fn destroy_for_session(
+        tx: &mut Tx<'_>,
+        session: &crate::Session,
+        kept_endpoint: Option<&str>,
+    ) -> Result<usize> {
+        let until = session
+            .last_active_at
+            .since(super::session::ACTIVITY_REFRESH_RATE);
+        Ok(tx.conn().execute_cached(
+            "DELETE FROM push_subscriptions WHERE user_id = ?1 AND (?2 IS NULL OR endpoint IS NOT ?2) \
+             AND created_at >= ?3 AND created_at <= ?4",
+            params![session.user_id, kept_endpoint, session.created_at, until],
+        )?)
+    }
+
     /// The badge for a notification: `user.memberships.unread.count`.
     pub fn badge(&self, conn: &Connection, now: Timestamp) -> Result<i64> {
         Membership::unread_count(conn, self.user_id, now)
@@ -329,7 +366,7 @@ impl PushSubscription {
         query_all(
             conn,
             &format!(
-                r#"SELECT "push_subscriptions".* FROM "push_subscriptions" INNER JOIN "users" ON "users"."id" = "push_subscriptions"."user_id" INNER JOIN "memberships" ON "memberships"."user_id" = "users"."id" WHERE ("memberships"."connected_at" IS NULL OR "memberships"."connected_at" < ?) AND "memberships"."room_id" = ? AND "memberships"."user_id" != ? AND "memberships"."involvement" = 'everything' AND {visible}"#
+                r#"SELECT "push_subscriptions".* FROM "push_subscriptions" INNER JOIN "users" ON "users"."id" = "push_subscriptions"."user_id" INNER JOIN "memberships" ON "memberships"."user_id" = "users"."id" WHERE ("memberships"."connected_at" IS NULL OR "memberships"."connected_at" < ?) AND "memberships"."room_id" = ? AND "memberships"."user_id" != ? AND "memberships"."involvement" = 'everything' AND {ACTIVE_OWNER} AND {visible}"#
             ),
             params![Membership::connection_cutoff(now), room_id, creator_id],
             Self::from_row,
@@ -349,7 +386,7 @@ impl PushSubscription {
         }
         let visible = super::ignore_policy::visible_sql("memberships.user_id", "?3");
         let sql = format!(
-            r#"SELECT "push_subscriptions".* FROM "push_subscriptions" INNER JOIN "users" ON "users"."id" = "push_subscriptions"."user_id" INNER JOIN "memberships" ON "memberships"."user_id" = "users"."id" WHERE ("memberships"."connected_at" IS NULL OR "memberships"."connected_at" < ?) AND "memberships"."room_id" = ? AND "memberships"."user_id" != ? AND "memberships"."involvement" IN ('mentions', 'muted') AND "push_subscriptions"."user_id" IN ({}) AND {visible}"#,
+            r#"SELECT "push_subscriptions".* FROM "push_subscriptions" INNER JOIN "users" ON "users"."id" = "push_subscriptions"."user_id" INNER JOIN "memberships" ON "memberships"."user_id" = "users"."id" WHERE ("memberships"."connected_at" IS NULL OR "memberships"."connected_at" < ?) AND "memberships"."room_id" = ? AND "memberships"."user_id" != ? AND "memberships"."involvement" IN ('mentions', 'muted') AND "push_subscriptions"."user_id" IN ({}) AND {ACTIVE_OWNER} AND {visible}"#,
             placeholders(mentionee_ids.len())
         );
         let mut values: Vec<rusqlite::types::Value> = vec![

@@ -57,7 +57,7 @@ If another member's import is running, your import queues automatically and star
 
 ## Placeholders and claiming
 
-In workspace channel imports, active Slack humans without a Smartfire account become claimable placeholders matched by email. They claim the account by signing in with Google using the same email address (when the domain is allowlisted for Google sign-in), or an administrator can send them the transfer link from their profile. Deleted Slack users, guests, and bots become deactivated authors whose names stay on the history but who cannot sign in.
+In workspace channel imports, active Slack humans without a Smartfire account become claimable placeholders matched by email. They claim the account by signing in with Google using the same email address (when the domain is allowlisted for Google sign-in), or an administrator can choose **Create sign-in link** on their profile and send them the link. Deleted Slack users, guests, and bots become deactivated authors whose names stay on the history but who cannot sign in.
 
 If your Slack account uses a different email address than your Smartfire account, add your Slack email under **Profile > Email addresses** and confirm the link in your inbox. Future imports match that email to your account. If an earlier channel import created an unclaimed placeholder for you, confirming the address or connecting Slack transfers the placeholder's history and memberships to your account. If another import or undo is active, wait for it to finish, then confirm again or start your import.
 

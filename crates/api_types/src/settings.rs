@@ -130,7 +130,8 @@ pub struct ProfileSettings {
     pub avatar_url: String,
     /// An uploaded avatar is attached (it can be removed).
     pub avatar_attached: bool,
-    /// The person signs in with a password, so changing the email needs `currentPassword`.
+    /// The person signs in with a password, so changing the email needs `currentPassword`, and
+    /// changing the password takes it.
     pub has_password: bool,
     pub github_login: Option<String>,
     /// Set by a linked GitHub account: read-only until GitHub is disconnected.
@@ -152,8 +153,8 @@ pub struct ProfileSettings {
 pub struct UpdateProfile {
     pub name: Option<String>,
     pub email_address: Option<String>,
-    /// Needed to change `emailAddress` when the person has a password (`hasPassword`). A new
-    /// `password` doesn't need it, as on the classic page.
+    /// Needed to change `emailAddress` when the person has a password (`hasPassword`). It also
+    /// confirms a new `password`, which otherwise needs a fresh sudo confirmation.
     pub current_password: Option<String>,
     /// A new password; blank keeps the current one.
     pub password: Option<String>,

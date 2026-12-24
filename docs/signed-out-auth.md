@@ -89,8 +89,10 @@ Google start uses the retained `/session/google/callback`. Its signed state, non
 provider restriction and cookie session are unchanged. The callback still completes the
 retained flow, including second-factor enforcement.
 
-Transfer IDs are signed user IDs with a four-hour expiry. They are reusable until expiry
-and require an active user. JSON preserves that behavior. Recovery codes are single use.
+Transfer IDs are signed and expire after four hours. Each names its user and issuer and the last
+change that signed either one's devices out, so the next password change, session revocation,
+two-step reset or ban ends it (`crates/runtime/src/transfer_links.rs`). They are reusable until
+then and require an active user. A link is checked again when the second factor completes. Recovery codes are single use.
 
 Password reset tokens are signed for the purpose `user/password_reset` and expire after 15
 minutes. Each carries a fingerprint of the user's password digest and email address, so a used
@@ -142,7 +144,8 @@ redirect to `/` for a signed-in visitor.
 `GET` returns a `JoinPage`. `join` carries the workspace (name, logo, description) and the help
 contact. `inviteInvalid` carries the same, plus `refusal` (`expired`, `exhausted`, `revoked`,
 `unknown`) and the retained page's `reason` text, under the retained status. A wrong join code
-is an `error` with an empty field-error map and 404.
+is an `error` with an empty field-error map and 404. An address that has tried too many wrong
+codes gets a 429 `base` error, from the shell, `GET` and `POST` alike.
 
 `POST` takes `WorkspaceJoin` (`name`, `emailAddress`, `password`) as JSON or as multipart with
 an optional `avatar` file part. The SPA sends multipart, because direct uploads require a
@@ -151,7 +154,7 @@ atomic invite use count, open-room memberships, the avatar, the session and its 
 uses the body-token check in `auth.rs`. Success is `signedIn` to `/`. An address that already has
 an account is `navigate` to `/session/new?email_address=...`, which the SPA maps to its sign-in
 page with the address filled in. An invite that dies while the form is open answers
-`inviteInvalid`. The retained `users#create` has no rate limit, so the JSON path adds none.
+`inviteInvalid`. An `avatar` over the workspace's upload limit is refused with 413.
 
 `frontend/src/api/auth-endpoints.ts` decodes these next actions. Its auth requests interpret
 credential 401 responses as field errors and refresh CSRF through `/api/v1/session/boot`.

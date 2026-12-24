@@ -1,4 +1,5 @@
 import { type FormEvent, useState } from "react";
+import type { Settings } from "../../gen/Settings.ts";
 import { settings as settingsActions } from "../../sync/settings.ts";
 import { Avatar } from "../../ui/avatar.tsx";
 import { Button } from "../../ui/button.tsx";
@@ -140,8 +141,8 @@ function ProfileEditor({ draft }: { readonly draft: Draft }) {
 }
 
 /**
- * Profile: avatar, name, email (with the current password when it changes and the account has
- * one), a new password, bio and GitHub username, saved together as the classic form does.
+ * Profile: avatar, name, email, a new password (either with the current one, when the account has
+ * one), bio and GitHub username, saved together as the classic form does.
  */
 export function ProfileSection() {
   const { settings, replace } = useSettings();
@@ -178,33 +179,54 @@ export function ProfileSection() {
     bio !== (profile.bio ?? "") ||
     githubChanged;
 
+  const confirmsPassword = profile.hasPassword && (emailChanged || password !== "");
+
+  const saved = (next: Settings) => {
+    replace(next);
+    setName(next.profile.name);
+    setNickname(next.profile.nickname ?? "");
+    setPronouns(next.profile.pronouns ?? "");
+    setEmail(next.profile.emailAddress ?? "");
+    setSavedEmail(next.profile.emailAddress ?? "");
+    setBio(next.profile.bio ?? "");
+    setGithub(next.profile.githubLogin ?? "");
+  };
+
+  const save = async (): Promise<Settings> => {
+    const change = {
+      name: name === profile.name ? null : name,
+      emailAddress: emailChanged ? email : null,
+      currentPassword: confirmsPassword && currentPassword !== "" ? currentPassword : null,
+      password: password === "" ? null : password,
+      bio: bio === (profile.bio ?? "") ? null : bio,
+      githubLogin: githubChanged ? github : null,
+      pronouns: pronouns === (profile.pronouns ?? "") ? null : pronouns,
+      nickname: nickname === (profile.nickname ?? "") ? null : nickname,
+    };
+
+    const others = Object.values({ ...change, password: null }).some((value) => value !== null);
+
+    // A first password may have to be confirmed with Google, which leaves the page and never keeps
+    // it: the other changes are saved on their own first.
+    if (profile.hasPassword || change.password === null || !others) {
+      return settingsActions.updateProfile(change);
+    }
+
+    saved(await settingsActions.updateProfile({ ...change, password: null }));
+
+    return settingsActions.updateProfile({ password: change.password });
+  };
+
   const submit = (event: FormEvent) => {
     event.preventDefault();
     setSaving(true);
-    settingsActions
-      .updateProfile({
-        name: name === profile.name ? null : name,
-        emailAddress: emailChanged ? email : null,
-        currentPassword: emailChanged && profile.hasPassword ? currentPassword : null,
-        password: password === "" ? null : password,
-        bio: bio === (profile.bio ?? "") ? null : bio,
-        githubLogin: githubChanged ? github : null,
-        pronouns: pronouns === (profile.pronouns ?? "") ? null : pronouns,
-        nickname: nickname === (profile.nickname ?? "") ? null : nickname,
-      })
+    save()
       .then(
         (next) => {
-          replace(next);
+          saved(next);
           setFields({});
           setCurrentPassword("");
           setPassword("");
-          setName(next.profile.name);
-          setNickname(next.profile.nickname ?? "");
-          setPronouns(next.profile.pronouns ?? "");
-          setEmail(next.profile.emailAddress ?? "");
-          setSavedEmail(next.profile.emailAddress ?? "");
-          setBio(next.profile.bio ?? "");
-          setGithub(next.profile.githubLogin ?? "");
           toast({ title: "Profile saved", tone: "success" });
         },
         (error: Error) => {
@@ -267,10 +289,14 @@ export function ProfileSection() {
           attempt={attempt}
           onChange={(event) => setEmail(event.target.value)}
         />
-        {profile.hasPassword && emailChanged ? (
+        {confirmsPassword ? (
           <TextField
             label="Current password"
-            hint="Required to change your email address."
+            hint={
+              emailChanged
+                ? "Required to change your email address."
+                : "Don't know it? Leave this blank to confirm it's you another way."
+            }
             type="password"
             value={currentPassword}
             maxLength={72}

@@ -26,7 +26,9 @@ describe("two-factor setup contracts", () => {
       yield* fake.reply("GET /two_factor/setup", ready);
       yield* fake.reply("POST /two_factor/setup", codes);
       expect(yield* readTwoFactorSetup()).toEqual(ready);
-      expect(yield* submitTwoFactorSetup({ code: "123 456" })).toEqual(codes);
+      expect(yield* submitTwoFactorSetup({ code: "123 456" }, "https://push.example/this")).toEqual(
+        codes,
+      );
       yield* fake.reply("GET /two_factor/setup", {
         kind: "navigate",
         location: "http://campfire.test/users/me/profile",
@@ -40,6 +42,7 @@ describe("two-factor setup contracts", () => {
           auth: true,
           ownsNavigation: true,
           body: { code: "123 456" },
+          query: { push_subscription_endpoint: "https://push.example/this" },
         },
         { method: "GET", path: "/two_factor/setup", auth: true, ownsNavigation: true },
       ]);
@@ -57,12 +60,12 @@ describe("two-factor setup contracts", () => {
       };
 
       yield* fake.reply("POST /two_factor/setup", error);
-      expect(yield* submitTwoFactorSetup({ code: "wrong" })).toEqual(error);
+      expect(yield* submitTwoFactorSetup({ code: "wrong" }, null)).toEqual(error);
       yield* fake.reply("POST /two_factor/setup", {
         ...error,
         message: "Too many attempts. Try again in a few minutes.",
       });
-      expect((yield* submitTwoFactorSetup({ code: "123456" })).kind).toBe("error");
+      expect((yield* submitTwoFactorSetup({ code: "123456" }, null)).kind).toBe("error");
 
       for (const reply of [
         { kind: "ready", setup: { secret: setup.secret } },

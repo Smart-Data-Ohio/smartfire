@@ -6,7 +6,7 @@ import type { User } from "./User";
  * `GET /api/v1/rooms/:id/threads?state=active|closed|locked|all` (`channel_threads#index`):
  * the room's threads, most recently active first (`last_activity_at DESC, id DESC`). No paging.
  */
-export type ThreadList = { threads: Array<ThreadSummary>,
+export type ThreadList = { threads: Array<ThreadSummary>, 
 /**
  * The threads' creators, once each.
  */

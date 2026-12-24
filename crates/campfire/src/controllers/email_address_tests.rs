@@ -960,6 +960,7 @@ async fn setting_a_password_retires_a_passwordless_confirmation_and_queued_deliv
 
     clock.advance(SignedDuration::from_secs(1));
     let mut owner = a.sign_in(DAVID).await;
+    owner.grant_sudo().await;
     let reply = owner
         .write(
             Req::new(Method::PATCH, "/api/v1/settings/profile")

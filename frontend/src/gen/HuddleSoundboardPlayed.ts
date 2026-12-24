@@ -4,7 +4,7 @@
  * The `huddle.soundboard` event on the `user` topic of everyone in the room's call: each client
  * plays the sound locally.
  */
-export type HuddleSoundboardPlayed = { roomId: number, soundId: number,
+export type HuddleSoundboardPlayed = { roomId: number, soundId: number, 
 /**
  * Who played it, and from which of their tabs.
  */

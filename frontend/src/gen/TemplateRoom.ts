@@ -2,7 +2,7 @@
 import type { TemplateBoard } from "./TemplateBoard";
 import type { TemplateRoomKind } from "./TemplateRoomKind";
 
-export type TemplateRoom = { kind: TemplateRoomKind, name: string | null, iconName: string | null, topic: string | null, announcement: boolean, voiceBitrate: number | null, voiceUserLimit: number | null,
+export type TemplateRoom = { kind: TemplateRoomKind, name: string | null, iconName: string | null, topic: string | null, announcement: boolean, voiceBitrate: number | null, voiceUserLimit: number | null, 
 /**
  * Present exactly for boards. Catalog structure only, never post tags or assignments.
  */

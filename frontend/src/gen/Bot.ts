@@ -7,40 +7,40 @@ import type { BotIcon } from "./BotIcon";
 /**
  * `GET /api/v1/admin/bots/:id`: one bot, as its classic edit page shows it.
  */
-export type Bot = { id: number, name: string, avatarUrl: string,
+export type Bot = { id: number, name: string, avatarUrl: string, 
 /**
  * A picture is uploaded (it wins over the icon).
  */
-avatarAttached: boolean,
+avatarAttached: boolean, 
 /**
  * The icon's shortcode, without colons.
  */
-iconName: string | null,
+iconName: string | null, 
 /**
  * `icon_name` resolved, when it names an icon in the set.
  */
-icon: BotIcon | null,
+icon: BotIcon | null, 
 /**
  * The picked bot avatar, drawn instead of the picture (its still render) when set.
  */
-botAvatar: BotAvatarSpec | null, webhookUrl: string | null,
+botAvatar: BotAvatarSpec | null, webhookUrl: string | null, 
 /**
  * The viewer is an administrator: the webhook URL, the key, the GitHub connection,
  * removal, and issuing credentials and grants are theirs.
  */
-canAdminister: boolean,
+canAdminister: boolean, 
 /**
  * Personal agents use bearer credentials and cannot issue bot keys.
  */
-supportsBotKey: boolean,
+supportsBotKey: boolean, 
 /**
  * `null` for a legacy bot that has never been given an agent.
  */
-agent: BotAgent | null,
+agent: BotAgent | null, 
 /**
  * Deliveries carry `X-Smartfire-Signature`; `null` until a secret is generated.
  */
-signingSecret: string | null,
+signingSecret: string | null, 
 /**
  * `null` when no GitHub account is linked.
  */

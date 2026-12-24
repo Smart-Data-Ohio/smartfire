@@ -443,7 +443,7 @@ async fn expired_retargeted_and_foreign_links_are_refused() {
         .unwrap();
     refused_link(&b.write(submit(&token, NEW_PASSWORD)).await);
 
-    let transfer = rails_compat::signed_id::transfer_id(&a.booted.app.secrets, DAVID, a.booted.app.clock.now());
+    let transfer = a.sign_in_link(DAVID, a.db().env().now()).await;
     refused_link(&b.write(submit(&transfer, NEW_PASSWORD)).await);
     refused_link(&b.write(submit("forged", NEW_PASSWORD)).await);
     assert_eq!(digest().await, before);
@@ -1099,11 +1099,7 @@ async fn transfer_requires_a_challenge_if_the_remembered_device_is_revoked_befor
         .find(|pair| pair.starts_with("two_factor_remember="))
         .unwrap()
         .to_owned();
-    let token = crate::controllers::presenters::accounts::transfer_id(
-        &a.booted.app.secrets,
-        DAVID,
-        a.booted.app.clock.now(),
-    );
+    let token = a.sign_in_link(DAVID, a.db().env().now()).await;
     let transfer = || {
         Req::new(Method::PUT, &format!("/api/v1/session/transfers/{token}"))
             .header("x-forwarded-proto", "https")
@@ -1445,6 +1441,14 @@ async fn a_password_reset_link_is_refused_after_the_member_is_banned() {
     );
 }
 
+/// The signed-in browser `session_id` names, with notifications off.
+fn current_browser(session_id: i64) -> campfire_runtime::authentication::CurrentBrowser<'static> {
+    campfire_runtime::authentication::CurrentBrowser {
+        session_id: Some(session_id),
+        push_endpoint: None,
+    }
+}
+
 async fn profile_authorization(a: &TestApp) -> (campfire_db::User, i64) {
     use campfire_db::{NewSession, Session, User};
 
@@ -1516,7 +1520,7 @@ async fn a_profile_password_change_rechecks_its_session_and_digest_after_authori
                     &mut checked_user,
                     changes,
                     true,
-                    Some(session_id),
+                    current_browser(session_id),
                     false,
                     &Default::default(),
                 )
@@ -1558,7 +1562,7 @@ async fn a_case_only_profile_email_edit_cannot_write_after_password_reset() {
                     ..Default::default()
                 },
                 email_change_requested,
-                Some(session_id),
+                current_browser(session_id),
                 false,
                 &Default::default(),
             )
@@ -1595,7 +1599,7 @@ async fn a_stale_profile_email_edit_cannot_restore_the_previous_address() {
                     ..Default::default()
                 },
                 false,
-                Some(session_id),
+                current_browser(session_id),
                 false,
                 &Default::default(),
             )
@@ -1681,7 +1685,7 @@ async fn a_whitespace_profile_password_change_is_audited_and_supersedes_reset_ma
         .david()
         .write(
             Req::new(Method::PATCH, "/api/v1/settings/profile")
-                .json_body(&json!({"password":"   "})),
+                .json_body(&json!({"password":"   ", "currentPassword": PASSWORD})),
         )
         .await;
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());

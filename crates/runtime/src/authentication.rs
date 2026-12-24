@@ -4,8 +4,9 @@
 use campfire_db::models::audit_log::{Actor, AuditLog, Context, NewAuditLog, Target, pair};
 use campfire_db::user::email_addresses::EmailAddress;
 use campfire_db::{
-    ActivityItem, ChallengeFailure, Database, PasswordDigest, Result, Session, TwoFactorBackupCode,
-    TwoFactorCredential, TwoFactorRememberedDevice, TwoFactorSetupSecret, Tx, User, UserChanges,
+    ActivityItem, ChallengeFailure, Database, PasswordDigest, PushSubscription, Result, Session,
+    TwoFactorBackupCode, TwoFactorCredential, TwoFactorRememberedDevice, TwoFactorSetupSecret, Tx,
+    User, UserChanges,
 };
 use rails_compat::{ar_encryption::ArEncryption, totp};
 use rusqlite::OptionalExtension;
@@ -29,17 +30,42 @@ pub mod test_hooks {
     }
 }
 
+/// The browser making a change that signs a member's other devices out. It keeps its session, and
+/// the push subscription at the endpoint it names as its own.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct CurrentBrowser<'a> {
+    pub session_id: Option<i64>,
+    pub push_endpoint: Option<&'a str>,
+}
+
+/// End `user`'s sessions with their push subscriptions, all but `current`'s, and disconnect the
+/// sockets (a session that's still good reconnects). Returns how many sessions ended. The
+/// caller's audit row, one of [`crate::transfer_links::REVOKING_ACTIONS`], ends the sign-in links.
+fn end_sessions(tx: &mut Tx<'_>, user: &User, current: CurrentBrowser<'_>) -> Result<usize> {
+    let others = Session::for_user(tx.conn(), user.id)?
+        .into_iter()
+        .filter(|session| Some(session.id) != current.session_id)
+        .collect::<Vec<_>>();
+    for session in &others {
+        session.destroy(tx)?;
+    }
+    PushSubscription::destroy_for_user(tx, user.id, current.push_endpoint)?;
+    user.reset_remote_connections(tx);
+    Ok(others.len())
+}
+
 /// `app/controllers/users/profiles_controller.rb`: security audits and the rollback marker
 /// commit with the user update.
 /// Credential changes require the original session and digest, and email submissions must still
 /// agree with the address snapshot used to authorize them.
+/// A new password signs every device but `current` out.
 /// Returns false without writing when that authorization has gone stale.
 pub fn update_profile(
     tx: &mut Tx<'_>,
     user: &mut User,
     mut changes: UserChanges,
     audit_email_change: bool,
-    session_id: Option<i64>,
+    current: CurrentBrowser<'_>,
     legacy_raw_password_present: bool,
     context: &Context,
 ) -> Result<bool> {
@@ -51,7 +77,7 @@ pub fn update_profile(
         && !profile_write_authorized(
             tx,
             user,
-            session_id,
+            current.session_id,
             submitted_email.is_some(),
             writes_credentials,
         )?
@@ -82,6 +108,7 @@ pub fn update_profile(
             context,
         )?;
         TwoFactorRememberedDevice::revoke_all(tx, user.id)?;
+        end_sessions(tx, user, current)?;
     }
     Ok(true)
 }
@@ -275,13 +302,17 @@ pub fn visible_sessions(
     Ok(sessions)
 }
 
+/// End one session, with every push subscription it may have registered but the one at
+/// `push_endpoint`, the browser revoking it. Returns how many subscriptions went.
 pub fn revoke_session(
     tx: &mut Tx<'_>,
     user: &User,
     session: &Session,
+    push_endpoint: Option<&str>,
     context: &Context,
-) -> Result<()> {
+) -> Result<usize> {
     session.destroy(tx)?;
+    let unsubscribed = PushSubscription::destroy_for_session(tx, session, push_endpoint)?;
     user.reset_remote_connections(tx);
     AuditLog::record(
         tx,
@@ -293,45 +324,34 @@ pub fn revoke_session(
         },
         context,
     )?;
-    Ok(())
+    Ok(unsubscribed)
 }
 
+/// End every session but `current`'s. With none left to end it still ends other devices' push
+/// subscriptions and the open sign-in links.
 pub fn revoke_other_sessions(
     tx: &mut Tx<'_>,
     user: &User,
-    current_id: i64,
+    current: CurrentBrowser<'_>,
     context: &Context,
 ) -> Result<usize> {
-    let others = Session::for_user(tx.conn(), user.id)?
-        .into_iter()
-        .filter(|s| s.id != current_id)
-        .collect::<Vec<_>>();
-    if others.is_empty() {
-        return Ok(0);
-    }
-    for session in &others {
-        session.destroy(tx)?;
-    }
-    user.reset_remote_connections(tx);
+    let count = end_sessions(tx, user, current)?;
     AuditLog::record(
         tx,
         NewAuditLog {
             action: "session.revoke_others".into(),
             target: Some(Target::from(user)),
-            changes: Some(json!({"count":others.len()})),
+            changes: Some(json!({"count":count})),
             ..Default::default()
         },
         context,
     )?;
-    Ok(others.len())
+    Ok(count)
 }
 
 pub fn reset_two_factor(tx: &mut Tx<'_>, user: &User, context: &Context) -> Result<()> {
     user.reset_two_factor(tx)?;
-    for session in Session::for_user(tx.conn(), user.id)? {
-        session.destroy(tx)?;
-    }
-    user.reset_remote_connections(tx);
+    end_sessions(tx, user, CurrentBrowser::default())?;
     AuditLog::record(
         tx,
         NewAuditLog {
@@ -417,7 +437,7 @@ pub fn request_password_reset(tx: &mut Tx<'_>, email_address: String) {
 }
 
 /// A reset link's new password: saved with its audit, then every remembered device and session
-/// of the user's goes, as a password change and an administrator's two-step reset do.
+/// of the user's goes with its push subscriptions, as a password change and an administrator's two-step reset do.
 pub fn reset_password(
     tx: &mut Tx<'_>,
     user: &mut User,
@@ -442,10 +462,7 @@ pub fn reset_password(
         context,
     )?;
     TwoFactorRememberedDevice::revoke_all(tx, user.id)?;
-    for session in Session::for_user(tx.conn(), user.id)? {
-        session.destroy(tx)?;
-    }
-    user.reset_remote_connections(tx);
+    end_sessions(tx, user, CurrentBrowser::default())?;
     Ok(())
 }
 
@@ -466,6 +483,7 @@ pub async fn enroll(
     db: &Database,
     user: User,
     session_id: i64,
+    push_endpoint: Option<String>,
     encryption: std::sync::Arc<ArEncryption>,
     code: String,
 ) -> Result<Enrollment> {
@@ -535,27 +553,17 @@ pub async fn enroll(
             Ok(session)
         })
         .await?;
-    let others = db
-        .read(move |conn| Session::for_user(conn, user_id))
-        .await?
-        .into_iter()
-        .filter(|s| s.id != session_id)
-        .collect::<Vec<_>>();
-    let signed_out = others.len();
-    for other in others {
-        db.write(move |tx| other.destroy(tx)).await?;
-    }
-    // Authentication#disconnect_remote_connections is best-effort, after the
-    // persisted enrollment steps. A realtime failure cannot undo them.
-    if let Err(error) = db
+    // The other devices go together with their push subscriptions; the sockets disconnect once
+    // that commits, so a realtime failure cannot undo it.
+    let signed_out = db
         .write(move |tx| {
-            user.reset_remote_connections(tx);
-            Ok(())
+            let current = CurrentBrowser {
+                session_id: Some(session_id),
+                push_endpoint: push_endpoint.as_deref(),
+            };
+            end_sessions(tx, &user, current)
         })
-        .await
-    {
-        tracing::warn!(%error, "Could not disconnect remote connections");
-    }
+        .await?;
     Ok(Enrollment::Confirmed {
         codes,
         signed_out,
@@ -565,13 +573,31 @@ pub async fn enroll(
 
 pub const PASSWORD_SIGN_IN: &str = "password";
 
+pub const TRANSFER_SIGN_IN: &str = "transfer";
+
+/// What a first factor proved, checked again when the session starts: the password it checked and
+/// any secondary address it matched, or the sign-in link it followed.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
-pub struct PasswordSignInProof {
+pub struct SignInProof {
     digest_proof: String,
     secondary_id: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    transfer_id: Option<String>,
 }
 
-impl PasswordSignInProof {
+impl SignInProof {
+    pub fn transfer(secrets: &rails_compat::Secrets, user: &User, transfer_id: String) -> Self {
+        Self {
+            transfer_id: Some(transfer_id),
+            ..Self::new(secrets, user, None)
+        }
+    }
+
+    /// Whether signing in with `method` needs a proof that still holds.
+    pub(crate) fn required_for(method: &str) -> bool {
+        matches!(method, PASSWORD_SIGN_IN | TRANSFER_SIGN_IN)
+    }
+
     pub(crate) fn new(
         secrets: &rails_compat::Secrets,
         user: &User,
@@ -583,6 +609,7 @@ impl PasswordSignInProof {
                 user.password_digest.as_deref().unwrap_or_default(),
             ),
             secondary_id,
+            transfer_id: None,
         }
     }
 
@@ -591,6 +618,7 @@ impl PasswordSignInProof {
         conn: &campfire_db::Connection,
         secrets: &rails_compat::Secrets,
         user: &User,
+        now: campfire_db::Timestamp,
     ) -> Result<bool> {
         if !rails_compat::password_reset::sign_in_proof_matches(
             secrets,
@@ -598,6 +626,12 @@ impl PasswordSignInProof {
             user.password_digest.as_deref().unwrap_or_default(),
         ) {
             return Ok(false);
+        }
+        if let Some(transfer_id) = &self.transfer_id {
+            let linked = crate::transfer_links::verify(conn, secrets, transfer_id, now)?;
+            if linked != Some(user.id) {
+                return Ok(false);
+            }
         }
         if let Some(id) = self.secondary_id {
             return Ok(EmailAddress::find_owned(conn, user.id, id)?.is_some());
@@ -623,7 +657,7 @@ pub struct RememberedCookie {
 
 pub struct ChallengeSignIn<'a> {
     pub user_id: i64,
-    pub password_proof: Option<&'a PasswordSignInProof>,
+    pub proof: Option<&'a SignInProof>,
     pub code: &'a str,
     pub method: &'a str,
     pub device_id: &'a str,
@@ -643,7 +677,7 @@ pub fn challenge(
 ) -> Result<Challenge> {
     let ChallengeSignIn {
         user_id,
-        password_proof,
+        proof,
         code,
         method,
         device_id,
@@ -654,11 +688,11 @@ pub fn challenge(
     let Some(user) = User::find_by_id(tx.conn(), user_id)?.filter(User::is_active) else {
         return Ok(Challenge::Gone);
     };
-    if method == PASSWORD_SIGN_IN {
-        let Some(proof) = password_proof else {
+    if SignInProof::required_for(method) {
+        let Some(proof) = proof else {
             return Ok(Challenge::Gone);
         };
-        if !proof.still_valid(tx.conn(), secrets, &user)? {
+        if !proof.still_valid(tx.conn(), secrets, &user, tx.now())? {
             return Ok(Challenge::Gone);
         }
     }

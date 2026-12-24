@@ -1,13 +1,14 @@
 /**
  * The S7 people endpoints: the classic directory (`users#index`), a person's page (`users#show`)
- * and its ban button. Banning needs an administrator and waits for a fresh confirmation once the
- * last one has lapsed.
+ * with its ban and sign-in link buttons. Those two need an administrator and wait for a fresh
+ * confirmation once the last one has lapsed.
  */
 import { Effect } from "effect";
 import type { BlockList } from "../gen/BlockList.ts";
 import type { BlockState } from "../gen/BlockState.ts";
 import type { PeopleDirectory } from "../gen/PeopleDirectory.ts";
 import type { PersonProfile } from "../gen/PersonProfile.ts";
+import type { SignInLink } from "../gen/SignInLink.ts";
 import { call, get, wire } from "./call.ts";
 
 /** `GET /people`: everyone active but the viewer, starred first, then by name. */
@@ -17,15 +18,17 @@ export const peopleDirectory = Effect.fn("api.peopleDirectory")(function* () {
 
 const profileReply = wire<PersonProfile>();
 
-/**
- * `GET /people/:id`: what the classic page shows this viewer about them. `card` asks for the user
- * card's read (`?card=1`): the same reply with no sign-in link, so a hover never mints one.
- */
-export const personProfile = Effect.fn("api.personProfile")(function* (
-  userId: number,
-  card = false,
-) {
-  return yield* call(get(`/people/${userId}`, card ? { card: "1" } : undefined), profileReply);
+/** `GET /people/:id`: what the classic page shows this viewer about them. */
+export const personProfile = Effect.fn("api.personProfile")(function* (userId: number) {
+  return yield* call(get(`/people/${userId}`), profileReply);
+});
+
+/** `POST /people/:id/sign_in_link`: an administrator's link that signs them in, and its QR code. */
+export const createSignInLink = Effect.fn("api.createSignInLink")(function* (userId: number) {
+  return yield* call(
+    { method: "POST", path: `/people/${userId}/sign_in_link`, secret: true },
+    wire<SignInLink>(),
+  );
 });
 
 /** `POST` (ban) or `DELETE` (remove the ban) `/people/:id/ban`: their page as it now stands. */

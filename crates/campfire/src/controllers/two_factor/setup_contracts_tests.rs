@@ -663,11 +663,7 @@ async fn setup_contract_retained_paths_negotiate_the_same_json_and_share_body_cs
 #[tokio::test]
 async fn setup_contract_after_a_transfer_sign_in_grants_no_sudo() {
     let app = app().await;
-    let token = crate::controllers::presenters::accounts::transfer_id(
-        &app.booted.app.secrets,
-        DAVID,
-        app.booted.app.clock.now(),
-    );
+    let token = app.sign_in_link(DAVID, app.db().env().now()).await;
     let mut browser = app.anonymous();
     browser.get("/app/session/new").await;
     let transferred = browser

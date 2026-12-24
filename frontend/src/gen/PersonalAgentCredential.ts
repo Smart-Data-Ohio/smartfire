@@ -3,7 +3,7 @@ import type { CredentialState } from "./CredentialState";
 import type { PersonalAgentConnection } from "./PersonalAgentConnection";
 import type { PersonalCredentialKind } from "./PersonalCredentialKind";
 
-export type PersonalAgentCredential = { id: number, kind: PersonalCredentialKind, name: string, lastFour: string, createdAt: string, expiresAt: string | null, lastUsedAt: string | null, lastUsedIp: string | null, state: CredentialState,
+export type PersonalAgentCredential = { id: number, kind: PersonalCredentialKind, name: string, lastFour: string, createdAt: string, expiresAt: string | null, lastUsedAt: string | null, lastUsedIp: string | null, state: CredentialState, 
 /**
  * OAuth connections only; null for a token.
  */

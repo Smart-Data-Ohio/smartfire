@@ -1,5 +1,5 @@
 //! People directory, profiles, private ignore records and classic bans as JSON.
-//! All routes require a session. Bans retain the administrator, record, then sudo order,
+//! All routes require a session. Bans and sign-in links keep the administrator, record, then sudo order,
 //! with the API error envelope.
 
 use axum::Router;
@@ -9,10 +9,9 @@ use campfire_app::app::AppCtx;
 use campfire_db::{CachedStatements, User};
 use campfire_db::models::user::presentation;
 use campfire_db::models::{ignore_policy, user_block::UserBlock};
-use campfire_kit::{Ctx, Error, Kit, Param, Result, StatusCode, action};
-use campfire_people::controllers::qr_code;
+use campfire_kit::{Ctx, Error, Kit, Result, StatusCode, action};
 use campfire_people::controllers::users::{bans, find_user};
-use campfire_runtime::presenters;
+use campfire_runtime::{presenters, transfer_links};
 
 use crate::{admin, dto};
 
@@ -29,6 +28,10 @@ pub fn routes() -> Router<Kit> {
         .route(
             "/api/v1/people/{id}/ban",
             post(action(ban)).delete(action(unban)),
+        )
+        .route(
+            "/api/v1/people/{id}/sign_in_link",
+            post(action(sign_in_link)),
         )
 }
 
@@ -47,6 +50,10 @@ endpoint!(
 endpoint!(
     /// `DELETE /api/v1/people/{id}/ban`
     unban => destroy_ban
+);
+endpoint!(
+    /// `POST /api/v1/people/{id}/sign_in_link`
+    sign_in_link => create_sign_in_link
 );
 endpoint!(blocks => list_blocks);
 endpoint!(block => create_block);
@@ -164,11 +171,10 @@ async fn directory(c: &mut Ctx) -> Result {
 async fn profile(c: &mut Ctx) -> Result {
     let viewer = admin::viewer(c).await?;
     let user = find_user(c, "id").await?;
-    let include_transfer = c.query_params.get("card").and_then(Param::as_str) != Some("1");
-    reply(c, &viewer, user.id, include_transfer).await
+    reply(c, &viewer, user.id).await
 }
 
-async fn reply(c: &mut Ctx, viewer: &User, id: i64, include_transfer: bool) -> Result {
+async fn reply(c: &mut Ctx, viewer: &User, id: i64) -> Result {
     let now = c.app().db.env().now();
     let secrets = c.app().secrets.clone();
     let zone = campfire_runtime::presenters::current::time_zone(c).await?;
@@ -176,7 +182,7 @@ async fn reply(c: &mut Ctx, viewer: &User, id: i64, include_transfer: bool) -> R
     let administrator = viewer.can_administer(None, false);
     #[cfg(feature = "test-support")]
     crate::test_hooks::before_profile_read(id).await;
-    let (mut profile, active) = c
+    let profile = c
         .app()
         .db
         .read(move |conn| {
@@ -224,41 +230,40 @@ async fn reply(c: &mut Ctx, viewer: &User, id: i64, include_transfer: bool) -> R
             let user = dto::users(conn, &secrets, [user.id], now)?
                 .pop()
                 .ok_or(campfire_db::Error::RecordNotFound("User"))?;
-            Ok((
-                api::PersonProfile {
-                    ignored_by_me: ignore_policy::ignored(conn, viewer_id, user.id)?,
-                    user,
-                    status,
-                    dnd_allowed,
-                    email_address,
-                    transfer_url: None,
-                    transfer_qr_svg: None,
-                    can_ban: administrator && person && other,
-                    can_manage_bot,
-                },
-                active,
-            ))
+            Ok(api::PersonProfile {
+                ignored_by_me: ignore_policy::ignored(conn, viewer_id, user.id)?,
+                user,
+                status,
+                dnd_allowed,
+                email_address,
+                can_create_sign_in_link: administrator && active,
+                can_ban: administrator && person && other,
+                can_manage_bot,
+            })
         })
         .await
         .map_err(Error::internal)?;
-    profile.transfer_url = (include_transfer && administrator && active).then(|| {
-        // `users/profiles/_transfer.html:1`, exactly as G2's `AccountSettings.transfer_url`.
-        let transfer =
-            presenters::accounts::transfer_id(&c.app().secrets, profile.user.id, c.now());
-        c.url_for(&campfire_routes::session_transfer(&transfer))
-    });
-    profile.transfer_qr_svg = profile
-        .transfer_url
-        .as_deref()
-        .map(|url| {
-            qr_code::transfer_svg(url).ok_or_else(|| {
-                Error::internal(std::io::Error::other(
-                    "the sign-in link doesn't fit a QR code",
-                ))
-            })
-        })
-        .transpose()?;
     c.json(StatusCode::OK, &profile)
+}
+
+/// The link signs its bearer in as the person, so it's made only when an administrator asks for
+/// it, freshly confirmed, and is audited.
+async fn create_sign_in_link(c: &mut Ctx) -> Result {
+    let viewer = admin::administrator(c).await?;
+    let user = find_user(c, "id").await?;
+    if user.is_bot() || !user.is_active() {
+        return Err(admin::refusal(c, "They can't sign in with a link."));
+    }
+    admin::require_sudo(c).await?;
+    let link = crate::settings::transfer_link(c, &viewer, &user).await?;
+    let audit = admin::audit_context(c)?;
+    c.app()
+        .db
+        .write(move |tx| transfer_links::record_created(tx, &user, &audit))
+        .await
+        .map_err(Error::internal)?;
+    c.no_store();
+    c.json(StatusCode::OK, &link)
 }
 
 async fn create_ban(c: &mut Ctx) -> Result {
@@ -276,5 +281,5 @@ async fn change_ban(c: &mut Ctx, banned: bool) -> Result {
     let id = user.id;
     // Classic has no server-side self, bot or deactivated guard; keep the same write path.
     bans::set_banned(c, user, banned).await?;
-    reply(c, &viewer, id, true).await
+    reply(c, &viewer, id).await
 }

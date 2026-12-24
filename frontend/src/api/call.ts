@@ -60,3 +60,10 @@ export const isAnswer: <A extends { readonly kind: string }>(kinds: AnswerKinds<
 /** Takes a credential endpoint's answer (see `isAnswer`). */
 export const answer = <A extends { readonly kind: string }>(kinds: AnswerKinds<A>) =>
   guarded(isAnswer<A>(kinds), "answer");
+
+/**
+ * Names this browser's push subscription on a request that signs other devices out, whose
+ * notifications stop with them; nothing to add when it has none.
+ */
+export const forPushEndpoint = (endpoint: string | null): Pick<ApiRequest, "query"> =>
+  endpoint === null ? {} : { query: { push_subscription_endpoint: endpoint } };

@@ -59,7 +59,7 @@ use campfire_db::{Ban, Membership, NewSession, PasswordDigest, Room, Session, Us
 use campfire_kit::{Cookie, Ctx, Error, Result, SameSite, StatusCode, halt};
 
 use crate::app::AppCtx;
-use crate::authentication::{PASSWORD_SIGN_IN, PasswordSignInProof};
+use crate::authentication::SignInProof;
 pub use crate::ruby::ruby_to_i;
 
 /// The route that matched the current request (`request.path_parameters` plus the endpoint),
@@ -109,6 +109,13 @@ pub fn require_current_user(c: &Ctx) -> Result<&User> {
 
 pub fn current_session(c: &Ctx) -> Option<&Session> {
     c.current::<CurrentSession>().map(|current| &current.0)
+}
+
+/// The endpoint of the calling browser's own push subscription, which a request that signs other
+/// devices out names so that this browser keeps its notifications.
+pub fn current_push_endpoint(c: &Ctx) -> Option<String> {
+    c.param_str("push_subscription_endpoint")
+        .map(str::to_string)
 }
 
 /// `signed_in?`
@@ -954,15 +961,17 @@ fn bounce_back_after_sign_in(c: &mut Ctx) -> Result<bool> {
 }
 
 /// `two_factor_pending_user`: the active user a still-valid pending second factor names. A pending
-/// password sign-in needs the checked password and any matched secondary address to stay valid.
+/// password sign-in needs the checked password and any matched secondary address to stay valid,
+/// and a sign-in link must still be good.
 pub async fn two_factor_pending_user(c: &mut Ctx) -> Result<Option<User>> {
     let now = c.now();
     let Some(user_id) = session_keys::two_factor_pending_user_id(c.session(), now) else {
         return Ok(None);
     };
     let session = c.session();
-    let is_password = session_keys::two_factor_pending_method(session) == PASSWORD_SIGN_IN;
-    let proof = session_keys::two_factor_pending_password(session);
+    let needs_proof = SignInProof::required_for(&session_keys::two_factor_pending_method(session));
+    let proof = session_keys::two_factor_pending_proof(session);
+    let db_now = c.app().db.env().now();
     let secrets = c.app().secrets.clone();
     c.app()
         .db
@@ -972,11 +981,11 @@ pub async fn two_factor_pending_user(c: &mut Ctx) -> Result<Option<User>> {
                 Err(campfire_db::Error::RecordNotFound(_)) => return Ok(None),
                 Err(error) => return Err(error),
             };
-            if is_password {
+            if needs_proof {
                 let Some(proof) = proof else {
                     return Ok(None);
                 };
-                if !proof.still_valid(conn, &secrets, &user)? {
+                if !proof.still_valid(conn, &secrets, &user, db_now)? {
                     return Ok(None);
                 }
             }
@@ -1013,7 +1022,7 @@ pub async fn authenticate_by(
     c: &Ctx,
     email_address: String,
     password: String,
-) -> Result<Option<(User, PasswordSignInProof)>> {
+) -> Result<Option<(User, SignInProof)>> {
     // `authenticate_by` returns nil for a blank password before looking anything up.
     if password.is_empty() {
         return Ok(None);
@@ -1031,14 +1040,14 @@ pub async fn authenticate_by(
     .await
     .map_err(Error::internal)?;
     Ok(user.map(|user| {
-        let proof = PasswordSignInProof::new(&c.app().secrets, &user, secondary_id);
+        let proof = SignInProof::new(&c.app().secrets, &user, secondary_id);
         (user, proof)
     }))
 }
 
 pub enum SessionStart {
     Started(Box<Session>),
-    PasswordSignInInvalid,
+    SignInInvalid,
     ChallengeRequired,
 }
 
@@ -1065,7 +1074,7 @@ pub async fn start_new_verified_session_for(c: &mut Ctx, user: User) -> Result<S
 pub async fn start_sign_in_session_for(
     c: &mut Ctx,
     user: User,
-    proof: Option<PasswordSignInProof>,
+    proof: Option<SignInProof>,
     remembered_token: Option<String>,
     grant_sudo: bool,
 ) -> Result<SessionStart> {
@@ -1084,7 +1093,7 @@ async fn start_session(
     c: &mut Ctx,
     user: User,
     two_factor_verified: bool,
-    proof: Option<PasswordSignInProof>,
+    proof: Option<SignInProof>,
     remembered_token: Option<String>,
     grant_sudo: bool,
 ) -> Result<SessionStart> {
@@ -1108,10 +1117,10 @@ async fn start_session(
         .write(move |tx| {
             if let Some(proof) = proof {
                 let Some(user) = User::find_by_id(tx.conn(), user_id)? else {
-                    return Ok(SessionStart::PasswordSignInInvalid);
+                    return Ok(SessionStart::SignInInvalid);
                 };
-                if !proof.still_valid(tx.conn(), &secrets, &user)? {
-                    return Ok(SessionStart::PasswordSignInInvalid);
+                if !proof.still_valid(tx.conn(), &secrets, &user, tx.now())? {
+                    return Ok(SessionStart::SignInInvalid);
                 }
             }
             if let Some(token) = remembered_token

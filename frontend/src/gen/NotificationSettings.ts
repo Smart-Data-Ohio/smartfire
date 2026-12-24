@@ -7,54 +7,54 @@ import type { NotificationLevel } from "./NotificationLevel";
  * Do not disturb, quiet hours, meetings, out of office, keyword alerts and the activity inbox
  * switches (the notifications form and the profile form's inbox switches).
  */
-export type NotificationSettings = { defaultNotificationLevel: NotificationLevel,
+export type NotificationSettings = { defaultNotificationLevel: NotificationLevel, 
 /**
  * An entry with null inherits; rooms without entries keep their membership setting.
  */
-roomNotificationLevels: { [key in string]: NotificationLevel | null },
+roomNotificationLevels: { [key in string]: NotificationLevel | null }, 
 /**
  * Null means indefinite; expired deadlines read as unmuted.
  */
-roomMuteUntil: { [key in string]: string | null },
+roomMuteUntil: { [key in string]: string | null }, 
 /**
  * Personal category mutes; null means indefinite; expired deadlines read as unmuted.
  */
-roomCategoryMuteUntil: { [key in string]: string | null },
+roomCategoryMuteUntil: { [key in string]: string | null }, 
 /**
  * Shared workspace category mutes; null means indefinite; expired deadlines read as unmuted.
  */
-workspaceCategoryMuteUntil: { [key in string]: string | null },
+workspaceCategoryMuteUntil: { [key in string]: string | null }, 
 /**
  * Manual DND (until turned off); quiet hours and meetings are separate.
  */
-dndEnabled: boolean, quietHoursEnabled: boolean,
+dndEnabled: boolean, quietHoursEnabled: boolean, 
 /**
  * `"HH:MM"` in the person's zone; `null` when unset.
  */
-quietHoursStart: string | null, quietHoursEnd: string | null, meetingDndEnabled: boolean, oooNotifyEnabled: boolean,
+quietHoursStart: string | null, quietHoursEnd: string | null, meetingDndEnabled: boolean, oooNotifyEnabled: boolean, 
 /**
  * People whose messages still get through DND (starred), by name. Starring is
  * `POST /api/v1/settings/dnd_allowances/:user_id` and unstarring `DELETE` (active people
  * other than you); both answer with the settings.
  */
-allowedPeople: Array<DndAllowedPerson>,
+allowedPeople: Array<DndAllowedPerson>, 
 /**
  * One word or phrase each, up to 20.
  */
-keywordAlerts: Array<string>, inbox: Array<InboxSwitch>,
+keywordAlerts: Array<string>, inbox: Array<InboxSwitch>, 
 /**
  * The SPA's chime on desktop for a new message that would notify you; on until turned off.
  */
-messageSound: boolean,
+messageSound: boolean, 
 /**
  * The chosen [`NotificationSound`]'s audio, played instead of the chime; `null` plays the
  * built-in chime.
  */
-messageSoundUrl: string | null,
+messageSoundUrl: string | null, 
 /**
  * How loud the chosen sound plays, 0–100 percent (100 when the chime is chosen).
  */
-messageSoundVolume: number,
+messageSoundVolume: number, 
 /**
  * How loud the built-in chime plays, 0–100 percent. Set with
  * [`UpdateNotifications::message_chime_volume`].

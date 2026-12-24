@@ -55,8 +55,7 @@ function profileOf(user: User, patch: Partial<PersonProfile> = {}): PersonProfil
     status: null,
     dndAllowed: null,
     emailAddress: null,
-    transferUrl: null,
-    transferQrSvg: null,
+    canCreateSignInLink: false,
     canBan: false,
     canManageBot: false,
     ...patch,
@@ -129,7 +128,7 @@ beforeEach(() => {
       removeListener: () => undefined,
     });
 
-  vi.spyOn(peoplePages, "cardProfile").mockImplementation((userId) => {
+  vi.spyOn(peoplePages, "profile").mockImplementation((userId) => {
     const user = store.getState().users[userId];
 
     return user === undefined
@@ -186,7 +185,7 @@ describe("the user card", () => {
 
     signInAs("administrator");
     mutations.mergeUsers([user]);
-    vi.mocked(peoplePages.cardProfile).mockResolvedValue(
+    vi.mocked(peoplePages.profile).mockResolvedValue(
       profileOf(user, { emailAddress: "ashley@example.com" }),
     );
     await renderWithCard(<UserCardTrigger userId={PERSON}>Ashley</UserCardTrigger>);
@@ -198,7 +197,7 @@ describe("the user card", () => {
     const email = await within(card).findByRole("link", { name: "ashley@example.com" });
 
     expect(email.getAttribute("href")).toBe("mailto:ashley@example.com");
-    expect(peoplePages.cardProfile).toHaveBeenCalledWith(PERSON, expect.any(AbortSignal));
+    expect(peoplePages.profile).toHaveBeenCalledWith(PERSON, expect.any(AbortSignal));
   });
 
   it("badges an agent and shows what it is doing instead of presence", async () => {
@@ -292,7 +291,7 @@ describe("the user card", () => {
 
     signInAs("administrator");
     mutations.mergeUsers([user]);
-    vi.mocked(peoplePages.cardProfile).mockResolvedValue(
+    vi.mocked(peoplePages.profile).mockResolvedValue(
       profileOf(user, { emailAddress: "ashley@example.com" }),
     );
     await renderWithCard(<UserCardTrigger userId={PERSON}>Ashley</UserCardTrigger>);
@@ -309,7 +308,7 @@ describe("the user card", () => {
 
     signInAs("administrator");
     mutations.mergeUsers([user]);
-    vi.mocked(peoplePages.cardProfile).mockResolvedValue(
+    vi.mocked(peoplePages.profile).mockResolvedValue(
       profileOf(user, { emailAddress: "ashley@example.com" }),
     );
     await renderWithCard(<UserCardTrigger userId={PERSON}>Ashley</UserCardTrigger>);
@@ -638,7 +637,7 @@ describe("what the card fetches and keeps", () => {
 
     signInAs("administrator");
     mutations.mergeUsers([user, viewer]);
-    vi.mocked(peoplePages.cardProfile).mockImplementation(() =>
+    vi.mocked(peoplePages.profile).mockImplementation(() =>
       Promise.resolve(
         profileOf(user, {
           emailAddress:
@@ -662,14 +661,14 @@ describe("what the card fetches and keeps", () => {
     expect(within(card).queryByRole("link", { name: "ashley@example.com" })).toBeNull();
 
     // The administrator's copy no longer answers for the viewer: a member's read replaces it.
-    await waitFor(() => expect(peoplePages.cardProfile).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(peoplePages.profile).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(cachedUserCardProfile(PERSON)?.emailAddress).toBeNull());
     fireEvent.keyDown(document.body, { key: "Escape" });
     await expectClosed();
 
     const again = await openCard("Ashley");
 
-    expect(peoplePages.cardProfile).toHaveBeenCalledTimes(2);
+    expect(peoplePages.profile).toHaveBeenCalledTimes(2);
     expect(within(again).queryByRole("link", { name: "ashley@example.com" })).toBeNull();
   });
 
@@ -678,11 +677,10 @@ describe("what the card fetches and keeps", () => {
 
     signInAs("administrator");
     mutations.mergeUsers([user]);
-    vi.mocked(peoplePages.cardProfile).mockResolvedValue(
+    vi.mocked(peoplePages.profile).mockResolvedValue(
       profileOf(user, {
         emailAddress: "ashley@example.com",
-        transferUrl: "https://chat.example/session/transfers/t",
-        transferQrSvg: "<svg/>",
+        canCreateSignInLink: true,
         canBan: true,
       }),
     );
@@ -691,7 +689,7 @@ describe("what the card fetches and keeps", () => {
     const card = await openCard("Ashley");
 
     await within(card).findByRole("link", { name: "ashley@example.com" });
-    expect(peoplePages.cardProfile).toHaveBeenCalledWith(PERSON, expect.any(AbortSignal));
+    expect(peoplePages.profile).toHaveBeenCalledWith(PERSON, expect.any(AbortSignal));
     expect(Object.keys(cachedUserCardProfile(PERSON) ?? {}).sort()).toEqual([
       "emailAddress",
       "ignoredByMe",
@@ -712,11 +710,11 @@ describe("what the card fetches and keeps", () => {
     const later = Date.now() + 60_000;
 
     vi.spyOn(Date, "now").mockReturnValue(later);
-    vi.mocked(peoplePages.cardProfile).mockReturnValue(new Promise(() => undefined));
+    vi.mocked(peoplePages.profile).mockReturnValue(new Promise(() => undefined));
     await openCard("Ashley");
 
     expect(cachedUserCardProfile(PERSON)).toBeUndefined();
-    expect(peoplePages.cardProfile).toHaveBeenCalledTimes(2);
+    expect(peoplePages.profile).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -1144,7 +1142,7 @@ describe("cards from lists, results and quotes", () => {
 
     signInAs("administrator");
     mutations.mergeUsers([user]);
-    vi.mocked(peoplePages.cardProfile)
+    vi.mocked(peoplePages.profile)
       .mockImplementationOnce(
         () =>
           new Promise((resolve) => {
@@ -1176,7 +1174,7 @@ describe("cards from lists, results and quotes", () => {
     const user = person({ customStatus: null });
 
     mutations.mergeUsers([user]);
-    vi.mocked(peoplePages.cardProfile).mockResolvedValue(
+    vi.mocked(peoplePages.profile).mockResolvedValue(
       profileOf(user, {
         status: { presence: "online", statusText: "In a meeting" },
       }),

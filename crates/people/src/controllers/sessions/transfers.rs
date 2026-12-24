@@ -5,9 +5,11 @@ use campfire_db::User;
 use campfire_kit::{Ctx, Error, Result, StatusCode, format};
 
 use crate::app::AppCtx;
+use crate::authentication::{SignInProof, TRANSFER_SIGN_IN};
 use crate::concerns::{self, Before};
 use crate::controllers::auth::{self, ResponseMode};
-use crate::controllers::presenters;
+use crate::controllers::two_factor;
+use campfire_runtime::transfer_links;
 
 /// `allow_unauthenticated_access`. The transfer page is the SPA's
 /// (`/app/session/transfers/:id`), which signs in with `PUT /api/v1/session/transfers/:id`.
@@ -52,22 +54,26 @@ async fn update_response(c: &mut Ctx, mode: ResponseMode) -> Result {
     )
     .await?;
     let transfer_id = c.param_str("id").unwrap_or_default().to_string();
-    let user_id =
-        presenters::accounts::user_id_from_transfer_id(&c.app().secrets, &transfer_id, c.now());
+    let secrets = c.app().secrets.clone();
+    let now = c.app().db.env().now();
+    let link = transfer_id.clone();
     // `User.active.find_by_transfer_id(params[:id])`
-    let user = match user_id {
-        Some(id) => c
-            .app()
-            .db
-            .read(move |conn| Ok(User::find_by_id(conn, id)?.filter(User::is_active)))
-            .await
-            .map_err(Error::internal)?,
-        None => None,
-    };
+    let user = c
+        .app()
+        .db
+        .read_snapshot(move |conn| {
+            Ok(match transfer_links::verify(conn, &secrets, &link, now)? {
+                Some(id) => User::find_by_id(conn, id)?.filter(User::is_active),
+                None => None,
+            })
+        })
+        .await
+        .map_err(Error::internal)?;
     match user {
         Some(user) => {
-            crate::controllers::two_factor::begin_session_response(c, user, "transfer", None, mode)
-                .await
+            // Checked again when the session starts, so a link ended meanwhile starts none.
+            let proof = SignInProof::transfer(&c.app().secrets, &user, transfer_id);
+            two_factor::begin_session_response(c, user, TRANSFER_SIGN_IN, Some(proof), mode).await
         }
         None => {
             super::record_sign_in_failure(c, "transfer", String::new()).await?;
